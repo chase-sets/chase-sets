@@ -16294,7 +16294,18 @@ fn repricing(stand: &Stand, session: &str, method: &Method, uri: &Uri, headers: 
                 faster["trace"]["targetPriceAmount"] = json!("4.99");
                 faster["trace"]["clamps"] = json!({});
                 faster["trace"]["shippingBenefit"] = json!({"threshold":"5.00","estimatedGain":"0.08","reason":"faster-sale"});
-                page(vec![priced, faster], Value::Null)
+                let sales = |decision: &str, price: &str, units: u64, threshold: Value| {
+                    json!({ "evaluationId": "ev_applied", "appliedAt": "2026-10-28T08:00:00.000Z", "priceAmount": price,
+                            "decision": decision, "units": units, "firstSoldAt": null, "thresholdAmount": threshold })
+                };
+                priced["shippingThresholdSales"] = sales("snapped", "4.99", 3, json!("5.00"));
+                let mut held = row("lst_5", "skipped", json!("within-tolerance"), 0);
+                held["shippingThresholdSales"] = sales("snapped", "4.99", 0, json!("5.00"));
+                let mut kept = row("lst_6", "changed", Value::Null, 0);
+                kept["shippingThresholdSales"] = sales("kept", "5.25", 1, Value::Null);
+                let mut limited = row("lst_7", "changed", Value::Null, 0);
+                limited["shippingThresholdSales"] = sales("floor", "5.10", 0, Value::Null);
+                page(vec![priced, faster, held, kept, limited], Value::Null)
             } else if query.contains("filter=floor-binding") {
                 page(vec![row("lst_1", "changed", Value::Null, 0)], Value::Null)
             } else {
@@ -17068,6 +17079,36 @@ async fn shipping_terms_without_a_threshold_offer_the_one_the_sellers_orders_sug
     // With a threshold set, the suggestion is gone.
     let (_, _, set) = pilot.send(get("/account/desk/repricing/pol_1", Some("pricer"))).await;
     assert!(!text(&set).contains("your orders suggest"), "{set}");
+}
+
+/// Each listing whose last price change went through the shipping threshold comparison says what
+/// that change decided and what sold at its price since, without repeating a gain line's threshold.
+#[tokio::test]
+async fn shipping_threshold_activity_shows_what_sold_after_each_decision() {
+    let pilot = Pilot::new().await;
+    let (_, _, html) = pilot.send(get("/account/desk/repricing/pol_1?after=lst_2", Some("pricer"))).await;
+    // The outcome line in a listing's row, as words: the text between its opening tag and </span>.
+    let outcome = |listing: &str| {
+        let row = &html[html.find(&format!(r#"data-repricing-activity-row="{listing}""#)).unwrap()..];
+        let row = &row[..row.find("</tr>").unwrap()];
+        let opening = r#"data-shipping-outcome="true">"#;
+        row.find(opening).map(|at| {
+            let line = &row[at + opening.len()..];
+            text(&line[..line.find("</span>").unwrap()]).split_whitespace().collect::<Vec<_>>().join(" ")
+        })
+    };
+    let lines = ["lst_3", "lst_4", "lst_5", "lst_6", "lst_7"].map(outcome);
+    assert_eq!(
+        lines.iter().map(Option::as_deref).collect::<Vec<_>>(),
+        [
+            Some("3 sold at $4.99 since Oct 28, 2026."),
+            None,
+            Some("Priced just under your $5.00 threshold. None sold at $4.99 since Oct 28, 2026."),
+            Some("Kept at or above your shipping threshold. 1 sold at $5.25 since Oct 28, 2026."),
+            Some("Your price limits kept it at or above your shipping threshold. None sold at $5.10 since Oct 28, 2026."),
+        ],
+        "{html}"
+    );
 }
 
 #[tokio::test]

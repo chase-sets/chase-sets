@@ -44,6 +44,8 @@ export type RepricingActivityRow = Readonly<{
     decision: "snapped" | "kept" | "floor";
     units: number;
     firstSoldAt: string | null;
+    /** Added by the route: the threshold a snapped price sits under, null for kept or floor. */
+    thresholdAmount?: string | null;
   }>;
   floorBindingSince: string | null;
   frozenUntil: string | null;

@@ -7897,6 +7897,22 @@ pub struct RepricingActivityRow {
     /// How many of the product's listings the spiral breaker froze.
     #[serde(default)]
     pub affected_listing_count: u64,
+    /// What sold after the listing's last price change near a shipping threshold.
+    pub shipping_threshold_sales: Option<ShippingThresholdSales>,
+}
+
+/// A listing's last price change near a shipping threshold and what sold at that price after it
+/// (`shippingThresholdSales`). Sales are observed, not attributed to the price.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShippingThresholdSales {
+    /// `snapped`, `kept` or `floor`.
+    pub decision: String,
+    pub price_amount: String,
+    pub applied_at: String,
+    pub units: u64,
+    /// The threshold a snapped price sits under; none for kept or floor.
+    pub threshold_amount: Option<String>,
 }
 
 /// A page of a policy's activity, the cursor of the next, and each filter's count.
