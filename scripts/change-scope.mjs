@@ -247,7 +247,9 @@ const planOnlyTerraformPatterns = [/^infrastructure\/digitalocean\/doks\//];
 const helmPatterns = [/^infrastructure\/helm\//];
 const dockerPatterns = [/^Dockerfile$/, /^deployables\/[^/]+\/Dockerfile$/];
 // The root Dockerfile's category-host stage builds the native Discovery category host from
-// exactly these crates (its COPY lines); their sources ship in the platform image.
+// exactly these crates: the platform worker's native crate and its Cargo path closure, which the
+// category-host-sources stage projects (scripts/native-host-sources.mjs). Their sources ship in
+// the platform image.
 export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/discovery/features/categories/read-model/category-projection-backend",
   "bounded-contexts/discovery/features/categories/read-model/category-projection-runner",
@@ -276,6 +278,7 @@ const incumbentImageExcludedPatterns = [
 ];
 const imageAssetPatterns = [
   /^\.dockerignore$/,
+  /^scripts\/native-host-sources\.mjs$/,
   /^scripts\/discovery-search-identity-terms-populate\.mjs$/,
   /^scripts\/typescript-resolver-caller-manifests\/discovery-search-identity-terms-populate\.manifest$/,
 ];

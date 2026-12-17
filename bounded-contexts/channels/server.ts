@@ -215,6 +215,7 @@ export {
   createChannelsConnectorLivenessSweepRunners,
   createChannelsEbayCredentialRefreshRunners,
   createChannelsEbaySellerSetupReconciliationRunners,
+  createChannelsEbayListingCheckRunners,
   createChannelsOutboundRunners,
   createChannelsReconciliationRunners,
   accountScopedWorkerContext,

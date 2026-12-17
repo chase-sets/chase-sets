@@ -753,23 +753,34 @@
     },
     {
       "file": "bounded-contexts/channels/features/ebay-connection/api/listing-matches.ts",
-      "symbol": "createEbayListingMatches > record",
+      "symbol": "createEbayListingMatches > processListingCheck > reconcile",
       "sink": "deps.eventStore.appendToStreamInTransaction",
       "ordinal": 1,
       "keys": [],
       "disposition": "excluded",
-      "sourceSymbol": "bounded-contexts/channels/features/ebay-connection/api/listing-matches.ts::createEbayListingMatches > record",
+      "sourceSymbol": "bounded-contexts/channels/features/ebay-connection/api/listing-matches.ts::createEbayListingMatches > processListingCheck > reconcile",
+      "foldTest": "bounded-contexts/channels/features/connections/api/versioned-connection-authority.test.ts::excludes sibling facts and credentials from the canonical Connection fold",
+      "reason": "The check completion wakes publication reconciliation through its own listing-check stream, not the Connection stream."
+    },
+    {
+      "file": "bounded-contexts/channels/features/ebay-connection/api/listing-matches.ts",
+      "symbol": "createEbayListingMatches > processListingCheck > record",
+      "sink": "deps.eventStore.appendToStreamInTransaction",
+      "ordinal": 1,
+      "keys": [],
+      "disposition": "excluded",
+      "sourceSymbol": "bounded-contexts/channels/features/ebay-connection/api/listing-matches.ts::createEbayListingMatches > processListingCheck > record",
       "foldTest": "bounded-contexts/channels/features/connections/api/versioned-connection-authority.test.ts::excludes sibling facts and credentials from the canonical Connection fold",
       "reason": "Existing offer management and ending write only the channel-listing stream, never Connection authority."
     },
     {
       "file": "bounded-contexts/channels/features/ebay-connection/api/listing-matches.ts",
-      "symbol": "createEbayListingMatches",
+      "symbol": "createEbayListingMatches > processListingCheck",
       "sink": "deps.eventStore.appendToStreamInTransaction",
       "ordinal": 1,
       "keys": [],
       "disposition": "excluded",
-      "sourceSymbol": "bounded-contexts/channels/features/ebay-connection/api/listing-matches.ts::createEbayListingMatches",
+      "sourceSymbol": "bounded-contexts/channels/features/ebay-connection/api/listing-matches.ts::createEbayListingMatches > processListingCheck",
       "foldTest": "bounded-contexts/channels/features/connections/api/versioned-connection-authority.test.ts::excludes sibling facts and credentials from the canonical Connection fold",
       "reason": "Seller listing scans append to the eBay listing-scan stream, not the Connection stream."
     },

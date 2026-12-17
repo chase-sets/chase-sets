@@ -40,6 +40,11 @@ function expectedCensus(profile: "landing" | "proof" | "public", enabled = true)
       intervalMs: null,
     });
   if (profile !== "landing") {
+    expected.jobs.push({
+      name: "job:channels.ebay-listing-checks.lane-1",
+      lease: "job:job:channels.ebay-listing-checks.lane-1",
+      intervalMs: null,
+    });
     const setupPredecessor = expected.scheduled.findIndex(
       ({ name }) => name === "marketplace.review-opportunity-backfill",
     );

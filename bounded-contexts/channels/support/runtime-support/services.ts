@@ -131,6 +131,7 @@ export function isChannelsServices(value: unknown): value is ChannelsServices {
     typeof Reflect.get(Reflect.get(value, "ebaySellerSetup"), "load") === "function" &&
     typeof Reflect.get(Reflect.get(value, "ebaySellerSetup"), "select") === "function" &&
     typeof Reflect.get(Reflect.get(value, "ebaySellerSetup"), "listingMatches") === "function" &&
+    typeof Reflect.get(Reflect.get(value, "ebaySellerSetup"), "processListingCheck") === "function" &&
     isObject(ebaySellerSetupReconciliation) &&
     typeof Reflect.get(ebaySellerSetupReconciliation, "sweep") === "function" &&
     typeof Reflect.get(ebaySellerSetupReconciliation, "readEligibility") === "function" &&

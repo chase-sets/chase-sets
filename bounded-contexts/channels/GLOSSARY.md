@@ -521,6 +521,12 @@ consumer's CLOSED-THROUGH receipt, then install the next epoch with the change.
 Pre-enrollment connections are OPEN at creation epoch zero. A disconnected
 identity never reopens; reconnect uses a new connection identity.
 
+## `ebay-listing-check`
+
+An **eBay Listing Check** is one seller-requested background comparison for a
+connection. Completion prompts publication reconciliation even when the scan
+is unchanged; incomplete scans keep publication paused.
+
 ## `ebay-listing-scan`
 
 An **eBay Listing Scan** records which stock an existing Inventory API offer

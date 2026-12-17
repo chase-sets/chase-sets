@@ -27,6 +27,7 @@ import {
 } from "./e2e-suites.mjs";
 import { listWorkspacePackages, repoRoot } from "./lib/repo.mjs";
 import { classifyIntegrationRisk, classifyRisk } from "./lib/risk-policy-v1.mjs";
+import { nativeCrateClosure, nativeHostRootCrate } from "./native-host-sources.mjs";
 import { selectVerifyStaticGuardTests } from "./verify-static-surfaces.mjs";
 import { ciGatePlanOutputMap, createCiGatePlan } from "./ci-gate-plan.mjs";
 import {
@@ -4253,6 +4254,7 @@ describe("change-scope", () => {
   it.each([
     "scripts/discovery-search-identity-terms-populate.mjs",
     "scripts/typescript-resolver-caller-manifests/discovery-search-identity-terms-populate.manifest",
+    "scripts/native-host-sources.mjs",
   ])("requires an image and deploy without cluster preview for population asset %s", (file) => {
     const scope = classifyChanges({ changedFiles: [file] });
     const unrelated = classifyChanges({ changedFiles: ["scripts/unrelated-maintenance.mjs"] });
@@ -4270,6 +4272,7 @@ describe("change-scope", () => {
     "scripts/discovery-search-identity-terms-populate.test.mjs",
     "scripts/discovery-search-identity-terms-populate.mjs.bak",
     "scripts/typescript-resolver-caller-manifests/discovery-search-identity-terms-populate.manifest.bak",
+    "scripts/native-host-sources.test.mjs",
   ])("keeps population asset lookalikes out of image and deploy scope: %s", (file) => {
     expect(classifyChanges({ changedFiles: [file] })).toEqual({
       ...classifyChanges({ changedFiles: ["scripts/unrelated-maintenance.mjs"] }),
@@ -5014,11 +5017,29 @@ describe("change-scope", () => {
     expect(classifyChanges({ changedFiles: [file] })).toMatchObject({ dockerImageRequired: false });
   });
 
-  it("lists exactly the crates the category-host stage copies and the build context re-includes", () => {
-    const dockerfile = readFileSync(path.join(repoRoot, "Dockerfile"), "utf8");
-    const stage = dockerfile.slice(dockerfile.indexOf(" AS category-host"), dockerfile.indexOf(" AS build\n"));
-    const copied = [...stage.matchAll(/^COPY (\S+)\/ \1\/$/gmu)].map((match) => match[1]);
-    expect(copied.sort()).toEqual([...categoryHostImageCrates].sort());
+  it("lists exactly the crates the category-host stage builds and the build context re-includes", () => {
+    const dockerfile = readFileSync(path.join(repoRoot, "Dockerfile"), "utf8").replaceAll("\r\n", "\n");
+    const stage = (name) => {
+      const start = dockerfile.indexOf(` AS ${name}\n`);
+      expect(start).toBeGreaterThan(-1);
+      const end = dockerfile.indexOf("\nFROM ", start);
+      return dockerfile.slice(start, end);
+    };
+    // The host builds only what the sources stage projects, offline from these roots alone: the
+    // worker crate's Cargo path closure.
+    const sources = stage("category-host-sources");
+    expect(sources).toContain("RUN --network=none \\\n");
+    expect([...sources.matchAll(/--mount=(\S+)/gu)].map((match) => match[1])).toEqual(
+      ["scripts/native-host-sources.mjs", "bounded-contexts", "infrastructure", nativeHostRootCrate].map(
+        (root) => `type=bind,source=${root},target=/context/${root}`,
+      ),
+    );
+    expect(sources).toContain("node /context/scripts/native-host-sources.mjs /context /out");
+    expect([...stage("category-host").matchAll(/^(?:COPY|ADD) .*$/gmu)].map((match) => match[0])).toEqual([
+      "COPY --from=category-host-sources /out/ /src/",
+    ]);
+    expect(stage("category-host")).toContain(`WORKDIR /src/${nativeHostRootCrate}\n`);
+    expect(nativeCrateClosure(repoRoot)).toEqual([...categoryHostImageCrates].sort());
     const ignore = readFileSync(path.join(repoRoot, ".dockerignore"), "utf8").split(/\r?\n/u);
     for (const crate of categoryHostImageCrates) {
       const target = ignore.indexOf(crate + "/**/target");
