@@ -41,7 +41,12 @@ import type { LiveExportExecution } from "./live-export-execution";
 import type { StagedBasisReader, StagedBasisRun } from "./staged-basis";
 import type { createConnectorRetentionStore } from "./connector-retention-store";
 import {
+  parseStagedImportLiveMoveReconciliation,
+  parseStagedImportReconciliation,
   parseStagedImportTiming,
+  type StagedImportLiveMoveReconciliation,
+  type StagedImportReconciliation,
+  type StagedImportReconciliationRead,
   type StagedImportTiming,
   type StagedImportPreparation,
   type StagedImportSend,
@@ -107,6 +112,9 @@ export type OperationReservation = Readonly<{
   executorKey: string;
   pairingId?: string;
   stagedImport?: StagedImportTiming;
+  stagedReconciliation?: StagedImportReconciliation;
+  /** Present once a Move to Live was journaled; the reservation then reconciles only on Live. */
+  liveMoveReconciliation?: StagedImportLiveMoveReconciliation;
   reservedAt: string;
   leaseExpiresAt: string;
   memberOperationIds: readonly string[];
@@ -228,6 +236,7 @@ export type ConnectorExecutor = Readonly<{
     unit: OperationUnit,
     pull?: OrderPullExecution,
     liveExport?: LiveExportExecution,
+    stagedImport?: StagedImportReconciliationRead,
   ): Promise<ExecutorResult | null>;
 }>;
 
@@ -386,13 +395,33 @@ export function parseOperationReservation(value: unknown): OperationReservation 
       "memberOperationIds",
       "phase",
     ],
-    ["reportEnvelope", "reportedAt", "ackedAt", "serverAckedAt", "lastRefusal", "pairingId", "stagedImport"],
+    [
+      "reportEnvelope",
+      "reportedAt",
+      "ackedAt",
+      "serverAckedAt",
+      "lastRefusal",
+      "pairingId",
+      "stagedImport",
+      "stagedReconciliation",
+      "liveMoveReconciliation",
+    ],
   );
   if (row.schemaVersion !== 1) throw new OperationProtocolError("upgrade-required");
   if (!safeRevision(row.revision)) refuse();
   for (const key of ["connectionId", "reservationId", "executorKey"]) identifier(row[key]);
   if (Object.hasOwn(row, "pairingId")) identifier(row.pairingId);
   if (Object.hasOwn(row, "stagedImport")) parseStagedImportTiming(row.stagedImport);
+  // Reconciliation evidence exists only beside the floor timing it was journaled under.
+  if (Object.hasOwn(row, "stagedReconciliation")) {
+    if (!Object.hasOwn(row, "stagedImport")) refuse();
+    parseStagedImportReconciliation(row.stagedReconciliation);
+  }
+  // Live move evidence follows a journaled Staged bracket, never stands alone.
+  if (Object.hasOwn(row, "liveMoveReconciliation")) {
+    if (!Object.hasOwn(row, "stagedReconciliation")) refuse();
+    parseStagedImportLiveMoveReconciliation(row.liveMoveReconciliation);
+  }
   instant(row.reservedAt);
   instant(row.leaseExpiresAt);
   state(row.phase);

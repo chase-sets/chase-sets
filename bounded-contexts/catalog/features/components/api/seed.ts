@@ -30,6 +30,9 @@ const componentSeedIdentities = [
   [catalogSeedIds.components.lorcanaCardPrintIdentity, "lorcana-card-print-identity"],
   [catalogSeedIds.components.lorcanaCardProductResolution, "lorcana-card-product-resolution"],
   [catalogSeedIds.components.lorcanaSealedProductIdentity, "lorcana-sealed-product-identity"],
+  [catalogSeedIds.components.yugiohCardPrintIdentity, "yugioh-card-print-identity"],
+  [catalogSeedIds.components.yugiohCardProductResolution, "yugioh-card-product-resolution"],
+  [catalogSeedIds.components.yugiohSealedProductIdentity, "yugioh-sealed-product-identity"],
 ] as const;
 
 export const componentSeedRequirements = componentSeedIdentities.map(([id, key]) => ({
@@ -150,6 +153,7 @@ export async function seedComponents(
   Object.assign(result, await seedMagicComponents(services, dimensions, fields, { reconcileExisting: false }));
   Object.assign(result, await seedOnePieceComponents(services, dimensions, fields, { reconcileExisting: false }));
   Object.assign(result, await seedLorcanaComponents(services, dimensions, fields, { reconcileExisting: false }));
+  Object.assign(result, await seedYugiohComponents(services, dimensions, fields, { reconcileExisting: false }));
 
   return result;
 }
@@ -293,6 +297,7 @@ export async function seedOnePieceComponents(
         ["set", true],
         ["rarity", false],
         ["card-variant", false],
+        ["card-type", false],
         ["release-year", false],
       ] as const) {
         await sendSeedCommand(services.components.commandHandler, streamId, {
@@ -486,6 +491,115 @@ export async function seedLorcanaComponents(
     }
 
     result["lorcana-sealed-product-identity"] = componentId;
+  }
+
+  return result;
+}
+
+export async function seedYugiohComponents(
+  services: CatalogServices,
+  dimensions: DimensionIds,
+  fields: FieldIds,
+  options: Readonly<{ reconcileExisting?: boolean }> = { reconcileExisting: true },
+): Promise<ComponentIds> {
+  registerComponentSeedServices(services);
+  const result: ComponentIds = {};
+
+  {
+    const componentId = catalogSeedIds.components.yugiohCardPrintIdentity as ComponentId;
+    const streamId = `catalog.component-${componentId}`;
+
+    if (!(options.reconcileExisting && (await componentExists(services, componentId, "yugioh-card-print-identity")))) {
+      await sendSeedCommand(services.components.commandHandler, streamId, {
+        type: "CreateComponent",
+        componentId,
+        key: "yugioh-card-print-identity",
+        name: localizedTextMapFromEnglish("Yu-Gi-Oh! Card Print Identity"),
+        description: localizedTextMapFromEnglish("Descriptive fields for a specific printed Yu-Gi-Oh! card"),
+      });
+
+      for (const [fieldKey, required] of [
+        ["card-number", true],
+        ["card-name", true],
+        ["set", true],
+        ["rarity", false],
+        ["card-type", false],
+        ["release-year", false],
+      ] as const) {
+        await sendSeedCommand(services.components.commandHandler, streamId, {
+          type: "AddFieldRuleToComponent",
+          fieldId: fields[fieldKey],
+          required,
+        });
+      }
+
+      await sendSeedCommand(services.components.commandHandler, streamId, {
+        type: "ActivateComponent",
+      });
+    }
+
+    result["yugioh-card-print-identity"] = componentId;
+  }
+
+  {
+    const componentId = catalogSeedIds.components.yugiohCardProductResolution as ComponentId;
+    const streamId = `catalog.component-${componentId}`;
+
+    if (
+      !(options.reconcileExisting && (await componentExists(services, componentId, "yugioh-card-product-resolution")))
+    ) {
+      await sendSeedCommand(services.components.commandHandler, streamId, {
+        type: "CreateComponent",
+        componentId,
+        key: "yugioh-card-product-resolution",
+        name: localizedTextMapFromEnglish("Yu-Gi-Oh! Card Product Resolution"),
+        description: localizedTextMapFromEnglish("Product-resolution rules for raw and graded Yu-Gi-Oh! card variants"),
+      });
+
+      await addCardDimensions(services, streamId, dimensions);
+
+      await sendSeedCommand(services.components.commandHandler, streamId, {
+        type: "ActivateComponent",
+      });
+    }
+
+    result["yugioh-card-product-resolution"] = componentId;
+  }
+
+  {
+    const componentId = catalogSeedIds.components.yugiohSealedProductIdentity as ComponentId;
+    const streamId = `catalog.component-${componentId}`;
+
+    if (
+      !(options.reconcileExisting && (await componentExists(services, componentId, "yugioh-sealed-product-identity")))
+    ) {
+      await sendSeedCommand(services.components.commandHandler, streamId, {
+        type: "CreateComponent",
+        componentId,
+        key: "yugioh-sealed-product-identity",
+        name: localizedTextMapFromEnglish("Yu-Gi-Oh! Sealed Product Identity"),
+        description: localizedTextMapFromEnglish("Descriptive fields for Yu-Gi-Oh! sealed products"),
+      });
+
+      for (const [fieldKey, required] of [
+        ["set", true],
+        ["sealed-product-form", true],
+        ["pack-count", false],
+        ["release-year", false],
+      ] as const) {
+        await sendSeedCommand(services.components.commandHandler, streamId, {
+          type: "AddFieldRuleToComponent",
+          fieldId: fields[fieldKey],
+          required,
+        });
+      }
+
+      await sendSeedCommand(services.components.commandHandler, streamId, {
+        type: "ActivateComponent",
+      });
+    }
+
+    result["yugioh-sealed-product-identity"] = componentId;
   }
 
   return result;

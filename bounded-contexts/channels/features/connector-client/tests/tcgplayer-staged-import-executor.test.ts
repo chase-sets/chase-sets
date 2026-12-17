@@ -8,6 +8,7 @@ import {
   tcgplayerStagedImportRunSettlement,
 } from "../domain/tcgplayer-staged-import-executor";
 import { stagedImportSendOrigin } from "../domain/staged-import-dispatch";
+import { stagedUnconfirmed } from "../../outbound-sync/domain/staged-hold";
 import { assertConnectorRunSettlement } from "../../connector-feed/domain/run-settlement";
 import {
   bindConnectorReadbackRun,
@@ -282,6 +283,18 @@ describe("staged-import qualification gate", () => {
   });
 });
 
+/**
+ * What the single reconciliation read decides after each ambiguous stop. The stand-in stages rows only on a
+ * finalize answered with its qualified status, so an error body on that status still leaves the rows staged,
+ * which the read proves; anything earlier leaves the prior basis, which is not proof of anything.
+ */
+const reconciledAfter: Readonly<Record<string, "staged" | "unknown" | "never">> = {
+  "a lost upload response": "never",
+  "a lost finalize response": "never",
+  "a finalize body that repeats success under an escaped spelling": "staged",
+  "a finalize error body with the qualified status": "staged",
+};
+
 describe("bracketed staged import through the real coordinator", () => {
   it("stages a composed batch, proves it by readback and journals one decision", async () => {
     const f = await executorFixture(origin, provider);
@@ -346,7 +359,7 @@ describe("bracketed staged import through the real coordinator", () => {
     expect(f.binds).toHaveLength(1);
   });
 
-  it("settles the bound run as application-unknown with the Staged verdict under the production run law", async () => {
+  it("settles the bound run as Staged-applied with the Staged verdict under the production run law", async () => {
     const f = await executorFixture(origin, provider);
     f.settle.mockImplementation((unit, run, decision) => {
       f.decisions.push(decision);
@@ -360,13 +373,13 @@ describe("bracketed staged import through the real coordinator", () => {
       runId: `tcgplayer-staged-${batchDigest}`,
       expectedRunRevision: 0,
       fromState: "awaiting-verification",
-      toState: "application-unknown",
+      toState: "staged-applied",
       verificationSnapshotId: null,
       verificationSnapshotGeneration: null,
       uploadAttemptedAt: null,
       uploadFileName: null,
       importSummary: null,
-      stagedReadback: f.decisions[0]!.readback,
+      stagedReadback: (f.decisions[0] as { readback: unknown }).readback,
     });
     expect(() => assertConnectorRunSettlement(report.runSettlement)).not.toThrow();
     // Staged is not Live: no member is reported applied or published.
@@ -384,7 +397,9 @@ describe("bracketed staged import through the real coordinator", () => {
     });
     const claimed = (f.claims[0] as typeof f.claim).operations;
     expect((await f.run()).outcome).toBe("ok");
-    expect(f.decisions.map((decision) => [decision.kind, decision.readback.kind])).toEqual([["staged", "applied"]]);
+    expect(f.decisions.map((decision) => [decision.kind, "readback" in decision && decision.readback.kind])).toEqual([
+      ["staged", "applied"],
+    ]);
     const bind = f.binds[0] as { reservationId: string; stagedRun: ConnectorReadbackRunBinding };
     const binding = decodeConnectorReadbackRunBinding(bind.stagedRun);
     const { run } = await bindConnectorReadbackRun({
@@ -578,35 +593,80 @@ describe("bracketed staged import through the real coordinator", () => {
     expect(journal.reservations[0]!.stagedImport).toMatchObject({ state: "released", requestIndex: 0 });
   });
 
+  it("leaves a final read short of its proof to one reconciliation read that keeps the observed count", async () => {
+    const f = await executorFixture(origin, provider);
+    const short = () => {
+      const first = header.map((column) => provider.state.rows[0]![column]).join(",");
+      return new Response([header.join(","), first].join("\r\n"), {
+        headers: { "Content-Type": "text/csv", "X-Stand-In-Rows": "2" },
+      });
+    };
+    // Basis, prior read, three writes, the final read, then the reconciliation read.
+    f.settings.respond.set(6, short);
+    f.settings.respond.set(7, short);
+    expect((await f.run()).outcome).toBe("unknown");
+    expect(f.decisions).toEqual([]);
+    await f.restart();
+    const verdict = {
+      kind: "outcome-unknown",
+      reason: "incomplete-readback",
+      counts: { preRows: 2, postRows: 1, members: 1 },
+    };
+    expect(f.decisions).toMatchObject([{ kind: "unknown", readback: verdict }]);
+    const settled = f.reports.filter((report) => report.includes("runSettlement"));
+    expect(settled).toHaveLength(1);
+    expect(JSON.parse(settled[0]!).runSettlement).toMatchObject({
+      toState: "application-unknown",
+      stagedReadback: verdict,
+    });
+  });
+
   it.each([
-    ["a member that did not land", () => (provider.state.applyOnFinalize = false), "member-projection-mismatch"],
+    [
+      "a member that did not land",
+      () => (provider.state.applyOnFinalize = false),
+      null,
+      { kind: "outcome-unknown", reason: "member-projection-mismatch" },
+    ],
     [
       "drift on a non-member row",
       () => provider.state.beforeRead.set(3, (rows) => (rows[1]!.Title = "changed elsewhere")),
-      "non-member-drift",
+      null,
+      { kind: "outcome-unknown", reason: "non-member-drift" },
     ],
-    ["a final read without completeness evidence", null, "missing-completeness-discriminator"],
-    ["a signed-out final read", () => provider.state.readStatus.set(3, 401), "authority-unavailable"],
-  ])("keeps %s unknown and journals it once", async (_label, arrange, reason) => {
-    arrange?.();
-    const f = await executorFixture(origin, provider);
-    if (!arrange) f.settings.withholdProof.add(3);
-    await f.run();
-    expect(posts()).toHaveLength(3);
-    expect(f.decisions).toEqual([
-      expect.objectContaining({
-        kind: "unknown",
-        readback: expect.objectContaining({ kind: "outcome-unknown", reason }),
-      }),
-    ]);
-    const settled = f.reports.filter((report) => report.includes("runSettlement"));
-    expect(settled).toHaveLength(1);
-    expect(JSON.parse(settled[0]!).runSettlement).toMatchObject({ toState: "application-unknown" });
-    // Never infer rollback or replay: no further provider request on the next pass.
-    const sent = provider.state.log.length;
-    await f.restart();
-    expect(provider.state.log).toHaveLength(sent);
-  });
+    ["a final read without completeness evidence", null, 3, { kind: "applied" }],
+    ["a signed-out final read", () => provider.state.readStatus.set(3, 401), null, { kind: "applied" }],
+  ])(
+    "leaves %s to one reconciliation read and journals its decision once",
+    async (_label, arrange, withhold, verdict) => {
+      arrange?.();
+      const f = await executorFixture(origin, provider);
+      if (withhold) f.settings.withholdProof.add(withhold);
+      expect((await f.run()).outcome).toBe("unknown");
+      expect(posts()).toHaveLength(3);
+      // An unproven final read is not a decision: nothing settles until the reconciliation read.
+      expect(f.decisions).toEqual([]);
+      expect(f.reports.some((report) => report.includes("runSettlement"))).toBe(false);
+      expect(provider.state.reads).toBe(3);
+      await f.restart();
+      expect(posts()).toHaveLength(3);
+      expect(provider.state.reads).toBe(4);
+      expect(f.decisions).toEqual([
+        expect.objectContaining({
+          kind: verdict.kind === "applied" ? "staged" : "unknown",
+          readback: expect.objectContaining(verdict),
+        }),
+      ]);
+      const settled = f.reports.filter((report) => report.includes("runSettlement"));
+      expect(settled).toHaveLength(1);
+      // Never infer rollback or replay: no further provider request on later passes.
+      const sent = provider.state.log.length;
+      await f.restart();
+      await f.restart();
+      expect(provider.state.log).toHaveLength(sent);
+      expect(f.reports.filter((report) => report.includes("runSettlement"))).toHaveLength(1);
+    },
+  );
 
   it.each([
     [
@@ -708,24 +768,50 @@ describe("bracketed staged import through the real coordinator", () => {
         "POST /admin/pricing/finalizeexportcsv",
       ],
     ],
-  ])("holds %s as unknown without retrying or reading back", async (_label, arrange, expectedPosts) => {
-    arrange();
-    const f = await executorFixture(origin, provider);
-    expect((await f.run()).outcome).toBe("unknown");
-    expect(posts()).toEqual(expectedPosts);
-    // No final read: an unacknowledged hop is never resolved by reading back.
-    expect(provider.state.reads).toBe(2);
-    expect(f.decisions).toEqual([]);
-    const journal = await f.journal.read(f.input.connectionId);
-    expect(journal.members.map((member) => [member.state, member.unknownReason])).toEqual([
-      ["outcome-unknown", "unprovable-response"],
-      ["outcome-unknown", "unprovable-response"],
-    ]);
-    // After a restart the unresolved attempt still blocks any send; nothing is replayed.
-    const sent = provider.state.log.length;
-    expect((await f.restart()).outcome).toBe("unknown");
-    expect(provider.state.log).toHaveLength(sent);
-  });
+  ])(
+    "holds %s as unknown until one reconciliation read, never retrying a write",
+    async (label, arrange, expectedPosts) => {
+      arrange();
+      const f = await executorFixture(origin, provider);
+      expect((await f.run()).outcome).toBe("unknown");
+      expect(posts()).toEqual(expectedPosts);
+      // No final read: an unacknowledged hop is never resolved within its own bracket.
+      expect(provider.state.reads).toBe(2);
+      expect(f.decisions).toEqual([]);
+      const journal = await f.journal.read(f.input.connectionId);
+      expect(journal.members.map((member) => [member.state, member.unknownReason])).toEqual([
+        ["outcome-unknown", "unprovable-response"],
+        ["outcome-unknown", "unprovable-response"],
+      ]);
+      const sent = provider.state.log.length;
+      const result = await f.restart();
+      // Nothing is replayed: a restart may only read Staged once.
+      expect(posts()).toEqual(expectedPosts);
+      const expected = reconciledAfter[label] ?? "unknown";
+      if (expected === "never") {
+        // A hop whose response never completed leaves no measurable floor, so no read can follow it.
+        expect(result.outcome).toBe("unknown");
+        expect(provider.state.log).toHaveLength(sent);
+        return;
+      }
+      expect(provider.state.log.slice(sent)).toEqual([read]);
+      expect(f.decisions.map((decision) => decision.kind)).toEqual([expected]);
+      expect((f.decisions[0] as { readback: unknown }).readback).toEqual(
+        expected === "staged"
+          ? { kind: "applied", counts: { preRows: 2, postRows: 2, members: 1 } }
+          : {
+              kind: "outcome-unknown",
+              reason: "member-projection-mismatch",
+              counts: { preRows: 2, postRows: 2, members: 1 },
+            },
+      );
+      expect(result.stagedHold).toEqual(expected === "unknown" ? stagedUnconfirmed(2) : undefined);
+      // Journaled once: later passes send nothing and report nothing new.
+      await f.restart();
+      expect(provider.state.log).toHaveLength(sent + 1);
+      expect(f.reports.filter((report) => report.includes("runSettlement"))).toHaveLength(1);
+    },
+  );
 
   it("refuses a batch whose encoded upload exceeds its byte ceiling before any provider write", async () => {
     // 180,000 two-byte characters percent-encode to about 1.08 MB, over the 1 MiB upload ceiling.
@@ -1124,5 +1210,259 @@ describe("bracketed staged import through the real coordinator", () => {
     await f.run().catch(() => undefined);
     expect(posts()).toEqual([]);
     expect(provider.state.log).toEqual([read]);
+  });
+});
+
+describe("reconciling an unknown bracket with one read-only Staged read", () => {
+  const policyReads = (f: Awaited<ReturnType<typeof executorFixture>>) =>
+    f.request.mock.calls.filter(([req]) =>
+      new URL(req.url).pathname.endsWith("/tcgplayer-staged-import-dispatch-policy"),
+    ).length;
+
+  it("proves a bracket whose final read was incomplete once one later read is complete, under the production run law", async () => {
+    const f = await executorFixture(origin, provider);
+    f.settle.mockImplementation((unit, run, decision) => {
+      f.decisions.push(decision);
+      return tcgplayerStagedImportRunSettlement(unit, run, decision);
+    });
+    const starts: number[] = [];
+    f.settings.beforeSend.set(readPath, () => starts.push(f.ports.clock.monotonic()));
+    f.settings.withholdProof.add(3);
+    const claimed = (f.claims[0] as typeof f.claim).operations;
+    expect((await f.run()).outcome).toBe("unknown");
+    const result = await f.restart();
+    expect(result.outcome).toBe("ok");
+    expect(result.stagedHold).toBeUndefined();
+    // Exactly one more read and never a write; it waits a full floor interval after the final read.
+    expect(provider.state.log).toEqual([...bracket, read]);
+    expect(starts.at(-1)! - starts.at(-2)!).toBeGreaterThanOrEqual(60_000);
+    const settled = f.reports.filter((body) => body.includes("runSettlement")).map((body) => JSON.parse(body));
+    expect(settled).toHaveLength(1);
+    const { batchDigest } = (f.binds[0] as { stagedRun: { batchDigest: string } }).stagedRun;
+    expect(settled[0].runSettlement).toEqual({
+      runId: `tcgplayer-staged-${batchDigest}`,
+      expectedRunRevision: 0,
+      fromState: "awaiting-verification",
+      toState: "staged-applied",
+      verificationSnapshotId: null,
+      verificationSnapshotGeneration: null,
+      uploadAttemptedAt: null,
+      uploadFileName: null,
+      importSummary: null,
+      stagedReadback: { kind: "applied", counts: { preRows: 2, postRows: 2, members: 1 } },
+    });
+    // A proven Staged result is a recorded verdict; no member is reported applied or published.
+    expect(settled[0].outcomes.map((item: { outcome: unknown }) => item.outcome)).toEqual([
+      { kind: "outcome-unknown" },
+      { kind: "outcome-unknown" },
+    ]);
+    // The server's own binding and settlement law accept the reconciled settlement against the bound run.
+    const bind = f.binds[0] as { reservationId: string; stagedRun: ConnectorReadbackRunBinding };
+    const binding = decodeConnectorReadbackRunBinding(bind.stagedRun);
+    const { run } = await bindConnectorReadbackRun({
+      connectionId: f.input.connectionId,
+      reservationId: bind.reservationId,
+      claimant: { claimantKind: "connector", claimantId: f.settings.pairingId },
+      binding,
+      operations: claimed.map((operation) => ({
+        ...operation,
+        externalListingId: binding.members.find((member) => member.operationId === operation.operationId)!
+          .externalListingId,
+        claimedUntil: "2099-01-01T00:00:00.000Z",
+      })),
+      sequence: 1,
+      boundAt: "2026-12-16T00:00:00.000Z",
+    });
+    const settlement = { ...settled[0].runSettlement, context: null } as ClaimedReservationRunSettlement;
+    expect(() => assertChannelSyncRunSettlement(run, settlement)).not.toThrow();
+    expect(() => assertChannelSyncRunSettlement(run, { ...settlement, toState: "applied" })).toThrow();
+    const journal = await f.journal.read(f.input.connectionId);
+    expect(journal.reservations[0]!.stagedImport?.state).toBe("released");
+    expect(journal.reservations[0]!.stagedReconciliation?.read).toBe("spent");
+    // Journaled once, and nothing private retained.
+    const sent = provider.state.log.length;
+    await f.restart();
+    expect(provider.state.log).toHaveLength(sent);
+    expect(f.reports.filter((body) => body.includes("runSettlement"))).toHaveLength(1);
+    const retained = [await journalText(f), ...f.reports, JSON.stringify(f.decisions)].join("\n");
+    for (const secret of [privateSentinel, continuationSentinel, "Synthetic Product", "TCGplayer Id"])
+      expect(retained).not.toContain(secret);
+  });
+
+  it("paces a reconciliation in the same worker from its measured final read", async () => {
+    const f = await executorFixture(origin, provider);
+    const starts: number[] = [];
+    f.settings.beforeSend.set(readPath, () => starts.push(f.ports.clock.monotonic()));
+    f.settings.withholdProof.add(3);
+    const coordinator = createConnectorOperationCoordinator(f.ports);
+    expect((await coordinator.coordinate(f.input)).outcome).toBe("unknown");
+    const epoch = (await f.journal.read(f.input.connectionId)).reservations[0]!.stagedImport?.epoch;
+    expect((await coordinator.coordinate(f.input)).outcome).toBe("ok");
+    expect(f.decisions.map((decision) => decision.kind)).toEqual(["staged"]);
+    expect(provider.state.log).toEqual([...bracket, read]);
+    expect(starts.at(-1)! - starts.at(-2)!).toBeGreaterThanOrEqual(60_000);
+    expect((await f.journal.read(f.input.connectionId)).reservations[0]!.stagedImport?.epoch).toBe(epoch);
+  });
+
+  it("never reconciles while the connector is paused or unpairing", async () => {
+    const f = await executorFixture(origin, provider);
+    f.settings.withholdProof.add(3);
+    await f.run();
+    const sent = provider.state.log.length;
+    const policies = policyReads(f);
+    f.setAuthority("report-only");
+    expect((await f.restart()).outcome).toBe("unknown");
+    f.setAuthority("paired-idle");
+    await createConnectorOperationCoordinator(f.ports).coordinate({ ...f.input, reason: "unpair" });
+    // Not even the served floor policy is read for paused or unpairing work.
+    expect(provider.state.log).toHaveLength(sent);
+    expect(policyReads(f)).toBe(policies);
+    expect(f.decisions).toEqual([]);
+    expect((await f.journal.read(f.input.connectionId)).reservations[0]!.stagedReconciliation?.read).toBe("pending");
+    // Paired authority again: the one read proceeds.
+    await f.restart();
+    expect(provider.state.log.slice(sent)).toEqual([read]);
+    expect(f.decisions.map((decision) => decision.kind)).toEqual(["staged"]);
+  });
+
+  it("never sends a second read when the decision was lost after the first one", async () => {
+    const f = await executorFixture(origin, provider);
+    f.settings.withholdProof.add(3);
+    await f.run();
+    f.settle.mockImplementationOnce(() => {
+      throw new Error("decision lost before capture");
+    });
+    expect((await f.restart()).outcome).toBe("unknown");
+    expect(provider.state.reads).toBe(4);
+    const journal = await f.journal.read(f.input.connectionId);
+    expect(journal.reservations[0]!.stagedReconciliation?.read).toBe("spent");
+    expect(journal.members.every((member) => member.state === "outcome-unknown")).toBe(true);
+    const result = await f.restart();
+    // The spent read is not repeated; without its answer the bracket settles unknown, once.
+    expect(provider.state.reads).toBe(4);
+    expect(posts()).toHaveLength(3);
+    expect(f.decisions).toEqual([
+      expect.objectContaining({
+        kind: "unknown",
+        readback: {
+          kind: "outcome-unknown",
+          reason: "authority-unavailable",
+          counts: { preRows: 2, postRows: 0, members: 1 },
+        },
+      }),
+    ]);
+    expect(result.stagedHold).toEqual(stagedUnconfirmed(2));
+    await f.restart();
+    expect(provider.state.reads).toBe(4);
+    expect(f.reports.filter((body) => body.includes("runSettlement"))).toHaveLength(1);
+  });
+
+  it("journals the expected post-state before initialize, without any seller row", async () => {
+    const f = await executorFixture(origin, provider);
+    let atInitialize: ReturnType<typeof f.journal.read> | undefined;
+    f.settings.beforeSend.set("/admin/pricing/initializeexportcsv", () => {
+      atInitialize = f.journal.read(f.input.connectionId);
+    });
+    provider.state.initialize = { status: 500, body: "{}" };
+    await f.run();
+    const reservation = (await atInitialize!).reservations[0]!;
+    expect(reservation.stagedReconciliation).toEqual({
+      schemaVersion: 1,
+      batchDigest: (f.binds[0] as { stagedRun: { batchDigest: string } }).stagedRun.batchDigest,
+      uploadAttemptedAt: expect.any(String),
+      uploadFileName: expect.stringMatching(/^chase-sets-staged-[a-f0-9]{16}\.csv$/),
+      expected: expect.objectContaining({
+        preRows: 2,
+        members: 1,
+        memberKeys: [expect.stringMatching(/^[a-f0-9]{64}$/)],
+      }),
+      read: "pending",
+    });
+    const text = JSON.stringify(reservation.stagedReconciliation);
+    for (const secret of [privateSentinel, continuationSentinel, "Synthetic", "Near Mint", '"101"', "1.15"])
+      expect(text).not.toContain(secret);
+  });
+
+  it("refuses to rewrite or drop journaled reconciliation evidence in the store", async () => {
+    const f = await executorFixture(origin, provider);
+    f.settings.withholdProof.add(3);
+    await f.run();
+    const state = await f.journal.read(f.input.connectionId);
+    const reservation = state.reservations[0]!;
+    const evidence = reservation.stagedReconciliation!;
+    const { stagedReconciliation: _dropped, ...without } = reservation;
+    for (const replacement of [
+      {
+        ...reservation,
+        revision: reservation.revision + 1,
+        stagedReconciliation: { ...evidence, uploadFileName: "x.csv" },
+      },
+      {
+        ...reservation,
+        revision: reservation.revision + 1,
+        stagedReconciliation: { ...evidence, expected: { ...evidence.expected, others: "d".repeat(64) } },
+      },
+      { ...without, revision: reservation.revision + 1 },
+    ])
+      await expect(
+        f.journal.change(f.input.connectionId, state, { members: state.members, reservations: [replacement] }),
+      ).rejects.toThrow();
+    expect((await f.journal.read(f.input.connectionId)).reservations[0]!.stagedReconciliation).toEqual(evidence);
+  });
+
+  it("keeps the reconciliation pending when its read cannot fit the reservation lease", async () => {
+    const f = await executorFixture(origin, provider);
+    f.settings.withholdProof.add(3);
+    await f.run();
+    const sent = provider.state.log.length;
+    // Close to the lease end, the read and its report no longer fit: nothing is sent or spent.
+    f.advance(Date.parse(f.claim.leaseExpiresAt) - f.now() - 60_000);
+    expect((await f.restart()).outcome).toBe("unknown");
+    expect(provider.state.log).toHaveLength(sent);
+    expect(f.decisions).toEqual([]);
+    const journal = await f.journal.read(f.input.connectionId);
+    expect(journal.reservations[0]!.stagedReconciliation?.read).toBe("pending");
+    expect(journal.reservations[0]!.stagedImport?.state).toBe("completed");
+  });
+
+  it("admits only one bare qualified read through the reconciliation port", async () => {
+    const f = await executorFixture(origin, provider);
+    f.settings.withholdProof.add(3);
+    await f.run();
+    const attempts: string[] = [];
+    const hop = { maximumDurationMs: 10_000, platformReadMs: 15_000, parsingMs: 5_000, reportMs: 15_000 };
+    const outcome = (pending: Promise<Response>) =>
+      pending.then(
+        async (response) => {
+          await response.body?.cancel();
+          return "sent";
+        },
+        (error: { code?: string }) => error.code ?? "error",
+      );
+    const probe: typeof f.executor = {
+      ...f.executor,
+      async reconcileAmbiguous(_unit, _pull, _liveExport, staged) {
+        if (!staged) return null;
+        const bare = () => new Request(`${origin}${readPath}`, { redirect: "error" });
+        for (const req of [
+          new Request(`${origin}/admin/pricing/initializeexportcsv`, { method: "POST", body: "x", redirect: "error" }),
+          new Request(`${origin}/admin/pricing/finalizeexportcsv`, { redirect: "error" }),
+          new Request(`${origin}${readPath}?`, { redirect: "error" }),
+          new Request(`${origin}${readPath}`),
+          new Request(`http://127.0.0.2:1${readPath}`, { redirect: "error" }),
+        ])
+          attempts.push(await outcome(staged.read(req, hop)));
+        attempts.push(await outcome(staged.read(bare(), { ...hop, maximumDurationMs: 0 })));
+        attempts.push(await outcome(staged.read(bare(), hop)));
+        attempts.push(await outcome(staged.read(bare(), hop)));
+        return null;
+      },
+    };
+    f.ports.executors.splice(0, f.ports.executors.length, probe);
+    await f.restart();
+    const refused = "staged-import-authority-refused";
+    expect(attempts).toEqual([refused, refused, refused, refused, refused, refused, "sent", refused]);
+    expect(posts()).toHaveLength(3);
+    expect(provider.state.reads).toBe(4);
   });
 });

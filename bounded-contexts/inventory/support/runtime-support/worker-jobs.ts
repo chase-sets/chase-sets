@@ -30,7 +30,7 @@ export function createInventoryDurableJobRetentionTasks(
           findings: result.handoffs.findings.slice(0, 10),
         });
       }
-      return result.jobs + result.stagedInputs + result.ledgerRecords;
+      return result.jobs + result.stagedInputs + result.ledgerRecords + result.connectorShadows;
     });
   }
   return tasks;

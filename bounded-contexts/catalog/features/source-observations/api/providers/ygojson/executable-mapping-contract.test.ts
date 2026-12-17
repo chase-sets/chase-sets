@@ -46,7 +46,7 @@ describe("YGOJSON executable mapping contracts", () => {
       uses: expect.arrayContaining(["normalized-observation", "hash-material"]),
       redaction: "none",
     });
-    expect(ygojsonYugiohSealedProductReferenceSourceObservationMappingContract.profileVersion).toBe("2026.10.18");
+    expect(ygojsonYugiohSealedProductReferenceSourceObservationMappingContract.profileVersion).toBe("2026.12.16");
     expect(ygojsonYugiohSealedProductReferenceSourceObservationMappingContract.promotionCommandPlan.commands).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ commandName: "CreateCatalogItem" }),

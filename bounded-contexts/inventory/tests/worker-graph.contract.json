@@ -413,6 +413,68 @@
       ],
       "streamPrefixes": ["inventory."],
       "order": 1
+    },
+    {
+      "subscriptionName": "inventory.inventory-turnaround-projection",
+      "handlerKind": "projection",
+      "projectionName": "inventory-turnaround-projection",
+      "sourceContextName": "inventory",
+      "targetContextName": "inventory",
+      "subscriptionVersion": 1,
+      "checkpointKey": "inventory-turnaround-projection:inventory:v1",
+      "handlers": {
+        "inventory.item.created": "<function>",
+        "inventory.item.adjusted": "<function>",
+        "inventory.receipt.cost-corrected": "<function>",
+        "inventory.external-channel-sale.recorded": "<function>"
+      },
+      "inlineApply": false,
+      "errorPolicy": "strict-per-stream",
+      "checkpointBatchSize": 100,
+      "projectionCascadeChunkSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "eventTypes": [
+        "inventory.external-channel-sale.recorded",
+        "inventory.item.adjusted",
+        "inventory.item.created",
+        "inventory.receipt.cost-corrected"
+      ],
+      "streamPrefixes": ["inventory."],
+      "order": 11
+    },
+    {
+      "subscriptionName": "inventory.turnaround-publication-projection",
+      "handlerKind": "projection",
+      "projectionName": "inventory-turnaround-publication-projection",
+      "sourceContextName": "marketplace",
+      "targetContextName": "inventory",
+      "subscriptionVersion": 1,
+      "checkpointKey": "inventory-turnaround-publication-projection:marketplace:v1",
+      "handlers": {
+        "marketplace.listing.created": "<function>",
+        "marketplace.listing.published": "<function>",
+        "marketplace.listing.paused": "<function>",
+        "marketplace.listing.auto-unlisted": "<function>",
+        "marketplace.listing.operator-unlisted": "<function>",
+        "marketplace.listing.withdrawn": "<function>"
+      },
+      "inlineApply": false,
+      "errorPolicy": "strict-per-stream",
+      "checkpointBatchSize": 100,
+      "projectionCascadeChunkSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "eventTypes": [
+        "marketplace.listing.created",
+        "marketplace.listing.published",
+        "marketplace.listing.paused",
+        "marketplace.listing.auto-unlisted",
+        "marketplace.listing.operator-unlisted",
+        "marketplace.listing.withdrawn"
+      ],
+      "streamPrefixes": "<undefined>",
+      "order": 40
     }
   ],
   "subscriptions": [
@@ -545,6 +607,39 @@
       "projectionTransactionBudgetEscalationMs": "<undefined>",
       "projectionCascadeChunkSize": "<undefined>",
       "order": 20
+    },
+    {
+      "subscriptionName": "inventory.turnaround-publication-projection",
+      "handlerKind": "projection",
+      "sourceContextName": "marketplace",
+      "sourceContextMount": "when-mounted",
+      "projectionName": "inventory-turnaround-publication-projection",
+      "subscriptionVersion": 1,
+      "handlers": {
+        "marketplace.listing.created": "<function>",
+        "marketplace.listing.published": "<function>",
+        "marketplace.listing.paused": "<function>",
+        "marketplace.listing.auto-unlisted": "<function>",
+        "marketplace.listing.operator-unlisted": "<function>",
+        "marketplace.listing.withdrawn": "<function>"
+      },
+      "eventTypes": [
+        "marketplace.listing.created",
+        "marketplace.listing.published",
+        "marketplace.listing.paused",
+        "marketplace.listing.auto-unlisted",
+        "marketplace.listing.operator-unlisted",
+        "marketplace.listing.withdrawn"
+      ],
+      "streamPrefixes": "<undefined>",
+      "errorPolicy": "<undefined>",
+      "batchSize": "<undefined>",
+      "checkpointBatchSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "projectionTransactionBudgetEscalationMs": "<undefined>",
+      "projectionCascadeChunkSize": "<undefined>",
+      "order": 40
     }
   ]
 }

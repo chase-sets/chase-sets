@@ -15,7 +15,7 @@
 //! | `GET /account/inventory/restock-decisions?<check>` | the pending restock decisions, and what the last write did |
 //! | `POST /account/inventory/restock-decisions/{id}/restock` | restock a decision's items |
 //! | `POST /account/inventory/restock-decisions/{id}/write-off` | write them off, with a damage note |
-//! | `GET /account/cart?after_write=..` | the account's cart, or a guest's, its readiness and total |
+//! | `GET /account/cart?after_write=..`, `GET /account/cart/delivered` | buyer cart; signed-in delivered comparison |
 //! | `POST /account/cart/quantity` | a line's quantity, one step down or up |
 //! | `POST /account/cart/remove` | remove a line |
 //! | `POST /account/cart/lock` | lock a line to its preferred listing |
@@ -211,7 +211,7 @@ pub mod url {
     pub use agent_consent::AgentConsent;
     pub use agents::{AgentMandate, AgentPage, AgentRevoke, AgentWebhookDisable, Agents};
     pub use bulk_reprice::{BulkReprice, BulkRepriceCancel, BulkRepriceLive, BulkRepriceResults, BulkRepriceTemplate};
-    pub use cart::{Cart, CartCheckout, CartLock, CartQuantity, CartRemove};
+    pub use cart::{Cart, CartCheckout, CartLock, CartQuantity, CartRemove, DeliveredCart};
     pub use categories::Category;
     pub use channels::{
         ChannelConnection, ChannelManualSync, ChannelManualSyncDownload, ChannelPublication, ChannelPublications, Channels,
@@ -270,6 +270,7 @@ pub mod url {
     };
     pub use support::{SupportCase, SupportList};
     pub use team::Team;
+    pub use turnaround::Turnaround;
 
     /// The routes in no area, all public. The home page: marketplace's index route is its search
     /// route, so it is the search at `/` (with nothing asked, the landing and its shelf); an area's
@@ -1066,6 +1067,15 @@ pub mod url {
         /// not built; the page ignores them, as marketplace's does.
         #[route("/account/desk", get = crate::desk::page)]
         pub struct Desk;
+    }
+
+    /// Settlement proceeds attributed by currency, with the existing pricing quantity proxy kept
+    /// separate from cash-to-publication timing (see `turnaround`).
+    #[corten::routes(state = crate::app::Shared, area = Turnaround, caller = crate::auth::DeskSeller)]
+    pub mod turnaround {
+        #[route("/account/desk/turnaround", get = crate::turnaround::page)]
+        #[derive(Clone, Copy, Debug, Default)]
+        pub struct Turnaround;
     }
 
     /// Seller checkout (Checkout's `sell-checkout-session` and `sell-checkout-confirmation`): anyone,
@@ -1932,6 +1942,14 @@ pub mod url {
             pub after: crate::cart::AfterWrite,
         }
 
+        /// One signed-in comparison, as a cart summary patch or a complete page without script.
+        #[derive(Clone, Debug, Default)]
+        #[route("/account/cart/delivered", get = crate::cart::delivered, patches, no_store, gives(crate::chrome::CartCount))]
+        pub struct DeliveredCart {
+            #[route(query)]
+            pub comparison: crate::cart::Comparison,
+        }
+
         /// A cart line's quantity, one step down or up.
         #[route("/account/cart/quantity", post = crate::cart::quantity)]
         pub struct CartQuantity;
@@ -2128,6 +2146,7 @@ pub(super) fn app_with_middleware<M: corten::middleware::Middleware>(config: Con
                 .deadline(crate::seller_listing::DEADLINE)
         })
         .area(|area| url::desk::area(area, shared.clone()).components(views::DESK))
+        .area(|area| url::turnaround::area(area, shared.clone()).components(views::TURNAROUND))
         .area(|area| url::desk_offers::area(area, shared.clone()).components(views::SELL_LIST))
         .area(|area| url::sell_checkout::area(area, shared.clone()).components(views::SELL_CHECKOUT))
         .area(|area| url::shipping_setup::area(area, shared.clone()).components(views::SHIPPING_SETUP))

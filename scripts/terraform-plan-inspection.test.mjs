@@ -1,5 +1,5 @@
-import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -227,6 +227,61 @@ describe("DOKS staging preview-pool-only apply", () => {
     expect(() => assertStagingPreviewPoolOnly(refreshedPlan())).not.toThrow();
   });
 
+  it("accepts provider refresh timestamps without accepting other cluster drift", () => {
+    const plan = refreshedPlan();
+    const { before, after } = plan.resource_drift[0].change;
+    before.updated_at = "prior-provider-refresh";
+    after.updated_at = "current-provider-refresh";
+    expect(() => assertStagingPreviewPoolOnly(plan)).not.toThrow();
+  });
+
+  it.each([
+    ["prior output", (p) => (p.output_changes.kubeconfig.before = "confidential")],
+    ["current output", (p) => (p.output_changes.kubeconfig.after = "confidential")],
+    ["other cluster fields (name)", (p) => (p.resource_drift[0].change.before.name = "confidential")],
+    ["cluster identity", (p) => (p.resource_drift[0].change.after.id = "confidential")],
+    ["output metadata", (p) => (p.output_changes.kubeconfig.before_sensitive = false)],
+    ["configuration shape", (p) => (p.resource_drift[0].change.before.kube_config = [])],
+    ["no-op snapshot", (p) => (p.resource_changes[1].change.before = {})],
+  ])("identifies the refused %s check without provider data", (reason, mutate) => {
+    const plan = refreshedPlan();
+    mutate(plan);
+    expect(() => assertStagingPreviewPoolOnly(plan)).toThrow(
+      new Error(`Preview-pool-only plan refused cluster refresh: ${reason}.`),
+    );
+  });
+
+  it("names changed fields without disclosing drift values, map keys or unknown provider fields", () => {
+    const plan = refreshedPlan();
+    const { before, after } = plan.resource_drift[0].change;
+    before.status = "confidential";
+    after.status = "also confidential";
+    before.node_pool = [{ labels: { confidential: "secret" }, nodes: [{ id: "unchanged", updated_at: "old" }] }];
+    after.node_pool = [{ labels: {}, nodes: [{ id: "unchanged", updated_at: "new" }] }];
+    before["confidential\n::warning::"] = "secret";
+    after.another_private_key = null;
+    expect(() => assertStagingPreviewPoolOnly(plan)).toThrow(
+      new Error(
+        "Preview-pool-only plan refused cluster refresh: other cluster fields (node_pool.labels, node_pool.nodes.updated_at, status, unrecognized).",
+      ),
+    );
+  });
+
+  it.each([
+    ["missing pool", [{ nodes: [] }], null, "node_pool"],
+    ["extra node", [{ nodes: [] }], [{ nodes: [{ id: "secret" }] }], "node_pool.nodes"],
+    ["unknown node field", [{ nodes: [{}] }], [{ nodes: [{ secret: 1 }] }], "node_pool.nodes.unrecognized"],
+    ["missing versus null", [{}], [{ min_nodes: null }], "node_pool.min_nodes"],
+  ])("reports %s without naming the node or accepting drift", (_case, oldPool, newPool, label) => {
+    const plan = refreshedPlan();
+    const { before, after } = plan.resource_drift[0].change;
+    before.node_pool = oldPool;
+    after.node_pool = newPool;
+    expect(() => assertStagingPreviewPoolOnly(plan)).toThrow(
+      new Error(`Preview-pool-only plan refused cluster refresh: other cluster fields (${label}).`),
+    );
+  });
+
   it.each([
     ["missing drift", (p) => (p.resource_drift = [])],
     ["duplicate drift", (p) => p.resource_drift.push(p.resource_drift[0])],
@@ -247,6 +302,50 @@ describe("DOKS staging preview-pool-only apply", () => {
     expect(() => assertStagingPreviewPoolOnly(plan)).toThrow();
   });
 
+  it("only an exact apply confirmation can select mutations, never a diagnostic plan", () => {
+    const workflow = parse(readFileSync(resolve(".github/workflows/platform-doks-foundation.yml"), "utf8"));
+    const confirm = workflow.jobs.apply.steps.find((step) => step.id === "confirm");
+    const bash =
+      process.platform === "win32"
+        ? resolve(execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim(), "../../../bin/bash.exe")
+        : "bash";
+    const root = mkdtempSync(join(tmpdir(), "preview-confirm-"));
+    try {
+      for (const [index, [override, status, apply]] of [
+        [{}, 0, false],
+        [{ PREVIEW_POOL_ONLY: "false" }, 1, false],
+        [{ TF_VAR_environment: "production" }, 1, false],
+        [{ GITHUB_REF: "refs/heads/unreviewed" }, 1, false],
+        [{ VERSION_CHANGE: "upgrade" }, 1, false],
+        [{ CONFIRM: "apply doks foundation " }, 1, false],
+        [{ CONFIRM: "apply doks foundation" }, 0, true],
+        [{ CONFIRM: "apply doks foundation", PREVIEW_POOL_ONLY: "false" }, 0, true],
+      ].entries()) {
+        const output = `out-${index}`;
+        writeFileSync(join(root, output), "");
+        const result = spawnSync(bash, ["-c", confirm.run], {
+          cwd: root,
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            GITHUB_STEP_SUMMARY: "summary",
+            GITHUB_OUTPUT: output,
+            GITHUB_REF: "refs/heads/main",
+            TF_VAR_environment: "staging",
+            VERSION_CHANGE: "none",
+            PREVIEW_POOL_ONLY: "true",
+            CONFIRM: "plan staging preview",
+            ...override,
+          },
+        });
+        expect(result.status, result.stderr).toBe(status);
+        expect(readFileSync(join(root, output), "utf8").trim()).toBe(apply ? "apply=true" : "");
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("requires the pool-only check on the saved plan before apply and leaves the normal mode as default", () => {
     const workflow = parse(readFileSync(resolve(".github/workflows/platform-doks-foundation.yml"), "utf8"));
     const input = workflow.on.workflow_dispatch.inputs.preview_pool_only;
@@ -254,6 +353,11 @@ describe("DOKS staging preview-pool-only apply", () => {
     const confirm = steps.find((step) => step.name === "Confirm DOKS foundation apply");
     const inspect = steps.find((step) => step.name === "Inspect Terraform plan DOKS");
     const apply = steps.find((step) => step.name === "Terraform apply DOKS");
+    const verify = steps.find((step) => step.name === "Verify DOKS cluster and nodes");
+    expect(confirm.id).toBe("confirm");
+    expect(apply.if).toBe("steps.confirm.outputs.apply == 'true'");
+    expect(verify.if).toBe(apply.if);
+    expect(confirm.run).toContain('"$CONFIRM" == "plan staging preview"');
     expect(input).toMatchObject({ type: "boolean", required: false, default: false });
     expect(confirm.run).toContain('"$CONFIRM" != "apply doks foundation"');
     expect(confirm.env).toEqual({
@@ -484,6 +588,194 @@ describe("Platform Deploy PostgreSQL major unchanged guard", () => {
     );
     expect(apply["working-directory"]).toBe(plan["working-directory"]);
     expect(/^terraform apply -auto-approve tfplan(?: |$)/m.test(apply.run)).toBe(true);
+  });
+});
+
+describe("Staging PostgreSQL capacity", () => {
+  const steps = parse(readFileSync(".github/workflows/platform-production.yml", "utf8")).jobs["deploy-staging"].steps;
+  const plan = steps.find((step) => step.id === "terraform_plan").run;
+  const apply = steps.find((step) => step.name === "Terraform apply").run;
+  const before = {
+    ...existingPostgres,
+    name: "chase-sets-staging-postgres",
+    engine: "pg",
+    region: "nyc3",
+    node_count: 1,
+    size: "db-s-2vcpu-4gb",
+    storage_size_mib: "61440",
+    tags: ["staging"],
+  };
+  const after = { ...before, size: "db-s-4vcpu-8gb", storage_size_mib: "143360" };
+  const resize = postgresChange({ actions: ["update"], before, after });
+  const storageRepair = postgresChange({
+    actions: ["update"],
+    before: { ...before, size: "db-s-4vcpu-8gb" },
+    after,
+  });
+  const filter = plan.match(/if ! jq -e '([^']+)' artifacts\/terraform-plans\/staging-tfplan.json/)?.[1];
+  const planRead = apply.match(/jq -e --arg id "\$cluster_id" '([^']+)'/)?.[1];
+  const providerRead = apply.match(/jq -r --arg id "\$cluster_id" '([^']+)'/)?.[1];
+  const accepts = (program, data) => {
+    const result = spawnSync("jq", ["-e", "--arg", "id", before.id, program], {
+      encoding: "utf8",
+      input: JSON.stringify(data),
+    });
+    expect(result.stderr).toBe("");
+    expect([0, 1]).toContain(result.status);
+    return result.status === 0;
+  };
+
+  it("admits only the reviewed in-place size transition or a converged cluster", () => {
+    expect(filter).toBeTruthy();
+    expect(plan.indexOf(filter)).toBeGreaterThan(plan.indexOf("assert-postgres-major-unchanged"));
+    expect(accepts(filter, savedPlan(resize))).toBe(true);
+    expect(accepts(filter, savedPlan(resize, resourceChange("data.other", ["read"])))).toBe(true);
+    expect(accepts(filter, savedPlan(storageRepair))).toBe(true);
+    expect(accepts(filter, savedPlan(postgresChange({ before: after, after })))).toBe(true);
+    for (const rejected of [
+      savedPlan(),
+      savedPlan(resize, resize),
+      savedPlan({ ...resize, previous_address: "old" }),
+      savedPlan({ ...resize, deposed: "old" }),
+      savedPlan({ ...resize, change: { ...resize.change, importing: {} } }),
+      savedPlan(resize, resourceChange("digitalocean_record.other", ["update"])),
+      { ...savedPlan(resize), complete: false },
+      { ...savedPlan(resize), errored: true },
+      savedPlan(
+        postgresChange({ actions: ["update"], before: { ...before, id: null }, after: { ...after, id: null } }),
+      ),
+      savedPlan(postgresChange({ before: after, after: { ...after, tags: [] } })),
+      savedPlan(postgresChange({ actions: ["update"], before, after: { ...after, project_id: "different" } })),
+      savedPlan(
+        postgresChange({
+          actions: ["update"],
+          before: { ...before, size: "db-s-4vcpu-8gb" },
+          after: { ...after, storage_size_mib: 61440 },
+        }),
+      ),
+      savedPlan(
+        postgresChange({
+          actions: ["update"],
+          before: { ...before, size: "db-s-4vcpu-8gb", storage_size_mib: 200000 },
+          after,
+        }),
+      ),
+      savedPlan(postgresChange({ actions: ["delete", "create"], before, after })),
+      savedPlan(postgresChange({ actions: ["update"], before: after, after: before })),
+      ...[
+        { node_count: 2 },
+        { name: "production" },
+        { id: "other" },
+        { storage_size_mib: "100000" },
+        { region: "other" },
+        { tags: [] },
+        { version: "16" },
+      ].map((delta) => savedPlan(postgresChange({ actions: ["update"], before, after: { ...after, ...delta } }))),
+    ])
+      expect(accepts(filter, rejected)).toBe(false);
+  });
+
+  it.each(["success", "apply", "output", "invalid-id", "read", "shape", "stale"])(
+    "runs the staging apply shell with a stubbed %s path",
+    (scenario) => {
+      const bash =
+        process.platform === "win32"
+          ? resolve(execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim(), "../../../bin/bash.exe")
+          : "bash";
+      const dir = mkdtempSync(join(tmpdir(), "synthetic-staging-capacity-"));
+      try {
+        mkdirSync(join(dir, "artifacts/terraform-plans"), { recursive: true });
+        writeFileSync(join(dir, "artifacts/terraform-plans/staging-tfplan.json"), JSON.stringify(savedPlan(resize)));
+        const stubs = `
+        export GITHUB_WORKSPACE="$PWD"
+        terraform() {
+          if [[ $1 == apply ]]; then [[ $SCENARIO != apply ]]; return; fi
+          [[ "$*" == "output -raw postgres_cluster_id" ]] || return 2
+          if [[ $SCENARIO == invalid-id ]]; then echo invalid; else echo "$EXPECTED_ID"; fi
+          [[ $SCENARIO != output ]]
+        }
+        doctl() {
+          [[ "$*" == "databases get $EXPECTED_ID --output json" ]] || return 2
+          echo called > provider-called
+          echo "$LIVE"
+          [[ $SCENARIO != read ]]
+        }
+      `;
+        const live =
+          scenario === "shape"
+            ? {}
+            : {
+                ...after,
+                num_nodes: 1,
+                status: "online",
+                storage_size_mib: scenario === "stale" ? 61440 : 143360,
+              };
+        const result = spawnSync(bash, ["-c", stubs + apply], {
+          cwd: dir,
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            SCENARIO: scenario,
+            EXPECTED_ID: before.id,
+            LIVE: scenario === "shape" ? "{}" : JSON.stringify([live]),
+          },
+        });
+        expect(result.status, result.stderr).toBe(scenario === "success" ? 0 : 1);
+        expect(existsSync(join(dir, "provider-called"))).toBe(["success", "read", "shape", "stale"].includes(scenario));
+        expect(result.stdout + result.stderr).not.toContain(before.id);
+        const expectedReason = {
+          "invalid-id": "terraform-output",
+          read: "provider-read",
+          shape: "provider-shape",
+          stale: "storage",
+        }[scenario];
+        if (expectedReason) {
+          expect(result.stderr).toContain(`reason=${expectedReason}`);
+        }
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it("requires the same online PostgreSQL 18 instance with the confirmed tier and disk after apply", () => {
+    expect(apply.indexOf("terraform output -raw postgres_cluster_id")).toBeGreaterThan(
+      apply.indexOf("terraform apply"),
+    );
+    expect(planRead).toBeTruthy();
+    expect(providerRead).toBeTruthy();
+    expect(apply).toContain('capacity_reason="ok"');
+    expect(apply).toContain("reason=${capacity_reason}");
+    expect(apply).toContain('doctl databases get "$cluster_id" --output json');
+    expect(accepts(planRead, savedPlan(resize))).toBe(true);
+    expect(accepts(planRead, savedPlan(postgresChange({ before: { ...before, id: "other" } })))).toBe(false);
+    const live = { ...after, num_nodes: 1, status: "online", storage_size_mib: 143360 };
+    const classify = (data) => {
+      const result = spawnSync("jq", ["-r", "--arg", "id", before.id, providerRead], {
+        encoding: "utf8",
+        input: JSON.stringify(data),
+      });
+      expect(result.stderr).toBe("");
+      expect(result.status).toBe(0);
+      return result.stdout.trim();
+    };
+    expect(classify([live])).toBe("ok");
+    for (const data of [
+      [],
+      [live, live],
+      ...[
+        { id: "other" },
+        { name: "production" },
+        { size: before.size },
+        { num_nodes: 2 },
+        { version: "16" },
+        { status: "resizing" },
+        { storage_size_mib: 61440 },
+        { storage_size_mib: "143360" },
+      ].map((delta) => [{ ...live, ...delta }]),
+    ]) {
+      expect(classify(data)).not.toBe("ok");
+    }
   });
 });
 

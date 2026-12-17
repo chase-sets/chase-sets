@@ -79,10 +79,19 @@ async function shown(page) {
   });
   check(answer.ok(), `the API reads the collector's cart (${answer.status()})`);
   const cart = await answer.json();
+  const comparing = cart.readiness.declined.status === "ready" && !cart.readiness.declined.optimization.available;
+  const quoteReads = [];
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/account/cart/delivered") quoteReads.push(request.method());
+  });
   const response = await page.goto(cartUrl);
   check(response?.status() === 200, `the page answers (${response?.status()})`);
   await page.waitForFunction(() => /** @type {any} */ (window).__hydratedAt > 0);
   check((await page.locator("h1").textContent()) === "Your cart", "the page renders in the shell");
+  if (comparing) {
+    await page.locator(".cart-item__quote").waitFor();
+    check(quoteReads.join() === "GET", "a single comparison follows the cart");
+  }
   const { lines, total } = await shown(page);
   check(cart.items.length > 0, `the collector's cart has lines (${cart.items.length})`);
   check(
@@ -115,7 +124,7 @@ async function shown(page) {
   }
   check(total === money(cart.readiness.estimatedSubtotal), `the item subtotal matches the API (${total})`);
   check(
-    (await page.locator("main").innerText()).includes("Estimated item subtotal"),
+    (await page.locator("main").innerText()).includes(comparing ? "Item subtotal" : "Estimated item subtotal"),
     "shipping is not included in the item subtotal",
   );
   const offers = page.locator(".cart-item__savings summary");
@@ -140,17 +149,32 @@ async function shown(page) {
       })),
     );
     const optimization = cart.readiness.declined.optimization;
+    const switchSeller = forms.find((f) => f.label === "Switch seller and check out");
     const checkOut = forms.find((f) => f.label === "Check out");
     check(
       checkOut?.action === `${base}/account/cart/checkout` && checkOut.method === "post",
       "Check out posts to the pilot",
     );
     check(
-      optimization.available
-        ? checkOut?.fields.offer === "declined" && checkOut.fields.line === optimization.proposedLineId
-        : checkOut?.fields.offer === "",
+      switchSeller
+        ? checkOut?.fields.offer === "declined" &&
+            checkOut.fields.line === switchSeller.fields.line &&
+            checkOut.fields.listing === switchSeller.fields.listing &&
+            Boolean(checkOut.fields.snapshot)
+        : optimization.available
+          ? checkOut?.fields.offer === "declined" && checkOut.fields.line === optimization.proposedLineId
+          : checkOut?.fields.offer === "",
       `with the declined offer, as the API read it (${checkOut?.fields.offer})`,
     );
+    if (switchSeller) {
+      check(
+        switchSeller.fields.offer === "accepted" &&
+          Boolean(switchSeller.fields.snapshot) &&
+          switchSeller.fields.snapshot !== checkOut?.fields.snapshot &&
+          (await page.locator(".cart-item__quote").innerText()).includes("With the switch"),
+        "the comparison offers two distinct delivered snapshots",
+      );
+    }
     const lower = forms.find((f) => f.label === "Use lower price");
     if (cart.readiness.accepted && optimization.available) {
       check(

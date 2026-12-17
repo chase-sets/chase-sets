@@ -1227,6 +1227,8 @@ describe("declared-api-db-test-support", () => {
   const specifier = "@chase-sets/neutral-package/test-support";
   const witness = "deployables/platform-api/__tests__/connector-mount-gate-isolation.db.test.ts";
   const nested = "deployables/platform-api/__tests__/neutral/nested/neutral.db.test.ts";
+  const seedHarnessEntry = "deployables/marketplace-seed-testing/index.ts";
+  const seedHarnessTest = "deployables/marketplace-seed-testing/tests/neutral/nested/neutral.test.ts";
   const mapping = "./features/neutral-slice/tests/neutral.ts";
 
   function declaredTarget() {
@@ -1301,13 +1303,16 @@ describe("declared-api-db-test-support", () => {
     return violations;
   }
 
-  it.each([witness, nested])("admits %s by declaration, not context directory name", async (file) => {
-    const target = declaredTarget();
-    expect(hasValidTestSupportDeclaration(target)).toBe(true);
-    expect(check(file, target)).toBe(true);
-    expect(check(file.replaceAll("/", "\\"), target)).toBe(true);
-    expect(await discover(file, target)).toEqual([]);
-  });
+  it.each([witness, nested, seedHarnessEntry, seedHarnessTest])(
+    "admits %s by declaration, not context directory name",
+    async (file) => {
+      const target = declaredTarget();
+      expect(hasValidTestSupportDeclaration(target)).toBe(true);
+      expect(check(file, target)).toBe(true);
+      expect(check(file.replaceAll("/", "\\"), target)).toBe(true);
+      expect(await discover(file, target)).toEqual([]);
+    },
+  );
 
   const deniedConsumers = [
     "deployables/platform-api/src/neutral.ts",
@@ -1318,6 +1323,13 @@ describe("declared-api-db-test-support", () => {
     "deployables/platform-api/__tests__/neutral.db.test.js",
     "deployables/platform-api/__tests__/neutral.ts",
     "deployables/platform-api/neutral.db.test.ts",
+    "deployables/marketplace-seed-testing/neutral.ts",
+    "deployables/marketplace-seed-testing/src/neutral.ts",
+    "deployables/marketplace-seed-testing/tests/neutral.ts",
+    "deployables/marketplace-seed-testing/tests/neutral.spec.ts",
+    "deployables/marketplace-seed-testing/tests/neutral.test.tsx",
+    "deployables/marketplace-seed-testing/index.test.ts",
+    "deployables/marketplace-seed-testing-sibling/index.ts",
     ...[
       "platform-worker",
       "admin-web",
@@ -1352,6 +1364,9 @@ describe("declared-api-db-test-support", () => {
     "prefix/deployables/platform-api/__tests__/neutral.db.test.ts",
     "C:/deployables/platform-api/__tests__/neutral.db.test.ts",
     "deployables/platform-api/__tests__/C:/neutral.db.test.ts",
+    "deployables/marketplace-seed-testing/tests/../index.ts",
+    "deployables/marketplace-seed-testing/tests/./neutral.test.ts",
+    "prefix/deployables/marketplace-seed-testing/index.ts",
     `${witness}/`,
     `${witness}?query`,
     `${witness}#fragment`,

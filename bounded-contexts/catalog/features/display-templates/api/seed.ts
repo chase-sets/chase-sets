@@ -99,6 +99,24 @@ const displayTemplateSeedDefinitions = [
     titleTemplate: "{item.title}",
     subtitleTemplate: "{reference.set.name} {field.sealed-product-form}",
   },
+  {
+    displayTemplateId: catalogSeedIds.displayTemplates.yugiohCardPrintDefault,
+    key: "yugioh-card-print-default",
+    name: "Yu-Gi-Oh! card print",
+    target: { kind: "blueprint" as const, id: catalogSeedIds.blueprints.yugiohCardPrint },
+    priority: 10,
+    titleTemplate: "{field.card-name} {field.card-number}",
+    subtitleTemplate: "{reference.set.name}[ {field.rarity}]",
+  },
+  {
+    displayTemplateId: catalogSeedIds.displayTemplates.yugiohSealedProduct,
+    key: "yugioh-sealed-product",
+    name: "Yu-Gi-Oh! sealed product",
+    target: { kind: "blueprint" as const, id: catalogSeedIds.blueprints.yugiohSealedProduct },
+    priority: 10,
+    titleTemplate: "{item.title}",
+    subtitleTemplate: "{reference.set.name} {field.sealed-product-form}",
+  },
 ] as const;
 
 export async function seedDisplayTemplates(services: CatalogServices): Promise<void> {

@@ -209,71 +209,94 @@ export function decodeTcgplayerStagedImportReadback(
   throw new TcgplayerStagedImportReadbackError("invalid-record");
 }
 
-function parseCsv(input: string): string[][] {
-  const records: string[][] = [];
+class ExportOverflow extends Error {}
+
+function invalid(): never {
+  throw new TcgplayerStagedImportReadbackError("invalid-record");
+}
+
+// A transport chunk is not a CSV record or an independent inventory snapshot.
+// Keep one lexer, header and ID set for the entire response, including the last byte.
+function stagedCsv(maxRows: number, expected: readonly string[] | undefined, retain: boolean) {
+  const rows: TcgplayerStagedImportReadbackRow[] = [];
+  const ids = new Set<string>();
+  let header: string[] | undefined;
+  let idIndex = -1;
   let record: string[] = [];
+  let recordLength = 0;
   let field = "";
-  let quoted = false;
-  let afterQuote = false;
-  let saw = false;
-  const pushRecord = () => {
-    if (saw || record.length > 0 || field.length > 0) records.push([...record, field]);
-    record = [];
-    field = "";
-    saw = false;
-  };
-  for (let index = 0; index < input.length; index += 1) {
-    const character = input[index]!;
-    if (quoted) {
-      if (character === '"') {
-        if (input[index + 1] === '"') {
-          field += '"';
-          index += 1;
-        } else {
-          quoted = false;
-          afterQuote = true;
-        }
-      } else field += character;
-      saw = true;
-      continue;
-    }
-    if (afterQuote) {
-      if (character === ",") {
-        record.push(field);
-        field = "";
-        afterQuote = false;
-        continue;
-      }
-      if (character === "\r" || character === "\n") {
-        afterQuote = false;
-        if (character === "\r" && input[index + 1] === "\n") index += 1;
-        pushRecord();
-        continue;
-      }
-      throw new TcgplayerStagedImportReadbackError("invalid-record");
-    }
-    if (character === '"') {
-      if (field.length !== 0) throw new TcgplayerStagedImportReadbackError("invalid-record");
-      quoted = true;
-      saw = true;
-    } else if (character === ",") {
-      record.push(field);
-      field = "";
-      saw = true;
-    } else if (character === "\r" || character === "\n") {
-      if (character === "\r" && input[index + 1] === "\n") index += 1;
-      pushRecord();
-    } else {
-      field += character;
-      saw = true;
-    }
-  }
-  if (quoted) throw new TcgplayerStagedImportReadbackError("invalid-record");
-  if (afterQuote || saw || record.length > 0 || field.length > 0) {
+  let state: "start" | "plain" | "quoted" | "closing" = "start";
+  const pushField = () => {
+    if (record.length >= 64) invalid();
     record.push(field);
-    records.push(record);
-  }
-  return records;
+    field = "";
+    state = "start";
+  };
+  const pushRecord = () => {
+    recordLength = 0;
+    if (state === "start" && !record.length) return;
+    pushField();
+    const fields = record;
+    record = [];
+    if (!header) {
+      if (fields.some((name) => !name) || new Set(fields).size !== fields.length) invalid();
+      if (expected && (expected.length !== fields.length || fields.some((name, i) => name !== expected[i]))) invalid();
+      idIndex = fields.indexOf("TCGplayer Id");
+      if (idIndex < 0) invalid();
+      header = fields;
+      return;
+    }
+    if (ids.size >= maxRows) throw new ExportOverflow();
+    if (fields.length !== header.length) invalid();
+    const id = idOf(fields[idIndex]);
+    if (!id || (!retain && id.length > 64) || ids.has(id)) invalid();
+    ids.add(id);
+    if (!retain) return;
+    const sellerColumns: Record<string, string> = {};
+    const market: Record<string, string> = {};
+    for (const [i, key] of header.entries()) {
+      if (marketColumns.has(key)) market[key] = fields[i]!;
+      else sellerColumns[key] = fields[i]!;
+    }
+    rows.push({ id, sellerColumns: Object.freeze(sellerColumns), marketColumns: Object.freeze(market) });
+  };
+  return {
+    write(text: string) {
+      for (const character of text) {
+        if (state === "quoted") {
+          if (character === '"') state = "closing";
+          else field += character;
+        } else if (character === ",") pushField();
+        else if (character === "\r" || character === "\n") {
+          pushRecord();
+          continue;
+        } else if (character === '"') {
+          if (state === "plain") invalid();
+          if (state === "closing") field += '"';
+          state = "quoted";
+        } else {
+          if (state === "closing") invalid();
+          field += character;
+          state = "plain";
+        }
+        // The diagnostic has a larger byte envelope but never needs a whole export in memory.
+        if (!retain && ++recordLength > 65_536) throw new ExportOverflow();
+      }
+    },
+    finish() {
+      if (state === "quoted") invalid();
+      pushRecord();
+      return { header, count: ids.size, rows };
+    },
+  };
+}
+
+function parsed(rows: TcgplayerStagedImportReadbackRow[]): TcgplayerStagedImportReadback {
+  if (!rows.length) return Object.freeze({ rows: [], completeness: { kind: "incomplete", reason: "missing" } });
+  return Object.freeze({ rows: Object.freeze(rows), completeness: null });
+}
+function overflow(): TcgplayerStagedImportReadback {
+  return Object.freeze({ rows: [], completeness: { kind: "overflow" } });
 }
 
 /** Parse RFC 4180 CSV; the completeness discriminator stays caller-supplied. */
@@ -282,32 +305,77 @@ export function parseTcgplayerStagedImportReadback(
   limits: Readonly<{ maxBytes?: number; maxRows?: number; expectedHeader?: readonly string[] }> = {},
 ): TcgplayerStagedImportReadback {
   const maxBytes = limits.maxBytes ?? tcgplayerStagedImportReadbackLimits.maxBytes;
-  if (new TextEncoder().encode(input).byteLength > maxBytes)
-    return Object.freeze({ rows: [], completeness: { kind: "overflow" } });
-  const records = parseCsv(input);
-  if (records.length < 2) return Object.freeze({ rows: [], completeness: { kind: "incomplete", reason: "missing" } });
-  const header = records[0]!;
-  const expected = limits.expectedHeader;
-  if (expected && (header.length !== expected.length || header.some((column, index) => column !== expected[index])))
-    throw new TcgplayerStagedImportReadbackError("invalid-record");
-  if (header.length === 0 || header.some((column) => column.length === 0) || new Set(header).size !== header.length)
-    throw new TcgplayerStagedImportReadbackError("invalid-record");
-  const positions = new Map(header.map((key, index) => [key, index]));
-  if (!positions.has("TCGplayer Id")) throw new TcgplayerStagedImportReadbackError("invalid-record");
-  const rows = records.slice(1).map((fields) => {
-    if (fields.length !== header.length) throw new TcgplayerStagedImportReadbackError("invalid-record");
-    const id = fields[positions.get("TCGplayer Id")!]!;
-    if (!idOf(id)) throw new TcgplayerStagedImportReadbackError("invalid-record");
-    const sellerColumns: Record<string, string> = {};
-    const marketColumnsOut: Record<string, string> = {};
-    for (const [key, index] of positions) {
-      const value = fields[index]!;
-      if (marketColumns.has(key)) marketColumnsOut[key] = value;
-      else sellerColumns[key] = value;
+  if (new TextEncoder().encode(input).byteLength > maxBytes) return overflow();
+  const scanner = stagedCsv(limits.maxRows ?? tcgplayerStagedImportReadbackLimits.maxRows, limits.expectedHeader, true);
+  try {
+    scanner.write(input);
+    return parsed(scanner.finish().rows);
+  } catch (error) {
+    if (error instanceof ExportOverflow) return overflow();
+    throw error;
+  }
+}
+
+async function scanExport(
+  response: Response,
+  limits: { maxRows: number; maxBytes: number },
+  expected?: readonly string[],
+) {
+  const reader = response.body?.getReader();
+  if (!reader) invalid();
+  try {
+    const length = response.headers.get("content-length");
+    if (
+      response.status !== 200 ||
+      response.redirected ||
+      response.headers.has("content-range") ||
+      response.headers.has("link") ||
+      (length !== null && !/^\d+$/.test(length))
+    )
+      invalid();
+    if (Number(length) > limits.maxBytes) throw new ExportOverflow();
+    const scanner = stagedCsv(limits.maxRows, expected, !!expected);
+    const decoder = new TextDecoder("utf-8", { fatal: true });
+    let bytes = 0;
+    for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+      try {
+        bytes += chunk.value.byteLength;
+        if (bytes > limits.maxBytes) throw new ExportOverflow();
+        // Do not rely on fetch delivering small chunks.
+        for (let i = 0; i < chunk.value.length; i += 16_384) {
+          scanner.write(decoder.decode(chunk.value.subarray(i, i + 16_384), { stream: true }));
+        }
+      } finally {
+        chunk.value.fill(0);
+      }
     }
-    return { id, sellerColumns, marketColumns: marketColumnsOut };
-  });
-  return decodeTcgplayerStagedImportReadback({ rows, completeness: null }, { maxRows: limits.maxRows });
+    scanner.write(decoder.decode());
+    // Fetch exposes decoded bytes. A compressed representation's length is not comparable.
+    const encoding = response.headers.get("content-encoding")?.toLowerCase();
+    if (length !== null && (!encoding || encoding === "identity") && bytes !== Number(length)) invalid();
+    return { ...scanner.finish(), bytes };
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+}
+
+export async function readStagedExport(
+  response: Response,
+  expectedHeader: readonly string[],
+): Promise<TcgplayerStagedImportReadback> {
+  try {
+    return parsed((await scanExport(response, tcgplayerStagedImportReadbackLimits, expectedHeader)).rows);
+  } catch (error) {
+    if (error instanceof ExportOverflow) return overflow();
+    throw error;
+  }
+}
+
+/** Measurement only. The manual ingest envelope does not authorize an automatic readback. */
+export async function stagedExportShape(response: Response) {
+  const { header, count, bytes } = await scanExport(response, { maxRows: 100_000, maxBytes: 32 * 1024 * 1024 });
+  if (!header || !count) invalid();
+  return { rows: count, bytes, header: header.map((name) => (composedRowColumns.has(name) ? name : "unlisted")) };
 }
 
 function count(pre: TcgplayerStagedImportReadback, post: TcgplayerStagedImportReadback, members: readonly unknown[]) {
@@ -495,5 +563,138 @@ export function deriveTcgplayerStagedImportReadbackVerdict(
     if (!after || !sellerEqual(before.sellerColumns, after.sellerColumns))
       return { kind: "outcome-unknown", reason: "non-member-drift", counts };
   }
+  return { kind: "applied", counts };
+}
+
+/**
+ * The exact Staged state a completed bracket must leave, kept as digests so a later read can prove it
+ * without retaining any seller row. Members are named by a hash of their row id; every digest covers
+ * seller columns only, so provider-computed market columns may move between reads.
+ * Issue: https://github.com/chase-sets/chase-sets/issues/12624
+ */
+export type TcgplayerStagedImportExpectedState = Readonly<{
+  preRows: number;
+  members: number;
+  memberKeys: readonly string[];
+  ids: string;
+  expectedMembers: string;
+  priorMembers: string;
+  others: string;
+}>;
+
+const hexDigest = /^[a-f0-9]{64}$/;
+
+async function sha256(text: string): Promise<string> {
+  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+const memberKey = (id: string) => sha256(`tcgplayer-staged-member:${id}`);
+
+function stateDigest(rows: readonly (readonly [string, Readonly<Record<string, string>>])[]): Promise<string> {
+  const sorted = [...rows].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return sha256(JSON.stringify(sorted.map(([id, columns]) => [id, Object.entries(columns).sort(byKey)])));
+}
+
+function byKey(a: readonly [string, string], b: readonly [string, string]) {
+  return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0;
+}
+
+/**
+ * Digests of the post-state the bracket expects, computed from the confirmed prior read before the
+ * first write. Null unless the prior read would let the bracket proceed.
+ */
+export async function deriveTcgplayerStagedImportExpectedState(
+  pre: TcgplayerStagedImportReadback,
+  members: readonly unknown[],
+): Promise<TcgplayerStagedImportExpectedState | null> {
+  if (preflightTcgplayerStagedImport(pre, members).kind !== "proceed") return null;
+  const decoded = decodeMembers(members)!;
+  const rows = new Map(pre.rows.map((row) => [row.id, row]));
+  const memberIds = new Set(decoded.map((member) => idOf(member.externalKey)!));
+  const expected = decoded.map((member) => {
+    const id = idOf(member.externalKey)!;
+    return [id, expectedMemberRow(rows.get(id)!, member)] as const;
+  });
+  return {
+    preRows: pre.rows.length,
+    members: decoded.length,
+    memberKeys: (await Promise.all([...memberIds].map(memberKey))).sort(),
+    ids: await sha256(JSON.stringify(pre.rows.map((row) => row.id).sort())),
+    expectedMembers: await stateDigest(expected),
+    priorMembers: await stateDigest([...memberIds].map((id) => [id, rows.get(id)!.sellerColumns] as const)),
+    others: await stateDigest(
+      pre.rows.filter((row) => !memberIds.has(row.id)).map((row) => [row.id, row.sellerColumns] as const),
+    ),
+  };
+}
+
+/** Whether a journaled expected state is well formed; anything else cannot prove a bracket. */
+export function isTcgplayerStagedImportExpectedState(value: unknown): value is TcgplayerStagedImportExpectedState {
+  if (!isRecord(value) || Object.getPrototypeOf(value) !== Object.prototype) return false;
+  if (
+    !exactKeys(value, ["preRows", "members", "memberKeys", "ids", "expectedMembers", "priorMembers", "others"]) ||
+    !Number.isSafeInteger(value.preRows) ||
+    Number(value.preRows) < 1 ||
+    Number(value.preRows) > tcgplayerStagedImportReadbackLimits.maxRows ||
+    !Number.isSafeInteger(value.members) ||
+    Number(value.members) < 1 ||
+    Number(value.members) > 500 ||
+    Number(value.members) > Number(value.preRows) ||
+    !Array.isArray(value.memberKeys) ||
+    value.memberKeys.length !== value.members ||
+    !value.memberKeys.every(
+      (key, index, keys) => typeof key === "string" && hexDigest.test(key) && (!index || keys[index - 1] < key),
+    )
+  )
+    return false;
+  return (["ids", "expectedMembers", "priorMembers", "others"] as const).every(
+    (key) => typeof value[key] === "string" && hexDigest.test(value[key]),
+  );
+}
+
+/**
+ * The verdict of one reconciliation read against the journaled expected state. Only a complete read
+ * whose ids, members and non-members all equal the expected post-state is applied. A read that still
+ * shows the prior basis is not proof of a rollback: it stays unknown like any other mismatch.
+ */
+export async function deriveTcgplayerStagedImportReconciliationVerdict(
+  input: Readonly<{
+    expected: TcgplayerStagedImportExpectedState;
+    post: TcgplayerStagedImportReadback;
+    authority: TcgplayerStagedImportReadbackAuthority;
+  }>,
+): Promise<TcgplayerStagedImportReadbackVerdict> {
+  const { expected, post } = input;
+  const counts = { preRows: expected.preRows, postRows: post.rows.length, members: expected.members };
+  const state = complete(post);
+  if (state === "missing") return { kind: "outcome-unknown", reason: "missing-completeness-discriminator", counts };
+  if (state === "overflow") return { kind: "outcome-unknown", reason: "overflow-readback", counts };
+  if (state === "incomplete") return { kind: "outcome-unknown", reason: "incomplete-readback", counts };
+  if (
+    input.authority.origin !== "worker" ||
+    input.authority.method !== "GET" ||
+    input.authority.path !== "/Admin/Pricing/DownloadStagedInventoryExportCSV" ||
+    input.authority.status !== 200 ||
+    !input.authority.contentType.toLowerCase().startsWith("text/csv")
+  )
+    return { kind: "outcome-unknown", reason: "authority-unavailable", counts };
+  if ((await sha256(JSON.stringify(post.rows.map((row) => row.id).sort()))) !== expected.ids)
+    return { kind: "outcome-unknown", reason: "id-set-changed", counts };
+  const keys = new Set(expected.memberKeys);
+  const memberRows: (readonly [string, Readonly<Record<string, string>>])[] = [];
+  const otherRows: (readonly [string, Readonly<Record<string, string>>])[] = [];
+  for (const row of post.rows)
+    (keys.has(await memberKey(row.id)) ? memberRows : otherRows).push([row.id, row.sellerColumns]);
+  const observed = await stateDigest(memberRows);
+  // An expected state equal to the prior basis proves nothing about whether the upload landed.
+  if (
+    memberRows.length !== expected.members ||
+    expected.expectedMembers === expected.priorMembers ||
+    observed !== expected.expectedMembers
+  )
+    return { kind: "outcome-unknown", reason: "member-projection-mismatch", counts };
+  if ((await stateDigest(otherRows)) !== expected.others)
+    return { kind: "outcome-unknown", reason: "non-member-drift", counts };
   return { kind: "applied", counts };
 }

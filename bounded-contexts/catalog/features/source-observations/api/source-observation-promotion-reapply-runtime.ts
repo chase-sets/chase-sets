@@ -41,7 +41,10 @@ import {
   assertCatalogIntegrationProfileUnitAllowed,
   type CatalogIntegrationRolloutControlPolicy,
 } from "./governance/catalog-integration-rollout-controls";
-import { resolveCatalogProviderDuplicatePrevention } from "./promotion/provider-duplicate-prevention-resolver";
+import {
+  duplicatePreventionStopDiagnostic,
+  resolveCatalogProviderDuplicatePrevention,
+} from "./promotion/provider-duplicate-prevention-resolver";
 import { createCatalogProviderIntegrationProfileVersionStore } from "./providers/provider-integration-profile-store";
 import type {
   CatalogProviderIntegrationProfileVersionReader,
@@ -255,8 +258,12 @@ export function createSourceObservationPromotionReapplyRuntime({
           ...(resolvedReference ? { resolvedReference } : {}),
         })
       : null;
-    if (duplicatePreventionResult?.status === "blocked") {
-      throw new Error(duplicatePreventionResult.diagnosticText);
+    // A disputed or ambiguous target stops here; it never falls through to creating or binding one.
+    const duplicatePreventionStop = duplicatePreventionResult
+      ? duplicatePreventionStopDiagnostic(duplicatePreventionResult)
+      : null;
+    if (duplicatePreventionStop) {
+      throw new Error(duplicatePreventionStop);
     }
     const reusableCatalogItemId =
       existingCatalogItemId ??
@@ -1000,13 +1007,16 @@ export function createSourceObservationPromotionReapplyRuntime({
             ...(resolvedReference ? { resolvedReference } : {}),
           })
         : null;
-      if (duplicatePreventionResult?.status === "blocked") {
+      const duplicatePreventionStop = duplicatePreventionResult
+        ? duplicatePreventionStopDiagnostic(duplicatePreventionResult)
+        : null;
+      if (duplicatePreventionStop) {
         return [
           {
             observationId,
             code: "ambiguous-duplicate-candidates",
             path: "duplicatePrevention",
-            diagnosticText: duplicatePreventionResult.diagnosticText,
+            diagnosticText: duplicatePreventionStop,
             blocking: true,
           },
         ];

@@ -1018,7 +1018,7 @@ export function catalogProviderProfileFixtureCases(): readonly CatalogProviderPr
       {
         profileKey: "yugioh-card-print-reference-data",
         ingestionUnitKey: "ygoprodeck:yugioh:single-card:reference-data",
-        profileVersion: "2026.10.18",
+        profileVersion: "2026.12.16",
       },
       {
         normal: {
@@ -1126,7 +1126,7 @@ export function catalogProviderProfileFixtureCases(): readonly CatalogProviderPr
       {
         profileKey: "yugioh-sealed-product-reference-data",
         ingestionUnitKey: "ygojson:yugioh:sealed-product:reference-data",
-        profileVersion: "2026.10.18",
+        profileVersion: "2026.12.16",
       },
       {
         normal: {

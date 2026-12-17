@@ -11,6 +11,15 @@ const errors = [];
 const evidence = createRequire(new URL("../../../infrastructure/playwright-evidence/package.json", import.meta.url));
 const axe = createRequire(evidence.resolve("@axe-core/playwright"))("axe-core");
 
+async function checkPrintFrame(hand) {
+  // Centering a focused control must not pan the artwork inside the fieldset.
+  await hand
+    .getByRole("radio", { checked: true })
+    .evaluate((input) => input.scrollIntoView({ block: "center", behavior: "instant" }));
+  expect(await hand.evaluate((frame) => frame.scrollTop)).toBe(0);
+  await expect(hand.locator("strong:visible")).toBeInViewport({ ratio: 1 });
+}
+
 async function open(width, javaScriptEnabled = true) {
   const context = await browser.newContext({
     baseURL: origin,
@@ -58,6 +67,38 @@ async function open(width, javaScriptEnabled = true) {
   await expect(page.locator('form[method="post"][action="/appearance"]')).toHaveCount(1);
   await expect(page.locator('[data-sticky="mobile"]')).toBeHidden();
   return page;
+}
+
+async function checkLandingFit(page) {
+  await page.evaluate(() => document.fonts.ready);
+  const fit = await page.evaluate(() => ({
+    width: document.documentElement.clientWidth,
+    height: document.documentElement.scrollHeight,
+    screens: document.documentElement.scrollHeight / innerHeight,
+    words: document.querySelector("main").innerText.trim().split(/\s+/).length,
+  }));
+  console.log("Landing fit:", new URL(page.url()).search, fit);
+  assert.ok(fit.screens <= 8 && fit.words <= 600, JSON.stringify(fit));
+}
+
+async function checkInvitation(page, width) {
+  const games = page.locator('[data-cta="game_roster"]');
+  await expect(games).toHaveCount(5);
+  for (const link of await games.all()) {
+    const box = await link.boundingBox();
+    assert(box && box.height >= 44 && box.x >= 0 && box.x + box.width <= width, "game target");
+  }
+  await expect(page.getByRole("form", { name: "Request early access" })).toBeVisible();
+  const scenario = page.getByRole("columnheader", { name: "Chase Sets (Founders draft)" });
+  await expect(scenario).toBeVisible();
+  const bounds = await scenario.boundingBox();
+  assert(bounds.x >= 0 && bounds.x + bounds.width <= width, "draft qualifier outside the page");
+  const theme = await page.locator("html").getAttribute("data-theme");
+  for (const section of ["game_roster", "fee_comparison", "final_cta"]) {
+    const name = `public-${section}-${theme}-${width}.png`;
+    const path = fileURLToPath(new URL("../../../artifacts/corten-pilot/" + name, import.meta.url));
+    await page.locator(`section[data-section="${section}"]`).screenshot({ path, animations: "disabled" });
+  }
 }
 
 async function capture(page, name) {
@@ -226,6 +267,9 @@ try {
       assert(Math.abs(art.x - nav.x) <= 1 && art.y >= heading.y + heading.height, "stacked collector art");
       for (const path of ["/", "/?intent=buy"]) {
         await page.goto(path);
+        // A 390px desktop viewport can leave only 375px for content with a classic scrollbar.
+        await expect(page.locator('[data-cta="final_cta"][data-target="discord"]')).toBeVisible();
+        await checkLandingFit(page);
         const access = page.locator('nav [data-cta="nav"]');
         await expect(access).toBeInViewport({ ratio: 1 });
         await expect(page.getByRole("radio", { name: /166\/165/i })).toBeInViewport({ ratio: 1 });
@@ -265,6 +309,7 @@ try {
       await expect(left).toBeChecked();
       await expect(hand.getByText("Monkey.D.Luffy")).toBeVisible();
       await hand.locator("img:visible").evaluate((image) => image.decode());
+      await checkPrintFrame(hand);
       await capture(page, "hand-left");
       await left.press("ArrowRight");
       const center = hand.getByRole("radio", { name: /166\/165/i });
@@ -273,6 +318,7 @@ try {
       await expect(hand.getByRole("radio", { name: /137\/204/i })).toBeChecked();
       await expect(hand.getByText("Ariel - Whoseit Collector")).toBeVisible();
       await hand.locator("img:visible").evaluate((image) => image.decode());
+      await checkPrintFrame(hand);
       await capture(page, "hand-right");
       await expect(page.locator('#waitlist-form input[value="both"]')).toBeChecked();
     }
@@ -281,6 +327,7 @@ try {
     const navBox = await nav.boundingBox();
     assert.ok(Math.abs(themeBox.y - navBox.y) < 2, "navigation should fit in a single row");
     await compare(page, width === 390 ? "public-shipping" : null);
+    await checkInvitation(page, width);
     const draft = page.locator('#waitlist-form input[type="email"]');
     await draft.fill("collector@example.test");
     await page.evaluate(() => window.scrollTo(0, 0));
@@ -294,13 +341,9 @@ try {
     if (width === 390) {
       await auditMain(page, "landing light");
       await page.setViewportSize({ width, height: 664 });
-      const fit = await page.evaluate(() => ({
-        screens: document.documentElement.scrollHeight / innerHeight,
-        words: document.querySelector("main").innerText.trim().split(/\s+/).length,
-      }));
-      console.log("Landing fit:", fit);
-      assert.ok(fit.screens <= 8 && fit.words <= 600, JSON.stringify(fit));
+      await checkLandingFit(page);
     }
+    await checkInvitation(page, width);
     await nav.click();
     await expect(page.locator("#waitlist-form")).toBeInViewport();
     await page.locator('#waitlist-form label:has-text("Buy")').click();
@@ -389,9 +432,14 @@ try {
     await panel.locator("img:visible").evaluate((image) => image.decode());
   }
   await noScript.goto("/");
+  await noScript.locator('[data-cta="game_roster"][data-target="one-piece-card-game"]').tap();
+  await expect(noScript).toHaveURL(origin + "/?game=one-piece-card-game#waitlist-form");
+  await expect(noScript.locator("#waitlist-form")).toContainText("One Piece");
+  await noScript.goBack();
   const print = noScript.getByRole("radio", { name: /OP01-003/i });
   await print.tap();
   await expect(print).toBeChecked();
+  await checkPrintFrame(noScript.getByRole("group", { name: "Explore three sets" }));
   await noScript.getByRole("link", { name: "Compare shipping" }).click();
   const inline = noScript.locator("#compare-shipping");
   await expect(inline).toBeVisible();

@@ -38,8 +38,8 @@ export const policiesEnglishTranslations = {
     "The versioned Chase Sets authenticity service terms artifact, registered for counsel review before any language takes effect.",
   "publicPresence.routes.authenticityTerms.meta.title": "Authenticity Service Terms | Chase Sets",
   "publicPresence.routes.founders.meta.description":
-    "Plain-language terms for the Chase Sets founders offer: the 500-founder cap, the numbered badge, and the 60-day 0% fee window.",
-  "publicPresence.routes.founders.meta.title": "Founders Offer Terms | Chase Sets",
+    "Read the proposed eligibility rules, benefits and limits. The Founders offer is still under review and is not yet in effect.",
+  "publicPresence.routes.founders.meta.title": "Founders Offer Draft | Chase Sets",
   "publicPresence.routes.paymentsTerms.meta.description":
     "The versioned Chase Sets payments terms artifact, registered for counsel review before any language takes effect.",
   "publicPresence.routes.paymentsTerms.meta.title": "Payments Terms | Chase Sets",

@@ -408,6 +408,28 @@ function matchingSeedRows(overrides: Record<string, Partial<SeedRow>> = {}): See
       required_field_keys: ["set", "sealed-product-form"],
       status: "active",
     },
+    {
+      display_template_id: catalogSeedIds.displayTemplates.yugiohCardPrintDefault,
+      key: "yugioh-card-print-default",
+      target_kind: "blueprint",
+      target_id: catalogSeedIds.blueprints.yugiohCardPrint,
+      priority: 10,
+      title_template: "{field.card-name} {field.card-number}",
+      subtitle_template: "{reference.set.name}[ {field.rarity}]",
+      required_field_keys: ["card-name", "card-number", "set"],
+      status: "active",
+    },
+    {
+      display_template_id: catalogSeedIds.displayTemplates.yugiohSealedProduct,
+      key: "yugioh-sealed-product",
+      target_kind: "blueprint",
+      target_id: catalogSeedIds.blueprints.yugiohSealedProduct,
+      priority: 10,
+      title_template: "{item.title}",
+      subtitle_template: "{reference.set.name} {field.sealed-product-form}",
+      required_field_keys: ["set", "sealed-product-form"],
+      status: "active",
+    },
   ];
 
   return rows.map((row) => ({ ...row, ...(overrides[row.display_template_id] ?? {}) }));

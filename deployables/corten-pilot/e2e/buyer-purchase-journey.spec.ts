@@ -165,7 +165,9 @@ test.describe("marketplace buyer purchase journey", () => {
     const quantity = line.getByRole("spinbutton", { name: "Quantity", exact: true });
     const decrease = line.getByRole("button", { name: "Decrease", exact: true });
     const increase = line.getByRole("button", { name: "Increase", exact: true });
-    const items = page.locator("dd[data-items]");
+    // The quote replaces the subtotal list with a comparison table, keeping the same count.
+    const items = page.locator("#cart-costs [data-items]");
+    await expect(items).toBeVisible();
     await expect(quantity).toHaveValue("1");
     await expect(items).toHaveText("1");
 

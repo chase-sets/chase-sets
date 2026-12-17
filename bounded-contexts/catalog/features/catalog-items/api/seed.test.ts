@@ -28,7 +28,7 @@ describe("catalog item seed", () => {
       [catalogSeedIds.items.lugiaNeoGenesis, "9"],
       [catalogSeedIds.items.mewtwoBlackStarPromo, "3"],
       [catalogSeedIds.items.bulbasaurBaseSet, "44"],
-      [catalogSeedIds.items.pikachuPrismaticEvolutions, "025"],
+      [catalogSeedIds.items.pikachuPrismaticEvolutions, "028"],
       [catalogSeedIds.items.onePieceLuffyRomanceDawn, "OP01-003"],
       [catalogSeedIds.items.lorcanaElsaSnowQueen, "41/204"],
     ]);
@@ -113,6 +113,10 @@ describe("catalog item seed", () => {
         blueprintId: "bpr_one-piece-card-print",
       }),
     );
+    // Scrydex One Piece duplicate prevention matches on card type (#12713).
+    expect(itemCommands).toContainEqual(
+      expect.objectContaining({ type: "SetCatalogItemFieldValue", fieldId: "fld_card-type", value: "Leader" }),
+    );
     expect(itemCommands).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -196,7 +200,7 @@ describe("catalog item seed", () => {
         expect.objectContaining({
           type: "SetCatalogItemFieldValue",
           fieldId: "fld_card-classifications",
-          value: ["Storyborn", "Hero", "Queen"],
+          value: ["Dreamborn", "Hero", "Queen", "Sorcerer"],
         }),
         expect.objectContaining({
           type: "SetCatalogItemFieldValue",
@@ -220,6 +224,68 @@ describe("catalog item seed", () => {
         }),
       ]),
     );
+  });
+
+  // Verified against public card lists (#12713): pokemon.com and TCGplayer for the Pokemon prints,
+  // TCGplayer for Elsa - Snow Queen.
+  it.each([
+    {
+      itemId: catalogSeedIds.items.pikachuPrismaticEvolutions,
+      subtitle: "Prismatic Evolutions 028/131 Double Rare",
+      fields: {
+        "fld_card-number": "028",
+        "fld_card-name": { defaultLocale: "en", values: { en: "Pikachu ex" } },
+        fld_rarity: "Double Rare",
+        "fld_card-illustrator": "N-DESIGN Inc.",
+      },
+    },
+    {
+      itemId: catalogSeedIds.items.pikachuJungle,
+      subtitle: "Jungle 60/64 Common",
+      fields: { "fld_card-number": "60", fld_rarity: "Common", "fld_card-illustrator": "Ken Sugimori" },
+    },
+    {
+      itemId: catalogSeedIds.items.lorcanaElsaSnowQueen,
+      subtitle: "The First Chapter 41/204 Amethyst Uncommon",
+      fields: {
+        "fld_card-number": "41/204",
+        fld_rarity: "Uncommon",
+        "fld_card-classifications": ["Dreamborn", "Hero", "Queen", "Sorcerer"],
+        "fld_card-illustrator": "Nicholas Kole",
+      },
+    },
+  ])("seeds the published facts of $subtitle", async ({ itemId, subtitle, fields }) => {
+    const commands: Array<{ streamId: string; command: { type: string } & Record<string, unknown> }> = [];
+    const services = {
+      items: {
+        commandHandler: async (input: { streamId: string; command: { type: string } & Record<string, unknown> }) => {
+          commands.push({ streamId: input.streamId, command: input.command });
+        },
+      },
+    };
+
+    await seedCatalogItems(
+      services as never,
+      keyBackedIds("bpr") as never,
+      keyBackedIds("fld") as never,
+      keyBackedIds("ctg") as never,
+      referenceIds() as never,
+      { catalogItemIds: [itemId] as never },
+    );
+
+    const itemCommands = commands.map((entry) => entry.command);
+    expect(itemCommands).toContainEqual(
+      expect.objectContaining({
+        type: "CreateCatalogItem",
+        subtitle: { defaultLocale: "en", values: { en: subtitle } },
+      }),
+    );
+    const fieldValues = Object.fromEntries(
+      itemCommands
+        .filter((command) => command.type === "SetCatalogItemFieldValue")
+        .map((command) => [String(command.fieldId), command.value]),
+    );
+    expect(fieldValues).toMatchObject(fields);
   });
 
   it("seeds a Lorcana sealed booster display with sealed form taxonomy", async () => {

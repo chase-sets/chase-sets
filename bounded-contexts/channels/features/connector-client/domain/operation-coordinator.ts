@@ -25,12 +25,15 @@ import { canaryAuthority, canaryReservationPrefix } from "../../outbound-sync/do
 import { createLiveExportExecution, liveExportOutcome } from "./live-export-execution";
 import {
   assertStagedImportTimingTransition,
+  createStagedImportReconciliationRead,
   prepareStagedImportDispatch,
   stagedImportSendOrigin,
+  type StagedImportLiveMoveReconciliation,
+  type StagedImportReconciliation,
   type StagedImportTiming,
 } from "./staged-import-dispatch";
 import { StagedImportDispatchError } from "../../connector-feed/domain/staged-import-dispatch-policy";
-import { stagedHold, type StagedHold } from "../../outbound-sync/domain/staged-hold";
+import { stagedHold, stagedUnconfirmed, type StagedHold } from "../../outbound-sync/domain/staged-hold";
 import { prepareStagedBasis, type StagedBasisRun } from "./staged-basis";
 import { orderPullFitsLease, orderPullProviderReady } from "../../outbound-sync/domain/order-pull-codec";
 import type { ConnectorReport } from "../../connector-feed/domain/transport";
@@ -811,9 +814,51 @@ export function createConnectorOperationCoordinator(transport: Ports) {
       const liveRecovery = liveExecution(exact.members[0]!.operationId, recoverySignal);
       if ((recovery || liveRecovery) && ((await authority(input)) !== "paired-idle" || input.reason === "unpair"))
         return { outcome: "unknown" };
+      // Paused or revoked work never reconciles a staged import; its one read waits for paired authority.
+      const staged = executor?.providerRequests === "tcgplayer-staged-import";
+      if (staged && ((await authority(input)) !== "paired-idle" || input.reason === "unpair"))
+        return { outcome: "unknown" };
+      const stagedRecovery =
+        staged && executor.reconcileAmbiguous
+          ? createStagedImportReconciliationRead({
+              unit: exact,
+              epoch,
+              platformOrigin: origin.origin,
+              providerOrigin: executor.providerOrigin,
+              accessToken: input.accessToken,
+              signal: recoverySignal,
+              request: ports.request,
+              provider: (signal, prepare, send) =>
+                budget.run(input.connectionId, "readback", "publication", signal, send, prepare),
+              monotonic: () => ports.clock.monotonic?.() ?? performance.now(),
+              wait,
+              current: () => state,
+              fence: async () =>
+                input.reason !== "unpair" &&
+                (await authority(input)) === "paired-idle" &&
+                canonicalJson(await journal.read(input.connectionId)) === canonicalJson(state),
+              save: async (
+                timing: StagedImportTiming,
+                reconciliation?: StagedImportReconciliation,
+                liveMove?: StagedImportLiveMoveReconciliation,
+              ) => {
+                state = await write(
+                  input,
+                  state,
+                  revise(reservation, {
+                    stagedImport: timing,
+                    ...(reconciliation ? { stagedReconciliation: reconciliation } : {}),
+                    ...(liveMove ? { liveMoveReconciliation: liveMove } : {}),
+                  }),
+                  [],
+                );
+                reservation = state.reservations.find((row) => row.reservationId === reservation.reservationId)!;
+              },
+            })
+          : null;
       let reconciled: ExecutorResult | null | undefined;
       try {
-        reconciled = await executor?.reconcileAmbiguous?.(exact, recovery, liveRecovery);
+        reconciled = await executor?.reconcileAmbiguous?.(exact, recovery, liveRecovery, stagedRecovery ?? undefined);
       } catch (error) {
         if (
           !(error instanceof RecoveryBudgetExpired) ||
@@ -886,7 +931,13 @@ export function createConnectorOperationCoordinator(transport: Ports) {
         state,
         state.reservations.find((row) => row.reservationId === reservation.reservationId)!,
       );
-      return runless === "hold" ? { ...reported, stagedHold: runlessStagedHold(result) } : reported;
+      if (runless === "hold") return { ...reported, stagedHold: runlessStagedHold(result) };
+      // A staged bracket or Live move the reconciliation read could not prove stays unknown, with one seller exception.
+      return executor?.providerRequests === "tcgplayer-staged-import" &&
+        (result.runSettlement?.stagedReadback?.kind === "outcome-unknown" ||
+          result.runSettlement?.liveReadback?.kind === "outcome-unknown")
+        ? { ...reported, stagedHold: stagedUnconfirmed(result.outcomes.length) }
+        : reported;
     }
     if (!executor) {
       state = await envelope(input, state, reservation, {
@@ -1087,6 +1138,14 @@ export function createConnectorOperationCoordinator(transport: Ports) {
               state = await write(input, state, revise(reservation, { stagedImport: timing }), []);
               reservation = state.reservations.find((row) => row.reservationId === reservation.reservationId)!;
             },
+            remember: async (reconciliation) => {
+              state = await write(input, state, revise(reservation, { stagedReconciliation: reconciliation }), []);
+              reservation = state.reservations.find((row) => row.reservationId === reservation.reservationId)!;
+            },
+            rememberMove: async (reconciliation) => {
+              state = await write(input, state, revise(reservation, { liveMoveReconciliation: reconciliation }), []);
+              reservation = state.reservations.find((row) => row.reservationId === reservation.reservationId)!;
+            },
           })
         : undefined;
     for (const members of groups) {
@@ -1124,6 +1183,9 @@ export function createConnectorOperationCoordinator(transport: Ports) {
                 ? {
                     send: (requestId, request) => stagedImport.send(requestId, request, signal),
                     bind: (stagedRun) => stagedImport.bind(stagedRun, signal),
+                    remember: (reconciliation) => stagedImport.remember(reconciliation, signal),
+                    rememberMove: (reconciliation) => stagedImport.rememberMove(reconciliation, signal),
+                    admitMove: (admission) => stagedImport.admitMove(admission, signal),
                   }
                 : undefined,
               liveExecution(dispatched[0]!.operationId, signal),

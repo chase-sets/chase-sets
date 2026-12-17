@@ -21,11 +21,12 @@ function sources(directory: string): Source[] {
 /** Channels owns the executor, authority, handoff, parser and raw store; the deployable only composes them. */
 function inventory(files: readonly Source[]): string[] {
   const owners: Record<string, readonly string[]> = {
-    // The landed parser has exactly two production callers: manual sync and this executor.
+    // The landed parser's production callers: manual sync, this executor and the Live move verdict.
     "parseTcgplayerFullExport(": [
       `${channels}/features/tcgplayer-csv/domain/csv.ts`,
       `${channels}/features/tcgplayer-csv/api/runtime.ts`,
       `${channels}/features/connector-client/domain/tcgplayer-live-export-executor.ts`,
+      `${channels}/features/connector-client/domain/tcgplayer-live-move-readback-verdict.ts`,
     ],
     "createObjectStore(": [`${channels}/features/connector-client/integrations/connector-indexeddb.ts`],
     DownloadMyExportCSV: [`${channels}/features/connector-client/domain/live-export-authority.ts`],
@@ -36,6 +37,10 @@ function inventory(files: readonly Source[]): string[] {
     "createConnectorRetentionStore(": [
       `${channels}/features/connector-client/domain/connector-retention-store.ts`,
       `${deployable}/compose.ts`,
+    ],
+    "measureStagedExportOnce(": [
+      `${channels}/features/connector-client/domain/staged-export-measurement.ts`,
+      `${deployable}/staged-export-measurement.ts`,
     ],
   };
   const violations: string[] = [];
@@ -92,6 +97,7 @@ describe("tcgplayer-live-export-owner-caller-inventory", () => {
       "compose.ts",
       "executors.ts",
       "host-registry.ts",
+      "staged-export-measurement.ts",
     ]);
   });
   it.each([
@@ -106,6 +112,7 @@ describe("tcgplayer-live-export-owner-caller-inventory", () => {
       "parseTcgplayerFullExport({ csv, surface: 'live' }, limits);",
     ],
     ["raw store", `${deployable}/raw.ts`, 'indexedDB.open("raw"); db.createObjectStore("raw-exports");'],
+    ["diagnostic in normal execution", `${deployable}/executors.ts`, "measureStagedExportOnce(ports);"],
     ["plaintext cache", `${deployable}/cache.ts`, "await crypto.subtle.decrypt(algorithm, key, data);"],
     ["download API", `${deployable}/download.ts`, "chrome.downloads.download({ url });"],
     [

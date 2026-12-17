@@ -42,7 +42,9 @@ Before an authorized preview-pool size repair, verify regional and DOKS support 
 
 Dispatch `Platform DOKS Foundation Apply` from `main` with `environment=staging`, `version_change=none`, and `preview_pool_only=true`. The saved plan must show zero actual nodes and an empty node list. It may only replace the dedicated preview pool with `s-8vcpu-16gb` on the plan's `chase-sets-staging-doks` cluster, preserving its labels, taint, tags and 0–3 autoscaling bounds. If the check refuses, inspect the mismatch rather than disabling it. Verify the live SKU and autoscale bounds after the apply; a successful plan inspection does not prove capacity.
 
-The provider may refresh the staging cluster's computed `kube_config` during planning. The guard accepts the matching sensitive `kubeconfig` output update only when the cluster action is a no-op, no other cluster field drifted, and both output values match the corresponding provider values. Never print the values or upload the saved plan to diagnose a refusal.
+For diagnosis use the same preview-only inputs with confirmation `plan staging preview`. This runs both plan guards but neither applies the plan nor starts the image-pull proof. A passing inspection does not authorize a later apply: repeat the idle checks and use a fresh plan.
+
+The provider may refresh the staging cluster's computed `kube_config` during planning. The guard accepts the matching sensitive `kubeconfig` output update only when the cluster action is a no-op, no other cluster field drifted, and both output values match the corresponding provider values. A refusal names the failed comparison. Never print the values or upload the saved plan to diagnose a refusal.
 
 ### Idle Draft Retirement (#9964)
 

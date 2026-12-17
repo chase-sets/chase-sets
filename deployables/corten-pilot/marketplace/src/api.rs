@@ -427,6 +427,49 @@ pub struct Cart {
     pub readiness: Option<Readiness>,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuotedCart {
+    #[serde(flatten)]
+    pub cart: Cart,
+    pub delivered_quote: DeliveredQuote,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeliveredQuote {
+    pub source_revision: String,
+    pub currency: String,
+    pub destination: String,
+    pub shipping_option: String,
+    pub payment_method_category: String,
+    pub requested_balance_credit_amount: String,
+    pub current: Allocation,
+    pub alternative: Option<Allocation>,
+    pub comparison: String,
+    pub savings: QuoteFigure,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Allocation {
+    pub snapshot_id: String,
+    pub unavailable_reason: Option<String>,
+    pub items: QuoteFigure,
+    pub shipping: QuoteFigure,
+    pub tax: QuoteFigure,
+    pub fees: QuoteFigure,
+    pub delivered_total: QuoteFigure,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "state", content = "amount", rename_all = "lowercase")]
+pub enum QuoteFigure {
+    Exact(String),
+    Estimated(String),
+    Unavailable,
+}
+
 /// `CheckoutCartLine` (features/cart/ui/contracts.ts), the fields the page reads.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct CartLine {
@@ -1384,6 +1427,8 @@ pub struct LineAction {
     pub line_id: String,
     /// `selected-offer`, `smart-match` or `fallback-listing`.
     pub action: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recovery_url: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1645,6 +1690,8 @@ const MARKETPLACE: &str = "marketplace";
 /// The cart page's calls.
 pub trait Checkout {
     async fn cart(&self) -> Result<Cart, ApiError>;
+    async fn account_cart(&self, presented: Option<&str>) -> Result<Cart, ApiError>;
+    async fn delivered_cart(&self, presented: Option<&str>) -> Result<QuotedCart, ApiError>;
     /// The guest cart `anonymous_cart` (`GET /guest/cart`), with the readiness the API computed
     /// for it. A browser without one has an empty cart, as the API answers then, so it is not asked.
     async fn guest_cart(&self, anonymous_cart: Option<&str>) -> Result<Cart, ApiError>;
@@ -1714,6 +1761,20 @@ impl Entry {
 impl Checkout for Caller<'_> {
     async fn cart(&self) -> Result<Cart, ApiError> {
         self.read(CART, CHECKOUT).await
+    }
+
+    async fn account_cart(&self, presented: Option<&str>) -> Result<Cart, ApiError> {
+        let Some(id) = presented else { return self.cart().await };
+        let req = self.request(Method::GET, CART, CHECKOUT).header(ANONYMOUS_CART_HEADER, id);
+        Ok(self.write(req).await?.0)
+    }
+
+    async fn delivered_cart(&self, presented: Option<&str>) -> Result<QuotedCart, ApiError> {
+        let mut req = self.request(Method::GET, &format!("{CART}/delivered-quote"), CHECKOUT);
+        if let Some(id) = presented {
+            req = req.header(ANONYMOUS_CART_HEADER, id);
+        }
+        Ok(self.write(req).await?.0)
     }
 
     async fn guest_cart(&self, anonymous_cart: Option<&str>) -> Result<Cart, ApiError> {
@@ -7899,6 +7960,26 @@ pub struct RepricingActivityRow {
     /// How many of the product's listings the spiral breaker froze.
     #[serde(default)]
     pub affected_listing_count: u64,
+    /// What sold after the listing's last price change near a shipping threshold.
+    pub shipping_threshold_sales: Option<ShippingThresholdSales>,
+}
+
+/// A listing's last price change near a shipping threshold and what sold at that price after it
+/// (`shippingThresholdSales`). Sales are observed, not attributed to the price.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShippingThresholdSales {
+    /// `snapped`, `kept` or `floor`.
+    pub decision: String,
+    pub price_amount: String,
+    pub applied_at: String,
+    /// Sales counted in the applied currency; none when the change recorded no currency.
+    pub units: Option<u64>,
+    /// The threshold a snapped price sits under; none for kept or floor.
+    pub threshold_amount: Option<String>,
+    /// The currency the price was applied in and the sales are counted in, never the listing's current
+    /// one or the policy's current rule's; none for a change recorded before it was traced.
+    pub currency_code: Option<String>,
 }
 
 /// A page of a policy's activity, the cursor of the next, and each filter's count.
@@ -9640,6 +9721,18 @@ pub struct ImportBatch {
     pub rejected_count: u64,
     pub committed_count: u64,
     pub updated_at: String,
+    /// Set when the paired connector read the batch in from the seller's live TCGplayer listings:
+    /// a check that is never applied. Absent for every batch a person started.
+    pub connector_shadow: Option<ConnectorShadow>,
+}
+
+/// What Inventory says of a connector's batch (`InventoryImportConnectorShadow`): when the
+/// listings were captured and whether a newer capture replaced it.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct ConnectorShadow {
+    pub captured_at: String,
+    pub superseded: bool,
 }
 
 /// A batch with a page of its rows (`InventoryImportBatchDetail`). Inventory says whether Commit
@@ -9652,6 +9745,9 @@ pub struct ImportBatchDetail {
     pub can_commit: bool,
     #[serde(default)]
     pub commit_ready_count: u64,
+    /// Rows across the whole batch that wait on the TCGplayer listings review.
+    #[serde(default)]
+    pub held_count: u64,
     #[serde(default)]
     pub rows: Vec<ImportRow>,
 }
@@ -9697,6 +9793,16 @@ pub struct ImportRow {
     pub committed_at: Option<String>,
     /// Inventory's answer to whether the row still needs the seller.
     pub needs_seller: bool,
+    /// Why Inventory holds the row, when it does: `tcgplayer_listing_review` while it waits on
+    /// the seller's TCGplayer listings review.
+    pub held_reason: Option<String>,
+}
+
+impl ImportRow {
+    /// Whether the row waits on the seller's TCGplayer listings review.
+    pub fn held_for_review(&self) -> bool {
+        self.held_reason.as_deref() == Some("tcgplayer_listing_review")
+    }
 }
 
 /// Where a row came from in another system (`InventoryImportExternalReference`).
@@ -10867,6 +10973,31 @@ pub struct ManualSyncPanel {
     /// `ready`, `unknown` or `recovery`.
     pub attention_reason: Option<String>,
     pub verification_candidate: Option<VerificationCandidate>,
+    /// The server-derived seller-facing state for connector Staged imports.
+    pub staged_status: Option<SellerStagedStatus>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SellerStagedStatus {
+    /// `staged-applied`, `moving-live`, `held` or `needs-review`.
+    pub kind: String,
+    pub holds: Vec<SellerStagedHold>,
+    pub held_listings: u64,
+    /// `none`, `reconnect`, `sign-in`, `review-listings` or `review-staged`.
+    pub action: String,
+    pub recovery_url: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SellerStagedHold {
+    pub reason: String,
+    pub held_listings: u64,
+    pub summary: String,
+    pub next_action: String,
+    pub reconnect_id: Option<String>,
+    pub review_listings: bool,
 }
 
 impl ManualSyncPanel {
@@ -11123,5 +11254,92 @@ impl Listing {
         {
             self.evidence = Some(std::sync::Arc::new(row));
         }
+    }
+}
+
+/// The seller's proceeds turnaround (`GET /api/inventory/turnaround`, Inventory's
+/// `TurnaroundSummary`). Money is integer cents as text; Inventory attributes it, the page only
+/// shows it.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Turnaround {
+    pub currencies: Vec<TurnaroundCurrency>,
+    pub sales_without_price: u64,
+    /// Lots without an actual paid cost, a currency or a purchase date.
+    pub lots_not_attributable: u64,
+}
+
+/// One currency's attribution (`TurnaroundReport`).
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TurnaroundCurrency {
+    pub currency_code: String,
+    pub waiting_cents: String,
+    pub in_lots_unpublished_cents: String,
+    pub published_cents: String,
+    pub untimed_cents: String,
+    pub sales: TurnaroundSales,
+    pub lots: TurnaroundLots,
+    pub publication: TurnaroundPublication,
+    pub hops: TurnaroundHops,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TurnaroundSales {
+    pub total: u64,
+    pub with_amount: u64,
+    pub timed: u64,
+    pub fees_known: u64,
+    /// Priced sales whose channel sent no fee; their proceeds are before fees.
+    pub fees_not_reported: u64,
+    /// Priced sales with one fee for a partly refused line that could not be split; before fees.
+    pub fees_not_allocated: u64,
+    /// Sold units Inventory refused as already out of stock; they carry no proceeds.
+    pub refused_units: u64,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TurnaroundLots {
+    pub total: u64,
+    pub usable: u64,
+    pub seller_supplied: u64,
+    pub import_supplied: u64,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TurnaroundPublication {
+    pub funded_lots: u64,
+    pub published_lots: u64,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TurnaroundHops {
+    pub sale_to_receipt: TurnaroundHop,
+    pub receipt_to_publication: TurnaroundHop,
+    pub sale_to_publication: TurnaroundHop,
+}
+
+/// A hop's cents-weighted median; `None` only when no attributed cents cover it.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TurnaroundHop {
+    pub median_days: Option<f64>,
+    pub observations: u64,
+}
+
+const TURNAROUND: &str = "/api/inventory/turnaround";
+
+/// The proceeds turnaround read.
+pub trait TurnaroundCalls {
+    async fn turnaround(&self) -> Result<Turnaround, ApiError>;
+}
+
+impl TurnaroundCalls for Caller<'_> {
+    async fn turnaround(&self) -> Result<Turnaround, ApiError> {
+        self.read(TURNAROUND, INVENTORY).await
     }
 }

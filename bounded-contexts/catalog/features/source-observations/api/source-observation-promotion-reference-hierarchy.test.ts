@@ -8,18 +8,25 @@ import { describe, expect, it, vi } from "vitest";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
 import type { ReferenceRecordId, ReferenceTypeId } from "../../../ids";
 import { createReferenceDataRuntime, type ReferenceDataServices } from "../../reference-data/api/runtime";
-import { lorcanaReferenceRecordSeeds, pokemonExpansionReferenceRecordSeeds } from "../../reference-data/api/seed";
+import {
+  lorcanaReferenceRecordSeeds,
+  onePieceReferenceRecordSeeds,
+  pokemonExpansionReferenceRecordSeeds,
+} from "../../reference-data/api/seed";
 import type { ReferenceRecordCommand, ReferenceTypeCommand } from "../../reference-data/domain/domain";
 import type {
   SourceObservationLorcanaCardPrintNormalized,
+  SourceObservationOnePieceCardPrintNormalized,
   SourceObservationPokemonCardNormalized,
 } from "../domain/domain";
+import scrydexOnePieceCard from "./__fixtures__/scrydex-one-piece-card-print/normal.json";
 import enSets from "./__fixtures__/tcgdex/en-sets.json";
 import jaSets from "./__fixtures__/tcgdex/ja-sets.json";
 import {
   lorcanajsonLorcanaCardReferenceProviderProfile,
   lorcastLorcanaCardReferenceProviderProfile,
   scrydexLorcanaCardPrintProviderProfile,
+  scrydexOnePieceCardPrintProviderProfile,
   tcgdexPokemonTcgProviderProfile,
   type CatalogProviderIntegrationProfile,
 } from "./provider-integration-profiles";
@@ -37,10 +44,19 @@ import {
 } from "./source-observation-promotion-reference-hierarchy";
 import { requireCatalogProviderSourceObservation } from "./promotion/provider-source-observation-normalizer";
 import { scrydexLorcanaCardPrintSourceObservationMappingContract } from "./providers/scrydex/lorcana-executable-mapping-contract";
+import { scrydexOnePieceCardPrintSourceObservationMappingContract } from "./providers/scrydex/one-piece-executable-mapping-contract";
 import {
   ygojsonYugiohSetReferenceProviderProfile,
   ygojsonYugiohSetReferenceSourceObservationMappingContract,
 } from "./providers/ygojson/executable-mapping-contract";
+import {
+  ygoprodeckYugiohCardReferenceProviderProfile,
+  ygoprodeckYugiohCardReferenceSourceObservationMappingContract,
+  ygoprodeckYugiohSetReferenceProviderProfile,
+  ygoprodeckYugiohSetReferenceSourceObservationMappingContract,
+} from "./providers/ygoprodeck/executable-mapping-contract";
+import ygoprodeckCardPrint from "./__fixtures__/ygoprodeck-yugioh-card-print/normal.json";
+import ygoprodeckSetReference from "./__fixtures__/ygoprodeck-yugioh-set-reference/normal.json";
 import { buildCatalogScopeRegistryProjectionHandlers } from "../../scope-registry/read-model/projection";
 
 /**
@@ -358,6 +374,85 @@ describe("promotion reference hierarchy provisioning against authoritative Refer
     expect(
       [...projectedRows.values()].filter((row) => row.product_domain === "yugioh" && row.scope_kind === "set"),
     ).toHaveLength(1);
+  });
+
+  describe("YGOPRODeck card prints resolve their Set (#12757)", () => {
+    const card = () => {
+      const { normalized } = requireCatalogProviderSourceObservation({
+        contract: ygoprodeckYugiohCardReferenceSourceObservationMappingContract,
+        payload: ygoprodeckCardPrint as JsonValue,
+        observedAt: "2026-12-16T00:00:00.000Z",
+      });
+      if (normalized.kind !== "yugioh-card-print") throw new Error("Expected a Yu-Gi-Oh! card print.");
+      return normalized;
+    };
+    const setRecordId = "ref_ygoprodeck_set_starter_deck_yugi";
+
+    it("provisions the card's Set and product line from the normalized card", async () => {
+      const h = harness();
+      const input = { deps: h.deps, profile: ygoprodeckYugiohCardReferenceProviderProfile, normalized: card() };
+      const preview = await resolvePromotionReferenceHierarchyReadOnly(input);
+      const applied = await resolvePromotionReferenceHierarchy({ ...input, referenceData: h.referenceData, context });
+
+      expect(applied).toEqual(preview);
+      expect(applied).toEqual({
+        targetReferenceRecordId: setRecordId,
+        referenceRecordIdsByTypeKey: {
+          "product-line": catalogSeedIds.referenceRecords.productLines.yuGiOhOfficialCardGame,
+          set: setRecordId,
+        },
+      });
+      const setStream = `catalog.reference-record-${setRecordId}`;
+      expect(await h.types(setStream)).toEqual(activeRecordHistory);
+      const created = (await h.eventStore.readStream({ streamId: setStream }))[0]?.payload as {
+        attributes: Record<string, JsonValue>;
+      };
+      expect(card().cardNumber).toBe("SDY-006");
+      expect(created.attributes).toEqual({ "ygoprodeck-set-name": "Starter Deck: Yugi" });
+      expect(Object.values(created.attributes)).not.toContain(card().cardNumber);
+      expect(created).toMatchObject({
+        typeKey: "set",
+        key: "starter-deck-yugi",
+        relationships: [
+          {
+            relationshipType: "part-of",
+            referenceId: catalogSeedIds.referenceRecords.productLines.yuGiOhOfficialCardGame,
+          },
+        ],
+      });
+    });
+
+    it("reuses the Set the YGOPRODeck set unit already provisioned", async () => {
+      const h = harness();
+      const { normalized: set } = requireCatalogProviderSourceObservation({
+        contract: ygoprodeckYugiohSetReferenceSourceObservationMappingContract,
+        payload: ygoprodeckSetReference as JsonValue,
+        observedAt: "2026-12-16T00:00:00.000Z",
+      });
+      if (set.kind !== "yugioh-set-reference") throw new Error("Expected a Yu-Gi-Oh! set reference.");
+      const fromSet = await resolvePromotionReferenceHierarchy({
+        deps: h.deps,
+        referenceData: h.referenceData,
+        profile: ygoprodeckYugiohSetReferenceProviderProfile,
+        normalized: set,
+        context,
+      });
+      const fromCard = await resolvePromotionReferenceHierarchy({
+        deps: h.deps,
+        referenceData: h.referenceData,
+        profile: ygoprodeckYugiohCardReferenceProviderProfile,
+        normalized: card(),
+        context,
+      });
+
+      expect(fromSet.targetReferenceRecordId).toBe(setRecordId);
+      expect(fromCard.targetReferenceRecordId).toBe(setRecordId);
+      const setStream = `catalog.reference-record-${setRecordId}`;
+      expect(await h.types(setStream)).toEqual(activeRecordHistory);
+      expect((await h.eventStore.readStream({ streamId: setStream }))[0]?.payload).toMatchObject({
+        attributes: { "ygoprodeck-set-code": "sdy", "ygoprodeck-set-name": "Starter Deck: Yugi" },
+      });
+    });
   });
 
   it.each<[string, readonly ("create" | "publish")[]]>([
@@ -733,6 +828,11 @@ const englishTcgdexSetIdBySeedKey: Readonly<Record<string, string>> = {
 const surgingSparks = pokemonExpansionReferenceRecordSeeds.find((def) => def.key === "surging-sparks")!;
 const provisionedSurgingSparksDuplicateId = "ref_tcgdex_expansion_sv08" as ReferenceRecordId;
 
+type SeededHarnessObservation =
+  | SourceObservationPokemonCardNormalized
+  | SourceObservationLorcanaCardPrintNormalized
+  | SourceObservationOnePieceCardPrintNormalized;
+
 /**
  * Seeded Reference Records (the Pokemon expansions by default) behind the real
  * Reference Data command handlers, with a projection that follows each command
@@ -819,9 +919,7 @@ function seededExpansionHarness(
         await recordCommand(def.referenceRecordId, { type: "PublishReferenceRecord" });
       }
     },
-    provision: async (
-      normalized: SourceObservationPokemonCardNormalized | SourceObservationLorcanaCardPrintNormalized,
-    ) =>
+    provision: async (normalized: SeededHarnessObservation) =>
       (
         await resolvePromotionReferenceHierarchy({
           deps,
@@ -831,7 +929,7 @@ function seededExpansionHarness(
           context,
         })
       ).targetReferenceRecordId,
-    preview: async (normalized: SourceObservationPokemonCardNormalized | SourceObservationLorcanaCardPrintNormalized) =>
+    preview: async (normalized: SeededHarnessObservation) =>
       (
         await resolvePromotionReferenceHierarchyReadOnly({
           deps,
@@ -1029,6 +1127,53 @@ describe("LorcanaJSON and Lorcast sets resolve to the seeded Lorcana sets (#1266
     });
     await h.recordCommand(keyedId, { type: "PublishReferenceRecord" });
     expect(await h.provision(observation(sets[0]))).toBe(keyedId);
+  });
+});
+
+describe("Scrydex One Piece Romance Dawn resolves to the seeded Romance Dawn (#12713)", () => {
+  const seededRomanceDawn = onePieceReferenceRecordSeeds.find((def) => def.key === "romance-dawn")!.referenceRecordId;
+  const providerSetId = "ref_scrydex_one_piece_set_op_01" as ReferenceRecordId;
+  const observation = () => {
+    const { normalized } = requireCatalogProviderSourceObservation({
+      contract: scrydexOnePieceCardPrintSourceObservationMappingContract,
+      observedAt: "2026-12-16T00:00:00Z",
+      payload: scrydexOnePieceCard as JsonValue,
+    });
+    if (normalized.kind !== "one-piece-card-print") throw new Error("Expected a One Piece card print.");
+    expect(normalized).toMatchObject({ setId: "op-01", setName: "Romance Dawn" });
+    return normalized;
+  };
+
+  it("reuses the seeded Romance Dawn instead of provisioning a Scrydex set beside it", async () => {
+    const h = seededExpansionHarness(onePieceReferenceRecordSeeds, scrydexOnePieceCardPrintProviderProfile);
+    await h.seedExpansions();
+    const seededHistories = await h.seededHistories();
+
+    expect(await h.preview(observation())).toBe(seededRomanceDawn);
+    expect(await h.provision(observation())).toBe(seededRomanceDawn);
+    expect(await h.types(providerSetId)).toEqual([]);
+    expect(await h.seededHistories()).toEqual(seededHistories);
+  });
+
+  it("keeps reusing a Scrydex Romance Dawn an environment already provisioned beside the seed", async () => {
+    const h = seededExpansionHarness(onePieceReferenceRecordSeeds, scrydexOnePieceCardPrintProviderProfile);
+    await h.seedExpansions();
+    await h.recordCommand(providerSetId, {
+      type: "CreateReferenceRecord",
+      referenceRecordId: providerSetId,
+      typeKey: "set",
+      key: "op-01",
+      name: h.text("Romance Dawn"),
+      description: h.text("Romance Dawn One Piece Card Game set."),
+      attributes: { "scrydex-one-piece-set-id": "op-01", "scrydex-one-piece-set-name": "Romance Dawn" },
+    });
+    await h.recordCommand(providerSetId, { type: "PublishReferenceRecord" });
+    const histories = await Promise.all([providerSetId, seededRomanceDawn].map((id) => h.types(id)));
+
+    // A direct key match takes precedence, so the provisioned set stays in use there.
+    expect(await h.preview(observation())).toBe(providerSetId);
+    expect(await h.provision(observation())).toBe(providerSetId);
+    expect(await Promise.all([providerSetId, seededRomanceDawn].map((id) => h.types(id)))).toEqual(histories);
   });
 });
 /**

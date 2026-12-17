@@ -29,6 +29,8 @@ const blueprintSeedIdentities = [
   [catalogSeedIds.blueprints.onePieceSealedProduct, "one-piece-sealed-product"],
   [catalogSeedIds.blueprints.lorcanaCardPrint, "lorcana-card-print"],
   [catalogSeedIds.blueprints.lorcanaSealedProduct, "lorcana-sealed-product"],
+  [catalogSeedIds.blueprints.yugiohCardPrint, "yugioh-card-print"],
+  [catalogSeedIds.blueprints.yugiohSealedProduct, "yugioh-sealed-product"],
 ] as const;
 
 export const blueprintSeedRequirements = blueprintSeedIdentities.map(([id, key]) => ({
@@ -159,6 +161,10 @@ export async function seedBlueprints(
   Object.assign(
     result,
     await seedLorcanaBlueprints(services, components, dimensions, fields, { reconcileExisting: false }),
+  );
+  Object.assign(
+    result,
+    await seedYugiohBlueprints(services, components, dimensions, fields, { reconcileExisting: false }),
   );
 
   return result;
@@ -307,6 +313,7 @@ export async function seedOnePieceBlueprints(
           { fieldId: fields.set, required: true },
           { fieldId: fields.rarity, required: false },
           { fieldId: fields["card-variant"], required: false },
+          { fieldId: fields["card-type"], required: false },
           { fieldId: fields["release-year"], required: false },
         ],
       });
@@ -476,6 +483,111 @@ export async function seedLorcanaBlueprints(
     }
 
     result["lorcana-sealed-product"] = blueprintId;
+  }
+
+  return result;
+}
+
+export async function seedYugiohBlueprints(
+  services: CatalogServices,
+  components: ComponentIds,
+  dimensions: DimensionIds,
+  fields: FieldIds,
+  options: Readonly<{ reconcileExisting?: boolean }> = { reconcileExisting: true },
+): Promise<BlueprintIds> {
+  registerBlueprintSeedServices(services);
+  const result: BlueprintIds = {};
+
+  {
+    const blueprintId = catalogSeedIds.blueprints.yugiohCardPrint as BlueprintId;
+    const streamId = `catalog.blueprint-${blueprintId}`;
+
+    if (!(options.reconcileExisting && (await blueprintExists(services, blueprintId, "yugioh-card-print")))) {
+      await sendSeedCommand(services.blueprints.commandHandler, streamId, {
+        type: "CreateBlueprint",
+        blueprintId,
+        key: "yugioh-card-print",
+        name: localizedTextMapFromEnglish("Yu-Gi-Oh! Card Print"),
+        description: localizedTextMapFromEnglish(
+          "Template for a specific printed Yu-Gi-Oh! card with raw and graded Products",
+        ),
+      });
+
+      for (const compKey of ["yugioh-card-print-identity", "yugioh-card-product-resolution"] as const) {
+        await sendSeedCommand(services.blueprints.commandHandler, streamId, {
+          type: "AttachComponentToBlueprint",
+          componentId: components[compKey],
+        });
+      }
+
+      await sendSeedCommand(services.blueprints.commandHandler, streamId, {
+        type: "SetBlueprintFields",
+        fieldRules: [
+          { fieldId: fields["card-number"], required: true },
+          { fieldId: fields["card-name"], required: true },
+          { fieldId: fields.set, required: true },
+          { fieldId: fields.rarity, required: false },
+          { fieldId: fields["card-type"], required: false },
+          { fieldId: fields["release-year"], required: false },
+        ],
+      });
+
+      await setCardResolution(services, streamId, dimensions);
+
+      await sendSeedCommand(services.blueprints.commandHandler, streamId, {
+        type: "PublishBlueprint",
+      });
+    }
+
+    result["yugioh-card-print"] = blueprintId;
+  }
+
+  {
+    const blueprintId = catalogSeedIds.blueprints.yugiohSealedProduct as BlueprintId;
+    const streamId = `catalog.blueprint-${blueprintId}`;
+
+    if (!(options.reconcileExisting && (await blueprintExists(services, blueprintId, "yugioh-sealed-product")))) {
+      await sendSeedCommand(services.blueprints.commandHandler, streamId, {
+        type: "CreateBlueprint",
+        blueprintId,
+        key: "yugioh-sealed-product",
+        name: localizedTextMapFromEnglish("Yu-Gi-Oh! Sealed Product"),
+        description: localizedTextMapFromEnglish(
+          "Template for Yu-Gi-Oh! sealed products such as booster packs, booster boxes, and collection boxes",
+        ),
+      });
+
+      await sendSeedCommand(services.blueprints.commandHandler, streamId, {
+        type: "AttachComponentToBlueprint",
+        componentId: components["yugioh-sealed-product-identity"],
+      });
+
+      await sendSeedCommand(services.blueprints.commandHandler, streamId, {
+        type: "SetBlueprintFields",
+        fieldRules: [
+          { fieldId: fields.set, required: true },
+          { fieldId: fields["sealed-product-form"], required: true },
+          { fieldId: fields["pack-count"], required: false },
+          { fieldId: fields["release-year"], required: false },
+        ],
+      });
+
+      await sendSeedCommand(services.blueprints.commandHandler, streamId, {
+        type: "SetBlueprintDimensions",
+        dimensionRules: [],
+      });
+
+      await sendSeedCommand(services.blueprints.commandHandler, streamId, {
+        type: "SetBlueprintProductResolutionRules",
+        canonicalDimensionOrder: [],
+      });
+
+      await sendSeedCommand(services.blueprints.commandHandler, streamId, {
+        type: "PublishBlueprint",
+      });
+    }
+
+    result["yugioh-sealed-product"] = blueprintId;
   }
 
   return result;

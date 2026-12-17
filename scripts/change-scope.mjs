@@ -297,8 +297,8 @@ const schedulerOwnedArtifacts = new Set([
   "scripts/fixtures/workspace-unit-duration-replay-v1.json",
 ]);
 const deploymentScriptPatterns = [
-  /^Dockerfile\.corten-(?:admin|marketplace|public)(?:\.dockerignore)?$/,
-  // What the three Dockerfile.corten-* images build from: the pilot's crates, its Cargo files and the
+  /^Dockerfile\.corten-(?:app|admin|marketplace|public)(?:\.dockerignore)?$/,
+  // What the three app targets build from: the pilot's crates, its Cargo files and the
   // export they run. Markdown in the pilot (README, AGENTS.md, workarounds/) ships in no image.
   /^deployables\/corten-pilot\/(?:(?:admin|marketplace|platform|public)\/(?!.*\.md$)|Cargo\.(?:toml|lock)$|scripts\/export\.mjs$)/,
   /^\.github\/workflows\/platform-production-stale-helm-recovery\.yml$/,
@@ -945,11 +945,10 @@ export function resolveChangeScope(base, head, options = {}) {
   }
   const input = { changedFiles, workspaces, baseDir };
   const scope = classifyChanges(input);
-  // Browser steps run in their own jobs, not on the preview cluster. Keep all
-  // of their gates and boot the image only when no other path needs Kubernetes.
+  // Selected browser steps run in their own jobs. Let the remaining paths
+  // select cluster, Compose or neither, without changing any other gate.
   if (
     inventoryComplete &&
-    scope.dockerImageRequired &&
     changedFiles.includes(platformPrWorkflow) &&
     checkPlatformPrChange(comparisonBase, head, options, changedFiles, (before, after) =>
       onlySelectedBrowserStepsChanged(before, after, scope),
@@ -957,9 +956,14 @@ export function resolveChangeScope(base, head, options = {}) {
   ) {
     const otherFiles = changedFiles.filter((file) => file !== platformPrWorkflow);
     const other = classifyChanges({ ...input, changedFiles: otherFiles });
-    if (other.composeSmokeRequired) {
-      return { scope: { ...scope, clusterPreviewRequired: false, composeSmokeRequired: true }, fallbackReason: null };
-    }
+    return {
+      scope: {
+        ...scope,
+        clusterPreviewRequired: other.clusterPreviewRequired,
+        composeSmokeRequired: other.composeSmokeRequired,
+      },
+      fallbackReason: null,
+    };
   }
   const hasDbCapability = (name) =>
     workspaces.some(

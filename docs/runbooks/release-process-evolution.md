@@ -10,6 +10,19 @@ The operating goals are:
 - Operators can lock production promotion during incidents and use one audited emergency path for fix-forward or revert.
 - Capability exposure moves from broad environment switches toward deterministic account-level rollout controls.
 
+## High-Throughput Integration
+
+Integrate each change independently. Release the cumulative result. A completed agent task is not a request for its own deployment.
+
+1. Give each change one writer, an isolated branch, focused local checks and an independent review of the actual diff. Coordinate shared contracts before editing. Keep unrelated work moving while checks run. Do not refresh a green head just because main advanced.
+2. Test the proposed merge in parallel on disposable runners. Use the scope planner, not a manual bypass: browser checks for UI, Compose for image integration and a cluster when the deployment surface requires it. Request a retained preview only for a concrete review need. Keep PR code and caches outside the production publishing authority.
+3. Let the native queue prove the combined tree. Keep `PR Required` on both events. A newer automatic candidate may supersede a waiting one, never interrupt an active mutation. Determine release scope from the last verified deployment through the selected commit, not just its last PR. A documentation commit must not hide an earlier unreleased runtime change.
+4. Serialize registry mutations and writes to each environment. Verify the exact release in staging before production, including projection freshness and money checks. Keep restore points, rollback identity, production smoke and the applied marker on the critical path. Investigate a failed release before retrying it; do not treat a superseded dispatch as a failed deployment.
+
+**Next optimizations, not gate exemptions:** Reuse an unchanged image only from a trusted build receipt bound to the repository, toolchain, locked dependencies, generated inputs and complete source closure. Verify the registry digest and promote the same bytes. Missing or uncertain inputs require a rebuild; a digest mismatch stops promotion. Prove every runtime target cold and prove cache isolation with a one-app edit before enabling reuse. Keep infrastructure upgrades, database resizes and resets out of routine application promotion; replace repeated reconciliation only when an equivalent drift and readiness check exists.
+
+Measure median and p95 queue wait, main-to-staging and main-to-production time, and time spent in each release step. Count unique verified production revisions, failed promotions, rollbacks and superseded candidates separately. Optimize the longest measured wait first. Widen the queue only when the policy below allows it.
+
 ## Release Queue Policy
 
 Use GitHub native merge queue as the default queue implementation for `main`. Do not build custom `/shipit` tooling unless native merge queue cannot enforce the policy below.
@@ -37,7 +50,7 @@ For authorized staging-only recovery, dispatch **Platform Deploy** from `main` w
 
 The release still needs a successful `PR Required` check. Recovery refuses a missing registry or any missing or mismatched image without creating a registry, building, tagging, or pushing. Both staging DNS and infrastructure plans must report no changes; neither is applied, and ancillary staging ingress, preview certificate, and rollout-controller configuration is not reconciled. The existing staging application deployment and blocking smoke still run. Inspect **Deploy Staging**, including **Mark staging applied**, and the staging diagnostics on failure. A green staging-only run does not establish a full release, recover a release-dispatch circuit, change the production marker, or publish a promotion handoff.
 
-- Keep stale release behavior from the deployment workflow: if a queued automatic deployment starts after a newer `origin/main` exists, skip that stale deployment and let the newest release proceed.
+- Keep `main` production-ready. Every push starts automatic selection without a quiet period. Only the current tip enters the Known Failure Guard. Coalesce waiting candidates, but let an admitted commit finish while newer merges arrive. Dispatch only that exact checked commit while it remains on main's lineage. Platform Deploy verifies provenance and `PR Required`, checks cumulative changes since production and serializes promotion. A failed guard or an unverifiable lineage stops dispatch.
 - Keep direct pushes disabled for normal work. Emergency release bypass must be explicit and audited.
 
 Required GitHub native merge queue settings for `main` after the #4022 operator action:

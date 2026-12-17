@@ -178,6 +178,10 @@ class DiscoveryProjectionDb implements PgTransactionalPool {
       return { rows: [], rowCount: 0 };
     }
 
+    if (sql.includes("pg_advisory_xact_lock")) {
+      return { rows: [], rowCount: 1 };
+    }
+
     if (
       sql.includes("SELECT catalog_item_id") &&
       sql.includes("FROM discovery_search_catalog_items") &&

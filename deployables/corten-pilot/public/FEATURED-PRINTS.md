@@ -16,4 +16,7 @@ The [Disney Lorcana media guide](https://brand.ravensburger-group.com/d/e1vhRSQ7
 allows proportional reductions only. Keep Ariel in its own Lorcana product
 panel and retain the transparent surround. Do not use this material as a
 general marketplace endorsement. If use is withdrawn, remove the example
-and its static file together.
+and its static file together. Remove the corresponding example from the
+[social preview generator](../../../docs/campaigns/brand-distribution-kit.md#og--social-link-preview-cards)
+and regenerate both sets of PNGs in the same change. Shared links use static
+previews, even when the home page can show live Catalog products.

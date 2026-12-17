@@ -881,7 +881,7 @@ describe("source observation runtime: provider integration jobs", () => {
       expect.objectContaining({
         providerKey: "ygojson",
         value: "ygojson",
-        label: "YGOJSON",
+        label: "YGOJSON Sealed Products",
         metadata: expect.objectContaining({
           status: "active",
           connectorKind: "ygojson-json",
@@ -890,7 +890,7 @@ describe("source observation runtime: provider integration jobs", () => {
       expect.objectContaining({
         providerKey: "ygojson",
         value: "ygojson",
-        label: "YGOJSON Sealed Products",
+        label: "YGOJSON",
         metadata: expect.objectContaining({
           status: "active",
           connectorKind: "ygojson-json",
@@ -2908,8 +2908,8 @@ function lorcanajsonFetch(): typeof globalThis.fetch {
           fullName: "Elsa - Snow Queen",
           number: "41",
           setCode: "1",
-          rarity: "Super Rare",
-          type: "Storyborn Hero Queen",
+          rarity: "Uncommon",
+          type: "Dreamborn Hero Queen Sorcerer",
           color: "Amethyst",
           images: {
             full: "https://images.lorcanajson.org/cards/en/1/041.webp",
@@ -2934,8 +2934,8 @@ function lorcanajsonFetch(): typeof globalThis.fetch {
           fullName: "Elsa - Snow Queen",
           number: "41",
           setCode: "1",
-          rarity: "Super Rare",
-          type: "Storyborn Hero Queen",
+          rarity: "Uncommon",
+          type: "Dreamborn Hero Queen Sorcerer",
           color: "Amethyst",
           images: {
             full: "https://images.lorcanajson.org/cards/en/1/041.webp",
@@ -2986,7 +2986,7 @@ function lorcastFetch(): typeof globalThis.fetch {
         },
         ink: "Amethyst",
         type: ["Character"],
-        rarity: "Super Rare",
+        rarity: "Uncommon",
         collector_number: "41",
         lang: "en",
         tcgplayer_id: 1005010,
@@ -3082,8 +3082,8 @@ function scrydexOnePieceFetch(): typeof globalThis.fetch {
             name: "Elsa - Snow Queen",
             number: "41",
             printed_number: "41/204",
-            rarity: "Super Rare",
-            rarity_code: "SR",
+            rarity: "Uncommon",
+            rarity_code: "U",
             supertype: "Character",
             ink_types: ["Amethyst"],
             language_code: "en",

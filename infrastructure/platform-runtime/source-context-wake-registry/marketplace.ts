@@ -30,6 +30,7 @@ export const marketplaceWakeRegistryEntry = registryEntry({
     "discovery:discovery-product-alert-notification-projection",
     "discovery:discovery.offer-standing-projection",
     "identity:identity-founder-claim-reaction",
+    "inventory:inventory-turnaround-publication-projection",
     "marketplace:marketplace-identity-account-projection",
     "marketplace:marketplace-listing-projection",
     "marketplace:marketplace-managed-offer-projection",

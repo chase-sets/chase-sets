@@ -123,11 +123,9 @@ export function readSandboxPostgresCa({ invocation, env, execute = spawnSync }) 
   return pem.endsWith("\n") ? pem : `${pem}\n`;
 }
 
-// The worker runs the native Discovery host (category and search projections) only when asked;
-// otherwise it keeps the TypeScript projections. The host serves Unix sockets, or owner-only named
-// pipes on Windows.
-export const devDiscoveryHostModeEnv = "CHASE_SETS_DEV_DISCOVERY_HOST";
-
+// The worker runs the native Discovery host (category and search projections), as every deployed
+// environment does; the TypeScript projections are retired. The host serves Unix sockets, or
+// owner-only named pipes on Windows.
 export function discoveryHostBinaryPath(environment = process.env, platform = process.platform) {
   const configured = environment.WORKER_DISCOVERY_HOST_BINARY?.trim();
   if (configured) return path.resolve(configured);
@@ -143,28 +141,14 @@ export function discoveryHostBinaryPath(environment = process.env, platform = pr
   );
 }
 
-/** The built host to run, or undefined for the TypeScript projections. */
+/** The built host the development worker runs. */
 export function resolveDevDiscoveryHost(environment = process.env, platform = process.platform) {
-  const mode = environment[devDiscoveryHostModeEnv]?.trim() || "typescript";
-  if (mode === "typescript") return undefined;
-  if (mode !== "native") throw new Error(`${devDiscoveryHostModeEnv} must be typescript or native.`);
   return { binary: discoveryHostBinaryPath(environment, platform) };
 }
 
 // Explicit development environment the child filter would otherwise read as a database selector:
 // the native Discovery host's CA path. Its value must be the sandbox CA file, nothing else.
 const devPostgresCaName = "CHASE_SETS_DEV_POSTGRES_CA";
-
-/**
- * Keeps a worker on the TypeScript projections even when the developer's shell carries host settings
- * (for example a WORKER_DISCOVERY_HOST_BINARY kept for a native run), which it would otherwise inherit.
- */
-export const typescriptDevDiscoveryHostWorkerEnv = Object.freeze({
-  WORKER_DISCOVERY_CATEGORY_HOST: "off",
-  WORKER_DISCOVERY_SEARCH_HOST: "off",
-  WORKER_DISCOVERY_PICKER_HOST: "off",
-  WORKER_DISCOVERY_HOST_BINARY: "",
-});
 
 /**
  * Points the worker at the host it built and at the sandbox's own databases over verified TLS: the

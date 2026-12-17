@@ -7,10 +7,9 @@
   margin: 0;
   font: 600 1.125rem/1.4 var(--font-display);
 }
-.card {
-  background: var(--color-surface-2);
-  border-radius: var(--radius-lg);
-  padding: var(--space-4);
+/* The panel is quiet, but the forms and decisions inside it are primary content. */
+.part > .body {
+  color: var(--color-text);
 }
 .header {
   display: grid;

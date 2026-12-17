@@ -219,6 +219,7 @@ function panel(state: ChannelSyncRunState | null): ManualSyncPanel {
     composedListingCount: value ? 1 : 0,
     attentionReason: state === "application-unknown" ? "unknown" : state === "composed" ? "ready" : null,
     verificationCandidate: null,
+    stagedStatus: null,
   };
 }
 

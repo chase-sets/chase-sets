@@ -73,6 +73,8 @@ fn keeps_bigint_identity_and_does_not_coerce_a_malformed_assignment() {
         kind: "catalog.catalog-item.category-assigned".into(),
         payload: json!({"categoryId":"fixture"}),
         recorded_at: "2026-01-01T00:00:00.001Z".into(),
+        occurred_at: "2026-01-01T00:00:00.001Z".into(),
+        trace_id: None,
     };
     assert_eq!(
         f.application_identity().global_position,

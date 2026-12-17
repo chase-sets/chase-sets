@@ -88,7 +88,8 @@ pub const OFFLINE: &[Component] = &[OfflinePage];
 pub const LIVE: &[Component] = &[platform::ui::status_dot::StatusDot, LiveStatus];
 
 /// The postage screen's components: its area's stylesheet.
-pub const POSTAGE: &[Component] = &[StatusBadge, PolicyTable, PolicyFields, PolicySheet, Lifecycle, corten_ui::dialog::COMPONENT];
+pub const POSTAGE: &[Component] =
+    &[platform::ui::card::Card, StatusBadge, PolicyTable, PolicyFields, PolicySheet, Lifecycle, corten_ui::dialog::COMPONENT];
 
 /// A form's typed values and what is wrong with them.
 #[derive(Clone, Debug)]

@@ -801,13 +801,14 @@ export type DiscoveryCategoryNative =
       state: "native";
       host: DiscoveryCategoryHost;
       dispatch: ProjectionDispatch;
-      /** The search-item dispatcher: absent when not selected, or when it refused at boot. */
+      /** The search-item dispatcher: absent when search is not selected. */
       searchDispatch?: ProjectionDispatch;
-      /** The Saved List picker dispatcher: absent when not selected, or when it refused at boot. */
+      /**
+       * The Saved List picker dispatcher: absent when not selected, or when it refused at boot,
+       * in which case its TypeScript runner keeps that group.
+       */
       pickerDispatch?: ProjectionDispatch;
-    }>
-  /** Selected, but the host or its dispatcher refused at boot; the TypeScript runner keeps the group. */
-  | Readonly<{ state: "fallback" }>;
+    }>;
 
 /**
  * Admits one native category pass, and with it the host's three direct database
@@ -1214,11 +1215,10 @@ export async function admitDiscoveryCategoryStartup(
 /**
  * Starts the native host and its dispatcher when selected. When the host cannot
  * start or verify its bindings, or the live projection groups refuse the
- * dispatcher, it stops the host and falls back to the TypeScript runner. No
- * native pass has run in this process. A mixed fleet is safe: the TypeScript
- * runner and the host share the group's lease and its monotonic fencing token,
- * checkpoint writes refuse a lower token, and a native dispatcher that sees
- * another writer advance the checkpoint refuses its pass.
+ * category or search dispatcher, it stops the host and fails the worker's
+ * startup: the TypeScript runners for these groups are retired in deployed
+ * workers, so a refused host restarts the pod (and stalls a rollout) instead of
+ * serving on TypeScript. No native pass has run in this process.
  */
 export async function startDiscoveryCategoryNative(
   input: Readonly<{
@@ -1299,47 +1299,39 @@ export async function startDiscoveryCategoryNative(
     stage = "ready";
     if (!(await host.waitForSocket(input.launch?.readyTimeoutMs ?? READY_TIMEOUT_MS)))
       throw new Error("Discovery category host did not become ready.");
-    // Each further group's dispatcher may refuse on its own; the category group
-    // then stays native and nothing ever reaches that group's socket.
-    const optional = (projection: "search" | "picker", create: () => ProjectionDispatch) => {
-      stage = projection;
+    let searchDispatch: ProjectionDispatch | undefined;
+    if (input.search) {
+      stage = "search";
+      searchDispatch = createDiscoverySearchDispatch({
+        projectionGroups: input.projectionGroups,
+        host,
+        control: input.control,
+        admission,
+        logger: input.logger,
+      });
+    }
+    // Only the picker's dispatcher may refuse on its own: its TypeScript runner still exists, so it
+    // keeps that group while the category and search groups stay native. A development stack that
+    // asked for the native picker fails instead (below).
+    let pickerDispatch: ProjectionDispatch | undefined;
+    if (picker) {
+      stage = "picker";
       try {
-        return create();
+        pickerDispatch = createDiscoveryPickerDispatch({
+          projectionGroups: input.projectionGroups,
+          host,
+          control: input.control,
+          admission,
+          logger: input.logger,
+        });
       } catch (error) {
-        // A development stack that asked for the native host fails instead (below).
         if (input.local) throw error;
-        input.logger.error(
-          `Discovery ${projection} dispatcher refused at boot; the TypeScript runner keeps the group.`,
-          {
-            type: `discovery-${projection}-host.boot_refused`,
-            stage: "dispatcher",
-          },
-        );
-        return undefined;
+        input.logger.error("Discovery picker dispatcher refused at boot; the TypeScript runner keeps the group.", {
+          type: "discovery-picker-host.boot_refused",
+          stage: "dispatcher",
+        });
       }
-    };
-    const searchDispatch = input.search
-      ? optional("search", () =>
-          createDiscoverySearchDispatch({
-            projectionGroups: input.projectionGroups,
-            host: host!,
-            control: input.control,
-            admission,
-            logger: input.logger,
-          }),
-        )
-      : undefined;
-    const pickerDispatch = picker
-      ? optional("picker", () =>
-          createDiscoveryPickerDispatch({
-            projectionGroups: input.projectionGroups,
-            host: host!,
-            control: input.control,
-            admission,
-            logger: input.logger,
-          }),
-        )
-      : undefined;
+    }
     return {
       state: "native",
       host,
@@ -1349,20 +1341,13 @@ export async function startDiscoveryCategoryNative(
     };
   } catch {
     const clean = host ? await host.stop() : true;
-    input.logger.error(
-      input.local
-        ? "Discovery category host refused at boot; the development stack stops."
-        : "Discovery category host refused at boot; the TypeScript runner keeps the group.",
-      {
-        type: "discovery-category-host.boot_refused",
-        stage,
-        hostStoppedCleanly: clean,
-      },
-    );
-    // A development stack asked for its own native host, so a silent TypeScript run would hide the
-    // refusal its browser tests exist to catch. A deployed worker keeps serving on TypeScript.
-    if (input.local) throw new Error(`The development stack's native Discovery host refused at boot (${stage}).`);
-    return { state: "fallback" };
+    input.logger.error("Discovery category host refused at boot; the worker stops.", {
+      type: "discovery-category-host.boot_refused",
+      stage,
+      hostStoppedCleanly: clean,
+    });
+    // No TypeScript runner takes these groups over: the worker fails its startup and restarts.
+    throw new Error(`The native Discovery host refused at boot (${stage}).`);
   } finally {
     // The first verification is over, or the host is stopped.
     await startup.end();

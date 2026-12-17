@@ -14,7 +14,11 @@ import {
 } from "../domain/connector-readback-run";
 import type { ChannelSyncRun } from "../domain/contracts";
 import { formatTcgplayerMinorUnits } from "../domain/csv";
-import { assertChannelSyncRunSettlement, deriveClaimedOperationOutcomes } from "../domain/lifecycle";
+import {
+  assertChannelSyncRunMoveAdmission,
+  assertChannelSyncRunSettlement,
+  deriveClaimedOperationOutcomes,
+} from "../domain/lifecycle";
 
 const connectionId = "connection-synthetic";
 const reservationId = "reservation-synthetic";
@@ -428,5 +432,218 @@ describe("tcgplayer-connector-readback-run event compatibility", () => {
   ] as const)("refuses a connector-bound run with %s", async (_name, change) => {
     const { run, csvHeader } = await bind(digested(members()));
     expect(() => decode({ run: change(run), csvHeader }, "channels.tcgplayer-sync-run.connector-bound")).toThrow();
+  });
+});
+
+/**
+ * Staged-applied and Live-applied are distinct states: a proven Staged bracket ends Staged-applied, and only
+ * an admitted move proven by a fresh Live readback settles applied. Issue: https://github.com/chase-sets/chase-sets/issues/12495
+ */
+describe("tcgplayer-connector-readback-run Live move law", () => {
+  const staged = { kind: "applied", counts: { preRows: 2, postRows: 2, members: 1 } } as const;
+  const live = { kind: "applied", counts: { postRows: 2, members: 2, soldUnits: 0 } } as const;
+  const liveUnknown = { kind: "outcome-unknown", reason: "sales-unaccounted", counts: live.counts } as const;
+  const moveAttemptedAt = "2026-12-15T10:06:00.000Z";
+  const base = (run: ChannelSyncRun) =>
+    ({
+      runId: run.runId,
+      expectedRunRevision: run.revision,
+      verificationSnapshotId: null,
+      verificationSnapshotGeneration: null,
+      uploadAttemptedAt: null,
+      uploadFileName: null,
+      importSummary: null,
+      context: null,
+    }) as const;
+  const moved = (run: ChannelSyncRun): ChannelSyncRun => ({
+    ...run,
+    revision: run.revision + 1,
+    state: "awaiting-live-verification",
+    stagedReadback: staged,
+    liveMove: { moveAttemptedAt, liveReadback: null },
+  });
+
+  it("ends a proven bracket Staged-applied, with every listing still unknown", async () => {
+    const { run } = await bind(digested(members()));
+    const settlement = {
+      ...base(run),
+      fromState: "awaiting-verification",
+      toState: "staged-applied",
+      stagedReadback: staged,
+    } as const;
+    expect(() => assertChannelSyncRunSettlement(run, settlement)).not.toThrow();
+    expect(deriveClaimedOperationOutcomes({ ...run, state: "staged-applied", stagedReadback: staged })).toEqual(
+      run.members.map((item) =>
+        expect.objectContaining({ operationId: item.operationId, outcome: { kind: "outcome-unknown" } }),
+      ),
+    );
+    // Red controls: a proven bracket is never application-unknown or applied, and an unproven one never Staged-applied.
+    expect(() => assertChannelSyncRunSettlement(run, { ...settlement, toState: "application-unknown" })).toThrow();
+    expect(() => assertChannelSyncRunSettlement(run, { ...settlement, toState: "applied" })).toThrow();
+    expect(() =>
+      assertChannelSyncRunSettlement(run, {
+        ...settlement,
+        stagedReadback: { kind: "outcome-unknown", reason: "non-member-drift", counts: staged.counts },
+      }),
+    ).toThrow();
+    // A Live verdict cannot settle a run whose move was never admitted.
+    expect(() => assertChannelSyncRunSettlement(run, { ...settlement, liveReadback: live })).toThrow();
+  });
+
+  it("admits one move only from a bound run with its applied Staged proof, inside the lease", async () => {
+    const { run } = await bind(digested(members()));
+    expect(() => assertChannelSyncRunMoveAdmission(run, { stagedReadback: staged, moveAttemptedAt })).not.toThrow();
+    for (const [name, candidate, admission] of [
+      [
+        "an unproven Staged verdict",
+        run,
+        { stagedReadback: { ...staged, kind: "outcome-unknown", reason: "incomplete-readback" }, moveAttemptedAt },
+      ],
+      [
+        "a verdict over the wrong members",
+        run,
+        { stagedReadback: { ...staged, counts: { ...staged.counts, members: 2 } }, moveAttemptedAt },
+      ],
+      ["a move before the upload", run, { stagedReadback: staged, moveAttemptedAt: "2026-12-15T09:59:00.000Z" }],
+      ["a move after the lease", run, { stagedReadback: staged, moveAttemptedAt: "2026-12-15T11:00:00.000Z" }],
+      ["a second move", moved(run), { stagedReadback: staged, moveAttemptedAt }],
+      [
+        "a settled run",
+        { ...run, state: "staged-applied", stagedReadback: staged },
+        { stagedReadback: staged, moveAttemptedAt },
+      ],
+      ["a snapshot run", { ...run, basisKind: "snapshot" }, { stagedReadback: staged, moveAttemptedAt }],
+      [
+        "a manual claimant",
+        { ...run, claimant: { claimantKind: "manual", claimantId: "operator" } },
+        { stagedReadback: staged, moveAttemptedAt },
+      ],
+    ] as const)
+      expect(() => assertChannelSyncRunMoveAdmission(candidate as ChannelSyncRun, admission), name).toThrow();
+  });
+
+  it("settles a moved run only from its Live verdict, and reports Live-applied listings only then", async () => {
+    const { run } = await bind(digested(members()));
+    const afterMove = moved(run);
+    const settle = (patch: Record<string, unknown>) =>
+      ({
+        ...base(afterMove),
+        fromState: "awaiting-live-verification",
+        toState: "applied",
+        stagedReadback: null,
+        liveReadback: live,
+        ...patch,
+      }) as ClaimedReservationRunSettlement;
+    expect(() => assertChannelSyncRunSettlement(afterMove, settle({}))).not.toThrow();
+    expect(() =>
+      assertChannelSyncRunSettlement(afterMove, settle({ toState: "application-unknown", liveReadback: liveUnknown })),
+    ).not.toThrow();
+    const applied = deriveClaimedOperationOutcomes({
+      ...afterMove,
+      state: "applied",
+      liveMove: { moveAttemptedAt, liveReadback: live },
+    });
+    expect(applied.map((item) => item.outcome)).toEqual([
+      { kind: "applied", result: { kind: "succeeded", externalListingId: listingId("product:1", "Near Mint") } },
+      { kind: "applied", result: { kind: "succeeded", externalListingId: listingId("product:2", "Near Mint") } },
+    ]);
+    for (const [name, patch] of [
+      ["an unknown Live verdict as applied", { liveReadback: liveUnknown }],
+      ["an applied Live verdict as unknown", { toState: "application-unknown" }],
+      ["no Live verdict", { liveReadback: undefined }],
+      ["a Staged verdict in place of a Live one", { stagedReadback: staged, liveReadback: undefined }],
+      ["a verdict over the wrong members", { liveReadback: { ...live, counts: { ...live.counts, members: 1 } } }],
+      ["Staged-applied after a move", { toState: "staged-applied" }],
+    ] as const)
+      expect(() => assertChannelSyncRunSettlement(afterMove, settle(patch)), name).toThrow();
+    // A lapsed lease settles a moved run unknown, never applied.
+    expect(() =>
+      assertChannelSyncRunSettlement(afterMove, settle({ toState: "application-unknown", liveReadback: undefined }), {
+        leaseExpired: true,
+      }),
+    ).not.toThrow();
+    expect(() =>
+      assertChannelSyncRunSettlement(afterMove, settle({ toState: "application-unknown", liveReadback: undefined })),
+    ).toThrow();
+    // Live applied without its Live proof is refused even if a run claims it.
+    expect(() => deriveClaimedOperationOutcomes({ ...afterMove, state: "applied" })).toThrow();
+  });
+
+  it("round-trips the move admission and Live settlement events and refuses unproven ones", () => {
+    const decode = (payload: unknown, eventType: string) =>
+      channelSyncRunEventCodec.decode({ eventType, payload: JSON.parse(JSON.stringify(payload)) } as never);
+    const admittedEvent = {
+      runId: "run-1",
+      reservationId,
+      expectedRevision: 0,
+      stagedReadback: staged,
+      moveAttemptedAt,
+    };
+    expect(decode(admittedEvent, "channels.tcgplayer-sync-run.move-admitted")).toEqual({
+      type: "channels.tcgplayer-sync-run.move-admitted",
+      data: admittedEvent,
+    });
+    for (const broken of [
+      { ...admittedEvent, stagedReadback: { ...staged, kind: "outcome-unknown", reason: "incomplete-readback" } },
+      { ...admittedEvent, extra: 1 },
+      { ...admittedEvent, moveAttemptedAt: "yesterday" },
+    ])
+      expect(() => decode(broken, "channels.tcgplayer-sync-run.move-admitted")).toThrow();
+    const transition = {
+      runId: "run-1",
+      reservationId,
+      expectedRevision: 1,
+      fromState: "awaiting-live-verification",
+      toState: "applied",
+      verificationSnapshotId: null,
+      verificationSnapshotGeneration: null,
+      uploadAttemptedAt: null,
+      uploadFileName: null,
+      importSummary: null,
+      stagedReadback: null,
+      liveReadback: live,
+    };
+    expect(decode(transition, "channels.tcgplayer-sync-run.transitioned")).toMatchObject({
+      data: { liveReadback: live },
+    });
+    const { liveReadback: _omitted, ...withoutLive } = transition;
+    for (const broken of [
+      withoutLive,
+      { ...transition, liveReadback: liveUnknown },
+      { ...transition, stagedReadback: staged },
+      { ...transition, fromState: "awaiting-verification" },
+      { ...transition, liveReadback: { ...live, note: "x" } },
+    ])
+      expect(() => decode(broken, "channels.tcgplayer-sync-run.transitioned")).toThrow();
+    expect(
+      decode(
+        { ...transition, toState: "application-unknown", liveReadback: liveUnknown },
+        "channels.tcgplayer-sync-run.transitioned",
+      ),
+    ).toMatchObject({ data: { toState: "application-unknown", liveReadback: liveUnknown } });
+    expect(
+      decode(
+        {
+          ...withoutLive,
+          fromState: "awaiting-verification",
+          toState: "staged-applied",
+          expectedRevision: 0,
+          stagedReadback: staged,
+        },
+        "channels.tcgplayer-sync-run.transitioned",
+      ),
+    ).toMatchObject({ data: { toState: "staged-applied" } });
+    expect(() =>
+      decode(
+        {
+          ...withoutLive,
+          fromState: "awaiting-verification",
+          toState: "staged-applied",
+          expectedRevision: 0,
+          stagedReadback: null,
+        },
+        "channels.tcgplayer-sync-run.transitioned",
+      ),
+    ).toThrow();
   });
 });

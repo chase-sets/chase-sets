@@ -5,6 +5,7 @@ import { canonicalJson } from "../../outbound-sync/domain/validation";
 import type { ClaimedOperationReservation } from "../../outbound-sync/domain/contracts";
 import { tcgplayerExternalListingId } from "../../tcgplayer-csv/domain/composition";
 import { formatTcgplayerMinorUnits } from "../../tcgplayer-csv/domain/csv";
+import { lockConnectorReadbackRunOperations } from "../../tcgplayer-csv/read-model/queries";
 import { tcgplayerCsvSchemaMigrations } from "../../tcgplayer-csv/read-model/schema";
 import { describeDb, target, transportDatabase } from "./transport-test-support";
 
@@ -76,8 +77,8 @@ describeDb("staged-import-run-binding (synthetic, no provider authority)", () =>
   function settlement(
     work: ClaimedOperationReservation,
     runId: string,
-    toState: "application-unknown" | "applied",
-    verdict: "applied" | "outcome-unknown" = toState === "applied" ? "applied" : "outcome-unknown",
+    toState: "application-unknown" | "applied" | "staged-applied",
+    verdict: "applied" | "outcome-unknown" = toState === "application-unknown" ? "outcome-unknown" : "applied",
   ): Record<string, unknown> {
     return {
       reservationId: work.reservationId,
@@ -116,9 +117,12 @@ describeDb("staged-import-run-binding (synthetic, no provider authority)", () =>
         basis_snapshot_id: string | null;
         upload_recorded: boolean;
         staged_readback: unknown;
+        move_recorded: boolean;
+        live_readback: unknown;
       }>(
         `SELECT run_id,revision::text,state,basis_kind,basis_digest,basis_snapshot_id,
-                upload_attempted_at IS NOT NULL AS upload_recorded,staged_readback
+                upload_attempted_at IS NOT NULL AS upload_recorded,staged_readback,
+                move_attempted_at IS NOT NULL AS move_recorded,live_readback
            FROM channel_sync_runs WHERE connection_id=$1 ORDER BY sequence`,
         [target.connectionId],
       )
@@ -144,6 +148,8 @@ describeDb("staged-import-run-binding (synthetic, no provider authority)", () =>
         basis_snapshot_id: null,
         upload_recorded: true,
         staged_readback: null,
+        move_recorded: false,
+        live_readback: null,
       },
     ]);
     expect(
@@ -195,24 +201,219 @@ describeDb("staged-import-run-binding (synthetic, no provider authority)", () =>
     ).toEqual([{ applied: 0 }]);
   });
 
-  it("settles a fully staged bracket as unknown, keeping its applied Staged verdict as evidence", async () => {
+  it("settles a fully staged bracket Staged-applied, keeping its applied Staged verdict as evidence", async () => {
     const work = await claim();
     const bound = binding(work, 0);
     expect((await h.request("report", bound)).status).toBe(200);
     const runId = `tcgplayer-staged-${bound.stagedRun.batchDigest}`;
-    // https://github.com/chase-sets/chase-sets/issues/12623: the target stays unknown, never derived as applied.
-    expect((await h.request("report", settlement(work, runId, "application-unknown", "applied"))).status).toBe(200);
+    // https://github.com/chase-sets/chase-sets/issues/12495: a proven bracket is Staged-applied, never Live applied
+    // and no longer conflated with an unknown result; every listing stays unknown.
+    expect([400, 409]).toContain(
+      (await h.request("report", settlement(work, runId, "application-unknown", "applied"))).status,
+    );
+    expect((await h.request("report", settlement(work, runId, "staged-applied"))).status).toBe(200);
     expect((await runs())[0]).toMatchObject({
       run_id: runId,
       revision: "1",
-      state: "application-unknown",
+      state: "staged-applied",
       staged_readback: { kind: "applied", counts: { preRows: 1, postRows: 1, members: 1 } },
+      move_recorded: false,
+      live_readback: null,
     });
     // A settled run is never re-answered as bound, so a late replay cannot reopen writes against it.
     expect((await h.request("report", bound)).status).toBe(409);
     expect(await runs()).toHaveLength(1);
   });
 
+  // Move to Live: journaled once on the server before the extension sends it, and Live applied only from a
+  // fresh Live readback. Issue: https://github.com/chase-sets/chase-sets/issues/12495
+  const stagedApplied = { kind: "applied", counts: { preRows: 1, postRows: 1, members: 1 } };
+  const admission = (work: ClaimedOperationReservation, runId: string, stagedReadback: unknown = stagedApplied) => ({
+    reservationId: work.reservationId,
+    liveMove: { runId, stagedReadback },
+  });
+  function liveSettlement(work: ClaimedOperationReservation, runId: string, live: Record<string, unknown> | undefined) {
+    const applied = live?.kind === "applied";
+    return {
+      reservationId: work.reservationId,
+      outcomes: work.operations.map((operation) => ({
+        operationId: operation.operationId,
+        attemptId: operation.attemptId,
+        claimGeneration: operation.claimGeneration,
+        desiredStateSequence: operation.desiredStateSequence,
+        outcome: applied
+          ? { kind: "applied", result: { kind: "succeeded", externalListingId } }
+          : { kind: "outcome-unknown" },
+      })),
+      runSettlement: {
+        runId,
+        expectedRunRevision: 1,
+        fromState: "awaiting-live-verification",
+        toState: applied ? "applied" : "application-unknown",
+        verificationSnapshotId: null,
+        verificationSnapshotGeneration: null,
+        uploadAttemptedAt: null,
+        uploadFileName: null,
+        importSummary: null,
+        stagedReadback: null,
+        ...(live ? { liveReadback: live } : {}),
+      },
+    };
+  }
+  const liveApplied = { kind: "applied", counts: { postRows: 1, members: 1, soldUnits: 0 } };
+
+  it("journals one Live move after the bind and settles Live applied only from a Live verdict", async () => {
+    const work = await claim();
+    const bound = binding(work, 0);
+    expect((await h.request("report", bound)).status).toBe(200);
+    const runId = `tcgplayer-staged-${bound.stagedRun.batchDigest}`;
+    // An unproven Staged verdict never admits a move.
+    const unknownVerdict = { kind: "outcome-unknown", reason: "non-member-drift", counts: stagedApplied.counts };
+    expect([400, 409]).toContain((await h.request("report", admission(work, runId, unknownVerdict))).status);
+    expect((await runs())[0]).toMatchObject({ state: "awaiting-verification", revision: "0", move_recorded: false });
+
+    expect((await h.request("report", admission(work, runId))).status).toBe(200);
+    expect((await runs())[0]).toMatchObject({
+      state: "awaiting-live-verification",
+      revision: "1",
+      staged_readback: stagedApplied,
+      move_recorded: true,
+      live_readback: null,
+    });
+    // Write-once: a second admission, a Staged settlement and an unproven Live result are all refused.
+    expect((await h.request("report", admission(work, runId))).status).toBe(409);
+    expect([400, 409]).toContain((await h.request("report", settlement(work, runId, "staged-applied"))).status);
+    expect([400, 409]).toContain((await h.request("report", liveSettlement(work, runId, undefined))).status);
+    expect((await runs())[0]).toMatchObject({ state: "awaiting-live-verification", revision: "1" });
+
+    expect((await h.request("report", liveSettlement(work, runId, liveApplied))).status).toBe(200);
+    expect((await runs())[0]).toMatchObject({
+      state: "applied",
+      revision: "2",
+      staged_readback: stagedApplied,
+      move_recorded: true,
+      live_readback: liveApplied,
+    });
+    // A settled run admits no further move.
+    expect((await h.request("report", admission(work, runId))).status).toBe(409);
+  });
+
+  it("settles an admitted move whose Live readback did not prove it as unknown, keeping the Live verdict", async () => {
+    const work = await claim();
+    const bound = binding(work, 0);
+    expect((await h.request("report", bound)).status).toBe(200);
+    const runId = `tcgplayer-staged-${bound.stagedRun.batchDigest}`;
+    expect((await h.request("report", admission(work, runId))).status).toBe(200);
+    const unproven = { kind: "outcome-unknown", reason: "sales-unaccounted", counts: liveApplied.counts };
+    // An unproven Live verdict cannot settle applied.
+    const forged = liveSettlement(work, runId, unproven);
+    expect([400, 409]).toContain(
+      (await h.request("report", { ...forged, runSettlement: { ...forged.runSettlement, toState: "applied" } })).status,
+    );
+    expect((await h.request("report", forged)).status).toBe(200);
+    expect((await runs())[0]).toMatchObject({ state: "application-unknown", live_readback: unproven });
+  });
+
+  it("re-runs the Live move migration idempotently, validates its checks and swaps the open-run index", async () => {
+    const migration = tcgplayerCsvSchemaMigrations.find(
+      (row) => row.migrationId === "20261217_channels_connector_readback_live_move",
+    );
+    if (!migration) throw new Error("missing-live-move-migration");
+    // Concurrent index statements run outside a transaction, as the migration runner runs them.
+    for (const statement of migration.statements) await h.db.query(statement);
+    expect(
+      (
+        await h.db.query(
+          `SELECT conname,convalidated FROM pg_constraint
+            WHERE conrelid='channel_sync_runs'::regclass
+              AND conname IN ('channel_sync_runs_run_state_check','channel_sync_runs_upload_state_check',
+                              'channel_sync_runs_staged_readback_check','channel_sync_runs_live_move_check')
+            ORDER BY conname`,
+        )
+      ).rows,
+    ).toEqual([
+      { conname: "channel_sync_runs_live_move_check", convalidated: true },
+      { conname: "channel_sync_runs_run_state_check", convalidated: true },
+      { conname: "channel_sync_runs_staged_readback_check", convalidated: true },
+      { conname: "channel_sync_runs_upload_state_check", convalidated: true },
+    ]);
+    // No unnamed state check survives beside the named ones.
+    expect(
+      (
+        await h.db.query(
+          `SELECT count(*)::int AS legacy FROM pg_constraint
+            WHERE conrelid='channel_sync_runs'::regclass AND contype='c'
+              AND pg_get_constraintdef(oid) LIKE '%stale-basis%'
+              AND conname <> 'channel_sync_runs_run_state_check'`,
+        )
+      ).rows,
+    ).toEqual([{ legacy: 0 }]);
+    expect(
+      (
+        await h.db.query(
+          `SELECT indexname FROM pg_indexes WHERE tablename='channel_sync_runs'
+              AND indexname IN ('channel_sync_runs_one_open_run_per_connection_idx',
+                                'channel_sync_runs_one_non_terminal_per_connection_idx')`,
+        )
+      ).rows,
+    ).toEqual([{ indexname: "channel_sync_runs_one_open_run_per_connection_idx" }]);
+
+    // The check is load-bearing: a connector-readback run can never be applied without a Live verdict.
+    const work = await claim();
+    const bound = binding(work, 0);
+    expect((await h.request("report", bound)).status).toBe(200);
+    const runId = `tcgplayer-staged-${bound.stagedRun.batchDigest}`;
+    await expect(
+      withPgTransaction(h.db, (db) =>
+        db.query("UPDATE channel_sync_runs SET state='applied' WHERE run_id=$1", [runId]),
+      ),
+    ).rejects.toThrow();
+    await expect(
+      withPgTransaction(h.db, (db) =>
+        db.query("UPDATE channel_sync_runs SET state='awaiting-live-verification' WHERE run_id=$1", [runId]),
+      ),
+    ).rejects.toThrow();
+  });
+
+  it("holds the claimed desire's link against a newer desire until the readback lock is released", async () => {
+    const work = await claim();
+    let finishReadback!: () => void;
+    const held = new Promise<void>((resolve) => {
+      finishReadback = resolve;
+    });
+    let signalLocked!: () => void;
+    const locked = new Promise<void>((resolve) => {
+      signalLocked = resolve;
+    });
+    const transaction = withPgTransaction(h.db, async (db) => {
+      await lockConnectorReadbackRunOperations(db, {
+        reservationId: work.reservationId,
+        connectionId: target.connectionId,
+        pairingId: h.pairingId,
+        at: new Date().toISOString(),
+      });
+      signalLocked();
+      await held;
+    });
+    const writer = await h.db.connect();
+    const newerDesire = () =>
+      writer.query(
+        "UPDATE channels_channel_listing_links SET external_listing_id=external_listing_id WHERE connection_id=$1",
+        [target.connectionId],
+      );
+    try {
+      await locked;
+      await writer.query("SET lock_timeout='200ms'");
+      await expect(newerDesire()).rejects.toMatchObject({ code: "55P03" });
+      finishReadback();
+      await transaction;
+      expect((await newerDesire()).rowCount).toBeGreaterThan(0);
+    } finally {
+      finishReadback();
+      await writer.query("RESET lock_timeout");
+      writer.release();
+    }
+  });
   it("re-runs the connector-readback migration idempotently and leaves its checks validated", async () => {
     const migration = tcgplayerCsvSchemaMigrations.find(
       (row) => row.migrationId === "20261215_channels_connector_readback_runs",

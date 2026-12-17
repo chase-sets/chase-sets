@@ -30,6 +30,8 @@ const RESTOCK: &str = "/api/inventory/restock-decisions";
 const RESTOCK_SCREEN: &str = "/account/inventory/restock-decisions";
 const CART: &str = "/api/marketplace/account/cart";
 const CART_SCREEN: &str = "/account/cart";
+const DELIVERED: &str = "/account/cart/delivered";
+const QUOTE: &str = "/api/marketplace/account/cart/delivered-quote";
 const ITEMS: &str = "/api/marketplace/items/";
 const RECEIPT: &str = r#"[{"sourceContextName":"inventory","maxGlobalPosition":"42","eventIds":["e1"]}]"#;
 
@@ -304,6 +306,15 @@ fn snapshot(id: &str, status: &str, lines: &[Presented], decision: &str, offer: 
 fn cart(session: &str) -> Value {
     let charizard = [("lst_chase_charizard", "Chase Sets", "399.99"), ("lst_vault_charizard", "Card Vault", "389.00")];
     match session {
+        "delivered" | "quote_down" | "mismatched" | "wrong_revision" | "missing_switch" => {
+            let mut ordinary = cart("buyer");
+            let r = &mut ordinary["readiness"];
+            r["loaded"]["optimization"] = json!({"available":false, "decision":"none"});
+            r["declined"] = r["loaded"].clone();
+            r["accepted"] = Value::Null;
+            r["savings"] = Value::Null;
+            ordinary
+        }
         "collector" => {
             let mut plush = cart_line(
                 "cli_luna",
@@ -512,6 +523,12 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
         return Json(json!({ "actor": { "userId": "usr_guest", "accountId": "acc_guest", "roleKey": "guest-buyer", "permissions": permissions } }))
             .into_response();
     }
+    if uri.path() == "/api/auth/session" && session == "guest_role" {
+        return Json(
+            json!({ "actor": { "userId": "usr_guest", "accountId": "acc_guest", "roleKey": "guest-buyer", "permissions": [] } }),
+        )
+        .into_response();
+    }
     if uri.path() == "/api/auth/session" && session == "payment_staff" {
         // Platform staff who may see a payment's provider details.
         let permissions = ["orders.view", "support.manage"];
@@ -568,10 +585,16 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             // Sellers whose storage locations (`stock_dark`) or recent imports (`batches_dark`)
             // cannot be read for now.
             "stock_dark" | "batches_dark" => actor(&["inventory.view", "inventory.manage"]),
+            // Sellers whose proceeds turnaround cannot be read for now (`turnaround_dark`), has
+            // nothing recorded yet (`turnaround_empty`), had every channel fee netted
+            // (`turnaround_net`), or has a fee Inventory could not split across refused units
+            // (`turnaround_unsplit`).
+            "turnaround_dark" | "turnaround_empty" | "turnaround_net" | "turnaround_unsplit" => actor(&["inventory.view"]),
             "reader" => actor(&["inventory.view"]),
             // A buyer: any account has a cart, and none of these may see inventory.
             // `stale`'s session ends before its cart write is sent.
             "other" | "buyer" | "collector" | "blocked" | "empty" | "stale" | "unpresented" | "supply_waiting" => actor(&[]),
+            "delivered" | "quote_down" | "mismatched" | "wrong_revision" | "missing_switch" => actor(&[]),
             "guest" => actor(&["guest-checkout.manage"]),
             // An account that sees items as a seller and may take offers.
             "trader" => actor(&["offers.view", "listings.view", "offers.manage"]),
@@ -589,7 +612,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             // Sellers who may list at a price: `lister` has a Listing stock location, `starter` has
             // none until its ship-from setup is saved. `lister_ended`'s session ends before its bulk
             // change is sent.
-            "lister" | "starter" | "lister_ended" => actor(&["listings.view", "listings.manage", "offers.view"]),
+            "lister" | "starter" | "lister_ended" | "empty_shop" => actor(&["listings.view", "listings.manage", "offers.view"]),
             // A seller who may read its listings but not change them (the last two's payouts are
             // pending and restricted).
             "lookout" | "lookout_pending" | "lookout_restricted" => actor(&["listings.view"]),
@@ -1043,6 +1066,12 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
     if let Some(answer) = saved_lists(&stand, session, &method, uri.path(), &headers, &body) {
         return answer;
     }
+    if uri.path() == QUOTE {
+        if session == "quote_down" {
+            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        }
+        return Json(quoted_cart(session)).into_response();
+    }
     if uri.path() == CART {
         return match waits_for(&headers).as_deref() {
             Some("43") => refusal(
@@ -1077,6 +1106,18 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
     }
     if method == Method::GET && session == "batches_dark" && uri.path() == IMPORT_BATCHES {
         return refusal(StatusCode::TOO_MANY_REQUESTS, "rate_limited", "Too many requests.");
+    }
+    if method == Method::GET && uri.path() == TURNAROUND_API {
+        return match session {
+            "turnaround_dark" => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+            "turnaround_empty" => {
+                Json(json!({"accountId":"acc_seller","currencies":[],"salesWithoutPrice":0,"lotsNotAttributable":0}))
+                    .into_response()
+            }
+            "turnaround_net" => Json(turnaround_fees(8, 0, 0, true)).into_response(),
+            "turnaround_unsplit" => Json(turnaround_fees(7, 0, 1, false)).into_response(),
+            _ => Json(turnaround_report()).into_response(),
+        };
     }
     if uri.path() == "/api/inventory/switching-tools" {
         let run = "72e6989d-631e-4c14-ab10-6711ba21969a";
@@ -1233,7 +1274,12 @@ fn checkout(stand: &Stand, session: &str, method: &Method, path: &str, body: &st
         "/api/marketplace/account/cart/readiness" => {
             let decisions: Value = serde_json::from_str(body).unwrap_or_default();
             let decision = decisions["optimization"]["decision"].as_str().unwrap_or("none");
-            Json(json!({ "readiness": snapshot("cr_fresh", "ready", &[], decision, true) })).into_response()
+            let id = match (session, decision) {
+                ("delivered", "accepted") => "cr_accepted",
+                ("delivered", "declined") => "cr_declined",
+                _ => "cr_fresh",
+            };
+            Json(json!({ "readiness": snapshot(id, "ready", &[], decision, true) })).into_response()
         }
         "/api/marketplace/account/checkout-sessions" if body.contains(r#""entryAttemptKey":"conflict-"#) => refusal(
             StatusCode::CONFLICT,
@@ -2521,7 +2567,11 @@ fn singles() -> Value {
 fn search(uri: &Uri, illustrated: bool) -> Option<Response> {
     let path = uri.path();
     if path == "/api/marketplace/categories" {
-        return Some(Json(json!({ "items": [singles()], "total": 1, "count": 1 })).into_response());
+        let mut category = singles();
+        if illustrated {
+            category["item_count"] = json!(1);
+        }
+        return Some(Json(json!({ "items": [category], "total": 1, "count": 1 })).into_response());
     }
     if let Some(slug) = path.strip_prefix("/api/marketplace/categories/") {
         return Some(if slug == "singles-x1" {
@@ -2552,7 +2602,13 @@ fn search(uri: &Uri, illustrated: bool) -> Option<Response> {
         return Some(StatusCode::INTERNAL_SERVER_ERROR.into_response());
     }
     let from = if cursor == Some("c1") { 25 } else { 1 };
-    let shown = limit.min(31 - from);
+    let total = match words {
+        "one-print" => 1,
+        "absent-print" => 0,
+        "related-prints" => 2,
+        _ => 30,
+    };
+    let shown = limit.min((total + 1usize).saturating_sub(from));
     let last = from + shown - 1;
     let items: Vec<Value> = (from..=last)
         .map(|n| {
@@ -2594,10 +2650,14 @@ fn search(uri: &Uri, illustrated: bool) -> Option<Response> {
     }
     let mut page = json!({
         "items": items, "facets": facets, "category_counts": [{ "slug": "singles-x1", "count": 7 }],
-        "total": cursor.is_none().then_some(30),
-        "count": shown, "nextCursor": (last < 30).then_some("c1"), "retrievalMode": "lexical",
+        "total": cursor.is_none().then_some(total),
+        "count": shown, "nextCursor": (last < total).then_some("c1"), "retrievalMode": "lexical",
         "interpretation": interpretation, "queryHash": QUERY_HASH, "resultSetKey": RESULT_SET_KEY,
     });
+    if words == "related-prints" {
+        page["retrievalMode"] = json!("rescue");
+        page["lexicalCount"] = json!(1);
+    }
     if cursor == Some("gone") {
         page["cursorRestarted"] = json!(true);
     }
@@ -4438,6 +4498,184 @@ async fn the_restock_read_after_a_write_waits_and_says_when_it_cannot_be_verifie
 /// The calls to the cart read.
 fn cart_calls(pilot: &Pilot) -> Vec<Call> {
     pilot.stand.calls.lock().unwrap().iter().filter(|c| c.path == CART).cloned().collect()
+}
+
+fn quoted_cart(session: &str) -> Value {
+    let estimated = |amount: &str| json!({"state": "estimated", "amount": amount});
+    let exact = |amount: &str| json!({"state": "exact", "amount": amount});
+    let missing = json!({"state": "unavailable", "amount": null});
+    let mut answer = cart("buyer");
+    answer["readiness"]["savings"]["amount"] = json!("6.12");
+    answer["deliveredQuote"] = json!({
+        "sourceRevision":"cr_rev", "currency":"USD", "destination":"first-saved",
+        "shippingOption":"standard", "paymentMethodCategory":"card", "requestedBalanceCreditAmount":"0.00",
+        "comparison":"lower", "savings":estimated("6.12"),
+        "current":{"snapshotId":"cr_declined","items":exact("421.49"), "shipping":estimated("2.50"),
+            "tax":estimated("30.00"),"fees":estimated("10.00"),"deliveredTotal":estimated("463.99")},
+        "alternative":{"snapshotId":"cr_accepted","items":exact("410.50"), "shipping":estimated("8.37"),
+            "tax":estimated("29.00"),"fees":estimated("10.00"),"deliveredTotal":estimated("457.87")}
+    });
+    match session {
+        "mismatched" => answer["deliveredQuote"]["alternative"]["snapshotId"] = json!("wrong-cart"),
+        "wrong_revision" => answer["deliveredQuote"]["sourceRevision"] = json!("old"),
+        "missing_switch" => answer["deliveredQuote"]["alternative"] = Value::Null,
+        _ => {}
+    }
+    if session == "collector" {
+        let mut mixed = cart("collector");
+        mixed["readiness"]["declined"] = mixed["readiness"]["loaded"].clone();
+        let q = &mut answer["deliveredQuote"];
+        q["current"] = json!({"snapshotId":"cr_loaded", "items":estimated("158.00"), "shipping":missing,
+            "fees":missing, "tax":missing, "deliveredTotal":missing, "unavailableReason":"destination-required"});
+        q["alternative"] = Value::Null;
+        q["comparison"] = json!("no-candidate");
+        q["savings"] = missing;
+        q["destination"] = json!("unavailable");
+        mixed["deliveredQuote"] = q.take();
+        return mixed;
+    }
+    answer
+}
+
+#[tokio::test]
+async fn delivered_cart_is_one_private_read_bound_to_the_presented_cart_and_decision() {
+    let pilot = Pilot::new().await;
+    let with_cart = |mut req: Request<Body>| {
+        req.headers_mut()
+            .insert(header::COOKIE, "chase_sets_session=delivered; chase_sets_anonymous_cart=anon_1".parse().unwrap());
+        req
+    };
+    let (status, _, initial) = pilot.send(with_cart(get(CART_SCREEN, None))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(initial.contains("Compare delivered costs") && !initial.contains("$463.99"));
+    assert!(initial.contains(r#"href="/account/cart/delivered#cart-costs""#));
+    assert!(!initial.contains("autofocus"));
+    assert!(!pilot.stand.calls.lock().unwrap().iter().any(|call| call.path == QUOTE));
+    let address = format!("{DELIVERED}?snapshot=cr_loaded&revision=cr_rev");
+    let (status, headers, patch) = pilot.send(with_cart(get_patch(&address))).await;
+    assert_eq!(status, StatusCode::OK, "{patch}");
+    assert!(headers[header::CACHE_CONTROL].to_str().unwrap().contains("no-store"));
+    assert!(patch.contains("$463.99") && patch.contains("$457.87") && patch.contains("$6.12"), "{patch}");
+    assert!(!patch.contains("$10.99") && !patch.contains("data-cart-line"));
+    assert!(!patch.contains("autofocus"), "the background read must not move focus");
+    {
+        let calls = pilot.stand.calls.lock().unwrap();
+        let reads: Vec<_> = calls.iter().filter(|c| c.path == CART || c.path == QUOTE).collect();
+        assert_eq!(reads.len(), 2);
+        assert!(reads.iter().all(|c| c.headers["x-checkout-anonymous-cart-id"] == "anon_1"));
+        assert!(calls.iter().all(|c| c.method == Method::GET));
+    }
+    let (status, headers, html) = pilot.send(with_cart(get(DELIVERED, None))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(headers[header::CACHE_CONTROL].to_str().unwrap().contains("no-store"));
+    assert!(html.contains("Pikachu") && html.contains("Card Vault") && html.contains("$463.99"));
+    assert_eq!(html.matches(r#"id="cart-costs""#).count(), 1);
+    assert!(html.contains(r#"href="/account/cart/delivered""#), "refresh must request another quote");
+    let forms = checkout_forms(&html);
+    assert_eq!(forms.len(), 2);
+    for (form, choice) in forms.iter().zip(["accepted", "declined"]) {
+        assert!(form.contains(&format!(r#"name="snapshot" value="cr_{choice}""#)));
+        assert!(form.contains(&format!(r#"name="offer" value="{choice}""#)));
+    }
+    let body = "offer=accepted&line=cli_charizard&listing=lst_vault_charizard&snapshot=cr_accepted";
+    let (status, _, _) = pilot.send(with_cart(post(CHECK_OUT, "delivered", body, false))).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let calls = checkout_calls(&pilot);
+    assert_eq!(calls.len(), 3);
+    assert!(calls.iter().all(|c| c.headers["x-checkout-anonymous-cart-id"] == "anon_1"));
+    let started: Value = serde_json::from_str(&calls[2].body).unwrap();
+    assert_eq!(started["source"]["readinessSnapshotId"], "cr_accepted");
+    assert_eq!(started["source"]["readinessSourceRevision"], "cr_rev");
+}
+
+#[tokio::test]
+async fn delivered_cart_never_patches_another_revision_or_starts_a_stale_choice() {
+    let pilot = Pilot::new().await;
+    for query in ["snapshot=old&revision=cr_rev", "snapshot=cr_loaded&revision=old"] {
+        let mut req = get(&format!("{DELIVERED}?{query}"), Some("delivered"));
+        req.headers_mut().insert("corten", "action".parse().unwrap());
+        let (status, _, patch) = pilot.send(req).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(patch.contains("Your cart changed") && !patch.contains("$463.99"));
+    }
+    let (status, _, html) = pilot.send(post(CHECK_OUT, "delivered", &format!("{DECLINED}&snapshot=old"), false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(html.contains("Your cart changed"));
+    assert_eq!(checkout_calls(&pilot).len(), 1);
+    assert!(html.contains("Compare delivered costs") && html.contains(r#"href="/account/cart/delivered#cart-costs""#));
+    for session in ["mismatched", "wrong_revision", "missing_switch"] {
+        let (status, _, html) = pilot.send(get(DELIVERED, Some(session))).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(!html.contains("$457.87") && !html.contains("$6.12") && html.contains("Update totals"));
+        let forms = checkout_forms(&html);
+        assert_eq!(forms.len(), 1);
+        assert!(forms[0].contains(r#"name="offer" value="""#) && !forms[0].contains(r#"name="snapshot""#));
+    }
+}
+
+#[tokio::test]
+async fn a_changed_cart_after_merge_can_check_out_again_without_the_stale_quote() {
+    let pilot = Pilot::new().await;
+    let cookie = "chase_sets_session=delivered; chase_sets_anonymous_cart=anon_lines";
+    let (status, _, html) = pilot.send(visitor_post(CHECK_OUT, Some(cookie), &format!("{DECLINED}&snapshot=before_merge"))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(html.contains("Your cart changed"));
+    assert!(html.contains("Compare delivered costs") && !html.contains("data-corten-read-again"));
+    let forms = checkout_forms(&html);
+    assert_eq!(forms.len(), 1);
+    assert!(!forms[0].contains(r#"name="snapshot""#) && forms[0].contains(r#"name="offer" value="""#));
+    assert_eq!(checkout_calls(&pilot).len(), 2);
+    let (status, _, _) = pilot.send(visitor_post(CHECK_OUT, Some(cookie), "offer=&line=&listing=")).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let calls = checkout_calls(&pilot);
+    let sessions: Vec<_> = calls.iter().filter(|c| c.path.ends_with("/checkout-sessions")).collect();
+    assert_eq!(sessions.len(), 1);
+    let started: Value = serde_json::from_str(&sessions[0].body).unwrap();
+    assert_eq!(started["source"]["readinessSnapshotId"], "cr_fresh");
+}
+
+#[tokio::test]
+async fn delivered_cart_never_carries_an_account_choice_into_guest_checkout() {
+    let pilot = Pilot::new().await;
+    for cookie in [
+        GUEST_LINES,
+        "chase_sets_guest_checkout=gst_1; chase_sets_anonymous_cart=anon_lines",
+        "chase_sets_session=guest_role; chase_sets_anonymous_cart=anon_lines",
+    ] {
+        for body in [
+            "offer=&line=&listing=&snapshot=cr_loaded",
+            "offer=accepted&line=cli_charizard&listing=lst_vault_charizard&snapshot=cr_accepted",
+            "offer=declined&line=cli_charizard&listing=lst_vault_charizard&snapshot=cr_declined",
+        ] {
+            let (status, headers, _) = pilot.send(visitor_post(CHECK_OUT, Some(cookie), body)).await;
+            assert_eq!(status, StatusCode::SEE_OTHER);
+            assert_eq!(headers[header::LOCATION], "/sign-in?returnTo=%2Faccount%2Fcart");
+        }
+    }
+    assert!(pilot.stand.calls.lock().unwrap().iter().all(|c| c.method == Method::GET && c.path != QUOTE));
+}
+
+#[tokio::test]
+async fn delivered_cart_refuses_guests_and_distinguishes_unknown_from_free() {
+    let pilot = Pilot::new().await;
+    for session in [None, Some("guest"), Some("guest_role")] {
+        let (status, _, _) = pilot.send(get(DELIVERED, session)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+    assert!(!pilot.stand.calls.lock().unwrap().iter().any(|c| c.path == QUOTE));
+    let (status, _, html) = pilot.send(get(DELIVERED, Some("collector"))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("Add a shipping address") && html.contains("Unavailable") && !html.contains("$0.00"), "{html}");
+    assert_eq!(html.matches(r#"id="cart-costs""#).count(), 1);
+    assert_eq!(checkout_forms(&html).len(), 1);
+    assert!(html.contains(r#"name="offer" value="""#));
+    let (status, _, html) = pilot.send(get(DELIVERED, Some("quote_down"))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("Update totals") && html.contains("Pikachu") && html.contains("Check out"));
+    assert_eq!(html.matches(r#"id="cart-costs""#).count(), 1);
+    assert!(html.contains(r#"href="/account/cart/delivered""#));
+    assert!(!html.contains("data-corten-read-again"));
+    assert_eq!(pilot.stand.calls.lock().unwrap().iter().filter(|c| c.path == QUOTE).count(), 2);
 }
 
 /// Each form on the page that starts checkout, in order.
@@ -7970,6 +8208,20 @@ async fn search_moves_old_addresses_for_good_and_applies_the_filters_its_words_n
     // change drops it.
     assert!(html.contains(r#"href="/search?q=charizard&amp;interpreted=dimension.dim_grade""#), "{html}");
     assert!(html.contains(r#"href="/search?dimension.dim_grade=chc_10""#), "the words' chip: {html}");
+}
+
+#[tokio::test]
+async fn search_counts_agree_in_the_results_and_filter_sheet() {
+    let pilot = Pilot::new().await;
+    for (words, label) in [("absent-print", "0 results"), ("one-print", "1 result"), ("related-prints", "2 results")] {
+        let (status, _, html) = pilot.send(get(&format!("/search?q={words}"), None)).await;
+        assert_eq!(status, StatusCode::OK);
+        let summary = format!("{label} in All Categories");
+        assert_eq!(html.matches(&summary).count(), 2, "{summary}");
+        if words == "related-prints" {
+            assert!(html.contains("1 text match appears first, followed by related items"));
+        }
+    }
 }
 
 #[tokio::test]
@@ -13080,6 +13332,22 @@ fn listing_list(session: &str, method: &Method, uri: &Uri, headers: &HeaderMap, 
     };
     Some(match (method.as_str(), path) {
         ("GET", "/listings") if waiting => catching_up(),
+        ("GET", "/listings")
+            if session == "empty_shop"
+                || (session == "lister"
+                    && uri.query().is_some_and(|q| {
+                        q.split('&').any(|p| matches!(p, "search=Missing" | "status=withdrawn" | "offset=300"))
+                    })) =>
+        {
+            let params = query(&uri.to_string());
+            let offset = params["offset"].parse::<usize>().unwrap();
+            let total = if offset == 300 { 2 } else { 0 };
+            Json(json!({
+                "items": [], "total": total, "count": 0, "limit": 100, "offset": offset,
+                "statusCounts": { "active": 0, "draft": 0, "paused": total, "withdrawn": 0 }
+            }))
+            .into_response()
+        }
         ("GET", "/listings") if session == "shop_floor" => {
             let params = query(&uri.to_string());
             let limit = params["limit"].parse::<usize>().unwrap().min(250);
@@ -14049,6 +14317,22 @@ async fn the_sellers_listings_show_the_settings_counts_reliability_rows_and_fee_
 }
 
 #[tokio::test]
+async fn empty_listings_distinguish_a_new_shop_from_a_filter_and_a_missing_page() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get("/account/listings", Some("empty_shop"))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(text(&html).contains("No listings yet"), "{html}");
+    for path in ["/account/listings?search=Missing", "/account/listings?status=withdrawn"] {
+        let (_, _, html) = pilot.send(get(path, Some("lister"))).await;
+        assert!(text(&html).contains("No listings match these filters") && !text(&html).contains("No listings yet"));
+    }
+    let (_, _, html) = pilot.send(get("/account/listings?status=paused&search=Base%20Set&offset=300", Some("lister"))).await;
+    assert!(text(&html).contains("There are no more listings on this page."));
+    assert_eq!(hrefs(&html, "Back to first page"), ["/account/listings?status=paused&amp;search=Base%20Set"]);
+    assert!(!html.contains(r#"aria-label="Listing pages""#));
+}
+
+#[tokio::test]
 async fn the_filters_and_pages_are_links_that_keep_each_other() {
     let pilot = Pilot::new().await;
     let (status, _, html) =
@@ -14352,10 +14636,14 @@ async fn pause_selected_prepares_the_checked_listings_as_one_change_and_the_list
 #[tokio::test]
 async fn a_bulk_change_that_is_refused_lost_or_needs_a_sign_in_says_so() {
     let pilot = Pilot::new().await;
-    // Nothing checked.
-    let (status, _, html) = pilot.send(post(LISTINGS, "lister", "intent=bulk-withdraw-listings", false)).await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(text(&html).contains("Check the listings to pause or withdraw first."), "{html}");
+    // Even a valid form attempt with no selection must not prepare a command.
+    for intent in ["bulk-pause-listings", "bulk-withdraw-listings"] {
+        let body = format!("intent={intent}&attempt={}", new_attempt());
+        let (status, _, html) = pilot.send(post(LISTINGS, "lister", &body, false)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(text(&html).contains("Check the listings to pause or withdraw first."), "{html}");
+        assert!(preparations(&pilot).is_empty());
+    }
     // A form the page did not draw (no attempt) is not prepared or sent.
     let body = "intent=bulk-withdraw-listings&listingIds=lst_active";
     let (status, _, html) = pilot.send(post(LISTINGS, "lister", body, false)).await;
@@ -16294,7 +16582,61 @@ fn repricing(stand: &Stand, session: &str, method: &Method, uri: &Uri, headers: 
                 faster["trace"]["targetPriceAmount"] = json!("4.99");
                 faster["trace"]["clamps"] = json!({});
                 faster["trace"]["shippingBenefit"] = json!({"threshold":"5.00","estimatedGain":"0.08","reason":"faster-sale"});
-                page(vec![priced, faster], Value::Null)
+                let sales = |decision: &str, price: &str, units: u64, threshold: Value| {
+                    json!({ "evaluationId": "ev_applied", "appliedAt": "2026-10-28T08:00:00.000Z", "priceAmount": price,
+                            "decision": decision, "units": units, "firstSoldAt": null, "thresholdAmount": threshold,
+                            "currencyCode": "USD" })
+                };
+                // The current evaluation shows a gain, but the last applied change near the threshold kept or floored.
+                let gain = json!({"threshold":"5.00","estimatedGain":"0.10","reason":"shipping"});
+                let mut kept_before = row("lst_8", "skipped", json!("within-tolerance"), 0);
+                kept_before["trace"]["targetPriceAmount"] = json!("4.99");
+                kept_before["trace"]["shippingBenefit"] = gain.clone();
+                kept_before["shippingThresholdSales"] = sales("kept", "5.25", 0, Value::Null);
+                let mut floor_before = row("lst_9", "skipped", json!("within-tolerance"), 0);
+                floor_before["trace"]["targetPriceAmount"] = json!("4.99");
+                floor_before["trace"]["shippingBenefit"] = gain;
+                floor_before["shippingThresholdSales"] = sales("floor", "5.10", 0, Value::Null);
+                // Applied in EUR before the policy's rule was revised to USD, and by a rule since removed.
+                let mut euros = row("lst_10", "skipped", json!("within-tolerance"), 0);
+                euros["shippingThresholdSales"] = sales("snapped", "4.99", 2, json!("5.00"));
+                euros["shippingThresholdSales"]["currencyCode"] = json!("EUR");
+                let mut removed = row("lst_11", "skipped", json!("within-tolerance"), 0);
+                removed["trace"]["ruleIndex"] = json!(7);
+                removed["shippingThresholdSales"] = sales("snapped", "9.99", 1, json!("10.00"));
+                removed["shippingThresholdSales"]["currencyCode"] = json!("GBP");
+                // The same amounts as the USD gain line, but applied in EUR: a different decision, so it stays.
+                let mut euro_gain = row("lst_12", "skipped", json!("within-tolerance"), 0);
+                euro_gain["trace"]["targetPriceAmount"] = json!("4.99");
+                euro_gain["trace"]["shippingBenefit"] = json!({"threshold":"5.00","estimatedGain":"0.10","reason":"shipping"});
+                euro_gain["shippingThresholdSales"] = sales("snapped", "4.99", 2, json!("5.00"));
+                euro_gain["shippingThresholdSales"]["currencyCode"] = json!("EUR");
+                // Recorded before the applied currency was traced: no amounts and no sales, rather than a guess.
+                let unpriced = |listing: &str, decision: &str, price: &str, threshold: Value| {
+                    let mut legacy = row(listing, "skipped", json!("within-tolerance"), 0);
+                    legacy["trace"]["targetPriceAmount"] = json!("4.99");
+                    legacy["trace"]["shippingBenefit"] = json!({"threshold":"5.00","estimatedGain":"0.10","reason":"shipping"});
+                    legacy["shippingThresholdSales"] = sales(decision, price, 0, threshold);
+                    legacy["shippingThresholdSales"]["currencyCode"] = Value::Null;
+                    legacy["shippingThresholdSales"]["units"] = Value::Null;
+                    legacy
+                };
+                let legacy_snapped = unpriced("lst_13", "snapped", "4.99", json!("5.00"));
+                let legacy_kept = unpriced("lst_14", "kept", "5.25", Value::Null);
+                priced["shippingThresholdSales"] = sales("snapped", "4.99", 3, json!("5.00"));
+                let mut held = row("lst_5", "skipped", json!("within-tolerance"), 0);
+                held["shippingThresholdSales"] = sales("snapped", "4.99", 0, json!("5.00"));
+                let mut kept = row("lst_6", "changed", Value::Null, 0);
+                kept["shippingThresholdSales"] = sales("kept", "5.25", 1, Value::Null);
+                let mut limited = row("lst_7", "changed", Value::Null, 0);
+                limited["shippingThresholdSales"] = sales("floor", "5.10", 0, Value::Null);
+                page(
+                    vec![
+                        priced, faster, held, kept, limited, kept_before, floor_before, euros, removed, euro_gain,
+                        legacy_snapped, legacy_kept,
+                    ],
+                    Value::Null,
+                )
             } else if query.contains("filter=floor-binding") {
                 page(vec![row("lst_1", "changed", Value::Null, 0)], Value::Null)
             } else {
@@ -17068,6 +17410,49 @@ async fn shipping_terms_without_a_threshold_offer_the_one_the_sellers_orders_sug
     // With a threshold set, the suggestion is gone.
     let (_, _, set) = pilot.send(get("/account/desk/repricing/pol_1", Some("pricer"))).await;
     assert!(!text(&set).contains("your orders suggest"), "{set}");
+}
+
+/// Each listing whose last price change went through the shipping threshold comparison says what
+/// that change decided and what sold at its price since, in that price's currency, without repeating
+/// a gain line that describes the same snapped price.
+#[tokio::test]
+async fn shipping_threshold_activity_shows_what_sold_after_each_decision() {
+    let pilot = Pilot::new().await;
+    let (_, _, html) = pilot.send(get("/account/desk/repricing/pol_1?after=lst_2", Some("pricer"))).await;
+    // The outcome line in a listing's row, as words: the text between its opening tag and </span>.
+    let outcome = |listing: &str| {
+        let row = &html[html.find(&format!(r#"data-repricing-activity-row="{listing}""#)).unwrap()..];
+        let row = &row[..row.find("</tr>").unwrap()];
+        let opening = r#"data-shipping-outcome="true">"#;
+        row.find(opening).map(|at| {
+            let line = &row[at + opening.len()..];
+            text(&line[..line.find("</span>").unwrap()]).split_whitespace().collect::<Vec<_>>().join(" ")
+        })
+    };
+    let lines = ["lst_3", "lst_4", "lst_5", "lst_6", "lst_7", "lst_8", "lst_9", "lst_10", "lst_11", "lst_12", "lst_13", "lst_14"]
+        .map(outcome);
+    assert_eq!(
+        lines.iter().map(Option::as_deref).collect::<Vec<_>>(),
+        [
+            Some("3 sold at $4.99 since Oct 28, 2026."),
+            None,
+            Some("Priced just under your $5.00 threshold. None sold at $4.99 since Oct 28, 2026."),
+            Some("Kept at or above your shipping threshold. 1 sold at $5.25 since Oct 28, 2026."),
+            Some("Your price limits kept it at or above your shipping threshold. None sold at $5.10 since Oct 28, 2026."),
+            // A current gain does not hide an earlier kept or floor decision.
+            Some("Kept at or above your shipping threshold. None sold at $5.25 since Oct 28, 2026."),
+            Some("Your price limits kept it at or above your shipping threshold. None sold at $5.10 since Oct 28, 2026."),
+            // The applied price's currency, not the rule's current USD, and not lost with a removed rule.
+            Some("Priced just under your €5.00 threshold. 2 sold at €4.99 since Oct 28, 2026."),
+            Some("Priced just under your £10.00 threshold. 1 sold at £9.99 since Oct 28, 2026."),
+            // A EUR outcome under the USD gain line keeps its own decision.
+            Some("Priced just under your €5.00 threshold. 2 sold at €4.99 since Oct 28, 2026."),
+            // No applied currency: the decision without amounts, and no bare numbers or sales count.
+            Some("Priced just under your shipping threshold."),
+            Some("Kept at or above your shipping threshold."),
+        ],
+        "{html}"
+    );
 }
 
 #[tokio::test]
@@ -19974,6 +20359,59 @@ async fn a_refused_withdrawal_says_why_and_a_lost_answer_is_asked_about() {
 }
 
 const MONEY: &str = "/account/desk/money";
+const TURNAROUND: &str = "/account/desk/turnaround";
+const TURNAROUND_API: &str = "/api/inventory/turnaround";
+
+/// Inventory's attribution for `acc_seller`: USD with every hop observed, EUR with proceeds still
+/// waiting and so no hop covered.
+fn turnaround_report() -> Value {
+    let hop = |days: Option<f64>, observations: u64| json!({"medianDays": days, "observations": observations});
+    json!({
+        "accountId": "acc_seller",
+        "salesWithoutPrice": 1,
+        "lotsNotAttributable": 2,
+        "currencies": [
+            {
+                "currencyCode": "EUR", "waitingCents": "900", "inLotsUnpublishedCents": "0", "publishedCents": "0",
+                "untimedCents": "0",
+                "sales": {"total": 1, "withAmount": 1, "timed": 1, "feesKnown": 1, "feesNotReported": 0, "feesNotAllocated": 0},
+                "lots": {"total": 0, "usable": 0, "sellerSupplied": 0, "importSupplied": 0},
+                "publication": {"fundedLots": 0, "publishedLots": 0},
+                "hops": {"saleToReceipt": hop(None, 0), "receiptToPublication": hop(None, 0), "saleToPublication": hop(None, 0)}
+            },
+            {
+                "currencyCode": "USD", "waitingCents": "4250", "inLotsUnpublishedCents": "1800",
+                "publishedCents": "12575", "untimedCents": "300",
+                "sales": {
+                    "total": 9, "withAmount": 8, "timed": 7, "feesKnown": 5, "feesNotReported": 3, "feesNotAllocated": 0,
+                    "refusedUnits": 2
+                },
+                "lots": {"total": 6, "usable": 4, "sellerSupplied": 1, "importSupplied": 3},
+                "publication": {"fundedLots": 4, "publishedLots": 3},
+                "hops": {
+                    "saleToReceipt": hop(Some(3.5), 6),
+                    "receiptToPublication": hop(Some(2.5), 3),
+                    "saleToPublication": hop(Some(6.3), 5)
+                }
+            }
+        ]
+    })
+}
+
+/// The same report with USD's fee counts replaced (netted, not reported, not split) and, unless
+/// `sale_to_listing_known`, no attributed cents covering the sale-to-listing hop.
+fn turnaround_fees(known: u64, not_reported: u64, not_allocated: u64, sale_to_listing_known: bool) -> Value {
+    let mut report = turnaround_report();
+    let usd = &mut report["currencies"][1];
+    usd["sales"]["withAmount"] = json!(known + not_reported + not_allocated);
+    usd["sales"]["feesKnown"] = json!(known);
+    usd["sales"]["feesNotReported"] = json!(not_reported);
+    usd["sales"]["feesNotAllocated"] = json!(not_allocated);
+    if !sale_to_listing_known {
+        usd["hops"]["saleToPublication"] = json!({"medianDays": null, "observations": 0});
+    }
+    report
+}
 
 /// Settlement's reads and writes for the money page's sessions (`banker`, `payout_reader`,
 /// `busy_banker`). The wallet holds $26.83 with $106.96 pending; payout setup is ready. Three payouts:
@@ -20436,6 +20874,111 @@ async fn the_money_page_shows_the_wallet_the_payouts_and_what_needs_a_next_step(
         headers[header::LOCATION].to_str().unwrap().starts_with("/sign-in?returnTo=%2Faccount%2Fdesk%2Fmoney"),
         "{headers:?}"
     );
+}
+
+#[tokio::test]
+async fn proceeds_turnaround_leads_with_one_sentence_and_shows_attributed_cents_per_currency() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get(TURNAROUND, Some("seller"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains("Proceeds turnaround"), "{html}");
+    // The currency holding the most attributed money leads the one headline sentence, and says it
+    // is before some channel fees because three USD sales came without one.
+    assert!(
+        html.contains(
+            "Sales money, counted before some channel fees, takes a median of 6.3 days to come back on sale as replacement stock (USD)."
+        ),
+        "{html}"
+    );
+    for amount in ["$42.50", "$18.00", "$125.75", "$3.00"] {
+        assert!(html.contains(amount), "{amount}: {html}");
+    }
+    assert!(html.contains("Waiting to be reinvested") && html.contains("Back on sale"), "{html}");
+    assert!(html.contains(r#"data-hop="sale-to-receipt">3.5 days median, from 6 matches<"#), "{html}");
+    assert!(html.contains(r#"data-hop="receipt-to-publication">2.5 days median, from 3 matches<"#), "{html}");
+    // Only the currency whose hops no attributed cents cover reads Unknown.
+    assert_eq!(html.matches(r#"data-hop="sale-to-publication">Unknown<"#).count(), 1, "{html}");
+    assert_eq!(html.matches(r#"data-hop="sale-to-receipt">Unknown<"#).count(), 1, "{html}");
+    assert!(html.contains("<details") && html.contains("How this is measured"), "details folded: {html}");
+    assert!(html.contains("5 of 8"), "{html}");
+    assert!(
+        html.contains("3 sales came with no channel fee, so their proceeds are counted before fees."),
+        "the missing fees are counted in the details: {html}"
+    );
+    assert!(!html.contains(r#"data-turnaround="fees-not-allocated""#), "no fee went unsplit: {html}");
+    assert!(html.contains("3 from imports, 1 entered by you as a manual fallback"), "{html}");
+    assert!(html.contains("Sales reported without a price: 1"), "{html}");
+    assert!(
+        html.contains(
+            "Stock lots that cannot be matched to sales because they lack an actual paid cost, a currency or a purchase date: 2"
+        ),
+        "{html}"
+    );
+    // Oversold units Inventory refused are shown only where some were refused (USD, not EUR).
+    assert_eq!(html.matches(r#"data-turnaround="refused">2<"#).count(), 1, "{html}");
+    assert_eq!(html.matches("already out of stock").count(), 1, "{html}");
+    // The quantity proxy stays, labelled as a separate estimate.
+    assert!(html.contains("Existing quantity proxy") && html.contains("not cash turnaround"), "{html}");
+    let calls = pilot.stand.calls.lock().unwrap();
+    assert_eq!(
+        calls.iter().filter(|c| c.path == TURNAROUND_API).count(),
+        1,
+        "{:?}",
+        calls.iter().map(|c| &c.path).collect::<Vec<_>>()
+    );
+    assert!(!calls.iter().any(|c| c.path == "/api/settlement/wallet/entries"));
+}
+
+#[tokio::test]
+async fn proceeds_turnaround_with_every_fee_netted_reads_as_net_without_a_fee_note() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get(TURNAROUND, Some("turnaround_net"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains("Sales money takes a median of 6.3 days to come back on sale as replacement stock (USD)."), "{html}");
+    assert!(!html.contains("before some channel fees"), "{html}");
+    assert!(!html.contains("data-turnaround=\"fees-not"), "no fee note when every fee was netted: {html}");
+    assert!(html.contains("8 of 8"), "{html}");
+}
+
+#[tokio::test]
+async fn proceeds_turnaround_says_when_a_whole_order_fee_could_not_be_split() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get(TURNAROUND, Some("turnaround_unsplit"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    // No hop to report yet, so the headline names the waiting money, still flagged as gross.
+    assert!(
+        html.contains("$42.50 of sales money, counted before some channel fees, is waiting to buy replacement stock (USD)."),
+        "{html}"
+    );
+    assert!(
+        html.contains(
+            "1 sale reported one channel fee for the whole order, but some of its units were already out of stock. \
+             The fee could not be split, so its proceeds are counted before fees."
+        ),
+        "{html}"
+    );
+    assert!(!html.contains(r#"data-turnaround="fees-not-reported""#), "every sale reported a fee: {html}");
+    assert!(html.contains("7 of 8"), "{html}");
+}
+
+#[tokio::test]
+async fn proceeds_turnaround_says_when_it_is_unavailable_empty_or_not_for_this_role() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get(TURNAROUND, Some("turnaround_dark"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains("Proceeds turnaround is temporarily unavailable."), "{html}");
+    assert!(!html.contains("Waiting to be reinvested"), "no invented figures: {html}");
+    assert!(html.contains("Existing quantity proxy"), "the proxy stands alone: {html}");
+
+    let (status, _, html) = pilot.send(get(TURNAROUND, Some("turnaround_empty"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains("No priced channel sales or paid stock lots are recorded yet"), "{html}");
+
+    let (status, _, html) = pilot.send(get(TURNAROUND, Some("trader"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains("Your role does not include viewing inventory"), "{html}");
+    let calls = pilot.stand.calls.lock().unwrap();
+    assert_eq!(calls.iter().filter(|c| c.path == TURNAROUND_API).count(), 2, "trader never reads it");
 }
 
 #[tokio::test]
@@ -23467,6 +24010,9 @@ fn import_job(id: &str, status: &str) -> Value {
 /// attempt and exactly the five members, and is refused (409) when its version is not the row's.
 fn imports_api(method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> Option<Response> {
     let rest = uri.path().strip_prefix(IMPORT_BATCHES)?;
+    if let Some(answer) = live_checks_api(method, rest) {
+        return Some(answer);
+    }
     let attempt = headers.get("inventory-mutation-attempt").and_then(|v| v.to_str().ok()).unwrap_or_default();
     let query = uri.query().unwrap_or_default();
     let csv = |name: &str| {
@@ -23479,8 +24025,17 @@ fn imports_api(method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> O
     };
     let answer = match (method.as_str(), rest) {
         ("GET", "") => {
-            let items = [import_batch("imb_1", "ready-to-commit", 3, 1, 2, 0), import_batch("imb_done", "committed", 1, 1, 0, 1)];
-            Json(json!({ "items": items, "total": 2, "count": 2 })).into_response()
+            let mut items =
+                vec![import_batch("imb_1", "ready-to-commit", 3, 1, 2, 0), import_batch("imb_done", "committed", 1, 1, 0, 1)];
+            for id in ["imb_check", "imb_checking", "imb_check_failed"] {
+                let mut check = live_check(id).unwrap();
+                check.as_object_mut().unwrap().remove("rows");
+                // Inventory's running totals, which only a finished check's row shows.
+                check["accepted_count"] = json!(2);
+                check["rejected_count"] = json!(2);
+                items.push(check);
+            }
+            Json(json!({ "count": items.len(), "total": items.len(), "items": items })).into_response()
         }
         ("GET", "/templates/native-csv") => csv("chase-sets-native-inventory-template.csv"),
         ("GET", "/exports/native-csv") => csv("chase-sets-native-inventory-export.csv"),
@@ -24439,7 +24994,22 @@ fn channels_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
     let connection = |id: &str, status: &str| json!({ "connectionId": id, "providerKey": "tcgplayer", "environment": "sandbox", "status": status, "createdAt": "2026-10-29T08:00:00.000Z", "allowedActions": allowed(status) });
     let status_of = |id: &str| match id {
         "conn_pending" => Some("pending-setup"),
-        "conn_active" | "conn_now" | "conn_hours" | "conn_day" | "conn_days" | "conn_empty" | "conn_failure" => Some("active"),
+        "conn_active"
+        | "conn_now"
+        | "conn_hours"
+        | "conn_day"
+        | "conn_days"
+        | "conn_empty"
+        | "conn_failure"
+        | "conn_held_signin"
+        | "conn_held_session"
+        | "conn_held_basis"
+        | "conn_held_overflow"
+        | "conn_held_multiple"
+        | "conn_review"
+        | "conn_held_review_listings"
+        | "conn_staged_applied"
+        | "conn_moving_live" => Some("active"),
         "conn_paused" => Some("paused"),
         _ => None,
     };
@@ -24667,7 +25237,7 @@ fn manual_sync_api(method: &str, id: &str, rest: &str, query: &str, body: &str) 
         ("GET", "conn_pending", "") => {
             refusal(StatusCode::SERVICE_UNAVAILABLE, "manual-sync-unavailable", "manual-sync-unavailable")
         }
-        ("GET", "conn_active", "") => Json(json!({
+        ("GET", id, "") if id != "conn_pending" => Json(json!({
             "connection": { "connectionId": id, "providerKey": "tcgplayer", "environment": "sandbox", "status": "active" },
             "inboundCoverage": { "state": "dark", "reason": "no-inbound-authority" },
             "run": { "runId": "run_1", "revision": 2, "state": "composed", "leaseExpiresAt": "2026-10-30T12:30:00.000Z",
@@ -24677,6 +25247,25 @@ fn manual_sync_api(method: &str, id: &str, rest: &str, query: &str, body: &str) 
             "requestedListingCount": 3,
             "composedListingCount": 2,
             "attentionReason": "ready",
+            "stagedStatus": if id == "conn_held_signin" {
+                json!({ "kind": "held", "action": "sign-in", "recoveryUrl": "https://seller-portal.example/", "holds": [{ "reason": "signIn", "heldListings": 3, "summary": "All automatic TCGplayer inventory changes are paused. TCGplayer needs you to sign in.", "nextAction": "Sign in to TCGplayer.", "reconnectId": null, "reviewListings": false }] })
+            } else if id == "conn_held_session" {
+                json!({ "kind": "held", "action": "reconnect", "recoveryUrl": null, "holds": [{ "reason": "session", "heldListings": 2, "summary": "2 listings on hold. Your TCGplayer connector lost its connection to Chase Sets.", "nextAction": "Reconnect the TCGplayer connector.", "reconnectId": "conn_reconnect", "reviewListings": false }] })
+            } else if id == "conn_held_basis" {
+                json!({ "kind": "held", "action": "none", "recoveryUrl": null, "holds": [{ "reason": "changed", "heldListings": 2, "summary": "2 listings on hold. The connected seller or listing details changed.", "nextAction": "We'll check again automatically.", "reconnectId": null, "reviewListings": false }] })
+            } else if id == "conn_held_overflow" {
+                json!({ "kind": "held", "action": "none", "recoveryUrl": null, "holds": [{ "reason": "overflow", "heldListings": 513, "summary": "All automatic TCGplayer inventory changes are paused. Your TCGplayer inventory is over the current automatic sync limit of 512 listings or a 1 MB inventory export.", "nextAction": "No action is needed.", "reconnectId": null, "reviewListings": false }] })
+            } else if id == "conn_held_multiple" {
+                json!({ "kind": "held", "action": "none", "recoveryUrl": null, "holds": [{ "reason": "pending", "heldListings": 3, "summary": "3 listings on hold. TCGplayer has pending quantity changes.", "nextAction": "Review pending changes on TCGplayer.", "reconnectId": null, "reviewListings": false }, { "reason": "invalid", "heldListings": 1, "summary": "1 listing on hold. A listing has an invalid price or quantity.", "nextAction": "Check your listing price and quantity.", "reconnectId": null, "reviewListings": true }] })
+            } else if id == "conn_held_review_listings" {
+                json!({ "kind": "held", "action": "review-listings", "recoveryUrl": null, "holds": [{ "reason": "invalid", "heldListings": 1, "summary": "1 listing on hold. A listing has an invalid price or quantity.", "nextAction": "Check your listing price and quantity.", "reconnectId": null, "reviewListings": true }] })
+            } else if id == "conn_review" {
+                json!({ "kind": "needs-review", "action": "review-staged", "recoveryUrl": "https://seller-portal.example/", "heldListings": 1, "holds": [] })
+            } else if id == "conn_moving_live" {
+                json!({ "kind": "moving-live", "action": "none", "recoveryUrl": null, "holds": [] })
+            } else {
+                json!({ "kind": "staged-applied", "action": "none", "recoveryUrl": null, "holds": [] })
+            },
             "verificationCandidate": null,
         }))
         .into_response(),
@@ -25419,6 +26008,11 @@ async fn a_connections_manual_sync_shows_channels_panel_and_its_writes() {
     assert!(html.contains(r#"name="runId" value="run_1""#) && html.contains(r#"name="expectedRevision" value="2""#));
     assert!(html.contains(r#"action="/account/channels/conn_active?do=ingest" enctype="multipart/form-data""#), "{html}");
     assert!(words.contains("Ingest Staged export") && !words.contains("Ingest Live export"), "Channels' actions only: {words}");
+    assert!(
+        words.contains("Staged: changes were proven")
+            && words.contains("A Staged read checks at most 512 listings or a 1 MB inventory export"),
+        "{words}"
+    );
     assert!(!html.contains(r#"value="compose""#) && !html.contains(r#"value="release""#));
 
     // A reader sees the panel without its forms; a connection whose panel is unavailable says so.
@@ -25496,6 +26090,43 @@ async fn a_connections_manual_sync_shows_channels_panel_and_its_writes() {
         .find(|c| c.path.contains("/manual-sync/ingest"))
         .map(|c| c.headers.clone());
     assert!(sent.unwrap().contains_key("x-channel-export-captured-at"), "the capture time goes to Channels");
+}
+
+#[tokio::test]
+async fn seller_sync_states_are_plain_and_have_one_recovery_action_each() {
+    let pilot = Pilot::new().await;
+    for (id, title, action, href) in [
+        ("conn_held_signin", "Held: TCGplayer needs you to sign in", "Open TCGplayer", "https://seller-portal.example/"),
+        (
+            "conn_held_session",
+            "Held: reconnect the TCGplayer connector",
+            "Reconnect connector",
+            "/account/channels/conn_reconnect",
+        ),
+        ("conn_held_basis", "Held: your Staged inventory changed", "", ""),
+        ("conn_held_overflow", "Held: inventory is over the safe limit", "", ""),
+        ("conn_held_multiple", "Held: automatic inventory sync is waiting", "", ""),
+        ("conn_held_review_listings", "Held: automatic inventory sync is waiting", "Review listings", "/account/listings"),
+        (
+            "conn_review",
+            "Needs review: Chase Sets will not resend this change",
+            "Review Staged inventory",
+            "https://seller-portal.example/",
+        ),
+        ("conn_moving_live", "Moving to Live: your Staged changes were proven", "", ""),
+    ] {
+        let (status, _, html) = pilot.send(get(&format!("/account/channels/{id}"), Some("channeler"))).await;
+        assert_eq!(status, StatusCode::OK, "{id}: {html}");
+        let words = text(&html);
+        assert!(words.contains(title) && (action.is_empty() || words.contains(action)), "{id}: {words}");
+        if action.is_empty() {
+            assert_eq!(html.matches("data-staged-recovery-action=").count(), 0, "{id}: {html}");
+        } else {
+            assert_eq!(html.matches("data-staged-recovery-action=").count(), 1, "{id}: {html}");
+            assert!(html.contains(href), "{id}: {href} not in {html}");
+            assert_ne!(href, format!("/account/channels/{id}"), "{id}: recovery action must leave this page");
+        }
+    }
 }
 
 /// Checkout start's own calls, as the stand-in answers them: a guest cart holds two lines when the
@@ -27754,4 +28385,211 @@ async fn item_evidence_is_opt_in_and_patches_without_replacing_the_purchase_form
         assert!(html.contains("seller-gallery") && html.contains("Yours may differ"), "{action}");
     }
     assert!(adds(&pilot).is_empty());
+}
+
+// A connector's check of the seller's live TCGplayer listings (issue 12490): what it would change,
+// never applied.
+
+/// A connector's check as Inventory reads it: `imb_check` (4 listings: two matched, one held for
+/// the TCGplayer listings review, one Inventory cannot read), `imb_check_old` (the same, replaced
+/// by a newer check), `imb_check_failed` and `imb_check_partial` (the same rows, but the check
+/// did not finish or missed listings), `imb_checking` (still being read) and `imb_checking_old`
+/// (replaced while being read). Inventory says none can commit and no row needs a fix here.
+fn live_check(id: &str) -> Option<Value> {
+    let (status, superseded, rows) = match id {
+        "imb_check" | "imb_check_old" => ("ready-to-commit", id == "imb_check_old", true),
+        "imb_check_failed" => ("failed-safe", false, true),
+        "imb_check_partial" => ("ambiguous", false, true),
+        "imb_checking" | "imb_checking_old" => ("validating", id == "imb_checking_old", false),
+        _ => return None,
+    };
+    let mut detail = import_batch(id, status, if rows { 4 } else { 0 }, if rows { 2 } else { 0 }, if rows { 2 } else { 0 }, 0);
+    detail["source_key"] = json!("tcgplayer-csv");
+    detail["quantity_mode"] = json!("replace");
+    detail["can_commit"] = json!(false);
+    detail["commit_ready_count"] = json!(0);
+    detail["held_count"] = json!(if rows { 1 } else { 0 });
+    detail["connector_shadow"] = json!({ "captured_at": "2026-12-16T15:04:00.000Z", "superseded": superseded });
+    let listing = |id: &str, number: u64, status: &str, product: Option<&str>, errors: &[&str], held: bool| {
+        let mut row = import_row(id, number, status, if product.is_some() { "resolved" } else { "unresolved" }, product, errors);
+        row["external_reference"] = json!({ "providerKey": "tcgplayer", "externalKey": format!("700{number}"), "displayName": format!("Ember Hound {number}") });
+        row["quantity_mode"] = json!("replace");
+        row["quantity_delta"] = json!(null);
+        row["set_quantity"] = json!(3);
+        row["needs_seller"] = json!(false);
+        row["held_reason"] = json!(held.then_some("tcgplayer_listing_review"));
+        row
+    };
+    detail["rows"] = json!(if rows {
+        vec![
+            listing("row_1", 1, "accepted", Some("prd_1"), &[], false),
+            listing(
+                "row_2",
+                2,
+                "rejected",
+                None,
+                &["Confirm which printing this is in your TCGplayer listing review to stock it."],
+                true,
+            ),
+            listing("row_3", 3, "rejected", None, &["Quantity must be a whole number."], false),
+            listing("row_4", 4, "accepted", Some("prd_4"), &[], false),
+        ]
+    } else {
+        vec![]
+    });
+    Some(detail)
+}
+
+/// The stand-in's checks: read as Inventory reads them, and a commit or fix to one refused as
+/// Inventory refuses it.
+fn live_checks_api(method: &Method, rest: &str) -> Option<Response> {
+    let batch = rest.strip_prefix('/')?.split('/').next()?;
+    let detail = live_check(batch)?;
+    Some(match method.as_str() {
+        "GET" if rest == format!("/{batch}") => Json(detail).into_response(),
+        _ => refusal(StatusCode::CONFLICT, "connector_shadow", "This import batch is a connector check and is never applied."),
+    })
+}
+
+/// The opening tag of the check's fold of listings.
+fn listings_fold(html: &str) -> &str {
+    let summary = html.find("Show listings (").expect("the listings' fold");
+    let start = html[..summary].rfind("<details").unwrap();
+    &html[start..start + html[start..].find('>').unwrap()]
+}
+
+#[tokio::test]
+async fn a_connector_check_shows_what_it_would_change_and_offers_nothing_to_apply() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get(&format!("{IMPORTS_SCREEN}/imb_check"), Some("seller"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let shown = text(&html);
+    for expected in [
+        "Your TCGplayer listings",
+        "Checked ",
+        "Nothing was applied",
+        "would change in your Chase Sets inventory",
+        "Matched 2",
+        "Held for review 1",
+        "Errors 1",
+        "1 listing is held for review",
+        "Your TCGplayer listings review shows why each one is held.",
+        "Show listings (4)",
+        "Would link to this catalog item",
+        "Held for review Confirm which printing this is in your TCGplayer listing review to stock it.",
+        "Can’t be linked",
+        "Quantity must be a whole number.",
+    ] {
+        assert!(shown.contains(expected), "{expected}: {shown}");
+    }
+    // The one next step: the TCGplayer listings review, from the summary and from the held listing.
+    assert_eq!(html.matches(r#"href="/account/inventory/tcgplayer-listings""#).count(), 2, "{html}");
+    assert!(!listings_fold(&html).contains(" open"), "the listings start folded: {html}");
+    for absent in
+        ["/commit", "/resolve", "resolveRowId", "Resolve rows", "Commit accepted rows", "Upload CSV", "Resume an import"]
+    {
+        assert!(!html.contains(absent), "{absent}: {html}");
+    }
+    assert!(!html.contains("data-corten-read-again"), "a finished check is not read again: {html}");
+    assert!(pilot.writes().is_empty());
+}
+
+#[tokio::test]
+async fn a_replaced_connector_check_points_to_the_recent_imports_and_a_running_one_is_read_again() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get(&format!("{IMPORTS_SCREEN}/imb_check_old"), Some("seller"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let shown = text(&html);
+    assert!(shown.contains("A newer check replaced this one.") && shown.contains("See recent imports"), "{shown}");
+    assert!(!shown.contains("1 listing is held for review"), "a replaced check asks nothing: {shown}");
+    assert!(!html.contains("/account/inventory/tcgplayer-listings"), "nor do its listings: {html}");
+    assert!(!html.contains("data-review"), "{html}");
+    assert!(html.contains(r#"href="/account/inventory/imports""#), "{html}");
+
+    let (status, _, html) = pilot.send(get(&format!("{IMPORTS_SCREEN}/imb_checking"), Some("seller"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(text(&html).contains("We’re still reading these listings."), "{}", text(&html));
+    assert!(!text(&html).contains("Matched 0"), "no counts before there are any: {}", text(&html));
+    assert!(html.contains(r#"data-corten-read-again="2""#), "read again while it is checked: {html}");
+    assert!(!html.contains("Show listings ("), "no listings yet: {html}");
+
+    let (status, _, html) = pilot.send(get(&format!("{IMPORTS_SCREEN}/imb_checking_old"), Some("seller"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(!html.contains("data-corten-read-again"), "a replaced check is not read again: {html}");
+    assert!(!text(&html).contains("We’re still reading these listings."), "{}", text(&html));
+
+    let (status, _, html) = pilot.send(get(&format!("{IMPORTS_SCREEN}/imb_check?offset=100"), Some("seller"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(listings_fold(&html).contains(" open"), "a later page of listings opens them: {html}");
+    assert!(html.contains(r#"href="/account/inventory/imports/imb_check?listings=open""#), "Previous keeps them open: {html}");
+    let (status, _, html) = pilot.send(get(&format!("{IMPORTS_SCREEN}/imb_check?listings=open"), Some("seller"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(listings_fold(&html).contains(" open"), "the first page, paged back to, keeps them open: {html}");
+}
+
+#[tokio::test]
+async fn a_connector_check_that_did_not_finish_says_it_is_incomplete_and_counts_nothing() {
+    let pilot = Pilot::new().await;
+    for (batch, title) in [("imb_check_failed", "This check didn’t finish"), ("imb_check_partial", "This check is incomplete")]
+    {
+        let (status, _, html) = pilot.send(get(&format!("{IMPORTS_SCREEN}/{batch}"), Some("seller"))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        let shown = text(&html);
+        assert!(shown.contains(title) && shown.contains("Nothing was applied"), "{batch}: {shown}");
+        assert!(shown.contains("Your paired browser sends a new check"), "{batch}: {shown}");
+        assert!(html.contains(r#"href="/account/inventory/imports">See recent imports"#), "{batch}: {html}");
+        assert!(!shown.contains("Check again"), "nothing here asks for a new check: {shown}");
+        for absent in ["Matched", "Held for review", "Errors", "Show listings (", "/account/inventory/tcgplayer-listings"] {
+            assert!(!shown.contains(absent) && !html.contains(absent), "{batch} {absent}: {shown}");
+        }
+        assert!(!html.contains("data-corten-read-again"), "{batch}: {html}");
+    }
+}
+
+#[tokio::test]
+async fn the_recent_imports_label_a_connector_check_as_not_applied() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get(IMPORTS_SCREEN, Some("seller"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let shown = text(&html);
+    assert_eq!(shown.matches("Automatic TCGplayer check").count(), 3, "only the checks: {shown}");
+    assert!(html.contains(r#"href="/account/inventory/imports/imb_check""#), "{html}");
+    // A finished check shows its totals; one being read or one that did not finish counts nothing yet.
+    for (batch, label, counted) in
+        [("imb_check", "Not applied", true), ("imb_checking", "Checking", false), ("imb_check_failed", "Incomplete", false)]
+    {
+        let row = text(recent_row(&html, batch));
+        assert!(row.contains(label), "{batch}: {row}");
+        assert_eq!(row.contains(" 2 2 "), counted, "{batch}: {row}");
+        assert_eq!(row.matches("Not counted").count(), if counted { 0 } else { 2 }, "{batch}: {row}");
+    }
+}
+
+/// The recent imports' row for `batch`.
+fn recent_row<'a>(html: &'a str, batch: &str) -> &'a str {
+    let at = html.find(&format!(">{batch}<")).expect("the batch's row");
+    let start = html[..at].rfind("<tr").unwrap();
+    &html[start..at + html[at..].find("</tr>").unwrap()]
+}
+
+#[tokio::test]
+async fn a_commit_or_fix_to_a_connector_check_is_not_sent() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot
+        .send(post(&format!("{IMPORTS_SCREEN}/imb_check/commit"), "seller", &format!("attempt={}", new_attempt()), false))
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    assert!(text(&html).contains("Nothing in it can be applied."), "{}", text(&html));
+    assert!(text(&html).contains("Nothing was applied"), "the check again: {}", text(&html));
+
+    let body = format!(
+        "catalogItemId=cat_card&option.dim_form=chc_raw&option.dim_condition=chc_lp&storageLocationId=loc_main&offset=0\
+         &expectedRowVersion={ROW_VERSION}&expectedRowFingerprint=fp_row_2&attempt={}",
+        new_attempt()
+    );
+    let (status, _, html) =
+        pilot.send(post(&format!("{IMPORTS_SCREEN}/imb_check/rows/row_2/resolve"), "seller", &body, false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    assert!(text(&html).contains("Nothing in it can be applied."), "{}", text(&html));
+    assert!(!import_calls(&pilot).iter().any(|c| c.method == Method::POST), "neither is sent");
 }

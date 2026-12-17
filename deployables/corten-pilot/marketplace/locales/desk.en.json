@@ -35,6 +35,7 @@
   "surfaces.shipments": "Shipments",
   "surfaces.payouts": "Payouts",
   "surfaces.inventory": "Inventory",
+  "surfaces.turnaround": "Proceeds turnaround",
   "severity.critical": "Critical",
   "severity.warning": "Warning",
   "severity.info": "Info",
