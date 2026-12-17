@@ -487,7 +487,15 @@ impl Marketplace {
             None => {
                 let binds = [Bind::value(catalog)?, Bind::value(product)?];
                 let stored = first_text(&query(handler, PRODUCT_MEASURES, &binds).await?, 0)?;
-                listing_json_object(stored.map(Value::String).as_ref()).map_err(|_| Error::State)?
+                // The incumbent reads the jsonb value itself, so a stored JSON
+                // text is parsed once more, as a listing column's would be.
+                let stored = match stored {
+                    Some(text) => {
+                        Some(serde_json::from_str::<Value>(&text).map_err(|_| Error::State)?)
+                    }
+                    None => None,
+                };
+                listing_json_object(stored.as_ref()).map_err(|_| Error::State)?
             }
         };
         let measures = measures.map(|snapshot| js::stringify(&Value::Object(snapshot)));
