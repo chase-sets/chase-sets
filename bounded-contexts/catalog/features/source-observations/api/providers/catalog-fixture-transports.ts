@@ -136,8 +136,8 @@ const lorcanajsonValidationResponses: Readonly<Record<string, unknown>> = {
         fullName: "Elsa - Snow Queen",
         number: "41",
         setCode: "1",
-        rarity: "Super Rare",
-        type: "Storyborn Hero Queen",
+        rarity: "Uncommon",
+        type: "Dreamborn Hero Queen Sorcerer",
         color: "Amethyst",
         images: {
           full: "https://images.lorcanajson.org/cards/en/1/041.webp",
@@ -162,8 +162,8 @@ const lorcanajsonValidationResponses: Readonly<Record<string, unknown>> = {
         fullName: "Elsa - Snow Queen",
         number: "41",
         setCode: "1",
-        rarity: "Super Rare",
-        type: "Storyborn Hero Queen",
+        rarity: "Uncommon",
+        type: "Dreamborn Hero Queen Sorcerer",
         color: "Amethyst",
         images: {
           full: "https://images.lorcanajson.org/cards/en/1/041.webp",
