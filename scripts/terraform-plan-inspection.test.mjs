@@ -608,7 +608,8 @@ describe("Staging PostgreSQL capacity", () => {
   const after = { ...before, size: "db-s-4vcpu-8gb" };
   const resize = postgresChange({ actions: ["update"], before, after });
   const filter = plan.match(/if ! jq -e '([^']+)' artifacts\/terraform-plans\/staging-tfplan.json/)?.[1];
-  const reads = [...apply.matchAll(/jq -e --arg id "\$cluster_id" '([^']+)'/g)].map((match) => match[1]);
+  const planRead = apply.match(/jq -e --arg id "\$cluster_id" '([^']+)'/)?.[1];
+  const providerRead = apply.match(/jq -r --arg id "\$cluster_id" '([^']+)'/)?.[1];
   const accepts = (program, data) => {
     const result = spawnSync("jq", ["-e", "--arg", "id", before.id, program], {
       encoding: "utf8",
@@ -654,7 +655,7 @@ describe("Staging PostgreSQL capacity", () => {
       expect(accepts(filter, rejected)).toBe(false);
   });
 
-  it.each(["success", "apply", "output", "invalid-id", "read", "stale"])(
+  it.each(["success", "apply", "output", "invalid-id", "read", "shape", "stale"])(
     "runs the staging apply shell with a stubbed %s path",
     (scenario) => {
       const bash =
@@ -680,20 +681,37 @@ describe("Staging PostgreSQL capacity", () => {
           [[ $SCENARIO != read ]]
         }
       `;
-        const live = {
-          ...after,
-          num_nodes: 1,
-          status: "online",
-          storage_size_mib: scenario === "stale" ? 61440 : 143360,
-        };
+        const live =
+          scenario === "shape"
+            ? {}
+            : {
+                ...after,
+                num_nodes: 1,
+                status: "online",
+                storage_size_mib: scenario === "stale" ? 61440 : 143360,
+              };
         const result = spawnSync(bash, ["-c", stubs + apply], {
           cwd: dir,
           encoding: "utf8",
-          env: { ...process.env, SCENARIO: scenario, EXPECTED_ID: before.id, LIVE: JSON.stringify([live]) },
+          env: {
+            ...process.env,
+            SCENARIO: scenario,
+            EXPECTED_ID: before.id,
+            LIVE: scenario === "shape" ? "{}" : JSON.stringify([live]),
+          },
         });
         expect(result.status, result.stderr).toBe(scenario === "success" ? 0 : 1);
-        expect(existsSync(join(dir, "provider-called"))).toBe(["success", "read", "stale"].includes(scenario));
+        expect(existsSync(join(dir, "provider-called"))).toBe(["success", "read", "shape", "stale"].includes(scenario));
         expect(result.stdout + result.stderr).not.toContain(before.id);
+        const expectedReason = {
+          "invalid-id": "terraform-output",
+          read: "provider-read",
+          shape: "provider-shape",
+          stale: "storage",
+        }[scenario];
+        if (expectedReason) {
+          expect(result.stderr).toContain(`reason=${expectedReason}`);
+        }
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }
@@ -701,15 +719,27 @@ describe("Staging PostgreSQL capacity", () => {
   );
 
   it("requires the same online PostgreSQL 18 instance with the confirmed tier and disk after apply", () => {
-    expect(reads).toHaveLength(2);
     expect(apply.indexOf("terraform output -raw postgres_cluster_id")).toBeGreaterThan(
       apply.indexOf("terraform apply"),
     );
+    expect(planRead).toBeTruthy();
+    expect(providerRead).toBeTruthy();
+    expect(apply).toContain('capacity_reason="ok"');
+    expect(apply).toContain("reason=${capacity_reason}");
     expect(apply).toContain('doctl databases get "$cluster_id" --output json');
-    expect(accepts(reads[0], savedPlan(resize))).toBe(true);
-    expect(accepts(reads[0], savedPlan(postgresChange({ before: { ...before, id: "other" } })))).toBe(false);
+    expect(accepts(planRead, savedPlan(resize))).toBe(true);
+    expect(accepts(planRead, savedPlan(postgresChange({ before: { ...before, id: "other" } })))).toBe(false);
     const live = { ...after, num_nodes: 1, status: "online", storage_size_mib: 143360 };
-    expect(accepts(reads[1], [live])).toBe(true);
+    const classify = (data) => {
+      const result = spawnSync("jq", ["-r", "--arg", "id", before.id, providerRead], {
+        encoding: "utf8",
+        input: JSON.stringify(data),
+      });
+      expect(result.stderr).toBe("");
+      expect(result.status).toBe(0);
+      return result.stdout.trim();
+    };
+    expect(classify([live])).toBe("ok");
     for (const data of [
       [],
       [live, live],
@@ -724,7 +754,7 @@ describe("Staging PostgreSQL capacity", () => {
         { storage_size_mib: "143360" },
       ].map((delta) => [{ ...live, ...delta }]),
     ]) {
-      expect(accepts(reads[1], data)).toBe(false);
+      expect(classify(data)).not.toBe("ok");
     }
   });
 });

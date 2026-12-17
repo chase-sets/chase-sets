@@ -2061,17 +2061,43 @@ jobs:
             2> >(tee "${GITHUB_WORKSPACE}/artifacts/release-health/staging-terraform-diagnostics.txt" >&2)
           # Do not give Helm credit for the configured connection budget until the provider confirms it.
           cluster_id="$(terraform output -raw postgres_cluster_id)"
-          if [[ ! "$cluster_id" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] ||
-             ! jq -e --arg id "$cluster_id" 'any(.resource_changes[];
-               .address == "digitalocean_database_cluster.postgres[0]" and .change.before.id == $id)' \
-               artifacts/terraform-plans/staging-tfplan.json >/dev/null ||
-             ! doctl databases get "$cluster_id" --output json | jq -e --arg id "$cluster_id" '
-               type == "array" and length == 1 and
-               (.[0] | .id == $id and .name == "chase-sets-staging-postgres" and
-                 .region == "nyc3" and .engine == "pg" and .version == "18" and
-                 .size == "db-s-4vcpu-8gb" and .num_nodes == 1 and .status == "online" and
-                 (.storage_size_mib | type == "number" and . >= 143360))' >/dev/null; then
-            echo "Staging database capacity is not verified; refusing application deployment." >&2
+          capacity_reason="ok"
+          if [[ ! "$cluster_id" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]]; then
+            capacity_reason="terraform-output"
+          elif ! jq -e --arg id "$cluster_id" 'any(.resource_changes[];
+            .address == "digitalocean_database_cluster.postgres[0]" and .change.before.id == $id)' \
+            artifacts/terraform-plans/staging-tfplan.json >/dev/null; then
+            capacity_reason="terraform-plan"
+          else
+            provider_json="$(mktemp)"
+            trap 'rm -f "$provider_json"' EXIT
+            if ! doctl databases get "$cluster_id" --output json >"$provider_json"; then
+              capacity_reason="provider-read"
+            else
+              if ! capacity_reason="$(jq -r --arg id "$cluster_id" '
+                  if type != "array" then "provider-shape"
+                  elif length != 1 then "provider-count"
+                  else .[0] |
+                    if .id != $id then "id"
+                    elif .name != "chase-sets-staging-postgres" then "name"
+                    elif .region != "nyc3" then "region"
+                    elif .engine != "pg" then "engine"
+                    elif .version != "18" then "version"
+                    elif .size != "db-s-4vcpu-8gb" then "size"
+                    elif .num_nodes != 1 then "nodes"
+                    elif .status != "online" then "status"
+                    elif (.storage_size_mib | type) != "number" or .storage_size_mib < 143360 then "storage"
+                    else "ok"
+                    end
+                  end' "$provider_json")"; then
+                capacity_reason="provider-shape"
+              fi
+            fi
+            rm -f "$provider_json"
+            trap - EXIT
+          fi
+          if [[ "$capacity_reason" != "ok" ]]; then
+            echo "Staging database capacity is not verified (reason=${capacity_reason}); refusing application deployment." >&2
             exit 1
           fi
 
