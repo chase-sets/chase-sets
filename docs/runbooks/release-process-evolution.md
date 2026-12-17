@@ -37,7 +37,7 @@ For authorized staging-only recovery, dispatch **Platform Deploy** from `main` w
 
 The release still needs a successful `PR Required` check. Recovery refuses a missing registry or any missing or mismatched image without creating a registry, building, tagging, or pushing. Both staging DNS and infrastructure plans must report no changes; neither is applied, and ancillary staging ingress, preview certificate, and rollout-controller configuration is not reconciled. The existing staging application deployment and blocking smoke still run. Inspect **Deploy Staging**, including **Mark staging applied**, and the staging diagnostics on failure. A green staging-only run does not establish a full release, recover a release-dispatch circuit, change the production marker, or publish a promotion handoff.
 
-- Keep stale release behavior from the deployment workflow: if a queued automatic deployment starts after a newer `origin/main` exists, skip that stale deployment and let the newest release proceed.
+- Keep `main` production-ready. Every push starts automatic selection without a quiet period. Only the current tip enters the Known Failure Guard. Coalesce waiting candidates, but let an admitted commit finish while newer merges arrive. Dispatch only that exact checked commit while it remains on main's lineage. Platform Deploy verifies provenance and `PR Required`, checks cumulative changes since production and serializes promotion. A failed guard or an unverifiable lineage stops dispatch.
 - Keep direct pushes disabled for normal work. Emergency release bypass must be explicit and audited.
 
 Required GitHub native merge queue settings for `main` after the #4022 operator action:

@@ -130,13 +130,13 @@ it("bounds push lookups to the last five entries and ignores duplicate or invali
   expect(reads).toEqual([sha, head].map((id) => `repos/${repository}/commits/${id}/pulls`));
 });
 
-it("supersedes only the release, not a prior merge's protected cleanup request", () => {
+it("coalesces waiting releases independently of each merge's protected cleanup request", () => {
   const workflow = parse(
     readFileSync(new URL("../.github/workflows/platform-release-candidate.yml", import.meta.url), "utf8"),
   );
   expect(workflow.concurrency).toBeUndefined();
   const release = workflow.jobs["dispatch-release-candidate"];
-  expect(release.concurrency).toEqual({ group: "platform-release-candidate", "cancel-in-progress": true });
+  expect(release.concurrency).toEqual({ group: "platform-release-candidate", "cancel-in-progress": false });
   expect(release.steps.at(-1).name).toBe("Dispatch automatic release");
   expect(release.needs).toBeUndefined();
 
