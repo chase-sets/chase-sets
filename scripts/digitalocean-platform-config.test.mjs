@@ -7087,6 +7087,20 @@ describe("DigitalOcean platform configuration", () => {
       'CHASE_SETS_BROWSER_E2E_SYSTEM="$system" PLAYWRIGHT_JSON_OUTPUT_FILE="$report"',
     );
     expect(stagingCriticalFlowStep).toContain('timeout --kill-after=10s "${remaining}s"');
+    // The native Discovery host applies the seeded category and search events. The lists wait for it,
+    // bounded and inside their shared deadline, and still run if the wait cannot.
+    const nativeWait = stagingCriticalFlowStep.indexOf(
+      "timeout --kill-after=5s 130s node ./scripts/guest-buy-now-freshness-probe.mjs",
+    );
+    expect(nativeWait).toBeGreaterThan(stagingCriticalFlowStep.indexOf("lists_deadline=$(( $(date +%s) + 540 ))"));
+    expect(nativeWait).toBeLessThan(stagingCriticalFlowStep.indexOf("run_kept_specs corten-marketplace "));
+    expect(stagingCriticalFlowStep).toContain(
+      '--convergence-projection-names "discovery-category-projection,discovery-search-item-projection"',
+    );
+    expect(stagingCriticalFlowStep).toContain("--convergence-budget-ms 120000");
+    expect(stagingCriticalFlowStep).toContain('--out "$native_gate" >/dev/null 2>&1 || native_status=$?');
+    // A timeout kill is reported as an unfinished wait, not as a wait that could not run.
+    expect(stagingCriticalFlowStep).toContain('if [ "$native_status" -eq 124 ] || [ "$native_status" -eq 137 ]; then');
     expect(stagingCriticalFlowStep).toContain('pnpm exec playwright test "$@" --project="$project" --reporter=json');
     expect(stagingCriticalFlowStep).toContain("MARKETPLACE_E2E_EMAIL");
     expect(stagingCriticalFlowStep).toContain("MARKETPLACE_E2E_PASSWORD");
