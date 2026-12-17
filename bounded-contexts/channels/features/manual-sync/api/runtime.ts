@@ -21,6 +21,9 @@ import {
 } from "../domain/contracts";
 import { founderExportIngestProbe, inspectTcgplayerExportBytes } from "../domain/ingest";
 import { freezeManualClaimLeasePolicySnapshot, tcgplayerManualClaimLeasePolicy } from "../domain/policy";
+import { deriveSellerStagedStatus } from "../domain/staged-status";
+import { readStagedHolds } from "../../outbound-sync/api/staged-holds";
+import { mapStagedHold, tcgplayerSellerPortalUrl } from "../../outbound-sync/domain/staged-hold";
 
 export type ManualSyncRuntimeDependencies = Readonly<{
   db: PgTransactionalPool;
@@ -301,9 +304,11 @@ async function buildPanel(
     throw new ManualSyncError("manual-sync-unavailable");
   });
   const inboundCoverage = resolveChannelInboundCoverage(authority, input);
-  const [attentionReason, verificationCandidate] = run
-    ? await Promise.all([readAttentionReason(dependencies.db, run), readVerificationCandidate(dependencies.db, run)])
-    : [null, null];
+  const [attentionReason, verificationCandidate, holds] = await Promise.all([
+    run ? readAttentionReason(dependencies.db, run) : null,
+    run ? readVerificationCandidate(dependencies.db, run) : null,
+    readStagedHolds(dependencies.db, { accountId, connectionId: connection.connectionId }),
+  ]);
   const available = connection.providerKey === "tcgplayer" && connection.status === "active";
   return {
     connection,
@@ -315,6 +320,11 @@ async function buildPanel(
     composedListingCount: run?.members.filter((member) => member.memberKind === "composed").length ?? 0,
     attentionReason,
     verificationCandidate,
+    stagedStatus: deriveSellerStagedStatus(
+      run,
+      holds.map((hold) => ({ reason: hold.reason, ...mapStagedHold(hold) })),
+      tcgplayerSellerPortalUrl,
+    ),
   };
 }
 

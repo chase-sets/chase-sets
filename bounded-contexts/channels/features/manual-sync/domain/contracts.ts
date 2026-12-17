@@ -6,6 +6,7 @@ import {
   type TcgplayerRowRefusalReason,
 } from "../../tcgplayer-csv/domain/contracts";
 import { isChannelSyncRunTerminalState } from "../../tcgplayer-csv/domain/lifecycle";
+import type { SellerStagedStatus } from "./staged-status";
 
 export const channelInboundCoverageStates = ["live", "dark"] as const;
 export type ChannelInboundCoverageState = (typeof channelInboundCoverageStates)[number];
@@ -53,6 +54,7 @@ export type ManualSyncPanel = Readonly<{
   composedListingCount: number;
   attentionReason: "ready" | "unknown" | "recovery" | null;
   verificationCandidate: ManualSyncVerificationCandidate | null;
+  stagedStatus: SellerStagedStatus | null;
 }>;
 
 export type FounderExportIngestProbe = Readonly<{

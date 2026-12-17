@@ -1427,6 +1427,8 @@ pub struct LineAction {
     pub line_id: String,
     /// `selected-offer`, `smart-match` or `fallback-listing`.
     pub action: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recovery_url: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -10971,6 +10973,31 @@ pub struct ManualSyncPanel {
     /// `ready`, `unknown` or `recovery`.
     pub attention_reason: Option<String>,
     pub verification_candidate: Option<VerificationCandidate>,
+    /// The server-derived seller-facing state for connector Staged imports.
+    pub staged_status: Option<SellerStagedStatus>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SellerStagedStatus {
+    /// `staged-applied`, `moving-live`, `held` or `needs-review`.
+    pub kind: String,
+    pub holds: Vec<SellerStagedHold>,
+    pub held_listings: u64,
+    /// `none`, `reconnect`, `sign-in`, `review-listings` or `review-staged`.
+    pub action: String,
+    pub recovery_url: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SellerStagedHold {
+    pub reason: String,
+    pub held_listings: u64,
+    pub summary: String,
+    pub next_action: String,
+    pub reconnect_id: Option<String>,
+    pub review_listings: bool,
 }
 
 impl ManualSyncPanel {

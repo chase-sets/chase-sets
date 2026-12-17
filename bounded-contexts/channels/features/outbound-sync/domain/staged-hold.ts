@@ -35,6 +35,20 @@ export type StagedHold = Readonly<{
   reviewListings?: true;
 }>;
 
+// The browser follows this link; the server never requests it. The repo verifies the seller
+// portal host, but no Staged deep-link is established, so unknown results use its root.
+export const tcgplayerSellerPortalUrl = "https://store.tcgplayer.com/";
+
+export function mapStagedHold(
+  input: Readonly<{ reason: StagedHoldReason; listings: number; reconnectId?: string | null }>,
+) {
+  return {
+    ...stagedHold(input.reason, input.listings),
+    ...(input.reconnectId ? { reconnectId: input.reconnectId } : {}),
+    ...(input.reason === "duplicate" || input.reason === "invalid" ? { reviewListings: true as const } : {}),
+  };
+}
+
 export function stagedHold(reason: StagedHoldReason, heldListings: number): StagedHold {
   const [explanation, nextAction] = holds[reason];
   const count = heldListings === 1 ? "1 listing" : `${heldListings} listings`;

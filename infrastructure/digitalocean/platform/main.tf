@@ -27,7 +27,6 @@ resource "digitalocean_database_cluster" "postgres" {
 
   lifecycle {
     prevent_destroy = true
-    ignore_changes  = [storage_size_mib]
   }
 }
 
