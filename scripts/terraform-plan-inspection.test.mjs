@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -228,6 +228,22 @@ describe("DOKS staging preview-pool-only apply", () => {
   });
 
   it.each([
+    ["prior output", (p) => (p.output_changes.kubeconfig.before = "confidential")],
+    ["current output", (p) => (p.output_changes.kubeconfig.after = "confidential")],
+    ["other cluster fields", (p) => (p.resource_drift[0].change.before.name = "confidential")],
+    ["cluster identity", (p) => (p.resource_drift[0].change.after.id = "confidential")],
+    ["output metadata", (p) => (p.output_changes.kubeconfig.before_sensitive = false)],
+    ["configuration shape", (p) => (p.resource_drift[0].change.before.kube_config = [])],
+    ["no-op snapshot", (p) => (p.resource_changes[1].change.before = {})],
+  ])("identifies the refused %s check without provider data", (reason, mutate) => {
+    const plan = refreshedPlan();
+    mutate(plan);
+    expect(() => assertStagingPreviewPoolOnly(plan)).toThrow(
+      new Error(`Preview-pool-only plan refused cluster refresh: ${reason}.`),
+    );
+  });
+
+  it.each([
     ["missing drift", (p) => (p.resource_drift = [])],
     ["duplicate drift", (p) => p.resource_drift.push(p.resource_drift[0])],
     ["another cluster", (p) => (p.resource_drift[0].change.after.id = "elsewhere")],
@@ -247,6 +263,50 @@ describe("DOKS staging preview-pool-only apply", () => {
     expect(() => assertStagingPreviewPoolOnly(plan)).toThrow();
   });
 
+  it("only an exact apply confirmation can select mutations, never a diagnostic plan", () => {
+    const workflow = parse(readFileSync(resolve(".github/workflows/platform-doks-foundation.yml"), "utf8"));
+    const confirm = workflow.jobs.apply.steps.find((step) => step.id === "confirm");
+    const bash =
+      process.platform === "win32"
+        ? resolve(execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim(), "../../../bin/bash.exe")
+        : "bash";
+    const root = mkdtempSync(join(tmpdir(), "preview-confirm-"));
+    try {
+      for (const [index, [override, status, apply]] of [
+        [{}, 0, false],
+        [{ PREVIEW_POOL_ONLY: "false" }, 1, false],
+        [{ TF_VAR_environment: "production" }, 1, false],
+        [{ GITHUB_REF: "refs/heads/unreviewed" }, 1, false],
+        [{ VERSION_CHANGE: "upgrade" }, 1, false],
+        [{ CONFIRM: "apply doks foundation " }, 1, false],
+        [{ CONFIRM: "apply doks foundation" }, 0, true],
+        [{ CONFIRM: "apply doks foundation", PREVIEW_POOL_ONLY: "false" }, 0, true],
+      ].entries()) {
+        const output = `out-${index}`;
+        writeFileSync(join(root, output), "");
+        const result = spawnSync(bash, ["-c", confirm.run], {
+          cwd: root,
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            GITHUB_STEP_SUMMARY: "summary",
+            GITHUB_OUTPUT: output,
+            GITHUB_REF: "refs/heads/main",
+            TF_VAR_environment: "staging",
+            VERSION_CHANGE: "none",
+            PREVIEW_POOL_ONLY: "true",
+            CONFIRM: "plan staging preview",
+            ...override,
+          },
+        });
+        expect(result.status, result.stderr).toBe(status);
+        expect(readFileSync(join(root, output), "utf8").trim()).toBe(apply ? "apply=true" : "");
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("requires the pool-only check on the saved plan before apply and leaves the normal mode as default", () => {
     const workflow = parse(readFileSync(resolve(".github/workflows/platform-doks-foundation.yml"), "utf8"));
     const input = workflow.on.workflow_dispatch.inputs.preview_pool_only;
@@ -254,6 +314,11 @@ describe("DOKS staging preview-pool-only apply", () => {
     const confirm = steps.find((step) => step.name === "Confirm DOKS foundation apply");
     const inspect = steps.find((step) => step.name === "Inspect Terraform plan DOKS");
     const apply = steps.find((step) => step.name === "Terraform apply DOKS");
+    const verify = steps.find((step) => step.name === "Verify DOKS cluster and nodes");
+    expect(confirm.id).toBe("confirm");
+    expect(apply.if).toBe("steps.confirm.outputs.apply == 'true'");
+    expect(verify.if).toBe(apply.if);
+    expect(confirm.run).toContain('"$CONFIRM" == "plan staging preview"');
     expect(input).toMatchObject({ type: "boolean", required: false, default: false });
     expect(confirm.run).toContain('"$CONFIRM" != "apply doks foundation"');
     expect(confirm.env).toEqual({
