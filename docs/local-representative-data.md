@@ -78,7 +78,7 @@ Do not import another lane's `.env.sandbox.local`. Platform API, worker, browser
 
 ## Layer representative commerce
 
-Representative commerce keeps the restored or replayed Catalog truth in place and adds local accounts, inventory, listings, offers, orders, payments, fulfillment, settlement, reviews, support requests, and notifications. The local allowance and confirmation phrase are intentional safety gates and remain unchanged:
+Representative commerce keeps the restored or replayed Catalog truth in place and adds local accounts, inventory, listings, offers, orders, payments, fulfillment, settlement, reviews, support requests, and notifications. The local allowance and confirmation phrase are intentional safety gates and remain unchanged. Run it while the development stack's worker is up (`pnpm run dev`): the Discovery category and search groups are applied only by that worker's native host, and the command waits for the host to catch up the search group.
 
 ```powershell
 $env:REPRESENTATIVE_COMMERCE_STATE_ALLOW_LOCAL = "true"

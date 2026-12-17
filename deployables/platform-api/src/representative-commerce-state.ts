@@ -13,7 +13,6 @@ import {
   syncProjectionGroup,
 } from "@chase-sets/bounded-context-runtime";
 import {
-  discoveryNativeHostRequired,
   isNativeHostProjectionGroup,
   withoutNativeHostProjections,
 } from "@chase-sets/platform-runtime/native-host-projections";
@@ -101,6 +100,11 @@ export type RepresentativeCommerceStateRunOptions = Readonly<{
   }>;
   evidenceOutPath?: string | null;
   afterStepCompleted?: (stepName: string) => void | Promise<void>;
+  /**
+   * Test seam for a database test that runs no worker: stands in for the native Discovery host
+   * catching up one of its groups. Every real run waits for the host (awaitNativeHostProjection).
+   */
+  nativeHostStandIn?: (group: ReturnType<typeof getProjectionGroup>) => Promise<void>;
 }>;
 
 export const representativeProductContentsProjectionPlan = {
@@ -112,12 +116,9 @@ export const representativeProductContentsProjectionPlan = {
   ],
 } as const;
 
-function scopeRepresentativeProjectionRuntime(
-  hostRuntime: ReturnType<typeof createPlatformApiHost>,
-  nativeHostRequired: boolean,
-) {
-  // The native Discovery host alone applies its groups where it is required; see awaitNativeHostProjection.
-  const runtime = nativeHostRequired ? withoutNativeHostProjections(hostRuntime) : hostRuntime;
+function scopeRepresentativeProjectionRuntime(hostRuntime: ReturnType<typeof createPlatformApiHost>) {
+  // The native Discovery host alone applies its groups; see awaitNativeHostProjection.
+  const runtime = withoutNativeHostProjections(hostRuntime);
   const sourceObservationProjection = "catalog-source-observation-projection";
   const isCommerceGroup = (group: Readonly<{ targetContextName: string; projectionName: string }>) =>
     group.targetContextName !== "catalog" || group.projectionName !== sourceObservationProjection;
@@ -475,11 +476,7 @@ export async function runRepresentativeCommerceState(
           listingPhotoStorage: createObjectStorage(config!.listingPhotoStorage),
         },
       });
-    const nativeHostRequired = discoveryNativeHostRequired(
-      execution.deploymentEnvironment,
-      config?.runtimeProfile ?? "public",
-    );
-    const runtime = scopeRepresentativeProjectionRuntime(hostRuntime, nativeHostRequired);
+    const runtime = scopeRepresentativeProjectionRuntime(hostRuntime);
     const syncProjection = (
       contextName: string,
       projectionName: string,
@@ -528,13 +525,18 @@ export async function runRepresentativeCommerceState(
     });
     for (const projection of representativeProductContentsProjectionPlan.afterContents) {
       if (
-        nativeHostRequired &&
         isNativeHostProjectionGroup({
           targetContextName: projection.contextName,
           projectionName: projection.projectionName,
         })
       ) {
-        await awaitNativeHostProjection(hostRuntime, projection.contextName, projection.projectionName, {}, runStep);
+        const standIn = options.nativeHostStandIn;
+        if (standIn)
+          await runStep(`stand in for native host ${projection.contextName}.${projection.projectionName}`, () =>
+            standIn(getProjectionGroup(hostRuntime, projection.contextName, projection.projectionName)),
+          );
+        else
+          await awaitNativeHostProjection(hostRuntime, projection.contextName, projection.projectionName, {}, runStep);
       } else {
         await syncProjection(projection.contextName, projection.projectionName);
       }

@@ -127,7 +127,7 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
       {
         name: "resumes the real representative commerce command after offer acceptance without duplicate creation events",
         referenceDurationMs: 58342,
-        identity: "f9e31ed90041d384",
+        identity: "bee0a8b5c26999cb",
       },
     ],
   },
@@ -296,7 +296,7 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
       {
         name: "completes representative commerce seeds, projections, fan-outs and post-state",
         referenceDurationMs: 27984,
-        identity: "82a36472c9bb9213",
+        identity: "6c39435dffe6b39c",
       },
       {
         name: "completes admin-QA fixtures and retains their seeded identity post-state",

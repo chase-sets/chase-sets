@@ -457,25 +457,23 @@ describe("Discovery category host configuration", () => {
     expect(() => loadDiscoveryCategoryHostMode("on")).toThrow("off or native");
   });
 
-  it("requires the native host in production, staging and preview workers that run projection groups", () => {
-    for (const environment of ["production", "staging", "preview"]) {
-      expect(discoveryNativeHostRequired(environment, "public")).toBe(true);
-      expect(discoveryNativeHostRequired(environment, "proof")).toBe(true);
-      // A landing worker runs no projection groups.
-      expect(discoveryNativeHostRequired(environment, "landing")).toBe(false);
-    }
-    for (const environment of ["dev", "local", "test", "remote-dev"])
-      expect(discoveryNativeHostRequired(environment, "public")).toBe(false);
+  it("requires the native host in every worker that runs projection groups", () => {
+    expect(discoveryNativeHostRequired("public")).toBe(true);
+    expect(discoveryNativeHostRequired("proof")).toBe(true);
+    // A landing worker runs no Discovery projections.
+    expect(discoveryNativeHostRequired("landing")).toBe(false);
     expect(loadDiscoveryCategoryHostMode("native", true)).toBe("native");
-    for (const value of [undefined, " ", "off"])
-      expect(() => loadDiscoveryCategoryHostMode(value, true)).toThrow(
-        "WORKER_DISCOVERY_CATEGORY_HOST must be native in production, staging and preview",
-      );
+    // Unset means native where the host is required.
+    expect(loadDiscoveryCategoryHostMode(undefined, true)).toBe("native");
+    expect(loadDiscoveryCategoryHostMode(" ", true)).toBe("native");
+    expect(() => loadDiscoveryCategoryHostMode("off", true)).toThrow(
+      "WORKER_DISCOVERY_CATEGORY_HOST must be native; the TypeScript runner is retired",
+    );
     expect(loadDiscoverySearchHostMode("native", "native", true)).toBe("native");
-    for (const value of [undefined, "off"])
-      expect(() => loadDiscoverySearchHostMode(value, "native", true)).toThrow(
-        "WORKER_DISCOVERY_SEARCH_HOST must be native in production, staging and preview",
-      );
+    expect(loadDiscoverySearchHostMode(undefined, "native", true)).toBe("native");
+    expect(() => loadDiscoverySearchHostMode("off", "native", true)).toThrow(
+      "WORKER_DISCOVERY_SEARCH_HOST must be native; the TypeScript runner is retired",
+    );
   });
 });
 
