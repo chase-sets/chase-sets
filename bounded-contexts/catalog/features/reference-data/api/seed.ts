@@ -133,6 +133,7 @@ const referenceTypes: readonly ReferenceTypeDef[] = [
       "mtgjson-set-code",
       "scryfall-set-code",
       "scrydex-set-id",
+      "scrydex-one-piece-set-id",
       "chapter-number",
       "set-kind",
       "lorcanajson-set-code",
@@ -359,6 +360,8 @@ const referenceRecords: readonly ReferenceRecordDef[] = [
     "printed-card-count": 121,
     "release-date": "2022-12-02",
     "scrydex-set-id": "op-01",
+    // The Scrydex One Piece hierarchy finds an existing set by this provider attribute.
+    "scrydex-one-piece-set-id": "op-01",
     "tcgplayer-set-name": "Romance Dawn",
   }),
   lorcanaSet("the-first-chapter", "The First Chapter", setIds.lorcanaTheFirstChapter, {
@@ -395,6 +398,13 @@ export const lorcanaReferenceRecordSeeds = referenceRecords.filter(
   (def) =>
     def.referenceRecordId === lorcanaProductLineId ||
     (def.relationships ?? []).some((relationship) => relationship.referenceId === lorcanaProductLineId),
+);
+
+/** The seeded One Piece product line and sets that provider promotion must reuse rather than duplicate. */
+export const onePieceReferenceRecordSeeds = referenceRecords.filter(
+  (def) =>
+    def.referenceRecordId === onePieceProductLineId ||
+    (def.relationships ?? []).some((relationship) => relationship.referenceId === onePieceProductLineId),
 );
 
 /**
