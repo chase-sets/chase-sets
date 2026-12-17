@@ -13317,9 +13317,10 @@ fn listing_list(session: &str, method: &Method, uri: &Uri, headers: &HeaderMap, 
         ("GET", "/listings") if waiting => catching_up(),
         ("GET", "/listings")
             if session == "empty_shop"
-                || uri
-                    .query()
-                    .is_some_and(|q| q.split('&').any(|p| matches!(p, "search=Missing" | "status=withdrawn" | "offset=300"))) =>
+                || (session == "lister"
+                    && uri.query().is_some_and(|q| {
+                        q.split('&').any(|p| matches!(p, "search=Missing" | "status=withdrawn" | "offset=300"))
+                    })) =>
         {
             let params = query(&uri.to_string());
             let offset = params["offset"].parse::<usize>().unwrap();
