@@ -545,14 +545,15 @@
   min-width: 0;
   margin: 0;
   border: 0;
-  /* Focusing a set must not scroll the artwork into its oversized background. */
-  overflow: clip;
+  overflow: hidden;
   background:
     radial-gradient(ellipse at 50% 118%, #a5305b, transparent 63%),
     radial-gradient(ellipse at 8% 0%, #174c71, transparent 59%), linear-gradient(130deg, #141234, #34225f 63%, #130c2f);
   color: white;
 }
 .scene {
+  /* Focusing a set must not scroll the artwork into its oversized background. */
+  overflow: clip;
   width: 100%;
   aspect-ratio: 1.65;
   min-height: 12.5rem;
