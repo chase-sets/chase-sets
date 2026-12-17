@@ -225,34 +225,39 @@ function splitSource(count = 1) {
 }
 
 describe("unexpanded DB matrix", () => {
-  // GitHub returns the literal display name and no steps when the job-level if is false.
-  function skipped(job, name = "DB Profile Tests (${{ matrix.db-workspace-group }})") {
-    return { ...job, name, conclusion: "skipped", steps: [], runner_id: null, runner_group_id: null };
+  // GitHub can cancel the workflow before the DB matrix expands or acquires a runner.
+  function placeholder(job, name = "DB Profile Tests (${{ matrix.db-workspace-group }})", conclusion = "skipped") {
+    return { ...job, name, conclusion, steps: [], runner_id: null, runner_group_id: null };
   }
 
-  it.each(["DB Profile Tests (${{ matrix.db-workspace-group }})", "DB Profile Tests (${{ matrix.cell }})"])(
-    "excludes only the skipped attempt without reading logs for %s",
-    async (name) => {
-      const data = source();
-      data.runs[0].run_attempt = 2;
-      data.jobs.push({ ...skipped(data.jobs[0], name), id: 2, run_attempt: 2 });
-      const fetchImpl = github(data);
-      const result = await collectDbDurationJobs({ ...options, fetchImpl });
-      expect(result.status).toBe("complete");
-      expect(result.jobs.map((job) => job.jobId)).toEqual([1]);
-      expect(result.excluded).toEqual([{ runId: 101, jobId: 2, reason: "job-skipped" }]);
-      expect(fetchImpl.mock.calls.filter(([url]) => url.endsWith("/logs"))).toHaveLength(1);
-    },
-  );
+  it.each([
+    ["DB Profile Tests (${{ matrix.db-workspace-group }})", "skipped"],
+    ["DB Profile Tests (${{ matrix.cell }})", "skipped"],
+    ["DB Profile Tests (${{ matrix.db-workspace-group }})", "cancelled"],
+    ["DB Profile Tests (${{ matrix.cell }})", "cancelled"],
+  ])("excludes only the %s attempt marked %s without reading its logs", async (name, conclusion) => {
+    const data = source();
+    data.runs[0].run_attempt = 2;
+    data.jobs.push({ ...placeholder(data.jobs[0], name, conclusion), id: 2, run_attempt: 2 });
+    const fetchImpl = github(data);
+    const result = await collectDbDurationJobs({ ...options, fetchImpl });
+    expect(result.status).toBe("complete");
+    expect(result.jobs.map((job) => job.jobId)).toEqual([1]);
+    expect(result.excluded).toEqual([{ runId: 101, jobId: 2, reason: `job-${conclusion}` }]);
+    expect(fetchImpl.mock.calls.filter(([url]) => url.endsWith("/logs"))).toHaveLength(1);
+  });
 
   it.each([
     ["unrecognised name", (job) => [{ ...job, name: "DB Profile Tests (${{ matrix.unknown }})" }]],
     ["missing steps", (job) => [{ ...job, steps: undefined }]],
-    ["not skipped", (job) => [{ ...job, conclusion: "failure" }]],
+    ["failed", (job) => [{ ...job, conclusion: "failure" }]],
+    ["cancelled with a runner", (job) => [{ ...job, conclusion: "cancelled", runner_id: 9 }]],
+    ["cancelled with steps", (job) => [{ ...job, conclusion: "cancelled", steps: [{ name: "Set up job" }] }]],
+    ["cancelled with a real job", (job) => [{ ...job, conclusion: "cancelled", id: 3 }, splitSource().jobs[0]]],
     ["mixed with a complete pair", (job) => [...splitSource().jobs, { ...job, id: 3 }]],
   ])("refuses an ambiguous or malformed placeholder: %s", async (_name, change) => {
     const data = source();
-    data.jobs = change(skipped(data.jobs[0]));
+    data.jobs = change(placeholder(data.jobs[0]));
     const result = await collectDbDurationJobs({ ...options, fetchImpl: github(data) });
     expect(result.status).toBe("unknown");
   });

@@ -388,6 +388,91 @@ describe("TCGdex client", () => {
     expect(observations[0]?.sourcePayload).not.toHaveProperty("pricing");
   });
 
+  it("keeps the Japanese print's marketplace product ids off other language editions of the same card id", async () => {
+    const card = (languageCode: string) => ({
+      id: "sv8-001",
+      localId: "001",
+      name: languageCode === "ja" ? "Japanese name" : "Traditional Chinese name",
+      category: "Pokemon",
+      set: { id: "sv8", name: "Super Electric Breaker" },
+      variants: { normal: true },
+      pricing: {
+        tcgplayer: { normal: { productId: 600001 } },
+        cardmarket: { idProduct: 770001 },
+      },
+    });
+    const responses = new Map<string, unknown>();
+    for (const languageCode of ["ja", "zh-tw"]) {
+      responses.set(`https://api.tcgdex.net/v2/${languageCode}/sets/sv8`, {
+        id: "sv8",
+        name: "Super Electric Breaker",
+        cards: [{ id: "sv8-001", localId: "001", name: card(languageCode).name }],
+      });
+      responses.set(`https://api.tcgdex.net/v2/${languageCode}/cards/sv8-001`, card(languageCode));
+    }
+    const fetcher: typeof globalThis.fetch = async (input) => {
+      const response = responses.get(String(input));
+      return response ? new Response(JSON.stringify(response), { status: 200 }) : new Response(null, { status: 404 });
+    };
+    const referencesFor = async (languageCode: string) =>
+      normalizeTcgdexObservationPayloads(
+        await fetchTcgdexSetObservationPayloads({
+          profile: tcgdexPokemonTcgProviderProfile,
+          languageCode,
+          setId: "sv8",
+          fetch: fetcher,
+        }),
+      ).map((observation) => observation.normalized.externalCatalogItemReferences);
+
+    expect(await referencesFor("ja")).toEqual([
+      [
+        { providerKey: "tcgplayer", externalKey: "product:600001" },
+        { providerKey: "cardmarket", externalKey: "product:770001" },
+      ],
+    ]);
+    expect(await referencesFor("zh-tw")).toEqual([[]]);
+  });
+
+  it("does not read a TCGdex card id as a marketplace product id", async () => {
+    const responses = new Map<string, unknown>([
+      [
+        "https://api.tcgdex.net/v2/ja/sets/sv8",
+        {
+          id: "sv8",
+          name: "Super Electric Breaker",
+          cards: [{ id: "sv8-002", localId: "002", name: "Japanese name" }],
+        },
+      ],
+      [
+        "https://api.tcgdex.net/v2/ja/cards/sv8-002",
+        {
+          id: "sv8-002",
+          localId: "002",
+          name: "Japanese name",
+          category: "Pokemon",
+          set: { id: "sv8", name: "Super Electric Breaker" },
+          variants: { normal: true },
+          variants_detailed: [{ type: "normal", id: "sv8-002-normal" }],
+        },
+      ],
+    ]);
+    const fetcher: typeof globalThis.fetch = async (input) => {
+      const response = responses.get(String(input));
+      return response ? new Response(JSON.stringify(response), { status: 200 }) : new Response(null, { status: 404 });
+    };
+
+    const observations = normalizeTcgdexObservationPayloads(
+      await fetchTcgdexSetObservationPayloads({
+        profile: tcgdexPokemonTcgProviderProfile,
+        languageCode: "ja",
+        setId: "sv8",
+        fetch: fetcher,
+      }),
+    );
+
+    expect(observations.map((observation) => observation.normalized.externalCatalogItemReferences)).toEqual([[]]);
+  });
+
   it("skips marketplace product ids that TCGdex repeats across variants", async () => {
     const responses = new Map<string, unknown>([
       [
