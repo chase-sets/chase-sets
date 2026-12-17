@@ -482,13 +482,23 @@ export async function runRepresentativeCommerceState(
       config?.runtimeProfile ?? "public",
     );
     const runtime = scopeRepresentativeProjectionRuntime(hostRuntime, nativeHostRequired);
-    const catalogRecoveryTimeoutMs = process.env.REPRESENTATIVE_COMMERCE_STATE_CATALOG_RECOVERY_TIMEOUT_MS
+    const catalogRecovery = await readCatalogRecoveryState(runtime);
+    const catalogRecoveryTimeoutMs = catalogRecovery.required
       ? readRepresentativeTimeoutMs(
           "REPRESENTATIVE_COMMERCE_STATE_CATALOG_RECOVERY_TIMEOUT_MS",
           DEFAULT_CATALOG_RECOVERY_TIMEOUT_MS,
           MAX_CATALOG_RECOVERY_TIMEOUT_MS,
         )
       : undefined;
+    if (catalogRecovery.required) {
+      console.log(
+        JSON.stringify({
+          type: "representative-commerce-state.catalog-recovery",
+          projectionNames: catalogRecovery.projectionNames,
+          timeoutMs: catalogRecoveryTimeoutMs,
+        }),
+      );
+    }
     const syncProjection = (
       contextName: string,
       projectionName: string,
@@ -911,6 +921,21 @@ function readRepresentativeTimeoutMs(envName: string, defaultValue: number, maxV
   }
 
   return Math.min(Math.trunc(parsed), maxValue);
+}
+
+async function readCatalogRecoveryState(
+  runtime: Parameters<typeof refreshProjectionGroupStatuses>[0],
+): Promise<{ required: boolean; projectionNames: readonly string[] }> {
+  const catalogGroups = runtime.projectionGroups.filter((group) => group.targetContextName === "catalog");
+  if (catalogGroups.length === 0) {
+    return { required: false, projectionNames: [] };
+  }
+  const statuses = await refreshProjectionGroupStatuses({ projectionGroups: catalogGroups });
+  const recoveryStatuses = statuses.filter((status) => status.recoveryRequired === true);
+  return {
+    required: recoveryStatuses.length > 0,
+    projectionNames: recoveryStatuses.map((status) => status.projectionName).sort(),
+  };
 }
 
 async function runRepresentativeStep<T>(
