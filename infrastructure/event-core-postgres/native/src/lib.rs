@@ -224,7 +224,7 @@ mod tests {
     }
 
     #[test]
-    fn only_an_unambiguous_runner_pod_dev_stack_or_preview_pod_selects_the_ca() {
+    fn only_an_unambiguous_runner_pod_dev_stack_or_preview_container_selects_the_ca() {
         let temp = env::temp_dir();
         let dev = temp.join("dev-ca.pem");
         assert_eq!(

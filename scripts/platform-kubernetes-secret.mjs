@@ -622,11 +622,18 @@ function buildPreviewPostgresSecretMaterial(options) {
     if (Object.hasOwn(options.env, key)) {
       continue;
     }
-    const url = previewContextDatabaseUrl(key, { password: applicationPassword, host: serviceName, port });
-    if (!url) {
+    const contextName = contextNameForDatabaseSecretKey(key);
+    if (!contextName) {
       continue;
     }
-    runtimeEnv[key] = url;
+
+    runtimeEnv[key] = postgresUrl({
+      username: previewDatabaseUser(contextName),
+      password: applicationPassword,
+      host: serviceName,
+      port,
+      database: previewDatabaseName(contextName),
+    });
   }
 
   if (!secretName) {
@@ -710,25 +717,6 @@ function previewDatabaseName(contextName) {
 
 function previewDatabaseUser(contextName) {
   return `cs_preview_${contextName.replaceAll("-", "_")}`;
-}
-
-/**
- * A preview Postgres URL for a database secret key: its context's own role and
- * database on the release's preview Postgres, or null for a key that names no
- * context. Platform-bootstrap provisions each through the preview admin URL.
- */
-export function previewContextDatabaseUrl(key, { password, host, port }) {
-  const contextName = contextNameForDatabaseSecretKey(key);
-  if (!contextName) {
-    return null;
-  }
-  return postgresUrl({
-    username: previewDatabaseUser(contextName),
-    password,
-    host,
-    port,
-    database: previewDatabaseName(contextName),
-  });
 }
 
 function postgresUrl({ username, password, host, port, database }) {

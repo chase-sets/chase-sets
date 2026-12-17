@@ -19,7 +19,6 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { readOption } from "./lib/cli-options.mjs";
-import { previewContextDatabaseUrl } from "./platform-kubernetes-secret.mjs";
 import { buildPlatformHelmValues } from "./render-platform-helm-values.mjs";
 
 // Compose renders the default release's preview Postgres service host with
@@ -40,6 +39,25 @@ export const composeSmokePostgresHost = new URL(composeSmokePostgresUrl).hostnam
 export const composeSmokePreviewAdminUrl =
   "postgresql://postgres:postgres@chase-sets-platform-chase-sets-platform-preview-postgres:5432/postgres?sslmode=disable";
 const composeSmokeApplicationPassword = "compose-smoke-not-a-real-secret";
+
+// The context a database secret key names, as a preview release's secret
+// bundle reads it (platform-kubernetes-secret.mjs; the tests hold the two to
+// the same URLs), or null for a key that names none.
+function composeSmokeDatabaseContext(name) {
+  if (["BOOTSTRAP_PLATFORM_CONTROL_DATABASE_URL", "PLATFORM_CONTROL_DATABASE_URL"].includes(name)) return "control";
+  if (name.startsWith("PLATFORM_WORK_SIGNAL_")) return "control";
+  const match = /^(?:BOOTSTRAP_DATABASE_URL|WORKER_LISTENER_DATABASE_URL|DATABASE_URL)_([A-Z0-9_]+?)(?:_WAITER)?$/.exec(
+    name,
+  );
+  return match ? match[1].toLowerCase().replaceAll("_", "-") : null;
+}
+
+export function composeSmokeDatabaseUrl(name) {
+  const context = composeSmokeDatabaseContext(name);
+  if (!context) return composeSmokePostgresUrl;
+  const token = context.replaceAll("-", "_");
+  return `postgresql://cs_preview_${token}:${encodeURIComponent(composeSmokeApplicationPassword)}@${composeSmokePostgresHost}:5432/chase_sets_preview_${token}?sslmode=disable`;
+}
 // Named, as the chart names a preview release's own Postgres to its pods, so
 // the worker hands its native Discovery host a verify-full form of its URLs
 // and the host trusts the CA docker-compose.pr-smoke.yml mounts for it. The
@@ -111,13 +129,7 @@ function composeSmokeSecretValue(name) {
     return composeSmokePreviewAdminUrl;
   }
   if (name.includes("DATABASE_URL")) {
-    return (
-      previewContextDatabaseUrl(name, {
-        password: composeSmokeApplicationPassword,
-        host: composeSmokePostgresHost,
-        port: 5432,
-      }) ?? composeSmokePostgresUrl
-    );
+    return composeSmokeDatabaseUrl(name);
   }
   if (name in placeholderSecretValues) {
     return placeholderSecretValues[name];

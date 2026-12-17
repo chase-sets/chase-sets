@@ -11,9 +11,11 @@ import {
   composeSmokePostgresHost,
   composeSmokePostgresUrl,
   composeSmokePreviewAdminUrl,
+  composeSmokeDatabaseUrl,
   renderComposeSmokeEnvFile,
 } from "./platform-compose-smoke.mjs";
 import { listContextManifests } from "./lib/repo.mjs";
+import { buildPlatformSecretBundle } from "./platform-kubernetes-secret.mjs";
 import {
   buildPlatformHelmValues,
   doksWorkerCategoryHostEnv,
@@ -68,6 +70,32 @@ describe("platform-compose-smoke", () => {
     const worker = values.components["platform-worker"];
     expect(urlFor(worker, "DATABASE_URL_CATALOG").username).toBe("cs_preview_catalog");
     expect(urlFor(worker, "BOOTSTRAP_PLATFORM_CONTROL_DATABASE_URL").username).toBe("cs_preview_control");
+  });
+
+  it("names each context's role and database exactly as a preview release's secret bundle does", () => {
+    const values = buildPlatformHelmValues({ deploymentEnvironment: "preview" });
+    const keys = [
+      ...new Set(
+        Object.values(values.components)
+          .flatMap((component) => component.env ?? [])
+          .filter((entry) => entry.secret && entry.name.includes("DATABASE_URL"))
+          .map((entry) => entry.secretKey ?? entry.name),
+      ),
+    ].filter((key) => key !== "PLATFORM_PREVIEW_POSTGRES_ADMIN_URL");
+    expect(keys.length).toBeGreaterThan(20);
+    const { runtimeSecret } = buildPlatformSecretBundle({
+      values,
+      deploymentEnvironment: "preview",
+      secretKeys: keys,
+      env: {},
+      release: "chase-sets-platform",
+      superuserPassword: "compose-smoke-not-a-real-secret",
+      applicationPassword: "compose-smoke-not-a-real-secret",
+    });
+    for (const key of keys) {
+      const preview = Buffer.from(runtimeSecret.data[key], "base64").toString("utf8");
+      expect(composeSmokeDatabaseUrl(key), key).toBe(preview);
+    }
   });
 
   it("renders a host the compose postgres service owns as a network alias", () => {
