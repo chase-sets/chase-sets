@@ -653,7 +653,6 @@ function scrydexOnePieceDuplicatePreventionMapping(): CatalogProviderIntegration
         printIdentity: {
           referenceKeyPrefix: "card:",
           artVariantFieldKey: "card-variant",
-          standardArtValue: "Standard Art",
         },
       },
       {

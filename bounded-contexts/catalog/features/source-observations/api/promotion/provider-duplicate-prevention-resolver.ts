@@ -92,6 +92,16 @@ export async function resolveCatalogProviderDuplicatePrevention(input: {
 
     evidenceSummaries.push(ruleResult.evidenceSummary);
 
+    if (ruleResult.candidatePolicy === "blocked") {
+      return {
+        status: "blocked",
+        ruleKey: rule.ruleKey,
+        diagnosticText: ruleResult.diagnosticText,
+        candidateCatalogItemIds: ruleResult.candidateCatalogItemIds,
+        evidenceSummary: ruleResult.evidenceSummary,
+      };
+    }
+
     if (ruleResult.candidatePolicy === "review-only") {
       return {
         status: "review-only",
@@ -136,11 +146,33 @@ export async function resolveCatalogProviderDuplicatePrevention(input: {
   };
 }
 
-type DuplicatePreventionRuleEvaluation = Readonly<{
-  candidatePolicy: "reuse" | "review-only";
-  candidateCatalogItemIds: readonly CatalogItemId[];
-  evidenceSummary: CatalogProviderDuplicatePreventionEvidenceSummary;
-}>;
+type DuplicatePreventionRuleEvaluation =
+  | Readonly<{
+      candidatePolicy: "reuse" | "review-only";
+      candidateCatalogItemIds: readonly CatalogItemId[];
+      evidenceSummary: CatalogProviderDuplicatePreventionEvidenceSummary;
+    }>
+  | Readonly<{
+      candidatePolicy: "blocked";
+      diagnosticText: string;
+      candidateCatalogItemIds: readonly CatalogItemId[];
+      evidenceSummary: CatalogProviderDuplicatePreventionEvidenceSummary;
+    }>;
+
+/**
+ * The diagnostic when a result must stop promotion, or null when promotion may proceed. A review
+ * with concrete candidates stops like a block: treating it as "no target" would create a duplicate
+ * or bind a target the evidence disputes.
+ */
+export function duplicatePreventionStopDiagnostic(result: CatalogProviderDuplicatePreventionResult): string | null {
+  if (result.status === "blocked") {
+    return result.diagnosticText;
+  }
+  if (result.status === "review-only" && result.candidateCatalogItemIds.length > 0) {
+    return `Duplicate-prevention rule '${result.ruleKey}' needs review before promotion: candidate Catalog Items ${result.candidateCatalogItemIds.join(", ")}.`;
+  }
+  return null;
+}
 
 async function evaluateDuplicatePreventionRule(
   input: {
@@ -251,7 +283,18 @@ async function evaluateDuplicatePreventionRule(
         candidateCatalogItemIds,
       });
       if (contradiction) {
-        return reviewOnlyRuleEvaluation(rule, candidateCatalogItemIds, contradiction);
+        // Fails closed whatever the candidate count: a contradiction is never downgraded to review.
+        return {
+          candidatePolicy: "blocked",
+          diagnosticText: contradiction,
+          candidateCatalogItemIds,
+          evidenceSummary: {
+            ruleKey: rule.ruleKey,
+            matchKind: rule.matchKind,
+            evidenceText: contradiction,
+            candidateCatalogItemIds,
+          },
+        };
       }
     }
     return reusableRuleEvaluation(rule, candidateCatalogItemIds, "deterministic One Piece catalog item identity");
@@ -522,8 +565,9 @@ type OnePiecePrintIdentityRow = Readonly<{
 }>;
 
 /**
- * Evidence text when a field-matched candidate cannot be this provider print, or null when every
- * candidate is consistent with it. See CatalogProviderOnePiecePrintIdentityGuard.
+ * A review diagnostic naming every field-matched candidate that may not be this provider print and
+ * why, or null when every candidate is confirmed by its own provider reference or carries no print
+ * evidence at all. See CatalogProviderOnePiecePrintIdentityGuard.
  */
 async function onePiecePrintIdentityContradiction(
   db: CatalogProviderDuplicatePreventionDb,
@@ -539,7 +583,6 @@ async function onePiecePrintIdentityContradiction(
   const referencePrefix = input.guard.referenceKeyPrefix.trim().toLowerCase();
   const linkKey = sourceObservationLinkExternalKey(input.normalized.languageCode, input.externalKey);
   const linkPrefix = sourceObservationLinkExternalKey(input.normalized.languageCode, referencePrefix);
-  const standardPrintKey = `${referencePrefix}${input.normalized.cardNumber.trim().toLowerCase()}`;
   const result = await db.query<OnePiecePrintIdentityRow>(
     `SELECT print_candidate.catalog_item_id,
        ARRAY(
@@ -578,27 +621,34 @@ async function onePiecePrintIdentityContradiction(
     ],
   );
 
+  const reasons: string[] = [];
   for (const row of result.rows) {
     const itemKeys = row.provider_item_keys ?? [];
     const linkKeys = row.provider_link_keys ?? [];
+    // Every retained print key must be the observation's own; one matching key does not outvote another.
+    const conflicting = [
+      ...itemKeys.filter((key) => key !== observed.externalKey),
+      ...linkKeys.filter((key) => key !== linkKey),
+    ];
+    if (conflicting.length > 0) {
+      reasons.push(
+        `Catalog Item ${row.catalog_item_id} holds ${observed.providerKey} print ${conflicting.join(", ")}, not ${observed.externalKey}`,
+      );
+      continue;
+    }
     if (itemKeys.length > 0 || linkKeys.length > 0) {
-      if (!itemKeys.includes(observed.externalKey) && !linkKeys.includes(linkKey)) {
-        return `${row.catalog_item_id} already holds ${observed.providerKey} print ${[...itemKeys, ...linkKeys].join(", ")}, not ${observed.externalKey}`;
-      }
       continue;
     }
     const artVariant = row.art_variant ?? null;
-    if (artVariant === null) {
-      continue;
-    }
-    if (artVariant !== input.guard.standardArtValue) {
-      return `${row.catalog_item_id} records art variant ${JSON.stringify(artVariant)}, which ${observed.providerKey} print evidence cannot confirm`;
-    }
-    if (observed.externalKey !== standardPrintKey) {
-      return `${row.catalog_item_id} is the ${input.guard.standardArtValue} print, but ${observed.externalKey} is not ${observed.providerKey}'s standard print ${standardPrintKey}`;
+    if (artVariant !== null) {
+      reasons.push(
+        `Catalog Item ${row.catalog_item_id} records ${input.guard.artVariantFieldKey} ${JSON.stringify(artVariant)} but holds no ${observed.providerKey} print reference, so the printed fields cannot show it is ${observed.externalKey}; link its ${observed.providerKey} card reference to reuse it`,
+      );
     }
   }
-  return null;
+  return reasons.length > 0
+    ? `Review before promoting ${observed.providerKey} ${observed.externalKey}: ${reasons.join("; ")}.`
+    : null;
 }
 
 async function findPartialDraftCatalogItemIdForPokemonCard(

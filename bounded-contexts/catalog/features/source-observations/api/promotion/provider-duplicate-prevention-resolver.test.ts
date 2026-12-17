@@ -1095,9 +1095,9 @@ describe("a Scrydex import of the representative One Piece print reuses the seed
   }
 
   // The observation's own provider and external key, exactly as the normalizer emits them.
-  const resolve = (item: SeededItem, observation: ReturnType<typeof scrydexObservation>) =>
+  const resolve = (items: SeededItem | readonly SeededItem[], observation: ReturnType<typeof scrydexObservation>) =>
     resolveCatalogProviderDuplicatePrevention({
-      db: catalogItemsDb([item]),
+      db: catalogItemsDb("catalog_item_id" in items ? [items] : items),
       profile: scrydexOnePieceCardPrintProviderProfile,
       providerKey: observation.providerKey,
       externalKey: observation.externalKey,
@@ -1126,55 +1126,107 @@ describe("a Scrydex import of the representative One Piece print reuses the seed
     expect(await resolve(item, scrydexObservation(item, { name: "Roronoa Zoro" }))).toMatchObject({ status: "none" });
   });
 
-  it("sends a different Scrydex print with identical printed fields to review instead of refreshing the seed", async () => {
+  it("blocks a different Scrydex print with identical printed fields instead of refreshing the seed", async () => {
     const item = await seededLuffy();
     const parallel = scrydexObservation(item, { id: "op01-003-p1" });
 
     expect(parallel.externalKey).toBe("card:op01-003-p1");
     expect(parallel.normalized).toMatchObject({ cardNumber: "OP01-003", name: "Monkey.D.Luffy", cardType: "Leader" });
     expect(await resolve(item, parallel)).toMatchObject({
-      status: "review-only",
+      status: "blocked",
       ruleKey: "one-piece-card-print-deterministic-fields",
       candidateCatalogItemIds: [luffyId],
-      evidenceSummary: { evidenceText: expect.stringContaining("card:op01-003-p1") },
+      diagnosticText: expect.stringContaining(
+        `Catalog Item ${luffyId} holds scrydex print card:op01-003, not card:op01-003-p1`,
+      ),
     });
   });
 
-  it("sends a print another Scrydex source-observation link already owns to review", async () => {
+  it("blocks a print another Scrydex source-observation link already owns", async () => {
     const item = withoutScrydexReference(await seededLuffy());
     const linked = {
       ...item,
       product_references: [...item.product_references, { providerKey: "scrydex", externalKey: "en:card:op01-003-p1" }],
     };
 
-    expect(await resolve(linked, scrydexObservation(item))).toMatchObject({ status: "review-only" });
+    expect(await resolve(linked, scrydexObservation(item))).toMatchObject({
+      status: "blocked",
+      diagnosticText: expect.stringContaining("holds scrydex print en:card:op01-003-p1, not card:op01-003"),
+    });
     expect(await resolve(linked, scrydexObservation(item, { id: "op01-003-p1" }))).toMatchObject({
       status: "matched",
       catalogItemId: luffyId,
     });
   });
 
+  it("blocks when any retained Scrydex key contradicts, even beside one that matches", async () => {
+    const item = await seededLuffy();
+    const mixedItemKeys = {
+      ...item,
+      item_references: [...item.item_references, { providerKey: "scrydex", externalKey: "card:op01-003-p1" }],
+    };
+    const mixedLinkKeys = {
+      ...item,
+      product_references: [...item.product_references, { providerKey: "scrydex", externalKey: "en:card:op01-003-p1" }],
+    };
+
+    for (const mixed of [mixedItemKeys, mixedLinkKeys]) {
+      expect(await resolve(mixed, scrydexObservation(item))).toMatchObject({
+        status: "blocked",
+        diagnosticText: expect.stringContaining("card:op01-003-p1, not card:op01-003"),
+      });
+    }
+  });
+
+  it("names the contradicting candidate instead of reporting plain ambiguity when several items match", async () => {
+    const item = await seededLuffy();
+    const parallelItem: SeededItem = {
+      ...item,
+      catalog_item_id: "cat_luffy_romance_dawn_parallel",
+      item_references: [{ providerKey: "scrydex", externalKey: "card:op01-003-p1" }],
+    };
+
+    expect(await resolve([item, parallelItem], scrydexObservation(item, { id: "op01-003-p1" }))).toMatchObject({
+      status: "blocked",
+      candidateCatalogItemIds: [luffyId, "cat_luffy_romance_dawn_parallel"],
+      diagnosticText: expect.stringContaining(`Catalog Item ${luffyId} holds scrydex print card:op01-003`),
+    });
+  });
+
   describe("before the seed holds a Scrydex reference", () => {
-    it("reuses the Standard Art seed only for Scrydex's standard print", async () => {
+    it("blocks the Standard Art seed for every Scrydex print until its card reference is linked", async () => {
       const item = withoutScrydexReference(await seededLuffy());
+
+      for (const id of ["op01-003", "op01-003-p1"]) {
+        expect(await resolve(item, scrydexObservation(item, { id }))).toMatchObject({
+          status: "blocked",
+          candidateCatalogItemIds: [luffyId],
+          diagnosticText: expect.stringContaining(
+            `Catalog Item ${luffyId} records card-variant "Standard Art" but holds no scrydex print reference`,
+          ),
+        });
+      }
+    });
+
+    it("blocks an item recording another art variant", async () => {
+      const item = withArtVariant(withoutScrydexReference(await seededLuffy()), "Alternate Art");
+
+      expect(await resolve(item, scrydexObservation(item))).toMatchObject({
+        status: "blocked",
+        diagnosticText: expect.stringContaining('records card-variant "Alternate Art"'),
+      });
+    });
+
+    it("still matches an item with no Scrydex reference and no recorded art variant", async () => {
+      const seeded = withoutScrydexReference(await seededLuffy());
+      const item = {
+        ...seeded,
+        field_values: seeded.field_values.filter((entry) => entry.fieldId !== fieldId("card-variant")),
+      };
 
       expect(await resolve(item, scrydexObservation(item))).toMatchObject({
         status: "matched",
         catalogItemId: luffyId,
-      });
-      expect(await resolve(item, scrydexObservation(item, { id: "op01-003-p1" }))).toMatchObject({
-        status: "review-only",
-        candidateCatalogItemIds: [luffyId],
-        evidenceSummary: { evidenceText: expect.stringContaining("not scrydex's standard print card:op01-003") },
-      });
-    });
-
-    it("does not reuse an item recording another art variant, even for the standard print", async () => {
-      const item = withArtVariant(withoutScrydexReference(await seededLuffy()), "Alternate Art");
-
-      expect(await resolve(item, scrydexObservation(item))).toMatchObject({
-        status: "review-only",
-        candidateCatalogItemIds: [luffyId],
       });
     });
   });

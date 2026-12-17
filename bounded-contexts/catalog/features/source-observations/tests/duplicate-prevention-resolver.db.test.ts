@@ -470,7 +470,7 @@ describeDb("duplicate-prevention field rules against projected Catalog Items (db
       return (observation: ReturnType<typeof observe>) => resolve({ profile, ruleKey, observation, catalog });
     }
 
-    it("sends a print whose source-observation link names another Scrydex card to review", async () => {
+    it("blocks a print whose retained Scrydex keys name another card, even beside a matching key", async () => {
       const catalogItemId = "cat_one_piece_print_linked";
       const resolvePrint = await projectLuffy(catalogItemId);
       const linked = await pool.query<{ provider_key: string; external_key: string }>(
@@ -482,40 +482,55 @@ describeDb("duplicate-prevention field rules against projected Catalog Items (db
 
       expect((await resolvePrint(standard())).result).toMatchObject({ status: "matched", catalogItemId, ruleKey });
       expect((await resolvePrint(parallel())).result).toMatchObject({
-        status: "review-only",
+        status: "blocked",
         ruleKey,
         candidateCatalogItemIds: [catalogItemId],
+        diagnosticText: expect.stringContaining("holds scrydex print en:card:op01-003, not card:op01-003-p1"),
+      });
+
+      await itemCommand(catalogItemId, {
+        type: "LinkExternalCatalogItemReference",
+        providerKey: "scrydex",
+        externalKey: "card:op01-003-p1",
+      });
+      await drain();
+      expect((await resolvePrint(standard())).result).toMatchObject({
+        status: "blocked",
+        diagnosticText: expect.stringContaining("holds scrydex print card:op01-003-p1, not card:op01-003"),
       });
     });
 
-    it("reuses an unreferenced Standard Art item only for the standard print and never another art variant", async () => {
+    it("blocks an unreferenced item that records an art variant until its Scrydex card reference is linked", async () => {
       const catalogItemId = "cat_one_piece_print_standard_art";
       const resolvePrint = await projectLuffy(catalogItemId, isReferenceLink);
       const artField = await pool.query<{ field_id: FieldId }>(
         "SELECT field_id FROM catalog_fields WHERE key = 'card-variant' AND status = 'active'",
       );
       expect(artField.rows).toHaveLength(1);
-      const setArt = async (value: string) => {
-        await itemCommand(catalogItemId, {
-          type: "SetCatalogItemFieldValue",
-          fieldId: artField.rows[0]!.field_id,
-          value,
+      await itemCommand(catalogItemId, {
+        type: "SetCatalogItemFieldValue",
+        fieldId: artField.rows[0]!.field_id,
+        value: "Standard Art",
+      });
+      await drain();
+
+      for (const observation of [standard(), parallel()]) {
+        expect((await resolvePrint(observation)).result).toMatchObject({
+          status: "blocked",
+          candidateCatalogItemIds: [catalogItemId],
+          diagnosticText: expect.stringContaining('records card-variant "Standard Art" but holds no scrydex print'),
         });
-        await drain();
-      };
+      }
 
-      await setArt("Standard Art");
+      // The operator reconciliation step: link the item's own Scrydex card reference.
+      await itemCommand(catalogItemId, {
+        type: "LinkExternalCatalogItemReference",
+        providerKey: "scrydex",
+        externalKey: "card:op01-003",
+      });
+      await drain();
       expect((await resolvePrint(standard())).result).toMatchObject({ status: "matched", catalogItemId, ruleKey });
-      expect((await resolvePrint(parallel())).result).toMatchObject({
-        status: "review-only",
-        candidateCatalogItemIds: [catalogItemId],
-      });
-
-      await setArt("Alternate Art");
-      expect((await resolvePrint(standard())).result).toMatchObject({
-        status: "review-only",
-        candidateCatalogItemIds: [catalogItemId],
-      });
+      expect((await resolvePrint(parallel())).result).toMatchObject({ status: "blocked" });
     });
   });
 
