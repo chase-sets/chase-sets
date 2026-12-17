@@ -694,7 +694,9 @@ async fn the_home_page_draws_the_waitlists_landing_with_a_private_theme() {
     let (_, _, page) = site.get("/?utm_campaign=collectors&game=yu-gi-oh", None).await;
     assert!(page.contains(r#"data-variant-copy="seller_first_v1" hidden"#), "{page}");
     assert!(page.contains(r#"<input type="radio" name="role" value="buy" checked>"#), "{page}");
-    assert!(page.contains("Yu-Gi-Oh! Cards and Sealed Products | Chase Sets Early Access"), "{page}");
+    assert!(page.contains(r#"<meta property="og:title" content="Yu-Gi-Oh! | Chase Sets Early Access""#), "{page}");
+    assert!(page.contains(r#"<meta name="twitter:description" content="Add Yu-Gi-Oh! to your early access request."#), "{page}");
+    assert!(page.contains("selection will vary by game."), "{page}");
     assert!(!page.contains("full curated catalog"));
     assert!(page.contains("chase-sets-og-yu-gi-oh"), "{page}");
     assert!(page.contains(r#"<input type="hidden" name="games" value="yu-gi-oh">"#), "{page}");
@@ -828,6 +830,9 @@ async fn a_policy_page_draws_its_document_and_says_counsel_review_is_pending() {
     let (_, _, page) = site.get("/founders", None).await;
     assert!(!page.contains("noindex"), "{page}");
     assert!(page.contains(r#"<meta property="og:url" content="https://chasesets.com/founders""#), "{page}");
+    assert!(page.contains(r#"<meta property="og:title" content="Founders Offer Draft | Chase Sets""#), "{page}");
+    assert!(page.contains(r#"<meta name="twitter:description" content="Read the proposed eligibility rules"#), "{page}");
+    assert!(page.contains("The Founders offer is still under review and is not yet in effect."), "{page}");
     assert!(
         page.contains(r#"<meta property="og:image" content="https://chasesets.com/assets/"#)
             && page.contains("chase-sets-og-founders"),

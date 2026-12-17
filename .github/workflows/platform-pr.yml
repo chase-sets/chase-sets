@@ -733,7 +733,6 @@ jobs:
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ steps.browser-cache.outputs.path }}
           CHASE_SETS_BROWSER_E2E_SYSTEM: corten-marketplace
-          CHASE_SETS_DEV_DISCOVERY_HOST: native
         run: |
           set -euo pipefail
           pnpm exec playwright test \
@@ -805,6 +804,23 @@ jobs:
         timeout-minutes: 25
         working-directory: deployables/corten-pilot
         run: cargo build --locked -p corten-pilot-admin
+
+      # The worker runs the native Discovery category and search host, as staging and production do.
+      # Main saves this key (native-discovery-host-cache.yml), so only a PR that changes the host's Cargo.lock builds it cold.
+      # The runner image's compiler is part of the key: a new rustc invalidates the whole target.
+      - name: Rust version for the host cache key
+        id: rust
+        run: echo "version=$(rustc -V | tr -c 'A-Za-z0-9.\n' '-')" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: deployables/platform-worker/native/target
+          key: native-discovery-host-v1-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('deployables/platform-worker/native/Cargo.lock') }}
+
+      - name: Build the native Discovery host
+        timeout-minutes: 25
+        working-directory: deployables/platform-worker/native
+        run: cargo build --locked --features discovery-projections --bin discovery-projections
 
       - name: Resolve Playwright Chromium cache
         id: browser-cache
@@ -912,6 +928,23 @@ jobs:
         timeout-minutes: 25
         working-directory: deployables/corten-pilot
         run: cargo build --locked -p corten-pilot-public
+
+      # The worker runs the native Discovery category and search host, as staging and production do.
+      # Main saves this key (native-discovery-host-cache.yml), so only a PR that changes the host's Cargo.lock builds it cold.
+      # The runner image's compiler is part of the key: a new rustc invalidates the whole target.
+      - name: Rust version for the host cache key
+        id: rust
+        run: echo "version=$(rustc -V | tr -c 'A-Za-z0-9.\n' '-')" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: deployables/platform-worker/native/target
+          key: native-discovery-host-v1-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('deployables/platform-worker/native/Cargo.lock') }}
+
+      - name: Build the native Discovery host
+        timeout-minutes: 25
+        working-directory: deployables/platform-worker/native
+        run: cargo build --locked --features discovery-projections --bin discovery-projections
 
       - name: Resolve Playwright Chromium cache
         id: browser-cache
