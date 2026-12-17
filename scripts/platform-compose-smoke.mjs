@@ -56,7 +56,8 @@ export function composeSmokeDatabaseUrl(name) {
   const context = composeSmokeDatabaseContext(name);
   if (!context) return composeSmokePostgresUrl;
   const token = context.replaceAll("-", "_");
-  return `postgresql://cs_preview_${token}:${encodeURIComponent(composeSmokeApplicationPassword)}@${composeSmokePostgresHost}:5432/chase_sets_preview_${token}?sslmode=disable`;
+  // The alias is spelled out, as above, for the authority guard; the tests hold it to composeSmokePostgresHost.
+  return `postgresql://cs_preview_${token}:${encodeURIComponent(composeSmokeApplicationPassword)}@chase-sets-platform-chase-sets-platform-preview-postgres:5432/chase_sets_preview_${token}?sslmode=disable`;
 }
 // Named, as the chart names a preview release's own Postgres to its pods, so
 // the worker hands its native Discovery host a verify-full form of its URLs
