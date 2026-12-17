@@ -482,9 +482,7 @@ export async function runRepresentativeCommerceState(
           listingPhotoStorage: createObjectStorage(config!.listingPhotoStorage),
         },
       });
-    const nativeHostRequired = discoveryNativeHostRequired(
-      config?.runtimeProfile ?? "public",
-    );
+    const nativeHostRequired = discoveryNativeHostRequired(config?.runtimeProfile ?? "public");
     const runtime = scopeRepresentativeProjectionRuntime(hostRuntime, nativeHostRequired);
     const recoveryBudgetConfigured = Boolean(process.env.REPRESENTATIVE_COMMERCE_STATE_CATALOG_RECOVERY_TIMEOUT_MS);
     const catalogRecovery = recoveryBudgetConfigured
