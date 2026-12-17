@@ -365,7 +365,7 @@ describe("resolveCatalogProviderDuplicatePrevention", () => {
       db,
       profile: scrydexOnePieceCardPrintProviderProfile,
       providerKey: "scrydex",
-      externalKey: "card:op01-001",
+      externalKey: "card:op01-003",
       normalized: onePieceCardPrintObservation({
         externalCatalogItemReferences: [{ providerKey: "tcgplayer", externalKey: "product:551001" }],
       }),
@@ -390,10 +390,10 @@ describe("resolveCatalogProviderDuplicatePrevention", () => {
       db,
       profile: scrydexOnePieceCardPrintProviderProfile,
       providerKey: "scrydex",
-      externalKey: "card:op01-001-parallel",
+      externalKey: "card:op01-003-parallel",
       normalized: onePieceCardPrintObservation({
         name: "Monkey.D.Luffy",
-        cardNumber: "OP01-001",
+        cardNumber: "OP01-003",
         setName: "Romance Dawn",
         expansionName: "Romance Dawn",
         cardType: "parallel",
@@ -412,7 +412,7 @@ describe("resolveCatalogProviderDuplicatePrevention", () => {
       },
     });
     expect(fieldContainmentOperands(db, "item.status NOT IN")).toEqual([
-      [{ fieldId: "field_card_number", value: "OP01-001" }],
+      [{ fieldId: "field_card_number", value: "OP01-003" }],
       [{ fieldId: "field_card_name", value: { defaultLocale: "en", values: { en: "Monkey.D.Luffy" } } }],
       [{ fieldId: "field_card_variant", value: "parallel" }],
       [{ fieldId: "field_set", value: { referenceId: "ref_expansion_swsh1" } }],
@@ -505,7 +505,7 @@ describe("resolveCatalogProviderDuplicatePrevention", () => {
       db: duplicatePreventionDb({ deterministicCatalogItemIds: ["cat_op_a", "cat_op_b"] }),
       profile: scrydexOnePieceCardPrintProviderProfile,
       providerKey: "scrydex",
-      externalKey: "card:op01-001",
+      externalKey: "card:op01-003",
       normalized: onePieceCardPrintObservation({ externalCatalogItemReferences: [] }),
       catalog: catalogMapping(),
     });
@@ -711,7 +711,7 @@ function onePieceCardPrintObservation(
     tcg: "one-piece",
     languageCode: "en",
     name: "Monkey.D.Luffy",
-    cardNumber: "OP01-001",
+    cardNumber: "OP01-003",
     setId: "op-01",
     setCode: "OP-01",
     setName: "Romance Dawn",
@@ -727,7 +727,7 @@ function onePieceCardPrintObservation(
       productLineName: "One Piece Card Game",
       setName: "Romance Dawn",
       printedProductName: "Monkey.D.Luffy",
-      collectorNumber: "OP01-001",
+      collectorNumber: "OP01-003",
       languageCode: "en",
       productForm: "one-piece-card-print",
     },

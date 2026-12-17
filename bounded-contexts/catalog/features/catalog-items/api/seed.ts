@@ -321,13 +321,13 @@ export async function seedCatalogItems(
       itemId: catalogSeedIds.items.onePieceLuffyRomanceDawn as CatalogItemId,
       languageCode: "en",
       title: l10n("Monkey.D.Luffy"),
-      subtitle: l10n("Romance Dawn OP01-001 Leader"),
+      subtitle: l10n("Romance Dawn OP01-003 Leader"),
       description: l10n(
         "A representative Romance Dawn One Piece card print whose raw and graded Products resolve from one Catalog Item.",
       ),
       blueprintKey: "one-piece-card-print",
       fieldValues: [
-        ["card-number", "OP01-001"],
+        ["card-number", "OP01-003"],
         ["card-name", l10n("Monkey.D.Luffy")],
         ["set", setReference("romance-dawn")],
         ["rarity", "Leader"],
@@ -341,7 +341,7 @@ export async function seedCatalogItems(
       externalCatalogItemReferences: [
         {
           providerKey: "scrydex",
-          externalKey: "card:op01-001",
+          externalKey: "card:op01-003",
         },
         {
           providerKey: "tcgplayer",

@@ -29,7 +29,7 @@ describe("catalog item seed", () => {
       [catalogSeedIds.items.mewtwoBlackStarPromo, "3"],
       [catalogSeedIds.items.bulbasaurBaseSet, "44"],
       [catalogSeedIds.items.pikachuPrismaticEvolutions, "028"],
-      [catalogSeedIds.items.onePieceLuffyRomanceDawn, "OP01-001"],
+      [catalogSeedIds.items.onePieceLuffyRomanceDawn, "OP01-003"],
       [catalogSeedIds.items.lorcanaElsaSnowQueen, "41/204"],
     ]);
     const seededCardNumbers = commands
@@ -122,7 +122,7 @@ describe("catalog item seed", () => {
         expect.objectContaining({
           type: "LinkExternalCatalogItemReference",
           providerKey: "scrydex",
-          externalKey: "card:op01-001",
+          externalKey: "card:op01-003",
         }),
         expect.objectContaining({
           type: "LinkExternalCatalogItemReference",

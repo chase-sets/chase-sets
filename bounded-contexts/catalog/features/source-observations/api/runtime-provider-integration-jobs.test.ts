@@ -2165,16 +2165,16 @@ describe("source observation runtime: provider integration jobs", () => {
     });
     expect(harness.appendedSourceEvents).toHaveLength(1);
     expect(harness.appendedSourceEvents[0]?.payload).toMatchObject({
-      observationId: "scrydex_one_piece_card_en_op01-001",
+      observationId: "scrydex_one_piece_card_en_op01-003",
       providerKey: "scrydex",
-      externalKey: "card:op01-001",
+      externalKey: "card:op01-003",
       sourceProfileKey: "one-piece-card-print-source-observation",
       sourceProfileVersion: "2026.06.22",
       normalized: expect.objectContaining({
         kind: "one-piece-card-print",
         tcg: "one-piece",
         name: "Monkey.D.Luffy",
-        cardNumber: "OP01-001",
+        cardNumber: "OP01-003",
         setId: "op-01",
         setName: "Romance Dawn",
       }),
@@ -3034,10 +3034,10 @@ function scrydexOnePieceFetch(): typeof globalThis.fetch {
       return jsonResponse({
         data: [
           {
-            id: "op01-001",
+            id: "op01-003",
             name: "Monkey.D.Luffy",
-            number: "001",
-            printed_number: "OP01-001",
+            number: "003",
+            printed_number: "OP01-003",
             rarity: "Leader",
             rarity_code: "L",
             type: "Leader",

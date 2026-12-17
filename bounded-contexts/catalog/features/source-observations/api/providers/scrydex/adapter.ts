@@ -270,10 +270,10 @@ const scrydexOnePieceProofExpansion: ScrydexOnePieceExpansion = {
   language_code: "en",
 };
 const scrydexOnePieceProofCard: ScrydexOnePieceCard = {
-  id: "op01-001",
+  id: "op01-003",
   name: "Monkey.D.Luffy",
-  number: "001",
-  printed_number: "OP01-001",
+  number: "003",
+  printed_number: "OP01-003",
   rarity: "Leader",
   rarity_code: "L",
   type: "Leader",
@@ -719,7 +719,7 @@ export async function runScrydexOnePieceSingleCardSourceObservationImportProofDr
     payloads: [
       scrydexEnvelope({
         unitKey: SCRYDEX_ONE_PIECE_SINGLE_CARD_SOURCE_OBSERVATION_IMPORT_UNIT_KEY,
-        externalKey: "card:op01-001",
+        externalKey: "card:op01-003",
         payload: {
           kind: "one-piece-card",
           card: scrydexOnePieceProofCard,

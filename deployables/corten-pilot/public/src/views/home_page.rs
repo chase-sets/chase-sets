@@ -22,6 +22,7 @@ use platform::{
 };
 
 use crate::{
+    api::showcase::Print as CatalogPrint,
     home::{Game, Interest, Panel, Role, Screen, Variant},
     presence::{Promo, Tone},
     text::{HomeMsg, Pilot},
@@ -60,7 +61,7 @@ fn foil<'a>(title: &'a str, word: &str) -> Option<(&'a str, &'a str, &'a str)> {
 
 /// The page, inside `<main>`.
 #[component(css)]
-pub fn HomePage<'a>(req: &'a Req, t: HomeMsg, p: Pilot, screen: &'a Screen) -> impl Render {
+pub fn HomePage<'a>(req: &'a Req, t: HomeMsg, p: Pilot, screen: &'a Screen, prints: &'a [CatalogPrint]) -> impl Render {
     let variant = screen.variant();
     let failed = screen.sent.is_some();
     html! {
@@ -75,7 +76,10 @@ pub fn HomePage<'a>(req: &'a Req, t: HomeMsg, p: Pilot, screen: &'a Screen) -> i
             on:focusin={handlers::focused(event, target)}
             on:submit={handlers::submitted(event, target)}
         >
-            <Hero req={req} t={t} p={p} screen={screen} />
+            <Hero req={req} t={t} p={p} screen={screen} prints={prints} />
+            if !screen.promos.is_empty() {
+                <PromoBar p={p} promos={&screen.promos} web={&screen.web} />
+            }
             <Roster t={t} screen={screen} />
             <OpenOffers t={t} />
             <Fees t={t} screen={screen} />
@@ -104,17 +108,15 @@ struct CollectionId;
 struct ShippingTitleId;
 
 #[component(css = HomePage)]
-fn Hero<'a>(req: &'a Req, t: HomeMsg, p: Pilot, screen: &'a Screen) -> impl Render {
-    use crate::app::Static;
+fn Hero<'a>(req: &'a Req, t: HomeMsg, p: Pilot, screen: &'a Screen, prints: &'a [CatalogPrint]) -> impl Render {
     let variant = screen.variant();
     let origin = screen.marketplace.trim_end_matches('/');
     let search = format!("{origin}{}", Search.href());
     let seller = format!("{origin}{}", Sales.href());
     let shelf = [
-        (t.home_collection_foils(), Static::CITADEL_SVG),
-        (t.home_collection_boosters(), Static::LUNAR_SVG),
-        (t.home_collection_plush(), Static::ORBIT_SVG),
-        (t.home_collection_hoodies(), Static::ECLIPSE_SVG),
+        (glyphs::TAG, t.home_collection_singles(), t.home_collection_singles_detail()),
+        (glyphs::STAR, t.home_collection_graded(), t.home_collection_graded_detail()),
+        (glyphs::BAG, t.home_collection_sealed(), t.home_collection_sealed_detail()),
     ];
     html! {
         <section class={Hero} data-section="hero">
@@ -126,37 +128,35 @@ fn Hero<'a>(req: &'a Req, t: HomeMsg, p: Pilot, screen: &'a Screen) -> impl Rend
                     </p>
                     <HeroTitle t={t} variant={Variant::SellerFirst} shown={variant == Variant::SellerFirst} />
                     <HeroTitle t={t} variant={Variant::BuyerFirst} shown={variant == Variant::BuyerFirst} />
+                </div>
+                <Collection req={req} t={t} origin={origin} prints={prints} campaign={screen.landing.game} />
+                <div class={Access}>
+                    <SignupPanel t={t} screen={screen} panel={Panel::Hero} />
                     <div class={Destinations}>
-                        <a class={(Button, Primary, Shop)} href={&search}>
-                            <KitIcon glyph={glyphs::SEARCH} />
-                            {t.home_collection_search()}
-                        </a>
-                        <a class={(Button, Secondary, Shop)} href={&seller}>
-                            <KitIcon glyph={glyphs::STORE} />
-                            {t.home_collection_seller()}
-                        </a>
+                        <span>{t.home_collection_invited()}</span>
+                        <a class={Shop} href={&search}>{t.home_collection_search()}</a>
+                        <a class={Shop} href={&seller}>{t.home_collection_seller()}</a>
                     </div>
                 </div>
-                <Collection req={req} t={t} />
             </div>
             <div class={Examples}>
                 <p class={Eyebrow} id="collection-examples">{t.home_collection_browse()}</p>
                 <ul class={Shelf} aria-labelledby="collection-examples">
-                    for (label, image) in shelf {
+                    for (glyph, label, detail) in shelf {
                         <li class={Department}>
-                            <img src={req.asset(image)} alt="" width="88" height="88">
-                            <span>{label}</span>
+                            <KitIcon glyph={glyph} />
+                            <div>
+                                <strong>{label}</strong>
+                                <span>{detail}</span>
+                            </div>
                         </li>
                     }
                 </ul>
+                <p class={Note}>{t.home_collection_rights()}</p>
             </div>
-            <div class={Access}>
-                <div class={Invitation}>
-                    <h2 class={SectionTitle}>{t.waitlist_form_title()}</h2>
-                    <HeroCopy t={t} p={p} variant={Variant::SellerFirst} shown={variant == Variant::SellerFirst} />
-                    <HeroCopy t={t} p={p} variant={Variant::BuyerFirst} shown={variant == Variant::BuyerFirst} />
-                </div>
-                <SignupPanel t={t} screen={screen} panel={Panel::Hero} />
+            <div class={Invitation}>
+                <HeroCopy t={t} p={p} variant={Variant::SellerFirst} shown={variant == Variant::SellerFirst} />
+                <HeroCopy t={t} p={p} variant={Variant::BuyerFirst} shown={variant == Variant::BuyerFirst} />
             </div>
         </section>
     }
@@ -164,47 +164,97 @@ fn Hero<'a>(req: &'a Req, t: HomeMsg, p: Pilot, screen: &'a Screen) -> impl Rend
 
 #[component(css = HomePage)]
 fn HeroTitle(t: HomeMsg, variant: Variant, shown: bool) -> impl Render {
-    let (title, word) =
-        if variant == Variant::BuyerFirst { (t.home_buyer_hero_title(), "cards") } else { (t.home_title(), "marketplace") };
+    let buyer = variant == Variant::BuyerFirst;
+    let (title, word) = if buyer { (t.home_buyer_hero_title(), "card") } else { (t.home_title(), "set") };
     let parts = foil(title, word);
     html! {
-        <h1 class={Headline} data-variant-copy={variant.as_str()} hidden={!shown}>
-            match parts {
-                Some((before, word, after)) => {
-                    {before}<span class={platform::theme::BrandFoilText {}}>{word}</span>{after}
+        <div class={Lead} data-variant-copy={variant.as_str()} hidden={!shown}>
+            <h1 class={Headline}>
+                match parts {
+                    Some((before, word, after)) => {
+                        {before}<span class={platform::theme::BrandFoilText {}}>{word}</span>{after}
+                    }
+                    None => { {title} }
                 }
-                None => { {title} }
-            }
-        </h1>
+            </h1>
+            <p class={Intro}>{if buyer { t.home_buyer_hero_description() } else { t.home_description() }}</p>
+        </div>
     }
 }
 
-/// The six filled pockets and the three missing prints illustrate a set, not marketplace inventory.
+#[derive(Route)]
+#[route("/items/{slug}")]
+struct CatalogItem<'a> {
+    slug: &'a str,
+}
+
+/// These examples identify published products, not stock or offers. Never substitute an
+/// unrelated image for an example: the live row carries its own title and item link.
 #[component(css = HomePage)]
-fn Collection<'a>(req: &'a Req, t: HomeMsg) -> impl Render {
+fn Collection<'a>(req: &'a Req, t: HomeMsg, origin: &'a str, prints: &'a [CatalogPrint], campaign: Option<Game>) -> impl Render {
     use crate::app::Static;
-    let landscape = req.asset(Static::CITADEL_SVG);
-    let valley = req.asset(Static::KANTO_SVG);
+
     html! {
         <div class={Collection} data-collection-art>
-            <div class={Scene} aria-hidden="true">
-                <img class={Sky} src={req.asset(Static::NEBULA_SVG)} fetchpriority="high" alt="">
-                <div class={Binder}>
-                    for image in [&landscape, &valley, &landscape, &valley, &landscape, &valley] {
-                        <div class={Pocket}><img src={image} alt=""></div>
+            if prints.is_empty() {
+                // Publisher examples only. Each panel identifies its own set, not a seller's copy.
+                let examples = [
+                    (Game::OnePiece, "One Piece", t.home_collection_one_piece(), "Monkey.D.Luffy", "OP01-003", Static::HOME_LUFFY_OP01_003_WEBP),
+                    (Game::Pokemon, "Pokémon", t.home_collection_pokemon(), "Bulbasaur", "166/165", Static::HOME_BULBASAUR_166_WEBP),
+                    (Game::Lorcana, "Lorcana", t.home_collection_lorcana(), "Ariel - Whoseit Collector", "137/204", Static::HOME_ARIEL_137_WEBP),
+                ];
+                let featured = campaign.filter(|game| examples.iter().any(|e| e.0 == *game)).unwrap_or(Game::Pokemon);
+                <fieldset class={Scene} data-checklist>
+                    <legend class={PickerTitle}>{t.home_collection_pick()}</legend>
+                    for (id, game, set, name, number, art) in examples {
+                        let initial = id == featured;
+                        <label class={Print} data-print={id.slug()}>
+                            <input
+                                type="radio"
+                                name="print"
+                                value={number}
+                                checked={initial}
+                                aria-label={&format!("{game}, {name}, {set}, {number}")}
+                            >
+                            <span class={Serial}>{game}</span>
+                            <span class={Face}>
+                                <img
+                                    src={req.asset(art)}
+                                    alt=""
+                                    loading={if initial { "eager" } else { "lazy" }}
+                                    fetchpriority={if initial { "high" } else { "low" }}
+                                >
+                                <span class={Identity}>
+                                    <span>{t.home_collection_example_prints()}</span>
+                                    <strong>{name}</strong>
+                                    <span>{set}</span>
+                                    <span>{number}</span>
+                                </span>
+                            </span>
+                        </label>
                     }
-                    for number in ["007", "008", "009"] {
-                        <div class={Empty}>{number}</div>
+                </fieldset>
+            } else {
+                <section class={Gallery} aria-label={t.home_collection_catalog()} data-catalog-prints>
+                    <p class={Guide}>{t.home_collection_catalog()}</p>
+                    for (index, print) in prints.iter().enumerate() {
+                        let link = format!("{origin}{}", CatalogItem { slug: &print.slug }.href());
+                        <a class={CatalogPrintLink} href={&link}>
+                            <img
+                                src={&print.src}
+                                srcset={&print.srcset}
+                                sizes="(min-width: 768px) 160px, 28vw"
+                                width={print.width}
+                                height={print.height}
+                                alt=""
+                                fetchpriority={(index == 0).then_some("high")}
+                            >
+                            <strong>{&print.title}</strong>
+                            <span>{&print.subtitle}</span>
+                        </a>
                     }
-                </div>
-                <div class={Rare}>
-                    <img src={&valley} alt="">
-                    <span>
-                        <KitIcon glyph={glyphs::STAR} />
-                        "009"
-                    </span>
-                </div>
-            </div>
+                </section>
+            }
             <div class={Caption}>
                 <div>
                     <span class={Eyebrow}>{t.home_collection_example()}</span>
@@ -274,7 +324,11 @@ fn ShippingExample(t: HomeMsg) -> impl Render {
 #[component(css = HomePage)]
 fn HeroCopy(t: HomeMsg, p: Pilot, variant: Variant, shown: bool) -> impl Render {
     let buyer = variant == Variant::BuyerFirst;
-    let description = if buyer { t.home_buyer_hero_description() } else { t.home_description() };
+    let (title, description) = if buyer {
+        (t.home_collection_buyer_story(), t.home_collection_buyer_plan())
+    } else {
+        (t.home_collection_seller_story(), t.home_collection_seller_plan())
+    };
     let highlights = if buyer {
         [
             (t.home_buyer_hero_highlight_delivered_totals_label(), t.home_buyer_hero_highlight_delivered_totals_value()),
@@ -288,13 +342,11 @@ fn HeroCopy(t: HomeMsg, p: Pilot, variant: Variant, shown: bool) -> impl Render 
             (t.home_hero_highlight_launch_label(), t.home_hero_highlight_launch_value()),
         ]
     };
-    let (first_label, first_value) = highlights[0];
     html! {
         <div class={InvitationCopy} data-variant-invitation={variant.as_str()} hidden={!shown}>
-            <p class={Muted}>{description}</p>
-            <div class={HighlightOne} role="group" aria-label={p.home_highlight()}>
-                <span class={HighlightLabel}>{first_label}</span>
-                <span class={HighlightValue}>{first_value}</span>
+            <div class={SectionHead}>
+                <h2 class={SectionTitle}>{title}</h2>
+                <p class={Muted}>{description}</p>
             </div>
             <div class={Highlights} role="group" aria-label={p.home_highlights()}>
                 for (label, value) in highlights {
@@ -455,8 +507,8 @@ fn SignupPanel<'a>(t: HomeMsg, screen: &'a Screen, panel: Panel) -> impl Render 
                 <input type="hidden" name="utm_term" value={text(&source.utm_term)}>
                 <input type="hidden" name="referred_by_signup_id" value={text(&source.referred_by)}>
                 <button class={(Button, Primary, Block, (!hero).then_some(ButtonLarge))} type="submit">
-                    <Icon name={IconName::Rocket} />
                     {t.waitlist_submit()}
+                    <KitIcon glyph={glyphs::CHEVRON_RIGHT} />
                 </button>
                 if hero {
                     <p class={Note}>{t.waitlist_compact_description()}</p>

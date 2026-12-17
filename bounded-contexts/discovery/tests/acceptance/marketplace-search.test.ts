@@ -2546,7 +2546,7 @@ describe("marketplace search", () => {
       ["corr_pik_b", "Pikachu", "Jungle 60 nonfoil"],
       ["corr_pik_wrong", "Pikachu", "Jungle 62"],
       ["corr_tsp", "TSP", "136a"],
-      ["corr_luffy", "Luffy", "OP01-001"],
+      ["corr_luffy", "Luffy", "OP01-003"],
       ["corr_tg", "Eevee", "TG05"],
       ["corr_blastoise", "Blastoise", "Base Set"],
       ["corr_box", "Pokemon Booster Box", null],
@@ -2589,7 +2589,7 @@ describe("marketplace search", () => {
       ["zard 4/102", ["corr_char_a", "corr_char_b"]],
       ["chraizard 4/102", ["corr_char_a", "corr_char_b"]],
       ["TSP 136a", ["corr_tsp"]],
-      ["OP01-001", ["corr_luffy"]],
+      ["OP01-003", ["corr_luffy"]],
       ["TG05", ["corr_tg"]],
     ] as const;
     const negatives = [
