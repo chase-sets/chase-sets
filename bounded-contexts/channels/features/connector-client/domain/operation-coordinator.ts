@@ -28,6 +28,7 @@ import {
   createStagedImportReconciliationRead,
   prepareStagedImportDispatch,
   stagedImportSendOrigin,
+  type StagedImportLiveMoveReconciliation,
   type StagedImportReconciliation,
   type StagedImportTiming,
 } from "./staged-import-dispatch";
@@ -836,13 +837,18 @@ export function createConnectorOperationCoordinator(transport: Ports) {
                 input.reason !== "unpair" &&
                 (await authority(input)) === "paired-idle" &&
                 canonicalJson(await journal.read(input.connectionId)) === canonicalJson(state),
-              save: async (timing: StagedImportTiming, reconciliation?: StagedImportReconciliation) => {
+              save: async (
+                timing: StagedImportTiming,
+                reconciliation?: StagedImportReconciliation,
+                liveMove?: StagedImportLiveMoveReconciliation,
+              ) => {
                 state = await write(
                   input,
                   state,
                   revise(reservation, {
                     stagedImport: timing,
                     ...(reconciliation ? { stagedReconciliation: reconciliation } : {}),
+                    ...(liveMove ? { liveMoveReconciliation: liveMove } : {}),
                   }),
                   [],
                 );
@@ -926,9 +932,10 @@ export function createConnectorOperationCoordinator(transport: Ports) {
         state.reservations.find((row) => row.reservationId === reservation.reservationId)!,
       );
       if (runless === "hold") return { ...reported, stagedHold: runlessStagedHold(result) };
-      // A staged bracket the reconciliation read could not prove stays unknown, with one seller exception.
+      // A staged bracket or Live move the reconciliation read could not prove stays unknown, with one seller exception.
       return executor?.providerRequests === "tcgplayer-staged-import" &&
-        result.runSettlement?.stagedReadback?.kind === "outcome-unknown"
+        (result.runSettlement?.stagedReadback?.kind === "outcome-unknown" ||
+          result.runSettlement?.liveReadback?.kind === "outcome-unknown")
         ? { ...reported, stagedHold: stagedUnconfirmed(result.outcomes.length) }
         : reported;
     }
@@ -1135,6 +1142,10 @@ export function createConnectorOperationCoordinator(transport: Ports) {
               state = await write(input, state, revise(reservation, { stagedReconciliation: reconciliation }), []);
               reservation = state.reservations.find((row) => row.reservationId === reservation.reservationId)!;
             },
+            rememberMove: async (reconciliation) => {
+              state = await write(input, state, revise(reservation, { liveMoveReconciliation: reconciliation }), []);
+              reservation = state.reservations.find((row) => row.reservationId === reservation.reservationId)!;
+            },
           })
         : undefined;
     for (const members of groups) {
@@ -1173,6 +1184,8 @@ export function createConnectorOperationCoordinator(transport: Ports) {
                     send: (requestId, request) => stagedImport.send(requestId, request, signal),
                     bind: (stagedRun) => stagedImport.bind(stagedRun, signal),
                     remember: (reconciliation) => stagedImport.remember(reconciliation, signal),
+                    rememberMove: (reconciliation) => stagedImport.rememberMove(reconciliation, signal),
+                    admitMove: (admission) => stagedImport.admitMove(admission, signal),
                   }
                 : undefined,
               liveExecution(dispatched[0]!.operationId, signal),

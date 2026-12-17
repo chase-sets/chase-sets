@@ -16,6 +16,7 @@ import { assertBoundedText, assertClosedRecord, assertSafeInteger } from "../dom
 import { tcgplayerExternalListingId } from "../domain/composition";
 import type { ConnectorReadbackRunOperation } from "../domain/connector-readback-run";
 import { isTcgplayerStagedImportReadbackVerdict } from "../../connector-client/domain/tcgplayer-staged-import-readback-verdict";
+import { isTcgplayerLiveMoveReadbackVerdict } from "../../connector-client/domain/tcgplayer-live-move-readback-verdict";
 
 export async function readAppliedListingMembership(
   db: PgQueryable,
@@ -90,6 +91,20 @@ export async function lockConnectorReadbackRunOperations(
   db: PgQueryable,
   input: Readonly<{ reservationId: string; connectionId: string; pairingId: string; at: string }>,
 ): Promise<readonly ConnectorReadbackRunOperation[] | null> {
+  // Hold the seller's links first. The desired-state projection writes these rows without the
+  // connection lock, so a newer desire either committed before this lock (and the read below, a new
+  // statement, sees it) or waits until this transaction ends. The outer join below cannot lock them.
+  await db.query(
+    `SELECT 1
+       FROM channels_channel_listing_links l
+      WHERE (l.connection_id,l.channel_listing_id,l.listing_id) IN (
+              SELECT o.connection_id,o.channel_listing_id,o.listing_id
+                FROM channel_outbound_operations o
+               WHERE o.reservation_id=$1)
+      ORDER BY l.connection_id,l.channel_listing_id,l.listing_id
+      FOR SHARE OF l`,
+    [input.reservationId],
+  );
   const result = await db.query<{
     operation_id: string;
     attempt_id: string | null;
@@ -152,6 +167,9 @@ type RunRow = Readonly<{
   basis_snapshot_generation: string | number | null;
   basis_digest: string | null;
   staged_readback: unknown;
+  /** Absent from rows read before the Live move columns existed. */
+  move_attempted_at?: string | Date | null;
+  live_readback?: unknown;
   verification_snapshot_id: string | null;
   verification_snapshot_generation: string | number | null;
   upload_attempted_at: string | Date | null;
@@ -405,6 +423,7 @@ async function mapRun(db: PgQueryable, row: RunRow): Promise<ChannelSyncRun> {
     uploadFileName: row.upload_file_name,
     importSummary: row.import_summary,
     stagedReadback: stagedReadback(row.staged_readback),
+    ...liveMove(row),
     createdAt: instant(row.created_at),
     updatedAt: instant(row.updated_at),
     membershipCompleteness: complete
@@ -475,6 +494,17 @@ function mapMember(row: Record<string, unknown>): ChannelSyncRunMember {
 function basisKind(value: unknown): ChannelSyncRun["basisKind"] {
   if (value !== "snapshot" && value !== "connector-readback") throw new Error("Persisted run basis kind is invalid.");
   return value;
+}
+/** A run's admitted Live move and its Live verdict, present only once the move was journaled. */
+function liveMove(row: RunRow): Pick<ChannelSyncRun, "liveMove"> {
+  const live = row.live_readback ?? null;
+  if (row.move_attempted_at === undefined || row.move_attempted_at === null) {
+    if (live !== null) throw new Error("Persisted Live readback has no admitted move.");
+    return {};
+  }
+  if (live !== null && !isTcgplayerLiveMoveReadbackVerdict(live))
+    throw new Error("Persisted Live readback verdict is invalid.");
+  return { liveMove: { moveAttemptedAt: instant(row.move_attempted_at), liveReadback: live } };
 }
 function stagedReadback(value: unknown): ChannelSyncRun["stagedReadback"] {
   if (value === null) return null;

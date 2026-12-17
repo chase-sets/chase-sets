@@ -210,6 +210,7 @@ export async function inspectManualSyncSeedState(
   );
   const composed = decodedRunEvents.find((event) => event.type === "channels.tcgplayer-sync-run.composed");
   const runStatus = decodedRunEvents.reduce<string | null>((status, event) => {
+    if (event.type === "channels.tcgplayer-sync-run.move-admitted") return "awaiting-live-verification";
     if (event.type !== "channels.tcgplayer-sync-run.transitioned") return event.data.run.state;
     return event.data.toState;
   }, null);

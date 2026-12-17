@@ -2,6 +2,7 @@ import * as crypto from "node:crypto";
 import * as postgres from "@chase-sets/event-core-postgres";
 import * as projector from "@chase-sets/event-core/projector";
 import * as listingCompositionQueries from "../../listing-composition/read-model/queries";
+import * as stagedReadbackVerdict from "../../connector-client/domain/tcgplayer-staged-import-readback-verdict";
 import * as tcgplayerCsvRuntime from "../../tcgplayer-csv/api/runtime";
 import * as composition from "../../tcgplayer-csv/domain/composition";
 import * as csv from "../../tcgplayer-csv/domain/csv";
@@ -54,6 +55,7 @@ export function persistMutant(anchor: string, replacement: string): typeof persi
       "../domain/validation": validation,
       "../read-model/queries": snapshotQueries,
       "../read-model/projection": projection,
+      "../../connector-client/domain/tcgplayer-staged-import-readback-verdict": stagedReadbackVerdict,
     },
   ).persistTcgplayerExportSnapshot;
 }
