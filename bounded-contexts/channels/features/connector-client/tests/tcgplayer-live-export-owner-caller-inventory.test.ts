@@ -37,6 +37,10 @@ function inventory(files: readonly Source[]): string[] {
       `${channels}/features/connector-client/domain/connector-retention-store.ts`,
       `${deployable}/compose.ts`,
     ],
+    "measureStagedExportOnce(": [
+      `${channels}/features/connector-client/domain/staged-export-measurement.ts`,
+      `${deployable}/staged-export-measurement.ts`,
+    ],
   };
   const violations: string[] = [];
   for (const [needle, allowed] of Object.entries(owners))
@@ -92,6 +96,7 @@ describe("tcgplayer-live-export-owner-caller-inventory", () => {
       "compose.ts",
       "executors.ts",
       "host-registry.ts",
+      "staged-export-measurement.ts",
     ]);
   });
   it.each([
@@ -106,6 +111,7 @@ describe("tcgplayer-live-export-owner-caller-inventory", () => {
       "parseTcgplayerFullExport({ csv, surface: 'live' }, limits);",
     ],
     ["raw store", `${deployable}/raw.ts`, 'indexedDB.open("raw"); db.createObjectStore("raw-exports");'],
+    ["diagnostic in normal execution", `${deployable}/executors.ts`, "measureStagedExportOnce(ports);"],
     ["plaintext cache", `${deployable}/cache.ts`, "await crypto.subtle.decrypt(algorithm, key, data);"],
     ["download API", `${deployable}/download.ts`, "chrome.downloads.download({ url });"],
     [
