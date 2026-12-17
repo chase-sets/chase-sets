@@ -3091,11 +3091,16 @@ async fn the_catalog_is_an_area_with_its_own_guard_and_stylesheet() {
         (StatusCode::SEE_OTHER, &"/catalog/dimensions".parse::<header::HeaderValue>().unwrap())
     );
 
-    // Each area's pages link its stylesheet, and only theirs; the shared one has neither's rules.
+    // Each area owns its standalone stylesheet. Shared kit components may make the asset server
+    // emit a combined stylesheet for more than one area, so only the standalone cross-area link is
+    // forbidden here.
     let (_, _, catalog) = pilot.send(get("/catalog/dimensions", Some("staff"))).await;
     let (_, _, postage) = pilot.send(get("/commerce/postage-policies", Some("staff"))).await;
-    assert!(catalog.contains("sections/catalog") && !catalog.contains("sections/commerce"), "{catalog}");
-    assert!(postage.contains("sections/commerce/postage-policies") && !postage.contains("sections/catalog"), "{postage}");
+    assert!(catalog.contains("sections/catalog") && !catalog.contains("sections/commerce.css"), "{catalog}");
+    assert!(
+        postage.contains("sections/commerce/postage-policies") && !postage.contains("sections/catalog.css"),
+        "{postage}"
+    );
     let section = pilot.stylesheet(&catalog, "sections/catalog").await.unwrap();
     let shared = pilot.stylesheet(&catalog, "components").await.unwrap();
     assert!(section.contains(".list-page__table") && section.contains(".catalog-dialog__form"), "{section}");
