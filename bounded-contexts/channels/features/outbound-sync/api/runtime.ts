@@ -254,7 +254,7 @@ export function createOutboundSyncRuntime(
           if (table.rows[0]?.run_table === "channel_sync_runs") {
             const bound = await db.query(
               `SELECT 1 FROM channel_sync_runs WHERE reservation_id=$1
-               AND state IN ('composed','claimed','awaiting-verification') FOR UPDATE`,
+               AND state IN ('composed','claimed','awaiting-verification','awaiting-live-verification') FOR UPDATE`,
               [input.reservationId],
             );
             if (bound.rows.length > 0) throw new OutboundSyncError("run-settlement-unavailable");
@@ -551,7 +551,10 @@ async function recoverExpiredReservationsWithBoundRuns(
         runId: boundRun.runId,
         expectedRunRevision: boundRun.revision,
         fromState: nonTerminalRunState(boundRun),
-        toState: boundRun.state === "awaiting-verification" ? "application-unknown" : "abandoned",
+        toState:
+          boundRun.state === "awaiting-verification" || boundRun.state === "awaiting-live-verification"
+            ? "application-unknown"
+            : "abandoned",
         verificationSnapshotId: null,
         verificationSnapshotGeneration: null,
         uploadAttemptedAt: null,
@@ -1549,13 +1552,13 @@ function membershipMismatch(): never {
 
 function settlementReceiptRunIdentity(settlement: ClaimedReservationRunSettlement | undefined): unknown {
   if (!settlement) return null;
-  const { context: _context, stagedReadback, ...identity } = settlement;
+  const { context: _context, stagedReadback, liveReadback, ...identity } = settlement;
   // Existing null-verdict receipts keep their original identity. A verdict is
   // transient; only its one-way report identity occupies the existing slot.
-  return stagedReadback === null
+  return stagedReadback === null && liveReadback === undefined
     ? identity
     : createHash("sha256")
-        .update(canonicalJson({ ...identity, stagedReadback }))
+        .update(canonicalJson({ ...identity, stagedReadback, ...(liveReadback ? { liveReadback } : {}) }))
         .digest("hex");
 }
 
@@ -1611,16 +1614,24 @@ function assertRunSettlement(value: ClaimedReservationRunSettlement | undefined)
     "verificationSnapshotGeneration",
     "verificationSnapshotId",
   ];
+  // A Live readback is present only on the settlement of an admitted Move to Live.
+  if (Object.hasOwn(value, "liveReadback")) keys.push("liveReadback");
   if (
     Object.keys(value).sort().join(",") !== keys.sort().join(",") ||
     !isText(value.runId) ||
     value.runId.length > 512 ||
     !Number.isSafeInteger(value.expectedRunRevision) ||
     value.expectedRunRevision < 0 ||
-    !["composed", "claimed", "awaiting-verification"].includes(value.fromState) ||
-    !["applied", "validation-rejected", "application-unknown", "superseded", "stale-basis", "abandoned"].includes(
-      value.toState,
-    ) ||
+    !["composed", "claimed", "awaiting-verification", "awaiting-live-verification"].includes(value.fromState) ||
+    ![
+      "applied",
+      "validation-rejected",
+      "application-unknown",
+      "superseded",
+      "stale-basis",
+      "abandoned",
+      "staged-applied",
+    ].includes(value.toState) ||
     (value.verificationSnapshotId !== null && !isText(value.verificationSnapshotId)) ||
     (value.verificationSnapshotGeneration !== null &&
       (!Number.isSafeInteger(value.verificationSnapshotGeneration) || value.verificationSnapshotGeneration < 1)) ||
@@ -1693,7 +1704,7 @@ function assertExpiredBoundRunSettlement(
   if (!Number.isFinite(leaseExpiresAt) || leaseExpiresAt > Date.parse(currentInstant)) {
     throw new OutboundSyncError("stale-fence", "The reservation lease is not expired.");
   }
-  if (run.state === "awaiting-verification") {
+  if (run.state === "awaiting-verification" || run.state === "awaiting-live-verification") {
     if (
       !run.submitMayHaveOccurred ||
       !run.uploadAttemptedAt ||

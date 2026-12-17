@@ -8,6 +8,7 @@ describe("tcgplayer-bootstrap-manifest-and-replay", () => {
   it("keeps boot SQL and the same-change migration aligned for every owned table and index", () => {
     const migration = tcgplayerCsvSchemaMigrations[0];
     if (!migration) throw new Error("TCGplayer CSV migration is unavailable.");
+    const allMigrations = tcgplayerCsvSchemaMigrations.flatMap((row) => row.statements).join("\n");
     for (const table of [
       "channel_export_schema_pins",
       "channel_inventory_snapshots",
@@ -20,11 +21,16 @@ describe("tcgplayer-bootstrap-manifest-and-replay", () => {
     }
     for (const index of [
       "channel_inventory_snapshot_rows_latest_idx",
-      "channel_sync_runs_one_non_terminal_per_connection_idx",
+      "channel_sync_runs_one_open_run_per_connection_idx",
     ]) {
       expect(tcgplayerCsvSchemaSql).toContain(index);
-      expect(migration.statements.join("\n")).toContain(index);
+      expect(allMigrations).toContain(index);
     }
+    // The open-run index replaced the non-terminal index in a later migration; boot SQL keeps only the replacement.
+    expect(tcgplayerCsvSchemaSql).not.toContain("channel_sync_runs_one_non_terminal_per_connection_idx");
+    expect(allMigrations).toContain(
+      "DROP INDEX CONCURRENTLY IF EXISTS channel_sync_runs_one_non_terminal_per_connection_idx",
+    );
     expect(tcgplayerCsvSchemaSql).toContain("manual_claim_lease_policy_snapshot");
     expect(tcgplayerCsvSchemaSql).toContain("listing_id text NOT NULL");
     expect(tcgplayerCsvSchemaSql).toContain("desired_state_sequence bigint NOT NULL");

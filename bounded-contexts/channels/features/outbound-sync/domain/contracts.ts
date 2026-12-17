@@ -290,7 +290,7 @@ export type BoundClaimedReservationRun = Readonly<{
   runId: string;
   revision: number;
   reservationId: string;
-  state: "composed" | "claimed" | "awaiting-verification" | "terminal";
+  state: "composed" | "claimed" | "awaiting-verification" | "awaiting-live-verification" | "terminal";
   submitMayHaveOccurred: boolean;
   uploadAttemptedAt: string | null;
   claimant: ClaimedOperationClaimant;
@@ -300,8 +300,15 @@ export type BoundClaimedReservationRun = Readonly<{
 export type ClaimedReservationRunSettlement = Readonly<{
   runId: string;
   expectedRunRevision: number;
-  fromState: "composed" | "claimed" | "awaiting-verification";
-  toState: "applied" | "validation-rejected" | "application-unknown" | "superseded" | "stale-basis" | "abandoned";
+  fromState: "composed" | "claimed" | "awaiting-verification" | "awaiting-live-verification";
+  toState:
+    | "applied"
+    | "validation-rejected"
+    | "application-unknown"
+    | "superseded"
+    | "stale-basis"
+    | "abandoned"
+    | "staged-applied";
   verificationSnapshotId: string | null;
   verificationSnapshotGeneration: number | null;
   uploadAttemptedAt: string | null;
@@ -309,6 +316,11 @@ export type ClaimedReservationRunSettlement = Readonly<{
   stagedReadback:
     | import("../../connector-client/domain/tcgplayer-staged-import-readback-verdict").TcgplayerStagedImportReadbackVerdict
     | null;
+  /**
+   * Present only when a run's admitted Move to Live settles: the fresh Live readback verdict.
+   * Issue: https://github.com/chase-sets/chase-sets/issues/12495
+   */
+  liveReadback?: import("../../connector-client/domain/tcgplayer-live-move-readback-verdict").TcgplayerLiveMoveReadbackVerdict;
   importSummary: Readonly<{
     fileName: string;
     dateImportedText: string;
