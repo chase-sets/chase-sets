@@ -222,6 +222,12 @@ pub fn ChannelConnectionPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Connectio
                 <h2 id="channel-status" class={PartTitle}>{t.connections_status_title()}</h2>
                 <div class={Card}>
                     <Badges t={t} connection={connection} />
+                    if let Some(coverage) = &screen.coverage {
+                        match coverage {
+                            Ok(checks) => { <MarketChecks p={p} checks={checks} /> }
+                            Err(_) => { <p class={Muted}>{p.channels_market_unavailable()}</p> }
+                        }
+                    }
                     if allowed.is_empty() {
                         <p class={Muted}>{t.connections_actions_none()}</p>
                     } else {
@@ -296,6 +302,38 @@ pub fn ChannelConnectionPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Connectio
                 </p>
             </section>
         </div>
+    }
+}
+
+#[component(css = ChannelsPage)]
+fn MarketChecks<'a>(p: Pilot, checks: &'a crate::api::MarketCoverage) -> impl Render {
+    html! {
+        if checks.total == 0 {
+            <p class={Muted}>{p.channels_market_empty()}</p>
+        } else {
+            <details>
+                <summary>{p.channels_market_coverage(pilot::ChannelsMarketCoverage {
+                    fresh: p.number(checks.fresh), total: p.number(checks.total), hours: p.number(checks.window_hours)
+                })}</summary>
+                <p class={Strong}>
+                    match checks.latest_minutes {
+                        None => { {p.channels_market_none()} }
+                        Some(0) => { {p.channels_market_now()} }
+                        Some(minutes @ 1..=59) => { {p.channels_market_minutes(p.number(minutes))} }
+                        Some(minutes @ 60..=1439) => { {p.channels_market_hours(p.number(minutes / 60))} }
+                        Some(1440..=2879) => { {p.channels_market_day()} }
+                        Some(minutes) => { {p.channels_market_days(p.number(minutes / 1440))} }
+                    }
+                </p>
+                if checks.not_checked > 0 {
+                    <p>{p.channels_market_not_checked(pilot::ChannelsMarketNotChecked {
+                        hours: p.number(checks.window_hours), count: p.number(checks.not_checked)
+                    })}</p>
+                }
+                if checks.unmatched > 0 { <p>{p.channels_market_unmatched(p.number(checks.unmatched))}</p> }
+                <p class={Muted}>{p.channels_market_explain()}</p>
+            </details>
+        }
     }
 }
 
