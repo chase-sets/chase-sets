@@ -2761,6 +2761,13 @@ describe("inventory import batch runtime", () => {
     expect(shadowCleanup?.sql).toContain("shadow.superseded_at IS NOT NULL");
     expect(shadowCleanup?.sql).toContain("INSERT INTO inventory_import_source_cleanup");
     expect(shadowCleanup?.values).toEqual([null, null, 17]);
+    // Both cleanups lock staged inputs first, in one order and skipping held ones, before the shared audit key.
+    const inputLock = /ORDER BY input\.created_at ASC, input\.input_id ASC\s+(?:LIMIT \$\d+\s+)?FOR UPDATE OF input SKIP LOCKED/;
+    const expiry = calls.find((call) => call.sql.includes("'precommit-resume-window-expired'"));
+    expect(expiry?.sql).toMatch(inputLock);
+    expect(shadowCleanup?.sql).toMatch(inputLock);
+    for (const cleanup of [expiry!.sql, shadowCleanup!.sql])
+      expect(cleanup.search(inputLock)).toBeLessThan(cleanup.indexOf("INSERT INTO inventory_import_source_cleanup"));
   });
 });
 

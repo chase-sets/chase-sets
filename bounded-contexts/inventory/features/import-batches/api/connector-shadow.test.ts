@@ -62,7 +62,7 @@ class ShadowDb implements PgQueryable {
     }
     if (sql.includes("FROM inventory_storage_locations"))
       return result(this.locations.map((storage_location_id) => ({ storage_location_id })));
-    if (sql.includes("WITH doomed AS MATERIALIZED")) {
+    if (sql.includes("INSERT INTO inventory_import_source_cleanup")) {
       this.removals += 1;
       return result([]);
     }

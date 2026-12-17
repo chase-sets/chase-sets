@@ -378,4 +378,72 @@ describeDb("connector Live export shadow batches (issue 12490 criterion 4)", () 
     );
     expect(audit.rows).toEqual([{ reason: "connector-shadow-superseded" }]);
   });
+
+  it("supersedes alongside the resume-window expiry of the same staged input without a deadlock", async () => {
+    const inventory = createInventoryServices(pools.inventory);
+    const older = snapshot("cisn_expiring", "3");
+    const x = connectorShadowIdentity(older);
+    await inventory.importBatches.ingestConnectorLiveSnapshot(older);
+    await drain(inventory);
+    // The expiry's transaction holds X's staged input, as its statement does before it writes the audit key.
+    const expiry = await pools.inventory.connect();
+    try {
+      await expiry.query("BEGIN");
+      await expiry.query(
+        `SELECT input.input_id FROM inventory_import_batch_job_inputs AS input
+         WHERE input.input_id = $1 ORDER BY input.created_at ASC, input.input_id ASC FOR UPDATE OF input`,
+        [x.inputId],
+      );
+      // The newer export supersedes X; its cleanup skips the held input instead of taking the audit key first.
+      const superseding = inventory.importBatches.ingestConnectorLiveSnapshot(snapshot("cisn_after_expiry", "7"));
+      const settled = watch(superseding);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(settled()).toBe(true);
+      expect(await superseding).toMatchObject({ outcome: "queued" });
+      // The expiry goes on to its audit key and delete, which nothing else holds.
+      await expiry.query(
+        `INSERT INTO inventory_import_source_cleanup (input_id, snapshot_version, snapshot_hash, reason, deleted_at)
+         SELECT input_id, snapshot_version, snapshot_hash, 'precommit-resume-window-expired', now()
+         FROM inventory_import_batch_job_inputs WHERE input_id = $1
+         ON CONFLICT (input_id) DO NOTHING`,
+        [x.inputId],
+      );
+      await expiry.query(`DELETE FROM inventory_import_batch_job_inputs WHERE input_id = $1`, [x.inputId]);
+      await expiry.query("COMMIT");
+    } catch (error) {
+      await expiry.query("ROLLBACK");
+      throw error;
+    } finally {
+      expiry.release();
+    }
+
+    // The next pass removes X, whose input the expiry already audited and removed.
+    await drain(inventory);
+    await inventory.importBatches.ingestConnectorLiveSnapshot(snapshot("cisn_after_expiry", "7"));
+    expect(await inventory.importBatches.getBatch(x.batchId, accountId)).toBeNull();
+    const audit = await pools.inventory.query<{ reason: string }>(
+      `SELECT reason FROM inventory_import_source_cleanup WHERE input_id = $1`,
+      [x.inputId],
+    );
+    expect(audit.rows).toEqual([{ reason: "precommit-resume-window-expired" }]);
+    expect(await batchesWithoutMarker()).toEqual([]);
+  });
+
+  it("runs the periodic expiry and a superseding export concurrently without a deadlock", async () => {
+    const inventory = createInventoryServices(pools.inventory);
+    for (let round = 0; round < 5; round += 1) {
+      await inventory.importBatches.ingestConnectorLiveSnapshot(snapshot(`cisn_race_${round}`, String(2 * round + 1)));
+      await drain(inventory);
+      const [pruned, ingested] = await Promise.allSettled([
+        createInventoryServices(pools.inventory).importBatches.pruneImportBatchJobRetention({
+          completedBefore: "2000-01-01T00:00:00.000Z",
+          stagedInputCreatedBefore: "2999-01-01T00:00:00.000Z",
+        }),
+        inventory.importBatches.ingestConnectorLiveSnapshot(snapshot(`cisn_race_next_${round}`, String(2 * round + 2))),
+      ]);
+      expect([pruned.status, ingested.status]).toEqual(["fulfilled", "fulfilled"]);
+      await drain(inventory);
+    }
+    expect(await batchesWithoutMarker()).toEqual([]);
+  });
 });

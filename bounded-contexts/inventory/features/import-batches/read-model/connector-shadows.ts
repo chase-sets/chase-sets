@@ -167,6 +167,11 @@ export async function noteConnectorShadowRefusal(
  * is audited in `inventory_import_source_cleanup` before it goes, as the resume-window expiry does.
  * A shadow is never committed, so nothing outside the batch refers to it; its marker goes only with
  * its batch, so a batch left in place keeps refusing commits.
+ *
+ * Locks in the resume-window expiry's order: the staged inputs first (by creation, then id), then
+ * the audit key and the batch. Both skip inputs another transaction holds, so neither ever waits
+ * on the other; a shadow whose input is held is left for a later pass, and one whose input the
+ * expiry already removed goes without it.
  */
 export async function removeSupersededConnectorShadows(
   db: PgQueryable,
@@ -174,8 +179,8 @@ export async function removeSupersededConnectorShadows(
   limit = 20,
 ): Promise<number> {
   const removed = await db.query(
-    `WITH doomed AS MATERIALIZED (
-       SELECT shadow.batch_id, shadow.account_id, shadow.job_id, shadow.input_id
+    `WITH candidates AS MATERIALIZED (
+       SELECT shadow.batch_id, shadow.account_id, shadow.job_id, shadow.input_id, shadow.superseded_at
        FROM inventory_import_connector_shadows AS shadow
        WHERE ($1::text IS NULL OR (shadow.account_id = $1 AND shadow.connection_id = $2))
          AND shadow.superseded_at IS NOT NULL
@@ -185,20 +190,34 @@ export async function removeSupersededConnectorShadows(
              AND job.status IN ('queued', 'running'))
        ORDER BY shadow.superseded_at ASC, shadow.batch_id ASC
        LIMIT $3
+     ), staged AS MATERIALIZED (
+       SELECT input.input_id, input.account_id, input.snapshot_version, input.snapshot_hash
+       FROM inventory_import_batch_job_inputs AS input JOIN candidates
+         ON input.input_id = candidates.input_id AND input.account_id = candidates.account_id
+       ORDER BY input.created_at ASC, input.input_id ASC
+       FOR UPDATE OF input SKIP LOCKED
+     ), doomed AS MATERIALIZED (
+       SELECT candidates.batch_id, candidates.account_id, candidates.job_id, candidates.input_id
+       FROM inventory_import_connector_shadows AS shadow JOIN candidates ON shadow.batch_id = candidates.batch_id
+       WHERE shadow.superseded_at IS NOT NULL
+         AND (EXISTS (SELECT 1 FROM staged WHERE staged.input_id = candidates.input_id)
+           OR NOT EXISTS (
+             SELECT 1 FROM inventory_import_batch_job_inputs AS kept_input
+             WHERE kept_input.input_id = candidates.input_id))
+       ORDER BY candidates.superseded_at ASC, candidates.batch_id ASC
        FOR UPDATE OF shadow SKIP LOCKED
      ), audit AS (
        INSERT INTO inventory_import_source_cleanup (input_id, snapshot_version, snapshot_hash, reason, deleted_at)
        SELECT staged.input_id, staged.snapshot_version, staged.snapshot_hash, 'connector-shadow-superseded', now()
-       FROM inventory_import_batch_job_inputs AS staged JOIN doomed
-         ON staged.input_id = doomed.input_id AND staged.account_id = doomed.account_id
+       FROM staged JOIN doomed ON staged.input_id = doomed.input_id AND staged.account_id = doomed.account_id
        WHERE staged.snapshot_version IS NOT NULL AND staged.snapshot_hash IS NOT NULL
        ON CONFLICT (input_id) DO NOTHING
        RETURNING input_id
      ), inputs AS (
-       DELETE FROM inventory_import_batch_job_inputs AS staged USING doomed, audit
-       WHERE staged.input_id = doomed.input_id AND staged.account_id = doomed.account_id
-         AND audit.input_id = staged.input_id
-       RETURNING staged.input_id
+       DELETE FROM inventory_import_batch_job_inputs AS input USING doomed, audit
+       WHERE input.input_id = doomed.input_id AND input.account_id = doomed.account_id
+         AND audit.input_id = input.input_id
+       RETURNING input.input_id
      ), jobs AS (
        DELETE FROM inventory_import_batch_jobs AS job USING doomed
        WHERE job.job_id = doomed.job_id AND job.payload->>'accountId' = doomed.account_id RETURNING job.job_id
