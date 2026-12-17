@@ -591,6 +591,21 @@ export type CatalogProviderDeterministicOnePieceCatalogItemFieldMatchRule = Read
     targetFieldKey: "set";
   }>;
   fieldMatches: readonly CatalogProviderDuplicatePreventionFieldMatch[];
+  printIdentity?: CatalogProviderOnePiecePrintIdentityGuard;
+}>;
+
+/**
+ * Printed number, name, card type and set do not tell a Standard Art print from a parallel or
+ * alternate art of the same card, so a field match alone may only reuse an item the observation
+ * cannot contradict. Every candidate's retained print keys for this provider (Catalog Item
+ * references starting with `referenceKeyPrefix`, and source-observation Product references) must be
+ * the observation's own. A candidate with no such key that records `artVariantFieldKey` cannot be
+ * confirmed from printed fields, so it is blocked for review until an operator links its provider
+ * card reference. Issue: https://github.com/chase-sets/chase-sets/issues/12713
+ */
+export type CatalogProviderOnePiecePrintIdentityGuard = Readonly<{
+  referenceKeyPrefix: string;
+  artVariantFieldKey: string;
 }>;
 
 export type CatalogProviderPartialDraftPokemonCardMatchRule = Readonly<{

@@ -365,7 +365,7 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
       {
         name: "rebuilds lost Catalog Item projections from retained streams without appending item events",
         referenceDurationMs: 21267,
-        identity: "f7c024ac13659525",
+        identity: "d13e8aaa5d473b16",
       },
       {
         name: "NC-4 ignores populated containers when required aggregates have zero events",

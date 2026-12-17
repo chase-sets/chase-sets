@@ -13,6 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { standbyContexts } from "./postgres-convergence-preflight.mjs";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { ADMIN_WEB_API_DEPENDENCIES } from "./admin-shell-smoke-matrix.mjs";
@@ -4740,6 +4741,7 @@ describe("DigitalOcean platform configuration", () => {
       ...terraformStringList(platformLocals, "platform_context_names"),
       ...terraformStringList(platformLocals, "production_additional_provisioned_context_names"),
     ];
+    expect(standbyContexts).toEqual(managedContexts);
     const databaseNameOverrides = terraformStringMap(platformLocals, "context_database_name_token_overrides");
     const databaseNames = managedContexts.map((contextName) => {
       const token = databaseNameOverrides[contextName] ?? contextName.replaceAll("-", "_");
