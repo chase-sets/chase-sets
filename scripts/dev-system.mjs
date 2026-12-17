@@ -561,7 +561,7 @@ async function runDev(targetName = "all") {
   const discoveryHost = resolveDevDiscoveryHost();
   if (discoveryHost && !existsSync(discoveryHost.binary)) {
     throw new Error(
-      `The native Discovery host is not built at ${discoveryHost.binary}. Build it with cargo build --features discovery-projections --bin discovery-projections in deployables/platform-worker/native.`,
+      `The native Discovery host is not built at ${discoveryHost.binary}. Build it with cargo build --features discovery-projections --bin discovery-projections in deployables/platform-worker/native, or set CHASE_SETS_DEV_DISCOVERY_HOST=typescript to run the TypeScript projections.`,
     );
   }
   const lifecycleRecorder = isBrowserE2eTarget(targetName)

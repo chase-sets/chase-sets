@@ -1371,7 +1371,6 @@ describe("shared CI gate plan", () => {
     expect(job).toContain("CHASE_SETS_BROWSER_E2E_SYSTEM: corten-marketplace");
     // Its worker runs the native Discovery host it builds, from a cache main saves under the same key.
     expect(job).toContain("run: cargo build --locked --features discovery-projections --bin discovery-projections");
-    expect(job).toContain("CHASE_SETS_DEV_DISCOVERY_HOST: native");
     const hostCacheKey =
       "key: native-discovery-host-v1-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('deployables/platform-worker/native/Cargo.lock') }}";
     expect(job).toContain(hostCacheKey);
@@ -1536,6 +1535,21 @@ describe("shared CI gate plan", () => {
       result: "${{ needs['corten-public-browser'].result }}",
       required: "${{ needs['change-scope'].outputs.corten_public_browser_required }}",
     });
+  });
+
+  it("runs every Corten browser sandbox's worker on the native Discovery host it builds from main's cache", () => {
+    const hostCacheKey =
+      "key: native-discovery-host-v1-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('deployables/platform-worker/native/Cargo.lock') }}";
+    const hostBuild = "run: cargo build --locked --features discovery-projections --bin discovery-projections";
+    for (const id of ["corten-marketplace-browser", "corten-admin-browser", "corten-public-browser"]) {
+      const job = workflowJob(headWorkflow, id).text;
+      expect(job, id).toContain(hostCacheKey);
+      expect(job, id).toContain(hostBuild);
+      // The host is the development default; no job opts back into the TypeScript projections.
+      expect(job, id).not.toContain("CHASE_SETS_DEV_DISCOVERY_HOST");
+      // Built before the sandbox starts, so the webServer never waits on a cold compile.
+      expect(job.indexOf(hostBuild), id).toBeLessThan(job.indexOf("pnpm exec playwright test"));
+    }
   });
 
   it("selects Corten Pilot Check from the pilot's code, its build and export files, its action and bounded context manifests", () => {
