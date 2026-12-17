@@ -87,3 +87,6 @@ export async function withLocalMarketplace(page: Page, api: Server, run: (origin
     api.close();
   }
 }
+
+// Backward-compatible name used by the eBay listing-check browser fixture.
+export const withMarketplace = withLocalMarketplace;
