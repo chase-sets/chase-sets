@@ -91,6 +91,20 @@ export async function lockConnectorReadbackRunOperations(
   db: PgQueryable,
   input: Readonly<{ reservationId: string; connectionId: string; pairingId: string; at: string }>,
 ): Promise<readonly ConnectorReadbackRunOperation[] | null> {
+  // Hold the seller's links first. The desired-state projection writes these rows without the
+  // connection lock, so a newer desire either committed before this lock (and the read below, a new
+  // statement, sees it) or waits until this transaction ends. The outer join below cannot lock them.
+  await db.query(
+    `SELECT 1
+       FROM channels_channel_listing_links l
+      WHERE (l.connection_id,l.channel_listing_id,l.listing_id) IN (
+              SELECT o.connection_id,o.channel_listing_id,o.listing_id
+                FROM channel_outbound_operations o
+               WHERE o.reservation_id=$1)
+      ORDER BY l.connection_id,l.channel_listing_id,l.listing_id
+      FOR SHARE OF l`,
+    [input.reservationId],
+  );
   const result = await db.query<{
     operation_id: string;
     attempt_id: string | null;

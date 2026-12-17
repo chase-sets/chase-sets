@@ -215,9 +215,29 @@ function liveExportRead(request: Request): boolean {
   return request.method === "GET" && request.body === null && isLiveExportAuthorityRequest(request);
 }
 
-/** Whether a request addresses the Move to Live path, whatever its method, query or case. */
-function addressesLiveMove(request: Request): boolean {
-  return new URL(request.url).pathname.toLowerCase() === stagedImportLiveMovePath;
+/**
+ * Whether a request could address the Move to Live path, whatever its method, query, case or
+ * spelling. A server may decode percent escapes (more than once), fold repeated or trailing
+ * slashes and ignore path parameters, so the path is compared after doing all of that. A path
+ * whose escapes cannot be decoded is treated as addressing the move.
+ */
+export function addressesLiveMove(request: Request): boolean {
+  let path = new URL(request.url).pathname;
+  for (let round = 0; round < 4 && path.includes("%"); round += 1) {
+    try {
+      path = decodeURIComponent(path);
+    } catch {
+      return true;
+    }
+  }
+  if (path.includes("%")) return true;
+  const canonical = path
+    .toLowerCase()
+    .replace(/\\/g, "/")
+    .replace(/;[^/]*/g, "")
+    .replace(/\/{2,}/g, "/")
+    .replace(/\/+$/, "");
+  return canonical === stagedImportLiveMovePath || canonical.startsWith(`${stagedImportLiveMovePath}.`);
 }
 
 /** A Move to Live: a POST of the exact path, with no query or fragment. */

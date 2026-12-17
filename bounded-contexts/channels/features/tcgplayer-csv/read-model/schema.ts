@@ -345,9 +345,10 @@ BEGIN
 END $migration$`;
 
 // One open run per connection, now including a run whose move awaits its Live readback: a seller's
-// extension never moves a second batch while one move is unresolved.
+// extension never moves a second batch while one move is unresolved. The fresh-boot schema runs in one
+// implicit transaction, so it builds the same index without CONCURRENTLY.
 const openRunPerConnectionIndexSql =
-  "CREATE UNIQUE INDEX IF NOT EXISTS channel_sync_runs_one_open_run_per_connection_idx ON channel_sync_runs (connection_id) WHERE state IN ('composed','claimed','awaiting-verification','awaiting-live-verification')";
+  "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS channel_sync_runs_one_open_run_per_connection_idx ON channel_sync_runs (connection_id) WHERE state IN ('composed','claimed','awaiting-verification','awaiting-live-verification')";
 
 const reconciliationIndexes = [
   "CREATE INDEX IF NOT EXISTS channel_sync_runs_applied_idx ON channel_sync_runs (connection_id,sequence DESC,run_id) WHERE state='applied'",
@@ -365,7 +366,7 @@ ${addConnectorReadbackRunChecksSql};
 ${liveMoveColumnStatements.join(";\n")};
 ${addLiveMoveRunChecksSql};
 ${reconciliationIndexes.join(";\n")};
-${openRunPerConnectionIndexSql};
+${openRunPerConnectionIndexSql.replace(" CONCURRENTLY", "")};
 
 CREATE INDEX IF NOT EXISTS channel_inventory_snapshot_rows_latest_idx
   ON channel_inventory_snapshot_rows (connection_id, surface, snapshot_generation DESC, snapshot_id DESC);
@@ -413,7 +414,7 @@ export const tcgplayerCsvSchemaMigrations: readonly BcSchemaMigration[] = [
       ...liveMoveColumnStatements,
       addLiveMoveRunChecksSql,
       validateLiveMoveRunChecksSql,
-      openRunPerConnectionIndexSql.replace("CREATE UNIQUE INDEX ", "CREATE UNIQUE INDEX CONCURRENTLY "),
+      openRunPerConnectionIndexSql,
       "DROP INDEX CONCURRENTLY IF EXISTS channel_sync_runs_one_non_terminal_per_connection_idx",
     ],
   },

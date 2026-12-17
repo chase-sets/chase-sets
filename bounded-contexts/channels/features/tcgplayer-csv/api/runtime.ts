@@ -634,8 +634,11 @@ export function createTcgplayerCsvRuntime(dependencies: TcgplayerCsvRuntimeDepen
       if (!run) throw new ChannelSyncRunError("unknown-run");
       if (run.revision !== input.expectedRevision) throw new ChannelSyncRunError("stale-fence");
       if (isChannelSyncRunTerminalState(run.state)) throw new ChannelSyncRunError("terminal");
-      const terminalState: "application-unknown" | "abandoned" =
-        run.state === "awaiting-verification" ? "application-unknown" : "abandoned";
+      // The run law decides: a run that may have written (either awaiting state) is unknown, never abandoned.
+      const terminalState = decideChannelSyncRunTransition(run.state, "reservation-lease-expired");
+      if (terminalState !== "application-unknown" && terminalState !== "abandoned") {
+        throw new ChannelSyncRunError("illegal-transition");
+      }
       const settled = { ...run, state: terminalState };
       await dependencies.outboundSync.reportClaimedOperationOutcomes({
         reservationId: run.reservationId,

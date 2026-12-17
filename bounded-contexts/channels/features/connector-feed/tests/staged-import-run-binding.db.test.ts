@@ -5,6 +5,7 @@ import { canonicalJson } from "../../outbound-sync/domain/validation";
 import type { ClaimedOperationReservation } from "../../outbound-sync/domain/contracts";
 import { tcgplayerExternalListingId } from "../../tcgplayer-csv/domain/composition";
 import { formatTcgplayerMinorUnits } from "../../tcgplayer-csv/domain/csv";
+import { lockConnectorReadbackRunOperations } from "../../tcgplayer-csv/read-model/queries";
 import { tcgplayerCsvSchemaMigrations } from "../../tcgplayer-csv/read-model/schema";
 import { describeDb, target, transportDatabase } from "./transport-test-support";
 
@@ -374,6 +375,45 @@ describeDb("staged-import-run-binding (synthetic, no provider authority)", () =>
     ).rejects.toThrow();
   });
 
+  it("holds the claimed desire's link against a newer desire until the readback lock is released", async () => {
+    const work = await claim();
+    let finishReadback!: () => void;
+    const held = new Promise<void>((resolve) => {
+      finishReadback = resolve;
+    });
+    let signalLocked!: () => void;
+    const locked = new Promise<void>((resolve) => {
+      signalLocked = resolve;
+    });
+    const transaction = withPgTransaction(h.db, async (db) => {
+      await lockConnectorReadbackRunOperations(db, {
+        reservationId: work.reservationId,
+        connectionId: target.connectionId,
+        pairingId: h.pairingId,
+        at: new Date().toISOString(),
+      });
+      signalLocked();
+      await held;
+    });
+    const writer = await h.db.connect();
+    const newerDesire = () =>
+      writer.query(
+        "UPDATE channels_channel_listing_links SET external_listing_id=external_listing_id WHERE connection_id=$1",
+        [target.connectionId],
+      );
+    try {
+      await locked;
+      await writer.query("SET lock_timeout='200ms'");
+      await expect(newerDesire()).rejects.toMatchObject({ code: "55P03" });
+      finishReadback();
+      await transaction;
+      expect((await newerDesire()).rowCount).toBeGreaterThan(0);
+    } finally {
+      finishReadback();
+      await writer.query("RESET lock_timeout");
+      writer.release();
+    }
+  });
   it("re-runs the connector-readback migration idempotently and leaves its checks validated", async () => {
     const migration = tcgplayerCsvSchemaMigrations.find(
       (row) => row.migrationId === "20261215_channels_connector_readback_runs",

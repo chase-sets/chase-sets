@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createConnectorOperationCoordinator } from "../domain/operation-coordinator";
 import {
+  addressesLiveMove,
   assertStagedImportLiveMoveReconciliationTransition,
   parseStagedImportLiveMoveReconciliation,
   stagedImportBoundRunId,
@@ -270,6 +271,33 @@ describe("staged-import-live-move-guards", () => {
     expect(outcomes.admission).toBe("staged-import-outcome-unknown");
     expect(f.starts).toHaveLength(2);
   });
+});
+
+describe("a staged write never addresses the move under another spelling", () => {
+  it.each([
+    "/admin/pricing/movetolive",
+    "/Admin/Pricing/MoveToLive",
+    "/admin/pricing/%6dovetolive",
+    "/admin/pricing/%6Dovetolive",
+    "/admin/pricing/%256dovetolive",
+    "/admin%2fpricing%2fmovetolive",
+    "/admin/pricing/movetolive/",
+    "//admin//pricing///movetolive",
+    "/admin/pricing/movetolive;x=1",
+    "/admin/pricing/./movetolive",
+    "/admin/pricing/x/../movetolive",
+    "/admin/pricing/movetolive.json",
+    "/admin/pricing/%E0%A4%A",
+  ])("treats %s as the move", (path) => {
+    expect(addressesLiveMove(new Request(`${stagedOrigin}${path}`, { method: "POST" }))).toBe(true);
+  });
+
+  it.each(["/admin/pricing/upload", "/admin/pricing/movetolivex", "/admin/pricing/stagedmovetolive"])(
+    "leaves %s to the staged write rules",
+    (path) => {
+      expect(addressesLiveMove(new Request(`${stagedOrigin}${path}`, { method: "POST" }))).toBe(false);
+    },
+  );
 });
 
 describe("live move reconciliation evidence", () => {
