@@ -3097,10 +3097,7 @@ async fn the_catalog_is_an_area_with_its_own_guard_and_stylesheet() {
     let (_, _, catalog) = pilot.send(get("/catalog/dimensions", Some("staff"))).await;
     let (_, _, postage) = pilot.send(get("/commerce/postage-policies", Some("staff"))).await;
     assert!(catalog.contains("sections/catalog") && !catalog.contains("sections/commerce.css"), "{catalog}");
-    assert!(
-        postage.contains("sections/commerce/postage-policies") && !postage.contains("sections/catalog.css"),
-        "{postage}"
-    );
+    assert!(postage.contains("sections/commerce/postage-policies") && !postage.contains("sections/catalog.css"), "{postage}");
     let section = pilot.stylesheet(&catalog, "sections/catalog").await.unwrap();
     let shared = pilot.stylesheet(&catalog, "components").await.unwrap();
     assert!(section.contains(".list-page__table") && section.contains(".catalog-dialog__form"), "{section}");
