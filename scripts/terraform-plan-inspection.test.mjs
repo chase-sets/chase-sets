@@ -605,7 +605,7 @@ describe("Staging PostgreSQL capacity", () => {
     storage_size_mib: "61440",
     tags: ["staging"],
   };
-  const after = { ...before, size: "db-s-4vcpu-8gb", storage_size_mib: 143360 };
+  const after = { ...before, size: "db-s-4vcpu-8gb", storage_size_mib: "143360" };
   const resize = postgresChange({ actions: ["update"], before, after });
   const storageRepair = postgresChange({
     actions: ["update"],

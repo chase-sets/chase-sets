@@ -2024,7 +2024,7 @@ jobs:
               .actions == ["update"] and
               ((.before.size == "db-s-2vcpu-4gb" and .after.size == "db-s-4vcpu-8gb") or
                 (.before.size == "db-s-4vcpu-8gb" and .after.size == "db-s-4vcpu-8gb")) and
-              .after.storage_size_mib == 143360 and
+              ((.after.storage_size_mib | tonumber) == 143360) and
               ((.before.storage_size_mib | tonumber) <= (.after.storage_size_mib | tonumber)) and
               (.before | del(.size, .storage_size_mib)) == (.after | del(.size, .storage_size_mib)) and
               (.before.size != .after.size or .before.storage_size_mib != .after.storage_size_mib)
