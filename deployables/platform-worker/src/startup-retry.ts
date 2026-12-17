@@ -29,6 +29,16 @@ export async function runStartupRetry<T>(options: StartupRetryOptions<T>): Promi
     try {
       return await options.run();
     } catch (error) {
+      const nonRetryableReason = nonRetryableStartupReason(error);
+      if (nonRetryableReason !== undefined) {
+        options.logger?.error?.("Worker startup operation refused; retry is not safe.", {
+          type: "platform-worker.startup_retry.refused",
+          reason: nonRetryableReason,
+          operationName: options.operationName,
+          attempt,
+        });
+        throw error;
+      }
       const elapsedMs = Math.max(0, now() - startedAtMs);
       const remainingMs = retryBudgetMs - elapsedMs;
 
@@ -57,6 +67,22 @@ export async function runStartupRetry<T>(options: StartupRetryOptions<T>): Promi
       await sleep(delayMs);
     }
   }
+}
+
+function nonRetryableStartupReason(error: unknown): string | undefined {
+  if (error && typeof error === "object") {
+    const code = (error as { code?: unknown }).code;
+    if (code === "25006") {
+      return "postgresql-read-only-transaction";
+    }
+
+    const cause = (error as { cause?: unknown }).cause;
+    if (cause !== undefined) {
+      return nonRetryableStartupReason(cause);
+    }
+  }
+
+  return undefined;
 }
 
 function positiveInteger(value: number | undefined, fallback: number): number {
