@@ -11229,3 +11229,83 @@ impl Listing {
         }
     }
 }
+
+/// The seller's proceeds turnaround (`GET /api/inventory/turnaround`, Inventory's
+/// `TurnaroundSummary`). Money is integer cents as text; Inventory attributes it, the page only
+/// shows it.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Turnaround {
+    pub currencies: Vec<TurnaroundCurrency>,
+    pub sales_without_price: u64,
+    pub lots_without_cost: u64,
+}
+
+/// One currency's attribution (`TurnaroundReport`).
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TurnaroundCurrency {
+    pub currency_code: String,
+    pub waiting_cents: String,
+    pub in_lots_unpublished_cents: String,
+    pub published_cents: String,
+    pub untimed_cents: String,
+    pub sales: TurnaroundSales,
+    pub lots: TurnaroundLots,
+    pub publication: TurnaroundPublication,
+    pub hops: TurnaroundHops,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TurnaroundSales {
+    pub total: u64,
+    pub with_amount: u64,
+    pub timed: u64,
+    pub fees_known: u64,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TurnaroundLots {
+    pub total: u64,
+    pub usable: u64,
+    pub seller_supplied: u64,
+    pub import_supplied: u64,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TurnaroundPublication {
+    pub funded_lots: u64,
+    pub published_lots: u64,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TurnaroundHops {
+    pub sale_to_receipt: TurnaroundHop,
+    pub receipt_to_publication: TurnaroundHop,
+    pub sale_to_publication: TurnaroundHop,
+}
+
+/// A hop's cents-weighted median; `None` only when no attributed cents cover it.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TurnaroundHop {
+    pub median_days: Option<f64>,
+    pub observations: u64,
+}
+
+const TURNAROUND: &str = "/api/inventory/turnaround";
+
+/// The proceeds turnaround read.
+pub trait TurnaroundCalls {
+    async fn turnaround(&self) -> Result<Turnaround, ApiError>;
+}
+
+impl TurnaroundCalls for Caller<'_> {
+    async fn turnaround(&self) -> Result<Turnaround, ApiError> {
+        self.read(TURNAROUND, INVENTORY).await
+    }
+}

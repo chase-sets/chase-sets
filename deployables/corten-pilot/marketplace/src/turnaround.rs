@@ -1,9 +1,10 @@
 //! Seller-facing proceeds turnaround (`/account/desk/turnaround`).
 //!
-//! The composed seller report is not available yet. In particular, settlement wallet rows are
-//! not channel sale proceeds for the sellers this report targets. The page therefore exposes the
-//! existing quantity proxy and an explicit unknown for cash-to-publication timing rather than
-//! presenting an unrelated wallet balance as turnaround evidence.
+//! Inventory attributes each channel sale's proceeds, first in, first out and in integer cents, to
+//! replacement stock bought after it and to the listing that stock reached
+//! (`GET /api/inventory/turnaround`). The page shows that report and, separately and labelled as
+//! such, Pricing's existing quantity estimate. It never treats Settlement wallet balances as
+//! channel sale proceeds.
 
 use corten::{
     extract::State,
@@ -12,29 +13,40 @@ use corten::{
 };
 
 use crate::{
-    api::{PricingHealth, PricingHealthCalls as _},
+    api::{PricingHealth, PricingHealthCalls as _, Turnaround, TurnaroundCalls as _},
     app::Shared,
     auth::{DeskSeller, Viewer},
     text::TurnaroundMsg,
     views::{self, Layout},
 };
 
-/// What the page can show. Pricing is best effort; the cash report is deliberately explicit
-/// about its unavailable source until the platform API composes channel sales, receipt lots and
-/// listing publication facts in one seller-scoped read.
+/// What the page can show. Each read is independent: one failing leaves the other on the page.
+/// The report is Inventory's, so a role without `inventory.view` is told so instead of reading it.
 pub struct TurnaroundScreen {
+    /// `None` when the read failed or was not made (`report_hidden`).
+    pub report: Option<Turnaround>,
+    pub report_hidden: bool,
     pub pricing: Option<PricingHealth>,
     pub pricing_error: bool,
 }
 
 async fn render(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap, status: StatusCode) -> HtmlResult {
     let caller = config.platform.caller(headers, config.proto, None);
-    let pricing = caller.pricing_health(None).await;
-    let pricing_error = pricing.is_err();
+    let report_hidden = !viewer.actor.can(crate::app::VIEW);
+    let report = async { if report_hidden { None } else { Some(caller.turnaround().await) } };
+    let (report, pricing) = tokio::join!(report, caller.pricing_health(None));
+    if let Some(Err(error)) = &report {
+        tracing::warn!("proceeds turnaround read failed: {error}");
+    }
     if let Err(error) = &pricing {
         tracing::warn!("turnaround quantity proxy read failed: {error}");
     }
-    let screen = TurnaroundScreen { pricing: pricing.ok(), pricing_error };
+    let screen = TurnaroundScreen {
+        report: report.and_then(Result::ok),
+        report_hidden,
+        pricing_error: pricing.is_err(),
+        pricing: pricing.ok(),
+    };
     let t: TurnaroundMsg = req.t();
     req.page_with_status(
         status,
@@ -47,7 +59,7 @@ async fn render(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap
 }
 
 /// The read-only proceeds turnaround page. It works without JavaScript and never calls a
-/// provider or treats Settlement wallet balances as channel-sale proceeds.
+/// provider.
 pub(crate) async fn page(
     req: Req,
     Caller(DeskSeller(viewer)): Caller<DeskSeller>,

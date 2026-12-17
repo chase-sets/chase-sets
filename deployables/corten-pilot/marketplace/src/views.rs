@@ -335,7 +335,7 @@ pub const SELL_CHECKOUT: &[Component] = &[SellCheckoutPage];
 /// The Seller Desk home (`/account/desk`).
 pub const DESK: &[Component] = &[DeskPage];
 
-/// Settlement proceeds attributed by currency (`/account/desk/turnaround`).
+/// Channel sale proceeds turnaround by currency (`/account/desk/turnaround`).
 pub const TURNAROUND: &[Component] = &[TurnaroundPage];
 
 /// The Seller Desk's money page (`/account/desk/money`). A payout's breakdown opens with

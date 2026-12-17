@@ -45,7 +45,7 @@ pub use site::SiteMsg;
 pub use submitted_offers::{SubmittedOffersMsg, submitted_offers_msg};
 pub use support::{SupportMsg, support_msg};
 pub use team::{TeamMsg, team_msg};
-pub use turnaround::TurnaroundMsg;
+pub use turnaround::{TurnaroundMsg, turnaround_msg};
 
 mod sign_in {
     corten::i18n::messages! {

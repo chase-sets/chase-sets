@@ -53,6 +53,8 @@ const REMOVAL_CONSUMERS = [
   ["platform-operations", "reported-content-queue-projection", 1],
   ["discovery", "discovery-market-projection", 3],
   ["discovery", "discovery-product-alert-notification-projection", 2],
+  // An operator removal ends the listing's orderable time for seller proceeds turnaround.
+  ["inventory", "inventory-turnaround-publication-projection", 1],
 ] as const;
 const OFFER_LIFECYCLE_EVENTS = [
   "marketplace.offer.paused",

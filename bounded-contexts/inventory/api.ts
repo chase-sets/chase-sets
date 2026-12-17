@@ -11,6 +11,7 @@ import { inventoryStorageLocationRoutes } from "./features/storage-locations/api
 import { inventoryRecoveredItemRoutes } from "./features/recovered-items/api/route";
 import { inventoryChannelStockAllocationRoutes } from "./features/channel-allocations/api/route";
 import { inventoryChannelSkuLinkRoutes } from "./features/channel-sku-links/api/route";
+import { inventoryTurnaroundRoutes } from "./features/turnaround/api/route";
 import { inventoryMutationReadRoutes } from "./support/runtime-support/mutation-read-route";
 import { inventoryMutationBoundary } from "./support/runtime-support/mutation-boundary";
 
@@ -99,6 +100,7 @@ export function buildInventoryApi(services: InventoryServices) {
   app.route("/restock-decisions", inventoryRestockDecisionRoutes(services.restockDecisions));
   app.route("/recovered-items", inventoryRecoveredItemRoutes(services.recoveredItems));
   app.route("/holds", inventoryHoldRoutes(services.holds));
+  app.route("/turnaround", inventoryTurnaroundRoutes(services.turnaround));
   app.route(
     "/checkout-reservations",
     inventoryCheckoutReservationRoutes(services.holds, services.checkoutReservationAuthority, services.mutations),

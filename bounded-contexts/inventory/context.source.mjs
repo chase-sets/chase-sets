@@ -67,6 +67,7 @@ export const contextManifest = {
     "recovered-items",
     "restock-decisions",
     "storage-locations",
+    "turnaround",
   ],
   allowedSupportDirectories: [
     "catalog-item-support",
@@ -144,6 +145,21 @@ export const contextManifest = {
       eventTypes: ["fulfillment.return-shipment.facility-intake-completed.v1"],
       order: 31,
       projectionHandlerSetNames: ["inventory-fulfillment-recovered-item-workflow"],
+    },
+    {
+      sourceContextName: "marketplace",
+      projectionName: "inventory-turnaround-publication-projection",
+      subscriptionVersion: 1,
+      eventTypes: [
+        "marketplace.listing.created",
+        "marketplace.listing.published",
+        "marketplace.listing.paused",
+        "marketplace.listing.auto-unlisted",
+        "marketplace.listing.operator-unlisted",
+        "marketplace.listing.withdrawn",
+      ],
+      order: 40,
+      projectionHandlerSetNames: ["inventory-turnaround-publication-projection"],
     },
   ],
   projectionGroups: [
@@ -243,6 +259,20 @@ export const contextManifest = {
       resetStrategy: "truncate-owned-tables",
     },
     storageLocations.projectionGroup,
+    {
+      projectionName: "inventory-turnaround-projection",
+      sourceContextNames: ["inventory"],
+      ownedTables: ["inventory_turnaround_items", "inventory_turnaround_sales", "inventory_turnaround_receipt_entries"],
+      requiredDuringBootstrap: false,
+      resetStrategy: "truncate-owned-tables",
+    },
+    {
+      projectionName: "inventory-turnaround-publication-projection",
+      sourceContextNames: ["marketplace"],
+      ownedTables: ["inventory_turnaround_listings", "inventory_turnaround_listing_states"],
+      requiredDuringBootstrap: false,
+      resetStrategy: "truncate-owned-tables",
+    },
   ],
   hostPorts: [
     {
@@ -1084,6 +1114,12 @@ export const contextManifest = {
       expectedConsumers: ["Internal inventory module composition"],
     },
     "storage-locations": storageLocations.directoryIntent,
+    turnaround: {
+      classification: "slice",
+      purpose:
+        "Own the turnaround slice: immutable per-seller sale, receipt-cost and listing-publication facts and the FIFO attribution of sale proceeds to replacement lots and publication.",
+      expectedConsumers: ["Internal Inventory module composition and the seller turnaround screen"],
+    },
     "catalog-item-support": {
       classification: "support",
       purpose: "Provide reusable catalog-item-support assets shared by inventory-owned features and composition seams.",

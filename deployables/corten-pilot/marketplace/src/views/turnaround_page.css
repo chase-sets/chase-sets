@@ -50,6 +50,23 @@
   gap: var(--space-3);
   min-width: 0;
 }
+.headline {
+  margin: 0;
+  max-width: 48rem;
+  font-size: 1.125rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.currency {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.currency-title {
+  margin: 0;
+  font-size: 1rem;
+  line-height: 1.4;
+}
 .banner {
   padding: var(--space-4);
   border: 1px solid var(--color-border);
@@ -74,6 +91,7 @@
 }
 .facts > div {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   gap: var(--space-3);
   border-bottom: 1px solid var(--color-border);
@@ -85,6 +103,8 @@
 .facts dd {
   margin: 0;
   font-weight: 600;
+  text-align: end;
+  overflow-wrap: anywhere;
 }
 .list {
   display: grid;

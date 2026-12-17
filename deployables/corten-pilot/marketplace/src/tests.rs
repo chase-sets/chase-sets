@@ -585,6 +585,9 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             // Sellers whose storage locations (`stock_dark`) or recent imports (`batches_dark`)
             // cannot be read for now.
             "stock_dark" | "batches_dark" => actor(&["inventory.view", "inventory.manage"]),
+            // Sellers whose proceeds turnaround cannot be read for now (`turnaround_dark`) or has
+            // nothing recorded yet (`turnaround_empty`).
+            "turnaround_dark" | "turnaround_empty" => actor(&["inventory.view"]),
             "reader" => actor(&["inventory.view"]),
             // A buyer: any account has a cart, and none of these may see inventory.
             // `stale`'s session ends before its cart write is sent.
@@ -1101,6 +1104,15 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
     }
     if method == Method::GET && session == "batches_dark" && uri.path() == IMPORT_BATCHES {
         return refusal(StatusCode::TOO_MANY_REQUESTS, "rate_limited", "Too many requests.");
+    }
+    if method == Method::GET && uri.path() == TURNAROUND_API {
+        return match session {
+            "turnaround_dark" => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+            "turnaround_empty" => {
+                Json(json!({"accountId":"acc_seller","currencies":[],"salesWithoutPrice":0,"lotsWithoutCost":0})).into_response()
+            }
+            _ => Json(turnaround_report()).into_response(),
+        };
     }
     if uri.path() == "/api/inventory/switching-tools" {
         let run = "72e6989d-631e-4c14-ab10-6711ba21969a";
@@ -20343,6 +20355,40 @@ async fn a_refused_withdrawal_says_why_and_a_lost_answer_is_asked_about() {
 
 const MONEY: &str = "/account/desk/money";
 const TURNAROUND: &str = "/account/desk/turnaround";
+const TURNAROUND_API: &str = "/api/inventory/turnaround";
+
+/// Inventory's attribution for `acc_seller`: USD with every hop observed, EUR with proceeds still
+/// waiting and so no hop covered.
+fn turnaround_report() -> Value {
+    let hop = |days: Option<f64>, observations: u64| json!({"medianDays": days, "observations": observations});
+    json!({
+        "accountId": "acc_seller",
+        "salesWithoutPrice": 1,
+        "lotsWithoutCost": 2,
+        "currencies": [
+            {
+                "currencyCode": "EUR", "waitingCents": "900", "inLotsUnpublishedCents": "0", "publishedCents": "0",
+                "untimedCents": "0",
+                "sales": {"total": 1, "withAmount": 1, "timed": 1, "feesKnown": 1},
+                "lots": {"total": 0, "usable": 0, "sellerSupplied": 0, "importSupplied": 0},
+                "publication": {"fundedLots": 0, "publishedLots": 0},
+                "hops": {"saleToReceipt": hop(None, 0), "receiptToPublication": hop(None, 0), "saleToPublication": hop(None, 0)}
+            },
+            {
+                "currencyCode": "USD", "waitingCents": "4250", "inLotsUnpublishedCents": "1800",
+                "publishedCents": "12575", "untimedCents": "300",
+                "sales": {"total": 9, "withAmount": 8, "timed": 7, "feesKnown": 5},
+                "lots": {"total": 6, "usable": 4, "sellerSupplied": 1, "importSupplied": 3},
+                "publication": {"fundedLots": 4, "publishedLots": 3},
+                "hops": {
+                    "saleToReceipt": hop(Some(3.5), 6),
+                    "receiptToPublication": hop(Some(2.5), 3),
+                    "saleToPublication": hop(Some(6.3), 5)
+                }
+            }
+        ]
+    })
+}
 
 /// Settlement's reads and writes for the money page's sessions (`banker`, `payout_reader`,
 /// `busy_banker`). The wallet holds $26.83 with $106.96 pending; payout setup is ready. Three payouts:
@@ -20808,16 +20854,56 @@ async fn the_money_page_shows_the_wallet_the_payouts_and_what_needs_a_next_step(
 }
 
 #[tokio::test]
-async fn proceeds_turnaround_reports_unknown_cash_facts_and_keeps_quantity_proxy_separate() {
+async fn proceeds_turnaround_leads_with_one_sentence_and_shows_attributed_cents_per_currency() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get(TURNAROUND, Some("seller"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains("Proceeds turnaround"), "{html}");
-    assert!(html.contains("Cash-to-publication timing"));
-    assert!(html.contains("Channel sale proceeds, receipt lots, and listing publication"));
-    assert!(html.contains("Waiting proceeds") && html.contains("In replacement lots") && html.contains("Published money"));
+    // The currency holding the most attributed money leads the one headline sentence.
+    assert!(html.contains("Sales money takes a median of 6.3 days to come back on sale as replacement stock (USD)."), "{html}");
+    for amount in ["$42.50", "$18.00", "$125.75", "$3.00"] {
+        assert!(html.contains(amount), "{amount}: {html}");
+    }
+    assert!(html.contains("Waiting to be reinvested") && html.contains("Back on sale"), "{html}");
+    assert!(html.contains(r#"data-hop="sale-to-receipt">3.5 days median, from 6 matches<"#), "{html}");
+    assert!(html.contains(r#"data-hop="receipt-to-publication">2.5 days median, from 3 matches<"#), "{html}");
+    // Only the currency whose hops no attributed cents cover reads Unknown.
+    assert_eq!(html.matches(r#"data-hop="sale-to-publication">Unknown<"#).count(), 1, "{html}");
+    assert_eq!(html.matches(r#"data-hop="sale-to-receipt">Unknown<"#).count(), 1, "{html}");
+    assert!(html.contains("<details") && html.contains("How this is measured"), "details folded: {html}");
+    assert!(html.contains("5 of 8") && html.contains("proceeds are counted before fees"), "{html}");
+    assert!(html.contains("3 from imports, 1 entered by you as a manual fallback"), "{html}");
+    assert!(html.contains("Sales reported without a price: 1") && html.contains("Stock lots without a known cost: 2"));
+    // The quantity proxy stays, labelled as a separate estimate.
     assert!(html.contains("Existing quantity proxy") && html.contains("not cash turnaround"), "{html}");
-    assert!(!pilot.stand.calls.lock().unwrap().iter().any(|c| c.path == "/api/settlement/wallet/entries"));
+    let calls = pilot.stand.calls.lock().unwrap();
+    assert_eq!(
+        calls.iter().filter(|c| c.path == TURNAROUND_API).count(),
+        1,
+        "{:?}",
+        calls.iter().map(|c| &c.path).collect::<Vec<_>>()
+    );
+    assert!(!calls.iter().any(|c| c.path == "/api/settlement/wallet/entries"));
+}
+
+#[tokio::test]
+async fn proceeds_turnaround_says_when_it_is_unavailable_empty_or_not_for_this_role() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get(TURNAROUND, Some("turnaround_dark"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains("Proceeds turnaround is temporarily unavailable."), "{html}");
+    assert!(!html.contains("Waiting to be reinvested"), "no invented figures: {html}");
+    assert!(html.contains("Existing quantity proxy"), "the proxy stands alone: {html}");
+
+    let (status, _, html) = pilot.send(get(TURNAROUND, Some("turnaround_empty"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains("No priced channel sales or paid stock lots are recorded yet"), "{html}");
+
+    let (status, _, html) = pilot.send(get(TURNAROUND, Some("trader"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains("Your role does not include viewing inventory"), "{html}");
+    let calls = pilot.stand.calls.lock().unwrap();
+    assert_eq!(calls.iter().filter(|c| c.path == TURNAROUND_API).count(), 2, "trader never reads it");
 }
 
 #[tokio::test]

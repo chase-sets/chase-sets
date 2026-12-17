@@ -1,0 +1,182 @@
+import { afterAll, beforeAll, beforeEach, expect, it, describe } from "vitest";
+import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
+import {
+  closeMultiContextTestPools,
+  createMultiContextTestDatabaseUrls,
+  createMultiContextTestPools,
+  ensureMultiContextTestDatabases,
+  resetMultiContextTestSchemas,
+} from "@chase-sets/bounded-context-runtime/test-support";
+import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { buildTransportEvent } from "@chase-sets/event-core/test-support";
+import type { TransportEvent } from "@chase-sets/event-core/transport";
+import { module as inventoryModule } from "../../..";
+import { composeTurnaround } from "../domain/compose";
+import {
+  buildInventoryTurnaroundProjectionHandlers,
+  buildInventoryTurnaroundPublicationHandlers,
+} from "../read-model/projection";
+import { loadTurnaroundFacts } from "../read-model/queries";
+
+const databaseBaseUrl = process.env.TEST_DATABASE_URL;
+if (!databaseBaseUrl && process.env.CI) {
+  throw new Error("TEST_DATABASE_URL is required for database-backed tests in CI.");
+}
+const describeDb = databaseBaseUrl ? describe : describe.skip;
+const contextNames = ["inventory"] as const;
+const OWNED_TABLES = [
+  "inventory_turnaround_items",
+  "inventory_turnaround_sales",
+  "inventory_turnaround_receipt_entries",
+  "inventory_turnaround_listings",
+  "inventory_turnaround_listing_states",
+];
+
+function event(type: string, data: Record<string, unknown>, id: string, streamId: string, at: string): TransportEvent {
+  return buildTransportEvent(type, data, {
+    id,
+    streamId,
+    streamVersion: 1,
+    timing: { occurredAt: at, recordedAt: at },
+  });
+}
+
+function sellerEvents(accountId: string, suffix: string, unitPrice: string): TransportEvent[] {
+  const itemId = `inv_${suffix}`;
+  return [
+    event(
+      "inventory.external-channel-sale.recorded",
+      {
+        eventVersion: 1,
+        accountId,
+        inventoryItemId: `inv_sold_${suffix}`,
+        requestedQuantity: 2,
+        unitPriceAmount: unitPrice,
+        currencyCode: "USD",
+        soldAt: "2026-01-01T00:00:00.000Z",
+      },
+      `evt_sale_${suffix}`,
+      `inventory.external-channel-sale-${suffix}`,
+      "2026-01-01T00:00:00.000Z",
+    ),
+    event(
+      "inventory.item.created",
+      {
+        itemId,
+        accountId,
+        catalogItemId: "cat_1",
+        productId: "cat_1::",
+        totalQuantity: 1,
+        acquisitionCostAmount: "6.00",
+        acquisitionOccurrence: { kind: "occurred", occurredAt: "2026-01-03T00:00:00.000Z", source: "seller-supplied" },
+        receipt: { quantity: 1, status: "actual", currencyCode: "USD", totalCents: "600", allocation: [] },
+      },
+      `evt_receipt_${suffix}`,
+      `inventory.item-${itemId}`,
+      "2026-01-03T00:00:00.000Z",
+    ),
+    event(
+      "inventory.receipt.cost-corrected",
+      {
+        itemId,
+        receiptId: `evt_receipt_${suffix}`,
+        correctsEntryId: `evt_receipt_${suffix}`,
+        reason: "invoice",
+        receipt: { quantity: 1, status: "actual", currencyCode: "USD", totalCents: "700", allocation: [] },
+      },
+      `evt_fix_${suffix}`,
+      `inventory.receipt-cost-${itemId}`,
+      "2026-01-04T00:00:00.000Z",
+    ),
+  ];
+}
+
+function publicationEvents(accountId: string, suffix: string): TransportEvent[] {
+  const streamId = `marketplace.listing-lst_${suffix}`;
+  return [
+    buildTransportEvent(
+      "marketplace.listing.created",
+      { listingId: `lst_${suffix}`, accountId, inventoryItemId: `inv_${suffix}` },
+      { id: `evt_listing_${suffix}`, streamId, streamVersion: 1 },
+    ),
+    buildTransportEvent(
+      "marketplace.listing.published",
+      { listingId: `lst_${suffix}`, sellerAccountId: accountId, publishedAt: "2026-01-05T00:00:00.000Z" },
+      { id: `evt_published_${suffix}`, streamId, streamVersion: 2 },
+    ),
+  ];
+}
+
+describeDb("Inventory turnaround facts", () => {
+  let pools: Readonly<Record<"inventory", PgTransactionalPool>>;
+  let pool: PgTransactionalPool;
+
+  beforeAll(async () => {
+    const urls = createMultiContextTestDatabaseUrls(databaseBaseUrl!, contextNames, "inventory_turnaround");
+    await ensureMultiContextTestDatabases(databaseBaseUrl!, urls);
+    pools = createMultiContextTestPools(urls);
+    pool = pools.inventory;
+  });
+
+  beforeEach(async () => {
+    await resetMultiContextTestSchemas(pools);
+    await bootstrapContextDatabase(inventoryModule, pool);
+  });
+
+  afterAll(async () => {
+    await closeMultiContextTestPools(pools);
+  });
+
+  async function project(events: readonly TransportEvent[]): Promise<void> {
+    const own = buildInventoryTurnaroundProjectionHandlers(pool);
+    const marketplace = buildInventoryTurnaroundPublicationHandlers(pool);
+    for (const fact of events) await (own[fact.type] ?? marketplace[fact.type])!(fact);
+  }
+
+  const all = [
+    ...sellerEvents("acc_a", "a", "5.00"),
+    ...sellerEvents("acc_b", "b", "90.00"),
+    ...publicationEvents("acc_a", "a"),
+  ];
+
+  it("persists facts that attribute the seller's corrected receipt and publication", async () => {
+    await project(all);
+    const summary = composeTurnaround("acc_a", await loadTurnaroundFacts(pool, "acc_a"));
+    expect(summary.currencies).toEqual([
+      expect.objectContaining({
+        currencyCode: "USD",
+        waitingCents: "300",
+        publishedCents: "700",
+        inLotsUnpublishedCents: "0",
+        hops: {
+          saleToReceipt: { medianDays: 2, observations: 1 },
+          receiptToPublication: { medianDays: 2, observations: 1 },
+          saleToPublication: { medianDays: 4, observations: 1 },
+        },
+      }),
+    ]);
+  });
+
+  it("isolates sellers at the read model (red control: the other seller's facts exist)", async () => {
+    await project(all);
+    const facts = await loadTurnaroundFacts(pool, "acc_a");
+    expect(facts.sales.map((sale) => sale.eventId)).toEqual(["evt_sale_a"]);
+    expect(facts.receiptEntries.every((entry) => entry.accountId === "acc_a")).toBe(true);
+    const other = composeTurnaround("acc_b", await loadTurnaroundFacts(pool, "acc_b"));
+    expect(other.currencies[0]).toMatchObject({ waitingCents: "17300", inLotsUnpublishedCents: "700" });
+  });
+
+  it("replays and rebuilds to identical rows and the same report", async () => {
+    await project(all);
+    const snapshot = async () =>
+      Promise.all(OWNED_TABLES.map(async (table) => (await pool.query(`SELECT * FROM ${table} ORDER BY 1`)).rows));
+    const first = await snapshot();
+    const report = composeTurnaround("acc_a", await loadTurnaroundFacts(pool, "acc_a"));
+    await project(all);
+    expect(await snapshot()).toEqual(first);
+    await pool.query(`TRUNCATE ${OWNED_TABLES.join(", ")}`);
+    await project([...all].reverse());
+    expect(await snapshot()).toEqual(first);
+    expect(composeTurnaround("acc_a", await loadTurnaroundFacts(pool, "acc_a"))).toEqual(report);
+  });
+});
