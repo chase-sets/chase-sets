@@ -340,7 +340,7 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
       {
         name: "reconciles all required aggregates for a clean scenario-seed-only module seed",
         referenceDurationMs: 11690,
-        identity: "c749fe673131aada",
+        identity: "171a60b463165ad5",
       },
       {
         name: "does not re-author unchanged Product Measures facts on scenario-seed repeat",
