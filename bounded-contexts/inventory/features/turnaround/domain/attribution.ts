@@ -4,12 +4,18 @@ export type TurnaroundSale = Readonly<{
   sellerAccountId: string;
   currencyCode: string;
   proceedsCents: string | null;
-  /** False when the channel sent no fee, so the proceeds are gross. */
-  feeKnown: boolean;
+  /**
+   * `netted`: the channel fee was subtracted. `not-reported`: the channel sent no fee.
+   * `not-allocated`: one fee came for the whole line but Inventory refused some of its units, so
+   * the fee could not be split. Proceeds are before fees unless netted.
+   */
+  fee: TurnaroundSaleFee;
   /** Sold units Inventory refused as oversold; they never left stock and carry no proceeds. */
   refusedUnits: number;
   occurredAt: string | null;
 }>;
+
+export type TurnaroundSaleFee = "netted" | "not-reported" | "not-allocated";
 
 /** One receipt lot at its current (latest corrected) cost. Only actual paid cents can be funded. */
 export type TurnaroundLot = Readonly<{
@@ -41,7 +47,16 @@ export type TurnaroundReport = Readonly<{
   publishedCents: string;
   /** Proceeds from sales without a sale time; they cannot be ordered against purchases. */
   untimedCents: string;
-  sales: Readonly<{ total: number; withAmount: number; timed: number; feesKnown: number; refusedUnits: number }>;
+  /** Fee counts cover priced sales only: `feesKnown + feesNotReported + feesNotAllocated = withAmount`. */
+  sales: Readonly<{
+    total: number;
+    withAmount: number;
+    timed: number;
+    feesKnown: number;
+    feesNotReported: number;
+    feesNotAllocated: number;
+    refusedUnits: number;
+  }>;
   lots: Readonly<{ total: number; usable: number; sellerSupplied: number; importSupplied: number }>;
   publication: Readonly<{ fundedLots: number; publishedLots: number }>;
   hops: Readonly<{
@@ -162,7 +177,9 @@ export function attributeTurnaround(
       total: scopedSales.length,
       withAmount: withAmount.length,
       timed: timedSales.length,
-      feesKnown: withAmount.filter((sale) => sale.feeKnown).length,
+      feesKnown: withAmount.filter((sale) => sale.fee === "netted").length,
+      feesNotReported: withAmount.filter((sale) => sale.fee === "not-reported").length,
+      feesNotAllocated: withAmount.filter((sale) => sale.fee === "not-allocated").length,
       refusedUnits: scopedSales.reduce((sum, sale) => sum + sale.refusedUnits, 0),
     },
     lots: {

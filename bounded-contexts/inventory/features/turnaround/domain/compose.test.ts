@@ -60,7 +60,7 @@ describe("compose turnaround", () => {
       currencyCode: "USD",
       waitingCents: "275",
       publishedCents: "600",
-      sales: { feesKnown: 1 },
+      sales: { feesKnown: 1, feesNotReported: 0, feesNotAllocated: 0 },
       hops: { receiptToPublication: { medianDays: 1 + 1 / 24 } },
     });
   });
@@ -186,6 +186,23 @@ describe("compose turnaround", () => {
     expect(summary.lotsNotAttributable).toBe(1);
   });
 
+  it("tells a fee the channel never reported apart from one that could not be split", () => {
+    const summary = composeTurnaround("acc_a", {
+      ...facts,
+      sales: [
+        saleFact({ eventId: "evt_netted", feeCents: "100" }),
+        saleFact({ eventId: "evt_missing" }),
+        saleFact({ eventId: "evt_split", appliedQuantity: 1, refusedQuantity: 1, feeCents: "100" }),
+      ],
+    });
+    expect(summary.currencies[0]?.sales).toMatchObject({
+      withAmount: 3,
+      feesKnown: 1,
+      feesNotReported: 1,
+      feesNotAllocated: 1,
+    });
+  });
+
   it("prices only applied units and keeps a partly refused line's fee unknown", () => {
     const summary = composeTurnaround("acc_a", {
       ...facts,
@@ -196,7 +213,7 @@ describe("compose turnaround", () => {
     expect(summary.currencies[0]).toMatchObject({
       waitingCents: "400",
       publishedCents: "600",
-      sales: { total: 1, withAmount: 1, feesKnown: 0, refusedUnits: 1 },
+      sales: { total: 1, withAmount: 1, feesKnown: 0, feesNotReported: 0, feesNotAllocated: 1, refusedUnits: 1 },
     });
   });
 });

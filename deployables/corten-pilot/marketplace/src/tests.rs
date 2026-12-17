@@ -585,9 +585,11 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             // Sellers whose storage locations (`stock_dark`) or recent imports (`batches_dark`)
             // cannot be read for now.
             "stock_dark" | "batches_dark" => actor(&["inventory.view", "inventory.manage"]),
-            // Sellers whose proceeds turnaround cannot be read for now (`turnaround_dark`) or has
-            // nothing recorded yet (`turnaround_empty`).
-            "turnaround_dark" | "turnaround_empty" => actor(&["inventory.view"]),
+            // Sellers whose proceeds turnaround cannot be read for now (`turnaround_dark`), has
+            // nothing recorded yet (`turnaround_empty`), had every channel fee netted
+            // (`turnaround_net`), or has a fee Inventory could not split across refused units
+            // (`turnaround_unsplit`).
+            "turnaround_dark" | "turnaround_empty" | "turnaround_net" | "turnaround_unsplit" => actor(&["inventory.view"]),
             "reader" => actor(&["inventory.view"]),
             // A buyer: any account has a cart, and none of these may see inventory.
             // `stale`'s session ends before its cart write is sent.
@@ -1112,6 +1114,8 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
                 Json(json!({"accountId":"acc_seller","currencies":[],"salesWithoutPrice":0,"lotsNotAttributable":0}))
                     .into_response()
             }
+            "turnaround_net" => Json(turnaround_fees(8, 0, 0, true)).into_response(),
+            "turnaround_unsplit" => Json(turnaround_fees(7, 0, 1, false)).into_response(),
             _ => Json(turnaround_report()).into_response(),
         };
     }
@@ -20370,7 +20374,7 @@ fn turnaround_report() -> Value {
             {
                 "currencyCode": "EUR", "waitingCents": "900", "inLotsUnpublishedCents": "0", "publishedCents": "0",
                 "untimedCents": "0",
-                "sales": {"total": 1, "withAmount": 1, "timed": 1, "feesKnown": 1},
+                "sales": {"total": 1, "withAmount": 1, "timed": 1, "feesKnown": 1, "feesNotReported": 0, "feesNotAllocated": 0},
                 "lots": {"total": 0, "usable": 0, "sellerSupplied": 0, "importSupplied": 0},
                 "publication": {"fundedLots": 0, "publishedLots": 0},
                 "hops": {"saleToReceipt": hop(None, 0), "receiptToPublication": hop(None, 0), "saleToPublication": hop(None, 0)}
@@ -20378,7 +20382,10 @@ fn turnaround_report() -> Value {
             {
                 "currencyCode": "USD", "waitingCents": "4250", "inLotsUnpublishedCents": "1800",
                 "publishedCents": "12575", "untimedCents": "300",
-                "sales": {"total": 9, "withAmount": 8, "timed": 7, "feesKnown": 5, "refusedUnits": 2},
+                "sales": {
+                    "total": 9, "withAmount": 8, "timed": 7, "feesKnown": 5, "feesNotReported": 3, "feesNotAllocated": 0,
+                    "refusedUnits": 2
+                },
                 "lots": {"total": 6, "usable": 4, "sellerSupplied": 1, "importSupplied": 3},
                 "publication": {"fundedLots": 4, "publishedLots": 3},
                 "hops": {
@@ -20389,6 +20396,21 @@ fn turnaround_report() -> Value {
             }
         ]
     })
+}
+
+/// The same report with USD's fee counts replaced (netted, not reported, not split) and, unless
+/// `sale_to_listing_known`, no attributed cents covering the sale-to-listing hop.
+fn turnaround_fees(known: u64, not_reported: u64, not_allocated: u64, sale_to_listing_known: bool) -> Value {
+    let mut report = turnaround_report();
+    let usd = &mut report["currencies"][1];
+    usd["sales"]["withAmount"] = json!(known + not_reported + not_allocated);
+    usd["sales"]["feesKnown"] = json!(known);
+    usd["sales"]["feesNotReported"] = json!(not_reported);
+    usd["sales"]["feesNotAllocated"] = json!(not_allocated);
+    if !sale_to_listing_known {
+        usd["hops"]["saleToPublication"] = json!({"medianDays": null, "observations": 0});
+    }
+    report
 }
 
 /// Settlement's reads and writes for the money page's sessions (`banker`, `payout_reader`,
@@ -20860,8 +20882,14 @@ async fn proceeds_turnaround_leads_with_one_sentence_and_shows_attributed_cents_
     let (status, _, html) = pilot.send(get(TURNAROUND, Some("seller"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains("Proceeds turnaround"), "{html}");
-    // The currency holding the most attributed money leads the one headline sentence.
-    assert!(html.contains("Sales money takes a median of 6.3 days to come back on sale as replacement stock (USD)."), "{html}");
+    // The currency holding the most attributed money leads the one headline sentence, and says it
+    // is before some channel fees because three USD sales came without one.
+    assert!(
+        html.contains(
+            "Sales money, counted before some channel fees, takes a median of 6.3 days to come back on sale as replacement stock (USD)."
+        ),
+        "{html}"
+    );
     for amount in ["$42.50", "$18.00", "$125.75", "$3.00"] {
         assert!(html.contains(amount), "{amount}: {html}");
     }
@@ -20872,7 +20900,12 @@ async fn proceeds_turnaround_leads_with_one_sentence_and_shows_attributed_cents_
     assert_eq!(html.matches(r#"data-hop="sale-to-publication">Unknown<"#).count(), 1, "{html}");
     assert_eq!(html.matches(r#"data-hop="sale-to-receipt">Unknown<"#).count(), 1, "{html}");
     assert!(html.contains("<details") && html.contains("How this is measured"), "details folded: {html}");
-    assert!(html.contains("5 of 8") && html.contains("proceeds are counted before fees"), "{html}");
+    assert!(html.contains("5 of 8"), "{html}");
+    assert!(
+        html.contains("3 sales came with no channel fee, so their proceeds are counted before fees."),
+        "the missing fees are counted in the details: {html}"
+    );
+    assert!(!html.contains(r#"data-turnaround="fees-not-allocated""#), "no fee went unsplit: {html}");
     assert!(html.contains("3 from imports, 1 entered by you as a manual fallback"), "{html}");
     assert!(html.contains("Sales reported without a price: 1"), "{html}");
     assert!(
@@ -20894,6 +20927,38 @@ async fn proceeds_turnaround_leads_with_one_sentence_and_shows_attributed_cents_
         calls.iter().map(|c| &c.path).collect::<Vec<_>>()
     );
     assert!(!calls.iter().any(|c| c.path == "/api/settlement/wallet/entries"));
+}
+
+#[tokio::test]
+async fn proceeds_turnaround_with_every_fee_netted_reads_as_net_without_a_fee_note() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get(TURNAROUND, Some("turnaround_net"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains("Sales money takes a median of 6.3 days to come back on sale as replacement stock (USD)."), "{html}");
+    assert!(!html.contains("before some channel fees"), "{html}");
+    assert!(!html.contains("data-turnaround=\"fees-not"), "no fee note when every fee was netted: {html}");
+    assert!(html.contains("8 of 8"), "{html}");
+}
+
+#[tokio::test]
+async fn proceeds_turnaround_says_when_a_whole_order_fee_could_not_be_split() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get(TURNAROUND, Some("turnaround_unsplit"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    // No hop to report yet, so the headline names the waiting money, still flagged as gross.
+    assert!(
+        html.contains("$42.50 of sales money, counted before some channel fees, is waiting to buy replacement stock (USD)."),
+        "{html}"
+    );
+    assert!(
+        html.contains(
+            "1 sale reported one channel fee for the whole order, but some of its units were already out of stock. \
+             The fee could not be split, so its proceeds are counted before fees."
+        ),
+        "{html}"
+    );
+    assert!(!html.contains(r#"data-turnaround="fees-not-reported""#), "every sale reported a fee: {html}");
+    assert!(html.contains("7 of 8"), "{html}");
 }
 
 #[tokio::test]

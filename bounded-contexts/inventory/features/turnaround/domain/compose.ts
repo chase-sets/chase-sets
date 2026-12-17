@@ -1,4 +1,10 @@
-import { attributeTurnaround, type TurnaroundLot, type TurnaroundReport, type TurnaroundSale } from "./attribution";
+import {
+  attributeTurnaround,
+  type TurnaroundLot,
+  type TurnaroundReport,
+  type TurnaroundSale,
+  type TurnaroundSaleFee,
+} from "./attribution";
 import type { TurnaroundListingStateFact, TurnaroundReceiptEntryFact, TurnaroundSaleFact } from "./facts";
 import { firstPublicationAtOrAfter } from "./publication";
 
@@ -89,14 +95,15 @@ export function composeTurnaround(accountId: string, facts: TurnaroundFacts): Tu
     }
     // A channel fee is reported for the whole line; when Inventory refused some units it cannot
     // be split honestly, so those proceeds stay gross and the fee counts as unknown.
-    const feeKnown = sale.feeCents !== null && sale.refusedQuantity === 0;
-    const fee = feeKnown ? BigInt(sale.feeCents!) : 0n;
+    const fee: TurnaroundSaleFee =
+      sale.feeCents === null ? "not-reported" : sale.refusedQuantity === 0 ? "netted" : "not-allocated";
+    const feeCents = fee === "netted" ? BigInt(sale.feeCents!) : 0n;
     sales.push({
       saleId: sale.eventId,
       sellerAccountId: accountId,
       currencyCode: sale.currencyCode,
-      proceedsCents: (BigInt(sale.grossCents) - fee).toString(),
-      feeKnown,
+      proceedsCents: (BigInt(sale.grossCents) - feeCents).toString(),
+      fee,
       refusedUnits: sale.refusedQuantity,
       occurredAt: sale.soldAt,
     });

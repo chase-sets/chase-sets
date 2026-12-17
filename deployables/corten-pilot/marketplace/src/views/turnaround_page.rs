@@ -65,16 +65,22 @@ pub fn headline(t: TurnaroundMsg, currencies: &[TurnaroundCurrency]) -> String {
     else {
         return t.headline_empty().to_owned();
     };
+    // Some proceeds are gross whenever Inventory could not net a fee; the details say which and why.
+    let gross = lead.sales.fees_not_reported + lead.sales.fees_not_allocated > 0;
+    let currency = &lead.currency_code;
     match lead.hops.sale_to_publication.median_days.filter(|d| d.is_finite()) {
-        Some(median) => {
-            t.headline_known(turnaround_msg::HeadlineKnown { days: &days(median), currency: &lead.currency_code }).to_string()
+        Some(median) if gross => {
+            t.headline_known_gross(turnaround_msg::HeadlineKnownGross { days: &days(median), currency }).to_string()
         }
-        None => t
-            .headline_waiting(turnaround_msg::HeadlineWaiting {
-                waiting: &money(t, &lead.waiting_cents, &lead.currency_code),
-                currency: &lead.currency_code,
-            })
-            .to_string(),
+        Some(median) => t.headline_known(turnaround_msg::HeadlineKnown { days: &days(median), currency }).to_string(),
+        None => {
+            let waiting = money(t, &lead.waiting_cents, currency);
+            if gross {
+                t.headline_waiting_gross(turnaround_msg::HeadlineWaitingGross { waiting: &waiting, currency }).to_string()
+            } else {
+                t.headline_waiting(turnaround_msg::HeadlineWaiting { waiting: &waiting, currency }).to_string()
+            }
+        }
     }
 }
 
@@ -199,8 +205,15 @@ pub fn TurnaroundPage<'a>(t: TurnaroundMsg, screen: &'a TurnaroundScreen) -> imp
                                         </div>
                                     }
                                 </dl>
-                                if report.sales.fees_known < report.sales.with_amount {
-                                    <p class={Muted}>{t.fees_note()}</p>
+                                if report.sales.fees_not_reported > 0 {
+                                    <p class={Muted} data-turnaround="fees-not-reported">
+                                        {t.fees_not_reported(report.sales.fees_not_reported)}
+                                    </p>
+                                }
+                                if report.sales.fees_not_allocated > 0 {
+                                    <p class={Muted} data-turnaround="fees-not-allocated">
+                                        {t.fees_not_allocated(report.sales.fees_not_allocated)}
+                                    </p>
                                 }
                             </details>
                         </section>

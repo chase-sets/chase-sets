@@ -11264,6 +11264,10 @@ pub struct TurnaroundSales {
     pub with_amount: u64,
     pub timed: u64,
     pub fees_known: u64,
+    /// Priced sales whose channel sent no fee; their proceeds are before fees.
+    pub fees_not_reported: u64,
+    /// Priced sales with one fee for a partly refused line that could not be split; before fees.
+    pub fees_not_allocated: u64,
     /// Sold units Inventory refused as already out of stock; they carry no proceeds.
     pub refused_units: u64,
 }
