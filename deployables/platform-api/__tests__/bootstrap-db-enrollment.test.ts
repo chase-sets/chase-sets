@@ -681,9 +681,10 @@ const postCaptureOfferConsent = {
 // single-card template without a required rarity. The concurrent and
 // context-owned bootstraps gained Catalog Product Measure reaction assertions; the seed-command case's Measure
 // Profile fixture stopped declaring a product kind as a Physical Flag; the payout-fee console case gained a Wallet
-// Adjustment limits revision through the policy console. The frozen seed identity corpus grew from 290 to 298 when
-// Catalog seeded the Yu-Gi-Oh! blueprints, components and categories (#12757), which also raised the clean
-// scenario-seed Catalog integration aggregate count from 131 to 139.
+// Adjustment limits revision through the policy console. The lost Catalog Item projection rebuild counts one more
+// seeded item event: the representative One Piece Luffy seed gained its card type. The frozen seed identity corpus
+// grew from 290 to 298 when Catalog seeded the Yu-Gi-Oh! blueprints, components and categories (#12757), which also
+// raised the clean scenario-seed Catalog integration aggregate count from 131 to 139.
 const postCaptureCaseIdentities: Readonly<Record<string, string>> = Object.freeze({
   "reconciles all required aggregates for a clean scenario-seed-only module seed": "171a60b463165ad5",
   "reconciles every inspecting scenario-seed context to its frozen identity corpus and active state":
@@ -695,6 +696,7 @@ const postCaptureCaseIdentities: Readonly<Record<string, string>> = Object.freez
     "6d1a3765438bca21",
   "boots with context-owned pools and replays cross-context projections": "a8d0c5cb21c9870d",
   "completes representative commerce seeds, projections, fan-outs and post-state": "82a36472c9bb9213",
+  "rebuilds lost Catalog Item projections from retained streams without appending item events": "d13e8aaa5d473b16",
 });
 const capturedAssignment: Readonly<Record<string, BootstrapDbEnrollmentPartition["executionUnit"]>> = Object.freeze({
   "bootstrap-production-reconciliation.db.test.ts": "test:db:1",
@@ -4219,7 +4221,7 @@ describe("Platform API bootstrap DB enrollment", () => {
       },
       {
         name: "rebuilds lost Catalog Item projections from retained streams without appending item events",
-        identity: "f7c024ac13659525",
+        identity: "d13e8aaa5d473b16",
       },
       {
         name: "NC-4 ignores populated containers when required aggregates have zero events",

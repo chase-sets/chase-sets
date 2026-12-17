@@ -4871,6 +4871,8 @@ describe("change-scope", () => {
     "deployables/corten-pilot/scripts/export.mjs",
     "Dockerfile.corten-marketplace",
     "Dockerfile.corten-public.dockerignore",
+    "Dockerfile.corten-app",
+    "Dockerfile.corten-app.dockerignore",
   ])("deploys a Corten pilot change that ships in a pilot image: %s", (file) => {
     const scope = classifyChanges({ changedFiles: [file], workspaces: [] });
 

@@ -41,7 +41,7 @@ import { createId } from "@chase-sets/primitives/typed-ids";
 import { normalizeAddressSnapshot, type AddressSnapshot } from "@chase-sets/primitives/address-snapshot";
 import type { ProductKey } from "@chase-sets/primitives/catalog-identity";
 import type { AccountId, CatalogItemId, OrderId } from "@chase-sets/primitives/typed-ids";
-import type { ListingEvidenceSnapshot } from "../../../support/request-support/listing-evidence";
+import type { ListingEvidenceSnapshot, ListingPhotoDelivery } from "../../../support/request-support/listing-evidence";
 import {
   addMoneyAmounts,
   applyBasisPointsToMoneyAmount,
@@ -245,6 +245,8 @@ type OrderRuntimeDeps = Readonly<{
   authenticityFeePolicyResolver?: AuthenticityFeePolicyResolver;
   /** Required host capability; see `OrderingServiceOptions`. */
   inventoryCleanupAuthority: OrderingInventoryCleanupAuthorityCapability;
+  /** Where Listing photos are served from now; absent leaves order photo galleries empty. */
+  listingPhotoDelivery?: ListingPhotoDelivery;
 }>;
 
 export type AdmittedOrderingEvidenceWindowSource = Readonly<{
@@ -1514,8 +1516,9 @@ async function getPurchaseWithDeliverySummary(
   db: PgQueryable,
   orderId: string,
   buyerAccountId: string,
+  photoDelivery: ListingPhotoDelivery | undefined,
 ): Promise<(NonNullable<Awaited<ReturnType<typeof getPurchase>>> & Pick<PurchaseDetail, "delivery_summary">) | null> {
-  const purchase = await getPurchase(db, orderId, buyerAccountId);
+  const purchase = await getPurchase(db, orderId, buyerAccountId, photoDelivery);
   if (!purchase) {
     return null;
   }
@@ -2939,10 +2942,11 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
       return { checked: candidates.length, cancelled, progressed, deferred, deferredByReason, failed };
     },
     listPurchases: (params) => listPurchases(deps.db, params),
-    getPurchase: (orderId, buyerAccountId) => getPurchaseWithDeliverySummary(deps.db, orderId, buyerAccountId),
+    getPurchase: (orderId, buyerAccountId) =>
+      getPurchaseWithDeliverySummary(deps.db, orderId, buyerAccountId, deps.listingPhotoDelivery),
     getPurchaseListSummary: (buyerAccountId) => getPurchaseListSummary(deps.db, buyerAccountId),
     listSales: (params) => listSales(deps.db, params),
-    getSale: (orderId, sellerAccountId) => getSale(deps.db, orderId, sellerAccountId),
+    getSale: (orderId, sellerAccountId) => getSale(deps.db, orderId, sellerAccountId, deps.listingPhotoDelivery),
     getSaleListSummary: (sellerAccountId) => getSaleListSummary(deps.db, sellerAccountId),
     getSellerOpenOrderCount: (sellerAccountId) => loadSellerOpenOrderCount(deps.db, sellerAccountId),
     getOrderReviewOpportunity: (orderId, authorAccountId) =>

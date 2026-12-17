@@ -481,8 +481,8 @@ export const publicPresenceEnglishTranslations = {
   "publicPresence.routes.home.meta.description":
     "Join the Chase Sets waitlist to buy and sell trading card singles, graded cards, and sealed products, including booster boxes and collection boxes.",
   "publicPresence.routes.home.meta.gameDescription":
-    "Request early access to Chase Sets for {game}. Our launch lineup includes trading card singles, graded cards, and sealed products.",
-  "publicPresence.routes.home.meta.gameTitle": "{game} Cards and Sealed Products | Chase Sets Early Access",
+    "Add {game} to your early access request. Access is by invitation, and selection will vary by game.",
+  "publicPresence.routes.home.meta.gameTitle": "{game} | Chase Sets Early Access",
   "publicPresence.routes.home.meta.title": "Chase Sets Early Access | Trading Card Marketplace",
   "publicPresence.routes.home.waitlist.failed":
     "We could not request early access. Please check the form and try again.",

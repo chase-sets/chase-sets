@@ -313,6 +313,7 @@ export async function seedOnePieceBlueprints(
           { fieldId: fields.set, required: true },
           { fieldId: fields.rarity, required: false },
           { fieldId: fields["card-variant"], required: false },
+          { fieldId: fields["card-type"], required: false },
           { fieldId: fields["release-year"], required: false },
         ],
       });

@@ -342,6 +342,7 @@ await runPlatformApiStartup(runtimePools, async () => {
       checkoutObservabilityTelemetry,
       waitlistAnalyticsRecorder,
       listingPhotoStorage,
+      listingPhotoDelivery: listingPhotoStorage.publicDelivery,
       returnIntakeEvidenceStorage,
       supportEvidenceAttachmentStorage,
       supportEvidenceCanonicalizer,

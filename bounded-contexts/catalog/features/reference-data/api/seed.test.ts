@@ -266,6 +266,7 @@ describe("reference data seed", () => {
         attributes: expect.objectContaining({
           "set-code": "OP-01",
           "scrydex-set-id": "op-01",
+          "scrydex-one-piece-set-id": "op-01",
           "tcgplayer-set-name": "Romance Dawn",
         }),
         relationships: [
@@ -806,6 +807,7 @@ function createReferenceSeedHarness(input: Readonly<{ existingReferenceTypeKeys?
       "mtgjson-set-code",
       "scryfall-set-code",
       "scrydex-set-id",
+      "scrydex-one-piece-set-id",
       "chapter-number",
       "set-kind",
       "lorcanajson-set-code",

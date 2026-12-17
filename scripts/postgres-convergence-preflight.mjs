@@ -2,6 +2,7 @@
 import { readFileSync } from "node:fs";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 
 const ADDRESS = "digitalocean_database_cluster.postgres[0]";
 const CLUSTER_NAMES = new Map([
@@ -15,7 +16,103 @@ function absentOrEmptyArray(value) {
   return value === undefined || (Array.isArray(value) && value.length === 0);
 }
 
-export function postgresConvergenceReceipt(plan, { environment, major, clusterId }) {
+// The standby receipt covers this reviewed production inventory, not just whatever rows a plan returns.
+export const standbyContexts = [
+  "auth",
+  "authenticity",
+  "catalog",
+  "channels",
+  "checkout",
+  "collections",
+  "commercial-terms",
+  "control",
+  "customer-feedback",
+  "discovery",
+  "fulfillment",
+  "identity",
+  "inventory",
+  "marketplace",
+  "notifications",
+  "ordering",
+  "payments",
+  "platform-operations",
+  "pricing",
+  "public-presence",
+  "settlement",
+  "reputation",
+];
+
+function unknownValue(mask) {
+  if (mask === false) return false;
+  return !mask || typeof mask !== "object" || Object.values(mask).some(unknownValue);
+}
+
+function standbyReceipt(plan, { environment, major, clusterId }) {
+  if (
+    environment !== "production" ||
+    major !== "16" ||
+    plan.applyable !== true ||
+    !absentOrEmptyArray(plan.action_invocations) ||
+    plan.resource_changes.length !== standbyContexts.length + 1
+  ) {
+    throw new Error("Expected the reviewed production standby proposal.");
+  }
+  const remaining = new Set(standbyContexts);
+  let primary = false;
+  for (const row of plan.resource_changes) {
+    const { before, after, actions, after_unknown: mask } = row?.change ?? {};
+    if (
+      row?.mode !== "managed" ||
+      ["module_address", "index_unknown", "previous_address", "deposed"].some((key) => Object.hasOwn(row, key)) ||
+      row.change?.importing != null ||
+      !before ||
+      !after ||
+      unknownValue(mask) ||
+      !Array.isArray(actions) ||
+      actions.length !== 1
+    ) {
+      throw new Error("Unexpected or incomplete standby plan entry.");
+    }
+    if (row.address === ADDRESS) {
+      if (
+        primary ||
+        row.type !== "digitalocean_database_cluster" ||
+        row.name !== "postgres" ||
+        row.index !== 0 ||
+        actions[0] !== "update" ||
+        before.id !== clusterId ||
+        before.name !== CLUSTER_NAMES.get(environment) ||
+        before.engine !== "pg" ||
+        before.version !== major ||
+        before.region !== "nyc3" ||
+        before.size !== "db-s-2vcpu-4gb" ||
+        before.node_count !== 1 ||
+        !isDeepStrictEqual(after, { ...before, node_count: 2 })
+      ) {
+        throw new Error("Expected only an in-place addition of one standby on the verified primary.");
+      }
+      primary = true;
+      continue;
+    }
+    if (
+      row.type !== "digitalocean_database_db" ||
+      row.name !== "contexts" ||
+      !remaining.delete(row.index) ||
+      row.address !== `digitalocean_database_db.contexts[${JSON.stringify(row.index)}]` ||
+      actions[0] !== "no-op" ||
+      before.cluster_id !== clusterId ||
+      !isDeepStrictEqual(before, after)
+    ) {
+      throw new Error("Expected unchanged production context databases on the same primary.");
+    }
+    const token = row.index === "platform-operations" ? "platform_ops" : row.index.replaceAll("-", "_");
+    if (before.name !== `chase_sets_production_${token}`) throw new Error("Unexpected production database identity.");
+  }
+  if (!primary || remaining.size) throw new Error("Incomplete production standby inventory.");
+  return `\n### Production standby proposal\n\n- Verified PostgreSQL 16 primary: in-place update, 1 to 2 nodes only\n- Unchanged context databases: ${standbyContexts.length}\n\nTargeted plan only. No approval, apply or state change.\n`;
+}
+
+export function postgresConvergenceReceipt(plan, { environment, major, clusterId, inspection = "convergence" }) {
   const name = CLUSTER_NAMES.get(environment);
   if (
     !name ||
@@ -37,6 +134,8 @@ export function postgresConvergenceReceipt(plan, { environment, major, clusterId
   ) {
     throw new Error("Terraform plan is invalid, errored, or deferred.");
   }
+  if (inspection === "standby") return standbyReceipt(plan, { environment, major, clusterId });
+  if (inspection !== "convergence") throw new Error("Invalid PostgreSQL inspection.");
   // Moves, imports, actions, and root output writes can make resource no-ops applyable.
   if (plan.applyable !== false) {
     throw new Error("Terraform did not establish that the targeted plan is non-applyable.");
@@ -95,6 +194,7 @@ function main() {
     process.stdout.write(
       postgresConvergenceReceipt(plan, {
         environment: process.env.TARGET_ENVIRONMENT,
+        inspection: process.env.PG_INSPECTION,
         major: process.env.TARGET_MAJOR,
         clusterId: process.env.EXPECTED_CLUSTER_ID,
       }),

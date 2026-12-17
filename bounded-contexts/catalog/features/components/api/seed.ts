@@ -297,6 +297,7 @@ export async function seedOnePieceComponents(
         ["set", true],
         ["rarity", false],
         ["card-variant", false],
+        ["card-type", false],
         ["release-year", false],
       ] as const) {
         await sendSeedCommand(services.components.commandHandler, streamId, {

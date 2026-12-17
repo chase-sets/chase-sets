@@ -20,6 +20,7 @@ import type { BalanceCreditResolver } from "../../features/payments/api/balance-
 import type { CheckoutProcessingFeePolicyResolver } from "../../features/payments/api/checkout-processing-fee-policy-resolver";
 import type { ProviderWebhookTelemetry } from "@chase-sets/http/provider-errors";
 import type { ProviderModeObservation } from "../../features/payments/api/contracts";
+import type { ListingPhotoDelivery } from "../request-support/listing-evidence";
 import {
   createWalletFundingRuntime,
   type WalletFundingEligibilityResolver,
@@ -49,6 +50,8 @@ export type PaymentsServiceOptions = Readonly<{
   notificationOutbox?: NotificationOutbox;
   webhookTelemetry?: ProviderWebhookTelemetry;
   providerModeObservation?: ProviderModeObservation;
+  /** Where Listing photos are served from now, so order photo galleries follow the public photo URL rule. */
+  listingPhotoDelivery?: ListingPhotoDelivery;
 }>;
 
 export type PaymentsServices = Readonly<{
@@ -141,6 +144,7 @@ export function createPaymentsServices(
     resolveCardAuthenticationPolicy: async () => (await policies.resolvePolicy(cardAuthenticationPolicy)).value,
     notificationOutbox,
     webhookTelemetry: options.webhookTelemetry,
+    listingPhotoDelivery: options.listingPhotoDelivery,
   });
 
   return {

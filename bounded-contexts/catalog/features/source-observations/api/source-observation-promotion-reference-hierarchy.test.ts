@@ -8,18 +8,25 @@ import { describe, expect, it, vi } from "vitest";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
 import type { ReferenceRecordId, ReferenceTypeId } from "../../../ids";
 import { createReferenceDataRuntime, type ReferenceDataServices } from "../../reference-data/api/runtime";
-import { lorcanaReferenceRecordSeeds, pokemonExpansionReferenceRecordSeeds } from "../../reference-data/api/seed";
+import {
+  lorcanaReferenceRecordSeeds,
+  onePieceReferenceRecordSeeds,
+  pokemonExpansionReferenceRecordSeeds,
+} from "../../reference-data/api/seed";
 import type { ReferenceRecordCommand, ReferenceTypeCommand } from "../../reference-data/domain/domain";
 import type {
   SourceObservationLorcanaCardPrintNormalized,
+  SourceObservationOnePieceCardPrintNormalized,
   SourceObservationPokemonCardNormalized,
 } from "../domain/domain";
+import scrydexOnePieceCard from "./__fixtures__/scrydex-one-piece-card-print/normal.json";
 import enSets from "./__fixtures__/tcgdex/en-sets.json";
 import jaSets from "./__fixtures__/tcgdex/ja-sets.json";
 import {
   lorcanajsonLorcanaCardReferenceProviderProfile,
   lorcastLorcanaCardReferenceProviderProfile,
   scrydexLorcanaCardPrintProviderProfile,
+  scrydexOnePieceCardPrintProviderProfile,
   tcgdexPokemonTcgProviderProfile,
   type CatalogProviderIntegrationProfile,
 } from "./provider-integration-profiles";
@@ -37,6 +44,7 @@ import {
 } from "./source-observation-promotion-reference-hierarchy";
 import { requireCatalogProviderSourceObservation } from "./promotion/provider-source-observation-normalizer";
 import { scrydexLorcanaCardPrintSourceObservationMappingContract } from "./providers/scrydex/lorcana-executable-mapping-contract";
+import { scrydexOnePieceCardPrintSourceObservationMappingContract } from "./providers/scrydex/one-piece-executable-mapping-contract";
 import {
   ygojsonYugiohSetReferenceProviderProfile,
   ygojsonYugiohSetReferenceSourceObservationMappingContract,
@@ -820,6 +828,11 @@ const englishTcgdexSetIdBySeedKey: Readonly<Record<string, string>> = {
 const surgingSparks = pokemonExpansionReferenceRecordSeeds.find((def) => def.key === "surging-sparks")!;
 const provisionedSurgingSparksDuplicateId = "ref_tcgdex_expansion_sv08" as ReferenceRecordId;
 
+type SeededHarnessObservation =
+  | SourceObservationPokemonCardNormalized
+  | SourceObservationLorcanaCardPrintNormalized
+  | SourceObservationOnePieceCardPrintNormalized;
+
 /**
  * Seeded Reference Records (the Pokemon expansions by default) behind the real
  * Reference Data command handlers, with a projection that follows each command
@@ -906,9 +919,7 @@ function seededExpansionHarness(
         await recordCommand(def.referenceRecordId, { type: "PublishReferenceRecord" });
       }
     },
-    provision: async (
-      normalized: SourceObservationPokemonCardNormalized | SourceObservationLorcanaCardPrintNormalized,
-    ) =>
+    provision: async (normalized: SeededHarnessObservation) =>
       (
         await resolvePromotionReferenceHierarchy({
           deps,
@@ -918,7 +929,7 @@ function seededExpansionHarness(
           context,
         })
       ).targetReferenceRecordId,
-    preview: async (normalized: SourceObservationPokemonCardNormalized | SourceObservationLorcanaCardPrintNormalized) =>
+    preview: async (normalized: SeededHarnessObservation) =>
       (
         await resolvePromotionReferenceHierarchyReadOnly({
           deps,
@@ -1116,6 +1127,53 @@ describe("LorcanaJSON and Lorcast sets resolve to the seeded Lorcana sets (#1266
     });
     await h.recordCommand(keyedId, { type: "PublishReferenceRecord" });
     expect(await h.provision(observation(sets[0]))).toBe(keyedId);
+  });
+});
+
+describe("Scrydex One Piece Romance Dawn resolves to the seeded Romance Dawn (#12713)", () => {
+  const seededRomanceDawn = onePieceReferenceRecordSeeds.find((def) => def.key === "romance-dawn")!.referenceRecordId;
+  const providerSetId = "ref_scrydex_one_piece_set_op_01" as ReferenceRecordId;
+  const observation = () => {
+    const { normalized } = requireCatalogProviderSourceObservation({
+      contract: scrydexOnePieceCardPrintSourceObservationMappingContract,
+      observedAt: "2026-12-16T00:00:00Z",
+      payload: scrydexOnePieceCard as JsonValue,
+    });
+    if (normalized.kind !== "one-piece-card-print") throw new Error("Expected a One Piece card print.");
+    expect(normalized).toMatchObject({ setId: "op-01", setName: "Romance Dawn" });
+    return normalized;
+  };
+
+  it("reuses the seeded Romance Dawn instead of provisioning a Scrydex set beside it", async () => {
+    const h = seededExpansionHarness(onePieceReferenceRecordSeeds, scrydexOnePieceCardPrintProviderProfile);
+    await h.seedExpansions();
+    const seededHistories = await h.seededHistories();
+
+    expect(await h.preview(observation())).toBe(seededRomanceDawn);
+    expect(await h.provision(observation())).toBe(seededRomanceDawn);
+    expect(await h.types(providerSetId)).toEqual([]);
+    expect(await h.seededHistories()).toEqual(seededHistories);
+  });
+
+  it("keeps reusing a Scrydex Romance Dawn an environment already provisioned beside the seed", async () => {
+    const h = seededExpansionHarness(onePieceReferenceRecordSeeds, scrydexOnePieceCardPrintProviderProfile);
+    await h.seedExpansions();
+    await h.recordCommand(providerSetId, {
+      type: "CreateReferenceRecord",
+      referenceRecordId: providerSetId,
+      typeKey: "set",
+      key: "op-01",
+      name: h.text("Romance Dawn"),
+      description: h.text("Romance Dawn One Piece Card Game set."),
+      attributes: { "scrydex-one-piece-set-id": "op-01", "scrydex-one-piece-set-name": "Romance Dawn" },
+    });
+    await h.recordCommand(providerSetId, { type: "PublishReferenceRecord" });
+    const histories = await Promise.all([providerSetId, seededRomanceDawn].map((id) => h.types(id)));
+
+    // A direct key match takes precedence, so the provisioned set stays in use there.
+    expect(await h.preview(observation())).toBe(providerSetId);
+    expect(await h.provision(observation())).toBe(providerSetId);
+    expect(await Promise.all([providerSetId, seededRomanceDawn].map((id) => h.types(id)))).toEqual(histories);
   });
 });
 /**

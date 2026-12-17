@@ -1,4 +1,5 @@
 import type { RealtimeProjectionPatch, RealtimeProjectionPatchChange } from "@chase-sets/platform-runtime/realtime";
+import { listingJsonObject } from "../market-support/listing-json-columns";
 import { pickDiscoveryPublicListingFields } from "../market-support/public-listing";
 
 const DISCOVERY_MARKET_PROJECTION = "discovery-market-projection";
@@ -31,7 +32,8 @@ export function createDiscoveryListingPatch(
   }>,
   summary: unknown,
 ): RealtimeProjectionPatch {
-  const { product_measure_snapshot } = listing;
+  // Older rows can hold the snapshot as JSON text until the schema backfill converts them.
+  const productMeasureSnapshot = listingJsonObject(listing.product_measure_snapshot);
   const publicListing = pickDiscoveryPublicListingFields(listing);
 
   // Structurally real -- the listing itself is live and in stock, independent
@@ -45,8 +47,7 @@ export function createDiscoveryListingPatch(
   const isStructurallyReal =
     listing.status === "active" &&
     (listing.seller_account_status ?? "active") === "active" &&
-    typeof product_measure_snapshot === "object" &&
-    product_measure_snapshot !== null &&
+    productMeasureSnapshot !== null &&
     Number(listing.visible_quantity ?? 0) > 0;
 
   const isPubliclyBuyable =

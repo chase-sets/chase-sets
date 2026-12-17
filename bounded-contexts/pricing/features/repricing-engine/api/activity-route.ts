@@ -5,7 +5,7 @@ import type { PricingApiEnv } from "../../../api";
 import { getAccountRepricingPolicy } from "../../repricing-policies/read-model/queries";
 import { repricingManagementPolicy } from "../domain/management-policy";
 import { getRepricingAttentionSummary, listRepricingActivity, repricingActivityFilters } from "./activity";
-import { withShippingBenefit } from "./shipping-benefit";
+import { withShippingBenefit, withShippingThreshold } from "./shipping-benefit";
 
 export function createRepricingActivityServices({
   db,
@@ -67,7 +67,16 @@ export function createRepricingActivityRoutes(services: ReturnType<typeof create
       after: query.after,
       now: new Date().toISOString(),
     });
-    return c.json({ ...page, rows: page.rows.map((row) => ({ ...row, trace: withShippingBenefit(row.trace) })) });
+    return c.json({
+      ...page,
+      rows: page.rows.map((row) => ({
+        ...row,
+        trace: withShippingBenefit(row.trace),
+        ...(row.shippingThresholdSales
+          ? { shippingThresholdSales: withShippingThreshold(row.shippingThresholdSales) }
+          : {}),
+      })),
+    });
   });
   return app;
 }
