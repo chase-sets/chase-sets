@@ -55,6 +55,7 @@ describe("connector-client-public-surface", () => {
       "createConnectorBackground",
       "buildConnectorManifest",
       "createConnectorOperationCoordinator",
+      "measureStagedExportOnce",
       "stagedImportMembershipDigest",
       "StagedImportSend",
       "StagedImportPreparation",

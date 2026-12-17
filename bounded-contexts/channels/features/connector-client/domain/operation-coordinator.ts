@@ -174,7 +174,10 @@ export function createConnectorOperationCoordinator(transport: Ports) {
     if (!pass) signInPasses.set(input, (pass = signIn.begin(input.connectionId, input.pairing)));
     return pass;
   };
-  const serverAuthority = createServerAuthorityFence({ now: () => (ports.clock.monotonic ?? ports.clock.now)() });
+  const serverAuthority = createServerAuthorityFence({
+    now: () => ports.clock.now(),
+    ...(ports.clock.monotonic ? { monotonic: () => ports.clock.monotonic!() } : {}),
+  });
   const journal = createOperationJournal(ports.indexedDB, ports.keyRange);
   const epoch = crypto.randomUUID();
   const executors = new Map<string, ConnectorExecutor>();
@@ -1337,17 +1340,28 @@ export function createConnectorOperationCoordinator(transport: Ports) {
               (marketEvidence === "required" &&
                 response.headers.get("X-Channel-Market-Evidence-Access") === "required");
           const workHeader = response.headers.get("X-Channel-History");
+          const skuHeader = response.headers.get("X-Channel-Sku-Reads");
           const marketHeader = response.headers.get("X-Channel-Market-Evidence");
           // Issued read work, or an explicit active answer, confirms the connection as of when the
           // claim was sent: a reply that took long to arrive is only as fresh as its request.
-          if (workHeader || marketHeader || response.headers.get("X-Channel-Connection-State") === "active")
-            serverAuthority.confirmed(input.connectionId, claimStarted.monotonic ?? claimStarted.wall);
-          // Each history and market read confirms with the server again before it asks for a budget
-          // slot once the confirmation is getting old, so heartbeat time is never charged to provider
-          // spacing. In the slot only local checks run, then the read. A refusal stops every remaining
-          // history and market read and the answer. SKU reads are not fenced yet: they check only local
-          // access and their claim's deadline (issue 12693).
+          if (
+            workHeader ||
+            skuHeader ||
+            marketHeader ||
+            response.headers.get("X-Channel-Connection-State") === "active"
+          )
+            serverAuthority.confirmed(input.connectionId, claimStarted);
+          // Each provider read confirms with the server again before it asks for a budget slot once
+          // the confirmation is getting old, so heartbeat time is never charged to provider spacing.
+          // In the slot only local checks run, then the read; the transport checks the confirmation's
+          // freshness once more after its own waits (ownership, permission), directly before fetch, and
+          // a stale one sends nothing and confirms again. A refusal stops every remaining read and the
+          // answer.
           let serverRefused = false;
+          const lastly = (fresh: () => Promise<void>) => async () => {
+            await fresh();
+            return true;
+          };
           const authorized = <T>(slot: (fresh: () => Promise<void>) => Promise<T>) => {
             const read = serverAuthority.run(input.connectionId, () => serverActive(input), slot);
             return read.catch((error: unknown) => {
@@ -1374,11 +1388,14 @@ export function createConnectorOperationCoordinator(transport: Ports) {
                         "history",
                         endpoint,
                         req.signal,
+                        // Built afresh for each attempt: a stale confirmation can refuse an attempt
+                        // after its request was built, and a search's body can be read only once.
                         (send) =>
                           send(
-                            new Request(req, {
+                            new Request(req.clone(), {
                               signal: AbortSignal.any([req.signal, AbortSignal.timeout(10_000)]),
                             }),
+                            { beforeSend: lastly(fresh) },
                           ),
                         // After any heartbeat, directly before the send.
                         async () => {
@@ -1411,12 +1428,13 @@ export function createConnectorOperationCoordinator(transport: Ports) {
                   AbortSignal.timeout(10_000),
                 );
                 if (admitted.status === 401) return { outcome: "invalid-credential" };
+                // Refused authorization ends this claim's remaining reads and answers, as an invalid credential does.
+                if (admitted.status === 403) return { outcome: "authorization-refused" };
               }
             } catch {
               /* A bad history header or lost reply must not suppress an inventory hold. The lease expires on the server. */
             }
           }
-          const skuHeader = response.headers.get("X-Channel-Sku-Reads");
           if (skuReads === "granted" && skuHeader && time) {
             try {
               const claim = parseSkuReadClaim(JSON.parse(skuHeader));
@@ -1426,24 +1444,31 @@ export function createConnectorOperationCoordinator(transport: Ports) {
               const { results, retryAfterSeconds } = await readSkus(claim, {
                 // The connection's shared provider budget spaces this read from every other TCGplayer
                 // read and holds it through a cooldown, and only the product host's public detail may be sent
-                // (like a staged import's declared origin). The slot's guard runs after every wait,
-                // directly before the send; the transport asks `inTime` once more after its own
-                // permission check, directly before fetch.
+                // (like a staged import's declared origin). Like every provider read, it confirms with the
+                // server first when the confirmation is getting old. The slot's guard runs after every
+                // wait, directly before the send, ending with the confirmation's freshness; the transport
+                // asks `inTime` once more after its own permission check, directly before fetch.
                 send: (build, inTime, signal) =>
-                  budget.run(
-                    input.connectionId,
-                    "skus",
-                    "product",
-                    signal,
-                    (request) => request(admittedSkuRead(build()), { beforeSend: inTime }),
-                    async () => {
-                      if (
-                        (await authority(input)) !== "paired-idle" ||
-                        (await ports.skuAccess?.()) !== "granted" ||
-                        !inTime()
-                      )
-                        throw new OperationProtocolError("stale-fence");
-                    },
+                  authorized((fresh) =>
+                    budget.run(
+                      input.connectionId,
+                      "skus",
+                      "product",
+                      signal,
+                      (request) =>
+                        request(admittedSkuRead(build()), {
+                          beforeSend: async () => inTime() && (await lastly(fresh)()),
+                        }),
+                      async () => {
+                        if (
+                          (await authority(input)) !== "paired-idle" ||
+                          (await ports.skuAccess?.()) !== "granted" ||
+                          !inTime()
+                        )
+                          throw new OperationProtocolError("stale-fence");
+                        await fresh();
+                      },
+                    ),
                   ),
                 // All time since the claim was asked for counts against its deadline, so a late reply is not read.
                 now: () => Date.parse(time) + since(claimStarted),
@@ -1456,9 +1481,12 @@ export function createConnectorOperationCoordinator(transport: Ports) {
                     ? 0
                     : Math.max(0, (ports.clock.monotonic?.() ?? received.monotonic) - received.monotonic)),
                 permitted: async () =>
-                  trusted && (await authority(input)) === "paired-idle" && (await ports.skuAccess?.()) === "granted",
+                  !serverRefused &&
+                  trusted &&
+                  (await authority(input)) === "paired-idle" &&
+                  (await ports.skuAccess?.()) === "granted",
               });
-              if ((await authority(input)) === "paired-idle") {
+              if (!serverRefused && (await authority(input)) === "paired-idle") {
                 const admitted = await request(
                   input,
                   "ingest",
@@ -1470,6 +1498,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
                   AbortSignal.timeout(10_000),
                 );
                 if (admitted.status === 401) return { outcome: "invalid-credential" };
+                if (admitted.status === 403) return { outcome: "authorization-refused" };
               }
             } catch {
               /* Like history: never suppress an inventory hold. Unanswered SKUs are claimed again after their lease. */
@@ -1494,7 +1523,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
                         "market",
                         endpoint,
                         signal,
-                        (send) => send(build()),
+                        (send) => send(build(), { beforeSend: lastly(fresh) }),
                         async () => {
                           await fence();
                           await fresh();

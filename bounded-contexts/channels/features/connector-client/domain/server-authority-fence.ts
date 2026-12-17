@@ -1,6 +1,6 @@
-// Local connector state says only what the connector last knew. Before each history or market
-// read the fence requires the server to have confirmed this connection active within a short
-// bound. SKU reads do not use it yet (issue 12693). The network check (a heartbeat) runs before the read asks for its request budget
+// Local connector state says only what the connector last knew. Before each TCGplayer read
+// the fence requires the server to have confirmed this connection active within a short
+// bound. The network check (a heartbeat) runs before the read asks for its request budget
 // slot, so the budget never charges its time to provider spacing. Inside the slot, directly
 // before the send, only a local freshness check runs: a confirmation that went stale while
 // the read waited for its slot sends nothing, confirms again and asks for a new slot.
@@ -25,13 +25,16 @@ export class ServerAuthorityStale extends Error {
   }
 }
 
+/** A moment on the wall clock and, when there is one, the monotonic clock. */
+export type ServerAuthorityMark = Readonly<{ wall: number; monotonic?: number | undefined }>;
+
 export type ServerAuthorityFence = Readonly<{
   /**
    * The server confirmed this connection active, for example by issuing read work on a claim.
    * `at` is when the confirming request was started (default now): a reply that took long to
    * arrive is only as fresh as its request.
    */
-  confirmed(connectionId: string, at?: number): void;
+  confirmed(connectionId: string, at?: ServerAuthorityMark): void;
   /**
    * Runs one provider read. First asks `check` (a heartbeat) when the confirmation is missing or
    * within the headroom of the bound, and throws ServerAuthorityRefused unless it answers active.
@@ -47,20 +50,31 @@ export type ServerAuthorityFence = Readonly<{
   ): Promise<T>;
 }>;
 
+/**
+ * `now` is the wall clock and `monotonic` the browser's monotonic clock, when it has one. A
+ * confirmation's age is the longer of the two since it, so neither a monotonic clock paused while
+ * the browser was suspended nor a wall clock set back can make an old confirmation look fresh.
+ */
 export function createServerAuthorityFence(
-  ports: Readonly<{ now(): number; maxStaleMs?: number; headroomMs?: number }>,
+  ports: Readonly<{ now(): number; monotonic?: () => number; maxStaleMs?: number; headroomMs?: number }>,
 ): ServerAuthorityFence {
-  const confirmedAt = new Map<string, number>();
+  const confirmedAt = new Map<string, ServerAuthorityMark>();
   const maxStaleMs = ports.maxStaleMs ?? serverAuthorityMaxStaleMs;
   const headroomMs = Math.min(ports.headroomMs ?? serverAuthorityHeadroomMs, maxStaleMs);
+  const mark = (): ServerAuthorityMark => ({ wall: ports.now(), monotonic: ports.monotonic?.() });
+  const since = (at: ServerAuthorityMark) =>
+    Math.max(
+      ports.now() - at.wall,
+      at.monotonic === undefined || !ports.monotonic ? 0 : ports.monotonic() - at.monotonic,
+    );
   const age = (connectionId: string) => {
     const at = confirmedAt.get(connectionId);
-    return at === undefined ? Infinity : ports.now() - at;
+    return at === undefined ? Infinity : since(at);
   };
   async function ensure(connectionId: string, check: () => Promise<boolean>) {
     if (age(connectionId) <= maxStaleMs - headroomMs) return;
     confirmedAt.delete(connectionId);
-    const started = ports.now();
+    const started = mark();
     let active = false;
     try {
       active = await check();
@@ -71,8 +85,10 @@ export function createServerAuthorityFence(
     confirmedAt.set(connectionId, started);
   }
   return {
-    confirmed(connectionId, at = ports.now()) {
-      confirmedAt.set(connectionId, Math.max(at, confirmedAt.get(connectionId) ?? at));
+    confirmed(connectionId, at = mark()) {
+      // Never moves a confirmation backwards: keep whichever is younger.
+      const known = confirmedAt.get(connectionId);
+      if (!known || since(at) < since(known)) confirmedAt.set(connectionId, at);
     },
     async run(connectionId, check, slot) {
       for (let attempt = 1; ; attempt++) {

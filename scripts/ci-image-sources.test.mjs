@@ -1172,11 +1172,17 @@ describe("required-CI image guard", () => {
 
   it("uses the reviewed BuildKit mirror for every release builder, including retries", () => {
     const { jobs } = YAML.parse(readRepoFile(".github/workflows/platform-production.yml"));
-    const builders = Object.values(jobs)
-      .flatMap((job) => job.steps ?? [])
-      .filter((step) => step.uses?.startsWith("docker/setup-buildx-action@"));
-    expect(builders.length).toBeGreaterThan(0);
-    for (const step of builders) expect(step.with?.["driver-opts"]).toBe(`image=${pinned.buildkit}`);
+    for (const [id, job] of Object.entries(jobs)) {
+      const builders = (job.steps ?? []).filter((step) => step.uses?.startsWith("docker/setup-buildx-action@"));
+      const buildsImages = id === "build-image" || id === "build-corten-pilot-images";
+      expect(builders, id).toHaveLength(buildsImages ? 2 : 0);
+      for (const step of builders) expect(step.with?.["driver-opts"]).toBe(`image=${pinned.buildkit}`);
+    }
+    for (const id of ["deploy-staging", "deploy-production"]) {
+      const image = jobs[id].steps.find((step) => step.id === "image");
+      expect(image.run.match(/docker buildx imagetools inspect/g), id).toHaveLength(1);
+      expect(image.run).toContain("--format '{{.Manifest.Digest}}'");
+    }
   });
 
   // Plants a mutation into the real file at its real path; refuses a no-op plant.

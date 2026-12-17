@@ -578,6 +578,30 @@ describe("bracketed staged import through the real coordinator", () => {
     expect(journal.reservations[0]!.stagedImport).toMatchObject({ state: "released", requestIndex: 0 });
   });
 
+  it("keeps the observed row count when the final read is short of its proof", async () => {
+    const f = await executorFixture(origin, provider);
+    // Basis, prior read, three writes, then the final read.
+    f.settings.respond.set(6, () => {
+      const first = header.map((column) => provider.state.rows[0]![column]).join(",");
+      return new Response([header.join(","), first].join("\r\n"), {
+        headers: { "Content-Type": "text/csv", "X-Stand-In-Rows": "2" },
+      });
+    });
+    await f.run();
+    const verdict = {
+      kind: "outcome-unknown",
+      reason: "incomplete-readback",
+      counts: { preRows: 2, postRows: 1, members: 1 },
+    };
+    expect(f.decisions).toMatchObject([{ kind: "unknown", readback: verdict }]);
+    const settled = f.reports.filter((report) => report.includes("runSettlement"));
+    expect(settled).toHaveLength(1);
+    expect(JSON.parse(settled[0]!).runSettlement).toMatchObject({
+      toState: "application-unknown",
+      stagedReadback: verdict,
+    });
+  });
+
   it.each([
     ["a member that did not land", () => (provider.state.applyOnFinalize = false), "member-projection-mismatch"],
     [

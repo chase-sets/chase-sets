@@ -206,6 +206,7 @@ pub const INVENTORY: &[Component] = &[
     platform::surface::Surface,
     ImportsPage,
     SkuReviewPage,
+    platform::ui::badge::Badge,
     crate::ledger::LedgerPage,
     platform::ui::button::Button,
     listing_new_page::handlers::COMPONENT,

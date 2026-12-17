@@ -240,12 +240,12 @@ describe("automatic Staged reservation preparation", () => {
       return seen;
     };
     for (const claims of Object.values(await observed())) expect(claims.every((value) => value === null)).toBe(true);
-    // Control: marking signed in once the body was read, before the parse and row proof, reports all three.
+    // Control: marking signed in before validating the streamed rows reports all three.
     const early = mutatedStagedImport({
       basis: [
         [
-          "    if (csv === null) return overflow();\n",
-          "    if (csv === null) return overflow();\n    await ports.signedIn?.(true);\n",
+          "    if (!pre) return incomplete();\n",
+          "    await ports.signedIn?.(true);\n    if (!pre) return incomplete();\n",
         ],
       ],
     });
@@ -411,7 +411,9 @@ describe("automatic Staged reservation preparation", () => {
     if (reason === "no proof") f.settings.proof = null;
     if (reason === "seller mismatch") f.proof.pairingId = "other";
     if (reason === "desired changed") f.settings.staleAfterRead = true;
-    expect((await f.run()).stagedHold).toMatchObject({
+    const hold = (await f.run()).stagedHold;
+    if (reason === "incomplete") expect(hold?.nextAction).toContain("No partial inventory");
+    expect(hold).toMatchObject({
       heldListings: reason === "absent" ? 1 : 2,
       summary: expect.stringContaining(expected),
       nextAction: expect.any(String),

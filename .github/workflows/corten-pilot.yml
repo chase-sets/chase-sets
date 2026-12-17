@@ -1,13 +1,17 @@
 name: Corten Pilot
 
 # The Pilot exporter reads transitive workspace inputs beyond the required
-# Platform PR Pilot gate. Keep advisory coverage on other changes and skip
-# the expensive action when Platform PR already selects it for the same PR.
+# Platform PR Pilot gate. Keep indirect inputs covered; platform workflows,
+# script tests and the Playwright installer are not Pilot build inputs.
 on:
   pull_request:
     paths-ignore:
       - "docs/**"
       - "**/*.md"
+      - ".github/workflows/platform-*.yml"
+      - "scripts/**/*.test.mjs"
+      - "scripts/playwright-chromium-install.mjs"
+      - "scripts/provider-browser-install-timeout.mjs"
       - "deployables/corten-pilot/admin/**"
       - "deployables/corten-pilot/marketplace/**"
       - "deployables/corten-pilot/platform/**"

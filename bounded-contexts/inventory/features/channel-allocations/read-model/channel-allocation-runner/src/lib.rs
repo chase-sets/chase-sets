@@ -62,6 +62,8 @@ mod tests {
             kind: kind.into(),
             payload,
             recorded_at: "2026-12-01T00:00:00.000Z".into(),
+            occurred_at: "2026-12-01T00:00:00.000Z".into(),
+            trace_id: None,
         }
     }
 
