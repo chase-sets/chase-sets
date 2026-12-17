@@ -11,11 +11,8 @@ COPY . .
 RUN mkdir /manifests \
   && find . -mindepth 3 -maxdepth 3 -name package.json | tar -cf - -T - | tar -xf - -C /manifests
 
-FROM ghcr.io/chase-sets/ci-mirror-node:24-bookworm-slim@sha256:d6aa754f16b3197301076f047b5def2f02ea1dbbc2ca920407d46d7ec7f87b20 AS category-host
+FROM ghcr.io/chase-sets/ci-mirror-node:24-bookworm-slim@sha256:d6aa754f16b3197301076f047b5def2f02ea1dbbc2ca920407d46d7ec7f87b20 AS rust-toolchain
 
-# The native Discovery projection host (category, and search when configured) the
-# platform worker can delegate to. Each projection stays unused until the
-# worker's selector enables it.
 RUN apt-get update \
   && apt-get install -y --no-install-recommends build-essential ca-certificates curl musl-tools pkg-config \
   && rm -rf /var/lib/apt/lists/*
@@ -27,19 +24,21 @@ RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o /tmp/rustup-ini
   && sh /tmp/rustup-init.sh -y --profile minimal --default-toolchain 1.93.1 --target "$(uname -m)-unknown-linux-musl" \
   && rm /tmp/rustup-init.sh
 
-WORKDIR /src
-COPY bounded-contexts/discovery/features/categories/read-model/category-projection-backend/ bounded-contexts/discovery/features/categories/read-model/category-projection-backend/
-COPY bounded-contexts/discovery/features/categories/read-model/category-projection-runner/ bounded-contexts/discovery/features/categories/read-model/category-projection-runner/
-COPY bounded-contexts/discovery/features/search/read-model/search-projection-backend/ bounded-contexts/discovery/features/search/read-model/search-projection-backend/
-COPY bounded-contexts/discovery/features/search/read-model/search-projection-runner/ bounded-contexts/discovery/features/search/read-model/search-projection-runner/
-COPY bounded-contexts/discovery/support/runtime-support/slug-backend/ bounded-contexts/discovery/support/runtime-support/slug-backend/
-COPY bounded-contexts/identity/features/founders-cohort/read-model/founders-cohort-worker/ bounded-contexts/identity/features/founders-cohort/read-model/founders-cohort-worker/
-COPY infrastructure/bounded-context-runtime/native/ infrastructure/bounded-context-runtime/native/
-COPY infrastructure/bounded-context-runtime/native-projection-runner/ infrastructure/bounded-context-runtime/native-projection-runner/
-COPY infrastructure/event-core-postgres/native/ infrastructure/event-core-postgres/native/
-COPY infrastructure/event-core-postgres/native-read-model/ infrastructure/event-core-postgres/native-read-model/
-COPY infrastructure/platform-runtime/native/ infrastructure/platform-runtime/native/
-COPY deployables/platform-worker/native/ deployables/platform-worker/native/
+FROM rust-toolchain AS category-host-sources
+
+# Project the platform worker's native crate and its Cargo path-dependency closure out of the
+# context, file for file (scripts/native-host-sources.mjs). Like the manifests stage this reruns on
+# every commit, but its output only changes when those crates do, so the host build below stays
+# cached across unrelated changes and its build id digests nothing else.
+RUN --mount=type=bind,target=/context --network=none \
+  node /context/scripts/native-host-sources.mjs /context /out
+
+FROM rust-toolchain AS category-host
+
+# The native Discovery projection host (category, and search when configured) the
+# platform worker can delegate to. Each projection stays unused until the
+# worker's selector enables it.
+COPY --from=category-host-sources /out/ /src/
 
 WORKDIR /src/deployables/platform-worker/native
 # The build id digests exactly these sources and how they are built (toolchain,
