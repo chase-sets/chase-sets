@@ -185,9 +185,9 @@ mod tests {
             // A wrong stream quarantines it; its later facts defer.
             line("catalog.catalog-item.tags-set", "catalog.other-zq-secret-b", r#"{"tags": []}"#),
             line("catalog.catalog-item.tags-set", "catalog.other-zq-secret-b", r#"{"tags": []}"#),
-            // A localized title the decoder cannot read stalls the group.
-            line("catalog.catalog-item.created", "catalog.item-zq-secret-d",
-                 r#"{"itemId": "zq-secret-d", "title": 7, "description": "d"}"#),
+            // An array where the incumbent binds a value stalls the group.
+            line("catalog.catalog-item.blueprint-assigned", "catalog.item-zq-secret-d",
+                 r#"{"blueprintId": ["zq-secret-bp"]}"#),
             line("catalog.catalog-item.created", "catalog.item-zq-secret-e", "[[[["),
             line("catalog.catalog-item.created", "catalog.item-zq-secret-f", "\"zq-secret\""),
         ]
@@ -227,7 +227,10 @@ mod tests {
             .iter()
             .filter(|c| c["outcome"].as_str().unwrap().starts_with("stalls:"))
             .collect();
-        assert_eq!(stalled.len(), 1);
+        assert_eq!(
+            stalled,
+            [&json!({"eventType": "catalog.catalog-item.blueprint-assigned", "outcome": "stalls:array-bind", "events": 1, "streams": 1})]
+        );
         assert!(find("catalog.catalog-item.created", "native-stalls:unreadable-payload").is_some());
         assert!(find("catalog.catalog-item.created", "incumbent-stalls:payload-not-object").is_some());
     }
