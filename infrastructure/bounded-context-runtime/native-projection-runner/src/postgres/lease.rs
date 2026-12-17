@@ -160,8 +160,10 @@ pub(super) async fn fenced<T>(
 }
 
 /// `fenced` over one source session per endpoint, in order: a group's
-/// subscriptions each read their own source context. Every source role must
-/// differ from the target and control roles.
+/// subscriptions each read their own source context. Every role must differ
+/// from the control role, and a source role from the target's, unless that
+/// source is the target endpoint itself: a projection of its own context
+/// reads and writes it under one role, as the incumbent does.
 pub(super) async fn fenced_sources<T>(
     config: Replay,
     sources: &[Endpoint<'_>],
@@ -176,13 +178,7 @@ pub(super) async fn fenced_sources<T>(
         i64,
     ) -> WorkerLeaseWork<Result<T, Error>>,
 ) -> Result<Option<T>, Error> {
-    if !config.valid()
-        || sources.is_empty()
-        || sources
-            .iter()
-            .any(|s| s.role == target.role || s.role == control.role)
-        || target.role == control.role
-    {
+    if !config.valid() || sources.is_empty() || !separated(sources, target, control) {
         return Err(Error::Identity);
     }
     let mut source = Vec::with_capacity(sources.len());
@@ -237,5 +233,57 @@ pub(super) async fn fenced_sources<T>(
             ..
         } => Err(Error::Drain),
         _ => Err(Error::Lease),
+    }
+}
+
+/// The control role is never a source or the target, and a source shares the
+/// target's role only when it is the target endpoint: same server URL,
+/// database and schema.
+fn separated(sources: &[Endpoint<'_>], target: Endpoint<'_>, control: Endpoint<'_>) -> bool {
+    let own_context = |s: &Endpoint<'_>| {
+        s.url == target.url && s.database == target.database && s.schema == target.schema
+    };
+    target.role != control.role
+        && sources
+            .iter()
+            .all(|s| s.role != control.role && (s.role != target.role || own_context(s)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at<'a>(url: &'a str, database: &'a str, role: &'a str, schema: &'a str) -> Endpoint<'a> {
+        Endpoint {
+            url,
+            database,
+            role,
+            schema,
+            database_comment: None,
+        }
+    }
+
+    #[test]
+    fn a_source_shares_the_target_role_only_as_the_target_endpoint() {
+        let inventory = at("postgres://h/inventory", "inventory", "inventory", "public");
+        let control = at("postgres://h/control", "control", "control", "public");
+        let catalog = at("postgres://h/catalog", "catalog", "catalog", "public");
+        // Distinct roles, and a projection of its own context.
+        assert!(separated(&[catalog], inventory, control));
+        assert!(separated(&[inventory], inventory, control));
+        assert!(separated(&[catalog, inventory], inventory, control));
+        // The target role reading anything other than the target endpoint.
+        for other in [
+            at("postgres://h/other", "inventory", "inventory", "public"),
+            at("postgres://h/inventory", "other", "inventory", "public"),
+            at("postgres://h/inventory", "inventory", "inventory", "other"),
+        ] {
+            assert!(!separated(&[other], inventory, control));
+        }
+        // The control role is never a source or the target.
+        let as_control = at("postgres://h/control", "control", "inventory", "public");
+        assert!(!separated(&[inventory], inventory, as_control));
+        assert!(!separated(&[control], inventory, control));
+        assert!(!separated(&[catalog, control], inventory, control));
     }
 }
