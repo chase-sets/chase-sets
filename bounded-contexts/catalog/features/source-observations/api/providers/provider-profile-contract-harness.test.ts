@@ -44,7 +44,7 @@ describe("Catalog provider profile contract harness", () => {
       "ygoprodeck@2026.10.18",
       "ygoprodeck@2026.10.18",
       "ygojson@2026.10.25",
-      "ygojson@2026.10.18",
+      "ygojson@2026.12.16",
       "tcgdex@2026.06.03",
       "tcgplayer@2026.06.19",
       "tcgplayer@2026.06.19",
@@ -75,7 +75,7 @@ describe("Catalog provider profile contract harness", () => {
       { providerKey: "ygoprodeck", profileKey: "yugioh-card-print-reference-data", profileVersion: "2026.10.18" },
       { providerKey: "ygoprodeck", profileKey: "yugioh-set-reference-data", profileVersion: "2026.10.18" },
       { providerKey: "ygojson", profileKey: "yugioh-set-reference-data", profileVersion: "2026.10.25" },
-      { providerKey: "ygojson", profileKey: "yugioh-sealed-product-reference-data", profileVersion: "2026.10.18" },
+      { providerKey: "ygojson", profileKey: "yugioh-sealed-product-reference-data", profileVersion: "2026.12.16" },
       { providerKey: "tcgdex", profileVersion: "2026.06.03" },
       { providerKey: "tcgplayer", profileKey: "mtg-single-card-product-sku", profileVersion: "2026.06.19" },
       { providerKey: "tcgplayer", profileKey: "mtg-sealed-product-sku", profileVersion: "2026.06.19" },
@@ -263,7 +263,7 @@ describe("Catalog provider profile contract harness", () => {
     const identity = {
       providerKey: "ygojson",
       profileKey: "yugioh-sealed-product-reference-data",
-      profileVersion: "2026.10.18",
+      profileVersion: "2026.12.16",
     };
     const [promotable, replay] = await Promise.all([
       dryRunFixture(identity, "normal"),

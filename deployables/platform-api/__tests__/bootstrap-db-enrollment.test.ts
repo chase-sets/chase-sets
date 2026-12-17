@@ -681,8 +681,11 @@ const postCaptureOfferConsent = {
 // single-card template without a required rarity. The concurrent and
 // context-owned bootstraps gained Catalog Product Measure reaction assertions; the seed-command case's Measure
 // Profile fixture stopped declaring a product kind as a Physical Flag; the payout-fee console case gained a Wallet
-// Adjustment limits revision through the policy console.
+// Adjustment limits revision through the policy console. The frozen seed identity corpus grew from 290 to 298 when
+// Catalog seeded the Yu-Gi-Oh! blueprints, components and categories (#12757).
 const postCaptureCaseIdentities: Readonly<Record<string, string>> = Object.freeze({
+  "reconciles every inspecting scenario-seed context to its frozen identity corpus and active state":
+    "d1e474edc128ab82",
   "upgrades legacy published Display Templates through the not-empty Catalog reconciliation path": "7882457baf190a3b",
   "payout-fee-console-and-resolve bootstraps every whitelisted value in the production landing profile":
     "5fdb2c0f5f9da735",

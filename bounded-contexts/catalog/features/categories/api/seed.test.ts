@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { catalogSeedIds } from "@chase-sets/catalog-seed";
 import type { CategoryCommand, CreateCategoryCommand } from "../domain/domain";
-import { seedCategories, seedLorcanaCategories, seedOnePieceCategories } from "./seed";
+import { seedCategories, seedLorcanaCategories, seedOnePieceCategories, seedYugiohCategories } from "./seed";
 
 describe("category seed", () => {
   it("seeds single-card categories as Singles", async () => {
@@ -24,6 +24,7 @@ describe("category seed", () => {
       "magic-card-prints": "Singles",
       "one-piece-card-prints": "Singles",
       "lorcana-card-prints": "Singles",
+      "yugioh-card-prints": "Singles",
     });
     expect(Object.values(namesByKey)).not.toContain("Card Prints");
   });
@@ -115,5 +116,32 @@ describe("category seed", () => {
         ),
       ),
     );
+  });
+
+  it("seeds the Yu-Gi-Oh! singles and sealed categories the provider profiles map to", async () => {
+    const creates: CreateCategoryCommand[] = [];
+    const services = {
+      db: { query: async <T>() => ({ rows: [] as T[] }) },
+      categories: {
+        commandHandler: async ({ command }: { command: CategoryCommand }) => {
+          if (command.type === "CreateCategory") {
+            creates.push(command);
+          }
+        },
+      },
+    };
+
+    const ids = await seedYugiohCategories(services as never);
+
+    expect(ids).toEqual({
+      yugioh: catalogSeedIds.categories.yugioh,
+      "yugioh-card-prints": catalogSeedIds.categories.yugiohCardPrints,
+      "yugioh-sealed-products": catalogSeedIds.categories.yugiohSealedProducts,
+    });
+    expect(creates.map(({ key, parentCategoryId, displayOrder }) => [key, parentCategoryId, displayOrder])).toEqual([
+      ["yugioh", undefined, 0],
+      ["yugioh-card-prints", catalogSeedIds.categories.yugioh, 1],
+      ["yugioh-sealed-products", catalogSeedIds.categories.yugioh, 2],
+    ]);
   });
 });

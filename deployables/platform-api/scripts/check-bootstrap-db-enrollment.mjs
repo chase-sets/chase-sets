@@ -174,7 +174,7 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
       {
         name: "reconciles every inspecting scenario-seed context to its frozen identity corpus and active state",
         referenceDurationMs: 109119,
-        identity: "1b443164687508bd",
+        identity: "d1e474edc128ab82",
       },
       {
         name: "enumerates stream-sourced seed-state coverage from the runtime mount list",
