@@ -56,7 +56,8 @@ the window, a rebuild that decides and sends nothing again, and rejections (an
 item topic the outbox refuses and a photo fact outside the listing prefix)
 that quarantine on both sides with operator retries.
 
-Use only a fresh disposable PG18 cluster. Set `DISCOVERY_PHOTO_RUNNER_URL` to
+Use only a fresh disposable PG18 cluster, or PG16 (production's major) with
+`DISCOVERY_PHOTO_RUNNER_PG_MAJOR=16`. Set `DISCOVERY_PHOTO_RUNNER_URL` to
 a literal 127.0.0.1 nondefault port, with database and disposable superuser
 owner both `photo_runner_parity` and an independent 64-hex password. Set the
 database comment externally to `photo-runner-parity:` followed by the fresh
