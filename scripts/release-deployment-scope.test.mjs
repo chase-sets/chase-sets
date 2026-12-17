@@ -52,6 +52,7 @@ function resolveWithGit({
   eventName = "push",
   forceDeploy = false,
   productionRef,
+  fetchFails = false,
   parentRef = deployableCommit,
   mergeBase = productionRef ?? parentRef,
   changedFiles,
@@ -65,7 +66,9 @@ function resolveWithGit({
   const showProductionRef = productionRef === null ? failure() : "";
   const base = productionRef ?? parentRef;
   const exec = execRecorder({
-    "fetch origin production": "",
+    "fetch origin production": fetchFails ? failure() : "",
+    "fetch origin refs/heads/production": fetchFails ? failure() : "",
+    "rev-parse --verify FETCH_HEAD^{commit}": productionRef ? `${productionRef}\n` : failure(),
     "show-ref --verify --quiet refs/remotes/origin/production": showProductionRef,
     "rev-parse origin/production": productionRef ? `${productionRef}\n` : "",
     [`rev-parse ${docsCommit}^`]: parentRef ? `${parentRef}\n` : failure(),
@@ -124,6 +127,30 @@ describe("release deployment scope", () => {
 
     expect(result).toMatchObject({ deploy: false, reason: "scoped" });
     expect(result.scope.changedFiles).toEqual([]);
+  });
+
+  it.each([
+    ["failed fetch with a cached production marker", deployableCommit, true],
+    ["failed fetch with only the docs commit's parent", null, true],
+    ["unresolved fetched marker", null, false],
+  ])("refuses an unverified workflow dispatch base: %s", (_, productionRef, fetchFails) => {
+    expect(() =>
+      resolveWithGit({ eventName: "workflow_dispatch", productionRef, fetchFails, changedFiles: ["docs/index.md"] }),
+    ).toThrow("git command failed");
+  });
+
+  it("uses the freshly fetched production branch for a cumulative automatic dispatch", () => {
+    const { result, gitCalls, listedDiffs } = resolveWithGit({
+      eventName: "workflow_dispatch",
+      productionRef: productionCommit,
+      changedFiles: ["deployables/platform-api/src/main.ts", "docs/index.md"],
+    });
+    expect(gitCalls.slice(0, 2)).toEqual([
+      ["fetch", "origin", "refs/heads/production"],
+      ["rev-parse", "--verify", "FETCH_HEAD^{commit}"],
+    ]);
+    expect(listedDiffs).toEqual([{ base: productionCommit, head: docsCommit }]);
+    expect(result.deploy).toBe(true);
   });
 
   it("deploys a latest docs-only push when production has pending deployable commits", () => {

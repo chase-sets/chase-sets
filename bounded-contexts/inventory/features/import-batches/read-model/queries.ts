@@ -1,3 +1,8 @@
+import {
+  INVENTORY_IMPORT_ROW_HELD_REASONS,
+  readImportRowHeldReason,
+  type InventoryImportRowHeldReason,
+} from "../domain/row-held-reason";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type {
   InventoryImportExternalReference,
@@ -5,6 +10,12 @@ import type {
   InventoryImportSourceKey,
 } from "../domain/import-source-adapters";
 import { importBatchCommitReadiness, importRowNeedsSeller } from "../domain/import-batch-review";
+import {
+  connectorShadowColumnSql,
+  isConnectorShadowSql,
+  notSupersededConnectorShadowSql,
+  type InventoryImportConnectorShadow,
+} from "./connector-shadows";
 import { INVENTORY_IMPORT_CREATE_JOB_KINDS } from "../domain/job-kinds";
 
 export type InventoryImportBatchStatus =
@@ -55,6 +66,8 @@ export type InventoryImportBatchRow = Readonly<{
   /** Opaque resolve fence: `updated_at` as UTC microsecond text. */
   row_version: string;
   needs_seller: boolean;
+  /** Set when the row waits on the seller's TCGplayer listing review rather than on a fix to the row. */
+  held_reason: InventoryImportRowHeldReason | null;
 }>;
 
 export type InventoryImportBatch = Readonly<{
@@ -71,12 +84,16 @@ export type InventoryImportBatch = Readonly<{
   committed_count: number;
   created_at: string;
   updated_at: string;
+  /** Present when Inventory built the batch from a connector's Live export; such a batch is never applied. */
+  connector_shadow?: InventoryImportConnectorShadow | null;
 }>;
 
 export type InventoryImportBatchDetail = InventoryImportBatch &
   Readonly<{
     can_commit: boolean;
     commit_ready_count: number;
+    /** Rows across the whole batch that read back with a held_reason: rejected, uncommitted and held. */
+    held_count: number;
     rows: readonly InventoryImportBatchRow[];
   }>;
 
@@ -85,13 +102,14 @@ export type InventoryImportBatchResolution = InventoryImportBatchDetail &
 
 type RawImportBatchRow = Omit<
   InventoryImportBatchRow,
-  "raw_row" | "external_reference" | "selected_options" | "validation_errors" | "needs_seller"
+  "raw_row" | "external_reference" | "selected_options" | "validation_errors" | "needs_seller" | "held_reason"
 > &
   Readonly<{
     raw_row: unknown;
     external_reference: unknown;
     selected_options: unknown;
     validation_errors: unknown;
+    held_reason?: unknown;
   }>;
 
 const IMPORT_BATCH_CREATE_JOB_KINDS_SQL = INVENTORY_IMPORT_CREATE_JOB_KINDS.map((kind) => `'${kind}'`).join(", ");
@@ -299,8 +317,9 @@ export async function censusImportCommitParent(
   return { total, completed, complete: total > 0 && !sawNonterminal && completed === total };
 }
 
+// A shadow's stored 'expired' is for releases before the marker (connector-shadows.ts); its status is derived.
 const IMPORT_BATCH_STATUS_SQL = `CASE
-  WHEN status = 'expired' THEN 'expired'
+  WHEN status = 'expired' AND NOT ${isConnectorShadowSql("inventory_import_batches.batch_id")} THEN 'expired'
   WHEN total_count > 0
    AND accepted_count > 0
    AND committed_count = accepted_count
@@ -337,6 +356,12 @@ function normalizeRow(row: RawImportBatchRow, sourceKey: InventoryImportSourceKe
       productId: row.product_id,
       committedAt: row.committed_at,
     }),
+    // Only a row still rejected and uncommitted can be held. The stored code is advisory: a release that
+    // predates it resolves or commits a row without clearing it.
+    held_reason:
+      row.status === "rejected" && (row.committed_at === null || row.committed_at === undefined)
+        ? readImportRowHeldReason(row.held_reason)
+        : null,
     acquisition_occurred_at:
       row.acquisition_occurred_at === null || row.acquisition_occurred_at === undefined
         ? null
@@ -369,7 +394,7 @@ export async function getImportBatch(
   page?: Readonly<{ limit: number; offset?: number }>,
   options?: Readonly<{ stockProgressionEnabled?: boolean }>,
 ): Promise<InventoryImportBatchDetail | null> {
-  const batchResult = await db.query<InventoryImportBatch>(
+  const batchResult = await db.query<InventoryImportBatch & Readonly<{ held_count?: number | string | null }>>(
     `SELECT
        batch_id,
        account_id,
@@ -383,16 +408,23 @@ export async function getImportBatch(
        rejected_count,
        committed_count,
        created_at,
-       updated_at
+       updated_at,
+       ${connectorShadowColumnSql},
+       (SELECT count(*)::integer FROM inventory_import_batch_rows AS held_row
+        WHERE held_row.batch_id = inventory_import_batches.batch_id
+          AND held_row.status = 'rejected' AND held_row.committed_at IS NULL
+          AND held_row.held_reason IN (${INVENTORY_IMPORT_ROW_HELD_REASONS.map((reason) => `'${reason}'`).join(", ")})
+       ) AS held_count
      FROM inventory_import_batches
      WHERE batch_id = $1
        AND account_id = $2`,
     [batchId, accountId],
   );
-  const batch = batchResult.rows[0];
-  if (!batch) {
+  const stored = batchResult.rows[0];
+  if (!stored) {
     return null;
   }
+  const { held_count: heldCount, ...batch } = stored;
 
   const rows = await db.query<RawImportBatchRow>(
     `SELECT
@@ -422,6 +454,7 @@ export async function getImportBatch(
        listing_quantity_cap,
        row_note,
        validation_errors,
+       held_reason,
        committed_inventory_item_id,
        CASE WHEN outbox.state = 'failed' THEN NULL
             ELSE import_row.committed_listing_id END AS committed_listing_id,
@@ -444,11 +477,17 @@ export async function getImportBatch(
     committedCount: batch.committed_count,
     stockProgressionEnabled: options?.stockProgressionEnabled,
   });
+  // A shadow is never applied: nothing is ready to commit and no row asks the seller for a fix here.
+  const shadow = Boolean(batch.connector_shadow);
   return {
     ...batch,
-    can_commit: readiness.canCommit,
-    commit_ready_count: readiness.commitReadyCount,
-    rows: rows.rows.map((row) => normalizeRow(row, batch.source_key)),
+    held_count: Number(heldCount ?? 0),
+    can_commit: readiness.canCommit && !shadow,
+    commit_ready_count: shadow ? 0 : readiness.commitReadyCount,
+    rows: rows.rows.map((row) => {
+      const normalized = normalizeRow(row, batch.source_key);
+      return shadow ? { ...normalized, needs_seller: false } : normalized;
+    }),
   };
 }
 
@@ -462,7 +501,8 @@ export async function listImportBatches(
     db.query<{ count: string }>(
       `SELECT COUNT(*)::text AS count
        FROM inventory_import_batches
-       WHERE account_id = $1`,
+       WHERE account_id = $1
+         AND ${notSupersededConnectorShadowSql("inventory_import_batches.batch_id")}`,
       [params.accountId],
     ),
     db.query<InventoryImportBatch>(
@@ -479,9 +519,11 @@ export async function listImportBatches(
          rejected_count,
          committed_count,
          created_at,
-         updated_at
+         updated_at,
+         ${connectorShadowColumnSql}
        FROM inventory_import_batches
        WHERE account_id = $1
+         AND ${notSupersededConnectorShadowSql("inventory_import_batches.batch_id")}
        ORDER BY updated_at DESC, batch_id DESC
        LIMIT $2 OFFSET $3`,
       [params.accountId, limit, offset],

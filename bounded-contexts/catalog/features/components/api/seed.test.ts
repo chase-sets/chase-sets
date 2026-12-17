@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { catalogSeedIds } from "@chase-sets/catalog-seed";
-import { seedLorcanaComponents, seedOnePieceComponents } from "./seed";
+import { seedLorcanaComponents, seedOnePieceComponents, seedYugiohComponents } from "./seed";
 
 describe("component seed", () => {
   it("seeds One Piece card and sealed components from shared card product dimensions", async () => {
@@ -113,6 +113,58 @@ describe("component seed", () => {
           type: "AddFieldRuleToComponent",
           fieldId: "fld_sealed-product-form",
           required: true,
+        }),
+      }),
+    );
+  });
+
+  it("seeds Yu-Gi-Oh! card print, raw/graded resolution and sealed components", async () => {
+    const commands: Array<{ streamId: string; command: { type: string } & Record<string, unknown> }> = [];
+    const services = {
+      db: { query: async <T>() => ({ rows: [] as T[] }) },
+      components: {
+        commandHandler: async (input: { streamId: string; command: { type: string } & Record<string, unknown> }) => {
+          commands.push({ streamId: input.streamId, command: input.command });
+        },
+      },
+    };
+
+    const ids = await seedYugiohComponents(services as never, dimensions() as never, keyBackedIds("fld") as never);
+
+    expect(ids).toEqual({
+      "yugioh-card-print-identity": catalogSeedIds.components.yugiohCardPrintIdentity,
+      "yugioh-card-product-resolution": catalogSeedIds.components.yugiohCardProductResolution,
+      "yugioh-sealed-product-identity": catalogSeedIds.components.yugiohSealedProductIdentity,
+    });
+    const fieldRules = (componentId: string) =>
+      commands
+        .filter(
+          ({ streamId, command }) =>
+            streamId === `catalog.component-${componentId}` && command.type === "AddFieldRuleToComponent",
+        )
+        .map(({ command }) => [command.fieldId, command.required]);
+    expect(fieldRules(catalogSeedIds.components.yugiohCardPrintIdentity)).toEqual([
+      ["fld_card-number", true],
+      ["fld_card-name", true],
+      ["fld_set", true],
+      ["fld_rarity", false],
+      ["fld_card-type", false],
+      ["fld_release-year", false],
+    ]);
+    expect(fieldRules(catalogSeedIds.components.yugiohSealedProductIdentity)).toEqual([
+      ["fld_set", true],
+      ["fld_sealed-product-form", true],
+      ["fld_pack-count", false],
+      ["fld_release-year", false],
+    ]);
+    expect(commands).toContainEqual(
+      expect.objectContaining({
+        streamId: `catalog.component-${catalogSeedIds.components.yugiohCardProductResolution}`,
+        command: expect.objectContaining({
+          type: "AddDimensionRuleToComponent",
+          dimensionId: "dim_condition",
+          required: true,
+          appliesWhen: [{ dimensionId: "dim_form", optionIds: ["chc_raw"] }],
         }),
       }),
     );

@@ -49,8 +49,8 @@ test.describe("marketplace search scroll restoration", () => {
       await expect(page.getByRole("button", { name: "Load more results" })).toHaveCount(0);
       await expect(page.getByRole("link", { name: /^View details for / })).toHaveCount(1);
       await expect(detail).toHaveAttribute("href", marketplaceBrowserE2eSeedContract.itemDetail.routePath);
+      await expect(detail).toBeFocused();
       if (roundtrip === 0) {
-        await page.getByRole("link", { name: /^View details for / }).focus();
         await page.keyboard.press("Enter");
         await expect(page).toHaveURL(/\/items\//);
       }
@@ -190,11 +190,21 @@ test.describe("marketplace search scroll restoration", () => {
       expect(loadedRows.slice(0, pageSize)).toEqual(firstPage);
       expect(new Set(loadedRows).size).toBe(resultCount);
 
-      await details.nth(pageSize).click();
+      const opened = details.nth(pageSize);
+      await opened.click();
       await expect(page).toHaveURL(loadedRows[pageSize]!);
       await page.goBack({ waitUntil: "domcontentloaded" });
       await expect(page).toHaveURL(keptUrl.href);
       await expect.poll(orderedHrefs, { timeout: RESTORATION_HARD_TIMEOUT_MS }).toEqual(loadedRows);
+
+      await opened.focus();
+      await page.keyboard.press("Enter");
+      await expect(page).toHaveURL(loadedRows[pageSize]!);
+      await page.goBack({ waitUntil: "domcontentloaded" });
+      await expect(page).toHaveURL(keptUrl.href);
+      await expect.poll(orderedHrefs, { timeout: RESTORATION_HARD_TIMEOUT_MS }).toEqual(loadedRows);
+      await expect(opened).toBeFocused();
+      await expect(opened).toBeInViewport();
 
       await page.reload({ waitUntil: "domcontentloaded" });
       await expect(page).toHaveURL(keptUrl.href);

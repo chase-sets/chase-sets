@@ -452,7 +452,11 @@ export const marketplaceEnglishTranslations = {
     "Choose the catalog item from the visible search results.",
   "marketplace.features.listings.ui.listingListPage.choose.photos": "or choose JPEG, PNG, or WebP files",
   "marketplace.features.listings.ui.listingListPage.create.a.listing.from.available.inventory":
-    "Create a listing from available inventory to start publishing market supply.",
+    "Create your first listing from an item in your inventory.",
+  "marketplace.features.listings.ui.listingListPage.empty.page": "There are no more listings on this page.",
+  "marketplace.features.listings.ui.listingListPage.first.page": "Back to first page",
+  "marketplace.features.listings.ui.listingListPage.no.filter.matches": "No listings match these filters",
+  "marketplace.features.listings.ui.listingListPage.filter.help": "Change or clear your filters.",
   "marketplace.features.listings.ui.listingListPage.create.and.publish": "Create and publish",
   "marketplace.features.listings.ui.listingListPage.create.listing": "Create Listing",
   "marketplace.features.listings.ui.listingListPage.draft.listings": "Draft listings",

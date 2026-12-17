@@ -1055,9 +1055,14 @@ jobs:
               echo "Staging-only recovery cannot push an image." >&2
               exit 1
             fi
+            # Historical release commits have one recipe per app.
+            recipe=(--file "Dockerfile.corten-${PILOT}")
+            if [[ -f Dockerfile.corten-app ]]; then
+              recipe=(--file Dockerfile.corten-app --target "$PILOT")
+            fi
             docker buildx build \
               --pull \
-              --file "Dockerfile.corten-${PILOT}" \
+              "${recipe[@]}" \
               --cache-from "type=gha,scope=corten-${PILOT}-image" \
               --cache-to "type=gha,scope=corten-${PILOT}-image,mode=max" \
               --push --tag "$IMAGE" .

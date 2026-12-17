@@ -699,6 +699,9 @@ async function installAttempts({
     return refusal({ site, attempt, reason: "invalid-path", cache: "invalid", write });
   }
   const e2e = policy === "e2e-acquisition";
+  // Observe only fixed phase/error categories. Corten keeps its single attempt
+  // and does not opt into the acquisition policy's APT setup or retry budget.
+  const trackProgress = e2e || /^platform-pr-corten-(admin|marketplace|public)-browser$/.test(site);
   const timeoutSeconds = e2e ? PLAYWRIGHT_INSTALL_TIMEOUT_SECONDS : 600;
   const maxAttempts = e2e ? 2 : 1;
   const clockMs = () => {
@@ -751,7 +754,7 @@ async function installAttempts({
         installerEnv: explicitEnv,
         cacheHit: cacheBefore.state === "complete",
         requireComplete: false,
-        ...(e2e ? { trackPlaywrightProgress: true } : {}),
+        ...(trackProgress ? { trackPlaywrightProgress: true } : {}),
         cancelSignal,
         timeoutSeconds,
         now,

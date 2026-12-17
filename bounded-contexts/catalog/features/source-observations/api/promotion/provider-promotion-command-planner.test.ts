@@ -90,11 +90,16 @@ describe("planCatalogProviderPromotionCommands", () => {
       metadata: { title: "Synthetic Yu-Gi-Oh! Card", subtitle: "" },
       productAssetSet: null,
     };
-    const referenceOnly = await planPromotion({ ...input, profile: ygoprodeckYugiohCardReferenceProviderProfile });
-    const authorized = await planPromotion({
+    const referenceOnly = await planPromotion({
       ...input,
-      profile: { ...ygoprodeckYugiohCardReferenceProviderProfile, capabilities: ["catalog-item-promotion"] },
+      profile: {
+        ...ygoprodeckYugiohCardReferenceProviderProfile,
+        capabilities: ygoprodeckYugiohCardReferenceProviderProfile.capabilities.filter(
+          (capability) => capability !== "catalog-item-promotion",
+        ),
+      },
     });
+    const authorized = await planPromotion({ ...input, profile: ygoprodeckYugiohCardReferenceProviderProfile });
 
     expect(referenceOnly.plan).toBeNull();
     expect(referenceOnly.diagnostics).toContainEqual(expect.objectContaining({ code: "missing-promotion-capability" }));
@@ -470,7 +475,7 @@ describe("planCatalogProviderPromotionCommands", () => {
     const result = await planPromotion({
       profile: ygojsonYugiohSealedProductReferenceProviderProfile,
       profileKey: "yugioh-sealed-product-reference-data",
-      profileVersion: "2026.10.18",
+      profileVersion: "2026.12.16",
       providerKey: "ygojson",
       externalKey: "sealed-product:22222222-2222-4222-8222-222222222222",
       mode: "create",
@@ -544,7 +549,7 @@ describe("planCatalogProviderPromotionCommands", () => {
     const input = {
       profile: ygojsonYugiohSealedProductReferenceProviderProfile,
       profileKey: "yugioh-sealed-product-reference-data",
-      profileVersion: "2026.10.18",
+      profileVersion: "2026.12.16",
       providerKey: "ygojson",
       externalKey: "sealed-product:22222222-2222-4222-8222-222222222222",
       mode: "refresh" as const,

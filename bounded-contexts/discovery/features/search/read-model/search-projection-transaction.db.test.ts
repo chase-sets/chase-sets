@@ -5,6 +5,7 @@ import { createTransientProjectionError } from "@chase-sets/event-core/projector
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { JsonObject } from "@chase-sets/primitives/json";
 import { createPgPool, createPostgresEventStore, withPgTransaction } from "@chase-sets/event-core-postgres";
+import { discoveryMarketSchemaSql } from "../../../support/market-support/schema";
 import { discoverySlugSchemaSql } from "../../../support/runtime-support/slug-schema";
 import { discoverySearchSchemaSql } from "./schema";
 import {
@@ -68,7 +69,11 @@ it.skipIf(!settings)(
       const targets = [incumbent, native];
       await source.query(composeModuleSchemaSql({ schemaSql: "" }));
       for (const db of targets) {
-        await db.query(composeModuleSchemaSql({ schemaSql: discoverySearchSchemaSql + "\n" + discoverySlugSchemaSql }));
+        await db.query(
+          composeModuleSchemaSql({
+            schemaSql: discoverySearchSchemaSql + "\n" + discoverySlugSchemaSql + "\n" + discoveryMarketSchemaSql,
+          }),
+        );
       }
       const store = createPostgresEventStore({ pool: source });
       const apply = replay(settings.binary);

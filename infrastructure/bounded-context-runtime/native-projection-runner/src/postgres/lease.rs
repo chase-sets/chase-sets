@@ -97,7 +97,7 @@ pub async fn run_fenced<P: Projection>(
         owner,
         async move |source, target, active, owner_id, token| {
             let mut target = match Target::new(target, active, projection).await {
-                Ok(t) => t,
+                Ok(t) => t.with_source(source),
                 Err(e) => return WorkerLeaseWork::Drained(Err(e)),
             };
             let r = tokio::time::timeout(

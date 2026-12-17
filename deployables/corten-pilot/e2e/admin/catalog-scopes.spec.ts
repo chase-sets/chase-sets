@@ -198,8 +198,9 @@ test.describe.serial("catalog admin scopes", () => {
     });
     const previewIds = await previewTable.locator("tbody tr td:nth-child(1)").allTextContents();
     expect(previewIds).toEqual(resolvedIds);
-    // Only browser SetNames is planned for TCGplayer; the other required providers still block confirmation.
-    await expect(page.getByText("1 ready scopes, 3 blocked scopes, 8 provider units.", { exact: true })).toBeVisible();
+    // Only browser SetNames is planned for TCGplayer; each game's required server author (YGOPRODeck for Yu-Gi-Oh!)
+    // still needs its Set mapping, so confirmation stays blocked.
+    await expect(page.getByText("0 ready scopes, 4 blocked scopes, 9 provider units.", { exact: true })).toBeVisible();
     await expect(page.getByText("tcgplayer units / requests", { exact: true })).toBeVisible();
     const planningBlockerAlerts = page
       .getByRole("alert")

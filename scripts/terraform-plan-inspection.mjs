@@ -469,6 +469,85 @@ function assertIdlePreviewResize({ before, after, after_unknown: unknown }, clus
   }
 }
 
+// Terraform's human diff can omit computed drift. Report only schema names,
+// never identifiers, labels, tag contents, arbitrary keys or provider values.
+const clusterFields = new Set([
+  "id",
+  "name",
+  "region",
+  "version",
+  "status",
+  "created_at",
+  "updated_at",
+  "urn",
+  "endpoint",
+  "ipv4_address",
+  "vpc_uuid",
+  "worker_subnet_uuid",
+  "cluster_subnet",
+  "service_subnet",
+  "auto_upgrade",
+  "surge_upgrade",
+  "ha",
+  "registry_integration",
+  "destroy_all_associated_resources",
+  "tags",
+  "maintenance_policy",
+  "kubeconfig_expire_seconds",
+  "control_plane_firewall",
+  "routing_agent",
+  "cluster_autoscaler_configuration",
+  "sso",
+  "coredns_autoscaler",
+  "amd_gpu_device_plugin",
+  "amd_gpu_device_metrics_exporter_plugin",
+  "nvidia_gpu_device_plugin",
+  "rdma_shared_device_plugin",
+  "node_pool",
+]);
+const poolFields = new Set([
+  "id",
+  "name",
+  "size",
+  "auto_scale",
+  "node_count",
+  "actual_node_count",
+  "min_nodes",
+  "max_nodes",
+  "tags",
+  "labels",
+  "taint",
+  "nodes",
+]);
+const nodeFields = new Set(["id", "name", "droplet_id", "status", "created_at", "updated_at"]);
+
+function clusterDriftFields(before, after) {
+  const changed = new Set();
+  function compare(left, right, fields, prefix) {
+    for (const key of new Set([...Object.keys(left), ...Object.keys(right)])) {
+      const a = left[key];
+      const b = right[key];
+      if (Object.hasOwn(left, key) === Object.hasOwn(right, key) && isDeepStrictEqual(a, b)) continue;
+      const label = prefix + (fields.has(key) ? key : "unrecognized");
+      const children = label === "node_pool" ? poolFields : label === "node_pool.nodes" ? nodeFields : null;
+      if (
+        children &&
+        Array.isArray(a) &&
+        Array.isArray(b) &&
+        a.length === b.length &&
+        a.every(isObject) &&
+        b.every(isObject)
+      ) {
+        a.forEach((item, index) => compare(item, b[index], children, label + "."));
+      } else {
+        changed.add(label);
+      }
+    }
+  }
+  compare(before, after, clusterFields, "");
+  return [...changed].sort().join(", ") || "unrecognized";
+}
+
 // DOKS refreshes the computed kube_config during plan. The sensitive root
 // output must reflect exactly that refresh, never a planned cluster change.
 function assertKubeconfigRefresh(plan, drift, output) {
@@ -492,9 +571,11 @@ function assertKubeconfigRefresh(plan, drift, output) {
   if (!isDeepStrictEqual(cluster.change.before, after) || !isDeepStrictEqual(cluster.change.after, after)) {
     refuse("no-op snapshot");
   }
-  const { kube_config: prior, ...oldCluster } = before;
-  const { kube_config: current, ...newCluster } = after;
-  if (!isDeepStrictEqual(oldCluster, newCluster)) refuse("other cluster fields");
+  const { kube_config: prior, updated_at: priorUpdatedAt, ...oldCluster } = before;
+  const { kube_config: current, updated_at: currentUpdatedAt, ...newCluster } = after;
+  if (!isDeepStrictEqual(oldCluster, newCluster)) {
+    refuse(`other cluster fields (${clusterDriftFields(oldCluster, newCluster)})`);
+  }
   if (
     !isDeepStrictEqual(output?.actions, ["update"]) ||
     output.before_sensitive !== true ||

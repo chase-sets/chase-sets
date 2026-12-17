@@ -9719,6 +9719,18 @@ pub struct ImportBatch {
     pub rejected_count: u64,
     pub committed_count: u64,
     pub updated_at: String,
+    /// Set when the paired connector read the batch in from the seller's live TCGplayer listings:
+    /// a check that is never applied. Absent for every batch a person started.
+    pub connector_shadow: Option<ConnectorShadow>,
+}
+
+/// What Inventory says of a connector's batch (`InventoryImportConnectorShadow`): when the
+/// listings were captured and whether a newer capture replaced it.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct ConnectorShadow {
+    pub captured_at: String,
+    pub superseded: bool,
 }
 
 /// A batch with a page of its rows (`InventoryImportBatchDetail`). Inventory says whether Commit
@@ -9731,6 +9743,9 @@ pub struct ImportBatchDetail {
     pub can_commit: bool,
     #[serde(default)]
     pub commit_ready_count: u64,
+    /// Rows across the whole batch that wait on the TCGplayer listings review.
+    #[serde(default)]
+    pub held_count: u64,
     #[serde(default)]
     pub rows: Vec<ImportRow>,
 }
@@ -9776,6 +9791,16 @@ pub struct ImportRow {
     pub committed_at: Option<String>,
     /// Inventory's answer to whether the row still needs the seller.
     pub needs_seller: bool,
+    /// Why Inventory holds the row, when it does: `tcgplayer_listing_review` while it waits on
+    /// the seller's TCGplayer listings review.
+    pub held_reason: Option<String>,
+}
+
+impl ImportRow {
+    /// Whether the row waits on the seller's TCGplayer listings review.
+    pub fn held_for_review(&self) -> bool {
+        self.held_reason.as_deref() == Some("tcgplayer_listing_review")
+    }
 }
 
 /// Where a row came from in another system (`InventoryImportExternalReference`).

@@ -1,4 +1,4 @@
-use super::{Error, Handler, Projection, Session};
+use super::{Error, Handler, Projection, Session, source::Source};
 use crate::{Cascades, Fact, recovery};
 use chase_sets_bounded_context_runtime::*;
 use std::collections::HashSet;
@@ -24,6 +24,8 @@ pub(crate) struct Target<'a, P> {
     active: &'a dyn Fn() -> bool,
     /// Fan-out items refreshed so far in this pass, across its transactions.
     pass_refreshed: u32,
+    /// The pass's source session, for a handler's source projection check.
+    source: Option<&'a Source>,
 }
 impl<'a, P: Projection> Target<'a, P> {
     pub(super) async fn new(
@@ -78,7 +80,14 @@ impl<'a, P: Projection> Target<'a, P> {
             started_at,
             active,
             pass_refreshed: 0,
+            source: None,
         })
+    }
+    /// Lets this target's handlers ask whether a source projection has applied
+    /// the fact they apply, on the pass's source session.
+    pub(super) fn with_source(mut self, source: &'a Source) -> Self {
+        self.source = Some(source);
+        self
     }
     async fn generation(s: &Session, sql: &str, started_at: Option<&str>) -> Result<i64, Error> {
         let fence: Vec<&(dyn ToSql + Sync)> = match &started_at {
@@ -320,7 +329,8 @@ impl<'a, P: Projection> Target<'a, P> {
             &P::REPLAY,
             bounded,
         )
-        .with_allowance(allowance);
+        .with_allowance(allowance)
+        .with_source(self.source.map(|s| (s, row)));
         let applied = self.projection.apply(&mut handler, row).await;
         let refreshed = handler.refreshed();
         let result = applied.and_then(|()| handler.finish());

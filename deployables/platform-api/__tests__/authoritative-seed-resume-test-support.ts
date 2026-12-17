@@ -302,6 +302,8 @@ export const frozenSeedIdentityCorpus: readonly string[] = [
   "catalog|Blueprint|bpr_seed_one_piece_sealed_product|one-piece-sealed-product",
   "catalog|Blueprint|bpr_seed_pokemon_card_single|pokemon-card-single",
   "catalog|Blueprint|bpr_seed_pokemon_sealed_product|pokemon-sealed-product",
+  "catalog|Blueprint|bpr_seed_yugioh_card_print|yugioh-card-print",
+  "catalog|Blueprint|bpr_seed_yugioh_sealed_product|yugioh-sealed-product",
   "catalog|Category|ctg_seed_booster_boxes|booster-boxes",
   "catalog|Category|ctg_seed_booster_packs|booster-packs",
   "catalog|Category|ctg_seed_by_generation|by-generation",
@@ -359,6 +361,9 @@ export const frozenSeedIdentityCorpus: readonly string[] = [
   "catalog|Category|ctg_seed_type_normal|normal",
   "catalog|Category|ctg_seed_type_psychic|psychic",
   "catalog|Category|ctg_seed_type_water|water",
+  "catalog|Category|ctg_seed_yugioh_card_prints|yugioh-card-prints",
+  "catalog|Category|ctg_seed_yugioh_sealed_products|yugioh-sealed-products",
+  "catalog|Category|ctg_seed_yugioh|yugioh",
   "catalog|Component|cmp_seed_lorcana_card_print_identity|lorcana-card-print-identity",
   "catalog|Component|cmp_seed_lorcana_card_product_resolution|lorcana-card-product-resolution",
   "catalog|Component|cmp_seed_lorcana_sealed_product_identity|lorcana-sealed-product-identity",
@@ -371,6 +376,9 @@ export const frozenSeedIdentityCorpus: readonly string[] = [
   "catalog|Component|cmp_seed_sealed_product_identity|sealed-product-identity",
   "catalog|Component|cmp_seed_single_card_identity|single-card-identity",
   "catalog|Component|cmp_seed_single_card_product_resolution|single-card-product-resolution",
+  "catalog|Component|cmp_seed_yugioh_card_print_identity|yugioh-card-print-identity",
+  "catalog|Component|cmp_seed_yugioh_card_product_resolution|yugioh-card-product-resolution",
+  "catalog|Component|cmp_seed_yugioh_sealed_product_identity|yugioh-sealed-product-identity",
   "catalog|Dimension|dim_seed_condition|condition",
   "catalog|Dimension|dim_seed_form|form",
   "catalog|Dimension|dim_seed_grade|grade",
@@ -862,7 +870,7 @@ export type PublicPresenceSeedOutput = Readonly<{
   activePolicyCount: number;
 }>;
 
-export const publicPresenceSeedPromoIds = ["pbm_seed_beta_listing_fees", "pbm_seed_shipping_credit"] as const;
+export const publicPresenceSeedPromoIds = ["pbm_scenario_seller_fees", "pbm_scenario_shipping_allowance"] as const;
 export const publicPresenceBetaWavePolicyKey = "public-presence.beta-waves";
 export const policyDocumentStreamPrefix = "platform-policy.document-";
 export const publicPresencePromoTableName = "public_presence_promo_bar_messages";

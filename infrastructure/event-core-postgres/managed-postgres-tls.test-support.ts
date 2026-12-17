@@ -115,9 +115,13 @@ export async function startTlsProxy(
         return;
       }
       socket.write("S");
+      // Without no-delay, Nagle's algorithm on both proxy legs holds each
+      // small protocol message for a delayed ACK (about 40 ms on Linux),
+      // turning a group pass of a few hundred statements into many seconds.
+      socket.setNoDelay(true);
       const secureSocket = new tls.TLSSocket(socket, { isServer: true, secureContext });
       secureSocket.on("error", () => secureSocket.destroy());
-      const backendSocket = net.createConnection(target);
+      const backendSocket = net.createConnection({ ...target, noDelay: true });
       sockets.add(backendSocket);
       backendSocket.on("close", () => sockets.delete(backendSocket));
       backendSocket.on("error", () => secureSocket.destroy());

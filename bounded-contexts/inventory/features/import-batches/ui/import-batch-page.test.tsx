@@ -340,6 +340,7 @@ function row(overrides: Partial<InventoryImportBatchRow> = {}): InventoryImportB
     created_at: timestamp,
     updated_at: timestamp,
     row_version: "2026-05-09T00:00:00.000001Z",
+    held_reason: null,
     ...overrides,
   };
 }
@@ -358,6 +359,7 @@ function detail(rows: readonly InventoryImportBatchRow[]): InventoryImportBatchD
     }),
     can_commit: acceptedCount > committedCount,
     commit_ready_count: acceptedCount - committedCount,
+    held_count: 0,
     rows,
   };
 }
