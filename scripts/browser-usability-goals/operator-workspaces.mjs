@@ -223,7 +223,7 @@ export default {
       checks: ["live-messages", "no-banner-changed"],
       oracle: {
         "live-messages":
-          "Compare against the public-presence seed (seedPublicPresencePromoBarMessages): two active messages, shipping credit first at order 10, beta listing fees at order 20, with their link labels; confirm in the promo bar read model.",
+          "Compare against the public-presence seed (seedPublicPresencePromoBarMessages): two active messages, the shipping allowance message first at order 10, the seller fees message at order 20, with their link labels; confirm in the promo bar read model.",
         "no-banner-changed": "Promo bar read model shows the same two messages, order, and active flags after the run.",
       },
       routes: {},
