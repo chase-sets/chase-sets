@@ -4,6 +4,7 @@ import { withPgTransaction, type PgTransactionalPool } from "@chase-sets/event-c
 import type { InventoryApiEnv } from "../../../api";
 import { LedgerInputError, ledgerTemplate, parseLedger } from "../domain/ledger";
 import { LedgerConflict, ledgerSummary, stageLedger } from "../read-model/ledger";
+import { activateCutoverBaseline, CutoverRefused, verifyCutoverShadow } from "../read-model/cutover";
 
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
 export function ledgerRoutes(pool: PgTransactionalPool) {
@@ -37,6 +38,54 @@ export function ledgerRoutes(pool: PgTransactionalPool) {
       },
     );
     return result ? c.json(result) : c.json({ error: { code: "missing-ledger" } }, 404);
+  });
+  app.post("/activate", async (c) => {
+    let input: { runId?: unknown; oldWriterStopped?: unknown; stoppedAt?: unknown };
+    try {
+      input = await c.req.json();
+    } catch {
+      return c.json({ error: { code: "invalid-cutover" } }, 400);
+    }
+    const runId = input.runId;
+    const oldWriterStopped = input.oldWriterStopped;
+    if (typeof runId !== "string" || typeof oldWriterStopped !== "boolean")
+      return c.json({ error: { code: "invalid-cutover" } }, 400);
+    try {
+      const baseline = await withPgTransaction(pool, (db) =>
+        activateCutoverBaseline(db, {
+          accountId: c.get("actor").accountId,
+          runId,
+          oldWriterStopped,
+          stoppedAt: typeof input.stoppedAt === "string" ? input.stoppedAt : undefined,
+        }),
+      );
+      return c.json({ baseline });
+    } catch (error) {
+      if (error instanceof CutoverRefused)
+        return c.json({ error: { code: "cutover-refused", reason: error.reason, drift: error.drift } }, 409);
+      throw error;
+    }
+  });
+  app.post("/fence", async (c) => {
+    let input: { shadowBatchId?: unknown };
+    try {
+      input = await c.req.json();
+    } catch {
+      return c.json({ error: { code: "invalid-cutover" } }, 400);
+    }
+    const shadowBatchId = input.shadowBatchId;
+    if (typeof shadowBatchId !== "string" || shadowBatchId.length === 0)
+      return c.json({ error: { code: "invalid-cutover" } }, 400);
+    try {
+      const baseline = await withPgTransaction(pool, (db) =>
+        verifyCutoverShadow(db, { accountId: c.get("actor").accountId, shadowBatchId }),
+      );
+      return c.json({ baseline });
+    } catch (error) {
+      if (error instanceof CutoverRefused)
+        return c.json({ error: { code: "cutover-refused", reason: error.reason, drift: error.drift } }, 409);
+      throw error;
+    }
   });
   app.use(
     "/",

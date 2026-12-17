@@ -215,8 +215,9 @@ export async function ledgerSummary(
   id: string | null,
   offset: number,
   groupOffset = 0,
+  options: Readonly<{ readOnly?: boolean }> = {},
 ) {
-  await db.query("SET TRANSACTION READ ONLY");
+  if (options.readOnly !== false) await db.query("SET TRANSACTION READ ONLY");
   const [run] = (
     await db.query<Run>(
       `SELECT * FROM inventory_switch_runs
