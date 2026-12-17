@@ -243,7 +243,16 @@ export async function verifyCutoverShadow(
     if (holding.available === 0 || matched.has(index)) continue;
     drift.push({ reason: "missing", sku: holding.skus[0] ?? null });
   }
-  if (drift.length) throw new CutoverRefused("shadow-drift", drift.slice(0, 50));
+  if (drift.length) {
+    const persisted = drift.slice(0, 50);
+    await db.query(
+      `UPDATE inventory_switch_cutover_baselines
+          SET drift=$2::jsonb
+        WHERE account_id=$1 AND status='awaiting-shadow'`,
+      [input.accountId, JSON.stringify(persisted)],
+    );
+    throw new CutoverRefused("shadow-drift", persisted);
+  }
   await db.query(
     `UPDATE inventory_switch_cutover_baselines
         SET status='active',shadow_batch_id=$2,shadow_verified_at=clock_timestamp(),drift=NULL

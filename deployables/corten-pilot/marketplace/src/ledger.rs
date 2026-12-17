@@ -29,11 +29,6 @@ pub struct ActivateFields {
     pub stopped_at: Option<String>,
 }
 
-#[derive(Fields)]
-pub struct FenceFields {
-    pub shadow_batch_id: String,
-}
-
 #[derive(Clone, Debug, Default, Deserialize, Route)]
 #[route(query)]
 pub struct Place {
@@ -69,6 +64,7 @@ pub struct Summary {
     next_part: Option<u64>,
     parts: Option<u64>,
     comparison: Option<Comparison>,
+    cutover: Option<CutoverState>,
     excluded_units: Option<u64>,
     history: Option<History>,
 }
@@ -177,12 +173,7 @@ struct Problem {
 }
 
 #[derive(Deserialize)]
-struct CutoverRefusal {
-    error: CutoverProblem,
-}
-
-#[derive(Deserialize)]
-struct CutoverProblem {
+struct CutoverState {
     drift: Option<Vec<CutoverDrift>>,
 }
 
@@ -299,40 +290,6 @@ pub(crate) async fn activate(
         Err(_) => Err(t.ledger_cutover_unavailable().to_owned()),
     };
     render(&req, &viewer, &config, &headers, Place { run: Some(input.run_id), ..Place::default() }, Some(notice)).await
-}
-
-pub(crate) async fn fence(
-    req: Req,
-    Caller(Seller(viewer)): Caller<Seller>,
-    State(config): State<Shared>,
-    headers: HeaderMap,
-    Form(input): Form<FenceFields>,
-) -> HtmlResult {
-    let caller = config.platform.caller(&headers, config.proto, None);
-    let body = serde_json::json!({ "shadowBatchId": input.shadow_batch_id });
-    let t: Pilot = req.t();
-    let result = caller.request(Method::POST, &format!("{API}/fence"), "inventory").json(&body).send().await;
-    let notice = match result {
-        Ok(response) if response.status().is_success() => Ok(t.ledger_cutover_active().to_owned()),
-        Ok(response) => {
-            let drift = response
-                .json::<CutoverRefusal>()
-                .await
-                .ok()
-                .and_then(|body| body.error.drift)
-                .unwrap_or_default()
-                .into_iter()
-                .filter_map(|entry| entry.sku)
-                .collect::<Vec<_>>();
-            if drift.is_empty() {
-                Err(t.ledger_cutover_refused().to_owned())
-            } else {
-                Err(t.ledger_cutover_drift(&drift.join(", ")).to_string())
-            }
-        }
-        Err(_) => Err(t.ledger_cutover_unavailable().to_owned()),
-    };
-    render(&req, &viewer, &config, &headers, Place::default(), Some(notice)).await
 }
 
 async fn render(
@@ -482,6 +439,14 @@ pub fn LedgerPage<'a>(t: Pilot, page: &'a Summary, notice: Option<Result<String,
                     <p class={Muted}>{t.ledger_excluded(t.number(count))}</p>
                 }
                 if page.comparison.is_some() { <p class={Muted}>{t.ledger_blocked()}</p> }
+                if let Some(cutover) = &page.cutover {
+                    if let Some(drift) = &cutover.drift {
+                        if !drift.is_empty() {
+                            let items = drift.iter().filter_map(|entry| entry.sku.as_deref()).collect::<Vec<_>>().join(", ");
+                            <p role="alert">{t.ledger_cutover_drift(&items)}</p>
+                        }
+                    }
+                }
                 if can_upload && page.status == "matched" {
                     <form method="post" action={url::LedgerActivate} data-patch>
                         <input type="hidden" name={ActivateFields::FIELDS.run_id} value={page.run.as_deref().unwrap_or("")}>

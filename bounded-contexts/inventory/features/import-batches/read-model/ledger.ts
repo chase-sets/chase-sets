@@ -241,9 +241,19 @@ export async function ledgerSummary(
     expected: run.expected,
     staged: run.staged,
   };
+  const cutoverRow = (
+    await db.query<{ status: "awaiting-shadow" | "active"; drift: unknown }>(
+      `SELECT status,drift FROM inventory_switch_cutover_baselines WHERE account_id=$1`,
+      [account],
+    )
+  ).rows[0];
+  const cutover = cutoverRow
+    ? { status: cutoverRow.status, drift: Array.isArray(cutoverRow.drift) ? cutoverRow.drift : null }
+    : null;
   if (run.parts !== run.received || run.staged !== run.expected)
     return {
       ...progress,
+      cutover,
       status: "partial",
       nextPart: run.received + 1,
       activation: { allowed: false, blockers: ["incomplete"] },
@@ -312,6 +322,7 @@ export async function ledgerSummary(
           : "matched",
     activation: { allowed: false, blockers },
     history,
+    cutover,
     excludedUnits: portal ? null : Number(excluded?.units ?? 0),
     comparison,
   };

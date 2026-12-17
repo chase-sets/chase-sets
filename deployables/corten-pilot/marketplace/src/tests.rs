@@ -28496,7 +28496,7 @@ async fn a_connector_check_shows_what_it_would_change_and_offers_nothing_to_appl
     for expected in [
         "Your TCGplayer listings",
         "Checked ",
-        "Nothing was applied",
+        "Nothing was changed",
         "would change in your Chase Sets inventory",
         "Matched 2",
         "Held for review 1",
@@ -28529,7 +28529,7 @@ async fn a_replaced_connector_check_points_to_the_recent_imports_and_a_running_o
     let (status, _, html) = pilot.send(get(&format!("{IMPORTS_SCREEN}/imb_check_old"), Some("seller"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let shown = text(&html);
-    assert!(shown.contains("A newer check replaced this one.") && shown.contains("See recent imports"), "{shown}");
+    assert!(shown.contains("A newer Live check replaced this one.") && shown.contains("See recent imports"), "{shown}");
     assert!(!shown.contains("1 listing is held for review"), "a replaced check asks nothing: {shown}");
     assert!(!html.contains("/account/inventory/tcgplayer-listings"), "nor do its listings: {html}");
     assert!(!html.contains("data-review"), "{html}");
@@ -28537,7 +28537,7 @@ async fn a_replaced_connector_check_points_to_the_recent_imports_and_a_running_o
 
     let (status, _, html) = pilot.send(get(&format!("{IMPORTS_SCREEN}/imb_checking"), Some("seller"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(text(&html).contains("We’re still reading these listings."), "{}", text(&html));
+    assert!(text(&html).contains("We’re still checking these listings."), "{}", text(&html));
     assert!(!text(&html).contains("Matched 0"), "no counts before there are any: {}", text(&html));
     assert!(html.contains(r#"data-corten-read-again="2""#), "read again while it is checked: {html}");
     assert!(!html.contains("Show listings ("), "no listings yet: {html}");
@@ -28564,7 +28564,7 @@ async fn a_connector_check_that_did_not_finish_says_it_is_incomplete_and_counts_
         let (status, _, html) = pilot.send(get(&format!("{IMPORTS_SCREEN}/{batch}"), Some("seller"))).await;
         assert_eq!(status, StatusCode::OK, "{html}");
         let shown = text(&html);
-        assert!(shown.contains(title) && shown.contains("Nothing was applied"), "{batch}: {shown}");
+        assert!(shown.contains(title) && shown.contains("Nothing was changed"), "{batch}: {shown}");
         assert!(shown.contains("Your paired browser sends a new check"), "{batch}: {shown}");
         assert!(html.contains(r#"href="/account/inventory/imports">See recent imports"#), "{batch}: {html}");
         assert!(!shown.contains("Check again"), "nothing here asks for a new check: {shown}");
@@ -28609,7 +28609,7 @@ async fn a_commit_or_fix_to_a_connector_check_is_not_sent() {
         .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     assert!(text(&html).contains("Nothing in it can be applied."), "{}", text(&html));
-    assert!(text(&html).contains("Nothing was applied"), "the check again: {}", text(&html));
+    assert!(text(&html).contains("Nothing was changed"), "the check again: {}", text(&html));
 
     let body = format!(
         "catalogItemId=cat_card&option.dim_form=chc_raw&option.dim_condition=chc_lp&storageLocationId=loc_main&offset=0\

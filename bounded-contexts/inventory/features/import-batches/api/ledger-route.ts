@@ -4,7 +4,7 @@ import { withPgTransaction, type PgTransactionalPool } from "@chase-sets/event-c
 import type { InventoryApiEnv } from "../../../api";
 import { LedgerInputError, ledgerTemplate, parseLedger } from "../domain/ledger";
 import { LedgerConflict, ledgerSummary, stageLedger } from "../read-model/ledger";
-import { activateCutoverBaseline, CutoverRefused, verifyCutoverShadow } from "../read-model/cutover";
+import { activateCutoverBaseline, CutoverRefused } from "../read-model/cutover";
 
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
 export function ledgerRoutes(pool: PgTransactionalPool) {
@@ -58,27 +58,6 @@ export function ledgerRoutes(pool: PgTransactionalPool) {
           oldWriterStopped,
           stoppedAt: typeof input.stoppedAt === "string" ? input.stoppedAt : undefined,
         }),
-      );
-      return c.json({ baseline });
-    } catch (error) {
-      if (error instanceof CutoverRefused)
-        return c.json({ error: { code: "cutover-refused", reason: error.reason, drift: error.drift } }, 409);
-      throw error;
-    }
-  });
-  app.post("/fence", async (c) => {
-    let input: { shadowBatchId?: unknown };
-    try {
-      input = await c.req.json();
-    } catch {
-      return c.json({ error: { code: "invalid-cutover" } }, 400);
-    }
-    const shadowBatchId = input.shadowBatchId;
-    if (typeof shadowBatchId !== "string" || shadowBatchId.length === 0)
-      return c.json({ error: { code: "invalid-cutover" } }, 400);
-    try {
-      const baseline = await withPgTransaction(pool, (db) =>
-        verifyCutoverShadow(db, { accountId: c.get("actor").accountId, shadowBatchId }),
       );
       return c.json({ baseline });
     } catch (error) {

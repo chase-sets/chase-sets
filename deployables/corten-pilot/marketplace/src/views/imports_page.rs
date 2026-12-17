@@ -27,7 +27,6 @@ use crate::{
         CheckState, CommitFields, FixFields, Fixing, ImportFields, ImportsScreen, MODES, SOURCES, batch_href, check_state,
         commit_ready, listings_href, resolve_href, unresolved,
     },
-    ledger::FenceFields,
     text::{ImportsMsg, InventoryMsg, Pilot},
 };
 use platform::{
@@ -557,12 +556,6 @@ fn LiveCheck<'a>(
                         </div>
                     }
                 </dl>
-                if live {
-                    <form method="post" action={url::LedgerFence} data-patch>
-                        <input type="hidden" name={FenceFields::FIELDS.shadow_batch_id} value={&batch.batch_id}>
-                        <button type="submit" class={Button}>{p.ledger_cutover_fence()}</button>
-                    </form>
-                }
             }
         </section>
         if done && live && held > 0 {

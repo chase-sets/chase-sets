@@ -227,8 +227,8 @@ pub mod url {
     pub use home::{FakeCdnAsset, Home, Sitemap, SitemapPage, SocialSignIn};
     pub use inventory::{
         Archive, ImportBatch, ImportCommit, ImportExport, ImportResolve, ImportTemplate, Imports, Inventory, Ledger,
-        LedgerActivate, LedgerFence, LedgerTemplate, Location, Locations, OfflineSale, Restock, Restocked, SkuReview, StockHold,
-        StockItem, StockRelease, StockSale, WrittenOff,
+        LedgerActivate, LedgerTemplate, Location, Locations, OfflineSale, Restock, Restocked, SkuReview, StockHold, StockItem,
+        StockRelease, StockSale, WrittenOff,
     };
     pub use invite::Invite;
     pub use items::{Item, ItemBuy, ItemCart, ItemList, ItemLive, ItemOffer, ItemSellList, ItemShipFrom, ItemWatch};
@@ -699,9 +699,6 @@ pub mod url {
 
         #[route("/account/inventory/switching/activate", post = crate::ledger::activate)]
         pub struct LedgerActivate;
-
-        #[route("/account/inventory/switching/fence", post = crate::ledger::fence)]
-        pub struct LedgerFence;
 
         #[route("/account/inventory/switching/template.csv", get = crate::ledger::template)]
         pub struct LedgerTemplate;
