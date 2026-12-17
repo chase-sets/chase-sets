@@ -270,6 +270,14 @@ class DiscoverySearchProjectionDb implements PgQueryable {
       return { rows: [], rowCount: 0 };
     }
 
+    // Discovery's market signal lock and refresh around a live search write.
+    if (
+      sql.includes("pg_advisory_xact_lock") ||
+      (sql.includes("UPDATE discovery_search_items") && sql.includes("lowest_price_amount"))
+    ) {
+      return { rows: [], rowCount: 0 };
+    }
+
     if (
       sql.includes("discovery_search_catalog_categories") ||
       sql.includes("discovery_search_catalog_blueprints") ||
