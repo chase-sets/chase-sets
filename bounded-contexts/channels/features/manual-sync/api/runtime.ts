@@ -23,7 +23,7 @@ import { founderExportIngestProbe, inspectTcgplayerExportBytes } from "../domain
 import { freezeManualClaimLeasePolicySnapshot, tcgplayerManualClaimLeasePolicy } from "../domain/policy";
 import { deriveSellerStagedStatus } from "../domain/staged-status";
 import { readStagedHolds } from "../../outbound-sync/api/staged-holds";
-import { stagedHold } from "../../outbound-sync/domain/staged-hold";
+import { mapStagedHold, tcgplayerSellerPortalUrl } from "../../outbound-sync/domain/staged-hold";
 
 export type ManualSyncRuntimeDependencies = Readonly<{
   db: PgTransactionalPool;
@@ -320,15 +320,12 @@ async function buildPanel(
     composedListingCount: run?.members.filter((member) => member.memberKind === "composed").length ?? 0,
     attentionReason,
     verificationCandidate,
-    stagedStatus: deriveSellerStagedStatus(
-      run,
-      holds.map(({ reason, listings, reconnectId }) => ({
-        reason,
-        ...stagedHold(reason, listings),
-        ...(reconnectId ? { reconnectId } : {}),
-        ...(reason === "duplicate" || reason === "invalid" ? { reviewListings: true as const } : {}),
-      })),
-    ),
+    stagedStatus: (() => {
+      const status = deriveSellerStagedStatus(run, holds.map(mapStagedHold));
+      return status && (status.action === "sign-in" || status.action === "review-staged")
+        ? { ...status, recoveryUrl: tcgplayerSellerPortalUrl }
+        : status;
+    })(),
   };
 }
 

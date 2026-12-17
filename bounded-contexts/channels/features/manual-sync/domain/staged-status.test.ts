@@ -103,6 +103,21 @@ describe("deriveSellerStagedStatus", () => {
     });
   });
 
+  it("lets needs-review outrank automatic holds", () => {
+    expect(
+      deriveSellerStagedStatus(run({ state: "application-unknown" }), [hold({ reason: "changed" })]),
+    ).toMatchObject({
+      kind: "needs-review",
+      action: "review-staged",
+    });
+  });
+
+  it("keeps an actionable sign-in hold ahead of needs-review", () => {
+    expect(deriveSellerStagedStatus(run({ state: "application-unknown" }), [hold({ reason: "signIn" })])).toMatchObject(
+      { kind: "held", action: "sign-in" },
+    );
+  });
+
   it("does not label in-progress or manual runs as seller Staged", () => {
     expect(deriveSellerStagedStatus(run(), [])).toBeNull();
     expect(deriveSellerStagedStatus(run({ state: "applied" }), [])).toBeNull();

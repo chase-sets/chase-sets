@@ -7,7 +7,7 @@ import type {
   ChannelPublicationResult,
 } from "../../publication-port/domain/contracts";
 import { resolveConnectionExecutionAdmission } from "../domain/admission";
-import { stagedHold } from "../domain/staged-hold";
+import { mapStagedHold } from "../domain/staged-hold";
 import { readStagedHolds, sessionRecoveredDuring } from "./staged-holds";
 import {
   OUTBOUND_OPERATION_BUDGET_POLICY_FALLBACK,
@@ -456,11 +456,7 @@ export function createOutboundSyncRuntime(
 
     readInventorySyncHolds: async (accountId: string) => {
       const holds = await readStagedHolds(dependencies.db, { accountId });
-      return holds.map(({ reason, listings, reconnectId }) => ({
-        ...stagedHold(reason, listings),
-        ...(reconnectId ? { reconnectId } : {}),
-        ...(reason === "duplicate" || reason === "invalid" ? { reviewListings: true as const } : {}),
-      }));
+      return holds.map(mapStagedHold);
     },
 
     readOutboundOperationLog: async (input: {

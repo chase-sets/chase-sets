@@ -1427,6 +1427,8 @@ pub struct LineAction {
     pub line_id: String,
     /// `selected-offer`, `smart-match` or `fallback-listing`.
     pub action: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recovery_url: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -10984,6 +10986,7 @@ pub struct SellerStagedStatus {
     pub held_listings: u64,
     /// `none`, `reconnect`, `sign-in`, `review-listings` or `review-staged`.
     pub action: String,
+    pub recovery_url: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]

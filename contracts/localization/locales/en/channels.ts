@@ -251,28 +251,16 @@ export const channelsEnglishTranslations = {
   "channels.manualSync.staged.title": "Staged: changes were proven and are moving to Live",
   "channels.manualSync.staged.description":
     "Your connector proved these changes in TCGplayer Staged. It will move them to Live automatically when the next check is ready.",
-  "channels.manualSync.staged.action": "Review Staged changes",
   "channels.manualSync.movingLive.title": "Moving to Live: your Staged changes were proven",
   "channels.manualSync.movingLive.description":
     "The connector is checking Live now. Chase Sets will not send this batch again.",
   "channels.manualSync.held.title": "Held: automatic inventory sync is waiting",
-  "channels.manualSync.held.description": "Chase Sets is holding these changes and will follow the reason below.",
-  "channels.manualSync.held.action": "Review connection",
   "channels.manualSync.held.signedOut.title": "Held: TCGplayer needs you to sign in",
-  "channels.manualSync.held.signedOut.description":
-    "The connector is signed out, so Chase Sets is keeping these changes on hold.",
   "channels.manualSync.held.signedOut.action": "Open TCGplayer",
   "channels.manualSync.held.session.title": "Held: reconnect the TCGplayer connector",
-  "channels.manualSync.held.session.description":
-    "The connector lost its connection to Chase Sets. We will check again after it reconnects.",
   "channels.manualSync.held.session.action": "Reconnect connector",
   "channels.manualSync.held.basisChanged.title": "Held: your Staged inventory changed",
-  "channels.manualSync.held.basisChanged.description":
-    "The Staged inventory changed while this update was being prepared. Chase Sets will not use an old basis.",
-  "channels.manualSync.held.basisChanged.action": "Review Staged changes",
   "channels.manualSync.held.tooManyListings.title": "Held: inventory is over the safe limit",
-  "channels.manualSync.held.tooManyListings.description":
-    "This inventory is larger than the safe Staged readback limit, so Chase Sets will not partially apply it.",
   "channels.manualSync.held.tooManyListings.action": "Review listings",
   "channels.manualSync.needsReview.title": "Needs review: Chase Sets will not resend this change",
   "channels.manualSync.needsReview.description":

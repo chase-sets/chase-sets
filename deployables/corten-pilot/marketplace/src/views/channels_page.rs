@@ -217,7 +217,7 @@ pub fn ChannelConnectionPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Connectio
                     <p>{error}</p>
                 </div>
             }
-            <section class={Section} aria-labelledby="channel-status">
+            <section class={Section} id="channel-connection" aria-labelledby="channel-status">
                 <h2 id="channel-status" class={PartTitle}>{t.connections_status_title()}</h2>
                 <div class={Card}>
                     <Badges t={t} connection={connection} />
@@ -1351,32 +1351,31 @@ fn ManualSync<'a>(t: ChannelsMsg, id: &'a str, panel: &'a ManualSyncPanel, said:
 /// the state and one recovery action; this page only renders the words and the existing routes.
 #[component(css = ChannelsPage)]
 fn StagedStatus<'a>(t: ChannelsMsg, id: &'a str, status: &'a crate::api::SellerStagedStatus) -> impl Render {
-    let (title, description) = match status.kind.as_str() {
-        "staged-applied" => (t.manual_sync_staged_title(), t.manual_sync_staged_description()),
-        "moving-live" => (t.manual_sync_moving_live_title(), t.manual_sync_moving_live_description()),
-        "needs-review" => (t.manual_sync_needs_review_title(), t.manual_sync_needs_review_description()),
+    let title = match status.kind.as_str() {
+        "staged-applied" => t.manual_sync_staged_title(),
+        "moving-live" => t.manual_sync_moving_live_title(),
+        "needs-review" => t.manual_sync_needs_review_title(),
         _ => match status.holds.first().map(|hold| hold.reason.as_str()) {
-            Some("signIn") => (t.manual_sync_held_signed_out_title(), t.manual_sync_held_signed_out_description()),
-            Some("session") => (t.manual_sync_held_session_title(), t.manual_sync_held_session_description()),
-            Some("overflow") => {
-                (t.manual_sync_held_too_many_listings_title(), t.manual_sync_held_too_many_listings_description())
-            }
-            Some("changed") => (t.manual_sync_held_basis_changed_title(), t.manual_sync_held_basis_changed_description()),
-            _ => (t.manual_sync_held_title(), t.manual_sync_held_description()),
+            Some("signIn") => t.manual_sync_held_signed_out_title(),
+            Some("session") => t.manual_sync_held_session_title(),
+            Some("overflow") => t.manual_sync_held_too_many_listings_title(),
+            Some("changed") => t.manual_sync_held_basis_changed_title(),
+            _ => t.manual_sync_held_title(),
         },
     };
-    let (action, href) = match status.action.as_str() {
+    let (action, destination) = match status.action.as_str() {
         "reconnect" => (
             t.manual_sync_held_session_action(),
             url::ChannelConnection {
                 id: status.holds.first().and_then(|hold| hold.reconnect_id.as_deref()).unwrap_or(id),
                 place: Default::default(),
             }
-            .href(),
+            .href()
+                + "#channel-connection",
         ),
-        "sign-in" => (t.manual_sync_held_signed_out_action(), "https://store.tcgplayer.com/".to_owned()),
+        "sign-in" => (t.manual_sync_held_signed_out_action(), status.recovery_url.clone().unwrap_or_default()),
         "review-listings" => (t.manual_sync_held_too_many_listings_action(), url::SellerListings::default().href()),
-        "review-staged" => (t.manual_sync_needs_review_action(), "https://store.tcgplayer.com/inventory".to_owned()),
+        "review-staged" => (t.manual_sync_needs_review_action(), status.recovery_url.clone().unwrap_or_default()),
         _ => ("", String::new()),
     };
     html! {
@@ -1388,14 +1387,23 @@ fn StagedStatus<'a>(t: ChannelsMsg, id: &'a str, status: &'a crate::api::SellerS
                 data-tone={if status.kind == "staged-applied" { "info" } else { "warning" }}
                 role="status"
             >
-                <p>{description}</p>
-                if let Some(hold) = status.holds.first() {
+                if status.kind == "needs-review" {
+                    <p>{t.manual_sync_needs_review_description()}</p>
+                } else if let Some(hold) = status.holds.first() {
                     <p>{hold.summary}</p>
                     <p class={Muted}>{hold.next_action}</p>
+                } else if status.kind == "staged-applied" {
+                    <p>{t.manual_sync_staged_description()}</p>
+                } else if status.kind == "moving-live" {
+                    <p>{t.manual_sync_moving_live_description()}</p>
                 }
                 if status.action != "none" {
                     <p class={Row}>
-                        <a class={(Button, Secondary)} data-staged-recovery-action={status.action.as_str()} href={&href}>
+                        <a
+                            class={(Button, Secondary)}
+                            data-staged-recovery-action={status.action.as_str()}
+                            href={destination.as_str()}
+                        >
                             {action}
                         </a>
                     </p>
@@ -1403,7 +1411,7 @@ fn StagedStatus<'a>(t: ChannelsMsg, id: &'a str, status: &'a crate::api::SellerS
                 <details>
                     <summary>{t.manual_sync_staged_details()}</summary>
                     <p class={Muted}>{t.manual_sync_staged_limit()}</p>
-                    for hold in status.holds.iter().skip(1) {
+                    for hold in status.holds.iter().skip(if status.kind == "held" { 1 } else { 0 }) {
                         <p><strong>{hold.held_listings}</strong> {hold.summary} {hold.next_action}</p>
                     }
                 </details>

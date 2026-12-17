@@ -10,18 +10,20 @@ export type SellerStagedHold = Readonly<{
 }>;
 
 export type SellerStagedStatus =
-  | Readonly<{ kind: "staged-applied"; action: "none"; holds: readonly SellerStagedHold[] }>
-  | Readonly<{ kind: "moving-live"; action: "none"; holds: readonly SellerStagedHold[] }>
+  | Readonly<{ kind: "staged-applied"; action: "none"; holds: readonly SellerStagedHold[]; recoveryUrl?: string }>
+  | Readonly<{ kind: "moving-live"; action: "none"; holds: readonly SellerStagedHold[]; recoveryUrl?: string }>
   | Readonly<{
       kind: "held";
       action: "none" | "reconnect" | "sign-in" | "review-listings";
       holds: readonly SellerStagedHold[];
+      recoveryUrl?: string;
     }>
   | Readonly<{
       kind: "needs-review";
       action: "review-staged";
       heldListings: number;
       holds: readonly SellerStagedHold[];
+      recoveryUrl?: string;
     }>;
 
 /** Derives the seller-facing status only from durable run and hold facts. */
@@ -29,13 +31,11 @@ export function deriveSellerStagedStatus(
   run: ChannelSyncRun | null,
   holds: readonly SellerStagedHold[],
 ): SellerStagedStatus | null {
-  const primary = holds[0];
+  const primary = holds.find((hold) => actionableReasons.has(hold.reason));
   if (primary) return { kind: "held", action: primaryAction(primary), holds };
 
-  if (run?.claimant.claimantKind !== "connector") return null;
-  if (run.state === "staged-applied") return { kind: "staged-applied", action: "none", holds };
-  if (run.state === "awaiting-live-verification") return { kind: "moving-live", action: "none", holds };
-  if (run.state === "application-unknown") {
+  const automatic = holds[0];
+  if (run?.claimant.claimantKind === "connector" && run.state === "application-unknown") {
     return {
       kind: "needs-review",
       action: "review-staged",
@@ -43,8 +43,15 @@ export function deriveSellerStagedStatus(
       holds,
     };
   }
+  if (automatic) return { kind: "held", action: primaryAction(automatic), holds };
+
+  if (run?.claimant.claimantKind !== "connector") return null;
+  if (run.state === "staged-applied") return { kind: "staged-applied", action: "none", holds };
+  if (run.state === "awaiting-live-verification") return { kind: "moving-live", action: "none", holds };
   return null;
 }
+
+const actionableReasons = new Set(["signIn", "session", "pending", "invalid", "absent", "duplicate"]);
 
 function primaryAction(hold: SellerStagedHold): "none" | "reconnect" | "sign-in" | "review-listings" {
   if (hold.reconnectId) return "reconnect";

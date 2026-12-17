@@ -25073,7 +25073,7 @@ fn manual_sync_api(method: &str, id: &str, rest: &str, query: &str, body: &str) 
             "composedListingCount": 2,
             "attentionReason": "ready",
             "stagedStatus": if id == "conn_held_signin" {
-                json!({ "kind": "held", "action": "sign-in", "holds": [{ "reason": "signIn", "heldListings": 3, "summary": "All automatic TCGplayer inventory changes are paused. TCGplayer needs you to sign in.", "nextAction": "Sign in to TCGplayer.", "reconnectId": null, "reviewListings": false }] })
+                json!({ "kind": "held", "action": "sign-in", "recoveryUrl": "https://store.tcgplayer.com/", "holds": [{ "reason": "signIn", "heldListings": 3, "summary": "All automatic TCGplayer inventory changes are paused. TCGplayer needs you to sign in.", "nextAction": "Sign in to TCGplayer.", "reconnectId": null, "reviewListings": false }] })
             } else if id == "conn_held_session" {
                 json!({ "kind": "held", "action": "reconnect", "holds": [{ "reason": "session", "heldListings": 2, "summary": "2 listings on hold. Your TCGplayer connector lost its connection to Chase Sets.", "nextAction": "Reconnect the TCGplayer connector.", "reconnectId": "conn_reconnect", "reviewListings": false }] })
             } else if id == "conn_held_basis" {
@@ -25085,7 +25085,7 @@ fn manual_sync_api(method: &str, id: &str, rest: &str, query: &str, body: &str) 
             } else if id == "conn_held_review_listings" {
                 json!({ "kind": "held", "action": "review-listings", "holds": [{ "reason": "invalid", "heldListings": 1, "summary": "1 listing on hold. A listing has an invalid price or quantity.", "nextAction": "Check your listing price and quantity.", "reconnectId": null, "reviewListings": true }] })
             } else if id == "conn_review" {
-                json!({ "kind": "needs-review", "action": "review-staged", "heldListings": 1, "holds": [] })
+                json!({ "kind": "needs-review", "action": "review-staged", "recoveryUrl": "https://store.tcgplayer.com/", "heldListings": 1, "holds": [] })
             } else if id == "conn_moving_live" {
                 json!({ "kind": "moving-live", "action": "none", "holds": [] })
             } else {
@@ -25936,7 +25936,7 @@ async fn seller_sync_states_are_plain_and_have_one_recovery_action_each() {
             "conn_review",
             "Needs review: Chase Sets will not resend this change",
             "Review Staged inventory",
-            "https://store.tcgplayer.com/inventory",
+            "https://store.tcgplayer.com/",
         ),
         ("conn_moving_live", "Moving to Live: your Staged changes were proven", "", ""),
     ] {
@@ -25949,6 +25949,7 @@ async fn seller_sync_states_are_plain_and_have_one_recovery_action_each() {
         } else {
             assert_eq!(html.matches("data-staged-recovery-action=").count(), 1, "{id}: {html}");
             assert!(html.contains(href), "{id}: {href} not in {html}");
+            assert_ne!(href, format!("/account/channels/{id}"), "{id}: recovery action must leave this page");
         }
     }
 }
