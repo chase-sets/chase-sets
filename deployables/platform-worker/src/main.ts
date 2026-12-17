@@ -593,7 +593,8 @@ const projectionWakeRunners = config.projectionWakeScheduler.enabled
 // is reset and replayed under its group lease: by the host itself when it
 // recovers the group (category and search), else in TypeScript. A failed native recovery
 // falls back to the TypeScript one; native passes resume once it is caught up. That
-// fallback stays until the native search reset handles the staging reader views.
+// fallback stays until the native search reset is shown to fit its one-request budget at
+// staging scale, or can resume across requests.
 function recoveryFailureReason(cause: unknown) {
   return cause instanceof Error ? cause.message.slice(0, 300) : String(cause).slice(0, 300);
 }
