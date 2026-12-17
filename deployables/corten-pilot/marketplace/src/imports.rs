@@ -12,6 +12,11 @@
 //! changed since. Which rows need the seller, whether a batch can commit and the next row to
 //! resolve are Inventory's answers, read from the batch and from a resolve.
 //!
+//! A batch the paired connector read in from the seller's live TCGplayer listings (its
+//! `connector_shadow`) is a check that is never applied: the page shows what it would change,
+//! read-only, and reads again while it is still being checked. Inventory refuses a commit or a fix
+//! to one; the pilot does not send them either.
+//!
 //! The recent batches and the storage locations are reads the page can go without: one that
 //! fails for now (no answer, a 408, 429 or 5xx) leaves its part empty with a notice and Check
 //! again, as marketplace's `secondaryRead` does. The writes wait (their buttons are disabled)
@@ -35,7 +40,7 @@ use platform::receipt::Receipt;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    api::{ApiError, ImportBatch, ImportBatchDetail, ImportRow, Imports as _, Location, NewImport, RowFix},
+    api::{ApiError, ConnectorShadow, ImportBatch, ImportBatchDetail, ImportRow, Imports as _, Location, NewImport, RowFix},
     app::{Shared, read_failed, url},
     auth::{Seller, Viewer},
     items::Raw,
@@ -66,6 +71,8 @@ pub struct Place {
     /// The row the resolution drawer is open on (marketplace's `resolveRowId`).
     #[serde(rename = "resolveRowId")]
     pub resolve_row_id: Option<String>,
+    /// `open` when the page was paged through a connector's check, so its listings stay open.
+    pub listings: Option<String>,
 }
 
 impl Place {
@@ -80,6 +87,38 @@ impl Place {
 
     fn resolving(&self) -> Option<&str> {
         self.resolve_row_id.as_deref().map(str::trim).filter(|r| !r.is_empty())
+    }
+
+    fn listings_open(&self) -> bool {
+        self.listings.as_deref() == Some("open")
+    }
+}
+
+/// A connector's check at `offset`, with its listings open: its own Previous and Next.
+pub fn listings_href(batch: &str, offset: u64) -> String {
+    let place = Place { offset: (offset > 0).then(|| offset.to_string()), listings: Some("open".to_owned()), ..Place::default() };
+    url::ImportBatch { batch, place }.href()
+}
+
+/// Where a connector's check stands, as Inventory's status for its batch says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CheckState {
+    /// Still being read.
+    Reading,
+    /// Read: its counts are the whole check.
+    Done,
+    /// Read, but not every listing in the capture was (Inventory's `ambiguous`).
+    Partial,
+    /// It did not finish (`failed-safe`, or any status a check does not reach when it works).
+    Unfinished,
+}
+
+pub fn check_state(batch: &ImportBatch) -> CheckState {
+    match batch.status.as_str() {
+        "validating" => CheckState::Reading,
+        "ready-to-commit" => CheckState::Done,
+        "ambiguous" => CheckState::Partial,
+        _ => CheckState::Unfinished,
     }
 }
 
@@ -248,6 +287,8 @@ pub struct ImportsScreen {
     pub offset: u64,
     /// The resolution drawer, when the address opens it on a row that needs the seller.
     pub fixing: Option<Fixing>,
+    /// A connector's check's listings are open (the page was paged through them).
+    pub listings_open: bool,
     /// The page's own address, which Check again reads again.
     #[serde(skip)]
     pub here: String,
@@ -267,6 +308,7 @@ impl ImportsScreen {
             upload: Upload::default(),
             offset: 0,
             fixing: None,
+            listings_open: false,
             here,
         }
     }
@@ -287,6 +329,43 @@ impl ImportsScreen {
     pub fn location_writes_wait(&self) -> bool {
         self.writes_wait() || self.locations_unavailable
     }
+
+    /// The batch shown, when the paired connector read it in: a check that is never applied.
+    pub fn shadow(&self) -> Option<&ConnectorShadow> {
+        self.detail.as_ref().and_then(|detail| detail.batch.connector_shadow.as_ref())
+    }
+}
+
+/// Whether a connector's check is still being read, so the page reads it again. A replaced one is
+/// not: nothing more comes of it, and its cleanup may remove it.
+fn checking(detail: &ImportBatchDetail) -> bool {
+    detail.batch.connector_shadow.as_ref().is_some_and(|shadow| !shadow.superseded)
+        && check_state(&detail.batch) == CheckState::Reading
+}
+
+/// The batch, when it is a connector's check, which nothing applies. A batch that cannot be read
+/// here is left to the API, which refuses a write to a check as well.
+async fn shadow_batch(caller: &crate::api::Caller<'_>, id: &str, offset: u64) -> Option<ImportBatchDetail> {
+    caller.import_batch(id, offset).await.ok().filter(|detail| detail.batch.connector_shadow.is_some())
+}
+
+/// The check again, saying nothing in it can be applied (422).
+async fn shadow_refused(
+    req: &Req,
+    viewer: &Viewer,
+    caller: &crate::api::Caller<'_>,
+    detail: ImportBatchDetail,
+    offset: u64,
+) -> HtmlResult {
+    let lists = match lists(caller).await {
+        Ok(lists) => lists,
+        Err(error) => return read_failed(req, Some(viewer), error, None),
+    };
+    let p: crate::text::Pilot = req.t();
+    let upload = Upload { error: Some(p.imports_shadow_refused().to_owned()), ..Upload::default() };
+    let here = batch_href(&detail.batch.batch_id, offset);
+    let screen = ImportsScreen { detail: Some(detail), upload, offset, ..ImportsScreen::at(lists, here) };
+    draw(req, viewer, &screen, false, StatusCode::UNPROCESSABLE_ENTITY)
 }
 
 /// The shown rows that Inventory says need the seller, in row order.
@@ -367,7 +446,7 @@ fn draw(req: &Req, viewer: &Viewer, screen: &ImportsScreen, reads_again: bool, s
             <ReadAgain after={std::time::Duration::from_secs(2)} />
         }
     };
-    let view = html! { <views::ImportsPage t={t} p={req.t()} m={req.t()} screen={screen} /> };
+    let view = html! { <views::ImportsPage req={req} t={t} p={req.t()} m={req.t()} screen={screen} /> };
     let page = html! {
         <Layout req={req} viewer={Some(viewer)} title={t.route_inventory_import_marketplace()} head={head}>
             {view}
@@ -436,13 +515,15 @@ pub(crate) async fn batch(
         Err(error) => return read_failed(&req, Some(&viewer), error, None),
     };
     let running = job.as_ref().is_some_and(|j| !j.failed);
+    let still_checking = detail.as_ref().is_some_and(checking);
     let fixing = match &detail {
         Some(detail) => fixing(&plain, detail, place.resolving(), &raw, None).await,
         None => None,
     };
+    let listings_open = place.listings_open();
     let here = url::ImportBatch { batch: &id, place }.href();
-    let screen = ImportsScreen { detail, pending, job, offset, fixing, ..ImportsScreen::at(lists, here) };
-    draw(&req, &viewer, &screen, running || pending, StatusCode::OK)
+    let screen = ImportsScreen { detail, pending, job, offset, fixing, listings_open, ..ImportsScreen::at(lists, here) };
+    draw(&req, &viewer, &screen, running || pending || still_checking, StatusCode::OK)
 }
 
 pub(crate) async fn create(
@@ -531,6 +612,9 @@ pub(crate) async fn commit(
 ) -> HtmlResult {
     let id = route.batch;
     let caller = config.platform.caller(&headers, config.proto, None);
+    if let Some(detail) = shadow_batch(&caller, &id, 0).await {
+        return shadow_refused(&req, &viewer, &caller, detail, 0).await;
+    }
     // A form without its key (sent before the page carried one) is refused before the API.
     let sent = if valid_attempt(attempt_text(&input.attempt)) {
         caller.commit_import(&id, attempt_text(&input.attempt)).await
@@ -579,6 +663,9 @@ pub(crate) async fn resolve(
     let f = FixFields::FIELDS;
     let offset = first(&raw, f.offset.as_str()).parse().unwrap_or(0);
     let caller = config.platform.caller(&headers, config.proto, None);
+    if let Some(detail) = shadow_batch(&caller, &id, offset).await {
+        return shadow_refused(&req, &viewer, &caller, detail, offset).await;
+    }
     let catalog = listing_new::catalog(&caller, &Draft::read(&raw)).await;
     let location = first(&raw, f.storage_location_id.as_str());
     let attempt = first(&raw, f.attempt.as_str());

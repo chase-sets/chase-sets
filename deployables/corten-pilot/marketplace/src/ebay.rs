@@ -319,7 +319,6 @@ pub struct EbayScreen {
     pub authorization_available: bool,
     /// Seller setup, for a connection pending setup or connected where eBay is configured.
     pub setup: Option<SetupScreen>,
-    pub matches: Option<crate::ebay_matches::Matches>,
 }
 
 impl EbayScreen {
@@ -388,12 +387,6 @@ async fn render(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap
     if drawn.failed {
         state = EbayState::Failed;
     }
-    let matches = match place.connection_id() {
-        Some(id) if authorization_available && state == EbayState::Connected => {
-            caller.read(&crate::ebay_matches::api_path(id), "channels").await.ok()
-        }
-        _ => None,
-    };
     let screen = EbayScreen {
         state,
         scopes,
@@ -401,7 +394,6 @@ async fn render(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap
         publication: place.publication(),
         authorization_available,
         setup,
-        matches,
     };
     let page = html! {
         <Layout req={req} viewer={Some(viewer)} title={t.ebay_title()} head={html! { <meta name="robots" content="noindex"> }}>
