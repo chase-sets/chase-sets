@@ -350,7 +350,12 @@ function normalizeRow(row: RawImportBatchRow, sourceKey: InventoryImportSourceKe
       productId: row.product_id,
       committedAt: row.committed_at,
     }),
-    held_reason: readImportRowHeldReason(row.held_reason),
+    // Only a row still rejected and uncommitted can be held. The stored code is advisory: a release that
+    // predates it resolves or commits a row without clearing it.
+    held_reason:
+      row.status === "rejected" && (row.committed_at === null || row.committed_at === undefined)
+        ? readImportRowHeldReason(row.held_reason)
+        : null,
     acquisition_occurred_at:
       row.acquisition_occurred_at === null || row.acquisition_occurred_at === undefined
         ? null

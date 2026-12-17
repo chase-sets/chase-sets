@@ -162,6 +162,18 @@ describeDb("connector Live export shadow batches (issue 12490 criterion 4)", () 
     expect(detail!.rows[0]!.validation_errors[0]).toBe(
       "We're still matching this TCGplayer listing to the catalog. Check the import again in a few minutes.",
     );
+    // An older release that resolves the row leaves the stored code in place; the read no longer counts it.
+    await pools.inventory.query(
+      `UPDATE inventory_import_batch_rows SET status = 'accepted', validation_errors = '[]'::jsonb WHERE batch_id = $1`,
+      [shadow.batchId],
+    );
+    const stored = await pools.inventory.query<{ held_reason: string | null }>(
+      `SELECT held_reason FROM inventory_import_batch_rows WHERE batch_id = $1`,
+      [shadow.batchId],
+    );
+    expect(stored.rows).toEqual([{ held_reason: "tcgplayer_listing_review" }]);
+    const resolved = await inventory.importBatches.getBatch(shadow.batchId, accountId);
+    expect(resolved!.rows.map((row) => [row.status, row.held_reason])).toEqual([["accepted", null]]);
   });
 
   it("leaves seller attention to the imports a person started", async () => {

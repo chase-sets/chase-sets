@@ -282,6 +282,53 @@ describe("inventory import batch read model queries", () => {
       expect(detail?.rows[0]?.needs_seller).toBe(sourceKey === "saved-list");
     },
   );
+  it("reads a held code only for a rejected, uncommitted row, whatever an older writer left stored", async () => {
+    const stored = new ImportBatchReadModelDb();
+    // Every stored row carries the code; an older release that resolves or commits a row never clears it.
+    const withCode = (
+      change: (row: Record<string, unknown>) => Record<string, unknown> = (row) => row,
+    ): PgQueryable => ({
+      query: async <Row>(sql: string, values?: readonly unknown[]) => {
+        const result = await stored.query<Record<string, unknown>>(sql, values);
+        return {
+          ...result,
+          rows: result.rows.map((row) =>
+            row.row_id ? change({ ...row, held_reason: "tcgplayer_listing_review" }) : row,
+          ) as Row[],
+        };
+      },
+    });
+    const held = await getImportBatch(withCode(), "imb_rejected", "acc_1");
+    expect(held?.rows.map((row) => row.held_reason)).toEqual(["tcgplayer_listing_review"]);
+    // A committed row and a rejected one in the same batch.
+    const mixed = await getImportBatch(withCode(), "imb_mixed", "acc_1");
+    expect(mixed?.rows.map((row) => [row.status, row.held_reason])).toEqual([
+      ["committed", null],
+      ["rejected", "tcgplayer_listing_review"],
+    ]);
+    // An older release resolved the row after its listing matched: accepted, no errors, the code left behind.
+    const resolved = await getImportBatch(
+      withCode((row) => ({ ...row, status: "accepted", validation_errors: [], product_id: "cat_1::form:raw" })),
+      "imb_rejected",
+      "acc_1",
+    );
+    expect(resolved?.rows.map((row) => row.held_reason)).toEqual([null]);
+    // Or committed it.
+    const committed = await getImportBatch(
+      withCode((row) => ({ ...row, status: "committed", committed_at: "2026-06-23T12:00:00.000Z" })),
+      "imb_rejected",
+      "acc_1",
+    );
+    expect(committed?.rows.map((row) => row.held_reason)).toEqual([null]);
+    // An unknown stored value is no code.
+    const unknown = await getImportBatch(
+      withCode((row) => ({ ...row, held_reason: "choose-printing" })),
+      "imb_rejected",
+      "acc_1",
+    );
+    expect(unknown?.rows.map((row) => row.held_reason)).toEqual([null]);
+  });
+
   it("getImportBatch projects needs_seller", async () => {
     const rejected = await getImportBatch(new ImportBatchReadModelDb(), "imb_rejected", "acc_1");
     expect(rejected?.rows[0]).toMatchObject({ needs_seller: true });
