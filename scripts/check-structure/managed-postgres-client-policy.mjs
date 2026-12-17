@@ -489,6 +489,7 @@ const marketWriter = {
   consumers: {
     "examples/market_projection_runner_parity.rs": "624812ab1fd0974cf71406ff129ae4dd5b5138c79337ce1e20c9ef13769f76fb",
     "src/lib.rs": "c4752a4f5757e3d5ea6c9a21734d0b79615ab1776ad3be21ec731fa163039fee",
+    "src/listing_json.rs": "0c7ebcc8cdd585ed8593326e4267d27584b8fa6e2ed18400552070b26ddd1a1b",
     "src/measures.rs": "6521c881b4b3b03d6458dae8ec7ca385e7d1aa9558202017b87e9aada1968755",
     "src/scoring.rs": "c87ace787b262ca65d9a422f50aac2acc30589b1dba624c9be1df18b6f14b87c",
     "src/tests.rs": "2af438668194bdb133961e68d4ee797bf16a8537ee4f947a6ce54b50d7bbc538",
