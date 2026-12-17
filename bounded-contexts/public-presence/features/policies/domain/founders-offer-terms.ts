@@ -131,12 +131,12 @@ export const foundersOfferTermsPolicyArtifact: PublicPolicyArtifact<
           },
           {
             assertion: "Withdrawal is terminal; relisting creates a new identity with current quoted terms.",
-            evidenceRef: `${listingDomain}:1172-1175; ${listingTests}:476-496; ${creationEvidence}; ${runtimeTests}:947-1083`,
+            evidenceRef: `${listingDomain}:1172-1175; ${listingTests}:476-496; ${creationEvidence}; ${runtimeTests}:1007-1143`,
           },
           {
             assertion:
               "Item or condition substitution requires recreation; the closed command union is structural evidence, and new listings use current quoted terms.",
-            evidenceRef: `${listingDomain}:514-532; ${creationEvidence}; ${runtimeTests}:947-1083`,
+            evidenceRef: `${listingDomain}:514-532; ${creationEvidence}; ${runtimeTests}:1007-1143`,
           },
           {
             assertion:

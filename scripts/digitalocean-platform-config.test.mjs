@@ -4656,7 +4656,11 @@ describe("DigitalOcean platform configuration", () => {
     expect(readFileSync(resolve("scripts/production-release-marker.mjs"), "utf8")).toMatch(
       /"docker",\s*\["buildx",\s*"imagetools",\s*"create",\s*"--tag",\s*image,/,
     );
-    expect(platformStagingResetWorkflow).toContain("Staging reset rebuilds and pushes the platform image");
+    const resetJob = workflowJob(platformStagingResetWorkflow, "reset-staging");
+    expect(resetJob).not.toContain("docker/setup-buildx-action");
+    expect(workflowStep(resetJob, "Queue DOKS redeploy after database recreation")).toContain(
+      "gh workflow run platform-production.yml",
+    );
     expect(deployLaneStep).toContain('{ workflow: "platform-production.yml" }');
     expect(deployLaneStep).toContain('{ workflow: "platform-staging-reset.yml" }');
     expect(deployLaneStep).toContain('{ workflow: "platform-release-candidate.yml", event: "push" }');
@@ -6383,6 +6387,14 @@ describe("DigitalOcean platform configuration", () => {
         "representative-commerce-state:production",
       ),
     ).toBe(true);
+  });
+
+  it("checks rollback image availability without starting a builder", () => {
+    const { steps } = parse(platformRollbackReadinessWorkflow).jobs.readiness;
+    expect(steps.some((step) => step.uses?.startsWith("docker/setup-buildx-action@"))).toBe(false);
+    const check = steps.findIndex((step) => step.run?.includes("docker buildx imagetools inspect --help"));
+    expect(check).toBeGreaterThan(-1);
+    expect(check).toBeLessThan(steps.findIndex((step) => step.id === "evidence"));
   });
 
   it("records the DOKS release and namespace in emergency and rollback-readiness evidence", () => {

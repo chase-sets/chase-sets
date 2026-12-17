@@ -429,7 +429,7 @@ export const tcgplayerOnePieceSingleCardProofDetail: TcgplayerAutomationProductD
   productLineId: 68,
   productStatusId: 1,
   productLineName: "One Piece Card Game",
-  customAttributes: { number: "OP01-001", releaseDate: "2022-12-02", cardType: ["Leader"] },
+  customAttributes: { number: "OP01-003", releaseDate: "2022-12-02", cardType: ["Leader"] },
   formattedAttributes: {},
   skus: [{ sku: 900987650, condition: "Near Mint", variant: "Normal", language: "English" }],
   marketPrice: 2.34,

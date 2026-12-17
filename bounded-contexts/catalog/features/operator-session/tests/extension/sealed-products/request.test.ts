@@ -60,6 +60,7 @@ it("distinguishes verified empty from an incomplete or cross-set answer", async 
       kind: "failure",
       code: "provider-response-unqualified",
       endpointCode: null,
+      responseShape: [{ stage: "detail-identity", path: "setId", issue: "invalid_value", received: "number" }],
     }),
   );
   upload.mockClear();
