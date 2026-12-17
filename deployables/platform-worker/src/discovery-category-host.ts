@@ -699,11 +699,9 @@ export type DiscoveryCategoryNative =
       state: "native";
       host: DiscoveryCategoryHost;
       dispatch: ProjectionDispatch;
-      /** The search-item dispatcher: absent when not selected, or when it refused at boot. */
+      /** The search-item dispatcher: absent when search is not selected. */
       searchDispatch?: ProjectionDispatch;
-    }>
-  /** Selected, but the host or its dispatcher refused at boot; the TypeScript runner keeps the group. */
-  | Readonly<{ state: "fallback" }>;
+    }>;
 
 /**
  * Admits one native category pass, and with it the host's three direct database
@@ -1108,11 +1106,10 @@ export async function admitDiscoveryCategoryStartup(
 /**
  * Starts the native host and its dispatcher when selected. When the host cannot
  * start or verify its bindings, or the live projection groups refuse the
- * dispatcher, it stops the host and falls back to the TypeScript runner. No
- * native pass has run in this process. A mixed fleet is safe: the TypeScript
- * runner and the host share the group's lease and its monotonic fencing token,
- * checkpoint writes refuse a lower token, and a native dispatcher that sees
- * another writer advance the checkpoint refuses its pass.
+ * category or search dispatcher, it stops the host and fails the worker's
+ * startup: the TypeScript runners for these groups are retired in deployed
+ * workers, so a refused host restarts the pod (and stalls a rollout) instead of
+ * serving on TypeScript. No native pass has run in this process.
  */
 export async function startDiscoveryCategoryNative(
   input: Readonly<{
@@ -1169,41 +1166,23 @@ export async function startDiscoveryCategoryNative(
       throw new Error("Discovery category host did not become ready.");
     if (!input.search) return { state: "native", host, dispatch };
     stage = "search";
-    try {
-      const searchDispatch = createDiscoverySearchDispatch({
-        projectionGroups: input.projectionGroups,
-        host,
-        control: input.control,
-        admission,
-        logger: input.logger,
-      });
-      return { state: "native", host, dispatch, searchDispatch };
-    } catch (error) {
-      // A development stack that asked for the native host fails instead (below).
-      if (input.local) throw error;
-      // The category group stays native; nothing ever reaches the search socket.
-      input.logger.error("Discovery search dispatcher refused at boot; the TypeScript runner keeps the group.", {
-        type: "discovery-search-host.boot_refused",
-        stage: "dispatcher",
-      });
-      return { state: "native", host, dispatch };
-    }
+    const searchDispatch = createDiscoverySearchDispatch({
+      projectionGroups: input.projectionGroups,
+      host,
+      control: input.control,
+      admission,
+      logger: input.logger,
+    });
+    return { state: "native", host, dispatch, searchDispatch };
   } catch {
     const clean = host ? await host.stop() : true;
-    input.logger.error(
-      input.local
-        ? "Discovery category host refused at boot; the development stack stops."
-        : "Discovery category host refused at boot; the TypeScript runner keeps the group.",
-      {
-        type: "discovery-category-host.boot_refused",
-        stage,
-        hostStoppedCleanly: clean,
-      },
-    );
-    // A development stack asked for its own native host, so a silent TypeScript run would hide the
-    // refusal its browser tests exist to catch. A deployed worker keeps serving on TypeScript.
-    if (input.local) throw new Error(`The development stack's native Discovery host refused at boot (${stage}).`);
-    return { state: "fallback" };
+    input.logger.error("Discovery category host refused at boot; the worker stops.", {
+      type: "discovery-category-host.boot_refused",
+      stage,
+      hostStoppedCleanly: clean,
+    });
+    // No TypeScript runner takes these groups over: the worker fails its startup and restarts.
+    throw new Error(`The native Discovery host refused at boot (${stage}).`);
   } finally {
     // The first verification is over, or the host is stopped.
     await startup.end();
