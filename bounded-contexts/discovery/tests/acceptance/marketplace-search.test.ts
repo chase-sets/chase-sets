@@ -51,7 +51,10 @@ import {
 } from "../../features/search/read-model/queries";
 import { retrieveDiscoveryItems } from "../../features/search/read-model/hybrid-retrieval";
 import { createQueryEmbeddingCache } from "../../features/search/domain/query-embedding-cache";
-import { refreshAllSearchIndexMarketSignals } from "../../features/search/read-model/market-signals";
+import {
+  refreshAllSearchIndexMarketSignals,
+  refreshSearchIndexMarketSignals,
+} from "../../features/search/read-model/market-signals";
 import { suggestDiscoveryItems } from "../../features/search/read-model/suggestions";
 import { classifyProtectedSearchTokens } from "../../features/search/domain/protected-search-tokens";
 import { lookupServedSearchSetCodes } from "../../features/search/read-model/queries";
@@ -2264,6 +2267,83 @@ describe("marketplace search", () => {
     await rebuildSearchIndex();
     expect(await loadSearchIndexRow("cat_converges")).toEqual(incremental);
   });
+
+  // The market projection and the search projection both refresh a live item's price and stock. A
+  // search row written while a market transaction is still open must not keep the pre-market
+  // signals in either commit order.
+  it.each(["market", "search"] as const)(
+    "keeps a new search row's price and stock when the %s transaction commits first",
+    async (first) => {
+      const itemId = `cat_signal_race_${first}`;
+      await pools.discovery.query(
+        `INSERT INTO discovery_market_accounts (account_id) VALUES ('signal-race-seller') ON CONFLICT DO NOTHING`,
+      );
+      // The market writer's side: a buyer-visible listing, then its item's refresh.
+      const market = async (db: PgQueryable) => {
+        await db.query(
+          `INSERT INTO discovery_market_listings
+             (listing_id, account_id, inventory_item_id, catalog_catalog_item_id, product_id, price_amount,
+              price_currency_code, listing_stream_version, quantity_cap, supply_total_quantity, active_held_quantity,
+              status, product_measure_snapshot)
+           VALUES ($1, 'signal-race-seller', $1, $2, $2 || '::raw', '7.50', 'USD', 1, 3, 3, 0, 'active', '{}'::jsonb)`,
+          [`lst_${itemId}`, itemId],
+        );
+        await refreshSearchIndexMarketSignals(db, itemId);
+      };
+      // The search writer's side: the item's first live row.
+      const search = async (db: PgQueryable) => {
+        const handlers = buildDiscoverySearchItemProjectionHandlers(db);
+        await handlers["catalog.catalog-item.created"]!(
+          projectionEvent(
+            "catalog.catalog-item.created",
+            { itemId, title: l10n("Signal Race"), subtitle: null, description: l10n("Race") },
+            `catalog.item-${itemId}`,
+            1,
+          ),
+        );
+        await handlers["catalog.catalog-item.published"]!(
+          projectionEvent("catalog.catalog-item.published", { blueprintId: null }, `catalog.item-${itemId}`, 2),
+        );
+      };
+      const [open, then] = first === "market" ? [market, search] : [search, market];
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      let opened!: () => void;
+      const wrote = new Promise<void>((resolve) => (opened = resolve));
+      const firstTx = withPgTransaction(pools.discovery, async (db) => {
+        await open(db);
+        opened();
+        await held;
+      });
+      await wrote;
+      const secondTx = withPgTransaction(pools.discovery, (db) => then(db));
+      // The second writer either waits on the item's lock, as it must, or (without the lock) finishes
+      // against the first writer's uncommitted state. Either way, commit the first writer next.
+      const waiting = (async () => {
+        for (let attempt = 0; attempt < 100; attempt += 1) {
+          const { rows } = await pools.discovery.query<{ waiting: boolean }>(
+            "SELECT EXISTS (SELECT FROM pg_locks WHERE locktype = 'advisory' AND NOT granted) AS waiting",
+          );
+          if (rows[0]?.waiting) return true;
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        }
+        return false;
+      })();
+      expect(await Promise.race([waiting, secondTx.then(() => false)])).toBe(true);
+      release();
+      await firstTx;
+      await secondTx;
+      expect(
+        (
+          await pools.discovery.query(
+            `SELECT lowest_price_amount::text AS price, lowest_price_currency_code AS currency, visible_quantity
+               FROM discovery_search_items WHERE catalog_item_id = $1`,
+            [itemId],
+          )
+        ).rows,
+      ).toEqual([{ price: "7.50", currency: "USD", visible_quantity: 3 }]);
+    },
+  );
 
   it("does not carry an old halfvec under a revised embedding content hash", async () => {
     const handlers = buildDiscoverySearchItemProjectionHandlers(pools.discovery);

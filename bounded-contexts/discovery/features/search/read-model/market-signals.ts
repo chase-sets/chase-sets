@@ -81,7 +81,19 @@ export async function refreshSearchIndexMarketSignals(
   catalogItemId: string,
   targetTable: SearchIndexMarketSignalTable = "discovery_search_items",
 ): Promise<void> {
+  if (targetTable === "discovery_search_items") await lockSearchIndexMarketSignals(db, catalogItemId);
+  // A separate statement after the lock, so it reads every listing committed by the writer it waited for.
   await db.query(refreshOneMarketSignalSql[targetTable], [catalogItemId]);
+}
+
+// The market projection and the search projection both write a live item's market signals. Each takes
+// this transaction lock first, the search projection before it writes the row, so neither can refresh
+// from a snapshot that misses the other's uncommitted listing or row.
+const lockMarketSignalsSql =
+  "SELECT pg_advisory_xact_lock(hashtextextended('discovery-search-market-signals:' || $1::text, 0))";
+
+export async function lockSearchIndexMarketSignals(db: PgQueryable, catalogItemId: string): Promise<void> {
+  await db.query(lockMarketSignalsSql, [catalogItemId]);
 }
 
 export async function refreshAllSearchIndexMarketSignals(
