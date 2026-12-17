@@ -700,7 +700,7 @@ it.skipIf(!config)(
                AND d.refclassid = 'pg_class'::regclass
              WHERE v.relname IN ('discovery_suggestion_items','discovery_similar_items_reader')
                AND v.relnamespace = 'public'::regnamespace
-             GROUP BY v.relname, v.relowner, v.relacl ORDER BY v.relname`,
+             GROUP BY v.oid ORDER BY v.relname`,
           )
         ).rows as { view: string; owner: string; acl: string; reads: string[] }[];
       // What the reader sees through each view.
