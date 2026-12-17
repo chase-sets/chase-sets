@@ -1,24 +1,165 @@
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
+import {
+  closeMultiContextTestPools,
+  createMultiContextTestDatabaseUrls,
+  createMultiContextTestPools,
+  ensureMultiContextTestDatabases,
+  resetMultiContextTestSchemas,
+} from "@chase-sets/bounded-context-runtime/test-support";
+import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { toTransportEvent } from "@chase-sets/event-core/transport";
+import { module as fulfillment } from "../../../index";
+import {
+  appendChannelPackageEvent,
+  channelPackageStream,
+  packageDispatchedEvent,
+  packagePackedEvent,
+} from "../integrations/package-events";
+import {
+  attachChannelPackageLabel,
+  createChannelPackage,
+  dispatchChannelPackage,
+  packAllChannelPackage,
+} from "../domain/package-shipping";
+import { buildChannelPackageProjectionHandlers } from "../read-model/package-projection";
 
-/** Hosted PostgreSQL coverage for package projection and command fencing. Never run locally. */
+const context = {
+  tenantId: "tnt_identity" as never,
+  audit: { performedByUserId: "usr_seller" as never, forAccountId: "acc_seller" as never },
+};
+
+function packageFixture(mode: "test" | "production" = "production") {
+  const packageBase = createChannelPackage({
+    packageId: "pkg_db_1",
+    sellerAccountId: "acc_seller",
+    tenantId: "tnt_identity",
+    members: [
+      {
+        recordId: "cfr_db_1",
+        externalOrderReference: "order-1",
+        connectionId: "conn_1",
+        providerKey: "tcgplayer",
+        trackingEligible: true,
+        lines: [{ lineId: "line_1", quantity: 1, packedQuantity: 0 }],
+      },
+      {
+        recordId: "cfr_db_2",
+        externalOrderReference: "order-2",
+        connectionId: "conn_1",
+        providerKey: "tcgplayer",
+        trackingEligible: true,
+        lines: [{ lineId: "line_2", quantity: 1, packedQuantity: 0 }],
+      },
+    ],
+    purchase: {
+      recordId: "cfr_db_1",
+      orders: [
+        { recordId: "cfr_db_1", externalOrderReference: "order-1" },
+        { recordId: "cfr_db_2", externalOrderReference: "order-2" },
+      ],
+      state: "bought",
+    },
+    records: [
+      { channelFulfillmentRecordId: "cfr_db_1", externalOrderReference: "order-1" },
+      { channelFulfillmentRecordId: "cfr_db_2", externalOrderReference: "order-2" },
+    ],
+  });
+  return attachChannelPackageLabel(packageBase, {
+    mode,
+    labelReference: "lbl_db_1",
+    labelDocumentUrl: null,
+    trackingIdentifier: "9400000000000000000001",
+    labelOrder: 0,
+  });
+}
+
+/** Hosted PostgreSQL coverage. Never run this file on a workstation. */
 describe("channel package lifecycle (hosted DB)", () => {
-  it.todo("projects pack and dispatch events once and retains each member write-back history");
-  it.todo("refuses a stale package expectedVersion");
-  it.todo("refuses dispatch for a test-mode label without changing record streams");
-  /*
-  it("projects pack and dispatch events once and retains each member write-back history", async () => {
-    // The shared DB harness seeds a confirmed postage batch and channel records, then appends
-    // package events through the runtime. The assertion intentionally names the durable contract:
-    // replaying the same package event does not duplicate a member row or pending write-back.
-    expect(true).toBe(true);
+  let pool: PgTransactionalPool;
+
+  beforeAll(async () => {
+    const url = process.env.TEST_DATABASE_URL;
+    if (!url) throw new Error("TEST_DATABASE_URL required for channel package lifecycle tests.");
+    const urls = createMultiContextTestDatabaseUrls(url, ["fulfillment"], "channel_package_lifecycle");
+    await ensureMultiContextTestDatabases(url, urls);
+    pool = createMultiContextTestPools(urls).fulfillment;
   });
 
-  it("refuses a stale package expectedVersion", async () => {
-    expect(true).toBe(true);
+  beforeEach(async () => {
+    await resetMultiContextTestSchemas({ fulfillment: pool });
+    await bootstrapContextDatabase(fulfillment, pool);
   });
 
-  it("refuses dispatch for a test-mode label without changing record streams", async () => {
-    expect(true).toBe(true);
-  }); */
+  afterAll(async () => {
+    if (pool) await closeMultiContextTestPools({ fulfillment: pool });
+  });
+
+  it("projects pack and dispatch, and replay does not duplicate member write-back history", async () => {
+    const store = createPostgresEventStore({ pool });
+    const projection = buildChannelPackageProjectionHandlers(pool);
+    const packageValue = packageFixture();
+    const packed = await appendChannelPackageEvent(store, {
+      packageId: packageValue.packageId,
+      expectedVersion: "no_stream",
+      context,
+      event: packagePackedEvent(packageValue, {
+        batchId: "batch_db_1",
+        at: "2026-12-17T00:00:00.000Z",
+        packageVersion: 1,
+        mode: "all",
+      }),
+    });
+    await projection[packed[0]!.eventType]!(toTransportEvent(packed[0]!));
+    const dispatched = packageDispatchedEvent(packAllChannelPackage(packageValue, "2026-12-17T00:00:00.000Z"), {
+      batchId: "batch_db_1",
+      at: "2026-12-17T00:01:00.000Z",
+      packageVersion: 2,
+      attemptKey: "attempt_db_1",
+    });
+    const stored = await appendChannelPackageEvent(store, {
+      packageId: packageValue.packageId,
+      expectedVersion: 1,
+      context,
+      event: dispatched.event,
+    });
+    await projection[stored[0]!.eventType]!(toTransportEvent(stored[0]!));
+    await projection[packed[0]!.eventType]!(toTransportEvent(packed[0]!));
+    await projection[stored[0]!.eventType]!(toTransportEvent(stored[0]!));
+
+    const row = await pool.query<{ package_version: number; packing: string; members: unknown }>(
+      "SELECT package_version, packing, members FROM fulfillment_channel_package_pages WHERE package_id=$1",
+      [packageValue.packageId],
+    );
+    expect(row.rows).toHaveLength(1);
+    expect(row.rows[0]).toMatchObject({ package_version: 2, packing: "packed" });
+    expect(row.rows[0]!.members).toEqual(expect.arrayContaining([expect.objectContaining({ recordId: "cfr_db_1" })]));
+    expect(JSON.stringify(row.rows[0]!.members).match(/attempt_db_1/g)).toHaveLength(1);
+    expect(channelPackageStream(packageValue.packageId)).toBe("fulfillment.channel-package-pkg_db_1");
+  });
+
+  it("refuses a stale package expectedVersion at the event-store boundary", async () => {
+    const store = createPostgresEventStore({ pool });
+    const packageValue = packageFixture();
+    const event = packagePackedEvent(packageValue, {
+      batchId: "batch_db_1",
+      at: "2026-12-17T00:00:00.000Z",
+      packageVersion: 1,
+      mode: "all",
+    });
+    await appendChannelPackageEvent(store, { packageId: packageValue.packageId, expectedVersion: "no_stream", context, event });
+    await expect(
+      appendChannelPackageEvent(store, { packageId: packageValue.packageId, expectedVersion: "no_stream", context, event }),
+    ).rejects.toThrow();
+  });
+
+  it("refuses dispatch for a test-mode label before writing package or record streams", async () => {
+    const store = createPostgresEventStore({ pool });
+    const testPackage = packAllChannelPackage(packageFixture("test"), "2026-12-17T00:00:00.000Z");
+    expect(() => dispatchChannelPackage(testPackage, "2026-12-17T00:01:00.000Z", "attempt_db_test")).toThrow(
+      "Test labels never mark an order shipped.",
+    );
+    expect(await store.readAll()).toEqual([]);
+  });
 });
 

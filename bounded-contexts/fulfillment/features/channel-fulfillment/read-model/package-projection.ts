@@ -33,6 +33,17 @@ export type ChannelPackageReadModel = Readonly<{
   members: readonly PackageMemberReadModel[];
 }>;
 
+export async function readChannelPackagePages(db: PgQueryable, packageIds: readonly string[]) {
+  if (!packageIds.length) return new Map<string, Pick<ChannelPackageReadModel, "version" | "packing">>();
+  const result = await db.query<{ package_id: string; package_version: number; packing: ChannelPackageReadModel["packing"] }>(
+    `SELECT package_id, package_version, packing
+       FROM fulfillment_channel_package_pages
+      WHERE package_id = ANY($1::text[])`,
+    [packageIds],
+  );
+  return new Map(result.rows.map((row) => [row.package_id, { version: row.package_version, packing: row.packing }]));
+}
+
 function membersFromPacked(data: ChannelPackagePackedPayload): PackageMemberReadModel[] {
   return data.members.map((member) => ({
     recordId: member.recordId,
@@ -147,7 +158,8 @@ export function buildChannelPackageProjectionHandlers(db: PgQueryable) {
           (package_id,batch_id,purchase_record_id,tenant_id,seller_account_id,package_version,packing,members,updated_at)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9)
          ON CONFLICT (package_id) DO UPDATE SET package_version=EXCLUDED.package_version,
-           packing=EXCLUDED.packing,members=EXCLUDED.members,updated_at=EXCLUDED.updated_at`,
+           packing=EXCLUDED.packing,members=EXCLUDED.members,updated_at=EXCLUDED.updated_at
+         WHERE fulfillment_channel_package_pages.package_version < EXCLUDED.package_version`,
         [
           data.packageId,
           data.batchId,

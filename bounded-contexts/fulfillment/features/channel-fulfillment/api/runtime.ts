@@ -35,8 +35,7 @@ import {
   packagePackedEvent,
   recordDispatchedEvent,
 } from "../integrations/package-events";
-import { applyChannelPackageEvent } from "../read-model/package-projection";
-import { buildChannelPackageProjectionHandlers } from "../read-model/package-projection";
+import { applyChannelPackageEvent, buildChannelPackageProjectionHandlers, readChannelPackagePages } from "../read-model/package-projection";
 import { createChannelPackage, attachChannelPackageLabel, type ChannelPackage } from "../domain/package-shipping";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import type { ChannelPackagePackedPayload } from "@chase-sets/event-core/public-event-payloads";
@@ -86,6 +85,7 @@ export function createChannelFulfillmentRuntime(
     queue: (access, cursor, exclude) => readyQueue(pool, ports ?? {}, access, cursor, exclude),
     plan: (order) => planChannelRecord(order, ports ?? {}),
     entries: (access, recordIds) => readChannelRecords(pool, store, access, recordIds),
+    packageState: (packageIds) => readChannelPackagePages(pool, packageIds),
     operations: postgresPostageOperations(pool),
     provider,
     funding: ports?.channelLabelFunding ?? createTestModeLabelFunding(provider),

@@ -192,6 +192,10 @@ export type PackageSlip = Readonly<{
   /** The label was bought in test mode: it is not valid for shipping. */
   testLabel?: true;
   labelSize: LabelSheetSize;
+  /** The durable package identity and lifecycle version for seller packing actions. */
+  packageId?: string;
+  packageVersion?: number;
+  packingState?: "awaiting-packing" | "packing" | "packed";
 }>;
 
 /** One label size's printable sheet: how many bought labels it holds, test labels included. */

@@ -38,6 +38,7 @@ import {
   type NotBoughtReason,
 } from "../domain/postage";
 import type { ChannelRecordEntry } from "../read-model/pick-orders";
+import type { ChannelPackageReadModel } from "../read-model/package-projection";
 import type { PickAccess } from "../read-model/pick-queue";
 import { t } from "../ui/localization/translator";
 import { labelSheet, labelSheetSize, labelSheetSizes, maxLabelSheetBytes, type LabelSheetSize } from "./label-sheets";
@@ -105,6 +106,9 @@ type Deps = Readonly<{
   plan?: (order: ChannelOrderFulfillmentAcceptedPayload) => Promise<ChannelFulfillmentRecordSnapshot | null>;
   /** These records, the seller's own and in the caller's scope, labeled or not, for printing. */
   entries?: (access: PickAccess, recordIds: readonly string[]) => Promise<readonly ChannelRecordEntry[]>;
+  packageState?: (
+    packageIds: readonly string[],
+  ) => Promise<ReadonlyMap<string, Pick<ChannelPackageReadModel, "version" | "packing">>>;
   now?: () => Date;
   /** How long one request keeps starting purchases before it answers with progress. */
   budgetMs?: number;
@@ -1299,6 +1303,9 @@ export function createChannelPostage(deps: Deps) {
         frozen.packages.flatMap((pkg) => pkg.orders.map((order) => order.recordId)),
       );
       const byId = new Map(entries.map((entry) => [entry.record.channelFulfillmentRecordId, entry]));
+      const packageStates = deps.packageState
+        ? await deps.packageState(frozen.packages.map((pkg) => pkg.recordId))
+        : new Map<string, Pick<ChannelPackageReadModel, "version" | "packing">>();
       const slips = await mapLimit([...frozen.packages.entries()], concurrency * 2, async ([index, pkg]) => {
         const members = pkg.orders.map((order) => byId.get(order.recordId));
         if (members.some((member) => !member)) return null;
@@ -1318,6 +1325,9 @@ export function createChannelPostage(deps: Deps) {
           ...(bought.labelUrl ? { labelUrl: bought.labelUrl } : {}),
           ...(test ? { testLabel: true } : {}),
           labelSize: labelSheetSize(pkg.mailpiece),
+          packageId: pkg.recordId,
+          packageVersion: packageStates.get(pkg.recordId)?.version ?? 0,
+          packingState: packageStates.get(pkg.recordId)?.packing ?? "awaiting-packing",
         };
         return slip;
       });
