@@ -4278,6 +4278,8 @@ describe("DigitalOcean platform configuration", () => {
     }
     expect(steps.indexOf(verify)).toBeLessThan(steps.indexOf(step("Terraform apply staging environment DNS")));
     expect(steps.indexOf(verify)).toBeLessThan(steps.indexOf(destroy));
+    expect(verify.run).toContain("terraform plan -detailed-exitcode");
+    expect(verify.run).not.toContain("-target");
     expect(steps.indexOf(recreate)).toBeLessThan(steps.indexOf(apply));
     expect(apply.run).toBe("terraform apply -auto-approve tfplan");
     const id = "12345678-1234-1234-1234-123456789012";
@@ -4305,6 +4307,7 @@ describe("DigitalOcean platform configuration", () => {
         ],
         {
           encoding: "utf8",
+          cwd: resolve("infrastructure/digitalocean/platform"),
           env: {
             PATH: process.env.PATH,
             TEST_JQ: jq,
@@ -4327,7 +4330,7 @@ describe("DigitalOcean platform configuration", () => {
     ]) {
       expect(run(verify, data).status).toBe(1);
     }
-    expect(run(verify, [cluster], 2).status).toBe(2);
+    expect(run(verify, [cluster], 2).status).toBe(1);
     const db = {
       type: "digitalocean_database_db",
       name: "contexts",
@@ -4335,9 +4338,24 @@ describe("DigitalOcean platform configuration", () => {
       change: { actions: ["delete"], before: { cluster_id: id } },
     };
     const plan = (...resource_changes) => ({ complete: true, errored: false, resource_changes });
-    expect(run(destroy, plan(db)).stdout.trim()).toBe("applied reset.tfplan");
+    const resources = [
+      db,
+      { ...db, type: "digitalocean_database_connection_pool" },
+      { ...db, type: "digitalocean_database_user" },
+      { ...db, type: "digitalocean_database_user", name: "wake_listeners" },
+      { ...db, type: "terraform_data", name: "context_database_grants" },
+      { ...db, type: "terraform_data", name: "wake_listener_database_grants" },
+    ];
+    expect(run(destroy, plan(...resources)).stdout.trim()).toBe("applied reset.tfplan");
     for (const data of [
       plan(),
+      { ...plan(db), errored: true },
+      plan(db, { ...db, mode: "data" }),
+      plan(db, { ...db, type: "terraform_data", name: "other" }),
+      plan(db, { ...db, type: "digitalocean_record" }),
+      plan(db, { ...db, type: "digitalocean_monitor_alert" }),
+      plan(db, { ...db, change: { ...db.change, actions: ["update"] } }),
+      plan(db, { ...db, change: { ...db.change, actions: ["forget"] } }),
       plan(db, { ...db, type: "digitalocean_database_cluster" }),
       plan(db, { ...db, change: { ...db.change, before: { cluster_id: "other" } } }),
       plan(db, { ...db, change: { ...db.change, actions: ["delete", "create"] } }),
@@ -4352,13 +4370,21 @@ describe("DigitalOcean platform configuration", () => {
       address: "digitalocean_database_cluster.postgres[0]",
       change: { actions: ["no-op"], before: { id }, after: { id } },
     };
-    expect(run(recreate, plan(pg)).status).toBe(0);
+    const creates = resources.map((row) => ({
+      ...row,
+      change: { actions: ["create"], after: { cluster_id: id } },
+    }));
+    expect(run(recreate, plan(pg, ...creates)).status).toBe(0);
     for (const data of [
-      plan(),
-      plan(pg, pg),
-      plan({ ...pg, change: { ...pg.change, after: { id: "other" } } }),
-      plan({ ...pg, change: { ...pg.change, actions: ["update"] } }),
-      { ...plan(pg), complete: false },
+      plan(...creates),
+      plan(pg),
+      plan(pg, pg, ...creates),
+      plan(pg, db, ...creates),
+      plan(pg, ...creates, { ...creates[0], type: "digitalocean_record" }),
+      plan(pg, ...creates, { ...creates[0], change: { actions: ["create"], after: { cluster_id: "other" } } }),
+      plan({ ...pg, change: { ...pg.change, after: { id: "other" } } }, ...creates),
+      plan({ ...pg, change: { ...pg.change, actions: ["update"] } }, ...creates),
+      { ...plan(pg, ...creates), complete: false },
     ]) {
       expect(run(recreate, data).status).toBe(1);
     }

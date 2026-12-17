@@ -404,8 +404,10 @@ jobs:
             exit 1
           fi
           echo "RESET_CLUSTER_ID=$cluster_id" >> "$GITHUB_ENV"
-          # Stop before deleting any data if the existing cluster needs convergence.
-          terraform plan -target=digitalocean_database_cluster.postgres -detailed-exitcode -no-color >/dev/null
+          if ! terraform plan -detailed-exitcode -no-color >/dev/null; then
+            echo "Staging reset requires a successful no-change platform plan." >&2
+            exit 1
+          fi
 
       - name: Terraform apply staging environment DNS
         working-directory: infrastructure/digitalocean/environment-dns
@@ -479,21 +481,9 @@ jobs:
             -target=digitalocean_database_user.contexts \
             -target=digitalocean_database_db.contexts
           # Targeting alone is not a boundary: Terraform includes dependants.
-          if ! terraform show -json reset.tfplan | jq -e --arg id "$RESET_CLUSTER_ID" '
-              [.resource_changes[] | select(.change.actions != ["no-op"])] as $deletes |
-              .errored == false and
-              any($deletes[]; .type == "digitalocean_database_db") and
-              all($deletes[]; .mode == "managed" and .change.actions == ["delete"] and
-                (if .type == "terraform_data" then
-                   .name == "context_database_grants" or .name == "wake_listener_database_grants"
-                 else
-                   .change.before.cluster_id == $id and
-                   ((.name == "contexts" and
-                     (.type == "digitalocean_database_db" or .type == "digitalocean_database_user" or
-                      .type == "digitalocean_database_connection_pool")) or
-                    (.type == "digitalocean_database_user" and .name == "wake_listeners"))
-                 end))' >/dev/null; then
-            echo "Staging reset refused a plan outside the verified context databases." >&2
+          if ! terraform show -json reset.tfplan | jq -e --arg id "$RESET_CLUSTER_ID" \
+            --arg action delete -f ../../../scripts/staging-reset-plan.jq >/dev/null; then
+            echo "Staging reset refused a deletion plan outside the verified context databases." >&2
             exit 1
           fi
           terraform apply -auto-approve reset.tfplan
@@ -660,13 +650,9 @@ jobs:
         run: |
           set -euo pipefail
           terraform plan -out=tfplan
-          if ! terraform show -json tfplan | jq -e --arg id "$RESET_CLUSTER_ID" '
-              .complete == true and .errored == false and
-              ([.resource_changes[] | select(.type == "digitalocean_database_cluster")] |
-                length == 1 and (.[0] | .address == "digitalocean_database_cluster.postgres[0]" and
-                  .mode == "managed" and .change.actions == ["no-op"] and
-                  .change.before.id == $id and .change.after.id == $id))' >/dev/null; then
-            echo "Staging reset cannot create, replace or modify the managed cluster." >&2
+          if ! terraform show -json tfplan | jq -e --arg id "$RESET_CLUSTER_ID" \
+            --arg action create -f ../../../scripts/staging-reset-plan.jq >/dev/null; then
+            echo "Staging reset refused a recreation plan outside the verified context databases." >&2
             exit 1
           fi
 
