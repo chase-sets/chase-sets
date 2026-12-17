@@ -17,52 +17,38 @@
 .editorial,
 .spotlight,
 .process {
-  position: relative;
-  overflow: hidden;
-  isolation: isolate;
-}
-.editorial::before,
-.spotlight::before,
-.process::before {
-  position: absolute;
-  z-index: -1;
-  inset: 0;
-  pointer-events: none;
-  content: "";
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-xl);
 }
 .editorial {
-  background: linear-gradient(
-    145deg,
-    color-mix(in srgb, var(--color-primary) 9%, var(--color-surface-elevated)),
-    var(--color-surface)
-  );
-}
-.editorial::before {
-  background: radial-gradient(
-    circle at 100% 0,
-    color-mix(in srgb, var(--color-primary) 15%, transparent),
-    transparent 42%
-  );
+  background:
+    radial-gradient(circle at 100% 0, color-mix(in srgb, var(--color-primary) 15%, transparent), transparent 42%),
+    linear-gradient(
+      145deg,
+      color-mix(in srgb, var(--color-primary) 9%, var(--color-surface-elevated)),
+      var(--color-surface)
+    );
 }
 .spotlight {
-  background: linear-gradient(
-    145deg,
-    color-mix(in srgb, var(--color-primary) 15%, var(--color-surface-elevated)),
-    var(--color-surface)
-  );
+  --color-text: #fff;
+  --color-text-secondary: #d8d1ef;
+  --color-surface-2: #090613;
+  --color-input: #ffffff4a;
+  --color-border: #ffffff2e;
+  color-scheme: dark;
+  color: var(--color-text);
+  background:
+    radial-gradient(circle at 0 100%, color-mix(in srgb, #624bd7 40%, transparent), transparent 42%),
+    radial-gradient(circle at 80% 10%, color-mix(in srgb, #f2c978 15%, transparent), transparent 34%),
+    linear-gradient(145deg, #17122d, #0f0c1c 72%);
   box-shadow: var(--shadow-lg);
 }
-.spotlight::before {
-  background: radial-gradient(circle at 80% 10%, color-mix(in srgb, #f2c978 15%, transparent), transparent 34%);
-}
 .process {
-  background: linear-gradient(145deg, var(--color-surface-2), var(--color-surface));
-}
-.process::before {
-  background: repeating-linear-gradient(
-    135deg,
-    transparent 0 2.5rem,
-    color-mix(in srgb, var(--color-border) 25%, transparent) 2.55rem 2.6rem
-  );
-  opacity: 0.45;
+  background:
+    repeating-linear-gradient(
+      135deg,
+      transparent 0 2.5rem,
+      color-mix(in srgb, var(--color-border) 25%, transparent) 2.55rem 2.6rem
+    ),
+    linear-gradient(145deg, var(--color-surface-2), var(--color-surface));
 }
