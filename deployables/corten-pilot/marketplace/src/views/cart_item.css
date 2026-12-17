@@ -11,6 +11,138 @@
 .summary {
   display: contents;
 }
+.finding,
+.unavailable,
+.summary[aria-busy="true"] > .compare {
+  display: none;
+}
+.summary[aria-busy="true"] > .finding,
+.summary[data-corten-read-failed] > .unavailable {
+  display: flex;
+  align-items: center;
+  min-height: 2.75rem;
+  margin: 0;
+  color: var(--color-text-secondary);
+}
+.quote {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.quote table {
+  border-collapse: collapse;
+  table-layout: fixed;
+  width: 100%;
+  font-size: 0.875rem;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+}
+.quote,
+.totals,
+.empty {
+  scroll-margin-block-start: calc(var(--shell-header-height, 0px) + var(--space-3));
+  scroll-margin-block-end: calc(
+    var(--shell-bottom-nav-height, 0px) + env(safe-area-inset-bottom, 0px) + var(--space-4)
+  );
+}
+.quote th,
+.quote td {
+  padding-block: var(--space-2);
+  vertical-align: top;
+  text-align: end;
+  overflow-wrap: anywhere;
+}
+.quote th:first-child {
+  text-align: start;
+}
+.quote thead th,
+.quote small {
+  color: var(--color-text-secondary);
+  font-size: 0.75rem;
+}
+.quote thead th {
+  vertical-align: bottom;
+}
+/* The search row can return while a buyer scrolls up from Checkout.
+   Keep the two prices labeled until the table itself leaves the screen. */
+@media (width < 48rem) {
+  .quote thead {
+    position: sticky;
+    top: var(--shell-header-height, 0px);
+    z-index: 1;
+    background: var(--color-background);
+    box-shadow: 0 1px var(--color-border);
+  }
+  .quote tbody tr:not(:last-child) > * {
+    padding-block: var(--space-1);
+  }
+}
+@media (width < 48rem) and (prefers-reduced-motion: no-preference) {
+  .quote:not([data-reduced-motion="true"] *) thead {
+    transition: top var(--motion-base) var(--motion-ease);
+  }
+}
+.quote small {
+  display: block;
+  font-weight: 400;
+}
+.quote thead,
+.quote tbody tr:last-child {
+  border-block-end: 1px solid var(--color-border);
+}
+.quote tbody tr:last-child {
+  border-block-start: 1px solid var(--color-border);
+  font-weight: 700;
+  font-size: 1rem;
+}
+.quote tr > :nth-child(3) {
+  color: var(--color-primary);
+}
+.quote-terms {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.quote-terms > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.quote .muted {
+  font-size: 0.8125rem;
+  line-height: 1.45;
+}
+.switch {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  background: linear-gradient(120deg, var(--color-primary-soft), var(--color-surface-elevated));
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--color-border);
+  overflow-wrap: anywhere;
+}
+.switch strong {
+  font: 600 1.125rem/1.25 var(--font-display);
+  color: var(--color-primary);
+}
+.refresh-quote {
+  display: inline-flex;
+  flex: none;
+  max-width: 40%;
+  overflow-wrap: anywhere;
+  align-items: center;
+  min-height: 2.75rem;
+  color: var(--color-primary);
+  font-weight: 600;
+  font-size: 0.875rem;
+  text-underline-offset: 0.2em;
+}
+.summary:has(.quote) {
+  position: static;
+}
+.switch .button {
+  width: 100%;
+}
 .list {
   display: grid;
   gap: var(--space-3);
@@ -362,7 +494,13 @@ button.button {
 /* Keep keyboard focus and editing in view without moving the checkout button
    away from a pointer when the button itself receives focus. */
 @media (width < 48rem) and (min-height: 44rem) {
+  /* Leave room for the checkout amount, action and review line beneath the focused comparison. */
+  .quote,
+  .totals {
+    scroll-margin-block-end: calc(var(--shell-bottom-nav-height, 0px) + env(safe-area-inset-bottom, 0px) + 7rem);
+  }
   .stack:not(:focus-within) .bar,
+  .stack:has(.quote:focus, .totals:focus) .bar,
   .stack .bar:focus-within {
     position: sticky;
     z-index: 2;
@@ -499,7 +637,7 @@ summary.savings-title {
 @media (min-width: 64rem) {
   .stack {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 21rem;
+    grid-template-columns: minmax(0, 1fr) clamp(21rem, 32vw, 24rem);
     align-items: start;
     gap: var(--space-6);
   }

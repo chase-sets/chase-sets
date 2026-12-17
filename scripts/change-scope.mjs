@@ -943,11 +943,10 @@ export function resolveChangeScope(base, head, options = {}) {
   }
   const input = { changedFiles, workspaces, baseDir };
   const scope = classifyChanges(input);
-  // Browser steps run in their own jobs, not on the preview cluster. Keep all
-  // of their gates and boot the image only when no other path needs Kubernetes.
+  // Selected browser steps run in their own jobs. Let the remaining paths
+  // select cluster, Compose or neither, without changing any other gate.
   if (
     inventoryComplete &&
-    scope.dockerImageRequired &&
     changedFiles.includes(platformPrWorkflow) &&
     checkPlatformPrChange(comparisonBase, head, options, changedFiles, (before, after) =>
       onlySelectedBrowserStepsChanged(before, after, scope),
@@ -955,9 +954,14 @@ export function resolveChangeScope(base, head, options = {}) {
   ) {
     const otherFiles = changedFiles.filter((file) => file !== platformPrWorkflow);
     const other = classifyChanges({ ...input, changedFiles: otherFiles });
-    if (other.composeSmokeRequired) {
-      return { scope: { ...scope, clusterPreviewRequired: false, composeSmokeRequired: true }, fallbackReason: null };
-    }
+    return {
+      scope: {
+        ...scope,
+        clusterPreviewRequired: other.clusterPreviewRequired,
+        composeSmokeRequired: other.composeSmokeRequired,
+      },
+      fallbackReason: null,
+    };
   }
   const hasDbCapability = (name) =>
     workspaces.some(

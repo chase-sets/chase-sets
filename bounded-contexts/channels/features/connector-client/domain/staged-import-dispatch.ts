@@ -120,23 +120,24 @@ export async function boundedResponseBody(
   }
   const reader = response.body?.getReader();
   if (!reader) return new Uint8Array(0);
-  const chunks: Uint8Array[] = [];
+  // A byte cap alone does not bound the number of chunk objects (even empty chunks are valid).
+  const body = new Uint8Array(maxBytes);
   let total = 0;
+  let complete = false;
   try {
     for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
-      total += chunk.value.byteLength;
-      chunks.push(chunk.value);
-      if (total > maxBytes) return null;
+      try {
+        if (total + chunk.value.byteLength > maxBytes) return null;
+        body.set(chunk.value, total);
+        total += chunk.value.byteLength;
+      } finally {
+        chunk.value.fill(0);
+      }
     }
-    const body = new Uint8Array(total);
-    let offset = 0;
-    for (const chunk of chunks) {
-      body.set(chunk, offset);
-      offset += chunk.byteLength;
-    }
-    return body;
+    complete = true;
+    return body.subarray(0, total);
   } finally {
-    for (const chunk of chunks) chunk.fill(0);
+    if (!complete) body.fill(0);
     await reader.cancel().catch(() => {});
   }
 }
@@ -505,16 +506,23 @@ export async function prepareStagedImportDispatch(
                 if (!write && !writes && !combined.aborted) throw new StagedImportReadSettledError();
                 throw error;
               }
-              const body = await boundedResponseBody(response, stagedImportResponseMaxBytes[hop.kind]);
+              const body = await boundedResponseBody(
+                response,
+                write ? stagedImportResponseMaxBytes.mutation : stagedImportResponseMaxBytes.read,
+              );
               const overflowed = () =>
                 new ReadableStream<Uint8Array>({
                   start: (controller) => controller.error(new StagedImportResponseOverflowError()),
                 });
-              return new Response(body === null ? overflowed() : body.byteLength ? body : null, {
-                status: response.status,
-                statusText: response.statusText,
-                headers: response.headers,
-              });
+              try {
+                return new Response(body === null ? overflowed() : body.byteLength ? body : null, {
+                  status: response.status,
+                  statusText: response.statusText,
+                  headers: response.headers,
+                });
+              } finally {
+                body?.fill(0);
+              }
             })(),
             new Promise<never>((_resolve, reject) =>
               combined.addEventListener(

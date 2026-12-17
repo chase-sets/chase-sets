@@ -1022,7 +1022,7 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
     members: readonly ReturnType<typeof member>[],
     existing: readonly CatalogItemEvent[] | null = null,
     templates?: SyntheticDisplayIdentityFixture["templates"],
-    approvedFacts: JsonObject = { name: "Fury Sliver" },
+    snapshotOverrides: Partial<CatalogMergeCandidateReviewSnapshot> = {},
   ) {
     const candidateId = "cand_synthetic_picture";
     const candidateStream = catalogMergeCandidateStreamId(candidateId);
@@ -1031,7 +1031,8 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
     const snapshot: CatalogMergeCandidateReviewSnapshot = {
       ...reviewSnapshot(),
       matches: { catalogItemId: existing ? existingId : null, productIds: [] },
-      proposedCatalogItemFacts: approvedFacts,
+      proposedCatalogItemFacts: { name: "Fury Sliver" },
+      ...snapshotOverrides,
       membership: members.map(({ observation }) => ({
         observationId: observation.observationId,
         syncRunId: null,
@@ -1388,7 +1389,9 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
   it("promotes a registered YGOPRODeck card print with its Set reference", async () => {
     const card = registeredYugiohMember("ygoprodeck", "yugioh-card-print-reference-data", ygoprodeckCardPrint);
     expect(card.version.profile.capabilities).toContain("catalog-item-promotion");
-    const fixture = await arrange([card], null, undefined, { name: "Dark Magician", collectorNumber: "SDY-006" });
+    const fixture = await arrange([card], null, undefined, {
+      proposedCatalogItemFacts: { name: "Dark Magician", collectorNumber: "SDY-006" },
+    });
     await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted", appliedMode: "create" });
     expect(fixture.plan().profiles).toEqual([
       expect.objectContaining({ providerKey: "ygoprodeck", profileVersion: card.version.profileVersion }),
@@ -1415,7 +1418,9 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
         },
       } as CatalogProviderIntegrationProfileVersionRecord,
     };
-    const fixture = await arrange([referenceOnly], null, undefined, { name: "Dark Magician" });
+    const fixture = await arrange([referenceOnly], null, undefined, {
+      proposedCatalogItemFacts: { name: "Dark Magician" },
+    });
     await expect(fixture.apply()).resolves.toMatchObject({
       status: "skipped-not-eligible",
       disposition: "reference-only",
@@ -1427,7 +1432,7 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
     const sealed = registeredYugiohMember("ygojson", "yugioh-sealed-product-reference-data", ygojsonSealedProduct);
     expect(sealed.version.profile.catalogFieldMapping.fieldKeys.cardNumber).toBe("sealed-product-number");
     const fixture = await arrange([sealed], null, undefined, {
-      name: "Legend of Blue Eyes White Dragon Booster Box",
+      proposedCatalogItemFacts: { name: "Legend of Blue Eyes White Dragon Booster Box" },
     });
     await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted", appliedMode: "create" });
     expect(fixture.plan().commands).toEqual(
@@ -1439,11 +1444,11 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
     );
   });
 
-  function itemWithoutPicture() {
+  function itemWithoutPicture(languageCode = "en") {
     const created = decideCatalogItem(initialCatalogItemState, {
       type: "CreateCatalogItem",
       itemId: existingId,
-      languageCode: "en",
+      languageCode,
       title: { defaultLocale: "en", values: { en: "Fury Sliver" } },
       subtitle: { defaultLocale: "en", values: { en: "" } },
       description: { defaultLocale: "en", values: { en: "" } },
@@ -1454,6 +1459,41 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
     });
     return [...created, ...assigned];
   }
+
+  it("names the other-language Item and the references it already holds when it cannot take the candidate", async () => {
+    const zhTwItem = itemWithoutPicture("zh-tw");
+    const holder = zhTwItem.reduce(evolveCatalogItem, initialCatalogItemState);
+    const shared = [
+      { providerKey: "tcgplayer", externalKey: "product:600001" },
+      { providerKey: "cardmarket", externalKey: "product:770001" },
+    ];
+    const linked = shared.flatMap((reference) =>
+      decideCatalogItem(holder, { type: "LinkExternalCatalogItemReference", ...reference }),
+    );
+    const fixture = await arrange([member("scryfall", "magic-card-print")], [...zhTwItem, ...linked], undefined, {
+      identity: { ...reviewSnapshot().identity, languageCode: "ja" },
+      proposedExternalCatalogItemReferences: [...shared, { providerKey: "tcgplayer", externalKey: "product:600002" }],
+    });
+
+    const error = await fixture.apply().catch((caught: unknown) => caught);
+
+    expect(error).toMatchObject({ code: "promotion-plan-blocked:incompatible-target" });
+    expect((error as Error).message).toBe(
+      "promotion-plan-blocked:incompatible-target: cat_synthetic_existing (language zh-TW, blueprint " +
+        `${magic.profile.catalogFieldMapping.blueprintKey}, draft) cannot take this candidate (language ja, blueprint ` +
+        `${magic.profile.catalogFieldMapping.blueprintKey}); it holds cardmarket:product:770001, tcgplayer:product:600001`,
+    );
+    expect(fixture.putObject).not.toHaveBeenCalled();
+  });
+
+  it("refreshes a same-language Item whose stored language differs from the candidate identity only in case", async () => {
+    const fixture = await arrange([member("scryfall", "magic-card-print")], itemWithoutPicture("zh-tw"), undefined, {
+      identity: { ...reviewSnapshot().identity, languageCode: "zh-tw" },
+    });
+    expect(fixture.item().languageCode).toBe("zh-TW");
+
+    await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted", appliedMode: "refresh" });
+  });
 
   it("adds a picture when application refreshes an existing Item without an asset set", async () => {
     const fixture = await arrange([member("scryfall", "magic-card-print")], itemWithoutPicture());

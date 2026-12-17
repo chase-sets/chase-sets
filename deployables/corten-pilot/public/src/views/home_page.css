@@ -552,6 +552,8 @@
   color: white;
 }
 .scene {
+  /* Focusing a set must not scroll the artwork into its oversized background. */
+  overflow: clip;
   width: 100%;
   aspect-ratio: 1.65;
   min-height: 12.5rem;
