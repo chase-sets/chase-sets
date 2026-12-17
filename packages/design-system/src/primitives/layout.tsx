@@ -825,7 +825,7 @@ const surfaceElevationToneClasses: Record<SurfaceChromeElevation, Record<Surface
 
 /**
  * Narrative and workflow roles use named semantic treatments rather than
- * asking each consumer to rebuild gradients, stripes, or contrast rules.
+ * asking each consumer to rebuild gradients, line textures, or contrast rules.
  * These roles intentionally ignore `tone`: tone is for status, while the
  * role owns the material and chrome of the surface.
  */
