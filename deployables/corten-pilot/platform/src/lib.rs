@@ -6,6 +6,7 @@
 pub mod api;
 pub mod auth;
 pub mod brand_mark;
+pub mod catalog_art;
 #[cfg(feature = "web-ui")]
 pub mod chart;
 // Written by scripts/export.mjs, as `export.mjs --check` compares it.

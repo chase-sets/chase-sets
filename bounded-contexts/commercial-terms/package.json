@@ -13,7 +13,6 @@
   "exports": {
     ".": "./index.ts",
     "./context": "./context.json",
-    "./routes/*": "./routes/*",
     "./seed-support/*": "./support/seed-support/*",
     "./server": "./server.ts"
   },

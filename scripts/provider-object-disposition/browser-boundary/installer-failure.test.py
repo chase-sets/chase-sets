@@ -15,7 +15,7 @@ class InstallerFailureFixtures(unittest.TestCase):
     def test_dependency_scan_keeps_native_candidates_without_probing_every_asset(self):
         source = Path(__file__).with_name('install-ci.sh').read_text()
         # Exercise only the unprivileged candidate loop, not the installer.
-        loop = source.split('timing resolve-dependencies\n', 1)[1].split('    dependencies=', 1)[0]
+        loop = source.split('timing resolve-dependencies\n', 1)[1].split('done < <(find', 1)[0]
         loop = loop.replace('/usr/bin/readelf', 'probe')
         with tempfile.TemporaryDirectory() as root:
             samples = [b'\x7fELF', b'!<arch>\n', b'!<thin>\n', b'', b'\x7fE', b'font', b'\0' * 32, b'png\n']
@@ -25,10 +25,56 @@ class InstallerFailureFixtures(unittest.TestCase):
             result = subprocess.run(
                 ['bash', '--noprofile', '--norc', '-c',
                  'set -eu\nexec 3>&1\nprobe() { printf "%s\\0" "$2" >&3; }\n' + loop +
-                 '    :\n  fi\ndone < <(printf "%s\\0" "$@")', '--', *paths],
+                 'done < <(printf "%s\\0" "$@")', '--', *paths],
                 capture_output=True, check=True, timeout=5,
             )
             self.assertEqual(result.stdout, b''.join(bytes(path) + b'\0' for path in paths[:5]))
+
+    def test_dependency_resolution_keeps_each_binary_and_rejects_partial_output(self):
+        source = Path(__file__).with_name('install-ci.sh').read_text()
+        scan = source.split('timing resolve-dependencies\n', 1)[1].split('mark private-root-files', 1)[0]
+        scan = scan.replace('/usr/bin/readelf', 'probe').replace('/usr/bin/python3 /usr/bin/lddtree', 'resolve')
+        # Run the shipped scan with synthetic tools and an ordered input list. No host installation.
+        tools = r'''
+set -Eeuo pipefail
+target=/synthetic
+mode=$1
+shift
+exec 3>&1
+probe() { test "$2" != "$rejected"; }
+resolve() {
+  printf 'resolve:%s\n' "$#" >&3
+  printf '%s\n' "$@" >&3
+  printf '/lib/shared.so\n'
+  if test "$mode" = partial; then return 19; fi
+  if test "$mode" = missing; then printf 'missing.so\n'; fi
+}
+realpath() { printf '%s\n' "$2"; }
+install() { printf 'install:%s\n' "$9"; }
+refuse() { exit 23; }
+rejected=$2
+'''
+        scan = scan.replace('find "$target/root/browser" -type f -print0', 'printf "%s\\0" "$@"')
+        with tempfile.TemporaryDirectory() as root:
+            paths = [Path(root) / f'binary {i}' for i in range(3)]
+            for path in paths:
+                path.write_bytes(b'\x7fELF')
+
+            def run(mode):
+                return subprocess.run(['bash', '--noprofile', '--norc', '-c', tools + scan, '--', mode, *paths],
+                                      capture_output=True, text=True, timeout=5)
+
+            expected = f'resolve:3\n-l\n{paths[0]}\n{paths[2]}\n'
+            result = run('success')
+            self.assertEqual((result.returncode, result.stdout, result.stderr),
+                             (0, expected + 'install:/synthetic/root/lib/shared.so\n', ''))
+            partial = run('partial')
+            self.assertEqual((partial.returncode, partial.stdout), (19, expected))
+            self.assertEqual(run('missing').returncode, 23)
+            for path in paths:
+                path.write_bytes(b'data')
+            empty = run('empty')
+            self.assertEqual((empty.returncode, empty.stdout, empty.stderr), (0, '', ''))
 
     def test_one_expected_stage_changes_not_native_command_or_inventory(self):
         source = Path(__file__).with_name('install-ci.sh').read_text()

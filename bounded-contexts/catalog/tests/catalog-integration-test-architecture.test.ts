@@ -17,20 +17,11 @@ const readModelTestPaths = [
   "primary-workbench-governance-controls.test.ts",
   "primary-workbench-audit-evidence.test.ts",
 ].map((fileName) => resolve(contextRoot, "features/source-observations/ui", fileName));
-const pageTestPath = resolve(contextRoot, "features/source-observations/ui/primary-workbench-page.test.tsx");
 const acceptanceGateTestPath = resolve(
   contextRoot,
   "features/source-observations/tests/catalog-integration-no-confusion-ux-acceptance.test.ts",
 );
-const routeTestPaths = [
-  "admin-integrations-route-render.test.tsx",
-  "admin-integrations-route-loader-core.test.tsx",
-  "admin-integrations-route-loader-source-options.test.tsx",
-  "admin-integrations-route-loader-provider-units.test.tsx",
-  "admin-integrations-route-loader-operator.test.tsx",
-  "admin-integrations-route-action.test.tsx",
-  "admin-integrations-route-governance.test.tsx",
-].map((fileName) => resolve(contextRoot, "tests", fileName));
+const cortenIntegrationsPath = resolve(contextRoot, "../../deployables/corten-pilot/admin/src/catalog/integrations.rs");
 
 describe("Catalog integration test architecture", () => {
   const doc = readFileSync(architectureDocPath, "utf8");
@@ -58,16 +49,10 @@ describe("Catalog integration test architecture", () => {
       "primary-workbench-conflict-resolution.test.ts",
       "primary-workbench-governance-controls.test.ts",
       "primary-workbench-audit-evidence.test.ts",
-      "primary-workbench-page.test.tsx",
       "primary-workbench-route-context.test.ts",
-      "primary-workbench-copy.test.ts",
-      "admin-integrations-route-loader-core.test.tsx",
-      "admin-integrations-route-loader-operator.test.tsx",
-      "admin-integrations-route-loader-provider-units.test.tsx",
-      "admin-integrations-route-loader-source-options.test.tsx",
-      "admin-integrations-route-action.test.tsx",
-      "admin-integrations-route-governance.test.tsx",
-      "admin-integrations-route-render.test.tsx",
+      "deployables/corten-pilot/admin/src/catalog/integrations.rs",
+      "deployables/corten-pilot/admin/src/catalog/views/integrations_page.rs",
+      "deployables/corten-pilot/admin/src/tests.rs",
       "operator-acceptance-journeys.test.ts",
       "catalog-integration-no-confusion-ux-acceptance.test.ts",
     ];
@@ -88,20 +73,16 @@ describe("Catalog integration test architecture", () => {
 
   it("anchors launch acceptance to rebuilt workbench tests and rejects old page evidence anchors", () => {
     const readModelTest = readModelTestPaths.map((testPath) => readFileSync(testPath, "utf8")).join("\n");
-    const pageTest = readFileSync(pageTestPath, "utf8");
     const acceptanceGateTest = readFileSync(acceptanceGateTestPath, "utf8");
 
     expect(readModelTest).toContain("buildCatalogPrimaryWorkbenchReadModel");
-    expect(pageTest).toContain("CatalogPrimaryWorkbenchPage");
     expect(acceptanceGateTest).toContain("no-confusion UX acceptance gate");
     expect(doc).not.toContain(["integration", "management", "page.test.tsx"].join("-"));
     expect(doc).not.toContain(["source", "observation", "list", "page.test.tsx"].join("-"));
     expect(doc).not.toContain("deployables/corten-pilot/e2e/admin/catalog-integrations.spec.ts");
   });
 
-  it("keeps the integrations route coverage split by behavior", () => {
-    for (const routeTestPath of routeTestPaths) {
-      expect(readFileSync(routeTestPath, "utf8")).toContain('describe("Catalog integrations route"');
-    }
+  it("hosts the integrations page in the Corten admin", () => {
+    expect(readFileSync(cortenIntegrationsPath, "utf8")).toContain("/catalog/integrations");
   });
 });

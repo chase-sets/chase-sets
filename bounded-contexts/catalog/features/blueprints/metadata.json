@@ -40,7 +40,6 @@
       "route": {
         "routeId": "blueprints",
         "routePath": "blueprints",
-        "fileExport": "./routes/admin/blueprints",
         "routeType": "route",
         "sourceContext": "catalog",
         "section": "catalog"
@@ -59,7 +58,6 @@
       "route": {
         "routeId": "blueprints-detail",
         "routePath": "blueprints/:id",
-        "fileExport": "./routes/admin/blueprints-detail",
         "routeType": "route",
         "sourceContext": "catalog",
         "section": "catalog"

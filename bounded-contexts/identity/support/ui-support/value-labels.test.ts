@@ -8,13 +8,6 @@ import {
 } from "../runtime-support/common";
 import { IDENTITY_CONSENT_POLICY_KEYS } from "../../features/consents/domain/terms-of-service-policy";
 import {
-  IDENTITY_ACCOUNT_STATUSES,
-  IDENTITY_API_KEY_STATUSES,
-  IDENTITY_INVITATION_STATUSES,
-  IDENTITY_MEMBERSHIP_STATUSES,
-  IDENTITY_USER_STATUSES,
-} from "../route-support/list-filters";
-import {
   accountStatusLabel,
   accountTypeLabel,
   apiKeyStatusLabel,
@@ -30,6 +23,12 @@ import {
   membershipStatusLabel,
   userStatusLabel,
 } from "./value-labels";
+
+const IDENTITY_USER_STATUSES = ["active", "suspended"] as const;
+const IDENTITY_ACCOUNT_STATUSES = ["active", "suspended", "closed"] as const;
+const IDENTITY_MEMBERSHIP_STATUSES = ["active", "revoked"] as const;
+const IDENTITY_INVITATION_STATUSES = ["pending", "accepted", "declined", "cancelled", "expired"] as const;
+const IDENTITY_API_KEY_STATUSES = ["active", "revoked"] as const;
 
 describe("Identity value labels", () => {
   it("labels every current Identity value", () => {

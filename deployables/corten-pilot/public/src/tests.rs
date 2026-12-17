@@ -27,6 +27,20 @@ type Calls = Arc<Mutex<Vec<(String, HeaderMap)>>>;
 /// `down` fails, anything else is not found.
 async fn pricing(State(calls): State<Calls>, uri: Uri, headers: HeaderMap, body: Bytes) -> Response {
     calls.lock().unwrap().push((uri.path().to_owned(), headers.clone()));
+    if uri.path() == "/api/marketplace/items" {
+        assert_eq!(uri.query(), Some("sort=newest&limit=24"));
+        if headers.get("x-forwarded-host").is_some_and(|host| host == "catalog.example.test") {
+            return Json(json!({"items":[{
+                "catalog_item_id":"cat_001","slug":"bulbasaur","title":"Bulbasaur","subtitle":"Base Set 44/102",
+                "blueprint_name":"Pokemon Card Single",
+                "product_asset_sets":[{"sourcePolicy":{"approval":"catalog-owned-rehost-approved"},
+                    "variants":[{"role":"search-card","width":160,"height":224,
+                    "publicUrl":"https://assets.chasesets.com/catalog/items/cat_001/product-image/front.webp"}]}]
+            }]}))
+            .into_response();
+        }
+        return Json(json!({"items":[]})).into_response();
+    }
     if uri.path().starts_with("/api/public-presence/") {
         return presence(uri.path(), &headers, &body);
     }
@@ -202,10 +216,14 @@ impl Site {
     }
 
     async fn fixture(indexing: bool, origin: &str, developers: bool) -> (Config, Calls) {
+        Self::fixture_with(indexing, origin, developers, Router::new()).await
+    }
+
+    async fn fixture_with(indexing: bool, origin: &str, developers: bool, routes: Router<Calls>) -> (Config, Calls) {
         let calls = Calls::default();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let api = format!("http://{}", listener.local_addr().unwrap());
-        let stand_in = Router::new().fallback(pricing).with_state(calls.clone());
+        let stand_in = routes.fallback(pricing).with_state(calls.clone());
         tokio::spawn(async move { axum::serve(listener, stand_in).await.unwrap() });
         let config = Config {
             platform: Platform::new(&api),
@@ -215,6 +233,7 @@ impl Site {
             discord: None,
             developers,
             home: Default::default(),
+            showcase: Default::default(),
             prices: Default::default(),
         };
         (config, calls)
@@ -554,6 +573,61 @@ async fn both_layouts_have_one_toaster_after_main_that_says_a_submit_that_got_no
 }
 
 #[tokio::test]
+async fn promoted_prints_link_to_the_actual_item_and_never_inherit_an_example_identity() {
+    let site = Site::new(false, "https://catalog.example.test").await;
+    for cookie in [None, Some("chase_sets_color_mode=light")] {
+        let (status, headers, page) = site.get("/", cookie).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(cache(&headers), "private, no-cache");
+        assert!(page.contains("data-catalog-prints") && !page.contains("data-checklist"));
+        assert!(page.contains("Base Set 44/102") && !page.contains("OP01-003"));
+        assert!(!page.contains("bulbasaur-166.webp"));
+        assert!(page.contains(r#"href="https://marketplace.chasesets.com/items/bulbasaur""#));
+        assert!(page.contains(r#"srcset="https://assets.chasesets.com/catalog/items/cat_001/product-image/front.webp 160w""#));
+    }
+    assert_eq!(site.calls.lock().unwrap().iter().filter(|(path, _)| path == "/api/marketplace/items").count(), 1);
+}
+
+#[tokio::test]
+async fn slow_catalog_refresh_keeps_the_waitlist_open_and_fills_the_next_visit() {
+    use std::time::Duration;
+    let release = Arc::new(tokio::sync::Notify::new());
+    let held = release.clone();
+    let routes = Router::new().route(
+        "/api/marketplace/items",
+        axum::routing::get(move |state: State<Calls>, uri: Uri, headers: HeaderMap| async move {
+            let response = pricing(state, uri, headers, Bytes::new()).await;
+            held.notified().await;
+            response
+        }),
+    );
+    let (config, calls) = Site::fixture_with(false, "https://catalog.example.test", false, routes).await;
+    let site = Site { router: app(config).router(), calls };
+    let reads = || site.calls.lock().unwrap().iter().filter(|(path, _)| path == "/api/marketplace/items").count();
+    for cookie in [None, Some("chase_sets_color_mode=light")] {
+        let (status, headers, page) = site.get("/", cookie).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(cache(&headers), "private, no-cache");
+        assert!(page.contains("data-checklist") && page.contains(r#"id="waitlist-form""#));
+    }
+    assert_eq!(reads(), 1);
+    release.notify_one();
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let (_, _, page) = site.get("/", None).await;
+            if page.contains("data-catalog-prints") {
+                assert!(page.contains(r#"href="https://marketplace.chasesets.com/items/bulbasaur""#));
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the original read should fill the showcase cache");
+    assert_eq!(reads(), 1);
+}
+
+#[tokio::test]
 async fn the_home_page_draws_the_waitlists_landing_with_a_private_theme() {
     let site = Site::new(true, "https://chasesets.com").await;
     let (status, headers, page) = site.get("/", None).await;
@@ -569,11 +643,23 @@ async fn the_home_page_draws_the_waitlists_landing_with_a_private_theme() {
     );
     assert!(page.contains(r#"href="https://marketplace.chasesets.com/search""#));
     assert!(page.contains(r#"href="https://marketplace.chasesets.com/account/sales""#));
-    assert!(page.contains("Collection examples"));
+    assert!(page.contains("What’s coming at launch"));
+    for label in ["Trading card singles", "Graded cards", "Sealed products", "Booster boxes and collection boxes"] {
+        assert!(page.contains(label), "missing launch category: {label}");
+    }
+    assert!(!page.contains("Hoodies") && !page.contains("Plush"));
+    assert!(page.contains("Romance Dawn") && page.contains("OP01-003"));
+    assert!(page.contains("Scarlet &amp; Violet—151") && page.contains("166/165"));
+    assert!(page.contains("The First Chapter") && page.contains("137/204"));
+    for art in ["luffy-op01-003.webp", "bulbasaur-166.webp", "ariel-137.webp"] {
+        assert!(page.contains(&format!("/home/{art}")), "missing publisher artwork: {art}");
+    }
+    assert!(!page.contains("data-catalog-prints"));
+    assert!(!page.contains("sunwing.svg") && !page.contains("citadel.svg"));
     assert!(!page.contains(r#"href="https://marketplace.chasesets.com/search?q="#));
     assert!(page.contains(r#"data-theme="dark""#));
     // The seller's hero is shown and the buyer's is hidden; the foil word is one span.
-    assert!(page.contains(r#"The <span class="brand-foil-text__foil">marketplace</span> that works both ways."#), "{page}");
+    assert!(page.contains(r#"Finish a <span class="brand-foil-text__foil">set</span>. Stock a shop."#), "{page}");
     assert!(page.contains(r#"data-variant-copy="seller_first_v2" hidden"#), "{page}");
     // Both forms post to the address, with the hero's role as radios and the source fields.
     assert_eq!(page.matches(r#"<form class="home-page__form" method="post" action="/""#).count(), 2, "{page}");
@@ -608,7 +694,8 @@ async fn the_home_page_draws_the_waitlists_landing_with_a_private_theme() {
     let (_, _, page) = site.get("/?utm_campaign=collectors&game=yu-gi-oh", None).await;
     assert!(page.contains(r#"data-variant-copy="seller_first_v1" hidden"#), "{page}");
     assert!(page.contains(r#"<input type="radio" name="role" value="buy" checked>"#), "{page}");
-    assert!(page.contains("Yu-Gi-Oh! Singles | Chase Sets Early Access"), "{page}");
+    assert!(page.contains("Yu-Gi-Oh! Cards and Sealed Products | Chase Sets Early Access"), "{page}");
+    assert!(!page.contains("full curated catalog"));
     assert!(page.contains("chase-sets-og-yu-gi-oh"), "{page}");
     assert!(page.contains(r#"<input type="hidden" name="games" value="yu-gi-oh">"#), "{page}");
     assert!(page.contains(r#"href="/?utm_campaign=collectors&amp;game=pokemon#waitlist-form""#), "{page}");

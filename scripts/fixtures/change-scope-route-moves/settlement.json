@@ -18,15 +18,17 @@
   "selectorCases": [
     {
       "file": "bounded-contexts/settlement/routes/admin/money-health.tsx",
-      "suites": ["admin_commerce"],
-      "batches": ["admin_commerce"],
-      "cortenMarketplaceBrowser": false
+      "suites": [],
+      "batches": [],
+      "cortenMarketplaceBrowser": false,
+      "cortenAdminBrowser": true
     },
     {
       "file": "bounded-contexts/settlement/features/payouts/ui/routes/money-health.tsx",
-      "suites": ["admin_commerce"],
-      "batches": ["admin_commerce"],
-      "cortenMarketplaceBrowser": false
+      "suites": [],
+      "batches": [],
+      "cortenMarketplaceBrowser": false,
+      "cortenAdminBrowser": true
     }
   ]
 }

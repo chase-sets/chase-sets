@@ -184,6 +184,7 @@ export type PrivacyPilotEvidencedFact = Readonly<{
 }>;
 
 const pilotMarketplace = "deployables/corten-pilot/marketplace/src";
+const pilotAdmin = "deployables/corten-pilot/admin/src";
 // The TypeScript inventory still derives Identity's writer. The Rust writers for
 // the same subject supplement those mandatory refs; they do not replace them.
 export const colorModeWriters: readonly PrivacyPilotEvidence[] = [
@@ -209,7 +210,7 @@ const stripeLoaderUrl: PrivacyPilotEvidence = {
   token: "https://js.stripe.com/endive/stripe.js",
 };
 const stripeCspOrigin: PrivacyPilotEvidence = {
-  ref: `${pilotMarketplace}/app.rs:1959`,
+  ref: `${pilotMarketplace}/app.rs:1967`,
   token: 'STRIPE_JS: &str = "https://js.stripe.com"',
 };
 const connectLoaderUrl: PrivacyPilotEvidence = {
@@ -221,7 +222,7 @@ const connectScriptAdded: PrivacyPilotEvidence = {
   token: "script.src = connectScriptUrl()",
 };
 const connectCspOrigin: PrivacyPilotEvidence = {
-  ref: `${pilotMarketplace}/app.rs:1986`,
+  ref: `${pilotMarketplace}/app.rs:1994`,
   token: 'CONNECT_JS: &str = "https://connect-js.stripe.com"',
 };
 const payoutSetupRoute: PrivacyPilotEvidence = {
@@ -229,7 +230,7 @@ const payoutSetupRoute: PrivacyPilotEvidence = {
   token: '"/account/desk/settings"',
 };
 const payoutSetupArea: PrivacyPilotEvidence = {
-  ref: `${pilotMarketplace}/app.rs:2135-2137`,
+  ref: `${pilotMarketplace}/app.rs:2143-2145`,
   token: "stripe_connect(p)",
 };
 
@@ -242,8 +243,8 @@ export const privacyPilotEvidencedFacts: readonly PrivacyPilotEvidencedFact[] = 
       stripeLoaderUrl,
       { ref: `${pilotMarketplace}/app.rs:1219`, token: '"/account/payments/{id}"' },
       { ref: `${pilotMarketplace}/app.rs:1250`, token: '"/checkout/payments/{id}"' },
-      { ref: `${pilotMarketplace}/app.rs:2141`, token: "views::PAYMENT).policy(stripe)" },
-      { ref: `${pilotMarketplace}/app.rs:2142`, token: "views::GUEST_PAYMENT).policy(stripe)" },
+      { ref: `${pilotMarketplace}/app.rs:2149`, token: "views::PAYMENT).policy(stripe)" },
+      { ref: `${pilotMarketplace}/app.rs:2150`, token: "views::GUEST_PAYMENT).policy(stripe)" },
       stripeCspOrigin,
     ],
   },
@@ -254,7 +255,7 @@ export const privacyPilotEvidencedFacts: readonly PrivacyPilotEvidencedFact[] = 
       { ref: `${pilotMarketplace}/views/payment_setup.js:84`, token: "await loadStripe()" },
       stripeLoaderUrl,
       { ref: `${pilotMarketplace}/app.rs:1296`, token: '"/account/payment-methods"' },
-      { ref: `${pilotMarketplace}/app.rs:2144`, token: "views::PAYMENT_METHODS).policy(stripe)" },
+      { ref: `${pilotMarketplace}/app.rs:2152`, token: "views::PAYMENT_METHODS).policy(stripe)" },
       stripeCspOrigin,
     ],
   },
@@ -264,8 +265,8 @@ export const privacyPilotEvidencedFacts: readonly PrivacyPilotEvidencedFact[] = 
     evidence: [
       { ref: `${pilotMarketplace}/views/checkout_page.js:140`, token: "await loadStripe()" },
       stripeLoaderUrl,
-      { ref: `${pilotMarketplace}/app.rs:1805`, token: '"/checkout/buy/session/{id}"' },
-      { ref: `${pilotMarketplace}/app.rs:2080`, token: "views::CHECKOUT).policy(stripe)" },
+      { ref: `${pilotMarketplace}/app.rs:1813`, token: '"/checkout/buy/session/{id}"' },
+      { ref: `${pilotMarketplace}/app.rs:2088`, token: "views::CHECKOUT).policy(stripe)" },
       stripeCspOrigin,
     ],
   },
@@ -299,9 +300,19 @@ export const privacyPilotEvidencedFacts: readonly PrivacyPilotEvidencedFact[] = 
     followUp: "https://github.com/chase-sets/chase-sets/issues/12095",
     evidence: [
       { ref: `${pilotMarketplace}/app.rs:57`, token: "/service-worker.js" },
-      { ref: `${pilotMarketplace}/app.rs:2010-2021`, token: "const NETWORK_ONLY" },
-      { ref: `${pilotMarketplace}/app.rs:2026`, token: "fn pwa() -> corten::pwa::Pwa" },
-      { ref: `${pilotMarketplace}/app.rs:2058`, token: ".pwa(pwa())" },
+      { ref: `${pilotMarketplace}/app.rs:2018-2029`, token: "const NETWORK_ONLY" },
+      { ref: `${pilotMarketplace}/app.rs:2034`, token: "fn pwa() -> corten::pwa::Pwa" },
+      { ref: `${pilotMarketplace}/app.rs:2066`, token: ".pwa(pwa())" },
+    ],
+  },
+  {
+    factId: "cache-storage-admin-pwa",
+    reason:
+      "The Corten admin registers Corten's service worker, which leaves sign-in, the API and health to the network.",
+    evidence: [
+      { ref: `${pilotAdmin}/site.rs:28-37`, token: "const NETWORK_ONLY" },
+      { ref: `${pilotAdmin}/site.rs:80`, token: "pub fn pwa() -> corten::pwa::Pwa" },
+      { ref: `${pilotAdmin}/app.rs:148`, token: ".pwa(crate::site::pwa())" },
     ],
   },
 ];
@@ -589,15 +600,10 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
   {
     factId: "cache-storage-admin-pwa",
     classification: { noticeBoundary: "operator-only", factFamily: "cache-storage" },
-    inventorySubject: "chase-sets-admin-pwa-v1",
-    evidenceRefs: [
-      "deployables/admin-web/app/pwa/service-worker-source.ts:41",
-      "deployables/admin-web/app/pwa/service-worker-source.ts:8-31",
-      "deployables/admin-web/app/root.tsx:41",
-      "deployables/admin-web/app/routes/service-worker.ts:4",
-    ],
+    inventorySubject: "corten-pwa@deployables/corten-pilot/admin",
+    evidenceRefs: pilotEvidenceRefs("cache-storage-admin-pwa"),
     factualSummary:
-      "The Admin deployable declares a typed service-worker policy whose CacheStorage cache is named chase-sets-admin-pwa-v1, registered by the Admin root and served from the Admin worker route. The Admin deployable is the operator surface, so this cache family sits outside the consumer notice boundary and stays a counsel-owned question.",
+      "The Corten admin registers Corten's service worker through the pilot's pwa(): pages come from the network, with an offline page when there is none, and static files from the worker's cache. The pilot leaves its sign-in, sign-out and account selection paths, /api/ and /health/ to the network. Admin is the operator surface, so this cache family sits outside the consumer notice boundary and stays a counsel-owned question.",
     disclosures: [],
   },
 

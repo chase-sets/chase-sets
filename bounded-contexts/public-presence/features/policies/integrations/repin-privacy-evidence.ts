@@ -1,6 +1,11 @@
 import type { PrivacyPilotEvidence } from "../domain/privacy-policy-product-truth";
 
-const marketplace = "deployables/corten-pilot/marketplace/src";
+// Each pilot source root and the template name the evidence spells it with.
+const roots = new Map([
+  ["deployables/corten-pilot/marketplace/src", "${pilotMarketplace}"],
+  ["deployables/corten-pilot/admin/src", "${pilotAdmin}"],
+]);
+// Sources the evidence names by their full path.
 const appearanceSources = new Set([
   "deployables/corten-pilot/platform/src/session.rs",
   "deployables/corten-pilot/platform/src/ui/appearance.rs",
@@ -27,7 +32,8 @@ export function planPrivacyEvidenceRepin(
   for (const { ref, token } of new Set(evidence)) {
     try {
       const match = /^([^:]+):(\d+)(?:-(\d+))?$/.exec(ref);
-      if (!match || !(ref.startsWith(marketplace + "/") || appearanceSources.has(match[1])) || ref.includes(".."))
+      const root = [...roots.keys()].find((root) => ref.startsWith(root + "/"));
+      if (!match || !(root || appearanceSources.has(match[1])) || ref.includes(".."))
         throw new Error("unsupported reference");
       const [, file, first, last] = match;
       const source = readSource(file).replaceAll("\r\n", "\n");
@@ -47,7 +53,7 @@ export function planPrivacyEvidenceRepin(
 
       // Locate the exact template in the original text. Applying all edits backwards
       // prevents one new line number being mistaken for a subsequent old one.
-      const literal = "`" + ref.replace(marketplace, "${pilotMarketplace}") + "`";
+      const literal = "`" + (root ? ref.replace(root, roots.get(root)!) : ref) + "`";
       const at = truth.indexOf(literal);
       if (at < 0 || at !== truth.lastIndexOf(literal)) throw new Error("expected one evidence template");
       const end = at + literal.length - 1;

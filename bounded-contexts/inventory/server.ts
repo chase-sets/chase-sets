@@ -53,6 +53,7 @@ export type {
  * capability; Ordering never imports Inventory code.
  */
 export {
+  createInventoryChannelSkuReadPort,
   createInventoryExternalChannelSaleRecorderForPool,
   createInventoryHoldCleanupAuthorityForPool,
 } from "./support/runtime-support/services";

@@ -599,8 +599,39 @@ pub(crate) async fn page(req: Req, State(config): State<Shared>, uri: Uri) -> Ht
         let to = crate::app::url::compare::Compare { competitor: "tcgplayer", inputs };
         return req.moved(&to.at(views::FeeCalculatorId));
     }
-    let reads = read(&config).await;
-    render(&req, &config, landing, reads, None, StatusCode::OK)
+    let (reads, prints) = tokio::join!(read(&config), showcase(&config));
+    render(&req, &config, landing, reads, &prints, None, StatusCode::OK)
+}
+
+/// Catalog art has its own refresh budget, independent of the waitlist and fee reads.
+pub struct Showcase {
+    prints: crate::kept::Kept<Vec<crate::api::showcase::Print>>,
+    loading: std::sync::Arc<tokio::sync::Mutex<()>>,
+}
+
+impl Default for Showcase {
+    fn default() -> Self {
+        Self { prints: crate::kept::Kept::new(SHELL_LIFE), loading: Default::default() }
+    }
+}
+
+/// Keep one anonymous refresh in flight. A slow read can fill the next visit's cache
+/// without holding this visitor's waitlist form for the full read budget.
+async fn showcase(config: &Shared) -> Vec<crate::api::showcase::Print> {
+    if let Some(prints) = config.showcase.prints.get() {
+        return prints;
+    }
+    let Ok(guard) = config.showcase.loading.clone().try_lock_owned() else {
+        return Vec::new();
+    };
+    let config = config.clone();
+    let refresh = tokio::spawn(async move {
+        let _guard = guard;
+        let api = config.api();
+        let fetch = config.showcase.prints.or_read(crate::api::showcase::prints(&api, &config.marketplace));
+        tokio::time::timeout(READ_WAIT, fetch).await.ok().and_then(Result::ok).unwrap_or_default()
+    });
+    tokio::time::timeout(Duration::from_millis(300), refresh).await.ok().and_then(Result::ok).unwrap_or_default()
 }
 
 /// The form's fields (`WaitlistSignupPanel`), named as the pilot names them.
@@ -720,12 +751,21 @@ pub(crate) async fn join(
             };
             let landing = Landing::read(&uri);
             let reads = read(&config).await;
-            render(&req, &config, landing, reads, Some(sent), status)
+            let prints = config.showcase.prints.get().unwrap_or_default();
+            render(&req, &config, landing, reads, &prints, Some(sent), status)
         }
     }
 }
 
-fn render(req: &Req, config: &Shared, landing: Landing, reads: Reads, sent: Option<Sent>, status: StatusCode) -> HtmlResult {
+fn render(
+    req: &Req,
+    config: &Shared,
+    landing: Landing,
+    reads: Reads,
+    prints: &[crate::api::showcase::Print],
+    sent: Option<Sent>,
+    status: StatusCode,
+) -> HtmlResult {
     let t: HomeMsg = req.t();
     let p: Pilot = req.t();
     let role = sent.as_ref().map_or(landing.role, |s| s.role);
@@ -787,8 +827,8 @@ fn render(req: &Req, config: &Shared, landing: Landing, reads: Reads, sent: Opti
     req.page_with_status(
         status,
         html! {
-            <HomeLayout req={req} t={t} p={p} promos={&screen.promos} web={&screen.web} title={&title} head={head}>
-                <views::HomePage req={req} t={t} p={p} screen={screen} />
+            <HomeLayout req={req} t={t} p={p} promos={&[]} web={&screen.web} title={&title} head={head}>
+                <views::HomePage req={req} t={t} p={p} screen={screen} prints={prints} />
             </HomeLayout>
         },
     )

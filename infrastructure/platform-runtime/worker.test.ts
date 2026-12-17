@@ -794,7 +794,11 @@ describe("projection dispatch selection", () => {
     // started it, later calls continue it as a recovery, never resetting it twice,
     // and contention no longer counts against the acquire timeout: other workers
     // may be replaying it.
+    // The clock stands still until the rebuild starts, then jumps past the
+    // acquire timeout, so the early contention cannot time out on a slow runner
+    // and the later contention provably runs past the deadline.
     const requests: string[] = [];
+    let clock = Date.now();
     const rebuild = (replies: ("contended" | "started" | "done")[]): Rebuild =>
       vi.fn(async (dispatch, _signal, request, progress) => {
         expect(dispatch).toBe(native);
@@ -802,16 +806,17 @@ describe("projection dispatch selection", () => {
         const reply = replies.shift()!;
         if (reply === "started") {
           progress.started = true;
-          await new Promise((resolve) => setTimeout(resolve, 10));
+          clock += 60_000;
         }
         return reply === "done";
       });
+    const now = vi.spyOn(Date, "now").mockImplementation(() => clock);
     const done = await run(
       native,
       "rebuild-projection-group",
       rebuild(["contended", "started", "contended", "done"]),
       5,
-    );
+    ).finally(() => now.mockRestore());
     expect(done.error).toBeUndefined();
     expect(requests).toEqual(["rebuild", "rebuild", "recover", "recover"]);
     expect(done.completeProjectionOperation).toHaveBeenCalledTimes(1);

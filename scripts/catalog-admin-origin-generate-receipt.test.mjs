@@ -8,7 +8,7 @@ import {
   validateCatalogAdminOriginGenerateReceipt,
 } from "./catalog-admin-origin-generate-receipt.mjs";
 
-const spec = readFileSync("deployables/admin-web/e2e/catalog-staging-provider-sync.uat.spec.ts", "utf8");
+const spec = readFileSync("deployables/corten-pilot/e2e/admin/catalog-staging-provider-sync.uat.spec.ts", "utf8");
 const parent = "job_01M5N5MCJ3JET0GSZ32EJ63BA1";
 const origin = "https://admin.staging.chasesets.com";
 const startedAt = "2026-10-29T18:00:00.000Z";

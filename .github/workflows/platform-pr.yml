@@ -644,7 +644,7 @@ jobs:
         run: |
           set -euo pipefail
           unset CATALOG_STAGING_PROVIDER_UAT CATALOG_STAGING_PROVIDER_UAT_SCOPE CATALOG_PREVIEW_PROBE_TRACE_CONTROL
-          pnpm exec playwright test deployables/admin-web/e2e/catalog-staging-provider-sync.uat.spec.ts --project=admin-web-chromium
+          pnpm exec playwright test deployables/corten-pilot/e2e/admin/catalog-staging-provider-sync.uat.spec.ts --project=admin-web-chromium
 
   # marketplace-web's kept browser specs against the Corten pilot's marketplace, which serves
   # production: the seeded browser sandbox with the pilot's binary behind an ingress on the marketplace
@@ -760,7 +760,7 @@ jobs:
               echo "::endgroup::"
             done
 
-  # admin-web's kept browser specs against the Corten admin, which serves production admin: the Corten admin
+  # The kept admin browser specs against the Corten admin, which serves production admin: the Corten admin
   # binary behind the same ingress shape as production, with the platform API, worker and seed. Sharded
   # three ways, since the specs run serially in CI. Same image and Rust cache key as the pilot check.
   corten-admin-browser:
@@ -1052,24 +1052,10 @@ jobs:
         env:
           OPERATOR_EVIDENCE_SOURCE_HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || '' }}
           OPERATOR_EVIDENCE_JOB_INDEX: ${{ strategy.job-index }}
-          CHASE_SETS_BROWSER_E2E_SYSTEM: production
-          RENDERED_COPY_SOURCE_HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || '' }}
-          RENDERED_COPY_JOB_INDEX: ${{ strategy.job-index }}
           PLAYWRIGHT_BROWSERS_PATH: ${{ steps.e2e-browser-cache.outputs.path }}
         run: |
           set -o pipefail
           pnpm run test:e2e:suite "${{ matrix.suite_batch }}" 2>&1 | tee "${RUNNER_TEMP}/responsive-evidence-producer.log"
-
-      - name: Upload rendered-copy observation part
-        id: rendered-copy-part-upload
-        if: ${{ github.event_name == 'pull_request' && matrix.suite_batch == 'rendered_copy' && steps.e2e-producer.outputs.rendered-copy-part != '' }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: ${{ steps.e2e-producer.outputs.rendered-copy-part }}
-          path: .artifacts/rendered-copy-parts/${{ steps.e2e-producer.outputs.rendered-copy-part }}/part.json
-          if-no-files-found: error
-          include-hidden-files: true
-          retention-days: 14
 
       - name: Prepare sanitized operator extension evidence
         id: operator-evidence

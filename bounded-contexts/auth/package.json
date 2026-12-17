@@ -17,7 +17,6 @@
     ".": "./index.ts",
     "./context": "./context.json",
     "./host-config": "./support/route-support/host-config.ts",
-    "./routes/*": "./routes/*.tsx",
     "./seed-support/*": "./support/seed-support/*.ts",
     "./server": "./server.ts",
     "./web": "./web.ts",

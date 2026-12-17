@@ -775,6 +775,8 @@ const reviewedStagingBrowserInstallRemovals = new Set([1026, 1027, 1028]);
 const reviewedCatalogIntegrationResetRemovals = new Set([1, 2, 3]);
 // The DOKS apply confirmation validates inputs only and no longer receives infrastructure credentials.
 const reviewedDoksApplyConfirmationRemovals = new Set([143, 144, 145, 146]);
+// The unused staging reset builder and retry occupied steps 18 and 19.
+const reviewedResetBuilderRemovals = new Set([1558, 1559, 1560, 1561, 1562, 1563]);
 // #9268 reviewed step insertions: positional `#N` anchors at or after each inserted step's final 1-based position
 // shift by one, applied in order. Reviewed record identity (file, job, step name, secret, purpose) never changes.
 // An inserted `uses` step also shifts that action's occurrence anchors at or after its occurrence; no suffix is #1.
@@ -844,6 +846,10 @@ const previewStateRetirementDelta = [
 }));
 
 function applyReviewedStepInsertions(record) {
+  if (record.file === ".github/workflows/platform-staging-reset.yml" && record.jobId === "reset-staging") {
+    const named = /^(name:.*#)(\d+)$/.exec(record.stepAnchor);
+    if (named && Number(named[2]) >= 20) return { ...record, stepAnchor: named[1] + (Number(named[2]) - 2) };
+  }
   return applyStepInsertions(record, reviewedStepInsertions);
 }
 
@@ -1324,6 +1330,7 @@ describe("managed Postgres authority source generator", () => {
       ...reviewedStagingBrowserInstallRemovals,
       ...reviewedCatalogIntegrationResetRemovals,
       ...reviewedDoksApplyConfirmationRemovals,
+      ...reviewedResetBuilderRemovals,
     ]);
     for (const index of reviewedRemovals) expect(original.grants[index]).toBeDefined();
     const retainedOriginalGrants = original.grants.filter((_, index) => !reviewedRemovals.has(index));
