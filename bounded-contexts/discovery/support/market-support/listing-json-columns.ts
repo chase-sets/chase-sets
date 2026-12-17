@@ -1,7 +1,8 @@
 // Discovery market listing rows store `product_measure_snapshot` and `graded_card` as jsonb
 // objects, and SQL NULL when absent, so the SQL `IS NOT NULL` visibility gates and the realtime
-// patches agree (#12748). Rows written before that fix may still hold a jsonb string containing
-// the object's JSON text, or a jsonb `null`; readers accept both through `listingJsonObject`.
+// patches agree. Listing creation once wrote a jsonb string holding the object's JSON text, and a
+// jsonb `null` when absent; until the schema backfill runs, readers accept both through
+// `listingJsonObject`.
 
 export type ListingJsonObject = Readonly<Record<string, unknown>>;
 

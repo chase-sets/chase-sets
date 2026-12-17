@@ -32,7 +32,7 @@ export function createDiscoveryListingPatch(
   }>,
   summary: unknown,
 ): RealtimeProjectionPatch {
-  // Rows written before #12748 can hold the snapshot as JSON text; the backfill converts them.
+  // Older rows can hold the snapshot as JSON text until the schema backfill converts them.
   const productMeasureSnapshot = listingJsonObject(listing.product_measure_snapshot);
   const publicListing = pickDiscoveryPublicListingFields(listing);
 
