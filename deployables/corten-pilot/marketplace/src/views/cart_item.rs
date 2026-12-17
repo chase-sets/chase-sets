@@ -209,8 +209,15 @@ fn CostComparison<'a>(t: CartMsg, quote: &'a DeliveredQuote, screen: &'a CartScr
     ];
     let switch = screen.readiness.as_ref().and_then(|r| r.accepted.as_ref());
     html! {
-        <section class={Quote} aria-label={t.page_delivery_compare()} aria-live="polite">
-            <table id={CartCostsId} tabindex="-1" autofocus={focus}>
+        <section
+            id={CartCostsId}
+            class={Quote}
+            aria-label={t.page_delivery_compare()}
+            aria-live="polite"
+            tabindex="-1"
+            autofocus={focus}
+        >
+            <table>
                 <thead>
                     <tr>
                         <th scope="col">{t.page_items()} " · " <span data-items>{screen.item_count()}</span></th>

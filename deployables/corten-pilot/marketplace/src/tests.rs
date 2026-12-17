@@ -4517,6 +4517,8 @@ async fn delivered_cart_is_one_private_read_bound_to_the_presented_cart_and_deci
     let (status, _, initial) = pilot.send(with_cart(get(CART_SCREEN, None))).await;
     assert_eq!(status, StatusCode::OK);
     assert!(initial.contains("Compare delivered costs") && !initial.contains("$463.99"));
+    assert!(initial.contains(r#"href="/account/cart/delivered#cart-costs""#));
+    assert!(!initial.contains("autofocus"));
     assert!(!pilot.stand.calls.lock().unwrap().iter().any(|call| call.path == QUOTE));
     let address = format!("{DELIVERED}?snapshot=cr_loaded&revision=cr_rev");
     let (status, headers, patch) = pilot.send(with_cart(get_patch(&address))).await;
@@ -4524,6 +4526,7 @@ async fn delivered_cart_is_one_private_read_bound_to_the_presented_cart_and_deci
     assert!(headers[header::CACHE_CONTROL].to_str().unwrap().contains("no-store"));
     assert!(patch.contains("$463.99") && patch.contains("$457.87") && patch.contains("$6.12"), "{patch}");
     assert!(!patch.contains("$10.99") && !patch.contains("data-cart-line"));
+    assert!(!patch.contains("autofocus"), "the background read must not move focus");
     {
         let calls = pilot.stand.calls.lock().unwrap();
         let reads: Vec<_> = calls.iter().filter(|c| c.path == CART || c.path == QUOTE).collect();
@@ -4535,6 +4538,8 @@ async fn delivered_cart_is_one_private_read_bound_to_the_presented_cart_and_deci
     assert_eq!(status, StatusCode::OK);
     assert!(headers[header::CACHE_CONTROL].to_str().unwrap().contains("no-store"));
     assert!(html.contains("Pikachu") && html.contains("Card Vault") && html.contains("$463.99"));
+    assert_eq!(html.matches(r#"id="cart-costs""#).count(), 1);
+    assert!(html.contains(r#"href="/account/cart/delivered""#), "refresh must request another quote");
     let forms = checkout_forms(&html);
     assert_eq!(forms.len(), 2);
     for (form, choice) in forms.iter().zip(["accepted", "declined"]) {
@@ -4566,7 +4571,7 @@ async fn delivered_cart_never_patches_another_revision_or_starts_a_stale_choice(
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(html.contains("Your cart changed"));
     assert_eq!(checkout_calls(&pilot).len(), 1);
-    assert!(html.contains("Compare delivered costs") && html.contains(r#"href="/account/cart/delivered""#));
+    assert!(html.contains("Compare delivered costs") && html.contains(r#"href="/account/cart/delivered#cart-costs""#));
     for session in ["mismatched", "wrong_revision", "missing_switch"] {
         let (status, _, html) = pilot.send(get(DELIVERED, Some(session))).await;
         assert_eq!(status, StatusCode::OK);
@@ -4630,11 +4635,14 @@ async fn delivered_cart_refuses_guests_and_distinguishes_unknown_from_free() {
     let (status, _, html) = pilot.send(get(DELIVERED, Some("collector"))).await;
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains("Add a shipping address") && html.contains("Unavailable") && !html.contains("$0.00"), "{html}");
+    assert_eq!(html.matches(r#"id="cart-costs""#).count(), 1);
     assert_eq!(checkout_forms(&html).len(), 1);
     assert!(html.contains(r#"name="offer" value="""#));
     let (status, _, html) = pilot.send(get(DELIVERED, Some("quote_down"))).await;
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains("Update totals") && html.contains("Pikachu") && html.contains("Check out"));
+    assert_eq!(html.matches(r#"id="cart-costs""#).count(), 1);
+    assert!(html.contains(r#"href="/account/cart/delivered""#));
     assert!(!html.contains("data-corten-read-again"));
     assert_eq!(pilot.stand.calls.lock().unwrap().iter().filter(|c| c.path == QUOTE).count(), 2);
 }

@@ -408,7 +408,8 @@ async function deliveredCart(page, js, theme) {
     await expect(compare).toBeVisible();
     await compare.click();
   }
-  const costs = summary.getByRole("table");
+  const comparison = summary.getByRole("region", { name: "Compare delivered costs", exact: true });
+  const costs = comparison.getByRole("table");
   await expect(costs).toBeVisible();
   const totals = costs.getByRole("row", { name: /Delivered total/ }).getByRole("cell");
   async function expectComparisonInView() {
@@ -430,7 +431,7 @@ async function deliveredCart(page, js, theme) {
   if (!js) {
     await expectComparisonInView();
   } else {
-    await expect(costs).not.toHaveAttribute("autofocus");
+    await expect(comparison).not.toHaveAttribute("autofocus");
     await expect(page.getByRole("heading", { name: "Your cart", exact: true })).toBeInViewport({ ratio: 1 });
   }
   await expect(totals).toHaveText(["$463.99Estimated", "$457.87Estimated"]);
@@ -575,8 +576,19 @@ async function deliveredCart(page, js, theme) {
       update.click(),
     ]);
     assert.equal(response.status(), 200);
-    await expect(costs).toBeFocused();
+    await expect(comparison).toBeFocused();
+    await capture(page, js ? "cart-refreshed" : "cart-refreshed-no-script", theme);
     await expectComparisonInView();
+    const checkout = summary.getByRole("button", { name: "Check out", exact: true });
+    await expect(summary.locator(".cart-item__bar")).toHaveCSS("position", "sticky");
+    await expect(checkout).toBeInViewport({ ratio: 1 });
+    assert(
+      await checkout.evaluate((el) => {
+        const rect = el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+      }),
+      "Checkout remains reachable with focus on the refreshed costs",
+    );
     assert.deepEqual(reads.slice(before), ["GET"]);
     assert.deepEqual(checkouts, []);
   }

@@ -37,10 +37,13 @@
   line-height: 1.3;
   font-variant-numeric: tabular-nums;
 }
-.quote table,
+.quote,
 .totals,
 .empty {
   scroll-margin-block-start: calc(var(--shell-header-height, 0px) + var(--space-3));
+  scroll-margin-block-end: calc(
+    var(--shell-bottom-nav-height, 0px) + env(safe-area-inset-bottom, 0px) + var(--space-4)
+  );
 }
 .quote th,
 .quote td {
@@ -491,7 +494,13 @@ button.button {
 /* Keep keyboard focus and editing in view without moving the checkout button
    away from a pointer when the button itself receives focus. */
 @media (width < 48rem) and (min-height: 44rem) {
+  /* Leave room for the checkout amount, action and review line beneath the focused comparison. */
+  .quote,
+  .totals {
+    scroll-margin-block-end: calc(var(--shell-bottom-nav-height, 0px) + env(safe-area-inset-bottom, 0px) + 7rem);
+  }
   .stack:not(:focus-within) .bar,
+  .stack:has(.quote:focus, .totals:focus) .bar,
   .stack .bar:focus-within {
     position: sticky;
     z-index: 2;
