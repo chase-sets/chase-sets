@@ -89,8 +89,12 @@ async function checkInvitation(page, width) {
     assert(box && box.height >= 44 && box.x >= 0 && box.x + box.width <= width, "game target");
   }
   await expect(page.getByRole("form", { name: "Request early access" })).toBeVisible();
+  const scenario = page.getByRole("columnheader", { name: "Chase Sets (Founders draft)" });
+  await expect(scenario).toBeVisible();
+  const bounds = await scenario.boundingBox();
+  assert(bounds.x >= 0 && bounds.x + bounds.width <= width, "draft qualifier outside the page");
   const theme = await page.locator("html").getAttribute("data-theme");
-  for (const section of ["game_roster", "final_cta"]) {
+  for (const section of ["game_roster", "fee_comparison", "final_cta"]) {
     const name = `public-${section}-${theme}-${width}.png`;
     const path = fileURLToPath(new URL("../../../artifacts/corten-pilot/" + name, import.meta.url));
     await page.locator(`section[data-section="${section}"]`).screenshot({ path, animations: "disabled" });

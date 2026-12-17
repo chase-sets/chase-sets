@@ -312,7 +312,7 @@ export const publicPresenceEnglishTranslations = {
   "publicPresence.home.openOffers.title": "Coming to Chase Sets: open offers",
   "publicPresence.home.stickyCta.action": "Request early access",
   "publicPresence.home.stickyCta.label": "Early access list",
-  "publicPresence.home.sellerEconomics.comparison.column.chaseSets": "Chase Sets",
+  "publicPresence.home.sellerEconomics.comparison.column.chaseSets": "Chase Sets (Founders draft)",
   "publicPresence.home.sellerEconomics.comparison.column.ebay": "eBay",
   "publicPresence.home.sellerEconomics.comparison.column.metric": "On a $10 card",
   "publicPresence.home.sellerEconomics.comparison.column.tcgplayer": "TCGplayer",
@@ -322,7 +322,7 @@ export const publicPresenceEnglishTranslations = {
   "publicPresence.home.sellerEconomics.comparison.row.youKeep.label": "You keep",
   "publicPresence.home.sellerEconomics.comparison.row.youKeep.tcgplayer": "$8.38",
   "publicPresence.home.sellerEconomics.comparison.sourceNote":
-    "TCGplayer and eBay figures use each marketplace's own published seller-fee schedule. Both apply to a $10.00 item price before shipping or tax, as of July 2026, with cents rounded down in each marketplace's favor. Chase Sets figures reflect the 0% sales fee locked on listings created in a founder's first 60 days of beta, with no separate seller payment-processing fee. Every order funds Order Protection at 1% of item value, paid by the seller. The Chase Sets figure deducts that contribution and excludes shipping and tax.",
+    "The Chase Sets example uses the draft Founders offer, not the standard fee. It assumes a 0% sales fee on listings created in a founder’s first 60 days of beta, no separate seller processing fee and a 1% deduction for Order Protection. TCGplayer and eBay figures use their published July 2026 seller fees, rounded in each marketplace’s favor. All examples exclude shipping and tax.",
   "publicPresence.home.sellerEconomics.comparison.title": "The same $10 card, three marketplaces",
   "publicPresence.home.title": "Finish a set. Stock a shop.",
   "publicPresence.home.buyerHero.title": "One card short of a full set?",

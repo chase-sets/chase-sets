@@ -689,6 +689,7 @@ async fn the_home_page_draws_the_waitlists_landing_with_a_private_theme() {
     // The roster keeps the address's query and lands on the hero's form.
     assert!(page.contains(r#"href="/?game=pokemon#waitlist-form""#), "{page}");
     assert!(page.contains("Pokémon · English") && page.contains("Founders offer draft"));
+    assert!(page.contains(r#"<th scope="col">Chase Sets (Founders draft)</th>"#));
     assert!(page.contains(r#"value="low-sales-fees" selected>Low seller fees</option>"#));
     // Nothing about the visitor reached the API.
     assert!(site.calls.lock().unwrap().iter().all(|(_, h)| h.get(header::COOKIE).is_none()));
