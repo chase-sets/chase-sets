@@ -1,6 +1,8 @@
 // Projection groups that only the native Discovery host applies, in every environment. Nothing
 // else may apply them: seed drains and operator commands leave them to the host and wait for it.
-// The TypeScript handlers remain only as the parity tests' incumbent until they are removed.
+// Category is declared nativeHost in Discovery's context.json and has no TypeScript handlers; its
+// incumbent handlers remain only as the parity tests' reference. Search still registers its
+// TypeScript handlers, which only the parity tests and TypeScript-only harnesses apply.
 export const nativeHostProjectionGroups = Object.freeze([
   Object.freeze({ targetContextName: "discovery", projectionName: "discovery-category-projection" }),
   Object.freeze({ targetContextName: "discovery", projectionName: "discovery-search-item-projection" }),

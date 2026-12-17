@@ -107,7 +107,10 @@ export type RepresentativeCommerceStateRunOptions = Readonly<{
    * Test seam for a database test that runs no worker: stands in for the native Discovery host
    * catching up one of its groups. Every real run waits for the host (awaitNativeHostProjection).
    */
-  nativeHostStandIn?: (group: ReturnType<typeof getProjectionGroup>) => Promise<void>;
+  nativeHostStandIn?: (
+    group: ReturnType<typeof getProjectionGroup>,
+    runtime: ReturnType<typeof createPlatformApiHost>,
+  ) => Promise<void>;
 }>;
 
 export const representativeProductContentsProjectionPlan = {
@@ -561,7 +564,7 @@ export async function runRepresentativeCommerceState(
         const standIn = options.nativeHostStandIn;
         if (standIn)
           await runStep(`stand in for native host ${projection.contextName}.${projection.projectionName}`, () =>
-            standIn(getProjectionGroup(hostRuntime, projection.contextName, projection.projectionName)),
+            standIn(getProjectionGroup(hostRuntime, projection.contextName, projection.projectionName), hostRuntime),
           );
         else
           await awaitNativeHostProjection(hostRuntime, projection.contextName, projection.projectionName, {}, runStep);

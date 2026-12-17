@@ -1414,7 +1414,10 @@ export function isAllowedDeployableBoundedContextImport(relativeFile, specifier,
   const normalizedFile = relativeFile.replaceAll("\\", "/");
   if (/^@chase-sets\/[^/]+\/test-support(?:[/\\?#]|$)/.test(specifier)) {
     return (
-      /^deployables\/platform-api\/__tests__\/(?:[^/]+\/)*[^/]+\.db\.test\.ts$/.test(normalizedFile) &&
+      (/^deployables\/platform-api\/__tests__\/(?:[^/]+\/)*[^/]+\.db\.test\.ts$/.test(normalizedFile) ||
+        /^deployables\/marketplace-seed-testing\/(?:index\.ts|tests\/(?:[^/]+\/)*[^/]+\.test\.ts)$/.test(
+          normalizedFile,
+        )) &&
       !/[:?#]/.test(normalizedFile) &&
       hasSafePathSegments(normalizedFile) &&
       specifier === `${targetContext?.packageName}/test-support` &&
@@ -2439,6 +2442,17 @@ export async function runStructureCheck(options = {}) {
 
       if ("order" in subscription && (typeof subscription.order !== "number" || Number.isNaN(subscription.order))) {
         addPathViolation(subscriptionLabel, "order must be a number when provided");
+      }
+
+      if ("nativeHost" in subscription && !isBoolean(subscription.nativeHost)) {
+        addPathViolation(subscriptionLabel, "nativeHost must be a boolean when provided");
+      }
+
+      if (
+        subscription.nativeHost === true &&
+        (!isStringArray(subscription.eventTypes) || subscription.eventTypes.length === 0)
+      ) {
+        addPathViolation(subscriptionLabel, "a nativeHost subscription must declare its eventTypes");
       }
     }
 

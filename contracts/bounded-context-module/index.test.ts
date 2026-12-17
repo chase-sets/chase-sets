@@ -203,6 +203,63 @@ describe("buildEventSubscriptionsFromManifest", () => {
     ]);
   });
 
+  it("builds a handlerless subscription for the native projection host and refuses handlers for it", () => {
+    const declaration = {
+      sourceContextName: "catalog",
+      projectionName: "inventory-native-projection",
+      subscriptionVersion: 1,
+      eventTypes: ["catalog.catalog-item.published"],
+      projectionHandlerSetNames: ["inventory-native-projection"],
+      nativeHost: true,
+    };
+    const nativeManifest = { eventSubscriptions: [declaration] };
+    const [subscription] = buildEventSubscriptionsFromManifest({
+      contextName: "inventory",
+      manifest: nativeManifest,
+      handlers: { "catalog.inventory-native-projection": () => ({}) },
+    });
+    expect(subscription).toMatchObject({
+      projectionName: "inventory-native-projection",
+      handlers: {},
+      eventTypes: ["catalog.catalog-item.published"],
+      nativeHost: true,
+    });
+    expect(() =>
+      buildEventSubscriptionsFromManifest({
+        contextName: "inventory",
+        manifest: nativeManifest,
+        handlers: {
+          "catalog.inventory-native-projection": () => ({
+            "catalog.catalog-item.published": vi.fn(async () => undefined),
+          }),
+        },
+      }),
+    ).toThrow("which only the native projection host applies");
+    const { eventTypes, ...withoutEvents } = declaration;
+    void eventTypes;
+    expect(() =>
+      buildEventSubscriptionsFromManifest({
+        contextName: "inventory",
+        manifest: { eventSubscriptions: [withoutEvents] },
+        handlers: { "catalog.inventory-native-projection": () => ({}) },
+      }),
+    ).toThrow("without eventTypes");
+    expect(() =>
+      buildEventSubscriptionsFromManifest({
+        contextName: "inventory",
+        manifest: { eventSubscriptions: [{ ...declaration, nativeHost: "yes" as unknown as boolean }] },
+        handlers: { "catalog.inventory-native-projection": () => ({}) },
+      }),
+    ).toThrow("invalid nativeHost");
+    // An ordinary subscription stays as it was.
+    const [ordinary] = buildEventSubscriptionsFromManifest({
+      contextName: "inventory",
+      manifest: { eventSubscriptions: [{ ...declaration, nativeHost: false }] },
+      handlers: { "catalog.inventory-native-projection": () => ({}) },
+    });
+    expect(ordinary).not.toHaveProperty("nativeHost");
+  });
+
   it("uses one canonical missing declaration error", () => {
     expect(() =>
       buildEventSubscriptionsFromManifest({
