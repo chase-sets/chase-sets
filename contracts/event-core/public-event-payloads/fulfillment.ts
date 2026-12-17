@@ -27,6 +27,56 @@ export type ChannelFulfillmentChangePayload = Readonly<{
   changedAt: string;
 }>;
 
+/** Durable package lifecycle facts. A package is keyed by the postage batch purchase. */
+export type ChannelPackageLifecycleBase = Readonly<{
+  packageId: string;
+  batchId: string;
+  purchaseRecordId: string;
+  sellerAccountId: string;
+  occurredAt: string;
+  packageVersion: number;
+}>;
+
+export type ChannelPackagePackedPayload = ChannelPackageLifecycleBase &
+  Readonly<{
+    mode: "all" | "line";
+    members: readonly Readonly<{
+      recordId: string;
+      externalOrderReference: string;
+      lines: readonly Readonly<{ lineId: string; quantity: number; packedQuantity: number }>[];
+    }>[];
+  }>;
+
+export type ChannelPackageLabelVoidedPayload = ChannelPackageLifecycleBase &
+  Readonly<{
+    labelReference: string;
+    voidedAt: string;
+  }>;
+
+export type ChannelPackageDispatchedPayload = ChannelPackageLifecycleBase &
+  Readonly<{
+    labelReference: string;
+    trackingIdentifier: string | null;
+    providerMode: "test" | "production";
+    members: readonly Readonly<{
+      recordId: string;
+      externalOrderReference: string;
+      kind: "tracking" | "shipped-no-tracking";
+      attemptKey: string;
+      state: "pending";
+    }>[];
+  }>;
+
+export type ChannelPackageWriteBackPayload = ChannelPackageLifecycleBase &
+  Readonly<{
+    recordId: string;
+    externalOrderReference: string;
+    labelReference: string;
+    attemptKey: string;
+    kind: "tracking" | "shipped-no-tracking";
+    state: "applied" | "rejected" | "unknown";
+  }>;
+
 export type FulfillmentShipmentLinePayload = Readonly<{
   lineId: TypedUlid<"spl">;
   orderLineId: string;
@@ -179,6 +229,10 @@ export type FulfillmentEventPayloads = Readonly<{
     quarantinedAt: string;
     reason: "projection-identity-mismatch";
   }>;
+  "fulfillment.channel-package.packed": ChannelPackagePackedPayload;
+  "fulfillment.channel-package.label-voided": ChannelPackageLabelVoidedPayload;
+  "fulfillment.channel-package.dispatched": ChannelPackageDispatchedPayload;
+  "fulfillment.channel-package.write-back-recorded": ChannelPackageWriteBackPayload;
   "fulfillment.shipment-group.admission-reserved": OrderGroupEventPayloads["fulfillment.shipment-group.admission-reserved"];
   "fulfillment.shipment-group.admission-rejected": OrderGroupEventPayloads["fulfillment.shipment-group.admission-rejected"];
   "fulfillment.shipment-group.admission-committed": OrderGroupEventPayloads["fulfillment.shipment-group.admission-committed"];

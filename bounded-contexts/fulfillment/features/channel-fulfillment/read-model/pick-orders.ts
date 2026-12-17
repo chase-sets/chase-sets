@@ -333,6 +333,7 @@ export function createChannelPickReader(db: PgQueryable, store: Store, ports: Po
   }
   return {
     listReady: (access: Access, cursor?: string) => readyQueue(db, ports, access, cursor),
+    records: (access: Access, recordIds: readonly string[]) => readChannelRecords(db, store, access, recordIds),
     async select(access: Access, input: PickSelection, saved: readonly PickCount[] = [], exact = false) {
       const resolved = await read(access, input.recordIds);
       if (!resolved) return null;

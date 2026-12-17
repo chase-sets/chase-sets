@@ -130,6 +130,9 @@ export type PostageBatchPackage = PostagePackageView &
     nextAction?: string;
     trackingIdentifier?: string;
     labelUrl?: string;
+    /** Durable provider label identity and mode; surfaced for package lifecycle commands. */
+    labelReference?: string;
+    providerMode?: "test" | "production";
     paidCents?: number;
   }>;
 

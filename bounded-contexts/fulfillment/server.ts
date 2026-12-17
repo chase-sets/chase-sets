@@ -12,6 +12,7 @@ export {
   dispatchChannelPackage,
   packAllChannelPackage,
   packChannelPackage,
+  packChannelPackageLines,
   packPackagesInLabelOrder,
   packagePackingSlip,
   recordPackageWriteBack,

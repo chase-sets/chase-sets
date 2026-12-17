@@ -5,6 +5,7 @@ import {
   dispatchChannelPackage,
   packAllChannelPackage,
   packChannelPackage,
+  packChannelPackageLines,
   packPackagesInLabelOrder,
   packagePackingSlip,
   recordPackageWriteBack,
@@ -104,6 +105,21 @@ describe("channel package shipping", () => {
         "2026-12-17T12:00:00.000Z",
       ),
     ).toThrow("line is short");
+  });
+
+  it("keeps partial per-line packing possible without making the package shippable", () => {
+    const pkg = createChannelPackage({
+      packageId: "pkg_partial",
+      sellerAccountId: "seller_1",
+      tenantId: "tenant_1",
+      members: [member("cfr_a", "TCG-100", { lines: [{ lineId: "line", quantity: 2, packedQuantity: 0 }] })],
+    });
+    const partial = packChannelPackageLines(pkg, { line: 1 }, "2026-12-17T12:00:00.000Z");
+    expect(partial.packing).toBe("packing");
+    expect(partial.members[0]?.lines?.[0]?.packedQuantity).toBe(1);
+    expect(() => packChannelPackage(partial, "2026-12-17T12:00:01.000Z")).toThrowError(
+      expect.objectContaining({ code: "lines-not-packed" }),
+    );
   });
 
   it("never dispatches a test label", () => {

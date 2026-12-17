@@ -1,3 +1,6 @@
+import type { ChannelFulfillmentRecordSnapshot } from "@chase-sets/event-core/public-event-payloads";
+import type { PostageBatchPackage } from "../api/postage-contract";
+
 /**
  * Package-level execution for combined channel orders.
  *
@@ -60,6 +63,10 @@ export type ChannelPackage = Readonly<{
   dispatchedAt: string | null;
   /** Number used to preserve the seller's package/label order in documents. */
   labelOrder: number;
+  /** The durable purchase package from the confirmed postage batch. */
+  purchase: Pick<PostageBatchPackage, "recordId" | "orders" | "state"> | null;
+  /** Original record snapshots remain separate from the package aggregate. */
+  records: readonly Pick<ChannelFulfillmentRecordSnapshot, "channelFulfillmentRecordId" | "externalOrderReference">[];
 }>;
 
 export type PackageWriteBackIntent = Readonly<{
@@ -103,6 +110,7 @@ export type PackageShippingErrorCode =
   | "label-not-voidable"
   | "label-already-attached"
   | "invalid-label"
+  | "tracking-required"
   | "test-label-not-dispatchable";
 
 function fail(code: PackageShippingErrorCode, message: string): never {
@@ -136,6 +144,11 @@ export function createChannelPackage(
     tenantId: string;
     members: readonly PackageMember[];
     labelOrder?: number;
+    purchase?: Pick<PostageBatchPackage, "recordId" | "orders" | "state">;
+    records?: readonly Pick<
+      ChannelFulfillmentRecordSnapshot,
+      "channelFulfillmentRecordId" | "externalOrderReference"
+    >[];
   }>,
 ): ChannelPackage {
   assertMembers(input.members);
@@ -153,6 +166,8 @@ export function createChannelPackage(
     packedAt: null,
     dispatchedAt: null,
     labelOrder: input.labelOrder ?? 0,
+    purchase: input.purchase ?? null,
+    records: input.records ? input.records.map((record) => ({ ...record })) : [],
   };
 }
 
@@ -171,6 +186,26 @@ export function packChannelPackage(pkg: ChannelPackage, at: string): ChannelPack
   if (pkg.dispatchedAt) fail("already-dispatched", "A dispatched package cannot be packed again.");
   if (!linesPacked(pkg)) fail("lines-not-packed", "Every line in the package must be packed before completion.");
   return { ...pkg, packing: "packed", packedAt: pkg.packedAt ?? at };
+}
+
+/** Applies a seller's line counts without requiring the whole package to be complete. */
+export function packChannelPackageLines(
+  pkg: ChannelPackage,
+  packedQuantities: Readonly<Record<string, number>>,
+  at: string,
+): ChannelPackage {
+  if (pkg.dispatchedAt) fail("already-dispatched", "A dispatched package cannot be packed again.");
+  const members = pkg.members.map((member) => ({
+    ...member,
+    lines: (member.lines ?? []).map((line) => {
+      const packed = packedQuantities[line.lineId] ?? line.packedQuantity;
+      if (!Number.isSafeInteger(packed) || packed < line.packedQuantity || packed > line.quantity)
+        fail("lines-not-packed", "A package line changed while it was being packed.");
+      return { ...line, packedQuantity: packed };
+    }),
+  }));
+  const next = { ...pkg, members, packing: "packing" as const, packedAt: pkg.packedAt };
+  return linesPacked(next) ? { ...next, packing: "packed", packedAt: pkg.packedAt ?? at } : next;
 }
 
 /**
@@ -207,7 +242,7 @@ export function attachChannelPackageLabel(pkg: ChannelPackage, label: PackageLab
     fail("label-already-attached", "A package may have only one active label.");
   if (!label.labelReference.trim() || label.labelOrder < 0 || !Number.isSafeInteger(label.labelOrder))
     fail("invalid-label", "A package label needs a reference and a non-negative order.");
-  return { ...pkg, label, labelVoidedAt: null };
+  return { ...pkg, label, labelOrder: label.labelOrder, labelVoidedAt: null };
 }
 
 export function voidChannelPackageLabel(pkg: ChannelPackage, at: string): ChannelPackage {
@@ -235,10 +270,29 @@ export function dispatchChannelPackage(
   if (pkg.packing !== "packed") fail("lines-not-packed", "Every line in the package must be packed before dispatch.");
   if (pkg.dispatchedAt) return { package: pkg, intents: [] };
   const label = pkg.label;
+  const trackingIdentifier = label.trackingIdentifier;
+  if (pkg.members.some((member) => member.trackingEligible && !trackingIdentifier?.trim()))
+    fail("tracking-required", "Every tracked order needs the package tracking identifier.");
   const intents: PackageWriteBackIntent[] = [];
   const members = pkg.members.map((member) => {
-    if (!member.trackingEligible || !label.trackingIdentifier || hasHistory(member, label.labelReference))
-      return member;
+    if (!member.trackingEligible) {
+      if (hasHistory(member, label.labelReference)) return member;
+      return {
+        ...member,
+        writeBackHistory: [
+          ...(member.writeBackHistory ?? []),
+          {
+            kind: "shipped-no-tracking" as const,
+            labelReference: label.labelReference,
+            attemptKey: `${attemptKey}:${member.recordId}`,
+            state: "queued" as const,
+            at,
+          },
+        ],
+      };
+    }
+    if (hasHistory(member, label.labelReference)) return member;
+    if (!trackingIdentifier) fail("tracking-required", "Every tracked order needs the package tracking identifier.");
     intents.push({
       kind: "tracking",
       packageId: pkg.packageId,
@@ -247,7 +301,7 @@ export function dispatchChannelPackage(
       connectionId: member.connectionId,
       providerKey: member.providerKey,
       labelReference: label.labelReference,
-      trackingIdentifier: label.trackingIdentifier,
+      trackingIdentifier,
       attemptKey: `${attemptKey}:${member.recordId}`,
     });
     return {
@@ -274,6 +328,7 @@ export function recordPackageWriteBack(
     recordId: string;
     labelReference: string;
     attemptKey: string;
+    kind?: PackageWriteBackKind;
     state: Exclude<PackageWriteBackState, "queued">;
     at: string;
   }>,
@@ -284,7 +339,7 @@ export function recordPackageWriteBack(
   const history = member.writeBackHistory ?? [];
   const existing = history.find(
     (entry) =>
-      entry.kind === "tracking" &&
+      entry.kind === (input.kind ?? "tracking") &&
       entry.labelReference === input.labelReference &&
       entry.attemptKey === input.attemptKey,
   );
