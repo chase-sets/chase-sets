@@ -743,14 +743,7 @@ export type SurfaceTone = SurfaceStructuralTone | SurfaceSemanticTone;
 export interface SurfaceOwnProps extends PropsWithChildren, SystemProps {
   element?: BoxElement;
   tone?: SurfaceTone;
-  elevation?:
-    | "flush"
-    | "tinted"
-    | "outlined"
-    | "elevated"
-    | "editorial"
-    | "spotlight"
-    | "process";
+  elevation?: "flush" | "tinted" | "outlined" | "elevated" | "editorial" | "spotlight" | "process";
   glow?: boolean;
 }
 
@@ -898,11 +891,7 @@ export const Surface = forwardRef(function Surface(
               "shadow-tokenLg",
               glow && "ds-glow",
             )
-          : cx(
-              "min-w-0 max-w-full rounded-tokenLg",
-              treatmentClasses,
-              systemClasses,
-            )
+          : cx("min-w-0 max-w-full rounded-tokenLg", treatmentClasses, systemClasses)
       }
     >
       {children}
