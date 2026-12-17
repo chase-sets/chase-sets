@@ -87,7 +87,7 @@ pub async fn recover_fenced<P: Projection>(
             let mut target =
                 match Target::rebuilding(session, active, projection, generation, started_at).await
                 {
-                    Ok(t) => t,
+                    Ok(t) => t.with_source(source),
                     Err(e) => return WorkerLeaseWork::Drained(Err(e)),
                 };
             // Replay passes back to back on these sessions while another pass and
