@@ -80,6 +80,7 @@ function supervisedInstall({
   cancelSignal,
   removeCacheImpl = removeCache,
   policy,
+  site,
   cache = makeCache(),
 } = {}) {
   vi.useFakeTimers();
@@ -101,7 +102,11 @@ function supervisedInstall({
   const lines = [];
   const startedAt = Date.now();
   const result = installPlaywrightChromium({
-    env: { ...envFor(cache), ...(policy === undefined ? {} : { PLAYWRIGHT_INSTALL_POLICY: policy }) },
+    env: {
+      ...envFor(cache),
+      ...(policy === undefined ? {} : { PLAYWRIGHT_INSTALL_POLICY: policy }),
+      ...(site === undefined ? {} : { PLAYWRIGHT_INSTALL_SITE: site }),
+    },
     cancelSignal,
     delayImpl,
     now: () => new Date(),
@@ -248,6 +253,38 @@ describe("Playwright Chromium installer primitive", () => {
       expect(delayImpl).not.toHaveBeenCalled();
     },
   );
+
+  it.each(["admin", "marketplace", "public"])("classifies a warm Corten %s refusal without retrying", async (app) => {
+    const site = `platform-pr-corten-${app}-browser`;
+    const cache = makeCache();
+    mkdirSync(path.join(cache, "chromium-1"));
+    writeFileSync(path.join(cache, "chromium-1", "chrome"), "payload");
+    const f = supervisedInstall({ policy: "single-attempt", site, cache });
+    const child = f.children[0];
+    child.emit("message", { installerStatus: 1 });
+    child.stderr.write("E: Failed to fetch https://private.invalid/pkg.deb  503\n");
+    child.stdout.write("Installing dependencies...\nprivate output\n");
+    await vi.advanceTimersByTimeAsync(5_000);
+    const result = await f.result;
+    expect(result).toMatchObject({ status: 1, reason: "refused", cache: "complete" });
+    expect(f.lines).toEqual([
+      "playwright-e2e-refused phase=native-dependencies",
+      "playwright-e2e-apt-error category=fetch",
+      `Playwright Chromium install failed {"site":"${site}","attempt":"2","reason":"refused","cache":"complete"}`,
+    ]);
+    expect(f.children).toHaveLength(1);
+    expect(f.delayImpl).not.toHaveBeenCalled();
+  });
+
+  it("keeps single-attempt deployment diagnostics unchanged", async () => {
+    const f = supervisedInstall({ policy: "single-attempt" });
+    f.children[0].stdout.write("Installing dependencies...\n");
+    f.children[0].emit("message", { installerStatus: 1 });
+    await vi.advanceTimersByTimeAsync(5_000);
+    const result = await f.result;
+    expect(result.reason).toBe("refused");
+    expect(f.lines).toEqual([result.diagnostic]);
+  });
 
   it("single-attempt supervisor enforces 600 seconds plus five-second grace without a retry", async () => {
     const f = supervisedInstall({ policy: "single-attempt" });
