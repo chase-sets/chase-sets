@@ -3104,7 +3104,7 @@ async fn the_catalog_is_an_area_with_its_own_guard_and_stylesheet() {
         postage.contains("sections/commerce/postage-policies.css") && !postage.contains("sections/catalog.css"),
         "{postage}"
     );
-    let section = pilot.stylesheet(&catalog, "sections/catalog").await.unwrap();
+    let section = pilot.stylesheet(&catalog, "sections/catalog.css").await.unwrap();
     let shared = pilot.stylesheet(&catalog, "components").await.unwrap();
     assert!(section.contains(".list-page__table") && section.contains(".catalog-dialog__form"), "{section}");
     assert!(!section.contains(".policy-table__"), "{section}");
