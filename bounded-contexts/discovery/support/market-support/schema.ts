@@ -312,6 +312,29 @@ CREATE INDEX IF NOT EXISTS discovery_listing_photo_notification_decisions_record
 
 export const discoveryMarketSchemaMigrations: readonly BcSchemaMigration[] = [
   {
+    migrationId: "20261217_discovery_market_listing_json_objects",
+    description:
+      "Store Discovery market listing shipping measures and graded cards as jsonb objects or SQL NULL, converting the JSON text and JSON null that listing creation wrote (#12748).",
+    statements: [
+      `SET lock_timeout = '5s'`,
+      // The nested CASE parses only text that pg_input_is_valid accepts, so a malformed value
+      // cannot fail the bootstrap; anything that is not an object becomes SQL NULL.
+      `UPDATE discovery_market_listings
+   SET product_measure_snapshot = CASE
+         WHEN jsonb_typeof(product_measure_snapshot) = 'string'
+              AND pg_input_is_valid(product_measure_snapshot #>> '{}', 'jsonb')
+           THEN CASE
+                  WHEN jsonb_typeof((product_measure_snapshot #>> '{}')::jsonb) = 'object'
+                    THEN (product_measure_snapshot #>> '{}')::jsonb
+                END
+       END
+   WHERE jsonb_typeof(product_measure_snapshot) <> 'object'`,
+      `UPDATE discovery_market_listings
+   SET graded_card = NULL
+   WHERE jsonb_typeof(graded_card) = 'null'`,
+    ],
+  },
+  {
     migrationId: "20261017_discovery_market_account_status_stream_version",
     description: "Add stream-fenced account lifecycle status to Discovery market mirrors.",
     statements: [
