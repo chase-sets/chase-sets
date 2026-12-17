@@ -26,7 +26,6 @@ import {
   readSandboxPostgresCa,
   readSandboxPostgresSettings,
   devDiscoveryHostWorkerEnv,
-  typescriptDevDiscoveryHostWorkerEnv,
   resolveDevDiscoveryHost,
 } from "./dev-system-config.mjs";
 import { readEnvFile } from "./lib/env.mjs";
@@ -563,7 +562,7 @@ async function runDev(targetName = "all") {
   const discoveryHost = startsWorker ? resolveDevDiscoveryHost() : undefined;
   if (discoveryHost && !existsSync(discoveryHost.binary)) {
     throw new Error(
-      `The native Discovery host is not built at ${discoveryHost.binary}. Build it with cargo build --features discovery-projections --bin discovery-projections in deployables/platform-worker/native, or set CHASE_SETS_DEV_DISCOVERY_HOST=typescript to run the TypeScript projections.`,
+      `The native Discovery host is not built at ${discoveryHost.binary}. Build it with cargo build --features discovery-projections --bin discovery-projections in deployables/platform-worker/native, or name another build with WORKER_DISCOVERY_HOST_BINARY.`,
     );
   }
   const lifecycleRecorder = isBrowserE2eTarget(targetName)
@@ -581,15 +580,13 @@ async function runDev(targetName = "all") {
   const selectedProcesses = applyDevTargetEnvOverrides(targetName, resolveProcessesForTarget(targetName));
   const worker = selectedProcesses.find(({ name }) => name === "platform-worker");
   if (worker) {
+    if (!discoveryHost) throw new Error("The platform worker started without the native Discovery host it requires.");
     // In place, so later env refreshes on these same definitions keep it.
     worker.env = {
       ...worker.env,
-      ...(discoveryHost
-        ? devDiscoveryHostWorkerEnv({ binary: discoveryHost.binary, ca: writeSandboxPostgresCa(), sandbox })
-        : typescriptDevDiscoveryHostWorkerEnv),
+      ...devDiscoveryHostWorkerEnv({ binary: discoveryHost.binary, ca: writeSandboxPostgresCa(), sandbox }),
     };
-    if (discoveryHost)
-      prefixedConsole("dev", "platform-worker runs the native Discovery category and search projections.");
+    prefixedConsole("dev", "platform-worker runs the native Discovery category and search projections.");
   }
 
   if (isBrowserE2eTarget(targetName)) {

@@ -61,7 +61,6 @@ import {
   createProjectionGroupRunnerName,
   createWorkerHost,
   createWorkerRunnerLoop,
-  createProjectionDispatchRecovery,
   createNativeProjectionDispatchRecovery,
   createNativeProjectionDispatchRetry,
   startProjectionDispatchPump,
@@ -436,10 +435,11 @@ try {
 }
 
 const discoveryCategory = await startDiscoveryCategoryNative({
-  // Native in every deployed worker (off only in development, local and test
-  // stacks). The image's Rust host serves the Discovery category projection on a
-  // private socket, and every TypeScript path to that group (polling, operations
-  // and wakes) goes through one fenced dispatcher. A host that cannot start fails
+  // Native in every worker but a landing one, which runs no Discovery
+  // projections. The Rust host (the image's, or a development stack's build)
+  // serves the Discovery category projection on a private socket, and every
+  // TypeScript path to that group (polling, operations and wakes) goes through
+  // one fenced dispatcher. A host that cannot start fails
   // the worker's startup.
   startup: discoveryCategoryStartup,
   projectionGroups: runtime.projectionGroups,
@@ -589,35 +589,15 @@ const projectionWakeRunners = config.projectionWakeScheduler.enabled
     })
   : [];
 // A group that needs crash recovery, a revision change or an unfinished rebuild
-// is reset and replayed under its group lease: by the host itself when it
-// recovers the group (category and search), else in TypeScript. A failed native recovery
-// falls back to the TypeScript one; native passes resume once it is caught up. That
-// fallback stays until the native search reset is shown to fit its one-request budget at
-// staging scale, or can resume across requests.
+// is reset and replayed under its group lease by its host. A failed native
+// recovery is retried with backoff (no TypeScript fallback); native passes
+// resume once it is caught up.
 function recoveryFailureReason(cause: unknown) {
   return cause instanceof Error ? cause.message.slice(0, 300) : String(cause).slice(0, 300);
 }
-function typescriptDispatchRecovery(dispatch: ProjectionDispatch) {
-  return createProjectionDispatchRecovery(dispatch, {
-    controlPlane,
-    workerId: config.workerId,
-    leaseTtlMs: config.leaseTtlMs,
-    leaseRenewIntervalMs: config.leaseRenewIntervalMs,
-    workSignalStore,
-  });
-}
-// The host's own recovery of a group it recovers, falling back to TypeScript.
+// The host's own recovery of its group.
 function nativeDispatchRecovery(dispatch: ProjectionDispatch) {
-  const host = dispatch === discoverySearchDispatch ? "discovery-search-host" : "discovery-category-host";
-  return createNativeProjectionDispatchRecovery(dispatch, {
-    workSignalStore,
-    fallback: typescriptDispatchRecovery(dispatch),
-    onFallback: (cause) =>
-      logger.error("Native projection group recovery failed; recovering it in TypeScript.", {
-        type: `${host}.recovery_native_failed`,
-        reason: recoveryFailureReason(cause),
-      }),
-  });
+  return createNativeProjectionDispatchRecovery(dispatch, { workSignalStore });
 }
 // An operator's retry of a blocked stream of a group its host recovers.
 function nativeDispatchRetry(dispatch: ProjectionDispatch) {
@@ -636,7 +616,7 @@ function nativeDispatchRetry(dispatch: ProjectionDispatch) {
 const dispatchRecovery = (dispatch: NonNullable<typeof discoveryCategoryDispatch>, host: string) => {
   const reason = recoveryFailureReason;
   return {
-    recover: dispatch.recoversNatively ? nativeDispatchRecovery(dispatch) : typescriptDispatchRecovery(dispatch),
+    recover: nativeDispatchRecovery(dispatch),
     onRecovery: (outcome: "recovered" | "contended" | "failed", cause?: unknown) => {
       const fields = { type: `${host}.recovery_${outcome}` };
       if (outcome === "failed")

@@ -164,7 +164,7 @@ function clearConfigEnv() {
 
 beforeEach(() => {
   clearConfigEnv();
-  // As every deployed worker renders them; production, staging and preview refuse anything else.
+  // As every deployed worker renders them; every worker but a landing one refuses anything else.
   process.env.WORKER_DISCOVERY_CATEGORY_HOST = "native";
   process.env.WORKER_DISCOVERY_SEARCH_HOST = "native";
 });
@@ -174,17 +174,24 @@ afterEach(() => {
 });
 
 describe("platform worker config", () => {
-  it("refuses the retired TypeScript Discovery runners in deployed workers but not in a development stack", () => {
+  it("refuses the retired TypeScript Discovery runners in deployed and development workers alike", () => {
     process.env.DATABASE_URL = "postgresql://localhost:5432/local";
     process.env.STRIPE_CONNECT_WEBHOOK_SECRET = "whsec_synthetic_staging";
-    process.env.DEPLOYMENT_ENVIRONMENT = "staging";
-    process.env.WORKER_DISCOVERY_SEARCH_HOST = "off";
-    expect(() => loadConfig()).toThrow("WORKER_DISCOVERY_SEARCH_HOST must be native");
-    delete process.env.WORKER_DISCOVERY_SEARCH_HOST;
-    process.env.WORKER_DISCOVERY_CATEGORY_HOST = "off";
-    expect(() => loadConfig()).toThrow("WORKER_DISCOVERY_CATEGORY_HOST must be native");
-    process.env.DEPLOYMENT_ENVIRONMENT = "dev";
-    expect(loadConfig()).toMatchObject({ discoveryCategoryHost: "off", discoverySearchHost: "off" });
+    for (const environment of ["staging", "dev", "test"]) {
+      process.env.DEPLOYMENT_ENVIRONMENT = environment;
+      process.env.WORKER_DISCOVERY_CATEGORY_HOST = "native";
+      process.env.WORKER_DISCOVERY_SEARCH_HOST = "off";
+      expect(() => loadConfig(), environment).toThrow("WORKER_DISCOVERY_SEARCH_HOST must be native");
+      delete process.env.WORKER_DISCOVERY_SEARCH_HOST;
+      process.env.WORKER_DISCOVERY_CATEGORY_HOST = "off";
+      expect(() => loadConfig(), environment).toThrow("WORKER_DISCOVERY_CATEGORY_HOST must be native");
+      // Unset selects the host.
+      delete process.env.WORKER_DISCOVERY_CATEGORY_HOST;
+      expect(loadConfig(), environment).toMatchObject({
+        discoveryCategoryHost: "native",
+        discoverySearchHost: "native",
+      });
+    }
   });
 
   it.each([

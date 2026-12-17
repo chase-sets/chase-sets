@@ -69,6 +69,8 @@ const CONFIRMATION_PHRASE = "seed staging commerce";
 const REPRESENTATIVE_COMMERCE_STATE_EVIDENCE_VERSION = "representative-commerce-state.evidence/v2";
 const DEFAULT_STEP_TIMEOUT_MS = 120_000;
 const MAX_STEP_TIMEOUT_MS = 600_000;
+const DEFAULT_CATALOG_RECOVERY_TIMEOUT_MS = 1_800_000;
+const MAX_CATALOG_RECOVERY_TIMEOUT_MS = 1_800_000;
 const REPRESENTATIVE_RESUME_GUIDANCE =
   "Resume this command unchanged once. If the same step fails again, stop and diagnose or reset the disposable/local sandbox; do not loop retries.";
 const REPRESENTATIVE_EVIDENCE_ACCOUNT_PATTERN = /\bacc_[A-Za-z0-9_-]+\b/g;
@@ -101,6 +103,14 @@ export type RepresentativeCommerceStateRunOptions = Readonly<{
   }>;
   evidenceOutPath?: string | null;
   afterStepCompleted?: (stepName: string) => void | Promise<void>;
+  /**
+   * Test seam for a database test that runs no worker: stands in for the native Discovery host
+   * catching up one of its groups. Every real run waits for the host (awaitNativeHostProjection).
+   */
+  nativeHostStandIn?: (
+    group: ReturnType<typeof getProjectionGroup>,
+    runtime: ReturnType<typeof createPlatformApiHost>,
+  ) => Promise<void>;
 }>;
 
 export const representativeProductContentsProjectionPlan = {
@@ -475,11 +485,28 @@ export async function runRepresentativeCommerceState(
           listingPhotoStorage: createObjectStorage(config!.listingPhotoStorage),
         },
       });
-    const nativeHostRequired = discoveryNativeHostRequired(
-      execution.deploymentEnvironment,
-      config?.runtimeProfile ?? "public",
-    );
+    const nativeHostRequired = discoveryNativeHostRequired(config?.runtimeProfile ?? "public");
     const runtime = scopeRepresentativeProjectionRuntime(hostRuntime, nativeHostRequired);
+    const recoveryBudgetConfigured = Boolean(process.env.REPRESENTATIVE_COMMERCE_STATE_CATALOG_RECOVERY_TIMEOUT_MS);
+    const catalogRecovery = recoveryBudgetConfigured
+      ? await readCatalogRecoveryState(runtime)
+      : { required: false, projectionNames: [] as readonly string[] };
+    const catalogRecoveryTimeoutMs = catalogRecovery.required
+      ? readRepresentativeTimeoutMs(
+          "REPRESENTATIVE_COMMERCE_STATE_CATALOG_RECOVERY_TIMEOUT_MS",
+          DEFAULT_CATALOG_RECOVERY_TIMEOUT_MS,
+          MAX_CATALOG_RECOVERY_TIMEOUT_MS,
+        )
+      : undefined;
+    if (catalogRecovery.required) {
+      console.log(
+        JSON.stringify({
+          type: "representative-commerce-state.catalog-recovery",
+          projectionNames: catalogRecovery.projectionNames,
+          timeoutMs: catalogRecoveryTimeoutMs,
+        }),
+      );
+    }
     const syncProjection = (
       contextName: string,
       projectionName: string,
@@ -504,11 +531,12 @@ export async function runRepresentativeCommerceState(
           schemaBootstrapLockPool: seedPools?.schemaBootstrapLockPool,
           projectionGroupLeasePort,
           substepTimeoutMs: MAX_STEP_TIMEOUT_MS,
+          catalogRecoveryTimeoutMs,
           // Preserve pre-seed visibility and interrupted-state reconciliation
           // without spending the canary's budget on unrelated runtime drains.
           seedContextDrain: true,
         }),
-      { timeoutMs: MAX_STEP_TIMEOUT_MS },
+      { timeoutMs: catalogRecoveryTimeoutMs ?? MAX_STEP_TIMEOUT_MS },
     );
     const catalogServices = getCatalogServices(runtime.services);
     await syncProjection(
@@ -528,13 +556,18 @@ export async function runRepresentativeCommerceState(
     });
     for (const projection of representativeProductContentsProjectionPlan.afterContents) {
       if (
-        nativeHostRequired &&
         isNativeHostProjectionGroup({
           targetContextName: projection.contextName,
           projectionName: projection.projectionName,
         })
       ) {
-        await awaitNativeHostProjection(hostRuntime, projection.contextName, projection.projectionName, {}, runStep);
+        const standIn = options.nativeHostStandIn;
+        if (standIn)
+          await runStep(`stand in for native host ${projection.contextName}.${projection.projectionName}`, () =>
+            standIn(getProjectionGroup(hostRuntime, projection.contextName, projection.projectionName), hostRuntime),
+          );
+        else
+          await awaitNativeHostProjection(hostRuntime, projection.contextName, projection.projectionName, {}, runStep);
       } else {
         await syncProjection(projection.contextName, projection.projectionName);
       }
@@ -889,7 +922,7 @@ function readStepTimeoutMs(): number {
   return readRepresentativeTimeoutMs("REPRESENTATIVE_COMMERCE_STATE_STEP_TIMEOUT_MS", DEFAULT_STEP_TIMEOUT_MS);
 }
 
-function readRepresentativeTimeoutMs(envName: string, defaultValue: number): number {
+function readRepresentativeTimeoutMs(envName: string, defaultValue: number, maxValue = MAX_STEP_TIMEOUT_MS): number {
   const rawValue = process.env[envName];
   if (!rawValue) {
     return defaultValue;
@@ -900,7 +933,22 @@ function readRepresentativeTimeoutMs(envName: string, defaultValue: number): num
     return defaultValue;
   }
 
-  return Math.min(Math.trunc(parsed), MAX_STEP_TIMEOUT_MS);
+  return Math.min(Math.trunc(parsed), maxValue);
+}
+
+async function readCatalogRecoveryState(
+  runtime: Parameters<typeof refreshProjectionGroupStatuses>[0],
+): Promise<{ required: boolean; projectionNames: readonly string[] }> {
+  const catalogGroups = runtime.projectionGroups.filter((group) => group.targetContextName === "catalog");
+  if (catalogGroups.length === 0) {
+    return { required: false, projectionNames: [] };
+  }
+  const statuses = await refreshProjectionGroupStatuses({ projectionGroups: catalogGroups });
+  const recoveryStatuses = statuses.filter((status) => status.recoveryRequired === true);
+  return {
+    required: recoveryStatuses.length > 0,
+    projectionNames: recoveryStatuses.map((status) => status.projectionName).sort(),
+  };
 }
 
 async function runRepresentativeStep<T>(

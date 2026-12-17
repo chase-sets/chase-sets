@@ -31,7 +31,7 @@ import {
 const testDirectory = dirname(fileURLToPath(import.meta.url));
 // Historical timing captures remain immutable. This retained seed-command
 // regression pins one DB file's bytes; no capture binds the checkout's sources.
-const seedCommandSourceSha256 = "aad4ee696b5e93d4d28777392c707690f3d1f638db66baf3d7c388d54a74a456";
+const seedCommandSourceSha256 = "f0e83bf6938793d1a8e2b6f39968a4201697b5de405050abc1638033c742ebfa";
 // Historical 39498669434 remains the immutable algorithm corpus. The current
 // 39950765563 pair is bound separately to the declared floor.
 // Each artifactDigest is the live `gh api .../actions/artifacts/<id> --jq .digest`
@@ -689,14 +689,19 @@ const postCaptureCaseIdentities: Readonly<Record<string, string>> = Object.freez
   "reconciles all required aggregates for a clean scenario-seed-only module seed": "171a60b463165ad5",
   "reconciles every inspecting scenario-seed context to its frozen identity corpus and active state":
     "d1e474edc128ab82",
-  "upgrades legacy published Display Templates through the not-empty Catalog reconciliation path": "7882457baf190a3b",
+  "upgrades legacy published Display Templates through the not-empty Catalog reconciliation path": "5e70303e4e6d3421",
   "payout-fee-console-and-resolve bootstraps every whitelisted value in the production landing profile":
     "5fdb2c0f5f9da735",
   "serializes two concurrent full production-like API host bootstraps with a database advisory lock":
     "6d1a3765438bca21",
-  "boots with context-owned pools and replays cross-context projections": "a8d0c5cb21c9870d",
-  "completes representative commerce seeds, projections, fan-outs and post-state": "82a36472c9bb9213",
+  "boots with context-owned pools and replays cross-context projections": "8083282efbefb7ef",
+  "completes representative commerce seeds, projections, fan-outs and post-state": "119bb40d9a59a721",
   "rebuilds lost Catalog Item projections from retained streams without appending item events": "d13e8aaa5d473b16",
+  "resumes the real representative commerce command after offer acceptance without duplicate creation events":
+    "e8d00848b4304bfc",
+  "limits and reconciles every production-like seed context against current-code state": "966f6698a81c2530",
+  "publishes the existing 85-Product bootstrap profile atomically through context and replaces all six consumer tables":
+    "386485c55a2d39db",
 });
 const capturedAssignment: Readonly<Record<string, BootstrapDbEnrollmentPartition["executionUnit"]>> = Object.freeze({
   "bootstrap-production-reconciliation.db.test.ts": "test:db:1",
@@ -1512,7 +1517,7 @@ describe("Platform API bootstrap DB enrollment", () => {
     const source = readFileSync(join(testDirectory, fileName));
     expect(createHash("sha256").update(source).digest("hex")).toBe(seedCommandSourceSha256);
     expect(deriveBootstrapDbCaseIdentities(fileName, source.toString()).map((testCase) => testCase.identity)).toEqual([
-      "82a36472c9bb9213",
+      "119bb40d9a59a721",
       "9e7b99abfd2756ab",
     ]);
   });

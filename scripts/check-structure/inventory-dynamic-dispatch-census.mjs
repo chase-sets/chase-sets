@@ -18,6 +18,7 @@ const checkedMembers = Object.freeze({
   reservations: "FAMILY",
   restockDecisions: "FAMILY",
   recoveredItems: "FAMILY",
+  turnaround: "FAMILY",
   appendToStreams: "FAMILY",
   projectors: "NON_FAMILY",
   pool: "NON_FAMILY",

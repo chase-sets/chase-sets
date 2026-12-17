@@ -9012,6 +9012,7 @@ export const englishTranslations = {
   "marketplace.features.sellerDesk.surfaces.sales": "Sales",
   "marketplace.features.sellerDesk.surfaces.shipments": "Shipments",
   "marketplace.features.sellerDesk.surfaces.title": "Jump to",
+  "marketplace.features.sellerDesk.surfaces.turnaround": "Proceeds turnaround",
   "marketplace.features.sellerDesk.title": "Seller Desk",
   "marketplace.features.sellerMetrics.api.route.authentication.required": "Authentication required.",
   "marketplace.features.sellerMetrics.api.route.forbidden": "Forbidden.",
