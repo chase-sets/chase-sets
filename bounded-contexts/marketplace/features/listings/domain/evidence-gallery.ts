@@ -1,5 +1,11 @@
 import type { ListingEvidenceSnapshot } from "./evidence-snapshot";
 import { activeListingPhotos, type MarketplaceListingPhoto, type MarketplaceListingPhotoAssetVariant } from "./domain";
+import {
+  listingIdFromPhotoStorageKey,
+  listingPhotoPublicBase,
+  listingPhotoPublicUrl,
+  type ListingPhotoDelivery,
+} from "./listing-photo-urls";
 import { publicEntries, publicNumber, publicText } from "./public-values";
 
 /**
@@ -103,15 +109,21 @@ export function toPublicListingGallery(
 }
 
 /**
- * Buyer-safe projection for an immutable commitment snapshot. The adapter
- * reuses `toPublicListingGallery` for field stripping but keeps the asset URLs
- * recorded with the snapshot. Unlike current Listing reads, it does not
- * re-resolve them against the current public base or omit legacy keys.
+ * Buyer-safe projection for an immutable commitment snapshot. It follows the
+ * same URL rule as current Listing reads: each asset's URL is derived from its
+ * recorded storage key against the current public base, never the URL recorded
+ * at upload, and an account-prefixed or unrecognized key, or a base that is not
+ * hosted, leaves the asset out. The snapshot itself is never rewritten.
+ *
+ * `listingId` binds keys to the order line's Listing when the caller knows it;
+ * without it the Listing is read from the key, whose layout is still checked.
  */
 export function toPublicListingEvidenceSnapshotGallery(
   snapshot: ListingEvidenceSnapshot | null | undefined,
+  photos: Readonly<{ delivery: ListingPhotoDelivery | undefined; listingId?: string | null }>,
 ): MarketplaceListingPublicGalleryImage[] {
-  if (!snapshot) {
+  const base = listingPhotoPublicBase(photos.delivery);
+  if (!snapshot || base === null) {
     return [];
   }
 
@@ -147,5 +159,8 @@ export function toPublicListingEvidenceSnapshotGallery(
     };
   });
 
-  return toPublicListingGallery(evidence);
+  return toPublicListingGallery(evidence, (photoId, variant) => {
+    const listingId = photos.listingId ?? listingIdFromPhotoStorageKey(variant.storageKey);
+    return listingId === null ? null : listingPhotoPublicUrl(base, listingId, photoId, variant);
+  }).filter((image) => image.assets.length > 0);
 }

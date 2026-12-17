@@ -427,6 +427,49 @@ pub struct Cart {
     pub readiness: Option<Readiness>,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuotedCart {
+    #[serde(flatten)]
+    pub cart: Cart,
+    pub delivered_quote: DeliveredQuote,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeliveredQuote {
+    pub source_revision: String,
+    pub currency: String,
+    pub destination: String,
+    pub shipping_option: String,
+    pub payment_method_category: String,
+    pub requested_balance_credit_amount: String,
+    pub current: Allocation,
+    pub alternative: Option<Allocation>,
+    pub comparison: String,
+    pub savings: QuoteFigure,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Allocation {
+    pub snapshot_id: String,
+    pub unavailable_reason: Option<String>,
+    pub items: QuoteFigure,
+    pub shipping: QuoteFigure,
+    pub tax: QuoteFigure,
+    pub fees: QuoteFigure,
+    pub delivered_total: QuoteFigure,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "state", content = "amount", rename_all = "lowercase")]
+pub enum QuoteFigure {
+    Exact(String),
+    Estimated(String),
+    Unavailable,
+}
+
 /// `CheckoutCartLine` (features/cart/ui/contracts.ts), the fields the page reads.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct CartLine {
@@ -1645,6 +1688,8 @@ const MARKETPLACE: &str = "marketplace";
 /// The cart page's calls.
 pub trait Checkout {
     async fn cart(&self) -> Result<Cart, ApiError>;
+    async fn account_cart(&self, presented: Option<&str>) -> Result<Cart, ApiError>;
+    async fn delivered_cart(&self, presented: Option<&str>) -> Result<QuotedCart, ApiError>;
     /// The guest cart `anonymous_cart` (`GET /guest/cart`), with the readiness the API computed
     /// for it. A browser without one has an empty cart, as the API answers then, so it is not asked.
     async fn guest_cart(&self, anonymous_cart: Option<&str>) -> Result<Cart, ApiError>;
@@ -1714,6 +1759,20 @@ impl Entry {
 impl Checkout for Caller<'_> {
     async fn cart(&self) -> Result<Cart, ApiError> {
         self.read(CART, CHECKOUT).await
+    }
+
+    async fn account_cart(&self, presented: Option<&str>) -> Result<Cart, ApiError> {
+        let Some(id) = presented else { return self.cart().await };
+        let req = self.request(Method::GET, CART, CHECKOUT).header(ANONYMOUS_CART_HEADER, id);
+        Ok(self.write(req).await?.0)
+    }
+
+    async fn delivered_cart(&self, presented: Option<&str>) -> Result<QuotedCart, ApiError> {
+        let mut req = self.request(Method::GET, &format!("{CART}/delivered-quote"), CHECKOUT);
+        if let Some(id) = presented {
+            req = req.header(ANONYMOUS_CART_HEADER, id);
+        }
+        Ok(self.write(req).await?.0)
     }
 
     async fn guest_cart(&self, anonymous_cart: Option<&str>) -> Result<Cart, ApiError> {
@@ -7899,6 +7958,26 @@ pub struct RepricingActivityRow {
     /// How many of the product's listings the spiral breaker froze.
     #[serde(default)]
     pub affected_listing_count: u64,
+    /// What sold after the listing's last price change near a shipping threshold.
+    pub shipping_threshold_sales: Option<ShippingThresholdSales>,
+}
+
+/// A listing's last price change near a shipping threshold and what sold at that price after it
+/// (`shippingThresholdSales`). Sales are observed, not attributed to the price.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShippingThresholdSales {
+    /// `snapped`, `kept` or `floor`.
+    pub decision: String,
+    pub price_amount: String,
+    pub applied_at: String,
+    /// Sales counted in the applied currency; none when the change recorded no currency.
+    pub units: Option<u64>,
+    /// The threshold a snapped price sits under; none for kept or floor.
+    pub threshold_amount: Option<String>,
+    /// The currency the price was applied in and the sales are counted in, never the listing's current
+    /// one or the policy's current rule's; none for a change recorded before it was traced.
+    pub currency_code: Option<String>,
 }
 
 /// A page of a policy's activity, the cursor of the next, and each filter's count.

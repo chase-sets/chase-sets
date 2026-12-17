@@ -273,6 +273,12 @@ export const contextManifest = {
       purpose:
         "Read the current admitted provider evidence window immediately before a provider call without gaining registration write authority.",
     },
+    {
+      portName: "listingPhotoDelivery",
+      providedBy: "platform-api",
+      purpose:
+        "Read the public base Listing photos are served from now, so order photo galleries derive URLs from stored keys and never republish a recorded, account-prefixed or local URL.",
+    },
   ],
   apiDeployables: ["platform-api"],
   apiMounts: [

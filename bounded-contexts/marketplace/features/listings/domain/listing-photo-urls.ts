@@ -7,6 +7,11 @@ export function listingPhotoStorageBaseKey(listingId: string, photoId: string): 
   return `marketplace/listings/${listingId}/${photoId}`;
 }
 
+/** The listing a current-layout key is stored under. Callers still check the whole key with listingPhotoPublicUrl. */
+export function listingIdFromPhotoStorageKey(key: unknown): string | null {
+  return typeof key === "string" ? (/^marketplace\/listings\/([\w-]+)\//.exec(key)?.[1] ?? null) : null;
+}
+
 export function listingPhotoPublicBase(delivery: ListingPhotoDelivery | undefined): string | null {
   if (!delivery || !/^https?:\/\//i.test(delivery.baseUrl) || /[\s\\?#@]/.test(delivery.baseUrl)) return null;
   const url = URL.parse(delivery.baseUrl);
