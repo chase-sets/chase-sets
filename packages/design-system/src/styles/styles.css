@@ -93,9 +93,6 @@
     --shadow-md: 0 8px 20px -16px rgba(33, 29, 51, 0.3);
     --shadow-lg: 0 18px 38px -28px rgba(33, 29, 51, 0.36);
     --shadow-overlay: 0 24px 64px -32px rgba(33, 29, 51, 0.44);
-    --spotlight-start: #312e94;
-    --spotlight-end: #211d33;
-    --spotlight-foreground: #ffffff;
     --display-font: "Space Grotesk", "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
     --body-font: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
     --mono-font: "IBM Plex Mono", ui-monospace, monospace;
@@ -237,9 +234,6 @@
     --dark-shadow-md: 0 12px 30px -22px rgba(6, 5, 11, 0.82);
     --dark-shadow-lg: 0 22px 60px -34px rgba(6, 5, 11, 0.9);
     --dark-shadow-overlay: 0 32px 80px -34px rgba(6, 5, 11, 0.92);
-    --dark-spotlight-start: #17122d;
-    --dark-spotlight-end: #0f0c1c;
-    --dark-spotlight-foreground: #ffffff;
   }
 
   [data-theme="dark"],
@@ -317,9 +311,6 @@
     --shadow-md: var(--dark-shadow-md);
     --shadow-lg: var(--dark-shadow-lg);
     --shadow-overlay: var(--dark-shadow-overlay);
-    --spotlight-start: var(--dark-spotlight-start);
-    --spotlight-end: var(--dark-spotlight-end);
-    --spotlight-foreground: var(--dark-spotlight-foreground);
   }
 
   @media (prefers-color-scheme: dark) {
@@ -395,9 +386,6 @@
       --shadow-md: var(--dark-shadow-md);
       --shadow-lg: var(--dark-shadow-lg);
       --shadow-overlay: var(--dark-shadow-overlay);
-      --spotlight-start: var(--dark-spotlight-start);
-      --spotlight-end: var(--dark-spotlight-end);
-      --spotlight-foreground: var(--dark-spotlight-foreground);
     }
   }
 
@@ -643,10 +631,10 @@
     background:
       radial-gradient(circle at 0 100%, color-mix(in srgb, var(--primary) 40%, transparent), transparent 42%),
       radial-gradient(circle at 80% 10%, color-mix(in srgb, var(--chase-logo-mid) 15%, transparent), transparent 34%),
-      linear-gradient(145deg, var(--spotlight-start), var(--spotlight-end) 72%);
-    border: var(--border-width-sm) solid color-mix(in srgb, var(--spotlight-foreground) 18%, transparent);
+      linear-gradient(145deg, var(--dark-card), var(--dark-background) 72%);
+    border: var(--border-width-sm) solid color-mix(in srgb, var(--dark-foreground) 18%, transparent);
     box-shadow: var(--shadow-lg);
-    color: var(--spotlight-foreground);
+    color: var(--dark-foreground);
     color-scheme: dark;
   }
 
