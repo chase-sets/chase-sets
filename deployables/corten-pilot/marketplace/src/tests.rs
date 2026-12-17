@@ -23835,6 +23835,9 @@ fn import_job(id: &str, status: &str) -> Value {
 /// attempt and exactly the five members, and is refused (409) when its version is not the row's.
 fn imports_api(method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> Option<Response> {
     let rest = uri.path().strip_prefix(IMPORT_BATCHES)?;
+    if let Some(answer) = live_checks_api(method, rest) {
+        return Some(answer);
+    }
     let attempt = headers.get("inventory-mutation-attempt").and_then(|v| v.to_str().ok()).unwrap_or_default();
     let query = uri.query().unwrap_or_default();
     let csv = |name: &str| {
@@ -23847,8 +23850,17 @@ fn imports_api(method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> O
     };
     let answer = match (method.as_str(), rest) {
         ("GET", "") => {
-            let items = [import_batch("imb_1", "ready-to-commit", 3, 1, 2, 0), import_batch("imb_done", "committed", 1, 1, 0, 1)];
-            Json(json!({ "items": items, "total": 2, "count": 2 })).into_response()
+            let mut items =
+                vec![import_batch("imb_1", "ready-to-commit", 3, 1, 2, 0), import_batch("imb_done", "committed", 1, 1, 0, 1)];
+            for id in ["imb_check", "imb_checking", "imb_check_failed"] {
+                let mut check = live_check(id).unwrap();
+                check.as_object_mut().unwrap().remove("rows");
+                // Inventory's running totals, which only a finished check's row shows.
+                check["accepted_count"] = json!(2);
+                check["rejected_count"] = json!(2);
+                items.push(check);
+            }
+            Json(json!({ "count": items.len(), "total": items.len(), "items": items })).into_response()
         }
         ("GET", "/templates/native-csv") => csv("chase-sets-native-inventory-template.csv"),
         ("GET", "/exports/native-csv") => csv("chase-sets-native-inventory-export.csv"),
@@ -28122,4 +28134,211 @@ async fn item_evidence_is_opt_in_and_patches_without_replacing_the_purchase_form
         assert!(html.contains("seller-gallery") && html.contains("Yours may differ"), "{action}");
     }
     assert!(adds(&pilot).is_empty());
+}
+
+// A connector's check of the seller's live TCGplayer listings (issue 12490): what it would change,
+// never applied.
+
+/// A connector's check as Inventory reads it: `imb_check` (4 listings: two matched, one held for
+/// the TCGplayer listings review, one Inventory cannot read), `imb_check_old` (the same, replaced
+/// by a newer check), `imb_check_failed` and `imb_check_partial` (the same rows, but the check
+/// did not finish or missed listings), `imb_checking` (still being read) and `imb_checking_old`
+/// (replaced while being read). Inventory says none can commit and no row needs a fix here.
+fn live_check(id: &str) -> Option<Value> {
+    let (status, superseded, rows) = match id {
+        "imb_check" | "imb_check_old" => ("ready-to-commit", id == "imb_check_old", true),
+        "imb_check_failed" => ("failed-safe", false, true),
+        "imb_check_partial" => ("ambiguous", false, true),
+        "imb_checking" | "imb_checking_old" => ("validating", id == "imb_checking_old", false),
+        _ => return None,
+    };
+    let mut detail = import_batch(id, status, if rows { 4 } else { 0 }, if rows { 2 } else { 0 }, if rows { 2 } else { 0 }, 0);
+    detail["source_key"] = json!("tcgplayer-csv");
+    detail["quantity_mode"] = json!("replace");
+    detail["can_commit"] = json!(false);
+    detail["commit_ready_count"] = json!(0);
+    detail["held_count"] = json!(if rows { 1 } else { 0 });
+    detail["connector_shadow"] = json!({ "captured_at": "2026-12-16T15:04:00.000Z", "superseded": superseded });
+    let listing = |id: &str, number: u64, status: &str, product: Option<&str>, errors: &[&str], held: bool| {
+        let mut row = import_row(id, number, status, if product.is_some() { "resolved" } else { "unresolved" }, product, errors);
+        row["external_reference"] = json!({ "providerKey": "tcgplayer", "externalKey": format!("700{number}"), "displayName": format!("Ember Hound {number}") });
+        row["quantity_mode"] = json!("replace");
+        row["quantity_delta"] = json!(null);
+        row["set_quantity"] = json!(3);
+        row["needs_seller"] = json!(false);
+        row["held_reason"] = json!(held.then_some("tcgplayer_listing_review"));
+        row
+    };
+    detail["rows"] = json!(if rows {
+        vec![
+            listing("row_1", 1, "accepted", Some("prd_1"), &[], false),
+            listing(
+                "row_2",
+                2,
+                "rejected",
+                None,
+                &["Confirm which printing this is in your TCGplayer listing review to stock it."],
+                true,
+            ),
+            listing("row_3", 3, "rejected", None, &["Quantity must be a whole number."], false),
+            listing("row_4", 4, "accepted", Some("prd_4"), &[], false),
+        ]
+    } else {
+        vec![]
+    });
+    Some(detail)
+}
+
+/// The stand-in's checks: read as Inventory reads them, and a commit or fix to one refused as
+/// Inventory refuses it.
+fn live_checks_api(method: &Method, rest: &str) -> Option<Response> {
+    let batch = rest.strip_prefix('/')?.split('/').next()?;
+    let detail = live_check(batch)?;
+    Some(match method.as_str() {
+        "GET" if rest == format!("/{batch}") => Json(detail).into_response(),
+        _ => refusal(StatusCode::CONFLICT, "connector_shadow", "This import batch is a connector check and is never applied."),
+    })
+}
+
+/// The opening tag of the check's fold of listings.
+fn listings_fold(html: &str) -> &str {
+    let summary = html.find("Show listings (").expect("the listings' fold");
+    let start = html[..summary].rfind("<details").unwrap();
+    &html[start..start + html[start..].find('>').unwrap()]
+}
+
+#[tokio::test]
+async fn a_connector_check_shows_what_it_would_change_and_offers_nothing_to_apply() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get(&format!("{IMPORTS_SCREEN}/imb_check"), Some("seller"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let shown = text(&html);
+    for expected in [
+        "Your TCGplayer listings",
+        "Checked ",
+        "Nothing was applied",
+        "would change in your Chase Sets inventory",
+        "Matched 2",
+        "Held for review 1",
+        "Errors 1",
+        "1 listing is held for review",
+        "Your TCGplayer listings review shows why each one is held.",
+        "Show listings (4)",
+        "Would link to this catalog item",
+        "Held for review Confirm which printing this is in your TCGplayer listing review to stock it.",
+        "Can’t be linked",
+        "Quantity must be a whole number.",
+    ] {
+        assert!(shown.contains(expected), "{expected}: {shown}");
+    }
+    // The one next step: the TCGplayer listings review, from the summary and from the held listing.
+    assert_eq!(html.matches(r#"href="/account/inventory/tcgplayer-listings""#).count(), 2, "{html}");
+    assert!(!listings_fold(&html).contains(" open"), "the listings start folded: {html}");
+    for absent in
+        ["/commit", "/resolve", "resolveRowId", "Resolve rows", "Commit accepted rows", "Upload CSV", "Resume an import"]
+    {
+        assert!(!html.contains(absent), "{absent}: {html}");
+    }
+    assert!(!html.contains("data-corten-read-again"), "a finished check is not read again: {html}");
+    assert!(pilot.writes().is_empty());
+}
+
+#[tokio::test]
+async fn a_replaced_connector_check_points_to_the_recent_imports_and_a_running_one_is_read_again() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get(&format!("{IMPORTS_SCREEN}/imb_check_old"), Some("seller"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let shown = text(&html);
+    assert!(shown.contains("A newer check replaced this one.") && shown.contains("See recent imports"), "{shown}");
+    assert!(!shown.contains("1 listing is held for review"), "a replaced check asks nothing: {shown}");
+    assert!(!html.contains("/account/inventory/tcgplayer-listings"), "nor do its listings: {html}");
+    assert!(!html.contains("data-review"), "{html}");
+    assert!(html.contains(r#"href="/account/inventory/imports""#), "{html}");
+
+    let (status, _, html) = pilot.send(get(&format!("{IMPORTS_SCREEN}/imb_checking"), Some("seller"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(text(&html).contains("We’re still reading these listings."), "{}", text(&html));
+    assert!(!text(&html).contains("Matched 0"), "no counts before there are any: {}", text(&html));
+    assert!(html.contains(r#"data-corten-read-again="2""#), "read again while it is checked: {html}");
+    assert!(!html.contains("Show listings ("), "no listings yet: {html}");
+
+    let (status, _, html) = pilot.send(get(&format!("{IMPORTS_SCREEN}/imb_checking_old"), Some("seller"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(!html.contains("data-corten-read-again"), "a replaced check is not read again: {html}");
+    assert!(!text(&html).contains("We’re still reading these listings."), "{}", text(&html));
+
+    let (status, _, html) = pilot.send(get(&format!("{IMPORTS_SCREEN}/imb_check?offset=100"), Some("seller"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(listings_fold(&html).contains(" open"), "a later page of listings opens them: {html}");
+    assert!(html.contains(r#"href="/account/inventory/imports/imb_check?listings=open""#), "Previous keeps them open: {html}");
+    let (status, _, html) = pilot.send(get(&format!("{IMPORTS_SCREEN}/imb_check?listings=open"), Some("seller"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(listings_fold(&html).contains(" open"), "the first page, paged back to, keeps them open: {html}");
+}
+
+#[tokio::test]
+async fn a_connector_check_that_did_not_finish_says_it_is_incomplete_and_counts_nothing() {
+    let pilot = Pilot::new().await;
+    for (batch, title) in [("imb_check_failed", "This check didn’t finish"), ("imb_check_partial", "This check is incomplete")]
+    {
+        let (status, _, html) = pilot.send(get(&format!("{IMPORTS_SCREEN}/{batch}"), Some("seller"))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        let shown = text(&html);
+        assert!(shown.contains(title) && shown.contains("Nothing was applied"), "{batch}: {shown}");
+        assert!(shown.contains("Your paired browser sends a new check"), "{batch}: {shown}");
+        assert!(html.contains(r#"href="/account/inventory/imports">See recent imports"#), "{batch}: {html}");
+        assert!(!shown.contains("Check again"), "nothing here asks for a new check: {shown}");
+        for absent in ["Matched", "Held for review", "Errors", "Show listings (", "/account/inventory/tcgplayer-listings"] {
+            assert!(!shown.contains(absent) && !html.contains(absent), "{batch} {absent}: {shown}");
+        }
+        assert!(!html.contains("data-corten-read-again"), "{batch}: {html}");
+    }
+}
+
+#[tokio::test]
+async fn the_recent_imports_label_a_connector_check_as_not_applied() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get(IMPORTS_SCREEN, Some("seller"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let shown = text(&html);
+    assert_eq!(shown.matches("Automatic TCGplayer check").count(), 3, "only the checks: {shown}");
+    assert!(html.contains(r#"href="/account/inventory/imports/imb_check""#), "{html}");
+    // A finished check shows its totals; one being read or one that did not finish counts nothing yet.
+    for (batch, label, counted) in
+        [("imb_check", "Not applied", true), ("imb_checking", "Checking", false), ("imb_check_failed", "Incomplete", false)]
+    {
+        let row = text(recent_row(&html, batch));
+        assert!(row.contains(label), "{batch}: {row}");
+        assert_eq!(row.contains(" 2 2 "), counted, "{batch}: {row}");
+        assert_eq!(row.matches("Not counted").count(), if counted { 0 } else { 2 }, "{batch}: {row}");
+    }
+}
+
+/// The recent imports' row for `batch`.
+fn recent_row<'a>(html: &'a str, batch: &str) -> &'a str {
+    let at = html.find(&format!(">{batch}<")).expect("the batch's row");
+    let start = html[..at].rfind("<tr").unwrap();
+    &html[start..at + html[at..].find("</tr>").unwrap()]
+}
+
+#[tokio::test]
+async fn a_commit_or_fix_to_a_connector_check_is_not_sent() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot
+        .send(post(&format!("{IMPORTS_SCREEN}/imb_check/commit"), "seller", &format!("attempt={}", new_attempt()), false))
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    assert!(text(&html).contains("Nothing in it can be applied."), "{}", text(&html));
+    assert!(text(&html).contains("Nothing was applied"), "the check again: {}", text(&html));
+
+    let body = format!(
+        "catalogItemId=cat_card&option.dim_form=chc_raw&option.dim_condition=chc_lp&storageLocationId=loc_main&offset=0\
+         &expectedRowVersion={ROW_VERSION}&expectedRowFingerprint=fp_row_2&attempt={}",
+        new_attempt()
+    );
+    let (status, _, html) =
+        pilot.send(post(&format!("{IMPORTS_SCREEN}/imb_check/rows/row_2/resolve"), "seller", &body, false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    assert!(text(&html).contains("Nothing in it can be applied."), "{}", text(&html));
+    assert!(!import_calls(&pilot).iter().any(|c| c.method == Method::POST), "neither is sent");
 }
