@@ -365,6 +365,16 @@ function promotionReferenceHierarchyPayload(normalized: ReferenceHierarchySource
     });
   }
 
+  if (normalized.kind === "yugioh-card-print") {
+    // YGOPRODeck's Set rule reads the raw selectedPrint. A card's set_code is its print number
+    // (for example SDY-006), not the Set's code, so only the set name is carried; the Set's
+    // ygoprodeck-set-code comes from the set-level observation.
+    return toJsonValue({
+      ...normalized,
+      selectedPrint: { set_name: normalized.setName },
+    });
+  }
+
   if (normalized.kind === "yugioh-set-reference") {
     return toJsonValue({
       ...normalized,

@@ -437,6 +437,8 @@ async function resolveMemberPromotionProfile(
   const own = reviewed[0]!;
   if (own.profile.normalizedObservationMapping.kind !== normalized.kind)
     throw blocked("promotion-profile-incompatible", `${unit} does not map '${normalized.kind}' observations`);
+  // Authority comes from the reviewed version itself, never from an active successor: a member
+  // reviewed under a reference-only version stays reference-only until it is re-observed and reviewed.
   if (!own.profile.capabilities.includes("catalog-item-promotion")) return null;
 
   const active = versions.filter(

@@ -243,7 +243,7 @@ export const ygoprodeckYugiohCardReferenceProviderProfile = {
   providerKey: "ygoprodeck",
   displayName: "YGOPRODeck",
   status: "active",
-  // YGOPRODeck authors Yu-Gi-Oh! singles (#12757); YGOJSON authors sealed products.
+  // YGOPRODeck authors Yu-Gi-Oh! singles; YGOJSON authors sealed products.
   capabilities: [
     "provider-option-query",
     "source-observation-import",

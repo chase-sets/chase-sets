@@ -36,7 +36,7 @@ export const YGOJSON_YUGIOH_SEALED_PRODUCT_REFERENCE_DATA_UNIT_KEY = defineCatal
 });
 
 export const YGOJSON_PRODUCTION_PROFILE_VERSION = "2026.10.25";
-// 2026.12.16 maps the sealed product id to the seeded sealed-product-number field (#12757).
+// 2026.12.16 maps the sealed product id to the seeded sealed-product-number field.
 export const YGOJSON_YUGIOH_SEALED_PRODUCT_PROFILE_VERSION = "2026.12.16";
 export const YGOJSON_VALIDATION_PROFILE_VERSION = "ygojson-validation-2026.06.21";
 

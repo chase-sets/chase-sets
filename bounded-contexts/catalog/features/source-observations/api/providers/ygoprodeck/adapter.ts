@@ -33,8 +33,11 @@ export const YGOPRODECK_YUGIOH_SET_REFERENCE_DATA_UNIT_KEY = defineCatalogIntegr
 });
 
 export const YGOPRODECK_PRODUCTION_PROFILE_VERSION = "2026.10.18";
-// The card unit gained Catalog Item promotion (#12757). A new version makes bootstrap seed and
+// The card unit gained Catalog Item promotion. A new version makes bootstrap seed and
 // activate it even where an admin-authored 2026.10.18 row exists, because seeding preserves those rows.
+// Promotion follows each member's own reviewed version, so cards observed and reviewed under
+// 2026.10.18 stay reference-only; a single needs a fresh observation under this version, reviewed,
+// before it can be promoted.
 export const YGOPRODECK_YUGIOH_CARD_PRINT_PROFILE_VERSION = "2026.12.16";
 export const YGOPRODECK_VALIDATION_PROFILE_VERSION = "ygoprodeck-validation-2026.06.21";
 
