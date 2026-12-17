@@ -358,7 +358,7 @@ variable "staging_database_size" {
 variable "staging_database_storage_size_mib" {
   type        = number
   default     = 143360
-  description = "Create-time storage allocation for staging Postgres. The provider manages the storage minimum when resizing the existing cluster."
+  description = "Minimum storage allocation for staging Postgres. Terraform may increase an existing cluster to this value; it never shrinks storage."
 
   validation {
     condition     = var.staging_database_storage_size_mib >= 143360

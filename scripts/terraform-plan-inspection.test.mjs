@@ -605,8 +605,13 @@ describe("Staging PostgreSQL capacity", () => {
     storage_size_mib: "61440",
     tags: ["staging"],
   };
-  const after = { ...before, size: "db-s-4vcpu-8gb" };
+  const after = { ...before, size: "db-s-4vcpu-8gb", storage_size_mib: "143360" };
   const resize = postgresChange({ actions: ["update"], before, after });
+  const storageRepair = postgresChange({
+    actions: ["update"],
+    before: { ...before, size: "db-s-4vcpu-8gb" },
+    after,
+  });
   const filter = plan.match(/if ! jq -e '([^']+)' artifacts\/terraform-plans\/staging-tfplan.json/)?.[1];
   const planRead = apply.match(/jq -e --arg id "\$cluster_id" '([^']+)'/)?.[1];
   const providerRead = apply.match(/jq -r --arg id "\$cluster_id" '([^']+)'/)?.[1];
@@ -625,6 +630,7 @@ describe("Staging PostgreSQL capacity", () => {
     expect(plan.indexOf(filter)).toBeGreaterThan(plan.indexOf("assert-postgres-major-unchanged"));
     expect(accepts(filter, savedPlan(resize))).toBe(true);
     expect(accepts(filter, savedPlan(resize, resourceChange("data.other", ["read"])))).toBe(true);
+    expect(accepts(filter, savedPlan(storageRepair))).toBe(true);
     expect(accepts(filter, savedPlan(postgresChange({ before: after, after })))).toBe(true);
     for (const rejected of [
       savedPlan(),
@@ -640,6 +646,20 @@ describe("Staging PostgreSQL capacity", () => {
       ),
       savedPlan(postgresChange({ before: after, after: { ...after, tags: [] } })),
       savedPlan(postgresChange({ actions: ["update"], before, after: { ...after, project_id: "different" } })),
+      savedPlan(
+        postgresChange({
+          actions: ["update"],
+          before: { ...before, size: "db-s-4vcpu-8gb" },
+          after: { ...after, storage_size_mib: 61440 },
+        }),
+      ),
+      savedPlan(
+        postgresChange({
+          actions: ["update"],
+          before: { ...before, size: "db-s-4vcpu-8gb", storage_size_mib: 200000 },
+          after,
+        }),
+      ),
       savedPlan(postgresChange({ actions: ["delete", "create"], before, after })),
       savedPlan(postgresChange({ actions: ["update"], before: after, after: before })),
       ...[
