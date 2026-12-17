@@ -149,6 +149,7 @@ async function storefront(page, js, theme) {
   const trigger = page.locator("#search-filter-trigger");
   const sheet = page.locator("#search-filters");
   const tiles = page.locator(".search-page__arrivals > li");
+  await expect(page.getByText("1 item", { exact: true })).toBeVisible();
   await expect(tiles).toHaveCount(3);
   await expect(tiles.first().locator("h3 a")).toHaveAttribute("href", "/items/luna-plush");
   await expect(tiles.locator('form[method="post"]')).toHaveCount(0);
@@ -226,6 +227,16 @@ async function storefront(page, js, theme) {
   await words.press("Enter");
   await page.waitForURL((url) => url.searchParams.get("q") === longQuery);
   await expect(words).toHaveValue(longQuery);
+  await page.setViewportSize({ width: 320, height: 640 });
+  await visit(page, "/search?q=one-print");
+  const summary = "1 result in All Categories";
+  await expect(page.locator(".search-page__summary")).toHaveText(summary);
+  await trigger.tap();
+  await expect(sheet.getByText(summary, { exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(sheet).toBeHidden();
+  await expect(trigger).toBeFocused();
+  await page.setViewportSize({ width: 390, height: 844 });
 }
 
 // Inspect the public gallery independently of the catalog and the purchase form.
