@@ -385,6 +385,18 @@ describe("committed existing offer links", () => {
     expect(await jobs.listingMatches(target)).toMatchObject({ state: "failed", reason: "inventory-changing" });
     expect(await jobs.processListingCheck()).toBe(0);
 
+    await db.query(
+      "UPDATE channels_ebay_seller_bindings SET capabilities=capabilities-'inventoryPublication' WHERE current_connection_id=$1",
+      [connectionId],
+    );
+    const beforeReadOnly = await finished();
+    expect(await matches(target, command)).toMatchObject({ needsAccess: true });
+    expect(await finished()).toHaveLength(beforeReadOnly.length + 1);
+
+    await db.query(
+      "UPDATE channels_ebay_seller_bindings SET capabilities=array_append(capabilities,'inventoryPublication') WHERE current_connection_id=$1",
+      [connectionId],
+    );
     await jobs.listingMatches(target, command);
     const sameCensus = (await claimCheck(db))!;
     await saveProgress(db, sameCensus, { census: "same", checked: 4, total: 5, offers: [] });
@@ -403,13 +415,5 @@ describe("committed existing offer links", () => {
         ])
       ).rows[0]!.restarts,
     ).toBe(0);
-
-    await db.query(
-      "UPDATE channels_ebay_seller_bindings SET capabilities=capabilities-'inventoryPublication' WHERE current_connection_id=$1",
-      [connectionId],
-    );
-    const beforeReadOnly = await finished();
-    expect(await matches(target, command)).toMatchObject({ needsAccess: true });
-    expect(await finished()).toHaveLength(beforeReadOnly.length + 1);
   });
 });
