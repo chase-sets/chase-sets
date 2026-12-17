@@ -427,49 +427,6 @@ pub struct Cart {
     pub readiness: Option<Readiness>,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct QuotedCart {
-    #[serde(flatten)]
-    pub cart: Cart,
-    pub delivered_quote: DeliveredQuote,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DeliveredQuote {
-    pub source_revision: String,
-    pub currency: String,
-    pub destination: String,
-    pub shipping_option: String,
-    pub payment_method_category: String,
-    pub requested_balance_credit_amount: String,
-    pub current: Allocation,
-    pub alternative: Option<Allocation>,
-    pub comparison: String,
-    pub savings: QuoteFigure,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Allocation {
-    pub snapshot_id: String,
-    pub unavailable_reason: Option<String>,
-    pub items: QuoteFigure,
-    pub shipping: QuoteFigure,
-    pub tax: QuoteFigure,
-    pub fees: QuoteFigure,
-    pub delivered_total: QuoteFigure,
-}
-
-#[derive(Deserialize)]
-#[serde(tag = "state", content = "amount", rename_all = "lowercase")]
-pub enum QuoteFigure {
-    Exact(String),
-    Estimated(String),
-    Unavailable,
-}
-
 /// `CheckoutCartLine` (features/cart/ui/contracts.ts), the fields the page reads.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct CartLine {
@@ -1688,8 +1645,6 @@ const MARKETPLACE: &str = "marketplace";
 /// The cart page's calls.
 pub trait Checkout {
     async fn cart(&self) -> Result<Cart, ApiError>;
-    async fn account_cart(&self, presented: Option<&str>) -> Result<Cart, ApiError>;
-    async fn delivered_cart(&self, presented: Option<&str>) -> Result<QuotedCart, ApiError>;
     /// The guest cart `anonymous_cart` (`GET /guest/cart`), with the readiness the API computed
     /// for it. A browser without one has an empty cart, as the API answers then, so it is not asked.
     async fn guest_cart(&self, anonymous_cart: Option<&str>) -> Result<Cart, ApiError>;
@@ -1759,20 +1714,6 @@ impl Entry {
 impl Checkout for Caller<'_> {
     async fn cart(&self) -> Result<Cart, ApiError> {
         self.read(CART, CHECKOUT).await
-    }
-
-    async fn account_cart(&self, presented: Option<&str>) -> Result<Cart, ApiError> {
-        let Some(id) = presented else { return self.cart().await };
-        let req = self.request(Method::GET, CART, CHECKOUT).header(ANONYMOUS_CART_HEADER, id);
-        Ok(self.write(req).await?.0)
-    }
-
-    async fn delivered_cart(&self, presented: Option<&str>) -> Result<QuotedCart, ApiError> {
-        let mut req = self.request(Method::GET, &format!("{CART}/delivered-quote"), CHECKOUT);
-        if let Some(id) = presented {
-            req = req.header(ANONYMOUS_CART_HEADER, id);
-        }
-        Ok(self.write(req).await?.0)
     }
 
     async fn guest_cart(&self, anonymous_cart: Option<&str>) -> Result<Cart, ApiError> {
@@ -2680,8 +2621,6 @@ pub struct Relationship {
 /// A product picture's renditions (`DiscoveryProductAssetSet`).
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct AssetSet {
-    #[serde(rename = "sourcePolicy", skip_serializing)]
-    pub source_policy: Option<platform::catalog_art::SourcePolicy>,
     #[serde(default)]
     pub variants: Vec<AssetVariant>,
 }
@@ -2784,13 +2723,6 @@ pub struct MarketSummary {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Listing {
     pub listing_id: String,
-    /// Presentation only. Discovery never supplies the seller gallery.
-    #[serde(skip)]
-    pub evidence: Option<std::sync::Arc<PublicEvidence>>,
-    /// Read the certificate with its listing. Photo and certificate changes don't
-    /// advance the commercial stream version in the two public projections.
-    #[serde(skip_serializing)]
-    pub graded_card: Option<GradedCard>,
     pub account_id: String,
     pub catalog_catalog_item_id: String,
     pub product_id: String,
@@ -3364,11 +3296,9 @@ pub struct BulkCartLine {
     pub selected_options: Vec<serde_json::Value>,
 }
 
-/// A reason can name just a dimension. Older previews may omit the item's identity.
+/// A result the bulk add leaves out: why, in a sentence that names it.
 #[derive(Clone, Debug, Deserialize)]
 pub struct BulkCartSkipped {
-    pub slug: Option<String>,
-    pub title: Option<String>,
     pub message: String,
 }
 
@@ -6318,7 +6248,7 @@ impl SellerListing {
 }
 
 /// A graded card's grading (`MarketplaceGradedCardDetails`), the fields the page shows.
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct GradedCard {
     pub grading_company: String,
@@ -7750,20 +7680,6 @@ pub struct ShippingTerms {
     pub threshold: Option<String>,
     pub cost_below: Option<String>,
     pub cost_above: Option<String>,
-    pub cost_source: Option<String>,
-    pub evidence_unavailable: Option<bool>,
-    pub nearby_sales_needed: Option<u64>,
-    pub nearby_minimum: Option<String>,
-    pub nearby_maximum: Option<String>,
-    pub eligible_orders: Option<u64>,
-    pub observed_orders: Option<u64>,
-    pub observed_below: Option<String>,
-    pub observed_above: Option<String>,
-    /// With no threshold yet: a threshold where the seller's own orders' shipping cost steps up,
-    /// and the average net cost below and at or above it that the saved rule would use.
-    pub suggested_threshold: Option<String>,
-    pub suggested_below: Option<String>,
-    pub suggested_above: Option<String>,
 }
 
 /// A rule: the conditions a listing must meet, and how it is priced (`RepricingRule`). The first
@@ -7958,26 +7874,6 @@ pub struct RepricingActivityRow {
     /// How many of the product's listings the spiral breaker froze.
     #[serde(default)]
     pub affected_listing_count: u64,
-    /// What sold after the listing's last price change near a shipping threshold.
-    pub shipping_threshold_sales: Option<ShippingThresholdSales>,
-}
-
-/// A listing's last price change near a shipping threshold and what sold at that price after it
-/// (`shippingThresholdSales`). Sales are observed, not attributed to the price.
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ShippingThresholdSales {
-    /// `snapped`, `kept` or `floor`.
-    pub decision: String,
-    pub price_amount: String,
-    pub applied_at: String,
-    /// Sales counted in the applied currency; none when the change recorded no currency.
-    pub units: Option<u64>,
-    /// The threshold a snapped price sits under; none for kept or floor.
-    pub threshold_amount: Option<String>,
-    /// The currency the price was applied in and the sales are counted in, never the listing's current
-    /// one or the policy's current rule's; none for a change recorded before it was traced.
-    pub currency_code: Option<String>,
 }
 
 /// A page of a policy's activity, the cursor of the next, and each filter's count.
@@ -9719,18 +9615,6 @@ pub struct ImportBatch {
     pub rejected_count: u64,
     pub committed_count: u64,
     pub updated_at: String,
-    /// Set when the paired connector read the batch in from the seller's live TCGplayer listings:
-    /// a check that is never applied. Absent for every batch a person started.
-    pub connector_shadow: Option<ConnectorShadow>,
-}
-
-/// What Inventory says of a connector's batch (`InventoryImportConnectorShadow`): when the
-/// listings were captured and whether a newer capture replaced it.
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
-#[serde(default)]
-pub struct ConnectorShadow {
-    pub captured_at: String,
-    pub superseded: bool,
 }
 
 /// A batch with a page of its rows (`InventoryImportBatchDetail`). Inventory says whether Commit
@@ -9743,9 +9627,6 @@ pub struct ImportBatchDetail {
     pub can_commit: bool,
     #[serde(default)]
     pub commit_ready_count: u64,
-    /// Rows across the whole batch that wait on the TCGplayer listings review.
-    #[serde(default)]
-    pub held_count: u64,
     #[serde(default)]
     pub rows: Vec<ImportRow>,
 }
@@ -9791,16 +9672,6 @@ pub struct ImportRow {
     pub committed_at: Option<String>,
     /// Inventory's answer to whether the row still needs the seller.
     pub needs_seller: bool,
-    /// Why Inventory holds the row, when it does: `tcgplayer_listing_review` while it waits on
-    /// the seller's TCGplayer listings review.
-    pub held_reason: Option<String>,
-}
-
-impl ImportRow {
-    /// Whether the row waits on the seller's TCGplayer listings review.
-    pub fn held_for_review(&self) -> bool {
-        self.held_reason.as_deref() == Some("tcgplayer_listing_review")
-    }
 }
 
 /// Where a row came from in another system (`InventoryImportExternalReference`).
@@ -9967,184 +9838,6 @@ impl Imports for Caller<'_> {
         }
         let status = StatusCode::from_u16(res.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
         Err(ApiError::Status { status, code: None, message: String::new() })
-    }
-}
-
-/// The seller's TCGplayer listing review (Inventory's channel SKU links, `channel-sku-links` routes).
-const CHANNEL_SKUS: &str = "/api/inventory/channel-skus";
-
-/// The listing as TCGplayer's export described it: what the seller recognizes.
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct ChannelSkuListing {
-    pub product_line: String,
-    pub set_name: String,
-    pub product_name: String,
-    pub number: String,
-    pub condition: String,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ChannelSkuChoice {
-    pub option_id: String,
-    pub label: String,
-}
-
-/// The one thing the seller can do about a listing (`ChannelSkuReviewAction`).
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
-pub enum ChannelSkuAction {
-    #[serde(rename_all = "camelCase")]
-    ChooseOption {
-        dimension_name: String,
-        options: Vec<ChannelSkuChoice>,
-    },
-    Ignore,
-    IncludeAgain,
-    #[serde(other)]
-    Unknown,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ChannelSkuItem {
-    pub sku_id: String,
-    pub revision: u64,
-    pub listing: ChannelSkuListing,
-    /// A code the page words itself (see `views::sku_review_page::reason`); the API sends no text.
-    pub reason: String,
-    pub action: ChannelSkuAction,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ChannelSkuItemPage {
-    #[serde(default)]
-    pub items: Vec<ChannelSkuItem>,
-    pub next_cursor: Option<String>,
-    /// The seller's look through the awaiting list, kept by the API: the first page starts it (or
-    /// adds to it), and a page after a listing it already showed them adds to it. `None` when this
-    /// page continued no look of theirs, so they start again from the first page
-    /// (`ChannelSkuAnswer::Form::look`).
-    #[serde(default)]
-    pub look: Option<String>,
-    /// Whether that look has now shown the seller every page, which "the rest are raw" needs.
-    #[serde(default)]
-    pub look_complete: bool,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ChannelSkuCounts {
-    pub matched: u64,
-    pub needs_you: u64,
-    pub awaiting_form: u64,
-    pub excluded: u64,
-    pub matching: u64,
-}
-
-/// The seller's account-level answer about the form of their TCGplayer listings.
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ChannelSkuForm {
-    pub assertion: Option<String>,
-    pub asserted_at: Option<String>,
-    pub revision: u64,
-    pub awaiting: u64,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ChannelSkuReview {
-    /// `nothing-yet`, `matching`, `needs-you` or `all-set`.
-    pub status: String,
-    pub counts: ChannelSkuCounts,
-    pub form: ChannelSkuForm,
-    pub needs_you: ChannelSkuItemPage,
-}
-
-#[derive(Deserialize)]
-struct ChannelSkuReviewBody {
-    review: ChannelSkuReview,
-}
-
-/// A list of listings the review reads on demand: the ones that need the seller (after the first
-/// page the summary carries), the ones waiting on the form answer, or the ones Chase Sets cannot stock.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum ChannelSkuGroup {
-    NeedsYou,
-    AwaitingForm,
-    Excluded,
-}
-
-impl ChannelSkuGroup {
-    fn param(self) -> &'static str {
-        match self {
-            ChannelSkuGroup::NeedsYou => "needs-you",
-            ChannelSkuGroup::AwaitingForm => "awaiting-form",
-            ChannelSkuGroup::Excluded => "excluded",
-        }
-    }
-}
-
-/// One answer, with the revision the page read.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ChannelSkuAnswer {
-    /// The account-level form answer; `None` takes it back. `raw-except-marked` carries the seller's
-    /// look through the awaiting list: the API confirms only what that look showed them, asks about
-    /// the rest one by one, and refuses it (409, `channel_sku_unseen`) unless the look is theirs and
-    /// reached the last page.
-    Form { assertion: Option<String>, revision: u64, look: Option<String> },
-    /// The option for the question a listing asks.
-    Choose { sku: String, option_id: String, revision: u64 },
-    /// Stop stocking a listing, or stock it again.
-    Ignore { sku: String, ignored: bool, revision: u64 },
-}
-
-/// The TCGplayer listing review's calls.
-pub trait ChannelSkuReviews {
-    /// The summary: status, counts, the form answer and the first listings that need the seller.
-    async fn channel_sku_review(&self) -> Result<ChannelSkuReview, ApiError>;
-    /// Fifty listings of `group`, after the listing `after` names; the awaiting list records the
-    /// page in the seller's look.
-    async fn channel_sku_items(&self, group: ChannelSkuGroup, after: Option<&str>) -> Result<ChannelSkuItemPage, ApiError>;
-    /// Send an answer: the API's refusal is its status (400, or 409 when the revision is stale).
-    async fn answer_channel_sku(&self, answer: &ChannelSkuAnswer) -> Result<(), ApiError>;
-}
-
-impl ChannelSkuReviews for Caller<'_> {
-    async fn channel_sku_review(&self) -> Result<ChannelSkuReview, ApiError> {
-        let body: ChannelSkuReviewBody = self.read(CHANNEL_SKUS, INVENTORY).await?;
-        Ok(body.review)
-    }
-
-    async fn channel_sku_items(&self, group: ChannelSkuGroup, after: Option<&str>) -> Result<ChannelSkuItemPage, ApiError> {
-        let mut path = format!("{CHANNEL_SKUS}/items?group={}&limit=50", group.param());
-        if let Some(after) = after.filter(|a| !a.is_empty()) {
-            path.push_str(&format!("&cursor={}", segment(after)));
-        }
-        self.read(&path, INVENTORY).await
-    }
-
-    async fn answer_channel_sku(&self, answer: &ChannelSkuAnswer) -> Result<(), ApiError> {
-        let (path, body) = match answer {
-            ChannelSkuAnswer::Form { assertion, revision, look } => (
-                format!("{CHANNEL_SKUS}/tcgplayer/form"),
-                serde_json::json!({ "assertion": assertion, "revision": revision, "look": look }),
-            ),
-            ChannelSkuAnswer::Choose { sku, option_id, revision } => (
-                format!("{CHANNEL_SKUS}/tcgplayer/{}/answer", segment(sku)),
-                serde_json::json!({ "optionId": option_id, "revision": revision }),
-            ),
-            ChannelSkuAnswer::Ignore { sku, ignored, revision } => (
-                format!("{CHANNEL_SKUS}/tcgplayer/{}/ignore", segment(sku)),
-                serde_json::json!({ "ignored": ignored, "revision": revision }),
-            ),
-        };
-        let _: (serde_json::Value, _) = self.write(self.request(Method::POST, &path, INVENTORY).json(&body)).await?;
-        Ok(())
     }
 }
 
@@ -10483,17 +10176,6 @@ pub struct ChannelConnection {
     pub created_at: String,
     /// What the connection allows now: `pause`, `resume` or `disconnect`, in Channels' order.
     pub allowed_actions: Vec<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MarketCoverage {
-    pub window_hours: u32,
-    pub total: u32,
-    pub fresh: u32,
-    pub not_checked: u32,
-    pub unmatched: u32,
-    pub latest_minutes: Option<u32>,
 }
 
 /// A provider this seller may connect (`ChannelProviderIdentity`).
@@ -10840,7 +10522,6 @@ pub trait ChannelCalls {
     /// disconnected), from `cursor`.
     async fn channel_connections(&self, status: Option<&str>, cursor: Option<&str>) -> Result<ChannelConnectionPage, ApiError>;
     async fn channel_connection(&self, id: &str) -> Result<ChannelConnection, ApiError>;
-    async fn market_coverage(&self, id: &str) -> Result<MarketCoverage, ApiError>;
     /// The providers this seller may connect in this deployment's environment (none without
     /// `channels.manage`).
     async fn channel_providers(&self) -> Result<Vec<ChannelProvider>, ApiError>;
@@ -10889,10 +10570,6 @@ impl ChannelCalls for Caller<'_> {
 
     async fn channel_connection(&self, id: &str) -> Result<ChannelConnection, ApiError> {
         self.read(&format!("{CHANNEL_CONNECTIONS}/{}", segment(id)), CHANNELS).await
-    }
-
-    async fn market_coverage(&self, id: &str) -> Result<MarketCoverage, ApiError> {
-        self.read(&format!("{CHANNEL_CONNECTIONS}/{}/market-coverage", segment(id)), CHANNELS).await
     }
 
     async fn channel_providers(&self) -> Result<Vec<ChannelProvider>, ApiError> {
@@ -11172,60 +10849,5 @@ impl ManualSyncCalls for Caller<'_> {
         let body: serde_json::Value = res.json().await.unwrap_or_default();
         let code = body["error"]["code"].as_str().map(str::to_owned);
         Err(ApiError::Status { status, message: code.clone().unwrap_or_default(), code })
-    }
-}
-
-/// Only the buyer-facing fields of MarketplaceItemListing, never seller readiness or raw uploads.
-#[derive(Debug, Deserialize)]
-pub struct PublicEvidence {
-    listing_id: String,
-    product_id: String,
-    catalog_catalog_item_id: String,
-    listing_stream_version: Option<u64>,
-    selected_options: Vec<Selected>,
-    status: String,
-    pub visible_quantity: u64,
-    pub graded_card: Option<GradedCard>,
-    pub public_gallery: Vec<GalleryImage>,
-}
-
-impl Listing {
-    /// The product read is bounded. Missing, delayed or stale rows say nothing about
-    /// the existence of photos. In particular never substitute the cheapest row.
-    pub async fn load_evidence(&mut self, caller: &Caller<'_>) {
-        self.evidence = None;
-        if self.status != "active"
-            || self.listing_stream_version.unwrap_or(0) == 0
-            || self.listing_id.is_empty()
-            || self.catalog_catalog_item_id.is_empty()
-            || matches!(self.product_id.as_str(), "" | "." | "..")
-            || self.visible_quantity.or(self.quantity_cap).unwrap_or(0) == 0
-        {
-            return;
-        }
-        let path =
-            format!("/api/marketplace/products/{}/listings?listingId={}", segment(&self.product_id), segment(&self.listing_id));
-        let read = caller.read::<Items<PublicEvidence>>(&path, MARKETPLACE);
-        let Ok(Ok(rows)) = tokio::time::timeout(std::time::Duration::from_millis(750), read).await else {
-            tracing::warn!("the public listing evidence read did not complete");
-            return;
-        };
-        self.attach_evidence(rows.items);
-    }
-
-    fn attach_evidence(&mut self, rows: Vec<PublicEvidence>) {
-        let mut candidates = rows.into_iter().filter(|row| row.listing_id == self.listing_id);
-        let Some(row) = candidates.next() else { return };
-        if candidates.next().is_none()
-            && row.status == "active"
-            && row.visible_quantity > 0
-            && row.product_id == self.product_id
-            && row.catalog_catalog_item_id == self.catalog_catalog_item_id
-            && row.listing_stream_version == self.listing_stream_version
-            && row.selected_options == self.selected_options
-            && row.graded_card == self.graded_card
-        {
-            self.evidence = Some(std::sync::Arc::new(row));
-        }
     }
 }

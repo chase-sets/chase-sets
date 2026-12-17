@@ -5,16 +5,14 @@
 //! of them sends every choice.
 use corten::prelude::*;
 use corten::script::ElementId;
-use platform::ui::motion::{Effect, Motion, SheetGrip};
 use platform::{
     numeric_value::MoneyDisplay,
     search::{SearchBox, SearchGlyph},
-    ui::{icon::Icon, input::Input, visually_hidden::VisuallyHidden},
+    ui::{input::Input, visually_hidden::VisuallyHidden},
 };
 
 use super::{
     item_detail::{analytics, similar_image},
-    market_nav::{CatalogSearchListId, Suggestions, header},
     on_marketplace,
 };
 use crate::{
@@ -235,7 +233,7 @@ fn chips(t: SearchMsg, screen: &SearchScreen, facets: &[Facet]) -> Vec<Chip> {
 
 /// The page.
 #[component(css)]
-pub fn SearchPage<'a>(req: &'a Req, t: SearchMsg, i: ItemMsg, p: Pilot, screen: &'a SearchScreen, failed: bool) -> impl Render {
+pub fn SearchPage<'a>(t: SearchMsg, i: ItemMsg, p: Pilot, screen: &'a SearchScreen, failed: bool) -> impl Render {
     let terms = &screen.terms;
     let focused = terms.focused(&screen.category);
     let results = screen.results.as_ref().unwrap_or(&NO_RESULTS);
@@ -280,21 +278,11 @@ pub fn SearchPage<'a>(req: &'a Req, t: SearchMsg, i: ItemMsg, p: Pilot, screen: 
     let bulk = focused && !failed && !results.items.is_empty() && screen.shelf.is_none();
     let bulk_pairs = Asked { terms: terms.clone(), category: screen.category.clone(), home: screen.home }.pairs();
     html! {
-        <div class={(Page, Motion { effect: Effect::Controls })} data-catalog-search on:change={handlers::apply(event, form_id)}>
-            // Without scripts the open review precedes the results and never covers them.
-            <BulkCartSheet t={t} sheet={screen.bulk.as_ref()} pairs={&bulk_pairs} />
-            <div class={Mast} data-catalog-mast>
-                <WordsBox
-                    t={t}
-                    terms={terms}
-                    home={screen.home}
-                    placeholder={t.page_search_catalog_items()}
-                />
-                <div class={FilterBar}><FiltersButton t={t} count={chips.len()} /></div>
-            </div>
+        <div class={Page} on:change={handlers::apply(event, form_id)}>
             if focused {
                 <h1 class={VisuallyHidden {}}>{&heading}</h1>
                 <div class={Controls}>
+                    <WordsBox t={t} terms={terms} placeholder={t.page_search_catalog_items()} />
                     <label class={Sort}>
                         <span class={VisuallyHidden {}}>{t.page_sort()}</span>
                         <select
@@ -343,15 +331,21 @@ pub fn SearchPage<'a>(req: &'a Req, t: SearchMsg, i: ItemMsg, p: Pilot, screen: 
                         }
                     </ul>
                 }
+                <div class={FilterBar}>
+                    <FiltersButton t={t} count={chips.len()} />
+                    if let Some(summary) = &summary {
+                        <p class={Summary}>{summary}</p>
+                    }
+                </div>
                 if let Some(summary) = &summary {
-                    <p class={Summary}>{summary}</p>
+                    <p class={SummaryWide}>{summary}</p>
                 }
             }
-            <div class={Body} data-browse={!focused}>
+            <div class={Body}>
                 <Filters t={t} screen={screen} facets={facets} summary={summary.as_deref()} />
                 <section class={Results} aria-labelledby={screen.shelf.is_none().then_some("search-results-heading")}>
                     if !focused {
-                        <Hero req={req} t={t} screen={screen} />
+                        <Hero t={t} screen={screen} summary={summary.as_deref()} />
                     }
                     if failed {
                         <div class={Banner} data-tone="danger" role="alert">
@@ -378,6 +372,8 @@ pub fn SearchPage<'a>(req: &'a Req, t: SearchMsg, i: ItemMsg, p: Pilot, screen: 
             </div>
             // Add to List's dialog, empty until a result's Add to List fills it.
             <SaveDialog t={i} save={None} label="" product="" page={&[]} action="" input={None} message={None} />
+            // Add matching products to Buy Cart's sheet: empty until its preview fills it, or open.
+            <BulkCartSheet t={t} sheet={screen.bulk.as_ref()} pairs={&bulk_pairs} />
         </div>
     }
 }
@@ -393,8 +389,7 @@ fn FiltersButton(t: SearchMsg, count: usize) -> impl Render {
             commandfor={SearchFiltersId}
             command="show-modal"
         >
-            <Icon glyph={platform::glyphs::FILTER} />
-            <span class={FilterLabel}>{t.page_filters()}</span>
+            {t.page_filters()}
             if count > 0 {
                 <span class={Count}>{t.page_active_filter_count(count)}</span>
             }
@@ -405,9 +400,8 @@ fn FiltersButton(t: SearchMsg, count: usize) -> impl Render {
 /// The words box (the design system's `SearchInput`: the search glyph inside the box): in the form
 /// by its id, so Enter sends every choice.
 #[component(css = SearchPage)]
-fn WordsBox<'a>(t: SearchMsg, terms: &'a Terms, home: bool, placeholder: &'a str) -> impl Render {
+fn WordsBox<'a>(t: SearchMsg, terms: &'a Terms, placeholder: &'a str) -> impl Render {
     let f = TermsQuery::FIELDS;
-    let search_for = t.header_search_query("{query}").to_string();
     html! {
         <search class={Words}>
             <label class={SearchBox {}}>
@@ -421,92 +415,20 @@ fn WordsBox<'a>(t: SearchMsg, terms: &'a Terms, home: bool, placeholder: &'a str
                     value={&terms.q}
                     placeholder={placeholder}
                     enterkeyhint="search"
-                    role="combobox"
-                    aria-autocomplete="list"
-                    aria-expanded="false"
-                    aria-controls={CatalogSearchListId}
-                    autocomplete="off"
-                    on:connect={header::combobox(
-                        target,
-                        signal,
-                        url::SearchSuggest::default().href(),
-                        search_for.clone(),
-                        t.header_recent_search().to_string(),
-                        t.header_clear_recent_searches().to_string(),
-                        t.header_no_matches().to_string(),
-                        t.header_no_recent_searches().to_string()
-                    )}
                 >
                 <span class={VisuallyHidden {}}>{t.page_marketplace_search()}</span>
             </label>
-            <button
-                id={SearchSubmitId}
-                type="submit"
-                form={SearchFormId}
-                formaction={home.then(|| Place::Search.href(&Terms::default()))}
-                class={Primary}
-                data-keep-place
-            >
-                <span class={SubmitIcon} aria-hidden="true"><Icon glyph={platform::glyphs::CHEVRON_RIGHT} /></span>
-                <span class={SubmitText}>{t.page_marketplace_search()}</span>
+            <button id={SearchSubmitId} type="submit" form={SearchFormId} class={Primary} data-keep-place>
+                {t.page_marketplace_search()}
             </button>
-            <Suggestions t={t} list={CatalogSearchListId} />
         </search>
     }
 }
 
-/// Match the same first search-card set as similar_image without ever accepting
-/// a compatibility URL, back, or an unapproved alternative in the srcset.
-fn spotlight(card: &crate::api::SimilarItem, marketplace: &str) -> Option<super::item_detail::Image> {
-    let first = card.product_asset_sets.iter().find(|set| set.variants.iter().any(|v| v.role == "search-card"))?;
-    if !first.source_policy.as_ref()?.approved()
-        || card.slug.is_empty()
-        || card.title.trim().is_empty()
-        || card.catalog_item_id.is_empty()
-        || !first
-            .variants
-            .iter()
-            .filter(|v| v.role == "search-card")
-            .all(|v| platform::catalog_art::promoted(marketplace, &v.public_url))
-    {
-        return None;
-    }
-    similar_image(card)
-}
-
-#[test]
-fn spotlight_needs_an_approved_front_and_a_clean_srcset() {
-    let market = "https://marketplace.chasesets.com";
-    let src = "https://assets.chasesets.com/catalog/items/card/front.webp";
-    let mut card: crate::api::SimilarItem = serde_json::from_value(serde_json::json!({
-        "slug":"bulbasaur","catalog_item_id":"cat_001","title":"Bulbasaur","image_urls":["/compat.webp"],
-        "product_asset_sets":[{"sourcePolicy":{"approval":"catalog-owned-rehost-approved"},
-            "variants":[{"role":"search-card","publicUrl":src,"density":1,"width":160,"height":224}]}]
-    }))
-    .unwrap();
-    let image = spotlight(&card, market).unwrap();
-    assert_eq!(image.src, src);
-    assert_eq!(image.srcset, Some(format!("{src} 160w")));
-    let set = &mut card.product_asset_sets[0];
-    let mut other = set.variants[0].clone();
-    other.public_url = "https://assets.staging.chasesets.com/catalog/items/card/front.webp".into();
-    set.variants.push(other);
-    assert!(spotlight(&card, market).is_none());
-    card.product_asset_sets[0].variants.pop();
-    for policy in [serde_json::json!(false), serde_json::json!({"approval":42}), serde_json::json!({"approval":"pending"})] {
-        card.product_asset_sets[0].source_policy = serde_json::from_value(policy).unwrap();
-        assert!(spotlight(&card, market).is_none());
-        assert_eq!(similar_image(&card).unwrap().src, src);
-    }
-    card.product_asset_sets[0].source_policy = None;
-    assert!(spotlight(&card, market).is_none());
-    card.product_asset_sets.clear();
-    assert!(spotlight(&card, market).is_none());
-}
-
-/// A featured print links to the same item as the corresponding result.
+/// The landing (no words, category or filter): the headline, the words box, the featured
+/// categories and the promise.
 #[component(css = SearchPage)]
-fn Hero<'a>(req: &'a Req, t: SearchMsg, screen: &'a SearchScreen) -> impl Render {
+fn Hero<'a>(t: SearchMsg, screen: &'a SearchScreen, summary: Option<&'a str>) -> impl Render {
     let headline = t.page_find_cards_comics_figures_sneakers_and();
     let (before, after) = match headline.match_indices(FOIL_WORD).count() {
         1 => headline.split_once(FOIL_WORD).unwrap_or((headline, "")),
@@ -514,23 +436,21 @@ fn Hero<'a>(req: &'a Req, t: SearchMsg, screen: &'a SearchScreen) -> impl Render
     };
     let foil = headline.match_indices(FOIL_WORD).count() == 1;
     let terms = &screen.terms;
-    let newest = url::Search { terms: Terms { sort: "newest".to_owned(), ..Terms::default() } }.href();
-    let featured = screen
-        .shelf
-        .as_ref()
-        .map(|s| s.arrivals.as_slice())
-        .or_else(|| screen.results.as_ref().map(|r| r.items.as_slice()))
-        .unwrap_or_default()
-        .iter()
-        .find_map(|item| {
-            let card = &item.card;
-            let image = spotlight(card, crate::app::marketplace_origin())?;
-            let href = url::Item { slug: &card.slug, state: Address::default(), after: Default::default() }.href();
-            Some((href, &card.title, image))
-        });
     html! {
         <div class={Hero}>
-            <ul class={Chips} aria-label={t.page_browse_categories()}>
+            <p class={Badges}>
+                <span class={Badge} data-tone="accent">{t.page_marketplace()}</span>
+                <span class={Badge} data-tone="success">{t.page_verified_supply()}</span>
+            </p>
+            <h1 class={Headline}>
+                {before}
+                if foil { <span class={platform::theme::BrandFoilText {}}>{FOIL_WORD}</span> }
+                {after}
+            </h1>
+            <p class={Lead}>{t.page_search_live_supply_compare_active_markets()}</p>
+            <WordsBox t={t} terms={terms} placeholder={t.page_search_pikachu_spider_man_jordan_vintage()} />
+            <div class={FilterBar}><FiltersButton t={t} count={0} /></div>
+            <ul class={Chips}>
                 <li>
                     <a class={Chip} href={&category_href("", terms)} aria-current={screen.category.is_empty().then_some("true")}>
                         <platform::ui::icon::Icon glyph={platform::glyphs::GRID} />
@@ -546,29 +466,16 @@ fn Hero<'a>(req: &'a Req, t: SearchMsg, screen: &'a SearchScreen) -> impl Render
                     </li>
                 }
             </ul>
-            <section class={Window}>
-                <img class={Sky} src={req.asset(crate::app::Static::NEBULA_SVG)} alt="" fetchpriority="high">
-                if let Some((href, title, image)) = &featured {
-                    <a class={Spotlight} href={href} aria-label={&t.card_view_details_for(title).to_string()}>
-                        <CatalogArt image={Some(image)} priority={true} />
-                    </a>
-                }
-                <div class={Pitch}>
-                    <p class={Kicker}>
-                        <Icon glyph={platform::glyphs::STAR} />
-                        {t.page_marketplace()}
-                    </p>
-                    <h1 class={Headline}>
-                        {before}
-                        if foil { <span class={platform::theme::BrandFoilText {}}>{FOIL_WORD}</span> }
-                        {after}
-                    </h1>
-                    <a class={Explore} href={&newest}>
-                        {t.home_new_arrivals()}
-                        <Icon glyph={platform::glyphs::CHEVRON_RIGHT} />
-                    </a>
+            if let Some(summary) = summary {
+                <p class={Summary}>{summary}</p>
+            }
+            <div class={TrustStrip}>
+                <span class={TrustIcon}><platform::ui::icon::Icon glyph={platform::glyphs::SHIELD} /></span>
+                <div>
+                    <p class={TrustTitle}>{t.page_buyer_confidence_is_built_into_discovery()}</p>
+                    <p class={Muted}>{t.page_verified_supply_transparent_pricing_and_item()}</p>
                 </div>
-            </section>
+            </div>
         </div>
     }
 }
@@ -593,7 +500,7 @@ fn Filters<'a>(t: SearchMsg, screen: &'a SearchScreen, facets: &'a [Facet], summ
     .join(", ");
     let f = TermsQuery::FIELDS;
     html! {
-        <dialog id={SearchFiltersId} class={(Filters, Motion { effect: Effect::Sheet })} aria-labelledby={FiltersTitleId}>
+        <dialog id={SearchFiltersId} class={Filters} aria-labelledby={FiltersTitleId}>
             // The URL supplies the filters on Back and Forward, not a draft remembered by Corten.
             <form
                 id={SearchFormId}
@@ -606,7 +513,6 @@ fn Filters<'a>(t: SearchMsg, screen: &'a SearchScreen, facets: &'a [Facet], summ
                 on:submit={handlers::closeFilters(event, target, ElementId::of(&SearchFilterTriggerId))}
             >
                 <div class={FiltersHead}>
-                    <SheetGrip />
                     <h2 id={FiltersTitleId} class={FiltersTitle}>{t.page_filters()}</h2>
                     <p class={Muted}>{t.page_mobile_filters_description()}</p>
                     if let Some(summary) = summary {
@@ -934,18 +840,6 @@ fn NoResults<'a>(t: SearchMsg, screen: &'a SearchScreen) -> impl Render {
 fn Shelf<'a>(t: SearchMsg, shelf: &'a HomeShelf) -> impl Render {
     let newest = url::Search { terms: Terms { sort: "newest".to_owned(), ..Terms::default() } }.href();
     html! {
-        if !shelf.arrivals.is_empty() {
-            <section class={ShelfSection} aria-labelledby="home-arrivals-heading">
-                <div class={ShelfHead}>
-                    <div>
-                        <h2 id="home-arrivals-heading" class={ResultsTitle}>{t.home_new_arrivals()}</h2>
-                        <p class={Muted}>{t.home_new_arrivals_description()}</p>
-                    </div>
-                    <a class={Secondary} href={&newest}>{t.home_browse_all_new_arrivals()}</a>
-                </div>
-                <ItemCards t={t} items={&shelf.arrivals} action={t.home_view_item()} from={Some(t.home_from())} />
-            </section>
-        }
         if !shelf.featured.is_empty() {
             <section class={ShelfSection} aria-labelledby="home-featured-heading">
                 <div class={ShelfHead}>
@@ -971,10 +865,23 @@ fn Shelf<'a>(t: SearchMsg, shelf: &'a HomeShelf) -> impl Render {
                 </ul>
             </section>
         }
+        if !shelf.arrivals.is_empty() {
+            <section class={ShelfSection} aria-labelledby="home-arrivals-heading">
+                <div class={ShelfHead}>
+                    <div>
+                        <h2 id="home-arrivals-heading" class={ResultsTitle}>{t.home_new_arrivals()}</h2>
+                        <p class={Muted}>{t.home_new_arrivals_description()}</p>
+                    </div>
+                    <a class={Secondary} href={&newest}>{t.home_browse_all_new_arrivals()}</a>
+                </div>
+                <ItemCards t={t} items={&shelf.arrivals} action={t.home_view_item()} from={Some(t.home_from())} />
+            </section>
+        }
     }
 }
 
-/// A horizontal shelf on home and a wrapping grid on a set's page.
+/// Items as cards, one column, two from lg and three from 2xl (a `Grid` of `ListingCard`s): the
+/// home page's new arrivals and a set's cards.
 #[component(css = SearchPage)]
 pub fn ItemCards<'a>(t: SearchMsg, items: &'a [SearchItem], action: &'a str, from: Option<&'a str>) -> impl Render {
     html! {
@@ -986,13 +893,19 @@ pub fn ItemCards<'a>(t: SearchMsg, items: &'a [SearchItem], action: &'a str, fro
     }
 }
 
-/// An arrival has no variant selection. Open the item before offering to save an exact product.
+/// An item's card: its picture and title link to the item, its subtitle, its lowest price (after
+/// `from`, "From", when there is one), and `action` (View item, View card).
 #[component(css = SearchPage)]
 fn ItemCard<'a>(t: SearchMsg, item: &'a SearchItem, index: usize, action: &'a str, from: Option<&'a str>) -> impl Render {
     let card = &item.card;
     let slug = if card.slug.is_empty() { card.catalog_item_id.as_str() } else { card.slug.as_str() };
     let href = url::Item { slug, state: Address::default(), after: Default::default() }.href();
-    let identity = identity(t, card);
+    let identity = match card.subtitle.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(subtitle) => t
+            .identity_title_and_subtitle(crate::text::search_msg::IdentityTitleAndSubtitle { title: &card.title, subtitle })
+            .to_string(),
+        None => t.identity_title(&card.title).to_string(),
+    };
     let image = similar_image(card);
     let price = item
         .market_summary
@@ -1002,7 +915,22 @@ fn ItemCard<'a>(t: SearchMsg, item: &'a SearchItem, index: usize, action: &'a st
     html! {
         <li class={Card}>
             <a class={CardMedia} href={&href} tabindex="-1" aria-hidden="true">
-                <CatalogArt image={image.as_ref()} priority={priority} />
+                match &image {
+                    Some(image) => {
+                        <img
+                            src={&image.src}
+                            srcset={image.srcset.as_deref()}
+                            sizes={image.srcset.as_ref().filter(|s| s.ends_with('w')).map(|_| "(min-width: 768px) 164px, 124px")}
+                            width={image.width.unwrap_or(224)}
+                            height={image.height.unwrap_or(314)}
+                            loading={if priority { "eager" } else { "lazy" }}
+                            fetchpriority={if priority { "high" } else { "auto" }}
+                            decoding="async"
+                            alt=""
+                        >
+                    }
+                    None => { <MissingCardArt /> }
+                }
             </a>
             <div class={CardBody}>
                 <h3 class={CardTitle}>
@@ -1076,7 +1004,7 @@ pub fn ResultRows<'a>(
     from: &'a str,
 ) -> impl Patch {
     html! {
-        <ol id={ResultsId} class={Grid} on:connect={handlers::resultFocus(target, signal)}>
+        <ol id={ResultsId} class={Grid}>
             for (n, item) in items.iter().enumerate() {
                 <ResultCard t={t} i={i} item={item} terms={terms} index={first + n} keys={keys} from={from} />
             }
@@ -1162,7 +1090,22 @@ pub fn ResultCard<'a>(
     html! {
         <li id={ResultId(&number)} class={Card}>
             <a class={CardMedia} href={&href} tabindex="-1" aria-hidden="true" on:click={opened}>
-                <CatalogArt image={image.as_ref()} priority={priority} />
+                match &image {
+                    Some(image) => {
+                        <img
+                            src={&image.src}
+                            srcset={image.srcset.as_deref()}
+                            sizes={image.srcset.as_ref().filter(|s| s.ends_with('w')).map(|_| "(min-width: 768px) 164px, 124px")}
+                            width={image.width.unwrap_or(224)}
+                            height={image.height.unwrap_or(314)}
+                            loading={if priority { "eager" } else { "lazy" }}
+                            fetchpriority={if priority { "high" } else { "auto" }}
+                            decoding="async"
+                            alt=""
+                        >
+                    }
+                    None => { <MissingCardArt /> }
+                }
             </a>
             <div class={CardBody}>
                 <h3 class={CardTitle}>
@@ -1189,27 +1132,10 @@ pub fn ResultCard<'a>(
     }
 }
 
-/// The same image stage for sets, arrivals and live results. A missing picture
-/// is visibly a placeholder, never a made-up product photo.
 #[component(css = SearchPage)]
-fn CatalogArt<'a>(image: Option<&'a super::item_detail::Image>, priority: bool) -> impl Render {
+fn MissingCardArt() -> impl Render {
     html! {
-        match image {
-            Some(image) => {
-                <img
-                    src={&image.src}
-                    srcset={image.srcset.as_deref()}
-                    sizes={image.srcset.as_ref().filter(|s| s.ends_with('w')).map(|_| "(min-width: 768px) 200px, 42vw")}
-                    width={image.width.unwrap_or(224)}
-                    height={image.height.unwrap_or(314)}
-                    loading={if priority { "eager" } else { "lazy" }}
-                    fetchpriority={if priority { "high" } else { "auto" }}
-                    decoding="async"
-                    alt=""
-                >
-            }
-            None => { <span class={NoImage}><Icon glyph={platform::glyphs::IMAGE} /></span> }
-        }
+        <span class={NoImage}><platform::ui::icon::Icon glyph={platform::glyphs::IMAGE} /></span>
     }
 }
 
@@ -1249,27 +1175,23 @@ pub fn ResultMarket<'a>(t: SearchMsg, i: ItemMsg, item: &'a SearchItem, terms: &
                     <a class={Ghost} href={&buy} aria-label={t.page_buy()}>{t.page_buy_intent()}</a>
                 }
                 <a class={Ghost} href={&watch} aria-label={t.page_watch()}>{t.page_watch_intent()}</a>
-                <SaveItem i={i} identity={&identity} action={&save} address={&address} from={from} />
+                <form
+                    class={Save}
+                    method="post"
+                    action={&save}
+                    data-patch
+                >
+                    for (key, value) in &address {
+                        <input type="hidden" name={key} value={value}>
+                    }
+                    <input type="hidden" name={saving::field::PREPARE} value="1">
+                    <input type="hidden" name={saving::field::FROM} value={from}>
+                    <button type="submit" class={Ghost} aria-label={&i.saved_accessible(&identity).to_string()}>
+                        {i.saved_button()}
+                    </button>
+                </form>
             </div>
         </div>
-    }
-}
-
-/// Preparing a list choice does not mean that the item has been saved.
-#[component(css = SearchPage)]
-fn SaveItem<'a>(i: ItemMsg, identity: &'a str, action: &'a str, address: &'a [(String, String)], from: &'a str) -> impl Render {
-    html! {
-        <form class={Save} method="post" action={action} data-patch>
-            for (key, value) in address {
-                <input type="hidden" name={key} value={value}>
-            }
-            <input type="hidden" name={saving::field::PREPARE} value="1">
-            <input type="hidden" name={saving::field::FROM} value={from}>
-            <button type="submit" class={Ghost} aria-label={&i.saved_accessible(identity).to_string()}>
-                <Icon glyph={platform::glyphs::HEART} />
-                <span class={VisuallyHidden {}}>{i.saved_button()}</span>
-            </button>
-        </form>
     }
 }
 

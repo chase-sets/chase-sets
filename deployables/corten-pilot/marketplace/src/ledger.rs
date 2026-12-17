@@ -7,7 +7,7 @@ use crate::{
     listing_new::first,
     recovery::valid_attempt,
     text::{Pilot, pilot},
-    uploads,
+    uploads::{self, Limits},
     views::Layout,
 };
 use corten::{
@@ -48,9 +48,6 @@ pub struct Summary {
     run: Option<String>,
     source: Option<String>,
     as_of: Option<String>,
-    source_kind: Option<String>,
-    imported_at: Option<String>,
-    pending_edits: Option<u64>,
     staged: Option<u64>,
     expected: Option<u64>,
     next_part: Option<u64>,
@@ -69,7 +66,6 @@ struct History {
 #[serde(rename_all = "camelCase")]
 struct Comparison {
     units: Units,
-    sold_out_unlinked: Option<SoldOutUnlinked>,
     difference_count: u64,
     differences: Vec<Difference>,
     groups: Vec<Group>,
@@ -81,14 +77,7 @@ struct Comparison {
     previous_group: Option<u32>,
 }
 #[derive(Deserialize)]
-struct SoldOutUnlinked {
-    count: u64,
-    examples: Vec<String>,
-}
-#[derive(Deserialize)]
 struct Units {
-    #[serde(default)]
-    unresolved: u64,
     #[serde(rename = "agreeingUnits")]
     agreeing_units: u64,
     expected: u64,
@@ -164,11 +153,6 @@ struct Problem {
 }
 fn problem(t: Pilot, detail: Problem) -> String {
     let fix = match detail.reason.as_str() {
-        "portal-header" => t.ledger_portal_header(),
-        "portal-empty" => t.ledger_portal_empty(),
-        "portal-row" => t.ledger_portal_row(),
-        "file-limit" => t.ledger_portal_limit(),
-        "ledger-limit" => t.ledger_ledger_limit(),
         "out-of-order" => return t.ledger_order_fix(detail.part.unwrap_or(1)).to_string(),
         "counts" => return t.ledger_counts_fix(detail.part.unwrap_or(1)).to_string(),
         "changed" => return t.ledger_changed_fix(&detail.records.unwrap_or_default().join(", ")).to_string(),
@@ -200,9 +184,7 @@ pub(crate) async fn upload(
     upload: corten::Upload<Raw>,
 ) -> HtmlResult {
     let f = UploadFields::FIELDS;
-    let posted = uploads::read(upload, crate::imports::LIMITS).await;
-    let too_large = matches!(&posted, Err(corten::UploadError::TooLarge { .. }))
-        || posted.as_ref().is_ok_and(|p| p.over == Some(uploads::Over::FileTooLarge));
+    let posted = uploads::read(upload, Limits { file: 1048576, files: 1, whole: 1100000 }).await;
     let file = posted.ok().and_then(|p| {
         let attempt = first(&p.fields, f.attempt.as_str());
         if p.over.is_some() || !valid_attempt(&attempt) {
@@ -211,7 +193,7 @@ pub(crate) async fn upload(
         p.files.into_iter().find(|file| file.field == f.file.as_str() && !file.bytes.is_empty()).map(|file| (attempt, file.bytes))
     });
     let t: Pilot = req.t();
-    let mut outcome = Err(if too_large { t.ledger_upload_limit() } else { t.ledger_invalid() }.to_owned());
+    let mut outcome = Err(t.ledger_invalid().to_owned());
     let mut place = Place::default();
     if let Some((attempt, bytes)) = file {
         let caller = config.platform.caller(&headers, config.proto, None);
@@ -230,8 +212,7 @@ pub(crate) async fn upload(
                 }
                 Err(error) => return read_failed(&req, Some(&viewer), error.into(), None),
             },
-            Ok(r) if r.status() == StatusCode::PAYLOAD_TOO_LARGE => outcome = Err(t.ledger_upload_limit().to_owned()),
-            Ok(r) if matches!(r.status().as_u16(), 400 | 409 | 415) => {
+            Ok(r) if matches!(r.status().as_u16(), 400 | 409 | 413 | 415) => {
                 if let Ok(refusal) = r.json::<Refusal>().await {
                     outcome = Err(problem(t, refusal.error));
                 }
@@ -329,21 +310,18 @@ pub struct LedgerId;
 #[component(css)]
 pub fn LedgerPage<'a>(t: Pilot, page: &'a Summary, notice: Option<Result<&'static str, String>>, can_upload: bool) -> impl Patch {
     let f = UploadFields::FIELDS;
-    let portal = page.source_kind.as_deref() == Some("tcgplayer-file");
-    let expected_label = if portal { t.ledger_portal_expected() } else { t.ledger_expected() };
     html! {
         <section id={LedgerId} class={Page}>
             <a href={url::Imports::default()}>{t.ledger_back()}</a>
             <h1>{t.ledger_title()}</h1>
             if let Some(Err(message)) = &notice { <strong role="alert">{message}</strong> }
-            if let Some(Ok(message)) = &notice { <p role="status">{if portal {t.ledger_portal_success()}else{*message}}</p> }
+            if let Some(Ok(message)) = &notice { <p role="status">{message}</p> }
             <div class={Panel}>
                 <div class={Heading}>
                     <h2>
                         match page.status.as_str() {
                             "review" => { {t.ledger_review()} }
                             "matched" => { {t.ledger_matched()} }
-                            "file-compared" => { {t.ledger_portal_done()} }
                             "no-baseline" => { {t.ledger_missing()} }
                             "partial" => {
                                 {t.ledger_parts(pilot::LedgerParts{part:page.next_part.unwrap_or(0),parts:page.parts.unwrap_or(0)})}
@@ -353,18 +331,16 @@ pub fn LedgerPage<'a>(t: Pilot, page: &'a Summary, notice: Option<Result<&'stati
                     </h2>
                     if page.comparison.is_some() { <a href={at(page,0,0)}>{t.ledger_recheck()}</a> }
                 </div>
-                if let Some(time)=page.imported_at.as_deref().and_then(parse_timestamp) {
-                    <p class={Muted}>{t.ledger_portal_date()} " " {t.date(time,DateStyle::Medium)}</p>
-                } else if let (Some(source), Some(time)) = (&page.source, page.as_of.as_deref().and_then(parse_timestamp)) {
+                if let (Some(source), Some(time)) = (&page.source, page.as_of.as_deref().and_then(parse_timestamp)) {
                     <p class={Muted}>{source} " · " {t.ledger_exported()} " " {t.date(time, DateStyle::Medium)}</p>
                 }
-                if let (Some(saved),Some(expected))=(page.staged.filter(|_| !portal),page.expected) {
+                if let (Some(saved),Some(expected))=(page.staged,page.expected) {
                     <p>{t.ledger_saved(pilot::LedgerSaved{saved:t.number(saved),expected:t.number(expected)})}</p>
                 }
                 if let Some(c) = &page.comparison {
                     <dl class={Metrics}>
                         <div>
-                            <dt>{expected_label}</dt>
+                            <dt>{t.ledger_expected()}</dt>
                             <dd>{t.number(c.units.expected)}</dd>
                         </div>
                         <div>
@@ -383,13 +359,6 @@ pub fn LedgerPage<'a>(t: Pilot, page: &'a Summary, notice: Option<Result<&'stati
                         </div>
                     </dl>
                 }
-                if portal {
-                    <p>{t.ledger_portal_scope()}</p>
-                    if let Some(count)=page.comparison.as_ref().map(|c|c.units.unresolved).filter(|n| *n>0) {
-                        <p>{t.ledger_portal_unmatched(t.number(count))}</p>
-                    }
-                    if let Some(count)=page.pending_edits.filter(|n| *n>0) { <p>{t.ledger_portal_pending(t.number(count))}</p> }
-                }
                 <p>{t.ledger_warning()}</p>
                 if let Some(count) = page.excluded_units.filter(|n| *n > 0) {
                     <p class={Muted}>{t.ledger_excluded(t.number(count))}</p>
@@ -405,18 +374,12 @@ pub fn LedgerPage<'a>(t: Pilot, page: &'a Summary, notice: Option<Result<&'stati
                             <p>{row.sku.as_deref().unwrap_or(t.ledger_unlinked())}</p>
                             if let Some(printing) = &row.printing { <p class={Muted}>{printing}</p> }
                             <p class={Muted}>{variant(t,row)}</p>
-                            <p class={Muted}>{if portal {t.ledger_portal_locations()}else{&row.location}}</p>
+                            <p class={Muted}>{&row.location}</p>
                         </div>
                         <div class={Action}>
-                            <strong>
-                                {match (portal,row.reason.as_str()) {
-                                    (true,"duplicate")=>t.ledger_portal_duplicate(),
-                                    (true,"unresolved")=>t.ledger_portal_unlinked(),
-                                    _=>label(t,&row.reason),
-                                }}
-                            </strong>
+                            <strong>{label(t,&row.reason)}</strong>
                             if row.reason=="duplicate" {
-                                <p>{if portal {t.ledger_portal_fix()}else{t.ledger_deduplicate()}}</p>
+                                <p>{t.ledger_deduplicate()}</p>
                             } else if let Some(id) = &row.item {
                                 <p>
                                     <a href={url::StockItem{id,place:Default::default(),check:Default::default()}}>
@@ -428,7 +391,7 @@ pub fn LedgerPage<'a>(t: Pilot, page: &'a Summary, notice: Option<Result<&'stati
                             }
                         </div>
                         <div>
-                            <p class={Muted}>{expected_label}</p>
+                            <p class={Muted}>{t.ledger_expected()}</p>
                             {row.expected.map_or_else(||t.ledger_unknown().to_owned(),|n|t.number(n).to_string())}
                         </div>
                         <div>
@@ -441,26 +404,19 @@ pub fn LedgerPage<'a>(t: Pilot, page: &'a Summary, notice: Option<Result<&'stati
                         </div>
                     </article>
                 }
-                if let Some(group) = c.sold_out_unlinked.as_ref().filter(|g|g.count>0) {
-                    <details class={Panel}>
-                        <summary>{t.ledger_unlinked_sold(t.number(group.count))}</summary>
-                        <p>{t.ledger_unlinked_note()}</p>
-                        <p>{t.ledger_unlinked_examples(&group.examples.join(", "))}</p>
-                    </details>
-                }
                 <details class={Panel} open={c.group_offset>0}>
-                    <summary>{if portal {t.ledger_portal_totals()}else{t.ledger_totals()}}</summary>
+                    <summary>{t.ledger_totals()}</summary>
                     for g in &c.groups {
                         <div class={GroupRow}>
                             <span>
-                                if g.game.is_empty() && g.form.is_empty() && g.currency.is_empty() {
+                                if g.game.is_empty() {
                                     {t.ledger_unclassified()}
                                 } else {
-                                    {[&g.game,&g.form,&g.language,&g.currency].into_iter().map(String::as_str).filter(|v|!v.is_empty()).collect::<Vec<_>>().join(" · ")}
+                                    {&g.game} " · " {&g.form} " · " {&g.language} " · " {&g.currency}
                                 }
-                                if !portal { " · " {&g.location} }
+                                " · " {&g.location}
                             </span>
-                            <span>{expected_label} ": " {t.number(g.expected)}</span>
+                            <span>{t.ledger_expected()} ": " {t.number(g.expected)}</span>
                             <span>{t.ledger_available()} ": " {t.number(g.available)}</span>
                         </div>
                     }
@@ -477,8 +433,8 @@ pub fn LedgerPage<'a>(t: Pilot, page: &'a Summary, notice: Option<Result<&'stati
                 </nav>
                 <details class={Panel}>
                     <summary>{t.ledger_scope()}</summary>
-                    <p>{if portal {t.ledger_portal_basis()}else{t.ledger_basis()}}</p>
-                    if let Some(h) = page.history.as_ref().filter(|_| !portal) {
+                    <p>{t.ledger_basis()}</p>
+                    if let Some(h) = &page.history {
                         <p>
                             {t.ledger_history(pilot::LedgerHistory{orders:t.number(h.orders),receipts:t.number(h.receipts),pending:t.number(h.pending)})}
                         </p>
@@ -497,10 +453,9 @@ pub fn LedgerPage<'a>(t: Pilot, page: &'a Summary, notice: Option<Result<&'stati
                     >
                         {SubmitKey::field(f.attempt)}
                         <p>{t.ledger_instructions()}</p>
+                        <a href={url::LedgerTemplate}>{t.ledger_template()}</a>
                         <details>
                             <summary>{t.ledger_format()}</summary>
-                            <a href={url::LedgerTemplate}>{t.ledger_template()}</a>
-                            <p>{t.ledger_ledger_limit()}</p>
                             <p>{t.ledger_explain()}</p>
                             <p>{t.ledger_kinds()}</p>
                         </details>

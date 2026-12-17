@@ -80,7 +80,6 @@ pub fn InventoryPage<'a>(
                 <p class={Muted}>{t.list_manage_private_seller_stock_availability_and()}</p>
             </div>
             <a class={(Button, Secondary)} href={url::Locations::default()}>{t.list_manage_locations()}</a>
-            <a class={(Button, Secondary)} href={url::SkuReview::default()}>{p.sku_review_title()}</a>
         </header>
         <super::Recovery t={m} viewer={viewer} status={&screen.status} check={&again.check} again={&again.href()} list={&list} />
         if let Some(message) = &screen.load_error {

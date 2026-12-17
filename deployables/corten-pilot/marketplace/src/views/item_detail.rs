@@ -6,7 +6,6 @@
 //! keep-place navigation keeps the reader on those controls while reading the new selection.
 use corten::prelude::*;
 use corten::script::ElementId;
-use platform::ui::motion::{Effect, Motion, gesture};
 use platform::{
     chart::{self, Chart, TimeSeries},
     numeric_value::MoneyDisplay,
@@ -54,9 +53,6 @@ struct ItemChoiceId;
 
 #[derive(Id)]
 struct MarketBookId;
-
-#[derive(Id)]
-struct SelectedEvidenceId;
 
 #[derive(Id)]
 struct ItemChoiceBookId(&'static str);
@@ -393,7 +389,6 @@ pub fn ItemDetail<'a>(
     let category = item.categories.first();
     let image = item_image(item);
     let shots = item_shots(t, item);
-    let p = Pilot::default();
     let fallback_alt = item.image_fallback.as_ref().map_or(t.page_default_product_image(), |f| f.alt.as_str());
     let alt = if item.product_asset_sets.is_empty() && item.image_urls.is_empty() {
         fallback_alt.to_owned()
@@ -411,21 +406,16 @@ pub fn ItemDetail<'a>(
                 <li aria-current="page">{&item.title}</li>
             </ol>
         </nav>
-        <div class={(Detail, Motion { effect: Effect::Controls })}>
-            <header class={Summary}>
-                <div class={Identity}>
-                    if let Some(blueprint) = &item.blueprint {
-                        <p class={Eyebrow}>{&blueprint.name}</p>
-                    }
-                    <h1 class={Title}>{&item.title}</h1>
-                    if let Some(subtitle) = &item.subtitle {
-                        <p class={Subtitle}>{subtitle}</p>
-                    }
-                </div>
-                if screen.product_id.is_some() {
-                    <SaveToList t={t} screen={screen} address={address} slug={slug} notice={notice} />
+        <div class={Detail}>
+            <div class={Summary}>
+                if let Some(blueprint) = &item.blueprint {
+                    <p class={Eyebrow}>{&blueprint.name}</p>
                 }
-            </header>
+                <h1 class={Title}>{&item.title}</h1>
+                if let Some(subtitle) = &item.subtitle {
+                    <p class={Subtitle}>{subtitle}</p>
+                }
+            </div>
             <div class={Media}>
                 if shots.len() > 1 {
                     <Gallery shots={&shots} />
@@ -450,9 +440,6 @@ pub fn ItemDetail<'a>(
                         }
                     }
                 }
-                if !shots.is_empty() || image.is_some() {
-                    <p class={CatalogLabel}>{p.evidence_catalog()}</p>
-                }
             </div>
             <div class={MarketCol}>
                 if screen.stale_listing {
@@ -462,6 +449,9 @@ pub fn ItemDetail<'a>(
                     />
                 } else if screen.stale_offer {
                     <Stale title={t.page_selected_offer_unavailable()} text={t.page_selected_offer_unavailable_description()} />
+                }
+                if screen.product_id.is_some() {
+                    <SaveToList t={t} screen={screen} address={address} slug={slug} notice={notice} />
                 }
                 <Intent t={t} screen={screen} address={address} slug={slug} />
                 <Selector t={t} screen={screen} address={address} slug={slug} />
@@ -482,35 +472,12 @@ pub fn ItemDetail<'a>(
 }
 
 /// The parts of the page `<corten-live>` draws again on a change to the item: the market
-/// summary, selected seller evidence, market book and mobile dock. Don't replace purchase drafts.
-pub fn item_live_parts(t: ItemMsg, screen: &ItemScreen, address: &Address, slug: &str) -> (String, String) {
-    let gallery = html! {
-        if address.market == Market::Buy && address.listing.is_some() {
-            <SelectedEvidence screen={screen} address={address} slug={slug} />
-        }
-    }
-    .to_html();
-    let controls = html! {
+/// summary, the market book and the mobile dock, each by its id.
+pub fn item_live_parts<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: &'a str) -> impl Render + 'a {
+    html! {
         <MarketSummary t={t} screen={screen} />
         <MarketBook t={t} screen={screen} address={address} slug={slug} />
         <Dock t={t} screen={screen} address={address} slug={slug} />
-    }
-    .to_html();
-    (gallery, controls)
-}
-
-#[component(css = ItemDetail)]
-fn SelectedEvidence<'a>(screen: &'a ItemScreen, address: &'a Address, slug: &'a str) -> impl Render {
-    let refresh = url::Item { slug, state: address.clone(), after: Default::default() }.href();
-    let selected = screen
-        .selected_listing()
-        .filter(|l| screen.listing_explicit && screen.product_id.as_deref() == Some(l.product_id.as_str()));
-    html! {
-        <div id={SelectedEvidenceId}>
-            if let Some(l) = selected {
-                <super::listing_evidence::ListingEvidence p={Pilot::default()} listing={l} refresh={&refresh} />
-            }
-        </div>
     }
 }
 
@@ -540,31 +507,15 @@ fn Dock<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: &'a 
     let price = price.unwrap_or_else(|| MoneyDisplay::Fallback(t.view_market_price_unavailable().to_owned()));
     html! {
         <div class={Dock} id="item-dock">
-            <nav class={(DockBar, Motion { effect: Effect::Controls })} aria-label={t.page_choose_market_intent()}>
+            <nav class={DockBar} aria-label={t.page_choose_market_intent()}>
                 if screen.product_id.is_some() {
                     <p class={DockPrice}>{&price}</p>
                     <div class={DockActions}>
-                        <a
-                            class={(Button, (screen.market == Market::Buy).then_some(Primary))}
-                            href={&to_rail(Market::Buy)}
-                            on:click={track(Market::Buy)}
-                        >
+                        <a class={(Button, Primary)} href={&to_rail(Market::Buy)} on:click={track(Market::Buy)}>
                             {t.page_buy_2()}
                         </a>
-                        <a
-                            class={(Button, (screen.market == Market::Sell).then_some(Primary))}
-                            href={&to_rail(Market::Sell)}
-                            on:click={track(Market::Sell)}
-                        >
-                            {t.route_sell_2()}
-                        </a>
-                        <a
-                            class={(Button, (screen.market == Market::Watch).then_some(Primary))}
-                            href={&to_rail(Market::Watch)}
-                            on:click={track(Market::Watch)}
-                        >
-                            {t.route_watch()}
-                        </a>
+                        <a class={Button} href={&to_rail(Market::Sell)} on:click={track(Market::Sell)}>{t.route_sell_2()}</a>
+                        <a class={Button} href={&to_rail(Market::Watch)} on:click={track(Market::Watch)}>{t.route_watch()}</a>
                     </div>
                 } else {
                     <a class={(Button, Primary, Wide)} href={SelectOptionsId.fragment()}>{t.page_select_options()}</a>
@@ -582,7 +533,7 @@ fn Dock<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: &'a 
 #[component(css = ItemDetail)]
 fn Gallery<'a>(shots: &'a [Shot]) -> impl Render {
     html! {
-        <div class={(Gallery, Motion { effect: Effect::Gallery })} on:connect={gesture::photos(target, signal)}>
+        <div class={Gallery}>
             for (i, shot) in shots.iter().enumerate() {
                 <label class={Thumb}>
                     <input
@@ -596,7 +547,6 @@ fn Gallery<'a>(shots: &'a [Shot]) -> impl Render {
                 </label>
                 <img
                     class={Shot}
-                    draggable="false"
                     src={&shot.image.src}
                     srcset={shot.image.srcset.as_deref()}
                     sizes={shot.image.srcset.as_ref().map(|_| "(min-width: 768px) 308px, min(100vw, 276px)")}
@@ -1326,9 +1276,6 @@ fn Rail<'a>(
     let sell = screen.market == Market::Sell;
     let watch = screen.market == Market::Watch;
     let listing = (screen.market == Market::Buy).then(|| screen.selected_listing()).flatten();
-    let inspect = listing.filter(|_| address.listing.is_none()).map(|l| {
-        format!("{}#rail-title", url::Item { slug, state: address.with_listing(&l.listing_id), after: Default::default() }.href())
-    });
     let offer = sell.then(|| screen.selected_offer()).flatten();
     let title = match (listing, offer) {
         _ if watch => t.route_watch(),
@@ -1385,9 +1332,6 @@ fn Rail<'a>(
                     {t.page_listing_available_count(available(l))}
                 </p>
                 <SellerBadges t={t} listing={l} />
-                if let Some(href) = &inspect {
-                    <a class={Inspect} href={href}>{p.evidence_inspect()}</a>
-                }
             } else if let Some(o) = offer {
                 <p class={Price}>{&offer_price(t, o)}</p>
                 <p class={Muted}>
@@ -1407,9 +1351,6 @@ fn Rail<'a>(
                         </span>
                     </p>
                 }
-            }
-            if buying && address.listing.is_some() {
-                <SelectedEvidence screen={screen} address={address} slug={slug} />
             }
             if let Some(BuyNotice::Added(to)) = notice {
                 // The add is a form the browser posts, so this page is a full load and its nav has the count.

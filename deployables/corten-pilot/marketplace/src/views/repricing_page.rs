@@ -103,50 +103,6 @@ fn shipping_benefit(t: RepricingMsg, trace: &RepricingTrace, currency: Option<&s
     })
 }
 
-/// What sold after a listing's last price change near a shipping threshold: the decision, unless the
-/// gain line (in `gain_currency`) describes that same snapped price, and the units sold at that price
-/// since (observed, not attributed). Amounts are in the currency the price was applied in, never the
-/// policy's current rule's, which may since have changed currency or gone. A change recorded without
-/// its currency names the decision without amounts and no sales, rather than guess a currency.
-fn shipping_outcome(t: RepricingMsg, row: &RepricingActivityRow, gain_currency: Option<&str>) -> Option<String> {
-    let sales = row.shipping_threshold_sales.as_ref()?;
-    let currency = sales.currency_code.as_deref().map(str::trim).filter(|c| Currency::parse(c).is_some());
-    let gain_names_it = row.trace.shipping_benefit.as_ref().is_some_and(|benefit| {
-        sales.decision == "snapped"
-            && currency.zip(gain_currency).is_some_and(|(sold, gain)| sold.eq_ignore_ascii_case(gain.trim()))
-            && sales.threshold_amount.as_deref() == Some(benefit.threshold.as_str())
-            && row.trace.target_price_amount.as_deref() == Some(sales.price_amount.as_str())
-    });
-    let decision = match (sales.decision.as_str(), &sales.threshold_amount, currency) {
-        _ if gain_names_it => None,
-        ("snapped", Some(threshold), Some(currency)) => {
-            Some(t.activity_shipping_after_snapped(&money(t, threshold, Some(currency))).to_string())
-        }
-        ("snapped", _, _) => Some(t.activity_shipping_after_snapped_unpriced().to_string()),
-        ("kept", _, _) => Some(t.activity_shipping_after_kept().to_string()),
-        ("floor", _, _) => Some(t.activity_shipping_after_floor().to_string()),
-        _ => None,
-    };
-    let sold = currency.zip(sales.units).map(|(currency, units)| {
-        let price = money(t, &sales.price_amount, Some(currency));
-        let date = parse_timestamp(&sales.applied_at)
-            .map_or_else(|| sales.applied_at.clone(), |at| t.date(at, DateStyle::Medium).to_string());
-        if units > 0 {
-            t.activity_shipping_sold(crate::text::repricing_msg::ActivityShippingSold {
-                count: &count(t, units),
-                price: &price,
-                date: &date,
-            })
-            .to_string()
-        } else {
-            t.activity_shipping_unsold(crate::text::repricing_msg::ActivityShippingUnsold { price: &price, date: &date })
-                .to_string()
-        }
-    });
-    let line = [decision, sold].into_iter().flatten().collect::<Vec<_>>().join(" ");
-    (!line.is_empty()).then_some(line)
-}
-
 /// A policy's status badge: an active policy reads Paused by halt while the halt is engaged
 /// (`repricingStatusBadge`).
 fn status(t: RepricingMsg, status: &str, halted: bool) -> (&'static str, &'static str) {
@@ -1432,15 +1388,7 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, screen: &'a PolicyScre
                 })
                 .to_string(),
             None if active.multiple => status.to_owned(),
-            None => match active.suggested_threshold.as_deref() {
-                Some(amount) => t
-                    .detail_shipping_suggested(crate::text::repricing_msg::DetailShippingSuggested {
-                        status: t.detail_shipping_off(),
-                        threshold: &money(t, amount, Some(&active.currency_code)),
-                    })
-                    .to_string(),
-                None => t.detail_shipping_none().to_owned(),
-            },
+            None => t.detail_shipping_none().to_owned(),
         };
         let draft = screen.shipping_refusal.as_ref().filter(|(terms, _)| terms.rule_index == index);
         Some((summary, draft.map_or(active, |(terms, _)| terms), draft.map(|(_, reason)| reason)))
@@ -1552,52 +1500,6 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, screen: &'a PolicyScre
                             <details class={Shipping} open={error.is_some()}>
                                 <summary>{t.detail_shipping_title(&summary)}</summary>
                                 <p class={Muted}>{t.detail_shipping_hint()}</p>
-                                if !terms.multiple {
-                                    if let (Some(threshold), Some(below), Some(above)) = (&terms.suggested_threshold, &terms.suggested_below, &terms.suggested_above) {
-                                        <p class={Strong}>
-                                            {t.detail_shipping_suggestion(crate::text::repricing_msg::DetailShippingSuggestion {
-                                                threshold: &money(t,threshold,Some(&terms.currency_code)),
-                                                below: &money(t,below,Some(&terms.currency_code)),
-                                                above: &money(t,above,Some(&terms.currency_code)),
-                                            })}
-                                        </p>
-                                    }
-                                    if let (Some(needed), Some(minimum), Some(maximum)) = (terms.nearby_sales_needed, &terms.nearby_minimum, &terms.nearby_maximum) {
-                                        <p class={Strong}>
-                                            {t.detail_shipping_nearby(crate::text::repricing_msg::DetailShippingNearby {
-                                                count: needed,
-                                                minimum: &money(t,minimum,Some(&terms.currency_code)),
-                                                maximum: &money(t,maximum,Some(&terms.currency_code)),
-                                            })}
-                                        </p>
-                                    } else if let Some(source) = terms.cost_source.as_deref() {
-                                        <p class={Strong}>
-                                            {match source {
-                                                "orders" => t.detail_shipping_orders(),
-                                                "waiting" => t.detail_shipping_waiting(),
-                                                _ => t.detail_shipping_manual(),
-                                            }}
-                                        </p>
-                                    }
-                                    if terms.evidence_unavailable == Some(true) {
-                                        <p class={Hint}>{t.detail_shipping_unavailable()}</p>
-                                    }
-                                    if let (Some(observed), Some(total)) = (terms.observed_orders, terms.eligible_orders) {
-                                        <p class={Hint}>
-                                            {t.detail_shipping_coverage(crate::text::repricing_msg::DetailShippingCoverage {
-                                                observed: &count(t, observed), total: &count(t, total),
-                                            })}
-                                        </p>
-                                    }
-                                    if let (Some(below), Some(above)) = (&terms.observed_below, &terms.observed_above) {
-                                        <p class={Hint}>
-                                            {t.detail_shipping_estimates(crate::text::repricing_msg::DetailShippingEstimates {
-                                                below: &money(t,below,Some(&terms.currency_code)),
-                                                above: &money(t,above,Some(&terms.currency_code)),
-                                            })}
-                                        </p>
-                                    }
-                                }
                                 if screen.manage && deletable {
                                     <form class={Tight} method="post" action={&here} data-patch>
                                         {SubmitKey::field(f.attempt)}
@@ -1624,7 +1526,7 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, screen: &'a PolicyScre
                                                         min="0.02"
                                                         step="0.01"
                                                         inputmode="decimal"
-                                                        value={terms.threshold.as_deref().filter(|v| !v.is_empty()).or(terms.suggested_threshold.as_deref()).unwrap_or_default()}
+                                                        value={terms.threshold.as_deref().unwrap_or_default()}
                                                         required
                                                     >
                                                 </label>
@@ -1637,7 +1539,7 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, screen: &'a PolicyScre
                                                         step="0.01"
                                                         inputmode="decimal"
                                                         value={terms.cost_below.as_deref().unwrap_or_default()}
-                                                        placeholder={terms.observed_below.as_deref().unwrap_or_default()}
+                                                        required
                                                     >
                                                 </label>
                                                 <label class={Field}>
@@ -1649,7 +1551,7 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, screen: &'a PolicyScre
                                                         step="0.01"
                                                         inputmode="decimal"
                                                         value={terms.cost_above.as_deref().unwrap_or_default()}
-                                                        placeholder={terms.observed_above.as_deref().unwrap_or_default()}
+                                                        required
                                                     >
                                                 </label>
                                             </div>
@@ -1780,9 +1682,6 @@ fn ActivityPart<'a>(t: RepricingMsg, screen: &'a PolicyScreen) -> impl Render {
                                     {price(t, &row.trace, currency(row.trace.rule_index))}
                                     if let Some(reason) = shipping_benefit(t, &row.trace, currency(row.trace.rule_index)) {
                                         <span class={Hint}>{reason}</span>
-                                    }
-                                    if let Some(outcome) = shipping_outcome(t, row, currency(row.trace.rule_index)) {
-                                        <span class={Hint} data-shipping-outcome="true">{outcome}</span>
                                     }
                                 </td>
                                 <td data-label={t.activity_column_clamps()}>{clamps(t, &row.trace)}</td>

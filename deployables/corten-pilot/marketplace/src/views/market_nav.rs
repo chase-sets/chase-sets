@@ -13,8 +13,6 @@ use corten::{Local, NavLink, NavLinks, NavTo, prelude::*};
 use platform::{
     brand_mark::BrandMark,
     glyphs,
-    ui::appearance::{AppearanceMsg, AppearanceSheet, AppearanceSheetId},
-    ui::motion::{Effect, Motion},
     ui::{icon::Icon as KitIcon, input::Input},
 };
 
@@ -72,8 +70,6 @@ pub fn MarketNav<'a>(p: Pilot, req: &'a Req, viewer: Option<&'a Viewer>) -> impl
     // The cart last, as `TopNav` orders its utility entries.
     ends.sort_by_key(|(item, _)| item.key == "cart");
     let menu = auth::account_menu(viewer);
-    let member = viewer.filter(|v| !v.guest());
-    let appearance: AppearanceMsg = req.t();
     let t: SearchMsg = req.t();
     html! {
         // The top bar's sections and its utility entries are one nav, as marketplace marks them.
@@ -120,7 +116,7 @@ pub fn MarketNav<'a>(p: Pilot, req: &'a Req, viewer: Option<&'a Viewer>) -> impl
                             <button type="submit" class={Item}>{p.shell_exit_guest_checkout()}</button>
                         </form>
                     }
-                    if member.is_some() || !menu.is_empty() {
+                    if !menu.is_empty() {
                         <details class={Account}>
                             <summary class={Item} aria-label={p.shell_account_menu()}>
                                 <Glyph name={Some("user")} />
@@ -136,18 +132,6 @@ pub fn MarketNav<'a>(p: Pilot, req: &'a Req, viewer: Option<&'a Viewer>) -> impl
                                             </a>
                                         </li>
                                     }
-                                }
-                                if member.is_some() {
-                                    <li>
-                                        <button
-                                            type="button"
-                                            class={(Item, Plain)}
-                                            command="show-modal"
-                                            commandfor={AppearanceSheetId}
-                                        >
-                                            {appearance.title()}
-                                        </button>
-                                    </li>
                                 }
                                 <li>
                                     <form method="post" action={url::sign_out::SignOut}>
@@ -172,16 +156,6 @@ pub fn MarketNav<'a>(p: Pilot, req: &'a Req, viewer: Option<&'a Viewer>) -> impl
                 </div>
             </div>
         </nav>
-        if let Some(account) = member {
-            <AppearanceSheet
-                t={appearance}
-                req={req}
-                action={url::appearance::Appearance}
-                home={url::home::Home::default()}
-                owner={&account.actor.user_id}
-                current={account.presentation}
-            />
-        }
     }
 }
 
@@ -230,7 +204,7 @@ fn HeaderSearch(t: SearchMsg) -> impl Render {
                     </button>
                 </form>
             </div>
-            <Suggestions t={t} list={HeaderSearchListId} />
+            <ul class={Choices} id={HeaderSearchListId} role="listbox" aria-label={t.header_label()} hidden></ul>
         </div>
     }
 }
@@ -239,98 +213,15 @@ fn HeaderSearch(t: SearchMsg) -> impl Render {
 #[derive(Id)]
 pub struct HeaderSearchListId;
 
-#[derive(Id)]
-pub(super) struct CatalogSearchListId;
-
-#[component(css = MarketNav)]
-pub(super) fn Suggestions<I: Id>(t: SearchMsg, list: I) -> impl Render {
-    html! {
-        <ul
-            class={(Choices, Motion { effect: Effect::Pop })}
-            id={list}
-            role="listbox"
-            aria-label={t.header_label()}
-            hidden
-        ></ul>
-    }
-}
-
-/// The phone's seller shortcuts are a subset of the same authorized contributions as
-/// the desktop workspace. Being a seller never changes the bar on a buying page.
-fn seller_tabs(req: &Req, viewer: Option<&Viewer>) -> HashMap<String, &'static NavItem> {
-    let Some(account) = viewer.filter(|v| !v.guest()) else { return HashMap::new() };
-    let mut selling = false;
-    let mut links = HashMap::new();
-    for (item, children) in auth::top_nav(Some(account)) {
-        let workspace = item.key == "selling-workspace";
-        for entry in std::iter::once(item).chain(children) {
-            let Some(to) = own(req, entry) else { continue };
-            if workspace || matches!(entry.key.as_str(), "seller-desk" | "channels-publication" | "repricing" | "money") {
-                selling |= req.is_current(&to, true);
-            }
-            if matches!(entry.key.as_str(), "sale-shipments" | "inventory" | "listings" | "sales" | "search") {
-                links.insert(to.to_string(), entry);
-            }
-        }
-    }
-    if !selling || !links.values().any(|item| item.key != "search") {
-        links.clear();
-    }
-    links
-}
-
-#[component(css = MarketNav)]
-pub fn SellerShortcuts<'a>(p: Pilot, req: &'a Req, viewer: Option<&'a Viewer>) -> impl Render {
-    let links = seller_tabs(req, viewer);
-    let shipping = url::SaleShipments::default();
-    let in_shipping = req.is_current(&shipping, true);
-    html! {
-        if !links.is_empty() {
-            <nav class={(Phone, SellerTabs, Motion { effect: Effect::Controls })} aria-label={p.shell_navigation()}>
-                <ul class={Slots}>
-                    <SellerTab req={req} links={&links} to={shipping} section={true} />
-                    <SellerTab req={req} links={&links} to={url::Inventory::default()} section={true} />
-                    <SellerTab req={req} links={&links} to={url::SellerListings::default()} section={true} />
-                    <SellerTab req={req} links={&links} to={url::Sales::default()} section={!in_shipping} />
-                    <SellerTab req={req} links={&links} to={url::Search::default()} section={false} />
-                </ul>
-            </nav>
-        }
-    }
-}
-
-/// The exact destination is a current page; a parent like Inventory on Imports
-/// only locates the reader in a section. Shipping takes precedence over Sales.
-#[component(css = MarketNav)]
-fn SellerTab<'a, R: corten::Route>(
-    req: &'a Req,
-    links: &'a HashMap<String, &'static NavItem>,
-    to: R,
-    section: bool,
-) -> impl Render {
-    let parent = section && req.is_current(&to, true) && !req.is_current(&to, false);
-    html! {
-        if let Some(item) = links.get(&to.href()) {
-            <li class={Slot} aria-current={parent.then_some("location")}>
-                <a class={Tab} {..req.nav(&to)}>
-                    <span class={Mark}>
-                        <Glyph name={if item.key == "inventory" { Some("grid") } else { item.icon.as_deref() }} />
-                    </span>
-                    <span class={Label}>{&item.label}</span>
-                </a>
-            </li>
-        }
-    }
-}
-
-/// The buyer's phone links, including the layout's Buy Cart read.
+/// The phone's bottom bar of marketplace-web's shell (`BottomNav`), after `<main>`: below 48rem,
+/// up to five entries, its groups opening upward. From 48rem the top bar has every entry.
 #[component(css = MarketNav)]
 pub fn MarketPhoneNav<'a>(p: Pilot, req: &'a Req, viewer: Option<&'a Viewer>) -> impl Render {
     let bottom = auth::bottom_nav(viewer);
     html! {
         let bottom_marks = marks(req, &bottom);
         let phone: HashMap<&str, NavLink<'_>> = bottom_marks.links().map(|(link, key)| (*key, link)).collect();
-        <nav class={(Phone, Motion { effect: Effect::Controls })} aria-label={p.shell_navigation()}>
+        <nav class={Phone} aria-label={p.shell_navigation()}>
             <ul class={Slots}>
                 for (item, children) in &bottom {
                     <li class={Slot} data-hide-empty={hides(viewer, item)}>
@@ -348,7 +239,7 @@ pub fn MarketPhoneNav<'a>(p: Pilot, req: &'a Req, viewer: Option<&'a Viewer>) ->
                                     <span class={Mark}><Glyph name={item.icon.as_deref()} /></span>
                                     <span class={Label}>{&item.label}</span>
                                 </summary>
-                                <ul class={(Menu, Up, Motion { effect: Effect::Pop })}>
+                                <ul class={(Menu, Up)}>
                                     for child in children {
                                         <li>
                                             <Entry class={Item} link={phone.get(child.key.as_str())} item={child}>

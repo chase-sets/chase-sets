@@ -31,7 +31,6 @@ use platform::{
 use serde::Serialize;
 
 use crate::chrome::CartCount;
-mod delivery;
 use crate::{
     api::{
         ApiError, Cart, CartCommand, CartLine, CartWrite, Checkout as _, Decisions, LinePresentation, OptimizationDecision,
@@ -43,8 +42,6 @@ use crate::{
     text::{CartMsg, Pilot},
     views::{self, Layout},
 };
-pub(crate) use delivery::delivered;
-pub use delivery::{Comparison, Delivery};
 
 /// The quantity a line takes: a whole number from 1, up to the cart read model's `integer` column.
 pub const QUANTITY: Bounds<u32> = Bounds::new(1, i32::MAX as u32);
@@ -237,8 +234,6 @@ impl AttemptNotice {
 /// The screen's view model: what the page shows and what a data client gets.
 #[derive(Serialize, ToJson)]
 pub struct CartScreen {
-    #[serde(skip)]
-    pub delivery: Delivery,
     /// The cart's lines, those for the same product and fulfillment as one, newest first.
     pub lines: Vec<Line>,
     pub readiness: Option<Readiness>,
@@ -277,17 +272,17 @@ impl CartScreen {
                 Line { line, line_ids, listing_id, reason, fulfillment_available, price }
             })
             .collect();
-        CartScreen { delivery: Delivery::Plain, lines, readiness, pending: false, adding: false, missing: false }
+        CartScreen { lines, readiness, pending: false, adding: false, missing: false }
     }
 
     /// The cart while its read catches up to a write.
     pub fn pending() -> Self {
-        CartScreen { delivery: Delivery::Plain, lines: Vec::new(), readiness: None, pending: true, adding: false, missing: false }
+        CartScreen { lines: Vec::new(), readiness: None, pending: true, adding: false, missing: false }
     }
 
     /// The cart when its read failed after an add whose receipt has expired: the add is missing.
     fn missing() -> Self {
-        CartScreen { delivery: Delivery::Plain, lines: Vec::new(), readiness: None, pending: false, adding: false, missing: true }
+        CartScreen { lines: Vec::new(), readiness: None, pending: false, adding: false, missing: true }
     }
 
     /// Every line's quantity, the cart's item count.
@@ -306,26 +301,20 @@ impl CartScreen {
         self.ready() && self.readiness.as_ref().is_some_and(|r| r.declined.optimization.available)
     }
 
-    pub fn offered_line(&self) -> Option<&Line> {
-        let proposed = self.readiness.as_ref()?.declined.optimization.proposed_line_id.as_ref()?;
-        self.lines.iter().find(|l| l.line_ids.contains(proposed))
-    }
-
     /// The listing the offer switches to, for its seller's name and reputation.
     pub fn offered(&self) -> Option<&SellerOption> {
         let optimization = &self.readiness.as_ref()?.declined.optimization;
-        let line = self.offered_line()?;
+        let line = self.lines.iter().find(|l| Some(&l.line.line_id) == optimization.proposed_line_id.as_ref())?;
         option(&line.line, optimization.proposed_listing_id.as_deref())
     }
 }
 
 /// What Check out and Use lower price post: the lower-price offer's decision as the snapshot the
 /// page drew was read with (`offer` `declined` or `accepted`, for `line` and `listing`), or
-/// none. Quoted carts also carry a snapshot guard, never an amount or an authorization.
+/// none. Checkout reads the cart's readiness again with it, so the page's snapshot is not sent.
 #[derive(Clone, Debug, Default, Fields)]
 #[serde(default)]
 pub struct CheckoutInput {
-    pub snapshot: Option<String>,
     pub offer: String,
     pub line: String,
     pub listing: String,
@@ -337,12 +326,9 @@ impl CheckoutInput {
         let optimization = &snapshot.optimization;
         let decided = matches!(optimization.decision.as_str(), "declined" | "accepted");
         match (decided, &optimization.proposed_line_id, &optimization.proposed_listing_id) {
-            (true, Some(line), Some(listing)) => CheckoutInput {
-                offer: optimization.decision.clone(),
-                line: line.clone(),
-                listing: listing.clone(),
-                snapshot: None,
-            },
+            (true, Some(line), Some(listing)) => {
+                CheckoutInput { offer: optimization.decision.clone(), line: line.clone(), listing: listing.clone() }
+            }
             _ => CheckoutInput::default(),
         }
     }
@@ -622,13 +608,13 @@ async fn render(
 ) -> HtmlResult {
     let caller = config.platform.caller(headers, config.proto, receipt);
     let read = match buyer {
-        Buyer::Account(_) => caller.account_cart(anonymous_cart(headers)).await,
+        Buyer::Account(_) => caller.cart().await,
         Buyer::Guest(_) => caller.guest_cart(anonymous_cart(headers)).await,
     };
     let viewer = buyer.viewer();
     let outcomes = Outcomes { actor: if matches!(buyer, Buyer::Account(_)) { "account" } else { "guest" } };
     let lapsed = matches!(handoff, Some(HandoffState::NotFreshWrite(h, Freshness::Expired)) if adds_a_line(h));
-    let mut screen = match read {
+    let screen = match read {
         Ok(cart) => {
             let empty = cart.items.is_empty() && cart.count == 0;
             let waiting_for_supply = cart.items.iter().any(waits_for_checkout_supply);
@@ -654,18 +640,6 @@ async fn render(
                 .map(|page| page.give::<CartCount>(None));
         }
     };
-    if delivery::eligible(buyer) && screen.ready() && !screen.pending && !screen.offer() {
-        if handoff.is_some() {
-            screen.delivery = Delivery::Deferred;
-        } else if matches!(notice, Some(Notice::Checkout(_))) {
-            screen.delivery = Delivery::CompareAgain;
-        }
-    }
-    document(req, buyer, &screen, notice.as_ref())
-}
-
-fn document(req: &Req, buyer: &Buyer, screen: &CartScreen, notice: Option<&Notice>) -> HtmlResult {
-    let viewer = buyer.viewer();
     let t: CartMsg = req.t();
     // Read the same address again in 2 s, as marketplace's revalidation does, until the receipt
     // it carries is too old to wait for (the read then fails for good and stops asking).
@@ -676,17 +650,17 @@ fn document(req: &Req, buyer: &Buyer, screen: &CartScreen, notice: Option<&Notic
             <ReadAgain after={Duration::from_secs(2)} />
         }
     };
-    let status = match notice {
+    let status = match &notice {
         None => StatusCode::OK,
         Some(Notice::Attempt(a)) if a.state != Attempted::FailedSafe => StatusCode::CONFLICT,
         Some(_) => StatusCode::UNPROCESSABLE_ENTITY,
     };
-    let view = views::cart_page(t, req.t(), screen, notice);
+    let view = views::cart_page(t, req.t(), &screen, notice.as_ref());
     let title = t.route_cart_marketplace();
     // While an added line catches up the read still found the cart, so its count is the nav's, as
     // marketplace's root loader keeps reading it; only a read that failed has none to give.
     let cart = (!screen.pending || screen.adding).then(|| screen.item_count());
-    req.screen_with_status(status, screen, html! { <Layout req={req} viewer={viewer} title={title} head={head}>{view}</Layout> })
+    req.screen_with_status(status, &screen, html! { <Layout req={req} viewer={viewer} title={title} head={head}>{view}</Layout> })
         .map(|page| page.give::<CartCount>(cart))
 }
 
@@ -781,10 +755,6 @@ pub(crate) async fn checkout(
     uri: Uri,
     Form(input): Form<CheckoutInput>,
 ) -> HtmlResult {
-    // A quote belongs to the signed-in cart. Never transfer its decision to a guest checkout.
-    if input.snapshot.is_some() && !delivery::eligible(&buyer) {
-        return sign_in_to_cart(&req);
-    }
     let decisions = input.decisions();
     if let Buyer::Guest(_) = buyer {
         let session = buyer.session();
@@ -797,16 +767,11 @@ pub(crate) async fn checkout(
     {
         tracing::warn!("the guest cart was not merged before checkout: {error}");
     }
-    let snapshot = match caller.cart_readiness(&decisions, guest).await {
-        Ok(snapshot) => snapshot,
-        Err(error) => return refused(&req, &buyer, &config, &headers, error).await,
+    let started = async {
+        let snapshot = caller.cart_readiness(&decisions, guest).await?;
+        caller.start_checkout(&snapshot, &decisions, guest).await
     };
-    if input.snapshot.as_ref().is_some_and(|seen| seen != &snapshot.snapshot_id) {
-        let t: CartMsg = req.t();
-        let notice = Notice::Checkout(t.page_delivery_changed().to_owned());
-        return render(&req, &buyer, &config, &headers, None, None, Some(notice)).await;
-    }
-    let (session, receipt) = match caller.start_checkout(&snapshot, &decisions, guest).await {
+    let (session, receipt) = match started.await {
         Ok(started) => started,
         Err(error) => return refused(&req, &buyer, &config, &headers, error).await,
     };

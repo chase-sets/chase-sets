@@ -383,7 +383,7 @@ mod tests {
             session_id: session.into(),
             withheld_permissions: Vec::new(),
         };
-        Viewer { actor, presentation: Default::default() }
+        Viewer { actor, color_mode: Default::default() }
     }
 
     #[test]
