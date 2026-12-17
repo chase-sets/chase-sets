@@ -15,6 +15,8 @@ import { activateCutoverBaseline, verifyCutoverShadow } from "./cutover";
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
 const describeDb = databaseBaseUrl ? describe : describe.skip;
 const accountId = "acc_cutover_db" as AccountId;
+const runId = "00000000-0000-0000-0000-000000000001";
+const replacementRunId = "00000000-0000-0000-0000-000000000002";
 
 describeDb("inventory cutover baseline and shadow fence", () => {
   let db: PgTransactionalPool;
@@ -40,7 +42,8 @@ describeDb("inventory cutover baseline and shadow fence", () => {
     );
     await db.query(
       `INSERT INTO inventory_import_account_sku_mappings(mapping_id,account_id,seller_sku,normalized_seller_sku,catalog_item_id,selected_options,created_at,updated_at)
-       VALUES ('map_cutover',$1,'SKU-CUTOVER','sku-cutover','cat_cutover','[]',now(),now())`,
+       VALUES ('map_cutover',$1,'SKU-CUTOVER','sku-cutover','cat_cutover','[]',now(),now()),
+              ('map_cutover_alias',$1,'SKU-ALIAS','sku-alias','cat_cutover','[]',now(),now())`,
       [accountId],
     );
     const facts = {
@@ -135,6 +138,196 @@ describeDb("inventory cutover baseline and shadow fence", () => {
     });
     await expect(verifyCutoverShadow(db, { accountId, shadowBatchId: "batch_cutover" })).resolves.toMatchObject({
       status: "active",
+    });
+  });
+
+  it("refuses a shadow captured before the stop and an incomplete shadow", async () => {
+    await activateCutoverBaseline(db, { accountId, runId, oldWriterStopped: true, stoppedAt: "2026-12-17T13:00:00Z" });
+    await db.query(
+      `INSERT INTO inventory_import_batches(batch_id,account_id,status,source_key,total_count,accepted_count,rejected_count,created_at,updated_at)
+       VALUES('batch_cutover_early',$1,'accepted','tcgplayer-live',1,0,1,now(),now())`,
+      [accountId],
+    );
+    await db.query(
+      `INSERT INTO inventory_import_connector_shadows(batch_id,account_id,provider_key,connection_id,snapshot_id,export_sequence,job_id,input_id,captured_at)
+       VALUES('batch_cutover_early',$1,'tcgplayer','connection_cutover','snapshot_cutover_early',1,'job_cutover_early','input_cutover_early','2026-12-17T12:00:00Z')`,
+      [accountId],
+    );
+    await expect(verifyCutoverShadow(db, { accountId, shadowBatchId: "batch_cutover_early" })).rejects.toMatchObject({
+      reason: "shadow-stale",
+    });
+    await db.query(
+      "UPDATE inventory_import_connector_shadows SET captured_at='2026-12-17T14:00:00Z' WHERE batch_id='batch_cutover_early'",
+    );
+    await expect(verifyCutoverShadow(db, { accountId, shadowBatchId: "batch_cutover_early" })).rejects.toMatchObject({
+      reason: "shadow-incomplete",
+    });
+  });
+
+  it("refuses a stale selected run and a stock difference", async () => {
+    await db.query(
+      `UPDATE inventory_switch_runs SET touched_at='2026-12-16T12:00:00Z' WHERE account_id=$1 AND run_id=$2`,
+      [accountId, runId],
+    );
+    await db.query(
+      `INSERT INTO inventory_switch_runs(account_id,run_id,source,as_of,parts,expected,staged,received)
+       VALUES ($1,$2,'legacy','2026-12-17T12:00:00Z',1,1,1,1)`,
+      [accountId, replacementRunId],
+    );
+    await expect(activateCutoverBaseline(db, { accountId, runId, oldWriterStopped: true })).rejects.toMatchObject({
+      reason: "run-stale",
+    });
+    await db.query("DELETE FROM inventory_switch_runs WHERE account_id=$1 AND run_id=$2", [
+      accountId,
+      replacementRunId,
+    ]);
+    await db.query(
+      "UPDATE inventory_switch_revisions SET facts = jsonb_set(facts, '{quantity}', '4') WHERE account_id=$1",
+      [accountId],
+    );
+    await expect(activateCutoverBaseline(db, { accountId, runId, oldWriterStopped: true })).rejects.toMatchObject({
+      reason: "stock-differences",
+    });
+  });
+
+  it("replaces an awaiting baseline, then refuses replacement after activation", async () => {
+    await activateCutoverBaseline(db, { accountId, runId, oldWriterStopped: true });
+    await db.query(
+      `INSERT INTO inventory_switch_runs(account_id,run_id,source,as_of,parts,expected,staged,received)
+       VALUES ($1,$2,'legacy','2026-12-17T12:00:00Z',1,1,1,1)`,
+      [accountId, replacementRunId],
+    );
+    await db.query(`INSERT INTO inventory_switch_parts(account_id,run_id,part,digest) VALUES($1,$2,1,$3)`, [
+      accountId,
+      replacementRunId,
+      "c".repeat(64),
+    ]);
+    await db.query(
+      `INSERT INTO inventory_switch_revisions(account_id,source,kind,record_id,revision,digest,facts)
+       VALUES($1,'legacy','stock','stock_cutover_replacement',1,$2,$3)`,
+      [
+        accountId,
+        "d".repeat(64),
+        JSON.stringify({
+          kind: "stock",
+          id: "stock_cutover_replacement",
+          revision: 1,
+          sku: "SKU-CUTOVER",
+          location: "Main",
+          game: "Pokemon",
+          form: "Raw",
+          language: "English",
+          currency: "USD",
+          quantity: 5,
+          price: "1.00",
+          sourceCard: null,
+        }),
+      ],
+    );
+    await db.query(
+      `INSERT INTO inventory_switch_members(account_id,run_id,part,source,kind,record_id,revision)
+       VALUES($1,$2,1,'legacy','stock','stock_cutover_replacement',1)`,
+      [accountId, replacementRunId],
+    );
+    const replacement = await activateCutoverBaseline(db, {
+      accountId,
+      runId: replacementRunId,
+      oldWriterStopped: true,
+    });
+    expect(replacement.runId).toBe(replacementRunId);
+    await expect(activateCutoverBaseline(db, { accountId, runId, oldWriterStopped: true })).rejects.toMatchObject({
+      reason: "baseline-exists",
+    });
+  });
+
+  it("accepts a sale absorbed after the old writer stops", async () => {
+    await activateCutoverBaseline(db, { accountId, runId, oldWriterStopped: true, stoppedAt: "2026-12-17T13:00:00Z" });
+    await db.query("UPDATE inventory_items SET total_quantity=2 WHERE account_id=$1 AND item_id='item_cutover_a'", [
+      accountId,
+    ]);
+    await db.query(
+      `INSERT INTO inventory_import_batches(batch_id,account_id,status,source_key,total_count,accepted_count,rejected_count,created_at,updated_at)
+       VALUES('batch_cutover_sale',$1,'accepted','tcgplayer-live',1,1,0,now(),now())`,
+      [accountId],
+    );
+    await db.query(
+      `INSERT INTO inventory_import_batch_rows(row_id,batch_id,row_number,status,total_quantity,seller_sku,created_at,updated_at)
+       VALUES('row_cutover_sale','batch_cutover_sale',1,'accepted',4,'SKU-CUTOVER',now(),now())`,
+    );
+    await db.query(
+      `INSERT INTO inventory_import_connector_shadows(batch_id,account_id,provider_key,connection_id,snapshot_id,export_sequence,job_id,input_id,captured_at)
+       VALUES('batch_cutover_sale',$1,'tcgplayer','connection_cutover','snapshot_cutover_sale',2,'job_cutover_sale','input_cutover_sale','2026-12-17T14:00:00Z')`,
+      [accountId],
+    );
+    await expect(verifyCutoverShadow(db, { accountId, shadowBatchId: "batch_cutover_sale" })).resolves.toMatchObject({
+      status: "active",
+    });
+  });
+
+  it("treats zero stock as parity and keeps sellers isolated", async () => {
+    await db.query("UPDATE inventory_items SET total_quantity=0 WHERE account_id=$1", [accountId]);
+    await db.query(
+      "UPDATE inventory_switch_revisions SET facts = jsonb_set(facts, '{quantity}', '0') WHERE account_id=$1",
+      [accountId],
+    );
+    await activateCutoverBaseline(db, { accountId, runId, oldWriterStopped: true, stoppedAt: "2026-12-17T13:00:00Z" });
+    await db.query(
+      `INSERT INTO inventory_import_batches(batch_id,account_id,status,source_key,total_count,accepted_count,rejected_count,created_at,updated_at)
+       VALUES('batch_cutover_zero',$1,'accepted','tcgplayer-live',1,1,0,now(),now())`,
+      [accountId],
+    );
+    await db.query(
+      `INSERT INTO inventory_import_batch_rows(row_id,batch_id,row_number,status,total_quantity,seller_sku,created_at,updated_at)
+       VALUES('row_cutover_zero','batch_cutover_zero',1,'accepted',0,'SKU-NOT-MAPPED',now(),now())`,
+    );
+    await db.query(
+      `INSERT INTO inventory_import_connector_shadows(batch_id,account_id,provider_key,connection_id,snapshot_id,export_sequence,job_id,input_id,captured_at)
+       VALUES('batch_cutover_zero',$1,'tcgplayer','connection_cutover','snapshot_cutover_zero',2,'job_cutover_zero','input_cutover_zero','2026-12-17T14:00:00Z')`,
+      [accountId],
+    );
+    await expect(verifyCutoverShadow(db, { accountId, shadowBatchId: "batch_cutover_zero" })).resolves.toMatchObject({
+      status: "active",
+    });
+    await expect(
+      activateCutoverBaseline(db, { accountId: "acc_other_seller", runId, oldWriterStopped: true }),
+    ).rejects.toMatchObject({ reason: "run-incomplete" });
+    await expect(
+      db.query("SELECT status FROM inventory_switch_cutover_baselines WHERE account_id=$1", [accountId]),
+    ).resolves.toMatchObject({ rows: [{ status: "active" }] });
+  });
+
+  it("does not count an alias twice and rejects two shadow rows for one holding", async () => {
+    await activateCutoverBaseline(db, { accountId, runId, oldWriterStopped: true, stoppedAt: "2026-12-17T13:00:00Z" });
+    await db.query(
+      `INSERT INTO inventory_import_batches(batch_id,account_id,status,source_key,total_count,accepted_count,rejected_count,created_at,updated_at)
+       VALUES('batch_cutover_alias',$1,'accepted','tcgplayer-live',1,1,0,now(),now())`,
+      [accountId],
+    );
+    await db.query(
+      `INSERT INTO inventory_import_batch_rows(row_id,batch_id,row_number,status,total_quantity,seller_sku,created_at,updated_at)
+       VALUES('row_cutover_alias','batch_cutover_alias',1,'accepted',5,'SKU-ALIAS',now(),now())`,
+    );
+    await db.query(
+      `INSERT INTO inventory_import_connector_shadows(batch_id,account_id,provider_key,connection_id,snapshot_id,export_sequence,job_id,input_id,captured_at)
+       VALUES('batch_cutover_alias',$1,'tcgplayer','connection_cutover','snapshot_cutover_alias',2,'job_cutover_alias','input_cutover_alias','2026-12-17T14:00:00Z')`,
+      [accountId],
+    );
+    await expect(verifyCutoverShadow(db, { accountId, shadowBatchId: "batch_cutover_alias" })).resolves.toMatchObject({
+      status: "active",
+    });
+    await db.query(
+      "UPDATE inventory_switch_cutover_baselines SET status='awaiting-shadow',shadow_batch_id=NULL WHERE account_id=$1",
+      [accountId],
+    );
+    await db.query(
+      "UPDATE inventory_import_batches SET total_count=2,accepted_count=2 WHERE batch_id='batch_cutover_alias'",
+    );
+    await db.query(
+      `INSERT INTO inventory_import_batch_rows(row_id,batch_id,row_number,status,total_quantity,seller_sku,created_at,updated_at)
+       VALUES('row_cutover_alias_2','batch_cutover_alias',2,'accepted',0,'SKU-CUTOVER',now(),now())`,
+    );
+    await expect(verifyCutoverShadow(db, { accountId, shadowBatchId: "batch_cutover_alias" })).rejects.toMatchObject({
+      reason: "shadow-drift",
     });
   });
 });

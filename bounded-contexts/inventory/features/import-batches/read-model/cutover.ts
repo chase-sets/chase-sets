@@ -190,7 +190,6 @@ export async function verifyCutoverShadow(
     throw new CutoverRefused("shadow-stale");
   if (shadow.total_count <= 0 || shadow.accepted_count !== shadow.total_count || shadow.rejected_count !== 0)
     throw new CutoverRefused("shadow-incomplete");
-  const baselineRows = await holdings(db, input.accountId, null);
   const shadowRows = (
     await db.query<{ seller_sku: string | null; total_quantity: number | null; status: string }>(
       `SELECT seller_sku,total_quantity,status FROM inventory_import_batch_rows
@@ -198,7 +197,7 @@ export async function verifyCutoverShadow(
       [input.shadowBatchId],
     )
   ).rows;
-  const expected = new Map<string, number>();
+  const current = await holdings(db, input.accountId, null);
   const ambiguous = new Set(
     (
       await db.query<{ normalized_seller_sku: string }>(
@@ -212,29 +211,38 @@ export async function verifyCutoverShadow(
     ).rows.map((row) => row.normalized_seller_sku),
   );
   const drift: Readonly<Record<string, unknown>>[] = [];
-  for (const row of baselineRows) {
-    for (const rawSku of row.skus) {
-      const sku = normalizeInventoryImportSellerSku(rawSku);
-      if (!sku) continue;
-      expected.set(sku, (expected.get(sku) ?? 0) + Number(row.available));
-    }
-  }
   const seen = new Set<string>();
+  const matched = new Set<number>();
   for (const row of shadowRows) {
     const sku = normalizeInventoryImportSellerSku(String(row.seller_sku ?? ""));
-    if (!sku || seen.has(sku) || !expected.has(sku) || ambiguous.has(sku)) {
+    const quantity = Number(row.total_quantity ?? 0);
+    if (!sku || seen.has(sku)) {
       drift.push({
-        reason: !sku || seen.has(sku) ? "duplicate" : ambiguous.has(sku) ? "ambiguous" : "unresolved",
+        reason: "duplicate",
         sku: row.seller_sku ?? null,
       });
       continue;
     }
     seen.add(sku);
-    const quantity = Number(row.total_quantity ?? 0);
-    if (expected.get(sku) !== quantity)
-      drift.push({ reason: "quantity", sku, expected: expected.get(sku), available: quantity });
+    const candidates = current.flatMap((holding, index) =>
+      holding.skus.some((alias) => normalizeInventoryImportSellerSku(alias) === sku) ? [index] : [],
+    );
+    if (!candidates.length) {
+      if (quantity !== 0) drift.push({ reason: ambiguous.has(sku) ? "ambiguous" : "unresolved", sku });
+      continue;
+    }
+    if (candidates.some((candidate) => matched.has(candidate))) {
+      drift.push({ reason: "ambiguous", sku });
+      continue;
+    }
+    candidates.forEach((candidate) => matched.add(candidate));
+    const available = candidates.reduce((sum, candidate) => sum + (current[candidate]?.available ?? 0), 0);
+    if (available !== quantity) drift.push({ reason: "quantity", sku, expected: available, available: quantity });
   }
-  for (const sku of expected.keys()) if (!seen.has(sku)) drift.push({ reason: "missing", sku });
+  for (const [index, holding] of current.entries()) {
+    if (holding.available === 0 || matched.has(index)) continue;
+    drift.push({ reason: "missing", sku: holding.skus[0] ?? null });
+  }
   if (drift.length) throw new CutoverRefused("shadow-drift", drift.slice(0, 50));
   await db.query(
     `UPDATE inventory_switch_cutover_baselines
