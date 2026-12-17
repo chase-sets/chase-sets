@@ -84,7 +84,9 @@ export async function projectListingOutcomeFacts(
            'sellerAccountId', last_change.seller_account_id, 'policyId', last_change.policy_id,
            'evaluationId', last_change.evaluation_id, 'appliedAt', last_change.evaluated_at,
            'priceAmount', last_change.trace->>'targetPriceAmount',
-           'decision', last_change.trace->'shippingThresholdSnap'->>'outcome')
+           'decision', last_change.trace->'shippingThresholdSnap'->>'outcome',
+           -- The currency the price was applied in; null for facts recorded before it was traced.
+           'currencyCode', last_change.trace->>'priceCurrencyCode')
          ELSE NULL END,
        floor_binding = current.floor_binding, frozen_until = current.frozen_until,
        floor_binding_since = CASE WHEN NOT current.floor_binding THEN NULL
