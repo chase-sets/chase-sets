@@ -466,6 +466,7 @@ describe("held-set batch required participation", () => {
       context,
     });
     expect(yugiohOnly.preview).toMatchObject({
+      status: "blocked",
       confirmAllowed: false,
       counts: { scopes: 1, readyScopes: 0, blockedScopes: 1, providerUnits: 2 },
     });
