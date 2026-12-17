@@ -69,6 +69,8 @@ const CONFIRMATION_PHRASE = "seed staging commerce";
 const REPRESENTATIVE_COMMERCE_STATE_EVIDENCE_VERSION = "representative-commerce-state.evidence/v2";
 const DEFAULT_STEP_TIMEOUT_MS = 120_000;
 const MAX_STEP_TIMEOUT_MS = 600_000;
+const DEFAULT_CATALOG_RECOVERY_TIMEOUT_MS = 1_800_000;
+const MAX_CATALOG_RECOVERY_TIMEOUT_MS = 1_800_000;
 const REPRESENTATIVE_RESUME_GUIDANCE =
   "Resume this command unchanged once. If the same step fails again, stop and diagnose or reset the disposable/local sandbox; do not loop retries.";
 const REPRESENTATIVE_EVIDENCE_ACCOUNT_PATTERN = /\bacc_[A-Za-z0-9_-]+\b/g;
@@ -480,6 +482,13 @@ export async function runRepresentativeCommerceState(
       config?.runtimeProfile ?? "public",
     );
     const runtime = scopeRepresentativeProjectionRuntime(hostRuntime, nativeHostRequired);
+    const catalogRecoveryTimeoutMs = process.env.REPRESENTATIVE_COMMERCE_STATE_CATALOG_RECOVERY_TIMEOUT_MS
+      ? readRepresentativeTimeoutMs(
+          "REPRESENTATIVE_COMMERCE_STATE_CATALOG_RECOVERY_TIMEOUT_MS",
+          DEFAULT_CATALOG_RECOVERY_TIMEOUT_MS,
+          MAX_CATALOG_RECOVERY_TIMEOUT_MS,
+        )
+      : undefined;
     const syncProjection = (
       contextName: string,
       projectionName: string,
@@ -504,11 +513,12 @@ export async function runRepresentativeCommerceState(
           schemaBootstrapLockPool: seedPools?.schemaBootstrapLockPool,
           projectionGroupLeasePort,
           substepTimeoutMs: MAX_STEP_TIMEOUT_MS,
+          catalogRecoveryTimeoutMs,
           // Preserve pre-seed visibility and interrupted-state reconciliation
           // without spending the canary's budget on unrelated runtime drains.
           seedContextDrain: true,
         }),
-      { timeoutMs: MAX_STEP_TIMEOUT_MS },
+      { timeoutMs: catalogRecoveryTimeoutMs ?? MAX_STEP_TIMEOUT_MS },
     );
     const catalogServices = getCatalogServices(runtime.services);
     await syncProjection(
@@ -889,7 +899,7 @@ function readStepTimeoutMs(): number {
   return readRepresentativeTimeoutMs("REPRESENTATIVE_COMMERCE_STATE_STEP_TIMEOUT_MS", DEFAULT_STEP_TIMEOUT_MS);
 }
 
-function readRepresentativeTimeoutMs(envName: string, defaultValue: number): number {
+function readRepresentativeTimeoutMs(envName: string, defaultValue: number, maxValue = MAX_STEP_TIMEOUT_MS): number {
   const rawValue = process.env[envName];
   if (!rawValue) {
     return defaultValue;
@@ -900,7 +910,7 @@ function readRepresentativeTimeoutMs(envName: string, defaultValue: number): num
     return defaultValue;
   }
 
-  return Math.min(Math.trunc(parsed), MAX_STEP_TIMEOUT_MS);
+  return Math.min(Math.trunc(parsed), maxValue);
 }
 
 async function runRepresentativeStep<T>(

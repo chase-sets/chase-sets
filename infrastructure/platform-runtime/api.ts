@@ -11,6 +11,7 @@ import {
   seedApiModuleIfEmpty,
   seedProfilesOverlap,
   syncContextProjectionGroups,
+  refreshProjectionGroupStatuses,
   withSchemaBootstrapLock,
   type MountedContextRuntimeEntry,
   type ResolvedApiMount,
@@ -474,6 +475,12 @@ export type ApiHostSeedOptions = BcSeedOptions &
     /** Only the explicit disposable representative rebuild may extend Catalog seed work. */
     disposableRepresentativeCatalogReplay?: boolean;
     /**
+     * Optional larger bound for Catalog projection replay after a database recovery. This
+     * applies only to Catalog projection/seed substeps; schema bootstrap and other contexts
+     * retain substepTimeoutMs.
+     */
+    catalogRecoveryTimeoutMs?: number;
+    /**
      * Opt in to the full post-seed projection drain even when the enabled data
      * profiles would not trigger it. Worker-less runtimes (for example the
      * representative commerce state command) need converged read models so a
@@ -624,6 +631,7 @@ async function seedApiHostIfEmptyWithHeldBootstrapLock(
   const runBootstrapDrain = shouldRunBootstrapDrain(options);
   const seedContextDrain = options.seedContextDrain === true;
   const substepTimeoutMs = options.substepTimeoutMs;
+  const catalogRecoveryTimeoutMs = options.catalogRecoveryTimeoutMs ?? substepTimeoutMs;
   const schemaBootstrap: SchemaBootstrapOptions = {
     ...options.schemaBootstrap,
     advisoryLockMode: "held-by-caller",
@@ -635,6 +643,25 @@ async function seedApiHostIfEmptyWithHeldBootstrapLock(
     );
   }
 
+  let catalogRecoveryDetected = false;
+  if (options.catalogRecoveryTimeoutMs !== undefined) {
+    const catalogStatuses = await refreshProjectionGroupStatuses(runtime, { contextName: "catalog" });
+    const recoveryProjectionNames = catalogStatuses
+      .filter((status) => status.recoveryRequired === true)
+      .map((status) => status.projectionName)
+      .sort();
+    catalogRecoveryDetected = recoveryProjectionNames.length > 0;
+    if (catalogRecoveryDetected) {
+      console.log(
+        JSON.stringify({
+          type: "seed-api-host.catalog-recovery",
+          projectionNames: recoveryProjectionNames,
+          timeoutMs: options.catalogRecoveryTimeoutMs,
+        }),
+      );
+    }
+  }
+
   for (const contextName of getApiHostSeedOrder(registry, hostName, options.runtimeProfile, options)) {
     const context = mountedContextsByName.get(contextName);
     if (!context) {
@@ -643,7 +670,9 @@ async function seedApiHostIfEmptyWithHeldBootstrapLock(
 
     const runContextSeed = shouldRunContextSeed(context, options);
     const isCatalogReplay = contextName === "catalog" && options.disposableRepresentativeCatalogReplay === true;
-    const seedTimeoutMs = isCatalogReplay ? DISPOSABLE_REPRESENTATIVE_CATALOG_REPLAY_TIMEOUT_MS : substepTimeoutMs;
+    const contextSeedTimeoutMs =
+      contextName === "catalog" && catalogRecoveryDetected ? catalogRecoveryTimeoutMs : substepTimeoutMs;
+    const seedTimeoutMs = isCatalogReplay ? DISPOSABLE_REPRESENTATIVE_CATALOG_REPLAY_TIMEOUT_MS : contextSeedTimeoutMs;
     if (!runContextSeed) {
       await runSeedSubstep(
         `seed:${contextName}`,
@@ -661,7 +690,7 @@ async function seedApiHostIfEmptyWithHeldBootstrapLock(
         (signal) => seedApiModuleForHostBootstrap(context, options, lockAcquisition, runWithLease, signal),
         isCatalogReplay,
       );
-      await runSeedSubstep(`projection-drain:${contextName}`, substepTimeoutMs, async (signal) => {
+      await runSeedSubstep(`projection-drain:${contextName}`, contextSeedTimeoutMs, async (signal) => {
         await syncLocalProjectionGroups(context, { signal }, runWithLease);
         await seedApiModuleForHostBootstrap(context, options, lockAcquisition, runWithLease, signal);
         await syncLocalProjectionGroups(context, { signal }, runWithLease);
@@ -670,7 +699,7 @@ async function seedApiHostIfEmptyWithHeldBootstrapLock(
     }
 
     if (runBootstrapDrain) {
-      await runSeedSubstep(`projection-sync:${contextName}`, substepTimeoutMs, (signal) =>
+      await runSeedSubstep(`projection-sync:${contextName}`, contextSeedTimeoutMs, (signal) =>
         syncContextProjectionGroups(runtime, contextName, {
           requiredOnly: !seedContextDrain,
           context: { signal },
@@ -685,7 +714,7 @@ async function seedApiHostIfEmptyWithHeldBootstrapLock(
       isCatalogReplay,
     );
     if (runBootstrapDrain) {
-      await runSeedSubstep(`projection-drain:${contextName}`, substepTimeoutMs, async (signal) => {
+      await runSeedSubstep(`projection-drain:${contextName}`, contextSeedTimeoutMs, async (signal) => {
         await syncContextProjectionGroups(runtime, contextName, { context: { signal }, runWithLease });
         if (!seedContextDrain) await drainProjectionGroups(runtime, { signal }, runWithLease);
         await seedApiModuleForHostBootstrap(context, options, lockAcquisition, runWithLease, signal);
@@ -710,7 +739,9 @@ async function seedApiHostIfEmptyWithHeldBootstrapLock(
       if (!context || !shouldRunContextSeed(context, options)) {
         continue;
       }
-      await runSeedSubstep(`seed-reconcile:${contextName}`, substepTimeoutMs, async (signal) => {
+      const contextSeedTimeoutMs =
+        contextName === "catalog" && catalogRecoveryDetected ? catalogRecoveryTimeoutMs : substepTimeoutMs;
+      await runSeedSubstep(`seed-reconcile:${contextName}`, contextSeedTimeoutMs, async (signal) => {
         await seedApiModuleForHostBootstrap(context, options, lockAcquisition, runWithLease, signal);
         await syncContextProjectionGroups(runtime, contextName, { context: { signal }, runWithLease });
         if (!seedContextDrain) await drainProjectionGroups(runtime, { signal }, runWithLease);
