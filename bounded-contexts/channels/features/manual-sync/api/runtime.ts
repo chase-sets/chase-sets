@@ -320,12 +320,7 @@ async function buildPanel(
     composedListingCount: run?.members.filter((member) => member.memberKind === "composed").length ?? 0,
     attentionReason,
     verificationCandidate,
-    stagedStatus: (() => {
-      const status = deriveSellerStagedStatus(run, holds.map(mapStagedHold));
-      return status && (status.action === "sign-in" || status.action === "review-staged")
-        ? { ...status, recoveryUrl: tcgplayerSellerPortalUrl }
-        : status;
-    })(),
+    stagedStatus: deriveSellerStagedStatus(run, holds.map(mapStagedHold), tcgplayerSellerPortalUrl),
   };
 }
 

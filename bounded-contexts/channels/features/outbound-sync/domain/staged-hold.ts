@@ -35,8 +35,8 @@ export type StagedHold = Readonly<{
   reviewListings?: true;
 }>;
 
-// The repo verifies the seller portal host, but no Staged deep-link is established.
-// Unknown results therefore link to the verified seller portal root.
+// The browser follows this link; the server never requests it. The repo verifies the seller
+// portal host, but no Staged deep-link is established, so unknown results use its root.
 export const tcgplayerSellerPortalUrl = "https://store.tcgplayer.com/";
 
 export function mapStagedHold(

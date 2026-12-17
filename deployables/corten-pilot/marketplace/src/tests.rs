@@ -25073,23 +25073,23 @@ fn manual_sync_api(method: &str, id: &str, rest: &str, query: &str, body: &str) 
             "composedListingCount": 2,
             "attentionReason": "ready",
             "stagedStatus": if id == "conn_held_signin" {
-                json!({ "kind": "held", "action": "sign-in", "recoveryUrl": "https://store.tcgplayer.com/", "holds": [{ "reason": "signIn", "heldListings": 3, "summary": "All automatic TCGplayer inventory changes are paused. TCGplayer needs you to sign in.", "nextAction": "Sign in to TCGplayer.", "reconnectId": null, "reviewListings": false }] })
+                json!({ "kind": "held", "action": "sign-in", "recoveryUrl": "https://seller-portal.example/", "holds": [{ "reason": "signIn", "heldListings": 3, "summary": "All automatic TCGplayer inventory changes are paused. TCGplayer needs you to sign in.", "nextAction": "Sign in to TCGplayer.", "reconnectId": null, "reviewListings": false }] })
             } else if id == "conn_held_session" {
-                json!({ "kind": "held", "action": "reconnect", "holds": [{ "reason": "session", "heldListings": 2, "summary": "2 listings on hold. Your TCGplayer connector lost its connection to Chase Sets.", "nextAction": "Reconnect the TCGplayer connector.", "reconnectId": "conn_reconnect", "reviewListings": false }] })
+                json!({ "kind": "held", "action": "reconnect", "recoveryUrl": null, "holds": [{ "reason": "session", "heldListings": 2, "summary": "2 listings on hold. Your TCGplayer connector lost its connection to Chase Sets.", "nextAction": "Reconnect the TCGplayer connector.", "reconnectId": "conn_reconnect", "reviewListings": false }] })
             } else if id == "conn_held_basis" {
-                json!({ "kind": "held", "action": "none", "holds": [{ "reason": "changed", "heldListings": 2, "summary": "2 listings on hold. The connected seller or listing details changed.", "nextAction": "We'll check again automatically.", "reconnectId": null, "reviewListings": false }] })
+                json!({ "kind": "held", "action": "none", "recoveryUrl": null, "holds": [{ "reason": "changed", "heldListings": 2, "summary": "2 listings on hold. The connected seller or listing details changed.", "nextAction": "We'll check again automatically.", "reconnectId": null, "reviewListings": false }] })
             } else if id == "conn_held_overflow" {
-                json!({ "kind": "held", "action": "none", "holds": [{ "reason": "overflow", "heldListings": 513, "summary": "All automatic TCGplayer inventory changes are paused. Your TCGplayer inventory is over the current automatic sync limit of 512 listings or a 1 MB inventory export.", "nextAction": "No action is needed.", "reconnectId": null, "reviewListings": false }] })
+                json!({ "kind": "held", "action": "none", "recoveryUrl": null, "holds": [{ "reason": "overflow", "heldListings": 513, "summary": "All automatic TCGplayer inventory changes are paused. Your TCGplayer inventory is over the current automatic sync limit of 512 listings or a 1 MB inventory export.", "nextAction": "No action is needed.", "reconnectId": null, "reviewListings": false }] })
             } else if id == "conn_held_multiple" {
-                json!({ "kind": "held", "action": "none", "holds": [{ "reason": "pending", "heldListings": 3, "summary": "3 listings on hold. TCGplayer has pending quantity changes.", "nextAction": "Review pending changes on TCGplayer.", "reconnectId": null, "reviewListings": false }, { "reason": "invalid", "heldListings": 1, "summary": "1 listing on hold. A listing has an invalid price or quantity.", "nextAction": "Check your listing price and quantity.", "reconnectId": null, "reviewListings": true }] })
+                json!({ "kind": "held", "action": "none", "recoveryUrl": null, "holds": [{ "reason": "pending", "heldListings": 3, "summary": "3 listings on hold. TCGplayer has pending quantity changes.", "nextAction": "Review pending changes on TCGplayer.", "reconnectId": null, "reviewListings": false }, { "reason": "invalid", "heldListings": 1, "summary": "1 listing on hold. A listing has an invalid price or quantity.", "nextAction": "Check your listing price and quantity.", "reconnectId": null, "reviewListings": true }] })
             } else if id == "conn_held_review_listings" {
-                json!({ "kind": "held", "action": "review-listings", "holds": [{ "reason": "invalid", "heldListings": 1, "summary": "1 listing on hold. A listing has an invalid price or quantity.", "nextAction": "Check your listing price and quantity.", "reconnectId": null, "reviewListings": true }] })
+                json!({ "kind": "held", "action": "review-listings", "recoveryUrl": null, "holds": [{ "reason": "invalid", "heldListings": 1, "summary": "1 listing on hold. A listing has an invalid price or quantity.", "nextAction": "Check your listing price and quantity.", "reconnectId": null, "reviewListings": true }] })
             } else if id == "conn_review" {
-                json!({ "kind": "needs-review", "action": "review-staged", "recoveryUrl": "https://store.tcgplayer.com/", "heldListings": 1, "holds": [] })
+                json!({ "kind": "needs-review", "action": "review-staged", "recoveryUrl": "https://seller-portal.example/", "heldListings": 1, "holds": [] })
             } else if id == "conn_moving_live" {
-                json!({ "kind": "moving-live", "action": "none", "holds": [] })
+                json!({ "kind": "moving-live", "action": "none", "recoveryUrl": null, "holds": [] })
             } else {
-                json!({ "kind": "staged-applied", "action": "none", "holds": [] })
+                json!({ "kind": "staged-applied", "action": "none", "recoveryUrl": null, "holds": [] })
             },
             "verificationCandidate": null,
         }))
@@ -25921,7 +25921,7 @@ async fn a_connections_manual_sync_shows_channels_panel_and_its_writes() {
 async fn seller_sync_states_are_plain_and_have_one_recovery_action_each() {
     let pilot = Pilot::new().await;
     for (id, title, action, href) in [
-        ("conn_held_signin", "Held: TCGplayer needs you to sign in", "Open TCGplayer", "https://store.tcgplayer.com/"),
+        ("conn_held_signin", "Held: TCGplayer needs you to sign in", "Open TCGplayer", "https://seller-portal.example/"),
         (
             "conn_held_session",
             "Held: reconnect the TCGplayer connector",
@@ -25936,7 +25936,7 @@ async fn seller_sync_states_are_plain_and_have_one_recovery_action_each() {
             "conn_review",
             "Needs review: Chase Sets will not resend this change",
             "Review Staged inventory",
-            "https://store.tcgplayer.com/",
+            "https://seller-portal.example/",
         ),
         ("conn_moving_live", "Moving to Live: your Staged changes were proven", "", ""),
     ] {
