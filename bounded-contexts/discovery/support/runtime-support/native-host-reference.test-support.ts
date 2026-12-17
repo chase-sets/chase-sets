@@ -37,12 +37,13 @@ export function nativeHostReferenceSubscription(
       entry.sourceContextName === subscription.sourceContextName &&
       entry.projectionName === subscription.projectionName,
   );
-  if (!handlers || !declaration) throw new Error(`No reference handlers for native host projection ''.`);
+  if (!handlers || !declaration)
+    throw new Error(`No reference handlers for native host projection '${subscription.subscriptionName}'.`);
   const incumbentDeclaration = Object.fromEntries(Object.entries(declaration).filter(([key]) => key !== "nativeHost"));
   const [reference] = buildEventSubscriptionsFromManifest({
     contextName: "discovery",
     manifest: { ...contextManifest, eventSubscriptions: [incumbentDeclaration] } as never,
-    handlers: { [`.`]: () => handlers(db) as never },
+    handlers: { [`${subscription.sourceContextName}.${subscription.projectionName}`]: () => handlers(db) as never },
   });
   if (
     !reference ||
@@ -50,7 +51,7 @@ export function nativeHostReferenceSubscription(
     reference.subscriptionVersion !== subscription.subscriptionVersion ||
     reference.order !== subscription.order
   )
-    throw new Error(`Reference subscription for '' differs from the declared one.`);
+    throw new Error(`Reference subscription for '${subscription.subscriptionName}' differs from the declared one.`);
   return reference;
 }
 
@@ -63,7 +64,8 @@ export function nativeHostReferenceRunner(
   pools: Readonly<{ target: PgTransactionalPool; source: PgTransactionalPool }>,
 ): ContextSubscriptionRunner {
   if (runner.nativeHost !== true) return runner;
-  if (runner.targetContextName !== "discovery") throw new Error(`No reference handlers for native host projection ''.`);
+  if (runner.targetContextName !== "discovery")
+    throw new Error(`No reference handlers for native host projection '${runner.checkpointKey}'.`);
   const subscription = nativeHostReferenceSubscription(
     {
       subscriptionName: runner.subscriptionName,
@@ -78,7 +80,7 @@ export function nativeHostReferenceRunner(
   );
   const reference = createSubscriptionRunner("discovery", pools.target, pools.source, subscription);
   if (reference.checkpointKey !== runner.checkpointKey)
-    throw new Error(`Reference runner for '' would write another checkpoint.`);
+    throw new Error(`Reference runner for '${runner.checkpointKey}' would write another checkpoint.`);
   return reference;
 }
 
@@ -96,7 +98,7 @@ export function nativeHostReferenceProjectionGroup(
 ): ContextProjectionGroup {
   const pool = (contextName: string) => {
     const entry = runtime.mountedContexts.find((context) => context.contextName === contextName);
-    if (!entry) throw new Error(`Context '' is not mounted.`);
+    if (!entry) throw new Error(`Context '${contextName}' is not mounted.`);
     return entry.pool;
   };
   const runners = runtime.subscriptionRunners.map((runner) =>
@@ -109,6 +111,6 @@ export function nativeHostReferenceProjectionGroup(
     (candidate) =>
       candidate.targetContextName === group.targetContextName && candidate.projectionName === group.projectionName,
   );
-  if (!reference) throw new Error(`No projection group '.'.`);
+  if (!reference) throw new Error(`No projection group '${group.targetContextName}.${group.projectionName}'.`);
   return reference;
 }
