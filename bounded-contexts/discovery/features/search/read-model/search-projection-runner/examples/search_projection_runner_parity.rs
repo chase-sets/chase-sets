@@ -50,13 +50,7 @@ async fn probe(data: Value) -> Option<String> {
             "search_source_reader",
             &comment,
         )?,
-        discovery: endpoint(
-            &data,
-            "discovery",
-            target,
-            "search_target_writer",
-            &comment,
-        )?,
+        discovery: endpoint(&data, "discovery", target, "search_target_writer", &comment)?,
         control: endpoint(
             &data,
             "control",
