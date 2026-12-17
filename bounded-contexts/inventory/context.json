@@ -374,6 +374,9 @@
       "sourceContextNames": [
         "marketplace"
       ],
+      "optionalSourceContextNames": [
+        "marketplace"
+      ],
       "ownedTables": [
         "inventory_turnaround_listings",
         "inventory_turnaround_listing_states"

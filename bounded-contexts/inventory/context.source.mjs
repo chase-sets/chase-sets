@@ -270,6 +270,7 @@ export const contextManifest = {
     {
       projectionName: "inventory-turnaround-publication-projection",
       sourceContextNames: ["marketplace"],
+      optionalSourceContextNames: ["marketplace"],
       ownedTables: ["inventory_turnaround_listings", "inventory_turnaround_listing_states"],
       requiredDuringBootstrap: false,
       resetStrategy: "truncate-owned-tables",
