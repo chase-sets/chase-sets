@@ -9,7 +9,7 @@ import {
   stylesheetStructure,
 } from "./token-contract";
 
-const structureDigest = "217a96d0400c1027e0d51b9b1eb654c5acdcc0e672a5a90d48acce630983562a";
+const structureDigest = "e8d6616c77c4d9549040c59eac39ae730b127938b7db71ffa1453a85088941ac";
 
 function assertDeclarationInventory(css: string) {
   const blocks = declarations(css).filter((block) => block.entries.length > 0);
