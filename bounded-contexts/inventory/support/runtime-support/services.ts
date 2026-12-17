@@ -37,6 +37,7 @@ import { createInventoryStockAuthority } from "../../features/inventory-items/ap
 import type { RecordExternalChannelSaleCommand } from "../../features/channel-sales/api/contracts";
 import { createInventoryReservationRuntime } from "../../features/reservations/api/runtime";
 import { createRestockDecisionRuntime } from "../../features/restock-decisions/api/runtime";
+import { createTurnaroundRuntime, type TurnaroundServices } from "../../features/turnaround/api/runtime";
 import { createRecoveredItemRuntime } from "../../features/recovered-items/api/runtime";
 import { createStorageLocationRuntime } from "../../features/storage-locations/api/runtime";
 import { createInventoryMutationRuntime } from "./mutation-attempt";
@@ -72,6 +73,8 @@ export type InventoryServices = Readonly<{
   reservations: ReturnType<typeof createInventoryReservationRuntime>;
   restockDecisions: ReturnType<typeof createRestockDecisionRuntime>;
   recoveredItems: ReturnType<typeof createRecoveredItemRuntime>;
+  /** Seller proceeds turnaround from immutable sale, receipt and publication facts. */
+  turnaround: TurnaroundServices;
   appendToStreams: (inputs: readonly AppendToStreamInput[]) => Promise<readonly AppendToStreamsResult[]>;
   projectors: readonly ProjectionHandlerSet[];
   pool: PgTransactionalPool;
@@ -238,6 +241,7 @@ export function createInventoryServices(
   const channelSkuLinks = createInventoryChannelSkuLinkRuntime({ db: mutations.db, catalogItems });
   const restockDecisions = recoverRestockDecisions(createRestockDecisionRuntime(deps, pendingItems), mutations);
   const recoveredItems = createRecoveredItemRuntime(deps);
+  const turnaround = createTurnaroundRuntime({ db });
 
   return {
     mutations,
@@ -255,6 +259,7 @@ export function createInventoryServices(
     reservations,
     restockDecisions,
     recoveredItems,
+    turnaround,
     appendToStreams,
     projectors: [
       ...catalogItems.projectors,
@@ -266,6 +271,7 @@ export function createInventoryServices(
       ...reservations.projectors,
       ...restockDecisions.projectors,
       ...recoveredItems.projectors,
+      ...turnaround.projectors,
     ],
     pool,
     db,

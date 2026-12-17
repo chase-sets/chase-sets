@@ -1191,6 +1191,7 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.sellerDesk.surfaces.shipments": "Shipments",
   "marketplace.features.sellerDesk.surfaces.payouts": "Payouts",
   "marketplace.features.sellerDesk.surfaces.inventory": "Inventory",
+  "marketplace.features.sellerDesk.surfaces.turnaround": "Proceeds turnaround",
   "marketplace.features.sellerDesk.severity.critical": "Critical",
   "marketplace.features.sellerDesk.severity.warning": "Warning",
   "marketplace.features.sellerDesk.severity.info": "Info",

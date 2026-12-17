@@ -141,6 +141,8 @@ Bold source contexts are staging-enabled in the registry. `Enabled` counts sourc
 | `inventory:inventory-recovered-item-projection` | Inventory | **inventory** | push-enabled | 1/1 |
 | `inventory:inventory-restock-decision-projection` | Inventory | **inventory** | push-enabled | 1/1 |
 | `inventory:inventory-storage-location-projection` | Inventory | **inventory** | push-enabled | 1/1 |
+| `inventory:inventory-turnaround-projection` | Inventory | **inventory** | push-enabled | 1/1 |
+| `inventory:inventory-turnaround-publication-projection` | Inventory | **marketplace** | push-enabled | 1/1 |
 | `marketplace:marketplace-catalog-item-projection` | Marketplace | **catalog** | push-enabled | 1/1 |
 | `marketplace:marketplace-identity-account-projection` | Marketplace | **identity**, **marketplace** | push-enabled | 2/2 |
 | `marketplace:marketplace-inventory-supply-projection` | Marketplace | **inventory** | push-enabled | 1/1 |

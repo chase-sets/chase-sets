@@ -134,6 +134,16 @@
     }
   },
   {
+    "routeId": "account-desk-turnaround",
+    "routePath": "account/desk/turnaround",
+    "authorization": {
+      "kind": "authenticated",
+      "requiredPermissions": [
+        "inventory.view"
+      ]
+    }
+  },
+  {
     "routeId": "account-inventory",
     "routePath": "account/inventory",
     "authorization": {
