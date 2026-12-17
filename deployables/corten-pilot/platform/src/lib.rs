@@ -24,6 +24,7 @@ pub mod realtime;
 pub mod receipt;
 #[cfg(feature = "web-ui")]
 pub mod search;
+#[cfg(feature = "web-ui")]
 pub mod section;
 pub mod session;
 pub mod surface;
