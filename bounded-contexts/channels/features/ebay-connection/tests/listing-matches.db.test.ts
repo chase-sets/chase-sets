@@ -394,7 +394,7 @@ describe("committed existing offer links", () => {
     expect(await finished()).toHaveLength(beforeReadOnly.length + 1);
 
     await db.query(
-      "UPDATE channels_ebay_seller_bindings SET capabilities=array_append(capabilities,'inventoryPublication') WHERE current_connection_id=$1",
+      "UPDATE channels_ebay_seller_bindings SET capabilities=capabilities || '[\"inventoryPublication\"]'::jsonb WHERE current_connection_id=$1",
       [connectionId],
     );
     await jobs.listingMatches(target, command);
