@@ -57,11 +57,19 @@ export function configuration() {
     throw new Error("invalid search runner fixture");
   return { url: u, marker, binary };
 }
-export async function setup(raw: PgTransactionalPool, marker: string) {
+/**
+ * `nativeSchema: "public"` puts the native target where a deployed Discovery database keeps it,
+ * beside the public reader views a reset must rebind.
+ */
+export async function setup(
+  raw: PgTransactionalPool,
+  marker: string,
+  nativeSchema: "search_native" | "public" = "search_native",
+) {
   const roles = ["search_source_reader", "search_target_writer", "search_lease_writer"] as const;
   const schemas = [
     "search_events",
-    "search_native",
+    nativeSchema,
     "search_control",
     "search_incumbent",
     "incumbent_control",
@@ -81,7 +89,7 @@ export async function setup(raw: PgTransactionalPool, marker: string) {
         )
       ).rows,
     ).toEqual([{ fresh: true }]);
-    for (const schema of schemas) await db.query("CREATE SCHEMA " + schema);
+    for (const schema of schemas) if (schema !== "public") await db.query("CREATE SCHEMA " + schema);
     for (const [i, role] of roles.entries()) {
       await db.query(`CREATE ROLE ${role} LOGIN PASSWORD '${passwords[i]}'`);
       await db.query(`ALTER ROLE ${role} IN DATABASE search_runner_parity SET search_path TO ${schemas[i]},pg_catalog`);
