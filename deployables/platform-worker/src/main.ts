@@ -452,12 +452,17 @@ const discoveryCategory = await startDiscoveryCategoryNative({
   // socket, with the alias setting this worker's TypeScript projection would
   // apply. A search dispatcher that refuses at boot fails startup too.
   ...(config.discoverySearchHost === "native" ? { search: { aliases: aliasSearchContributionEnabled() } } : {}),
+  // Default off. When native, the same host also serves the Saved List picker
+  // group on a third socket, binding Collections. A dispatcher that refuses at
+  // boot leaves the picker on TypeScript.
+  ...(config.discoveryPickerHost === "native" ? { picker: true } : {}),
 });
 const discoveryCategoryDispatch = discoveryCategory.state === "native" ? discoveryCategory.dispatch : undefined;
 const discoverySearchDispatch = discoveryCategory.state === "native" ? discoveryCategory.searchDispatch : undefined;
+const discoveryPickerDispatch = discoveryCategory.state === "native" ? discoveryCategory.pickerDispatch : undefined;
 const discoveryCategoryHost = discoveryCategory.state === "native" ? discoveryCategory.host : undefined;
 // Each native dispatcher takes every TypeScript path to its own group.
-const nativeDispatches = [discoveryCategoryDispatch, discoverySearchDispatch].filter(
+const nativeDispatches = [discoveryCategoryDispatch, discoverySearchDispatch, discoveryPickerDispatch].filter(
   (dispatch): dispatch is NonNullable<typeof dispatch> => dispatch !== undefined,
 );
 const projectionRunners = collectWorkerRunners(runtime, {
@@ -595,13 +600,19 @@ const projectionWakeRunners = config.projectionWakeScheduler.enabled
 function recoveryFailureReason(cause: unknown) {
   return cause instanceof Error ? cause.message.slice(0, 300) : String(cause).slice(0, 300);
 }
+// The event-type prefix of a hosted group's log events.
+function nativeHostName(dispatch: ProjectionDispatch) {
+  if (dispatch === discoverySearchDispatch) return "discovery-search-host";
+  if (dispatch === discoveryPickerDispatch) return "discovery-picker-host";
+  return "discovery-category-host";
+}
 // The host's own recovery of its group.
 function nativeDispatchRecovery(dispatch: ProjectionDispatch) {
   return createNativeProjectionDispatchRecovery(dispatch, { workSignalStore });
 }
 // An operator's retry of a blocked stream of a group its host recovers.
 function nativeDispatchRetry(dispatch: ProjectionDispatch) {
-  const host = dispatch === discoverySearchDispatch ? "discovery-search-host" : "discovery-category-host";
+  const host = nativeHostName(dispatch);
   return createNativeProjectionDispatchRetry(dispatch, {
     onRetried: (reply) =>
       logger.info("Native projection stream retry finished.", {
@@ -654,6 +665,19 @@ const discoverySearchPump = discoverySearchDispatch
         });
       },
       ...dispatchRecovery(discoverySearchDispatch, "discovery-search-host"),
+    })
+  : null;
+const discoveryPickerPump = discoveryPickerDispatch
+  ? startProjectionDispatchPump({
+      dispatch: discoveryPickerDispatch,
+      pollIntervalMs: config.pollIntervalMs,
+      workSignalStore,
+      onFailure: () => {
+        logger.warn("Discovery picker host pass was not confirmed.", {
+          type: "discovery-picker-host.pass_unconfirmed",
+        });
+      },
+      ...dispatchRecovery(discoveryPickerDispatch, "discovery-picker-host"),
     })
   : null;
 const runnerGroups = [
@@ -959,6 +983,10 @@ const buildWorkerStatusPayload = async (): Promise<Record<string, unknown>> => {
       ? { mode: "native", ...discoveryCategoryHost.status() }
       : { mode: config.discoveryCategoryHost },
     discoverySearchHost: { mode: discoverySearchDispatch ? "native" : config.discoverySearchHost },
+    // Selected but not dispatched (its binding or dispatcher refused): TypeScript keeps the group.
+    discoveryPickerHost: discoveryPickerDispatch
+      ? { mode: "native" }
+      : { mode: config.discoveryPickerHost, ...(config.discoveryPickerHost === "native" ? { fallback: true } : {}) },
     projectionWakeControls: {
       schedulerEnabled: config.projectionWakeScheduler.enabled,
       pushDispatchEnabled: config.projectionWakeScheduler.pushDispatchEnabled,
@@ -1089,6 +1117,19 @@ startGracefulHttpServer({
           if (stopped.value !== true) {
             logger.warn("Discovery search dispatcher did not confirm a quiescent drain.", {
               type: "discovery-search-host.drain_unconfirmed",
+            });
+          }
+        })(),
+        (async () => {
+          if (!discoveryPickerPump) return;
+          const stopped = await runWithRuntimeLifecycleTimeout(
+            "platform-worker.discovery-picker-dispatch-stop",
+            () => discoveryPickerPump.stop(),
+            { logger },
+          );
+          if (stopped.value !== true) {
+            logger.warn("Discovery picker dispatcher did not confirm a quiescent drain.", {
+              type: "discovery-picker-host.drain_unconfirmed",
             });
           }
         })(),

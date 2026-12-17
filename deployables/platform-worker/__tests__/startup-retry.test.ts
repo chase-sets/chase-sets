@@ -96,6 +96,37 @@ describe("runStartupRetry", () => {
     );
   });
 
+  it.each([
+    ["direct", { code: "25006" }],
+    ["cause-wrapped", { cause: { code: "25006" } }],
+  ])("fails immediately for a PostgreSQL read-only transaction (%s)", async (_label, properties) => {
+    const logger = { warn: vi.fn(), error: vi.fn() };
+    const failure = Object.assign(new Error("cannot execute CREATE TABLE in a read-only transaction"), properties);
+    const run = vi.fn<() => Promise<string>>().mockRejectedValue(failure);
+
+    await expect(
+      runStartupRetry({
+        operationName: "bootstrap Settlement database",
+        run,
+        logger,
+        retryBudgetMs: 60_000,
+        retryDelayMs: 1_000,
+      }),
+    ).rejects.toBe(failure);
+
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(logger.warn).not.toHaveBeenCalled();
+    expect(logger.error).toHaveBeenCalledWith(
+      "Worker startup operation refused; retry is not safe.",
+      expect.objectContaining({
+        type: "platform-worker.startup_retry.refused",
+        reason: "postgresql-read-only-transaction",
+        operationName: "bootstrap Settlement database",
+        attempt: 1,
+      }),
+    );
+  });
+
   it("keeps the real retry sleep alive for a transient failure in a child process", () => {
     const result = runStartupRetryChild(`
       import { runStartupRetry } from ${JSON.stringify(startupRetryModuleUrl)};

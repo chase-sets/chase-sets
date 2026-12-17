@@ -72,6 +72,10 @@ fn require_three_distinct_complete_identities() {
             return Some("/private/test.sock".into());
         }
         let (group, key) = s.strip_prefix("DISCOVERY_CATEGORY_")?.split_once('_')?;
+        // No picker: Collections stays unset.
+        if group == "COLLECTIONS" {
+            return None;
+        }
         let name = group.to_ascii_lowercase();
         Some(match key {
             "URL" => format!("postgresql://{name}:fixture@localhost:5433/test"),
@@ -243,6 +247,10 @@ fn fingerprint_attests_build_replay_contract_and_bindings() {
             return Some(CATEGORY_SOCKET.into());
         }
         let (group, key) = s.strip_prefix("DISCOVERY_CATEGORY_")?.split_once('_')?;
+        // No picker: Collections stays unset.
+        if group == "COLLECTIONS" {
+            return None;
+        }
         let name = group.to_ascii_lowercase();
         Some(match key {
             "URL" => format!("postgresql://{name}_role:fixture@localhost:5433/{name}_db"),
@@ -307,6 +315,183 @@ fn fingerprint_attests_build_replay_contract_and_bindings() {
     let off = fingerprint("0123abc", search, search_setting(false), &binding).unwrap();
     assert_eq!(off, on.replace(" aliases=on ", " aliases=off "));
     assert!(off.len() <= FINGERPRINT_LIMIT);
+    // The picker attests its Collections source in place of Catalog.
+    let picker_binding = picker_config(&[], false).unwrap().picker_binding().unwrap();
+    let picker = fingerprint(
+        "0123abc",
+        &chase_sets_discovery_saved_list_picker_runner::REPLAY,
+        "",
+        &picker_binding,
+    )
+    .unwrap();
+    assert_eq!(
+        picker,
+        "fingerprint v1 build=0123abc source=collections target=discovery \
+         subscription=discovery.collections-saved-list-picker-projection@1 \
+         projection=discovery-saved-list-picker-projection@1 \
+         checkpoint=discovery-saved-list-picker-projection:collections:v1 \
+         lease=projection-group:discovery.discovery-saved-list-picker-projection \
+         events=collections.saved-list.archived,collections.saved-list.cover-changed,\
+         collections.saved-list.created,collections.saved-list.details-changed,\
+         collections.saved-list.line-added,collections.saved-list.line-changed,\
+         collections.saved-list.line-removed,collections.saved-list.line-reordered,\
+         collections.saved-list.visibility-changed \
+         collections=collections_db.collections.collections_role@localhost:5433 \
+         discovery=discovery_db.discovery.discovery_role@localhost:5433 \
+         control=control_db.control.control_role@localhost:5433\n"
+    );
+}
+
+#[cfg(unix)]
+const PICKER_SOCKET: &str = "/private/picker.sock";
+#[cfg(windows)]
+const PICKER_SOCKET: &str = r"\\.\pipe\chase-sets-test-picker";
+#[cfg(unix)]
+const SEARCH_SOCKET: &str = "/private/search.sock";
+#[cfg(windows)]
+const SEARCH_SOCKET: &str = r"\\.\pipe\chase-sets-test-search";
+
+/// A host with the picker on: four targets with distinct roles and schemas,
+/// with `edits` set or removed. The marker renames every database to the
+/// category fixture's.
+fn picker_config(edits: &[(&str, Option<&str>)], marker: bool) -> Option<config::Config> {
+    config::Config::load(|s| {
+        if let Some((_, value)) = edits.iter().find(|(key, _)| *key == s) {
+            return value.map(String::from);
+        }
+        if s == "DISCOVERY_CATEGORY_SOCKET" {
+            return Some(CATEGORY_SOCKET.into());
+        }
+        if s == "DISCOVERY_PICKER_SOCKET" {
+            return Some(PICKER_SOCKET.into());
+        }
+        if s == "DISCOVERY_CATEGORY_MARKER" {
+            return marker.then(|| "a".repeat(64));
+        }
+        let (group, key) = s.strip_prefix("DISCOVERY_CATEGORY_")?.split_once('_')?;
+        let name = group.to_ascii_lowercase();
+        let database = if marker {
+            "category_runner_parity".into()
+        } else {
+            format!("{name}_db")
+        };
+        Some(match key {
+            "URL" => format!("postgresql://{name}_role:fixture@localhost:5433/{database}"),
+            "ROLE" => format!("{name}_role"),
+            "DATABASE" => database,
+            "SCHEMA" => name,
+            _ => return None,
+        })
+    })
+}
+
+#[test]
+fn the_picker_socket_and_its_collections_binding_come_together() {
+    let on = picker_config(&[], false).unwrap();
+    assert_eq!(on.picker.as_ref().unwrap().socket, PICKER_SOCKET);
+    assert!(on.search.is_none());
+    // Collections is read, Discovery written and the lease held on control, each
+    // under its own role.
+    let endpoints = on.picker_endpoints().unwrap();
+    assert_eq!(
+        [
+            &endpoints.collections,
+            &endpoints.discovery,
+            &endpoints.control
+        ]
+        .map(|e| (e.role, e.database, e.schema, e.database_comment)),
+        [
+            ("collections_role", "collections_db", "collections", None),
+            ("discovery_role", "discovery_db", "discovery", None),
+            ("control_role", "control_db", "control", None),
+        ]
+    );
+    assert_eq!(
+        on.picker_binding().unwrap(),
+        "collections=collections_db.collections.collections_role@localhost:5433 \
+         discovery=discovery_db.discovery.discovery_role@localhost:5433 \
+         control=control_db.control.control_role@localhost:5433"
+    );
+    // The category binding is unchanged by the picker.
+    assert!(
+        on.binding()
+            .starts_with("catalog=catalog_db.catalog.catalog_role@")
+    );
+    const KEYS: [&str; 4] = [
+        "DISCOVERY_CATEGORY_COLLECTIONS_URL",
+        "DISCOVERY_CATEGORY_COLLECTIONS_ROLE",
+        "DISCOVERY_CATEGORY_COLLECTIONS_DATABASE",
+        "DISCOVERY_CATEGORY_COLLECTIONS_SCHEMA",
+    ];
+    // Neither is the category host alone.
+    let off = KEYS.map(|key| (key, None));
+    let mut neither = off.to_vec();
+    neither.push(("DISCOVERY_PICKER_SOCKET", None));
+    let alone = picker_config(&neither, false).unwrap();
+    assert!(alone.picker.is_none());
+    assert!(alone.picker_binding().is_none());
+    assert!(alone.picker_endpoints().is_none());
+    // One without the other, or a partial binding, is refused.
+    assert!(picker_config(&off, false).is_none());
+    for key in KEYS {
+        assert!(picker_config(&[(key, None)], false).is_none(), "{key}");
+        let mut partial: Vec<_> = KEYS
+            .iter()
+            .filter(|other| **other != key)
+            .map(|other| (*other, None))
+            .collect();
+        partial.push(("DISCOVERY_PICKER_SOCKET", None));
+        assert!(picker_config(&partial, false).is_none(), "{key}");
+    }
+    let search = [
+        ("DISCOVERY_SEARCH_SOCKET", Some(SEARCH_SOCKET)),
+        ("DISCOVERY_SEARCH_ALIASES", Some("on")),
+    ];
+    let both = picker_config(&search, false).unwrap();
+    assert_eq!(both.search.unwrap().socket, SEARCH_SOCKET);
+    assert_eq!(both.picker.unwrap().socket, PICKER_SOCKET);
+    for edits in [
+        // Collections shares a role, or a database and schema, with another target.
+        &[
+            (
+                "DISCOVERY_CATEGORY_COLLECTIONS_ROLE",
+                Some("discovery_role"),
+            ),
+            (
+                "DISCOVERY_CATEGORY_COLLECTIONS_URL",
+                Some("postgresql://discovery_role:fixture@localhost:5433/collections_db"),
+            ),
+        ][..],
+        &[
+            (
+                "DISCOVERY_CATEGORY_COLLECTIONS_DATABASE",
+                Some("catalog_db"),
+            ),
+            ("DISCOVERY_CATEGORY_COLLECTIONS_SCHEMA", Some("catalog")),
+            (
+                "DISCOVERY_CATEGORY_COLLECTIONS_URL",
+                Some("postgresql://collections_role:fixture@localhost:5433/catalog_db"),
+            ),
+        ],
+        // The URL disagrees with the role it must carry.
+        &[(
+            "DISCOVERY_CATEGORY_COLLECTIONS_URL",
+            Some("postgresql://catalog_role:fixture@localhost:5433/collections_db"),
+        )],
+        // The picker socket is another service's, or not a private endpoint.
+        &[("DISCOVERY_PICKER_SOCKET", Some(CATEGORY_SOCKET))],
+        &[
+            ("DISCOVERY_SEARCH_SOCKET", Some(SEARCH_SOCKET)),
+            ("DISCOVERY_SEARCH_ALIASES", Some("on")),
+            ("DISCOVERY_PICKER_SOCKET", Some(SEARCH_SOCKET)),
+        ],
+        &[("DISCOVERY_PICKER_SOCKET", Some("relative.sock"))],
+    ] {
+        assert!(picker_config(edits, false).is_none(), "{edits:?}");
+    }
+    // The parity marker binds the category fixture's database only.
+    assert!(picker_config(&neither, true).is_some());
+    assert!(picker_config(&[], true).is_none());
 }
 
 #[test]
@@ -561,6 +746,13 @@ async fn pair_service<F: Future<Output = Outcome>>(
     .await
 }
 
+/// A test service, boxed as the host boxes its own.
+fn boxed<'a, F: Future<Output = Result<(), ()>> + 'a>(
+    service: impl FnOnce(watch::Receiver<bool>, Arc<watch::Sender<bool>>) -> F + 'a,
+) -> Service<'a> {
+    Box::new(move |stopping, stop| Box::pin(service(stopping, stop)))
+}
+
 #[tokio::test]
 async fn an_uncertain_search_drain_stops_category_after_its_pass_drains() {
     let (category_listener, category_path) = bind_test("pair-drain-category");
@@ -568,35 +760,37 @@ async fn an_uncertain_search_drain_stops_category_after_its_pass_drains() {
     let (started, release) = (Notify::new(), Notify::new());
     let (category_stopped, search_stopped) = (Notify::new(), Notify::new());
     let category_starts = Cell::new(0);
-    let served = serve_both(
+    let served = serve_all(
         std::future::pending(),
-        |stopping, stop| {
-            pair_service(
-                category_listener,
-                "category.run",
-                || {
-                    category_starts.set(category_starts.get() + 1);
-                    async {
-                        started.notify_one();
-                        release.notified().await;
-                        applied("category", 1)
-                    }
-                },
-                stopping,
-                stop,
-                &category_stopped,
-            )
-        },
-        Some(|stopping, stop| {
-            pair_service(
-                search_listener,
-                "search.run",
-                || async { Err(Error::Drain) },
-                stopping,
-                stop,
-                &search_stopped,
-            )
-        }),
+        vec![
+            boxed(|stopping, stop| {
+                pair_service(
+                    category_listener,
+                    "category.run",
+                    || {
+                        category_starts.set(category_starts.get() + 1);
+                        async {
+                            started.notify_one();
+                            release.notified().await;
+                            applied("category", 1)
+                        }
+                    },
+                    stopping,
+                    stop,
+                    &category_stopped,
+                )
+            }),
+            boxed(|stopping, stop| {
+                pair_service(
+                    search_listener,
+                    "search.run",
+                    || async { Err(Error::Drain) },
+                    stopping,
+                    stop,
+                    &search_stopped,
+                )
+            }),
+        ],
     );
     let client = async {
         let category = tokio::spawn(send(
@@ -621,53 +815,127 @@ async fn an_uncertain_search_drain_stops_category_after_its_pass_drains() {
     .await;
     unbind(&category_path);
     unbind(&search_path);
-    let ((category, search), (search_reply, category_reply)) = result.unwrap();
-    assert_eq!((category, search), (Ok(()), Err(())));
+    let (served, (search_reply, category_reply)) = result.unwrap();
+    assert_eq!(served, vec![Ok(()), Err(())]);
     assert_eq!(search_reply, "failed\n");
     assert_eq!(category_reply, "applied category 1 10 1\n");
     assert_eq!(category_starts.get(), 1);
 }
 
 #[tokio::test]
-async fn termination_stops_both_services_and_category_alone_serves_without_search() {
+async fn an_uncertain_picker_drain_stops_category_and_search() {
+    let (category_listener, category_path) = bind_test("trio-drain-category");
+    let (search_listener, search_path) = bind_test("trio-drain-search");
+    let (picker_listener, picker_path) = bind_test("trio-drain-picker");
+    let stopped = [Notify::new(), Notify::new(), Notify::new()];
+    let served = serve_all(
+        std::future::pending(),
+        vec![
+            boxed(|stopping, stop| {
+                pair_service(
+                    category_listener,
+                    "category.run",
+                    || async { applied("category", 1) },
+                    stopping,
+                    stop,
+                    &stopped[0],
+                )
+            }),
+            boxed(|stopping, stop| {
+                pair_service(
+                    search_listener,
+                    "search.run",
+                    || async { applied("search", 1) },
+                    stopping,
+                    stop,
+                    &stopped[1],
+                )
+            }),
+            boxed(|stopping, stop| {
+                pair_service(
+                    picker_listener,
+                    "picker.run",
+                    || async { Err(Error::Drain) },
+                    stopping,
+                    stop,
+                    &stopped[2],
+                )
+            }),
+        ],
+    );
+    let client = async {
+        let reply = send(
+            connect(&picker_path).await,
+            "picker.run fingerprint fixture\n",
+        )
+        .await;
+        for service in &stopped {
+            service.notified().await;
+        }
+        reply
+    };
+    let result = timeout(Duration::from_secs(5), async {
+        tokio::join!(served, client)
+    })
+    .await;
+    for path in [category_path, search_path, picker_path] {
+        unbind(&path);
+    }
+    let (served, reply) = result.unwrap();
+    assert_eq!(served, vec![Ok(()), Ok(()), Err(())]);
+    assert_eq!(reply, "failed\n");
+}
+
+#[tokio::test]
+async fn termination_stops_every_service_and_category_alone_serves() {
     let (category_listener, category_path) = bind_test("pair-term-category");
     let (search_listener, search_path) = bind_test("pair-term-search");
-    let (category_stopped, search_stopped) = (Notify::new(), Notify::new());
-    let both = serve_both(
+    let (picker_listener, picker_path) = bind_test("pair-term-picker");
+    let stopped = [Notify::new(), Notify::new(), Notify::new()];
+    let all = serve_all(
         async {},
-        |stopping, stop| {
-            pair_service(
-                category_listener,
-                "category.run",
-                || async { applied("category", 1) },
-                stopping,
-                stop,
-                &category_stopped,
-            )
-        },
-        Some(|stopping, stop| {
-            pair_service(
-                search_listener,
-                "search.run",
-                || async { applied("search", 1) },
-                stopping,
-                stop,
-                &search_stopped,
-            )
-        }),
+        vec![
+            boxed(|stopping, stop| {
+                pair_service(
+                    category_listener,
+                    "category.run",
+                    || async { applied("category", 1) },
+                    stopping,
+                    stop,
+                    &stopped[0],
+                )
+            }),
+            boxed(|stopping, stop| {
+                pair_service(
+                    search_listener,
+                    "search.run",
+                    || async { applied("search", 1) },
+                    stopping,
+                    stop,
+                    &stopped[1],
+                )
+            }),
+            boxed(|stopping, stop| {
+                pair_service(
+                    picker_listener,
+                    "picker.run",
+                    || async { applied("picker", 1) },
+                    stopping,
+                    stop,
+                    &stopped[2],
+                )
+            }),
+        ],
     );
     assert_eq!(
-        timeout(Duration::from_secs(5), both).await.unwrap(),
-        (Ok(()), Ok(()))
+        timeout(Duration::from_secs(5), all).await.unwrap(),
+        vec![Ok(()), Ok(()), Ok(())]
     );
     let (alone, alone_path) = bind_test("pair-term-alone");
     let alone_stopped = Notify::new();
-    let none = None::<
-        fn(watch::Receiver<bool>, Arc<watch::Sender<bool>>) -> std::future::Ready<Result<(), ()>>,
-    >;
-    let single = serve_both(
+    let single = serve_all(
         async {},
-        |stopping, stop| {
+        vec![boxed(|stopping, stop| {
             pair_service(
                 alone,
                 "category.run",
@@ -676,48 +944,55 @@ async fn termination_stops_both_services_and_category_alone_serves_without_searc
                 stop,
                 &alone_stopped,
             )
-        },
-        none,
+        })],
     );
     assert_eq!(
         timeout(Duration::from_secs(5), single).await.unwrap(),
-        (Ok(()), Ok(()))
+        vec![Ok(())]
     );
-    for path in [category_path, search_path, alone_path] {
+    for path in [category_path, search_path, picker_path, alone_path] {
         unbind(&path);
     }
 }
 
 #[cfg(unix)]
 #[tokio::test]
-async fn a_failed_search_bind_removes_the_category_socket() {
+async fn a_failed_bind_removes_the_sockets_bound_before_it() {
     use std::os::unix::fs::DirBuilderExt;
     let dir = std::env::temp_dir().join(format!("pair-bind-{}", std::process::id()));
     fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
-    let (category, search) = (dir.join("category.sock"), dir.join("search.sock"));
-    // Another process still holds the search name.
-    let (_held, held) = bind_private(&search).unwrap();
-    assert!(bind_both(&category, Some(&search)).is_err());
+    let (category, search, picker) = (
+        dir.join("category.sock"),
+        dir.join("search.sock"),
+        dir.join("picker.sock"),
+    );
+    let all = [category.as_path(), search.as_path(), picker.as_path()];
+    // Another process still holds the picker name.
+    let (_held, held) = bind_private(&picker).unwrap();
+    assert!(bind_all(&all).is_err());
     assert!(!category.exists());
-    assert!(search.exists());
-    remove_bound(&search, &held).unwrap();
-    let ((_listener, bound), Some((_search_listener, search_bound))) =
-        bind_both(&category, Some(&search)).unwrap()
-    else {
-        panic!("both sockets bind");
-    };
-    remove_bound(&category, &bound).unwrap();
-    remove_bound(&search, &search_bound).unwrap();
-    let ((_listener, bound), None) = bind_both(&category, None).unwrap() else {
-        panic!("category binds alone");
-    };
-    remove_bound(&category, &bound).unwrap();
+    assert!(!search.exists());
+    assert!(picker.exists());
+    remove_bound(&picker, &held).unwrap();
+    let bound = bind_all(&all).unwrap();
+    assert_eq!(bound.len(), 3);
+    for (path, (_listener, mark)) in all.iter().zip(bound) {
+        remove_bound(path, &mark).unwrap();
+    }
+    let mut alone = bind_all(&all[..1]).unwrap();
+    let (_listener, mark) = alone.pop().unwrap();
+    assert!(alone.is_empty());
+    remove_bound(&category, &mark).unwrap();
     fs::remove_dir(dir).unwrap();
 }
 
 #[tokio::test]
 async fn each_socket_admits_only_its_own_recovery_step_for_this_host() {
-    for (projection, other) in [("category", "search"), ("search", "category")] {
+    for (projection, other) in [
+        ("category", "search"),
+        ("search", "picker"),
+        ("picker", "category"),
+    ] {
         let run = format!("{projection}.run");
         let verb = format!("{projection}.recover");
         let rebuild = format!("{projection}.rebuild");
@@ -1049,6 +1324,10 @@ fn a_pipe_endpoint_is_a_lowercase_local_pipe_name() {
                 _ => {}
             }
             let (group, key) = s.strip_prefix("DISCOVERY_CATEGORY_")?.split_once('_')?;
+            // No picker: Collections stays unset.
+            if group == "COLLECTIONS" {
+                return None;
+            }
             let name = group.to_ascii_lowercase();
             Some(match key {
                 "URL" => format!("postgresql://{name}:fixture@localhost:5433/test"),
@@ -1107,24 +1386,21 @@ async fn a_pipe_admits_only_this_user_and_never_serves_beside_a_squatter() {
 
 #[cfg(windows)]
 #[tokio::test]
-async fn a_failed_search_bind_releases_the_category_pipe() {
+async fn a_failed_bind_releases_the_pipes_bound_before_it() {
     let name = |kind: &str| {
         PathBuf::from(format!(
             r"\\.\pipe\chase-sets-test-bind-{kind}-{}",
             std::process::id()
         ))
     };
-    let (category, search) = (name("category"), name("search"));
-    // Another process still holds the search name.
-    let held = bind_private(&search).unwrap();
-    assert!(bind_both(&category, Some(&search)).is_err());
+    let (category, search, picker) = (name("category"), name("search"), name("picker"));
+    let all = [category.as_path(), search.as_path(), picker.as_path()];
+    // Another process still holds the picker name.
+    let held = bind_private(&picker).unwrap();
+    assert!(bind_all(&all).is_err());
     drop(held);
-    // The category pipe went away with the failed pair, so it binds again.
-    let ((_listener, ()), Some((_search_listener, ()))) =
-        bind_both(&category, Some(&search)).unwrap()
-    else {
-        panic!("both pipes bind");
-    };
+    // The earlier pipes went away with the failed set, so all of them bind again.
+    assert_eq!(bind_all(&all).unwrap().len(), 3);
 }
 
 #[tokio::test]

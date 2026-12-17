@@ -620,13 +620,13 @@ describe("managed Postgres Rust client recognition", () => {
   const hostConfig = hostDir + "/src/projections/config.rs";
   const hostTests = hostDir + "/src/projections/tests.rs";
   function hostFiles() {
-    const files = searchWriterFiles();
+    const files = { ...searchWriterFiles(), ...pickerWriterFiles() };
     for (const path of [hostManifest, hostMain, hostConfig, hostTests])
       files[path] = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
     return files;
   }
 
-  it("binds the exact worker host through both Discovery writers, not another executable", () => {
+  it("binds the exact worker host through every Discovery writer, not another executable", () => {
     const files = hostFiles();
     const ok = scanNativeFixture(files);
     expect(managedPostgresClientPolicyFailures(ok)).toEqual([]);
@@ -644,8 +644,11 @@ describe("managed Postgres Rust client recognition", () => {
     "second connector",
     "writer SQL",
     "search writer SQL",
+    "picker writer SQL",
     "wrong Cargo path",
     "wrong search Cargo path",
+    "wrong picker Cargo path",
+    "missing picker writer",
     "wrong runner Cargo path",
     "main",
     "config",
@@ -665,6 +668,13 @@ describe("managed Postgres Rust client recognition", () => {
     } else if (change === "search writer SQL") {
       const sql = posix.join(searchWriterDir, "../search-projection-backend/src/apply/sql.rs");
       files[sql] = files[sql].replace("UPDATE ", "UPDATE /* drift */ ");
+    } else if (change === "picker writer SQL") {
+      const sql = posix.join(pickerWriterDir, "../saved-list-picker-projection/src/lib.rs");
+      files[sql] = files[sql].replace("SET title = $2", "SET title = $3");
+    } else if (change === "wrong picker Cargo path") {
+      files[hostManifest] = files[hostManifest].replace('/saved-list-picker-runner"', '/other-runner"');
+    } else if (change === "missing picker writer") {
+      delete files[posix.join(pickerWriterDir, "src/postgres.rs")];
     } else if (change === "wrong Cargo path") {
       files[hostManifest] = files[hostManifest].replace('/category-projection-runner"', '/other-runner"');
     } else if (change === "wrong search Cargo path") {
