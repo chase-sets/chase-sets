@@ -658,9 +658,9 @@ export function createNativeProjectionDispatchRetry(
 }
 
 // This pump owns no lease: the socket host acquires and releases the group. A
-// group that needs recovery is handed to `recover`: the host's own leased reset
-// and replay (createNativeProjectionDispatchRecovery), or the TypeScript one under
-// the group lease (createProjectionDispatchRecovery).
+// group that needs recovery is handed to `recover`, which the worker wires to the
+// host's own leased reset and replay (createNativeProjectionDispatchRecovery); a
+// failed recovery counts as a failure and backs off like a failed pass.
 export function startProjectionDispatchPump(
   options: Readonly<{
     dispatch: ProjectionDispatch;
