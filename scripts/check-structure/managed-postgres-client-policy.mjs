@@ -267,7 +267,7 @@ const projectionRunner = {
     "src/postgres/target.rs": "fa0daf73e1d1fc7e50e8678c5550806136aa8fc77b0815cc9a0b268d523015fa",
     "src/postgres/lease.rs": "d8ba3511e31e930cd7f060a06965c4ce406a19651ba4142e93e9eab6baa1f47f",
     // Runs a group's member subscriptions under its one lease.
-    "src/postgres/group.rs": "6f7783d4e2e6010910c6f791d3846ede4f8f0073557baa927a69dbb18a8fa364",
+    "src/postgres/group.rs": "257b8c762047baa383b3d4801e5f8b5eb82b15405935c2b7d04d99c31f688573",
     "src/postgres/handler.rs": "86236506b2245ffa3f6372868dce62365569798341cabc6a98cb0ac774e131dd",
   },
 };

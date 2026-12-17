@@ -8,6 +8,7 @@ use super::{
 };
 use crate::{Replay, pass::pass};
 use chase_sets_platform_runtime::WorkerLeaseWork;
+use std::time::{Duration, Instant};
 
 #[cfg(test)]
 #[path = "group_tests.rs"]
@@ -23,7 +24,8 @@ pub struct MemberPass {
     pub blocked: i64,
 }
 
-/// The members that ran, in order. A member after a blocked order is absent.
+/// The members that ran, in order. A member after a blocked order is absent,
+/// and so is one the pass budget deferred to the next pass.
 #[derive(Debug, PartialEq, Eq)]
 pub struct GroupApplied {
     pub owner_id: String,
@@ -50,8 +52,10 @@ pub trait Members: sealed::Sealed {
     const REPLAYS: &'static [Replay];
     const ORDERS: &'static [u32];
     #[doc(hidden)]
-    fn run(self, pass: GroupPass<'_>)
-    -> impl Future<Output = (Result<Vec<MemberPass>, Error>, bool)>;
+    fn run(
+        self,
+        pass: GroupPass<'_>,
+    ) -> impl Future<Output = (Result<Vec<MemberPass>, Error>, bool)>;
 }
 
 /// The members share one group: the lease, projection, target, revision and
@@ -72,11 +76,10 @@ pub(crate) fn valid(replays: &[Replay], orders: &[u32]) -> bool {
                 && r.idle_transaction_seconds == first.idle_transaction_seconds
                 && r.transaction_seconds == first.transaction_seconds
         })
-        && replays.iter().enumerate().all(|(i, r)| {
-            replays[..i]
-                .iter()
-                .all(|e| e.checkpoint != r.checkpoint)
-        })
+        && replays
+            .iter()
+            .enumerate()
+            .all(|(i, r)| replays[..i].iter().all(|e| e.checkpoint != r.checkpoint))
         && orders.windows(2).all(|w| w[0] <= w[1])
 }
 
@@ -114,11 +117,13 @@ pub async fn run_group_fenced<M: Members>(
             )
             .await
             {
-                Ok((result, true)) => WorkerLeaseWork::Drained(result.map(|members| GroupApplied {
-                    owner_id: owner_id.to_owned(),
-                    fencing_token: token,
-                    members,
-                })),
+                Ok((result, true)) => {
+                    WorkerLeaseWork::Drained(result.map(|members| GroupApplied {
+                        owner_id: owner_id.to_owned(),
+                        fencing_token: token,
+                        members,
+                    }))
+                }
                 _ => WorkerLeaseWork::DrainUnconfirmed(Err(Error::Drain)),
             }
         },
@@ -186,6 +191,14 @@ pub(crate) fn halted(orders: &[u32], passes: &[MemberPass], next: usize) -> bool
         .any(|(i, p)| p.blocked > 0 && orders[i] < orders[next])
 }
 
+/// Whether to defer the remaining members to the next pass, as the recovery
+/// replay does: once half the pass deadline is spent, or when another member
+/// as long as the longest so far would not fit. One slow member then cannot
+/// spend a later member's time and turn committed work into a drain failure.
+pub(crate) fn deferred(elapsed: Duration, longest: Duration, timeout: Duration) -> bool {
+    elapsed >= timeout / 2 || elapsed.saturating_add(longest.saturating_mul(2)) >= timeout
+}
+
 macro_rules! members {
     ($($member:ident $index:tt),+) => {
         impl<$($member: Projection),+> sealed::Sealed for ($($member,)+) {}
@@ -194,15 +207,24 @@ macro_rules! members {
             const ORDERS: &'static [u32] = &[$($member::ORDER),+];
             async fn run(self, pass: GroupPass<'_>) -> (Result<Vec<MemberPass>, Error>, bool) {
                 let GroupPass { sources, session, active, owner, token } = pass;
+                let timeout = Self::REPLAYS[0].pass_timeout;
+                let started = Instant::now();
+                let mut longest = Duration::ZERO;
                 let mut session = Some(session);
                 let mut passes: Vec<MemberPass> = Vec::new();
                 $(
+                    if $index > 0 && deferred(started.elapsed(), longest, timeout) {
+                        drop(session);
+                        return (Ok(passes), true);
+                    }
                     if !halted(Self::ORDERS, &passes, $index) {
                         let Some(open) = session.take() else {
                             return (Err(Error::State), true);
                         };
+                        let began = Instant::now();
                         match step(&sources[$index], open, active, self.$index, owner, token).await {
                             (Ok((done, next)), _) => {
+                                longest = longest.max(began.elapsed());
                                 passes.push(done);
                                 session = Some(next);
                             }
