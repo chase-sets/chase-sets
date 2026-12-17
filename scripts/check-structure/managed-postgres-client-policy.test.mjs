@@ -1102,6 +1102,7 @@ describe("managed Postgres Rust client recognition", () => {
     expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
     for (const path of ["Cargo.toml", "src/postgres.rs", "examples/listing_photo_runner_parity.rs"])
       expectUnrecognizedRust(bad, photoWriterDir + "/" + path);
+  });
 
   const itemDetailWriterDir = "bounded-contexts/discovery/features/item-detail/read-model/item-detail-runner";
   function itemDetailWriterFiles() {
