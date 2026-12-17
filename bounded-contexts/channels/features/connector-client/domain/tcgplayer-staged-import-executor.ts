@@ -14,6 +14,7 @@ import {
   StagedImportResponseOverflowError,
   stagedImportBoundRunId,
   stagedImportMembershipDigest,
+  type StagedImportReconciliationRead,
   type StagedImportSend,
 } from "./staged-import-dispatch";
 import type { StagedImportCapturePlan } from "./staged-import-fit";
@@ -32,7 +33,9 @@ import {
   type TcgplayerStagedImportQualification,
 } from "./tcgplayer-staged-import-qualification";
 import {
+  deriveTcgplayerStagedImportExpectedState,
   deriveTcgplayerStagedImportReadbackVerdict,
+  deriveTcgplayerStagedImportReconciliationVerdict,
   readStagedExport,
   preflightTcgplayerStagedImport,
   tcgplayerStagedImportReadbackLimits as limits,
@@ -57,8 +60,9 @@ export type TcgplayerStagedImportRefusalReason =
   | "authority-unavailable";
 
 /**
- * The executor's decision once a mutation hop was sent. Only a complete bracket reaches it; a stop
- * between mutation hops throws and the coordinator journals the reservation unknown. Refusals
+ * The executor's decision once a mutation hop was sent: `staged` from a final read that proves the
+ * bracket, or either kind from the one reconciliation read that resolves an ambiguous bracket. Any
+ * other stop throws and the coordinator journals the reservation unknown until that read. Refusals
  * before any write never reach it: they settle without a run, as Staged holds.
  */
 export type TcgplayerStagedImportBracketDecision =
@@ -75,6 +79,9 @@ export type TcgplayerStagedImportBracketDecision =
       readback: Extract<TcgplayerStagedImportReadbackVerdict, { kind: "outcome-unknown" }>;
     }>;
 
+/** The bound run a decision settles; reconciliation after a restart knows only its batch digest. */
+export type TcgplayerStagedImportSettledRun = Pick<StagedBasisRun, "batchDigest">;
+
 export type TcgplayerStagedImportExecutorPorts = Pick<ConnectorExecutorPorts, "clock"> &
   Readonly<{
     /**
@@ -88,7 +95,11 @@ export type TcgplayerStagedImportExecutorPorts = Pick<ConnectorExecutorPorts, "c
      * Maps a post-mutation decision to the reservation's journaled result against its server-bound run.
      * Decisions reached before any write settle without a run, as Staged holds.
      */
-    settle(unit: OperationUnit, run: StagedBasisRun, decision: TcgplayerStagedImportBracketDecision): ExecutorResult;
+    settle(
+      unit: OperationUnit,
+      run: TcgplayerStagedImportSettledRun,
+      decision: TcgplayerStagedImportBracketDecision,
+    ): ExecutorResult;
     /** Hermetic harnesses pass a labelled loopback origin; production uses the qualified host. */
     providerOrigin?: string;
   }>;
@@ -182,7 +193,7 @@ function nothingToStageResult(unit: OperationUnit): ExecutorResult {
  */
 export function tcgplayerStagedImportRunSettlement(
   unit: OperationUnit,
-  run: StagedBasisRun,
+  run: TcgplayerStagedImportSettledRun,
   decision: TcgplayerStagedImportBracketDecision,
 ): ExecutorResult {
   return {
@@ -204,6 +215,25 @@ export function tcgplayerStagedImportRunSettlement(
 
 function unknown(): never {
   throw new StagedImportDispatchError("staged-import-outcome-unknown");
+}
+
+type ReadbackCounts = Readonly<{ preRows: number; postRows: number; members: number }>;
+
+/** The verdict when a Staged read could not be used as proof; only completeness reasons survive as such. */
+function unreadVerdict(
+  reason: TcgplayerStagedImportRefusalReason,
+  counts: ReadbackCounts,
+): Extract<TcgplayerStagedImportReadbackVerdict, { kind: "outcome-unknown" }> {
+  return {
+    kind: "outcome-unknown",
+    reason:
+      reason === "missing-completeness-discriminator" ||
+      reason === "incomplete-readback" ||
+      reason === "overflow-readback"
+        ? reason
+        : "authority-unavailable",
+    counts,
+  };
 }
 
 /** The qualified host runs only on the reviewed recorded record; injection is for loopback harnesses. */
@@ -502,6 +532,9 @@ export function createTcgplayerStagedImportExecutor(ports: TcgplayerStagedImport
         );
       if (!basisStillHolds(prior.readback.rows, run, referenceColumns))
         return tcgplayerStagedImportHoldResult(unit, "basis-diverged");
+      // The exact post-state the bracket must leave, so an ambiguous stop can be proven by one later read.
+      const expected = await deriveTcgplayerStagedImportExpectedState(prior.readback, members);
+      if (!expected) return tcgplayerStagedImportHoldResult(unit, "basis-diverged");
       // The server binds this exact run before the first write; a stated refusal writes nothing.
       try {
         await staged.bind({
@@ -518,6 +551,15 @@ export function createTcgplayerStagedImportExecutor(ports: TcgplayerStagedImport
       }
 
       const uploadAttemptedAt = new Date(ports.clock.now()).toISOString();
+      // Durable before the first write; if it cannot be journaled, nothing is written.
+      await staged.remember({
+        schemaVersion: 1,
+        batchDigest: run.batchDigest,
+        uploadAttemptedAt,
+        uploadFileName: fileName,
+        expected,
+        read: "pending",
+      });
       if (entry.initialize.includes(continuationPlaceholder)) unknown();
       const stagedPricingUploadId = await acknowledge(
         await staged.send(stagedImportRequestId("initialize"), request(mutationPaths.initialize, entry.initialize)),
@@ -560,16 +602,7 @@ export function createTcgplayerStagedImportExecutor(ports: TcgplayerStagedImport
                 contentType: final.contentType,
               },
             })
-          : {
-              kind: "outcome-unknown",
-              reason:
-                final.reason === "missing-completeness-discriminator" ||
-                final.reason === "incomplete-readback" ||
-                final.reason === "overflow-readback"
-                  ? final.reason
-                  : "authority-unavailable",
-              counts,
-            };
+          : unreadVerdict(final.reason, counts);
       if (verdict.kind === "applied")
         return ports.settle(unit, run, {
           kind: "staged",
@@ -577,13 +610,76 @@ export function createTcgplayerStagedImportExecutor(ports: TcgplayerStagedImport
           uploadFileName: fileName,
           readback: verdict,
         });
-      if (verdict.kind === "basis-diverged") unknown();
-      return ports.settle(unit, run, {
-        kind: "unknown",
-        uploadAttemptedAt,
-        uploadFileName: fileName,
-        readback: verdict,
-      });
+      // An unproven final read is not a decision: the reservation stays unknown until one reconciliation read.
+      return unknown();
+    },
+    /**
+     * Resolves an ambiguous bracket without any write: one fresh, floor-paced Staged read either proves the
+     * journaled post-state exactly or the bracket settles unknown. A read that never left keeps it pending.
+     * Issue: https://github.com/chase-sets/chase-sets/issues/12624
+     */
+    async reconcileAmbiguous(
+      unit: OperationUnit,
+      _pull?: unknown,
+      _liveExport?: unknown,
+      staged?: StagedImportReconciliationRead,
+    ): Promise<ExecutorResult | null> {
+      if (!staged) return null;
+      const { reconciliation } = staged;
+      const { expected } = reconciliation;
+      const decide = (readback: TcgplayerStagedImportReadbackVerdict) =>
+        ports.settle(
+          unit,
+          { batchDigest: reconciliation.batchDigest },
+          readback.kind === "applied"
+            ? {
+                kind: "staged",
+                uploadAttemptedAt: reconciliation.uploadAttemptedAt,
+                uploadFileName: reconciliation.uploadFileName,
+                readback,
+              }
+            : {
+                kind: "unknown",
+                uploadAttemptedAt: reconciliation.uploadAttemptedAt,
+                uploadFileName: reconciliation.uploadFileName,
+                readback:
+                  readback.kind === "outcome-unknown"
+                    ? readback
+                    : { kind: "outcome-unknown", reason: "member-projection-mismatch", counts: readback.counts },
+              },
+        );
+      const unread = { preRows: expected.preRows, postRows: 0, members: expected.members };
+      // A read already spent by an earlier pass is never sent again; without its answer nothing is proven.
+      if (reconciliation.read === "spent") return decide(unreadVerdict("authority-unavailable", unread));
+      let response: Response;
+      try {
+        response = await staged.read(request(authority.readPath), {
+          maximumDurationMs: qualification.hops.finalRead.maximumDurationMs,
+          platformReadMs,
+          parsingMs,
+          reportMs,
+        });
+      } catch (error) {
+        // A read that settled with an error was spent and proves nothing; one that never left stays pending.
+        if (error instanceof StagedImportDispatchError && error.code === "staged-import-read-failed")
+          return decide(unreadVerdict("authority-unavailable", unread));
+        return null;
+      }
+      const observed = await read(unit, response);
+      if (observed.kind === "refused") return decide(unreadVerdict(observed.reason, unread));
+      return decide(
+        await deriveTcgplayerStagedImportReconciliationVerdict({
+          expected,
+          post: observed.readback,
+          authority: {
+            origin: "worker",
+            method: "GET",
+            path: authority.readPath,
+            status: observed.status,
+            contentType: observed.contentType,
+          },
+        }),
+      );
     },
   } satisfies ConnectorExecutor);
 }

@@ -78,6 +78,7 @@ export function evaluate(source: string, dependencies: Record<string, unknown>):
         if (specifier === "./seller-sign-in") return sellerSignIn;
         if (specifier === "../../outbound-sync/domain/staged-hold") return stagedHolds;
         if (specifier === "../../outbound-sync/domain/contracts") return outboundContracts;
+        if (specifier === "./tcgplayer-staged-import-readback-verdict") return readbackVerdict;
         throw new Error(`coordinator-mutant-import-unbound: ${specifier}`);
       },
     },

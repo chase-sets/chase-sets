@@ -1,8 +1,12 @@
 import { canonicalJson } from "../../outbound-sync/domain/validation";
-import { closedRecord, connectorValue } from "./extension-records";
+import { closedRecord, connectorValue, utcInstant } from "./extension-records";
 import { OperationProtocolError } from "./operation-codec";
 import type { OperationUnit } from "./operation-protocol";
 import type { OperationJournal } from "../integrations/connector-indexeddb";
+import {
+  isTcgplayerStagedImportExpectedState,
+  type TcgplayerStagedImportExpectedState,
+} from "./tcgplayer-staged-import-readback-verdict";
 import { assertStagedImportFit, decodeStagedImportCapturePlan, stagedImportProtocolCost } from "./staged-import-fit";
 import {
   decodeStagedImportDispatchPolicyResponse,
@@ -30,7 +34,68 @@ export type StagedImportSend = Readonly<{
    * Issue: https://github.com/chase-sets/chase-sets/issues/12623
    */
   bind(stagedRun: StagedImportRunBinding): Promise<void>;
+  /**
+   * Journals the bracket's expected Staged post-state after the bind and before the first write, so an
+   * ambiguous stop can later be proven by one read. Issue: https://github.com/chase-sets/chase-sets/issues/12624
+   */
+  remember(reconciliation: StagedImportReconciliation): Promise<void>;
 }>;
+
+/**
+ * What one reconciliation read needs to prove an ambiguous bracket: the bound run, the upload the
+ * bracket attempted and the digests of the expected post-state. `read` turns `spent` in the same
+ * journal write as the read's floor intent, so a restart never sends a second read.
+ */
+export type StagedImportReconciliation = Readonly<{
+  schemaVersion: 1;
+  batchDigest: string;
+  uploadAttemptedAt: string;
+  uploadFileName: string;
+  expected: TcgplayerStagedImportExpectedState;
+  read: "pending" | "spent";
+}>;
+
+export function parseStagedImportReconciliation(input: unknown): StagedImportReconciliation {
+  let value: Record<string, unknown>;
+  try {
+    value = closedRecord(input, [
+      "schemaVersion",
+      "batchDigest",
+      "uploadAttemptedAt",
+      "uploadFileName",
+      "expected",
+      "read",
+    ]);
+  } catch {
+    throw new OperationProtocolError("incomplete-authority");
+  }
+  if (value.schemaVersion !== 1) throw new OperationProtocolError("upgrade-required");
+  if (
+    typeof value.batchDigest !== "string" ||
+    !/^[a-f0-9]{64}$/.test(value.batchDigest) ||
+    !utcInstant(value.uploadAttemptedAt) ||
+    value.uploadFileName !== `chase-sets-staged-${value.batchDigest.slice(0, 16)}.csv` ||
+    !isTcgplayerStagedImportExpectedState(value.expected) ||
+    (value.read !== "pending" && value.read !== "spent")
+  )
+    throw new OperationProtocolError("incomplete-authority");
+  return structuredClone(value) as StagedImportReconciliation;
+}
+
+/** Write-once: only `read` may change, and only from pending to spent. */
+export function assertStagedImportReconciliationTransition(
+  before: StagedImportReconciliation | undefined,
+  after: StagedImportReconciliation | undefined,
+): void {
+  if (!before) {
+    if (after && after.read !== "pending") throw new OperationProtocolError("stale-fence");
+    return;
+  }
+  if (!after) throw new OperationProtocolError("stale-fence");
+  if (canonicalJson(before) === canonicalJson(after)) return;
+  if (before.read !== "pending" || canonicalJson({ ...before, read: "spent" }) !== canonicalJson(after))
+    throw new OperationProtocolError("stale-fence");
+}
 
 /** The composed run as the server binds it; the server recomputes the digest over exactly these members. */
 export type StagedImportRunBinding = Readonly<{
@@ -206,9 +271,20 @@ export function assertStagedImportTimingTransition(
     after.requestIndex === 0
   )
     return;
+  // A later worker may start one reconciliation read after a completed timing an earlier worker left. Its
+  // clock is not comparable, so the runtime waits a full interval first, as for any uncredited start.
+  // Issue: https://github.com/chase-sets/chase-sets/issues/12624
+  const nextEpochIntent =
+    after !== undefined &&
+    before.epoch !== after.epoch &&
+    before.state === "completed" &&
+    after.state === "intent" &&
+    after.requestIndex === before.requestIndex &&
+    after.lastStart !== null &&
+    after.lastCompletion === null;
   if (
     !after ||
-    before.epoch !== after.epoch ||
+    (before.epoch !== after.epoch && !nextEpochIntent) ||
     before.owner !== after.owner ||
     before.planDigest !== after.planDigest ||
     before.intervalMs !== after.intervalMs ||
@@ -238,7 +314,7 @@ export function assertStagedImportTimingTransition(
     after.requestIndex === before.requestIndex &&
     after.lastStart === before.lastStart &&
     after.lastCompletion === before.lastCompletion;
-  if (!intent && !completion && !release) throw new OperationProtocolError("stale-fence");
+  if (!intent && !nextEpochIntent && !completion && !release) throw new OperationProtocolError("stale-fence");
 }
 
 async function digest(value: unknown): Promise<string> {
@@ -251,6 +327,62 @@ export function stagedImportMembershipDigest(unit: OperationUnit): Promise<strin
       .map((member) => [member.operationId, member.attemptId, member.claimGeneration, member.payloadDigest])
       .sort((a, b) => (String(a[0]) < String(b[0]) ? -1 : String(a[0]) > String(b[0]) ? 1 : 0)),
   );
+}
+
+/**
+ * One fresh read of the served dispatch policy for this reservation, bound to its nonce and, after the
+ * first read, to the revision the caller already holds. `onStart` receives the read's start time.
+ */
+async function readStagedImportDispatchPolicy(
+  ports: Readonly<{ platformOrigin: string; accessToken: string; request(request: Request): Promise<Response> }>,
+  plan: Readonly<{ reservationId: string; connectionId: string; pairingId: string; platformReadMs: number }>,
+  clock: () => number,
+  revision: string | undefined,
+  onStart: (started: number) => void,
+): Promise<StagedImportDispatchPolicyResponse> {
+  const requestNonce = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+  const policyStarted = clock();
+  onStart(policyStarted);
+  const signal = AbortSignal.timeout(plan.platformReadMs);
+  const response = await Promise.race([
+    ports
+      .request(
+        new Request(
+          `${ports.platformOrigin}/channel-connector/oauth/tcgplayer-staged-import-dispatch-policy?${new URLSearchParams({ reservationId: plan.reservationId, requestNonce })}`,
+          { redirect: "error", signal, headers: { Authorization: `Bearer ${ports.accessToken}` } },
+        ),
+      )
+      .then(async (response) => ({ ok: response.ok, text: await response.text() })),
+    new Promise<never>((_resolve, reject) =>
+      signal.addEventListener(
+        "abort",
+        () => reject(new StagedImportDispatchError("staged-import-policy-unavailable")),
+        { once: true },
+      ),
+    ),
+  ]);
+  if (!response.ok) throw new StagedImportDispatchError("staged-import-policy-unavailable");
+  const text = response.text;
+  if (text.length > 8192) throw new StagedImportDispatchError("staged-import-policy-unavailable");
+  let next: StagedImportDispatchPolicyResponse;
+  try {
+    next = decodeStagedImportDispatchPolicyResponse(JSON.parse(text));
+  } catch {
+    throw new StagedImportDispatchError("staged-import-policy-unavailable");
+  }
+  if (
+    next.connectionId !== plan.connectionId ||
+    next.pairingId !== plan.pairingId ||
+    next.reservationId !== plan.reservationId ||
+    next.requestNonce !== requestNonce ||
+    (revision && next.policy.revision !== revision) ||
+    clock() - policyStarted > plan.platformReadMs ||
+    clock() - policyStarted >= 60000
+  )
+    throw new StagedImportDispatchError("staged-import-policy-unavailable");
+  return next;
 }
 
 export async function prepareStagedImportDispatch(
@@ -275,6 +407,8 @@ export async function prepareStagedImportDispatch(
     current(): OperationJournal;
     fence(): Promise<boolean>;
     save(timing: StagedImportTiming): Promise<void>;
+    /** Journals the bracket's reconciliation evidence on the reservation. */
+    remember?(reconciliation: StagedImportReconciliation): Promise<void>;
   }>,
 ) {
   const plan = decodeStagedImportCapturePlan(ports.preparation?.plan);
@@ -305,6 +439,8 @@ export async function prepareStagedImportDispatch(
   let bound = false;
   // A handle posts at most one bind: a refused, lost or accepted bind is never followed by another.
   let bindPosted = false;
+  // Set once the reconciliation evidence is durable; it can only be journaled before the first write.
+  let remembered = false;
   let policyRevision: string | undefined;
   let policyStarted = started;
   let timing: StagedImportTiming;
@@ -316,50 +452,13 @@ export async function prepareStagedImportDispatch(
     return now;
   }
   async function freshPolicy() {
-    const requestNonce = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
-      byte.toString(16).padStart(2, "0"),
-    ).join("");
-    policyStarted = clock();
-    const signal = AbortSignal.timeout(plan.platformReadMs);
-    const response = await Promise.race([
-      ports
-        .request(
-          new Request(
-            `${ports.platformOrigin}/channel-connector/oauth/tcgplayer-staged-import-dispatch-policy?${new URLSearchParams({ reservationId: plan.reservationId, requestNonce })}`,
-            { redirect: "error", signal, headers: { Authorization: `Bearer ${ports.accessToken}` } },
-          ),
-        )
-        .then(async (response) => ({ ok: response.ok, text: await response.text() })),
-      new Promise<never>((_resolve, reject) =>
-        signal.addEventListener(
-          "abort",
-          () => reject(new StagedImportDispatchError("staged-import-policy-unavailable")),
-          { once: true },
-        ),
-      ),
-    ]);
-    if (!response.ok) throw new StagedImportDispatchError("staged-import-policy-unavailable");
-    const text = response.text;
-    if (text.length > 8192) throw new StagedImportDispatchError("staged-import-policy-unavailable");
-    let next: StagedImportDispatchPolicyResponse;
-    try {
-      next = decodeStagedImportDispatchPolicyResponse(JSON.parse(text));
-    } catch {
-      throw new StagedImportDispatchError("staged-import-policy-unavailable");
-    }
-    if (
-      next.connectionId !== plan.connectionId ||
-      next.pairingId !== plan.pairingId ||
-      next.reservationId !== plan.reservationId ||
-      next.requestNonce !== requestNonce ||
-      (policyRevision && next.policy.revision !== policyRevision) ||
-      clock() - policyStarted > plan.platformReadMs ||
-      clock() - policyStarted >= 60000
-    )
-      throw new StagedImportDispatchError("staged-import-policy-unavailable");
+    const next = await readStagedImportDispatchPolicy(ports, plan, clock, policyRevision, (at) => {
+      policyStarted = at;
+    });
     policyRevision = next.policy.revision;
     return next;
   }
+
   function fresh() {
     const elapsed = clock() - policyStarted;
     if (
@@ -632,6 +731,36 @@ export async function prepareStagedImportDispatch(
         busy = false;
       }
     },
+    /**
+     * Journals what one later read needs to prove this bracket, after the bind and before any write. A
+     * failure stops the handle, so no write follows evidence that may not be durable.
+     */
+    async remember(reconciliation: StagedImportReconciliation, signal: AbortSignal): Promise<void> {
+      if (
+        busy ||
+        stopped ||
+        !bound ||
+        remembered ||
+        writes !== 0 ||
+        signal.aborted ||
+        !ports.remember ||
+        reconciliation.batchDigest !== plan.batchDigest ||
+        reconciliation.read !== "pending"
+      )
+        throw new StagedImportDispatchError("staged-import-authority-refused");
+      busy = true;
+      try {
+        const evidence = parseStagedImportReconciliation(reconciliation);
+        if (!(await ports.fence())) throw new StagedImportDispatchError("staged-import-authority-refused");
+        await ports.remember(evidence);
+        remembered = true;
+      } catch (error) {
+        stopped = true;
+        throw error;
+      } finally {
+        busy = false;
+      }
+    },
     /** The run a bracket must settle against, or null when nothing was bound. */
     boundRunId(): string | null {
       return bound ? stagedImportBoundRunId(plan.batchDigest) : null;
@@ -666,4 +795,244 @@ export async function prepareStagedImportDispatch(
       await ports.save(timing);
     },
   };
+}
+
+/** The budgets the executor declares for its one reconciliation read. */
+export type StagedImportReconciliationHop = Readonly<{
+  maximumDurationMs: number;
+  platformReadMs: number;
+  parsingMs: number;
+  reportMs: number;
+}>;
+
+/** The read-only port a staged executor gets to reconcile an ambiguous bracket. */
+export type StagedImportReconciliationRead = Readonly<{
+  reconciliation: StagedImportReconciliation;
+  /**
+   * Sends the one reconciliation read through the floor and the shared provider budget. It refuses before
+   * sending anything that is not the bare qualified Staged read, a second call and a spent reconciliation.
+   */
+  read(request: Request, hop: StagedImportReconciliationHop): Promise<Response>;
+}>;
+
+/**
+ * The one read that may resolve an ambiguous bracket. It never initializes, uploads, finalizes or
+ * replays: only the bare qualified Staged read is sent, at most once per journaled reconciliation,
+ * paced by the served floor against every journaled timing and fenced like a bracket hop. The
+ * reconciliation turns spent in the same write as the read's intent, so no restart reads twice.
+ * Issue: https://github.com/chase-sets/chase-sets/issues/12624
+ */
+export function createStagedImportReconciliationRead(
+  ports: Readonly<{
+    unit: OperationUnit;
+    epoch: string;
+    platformOrigin: string;
+    providerOrigin?: string;
+    accessToken: string;
+    signal: AbortSignal;
+    request(request: Request): Promise<Response>;
+    provider(
+      signal: AbortSignal,
+      prepare: () => Promise<void>,
+      send: (request: (req: Request) => Promise<Response>) => Promise<Response>,
+    ): Promise<Response>;
+    monotonic(): number;
+    wait(ms: number, signal: AbortSignal): Promise<void>;
+    current(): OperationJournal;
+    fence(): Promise<boolean>;
+    save(timing: StagedImportTiming, reconciliation?: StagedImportReconciliation): Promise<void>;
+  }>,
+): StagedImportReconciliationRead | null {
+  const reservation = ports.unit.reservation;
+  const journaled = reservation.stagedReconciliation;
+  let timing = reservation.stagedImport;
+  if (!journaled || !timing || timing.state !== "completed" || !reservation.pairingId) return null;
+  const reconciliation = parseStagedImportReconciliation(journaled);
+  const pairingId = reservation.pairingId;
+  const providerOrigin = stagedImportSendOrigin(ports.providerOrigin);
+  if (providerOrigin === new URL(ports.platformOrigin).origin)
+    throw new StagedImportDispatchError("staged-import-authority-refused");
+  let used = false;
+  return Object.freeze({
+    reconciliation,
+    async read(input: Request, hop: StagedImportReconciliationHop): Promise<Response> {
+      const refused = () => new StagedImportDispatchError("staged-import-authority-refused");
+      const request = new Request(input);
+      if (
+        used ||
+        ports.signal.aborted ||
+        reconciliation.read !== "pending" ||
+        new URL(request.url).origin !== providerOrigin ||
+        request.redirect !== "error" ||
+        !qualifiedRead(request) ||
+        !(["maximumDurationMs", "platformReadMs", "parsingMs", "reportMs"] as const).every(
+          (key) => Number.isSafeInteger(hop[key]) && hop[key] > 0 && hop[key] <= 600_000,
+        )
+      )
+        throw refused();
+      used = true;
+      const before = timing!;
+      const started = ports.monotonic();
+      let lastClock = started;
+      let sent = false;
+      // The read's own deadline: one full floor interval, the hop, and the platform work around it.
+      let deadlineMs = 600_000;
+      const clock = () => {
+        const now = ports.monotonic();
+        if (!Number.isFinite(now) || now < lastClock || now - started > deadlineMs)
+          throw new StagedImportDispatchError(sent ? "staged-import-outcome-unknown" : "staged-import-fit-refused");
+        lastClock = now;
+        return now;
+      };
+      const scope = {
+        reservationId: reservation.reservationId,
+        connectionId: reservation.connectionId,
+        pairingId,
+        platformReadMs: hop.platformReadMs,
+      };
+      let policyStarted = started;
+      const readPolicy = (revision?: string) =>
+        readStagedImportDispatchPolicy(ports, scope, clock, revision, (at) => {
+          policyStarted = at;
+        });
+      let policy = await readPolicy();
+      const intervalMs = policy.policy.value.minimumRequestStartIntervalSeconds * 1000;
+      deadlineMs = Math.min(
+        600_000,
+        intervalMs + hop.maximumDurationMs + 2 * hop.platformReadMs + hop.parsingMs + hop.reportMs,
+      );
+      const fit = (wait: number, policyRead: boolean) => {
+        const now = clock();
+        const elapsed = now - policyStarted;
+        const policyRemainingMs =
+          policy.policy.effectiveUntil === null
+            ? Infinity
+            : Date.parse(policy.policy.effectiveUntil) - Date.parse(policy.policy.resolvedAt) - elapsed;
+        if (elapsed >= 60000 || policyRemainingMs <= 0)
+          throw new StagedImportDispatchError("staged-import-policy-unavailable");
+        assertStagedImportFit({
+          costMs: stagedImportProtocolCost(
+            intervalMs,
+            [hop.maximumDurationMs],
+            wait,
+            (policyRead ? hop.platformReadMs : 0) + hop.parsingMs + hop.reportMs,
+          ),
+          remainingMs: started + deadlineMs - now,
+          dispatchDeadlineMs: deadlineMs,
+          now: Date.parse(policy.policy.resolvedAt) + elapsed,
+          leaseExpiresAt: Date.parse(reservation.leaseExpiresAt),
+          policyRemainingMs,
+        });
+      };
+      // The same floor as a bracket hop: credit only completed starts from this worker's clock, and wait a
+      // full interval from now after any start this worker cannot measure.
+      const timings = ports.current().reservations.flatMap((row) => (row.stagedImport ? [row.stagedImport] : []));
+      const measured = timings.filter(
+        (other) =>
+          other.epoch === ports.epoch &&
+          other.lastStart !== null &&
+          other.lastCompletion !== null &&
+          clock() >= other.lastCompletion &&
+          clock() - other.lastStart <= other.dispatchDeadlineMs,
+      );
+      const unmeasured = timings.some((other) => other.lastStart !== null && !measured.includes(other));
+      const eligible =
+        measured.length && !unmeasured
+          ? Math.max(
+              ...measured.map((other) =>
+                Math.max(other.lastStart! + Math.max(intervalMs, other.intervalMs), other.lastCompletion!),
+              ),
+            )
+          : clock() + intervalMs;
+      fit(Math.max(0, eligible - clock()), true);
+      const delay = Math.max(0, eligible - clock());
+      if (delay) await ports.wait(delay, ports.signal);
+      if (clock() < eligible) throw new StagedImportDispatchError("staged-import-fit-refused");
+      let actualStart!: number;
+      let combined!: AbortSignal;
+      const admitted = AbortSignal.any([ports.signal, request.signal]);
+      const prepare = async () => {
+        policy = await readPolicy(policy.policy.revision);
+        fit(0, false);
+        if (admitted.aborted || !(await ports.fence())) throw refused();
+        const intent: StagedImportTiming = {
+          ...before,
+          epoch: ports.epoch,
+          state: "intent",
+          lastStart: clock(),
+          lastCompletion: null,
+        };
+        assertStagedImportTimingTransition(before, intent);
+        // The read is spent in the same write as its intent: a restart can never send it again.
+        await ports.save(intent, { ...reconciliation, read: "spent" });
+        timing = intent;
+        if (admitted.aborted || !(await ports.fence())) throw refused();
+        fit(0, false);
+        actualStart = clock();
+        sent = true;
+        combined = AbortSignal.any([admitted, AbortSignal.timeout(hop.maximumDurationMs)]);
+      };
+      const complete = async (completion: number) => {
+        timing = {
+          ...timing!,
+          state: "completed",
+          lastStart: actualStart,
+          lastCompletion: completion,
+          requestIndex: before.requestIndex + 1,
+        };
+        await ports.save(timing);
+      };
+      try {
+        const response = await ports.provider(admitted, prepare, (send) =>
+          Promise.race([
+            (async () => {
+              let response: Response;
+              try {
+                response = await send(new Request(request, { signal: combined }));
+              } catch (error) {
+                // A refused redirect or network failure settled the read; nothing can have been written.
+                if (!combined.aborted) throw new StagedImportReadSettledError();
+                throw error;
+              }
+              const body = await boundedResponseBody(response, stagedImportResponseMaxBytes.read);
+              try {
+                return new Response(
+                  body === null
+                    ? new ReadableStream<Uint8Array>({
+                        start: (controller) => controller.error(new StagedImportResponseOverflowError()),
+                      })
+                    : body.byteLength
+                      ? body
+                      : null,
+                  { status: response.status, statusText: response.statusText, headers: response.headers },
+                );
+              } finally {
+                body?.fill(0);
+              }
+            })(),
+            new Promise<never>((_resolve, reject) =>
+              combined.addEventListener(
+                "abort",
+                () => reject(new StagedImportDispatchError("staged-import-outcome-unknown")),
+                { once: true },
+              ),
+            ),
+          ]),
+        );
+        const completion = clock();
+        if (combined.aborted || completion - actualStart > hop.maximumDurationMs || !(await ports.fence()))
+          throw new StagedImportDispatchError("staged-import-outcome-unknown");
+        await complete(completion);
+        return response;
+      } catch (error) {
+        if (error instanceof StagedImportReadSettledError && sent && (await ports.fence())) {
+          await complete(clock());
+          throw new StagedImportDispatchError("staged-import-read-failed");
+        }
+        // An intent with no completion is never released; the reservation stays unknown.
+        if (sent || timing?.state === "intent") throw new StagedImportDispatchError("staged-import-outcome-unknown");
+        throw error;
+      }
+    },
+  });
 }
