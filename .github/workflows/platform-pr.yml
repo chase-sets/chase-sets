@@ -765,7 +765,7 @@ jobs:
   corten-admin-browser:
     name: Corten Admin Browser Tests (${{ matrix.shard }}/3)
     runs-on: ubuntu-24.04
-    timeout-minutes: 70
+    timeout-minutes: 50
     permissions:
       contents: read
     needs: change-scope
@@ -893,7 +893,7 @@ jobs:
   corten-public-browser:
     name: Corten Public Browser Tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 40
     permissions:
       contents: read
     needs: change-scope
