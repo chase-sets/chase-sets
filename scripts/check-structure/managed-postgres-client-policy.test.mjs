@@ -1009,6 +1009,56 @@ describe("managed Postgres Rust client recognition", () => {
       expectUnrecognizedRust(bad, alertPageWriterDir + "/" + path);
   });
 
+  const notifyWriterDir =
+    "bounded-contexts/discovery/features/product-alerts/integrations/notifications/notification-runner";
+  function notifyWriterFiles() {
+    const files = writerFiles();
+    for (const target of [
+      "Cargo.toml",
+      "examples/alert_notification_runner_parity.rs",
+      "src/lib.rs",
+      "src/plan.rs",
+      "src/postgres.rs",
+      "src/tests.rs",
+    ]) {
+      const path = posix.join(notifyWriterDir, target);
+      files[path] = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
+    }
+    return files;
+  }
+  it("binds the complete product-alert notification writer but not a sibling consumer of its session", () => {
+    const files = notifyWriterFiles();
+    const report = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(report)).toEqual([]);
+    expect(member(report, notifyWriterDir + "/Cargo.toml")?.class).toBe("rust-bound-writer-manifest");
+    for (const path of ["src/postgres.rs", "src/plan.rs", "examples/alert_notification_runner_parity.rs"])
+      expect(member(report, notifyWriterDir + "/" + path)?.class).toBe("rust-validated-seam-writer");
+    const sibling = notifyWriterDir + "/examples/unbound.rs";
+    const bad = scanNativeFixture({
+      ...files,
+      [sibling]: "use chase_sets_discovery_product_alert_notification_runner::postgres::run_once;",
+    });
+    expectUnrecognizedRust(bad, sibling);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+  });
+  it.each([
+    ["src/plan.rs", "Side::Listing => price <= threshold,", "Side::Listing => price < threshold,"],
+    ["src/lib.rs", "version: 2,", "version: 1,"],
+    ["src/postgres.rs", "(Bind::Big(v), &Type::INT8)", "(Bind::Big(v), _)"],
+  ])(
+    "refuses the unchanged product-alert notification writer manifest after changing %s: %s",
+    (target, before, after) => {
+      const files = notifyWriterFiles();
+      const path = posix.join(notifyWriterDir, target);
+      expect(files[path]).toContain(before);
+      files[path] = files[path].replace(before, after);
+      const bad = scanNativeFixture(files);
+      expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+      for (const path of ["Cargo.toml", "src/postgres.rs", "examples/alert_notification_runner_parity.rs"])
+        expectUnrecognizedRust(bad, notifyWriterDir + "/" + path);
+    },
+  );
+
   const itemDetailWriterDir = "bounded-contexts/discovery/features/item-detail/read-model/item-detail-runner";
   function itemDetailWriterFiles() {
     const files = writerFiles();
