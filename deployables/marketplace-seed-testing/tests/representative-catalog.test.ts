@@ -20,6 +20,7 @@ import { module as checkoutModule } from "@chase-sets/checkout";
 import { module as collectionsModule } from "@chase-sets/collections";
 import { createNoopCommercialTermsResolver } from "@chase-sets/commercial-terms/server";
 import { module as discoveryModule } from "@chase-sets/discovery";
+import { nativeHostReferenceRunner } from "@chase-sets/discovery/test-support";
 import { module as identityModule } from "@chase-sets/identity";
 import { module as inventoryModule } from "@chase-sets/inventory";
 import { module as marketplaceModule } from "@chase-sets/marketplace";
@@ -662,62 +663,65 @@ function useRepresentativeCatalogRuntime() {
 
   async function seedWithOptions(options: Parameters<typeof seedMountedContextTestRuntimeIfEmpty>[2]) {
     const activePools = requirePools();
-    const runtime = createMountedContextTestRuntime([
-      {
-        contextName: "catalog",
-        module: catalogModule,
-        pool: activePools.catalog,
-        ports: { catalogAssetStorage },
-      },
-      {
-        contextName: "checkout",
-        mountRole: "source-only",
-        module: checkoutModule,
-        pool: activePools.checkout,
-        ports: { commercialTermsResolver: createNoopCommercialTermsResolver() },
-      },
-      {
-        contextName: "collections",
-        mountRole: "source-only",
-        module: collectionsModule,
-        pool: activePools.collections,
-        ports: undefined,
-      },
-      {
-        contextName: "identity",
-        mountRole: "source-only",
-        module: identityModule,
-        pool: activePools.identity,
-        ports: { capabilityAdministrationAuthority: { kind: "deny-all", diagnostic: "authority_absent" } },
-      },
-      {
-        contextName: "inventory",
-        mountRole: "source-only",
-        module: inventoryModule,
-        pool: activePools.inventory,
-        ports: undefined,
-      },
-      {
-        contextName: "marketplace",
-        mountRole: "source-only",
-        module: marketplaceModule,
-        pool: activePools.marketplace,
-        ports: { commercialTermsResolver: createNoopCommercialTermsResolver() },
-      },
-      {
-        contextName: "ordering",
-        mountRole: "source-only",
-        module: orderingModule,
-        pool: activePools.ordering,
-        ports: { inventoryCleanupAuthority: { kind: "not-mounted" } },
-      },
-      {
-        contextName: "discovery",
-        module: discoveryModule,
-        pool: activePools.discovery,
-        ports: undefined,
-      },
-    ]);
+    const runtime = createMountedContextTestRuntime(
+      [
+        {
+          contextName: "catalog",
+          module: catalogModule,
+          pool: activePools.catalog,
+          ports: { catalogAssetStorage },
+        },
+        {
+          contextName: "checkout",
+          mountRole: "source-only",
+          module: checkoutModule,
+          pool: activePools.checkout,
+          ports: { commercialTermsResolver: createNoopCommercialTermsResolver() },
+        },
+        {
+          contextName: "collections",
+          mountRole: "source-only",
+          module: collectionsModule,
+          pool: activePools.collections,
+          ports: undefined,
+        },
+        {
+          contextName: "identity",
+          mountRole: "source-only",
+          module: identityModule,
+          pool: activePools.identity,
+          ports: { capabilityAdministrationAuthority: { kind: "deny-all", diagnostic: "authority_absent" } },
+        },
+        {
+          contextName: "inventory",
+          mountRole: "source-only",
+          module: inventoryModule,
+          pool: activePools.inventory,
+          ports: undefined,
+        },
+        {
+          contextName: "marketplace",
+          mountRole: "source-only",
+          module: marketplaceModule,
+          pool: activePools.marketplace,
+          ports: { commercialTermsResolver: createNoopCommercialTermsResolver() },
+        },
+        {
+          contextName: "ordering",
+          mountRole: "source-only",
+          module: orderingModule,
+          pool: activePools.ordering,
+          ports: { inventoryCleanupAuthority: { kind: "not-mounted" } },
+        },
+        {
+          contextName: "discovery",
+          module: discoveryModule,
+          pool: activePools.discovery,
+          ports: undefined,
+        },
+      ],
+      { nativeHostRunner: nativeHostReferenceRunner },
+    );
     await seedMountedContextTestRuntimeIfEmpty(runtime, ["catalog", "discovery"], options);
     return runtime;
   }

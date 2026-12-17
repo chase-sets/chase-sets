@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BcSeedOptions } from "@chase-sets/bounded-context-module";
-import { bootstrapContextDatabase, seedApiModuleIfEmpty } from "../bounded-context-runtime/index";
+import {
+  bootstrapContextDatabase,
+  refreshProjectionGroupStatuses,
+  seedApiModuleIfEmpty,
+} from "../bounded-context-runtime/index";
 import {
   DISPOSABLE_REPRESENTATIVE_CATALOG_REPLAY_TIMEOUT_MS,
   seedApiHostIfEmpty,
@@ -14,6 +18,7 @@ vi.mock("../bounded-context-runtime/index", async (original) => ({
   bootstrapContextDatabase: vi.fn(async () => undefined),
   seedApiModuleIfEmpty: vi.fn(async (module, _pool, _services, options) => module.seed(options)),
   syncContextProjectionGroups: vi.fn(async () => undefined),
+  refreshProjectionGroupStatuses: vi.fn(async () => []),
   drainProjectionGroups: vi.fn(async () => undefined),
 }));
 
@@ -89,6 +94,38 @@ describe("disposable representative Catalog replay timer", () => {
     expect(DISPOSABLE_REPRESENTATIVE_CATALOG_REPLAY_TIMEOUT_MS).toBe(14_400_000);
     if (explicit) expect(state.seeds.catalog.mock.calls[0]![0].signal).toBeInstanceOf(AbortSignal);
     else expect(state.seeds.catalog.mock.calls[0]![0].signal).toBeUndefined();
+  });
+
+  it("uses the recovery bound for Catalog projection work without changing other contexts", async () => {
+    const state = fixture();
+    const timers: [string, number | undefined][] = [];
+    let label = "";
+    vi.mocked(console.log).mockImplementation((message) => {
+      const match = /\[seed-api-host\] (.+) started\./.exec(String(message));
+      if (match) label = match[1]!;
+    });
+    const setTimer = globalThis.setTimeout;
+    vi.spyOn(globalThis, "setTimeout").mockImplementation(((...args: Parameters<typeof setTimeout>) => {
+      const [callback, delay, ...rest] = args;
+      timers.push([label, delay]);
+      return setTimer(callback, delay, ...rest);
+    }) as typeof setTimeout);
+    vi.mocked(refreshProjectionGroupStatuses).mockResolvedValueOnce([
+      { projectionName: "catalog-item-projection", recoveryRequired: true },
+    ] as never);
+
+    await seedApiHostIfEmpty(state.registry, "platform-api", state.runtime, {
+      ...state.options,
+      catalogRecoveryTimeoutMs: 40,
+    });
+
+    const catalogWork = timers.filter(
+      ([name]) => name === "seed:catalog" || name === "projection-sync:catalog" || name === "projection-drain:catalog",
+    );
+    expect(catalogWork.length).toBeGreaterThan(0);
+    expect(catalogWork.every(([, delay]) => delay === 40)).toBe(true);
+    expect(timers.find(([name]) => name === "schema-bootstrap:catalog")?.[1]).toBe(20);
+    expect(timers.find(([name]) => name === "seed:discovery")?.[1]).toBe(20);
   });
 
   it.each(["production", "staging", "preview", "test", "remote-dev", null])(

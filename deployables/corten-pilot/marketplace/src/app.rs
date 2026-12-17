@@ -270,6 +270,7 @@ pub mod url {
     };
     pub use support::{SupportCase, SupportList};
     pub use team::Team;
+    pub use turnaround::Turnaround;
 
     /// The routes in no area, all public. The home page: marketplace's index route is its search
     /// route, so it is the search at `/` (with nothing asked, the landing and its shelf); an area's
@@ -1066,6 +1067,15 @@ pub mod url {
         /// not built; the page ignores them, as marketplace's does.
         #[route("/account/desk", get = crate::desk::page)]
         pub struct Desk;
+    }
+
+    /// Settlement proceeds attributed by currency, with the existing pricing quantity proxy kept
+    /// separate from cash-to-publication timing (see `turnaround`).
+    #[corten::routes(state = crate::app::Shared, area = Turnaround, caller = crate::auth::DeskSeller)]
+    pub mod turnaround {
+        #[route("/account/desk/turnaround", get = crate::turnaround::page)]
+        #[derive(Clone, Copy, Debug, Default)]
+        pub struct Turnaround;
     }
 
     /// Seller checkout (Checkout's `sell-checkout-session` and `sell-checkout-confirmation`): anyone,
@@ -2136,6 +2146,7 @@ pub(super) fn app_with_middleware<M: corten::middleware::Middleware>(config: Con
                 .deadline(crate::seller_listing::DEADLINE)
         })
         .area(|area| url::desk::area(area, shared.clone()).components(views::DESK))
+        .area(|area| url::turnaround::area(area, shared.clone()).components(views::TURNAROUND))
         .area(|area| url::desk_offers::area(area, shared.clone()).components(views::SELL_LIST))
         .area(|area| url::sell_checkout::area(area, shared.clone()).components(views::SELL_CHECKOUT))
         .area(|area| url::shipping_setup::area(area, shared.clone()).components(views::SHIPPING_SETUP))

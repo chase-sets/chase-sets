@@ -285,7 +285,7 @@ describe("portable route manifest contract", () => {
       }),
     );
     expect({ routeCount, portableCount, webResourceOnlyCount }).toEqual({
-      routeCount: 94,
+      routeCount: 95,
       portableCount: 3,
       webResourceOnlyCount: 5,
     });
