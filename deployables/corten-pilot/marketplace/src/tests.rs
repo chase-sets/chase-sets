@@ -28097,14 +28097,17 @@ async fn item_evidence_is_opt_in_and_patches_without_replacing_the_purchase_form
 // A connector's check of the seller's live TCGplayer listings (issue 12490): what it would change,
 // never applied.
 
-/// A connector's check as Inventory reads it: `imb_check` (4 listings: two matched, one waiting
-/// on the TCGplayer listings review, one Inventory cannot read), `imb_check_old` (the same, replaced
-/// by a newer check) and `imb_checking` (still being read). Inventory says none can commit and no
-/// row needs a fix here.
+/// A connector's check as Inventory reads it: `imb_check` (4 listings: two matched, one held for
+/// the TCGplayer listings review, one Inventory cannot read), `imb_check_old` (the same, replaced
+/// by a newer check), `imb_check_failed` and `imb_check_partial` (the same rows, but the check
+/// did not finish or missed listings), `imb_checking` (still being read) and `imb_checking_old`
+/// (replaced while being read). Inventory says none can commit and no row needs a fix here.
 fn live_check(id: &str) -> Option<Value> {
     let (status, superseded, rows) = match id {
         "imb_check" | "imb_check_old" => ("ready-to-commit", id == "imb_check_old", true),
-        "imb_checking" => ("validating", false, false),
+        "imb_check_failed" => ("failed-safe", false, true),
+        "imb_check_partial" => ("ambiguous", false, true),
+        "imb_checking" | "imb_checking_old" => ("validating", id == "imb_checking_old", false),
         _ => return None,
     };
     let mut detail = import_batch(id, status, if rows { 4 } else { 0 }, if rows { 2 } else { 0 }, if rows { 2 } else { 0 }, 0);
@@ -28174,13 +28177,13 @@ async fn a_connector_check_shows_what_it_would_change_and_offers_nothing_to_appl
         "Nothing was applied",
         "would change in your Chase Sets inventory",
         "Matched 2",
-        "Needs your review 1",
+        "Held for review 1",
         "Errors 1",
-        "1 listing needs your review",
+        "1 listing is held for review",
+        "Your TCGplayer listings review shows why each one is held.",
         "Show listings (4)",
         "Would link to this catalog item",
-        "Waiting on your review",
-        "Confirm which printing this is in your TCGplayer listing review to stock it.",
+        "Held for review Confirm which printing this is in your TCGplayer listing review to stock it.",
         "Can’t be linked",
         "Quantity must be a whole number.",
     ] {
@@ -28205,7 +28208,9 @@ async fn a_replaced_connector_check_points_to_the_recent_imports_and_a_running_o
     assert_eq!(status, StatusCode::OK, "{html}");
     let shown = text(&html);
     assert!(shown.contains("A newer check replaced this one.") && shown.contains("See recent imports"), "{shown}");
-    assert!(!shown.contains("1 listing needs your review"), "a replaced check asks nothing: {shown}");
+    assert!(!shown.contains("1 listing is held for review"), "a replaced check asks nothing: {shown}");
+    assert!(!html.contains("/account/inventory/tcgplayer-listings"), "nor do its listings: {html}");
+    assert!(!html.contains("data-review"), "{html}");
     assert!(html.contains(r#"href="/account/inventory/imports""#), "{html}");
 
     let (status, _, html) = pilot.send(get(&format!("{IMPORTS_SCREEN}/imb_checking"), Some("seller"))).await;
@@ -28215,10 +28220,36 @@ async fn a_replaced_connector_check_points_to_the_recent_imports_and_a_running_o
     assert!(html.contains(r#"data-corten-read-again="2""#), "read again while it is checked: {html}");
     assert!(!html.contains("Show listings ("), "no listings yet: {html}");
 
+    let (status, _, html) = pilot.send(get(&format!("{IMPORTS_SCREEN}/imb_checking_old"), Some("seller"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(!html.contains("data-corten-read-again"), "a replaced check is not read again: {html}");
+    assert!(!text(&html).contains("We’re still reading these listings."), "{}", text(&html));
+
     let (status, _, html) = pilot.send(get(&format!("{IMPORTS_SCREEN}/imb_check?offset=100"), Some("seller"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(listings_fold(&html).contains(" open"), "a later page of listings opens them: {html}");
-    assert!(text(&html).contains("Previous 100 rows"), "{}", text(&html));
+    assert!(html.contains(r#"href="/account/inventory/imports/imb_check?listings=open""#), "Previous keeps them open: {html}");
+    let (status, _, html) = pilot.send(get(&format!("{IMPORTS_SCREEN}/imb_check?listings=open"), Some("seller"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(listings_fold(&html).contains(" open"), "the first page, paged back to, keeps them open: {html}");
+}
+
+#[tokio::test]
+async fn a_connector_check_that_did_not_finish_says_it_is_incomplete_and_counts_nothing() {
+    let pilot = Pilot::new().await;
+    for (batch, title) in [("imb_check_failed", "This check didn’t finish"), ("imb_check_partial", "This check is incomplete")]
+    {
+        let (status, _, html) = pilot.send(get(&format!("{IMPORTS_SCREEN}/{batch}"), Some("seller"))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        let shown = text(&html);
+        assert!(shown.contains(title) && shown.contains("Nothing was applied"), "{batch}: {shown}");
+        assert!(shown.contains("Your paired browser sends a new check"), "{batch}: {shown}");
+        assert!(html.contains(&format!(r#"href="/account/inventory/imports/{batch}">Check again"#)), "{batch}: {html}");
+        for absent in ["Matched", "Held for review", "Errors", "Show listings (", "/account/inventory/tcgplayer-listings"] {
+            assert!(!shown.contains(absent) && !html.contains(absent), "{batch} {absent}: {shown}");
+        }
+        assert!(!html.contains("data-corten-read-again"), "{batch}: {html}");
+    }
 }
 
 #[tokio::test]

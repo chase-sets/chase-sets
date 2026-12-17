@@ -24,8 +24,8 @@ use crate::{
     api::{ConnectorShadow, ImportBatch, ImportBatchDetail, ImportRow, segment},
     app::url,
     imports::{
-        CommitFields, FixFields, Fixing, ImportFields, ImportsScreen, MODES, SOURCES, batch_href, commit_ready, resolve_href,
-        unresolved,
+        CheckState, CommitFields, FixFields, Fixing, ImportFields, ImportsScreen, MODES, SOURCES, batch_href, check_state,
+        commit_ready, listings_href, resolve_href, unresolved,
     },
     text::{ImportsMsg, InventoryMsg, Pilot},
 };
@@ -484,9 +484,10 @@ fn Row<'a>(t: ImportsMsg, row: &'a ImportRow, batch: &'a str, offset: u64, resol
 
 /// A connector's check of the seller's live TCGplayer listings, which nothing applies: when it was
 /// captured and what it would change, then the one next step (the TCGplayer listings review, when
-/// listings wait on the seller), then the listings themselves behind a fold. Counts are
-/// Inventory's: matched its accepted rows, needs review its held rows, errors the other rejected
-/// ones.
+/// listings are held), then the listings themselves behind a fold. Counts are Inventory's: matched
+/// its accepted rows, held its held rows, errors the other rejected ones. Only a check that was read
+/// whole shows them; one still being read says so, and one that did not finish or missed listings
+/// says it is incomplete, with nothing counted. A replaced check offers nothing to act on.
 #[component(css = ImportsPage)]
 fn LiveCheck<'a>(
     t: ImportsMsg,
@@ -497,15 +498,22 @@ fn LiveCheck<'a>(
 ) -> impl Render {
     let batch = &detail.batch;
     let held = detail.held_count;
-    let checking = batch.status == "validating";
+    let state = check_state(batch);
+    let done = state == CheckState::Done;
+    let live = !shadow.superseded;
     let figures = [
         (p.imports_shadow_matched(), batch.accepted_count, "success"),
-        (p.imports_shadow_needs_review(), held, "warning"),
+        (p.imports_shadow_held_label(), held, "warning"),
         (p.imports_shadow_errors(), batch.rejected_count.saturating_sub(held), "danger"),
     ];
     let shown = detail.rows.len() as u64;
-    let previous = (screen.offset > 0).then(|| batch_href(&batch.batch_id, screen.offset.saturating_sub(100)));
-    let next = (screen.offset + shown < batch.total_count).then(|| batch_href(&batch.batch_id, screen.offset + 100));
+    let previous = (screen.offset > 0).then(|| listings_href(&batch.batch_id, screen.offset.saturating_sub(100)));
+    let next = (screen.offset + shown < batch.total_count).then(|| listings_href(&batch.batch_id, screen.offset + 100));
+    let incomplete = match state {
+        CheckState::Partial => Some((p.imports_shadow_partial(), p.imports_shadow_partial_hint())),
+        CheckState::Unfinished => Some((p.imports_shadow_unfinished(), p.imports_shadow_unfinished_hint())),
+        CheckState::Reading | CheckState::Done => None,
+    };
     html! {
         <section class={Overview} aria-labelledby="import-check-title">
             <div class={BatchHead}>
@@ -516,17 +524,26 @@ fn LiveCheck<'a>(
                 <p class={Strong}>{p.imports_shadow_nothing_applied()}</p>
                 <p class={Muted}>{p.imports_shadow_explain()}</p>
             </div>
-            if shadow.superseded {
+            if !live {
                 <div class={Notice} data-tone="warning">
                     <p class={Strong}>{p.imports_shadow_replaced()}</p>
                     <p><a class={(Button, Secondary, Small)} href={url::Imports::default()}>{p.imports_shadow_recent()}</a></p>
                 </div>
-            } else if checking {
+            }
+            if let Some((title, hint)) = incomplete {
+                <div class={Notice} data-tone="warning" data-check="incomplete">
+                    <p class={Strong}>{title}</p>
+                    <p class={Muted}>{hint}</p>
+                    if live {
+                        <p><a class={(Button, Secondary, Small)} href={&screen.here}>{p.imports_shadow_check_again()}</a></p>
+                    }
+                </div>
+            } else if !done && live {
                 <div class={Notice} data-tone="info">
                     <p class={Muted}>{p.imports_shadow_checking()}</p>
                 </div>
             }
-            if !checking {
+            if done {
                 <dl class={(Figures, CheckFigures)}>
                     for (label, value, tone) in figures {
                         <div class={Figure} data-tone={(value > 0).then_some(tone)}>
@@ -537,15 +554,15 @@ fn LiveCheck<'a>(
                 </dl>
             }
         </section>
-        if held > 0 && !shadow.superseded {
+        if done && live && held > 0 {
             <div class={(Notice, Attention)} data-tone="warning">
                 <p class={Strong}>{p.imports_shadow_held(held)}</p>
                 <p class={Muted}>{p.imports_shadow_held_hint()}</p>
                 <p><a class={Button} href={url::SkuReview::default()}>{p.imports_shadow_review()}</a></p>
             </div>
         }
-        if batch.total_count > 0 {
-            <details class={Fold} open={screen.offset > 0}>
+        if done && batch.total_count > 0 {
+            <details class={Fold} open={screen.listings_open || screen.offset > 0}>
                 <summary>{p.imports_shadow_listings(&batch.total_count.to_string())}</summary>
                 <table class={Table}>
                     <thead>
@@ -559,7 +576,7 @@ fn LiveCheck<'a>(
                     </thead>
                     <tbody>
                         for row in &detail.rows {
-                            <CheckRow t={t} p={p} row={row} />
+                            <CheckRow t={t} p={p} row={row} live={live} />
                         }
                     </tbody>
                 </table>
@@ -579,9 +596,10 @@ fn LiveCheck<'a>(
 }
 
 /// A listing in a connector's check, read-only: what it is, what it would link to, and what
-/// would happen, with Inventory's reasons kept in view.
+/// would happen, with Inventory's reasons kept in view. A held listing in the latest check links
+/// to the TCGplayer listings review; one in a replaced check does not.
 #[component(css = ImportsPage)]
-fn CheckRow<'a>(t: ImportsMsg, p: Pilot, row: &'a ImportRow) -> impl Render {
+fn CheckRow<'a>(t: ImportsMsg, p: Pilot, row: &'a ImportRow, live: bool) -> impl Render {
     let (name, detail, quantity) = source_row(t, row);
     let held = row.held_for_review();
     let (tone, outcome) = match row.status.as_str() {
@@ -590,7 +608,7 @@ fn CheckRow<'a>(t: ImportsMsg, p: Pilot, row: &'a ImportRow) -> impl Render {
         _ => ("danger", p.imports_shadow_row_error()),
     };
     html! {
-        <tr class={Line} data-review={held.then_some("")}>
+        <tr class={Line} data-review={(held && live).then_some("")}>
             <td data-label={t.page_row()}>{row.row_number}</td>
             <td data-label={p.imports_shadow_listing()}>
                 <span class={Strong}>{name}</span>
@@ -606,7 +624,7 @@ fn CheckRow<'a>(t: ImportsMsg, p: Pilot, row: &'a ImportRow) -> impl Render {
                 for message in &row.validation_errors {
                     <span class={Small}>{message}</span>
                 }
-                if held {
+                if held && live {
                     <a class={(Button, Secondary, Small)} href={url::SkuReview::default()}>{p.imports_shadow_review()}</a>
                 }
             </td>
@@ -650,7 +668,11 @@ fn Recent<'a>(t: ImportsMsg, p: Pilot, batches: &'a [ImportBatch]) -> impl Rende
                                     match &batch.connector_shadow {
                                         Some(shadow) => {
                                             <span class={Badge} data-tone="warning">
-                                                {if shadow.superseded { p.imports_shadow_badge_replaced() } else { p.imports_shadow_badge() }}
+                                                {match check_state(batch) {
+                                                    _ if shadow.superseded => p.imports_shadow_badge_replaced(),
+                                                    CheckState::Partial | CheckState::Unfinished => p.imports_shadow_badge_incomplete(),
+                                                    CheckState::Reading | CheckState::Done => p.imports_shadow_badge(),
+                                                }}
                                             </span>
                                         }
                                         None => {

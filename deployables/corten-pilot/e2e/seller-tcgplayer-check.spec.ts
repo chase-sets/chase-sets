@@ -55,6 +55,17 @@ const check = {
   connector_shadow: { captured_at: capturedAt, superseded: false },
 };
 
+// The same capture, but its check did not finish: Inventory's failed-safe.
+const unfinished = {
+  ...check,
+  batch_id: "imb_check_failed",
+  status: "failed-safe",
+  can_commit: false,
+  commit_ready_count: 0,
+  held_count: 1,
+  rows: [],
+};
+
 function checkApi() {
   const writes: string[] = [];
   const json = (res: ServerResponse, body: unknown, status = 200) => {
@@ -76,7 +87,44 @@ function checkApi() {
       writes.push(url.pathname);
       return json(res, { error: { code: "connector_shadow", message: "Never applied." } }, 409);
     }
-    if (url.pathname === "/api/inventory/import-batches") return json(res, { items: [check], total: 1, count: 1 });
+    if (url.pathname === "/api/inventory/import-batches")
+      return json(res, { items: [check, { ...unfinished, rows: undefined }], total: 2, count: 2 });
+    if (url.pathname === "/api/inventory/import-batches/imb_check_failed") return json(res, unfinished);
+    // The seller's TCGplayer listings review, where the held listing waits on its printing.
+    if (url.pathname === "/api/inventory/channel-skus")
+      return json(res, {
+        review: {
+          status: "needs-you",
+          counts: { matched: 2, needsYou: 1, awaitingForm: 0, excluded: 0, matching: 0 },
+          form: { assertion: "all-raw", assertedAt: capturedAt, revision: 4, awaiting: 0 },
+          needsYou: {
+            items: [
+              {
+                skuId: "7001002",
+                revision: 3,
+                reason: "choose-printing",
+                action: {
+                  kind: "choose-option",
+                  dimensionId: "dim_printing",
+                  dimensionName: "Printing",
+                  options: [
+                    { optionId: "opt_holo", label: "Holofoil" },
+                    { optionId: "opt_reverse", label: "Reverse Holofoil" },
+                  ],
+                },
+                listing: {
+                  productLine: "Pokemon",
+                  setName: "Prismatic Evolutions",
+                  productName: "Umbreon ex",
+                  number: "161/131",
+                  condition: "Near Mint",
+                },
+              },
+            ],
+            nextCursor: null,
+          },
+        },
+      });
     if (url.pathname === "/api/inventory/storage-locations") return json(res, { items: [], total: 0, count: 0 });
     if (url.pathname === "/api/inventory/import-batches/imb_check")
       return json(res, {
@@ -105,7 +153,7 @@ async function seeTheCheck(page: Page, shot: string) {
     await page.goto(origin + checkPath);
     await expect(page.getByRole("heading", { name: "Your TCGplayer listings" })).toBeVisible();
     await expect(page.getByText("Nothing was applied")).toBeVisible();
-    await expect(page.getByText("1 listing needs your review")).toBeVisible();
+    await expect(page.getByText("1 listing is held for review")).toBeVisible();
     // Nothing to apply or fix here, and the listings stay folded until asked for.
     await expect(page.getByRole("button", { name: /commit/i })).toHaveCount(0);
     await expect(page.getByRole("link", { name: /resolve/i })).toHaveCount(0);
@@ -120,6 +168,16 @@ async function seeTheCheck(page: Page, shot: string) {
     await expect(page.getByRole("link", { name: "Review TCGplayer listings" })).toHaveCount(2);
     await page.getByRole("link", { name: "Review TCGplayer listings" }).first().click();
     await expect(page).toHaveURL(origin + "/account/inventory/tcgplayer-listings");
+    await expect(page.getByRole("heading", { name: "TCGplayer listings", level: 1 })).toBeVisible();
+    await expect(page.getByText("Umbreon ex")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Reverse Holofoil" })).toBeVisible();
+    // A check that did not finish says so and counts nothing.
+    await page.goto(origin + "/account/inventory/imports/imb_check_failed");
+    await expect(page.getByText("This check didn’t finish")).toBeVisible();
+    await expect(page.getByRole("link", { name: "Check again" })).toBeVisible();
+    await expect(page.getByText("Matched")).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Review TCGplayer listings" })).toHaveCount(0);
+    await page.screenshot({ path: test.info().outputPath(shot + "-incomplete.png"), fullPage: true });
     expect(writes).toEqual([]);
   });
 }

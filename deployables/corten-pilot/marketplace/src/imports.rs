@@ -71,6 +71,8 @@ pub struct Place {
     /// The row the resolution drawer is open on (marketplace's `resolveRowId`).
     #[serde(rename = "resolveRowId")]
     pub resolve_row_id: Option<String>,
+    /// `open` when the page was paged through a connector's check, so its listings stay open.
+    pub listings: Option<String>,
 }
 
 impl Place {
@@ -85,6 +87,38 @@ impl Place {
 
     fn resolving(&self) -> Option<&str> {
         self.resolve_row_id.as_deref().map(str::trim).filter(|r| !r.is_empty())
+    }
+
+    fn listings_open(&self) -> bool {
+        self.listings.as_deref() == Some("open")
+    }
+}
+
+/// A connector's check at `offset`, with its listings open: its own Previous and Next.
+pub fn listings_href(batch: &str, offset: u64) -> String {
+    let place = Place { offset: (offset > 0).then(|| offset.to_string()), listings: Some("open".to_owned()), ..Place::default() };
+    url::ImportBatch { batch, place }.href()
+}
+
+/// Where a connector's check stands, as Inventory's status for its batch says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CheckState {
+    /// Still being read.
+    Reading,
+    /// Read: its counts are the whole check.
+    Done,
+    /// Read, but not every listing in the capture was (Inventory's `ambiguous`).
+    Partial,
+    /// It did not finish (`failed-safe`, or any status a check does not reach when it works).
+    Unfinished,
+}
+
+pub fn check_state(batch: &ImportBatch) -> CheckState {
+    match batch.status.as_str() {
+        "validating" => CheckState::Reading,
+        "ready-to-commit" => CheckState::Done,
+        "ambiguous" => CheckState::Partial,
+        _ => CheckState::Unfinished,
     }
 }
 
@@ -253,6 +287,8 @@ pub struct ImportsScreen {
     pub offset: u64,
     /// The resolution drawer, when the address opens it on a row that needs the seller.
     pub fixing: Option<Fixing>,
+    /// A connector's check's listings are open (the page was paged through them).
+    pub listings_open: bool,
     /// The page's own address, which Check again reads again.
     #[serde(skip)]
     pub here: String,
@@ -272,6 +308,7 @@ impl ImportsScreen {
             upload: Upload::default(),
             offset: 0,
             fixing: None,
+            listings_open: false,
             here,
         }
     }
@@ -299,9 +336,11 @@ impl ImportsScreen {
     }
 }
 
-/// Whether a connector's check is still being read, so the page reads it again.
+/// Whether a connector's check is still being read, so the page reads it again. A replaced one is
+/// not: nothing more comes of it, and its cleanup may remove it.
 fn checking(detail: &ImportBatchDetail) -> bool {
-    detail.batch.connector_shadow.is_some() && detail.batch.status == "validating"
+    detail.batch.connector_shadow.as_ref().is_some_and(|shadow| !shadow.superseded)
+        && check_state(&detail.batch) == CheckState::Reading
 }
 
 /// The batch, when it is a connector's check, which nothing applies. A batch that cannot be read
@@ -481,8 +520,9 @@ pub(crate) async fn batch(
         Some(detail) => fixing(&plain, detail, place.resolving(), &raw, None).await,
         None => None,
     };
+    let listings_open = place.listings_open();
     let here = url::ImportBatch { batch: &id, place }.href();
-    let screen = ImportsScreen { detail, pending, job, offset, fixing, ..ImportsScreen::at(lists, here) };
+    let screen = ImportsScreen { detail, pending, job, offset, fixing, listings_open, ..ImportsScreen::at(lists, here) };
     draw(&req, &viewer, &screen, running || pending || still_checking, StatusCode::OK)
 }
 
