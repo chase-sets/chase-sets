@@ -862,7 +862,7 @@ export type PublicPresenceSeedOutput = Readonly<{
   activePolicyCount: number;
 }>;
 
-export const publicPresenceSeedPromoIds = ["pbm_seed_beta_listing_fees", "pbm_seed_shipping_credit"] as const;
+export const publicPresenceSeedPromoIds = ["pbm_scenario_seller_fees", "pbm_scenario_shipping_allowance"] as const;
 export const publicPresenceBetaWavePolicyKey = "public-presence.beta-waves";
 export const policyDocumentStreamPrefix = "platform-policy.document-";
 export const publicPresencePromoTableName = "public_presence_promo_bar_messages";
