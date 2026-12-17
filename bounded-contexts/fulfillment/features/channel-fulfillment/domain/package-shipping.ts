@@ -157,10 +157,12 @@ export function createChannelPackage(
 }
 
 function linesPacked(pkg: ChannelPackage): boolean {
-  return pkg.members.every((member) =>
-    (member.lines ?? []).every(
-      (line) => Number.isSafeInteger(line.quantity) && line.quantity >= 0 && line.packedQuantity === line.quantity,
-    ),
+  return pkg.members.every(
+    (member) =>
+      !!member.lines?.length &&
+      member.lines.every(
+        (line) => Number.isSafeInteger(line.quantity) && line.quantity >= 0 && line.packedQuantity === line.quantity,
+      ),
   );
 }
 
@@ -179,7 +181,10 @@ export function packAllChannelPackage(pkg: ChannelPackage, at: string): ChannelP
   if (pkg.dispatchedAt) fail("already-dispatched", "A dispatched package cannot be packed again.");
   const members = pkg.members.map((member) => ({
     ...member,
-    lines: (member.lines ?? []).map((line) => {
+    lines: (member.lines && member.lines.length
+      ? member.lines
+      : fail("lines-not-packed", "A package must include lines before it can be packed.")
+    ).map((line) => {
       if (
         !Number.isSafeInteger(line.quantity) ||
         line.quantity < 1 ||
