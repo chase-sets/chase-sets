@@ -1081,6 +1081,18 @@ describe("a Scrydex import of the representative One Piece print reuses the seed
             }));
           return { rowCount: rows.length, rows: rows as T[] };
         }
+        if (sql.includes("FROM catalog_external_product_references AS reference") && sql.includes("LIMIT 1")) {
+          // The source-observation-link rule: the item owning this exact provider Product reference.
+          const owner = items.find((item) =>
+            item.product_references.some(
+              (reference) => reference.providerKey === values[0] && reference.externalKey === values[1],
+            ),
+          );
+          return {
+            rowCount: owner ? 1 : 0,
+            rows: (owner ? [{ catalog_item_id: owner.catalog_item_id }] : []) as T[],
+          };
+        }
         const matches =
           sql.includes("FROM catalog_items AS item") && sql.includes("item.status NOT IN")
             ? items.filter(
@@ -1190,6 +1202,41 @@ describe("a Scrydex import of the representative One Piece print reuses the seed
       status: "blocked",
       candidateCatalogItemIds: [luffyId, "cat_luffy_romance_dawn_parallel"],
       diagnosticText: expect.stringContaining(`Catalog Item ${luffyId} holds scrydex print card:op01-003`),
+    });
+  });
+
+  it("blocks an item a source-observation link selects first when its other retained key disputes the print", async () => {
+    const item = await seededLuffy();
+    const linkedStandard = {
+      ...withoutScrydexReference(item),
+      product_references: [...item.product_references, { providerKey: "scrydex", externalKey: "en:card:op01-003" }],
+    };
+    const disputed = {
+      ...linkedStandard,
+      item_references: [...linkedStandard.item_references, { providerKey: "scrydex", externalKey: "card:op01-003-p1" }],
+    };
+    // The full profile tries the source-observation link before the field match.
+    expect(
+      scrydexOnePieceCardPrintProviderProfile.duplicatePreventionMapping.rules.map((rule) => rule.ruleKey),
+    ).toEqual([
+      "exact-external-catalog-item-reference",
+      "source-observation-link",
+      "one-piece-card-print-deterministic-fields",
+      "future-provider-bridge-review",
+    ]);
+
+    expect(await resolve(linkedStandard, scrydexObservation(item))).toMatchObject({
+      status: "matched",
+      catalogItemId: luffyId,
+      ruleKey: "source-observation-link",
+    });
+    expect(await resolve(disputed, scrydexObservation(item))).toMatchObject({
+      status: "blocked",
+      ruleKey: "source-observation-link",
+      candidateCatalogItemIds: [luffyId],
+      diagnosticText: expect.stringContaining(
+        `Catalog Item ${luffyId} holds scrydex print card:op01-003-p1, not card:op01-003`,
+      ),
     });
   });
 

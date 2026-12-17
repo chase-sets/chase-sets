@@ -112,6 +112,31 @@ export async function resolveCatalogProviderDuplicatePrevention(input: {
     }
 
     if (ruleResult.candidateCatalogItemIds.length === 1) {
+      // Every selected candidate, not only a field match, must survive the print guard: an earlier
+      // rule (a source-observation link) can select an item whose other retained keys dispute it.
+      const printGuard = onePiecePrintIdentityGuard(normalizedInput.profile);
+      if (
+        printGuard &&
+        rule.matchKind !== "deterministic-one-piece-catalog-item-field-match" &&
+        normalizedInput.normalized.kind === "one-piece-card-print"
+      ) {
+        const contradiction = await onePiecePrintIdentityContradiction(normalizedInput.db, {
+          guard: printGuard,
+          providerKey: normalizedInput.providerKey,
+          externalKey: normalizedInput.externalKey,
+          normalized: normalizedInput.normalized,
+          candidateCatalogItemIds: ruleResult.candidateCatalogItemIds,
+        });
+        if (contradiction) {
+          return {
+            status: "blocked",
+            ruleKey: rule.ruleKey,
+            diagnosticText: contradiction,
+            candidateCatalogItemIds: ruleResult.candidateCatalogItemIds,
+            evidenceSummary: { ...ruleResult.evidenceSummary, evidenceText: contradiction },
+          };
+        }
+      }
       return {
         status: "matched",
         catalogItemId: ruleResult.candidateCatalogItemIds[0],
@@ -555,6 +580,18 @@ async function findCatalogItemIdsForDeterministicOnePieceCatalogItemFields(
   );
 
   return uniqueCatalogItemIds(result.rows.map((row) => row.catalog_item_id));
+}
+
+/** The profile's One Piece print guard, which applies to whichever rule selects a candidate. */
+function onePiecePrintIdentityGuard(
+  profile: CatalogProviderIntegrationProfile,
+): CatalogProviderDeterministicOnePieceCatalogItemFieldMatchRule["printIdentity"] | undefined {
+  for (const rule of profile.duplicatePreventionMapping.rules) {
+    if (rule.matchKind === "deterministic-one-piece-catalog-item-field-match" && rule.printIdentity) {
+      return rule.printIdentity;
+    }
+  }
+  return undefined;
 }
 
 type OnePiecePrintIdentityRow = Readonly<{

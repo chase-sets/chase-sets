@@ -283,6 +283,8 @@ describeDb("duplicate-prevention field rules against projected Catalog Items (db
     externalKey?: string;
     catalog: CatalogProviderPromotionResolvedCatalogMapping;
     resolvedReference?: Readonly<{ typeKey: string; referenceRecordId: ReferenceRecordId }>;
+    /** Resolve through every rule in the profile's order instead of isolating `ruleKey`. */
+    fullProfile?: boolean;
   }) {
     const trace: TracedQuery[] = [];
     const db: CatalogProviderDuplicatePreventionDb = {
@@ -293,7 +295,7 @@ describeDb("duplicate-prevention field rules against projected Catalog Items (db
     };
     const result = await resolveCatalogProviderDuplicatePrevention({
       db,
-      profile: profileWithOnlyRule(input.profile, input.ruleKey),
+      profile: input.fullProfile ? input.profile : profileWithOnlyRule(input.profile, input.ruleKey),
       providerKey: input.providerKey ?? input.observation.providerKey,
       externalKey: input.externalKey ?? input.observation.externalKey,
       normalized: input.normalized ?? input.observation.normalized,
@@ -457,7 +459,11 @@ describeDb("duplicate-prevention field rules against projected Catalog Items (db
         card: { ...scrydexOnePieceCardFixture.card, id: "op01-003-p1" },
       });
 
-    async function projectLuffy(catalogItemId: string, skipCommand?: (command: CatalogItemCommand) => boolean) {
+    async function projectLuffy(
+      catalogItemId: string,
+      skipCommand?: (command: CatalogItemCommand) => boolean,
+      options: Readonly<{ fullProfile?: boolean }> = {},
+    ) {
       const { catalog } = await projectPromotedItem({
         catalogItemId,
         profile,
@@ -467,8 +473,33 @@ describeDb("duplicate-prevention field rules against projected Catalog Items (db
         reference: { typeKey: "set", nameKey: "setName" },
         ...(skipCommand ? { skipCommand } : {}),
       });
-      return (observation: ReturnType<typeof observe>) => resolve({ profile, ruleKey, observation, catalog });
+      return (observation: ReturnType<typeof observe>) =>
+        resolve({ profile, ruleKey, observation, catalog, ...(options.fullProfile ? { fullProfile: true } : {}) });
     }
+
+    it("blocks the item the full profile's source-observation link selects when its retained key disputes the print", async () => {
+      const catalogItemId = "cat_one_piece_print_linked_full_profile";
+      const resolvePrint = await projectLuffy(catalogItemId, undefined, { fullProfile: true });
+
+      expect((await resolvePrint(standard())).result).toMatchObject({
+        status: "matched",
+        catalogItemId,
+        ruleKey: "source-observation-link",
+      });
+
+      await itemCommand(catalogItemId, {
+        type: "LinkExternalCatalogItemReference",
+        providerKey: "scrydex",
+        externalKey: "card:op01-003-p1",
+      });
+      await drain();
+      expect((await resolvePrint(standard())).result).toMatchObject({
+        status: "blocked",
+        ruleKey: "source-observation-link",
+        candidateCatalogItemIds: [catalogItemId],
+        diagnosticText: expect.stringContaining("holds scrydex print card:op01-003-p1, not card:op01-003"),
+      });
+    });
 
     it("blocks a print whose retained Scrydex keys name another card, even beside a matching key", async () => {
       const catalogItemId = "cat_one_piece_print_linked";
