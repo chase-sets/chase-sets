@@ -301,13 +301,14 @@ it.skipIf(!config)(
         // A page that mixes ordinary events with two 501-item cascades. A
         // native pass refreshes at most one cascade budget, and the shared page
         // refreshes nothing, so no chunk is refreshed twice (the sequence counts
-        // every refresh write, including rolled-back ones). The incumbent spends
-        // a budget per event. Both land on the same rows, ledger and cursors.
+        // every document write, including rolled-back ones; the market-signal
+        // update after each one sets no updated_at). The incumbent spends a
+        // budget per event. Both land on the same rows, ledger and cursors.
         for (const db of targets) {
           await db.query(`CREATE SEQUENCE mix_refreshes;
             CREATE FUNCTION count_mix_refresh() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path FROM CURRENT AS $$
               BEGIN PERFORM nextval('mix_refreshes'); RETURN NEW; END $$;
-            CREATE TRIGGER count_mix_refresh AFTER INSERT OR UPDATE ON discovery_search_items
+            CREATE TRIGGER count_mix_refresh AFTER INSERT OR UPDATE OF updated_at ON discovery_search_items
               FOR EACH ROW WHEN (NEW.blueprint_name LIKE 'Mix %') EXECUTE FUNCTION count_mix_refresh()`);
         }
         const refreshes = async () => {
