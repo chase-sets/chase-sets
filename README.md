@@ -130,8 +130,8 @@ pnpm run dev
 Docker-scoped Postgres, provisions the platform control database and
 per-context databases, bootstraps platform services, and runs the full local
 system. Its platform worker runs the native Discovery host built above, as every
-deployed environment does; set `CHASE_SETS_DEV_DISCOVERY_HOST=typescript` to run
-the TypeScript projections instead while they remain.
+deployed environment does; the TypeScript category and search projections are
+retired.
 
 Inspect the active sandbox:
 

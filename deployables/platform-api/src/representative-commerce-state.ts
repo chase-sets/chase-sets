@@ -13,7 +13,6 @@ import {
   syncProjectionGroup,
 } from "@chase-sets/bounded-context-runtime";
 import {
-  discoveryNativeHostRequired,
   isNativeHostProjectionGroup,
   withoutNativeHostProjections,
 } from "@chase-sets/platform-runtime/native-host-projections";
@@ -112,12 +111,9 @@ export const representativeProductContentsProjectionPlan = {
   ],
 } as const;
 
-function scopeRepresentativeProjectionRuntime(
-  hostRuntime: ReturnType<typeof createPlatformApiHost>,
-  nativeHostRequired: boolean,
-) {
-  // The native Discovery host alone applies its groups where it is required; see awaitNativeHostProjection.
-  const runtime = nativeHostRequired ? withoutNativeHostProjections(hostRuntime) : hostRuntime;
+function scopeRepresentativeProjectionRuntime(hostRuntime: ReturnType<typeof createPlatformApiHost>) {
+  // The native Discovery host alone applies its groups; see awaitNativeHostProjection.
+  const runtime = withoutNativeHostProjections(hostRuntime);
   const sourceObservationProjection = "catalog-source-observation-projection";
   const isCommerceGroup = (group: Readonly<{ targetContextName: string; projectionName: string }>) =>
     group.targetContextName !== "catalog" || group.projectionName !== sourceObservationProjection;
@@ -475,11 +471,7 @@ export async function runRepresentativeCommerceState(
           listingPhotoStorage: createObjectStorage(config!.listingPhotoStorage),
         },
       });
-    const nativeHostRequired = discoveryNativeHostRequired(
-      execution.deploymentEnvironment,
-      config?.runtimeProfile ?? "public",
-    );
-    const runtime = scopeRepresentativeProjectionRuntime(hostRuntime, nativeHostRequired);
+    const runtime = scopeRepresentativeProjectionRuntime(hostRuntime);
     const syncProjection = (
       contextName: string,
       projectionName: string,
@@ -528,7 +520,6 @@ export async function runRepresentativeCommerceState(
     });
     for (const projection of representativeProductContentsProjectionPlan.afterContents) {
       if (
-        nativeHostRequired &&
         isNativeHostProjectionGroup({
           targetContextName: projection.contextName,
           projectionName: projection.projectionName,

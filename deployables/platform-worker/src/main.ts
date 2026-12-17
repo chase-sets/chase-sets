@@ -436,10 +436,11 @@ try {
 }
 
 const discoveryCategory = await startDiscoveryCategoryNative({
-  // Native in every deployed worker (off only in development, local and test
-  // stacks). The image's Rust host serves the Discovery category projection on a
-  // private socket, and every TypeScript path to that group (polling, operations
-  // and wakes) goes through one fenced dispatcher. A host that cannot start fails
+  // Native in every worker but a landing one, which runs no Discovery
+  // projections. The Rust host (the image's, or a development stack's build)
+  // serves the Discovery category projection on a private socket, and every
+  // TypeScript path to that group (polling, operations and wakes) goes through
+  // one fenced dispatcher. A host that cannot start fails
   // the worker's startup.
   startup: discoveryCategoryStartup,
   projectionGroups: runtime.projectionGroups,

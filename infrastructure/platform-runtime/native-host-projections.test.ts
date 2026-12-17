@@ -8,17 +8,13 @@ import {
 
 describe("native Discovery host projection ownership", () => {
   it.each([
-    ["production", "public", true],
-    ["staging", "public", true],
-    ["preview", "proof", true],
-    ["staging", "landing", false],
-    ["dev", "public", false],
-    ["local", "public", false],
-    ["test", "public", false],
-    [null, "public", false],
-    [undefined, undefined, false],
-  ] as const)("requires the host in %s with the %s profile: %s", (environment, profile, required) => {
-    expect(discoveryNativeHostRequired(environment, profile)).toBe(required);
+    ["public", true],
+    ["proof", true],
+    [null, true],
+    [undefined, true],
+    ["landing", false],
+  ] as const)("requires the host in every environment with the %s profile: %s", (profile, required) => {
+    expect(discoveryNativeHostRequired(profile)).toBe(required);
   });
 
   it("owns exactly the Discovery category and search groups", () => {
