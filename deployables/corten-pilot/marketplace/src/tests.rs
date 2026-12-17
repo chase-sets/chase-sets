@@ -24994,7 +24994,22 @@ fn channels_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
     let connection = |id: &str, status: &str| json!({ "connectionId": id, "providerKey": "tcgplayer", "environment": "sandbox", "status": status, "createdAt": "2026-10-29T08:00:00.000Z", "allowedActions": allowed(status) });
     let status_of = |id: &str| match id {
         "conn_pending" => Some("pending-setup"),
-        "conn_active" | "conn_now" | "conn_hours" | "conn_day" | "conn_days" | "conn_empty" | "conn_failure" => Some("active"),
+        "conn_active"
+        | "conn_now"
+        | "conn_hours"
+        | "conn_day"
+        | "conn_days"
+        | "conn_empty"
+        | "conn_failure"
+        | "conn_held_signin"
+        | "conn_held_session"
+        | "conn_held_basis"
+        | "conn_held_overflow"
+        | "conn_held_multiple"
+        | "conn_review"
+        | "conn_held_review_listings"
+        | "conn_staged_applied"
+        | "conn_moving_live" => Some("active"),
         "conn_paused" => Some("paused"),
         _ => None,
     };
@@ -25222,7 +25237,7 @@ fn manual_sync_api(method: &str, id: &str, rest: &str, query: &str, body: &str) 
         ("GET", "conn_pending", "") => {
             refusal(StatusCode::SERVICE_UNAVAILABLE, "manual-sync-unavailable", "manual-sync-unavailable")
         }
-        ("GET", "conn_active", "") => Json(json!({
+        ("GET", id, "") if id != "conn_pending" => Json(json!({
             "connection": { "connectionId": id, "providerKey": "tcgplayer", "environment": "sandbox", "status": "active" },
             "inboundCoverage": { "state": "dark", "reason": "no-inbound-authority" },
             "run": { "runId": "run_1", "revision": 2, "state": "composed", "leaseExpiresAt": "2026-10-30T12:30:00.000Z",
@@ -25232,6 +25247,25 @@ fn manual_sync_api(method: &str, id: &str, rest: &str, query: &str, body: &str) 
             "requestedListingCount": 3,
             "composedListingCount": 2,
             "attentionReason": "ready",
+            "stagedStatus": if id == "conn_held_signin" {
+                json!({ "kind": "held", "action": "sign-in", "recoveryUrl": "https://seller-portal.example/", "holds": [{ "reason": "signIn", "heldListings": 3, "summary": "All automatic TCGplayer inventory changes are paused. TCGplayer needs you to sign in.", "nextAction": "Sign in to TCGplayer.", "reconnectId": null, "reviewListings": false }] })
+            } else if id == "conn_held_session" {
+                json!({ "kind": "held", "action": "reconnect", "recoveryUrl": null, "holds": [{ "reason": "session", "heldListings": 2, "summary": "2 listings on hold. Your TCGplayer connector lost its connection to Chase Sets.", "nextAction": "Reconnect the TCGplayer connector.", "reconnectId": "conn_reconnect", "reviewListings": false }] })
+            } else if id == "conn_held_basis" {
+                json!({ "kind": "held", "action": "none", "recoveryUrl": null, "holds": [{ "reason": "changed", "heldListings": 2, "summary": "2 listings on hold. The connected seller or listing details changed.", "nextAction": "We'll check again automatically.", "reconnectId": null, "reviewListings": false }] })
+            } else if id == "conn_held_overflow" {
+                json!({ "kind": "held", "action": "none", "recoveryUrl": null, "holds": [{ "reason": "overflow", "heldListings": 513, "summary": "All automatic TCGplayer inventory changes are paused. Your TCGplayer inventory is over the current automatic sync limit of 512 listings or a 1 MB inventory export.", "nextAction": "No action is needed.", "reconnectId": null, "reviewListings": false }] })
+            } else if id == "conn_held_multiple" {
+                json!({ "kind": "held", "action": "none", "recoveryUrl": null, "holds": [{ "reason": "pending", "heldListings": 3, "summary": "3 listings on hold. TCGplayer has pending quantity changes.", "nextAction": "Review pending changes on TCGplayer.", "reconnectId": null, "reviewListings": false }, { "reason": "invalid", "heldListings": 1, "summary": "1 listing on hold. A listing has an invalid price or quantity.", "nextAction": "Check your listing price and quantity.", "reconnectId": null, "reviewListings": true }] })
+            } else if id == "conn_held_review_listings" {
+                json!({ "kind": "held", "action": "review-listings", "recoveryUrl": null, "holds": [{ "reason": "invalid", "heldListings": 1, "summary": "1 listing on hold. A listing has an invalid price or quantity.", "nextAction": "Check your listing price and quantity.", "reconnectId": null, "reviewListings": true }] })
+            } else if id == "conn_review" {
+                json!({ "kind": "needs-review", "action": "review-staged", "recoveryUrl": "https://seller-portal.example/", "heldListings": 1, "holds": [] })
+            } else if id == "conn_moving_live" {
+                json!({ "kind": "moving-live", "action": "none", "recoveryUrl": null, "holds": [] })
+            } else {
+                json!({ "kind": "staged-applied", "action": "none", "recoveryUrl": null, "holds": [] })
+            },
             "verificationCandidate": null,
         }))
         .into_response(),
@@ -25974,6 +26008,11 @@ async fn a_connections_manual_sync_shows_channels_panel_and_its_writes() {
     assert!(html.contains(r#"name="runId" value="run_1""#) && html.contains(r#"name="expectedRevision" value="2""#));
     assert!(html.contains(r#"action="/account/channels/conn_active?do=ingest" enctype="multipart/form-data""#), "{html}");
     assert!(words.contains("Ingest Staged export") && !words.contains("Ingest Live export"), "Channels' actions only: {words}");
+    assert!(
+        words.contains("Staged: changes were proven")
+            && words.contains("A Staged read checks at most 512 listings or a 1 MB inventory export"),
+        "{words}"
+    );
     assert!(!html.contains(r#"value="compose""#) && !html.contains(r#"value="release""#));
 
     // A reader sees the panel without its forms; a connection whose panel is unavailable says so.
@@ -26051,6 +26090,43 @@ async fn a_connections_manual_sync_shows_channels_panel_and_its_writes() {
         .find(|c| c.path.contains("/manual-sync/ingest"))
         .map(|c| c.headers.clone());
     assert!(sent.unwrap().contains_key("x-channel-export-captured-at"), "the capture time goes to Channels");
+}
+
+#[tokio::test]
+async fn seller_sync_states_are_plain_and_have_one_recovery_action_each() {
+    let pilot = Pilot::new().await;
+    for (id, title, action, href) in [
+        ("conn_held_signin", "Held: TCGplayer needs you to sign in", "Open TCGplayer", "https://seller-portal.example/"),
+        (
+            "conn_held_session",
+            "Held: reconnect the TCGplayer connector",
+            "Reconnect connector",
+            "/account/channels/conn_reconnect",
+        ),
+        ("conn_held_basis", "Held: your Staged inventory changed", "", ""),
+        ("conn_held_overflow", "Held: inventory is over the safe limit", "", ""),
+        ("conn_held_multiple", "Held: automatic inventory sync is waiting", "", ""),
+        ("conn_held_review_listings", "Held: automatic inventory sync is waiting", "Review listings", "/account/listings"),
+        (
+            "conn_review",
+            "Needs review: Chase Sets will not resend this change",
+            "Review Staged inventory",
+            "https://seller-portal.example/",
+        ),
+        ("conn_moving_live", "Moving to Live: your Staged changes were proven", "", ""),
+    ] {
+        let (status, _, html) = pilot.send(get(&format!("/account/channels/{id}"), Some("channeler"))).await;
+        assert_eq!(status, StatusCode::OK, "{id}: {html}");
+        let words = text(&html);
+        assert!(words.contains(title) && (action.is_empty() || words.contains(action)), "{id}: {words}");
+        if action.is_empty() {
+            assert_eq!(html.matches("data-staged-recovery-action=").count(), 0, "{id}: {html}");
+        } else {
+            assert_eq!(html.matches("data-staged-recovery-action=").count(), 1, "{id}: {html}");
+            assert!(html.contains(href), "{id}: {href} not in {html}");
+            assert_ne!(href, format!("/account/channels/{id}"), "{id}: recovery action must leave this page");
+        }
+    }
 }
 
 /// Checkout start's own calls, as the stand-in answers them: a guest cart holds two lines when the

@@ -217,7 +217,7 @@ pub fn ChannelConnectionPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Connectio
                     <p>{error}</p>
                 </div>
             }
-            <section class={Section} aria-labelledby="channel-status">
+            <section class={Section} id="channel-connection" aria-labelledby="channel-status">
                 <h2 id="channel-status" class={PartTitle}>{t.connections_status_title()}</h2>
                 <div class={Card}>
                     <Badges t={t} connection={connection} />
@@ -277,6 +277,11 @@ pub fn ChannelConnectionPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Connectio
                         }
                     }
                 </section>
+            }
+            if let Some(panel) = &screen.manual {
+                if let Some(status) = &panel.staged_status {
+                    <StagedStatus t={t} id={&connection.connection_id} status={status} />
+                }
             }
             match &screen.manual {
                 Some(panel) => {
@@ -1338,6 +1343,79 @@ fn ManualSync<'a>(t: ChannelsMsg, id: &'a str, panel: &'a ManualSyncPanel, said:
                     }
                 }
             }
+        </section>
+    }
+}
+
+/// The seller-facing summary for the connector's server-derived Staged state. The API chooses
+/// the state and one recovery action; this page only renders the words and the existing routes.
+#[component(css = ChannelsPage)]
+fn StagedStatus<'a>(t: ChannelsMsg, id: &'a str, status: &'a crate::api::SellerStagedStatus) -> impl Render {
+    let title = match status.kind.as_str() {
+        "staged-applied" => t.manual_sync_staged_title(),
+        "moving-live" => t.manual_sync_moving_live_title(),
+        "needs-review" => t.manual_sync_needs_review_title(),
+        _ => match status.holds.first().map(|hold| hold.reason.as_str()) {
+            Some("signIn") => t.manual_sync_held_signed_out_title(),
+            Some("session") => t.manual_sync_held_session_title(),
+            Some("overflow") => t.manual_sync_held_too_many_listings_title(),
+            Some("changed") => t.manual_sync_held_basis_changed_title(),
+            _ => t.manual_sync_held_title(),
+        },
+    };
+    let (action, destination) = match status.action.as_str() {
+        "reconnect" => (
+            t.manual_sync_held_session_action(),
+            url::ChannelConnection {
+                id: status.holds.first().and_then(|hold| hold.reconnect_id.as_deref()).unwrap_or(id),
+                place: Default::default(),
+            }
+            .href()
+                + "#channel-connection",
+        ),
+        "sign-in" => (t.manual_sync_held_signed_out_action(), status.recovery_url.clone().unwrap_or_default()),
+        "review-listings" => (t.manual_sync_held_too_many_listings_action(), url::SellerListings::default().href()),
+        "review-staged" => (t.manual_sync_needs_review_action(), status.recovery_url.clone().unwrap_or_default()),
+        _ => ("", String::new()),
+    };
+    html! {
+        <section class={Section} aria-labelledby="staged-status">
+            <h2 id="staged-status" class={PartTitle}>{title}</h2>
+            <div
+                class={Banner}
+                data-staged-status={status.kind.as_str()}
+                data-tone={if status.kind == "staged-applied" { "info" } else { "warning" }}
+                role="status"
+            >
+                if status.kind == "needs-review" {
+                    <p>{t.manual_sync_needs_review_description()}</p>
+                } else if let Some(hold) = status.holds.first() {
+                    <p>{hold.summary}</p>
+                    <p class={Muted}>{hold.next_action}</p>
+                } else if status.kind == "staged-applied" {
+                    <p>{t.manual_sync_staged_description()}</p>
+                } else if status.kind == "moving-live" {
+                    <p>{t.manual_sync_moving_live_description()}</p>
+                }
+                if status.action != "none" {
+                    <p class={Row}>
+                        <a
+                            class={(Button, Secondary)}
+                            data-staged-recovery-action={status.action.as_str()}
+                            href={destination.as_str()}
+                        >
+                            {action}
+                        </a>
+                    </p>
+                }
+                <details>
+                    <summary>{t.manual_sync_staged_details()}</summary>
+                    <p class={Muted}>{t.manual_sync_staged_limit()}</p>
+                    for hold in status.holds.iter().skip(if status.kind == "held" { 1 } else { 0 }) {
+                        <p><strong>{hold.held_listings}</strong> {hold.summary} {hold.next_action}</p>
+                    }
+                </details>
+            </div>
         </section>
     }
 }
