@@ -8,6 +8,11 @@ import { createEasyPostPostageLabelProvider } from "@chase-sets/easypost-postage
 import { createFilesystemObjectStorage, createS3ObjectStorage, type ObjectStorage } from "@chase-sets/object-storage";
 import { drainProjectionGroups, getProjectionGroup, syncProjectionGroup } from "@chase-sets/bounded-context-runtime";
 import {
+  discoveryNativeHostRequired,
+  isNativeHostProjectionGroup,
+  withoutNativeHostProjections,
+} from "@chase-sets/platform-runtime/native-host-projections";
+import {
   bootstrapPlatformControlPlane,
   createPostgresPlatformControlPlane,
 } from "@chase-sets/platform-runtime/control-plane";
@@ -102,7 +107,12 @@ export const representativeProductContentsProjectionPlan = {
   ],
 } as const;
 
-function scopeRepresentativeProjectionRuntime(runtime: ReturnType<typeof createPlatformApiHost>) {
+function scopeRepresentativeProjectionRuntime(
+  hostRuntime: ReturnType<typeof createPlatformApiHost>,
+  nativeHostRequired: boolean,
+) {
+  // The native Discovery host alone applies its groups where it is required; see awaitNativeHostProjection.
+  const runtime = nativeHostRequired ? withoutNativeHostProjections(hostRuntime) : hostRuntime;
   const sourceObservationProjection = "catalog-source-observation-projection";
   const isCommerceGroup = (group: Readonly<{ targetContextName: string; projectionName: string }>) =>
     group.targetContextName !== "catalog" || group.projectionName !== sourceObservationProjection;
@@ -460,7 +470,11 @@ export async function runRepresentativeCommerceState(
           listingPhotoStorage: createObjectStorage(config!.listingPhotoStorage),
         },
       });
-    const runtime = scopeRepresentativeProjectionRuntime(hostRuntime);
+    const nativeHostRequired = discoveryNativeHostRequired(
+      execution.deploymentEnvironment,
+      config?.runtimeProfile ?? "public",
+    );
+    const runtime = scopeRepresentativeProjectionRuntime(hostRuntime, nativeHostRequired);
     const syncProjection = (
       contextName: string,
       projectionName: string,
@@ -508,7 +522,17 @@ export async function runRepresentativeCommerceState(
       assertRepresentativeProductContentsReconciled(reconciled);
     });
     for (const projection of representativeProductContentsProjectionPlan.afterContents) {
-      await syncProjection(projection.contextName, projection.projectionName);
+      if (
+        nativeHostRequired &&
+        isNativeHostProjectionGroup({
+          targetContextName: projection.contextName,
+          projectionName: projection.projectionName,
+        })
+      ) {
+        await awaitNativeHostProjection(hostRuntime, projection.contextName, projection.projectionName, {}, runStep);
+      } else {
+        await syncProjection(projection.contextName, projection.projectionName);
+      }
     }
     await syncProjection("marketplace", "marketplace-identity-account-projection");
     const requiredProductContentsCandidates = await runStep(
@@ -965,6 +989,29 @@ export async function syncRepresentativeProjection(
       await leasePort.runWithLease(group, signal, (context) => syncProjectionGroup(group, context));
     },
     { ...options, awaitCancellation: true },
+  );
+}
+
+const NATIVE_HOST_POLL_INTERVAL_MS = 2_000;
+
+/** Waits for the running native Discovery host to catch the group up; this command never applies it. */
+export async function awaitNativeHostProjection(
+  runtime: Parameters<typeof getProjectionGroup>[0],
+  contextName: string,
+  projectionName: string,
+  options: Readonly<{ timeoutMs?: number; pollIntervalMs?: number }> = {},
+  runStep: typeof runRepresentativeStep = runRepresentativeStep,
+): Promise<void> {
+  await runStep(
+    `await native host ${contextName}.${projectionName}`,
+    async (signal) => {
+      const group = getProjectionGroup(runtime, contextName, projectionName);
+      while (!(await group.refreshStatus()).caughtUp) {
+        signal.throwIfAborted();
+        await new Promise((resolve) => setTimeout(resolve, options.pollIntervalMs ?? NATIVE_HOST_POLL_INTERVAL_MS));
+      }
+    },
+    { timeoutMs: options.timeoutMs, awaitCancellation: true },
   );
 }
 

@@ -7,6 +7,7 @@ import {
   assertRepresentativeCanaryBuyerVisible,
   assertRepresentativeCommerceStateRunAllowed,
   assertRepresentativeCommerceStateEvidenceIsSupportSafe,
+  awaitNativeHostProjection,
   buildRepresentativeCatalogReplayBinding,
   buildRepresentativeCommerceCatalogSelection,
   selectChromeUatRepresentativePersona,
@@ -33,6 +34,54 @@ describe("representative commerce state refresh guardrails", () => {
         { contextName: "discovery", projectionName: "discovery-search-item-projection" },
       ],
     });
+  });
+
+  it("waits for the native Discovery host to catch a group up without applying it", async () => {
+    const refreshStatus = vi
+      .fn()
+      .mockResolvedValueOnce({ caughtUp: false })
+      .mockResolvedValueOnce({ caughtUp: false })
+      .mockResolvedValueOnce({ caughtUp: true });
+    const group = { targetContextName: "discovery", projectionName: "discovery-search-item-projection", refreshStatus };
+    const runtime = { projectionGroups: [group] } as never;
+    const steps: string[] = [];
+    const runStep = (async (name: string, run: (signal: AbortSignal) => Promise<unknown>) => {
+      steps.push(name);
+      return run(new AbortController().signal);
+    }) as never;
+
+    await awaitNativeHostProjection(
+      runtime,
+      "discovery",
+      "discovery-search-item-projection",
+      { pollIntervalMs: 0 },
+      runStep,
+    );
+
+    expect(refreshStatus).toHaveBeenCalledTimes(3);
+    expect(steps).toEqual(["await native host discovery.discovery-search-item-projection"]);
+  });
+
+  it("stops waiting for the native Discovery host when the step is aborted", async () => {
+    const group = {
+      targetContextName: "discovery",
+      projectionName: "discovery-category-projection",
+      refreshStatus: vi.fn().mockResolvedValue({ caughtUp: false }),
+    };
+    const controller = new AbortController();
+    controller.abort(new Error("step timed out"));
+    const runStep = (async (_name: string, run: (signal: AbortSignal) => Promise<unknown>) =>
+      run(controller.signal)) as never;
+
+    await expect(
+      awaitNativeHostProjection(
+        { projectionGroups: [group] } as never,
+        "discovery",
+        "discovery-category-projection",
+        { pollIntervalMs: 0 },
+        runStep,
+      ),
+    ).rejects.toThrow("step timed out");
   });
 
   it("accepts only a currency-complete positive-quantity canary visible in Marketplace and Discovery", async () => {
