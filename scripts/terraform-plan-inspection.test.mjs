@@ -230,7 +230,7 @@ describe("DOKS staging preview-pool-only apply", () => {
   it.each([
     ["prior output", (p) => (p.output_changes.kubeconfig.before = "confidential")],
     ["current output", (p) => (p.output_changes.kubeconfig.after = "confidential")],
-    ["other cluster fields", (p) => (p.resource_drift[0].change.before.name = "confidential")],
+    ["other cluster fields (name)", (p) => (p.resource_drift[0].change.before.name = "confidential")],
     ["cluster identity", (p) => (p.resource_drift[0].change.after.id = "confidential")],
     ["output metadata", (p) => (p.output_changes.kubeconfig.before_sensitive = false)],
     ["configuration shape", (p) => (p.resource_drift[0].change.before.kube_config = [])],
@@ -240,6 +240,37 @@ describe("DOKS staging preview-pool-only apply", () => {
     mutate(plan);
     expect(() => assertStagingPreviewPoolOnly(plan)).toThrow(
       new Error(`Preview-pool-only plan refused cluster refresh: ${reason}.`),
+    );
+  });
+
+  it("names changed fields without disclosing drift values, map keys or unknown provider fields", () => {
+    const plan = refreshedPlan();
+    const { before, after } = plan.resource_drift[0].change;
+    before.updated_at = "confidential";
+    after.updated_at = "also confidential";
+    before.node_pool = [{ labels: { confidential: "secret" }, nodes: [{ id: "unchanged", updated_at: "old" }] }];
+    after.node_pool = [{ labels: {}, nodes: [{ id: "unchanged", updated_at: "new" }] }];
+    before["confidential\n::warning::"] = "secret";
+    after.another_private_key = null;
+    expect(() => assertStagingPreviewPoolOnly(plan)).toThrow(
+      new Error(
+        "Preview-pool-only plan refused cluster refresh: other cluster fields (node_pool.labels, node_pool.nodes.updated_at, unrecognized, updated_at).",
+      ),
+    );
+  });
+
+  it.each([
+    ["missing pool", [{ nodes: [] }], null, "node_pool"],
+    ["extra node", [{ nodes: [] }], [{ nodes: [{ id: "secret" }] }], "node_pool.nodes"],
+    ["unknown node field", [{ nodes: [{}] }], [{ nodes: [{ secret: 1 }] }], "node_pool.nodes.unrecognized"],
+    ["missing versus null", [{}], [{ min_nodes: null }], "node_pool.min_nodes"],
+  ])("reports %s without naming the node or accepting drift", (_case, oldPool, newPool, label) => {
+    const plan = refreshedPlan();
+    const { before, after } = plan.resource_drift[0].change;
+    before.node_pool = oldPool;
+    after.node_pool = newPool;
+    expect(() => assertStagingPreviewPoolOnly(plan)).toThrow(
+      new Error(`Preview-pool-only plan refused cluster refresh: other cluster fields (${label}).`),
     );
   });
 
