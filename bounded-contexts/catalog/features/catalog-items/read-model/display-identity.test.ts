@@ -241,7 +241,7 @@ describe("resolveCatalogItemDisplayIdentity", () => {
       templateKey: "one-piece-card-print-default",
       blueprintId: "bpr_one_piece",
       name: "Monkey.D.Luffy",
-      number: "OP01-001",
+      number: "OP01-003",
       setName: "Romance Dawn",
       variant: "Standard Art",
       rarity: "Leader",

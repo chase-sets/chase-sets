@@ -22,6 +22,7 @@ export { normalizeRequestedBalanceCreditAmount } from "./balance-credit";
 export { isPaymentConfirmationTokenId } from "@chase-sets/payments/server";
 
 export type { GuestContactAuthority } from "./guest-contact-authority";
+export type { CheckoutFulfillmentPreview } from "@chase-sets/ordering/server";
 
 const UNREADABLE_GUEST_CONTACT: GuestContactAuthority = { state: "indeterminate", reason: "unreadable" };
 
@@ -429,6 +430,22 @@ export async function releaseCheckoutInventoryReservations(
   }
 
   return released;
+}
+
+export function previewCartFulfillmentThroughOrdering(
+  request: Request,
+  fetch: typeof globalThis.fetch,
+  params: Parameters<ReturnType<typeof createOrderingRequestApiClient>["previewCheckoutFulfillment"]>[0],
+) {
+  return createOrderingRequestApiClient(request, { fetch }).previewCheckoutFulfillment(params);
+}
+
+export function previewCartFeesThroughPayments(
+  request: Request,
+  fetch: typeof globalThis.fetch,
+  params: Parameters<ReturnType<typeof createPaymentsRequestApiClient>["previewCheckoutStatus"]>[0],
+) {
+  return createPaymentsRequestApiClient(request, { fetch }).previewCheckoutStatus(params);
 }
 
 export async function previewBuyNowCheckoutSupplyThroughOrdering(

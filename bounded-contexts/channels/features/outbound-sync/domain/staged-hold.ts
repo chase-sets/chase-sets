@@ -10,7 +10,10 @@ const holds = {
     "Your TCGplayer inventory is over the current automatic sync limit of 512 listings or a 1 MB inventory export.",
     "Until larger inventories are supported, we'll leave your TCGplayer prices and quantities as they are. No action is needed.",
   ],
-  incomplete: ["Chase Sets couldn't verify all TCGplayer listings.", "We'll retry automatically."],
+  incomplete: [
+    "Chase Sets couldn't verify all TCGplayer listings.",
+    "No partial inventory will be used. We'll retry automatically.",
+  ],
   batch: ["There are too many changes to send together safely.", "We'll retry automatically."],
   unlinked: [
     "Chase Sets can't create new listings on TCGplayer yet.",

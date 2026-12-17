@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { canonicalClaimRegistry } from "../bounded-contexts/public-presence/features/policies/domain/canonical-claims.ts";
 import { privacyProductTruthBindings } from "../bounded-contexts/public-presence/features/policies/domain/privacy-policy-product-truth.ts";
+import { readCitedSourceSlice } from "../bounded-contexts/public-presence/features/policies/integrations/privacy-product-truth-inventory.mjs";
 
 // The platform image's build stage compiles the public policies, and that compile reads every
 // source a Privacy fact or a settled canonical claim cites (the Privacy fingerprint hashes the
@@ -64,9 +65,9 @@ function excludedFromBuildContext(rules, file) {
 }
 
 const citedPath = (ref) => {
-  const match = /^(.+?):\d+(?:-\d+)?$/.exec(ref.trim());
-  if (match === null) throw new Error(`not a path:line reference: ${ref}`);
-  return match[1];
+  const slice = readCitedSourceSlice(repo, ref);
+  if (slice.error) throw new Error(`${ref}: ${slice.error}`);
+  return slice.relativePath;
 };
 
 const citedPaths = [

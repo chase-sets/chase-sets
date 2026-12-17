@@ -99,12 +99,39 @@ describe("platform work-signal primitive guardrail", () => {
     ).toEqual([`${relayFile}: issues LISTEN without checking isTransactionPooledPgPool`]);
   });
 
-  it("gives the API and worker control planes the direct work-signal pool for projection-operation LISTEN", () => {
-    for (const file of ["deployables/platform-api/src/main.ts", "deployables/platform-worker/src/main.ts"]) {
-      const content = readFileSync(path.resolve(file), "utf8");
-      expect(content, file).toMatch(
-        /createPostgresPlatformControlPlane\(\s*pools\.control,\s*\{[^}]*notificationWaiterPool:\s*pools\.workSignal\b/,
-      );
+  it("gives the API control plane the direct work-signal pool for projection-operation LISTEN", () => {
+    const file = "deployables/platform-api/src/main.ts";
+    expect(readFileSync(path.resolve(file), "utf8"), file).toMatch(
+      /createPostgresPlatformControlPlane\(\s*pools\.control,\s*\{[^}]*notificationWaiterPool:\s*pools\.workSignal\b/,
+    );
+  });
+
+  it("keeps the worker's work-signal queries pooled and its direct pool for the dispatcher LISTEN only", () => {
+    const file = "deployables/platform-worker/src/main.ts";
+    const content = readFileSync(path.resolve(file), "utf8");
+    const pools = readFileSync(path.resolve("deployables/platform-worker/src/database-pools.ts"), "utf8");
+    // The worker never waits on projection-operation events, so its control plane takes no
+    // direct waiter and the store runs on the pooled control pool.
+    expect(content, file).toMatch(
+      /createPostgresPlatformControlPlane\(\s*pools\.control,\s*\{\s*lifecycle:\s*runtimeLifecycle,?\s*\}\)/,
+    );
+    expect(content, file).toMatch(/createPostgresWorkSignalStore\(\s*pools\.control,/);
+    expect(content, file).not.toMatch(/notificationWaiterPool|pools\.workSignal\b/);
+    // The dedicated direct pool: one connection, created once, and used only as the dispatcher's
+    // listener pool and in shutdown.
+    expect(pools).toMatch(/export const WORKER_WORK_SIGNAL_LISTENER_POOL_MAX = 1;/);
+    expect(pools).toMatch(
+      /createPgPool\(config\.workSignalDatabaseUrl \?\? config\.controlDatabaseUrl, \{\s*max: WORKER_WORK_SIGNAL_LISTENER_POOL_MAX,/,
+    );
+    expect(content.match(/createWorkSignalListenerPool\(/g), file).toHaveLength(1);
+    const normalized = content.replace(/\s+/g, " ");
+    expect(normalized.match(/\bworkSignalListenerPool\b/g), file).toHaveLength(3);
+    for (const use of [
+      "const workSignalListenerPool = createWorkSignalListenerPool(config);",
+      "listenerPool: workSignalListenerPool,",
+      "closePlatformWorkerPools({ ...pools, workSignalListenerPool })",
+    ]) {
+      expect(normalized, use).toContain(use);
     }
   });
 

@@ -244,6 +244,9 @@ export function createProviderBudget(ports: Ports) {
           return response;
         };
         let wrongOrigin = false;
+        // The send was refused here, before fetch (lapsed, superseded or the caller's own last check):
+        // nothing reached the provider, so it is no provider failure and starts no cooldown.
+        let unsent = false;
         try {
           value = await job.send(async (req, options) => {
             if (!granted || !ports.request) throw new Error("provider-slot-refused");
@@ -262,9 +265,11 @@ export function createProviderBudget(ports: Ports) {
               await ports.request(req, {
                 ...options,
                 beforeSend: async () => {
+                  unsent = true;
                   if (!sendable() || !(await holds()) || !sendable()) return false;
                   // The caller's own check comes last, directly before fetch.
                   if (options?.beforeSend && !(await options.beforeSend())) return false;
+                  unsent = false;
                   dispatched = ports.now();
                   return true;
                 },
@@ -284,7 +289,7 @@ export function createProviderBudget(ports: Ports) {
             if (mine) delete state.inFlight;
             if (dispatched !== undefined) state.next = Math.max(state.next, dispatched + interval);
             const previous = state.retry[job.endpoint];
-            if (wrongOrigin || (failed && job.signal.aborted))
+            if (wrongOrigin || unsent || (failed && job.signal.aborted))
               return { result: undefined, ...(spaced ? { next: state } : {}) };
             if (failed) {
               const failures = Math.min(8, (previous?.failures ?? 0) + 1);

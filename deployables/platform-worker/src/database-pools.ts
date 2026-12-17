@@ -72,6 +72,22 @@ export function selectSettlementBootstrapDatabaseUrl(
   return directUrl!;
 }
 
+/**
+ * The wake push dispatcher's LISTEN is the worker's only use of the direct
+ * PLATFORM_WORK_SIGNAL_DATABASE_URL: LISTEN cannot ride a PgBouncer transaction pool, while the
+ * work-signal store's claims, enqueues and cleanup are single statements or short transactions
+ * with transaction-local settings, so they run on the pooled control pool. One connection caps
+ * the worker's direct work-signal backends at that one listener.
+ */
+export const WORKER_WORK_SIGNAL_LISTENER_POOL_MAX = 1;
+
+export function createWorkSignalListenerPool(config: PlatformWorkerConfig) {
+  return createPgPool(config.workSignalDatabaseUrl ?? config.controlDatabaseUrl, {
+    max: WORKER_WORK_SIGNAL_LISTENER_POOL_MAX,
+    connectionTimeoutMillis: config.pool.connectionTimeoutMillis,
+  });
+}
+
 export function createSettlementBootstrapPool(config: PlatformWorkerConfig) {
   return createPgPool(selectSettlementBootstrapDatabaseUrl(config), {
     max: 1,
