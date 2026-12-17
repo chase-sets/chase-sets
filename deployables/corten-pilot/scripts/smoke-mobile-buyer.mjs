@@ -389,10 +389,224 @@ async function inspectCart(page, js, theme) {
   await expect(lower).toBeVisible();
 }
 
+async function deliveredCart(page, js, theme) {
+  await page.context().addCookies([{ name: "chase_sets_session", value: "delivered", url: origin }]);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const reads = [];
+  const checkouts = [];
+  const count = (req) => {
+    const path = new URL(req.url()).pathname;
+    if (path === "/account/cart/delivered") reads.push(req.method());
+    if (path === "/account/cart/checkout") checkouts.push(req.method());
+  };
+  page.on("request", count);
+  await visit(page, "/account/cart");
+  const summary = page.locator(".cart-item__summary");
+  const compare = page.getByRole("link", { name: "Compare delivered costs" });
+  const items = page.locator("#cart-costs [data-items]");
+  if (!js) {
+    assert.deepEqual(reads, []);
+    await expect(compare).toBeVisible();
+    await expect(items).toHaveText("2");
+    await compare.click();
+  }
+  const comparison = summary.getByRole("region", { name: "Compare delivered costs", exact: true });
+  const costs = comparison.getByRole("table");
+  await expect(costs).toBeVisible();
+  await expect(items).toBeVisible();
+  await expect(items).toHaveText("2");
+  const totals = costs.getByRole("row", { name: /Delivered total/ }).getByRole("cell");
+  async function expectComparisonInView() {
+    await expect(costs.getByRole("columnheader", { name: "With the switch" })).toBeInViewport({ ratio: 1 });
+    await expect(totals.last()).toBeInViewport({ ratio: 1 });
+    await expect
+      .poll(() =>
+        costs.evaluate((table) =>
+          [table.querySelector("thead th:last-child"), table.querySelector("tbody tr:last-child td:last-child")].every(
+            (cell) => {
+              const rect = cell.getBoundingClientRect();
+              return cell.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+            },
+          ),
+        ),
+      )
+      .toBe(true);
+  }
+  if (!js) {
+    await expectComparisonInView();
+  } else {
+    await expect(comparison).not.toHaveAttribute("autofocus");
+    await expect(page.getByRole("heading", { name: "Your cart", exact: true })).toBeInViewport({ ratio: 1 });
+  }
+  await expect(totals).toHaveText(["$463.99Estimated", "$457.87Estimated"]);
+  await expect(costs.getByRole("row", { name: /Shipping/ })).toContainText("$8.37");
+  await expect(summary).toContainText("Save an estimated $6.12 delivered");
+  await expect(summary).toContainText("Charizard · Card Vault");
+  await expect(summary).not.toContainText("$10.99");
+  await expect(summary.locator('form:has(input[value="accepted"]) input[name="snapshot"]')).toHaveValue("cr_accepted");
+  await expect(summary.locator('form:has(input[value="declined"]) input[name="snapshot"]')).toHaveValue("cr_declined");
+  const change = summary.getByRole("button", { name: "Switch seller" });
+  const update = summary.getByRole("link", { name: "Update totals" });
+  await expect(update).toHaveCSS("touch-action", "manipulation");
+  await expect(change).toHaveCSS("touch-action", "manipulation");
+  for (const width of [320, 390, 1280]) {
+    await page.setViewportSize({ width, height: width === 1280 ? 900 : width === 320 ? 740 : 844 });
+    await change.evaluate((button) => button.scrollIntoView({ block: "center", behavior: "instant" }));
+    if (width < 768) {
+      // Returning to the breakdown from checkout opens the shell's search row.
+      await page.evaluate(() => window.scrollTo({ top: document.body.scrollHeight, behavior: "instant" }));
+      await page
+        .locator('[data-shell-header-box="painted"] a')
+        .first()
+        .evaluate((a) => a.focus({ preventScroll: true }));
+      if (js) await expect(page.locator("body")).toHaveAttribute("data-search-row-state", "expanded");
+      const painted = page.locator('[data-shell-header-box="painted"]');
+      await expect(painted.getByRole("combobox")).toBeInViewport({ ratio: 1 });
+      const expanded = await painted.evaluate((el) => {
+        const token = getComputedStyle(el).getPropertyValue("--shell-header-height").trim();
+        const root = parseFloat(getComputedStyle(document.documentElement).fontSize);
+        return parseFloat(token) * (token.endsWith("rem") ? root : 1);
+      });
+      await expect(painted).toHaveCSS("height", expanded + "px");
+      const headings = costs.getByRole("columnheader");
+      await expect(headings).toHaveText([/Items.*2/, "Your cart", "With the switch"]);
+      if (width === 320) {
+        await expect
+          .poll(
+            () =>
+              costs.evaluate((table) => {
+                const edge = document.querySelector('[data-shell-header-box="painted"]').getBoundingClientRect().bottom;
+                const label = table.querySelector("thead").getBoundingClientRect();
+                return table.getBoundingClientRect().top < edge && Math.abs(label.top - edge) < 1;
+              }),
+            { message: "Short phone pins cost labels right below search" },
+          )
+          .toBe(true);
+      }
+      await expect
+        .poll(
+          () =>
+            headings.evaluateAll((cells) =>
+              cells.every((cell) => {
+                const r = cell.getBoundingClientRect();
+                return cell.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+              }),
+            ),
+          { message: "Visible cost comparison headings with search expanded at " + width },
+        )
+        .toBe(true);
+      await page.evaluate(() => {
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+      });
+    }
+    assert(
+      await change.evaluate((button) => {
+        const r = button.getBoundingClientRect();
+        return r.height >= 44 && button.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+      }),
+      "seller switch is reachable at " + width,
+    );
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    if (width === 1280) {
+      const total = costs.getByRole("rowheader", { name: "Delivered total" });
+      assert(
+        await total.evaluate((el) => {
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          return range.getClientRects().length === 1;
+        }),
+        "the desktop total label is one line",
+      );
+    }
+    if (width === 390) {
+      // Playwright's drag detection waits on page script. Send the pointer events
+      // directly so releasing outside the button works with scripting disabled too.
+      const before = page.url();
+      const reduced = await page.evaluate(() => {
+        const setting = document.body.dataset.reducedMotion;
+        return setting === "true" || (setting !== "false" && matchMedia("(prefers-reduced-motion: reduce)").matches);
+      });
+      const box = await change.boundingBox();
+      const cdp = await page.context().newCDPSession(page);
+      const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      try {
+        await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...point });
+        await cdp.send("Input.dispatchMouseEvent", {
+          type: "mousePressed",
+          ...point,
+          button: "left",
+          buttons: 1,
+          clickCount: 1,
+        });
+        await expect(change).toHaveCSS("filter", "brightness(0.9)");
+        await expect(change).toHaveCSS("scale", reduced ? "none" : "0.975");
+      } finally {
+        await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 2, y: 2, buttons: 1 });
+        await cdp.send("Input.dispatchMouseEvent", {
+          type: "mouseReleased",
+          x: 2,
+          y: 2,
+          button: "left",
+          clickCount: 1,
+        });
+        await cdp.detach();
+      }
+      await expect(change).toHaveCSS("scale", "none");
+      await expect(change).toHaveCSS("filter", "none");
+      await expect(costs).toBeVisible();
+      assert.equal(page.url(), before);
+      assert.deepEqual(checkouts, []);
+    }
+    if (js && width !== 320) {
+      await capture(page, width === 390 ? "cart-delivered" : "cart-delivered-wide", theme);
+      await auditPanel(page, page.locator("main"), "Delivered comparison " + width, theme);
+    }
+  }
+  assert.deepEqual(reads, ["GET"]);
+  assert.deepEqual(checkouts, []);
+  if (!js) {
+    await page.goBack();
+    await expect(compare).toBeVisible();
+    await compare.click();
+    await expectComparisonInView();
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (let i = 0; i < 2; i++) {
+    const before = reads.length;
+    const [response] = await Promise.all([
+      page.waitForResponse(
+        (r) => new URL(r.url()).pathname === "/account/cart/delivered" && r.request().isNavigationRequest(),
+      ),
+      update.click(),
+    ]);
+    assert.equal(response.status(), 200);
+    await expect(comparison).toBeFocused();
+    await capture(page, js ? "cart-refreshed" : "cart-refreshed-no-script", theme);
+    await expectComparisonInView();
+    const checkout = summary.getByRole("button", { name: "Check out", exact: true });
+    await expect(summary.locator(".cart-item__bar")).toHaveCSS("position", "sticky");
+    await expect(checkout).toBeInViewport({ ratio: 1 });
+    assert(
+      await checkout.evaluate((el) => {
+        const rect = el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+      }),
+      "Checkout remains reachable with focus on the refreshed costs",
+    );
+    assert.deepEqual(reads.slice(before), ["GET"]);
+    assert.deepEqual(checkouts, []);
+  }
+  page.off("request", count);
+}
+
 async function mixedCart(page, js, theme) {
   await page.context().addCookies([{ name: "chase_sets_session", value: "collector", url: origin }]);
   await visit(page, "/account/cart");
   const plush = page.locator('[data-cart-line="cli_luna"]');
+  if (js) {
+    await expect(page.getByText(/Add a shipping address at checkout/)).toBeVisible();
+    await expect(page.locator(".cart-item__quote")).not.toContainText("$0.00");
+  }
   const box = page.locator('[data-cart-line="cli_tides"]');
   await expect(plush).toContainText("Luna plush");
   await expect(plush).toContainText("Midnight");
@@ -964,6 +1178,7 @@ try {
     await chooseCheckout(page, "accepted");
     await visit(page, "/account/cart");
     await chooseCheckout(page, "declined");
+    await deliveredCart(page, js, theme);
     await mixedCart(page, js, theme);
     // A different fixture owns the address-aware checkout quote. Never submit a payment.
     await page.context().addCookies([{ name: "chase_sets_session", value: "payer", url: origin }]);
