@@ -14,7 +14,9 @@ Committed 1200x630 PNGs in `bounded-contexts/public-presence/features/waitlist/u
 | Per game (five) | `chase-sets-og-<game-slug>.png` | `/?game=<slug>` campaign variants (the roster links from #4082) |
 | Founders offer | `chase-sets-og-founders.png` | `/founders` |
 
-They are deterministic SVG renders of the design-system brand mark and dark palette — regenerate after copy or palette changes with `pnpm --filter @chase-sets/public-presence run generate:og-images` and commit the outputs. Meta wiring lives in the Corten public app's page heads (`deployables/corten-pilot/public/src/home.rs`, `help.rs` and `policy.rs`); every wired page publishes `og:image` plus `twitter:card=summary_large_image`, so X and Discord render large-image previews.
+The previews use the design-system mark and [approved publisher examples](../../deployables/corten-pilot/public/FEATURED-PRINTS.md), not listings. Keep each print whole with its set, number, credit and independence notice. Use just the brand mark when no example is cleared for a game.
+
+After changing the copy, palette or approved media, run `pnpm --filter @chase-sets/public-presence run generate:og-images` and then `node --import tsx deployables/corten-pilot/scripts/export.mjs` from the repo root. Commit the source PNGs and public copies together. The public app's page heads (`deployables/corten-pilot/public/src/home.rs`, `help.rs` and `policy.rs`) publish `og:image` and `twitter:card=summary_large_image`.
 
 Per-game share links for the weekly series: `https://chasesets.com/?game=pokemon` (also `magic-the-gathering`, `yu-gi-oh`, `disney-lorcana`, `one-piece-card-game`). Append the campaign's UTM parameters; the `game` parameter drives both the preselected signup form and the game-specific preview card.
 
@@ -32,17 +34,13 @@ Placeholders use `{curly braces}`. Fill only from live sources: fee numbers from
 >
 > {headline stat from the published market page, e.g. "Biggest mover: {card name} {+X%} this week"}
 >
-> Full curated catalog. Raw and graded. Track the sets you chase: https://chasesets.com/?game={game-slug}
+> Collect or sell {game}? Choose your games on the early access list: https://chasesets.com/?game={game-slug}
 
 Rules: the stat must come from a published Chase Sets market page (produce, don't invent); one stat per post; no platform-comparison framing (Claim 1 is Softened).
 
-### Founders offer (evergreen until the 500 cap is reached)
+### Founders offer draft
 
-> The first 500 accounts to list or make an offer on Chase Sets claim a numbered founder badge, publicly displayed.
->
-> Beta access opens a 60-day 0% seller-fee window: every listing you create in that window locks 0% until it sells.
->
-> Terms in plain language: https://chasesets.com/founders
+> Read the proposed Founders offer, including eligibility, benefits and limits: https://chasesets.com/founders
 
 Rules: do NOT post "N founders already locked in" or any cohort-activity number until the offer-economics monitor reports a real non-zero cohort (Claim 1a is Dropped pre-launch). Describe the offer's terms only.
 
@@ -62,17 +60,15 @@ Rules: no "half of what major platforms take", no "$25 cap", no named-competitor
 
 ### Graded cards (Softened wording only)
 
-> Beta supports graded-card listings. Each one needs a certification number, checked against the grading company's number format where the listing rules set one (PSA, BGS, CGC, and SGC at launch), plus slab, front, and back photos. Chase Sets does not look certificates up with the grading company.
+> We're starting with trading card singles, graded cards and sealed products like booster boxes and collection boxes. Selection will vary by game.
 
 Rules: no "list your graded cards" self-serve call-to-action, and nothing about per-grade pricing or "PSA 10 market data" (neither exists).
 
 ### Access order
 
-> Join the waitlist first. Numbered beta invite waves come next, followed by open signup for everyone.
->
-> Get in line (and move up by referring): https://chasesets.com
+> Join the free waitlist at https://chasesets.com. Access is by invitation.
 
-Rules: keep launch copy undated. State the order: waitlist, numbered beta invite waves, then open signup. Never promise a launch date or a specific wave date.
+Rules: keep launch copy undated. Joining the list does not guarantee access. Never promise a launch date or a specific wave date.
 
 ## Operator follow-ups (creative production outside the repo)
 
