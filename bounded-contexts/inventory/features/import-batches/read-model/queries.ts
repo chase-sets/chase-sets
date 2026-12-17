@@ -7,6 +7,7 @@ import type {
 import { importBatchCommitReadiness, importRowNeedsSeller } from "../domain/import-batch-review";
 import {
   connectorShadowColumnSql,
+  isConnectorShadowSql,
   notSupersededConnectorShadowSql,
   type InventoryImportConnectorShadow,
 } from "./connector-shadows";
@@ -306,8 +307,9 @@ export async function censusImportCommitParent(
   return { total, completed, complete: total > 0 && !sawNonterminal && completed === total };
 }
 
+// A shadow's stored 'expired' is for releases before the marker (connector-shadows.ts); its status is derived.
 const IMPORT_BATCH_STATUS_SQL = `CASE
-  WHEN status = 'expired' THEN 'expired'
+  WHEN status = 'expired' AND NOT ${isConnectorShadowSql("inventory_import_batches.batch_id")} THEN 'expired'
   WHEN total_count > 0
    AND accepted_count > 0
    AND committed_count = accepted_count
@@ -452,11 +454,16 @@ export async function getImportBatch(
     committedCount: batch.committed_count,
     stockProgressionEnabled: options?.stockProgressionEnabled,
   });
+  // A shadow is never applied: nothing is ready to commit and no row asks the seller for a fix here.
+  const shadow = Boolean(batch.connector_shadow);
   return {
     ...batch,
-    can_commit: readiness.canCommit && !batch.connector_shadow,
-    commit_ready_count: readiness.commitReadyCount,
-    rows: rows.rows.map((row) => normalizeRow(row, batch.source_key)),
+    can_commit: readiness.canCommit && !shadow,
+    commit_ready_count: shadow ? 0 : readiness.commitReadyCount,
+    rows: rows.rows.map((row) => {
+      const normalized = normalizeRow(row, batch.source_key);
+      return shadow ? { ...normalized, needs_seller: false } : normalized;
+    }),
   };
 }
 

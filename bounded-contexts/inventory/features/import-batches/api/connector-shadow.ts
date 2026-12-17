@@ -5,7 +5,10 @@ import type { AccountId } from "@chase-sets/primitives/typed-ids";
 import { InventoryDomainError } from "../../../support/runtime-support/common";
 import { listStorageLocations } from "../../storage-locations/read-model/queries";
 import type { ImportCsvRow } from "../domain/csv";
+import { INVENTORY_IMPORT_CONNECTOR_SHADOW_JOB_KIND } from "../domain/job-kinds";
 import {
+  holdsConnectorShadow,
+  lockConnectorShadows,
   noteConnectorShadowRefusal,
   recordConnectorShadow,
   removeSupersededConnectorShadows,
@@ -31,7 +34,13 @@ export type InventoryConnectorShadowReceipt = Readonly<{
   outcome: "queued" | "superseded" | "refused";
 }>;
 
-type CreateIdentity = Readonly<{ batchId: string; jobId: string; inputId: string; inputFingerprint: string }>;
+type CreateIdentity = Readonly<{
+  batchId: string;
+  jobId: string;
+  inputId: string;
+  inputFingerprint: string;
+  jobKind: typeof INVENTORY_IMPORT_CONNECTOR_SHADOW_JOB_KIND;
+}>;
 
 export type ConnectorShadowDependencies = Readonly<{
   db: PgQueryable;
@@ -52,6 +61,21 @@ export type ConnectorShadowDependencies = Readonly<{
 export const connectorShadowCommitRefusal =
   "This import was checked automatically from your TCGplayer listings to show how they match the Catalog. It is never applied.";
 
+/** A commit or row fix of a connector shadow, refused wherever it is attempted. */
+export class ConnectorShadowRefused extends InventoryDomainError {
+  constructor() {
+    super(connectorShadowCommitRefusal);
+  }
+}
+
+/**
+ * The execution-time guard: run first inside the transaction that would write a row's stock, so
+ * a commit queued by any release, or one that raced the marker, writes nothing.
+ */
+export async function refuseConnectorShadowCommit(db: PgQueryable, batchId: string): Promise<void> {
+  if (await holdsConnectorShadow(db, batchId)) throw new ConnectorShadowRefused();
+}
+
 /** The same snapshot always names the same batch, job and staged input; its content pins the job. */
 export function connectorShadowIdentity(snapshot: InventoryConnectorLiveSnapshot): CreateIdentity {
   const seed = `connector-shadow:${snapshot.accountId}:${snapshot.connectionId}:${snapshot.snapshotId}`;
@@ -59,6 +83,7 @@ export function connectorShadowIdentity(snapshot: InventoryConnectorLiveSnapshot
     batchId: `imb_${digest(seed).slice(0, 24)}`,
     jobId: `job_${digest(`job:${seed}`).slice(0, 24)}`,
     inputId: `job_input_${digest(`input:${seed}`).slice(0, 24)}`,
+    jobKind: INVENTORY_IMPORT_CONNECTOR_SHADOW_JOB_KIND,
     inputFingerprint: digest(
       JSON.stringify({
         accountId: snapshot.accountId,
@@ -83,6 +108,10 @@ export function connectorShadowContext(accountId: string): EventStoreContext {
  * seller's listings resolve, without any seller action. Idempotent per snapshot: a replay finds the
  * same batch. An export Inventory cannot read is recorded on its marker and passed, so Channels moves
  * on; any other failure propagates and Channels retries the same snapshot.
+ *
+ * Runs in one Inventory transaction under the connection's lock, taken before any marker is read
+ * or written: a batch and its job are only ever created after their own marker, while it is the
+ * connection's current one, so a replay can never recreate a superseded or removed shadow.
  */
 export async function ingestConnectorLiveSnapshot(
   deps: ConnectorShadowDependencies,
@@ -100,8 +129,10 @@ export async function ingestConnectorLiveSnapshot(
     inputId: identity.inputId,
     capturedAt: snapshot.capturedAt,
   };
+  await lockConnectorShadows(deps.db, marker);
   await recordConnectorShadow(deps.db, marker);
   let outcome: InventoryConnectorShadowReceipt["outcome"] = "queued";
+  // The locked read of the marker just written decides: only the connection's current shadow gets a batch.
   if (await supersedeConnectorShadows(deps.db, marker)) {
     outcome = "superseded";
   } else {

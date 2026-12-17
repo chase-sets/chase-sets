@@ -16,6 +16,10 @@ The schema ledger installs the additive snapshot tables and reader columns befor
 
 New writers use the fenced `create-snapshot-v1` job and work-unit kind. New workers claim that kind plus legacy `create`, while base workers claim only `create` and `commit`; a base worker therefore ignores new work during a rolling update. Conversion moves queued legacy jobs and units to the fenced kind in the same transaction. Rollback to the floor release is safe: its own contraction returns early once the raw columns are gone, and its projections read a null source filename rather than the column. Rollback below the floor is unsupported, because base writers need the dropped columns. Import lists, details and Seller Desk attention items reference a batch by its id. No operator quiesce is required. A source that cannot be converted safely fails closed for audited same-identity reconciliation. The worker resumes the original job and immutable row outcomes, never a new batch identity.
 
+### Connector Shadow Batches
+
+A paired connector's TCGplayer Live export becomes a replace-mode import batch that only shows how the seller's listings match the Catalog; it is never applied. It uses its own `create-connector-shadow-v1` job kind, which releases before it never claim, and its stored batch status is `expired`, which those releases refuse to commit or fix. Current releases derive the status as usual, read the shadow marker instead, and refuse commits and row fixes for a marked batch, including inside each row's commit job. Ingests of one connection are serialized by a transaction-scoped lock, and only the newest export keeps a batch; superseded shadows are removed with their job and audited staged input once their validation finishes, on the next export or by the periodic import cleanup.
+
 ## Chase Sets CSV
 
 Use this when the file already contains Chase Sets catalog identifiers and storage location names. Sellers can download a native template from the Inventory import page. The template includes the required native headers and one example row for each active storage location on that account. Archived storage locations are not included.

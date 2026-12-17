@@ -22,11 +22,19 @@ class ShadowDb implements PgQueryable {
   shadows: Shadow[] = [];
   locations: string[] = ["loc_shelf"];
   removals = 0;
+  log: string[] = [];
+  queries: string[] = [];
   async query<Row = Record<string, unknown>>(
     sql: string,
     values: readonly unknown[] = [],
   ): Promise<PgQueryResult<Row>> {
+    this.queries.push(sql);
     const result = (rows: unknown[]) => ({ rows: rows as Row[], rowCount: rows.length });
+    if (sql.includes("pg_advisory_xact_lock")) {
+      this.log.push(`lock ${String(values[0])}`);
+      return result([]);
+    }
+    if (sql.includes("INSERT INTO inventory_import_connector_shadows")) this.log.push("marker");
     if (sql.includes("INSERT INTO inventory_import_connector_shadows")) {
       if (!this.shadows.some((shadow) => shadow.batch_id === values[0]))
         this.shadows.push({
@@ -113,8 +121,9 @@ function snapshot(overrides: Partial<InventoryConnectorLiveSnapshot> = {}): Inve
   };
 }
 
-function enqueueFake() {
+function enqueueFake(log?: string[]) {
   return vi.fn<ConnectorShadowDependencies["enqueue"]>(async (params) => {
+    log?.push("enqueue");
     // The same preparation enqueueCreateBatchJob runs first, so a refused Live file fails here too.
     prepareInventoryImportSnapshot(params);
     return undefined;
@@ -129,6 +138,8 @@ describe("connector Live export shadow imports (issue 12490 criterion 4)", () =>
     const replay = await ingestConnectorLiveSnapshot({ db, enqueue }, snapshot());
 
     const identity = connectorShadowIdentity(snapshot());
+    // Workers before this release claim only create, create-snapshot-v1 and commit, so they never run a shadow.
+    expect(identity.jobKind).toBe("create-connector-shadow-v1");
     expect(first).toEqual({ batchId: identity.batchId, outcome: "queued" });
     expect(replay).toEqual(first);
     expect(db.shadows).toHaveLength(1);
@@ -144,6 +155,29 @@ describe("connector Live export shadow imports (issue 12490 criterion 4)", () =>
       expect(call[1].audit.forAccountId).toBe("acc_seller");
     }
     expect(prepareInventoryImportSnapshot(enqueue.mock.calls[0]![0]).header.quantityMode).toBe("replace");
+  });
+
+  it("takes the connection's lock before any marker is written or read, and creates the batch only after its marker", async () => {
+    const db = new ShadowDb();
+    const enqueue = enqueueFake(db.log);
+    await ingestConnectorLiveSnapshot({ db, enqueue }, snapshot());
+    expect(db.log).toEqual(["lock inventory-import-connector-shadow/acc_seller/conn_tcgplayer", "marker", "enqueue"]);
+    expect(db.queries.findIndex((sql) => sql.includes("pg_advisory_xact_lock"))).toBe(0);
+    expect(db.queries.some((sql) => sql.includes("FOR UPDATE"))).toBe(true);
+  });
+
+  it("never recreates a batch for a replayed snapshot whose marker a newer export superseded or removed", async () => {
+    const db = new ShadowDb();
+    const enqueue = enqueueFake();
+    await ingestConnectorLiveSnapshot({ db, enqueue }, snapshot({ snapshotId: "cisn_x", exportSequence: "3" }));
+    await ingestConnectorLiveSnapshot({ db, enqueue }, snapshot({ snapshotId: "cisn_y", exportSequence: "4" }));
+    // Cleanup removed X's marker with its batch; its replay must not bring the batch back.
+    db.shadows = db.shadows.filter((shadow) => shadow.export_sequence !== 3);
+    enqueue.mockClear();
+    expect(
+      await ingestConnectorLiveSnapshot({ db, enqueue }, snapshot({ snapshotId: "cisn_x", exportSequence: "3" })),
+    ).toMatchObject({ outcome: "superseded" });
+    expect(enqueue).not.toHaveBeenCalled();
   });
 
   it("names a different batch for each snapshot, connection and account, and pins the job to the export content", () => {

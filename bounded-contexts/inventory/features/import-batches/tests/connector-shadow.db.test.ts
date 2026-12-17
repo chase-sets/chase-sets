@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
 import {
@@ -7,13 +8,15 @@ import {
   ensureMultiContextTestDatabases,
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
-import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import type { PgQueryFunction, PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { AccountId } from "@chase-sets/primitives/typed-ids";
 import { module as inventoryModule } from "../../../index";
 import { createInventoryServices } from "../../../support/runtime-support/services";
+import { withInventoryMutationAttempt } from "../../../support/runtime-support/mutation-attempt";
 import { connectorShadowIdentity, type InventoryConnectorLiveSnapshot } from "../api/connector-shadow";
 import { createImportResolutionAttentionSourceFromReadModel } from "../read-model/seller-attention-source";
+import { INVENTORY_IMPORT_CONNECTOR_SHADOW_JOB_KIND } from "../domain/job-kinds";
 
 // phantom-SQL rule: the marker, supersede and cleanup statements run against a real Postgres sandbox.
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
@@ -150,5 +153,229 @@ describeDb("connector Live export shadow batches (issue 12490 criterion 4)", () 
     expect(held.rows[0]!.count).toBe(1);
     const source = createImportResolutionAttentionSourceFromReadModel(pools.inventory);
     expect(await source.load({ accountId, now: "2026-12-16T13:00:00.000Z" })).toEqual([]);
+  });
+  /** A pool whose first ingest transaction stops right after its locked marker read, until released. */
+  function pausingAfterMarkerRead() {
+    let reached!: () => void;
+    let release!: () => void;
+    const atGate = new Promise<void>((resolve) => (reached = resolve));
+    const released = new Promise<void>((resolve) => (release = resolve));
+    let armed = true;
+    const pool: PgTransactionalPool = {
+      ...pools.inventory,
+      query: ((sql: string, values?: readonly unknown[]) => pools.inventory.query(sql, values)) as PgQueryFunction,
+      connect: async () => {
+        const client = await pools.inventory.connect();
+        return {
+          release: (error) => client.release(error),
+          query: async <Row>(sql: string, values?: readonly unknown[]) => {
+            const result = await client.query<Row>(sql, values);
+            if (armed && sql.includes("FROM inventory_import_connector_shadows") && sql.includes("FOR UPDATE")) {
+              armed = false;
+              reached();
+              await released;
+            }
+            return result;
+          },
+        };
+      },
+    };
+    return { pool, atGate, release };
+  }
+
+  function watch<T>(promise: Promise<T>) {
+    let settled = false;
+    void promise.then(
+      () => (settled = true),
+      () => (settled = true),
+    );
+    return () => settled;
+  }
+
+  async function batchesWithoutMarker() {
+    const result = await pools.inventory.query<{ batch_id: string }>(
+      `SELECT batch.batch_id FROM inventory_import_batches AS batch
+       WHERE batch.account_id = $1
+         AND NOT EXISTS (SELECT 1 FROM inventory_import_connector_shadows AS shadow WHERE shadow.batch_id = batch.batch_id)`,
+      [accountId],
+    );
+    return result.rows.map((row) => row.batch_id);
+  }
+
+  it.each([
+    ["a replay of the current export", true],
+    ["two fresh exports", false],
+  ])("serializes %s against a newer export on the connection's lock", async (_name, replay) => {
+    const inventory = createInventoryServices(pools.inventory);
+    const older = snapshot("cisn_older", "3");
+    if (replay) {
+      await inventory.importBatches.ingestConnectorLiveSnapshot(older);
+      await drain(inventory);
+    }
+    // A stops inside its transaction, holding the lock, after reading X's marker as current.
+    const gate = pausingAfterMarkerRead();
+    const a = createInventoryServices(gate.pool).importBatches.ingestConnectorLiveSnapshot(older);
+    await gate.atGate;
+    // B ingests the newer Y and would supersede and remove X; it must wait for A's transaction.
+    const b = inventory.importBatches.ingestConnectorLiveSnapshot(snapshot("cisn_newer", "7"));
+    const bSettled = watch(b);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(bSettled()).toBe(false);
+    gate.release();
+    expect(await a).toMatchObject({ outcome: "queued" });
+    expect(await b).toMatchObject({ outcome: "queued" });
+    await drain(inventory);
+    await inventory.importBatches.ingestConnectorLiveSnapshot(snapshot("cisn_newer", "7"));
+
+    expect(await batchesWithoutMarker()).toEqual([]);
+    expect((await inventory.importBatches.listBatches({ accountId })).items.map((batch) => batch.batch_id)).toEqual([
+      connectorShadowIdentity(snapshot("cisn_newer", "7")).batchId,
+    ]);
+    // X is superseded and, once its validation finished, removed with its job.
+    const x = connectorShadowIdentity(older);
+    expect(await inventory.importBatches.getBatch(x.batchId, accountId)).toBeNull();
+    const jobs = await pools.inventory.query(`SELECT 1 FROM inventory_import_batch_jobs WHERE job_id = $1`, [x.jobId]);
+    expect(jobs.rows).toEqual([]);
+  });
+
+  it("never recreates a batch when a removed export is replayed after a newer one", async () => {
+    const inventory = createInventoryServices(pools.inventory);
+    const older = snapshot("cisn_removed", "3");
+    await inventory.importBatches.ingestConnectorLiveSnapshot(older);
+    await drain(inventory);
+    await inventory.importBatches.ingestConnectorLiveSnapshot(snapshot("cisn_current", "7"));
+    await drain(inventory);
+    await inventory.importBatches.ingestConnectorLiveSnapshot(snapshot("cisn_current", "7"));
+    const x = connectorShadowIdentity(older);
+    expect(await inventory.importBatches.getBatch(x.batchId, accountId)).toBeNull();
+
+    expect(await inventory.importBatches.ingestConnectorLiveSnapshot(older)).toEqual({
+      batchId: x.batchId,
+      outcome: "superseded",
+    });
+    expect(await inventory.importBatches.getBatch(x.batchId, accountId)).toBeNull();
+    const jobs = await pools.inventory.query(`SELECT 1 FROM inventory_import_batch_jobs WHERE job_id = $1`, [x.jobId]);
+    expect(jobs.rows).toEqual([]);
+    expect(await batchesWithoutMarker()).toEqual([]);
+  });
+
+  it("stores a shape that releases before the marker read as not committable", async () => {
+    const inventory = createInventoryServices(pools.inventory);
+    const shadow = await inventory.importBatches.ingestConnectorLiveSnapshot(snapshot("cisn_old_pod", "1"));
+    // From the header insert on, before validation writes any row or count.
+    const header = await pools.inventory.query<{ status: string }>(
+      `SELECT status FROM inventory_import_batches WHERE batch_id = $1`,
+      [shadow.batchId],
+    );
+    expect(header.rows).toEqual([{ status: "expired" }]);
+    await drain(inventory);
+    const stored = await pools.inventory.query<{ status: string; job_kind: string }>(
+      `SELECT batch.status, job.job_kind FROM inventory_import_batches AS batch
+       JOIN inventory_import_batch_jobs AS job ON job.payload->>'batchId' = batch.batch_id
+       WHERE batch.batch_id = $1`,
+      [shadow.batchId],
+    );
+    // Older releases read the stored status first and refuse to commit or fix an expired batch, and their
+    // workers never claim the shadow's job kind.
+    expect(stored.rows).toEqual([{ status: "expired", job_kind: INVENTORY_IMPORT_CONNECTOR_SHADOW_JOB_KIND }]);
+  });
+
+  it("refuses inside the commit job when a batch gained its marker after the commit was queued", async () => {
+    await pools.inventory.query(
+      "INSERT INTO inventory_catalog_items (catalog_item_id, status) VALUES ('cat_shadow_synthetic', 'active')",
+    );
+    await pools.inventory.query(
+      `INSERT INTO inventory_storage_locations (storage_location_id, account_id, name, ship_from_code, ship_from_address)
+       VALUES ('loc_shadow_synthetic', $1, 'Synthetic shelf', 'MAIN', $2::jsonb)`,
+      [
+        accountId,
+        JSON.stringify({
+          name: "Synthetic seller",
+          line1: "1 Main St",
+          line2: null,
+          city: "Chicago",
+          state: "IL",
+          postalCode: "60601",
+          country: "US",
+          phone: null,
+          email: null,
+        }),
+      ],
+    );
+    const inventory = createInventoryServices(pools.inventory);
+    const created = await inventory.importBatches.enqueueCreateBatchJob(
+      {
+        accountId,
+        parsedRows: [
+          {
+            rowNumber: 1,
+            values: {
+              catalogItemId: "cat_shadow_synthetic",
+              storageLocationId: "loc_shadow_synthetic",
+              totalQuantity: "2",
+            },
+          },
+        ],
+      },
+      withInventoryMutationAttempt(context, randomUUID()),
+    );
+    expect(await inventory.importBatches.processNextImportBatchJob(claim)).toBe(1);
+    const batchId = created.payload.batchId!;
+    // A commit queued as any release would, before this batch is known to be a shadow.
+    const commitJob = await inventory.importBatches.enqueueCommitBatchJob(
+      { accountId, batchId },
+      withInventoryMutationAttempt(context, randomUUID()),
+    );
+    await pools.inventory.query(
+      `INSERT INTO inventory_import_connector_shadows
+         (batch_id, account_id, provider_key, connection_id, snapshot_id, export_sequence, job_id, input_id, captured_at)
+       VALUES ($1, $2, 'tcgplayer', 'conn_shadow', 'cisn_late_marker', 1, 'job_unused', 'input_unused', now())`,
+      [batchId, accountId],
+    );
+
+    expect(await inventory.importBatches.processNextImportBatchJob(claim)).toBe(1);
+
+    const job = await pools.inventory.query<{ status: string; error_message: string | null }>(
+      `SELECT status, error_message FROM inventory_import_batch_jobs WHERE job_id = $1`,
+      [commitJob.jobId],
+    );
+    expect(job.rows).toEqual([{ status: "failed", error_message: "import_commit_refused_connector_shadow" }]);
+    const rows = await pools.inventory.query<{ status: string; commit_claim_token: string | null }>(
+      `SELECT status, commit_claim_token FROM inventory_import_batch_rows WHERE batch_id = $1`,
+      [batchId],
+    );
+    expect(rows.rows).toEqual([{ status: "accepted", commit_claim_token: null }]);
+    const batch = await pools.inventory.query<{ committed_count: number }>(
+      `SELECT committed_count FROM inventory_import_batches WHERE batch_id = $1`,
+      [batchId],
+    );
+    expect(batch.rows).toEqual([{ committed_count: 0 }]);
+  });
+
+  it("removes a superseded shadow that finished validating after the connection's last export", async () => {
+    const inventory = createInventoryServices(pools.inventory);
+    const older = await inventory.importBatches.ingestConnectorLiveSnapshot(snapshot("cisn_slow", "3"));
+    // The newer export arrives while the older one is still validating, so its cleanup skips it.
+    const newer = await inventory.importBatches.ingestConnectorLiveSnapshot(snapshot("cisn_last", "7"));
+    await drain(inventory);
+    expect(await inventory.importBatches.getBatch(older.batchId, accountId)).toMatchObject({
+      connector_shadow: { superseded: true },
+    });
+
+    const pruned = await inventory.importBatches.pruneImportBatchJobRetention({
+      completedBefore: "2000-01-01T00:00:00.000Z",
+      stagedInputCreatedBefore: "2000-01-01T00:00:00.000Z",
+    });
+
+    expect(pruned.connectorShadows).toBe(1);
+    expect(await inventory.importBatches.getBatch(older.batchId, accountId)).toBeNull();
+    expect(await inventory.importBatches.getBatch(newer.batchId, accountId)).toMatchObject({
+      connector_shadow: { superseded: false },
+    });
+    const audit = await pools.inventory.query<{ reason: string }>(
+      `SELECT reason FROM inventory_import_source_cleanup WHERE input_id = $1`,
+      [connectorShadowIdentity(snapshot("cisn_slow", "3")).inputId],
+    );
+    expect(audit.rows).toEqual([{ reason: "connector-shadow-superseded" }]);
   });
 });

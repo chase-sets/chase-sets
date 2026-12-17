@@ -28,6 +28,18 @@ export const connectorShadowIndexMigration = connectorShadowIndex.replace(
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS",
 );
 
+/**
+ * The stored batch status a shadow keeps. Releases before the marker read only this stored value
+ * ahead of their own derived status, and refuse to commit or fix rows of an expired batch, so an
+ * API or worker still running the older code during a rollout or rollback cannot commit a shadow.
+ * Current reads derive a shadow's status as for any batch and refuse it by its marker.
+ */
+export const CONNECTOR_SHADOW_STORED_STATUS = "expired";
+
+/** True when the batch column names a connector shadow. */
+export const isConnectorShadowSql = (batchColumn: string) => `EXISTS (
+  SELECT 1 FROM inventory_import_connector_shadows AS shadow_marker WHERE shadow_marker.batch_id = ${batchColumn})`;
+
 /** What a batch read shows about a connector shadow; null for every batch a person started. */
 export type InventoryImportConnectorShadow = Readonly<{
   captured_at: string;
@@ -48,8 +60,7 @@ export const notSupersededConnectorShadowSql = (batchColumn: string) => `NOT EXI
   WHERE superseded_shadow.batch_id = ${batchColumn} AND superseded_shadow.superseded_at IS NOT NULL)`;
 
 /** Seller attention never asks the seller to fix rows of a batch they did not start. */
-export const notConnectorShadowSql = (batchColumn: string) => `NOT EXISTS (
-  SELECT 1 FROM inventory_import_connector_shadows AS any_shadow WHERE any_shadow.batch_id = ${batchColumn})`;
+export const notConnectorShadowSql = (batchColumn: string) => `NOT ${isConnectorShadowSql(batchColumn)}`;
 
 export type ConnectorShadowMarker = Readonly<{
   batchId: string;
@@ -61,6 +72,19 @@ export type ConnectorShadowMarker = Readonly<{
   inputId: string;
   capturedAt: string;
 }>;
+
+/**
+ * Serializes every shadow change of one seller connection until the transaction ends: an ingest,
+ * its supersede and the cleanup it runs. Taken first, before any marker is written or read.
+ */
+export async function lockConnectorShadows(
+  db: PgQueryable,
+  scope: Pick<ConnectorShadowMarker, "accountId" | "connectionId">,
+): Promise<void> {
+  await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
+    `inventory-import-connector-shadow/${scope.accountId}/${scope.connectionId}`,
+  ]);
+}
 
 /** Written before the batch exists, so no read ever sees the batch without its marker. Replays are inert. */
 export async function recordConnectorShadow(db: PgQueryable, marker: ConnectorShadowMarker): Promise<void> {
@@ -99,12 +123,30 @@ export async function supersedeConnectorShadows(
          WHERE newest.account_id = $1 AND newest.connection_id = $2)`,
     [marker.accountId, marker.connectionId],
   );
-  const current = await db.query<{ superseded: boolean }>(
+  return (await readConnectorShadow(db, marker)) !== "current";
+}
+
+/** The marker as it stands, locked until the transaction ends: absent, superseded or current. */
+export async function readConnectorShadow(
+  db: PgQueryable,
+  marker: Pick<ConnectorShadowMarker, "batchId" | "accountId">,
+): Promise<"absent" | "superseded" | "current"> {
+  const result = await db.query<{ superseded: boolean }>(
     `SELECT superseded_at IS NOT NULL AS superseded FROM inventory_import_connector_shadows
-     WHERE batch_id = $1 AND account_id = $2`,
+     WHERE batch_id = $1 AND account_id = $2 FOR UPDATE`,
     [marker.batchId, marker.accountId],
   );
-  return current.rows[0]?.superseded !== false;
+  const row = result.rows[0];
+  if (!row) return "absent";
+  return row.superseded ? "superseded" : "current";
+}
+
+/** Whether a batch is a connector shadow, holding its marker until the transaction ends. */
+export async function holdsConnectorShadow(db: PgQueryable, batchId: string): Promise<boolean> {
+  const result = await db.query(`SELECT 1 FROM inventory_import_connector_shadows WHERE batch_id = $1 FOR SHARE`, [
+    batchId,
+  ]);
+  return result.rows.length > 0;
 }
 
 export async function noteConnectorShadowRefusal(
@@ -120,43 +162,56 @@ export async function noteConnectorShadowRefusal(
 }
 
 /**
- * Deletes a connection's superseded shadows whose validation has finished, with their job, staged
- * input and rows, so automatic exports keep at most the current shadow and one still validating.
- * A shadow is never committed, so nothing outside the batch refers to it.
+ * Deletes superseded shadows whose validation has finished (of one connection, or of every account
+ * from the periodic import maintenance), with their job, rows and staged input. Each staged input
+ * is audited in `inventory_import_source_cleanup` before it goes, as the resume-window expiry does.
+ * A shadow is never committed, so nothing outside the batch refers to it; its marker goes only with
+ * its batch, so a batch left in place keeps refusing commits.
  */
 export async function removeSupersededConnectorShadows(
   db: PgQueryable,
-  marker: Pick<ConnectorShadowMarker, "accountId" | "connectionId">,
+  scope: Pick<ConnectorShadowMarker, "accountId" | "connectionId"> | null,
+  limit = 20,
 ): Promise<number> {
   const removed = await db.query(
     `WITH doomed AS MATERIALIZED (
-       SELECT shadow.batch_id, shadow.job_id, shadow.input_id
+       SELECT shadow.batch_id, shadow.account_id, shadow.job_id, shadow.input_id
        FROM inventory_import_connector_shadows AS shadow
-       WHERE shadow.account_id = $1 AND shadow.connection_id = $2 AND shadow.superseded_at IS NOT NULL
+       WHERE ($1::text IS NULL OR (shadow.account_id = $1 AND shadow.connection_id = $2))
+         AND shadow.superseded_at IS NOT NULL
          AND NOT EXISTS (
            SELECT 1 FROM inventory_import_batch_jobs AS job
            WHERE job.payload->>'batchId' = shadow.batch_id AND job.payload->>'accountId' = shadow.account_id
              AND job.status IN ('queued', 'running'))
-       ORDER BY shadow.export_sequence ASC
-       LIMIT 20
+       ORDER BY shadow.superseded_at ASC, shadow.batch_id ASC
+       LIMIT $3
        FOR UPDATE OF shadow SKIP LOCKED
+     ), audit AS (
+       INSERT INTO inventory_import_source_cleanup (input_id, snapshot_version, snapshot_hash, reason, deleted_at)
+       SELECT staged.input_id, staged.snapshot_version, staged.snapshot_hash, 'connector-shadow-superseded', now()
+       FROM inventory_import_batch_job_inputs AS staged JOIN doomed
+         ON staged.input_id = doomed.input_id AND staged.account_id = doomed.account_id
+       WHERE staged.snapshot_version IS NOT NULL AND staged.snapshot_hash IS NOT NULL
+       ON CONFLICT (input_id) DO NOTHING
+       RETURNING input_id
+     ), inputs AS (
+       DELETE FROM inventory_import_batch_job_inputs AS staged USING doomed, audit
+       WHERE staged.input_id = doomed.input_id AND staged.account_id = doomed.account_id
+         AND audit.input_id = staged.input_id
+       RETURNING staged.input_id
      ), jobs AS (
        DELETE FROM inventory_import_batch_jobs AS job USING doomed
-       WHERE job.job_id = doomed.job_id AND job.payload->>'accountId' = $1 RETURNING job.job_id
-     ), inputs AS (
-       DELETE FROM inventory_import_batch_job_inputs AS input USING doomed
-       WHERE input.input_id = doomed.input_id AND input.account_id = $1 RETURNING input.input_id
+       WHERE job.job_id = doomed.job_id AND job.payload->>'accountId' = doomed.account_id RETURNING job.job_id
      ), batches AS (
        DELETE FROM inventory_import_batches AS batch USING doomed
-       WHERE batch.batch_id = doomed.batch_id AND batch.account_id = $1 AND batch.committed_count = 0
+       WHERE batch.batch_id = doomed.batch_id AND batch.account_id = doomed.account_id AND batch.committed_count = 0
        RETURNING batch.batch_id
      )
-     -- The marker goes only with its batch: a batch left in place keeps refusing commits.
      DELETE FROM inventory_import_connector_shadows AS shadow USING doomed
      WHERE shadow.batch_id = doomed.batch_id
        AND (shadow.batch_id IN (SELECT batch_id FROM batches)
          OR NOT EXISTS (SELECT 1 FROM inventory_import_batches AS kept WHERE kept.batch_id = shadow.batch_id))`,
-    [marker.accountId, marker.connectionId],
+    [scope?.accountId ?? null, scope?.connectionId ?? null, limit],
   );
   return removed.rowCount ?? 0;
 }

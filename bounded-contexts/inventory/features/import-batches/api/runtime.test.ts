@@ -192,6 +192,8 @@ class ImportBatchDb implements PgQueryable {
   public readonly items = new Map<string, StoredInventoryItem>();
   public accountSkuMappings: StoredAccountSkuMapping[] = [];
   public channelSkuLinks: Array<Record<string, unknown> & { account_id: string; sku_id: string }> = [];
+  /** Batches with a connector-shadow marker, as the commit guard reads them. */
+  public shadowMarkers = new Set<string>();
   private resolveWrites = 0;
 
   public async query<Row = Record<string, unknown>>(
@@ -199,6 +201,10 @@ class ImportBatchDb implements PgQueryable {
     values: readonly unknown[] = [],
   ): Promise<PgQueryResult<Row>> {
     this.queries.push({ sql, values });
+
+    if (sql.includes("FROM inventory_import_connector_shadows WHERE batch_id = $1 FOR SHARE")) {
+      return this.result(this.shadowMarkers.has(String(values[0])) ? [{ "?column?": 1 } as Row] : []);
+    }
 
     if (sql.includes("inventory_channel_sku_fences")) {
       return this.result([]);
@@ -2747,8 +2753,14 @@ describe("inventory import batch runtime", () => {
     expect(commitPrune?.values).toEqual(["2026-05-01T00:00:00.000Z", 17, "commit", null]);
     expect(result).toMatchObject({
       commitJobsHeld: false,
+      connectorShadows: 0,
       handoffs: { complete: true, since: "2026-04-30T00:00:00.000Z" },
     });
+    // Superseded connector shadows that finished validating after their connection's last export.
+    const shadowCleanup = calls.find((call) => call.sql.includes("FROM inventory_import_connector_shadows AS shadow"));
+    expect(shadowCleanup?.sql).toContain("shadow.superseded_at IS NOT NULL");
+    expect(shadowCleanup?.sql).toContain("INSERT INTO inventory_import_source_cleanup");
+    expect(shadowCleanup?.values).toEqual([null, null, 17]);
   });
 });
 
@@ -3244,13 +3256,55 @@ describe("connector Live export shadow batches are never applied (issue 12490 cr
       },
       context,
     );
-    if (shadow)
+    if (shadow) {
       db.batches.set(batch.batch_id, {
         ...db.batches.get(batch.batch_id)!,
         connector_shadow: { captured_at: "2026-12-16T12:00:00.000Z", superseded: false },
       });
+      db.shadowMarkers.add(batch.batch_id);
+    }
     return { db, services, creations, batchId: batch.batch_id };
   }
+
+  it("keeps the status older releases refuse through every count refresh", async () => {
+    // Releases before the marker read the stored status first and refuse to commit or fix an expired batch. The
+    // database test proves the header insert and the round trip; unit fixtures seed batches without the header.
+    const { db, services, batchId } = await shadowBatch(false);
+    await services.commitBatch({ accountId: "acc_1" as AccountId, batchId }, context);
+    const refreshes = db.queries.filter(
+      (query) =>
+        query.sql.includes("UPDATE inventory_import_batches") &&
+        query.sql.includes("accepted_count = counts.accepted_count"),
+    );
+    expect(refreshes.length).toBeGreaterThan(0);
+    for (const refresh of refreshes)
+      expect(refresh.sql).toMatch(
+        /WHEN EXISTS \(\s*SELECT 1 FROM inventory_import_connector_shadows AS shadow_marker WHERE shadow_marker\.batch_id = batch\.batch_id\)\s*THEN 'expired'/,
+      );
+  });
+
+  it("reads its rows read-only: validation errors stay, nothing asks the seller for a fix or counts as ready", async () => {
+    const { services, batchId } = await shadowBatch(true);
+    const detail = (await services.getBatch(batchId, "acc_1"))!;
+    expect(detail).toMatchObject({ can_commit: false, commit_ready_count: 0 });
+    expect(detail.rows.map((row) => row.needs_seller)).toEqual([false, false]);
+    expect(detail.rows[1]!.validation_errors.length).toBeGreaterThan(0);
+    const person = await shadowBatch(false);
+    expect((await person.services.getBatch(person.batchId, "acc_1"))!.rows.map((row) => row.needs_seller)).toEqual([
+      false,
+      true,
+    ]);
+  });
+
+  it("refuses inside the row's commit when the marker appears after the batch was read", async () => {
+    const { db, services, creations, batchId } = await shadowBatch(false);
+    db.shadowMarkers.add(batchId);
+    await expect(services.commitBatch({ accountId: "acc_1" as AccountId, batchId }, context)).rejects.toThrow(
+      "checked automatically from your TCGplayer listings",
+    );
+    expect(creations).toEqual([]);
+    expect(db.rows.filter((row) => row.status === "committed")).toEqual([]);
+  });
 
   it("reads as not committable and refuses every commit and row fix before any write", async () => {
     const { db, services, creations, batchId } = await shadowBatch(true);
