@@ -140,6 +140,9 @@ export function categoryHostFingerprint(
   };
   if (!BUILD.test(build) || (setting !== undefined && setting !== "aliases=on" && setting !== "aliases=off"))
     throw unavailable();
+  // Every host holds the Discovery binding, so it is checked even where the
+  // projection reads and writes its source alone and the line omits it.
+  const discovery = named("discovery");
   const events = [...binding.eventTypes].sort().join(",");
   const line =
     [
@@ -155,7 +158,7 @@ export function categoryHostFingerprint(
       ...(prefixes.length ? [`streams=${prefixes.join(",")}`] : []),
       ...(setting === undefined ? [] : [setting]),
       named(source),
-      ...(target === source ? [] : [named(target)]),
+      ...(target === source ? [] : [discovery]),
       named("control"),
     ].join(" ") + "\n";
   if (line.length > FINGERPRINT_LIMIT || !FINGERPRINT.test(line)) throw unavailable();
