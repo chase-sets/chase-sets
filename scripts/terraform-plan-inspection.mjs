@@ -16,6 +16,7 @@ const DESTRUCTIVE_APPROVAL_STATE_ACTIVE = "active";
 const DESTRUCTIVE_APPROVAL_STATE_NONE = "no-active-approval";
 const POSTGRES_CLUSTER_ADDRESS = "digitalocean_database_cluster.postgres";
 const STAGING_PREVIEW_POOL_ADDRESS = "digitalocean_kubernetes_node_pool.preview[0]";
+const DOKS_CLUSTER_ADDRESS = "digitalocean_kubernetes_cluster.platform";
 
 function commandOutput(command, args) {
   return new Promise((resolve, reject) => {
@@ -468,6 +469,46 @@ function assertIdlePreviewResize({ before, after, after_unknown: unknown }, clus
   }
 }
 
+// DOKS refreshes the computed kube_config during plan. The sensitive root
+// output must reflect exactly that refresh, never a planned cluster change.
+function matchesKubeconfigRefresh(plan, drift, output) {
+  const clusters = plan.resource_changes.filter((resource) => resource.address === DOKS_CLUSTER_ADDRESS);
+  const [cluster] = clusters;
+  const { before, after } = drift.change;
+  if (
+    clusters.length !== 1 ||
+    cluster.mode !== "managed" ||
+    cluster.change.actions[0] !== "no-op" ||
+    !isDeepStrictEqual(cluster.change.before, after) ||
+    !isDeepStrictEqual(cluster.change.after, after) ||
+    !isObject(before) ||
+    !isObject(after) ||
+    after.id !== plan.planned_values.outputs.cluster_id.value ||
+    after.name !== plan.planned_values.outputs.cluster_name.value
+  ) {
+    return false;
+  }
+  const { kube_config: prior, ...oldCluster } = before;
+  const { kube_config: current, ...newCluster } = after;
+  return (
+    isDeepStrictEqual(oldCluster, newCluster) &&
+    isDeepStrictEqual(output?.actions, ["update"]) &&
+    output.before_sensitive === true &&
+    output.after_sensitive === true &&
+    output.after_unknown === false &&
+    output.before !== output.after &&
+    [prior, current].every(
+      (config) =>
+        Array.isArray(config) &&
+        config.length === 1 &&
+        typeof config[0]?.raw_config === "string" &&
+        config[0].raw_config.length > 0,
+    ) &&
+    prior[0].raw_config === output.before &&
+    current[0].raw_config === output.after
+  );
+}
+
 export function assertStagingPreviewPoolOnly(plan) {
   if (
     plan?.variables?.environment?.value !== "staging" ||
@@ -527,26 +568,15 @@ export function assertStagingPreviewPoolOnly(plan) {
   if (!outputs || typeof outputs !== "object" || Array.isArray(outputs)) {
     throw new Error("Preview-pool-only plan contains unreadable output changes.");
   }
-  for (const [name, change] of Object.entries(outputs)) {
-    const actions = change?.actions;
-    if (
-      !Array.isArray(actions) ||
-      actions.length !== 1 ||
-      (actions[0] !== "no-op" && !(name === "preview_node_pool" && actions[0] === "update"))
-    ) {
-      throw new Error("Preview-pool-only plan would also change an unrelated output.");
-    }
-  }
-
   const drift = plan.resource_drift === undefined ? [] : plan.resource_drift;
   if (!Array.isArray(drift)) {
     throw new Error("Preview-pool-only plan contains unreadable resource drift.");
   }
+  let refreshed = false;
   for (const resource of drift) {
     const actions = resource?.change?.actions;
     if (
-      resource?.address !== STAGING_PREVIEW_POOL_ADDRESS ||
-      resource.mode !== "managed" ||
+      resource?.mode !== "managed" ||
       resource.previous_address !== undefined ||
       resource.deposed !== undefined ||
       resource.change?.importing !== undefined ||
@@ -556,6 +586,21 @@ export function assertStagingPreviewPoolOnly(plan) {
     ) {
       throw new Error("Preview-pool-only plan would also record unrelated resource drift.");
     }
+    if (resource.address === STAGING_PREVIEW_POOL_ADDRESS) continue;
+    if (
+      refreshed ||
+      resource.address !== DOKS_CLUSTER_ADDRESS ||
+      !matchesKubeconfigRefresh(plan, resource, outputs.kubeconfig)
+    ) {
+      throw new Error("Preview-pool-only plan would also record unrelated resource drift.");
+    }
+    refreshed = true;
+  }
+  for (const [name, change] of Object.entries(outputs)) {
+    if (isDeepStrictEqual(change?.actions, ["no-op"])) continue;
+    if (name === "preview_node_pool" && isDeepStrictEqual(change?.actions, ["update"])) continue;
+    if (name === "kubeconfig" && refreshed) continue;
+    throw new Error("Preview-pool-only plan would also change an unrelated output.");
   }
 }
 
