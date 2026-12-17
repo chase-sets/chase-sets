@@ -1,5 +1,5 @@
-use super::Error;
-use crate::{Cascades, Replay, rejection_kind};
+use super::{Error, source::Source};
+use crate::{Cascades, Fact, Replay, rejection_kind};
 use chase_sets_bounded_context_runtime::{
     SubscriptionHandlerFailureKind, SubscriptionHandlerProgress,
 };
@@ -125,9 +125,14 @@ impl Store<'_> {
     }
 }
 
+/// The longest a handler's source projection check may read.
+const SOURCE_WAIT_LIMIT: std::time::Duration = std::time::Duration::from_secs(4);
+
 /// A borrowed handler scope. The session and transaction lifecycle are private.
 pub struct Handler<'a> {
     db: Store<'a>,
+    /// The pass's source session and the fact this handler applies.
+    source: Option<(&'a Source, &'a Fact)>,
     active: &'a dyn Fn() -> bool,
     deadline: Option<std::time::Instant>,
     key: &'static str,
@@ -185,6 +190,7 @@ impl<'a> Handler<'a> {
         };
         Self {
             db,
+            source: None,
             active,
             deadline,
             key: replay.checkpoint,
@@ -243,6 +249,30 @@ impl<'a> Handler<'a> {
 
     pub fn remaining(&self) -> Option<u32> {
         self.progress.as_ref().map(|p| p.remaining)
+    }
+
+    pub(super) fn with_source(mut self, source: Option<(&'a Source, &'a Fact)>) -> Self {
+        self.source = source;
+        self
+    }
+
+    /// The incumbent's `hasSourceProjectionApplied`, bound to the fact this
+    /// handler applies: whether the source context's projection `key` has
+    /// applied it and still holds what it wrote. It reads on the pass's source
+    /// session outside the target transaction, under READ COMMITTED. Any
+    /// failure, or a handler with no source session, is transient, so the
+    /// group retries the fact rather than quarantining its stream.
+    pub async fn source_projection_applied(&self, key: &str) -> Result<bool, Error> {
+        self.guard()?;
+        let (source, fact) = self.source.ok_or(Error::State)?;
+        // The source session has no statement timeout of its own, and the
+        // target transaction waits idle meanwhile: bound the read well inside
+        // the target's idle-transaction limit.
+        let applied = tokio::time::timeout(SOURCE_WAIT_LIMIT, source.projection_applied(key, fact))
+            .await
+            .map_err(|_| Error::Source)??;
+        self.guard()?;
+        Ok(applied)
     }
 
     /// Caps the fan-out items this handler may refresh, never above its budget.

@@ -1,0 +1,22 @@
+[package]
+name = "chase-sets-discovery-listing-photo-runner"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+native-postgres = ["chase-sets-projection-runner/native-postgres", "dep:tokio-postgres", "dep:tokio", "dep:bytes", "dep:url"]
+
+[dependencies]
+chase-sets-projection-runner = { path = "../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
+# The realtime payload is stored as text in the incumbent's key order.
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+bytes = { version = "1", optional = true }
+tokio-postgres = { version = "0.7", optional = true }
+tokio = { version = "1", features = ["rt", "macros", "time"], optional = true }
+url = { version = "2", optional = true }
+
+[[example]]
+name = "listing_photo_runner_parity"
+required-features = ["native-postgres"]

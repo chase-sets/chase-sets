@@ -4,7 +4,7 @@ import { buildEventSubscriptionsFromManifest, defineBoundedContextModule } from 
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import contextManifest from "./context.json" with { type: "json" };
 import { buildPublicPresenceAdminApi, buildPublicPresencePublicApi } from "./api";
-import { seedPublicPresencePromoBarMessages } from "./features/promo-bar/api/seed";
+import { promoBarLegacySeedMigrations, seedPublicPresencePromoBarMessages } from "./features/promo-bar/api/seed";
 import { buildWaitlistTransactionalEmailProjectionHandlers } from "./features/waitlist/integrations/transactional-email/transactional-email-projector";
 import { buildWaitlistProjectionHandlers } from "./features/waitlist/read-model/projection";
 import { waitlistSchemaMigrations } from "./features/waitlist/read-model/schema";
@@ -26,6 +26,7 @@ export const module = defineBoundedContextModule<
     ...publicPresenceUnloggedProjectionSchemaMigrations,
     ...waitlistSchemaMigrations,
     ...platformPolicySchemaMigrations,
+    ...promoBarLegacySeedMigrations,
   ],
   createServices: (pool, ports) => createPublicPresenceServices(pool, ports),
   buildApis: (services) => [

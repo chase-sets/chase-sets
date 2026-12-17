@@ -732,8 +732,12 @@ describe("native Discovery host in a development stack", () => {
     controlDatabaseUrl: "postgresql://cs_x_control:cs_x_control@localhost:6400/cs_x_control",
   };
 
-  it("keeps the TypeScript projections unless native is asked for, on every platform", () => {
-    expect(resolveDevDiscoveryHost({}, "linux")).toBeUndefined();
+  it("runs the native host unless the TypeScript projections are asked for, on every platform", () => {
+    expect(resolveDevDiscoveryHost({}, "linux")).toEqual({ binary: discoveryHostBinaryPath({}, "linux") });
+    expect(resolveDevDiscoveryHost({ CHASE_SETS_DEV_DISCOVERY_HOST: " " }, "win32")).toEqual({
+      binary: discoveryHostBinaryPath({}, "win32"),
+    });
+    expect(resolveDevDiscoveryHost({ CHASE_SETS_DEV_DISCOVERY_HOST: "typescript" }, "linux")).toBeUndefined();
     expect(resolveDevDiscoveryHost({ CHASE_SETS_DEV_DISCOVERY_HOST: "typescript" }, "win32")).toBeUndefined();
     expect(resolveDevDiscoveryHost({ CHASE_SETS_DEV_DISCOVERY_HOST: "native" }, "linux")).toEqual({
       binary: discoveryHostBinaryPath({}, "linux"),

@@ -248,6 +248,7 @@ import { createConnectorTransportRoutes } from "./features/connector-feed/api/tr
 import { connectorTransportPolicy, decodeConnectorPolicy } from "./features/connector-feed/domain/policy";
 import { createTcgplayerOrderRuntime } from "./features/tcgplayer-orders/api/runtime";
 import { createTcgplayerLiveExportSnapshotRuntime } from "./features/live-export-snapshot/api/runtime";
+import type { LiveExportShadowImportPort } from "./features/live-export-snapshot/domain/shadow-import";
 import {
   liveExportSnapshotSchemaSql,
   liveExportSnapshotSchemaMigrations,
@@ -297,6 +298,8 @@ type ChannelsHostPorts = ChannelConnectionHostPorts &
     resolveTcgplayerOrderPullAuthority?: () => Promise<unknown>;
     /** Inventory's channel SKU links; absent, connectors are never asked to read SKUs. */
     channelSkuReads?: ChannelSkuReadPort;
+    /** Inventory's check of each automatic TCGplayer Live export; absent, exports persist as snapshots only. */
+    liveExportShadowImports?: LiveExportShadowImportPort;
   }>;
 
 const contextModule = defineBoundedContextModule<ChannelsServices, PgTransactionalPool, ChannelsHostPorts>({
@@ -566,6 +569,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
         readAdmittedConnectorInboundEvents: createConnectorInboundReader(pool),
         resolveConnectorPolicy: async () =>
           decodeConnectorPolicy((await policies.resolvePolicy(connectorTransportPolicy)).value),
+        ...(ports.liveExportShadowImports ? { shadowImport: ports.liveExportShadowImports } : {}),
       }),
       tcgplayerCsv,
       manualSync,

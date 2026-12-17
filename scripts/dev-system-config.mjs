@@ -123,8 +123,9 @@ export function readSandboxPostgresCa({ invocation, env, execute = spawnSync }) 
   return pem.endsWith("\n") ? pem : `${pem}\n`;
 }
 
-// The worker runs the native Discovery host (category and search projections) only when asked;
-// otherwise it keeps the TypeScript projections. The host serves Unix sockets, or owner-only named
+// The worker runs the native Discovery host (category and search projections), as every deployed
+// environment does. CHASE_SETS_DEV_DISCOVERY_HOST=typescript keeps the TypeScript projections, the
+// deployed handback path, until they are removed. The host serves Unix sockets, or owner-only named
 // pipes on Windows.
 export const devDiscoveryHostModeEnv = "CHASE_SETS_DEV_DISCOVERY_HOST";
 
@@ -145,7 +146,7 @@ export function discoveryHostBinaryPath(environment = process.env, platform = pr
 
 /** The built host to run, or undefined for the TypeScript projections. */
 export function resolveDevDiscoveryHost(environment = process.env, platform = process.platform) {
-  const mode = environment[devDiscoveryHostModeEnv]?.trim() || "typescript";
+  const mode = environment[devDiscoveryHostModeEnv]?.trim() || "native";
   if (mode === "typescript") return undefined;
   if (mode !== "native") throw new Error(`${devDiscoveryHostModeEnv} must be typescript or native.`);
   return { binary: discoveryHostBinaryPath(environment, platform) };

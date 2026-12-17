@@ -79,12 +79,13 @@ function row(overrides: Partial<InventoryImportBatchRow> = {}): InventoryImportB
     created_at: timestamp,
     updated_at: timestamp,
     row_version: "2026-05-09T00:00:00.123456Z",
+    held_reason: null,
     ...overrides,
   };
 }
 
 function detail(rows: readonly InventoryImportBatchRow[]): InventoryImportBatchDetail {
-  return { ...batch({ total_count: rows.length }), can_commit: false, commit_ready_count: 0, rows };
+  return { ...batch({ total_count: rows.length }), can_commit: false, commit_ready_count: 0, held_count: 0, rows };
 }
 
 afterEach(() => cleanup());
