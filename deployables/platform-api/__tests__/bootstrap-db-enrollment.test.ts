@@ -697,6 +697,8 @@ const postCaptureCaseIdentities: Readonly<Record<string, string>> = Object.freez
   "boots with context-owned pools and replays cross-context projections": "a8d0c5cb21c9870d",
   "completes representative commerce seeds, projections, fan-outs and post-state": "6c39435dffe6b39c",
   "rebuilds lost Catalog Item projections from retained streams without appending item events": "d13e8aaa5d473b16",
+  "resumes the real representative commerce command after offer acceptance without duplicate creation events":
+    "bee0a8b5c26999cb",
 });
 const capturedAssignment: Readonly<Record<string, BootstrapDbEnrollmentPartition["executionUnit"]>> = Object.freeze({
   "bootstrap-production-reconciliation.db.test.ts": "test:db:1",

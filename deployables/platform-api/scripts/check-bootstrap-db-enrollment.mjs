@@ -127,7 +127,7 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
       {
         name: "resumes the real representative commerce command after offer acceptance without duplicate creation events",
         referenceDurationMs: 58342,
-        identity: "e9f48c451508587b",
+        identity: "bee0a8b5c26999cb",
       },
     ],
   },

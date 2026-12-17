@@ -1848,7 +1848,7 @@ describe("platform api bootstrap production reconciliation", () => {
       evidenceOutPath: null,
       // No worker runs here, so nothing hosts the native Discovery groups; apply the one the
       // command waits for in place of the host.
-      nativeHostStandIn: (group) => syncProjectionGroup(group),
+      nativeHostStandIn: (group: Parameters<typeof syncProjectionGroup>[0]) => syncProjectionGroup(group),
       async afterStepCompleted(stepName: string) {
         if (stepName === "seed data profiles") {
           const catalogContext = runtime.mountedContexts.find((context) => context.contextName === "catalog");
