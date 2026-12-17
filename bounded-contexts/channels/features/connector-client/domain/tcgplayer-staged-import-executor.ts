@@ -33,7 +33,7 @@ import {
 } from "./tcgplayer-staged-import-qualification";
 import {
   deriveTcgplayerStagedImportReadbackVerdict,
-  parseTcgplayerStagedImportReadback,
+  readStagedExport,
   preflightTcgplayerStagedImport,
   tcgplayerStagedImportReadbackLimits as limits,
   type TcgplayerStagedImportReadback,
@@ -385,34 +385,21 @@ export function createTcgplayerStagedImportExecutor(ports: TcgplayerStagedImport
     if (!Number.isSafeInteger(proof.expectedRows) || proof.expectedRows < 1)
       return { kind: "refused", reason: "incomplete-readback" };
     if (proof.expectedRows > limits.maxRows) return { kind: "refused", reason: "overflow-readback" };
-    let bytes: Uint8Array | null;
+    let parsed: TcgplayerStagedImportReadback;
     try {
-      bytes = await boundedResponseBody(response, limits.maxBytes);
+      parsed = await readStagedExport(response, qualification.readbackHeader);
     } catch (error) {
       if (error instanceof StagedImportResponseOverflowError) return { kind: "refused", reason: "overflow-readback" };
       return { kind: "refused", reason: "incomplete-readback" };
     }
-    if (!bytes) return { kind: "refused", reason: "overflow-readback" };
-    try {
-      let parsed: TcgplayerStagedImportReadback;
-      try {
-        parsed = parseTcgplayerStagedImportReadback(new TextDecoder("utf-8", { fatal: true }).decode(bytes), {
-          expectedHeader: qualification.readbackHeader,
-        });
-      } catch {
-        return { kind: "refused", reason: "incomplete-readback" };
-      }
-      if (parsed.completeness?.kind === "overflow") return { kind: "refused", reason: "overflow-readback" };
-      return {
-        kind: "read",
-        readback: { rows: parsed.rows, completeness: { kind: "complete", expectedRows: proof.expectedRows } },
-        status: response.status,
-        contentType,
-      };
-    } finally {
-      // Custody: no raw Staged bytes outlive the read.
-      bytes.fill(0);
-    }
+    if (parsed.completeness?.kind === "overflow") return { kind: "refused", reason: "overflow-readback" };
+    // The bracket checks the proof against the observed rows and keeps their count even on refusal.
+    return {
+      kind: "read",
+      readback: { rows: parsed.rows, completeness: { kind: "complete", expectedRows: proof.expectedRows } },
+      status: response.status,
+      contentType,
+    };
   }
 
   return Object.freeze({

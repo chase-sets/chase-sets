@@ -219,9 +219,8 @@ describe("platform Kubernetes secret", () => {
         ...(job.steps ?? []).filter((step) => Object.hasOwn(step.env ?? {}, key)).map((step) => [id, step.name]),
       ]);
       expect(uses).toEqual([["deploy-production", "Apply production Kubernetes runtime secrets"]]);
-      const step = workflow.jobs["deploy-production"].steps.find((candidate) =>
-        Object.hasOwn(candidate.env ?? {}, key),
-      );
+      const steps = workflow.jobs["deploy-production"].steps;
+      const step = steps.find((candidate) => Object.hasOwn(candidate.env ?? {}, key));
       expect(step.env[key]).toBe(`\${{ secrets.${key} }}`);
       expect(step.run).toContain("--deployment-environment production");
       const authority = JSON.parse(
@@ -231,7 +230,7 @@ describe("platform Kubernetes secret", () => {
         {
           file: ".github/workflows/platform-production.yml",
           jobId: "deploy-production",
-          stepAnchor: "name:Apply production Kubernetes runtime secrets#36",
+          stepAnchor: `name:${step.name}#${steps.indexOf(step) + 1}`,
           secretName: key,
           purpose: "application-runtime",
         },

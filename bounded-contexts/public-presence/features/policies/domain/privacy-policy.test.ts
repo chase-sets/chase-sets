@@ -136,7 +136,7 @@ describe("Privacy Policy candidate", () => {
   it("cites only product-truth references that resolve to real source lines", () => {
     for (const section of privacyPolicyArtifact.sections) {
       for (const reference of section.reviewManifest.productTruthRefs) {
-        if (!/:\d+(-\d+)?$/.test(reference)) continue;
+        if (!/:\d+(-\d+)?$/.test(reference) && !reference.startsWith("deployables/corten-pilot/")) continue;
         const slice = readCitedSourceSlice(repoRoot, reference);
         expect(slice.error, `${section.id} -> ${reference}`).toBeUndefined();
       }
@@ -472,7 +472,7 @@ describe(
       }));
       expectSoleViolation(
         evaluate(privacyPolicyArtifact, privacyProductTruthBindings, mutant),
-        /pilot evidence 'deployables\/corten-pilot\/marketplace\/src\/app\.rs:2066' for binding 'cache-storage-marketplace-pwa' no longer carries '\.pwa\(retired_pwa\(\)\)'\./,
+        /pilot evidence 'deployables\/corten-pilot\/marketplace\/src\/app\.rs#register-pwa' for binding 'cache-storage-marketplace-pwa' no longer carries '\.pwa\(retired_pwa\(\)\)'\./,
       );
     });
 

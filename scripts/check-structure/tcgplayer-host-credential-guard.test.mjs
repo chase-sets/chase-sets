@@ -176,6 +176,14 @@ describe("TCGplayer host and credential boundary", () => {
       'import { createTcgplayerStagedImportExecutor as run } from "@chase-sets/channels/client";',
     ],
     [
+      "deployables/worker/src/staged.ts",
+      'import { measureStagedExportOnce as run } from "@chase-sets/channels/client";',
+    ],
+    [
+      "bounded-contexts/channels/features/connector-client/api/staged.ts",
+      'import { measureStagedExportOnce } from "../domain/staged-export-measurement";',
+    ],
+    [
       "infrastructure/jobs/staged.ts",
       'export { recordedTcgplayerStagedImportQualification } from "@chase-sets/channels/client";',
     ],
