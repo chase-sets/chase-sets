@@ -13,6 +13,7 @@ import * as lifecycle from "../../tcgplayer-csv/domain/lifecycle";
 import * as validation from "../../tcgplayer-csv/domain/validation";
 import * as snapshotQueries from "../../tcgplayer-csv/read-model/queries";
 import * as projection from "../../tcgplayer-csv/read-model/projection";
+import * as shadowImport from "../domain/shadow-import";
 import type { createTcgplayerLiveExportSnapshotRuntime } from "../api/runtime";
 import type { persistTcgplayerExportSnapshot } from "../../tcgplayer-csv/api/runtime";
 import type { evaluateSnapshotAge } from "../../reconciliation/domain/snapshot-age";
@@ -29,6 +30,7 @@ export function consumerMutant(anchor: string, replacement: string): typeof crea
       "@chase-sets/event-core-postgres": postgres,
       "../../tcgplayer-csv/api/runtime": tcgplayerCsvRuntime,
       "../../tcgplayer-csv/domain/derived-snapshot": derivedSnapshot,
+      "../domain/shadow-import": shadowImport,
     },
   ).createTcgplayerLiveExportSnapshotRuntime;
 }

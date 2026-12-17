@@ -361,6 +361,7 @@ export function promotionReferenceFieldKey(
     case "lorcana-sealed-product":
     case "one-piece-card-print":
     case "one-piece-sealed-product":
+    case "yugioh-card-print":
     case "yugioh-sealed-product":
       return "set";
     default:

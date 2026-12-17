@@ -48,6 +48,7 @@ type StoredBatch = Readonly<{
   committed_count: number;
   created_at: string;
   updated_at: string;
+  connector_shadow?: Readonly<{ captured_at: string; superseded: boolean }> | null;
 }>;
 
 type StoredRow = Readonly<{
@@ -77,6 +78,7 @@ type StoredRow = Readonly<{
   listing_quantity_cap: number | null;
   row_note: string | null;
   validation_errors: readonly string[];
+  held_reason?: "tcgplayer_listing_review" | null;
   committed_inventory_item_id: string | null;
   committed_listing_id: string | null;
   committed_at: string | null;
@@ -191,6 +193,8 @@ class ImportBatchDb implements PgQueryable {
   public readonly items = new Map<string, StoredInventoryItem>();
   public accountSkuMappings: StoredAccountSkuMapping[] = [];
   public channelSkuLinks: Array<Record<string, unknown> & { account_id: string; sku_id: string }> = [];
+  /** Batches with a connector-shadow marker, as the commit guard reads them. */
+  public shadowMarkers = new Set<string>();
   private resolveWrites = 0;
 
   public async query<Row = Record<string, unknown>>(
@@ -198,6 +202,10 @@ class ImportBatchDb implements PgQueryable {
     values: readonly unknown[] = [],
   ): Promise<PgQueryResult<Row>> {
     this.queries.push({ sql, values });
+
+    if (sql.includes("FROM inventory_import_connector_shadows WHERE batch_id = $1 FOR SHARE")) {
+      return this.result(this.shadowMarkers.has(String(values[0])) ? [{ "?column?": 1 } as Row] : []);
+    }
 
     if (sql.includes("inventory_channel_sku_fences")) {
       return this.result([]);
@@ -362,6 +370,7 @@ class ImportBatchDb implements PgQueryable {
           listing_quantity_cap: typeof values[21] === "number" ? values[21] : null,
           row_note: typeof values[22] === "string" ? values[22] : null,
           validation_errors: JSON.parse(String(values[23])) as string[],
+          held_reason: (values[24] ?? null) as StoredRow["held_reason"],
           committed_inventory_item_id: null,
           committed_listing_id: null,
           committed_at: null,
@@ -663,6 +672,7 @@ function runtime(
           listing_quantity_cap: row.listingQuantityCap,
           row_note: row.rowNote,
           validation_errors: row.validationErrors,
+          held_reason: row.heldReason,
           committed_inventory_item_id: null,
           committed_listing_id: null,
           committed_at: null,
@@ -2390,6 +2400,14 @@ describe("inventory import batch runtime", () => {
       "We're still matching this TCGplayer listing to the catalog. Check the import again in a few minutes.",
     );
     expect(batch.rows[1]).toMatchObject({ resolution_status: "unresolved", catalog_item_id: null });
+    // The hold is a closed code a screen can count, decided with it; matched rows and other accounts' links carry none.
+    expect((await services.getBatch(batch.batch_id, "acc_1"))!.rows.map((row) => row.held_reason)).toEqual([
+      null,
+      "tcgplayer_listing_review",
+      "tcgplayer_listing_review",
+      null,
+      "tcgplayer_listing_review",
+    ]);
     for (const row of batch.rows) {
       expect(row.validation_errors?.join(" ") ?? "").not.toMatch(/choose-|matching'|needs-you|not-in-catalog|cat_/);
     }
@@ -2746,8 +2764,22 @@ describe("inventory import batch runtime", () => {
     expect(commitPrune?.values).toEqual(["2026-05-01T00:00:00.000Z", 17, "commit", null]);
     expect(result).toMatchObject({
       commitJobsHeld: false,
+      connectorShadows: 0,
       handoffs: { complete: true, since: "2026-04-30T00:00:00.000Z" },
     });
+    // Superseded connector shadows that finished validating after their connection's last export.
+    const shadowCleanup = calls.find((call) => call.sql.includes("FROM inventory_import_connector_shadows AS shadow"));
+    expect(shadowCleanup?.sql).toContain("shadow.superseded_at IS NOT NULL");
+    expect(shadowCleanup?.sql).toContain("INSERT INTO inventory_import_source_cleanup");
+    expect(shadowCleanup?.values).toEqual([null, null, 17]);
+    // Both cleanups lock staged inputs first, in one order and skipping held ones, before the shared audit key.
+    const inputLock =
+      /ORDER BY input\.created_at ASC, input\.input_id ASC\s+(?:LIMIT \$\d+\s+)?FOR UPDATE OF input SKIP LOCKED/;
+    const expiry = calls.find((call) => call.sql.includes("'precommit-resume-window-expired'"));
+    expect(expiry?.sql).toMatch(inputLock);
+    expect(shadowCleanup?.sql).toMatch(inputLock);
+    for (const cleanup of [expiry!.sql, shadowCleanup!.sql])
+      expect(cleanup.search(inputLock)).toBeLessThan(cleanup.indexOf("INSERT INTO inventory_import_source_cleanup"));
   });
 });
 
@@ -3221,5 +3253,111 @@ describe("issue-7169-ac7 resolve authority", () => {
       expect((await post(attempt, body(batch))).status).toBe(200);
       expect(receipts.size).toBe(1);
     });
+  });
+});
+
+describe("connector Live export shadow batches are never applied (issue 12490 criterion 4)", () => {
+  async function shadowBatch(shadow: boolean) {
+    const db = dbWithLocations();
+    const creations: Array<Parameters<InventoryItemServices["createItem"]>[0]> = [];
+    const services = runtime(db, [], [], creations);
+    const batch = await services.createBatch(
+      {
+        accountId: "acc_1" as AccountId,
+        defaultStorageLocationId: "loc_active",
+        parsedRows: [
+          {
+            rowNumber: 1,
+            values: { catalogItemId: "cat_active", totalQuantity: "2", "option:condition": "near_mint" },
+          },
+          { rowNumber: 2, values: { catalogItemId: "cat_unknown", totalQuantity: "1" } },
+        ],
+      },
+      context,
+    );
+    if (shadow) {
+      db.batches.set(batch.batch_id, {
+        ...db.batches.get(batch.batch_id)!,
+        connector_shadow: { captured_at: "2026-12-16T12:00:00.000Z", superseded: false },
+      });
+      db.shadowMarkers.add(batch.batch_id);
+    }
+    return { db, services, creations, batchId: batch.batch_id };
+  }
+
+  it("keeps the status older releases refuse through every count refresh", async () => {
+    // Releases before the marker read the stored status first and refuse to commit or fix an expired batch. The
+    // database test proves the header insert and the round trip; unit fixtures seed batches without the header.
+    const { db, services, batchId } = await shadowBatch(false);
+    await services.commitBatch({ accountId: "acc_1" as AccountId, batchId }, context);
+    const refreshes = db.queries.filter(
+      (query) =>
+        query.sql.includes("UPDATE inventory_import_batches") &&
+        query.sql.includes("accepted_count = counts.accepted_count"),
+    );
+    expect(refreshes.length).toBeGreaterThan(0);
+    for (const refresh of refreshes)
+      expect(refresh.sql).toMatch(
+        /WHEN EXISTS \(\s*SELECT 1 FROM inventory_import_connector_shadows AS shadow_marker WHERE shadow_marker\.batch_id = batch\.batch_id\)\s*THEN 'expired'/,
+      );
+  });
+
+  it("reads its rows read-only: validation errors stay, nothing asks the seller for a fix or counts as ready", async () => {
+    const { services, batchId } = await shadowBatch(true);
+    const detail = (await services.getBatch(batchId, "acc_1"))!;
+    expect(detail).toMatchObject({ can_commit: false, commit_ready_count: 0 });
+    expect(detail.rows.map((row) => row.needs_seller)).toEqual([false, false]);
+    expect(detail.rows[1]!.validation_errors.length).toBeGreaterThan(0);
+    const person = await shadowBatch(false);
+    expect((await person.services.getBatch(person.batchId, "acc_1"))!.rows.map((row) => row.needs_seller)).toEqual([
+      false,
+      true,
+    ]);
+  });
+
+  it("refuses inside the row's commit when the marker appears after the batch was read", async () => {
+    const { db, services, creations, batchId } = await shadowBatch(false);
+    db.shadowMarkers.add(batchId);
+    await expect(services.commitBatch({ accountId: "acc_1" as AccountId, batchId }, context)).rejects.toThrow(
+      "checked automatically from your TCGplayer listings",
+    );
+    expect(creations).toEqual([]);
+    expect(db.rows.filter((row) => row.status === "committed")).toEqual([]);
+  });
+
+  it("reads as not committable and refuses every commit and row fix before any write", async () => {
+    const { db, services, creations, batchId } = await shadowBatch(true);
+    const detail = (await services.getBatch(batchId, "acc_1"))!;
+    expect(detail).toMatchObject({ can_commit: false, connector_shadow: { superseded: false } });
+    const refusal = "checked automatically from your TCGplayer listings";
+    const before = db.queries.length;
+    await expect(services.commitBatch({ accountId: "acc_1" as AccountId, batchId }, context)).rejects.toThrow(refusal);
+    await expect(services.enqueueCommitBatchJob({ accountId: "acc_1" as AccountId, batchId }, context)).rejects.toThrow(
+      refusal,
+    );
+    const held = detail.rows[1]!;
+    await expect(
+      services.resolveRow(
+        {
+          accountId: "acc_1" as AccountId,
+          batchId,
+          rowId: held.row_id,
+          ...rowFacts(detail, held.row_id),
+          catalogItemId: "cat_active",
+          storageLocationId: "loc_active",
+          selectedOptions: [{ dimensionId: "condition", optionId: "near_mint" }],
+        },
+        context,
+      ),
+    ).rejects.toThrow(refusal);
+    expect(db.queries.slice(before).every(({ sql }) => /^\s*SELECT\b/.test(sql))).toBe(true);
+    expect(creations).toEqual([]);
+  });
+
+  it("leaves a batch a person started committable", async () => {
+    const { services, creations, batchId } = await shadowBatch(false);
+    expect(await services.getBatch(batchId, "acc_1")).toMatchObject({ can_commit: true });
+    await services.commitBatch({ accountId: "acc_1" as AccountId, batchId }, context);
+    expect(creations).toHaveLength(1);
   });
 });

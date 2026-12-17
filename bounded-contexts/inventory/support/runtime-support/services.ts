@@ -27,6 +27,8 @@ import {
 import type { RecordExternalChannelSale } from "../../features/channel-sales/api/contracts";
 import {
   createInventoryImportBatchRuntime,
+  type InventoryConnectorLiveSnapshot,
+  type InventoryConnectorShadowReceipt,
   type InventoryDraftListingDelivery,
 } from "../../features/import-batches/api/runtime";
 import { createInventoryItemRuntime } from "../../features/inventory-items/api/runtime";
@@ -125,6 +127,24 @@ export function createInventoryChannelSkuReadPort(getInventoryServices: () => un
       links().claimProductReadWork(input),
     record: (input: Parameters<InventoryChannelSkuLinkServices["recordEnrichment"]>[0]) =>
       links().recordEnrichment(input),
+  };
+}
+
+/**
+ * Channels hands each admitted TCGplayer Live export here, bound lazily to the mounted Inventory
+ * services; Inventory checks it as an import batch that is never applied.
+ */
+export function createInventoryConnectorShadowImportPort(getInventoryServices: () => unknown) {
+  return (input: InventoryConnectorLiveSnapshot): Promise<InventoryConnectorShadowReceipt> => {
+    const services = getInventoryServices();
+    const importBatches =
+      services && typeof services === "object" && "importBatches" in services ? services.importBatches : undefined;
+    if (importBatches && typeof importBatches === "object" && "ingestConnectorLiveSnapshot" in importBatches) {
+      const ingest = importBatches.ingestConnectorLiveSnapshot;
+      if (typeof ingest === "function")
+        return (ingest as InventoryServices["importBatches"]["ingestConnectorLiveSnapshot"])(input);
+    }
+    return Promise.reject(new Error("Inventory import batches are unavailable."));
   };
 }
 

@@ -1007,8 +1007,9 @@ export type InventoryServices = Existing & { syntheticNew: Existing["holds"] };`
     // The Corten marketplace's header search reads its recent searches with localStorage.getItem (unrelated).
     // The unused Pricing request SKU gateway accounted for one retained reader before its removal.
     // Both platform hosts bind Fulfillment's account-scoped sale location reader.
+    // Inventory's connector Live export shadow reads one account-scoped storage location (retained reader).
     expect([partition.callers.length, retained.length, partition.callers.length - retained.length]).toEqual([
-      136, 117, 19,
+      137, 118, 19,
     ]);
     expect(built.diagnostics).toEqual(result.diagnostics);
     expect(built.scanned).toEqual(result.scanned);

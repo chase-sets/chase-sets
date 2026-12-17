@@ -3,6 +3,7 @@ import { durableJobWorkUnitSchemaSql } from "@chase-sets/platform-runtime/durabl
 import type { BcSchemaMigration } from "@chase-sets/bounded-context-module";
 import { contractInventoryImportSources } from "../api/source-migration";
 import { inventoryDraftListingOutboxSchemaSql } from "../api/draft-listing-delivery";
+import { connectorShadowIndex, connectorShadowIndexMigration, connectorShadowTable } from "./connector-shadows";
 
 export const inventoryImportSnapshotSchemaSql = `
 ALTER TABLE inventory_import_batch_job_inputs
@@ -102,6 +103,7 @@ CREATE TABLE IF NOT EXISTS inventory_import_batch_rows (
   listing_quantity_cap integer NULL,
   row_note text NULL,
   validation_errors jsonb NOT NULL DEFAULT '[]'::jsonb,
+  held_reason text NULL,
   committed_inventory_item_id text NULL,
   committed_listing_id text NULL,
   committed_at timestamptz NULL,
@@ -189,6 +191,7 @@ ALTER TABLE inventory_import_batch_rows
   ADD COLUMN IF NOT EXISTS listing_quantity_cap integer NULL,
   ADD COLUMN IF NOT EXISTS row_note text NULL,
   ADD COLUMN IF NOT EXISTS validation_errors jsonb NOT NULL DEFAULT '[]'::jsonb,
+  ADD COLUMN IF NOT EXISTS held_reason text NULL,
   ADD COLUMN IF NOT EXISTS committed_inventory_item_id text NULL,
   ADD COLUMN IF NOT EXISTS committed_listing_id text NULL,
   ADD COLUMN IF NOT EXISTS committed_at timestamptz NULL,
@@ -210,9 +213,22 @@ ${durableJobWorkUnitSchemaSql({
 })}
 
 ${inventoryDraftListingOutboxSchemaSql}
+
+${connectorShadowTable};
+${connectorShadowIndex};
 `;
 
 export const inventoryImportBatchSchemaMigrations: readonly BcSchemaMigration[] = [
+  {
+    migrationId: "20261217_inventory_import_row_held_reason",
+    description: "Record why an import row waits on the seller's TCGplayer listing review, as a closed code.",
+    statements: [`ALTER TABLE inventory_import_batch_rows ADD COLUMN IF NOT EXISTS held_reason text NULL`],
+  },
+  {
+    migrationId: "20261216_inventory_import_connector_shadows",
+    description: "Mark import batches Inventory builds from a connector's Live export, which are never applied.",
+    statements: [connectorShadowTable, connectorShadowIndexMigration],
+  },
   {
     migrationId: "20261215_inventory_switch_shadow",
     description: "Stage seller ledger revisions separately from managed stock and committed imports.",

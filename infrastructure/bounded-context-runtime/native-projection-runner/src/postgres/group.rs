@@ -142,7 +142,7 @@ async fn step<P: Projection>(
     token: i64,
 ) -> (Result<(MemberPass, Session), Error>, bool) {
     let mut target = match Target::new(session, active, projection).await {
-        Ok(t) => t,
+        Ok(t) => t.with_source(source),
         Err(e) => return (Err(e), true),
     };
     let r = pass(source, &mut target, owner, token, active).await;

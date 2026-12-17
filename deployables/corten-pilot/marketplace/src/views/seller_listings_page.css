@@ -448,8 +448,13 @@
 .bar output:empty {
   display: none;
 }
-/* With the script, the bar shows once a listing is checked; without it, it is always there. */
+/* The rows refresh independently of the form. An empty page has no bulk actions. */
+.bulk > [data-empty] + .bar,
 .bulk[data-picked="0"] .bar {
+  display: none;
+}
+/* Native checkbox state also handles selection and reset without JavaScript. */
+.bulk:not(:has(.pick :checked)) .bar {
   display: none;
 }
 .bulk:has(:focus-visible:not(.bar *)) .bar {
@@ -491,6 +496,11 @@
   }
   .section {
     gap: var(--space-2);
+  }
+  .bulk [data-empty] .card {
+    gap: var(--space-1);
+    padding: var(--space-2) var(--space-3);
+    scroll-margin-block-end: calc(var(--shell-bottom-nav-height) + env(safe-area-inset-bottom, 0px));
   }
   .search-form {
     padding: var(--space-2);

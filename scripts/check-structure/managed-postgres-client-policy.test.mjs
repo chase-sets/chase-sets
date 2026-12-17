@@ -1060,6 +1060,51 @@ describe("managed Postgres Rust client recognition", () => {
     },
   );
 
+  const photoWriterDir = "bounded-contexts/discovery/support/market-support/listing-photo-runner";
+  function photoWriterFiles() {
+    const files = writerFiles();
+    for (const target of [
+      "Cargo.toml",
+      "examples/listing_photo_runner_parity.rs",
+      "src/lib.rs",
+      "src/postgres.rs",
+      "src/tests.rs",
+    ]) {
+      const path = posix.join(photoWriterDir, target);
+      files[path] = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
+    }
+    return files;
+  }
+  it("binds the complete listing photo writer but not a sibling consumer of its session", () => {
+    const files = photoWriterFiles();
+    const report = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(report)).toEqual([]);
+    expect(member(report, photoWriterDir + "/Cargo.toml")?.class).toBe("rust-bound-writer-manifest");
+    for (const path of ["src/postgres.rs", "examples/listing_photo_runner_parity.rs"])
+      expect(member(report, photoWriterDir + "/" + path)?.class).toBe("rust-validated-seam-writer");
+    const sibling = photoWriterDir + "/examples/unbound.rs";
+    const bad = scanNativeFixture({
+      ...files,
+      [sibling]: "use chase_sets_discovery_listing_photo_runner::postgres::run_once;",
+    });
+    expectUnrecognizedRust(bad, sibling);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+  });
+  it.each([
+    ["src/postgres.rs", "ON CONFLICT (event_id) DO NOTHING", "ON CONFLICT (event_id) DO UPDATE SET notified = true"],
+    ["src/lib.rs", "pub const WINDOW_MS: i64 = 5 * 60_000;", "pub const WINDOW_MS: i64 = 60 * 60_000;"],
+    ["src/postgres.rs", "if !applied {", "if false && !applied {"],
+  ])("refuses the unchanged listing photo writer manifest after changing %s: %s", (target, before, after) => {
+    const files = photoWriterFiles();
+    const path = posix.join(photoWriterDir, target);
+    expect(files[path]).toContain(before);
+    files[path] = files[path].replace(before, after);
+    const bad = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+    for (const path of ["Cargo.toml", "src/postgres.rs", "examples/listing_photo_runner_parity.rs"])
+      expectUnrecognizedRust(bad, photoWriterDir + "/" + path);
+  });
+
   const affectedLineWriterDir =
     "bounded-contexts/platform-operations/features/support-requests/integrations/source/affected-line-amount-runner";
   function affectedLineWriterFiles() {

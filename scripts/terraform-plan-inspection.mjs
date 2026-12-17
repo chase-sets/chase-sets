@@ -571,8 +571,8 @@ function assertKubeconfigRefresh(plan, drift, output) {
   if (!isDeepStrictEqual(cluster.change.before, after) || !isDeepStrictEqual(cluster.change.after, after)) {
     refuse("no-op snapshot");
   }
-  const { kube_config: prior, ...oldCluster } = before;
-  const { kube_config: current, ...newCluster } = after;
+  const { kube_config: prior, updated_at: priorUpdatedAt, ...oldCluster } = before;
+  const { kube_config: current, updated_at: currentUpdatedAt, ...newCluster } = after;
   if (!isDeepStrictEqual(oldCluster, newCluster)) {
     refuse(`other cluster fields (${clusterDriftFields(oldCluster, newCluster)})`);
   }
