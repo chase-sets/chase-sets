@@ -14,6 +14,7 @@ use platform::{
     glyphs,
     ink_foil::{AmountBreakdown, AmountLine},
     numeric_value::MoneyDisplay,
+    surface::{Elevation, Surface},
     ui::{
         icon::Icon as KitIcon,
         motion::{Effect, Motion},
@@ -543,7 +544,11 @@ fn SegmentIcon(role: Role) -> impl Render {
 #[component(css = HomePage)]
 fn Roster<'a>(t: HomeMsg, screen: &'a Screen) -> impl Render {
     html! {
-        <section class={Section} data-section="game_roster" aria-labelledby="game-roster">
+        <section
+            class={(Section, Surface { elevation: Elevation::Editorial })}
+            data-section="game_roster"
+            aria-labelledby="game-roster"
+        >
             <div class={SectionHead}>
                 <h2 class={SectionTitle} id="game-roster">{t.home_game_roster_title()}</h2>
                 <p class={Muted}>{t.home_game_roster_description()}</p>
@@ -569,7 +574,12 @@ fn Roster<'a>(t: HomeMsg, screen: &'a Screen) -> impl Render {
 fn OpenOffers(t: HomeMsg) -> impl Render {
     let steps = [t.home_open_offers_step_post(), t.home_open_offers_step_accept(), t.home_open_offers_step_checkout()];
     html! {
-        <section class={Section} id="open-offers" data-section="open_offers" aria-labelledby="open-offers-title">
+        <section
+            class={(Section, Surface { elevation: Elevation::Process })}
+            id="open-offers"
+            data-section="open_offers"
+            aria-labelledby="open-offers-title"
+        >
             <div class={SectionHead}>
                 <h2 class={SectionTitle} id="open-offers-title">{t.home_open_offers_title()}</h2>
             </div>
@@ -602,7 +612,11 @@ fn OpenOffers(t: HomeMsg) -> impl Render {
 #[component(css = HomePage)]
 fn Fees<'a>(t: HomeMsg, screen: &'a Screen) -> impl Render {
     html! {
-        <section class={Section} data-section="fee_comparison" aria-labelledby="fee-comparison">
+        <section
+            class={(Section, Surface { elevation: Elevation::Outlined })}
+            data-section="fee_comparison"
+            aria-labelledby="fee-comparison"
+        >
             <div class={SectionHead}>
                 <h2 class={SectionTitle} id="fee-comparison">{t.home_seller_economics_comparison_title()}</h2>
             </div>
@@ -660,7 +674,11 @@ fn Fees<'a>(t: HomeMsg, screen: &'a Screen) -> impl Render {
 #[component(css = HomePage)]
 fn Founders<'a>(t: HomeMsg, screen: &'a Screen) -> impl Render {
     html! {
-        <section class={Section} data-section="founders_offer" aria-labelledby="founders-offer">
+        <section
+            class={(Section, Surface { elevation: Elevation::Editorial })}
+            data-section="founders_offer"
+            aria-labelledby="founders-offer"
+        >
             <div class={SectionHead}>
                 <h2 class={SectionTitle} id="founders-offer">{t.home_founders_offer_title()}</h2>
                 <p class={Muted}>{t.home_founders_offer_description()}</p>
@@ -690,7 +708,7 @@ fn FinalCta<'a>(t: HomeMsg, screen: &'a Screen) -> impl Render {
         })
         .to_string();
     html! {
-        <section class={Section} data-section="final_cta">
+        <section class={(Section, Surface { elevation: Elevation::Spotlight })} data-section="final_cta">
             <div class={TwoColumns}>
                 <div class={Pitch}>
                     <h2 class={SectionTitle}>{t.home_final_cta_title()}</h2>
@@ -731,7 +749,7 @@ fn FinalCta<'a>(t: HomeMsg, screen: &'a Screen) -> impl Render {
 fn Faq<'a>(t: HomeMsg, screen: &'a Screen) -> impl Render {
     let entries = crate::home::faq(t, &screen.preview);
     html! {
-        <section class={Section} data-section="faq" aria-labelledby="landing-faq">
+        <section class={(Section, Surface { elevation: Elevation::Flush })} data-section="faq" aria-labelledby="landing-faq">
             <div class={SectionHead}>
                 <h2 class={SectionTitle} id="landing-faq">{t.faq_title()}</h2>
                 <p class={Muted}>{t.faq_description()}</p>
