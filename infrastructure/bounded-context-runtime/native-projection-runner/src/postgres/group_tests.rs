@@ -1,4 +1,4 @@
-use super::{MemberPass, halted, valid};
+use super::{MemberPass, deferred, halted, valid};
 use crate::{Cascades, Replay};
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::time::Duration;
@@ -44,7 +44,10 @@ fn members_share_one_group_with_their_own_checkpoints() {
     assert!(!valid(&[], &[]));
     assert!(!valid(&[ORDERING, PAYMENTS], &[72, 71]), "manifest order");
     assert!(!valid(&[ORDERING, PAYMENTS], &[71]), "one order each");
-    assert!(!valid(&[ORDERING, ORDERING], &[71, 72]), "one checkpoint each");
+    assert!(
+        !valid(&[ORDERING, ORDERING], &[71, 72]),
+        "one checkpoint each"
+    );
     let other_lease = Replay {
         projection: "other",
         checkpoint: "other:payments:v1",
@@ -57,12 +60,18 @@ fn members_share_one_group_with_their_own_checkpoints() {
         revision: 2,
         ..PAYMENTS
     };
-    assert!(!valid(&[ORDERING, other_revision], &[71, 72]), "one revision");
+    assert!(
+        !valid(&[ORDERING, other_revision], &[71, 72]),
+        "one revision"
+    );
     let other_deadline = Replay {
         pass_timeout: Duration::from_secs(41),
         ..PAYMENTS
     };
-    assert!(!valid(&[ORDERING, other_deadline], &[71, 72]), "one deadline");
+    assert!(
+        !valid(&[ORDERING, other_deadline], &[71, 72]),
+        "one deadline"
+    );
     let invalid = Replay {
         checkpoint: "items:payments:v2",
         ..PAYMENTS
@@ -80,4 +89,16 @@ fn a_blocked_order_stops_only_later_orders() {
     assert!(!halted(&orders, &[passed(0), passed(2)], 2));
     assert!(halted(&orders, &[passed(0), passed(2), passed(0)], 3));
     assert!(!halted(&orders, &[passed(0), passed(0), passed(0)], 3));
+}
+
+#[test]
+fn a_spent_budget_defers_the_remaining_members() {
+    let s = Duration::from_secs;
+    let timeout = s(40);
+    assert!(!deferred(s(5), s(5), timeout));
+    // Half the deadline is spent.
+    assert!(deferred(s(20), s(1), timeout));
+    // Another member as long as the longest so far would not fit.
+    assert!(deferred(s(15), s(13), timeout));
+    assert!(!deferred(s(15), s(12), timeout));
 }

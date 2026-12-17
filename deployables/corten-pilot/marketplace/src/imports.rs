@@ -367,7 +367,7 @@ fn draw(req: &Req, viewer: &Viewer, screen: &ImportsScreen, reads_again: bool, s
             <ReadAgain after={std::time::Duration::from_secs(2)} />
         }
     };
-    let view = html! { <views::ImportsPage t={t} p={req.t()} m={req.t()} screen={screen} /> };
+    let view = html! { <views::ImportsPage req={req} t={t} p={req.t()} m={req.t()} screen={screen} /> };
     let page = html! {
         <Layout req={req} viewer={Some(viewer)} title={t.route_inventory_import_marketplace()} head={head}>
             {view}

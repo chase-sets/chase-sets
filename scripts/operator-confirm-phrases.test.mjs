@@ -31,20 +31,13 @@ describe("operator confirm phrases", () => {
     expect(workflow).toContain(`inputs.confirm != '${CHECKOUT_ORDER_READINESS_TRACE_CONFIRM}'`);
   });
 
-  it("keeps both staging reset modes aligned with their exact confirm phrases", () => {
+  it("keeps the staging reset behind one exact confirmation on main", () => {
     const workflow = readRepoFile(".github/workflows/platform-staging-reset.yml");
-    const modeConfirmPhrases = new Map([
-      ["full-reset", "reset staging"],
-      ["resume-recreate", "resume staging recreate"],
-    ]);
-
-    expect(workflow).toContain("RESET_MODE: ${{ inputs.mode }}");
+    expect(workflow).not.toContain("inputs.mode");
     expect(workflow).toContain("RESET_CONFIRM: ${{ inputs.confirm }}");
-    for (const [mode, confirmPhrase] of modeConfirmPhrases) {
-      expect(workflow).toContain(`${mode})`);
-      expect(workflow).toContain(`if [ "$RESET_CONFIRM" != "${confirmPhrase}" ]; then`);
-      expect(workflow).toContain(`Confirmation input must exactly equal '${confirmPhrase}'.`);
-      expect(countOccurrences(workflow, confirmPhrase)).toBe(3);
-    }
+    expect(workflow).toContain('if [ "$GITHUB_REF" != "refs/heads/main" ]; then');
+    expect(workflow).toContain('if [ "$RESET_CONFIRM" != "reset staging" ]; then');
+    expect(workflow).toContain("Confirmation input must exactly equal 'reset staging'.");
+    expect(countOccurrences(workflow, "reset staging")).toBe(3);
   });
 });

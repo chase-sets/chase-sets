@@ -92,7 +92,7 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
       {
         name: "upgrades legacy published Display Templates through the not-empty Catalog reconciliation path",
         referenceDurationMs: 32273,
-        identity: "fbdf7c6c33801817",
+        identity: "7882457baf190a3b",
       },
       {
         name: "proves the reviewed projection guard fails at User, then resumes a full retained Identity seed",
@@ -365,7 +365,7 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
       {
         name: "rebuilds lost Catalog Item projections from retained streams without appending item events",
         referenceDurationMs: 21267,
-        identity: "f7c024ac13659525",
+        identity: "d13e8aaa5d473b16",
       },
       {
         name: "NC-4 ignores populated containers when required aggregates have zero events",

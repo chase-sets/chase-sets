@@ -114,7 +114,6 @@
       "route": {
         "routeId": "catalog-items",
         "routePath": "catalog-items",
-        "fileExport": "./routes/admin/catalog-items",
         "routeType": "route",
         "sourceContext": "catalog",
         "section": "catalog"
@@ -138,7 +137,6 @@
       "route": {
         "routeId": "catalog-items-detail",
         "routePath": "catalog-items/:id",
-        "fileExport": "./routes/admin/catalog-items-detail",
         "routeType": "route",
         "sourceContext": "catalog",
         "section": "catalog"
@@ -306,10 +304,7 @@
       },
       "proof": {
         "authoritativeResponse": "Catalog Item command routes respond from the command handler's evolved aggregate state via commandSnapshotResponse. Bulk preview routes respond from the computed preview result, and bulk confirm routes respond from the authoring job enqueue snapshot. Tests prove stale item detail reads are not consulted after command snapshots and preview/confirm responses carry the snapshot needed for operator UI.",
-        "tests": [
-          "bounded-contexts/catalog/tests/catalog-item-mutation-consistency.test.ts",
-          "bounded-contexts/catalog/tests/catalog-admin-post-write-default-safe-contract.test.ts"
-        ]
+        "tests": ["bounded-contexts/catalog/tests/catalog-item-mutation-consistency.test.ts"]
       }
     }
   ]

@@ -27,6 +27,22 @@ runs:
         cache: ${{ inputs.cache-pnpm == 'true' && 'pnpm' || '' }}
         package-manager-cache: ${{ inputs.cache-pnpm == 'true' }}
 
+    # Change Scope normally needs only Node. Its workflow comparison also needs
+    # the locked YAML parser, which a restored pnpm store alone does not link.
+    - name: Prepare workflow comparison
+      if: github.job == 'change-scope' && inputs.install != 'true'
+      shell: bash
+      env:
+        QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
+      run: |
+        set -euo pipefail
+        # A squash queue tip may have one parent but cover multiple entries.
+        if git diff --quiet --no-renames "${QUEUE_BASE:-HEAD^1}...HEAD" -- .github/workflows/platform-pr.yml; then
+          exit 0
+        fi
+        pnpm --filter chase-sets install --frozen-lockfile --ignore-scripts
+        node -e "require('yaml')"
+
     - name: Install dependencies
       if: inputs.install == 'true'
       shell: bash

@@ -33,7 +33,7 @@ on:
         required: true
         type: string
       confirm:
-        description: Type "apply doks foundation" to confirm creating or updating DOKS infrastructure.
+        description: Type "apply doks foundation" to apply, or "plan staging preview" to inspect only with preview_pool_only enabled.
         required: true
         type: string
 
@@ -60,15 +60,12 @@ jobs:
       PLATFORM_IMAGE_REF: registry.digitalocean.com/chase-sets/chase-sets-platform:${{ inputs.image_tag }}
     steps:
       - name: Confirm DOKS foundation apply
+        id: confirm
         env:
           CONFIRM: ${{ inputs.confirm }}
           PREVIEW_POOL_ONLY: ${{ inputs.preview_pool_only == true && 'true' || 'false' }}
         run: |
           set -euo pipefail
-          if [ "$CONFIRM" != "apply doks foundation" ]; then
-            echo "Confirmation input must exactly equal 'apply doks foundation'." >&2
-            exit 1
-          fi
           if [[ "$PREVIEW_POOL_ONLY" == true &&
                 ( "$GITHUB_REF" != refs/heads/main ||
                   "$TF_VAR_environment" != staging ||
@@ -76,6 +73,15 @@ jobs:
             echo "Preview-pool-only repair requires main, staging, and no Kubernetes version change." >&2
             exit 1
           fi
+          if [[ "$PREVIEW_POOL_ONLY" == true && "$CONFIRM" == "plan staging preview" ]]; then
+            echo "Plan only: no Terraform apply or cluster proof will run." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [ "$CONFIRM" != "apply doks foundation" ]; then
+            echo "Confirmation input must exactly equal 'apply doks foundation'." >&2
+            exit 1
+          fi
+          echo "apply=true" >> "$GITHUB_OUTPUT"
 
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         env:
@@ -281,6 +287,7 @@ jobs:
           node "$GITHUB_WORKSPACE/scripts/terraform-plan-inspection.mjs" assert-no-destructive-changes tfplan --environment="${TF_VAR_environment}"
 
       - name: Terraform apply DOKS
+        if: steps.confirm.outputs.apply == 'true'
         env:
           TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
@@ -290,6 +297,7 @@ jobs:
         run: terraform apply -auto-approve tfplan
 
       - name: Verify DOKS cluster and nodes
+        if: steps.confirm.outputs.apply == 'true'
         env:
           TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}

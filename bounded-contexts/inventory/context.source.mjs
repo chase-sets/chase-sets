@@ -78,7 +78,6 @@ export const contextManifest = {
   publicExports: [
     ".",
     "./context",
-    "./routes/*",
     "./seed-support/*",
     "./server",
     "./web",
@@ -785,11 +784,7 @@ export const contextManifest = {
       owner: "inventory",
       risk: "important",
       strategy: "snapshot-return",
-      surfaces: [
-        "api-route:bounded-contexts/inventory/features/recovered-items/api/route.ts:POST /:id/actions",
-        "post-form:bounded-contexts/inventory/features/recovered-items/ui/recovered-items-page.tsx:H1abed2c1c746#1",
-        "route-action:bounded-contexts/inventory/features/recovered-items/ui/routes/recovered-items.tsx",
-      ],
+      surfaces: ["api-route:bounded-contexts/inventory/features/recovered-items/api/route.ts:POST /:id/actions"],
       visibleDestination: {
         routeId: "inventory-recovered-items",
         description:
@@ -802,7 +797,6 @@ export const contextManifest = {
           "bounded-contexts/inventory/features/recovered-items/api/runtime.test.ts",
           "bounded-contexts/inventory/features/recovered-items/api/route.test.ts",
           "bounded-contexts/inventory/features/recovered-items/domain/recovered-item.test.ts",
-          "bounded-contexts/inventory/features/recovered-items/ui/recovered-items-page.test.tsx",
         ],
       },
     },
@@ -965,7 +959,6 @@ export const contextManifest = {
         {
           routeId: "inventory-recovered-items",
           routePath: "recovered-items",
-          fileExport: "./routes/admin/recovered-items",
           routeType: "route",
           sourceContext: "inventory",
           section: "commerce",

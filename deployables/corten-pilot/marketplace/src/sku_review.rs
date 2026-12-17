@@ -11,7 +11,7 @@
 //! | Route | Answers |
 //! |---|---|
 //! | `GET /account/inventory/tcgplayer-listings` | the review, and the list `show` opens |
-//! | `POST /account/inventory/tcgplayer-listings` | the answer `intent` names, then the review |
+//! | `POST /account/inventory/tcgplayer-listings` | on success, patch the review or redirect with a notice; show refusals inline |
 use corten::{
     http::{HeaderMap, StatusCode},
     prelude::*,
@@ -20,7 +20,7 @@ use serde::Serialize;
 
 use crate::{
     api::{ChannelSkuAnswer, ChannelSkuGroup as Group, ChannelSkuItemPage, ChannelSkuReview, ChannelSkuReviews},
-    app::{MANAGE, Shared, read_failed, sign_in},
+    app::{MANAGE, Shared, read_failed, sign_in, url::SkuReview},
     auth::{Seller, Viewer},
     text::Pilot,
     views::{Layout, SkuReviewPage},
@@ -118,7 +118,7 @@ pub(crate) async fn page(
     Caller(Seller(viewer)): Caller<Seller>,
     State(config): State<Shared>,
     headers: HeaderMap,
-    Params(route): Params<crate::app::url::inventory::SkuReview>,
+    Params(route): Params<SkuReview>,
 ) -> HtmlResult {
     show(&req, &viewer, &config, &headers, route.place, None).await
 }
@@ -189,7 +189,8 @@ async fn show(
     if status == StatusCode::OK { req.screen(&screen, page) } else { req.page_with_status(status, page) }
 }
 
-/// The seller's answer, sent with the revision the page read; then the review as it is now.
+/// Send the seller's answer with the revision the page read. On success, patch the review or
+/// redirect a plain post to the review with a one-time notice.
 pub(crate) async fn act(
     req: Req,
     Caller(Seller(viewer)): Caller<Seller>,
@@ -198,18 +199,24 @@ pub(crate) async fn act(
     Form(input): Form<ReviewInput>,
 ) -> HtmlResult {
     let kept = |value: &str| Some(value.to_owned()).filter(|v| !v.is_empty());
-    // A new form answer changes which lists the page shows, so every list starts again at its top.
-    let place = if input.intent == "form" {
-        Place { show: kept(&input.show), ..Place::default() }
-    } else {
-        Place { show: kept(&input.show), needs: kept(&input.needs), slabs: kept(&input.slabs), held: kept(&input.held) }
-    };
+    let mut place =
+        Place { show: kept(&input.show), needs: kept(&input.needs), slabs: kept(&input.slabs), held: kept(&input.held) };
     let Some(answer) = answer(&input) else {
         return show(&req, &viewer, &config, &headers, place, Some(Notice::Refused)).await;
     };
     let caller = config.platform.caller(&headers, config.proto, None);
     let notice = match caller.answer_channel_sku(&answer).await {
-        Ok(()) => Notice::Saved,
+        Ok(()) => {
+            // Only a saved account-level answer changes which lists the page shows.
+            if matches!(answer, ChannelSkuAnswer::Form { .. }) {
+                place = Place { show: place.show, ..Place::default() };
+            }
+            if req.action().is_none() {
+                let t: Pilot = req.t();
+                return req.redirect_with_notice(&SkuReview { place }, t.sku_review_saved());
+            }
+            Notice::Saved
+        }
         Err(error) => match error.status() {
             Some(StatusCode::CONFLICT) if error.code() == Some("channel_sku_unseen") => Notice::Unseen,
             Some(StatusCode::CONFLICT) => Notice::Changed,

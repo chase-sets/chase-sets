@@ -32,6 +32,38 @@ import { buildPlatformHelmValues } from "./render-platform-helm-values.mjs";
 export const composeSmokePostgresUrl =
   "postgresql://postgres:postgres@chase-sets-platform-chase-sets-platform-preview-postgres:5432/chase_sets?sslmode=disable";
 export const composeSmokePostgresHost = new URL(composeSmokePostgresUrl).hostname;
+// As in a preview release, platform-bootstrap provisions each context's own
+// role and database through the superuser admin URL, and every component
+// reaches its context's database as that role. The password is a
+// compose-local placeholder, never a real secret.
+export const composeSmokePreviewAdminUrl =
+  "postgresql://postgres:postgres@chase-sets-platform-chase-sets-platform-preview-postgres:5432/postgres?sslmode=disable";
+const composeSmokeApplicationPassword = "compose-smoke-not-a-real-secret";
+
+// The context a database secret key names, as a preview release's secret
+// bundle reads it (platform-kubernetes-secret.mjs; the tests hold the two to
+// the same URLs), or null for a key that names none.
+function composeSmokeDatabaseContext(name) {
+  if (["BOOTSTRAP_PLATFORM_CONTROL_DATABASE_URL", "PLATFORM_CONTROL_DATABASE_URL"].includes(name)) return "control";
+  if (name.startsWith("PLATFORM_WORK_SIGNAL_")) return "control";
+  const match = /^(?:BOOTSTRAP_DATABASE_URL|WORKER_LISTENER_DATABASE_URL|DATABASE_URL)_([A-Z0-9_]+?)(?:_WAITER)?$/.exec(
+    name,
+  );
+  return match ? match[1].toLowerCase().replaceAll("_", "-") : null;
+}
+
+export function composeSmokeDatabaseUrl(name) {
+  const context = composeSmokeDatabaseContext(name);
+  if (!context) return composeSmokePostgresUrl;
+  const token = context.replaceAll("-", "_");
+  // The alias is spelled out, as above, for the authority guard; the tests hold it to composeSmokePostgresHost.
+  return `postgresql://cs_preview_${token}:${encodeURIComponent(composeSmokeApplicationPassword)}@chase-sets-platform-chase-sets-platform-preview-postgres:5432/chase_sets_preview_${token}?sslmode=disable`;
+}
+// Named, as the chart names a preview release's own Postgres to its pods, so
+// the worker hands its native Discovery host a verify-full form of its URLs
+// and the host trusts the CA docker-compose.pr-smoke.yml mounts for it. The
+// runtime pools resolve the same host without it.
+const previewPostgresHostEnvName = "CHASE_SETS_PREVIEW_POSTGRES_HOST";
 export const composeSmokeInternalAuthSecret = "compose-smoke-internal-auth-secret";
 export const composeSmokeAdminEmail = "compose-smoke@chasesets.test";
 export const composeSmokeAdminPassword = "compose-smoke-not-a-real-secret";
@@ -63,7 +95,6 @@ const defaultOrigins = {
 // them empty here matches proven preview behavior instead of inventing new
 // untested fallback paths.
 const emptySecretNames = new Set([
-  "PLATFORM_PREVIEW_POSTGRES_ADMIN_URL",
   "OTEL_EXPORTER_OTLP_HEADERS",
   "CATALOG_ASSET_S3_ACCESS_KEY_ID",
   "CATALOG_ASSET_S3_SECRET_ACCESS_KEY",
@@ -95,8 +126,11 @@ const placeholderSecretValues = {
 };
 
 function composeSmokeSecretValue(name) {
+  if (name === "PLATFORM_PREVIEW_POSTGRES_ADMIN_URL") {
+    return composeSmokePreviewAdminUrl;
+  }
   if (name.includes("DATABASE_URL")) {
-    return composeSmokePostgresUrl;
+    return composeSmokeDatabaseUrl(name);
   }
   if (name in placeholderSecretValues) {
     return placeholderSecretValues[name];
@@ -122,12 +156,18 @@ function valueOverridesFor(origins) {
 }
 
 export function buildComposeSmokeValues(options = {}) {
-  const values = structuredClone(options.values ?? buildPlatformHelmValues({ repoRoot: options.repoRoot }));
+  // The preview render: a preview release's worker runs the native Discovery host.
+  const values = structuredClone(
+    options.values ?? buildPlatformHelmValues({ repoRoot: options.repoRoot, deploymentEnvironment: "preview" }),
+  );
   const origins = { ...defaultOrigins, ...options.origins };
   const overrides = valueOverridesFor(origins);
 
-  for (const component of Object.values(values.components ?? {})) {
+  for (const [name, component] of Object.entries(values.components ?? {})) {
     const rendered = (component.env ?? []).map((entry) => toComposeSmokeEnvEntry(entry, overrides));
+    if (name === "platform-worker" && !rendered.some((entry) => entry.name === previewPostgresHostEnvName)) {
+      rendered.push({ name: previewPostgresHostEnvName, value: composeSmokePostgresHost });
+    }
     component.env = rendered;
   }
 

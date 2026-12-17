@@ -522,7 +522,7 @@ describe("provider Source Observation normalizer", () => {
         ...scrydexOnePieceCardFixture,
         card: {
           ...scrydexOnePieceCardFixture.card,
-          imageUrls: ["https://images.scrydex.example/op01-001/large"],
+          imageUrls: ["https://images.scrydex.example/op01-003/large"],
         },
       },
       observedAt: "2026-06-23T00:00:00.000Z",
@@ -531,7 +531,7 @@ describe("provider Source Observation normalizer", () => {
     expect(result.diagnostics).toEqual([]);
     expect(result.observation?.normalized).toMatchObject({
       kind: "one-piece-card-print",
-      imageUrls: ["https://images.scrydex.example/op01-001/large"],
+      imageUrls: ["https://images.scrydex.example/op01-003/large"],
     });
   });
 

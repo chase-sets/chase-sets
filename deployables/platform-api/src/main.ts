@@ -261,7 +261,15 @@ await runPlatformApiStartup(runtimePools, async () => {
       });
     },
   };
-  const listingPhotoStorage = createListingPhotoStorage(config.listingPhotoStorage);
+  const listingPhotoStorage = {
+    ...createListingPhotoStorage(config.listingPhotoStorage),
+    publicDelivery: {
+      baseUrl: config.listingPhotoStorage.publicBaseUrl,
+      allowLocal:
+        config.listingPhotoStorage.kind === "filesystem" &&
+        (config.deploymentEnvironment === "dev" || config.deploymentEnvironment === "local"),
+    },
+  };
   const returnIntakeEvidenceStorage = createReturnIntakeEvidenceStorage(config.listingPhotoStorage);
   const supportEvidenceAttachmentStorage = createSupportEvidenceAttachmentStorage(config.listingPhotoStorage);
   const supportEvidenceCanonicalizer = await openPlatformSupportEvidenceCanonicalizer(
@@ -334,6 +342,7 @@ await runPlatformApiStartup(runtimePools, async () => {
       checkoutObservabilityTelemetry,
       waitlistAnalyticsRecorder,
       listingPhotoStorage,
+      listingPhotoDelivery: listingPhotoStorage.publicDelivery,
       returnIntakeEvidenceStorage,
       supportEvidenceAttachmentStorage,
       supportEvidenceCanonicalizer,

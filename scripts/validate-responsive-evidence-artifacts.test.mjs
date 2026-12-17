@@ -23,17 +23,22 @@ const playwrightCli = createRequire(import.meta.url).resolve("@playwright/test/c
 // Each retry probe runs a browserless Playwright child process with one retry.
 const retryProbeTimeout = 120_000;
 
+// No registered suite is a web Playwright suite since admin-web retired, so the synthetic claim's admin tag
+// stands in for one beside a registered command suite.
+const webAndCommandGreps = [
+  "@admin-platform",
+  ...responsiveEvidenceGrepsForSuiteBatch("tcgplayer_connector_extension"),
+];
+
 afterEach(async () => Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))));
 
 describe("responsive evidence artifact validation", () => {
   it("accepts the registered mixed hosted batch and rejects unknown suite IDs", () => {
-    expect(responsiveEvidenceGrepsForSuiteBatch("catalog_admin_modeling,tcgplayer_connector_extension")).toEqual([
-      "@catalog-admin-modeling",
+    expect(responsiveEvidenceGrepsForSuiteBatch("agent_apps,tcgplayer_connector_extension")).toEqual([
+      "@agent-apps",
       "@tcgplayer-connector-extension-authority",
     ]);
-    expect(() => responsiveEvidenceGrepsForSuiteBatch("catalog_admin_modeling,unknown")).toThrow(
-      "Unknown E2E suite 'unknown'.",
-    );
+    expect(() => responsiveEvidenceGrepsForSuiteBatch("agent_apps,unknown")).toThrow("Unknown E2E suite 'unknown'.");
   });
 
   it("selects no responsive claims for a command-only batch", async () => {
@@ -55,7 +60,7 @@ describe("responsive evidence artifact validation", () => {
     const suiteBatch = "admin_platform,tcgplayer_connector_extension";
     const result = await prepareHostedResponsiveEvidenceArtifact({
       repoRoot: root,
-      selectedGreps: responsiveEvidenceGrepsForSuiteBatch(suiteBatch),
+      selectedGreps: webAndCommandGreps,
       producer: { ...successfulProducer(), suiteBatch },
       producerLogPath: await producerLog(root),
       gitIdentity: syntheticGitIdentity(),
@@ -155,7 +160,7 @@ describe("responsive evidence artifact validation", () => {
     const originalManifest = await readFile(path.join(root, runtimeManifestPath), "utf8");
     const result = await prepareHostedResponsiveEvidenceArtifact({
       repoRoot: root,
-      selectedGreps: responsiveEvidenceGrepsForSuiteBatch("admin_platform,tcgplayer_connector_extension"),
+      selectedGreps: webAndCommandGreps,
       producer: { ...successfulProducer(), suiteBatch: "admin_platform,tcgplayer_connector_extension" },
       producerLogPath: await producerLog(root),
       gitIdentity: syntheticGitIdentity(),

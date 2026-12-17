@@ -5,8 +5,18 @@ import {
   createTcgplayerStagedImportExecutor,
   stagedImportRequestId,
   tcgplayerStagedImportHoldResult,
+  tcgplayerStagedImportRunSettlement,
 } from "../domain/tcgplayer-staged-import-executor";
 import { stagedImportSendOrigin } from "../domain/staged-import-dispatch";
+import { assertConnectorRunSettlement } from "../../connector-feed/domain/run-settlement";
+import {
+  bindConnectorReadbackRun,
+  decodeConnectorReadbackRunBinding,
+  type ConnectorReadbackRunBinding,
+} from "../../tcgplayer-csv/domain/connector-readback-run";
+import { channelSyncRunEventCodec } from "../../tcgplayer-csv/domain/codec";
+import { assertChannelSyncRunSettlement, deriveClaimedOperationOutcomes } from "../../tcgplayer-csv/domain/lifecycle";
+import type { ClaimedReservationRunSettlement } from "../../outbound-sync/domain/contracts";
 import { createConnectorOperationCoordinator } from "../domain/operation-coordinator";
 import {
   decodeTcgplayerStagedImportQualification,
@@ -313,6 +323,156 @@ describe("bracketed staged import through the real coordinator", () => {
       expect(retained).not.toContain(secret);
   });
 
+  it("binds the composed run on the platform after the prior read and before initialize", async () => {
+    const f = await executorFixture(origin, provider);
+    const bindsAt: Record<string, number> = {};
+    f.settings.beforeSend.set("/admin/pricing/initializeexportcsv", () => (bindsAt.initialize = f.binds.length));
+    expect((await f.run()).outcome).toBe("ok");
+    expect(bindsAt.initialize).toBe(1);
+    expect(f.binds).toHaveLength(1);
+    const bind = f.binds[0] as { reservationId: string; stagedRun: ConnectorReadbackRunBinding };
+    expect(Object.keys(bind).sort()).toEqual(["reservationId", "stagedRun"]);
+    expect(bind.reservationId).toBe(f.claim.reservationId);
+    // The server's own decoder accepts exactly what the extension sends.
+    const decoded = decodeConnectorReadbackRunBinding(bind.stagedRun);
+    expect(decoded.members.map((member) => [member.operationId, member.csvRow !== null])).toEqual([
+      ["operation-1", true],
+      ["operation-2", false],
+    ]);
+    const settled = f.reports.filter((report) => report.includes("runSettlement")).map((report) => JSON.parse(report));
+    expect(settled[0].runSettlement.runId).toBe(`tcgplayer-staged-${decoded.batchDigest}`);
+    // A restart replays neither the bind nor the bracket.
+    await f.restart();
+    expect(f.binds).toHaveLength(1);
+  });
+
+  it("settles the bound run as application-unknown with the Staged verdict under the production run law", async () => {
+    const f = await executorFixture(origin, provider);
+    f.settle.mockImplementation((unit, run, decision) => {
+      f.decisions.push(decision);
+      return tcgplayerStagedImportRunSettlement(unit, run, decision);
+    });
+    expect((await f.run()).outcome).toBe("ok");
+    expect(provider.state.log).toEqual(bracket);
+    const [report] = f.reports.filter((body) => body.includes("runSettlement")).map((body) => JSON.parse(body));
+    const { batchDigest } = (f.binds[0] as { stagedRun: { batchDigest: string } }).stagedRun;
+    expect(report.runSettlement).toEqual({
+      runId: `tcgplayer-staged-${batchDigest}`,
+      expectedRunRevision: 0,
+      fromState: "awaiting-verification",
+      toState: "application-unknown",
+      verificationSnapshotId: null,
+      verificationSnapshotGeneration: null,
+      uploadAttemptedAt: null,
+      uploadFileName: null,
+      importSummary: null,
+      stagedReadback: f.decisions[0]!.readback,
+    });
+    expect(() => assertConnectorRunSettlement(report.runSettlement)).not.toThrow();
+    // Staged is not Live: no member is reported applied or published.
+    expect(report.outcomes.map((item: { outcome: unknown }) => item.outcome)).toEqual([
+      { kind: "outcome-unknown" },
+      { kind: "outcome-unknown" },
+    ]);
+  });
+
+  it("settles a fully staged bracket through the server's bind, settlement law and event codec", async () => {
+    const f = await executorFixture(origin, provider);
+    f.settle.mockImplementation((unit, run, decision) => {
+      f.decisions.push(decision);
+      return tcgplayerStagedImportRunSettlement(unit, run, decision);
+    });
+    const claimed = (f.claims[0] as typeof f.claim).operations;
+    expect((await f.run()).outcome).toBe("ok");
+    expect(f.decisions.map((decision) => [decision.kind, decision.readback.kind])).toEqual([["staged", "applied"]]);
+    const bind = f.binds[0] as { reservationId: string; stagedRun: ConnectorReadbackRunBinding };
+    const binding = decodeConnectorReadbackRunBinding(bind.stagedRun);
+    const { run } = await bindConnectorReadbackRun({
+      connectionId: f.input.connectionId,
+      reservationId: bind.reservationId,
+      claimant: { claimantKind: "connector", claimantId: f.settings.pairingId },
+      binding,
+      operations: claimed.map((operation) => ({
+        ...operation,
+        externalListingId: binding.members.find((member) => member.operationId === operation.operationId)!
+          .externalListingId,
+        claimedUntil: "2099-01-01T00:00:00.000Z",
+      })),
+      sequence: 1,
+      boundAt: "2026-12-16T00:00:00.000Z",
+    });
+    const [report] = f.reports.filter((body) => body.includes("runSettlement")).map((body) => JSON.parse(body));
+    const settlement = { ...report.runSettlement, context: null } as ClaimedReservationRunSettlement;
+    // The Staged-applied verdict is recorded evidence; the run target stays unknown.
+    expect(settlement.stagedReadback).toMatchObject({ kind: "applied" });
+    expect(() => assertChannelSyncRunSettlement(run, settlement)).not.toThrow();
+    const settled = { ...run, state: settlement.toState, stagedReadback: settlement.stagedReadback };
+    expect(deriveClaimedOperationOutcomes(settled)).toEqual(report.outcomes);
+    const event = {
+      type: "channels.tcgplayer-sync-run.transitioned" as const,
+      data: {
+        runId: settlement.runId,
+        reservationId: bind.reservationId,
+        expectedRevision: settlement.expectedRunRevision,
+        fromState: settlement.fromState,
+        toState: settlement.toState,
+        verificationSnapshotId: settlement.verificationSnapshotId,
+        verificationSnapshotGeneration: settlement.verificationSnapshotGeneration,
+        uploadAttemptedAt: settlement.uploadAttemptedAt,
+        uploadFileName: settlement.uploadFileName,
+        importSummary: settlement.importSummary,
+        stagedReadback: settlement.stagedReadback,
+      },
+    };
+    const stored = channelSyncRunEventCodec.encode(event);
+    expect(
+      channelSyncRunEventCodec.decode(
+        JSON.parse(JSON.stringify({ eventType: stored.eventType, payload: stored.payload })),
+      ),
+    ).toEqual(event);
+    // The same verdict can never settle the run as applied.
+    expect(() => assertChannelSyncRunSettlement(run, { ...settlement, toState: "applied" })).toThrow();
+  });
+
+  it("holds a batch whose bind the platform refuses as invalid input, with nothing written", async () => {
+    const f = await executorFixture(origin, provider);
+    f.settings.bindResponse = () => Response.json({ code: "report-refused", reason: "invalid-input" }, { status: 400 });
+    await expectHeld(f, await f.run(), "invalid");
+    expect(f.binds).toHaveLength(1);
+    expect(provider.state.log).toEqual([read, read]);
+  });
+
+  it.each([
+    ["a conflict", () => Response.json({ code: "report-refused", reason: "stale-fence" }, { status: 409 })],
+    ["an unavailable platform", () => new Response(null, { status: 503 })],
+    ["a 400 that is not the transport's own refusal", () => Response.json({ code: "other" }, { status: 400 })],
+    [
+      "a lost response",
+      () => {
+        throw new TypeError("fetch failed");
+      },
+    ],
+  ])("stops outcome-unknown with nothing written after a bind answered by %s", async (_label, answer) => {
+    const f = await executorFixture(origin, provider);
+    f.settings.bindResponse = answer;
+    expect((await f.run()).outcome).toBe("unknown");
+    expect(posts()).toEqual([]);
+    expect(provider.state.log).toEqual([read, read]);
+    expect(f.reports.some((report) => report.includes("staged-"))).toBe(false);
+    const journal = await f.journal.read(f.input.connectionId);
+    expect(journal.members.map((member) => member.state)).toEqual(["outcome-unknown", "outcome-unknown"]);
+  });
+
+  it("refuses a settlement that names a run other than the bound one", async () => {
+    const f = await executorFixture(origin, provider);
+    f.settle.mockImplementation((unit, run, decision) => {
+      const result = syntheticSettle(unit, run, decision);
+      return { ...result, runSettlement: { ...result.runSettlement!, runId: "tcgplayer-staged-" + "0".repeat(64) } };
+    });
+    expect((await f.run()).outcome).toBe("unknown");
+    expect(f.reports.some((report) => report.includes("runSettlement"))).toBe(false);
+  });
+
   it("sends nothing to a loopback portal that is not the registered store stand-in", async () => {
     for (const storeStandIn of [undefined, "http://127.0.0.1:1"]) {
       const f = await executorFixture(origin, provider);
@@ -416,6 +576,30 @@ describe("bracketed staged import through the real coordinator", () => {
     ]);
     const journal = await f.journal.read(f.input.connectionId);
     expect(journal.reservations[0]!.stagedImport).toMatchObject({ state: "released", requestIndex: 0 });
+  });
+
+  it("keeps the observed row count when the final read is short of its proof", async () => {
+    const f = await executorFixture(origin, provider);
+    // Basis, prior read, three writes, then the final read.
+    f.settings.respond.set(6, () => {
+      const first = header.map((column) => provider.state.rows[0]![column]).join(",");
+      return new Response([header.join(","), first].join("\r\n"), {
+        headers: { "Content-Type": "text/csv", "X-Stand-In-Rows": "2" },
+      });
+    });
+    await f.run();
+    const verdict = {
+      kind: "outcome-unknown",
+      reason: "incomplete-readback",
+      counts: { preRows: 2, postRows: 1, members: 1 },
+    };
+    expect(f.decisions).toMatchObject([{ kind: "unknown", readback: verdict }]);
+    const settled = f.reports.filter((report) => report.includes("runSettlement"));
+    expect(settled).toHaveLength(1);
+    expect(JSON.parse(settled[0]!).runSettlement).toMatchObject({
+      toState: "application-unknown",
+      stagedReadback: verdict,
+    });
   });
 
   it.each([
@@ -602,13 +786,55 @@ describe("bracketed staged import through the real coordinator", () => {
   const replaceDispatch = (f: Fixture, dispatchOnce: Executor["dispatchOnce"]) =>
     f.ports.executors.splice(0, f.ports.executors.length, { ...f.executor, dispatchOnce });
 
-  it("keeps a run-less hold unknown when a mutation was already sent", async () => {
+  /** Swaps the dispatch and exposes the batch digest the real prepare composed, for a forged bind. */
+  const replaceDispatchWithDigest = (
+    f: Fixture,
+    dispatchOnce: (
+      digest: string,
+      ...args: Parameters<Executor["dispatchOnce"]>
+    ) => ReturnType<Executor["dispatchOnce"]>,
+  ) => {
+    let digest = "";
+    f.ports.executors.splice(0, f.ports.executors.length, {
+      ...f.executor,
+      prepare: async (unit, run) => {
+        digest = run?.batchDigest ?? "";
+        return f.executor.prepare(unit, run);
+      },
+      dispatchOnce: (...args) => dispatchOnce(digest, ...args),
+    });
+  };
+
+  it("refuses a write sent before the run is bound, before it reaches the provider", async () => {
     const f = await executorFixture(origin, provider);
     replaceDispatch(f, async (unit, _signal, _pull, staged) => {
       await staged!.send(
         stagedImportRequestId("priorRead"),
         new Request(new URL(readPath, origin), { redirect: "error" }),
       );
+      await staged!.send(
+        stagedImportRequestId("initialize"),
+        new Request(new URL("/admin/pricing/initializeexportcsv", origin), {
+          method: "POST",
+          body: "",
+          redirect: "error",
+        }),
+      );
+      return tcgplayerStagedImportHoldResult(unit, "basis-diverged");
+    });
+    expect((await f.run()).outcome).toBe("unknown");
+    expect(posts()).toEqual([]);
+    expect(f.binds).toEqual([]);
+  });
+
+  it("keeps a run-less hold unknown when a mutation was already sent", async () => {
+    const f = await executorFixture(origin, provider);
+    replaceDispatchWithDigest(f, async (digest, unit, _signal, _pull, staged) => {
+      await staged!.send(
+        stagedImportRequestId("priorRead"),
+        new Request(new URL(readPath, origin), { redirect: "error" }),
+      );
+      await staged!.bind({ batchDigest: digest, csvHeader: [], members: [] });
       await staged!.send(
         stagedImportRequestId("initialize"),
         new Request(new URL("/admin/pricing/initializeexportcsv", origin), {

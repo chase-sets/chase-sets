@@ -1039,27 +1039,38 @@ describeDb("projection operations Postgres integration", () => {
       { contextName: "source", module: sourceModule, pool: pools.source, ports: {} },
       { contextName: "target", module: createTargetModule(), pool: pools.target, ports: targetPorts },
     ]);
-    const sourceEventStore = createPostgresEventStore({ pool: pools.source });
+    // Bound only lock contention with the open lower append, not connection setup or CI scheduling.
+    const writerUrl = new URL(databaseUrls.source);
+    writerUrl.searchParams.set(
+      "options",
+      [writerUrl.searchParams.get("options"), "-c lock_timeout=250ms"].filter(Boolean).join(" "),
+    );
+    const writer = createMultiContextTestPools({ source: writerUrl.toString() });
+    const sourceEventStore = createPostgresEventStore({ pool: writer.source });
     const runner = runtime.subscriptionRunners[0];
     const context = createProjectionRunContext();
-    const lowPositionClient = await beginUncommittedSourceAppendWithSharedFence(pools.source);
-    let lowPositionClientReleased = false;
-
-    const appendHighPosition = sourceEventStore.appendToStream({
-      streamId: "source.item-high",
-      expectedVersion: "no_stream",
-      context: createEventStoreContext(),
-      events: [
-        {
-          eventType: "source.item-recorded",
-          payload: { itemId: "item-high" },
-        },
-      ],
-    });
+    let lowPositionClient: PgPoolClient | undefined;
 
     try {
-      await expect(hasSettledWithin(appendHighPosition, 250)).resolves.toBe(true);
-      await appendHighPosition;
+      const timeout = await writer.source.query<{ lock_timeout: string }>("SHOW lock_timeout");
+      expect(timeout.rows[0]?.lock_timeout).toBe("250ms");
+      lowPositionClient = await beginUncommittedSourceAppendWithSharedFence(pools.source);
+      await sourceEventStore.appendToStream({
+        streamId: "source.item-high",
+        expectedVersion: "no_stream",
+        context: createEventStoreContext(),
+        events: [
+          {
+            eventType: "source.item-recorded",
+            payload: { itemId: "item-high" },
+          },
+        ],
+      });
+      const observer = createPostgresEventStore({ pool: pools.source });
+      await expect(observer.readStream({ streamId: "source.item-high" })).resolves.toMatchObject([
+        { globalPosition: "2" },
+      ]);
+      await expect(observer.readStream({ streamId: "source.item-low" })).resolves.toEqual([]);
       const catchUp = runner.runOnce(context);
       await expect(hasSettledWithin(catchUp, 50)).resolves.toBe(false);
       await expect(loadSubscriptionCheckpoint(runner.checkpointKey)).resolves.toBeNull();
@@ -1067,7 +1078,7 @@ describeDb("projection operations Postgres integration", () => {
 
       await lowPositionClient.query("COMMIT");
       lowPositionClient.release();
-      lowPositionClientReleased = true;
+      lowPositionClient = undefined;
 
       await expect(catchUp).resolves.toMatchObject({
         processed: 2,
@@ -1079,11 +1090,11 @@ describeDb("projection operations Postgres integration", () => {
         { item_id: "item-low", seen_count: 1 },
       ]);
     } finally {
-      if (!lowPositionClientReleased) {
+      if (lowPositionClient) {
         await lowPositionClient.query("ROLLBACK").catch(() => undefined);
         lowPositionClient.release();
       }
-      await appendHighPosition.catch(() => undefined);
+      await closeMultiContextTestPools(writer);
     }
   });
 

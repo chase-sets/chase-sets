@@ -27,6 +27,17 @@ describe("component seed", () => {
         }),
       }),
     );
+    // Scrydex One Piece duplicate prevention matches on card type, so the print identity declares it.
+    expect(commands).toContainEqual(
+      expect.objectContaining({
+        streamId: `catalog.component-${catalogSeedIds.components.onePieceCardPrintIdentity}`,
+        command: expect.objectContaining({
+          type: "AddFieldRuleToComponent",
+          fieldId: "fld_card-type",
+          required: false,
+        }),
+      }),
+    );
     expect(commands).toContainEqual(
       expect.objectContaining({
         streamId: `catalog.component-${catalogSeedIds.components.onePieceCardProductResolution}`,

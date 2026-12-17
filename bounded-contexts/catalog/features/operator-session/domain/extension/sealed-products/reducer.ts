@@ -1,12 +1,18 @@
 import { z } from "zod";
 import {
   parseTcgplayerSealedProductObservationPost,
+  tcgplayerSealedProductObservationPostSchema,
   tcgplayerSealedProductObservationLimits as limits,
   type TcgplayerSealedProductDetail,
   type TcgplayerSealedProductObservationPost,
 } from "./contract";
 import { sealedProductLines, validSealedSelection, type SealedSelection } from "./collector";
-import { describeSealedShape, type SealedShapeIssue } from "./response-shape";
+import {
+  describeSealedShape,
+  sealedDetailIdentityKeys,
+  sealedShapeKind,
+  type SealedShapeIssue,
+} from "./response-shape";
 
 const object = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -65,14 +71,25 @@ export function reduceSealedProducts(
       return null;
     }
     const body = decoded.data;
-    if (
-      body.productId !== entry.productId ||
-      body.productLineId !== selection.productLineId ||
-      body.productLineName !== sealedProductLines().find((line) => line.id === selection.productLineId)?.name ||
-      body.setId !== selection.setId ||
-      body.setName !== selection.setName
-    )
+    const expected = {
+      productId: entry.productId,
+      productLineId: selection.productLineId,
+      productLineName: sealedProductLines().find((line) => line.id === selection.productLineId)?.name,
+      setId: selection.setId,
+      setName: selection.setName,
+    };
+    const mismatched = sealedDetailIdentityKeys.filter((key) => body[key] !== expected[key]);
+    if (mismatched.length) {
+      onShape?.(
+        mismatched.map((key) => ({
+          stage: "detail-identity",
+          path: key,
+          issue: "invalid_value",
+          received: sealedShapeKind(body[key]),
+        })),
+      );
       return null;
+    }
     // A missing rarity, number or card type is omitted, never guessed.
     const { rarityName, customAttributes, ...rest } = body;
     const { number, cardType, ...attributes } = customAttributes;
@@ -87,9 +104,13 @@ export function reduceSealedProducts(
       // Validate single-card detail fields too, but never post them.
       sealed: true,
     };
-    const parsed = parseTcgplayerSealedProductObservationPost({ contractVersion: 1, observedAt, products: [reduced] });
-    if (!parsed.ok) return null;
-    if (body.sealed) products.push(parsed.post.products[0]!);
+    const candidate = { contractVersion: 1, observedAt, products: [reduced] };
+    const parsed = tcgplayerSealedProductObservationPostSchema.safeParse(candidate);
+    if (!parsed.success) {
+      onShape?.(describeSealedShape("post", candidate, parsed.error));
+      return null;
+    }
+    if (body.sealed) products.push(parsed.data.products[0]!);
   }
   if (new Set(products.map((product) => product.productId)).size !== products.length) return null;
   const posts: TcgplayerSealedProductObservationPost[] = [];

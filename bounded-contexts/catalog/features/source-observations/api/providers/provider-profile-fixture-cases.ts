@@ -1252,7 +1252,7 @@ export function catalogProviderProfileFixtureCases(): readonly CatalogProviderPr
             normalizedKind: "provider-product",
             normalizedFields: {
               name: "Monkey.D.Luffy",
-              cardNumber: "OP01-001",
+              cardNumber: "OP01-003",
               productForm: "single",
               productLineName: "One Piece Card Game",
               tcg: "one-piece",
@@ -1414,11 +1414,11 @@ export function catalogProviderProfileFixtureCases(): readonly CatalogProviderPr
       {
         normal: {
           expectedObservation: {
-            externalKey: "card:op01-001",
+            externalKey: "card:op01-003",
             normalizedKind: "one-piece-card-print",
             normalizedFields: {
               name: "Monkey.D.Luffy",
-              cardNumber: "OP01-001",
+              cardNumber: "OP01-003",
               setId: "op-01",
               setName: "Romance Dawn",
               tcg: "one-piece",

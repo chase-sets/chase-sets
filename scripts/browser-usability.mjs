@@ -212,7 +212,7 @@ export function prepareProbe({ goalId, origin, preflight, evidenceDirectory, dir
   return manifest;
 }
 
-export function adjudicateProbe({ directory, evidence, evidenceDirectory }) {
+export function adjudicateProbe({ directory, evidence, evidenceDirectory, files }) {
   const manifestBytes = readFileSync(path.join(directory, "manifest.json"));
   const manifest = JSON.parse(manifestBytes);
   const runBytes = readFileSync(path.join(directory, "run.json"));
@@ -264,7 +264,7 @@ export function adjudicateProbe({ directory, evidence, evidenceDirectory }) {
       run,
       goal,
       (file) => evidenceFile(evidenceDirectory, file),
-      evidence.reachedRoutes === undefined ? [] : trackedFiles(),
+      evidence.reachedRoutes === undefined ? [] : (files ?? trackedFiles()),
     ),
     adjudicatedAt: new Date().toISOString(),
     advisory: true,

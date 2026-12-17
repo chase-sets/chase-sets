@@ -5,15 +5,13 @@ import {
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { representativePersonaIds } from "@chase-sets/catalog-seed/ids";
-import { CHASE_SETS_INTERNAL_API_ORIGIN_ENV, resolvePublicRequestOrigin } from "@chase-sets/platform-runtime/http";
+import { resolvePublicRequestOrigin } from "@chase-sets/platform-runtime/http";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AuthServices } from "../../../support/runtime-support/services";
 import { createAuthServices, startInteractiveAuth } from "../../../support/runtime-support/services";
 import contextManifest from "../../../context.json" with { type: "json" };
 import type { AuthApiEnv } from "../../../support/api-support/support";
 import { buildAuthApi } from "../../../api";
-import { loader as adminMagicLinkLoader } from "../../../routes/access-admin/sign-in-magic";
-import type { LoaderFunctionArgs } from "react-router";
 
 const secret = "cs_stg_persona_synthetic_secret";
 const verifier = createHash("sha256").update(secret).digest("hex");
@@ -399,32 +397,7 @@ describe("staging persona sign-in", () => {
           headers: requestHeaders(),
           body: JSON.stringify({ token: new URL(link).searchParams.get("token") }),
         });
-      if (destination === "admin") {
-        vi.stubEnv(CHASE_SETS_INTERNAL_API_ORIGIN_ENV, "http://platform-api.internal:8080");
-        vi.stubGlobal(
-          "fetch",
-          vi.fn<typeof globalThis.fetch>(async (_url, init) => {
-            expect(new Request(_url, init).url).toBe("http://platform-api.internal:8080/api/auth/magic-link/consume");
-            expect(JSON.parse(String(init?.body))).toEqual({ token: new URL(link).searchParams.get("token") });
-            return consume();
-          }),
-        );
-        const response = await adminMagicLinkLoader({
-          request: new Request(link),
-          params: {},
-          context: {},
-        } as LoaderFunctionArgs);
-        expect(response).toBeInstanceOf(Response);
-        const landing = response as Response;
-        expect(landing.status).toBe(302);
-        expect(landing.headers.get("Location")).toBe("/");
-        const cookies = landing.headers.getSetCookie().join(";");
-        expect(cookies).toContain("chase_sets_session=synthetic-session-token");
-        expect(cookies).toContain("Secure");
-        expect(cookies).not.toMatch(/domain=/i);
-      } else {
-        expect((await consume()).status).toBe(200);
-      }
+      expect((await consume()).status).toBe(200);
       expect(startInteractiveAuth).toHaveBeenCalledWith(
         input,
         expect.objectContaining({

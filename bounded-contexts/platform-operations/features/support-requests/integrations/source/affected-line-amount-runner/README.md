@@ -33,7 +33,13 @@ refused unless PostgreSQL infers the placeholder types the incumbent binds.
   poison the stream on both sides.
 - `updated_at` is each transaction's `now()` on both sides.
 - The 5-second statement and 40-second pass limits match the other native
-  runners; the pass limit covers both subscriptions.
+  runners; the pass limit covers both subscriptions. Once half the pass is
+  spent, or another member as long as the longest so far would not fit, the
+  remaining members wait for the next pass rather than turn the committed
+  work into a drain failure.
+- Native does not reset the group when recovery is required or the revision
+  is stale, and does not mark the revision synced on an idle settle, as the
+  incumbent's group `runOnce` does.
 
 ## Evidence boundary
 
@@ -45,7 +51,9 @@ runs the native group pass against the incumbent's group runner and compares
 rows, both checkpoints, the ledger and quarantine across pricing, removal and
 rounding, handback in both directions, numbers bound as their JavaScript text,
 a non-string currency that poisons the Payments stream, a later member's stall
-after an earlier member commits, and refused or overflowing amounts and missing
+after an earlier member commits, a later lease holder's token on the Payments
+checkpoint refusing only that member's save on both sides, and refused or
+overflowing amounts and missing
 line items that quarantine Ordering streams and halt the later
 Payments order on both sides. Ordering and Payments facts come from separate
 source schemas and roles whose positions do not overlap, so each checkpoint
@@ -63,6 +71,9 @@ cutover.
 
 ## Before cutover
 
+- Wiring must run the incumbent's group recovery and revision sync before a
+  native pass (or hand back to the incumbent when either is due), and give
+  each member a distinct source role and database.
 - Census stored line-amount and payment facts for object or array values
   where the incumbent reads strings, and for lineItems or orderIds stored
   as a string; each one would stall the native group.

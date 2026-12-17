@@ -427,6 +427,49 @@ pub struct Cart {
     pub readiness: Option<Readiness>,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuotedCart {
+    #[serde(flatten)]
+    pub cart: Cart,
+    pub delivered_quote: DeliveredQuote,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeliveredQuote {
+    pub source_revision: String,
+    pub currency: String,
+    pub destination: String,
+    pub shipping_option: String,
+    pub payment_method_category: String,
+    pub requested_balance_credit_amount: String,
+    pub current: Allocation,
+    pub alternative: Option<Allocation>,
+    pub comparison: String,
+    pub savings: QuoteFigure,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Allocation {
+    pub snapshot_id: String,
+    pub unavailable_reason: Option<String>,
+    pub items: QuoteFigure,
+    pub shipping: QuoteFigure,
+    pub tax: QuoteFigure,
+    pub fees: QuoteFigure,
+    pub delivered_total: QuoteFigure,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "state", content = "amount", rename_all = "lowercase")]
+pub enum QuoteFigure {
+    Exact(String),
+    Estimated(String),
+    Unavailable,
+}
+
 /// `CheckoutCartLine` (features/cart/ui/contracts.ts), the fields the page reads.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct CartLine {
@@ -1645,6 +1688,8 @@ const MARKETPLACE: &str = "marketplace";
 /// The cart page's calls.
 pub trait Checkout {
     async fn cart(&self) -> Result<Cart, ApiError>;
+    async fn account_cart(&self, presented: Option<&str>) -> Result<Cart, ApiError>;
+    async fn delivered_cart(&self, presented: Option<&str>) -> Result<QuotedCart, ApiError>;
     /// The guest cart `anonymous_cart` (`GET /guest/cart`), with the readiness the API computed
     /// for it. A browser without one has an empty cart, as the API answers then, so it is not asked.
     async fn guest_cart(&self, anonymous_cart: Option<&str>) -> Result<Cart, ApiError>;
@@ -1714,6 +1759,20 @@ impl Entry {
 impl Checkout for Caller<'_> {
     async fn cart(&self) -> Result<Cart, ApiError> {
         self.read(CART, CHECKOUT).await
+    }
+
+    async fn account_cart(&self, presented: Option<&str>) -> Result<Cart, ApiError> {
+        let Some(id) = presented else { return self.cart().await };
+        let req = self.request(Method::GET, CART, CHECKOUT).header(ANONYMOUS_CART_HEADER, id);
+        Ok(self.write(req).await?.0)
+    }
+
+    async fn delivered_cart(&self, presented: Option<&str>) -> Result<QuotedCart, ApiError> {
+        let mut req = self.request(Method::GET, &format!("{CART}/delivered-quote"), CHECKOUT);
+        if let Some(id) = presented {
+            req = req.header(ANONYMOUS_CART_HEADER, id);
+        }
+        Ok(self.write(req).await?.0)
     }
 
     async fn guest_cart(&self, anonymous_cart: Option<&str>) -> Result<Cart, ApiError> {
@@ -2621,6 +2680,8 @@ pub struct Relationship {
 /// A product picture's renditions (`DiscoveryProductAssetSet`).
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct AssetSet {
+    #[serde(rename = "sourcePolicy", skip_serializing)]
+    pub source_policy: Option<platform::catalog_art::SourcePolicy>,
     #[serde(default)]
     pub variants: Vec<AssetVariant>,
 }
@@ -2723,6 +2784,13 @@ pub struct MarketSummary {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Listing {
     pub listing_id: String,
+    /// Presentation only. Discovery never supplies the seller gallery.
+    #[serde(skip)]
+    pub evidence: Option<std::sync::Arc<PublicEvidence>>,
+    /// Read the certificate with its listing. Photo and certificate changes don't
+    /// advance the commercial stream version in the two public projections.
+    #[serde(skip_serializing)]
+    pub graded_card: Option<GradedCard>,
     pub account_id: String,
     pub catalog_catalog_item_id: String,
     pub product_id: String,
@@ -3296,9 +3364,11 @@ pub struct BulkCartLine {
     pub selected_options: Vec<serde_json::Value>,
 }
 
-/// A result the bulk add leaves out: why, in a sentence that names it.
+/// A reason can name just a dimension. Older previews may omit the item's identity.
 #[derive(Clone, Debug, Deserialize)]
 pub struct BulkCartSkipped {
+    pub slug: Option<String>,
+    pub title: Option<String>,
     pub message: String,
 }
 
@@ -6248,7 +6318,7 @@ impl SellerListing {
 }
 
 /// A graded card's grading (`MarketplaceGradedCardDetails`), the fields the page shows.
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct GradedCard {
     pub grading_company: String,
@@ -7888,6 +7958,26 @@ pub struct RepricingActivityRow {
     /// How many of the product's listings the spiral breaker froze.
     #[serde(default)]
     pub affected_listing_count: u64,
+    /// What sold after the listing's last price change near a shipping threshold.
+    pub shipping_threshold_sales: Option<ShippingThresholdSales>,
+}
+
+/// A listing's last price change near a shipping threshold and what sold at that price after it
+/// (`shippingThresholdSales`). Sales are observed, not attributed to the price.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShippingThresholdSales {
+    /// `snapped`, `kept` or `floor`.
+    pub decision: String,
+    pub price_amount: String,
+    pub applied_at: String,
+    /// Sales counted in the applied currency; none when the change recorded no currency.
+    pub units: Option<u64>,
+    /// The threshold a snapped price sits under; none for kept or floor.
+    pub threshold_amount: Option<String>,
+    /// The currency the price was applied in and the sales are counted in, never the listing's current
+    /// one or the policy's current rule's; none for a change recorded before it was traced.
+    pub currency_code: Option<String>,
 }
 
 /// A page of a policy's activity, the cursor of the next, and each filter's count.
@@ -11057,5 +11147,60 @@ impl ManualSyncCalls for Caller<'_> {
         let body: serde_json::Value = res.json().await.unwrap_or_default();
         let code = body["error"]["code"].as_str().map(str::to_owned);
         Err(ApiError::Status { status, message: code.clone().unwrap_or_default(), code })
+    }
+}
+
+/// Only the buyer-facing fields of MarketplaceItemListing, never seller readiness or raw uploads.
+#[derive(Debug, Deserialize)]
+pub struct PublicEvidence {
+    listing_id: String,
+    product_id: String,
+    catalog_catalog_item_id: String,
+    listing_stream_version: Option<u64>,
+    selected_options: Vec<Selected>,
+    status: String,
+    pub visible_quantity: u64,
+    pub graded_card: Option<GradedCard>,
+    pub public_gallery: Vec<GalleryImage>,
+}
+
+impl Listing {
+    /// The product read is bounded. Missing, delayed or stale rows say nothing about
+    /// the existence of photos. In particular never substitute the cheapest row.
+    pub async fn load_evidence(&mut self, caller: &Caller<'_>) {
+        self.evidence = None;
+        if self.status != "active"
+            || self.listing_stream_version.unwrap_or(0) == 0
+            || self.listing_id.is_empty()
+            || self.catalog_catalog_item_id.is_empty()
+            || matches!(self.product_id.as_str(), "" | "." | "..")
+            || self.visible_quantity.or(self.quantity_cap).unwrap_or(0) == 0
+        {
+            return;
+        }
+        let path =
+            format!("/api/marketplace/products/{}/listings?listingId={}", segment(&self.product_id), segment(&self.listing_id));
+        let read = caller.read::<Items<PublicEvidence>>(&path, MARKETPLACE);
+        let Ok(Ok(rows)) = tokio::time::timeout(std::time::Duration::from_millis(750), read).await else {
+            tracing::warn!("the public listing evidence read did not complete");
+            return;
+        };
+        self.attach_evidence(rows.items);
+    }
+
+    fn attach_evidence(&mut self, rows: Vec<PublicEvidence>) {
+        let mut candidates = rows.into_iter().filter(|row| row.listing_id == self.listing_id);
+        let Some(row) = candidates.next() else { return };
+        if candidates.next().is_none()
+            && row.status == "active"
+            && row.visible_quantity > 0
+            && row.product_id == self.product_id
+            && row.catalog_catalog_item_id == self.catalog_catalog_item_id
+            && row.listing_stream_version == self.listing_stream_version
+            && row.selected_options == self.selected_options
+            && row.graded_card == self.graded_card
+        {
+            self.evidence = Some(std::sync::Arc::new(row));
+        }
     }
 }

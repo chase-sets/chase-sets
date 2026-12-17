@@ -21,6 +21,21 @@ describe("provider external reference extractor", () => {
     expect(result.externalProductReferences).toEqual([]);
   });
 
+  it("applies language-limited rules only to the listed language editions", () => {
+    const rule = { ...tcgplayerProductRule(), languageCodes: ["en", "ja"] };
+    const extract = (languageCode?: string | null) =>
+      extractCatalogProviderExternalReferences({ rules: [rule], payload: { productId: 610001 }, languageCode });
+
+    expect(extract("JA").externalCatalogItemReferences).toEqual([
+      { providerKey: "tcgplayer", externalKey: "product:610001" },
+    ]);
+    for (const languageCode of ["zh-tw", "fr", null, undefined]) {
+      const result = extract(languageCode);
+      expect(result.externalCatalogItemReferences).toEqual([]);
+      expect(result.diagnostics).toEqual([]);
+    }
+  });
+
   it("reports missing values without emitting a reference", () => {
     const result = extractCatalogProviderExternalReferences({
       rules: [tcgplayerProductRule()],

@@ -654,6 +654,7 @@ async function prepareApplicationPlan(
   if (references.some((entry) => entry.targetReferenceRecordId !== reference.targetReferenceRecordId))
     throw blocked("reference-provenance-ambiguous", "approved members resolve different hierarchy Reference Records");
   const catalog = candidateCatalogMapping(primary, reference.targetReferenceRecordId);
+  const referenceField = promotionReferenceFieldKey(primary.normalized.kind);
 
   // Projected duplicate evidence only nominates reuse candidates; discovery folds their streams.
   const reuseCandidates = new Set<string>(snapshot.matches.catalogItemId ? [snapshot.matches.catalogItemId] : []);
@@ -665,6 +666,15 @@ async function prepareApplicationPlan(
       externalKey: member.revision.externalKey,
       normalized: member.normalized,
       catalog: primary.mapping,
+      // The same record the plan writes, not one rebuilt from a display name.
+      ...(referenceField
+        ? {
+            resolvedReference: {
+              typeKey: referenceField,
+              referenceRecordId: reference.targetReferenceRecordId,
+            },
+          }
+        : {}),
     });
     if (shouldBlockDuplicatePrevention(duplicate)) {
       const candidateCatalogItemIds = "candidateCatalogItemIds" in duplicate ? duplicate.candidateCatalogItemIds : [];
@@ -902,7 +912,7 @@ async function reapplyMissingCandidateAssets(
   if (
     !needsCandidatePicture(target, baseline) ||
     target.blueprintId !== plan.catalogMapping.blueprintId ||
-    target.languageCode !== snapshot.identity.languageCode
+    !sameLanguage(target.languageCode, snapshot.identity.languageCode)
   )
     return null;
   verifyBoundTargetHistory(baseline, plan, "applied-prefix");
@@ -1031,11 +1041,72 @@ async function acquireCandidateTarget(
       }
       const item = evidence.items.get(owner)!;
       if (item.status !== "draft" && item.status !== "active") throw blocked("inactive-target", owner);
-      if (item.languageCode !== input.snapshot.identity.languageCode || item.blueprintId !== input.blueprintId)
-        throw blocked("incompatible-target", owner);
+      if (
+        !sameLanguage(item.languageCode, input.snapshot.identity.languageCode) ||
+        item.blueprintId !== input.blueprintId
+      )
+        throw blocked(
+          "incompatible-target",
+          incompatibleTargetDetail(evidence, owner, item, input.snapshot, input.blueprintId),
+        );
       return owner;
     },
   });
+}
+
+/**
+ * Language tags compare case-insensitively: Catalog Items store the BCP 47 form
+ * (zh-TW) while candidate identities are lower-cased (zh-tw).
+ */
+function sameLanguage(itemLanguageCode: string | null | undefined, candidateLanguageCode: string): boolean {
+  return typeof itemLanguageCode === "string" && itemLanguageCode.toLowerCase() === candidateLanguageCode.toLowerCase();
+}
+
+const incompatibleTargetSharedKeyLimit = 10;
+
+/**
+ * Names why an existing Item of another language or blueprint claims this
+ * candidate: the Item's language and blueprint, and the candidate keys it holds
+ * as references or through promotion-target bindings, so an operator can see
+ * which Item to correct. The owner id stays first.
+ */
+function incompatibleTargetDetail(
+  evidence: PromotionTargetDiscovery,
+  owner: string,
+  item: CatalogItemState,
+  snapshot: CatalogMergeCandidateReviewSnapshot,
+  blueprintId: string,
+): string {
+  const candidateKeys = new Map(candidateTargetKeys(snapshot).map((key) => [promotionTargetKeyIdentity(key), key]));
+  const held = [
+    ...item.externalCatalogItemReferences.map((reference) => ({ level: "item" as const, ...referenceKey(reference) })),
+    ...item.externalProductReferences.map((reference) => ({ level: "product" as const, ...referenceKey(reference) })),
+  ]
+    .map((key) => promotionTargetKeyIdentity(key))
+    .filter((identity) => candidateKeys.has(identity));
+  const bound = [...evidence.bindings]
+    .filter(([identity, binding]) => binding?.targetId === owner && candidateKeys.has(identity))
+    .map(([identity]) => identity);
+  const label = (identity: string) => {
+    const key = candidateKeys.get(identity)!;
+    return key.level === "member" ? `member ${key.observationId}` : `${key.providerKey}:${key.externalKey}`;
+  };
+  const list = (identities: readonly string[]) => {
+    const labels = [...new Set(identities)].map(label).sort();
+    const shown = labels.slice(0, incompatibleTargetSharedKeyLimit).join(", ");
+    return labels.length > incompatibleTargetSharedKeyLimit
+      ? `${shown} and ${labels.length - incompatibleTargetSharedKeyLimit} more`
+      : shown;
+  };
+  const claims = [
+    ...(held.length > 0 ? [`holds ${list(held)}`] : []),
+    ...(bound.length > 0 ? [`is bound to ${list(bound)}`] : []),
+  ];
+  return [
+    `${owner} (language ${item.languageCode ?? "none"}, blueprint ${item.blueprintId ?? "none"}, ${item.status})`,
+    `cannot take this candidate (language ${snapshot.identity.languageCode ?? "none"}, blueprint ${blueprintId});`,
+    claims.length > 0 ? `it ${claims.join(" and ")}` : "it was nominated as a retained member target or duplicate",
+  ].join(" ");
 }
 
 /**

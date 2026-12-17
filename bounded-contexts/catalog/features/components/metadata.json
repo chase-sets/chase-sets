@@ -14,7 +14,6 @@
       "route": {
         "routeId": "components",
         "routePath": "components",
-        "fileExport": "./routes/admin/components",
         "routeType": "route",
         "sourceContext": "catalog",
         "section": "catalog"
@@ -27,7 +26,6 @@
       "route": {
         "routeId": "components-detail",
         "routePath": "components/:id",
-        "fileExport": "./routes/admin/components-detail",
         "routeType": "route",
         "sourceContext": "catalog",
         "section": "catalog"

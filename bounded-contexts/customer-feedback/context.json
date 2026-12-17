@@ -60,7 +60,6 @@
   "publicExports": [
     ".",
     "./context",
-    "./routes/*",
     "./server",
     "./integration/link-intents"
   ],
@@ -389,7 +388,6 @@
         {
           "routeId": "customer-feedback-attention",
           "routePath": "customer-feedback/attention",
-          "fileExport": "./routes/admin/attention",
           "routeType": "route",
           "sourceContext": "customer-feedback",
           "section": "support",

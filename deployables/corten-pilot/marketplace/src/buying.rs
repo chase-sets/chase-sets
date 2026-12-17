@@ -406,8 +406,16 @@ async fn read_item(caller: &Caller<'_>, slug: &str) -> Result<Item, corten::Erro
 }
 
 /// The page again, saying why nothing changed.
-fn refused(req: &Req, session: Option<&Session>, item: Item, input: BuyInput, message: String) -> HtmlResult {
+async fn refused(
+    caller: &Caller<'_>,
+    req: &Req,
+    session: Option<&Session>,
+    mut item: Item,
+    input: BuyInput,
+    message: String,
+) -> HtmlResult {
     let address = input.address.clone();
+    items::selected_evidence(caller, &mut item, &address).await;
     let notice = BuyNotice::Refused { message, input };
     items::render(req, session, item, &address, Some(&notice), StatusCode::UNPROCESSABLE_ENTITY, Default::default())
 }
@@ -438,11 +446,11 @@ pub(crate) async fn add(
     let item = read_item(&caller, &slug).await?;
     let guest = guest_cart(session, &headers)?;
     let Some(screen) = screen_for(session, &item, &input) else {
-        return refused(&req, session, item, input, t.route_add_to_cart_failed().to_owned());
+        return refused(&caller, &req, session, item, input, t.route_add_to_cart_failed().to_owned()).await;
     };
     let line = match cart_line(t, &item, &screen, &input) {
         Ok(line) => line,
-        Err(message) => return refused(&req, session, item, input, message),
+        Err(message) => return refused(&caller, &req, session, item, input, message).await,
     };
     let write = CartWrite::add_line(&line, guest.clone());
     let outcome = match cart_attempt::submit(&caller, &input.attempt, &write).await {
@@ -464,6 +472,8 @@ pub(crate) async fn add(
         })?,
         Attempted::Ambiguous => {
             let address = input.address.clone();
+            let mut item = item;
+            items::selected_evidence(&caller, &mut item, &address).await;
             let notice = BuyNotice::Ambiguous { cart: cart_href(""), resend: input };
             items::render(&req, session, item, &address, Some(&notice), StatusCode::CONFLICT, Default::default())?
         }
@@ -472,7 +482,7 @@ pub(crate) async fn add(
                 .message
                 .or_else(|| outcome.not_applied.into_iter().flatten().next())
                 .unwrap_or_else(|| t.route_add_to_cart_failed().to_owned());
-            refused(&req, session, item, input, message)?
+            refused(&caller, &req, session, item, input, message).await?
         }
     };
     if let Some(id) = guest {
@@ -506,20 +516,20 @@ pub(crate) async fn buy(
     let item = read_item(&caller, &slug).await?;
     let changed = t.route_buy_changed().to_owned();
     if cart_attempt::attempt_id(&input.attempt) != input.attempt {
-        return refused(&req, session, item, input, changed);
+        return refused(&caller, &req, session, item, input, changed).await;
     }
     let Some(screen) = screen_for(session, &item, &input) else {
-        return refused(&req, session, item, input, changed);
+        return refused(&caller, &req, session, item, input, changed).await;
     };
     let Some(quantity) = quantity(&input.quantity) else {
-        return refused(&req, session, item, input, t.route_validation_quantity_required().to_owned());
+        return refused(&caller, &req, session, item, input, t.route_validation_quantity_required().to_owned()).await;
     };
     let listing = if input.lock.is_empty() { lowest(&item, &input.product) } else { buyable(&item, &input.lock) };
     let Some(listing) = listing.cloned() else {
-        return refused(&req, session, item, input, t.route_validation_selected_listing_unavailable().to_owned());
+        return refused(&caller, &req, session, item, input, t.route_validation_selected_listing_unavailable().to_owned()).await;
     };
     if let Err(message) = enough(t, &listing, quantity) {
-        return refused(&req, session, item, input, message);
+        return refused(&caller, &req, session, item, input, message).await;
     }
     let summary = screen.product_summary.clone();
     let source = json!({
@@ -553,11 +563,13 @@ pub(crate) async fn buy(
         Err(error) => match (error.status(), error.code()) {
             (Some(StatusCode::UNAUTHORIZED), _) => sign_in(&req, &slug),
             (Some(StatusCode::FORBIDDEN), _) => Err(crate::app::api_refused(error)),
-            (_, Some("checkout_attempt_conflict")) => refused(&req, session, item, input, changed),
-            (_, Some("checkout_closed")) => refused(&req, session, item, input, t.route_checkout_closed().to_owned()),
+            (_, Some("checkout_attempt_conflict")) => refused(&caller, &req, session, item, input, changed).await,
+            (_, Some("checkout_closed")) => {
+                refused(&caller, &req, session, item, input, t.route_checkout_closed().to_owned()).await
+            }
             (Some(status), _) if status.is_client_error() => {
                 let message = error.refusal().map(str::to_owned).unwrap_or(changed);
-                refused(&req, session, item, input, message)
+                refused(&caller, &req, session, item, input, message).await
             }
             _ => Err(corten::Error::new(error).with_status(StatusCode::BAD_GATEWAY)),
         },
@@ -595,13 +607,13 @@ pub(crate) async fn offer(
     let caller = config.platform.caller(&headers, config.proto, None);
     let item = read_item(&caller, &slug).await?;
     let Some(amount) = price(t, &input.price) else {
-        return refused(&req, session, item, input, t.route_validation_price_required().to_owned());
+        return refused(&caller, &req, session, item, input, t.route_validation_price_required().to_owned()).await;
     };
     let Some(quantity) = quantity(&input.quantity) else {
-        return refused(&req, session, item, input, t.route_validation_quantity_required().to_owned());
+        return refused(&caller, &req, session, item, input, t.route_validation_quantity_required().to_owned()).await;
     };
     let Some(screen) = screen_for(session, &item, &input) else {
-        return refused(&req, session, item, input, t.route_choose_options_to_make_an_offer().to_owned());
+        return refused(&caller, &req, session, item, input, t.route_choose_options_to_make_an_offer().to_owned()).await;
     };
     let options = serde_json::to_string(&screen.product_options).unwrap_or_else(|_| "[]".to_owned());
     let pairs = [

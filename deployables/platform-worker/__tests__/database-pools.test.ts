@@ -1,9 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 import { EventEmitter } from "node:events";
+import { readFileSync } from "node:fs";
+import ts from "@chase-sets/typescript-compiler-api";
+import { isTransactionPooledPgPool } from "@chase-sets/event-core-postgres";
 import {
   closePlatformWorkerPools,
   createPlatformWorkerPools,
+  createWorkSignalListenerPool,
   selectSettlementBootstrapDatabaseUrl,
+  WORKER_WORK_SIGNAL_LISTENER_POOL_MAX,
 } from "../src/database-pools";
 import type { PlatformWorkerConfig } from "../src/config";
 
@@ -123,6 +128,77 @@ describe("platform worker database pools", () => {
     } finally {
       await closePlatformWorkerPools(pools);
     }
+  });
+});
+
+describe("platform worker work-signal connections", () => {
+  const poolOptions = (pool: unknown) => (pool as { options: { max?: number; connectionString?: string } }).options;
+
+  it("caps the direct work-signal listener pool at one connection on the work-signal URL", async () => {
+    const config = {
+      workSignalDatabaseUrl: "postgresql://localhost:25060/work-signal",
+      controlDatabaseUrl: "postgresql://localhost:25061/control",
+      pool: { max: 12, connectionTimeoutMillis: 10_000 },
+    } as unknown as PlatformWorkerConfig;
+    const pool = createWorkSignalListenerPool(config);
+    try {
+      expect(WORKER_WORK_SIGNAL_LISTENER_POOL_MAX).toBe(1);
+      expect(poolOptions(pool).max).toBe(1);
+      expect(poolOptions(pool).connectionString).toContain("/work-signal");
+      expect(isTransactionPooledPgPool(pool)).toBe(false);
+    } finally {
+      await closePlatformWorkerPools({ pool });
+    }
+  });
+
+  it("falls back to the control URL, where a transaction pool makes the dispatcher poll", async () => {
+    const pool = createWorkSignalListenerPool({
+      workSignalDatabaseUrl: null,
+      controlDatabaseUrl: "postgresql://localhost:25061/control",
+      pool: { max: 12, connectionTimeoutMillis: 10_000 },
+    } as unknown as PlatformWorkerConfig);
+    try {
+      expect(poolOptions(pool).max).toBe(1);
+      expect(isTransactionPooledPgPool(pool)).toBe(true);
+    } finally {
+      await closePlatformWorkerPools({ pool });
+    }
+  });
+
+  it("runs work-signal queries on the pooled control pool and keeps the direct pool for the dispatcher LISTEN", () => {
+    const source = ts.createSourceFile(
+      "main.ts",
+      readFileSync(new URL("../src/main.ts", import.meta.url), "utf8"),
+      ts.ScriptTarget.ES2022,
+      true,
+    );
+    const calls = new Map<string, ts.CallExpression[]>();
+    const workSignalPoolReferences: string[] = [];
+    const visit = (node: ts.Node): void => {
+      if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
+        calls.set(node.expression.text, [...(calls.get(node.expression.text) ?? []), node]);
+      }
+      if (ts.isPropertyAccessExpression(node) && node.name.text === "workSignal") {
+        workSignalPoolReferences.push(node.getText(source));
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+    const onlyCall = (name: string) => {
+      expect(calls.get(name), name).toHaveLength(1);
+      return calls.get(name)![0]!;
+    };
+
+    // No worker code reaches the context-pool registry's direct work-signal pool.
+    expect(workSignalPoolReferences).toEqual([]);
+    expect(onlyCall("createPostgresWorkSignalStore").arguments[0]!.getText(source)).toBe("pools.control");
+    const controlPlaneOptions = onlyCall("createPostgresPlatformControlPlane").arguments[1]!.getText(source);
+    expect(controlPlaneOptions).not.toContain("notificationWaiterPool");
+    const dispatcherInput = onlyCall("startPostgresProjectionWakePushDispatcher").arguments[0]!;
+    expect(dispatcherInput.getText(source)).toContain("listenerPool: workSignalListenerPool,");
+    expect(onlyCall("createWorkSignalListenerPool").arguments.map((argument) => argument.getText(source))).toEqual([
+      "config",
+    ]);
   });
 });
 

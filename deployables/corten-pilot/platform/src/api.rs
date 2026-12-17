@@ -51,6 +51,7 @@ impl fmt::Debug for InternalAuth {
 /// The platform API's address and an HTTP client for it.
 #[derive(Clone)]
 pub struct Platform {
+    preferences: crate::session::SessionPreferences,
     http: reqwest::Client,
     /// The same, but a redirect the API answers is the answer: a relayed page passes it on to
     /// the browser instead of following it here.
@@ -72,7 +73,13 @@ impl Platform {
         let client = || reqwest::Client::builder().timeout(Duration::from_secs(10));
         let http = client().build().expect("an HTTP client");
         let direct = client().redirect(reqwest::redirect::Policy::none()).build().expect("an HTTP client");
-        Platform { http, direct, origin: origin.trim_end_matches('/').to_owned(), internal: None }
+        Platform {
+            preferences: Default::default(),
+            http,
+            direct,
+            origin: origin.trim_end_matches('/').to_owned(),
+            internal: None,
+        }
     }
 
     /// The same, holding the internal capability (`InternalAuth::from_env`).
@@ -126,6 +133,10 @@ pub struct Caller<'a> {
 }
 
 impl Caller<'_> {
+    pub(crate) fn session_preferences(&self) -> &crate::session::SessionPreferences {
+        &self.platform.preferences
+    }
+
     /// A request to `path` that reads or writes the bounded context `context`.
     pub fn request(&self, method: Method, path: &str, context: &str) -> RequestBuilder {
         self.prepare(&self.platform.http, method, path, context)

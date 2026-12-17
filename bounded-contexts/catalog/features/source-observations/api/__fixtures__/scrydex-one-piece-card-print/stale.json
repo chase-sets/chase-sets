@@ -1,10 +1,10 @@
 {
   "kind": "one-piece-card",
   "card": {
-    "id": "op01-001",
+    "id": "op01-003",
     "name": "Monkey.D.Luffy",
-    "number": "001",
-    "printed_number": "OP01-001",
+    "number": "003",
+    "printed_number": "OP01-003",
     "rarity": "Leader",
     "type": "Leader",
     "language_code": "en",

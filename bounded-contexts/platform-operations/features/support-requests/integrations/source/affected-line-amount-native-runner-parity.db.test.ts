@@ -456,6 +456,48 @@ it.skipIf(!config)(
         await parity();
         console.info("d: a later member's stall keeps the earlier member's page and hands back");
 
+        // A later holder's fencing token on the Payments checkpoint, on both
+        // targets: each side's Payments member is refused its checkpoint save
+        // and keeps the later holder's row, as the incumbent's stale-token
+        // check does, while Ordering advances under the group lease. Rows and
+        // the ledger written before the refused save match on both sides.
+        const holder = async (db: PgQueryable) =>
+          (
+            await db.query<{ owner: string | null; token: string | null }>(
+              `SELECT lease_owner_id AS owner, lease_fencing_token::text AS token FROM event_subscription_checkpoints
+                WHERE checkpoint_key=$1`,
+              [keys[1]],
+            )
+          ).rows[0]!;
+        const take = (db: PgQueryable, owner: string | null, token: string | null) =>
+          db.query(
+            `UPDATE event_subscription_checkpoints SET lease_owner_id=$2, lease_fencing_token=$3::bigint
+              WHERE checkpoint_key=$1`,
+            [keys[1], owner, token],
+          );
+        const held = { native: await holder(native), inc: await holder(inc) };
+        const before2 = await checkpoints(native);
+        for (const db of [native, inc]) await take(db, "later-holder", "9000000000000");
+        await publish("ord_f", lines("ord_f", [["l1", "4"]]));
+        await pay("pay_8", { orderIds: ["ord_f"], currencyCode: "usd" });
+        note("d2-fenced", await probe());
+        await expect(ts()).rejects.toThrow(/rejected stale lease fencing token/u);
+        const after2 = await checkpoints(native);
+        expect(Number(after2[0]!.pos)).toBeGreaterThan(Number(before2[0]!.pos));
+        expect(after2[1]).toEqual({ ...before2[1], owner: "later-holder" });
+        await parity();
+        for (const [db, h] of [
+          [native, held.native],
+          [inc, held.inc],
+        ] as const)
+          await take(db, h.owner, h.token);
+        note("d2-resume", await probe());
+        await ts();
+        await parity();
+        console.info(
+          "d2: a later holder's checkpoint token refuses only that member's checkpoint, as the incumbent does",
+        );
+
         // Refused and overflowing amounts and missing line items quarantine their Ordering
         // streams on both; the blocked order stops the later Payments order.
         await publish("ord_bad", lines("ord_bad", [["l1", "not a number"]]));
@@ -483,8 +525,11 @@ it.skipIf(!config)(
         // Payments' refused page rolls back only its own member; Ordering's page stands.
         "d-stall=page refused",
         "d-incumbent=1",
+        // A later holder's token refuses the Payments checkpoint save; Ordering's page stands.
+        "d2-fenced=page refused",
+        "d2-resume=applied 9:0:0 1007:1:1",
         // The blocked Ordering orders stop Payments before it reads pay_4.
-        "e=applied 11:3:3",
+        "e=applied 12:3:3",
         'e-blocked=[["support-affected-line-amount-projection:ordering:v1","ordering.order-ord_bad"],' +
           '["support-affected-line-amount-projection:ordering:v1","ordering.order-ord_o"],' +
           '["support-affected-line-amount-projection:ordering:v1","ordering.order-ord_x"],' +

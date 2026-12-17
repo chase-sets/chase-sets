@@ -152,11 +152,103 @@ describe("repricing activity routes", () => {
     }
     expect((await app.request(`${base}/attention-summary?accountId=account-b`)).status).toBe(400);
   });
+  it("names the threshold under a snapped price, and none for a kept or floor decision", async () => {
+    const { app, services } = buildApp();
+    const page = await services.activity({ accountId: "account-a", policyId: "policy-a", limit: 25, now: "now" });
+    const [row] = page.rows;
+    vi.mocked(services.activity).mockResolvedValueOnce({
+      ...page,
+      rows: [
+        { ...row!, listingId: "snapped", shippingThresholdSales: thresholdSales("snapped", "4.99") },
+        { ...row!, listingId: "kept", shippingThresholdSales: thresholdSales("kept", "5.25") },
+        { ...row!, listingId: "floor", shippingThresholdSales: thresholdSales("floor", "5.10") },
+        { ...row!, listingId: "none" },
+      ],
+    });
+
+    const response = await app.request(`${base}/policy-a/activity`);
+
+    expect(response.status).toBe(200);
+    expect(await salesByListing(response)).toEqual({
+      snapped: { ...thresholdSales("snapped", "4.99"), thresholdAmount: "5.00" },
+      kept: { ...thresholdSales("kept", "5.25"), thresholdAmount: null },
+      floor: { ...thresholdSales("floor", "5.10"), thresholdAmount: null },
+      none: undefined,
+    });
+  });
+  it("keeps the applied price's currency after the policy's rule changes currency or is removed", async () => {
+    const { app, services } = buildApp();
+    // The policy now prices in EUR with one rule; the applied changes were USD and GBP, one by a rule that is gone.
+    const policy = (await services.getAccountRepricingPolicy("account-a", "policy-a"))!;
+    vi.mocked(services.getAccountRepricingPolicy).mockResolvedValueOnce({
+      ...policy,
+      rules: [{ conditions: [], directive: { currencyCode: "EUR" } }] as unknown as typeof policy.rules,
+    });
+    const page = await services.activity({ accountId: "account-a", policyId: "policy-a", limit: 25, now: "now" });
+    const [row] = page.rows;
+    vi.mocked(services.activity).mockResolvedValueOnce({
+      ...page,
+      rows: [
+        { ...row!, listingId: "revised", shippingThresholdSales: thresholdSales("snapped", "4.99", "USD") },
+        {
+          ...row!,
+          listingId: "removed-rule",
+          trace: { ...row!.trace, ruleIndex: 3 },
+          shippingThresholdSales: thresholdSales("snapped", "9.99", "GBP"),
+        },
+      ],
+    });
+
+    const response = await app.request(`${base}/policy-a/activity`);
+
+    expect(response.status).toBe(200);
+    expect(await salesByListing(response)).toEqual({
+      revised: { ...thresholdSales("snapped", "4.99", "USD"), thresholdAmount: "5.00" },
+      "removed-rule": { ...thresholdSales("snapped", "9.99", "GBP"), thresholdAmount: "10.00" },
+    });
+  });
+  it("passes a change recorded before its currency was traced through without a currency or a sales count", async () => {
+    const { app, services } = buildApp();
+    const page = await services.activity({ accountId: "account-a", policyId: "policy-a", limit: 25, now: "now" });
+    const [row] = page.rows;
+    vi.mocked(services.activity).mockResolvedValueOnce({
+      ...page,
+      rows: [{ ...row!, listingId: "legacy", shippingThresholdSales: thresholdSales("snapped", "4.99", null) }],
+    });
+
+    const response = await app.request(`${base}/policy-a/activity`);
+
+    expect(response.status).toBe(200);
+    expect(await salesByListing(response)).toEqual({
+      legacy: { ...thresholdSales("snapped", "4.99", null), units: null, currencyCode: null, thresholdAmount: "5.00" },
+    });
+  });
   it.each(["/policy-a/activity", "/attention-summary"])("requires authentication and permission: %s", async (path) => {
     expect((await buildApp("account-a", [], false).app.request(base + path)).status).toBe(401);
     expect((await buildApp("account-a", []).app.request(base + path)).status).toBe(403);
   });
 });
+
+function thresholdSales(
+  decision: "snapped" | "kept" | "floor",
+  priceAmount: string,
+  currencyCode: string | null = "USD",
+) {
+  return {
+    evaluationId: `evaluation-${decision}`,
+    appliedAt: "2026-09-15T00:00:00.000Z",
+    priceAmount,
+    decision,
+    units: currencyCode === null ? null : decision === "snapped" ? 3 : 0,
+    firstSoldAt: decision === "snapped" ? "2026-09-15T06:00:00.000Z" : null,
+    currencyCode,
+  };
+}
+
+async function salesByListing(response: Response) {
+  const body = (await response.json()) as { rows: { listingId: string; shippingThresholdSales?: unknown }[] };
+  return Object.fromEntries(body.rows.map((entry) => [entry.listingId, entry.shippingThresholdSales]));
+}
 
 async function resolvePricingActor(roleKey: string, verified = true, accountId = "acc_synthetic_pricing") {
   const services = {

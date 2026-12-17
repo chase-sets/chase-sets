@@ -5,6 +5,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import {
   batchBrowserE2eSuiteIds,
+  cortenAdminBrowserSelectedByChangedFile,
   cortenMarketplaceBrowserSelectedByChangedFile,
   e2eSuites,
   e2eSuiteIdsForChangedFile,
@@ -153,8 +154,8 @@ const platformApiParityDocPatterns = [/^docs\/api\/marketplace\.openapi\.json$/]
 // they run on PR CI without staging. A change to the spec, the support modules it imports, the
 // Playwright config or the Corten admin's catalog screens can turn them red.
 const catalogUatSyntheticPatterns = [
-  /^deployables\/admin-web\/e2e\/catalog-staging-provider-sync\.uat\.spec\.ts$/,
-  /^deployables\/admin-web\/e2e\/support\/(?:whole-game-rehearsal|whole-game-credential-probe-test-support|representative-catalog-evidence)\.ts$/,
+  /^deployables\/corten-pilot\/e2e\/admin\/catalog-staging-provider-sync\.uat\.spec\.ts$/,
+  /^deployables\/corten-pilot\/e2e\/admin\/support\/(?:whole-game-rehearsal|whole-game-credential-probe-test-support|representative-catalog-evidence)\.ts$/,
   /^playwright\.config\.ts$/,
   /^deployables\/corten-pilot\/admin\/src\/catalog\//,
 ];
@@ -186,13 +187,15 @@ const cortenMarketplaceBrowserPatterns = [
 // The Corten admin browser tests run the kept admin browser specs in deployables/corten-pilot/e2e/admin
 // against the Corten pilot's admin, which serves production. A change to the pilot's admin or platform
 // code, its build inputs, those specs and their support modules or the dev-system target that boots it can
-// turn them red. The staging provider UAT, the rendered-copy sweep and the visual-identity evidence spec stay
-// in admin-web and are not kept specs.
+// turn them red. The Bounded Context, route and spec ownership in e2e-suites.mjs selects it too, wherever
+// that ownership picked an admin suite before the Corten admin replaced admin-web. The staging provider UAT
+// and its support modules sit beside the kept specs but are not kept specs: the Catalog UAT Synthetic Tests
+// gate runs them.
 const cortenAdminBrowserPatterns = [
   /^deployables\/corten-pilot\/(?:admin|platform)\/(?!.*\.md$)/,
   /^deployables\/corten-pilot\/Cargo\.(?:toml|lock)$/,
   /^deployables\/corten-pilot\/scripts\/export\.mjs$/,
-  /^deployables\/corten-pilot\/e2e\/admin\//,
+  /^deployables\/corten-pilot\/e2e\/admin\/(?!catalog-staging-provider-sync\.uat\.spec\.ts$|support\/(?:whole-game-rehearsal|whole-game-credential-probe-test-support|representative-catalog-evidence)\.ts$)/,
   /^scripts\/(?:dev-system|dev-system-config|platform-compose-ingress|browser-e2e-readiness)\.mjs$/,
 ];
 // The Corten public browser tests run the kept public browser specs in deployables/corten-pilot/e2e/public
@@ -283,7 +286,7 @@ const rootRuntimePatterns = [
 ];
 const rootTestTypecheckPatterns = [/^tsconfig\.tests\.json$/, /^test-env\.d\.ts$/];
 // Shared test configuration can affect verification without changing the
-// shipped runtime. scripts/e2e-suites.mjs still selects the browser E2E suites for the Playwright config.
+// shipped runtime. scripts/e2e-suites.mjs selects the Corten admin and marketplace browser jobs for the Playwright config.
 const rootTestConfigPatterns = [/^vitest\.shared\.mjs$/, /^playwright\.config\.ts$/];
 const schedulerOwnedArtifacts = new Set([
   "scripts/run-workspaces.mjs",
@@ -304,6 +307,8 @@ const deploymentScriptPatterns = [
   /^scripts\/apply-digitalocean-database-grant\.mjs$/,
 ];
 const workflowLintScriptPatterns = [
+  /^scripts\/actionlint-queue\.patch$/,
+  /^scripts\/build-ci-actionlint-queue\.sh$/,
   /^scripts\/platform-ingress-wait\.mjs$/,
   /^scripts\/platform-kubernetes-secret\.mjs$/,
 ];
@@ -526,7 +531,8 @@ export function classifyChanges({
     catalogUatSyntheticChanged ||= matchesAny(filePath, catalogUatSyntheticPatterns);
     cortenMarketplaceBrowserChanged ||=
       matchesAny(filePath, cortenMarketplaceBrowserPatterns) || cortenMarketplaceBrowserSelectedByChangedFile(filePath);
-    cortenAdminBrowserChanged ||= matchesAny(filePath, cortenAdminBrowserPatterns);
+    cortenAdminBrowserChanged ||=
+      matchesAny(filePath, cortenAdminBrowserPatterns) || cortenAdminBrowserSelectedByChangedFile(filePath);
     cortenPublicBrowserChanged ||= matchesAny(filePath, cortenPublicBrowserPatterns);
     cortenPilotCheckChanged ||= matchesAny(filePath, cortenPilotCheckPatterns);
     for (const [category, patterns] of Object.entries(exposurePosturePatterns)) {
@@ -937,11 +943,10 @@ export function resolveChangeScope(base, head, options = {}) {
   }
   const input = { changedFiles, workspaces, baseDir };
   const scope = classifyChanges(input);
-  // Browser steps run in their own jobs, not on the preview cluster. Keep all
-  // of their gates and boot the image only when no other path needs Kubernetes.
+  // Selected browser steps run in their own jobs. Let the remaining paths
+  // select cluster, Compose or neither, without changing any other gate.
   if (
     inventoryComplete &&
-    scope.dockerImageRequired &&
     changedFiles.includes(platformPrWorkflow) &&
     checkPlatformPrChange(comparisonBase, head, options, changedFiles, (before, after) =>
       onlySelectedBrowserStepsChanged(before, after, scope),
@@ -949,9 +954,14 @@ export function resolveChangeScope(base, head, options = {}) {
   ) {
     const otherFiles = changedFiles.filter((file) => file !== platformPrWorkflow);
     const other = classifyChanges({ ...input, changedFiles: otherFiles });
-    if (other.composeSmokeRequired) {
-      return { scope: { ...scope, clusterPreviewRequired: false, composeSmokeRequired: true }, fallbackReason: null };
-    }
+    return {
+      scope: {
+        ...scope,
+        clusterPreviewRequired: other.clusterPreviewRequired,
+        composeSmokeRequired: other.composeSmokeRequired,
+      },
+      fallbackReason: null,
+    };
   }
   const hasDbCapability = (name) =>
     workspaces.some(

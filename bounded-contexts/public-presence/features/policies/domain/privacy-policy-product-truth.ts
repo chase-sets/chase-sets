@@ -174,7 +174,9 @@ function cookieBinding(
  * If the inventory derives one of these facts again, the binding must move
  * back to derived evidence.
  */
-export type PrivacyPilotEvidence = Readonly<{ ref: string; token: string }>;
+// The compiler resolves the unique token in the named file. Include adjacent
+// lines only when the evidence spans more than the token's own line.
+export type PrivacyPilotEvidence = Readonly<{ ref: string; token: string; before?: number; after?: number }>;
 
 export type PrivacyPilotEvidencedFact = Readonly<{
   factId: string;
@@ -184,32 +186,54 @@ export type PrivacyPilotEvidencedFact = Readonly<{
 }>;
 
 const pilotMarketplace = "deployables/corten-pilot/marketplace/src";
+const pilotAdmin = "deployables/corten-pilot/admin/src";
+// The TypeScript inventory still derives Identity's writer. The Rust writers for
+// the same subject supplement those mandatory refs; they do not replace them.
+export const colorModeWriters: readonly PrivacyPilotEvidence[] = [
+  {
+    ref: `deployables/corten-pilot/platform/src/session.rs#mode-cookie`,
+    token: 'const COLOR_MODE_COOKIE: &str = "chase_sets_color_mode"',
+  },
+  {
+    ref: `deployables/corten-pilot/platform/src/session.rs#mode-writer`,
+    token: "cookie::SetCookie::new(COLOR_MODE_COOKIE, self.as_str())",
+  },
+  {
+    ref: `deployables/corten-pilot/platform/src/ui/appearance.rs#account-mode`,
+    token: "response.with_cookie(current.color_mode.preference_cookie(proto))",
+  },
+  {
+    ref: `deployables/corten-pilot/public/src/home.rs#guest-mode`,
+    token: "response.with_cookie(mode.preference_cookie(config.proto()))",
+  },
+];
 const stripeLoaderUrl: PrivacyPilotEvidence = {
-  ref: `${pilotMarketplace}/views/stripe.js:8`,
+  ref: `${pilotMarketplace}/views/stripe.js#stripe-loader`,
   token: "https://js.stripe.com/endive/stripe.js",
 };
 const stripeCspOrigin: PrivacyPilotEvidence = {
-  ref: `${pilotMarketplace}/app.rs:1953`,
+  ref: `${pilotMarketplace}/app.rs#stripe-csp`,
   token: 'STRIPE_JS: &str = "https://js.stripe.com"',
 };
 const connectLoaderUrl: PrivacyPilotEvidence = {
-  ref: `${pilotMarketplace}/views/stripe.js:10`,
+  ref: `${pilotMarketplace}/views/stripe.js#connect-loader`,
   token: "https://connect-js.stripe.com/v1.0/connect.js",
 };
 const connectScriptAdded: PrivacyPilotEvidence = {
-  ref: `${pilotMarketplace}/views/connect_surface.js:24`,
+  ref: `${pilotMarketplace}/views/connect_surface.js#connect-script`,
   token: "script.src = connectScriptUrl()",
 };
 const connectCspOrigin: PrivacyPilotEvidence = {
-  ref: `${pilotMarketplace}/app.rs:1980`,
+  ref: `${pilotMarketplace}/app.rs#connect-csp`,
   token: 'CONNECT_JS: &str = "https://connect-js.stripe.com"',
 };
 const payoutSetupRoute: PrivacyPilotEvidence = {
-  ref: `${pilotMarketplace}/app.rs:1166`,
+  ref: `${pilotMarketplace}/app.rs#payout-route`,
   token: '"/account/desk/settings"',
 };
 const payoutSetupArea: PrivacyPilotEvidence = {
-  ref: `${pilotMarketplace}/app.rs:2129-2131`,
+  ref: `${pilotMarketplace}/app.rs#payout-policy`,
+  before: 2,
   token: "stripe_connect(p)",
 };
 
@@ -218,12 +242,12 @@ export const privacyPilotEvidencedFacts: readonly PrivacyPilotEvidencedFact[] = 
     factId: "provider-loader-stripe-js-confirmation-card",
     reason: "The Corten marketplace's payment step loads Stripe.js on the account and guest payment pages.",
     evidence: [
-      { ref: `${pilotMarketplace}/views/payment_entry.js:135`, token: "await loadStripe()" },
+      { ref: `${pilotMarketplace}/views/payment_entry.js#stripe-load`, token: "await loadStripe()" },
       stripeLoaderUrl,
-      { ref: `${pilotMarketplace}/app.rs:1219`, token: '"/account/payments/{id}"' },
-      { ref: `${pilotMarketplace}/app.rs:1250`, token: '"/checkout/payments/{id}"' },
-      { ref: `${pilotMarketplace}/app.rs:2135`, token: "views::PAYMENT).policy(stripe)" },
-      { ref: `${pilotMarketplace}/app.rs:2136`, token: "views::GUEST_PAYMENT).policy(stripe)" },
+      { ref: `${pilotMarketplace}/app.rs#payment-route`, token: '"/account/payments/{id}"' },
+      { ref: `${pilotMarketplace}/app.rs#guest-payment-route`, token: '"/checkout/payments/{id}"' },
+      { ref: `${pilotMarketplace}/app.rs#payment-policy`, token: "views::PAYMENT).policy(stripe)" },
+      { ref: `${pilotMarketplace}/app.rs#guest-payment-policy`, token: "views::GUEST_PAYMENT).policy(stripe)" },
       stripeCspOrigin,
     ],
   },
@@ -231,10 +255,10 @@ export const privacyPilotEvidencedFacts: readonly PrivacyPilotEvidencedFact[] = 
     factId: "provider-loader-stripe-js-setup-card",
     reason: "The Corten marketplace's Add payment method step loads Stripe.js on the saved payment methods page.",
     evidence: [
-      { ref: `${pilotMarketplace}/views/payment_setup.js:84`, token: "await loadStripe()" },
+      { ref: `${pilotMarketplace}/views/payment_setup.js#stripe-load`, token: "await loadStripe()" },
       stripeLoaderUrl,
-      { ref: `${pilotMarketplace}/app.rs:1296`, token: '"/account/payment-methods"' },
-      { ref: `${pilotMarketplace}/app.rs:2138`, token: "views::PAYMENT_METHODS).policy(stripe)" },
+      { ref: `${pilotMarketplace}/app.rs#payment-methods-route`, token: '"/account/payment-methods"' },
+      { ref: `${pilotMarketplace}/app.rs#payment-methods-policy`, token: "views::PAYMENT_METHODS).policy(stripe)" },
       stripeCspOrigin,
     ],
   },
@@ -242,10 +266,10 @@ export const privacyPilotEvidencedFacts: readonly PrivacyPilotEvidencedFact[] = 
     factId: "provider-loader-stripe-js-deferred-payment",
     reason: "The Corten marketplace's checkout page loads Stripe.js to confirm a new card on Pay now.",
     evidence: [
-      { ref: `${pilotMarketplace}/views/checkout_page.js:140`, token: "await loadStripe()" },
+      { ref: `${pilotMarketplace}/views/checkout_page.js#stripe-load`, token: "await loadStripe()" },
       stripeLoaderUrl,
-      { ref: `${pilotMarketplace}/app.rs:1805`, token: '"/checkout/buy/session/{id}"' },
-      { ref: `${pilotMarketplace}/app.rs:2074`, token: "views::CHECKOUT).policy(stripe)" },
+      { ref: `${pilotMarketplace}/app.rs#buy-route`, token: '"/checkout/buy/session/{id}"' },
+      { ref: `${pilotMarketplace}/app.rs#checkout-policy`, token: "views::CHECKOUT).policy(stripe)" },
       stripeCspOrigin,
     ],
   },
@@ -253,7 +277,7 @@ export const privacyPilotEvidencedFacts: readonly PrivacyPilotEvidencedFact[] = 
     factId: "provider-loader-connect-js-payout-setup-page",
     reason: "The Corten marketplace's payout setup page mounts Stripe's Connect onboarding component.",
     evidence: [
-      { ref: `${pilotMarketplace}/views/connect_surface.js:70`, token: 'return "account-onboarding"' },
+      { ref: `${pilotMarketplace}/views/connect_surface.js#onboarding`, token: 'return "account-onboarding"' },
       connectScriptAdded,
       connectLoaderUrl,
       payoutSetupRoute,
@@ -265,7 +289,10 @@ export const privacyPilotEvidencedFacts: readonly PrivacyPilotEvidencedFact[] = 
     factId: "provider-loader-connect-js-notification-banner",
     reason: "The Corten marketplace's payout setup page mounts Stripe's Connect notification banner.",
     evidence: [
-      { ref: `${pilotMarketplace}/views/connect_surface.js:69`, token: 'return "notification-banner"' },
+      {
+        ref: `${pilotMarketplace}/views/connect_surface.js#notification-banner`,
+        token: 'return "notification-banner"',
+      },
       connectScriptAdded,
       connectLoaderUrl,
       payoutSetupRoute,
@@ -278,10 +305,20 @@ export const privacyPilotEvidencedFacts: readonly PrivacyPilotEvidencedFact[] = 
     reason: "The Corten marketplace registers Corten's service worker, which leaves the private paths to the network.",
     followUp: "https://github.com/chase-sets/chase-sets/issues/12095",
     evidence: [
-      { ref: `${pilotMarketplace}/app.rs:57`, token: "/service-worker.js" },
-      { ref: `${pilotMarketplace}/app.rs:2004-2015`, token: "const NETWORK_ONLY" },
-      { ref: `${pilotMarketplace}/app.rs:2020`, token: "fn pwa() -> corten::pwa::Pwa" },
-      { ref: `${pilotMarketplace}/app.rs:2052`, token: ".pwa(pwa())" },
+      { ref: `${pilotMarketplace}/app.rs#worker-route`, token: "/service-worker.js" },
+      { ref: `${pilotMarketplace}/app.rs#network-only`, token: "const NETWORK_ONLY", after: 11 },
+      { ref: `${pilotMarketplace}/app.rs#pwa`, token: "fn pwa() -> corten::pwa::Pwa" },
+      { ref: `${pilotMarketplace}/app.rs#register-pwa`, token: ".pwa(pwa())" },
+    ],
+  },
+  {
+    factId: "cache-storage-admin-pwa",
+    reason:
+      "The Corten admin registers Corten's service worker, which leaves sign-in, the API and health to the network.",
+    evidence: [
+      { ref: `${pilotAdmin}/site.rs#network-only`, token: "const NETWORK_ONLY", after: 9 },
+      { ref: `${pilotAdmin}/site.rs#pwa`, token: "pub fn pwa() -> corten::pwa::Pwa" },
+      { ref: `${pilotAdmin}/app.rs#register-pwa`, token: ".pwa(crate::site::pwa())" },
     ],
   },
 ];
@@ -393,8 +430,9 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
     [
       "bounded-contexts/identity/features/preferences/api/color-mode-cookie.ts:3",
       "bounded-contexts/identity/features/preferences/api/color-mode-cookie.ts:64",
+      ...colorModeWriters.map(({ ref }) => ref),
     ],
-    "Identity sets a first-party cookie named chase_sets_color_mode that carries the visitor's colour-mode preference.",
+    "Identity, the public site, marketplace and admin set the first-party chase_sets_color_mode cookie to remember the visitor's colour-mode preference on that host.",
   ),
 
   {
@@ -568,15 +606,10 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
   {
     factId: "cache-storage-admin-pwa",
     classification: { noticeBoundary: "operator-only", factFamily: "cache-storage" },
-    inventorySubject: "chase-sets-admin-pwa-v1",
-    evidenceRefs: [
-      "deployables/admin-web/app/pwa/service-worker-source.ts:41",
-      "deployables/admin-web/app/pwa/service-worker-source.ts:8-31",
-      "deployables/admin-web/app/root.tsx:41",
-      "deployables/admin-web/app/routes/service-worker.ts:4",
-    ],
+    inventorySubject: "corten-pwa@deployables/corten-pilot/admin",
+    evidenceRefs: pilotEvidenceRefs("cache-storage-admin-pwa"),
     factualSummary:
-      "The Admin deployable declares a typed service-worker policy whose CacheStorage cache is named chase-sets-admin-pwa-v1, registered by the Admin root and served from the Admin worker route. The Admin deployable is the operator surface, so this cache family sits outside the consumer notice boundary and stays a counsel-owned question.",
+      "The Corten admin registers Corten's service worker through the pilot's pwa(): pages come from the network, with an offline page when there is none, and static files from the worker's cache. The pilot leaves its sign-in, sign-out and account selection paths, /api/ and /health/ to the network. Admin is the operator surface, so this cache family sits outside the consumer notice boundary and stays a counsel-owned question.",
     disclosures: [],
   },
 
@@ -774,12 +807,21 @@ function evaluatePilotEvidence(
       `stale evidence on binding '${factId}': cited [${bindingRefs.join(", ")}] but its pilot evidence lists [${listedRefs.join(", ")}].`,
     );
   }
+  return readPilotEvidence(factId, pilot.evidence, readCitedSource, violations);
+}
+
+function readPilotEvidence(
+  factId: string,
+  evidence: readonly PrivacyPilotEvidence[],
+  readCitedSource: PrivacyCitedSourceReader | undefined,
+  violations: string[],
+): readonly string[] | undefined {
   if (readCitedSource === undefined) {
     violations.push(`pilot-evidenced binding '${factId}' cannot be checked without a cited-source reader.`);
     return undefined;
   }
   const texts: string[] = [];
-  for (const { ref, token } of pilot.evidence) {
+  for (const { ref, token } of evidence) {
     const slice = readCitedSource(ref);
     if (slice.error !== undefined || slice.text === undefined) {
       violations.push(`pilot evidence '${ref}' for binding '${factId}' does not resolve: ${slice.error ?? "no text"}.`);
@@ -884,7 +926,10 @@ export function evaluatePrivacyProductTruthBindings(
       }
 
       const bindingRefs = [...binding.evidenceRefs].sort();
-      const derivedRefs = [...fact.evidenceRefs].sort();
+      const writers =
+        fact.factFamily === "first-party-cookie" && fact.subject === "chase_sets_color_mode" ? colorModeWriters : [];
+      if (writers.length) readPilotEvidence(factId, writers, readCitedSource, violations);
+      const derivedRefs = [...fact.evidenceRefs, ...writers.map(({ ref }) => ref)].sort();
       if (bindingRefs.length !== derivedRefs.length || bindingRefs.some((ref, at) => ref !== derivedRefs[at])) {
         violations.push(
           `stale evidence on binding '${factId}': cited [${bindingRefs.join(", ")}] but the inventory derives [${derivedRefs.join(", ")}].`,

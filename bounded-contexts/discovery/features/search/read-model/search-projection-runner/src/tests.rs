@@ -52,6 +52,8 @@ fn retains_exact_positions_and_stream_derived_ids() {
         kind: "catalog.category.revised".into(),
         payload: json!({"name":"Series"}),
         recorded_at: "2026-01-01T00:00:00.001Z".into(),
+        occurred_at: "2026-01-01T00:00:00.001Z".into(),
+        trace_id: None,
     };
     let plan = envelope::plan(&row).unwrap();
     assert_eq!(plan.id, "series");

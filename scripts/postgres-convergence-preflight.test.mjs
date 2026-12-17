@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { parseDocument } from "yaml";
 
-import { postgresConvergenceReceipt } from "./postgres-convergence-preflight.mjs";
+import { postgresConvergenceReceipt, standbyContexts } from "./postgres-convergence-preflight.mjs";
 
 const script = fileURLToPath(new URL("./postgres-convergence-preflight.mjs", import.meta.url));
 const workflow = readFileSync(
@@ -36,14 +36,15 @@ function planFor({ name = "chase-sets-staging-postgres", version = "18" } = {}) 
   };
 }
 
-function runChecker(input) {
+function runChecker(input, options = inputs) {
   return spawnSync(process.execPath, [script], {
     input,
     env: {
       ...process.env,
-      TARGET_ENVIRONMENT: inputs.environment,
-      TARGET_MAJOR: inputs.major,
-      EXPECTED_CLUSTER_ID: inputs.clusterId,
+      TARGET_ENVIRONMENT: options.environment,
+      TARGET_MAJOR: options.major,
+      EXPECTED_CLUSTER_ID: options.clusterId,
+      PG_INSPECTION: options.inspection ?? "convergence",
     },
     encoding: "utf8",
   });
@@ -59,6 +60,70 @@ function noOpRow(address, overrides = {}) {
     ...overrides,
   };
 }
+
+describe("production standby inspection", () => {
+  const proposal = { ...inputs, environment: "production", major: "16", inspection: "standby" };
+  function candidate() {
+    const plan = planFor({ name: "chase-sets-postgres", version: "16" });
+    plan.applyable = true;
+    const change = plan.resource_changes[0].change;
+    Object.assign(change.before, { region: "nyc3", size: "db-s-2vcpu-4gb", node_count: 1 });
+    change.after = { ...change.before, node_count: 2 };
+    change.actions = ["update"];
+    for (const index of standbyContexts) {
+      const token = index === "platform-operations" ? "platform_ops" : index.replaceAll("-", "_");
+      const before = { cluster_id: syntheticId, name: "chase_sets_production_" + token };
+      plan.resource_changes.push(
+        noOpRow(`digitalocean_database_db.contexts["${index}"]`, {
+          type: "digitalocean_database_db",
+          name: "contexts",
+          index,
+          change: { actions: ["no-op"], before, after: { ...before }, after_unknown: {} },
+        }),
+      );
+    }
+    return plan;
+  }
+
+  it("reports only a proposal, independent of plan order, never a convergence or approval", () => {
+    const plan = candidate();
+    plan.resource_changes.reverse();
+    const result = runChecker(JSON.stringify(plan), proposal);
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain("Unchanged context databases: 22");
+    expect(result.stdout).toContain("No approval, apply or state change");
+    expect(result.stdout).not.toMatch(/synthetic-sensitive-value|10000000|chase_sets|convergence/);
+    for (const override of [
+      { inspection: "convergence" },
+      { inspection: "other" },
+      { environment: "staging" },
+      { major: "18" },
+    ]) {
+      expect(() => postgresConvergenceReceipt(plan, { ...proposal, ...override })).toThrow();
+    }
+  });
+
+  it.each([
+    ["omission", (plan) => plan.resource_changes.pop()],
+    ["duplicate", (_plan, rows) => (rows[2] = rows[1])],
+    ["extra action", (plan) => (plan.action_invocations = [{}])],
+    ["wrong primary", (_plan, rows) => (rows[0].change.before.id = "other")],
+    ["tier drift", (_plan, rows) => (rows[0].change.after.size = "other")],
+    ["second standby", (_plan, rows) => (rows[0].change.after.node_count = 3)],
+    ["unknown", (_plan, rows) => (rows[0].change.after_unknown = { nodes: [true] })],
+    ["move", (_plan, rows) => (rows[1].previous_address = "other")],
+    ["import", (_plan, rows) => (rows[0].change.importing = {})],
+    ["replacement", (_plan, rows) => (rows[0].change.actions = ["create", "delete"])],
+    ["database deletion", (_plan, rows) => (rows[1].change.actions = ["delete"])],
+    ["foreign database", (_plan, rows) => (rows[1].change.before.cluster_id = "other")],
+    ["database rename", (_plan, rows) => (rows[1].change.after.name = "other")],
+    ["non-applyable", (plan) => (plan.applyable = false)],
+  ])("refuses %s", (_name, mutate) => {
+    const plan = candidate();
+    mutate(plan, plan.resource_changes);
+    expect(() => postgresConvergenceReceipt(plan, proposal)).toThrow(/standby|primary|context databases/);
+  });
+});
 
 describe("PostgreSQL convergence preflight", () => {
   it("emits only the allowlisted same-major no-op receipt", () => {
@@ -193,6 +258,16 @@ describe("PostgreSQL convergence preflight", () => {
     const yaml = parseDocument(workflow, { uniqueKeys: true });
     expect(yaml.errors).toEqual([]);
     expect(Object.keys(yaml.toJS().on)).toEqual(["workflow_dispatch"]);
+    expect(yaml.toJS().on.workflow_dispatch.inputs.inspection).toMatchObject({
+      default: "convergence",
+      options: ["convergence", "standby"],
+    });
+    expect(workflow).toContain("PG_INSPECTION: ${{ inputs.inspection }}");
+    expect(workflow).toContain('if [[ "$TARGET_ENVIRONMENT" != production || "$TARGET_MAJOR" != 16 ]]');
+    expect(workflow).toContain("export TF_VAR_database_node_count=2");
+    expect(workflow).toContain("targets+=(-target=digitalocean_database_db.contexts)");
+    expect(workflow).toContain('"${targets[@]}" -out="$scratch/plan"');
+    expect(workflow).not.toContain("TF_VAR_production_database_standby");
     expect(workflow).toContain("if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)");
     expect(workflow).toContain("options: [staging, production]");
     expect(workflow).toContain("environment: ${{ inputs.environment }}");

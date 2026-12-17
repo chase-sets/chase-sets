@@ -67,6 +67,8 @@ fn fact(kind: &str, stream: &str, payload: Value) -> envelope::Fact {
         kind: kind.into(),
         payload,
         recorded_at: "2026-01-01T00:00:00.001Z".into(),
+        occurred_at: "2026-01-01T00:00:00.001Z".into(),
+        trace_id: None,
     }
 }
 

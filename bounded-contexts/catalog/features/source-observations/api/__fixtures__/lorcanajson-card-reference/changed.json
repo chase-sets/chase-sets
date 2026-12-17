@@ -24,7 +24,7 @@
       "name": "Elsa - Snow Queen",
       "cardNumber": "41",
       "rarity": "Legendary",
-      "cardType": "Storyborn Hero Queen",
+      "cardType": "Dreamborn Hero Queen Sorcerer",
       "inkColor": "Amethyst",
       "tcgplayerProductId": "1005010",
       "imageUrls": ["https://images.lorcanajson.org/cards/en/1/041.webp"]
@@ -62,7 +62,7 @@
   "setCode": "1",
   "setName": "The First Chapter",
   "rarity": "Legendary",
-  "cardType": "Storyborn Hero Queen",
+  "cardType": "Dreamborn Hero Queen Sorcerer",
   "inkColor": "Amethyst",
   "releaseDate": "2023-08-18",
   "releaseYear": "2023",

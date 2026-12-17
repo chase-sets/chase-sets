@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
+import { loadImageSources, mirrorReference } from "./ci-image-sources.mjs";
 import {
   SOURCE,
   assertUnusedTag,
@@ -204,6 +205,18 @@ it("builds and checks every host probe before building the candidate image", () 
   for (const probe of ["suggestion_parity", "native_suggestion_parity", "corten_suggestion_parity"]) {
     expect(preflight).toContain(`-x "$target/debug/examples/${probe}"`);
   }
+});
+
+it("boots the mirrored builder only for proof and checks the standalone inspector before publishing", () => {
+  const { prove, publish } = workflow().jobs;
+  const builders = (job) => job.steps.filter((step) => step.uses?.startsWith("docker/setup-buildx-action@"));
+  const buildkit = loadImageSources().find((entry) => entry.id === "buildkit");
+  expect(builders(prove).map((step) => step.with?.["driver-opts"])).toEqual([`image=${mirrorReference(buildkit)}`]);
+  expect(builders(publish)).toHaveLength(0);
+  const commands = publish.steps.map((step) => step.run).join("\n");
+  const check = commands.indexOf("buildx imagetools inspect --help");
+  expect(check).toBeGreaterThan(-1);
+  expect(check).toBeLessThan(commands.indexOf("doctl registry login"));
 });
 
 it("wires one proved image to one single-platform write without exposing registry credentials to proof", () => {

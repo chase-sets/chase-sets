@@ -210,7 +210,7 @@ export async function inspectManualSyncSeedState(
   );
   const composed = decodedRunEvents.find((event) => event.type === "channels.tcgplayer-sync-run.composed");
   const runStatus = decodedRunEvents.reduce<string | null>((status, event) => {
-    if (event.type === "channels.tcgplayer-sync-run.composed") return event.data.run.state;
+    if (event.type !== "channels.tcgplayer-sync-run.transitioned") return event.data.run.state;
     return event.data.toState;
   }, null);
   const runComplete =
@@ -276,11 +276,14 @@ function scenarioRun(reservation: ClaimedOperationReservation): ChannelSyncRun {
     state: "composed",
     basisSnapshotId: "snapshot-seed-tcgplayer-staged",
     basisSnapshotGeneration: 1,
+    basisKind: "snapshot",
+    basisDigest: null,
     verificationSnapshotId: null,
     verificationSnapshotGeneration: null,
     uploadAttemptedAt: null,
     uploadFileName: null,
     importSummary: null,
+    stagedReadback: null,
     createdAt: reservation.reservedAt,
     updatedAt: reservation.reservedAt,
     membershipCompleteness: { kind: "complete", total: 1 },

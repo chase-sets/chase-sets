@@ -20,8 +20,7 @@ const sqlExecutionSurfaceFile = path.join(repoRoot, "scripts/check-structure/sql
 const testOnlyDirectorySegments = ["__tests__", "e2e", "fixtures", "tests", "fixture", "test", "test-support"];
 const exactRemovedModules = [
   "bounded-contexts/catalog/support/test-support/source-observation-fixtures.ts",
-  "deployables/admin-web/src/test/setup.ts",
-  // marketplace-web's test setup module left with the deleted deployable.
+  // marketplace-web's and admin-web's test setup modules left with those deleted deployables.
   "deployables/platform-api/src/test-support/provider-gateways.ts",
   "deployables/platform-worker/src/test-support/provider-gateways.ts",
 ];
@@ -985,7 +984,7 @@ describe("repository-wide SQL execution partition", () => {
       expect(JSON.stringify(mutant)).not.toBe(baseline);
   });
 
-  it("measures the exact four-module and enforcement-neutral partition transition", () => {
+  it("measures the exact three-module and enforcement-neutral partition transition", () => {
     const trackedFiles = execFileSync("git", ["ls-files", "-z", "--cached"], {
       cwd: repoRoot,
       encoding: "utf8",

@@ -1025,7 +1025,7 @@ fn render(
         status,
         html! {
             <views::Layout req={req} viewer={viewer} title={&title} head={head}>
-                <views::SearchPage t={t} i={req.t()} p={p} screen={screen} failed={failed} />
+                <views::SearchPage req={req} t={t} i={req.t()} p={p} screen={screen} failed={failed} />
             </views::Layout>
         },
     )

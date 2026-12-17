@@ -219,7 +219,7 @@ describe("Catalog integration dry-run proof registry", () => {
       observations: [
         expect.objectContaining({
           providerKey: "scrydex",
-          externalKey: "card:op01-001",
+          externalKey: "card:op01-003",
         }),
       ],
     });

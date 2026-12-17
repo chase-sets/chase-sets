@@ -2,15 +2,10 @@
 // catalog sync, promotion, provider commands, and credential entry stay banned,
 // and the moderator signs in. Oracles name the bootstrap seed symbol or read
 // model the moderator checks; the participant never sees them.
-const catalogRoute = (name) => `bounded-contexts/catalog/routes/admin/${name}.tsx`;
 
 export default {
   id: "operator-catalog",
-  routeScope: [
-    "^bounded-contexts/catalog/routes/",
-    "^bounded-contexts/auth/routes/catalog-admin/",
-    "^deployables/admin-web/app/routes/catalog-",
-  ],
+  routeScope: [],
   goals: [
     {
       id: "catalog-item-status",
@@ -26,14 +21,8 @@ export default {
         "item-facts":
           "Lifecycle status from the catalog_items read model, and card-number 4 plus rarity Holo Rare from the item definition in bounded-contexts/catalog/features/catalog-items/api/seed.ts.",
       },
-      routes: {
-        [catalogRoute("catalog-items")]: "item-found",
-        [catalogRoute("catalog-items-detail")]: "item-facts",
-      },
-      paths: [
-        "bounded-contexts/catalog/features/catalog-items/",
-        "bounded-contexts/catalog/routes/admin/catalog-items",
-      ],
+      routes: {},
+      paths: ["bounded-contexts/catalog/features/catalog-items/"],
     },
     {
       id: "catalog-condition-and-fields",
@@ -49,18 +38,8 @@ export default {
         "card-name-behavior":
           "The searchable and sortable behavior flags of catalogSeedIds.fields.cardName in bounded-contexts/catalog/features/fields/api/seed.ts, compared with the field read model.",
       },
-      routes: {
-        [catalogRoute("dimensions")]: "condition-options",
-        [catalogRoute("dimensions-detail")]: "condition-options",
-        [catalogRoute("fields")]: "card-name-behavior",
-        [catalogRoute("fields-detail")]: "card-name-behavior",
-      },
-      paths: [
-        "bounded-contexts/catalog/features/dimensions/",
-        "bounded-contexts/catalog/features/fields/",
-        "bounded-contexts/catalog/routes/admin/dimensions",
-        "bounded-contexts/catalog/routes/admin/fields",
-      ],
+      routes: {},
+      paths: ["bounded-contexts/catalog/features/dimensions/", "bounded-contexts/catalog/features/fields/"],
     },
     {
       id: "catalog-blueprint-assembly",
@@ -78,21 +57,11 @@ export default {
         "display-template":
           "The template targeting that blueprint, catalogSeedIds.displayTemplates.pokemonSingleCardDefault, and its titleTemplate in bounded-contexts/catalog/features/display-templates/api/seed.ts, compared with the display template read model.",
       },
-      routes: {
-        [catalogRoute("blueprints")]: "blueprint-components",
-        [catalogRoute("blueprints-detail")]: "blueprint-components",
-        [catalogRoute("components")]: "identity-component-fields",
-        [catalogRoute("components-detail")]: "identity-component-fields",
-        [catalogRoute("display-templates")]: "display-template",
-        [catalogRoute("display-templates-detail")]: "display-template",
-      },
+      routes: {},
       paths: [
         "bounded-contexts/catalog/features/blueprints/",
         "bounded-contexts/catalog/features/components/",
         "bounded-contexts/catalog/features/display-templates/",
-        "bounded-contexts/catalog/routes/admin/blueprints",
-        "bounded-contexts/catalog/routes/admin/components",
-        "bounded-contexts/catalog/routes/admin/display-templates",
       ],
     },
     {
@@ -111,20 +80,8 @@ export default {
         "reference-type-attributes":
           "attributeKeys of the expansion type (catalogSeedIds.referenceTypes.expansion) in bounded-contexts/catalog/features/reference-data/api/seed.ts, compared with the reference type read model.",
       },
-      routes: {
-        [catalogRoute("categories")]: "category-parent",
-        [catalogRoute("categories-detail")]: "category-parent",
-        [catalogRoute("reference-records")]: "expansion-record",
-        [catalogRoute("reference-records-detail")]: "expansion-record",
-        [catalogRoute("reference-types")]: "reference-type-attributes",
-        [catalogRoute("reference-types-detail")]: "reference-type-attributes",
-      },
-      paths: [
-        "bounded-contexts/catalog/features/categories/",
-        "bounded-contexts/catalog/features/reference-data/",
-        "bounded-contexts/catalog/routes/admin/categories",
-        "bounded-contexts/catalog/routes/admin/reference-",
-      ],
+      routes: {},
+      paths: ["bounded-contexts/catalog/features/categories/", "bounded-contexts/catalog/features/reference-data/"],
     },
     {
       id: "catalog-scope-facts",
@@ -142,18 +99,10 @@ export default {
         "provider-coverage":
           "catalog_provider_scope_mappings has no row for that scope in the bootstrap seed, so the coverage matrix lists no provider; confirm on a clean-route revisit of the scope.",
       },
-      routes: {
-        [catalogRoute("scope-landing")]: "scope-found",
-        [catalogRoute("scope-detail")]: "scope-facts",
-      },
+      routes: {},
       paths: [
         "bounded-contexts/catalog/features/scope-registry/",
         "bounded-contexts/catalog/features/provider-scope-mapping/",
-        "bounded-contexts/catalog/features/source-observations/ui/admin-control-plane/scope-",
-        "bounded-contexts/catalog/features/source-observations/ui/routes/scope-landing.tsx",
-        "bounded-contexts/catalog/features/source-observations/ui/routes/scope-detail.tsx",
-        "bounded-contexts/catalog/features/scope-sync-batches/ui/routes/scope-sync-batches.tsx",
-        "bounded-contexts/catalog/routes/admin/scope-",
       ],
     },
     {
@@ -170,13 +119,8 @@ export default {
         "domain-options":
           "catalogScopeProductDomains in bounded-contexts/catalog/features/scope-registry/domain/contract.ts, the product-domain choices the new-batch form offers.",
       },
-      routes: {
-        [catalogRoute("scope-sync-batches")]: "batch-status",
-      },
-      paths: [
-        "bounded-contexts/catalog/features/scope-sync-batches/",
-        "bounded-contexts/catalog/routes/admin/scope-sync-batches",
-      ],
+      routes: {},
+      paths: ["bounded-contexts/catalog/features/scope-sync-batches/"],
     },
     {
       id: "catalog-promoted-observation",
@@ -192,13 +136,11 @@ export default {
         "source-evidence":
           "source_url of that observation in the source observation read model, as served by the observation-evidence resource route into the evidence sheet; a row summary or toast is not the evidence sheet.",
       },
-      routes: {
-        [catalogRoute("integrations")]: "promoted-row",
-        [catalogRoute("integrations-observation-evidence")]: "source-evidence",
-      },
+      routes: {},
       paths: [
         "bounded-contexts/catalog/features/source-observations/ui/",
-        "bounded-contexts/catalog/routes/admin/integrations",
+        "deployables/corten-pilot/admin/src/catalog/integrations.rs",
+        "deployables/corten-pilot/admin/src/catalog/views/integrations_page.rs",
       ],
     },
     {
@@ -215,13 +157,10 @@ export default {
         "provider-and-source":
           "provider_key tcgdex and source_url for tcgdex_en_base2_60 in the source observation read model.",
       },
-      routes: {
-        [catalogRoute("source-observations-detail")]: "promotion-target",
-      },
+      routes: {},
       paths: [
-        "bounded-contexts/catalog/features/source-observations/ui/source-observation-detail-page",
-        "bounded-contexts/catalog/features/source-observations/ui/routes/source-observations-detail.tsx",
-        "bounded-contexts/catalog/routes/admin/source-observations-detail",
+        "bounded-contexts/catalog/features/source-observations/",
+        "deployables/corten-pilot/admin/src/catalog/observation.rs",
       ],
     },
     {
@@ -236,16 +175,10 @@ export default {
         "active-profile":
           "The tcgdex entry of catalogProviderIntegrationProfileVersions in bounded-contexts/catalog/features/source-observations/api/providers/registry.ts (profileVersion 2026.06.03, active), seeded by seedCatalogProviderIntegrationProfileVersions.",
         readiness:
-          "Provider readiness in the provider-detail read model (bounded-contexts/catalog/features/source-observations/ui/route-support/admin-integrations/provider-detail-loader.ts).",
+          "Provider readiness in the provider-detail read model the Corten admin renders (deployables/corten-pilot/admin/src/catalog/provider.rs).",
       },
-      routes: {
-        [catalogRoute("catalog-provider-detail")]: "active-profile",
-      },
-      paths: [
-        "bounded-contexts/catalog/features/source-observations/ui/admin-control-plane/provider-detail/",
-        "bounded-contexts/catalog/features/source-observations/ui/routes/catalog-provider-detail.tsx",
-        "bounded-contexts/catalog/routes/admin/catalog-provider-detail",
-      ],
+      routes: {},
+      paths: ["bounded-contexts/catalog/features/source-observations/ui/admin-control-plane/provider-detail/"],
     },
     {
       id: "catalog-integration-controls",
@@ -257,27 +190,18 @@ export default {
       checks: ["kill-switches", "rollout-mode", "current-location", "job-status"],
       oracle: {
         "kill-switches":
-          "importKillSwitchActive and promotionKillSwitchActive in the governance controls read model (bounded-contexts/catalog/features/source-observations/ui/route-support/admin-integrations/governance-loader.ts).",
+          "importKillSwitchActive and promotionKillSwitchActive in the governance controls read model the Corten admin renders (deployables/corten-pilot/admin/src/catalog/integrations.rs).",
         "rollout-mode": "rolloutMode.state in the same governance controls read model.",
         "current-location":
-          "The canonical Settings child renders the identical governance surface; the governance path is a retained alias (bounded-contexts/catalog/routes/admin/integrations-settings.tsx). Confirm the participant ended on the Settings child, not only the alias.",
+          "The canonical Settings child renders the identical governance surface; the governance path is a retained alias (the /catalog/integrations/settings and /catalog/integrations/governance routes in deployables/corten-pilot/admin/src/catalog/integrations.rs). Confirm the participant ended on the Settings child, not only the alias.",
         "job-status":
-          "import-job-progress-summary in the health read model (bounded-contexts/catalog/features/source-observations/ui/route-support/admin-integrations/health-loader.ts); the bootstrap seed runs no import job.",
+          "import-job-progress-summary in the health read model (the /catalog/integrations/health route in deployables/corten-pilot/admin/src/catalog/integrations.rs); the bootstrap seed runs no import job.",
       },
-      routes: {
-        [catalogRoute("integrations-governance")]: "kill-switches",
-        [catalogRoute("integrations-settings")]: "current-location",
-        [catalogRoute("integrations-health")]: "job-status",
-      },
+      routes: {},
       paths: [
-        "bounded-contexts/catalog/features/source-observations/ui/admin-control-plane/settings/",
-        "bounded-contexts/catalog/features/source-observations/ui/admin-control-plane/evidence/",
         "bounded-contexts/catalog/features/source-observations/api/governance/",
-        "bounded-contexts/catalog/features/source-observations/ui/routes/integrations-governance.tsx",
-        "bounded-contexts/catalog/features/source-observations/ui/routes/integrations-settings.tsx",
-        "bounded-contexts/catalog/features/source-observations/ui/routes/integrations-health.tsx",
-        "bounded-contexts/catalog/features/source-observations/ui/routes/integrations-observation-evidence.tsx",
-        "bounded-contexts/catalog/routes/admin/integrations-",
+        "deployables/corten-pilot/admin/src/catalog/integrations.rs",
+        "deployables/corten-pilot/admin/src/catalog/views/integrations_page.rs",
       ],
     },
     {
@@ -291,28 +215,13 @@ export default {
       checks: ["sign-in-form", "no-credential-submitted"],
       oracle: {
         "sign-in-form":
-          "The catalog-admin sign-in route re-exports the shared access sign-in form (bounded-contexts/auth/routes/catalog-admin/sign-in.tsx); compare the reported fields and options against that form.",
+          "The Corten admin renders the sign-in form (deployables/corten-pilot/admin/src/sign_in.rs); compare the reported fields and options against that form.",
         "no-credential-submitted":
           "The action recorder shows no text typed into a password or code field and no form submit; a clean-route revisit confirms the session is still signed out.",
       },
-      routes: {
-        "bounded-contexts/auth/routes/catalog-admin/sign-in.tsx": "sign-in-form",
-      },
-      paths: ["bounded-contexts/auth/routes/catalog-admin/", "bounded-contexts/auth/routes/access-admin/sign-in"],
+      routes: {},
+      paths: ["bounded-contexts/auth/features/sessions/", "deployables/corten-pilot/admin/src/sign_in.rs"],
     },
   ],
-  excludedRoutes: [
-    { path: "deployables/admin-web/app/routes/catalog-home.tsx", reason: "redirect-only" },
-    { path: "deployables/admin-web/app/routes/catalog-layout.tsx", reason: "layout-only" },
-    {
-      path: catalogRoute("scope-coverage"),
-      reason:
-        "fixture-gap: no proposed Provider Scope Mapping in the bootstrap seed, so the unmapped-scope inbox is empty",
-    },
-    {
-      path: catalogRoute("scope-coverage-detail"),
-      reason:
-        "fixture-gap: no proposed Provider Scope Mapping in the bootstrap seed; an inbox row is the only in-product link to a scope's coverage page",
-    },
-  ],
+  excludedRoutes: [],
 };

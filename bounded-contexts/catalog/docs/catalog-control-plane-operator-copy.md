@@ -2,18 +2,13 @@
 
 This note defines the operator-facing language system for the rebuilt Catalog Control Plane primary workbench. The copy system keeps the main operator job front and center: pull provider data, review Source Observations, and promote eligible sources into Catalog Items or Catalog-owned references. Supporting workflows may explain, unblock, govern, recover, or verify that job, but they must not read like equal primary destinations.
 
-The implementation source of truth is:
+The Corten admin serves the workbench, and its copy lives in the Catalog text catalog it renders through `crate::text::Cat`:
 
 ```text
-bounded-contexts/catalog/features/source-observations/ui/primary-workbench-copy.ts
+deployables/corten-pilot/admin/locales/catalog.en.json
 ```
 
-Coverage is enforced by:
-
-```text
-bounded-contexts/catalog/features/source-observations/ui/primary-workbench-copy.test.ts
-bounded-contexts/catalog/features/source-observations/ui/primary-workbench-page.test.tsx
-```
+The React `primary-workbench-copy.ts` module and its page tests were deleted with admin-web. The Corten admin's handler tests (`deployables/corten-pilot/admin/src/tests.rs`) cover the rendered pages.
 
 ## Copy Contract
 

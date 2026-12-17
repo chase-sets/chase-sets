@@ -99,7 +99,8 @@ import {
   marketplaceListingEvidencePolicy,
 } from "../../listing-evidence-policy/domain/policy";
 import { evaluateEvidenceCoverage } from "../domain/evidence-coverage";
-import { listingPhotoStorageBaseKey, normalizeListingPhoto } from "./listing-photo-normalization";
+import { listingPhotoStorageBaseKey } from "../domain/listing-photo-urls";
+import { normalizeListingPhoto } from "./listing-photo-normalization";
 import { parseAcquisitionCostSnapshot, parseShipFromAddressSnapshot } from "./listing-snapshot-parsers";
 import {
   decideSellerListingAvailability,
@@ -3388,7 +3389,10 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     listSellerListingFeeLockReport: (params) => listSellerListingFeeLockReport(deps.db, params),
     getMarketSummaryForItem: (itemId) => getMarketSummaryForItem(deps.db, itemId),
     listItemListings: (productId, listingId) =>
-      listItemListings(deps.db, productId, listingId === undefined ? {} : { listingId }),
+      listItemListings(deps.db, productId, {
+        ...(listingId === undefined ? {} : { listingId }),
+        photoDelivery: deps.listingPhotoStorage?.publicDelivery,
+      }),
     getInventoryItemSupply: (itemId, accountId) => getInventoryItemSupply(deps.db, itemId, accountId),
     ...createListingTargetRuntime({ eventStore: deps.eventStore, authority: deps.listingTargetAuthority }),
     loadListingState: async (listingId) => (await repository.load(`marketplace.listing-${listingId}`)).state,

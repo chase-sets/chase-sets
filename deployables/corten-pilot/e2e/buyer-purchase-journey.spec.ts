@@ -37,7 +37,9 @@ test.describe("marketplace buyer purchase journey", () => {
     }
     await page.goto("/", { waitUntil: "domcontentloaded" });
 
-    const search = page.getByRole("combobox", { name: "Search marketplace" });
+    const search = onCortenMarketplace
+      ? page.getByRole("main").getByRole("combobox", { name: "Marketplace search", exact: true })
+      : page.getByRole("combobox", { name: "Search marketplace" });
     await expect(search).toBeVisible();
     const searchResults = /\/search\?q=charizard$/;
     const submitSearch = page.getByRole("option", { name: "Search for 'charizard'", exact: true });
@@ -163,7 +165,9 @@ test.describe("marketplace buyer purchase journey", () => {
     const quantity = line.getByRole("spinbutton", { name: "Quantity", exact: true });
     const decrease = line.getByRole("button", { name: "Decrease", exact: true });
     const increase = line.getByRole("button", { name: "Increase", exact: true });
-    const items = page.locator("dd[data-items]");
+    // The quote replaces the subtotal list with a comparison table, keeping the same count.
+    const items = page.locator("#cart-costs [data-items]");
+    await expect(items).toBeVisible();
     await expect(quantity).toHaveValue("1");
     await expect(items).toHaveText("1");
 
@@ -225,7 +229,7 @@ test.describe("marketplace buyer purchase journey", () => {
     await expect(page.getByRole("heading", { name: /^Your cart$/i }).first()).toBeVisible();
 
     // The seeded buyer's cart is genuinely non-vacuous: exactly the seeded line count,
-    // the redesigned "Estimated total" label, and the single deferral caption. These are
+    // the item-only subtotal label, and the single deferral caption. These are
     // hard contracts backed by real seed data (checkout_cart_line_pages for the collector
     // account), so they stay hard.
     const cartLines = page.locator("[data-marketplace-cart-line]");
@@ -233,7 +237,8 @@ test.describe("marketplace buyer purchase journey", () => {
       cartLines,
       `browser-e2e seed contract requires ${marketplaceBrowserE2eSeedContract.cart.lineCount} cart lines for ${marketplaceBrowserE2eSeedContract.buyer.email}`,
     ).toHaveCount(marketplaceBrowserE2eSeedContract.cart.lineCount);
-    await expect(page.getByText("Estimated total").first()).toBeVisible();
+    await expect(page.getByText("Estimated item subtotal", { exact: true }).first()).toBeVisible();
+    await expect(page.getByText("Estimated total", { exact: true })).toHaveCount(0);
     await expect(page.getByText("Final total confirmed at checkout")).toHaveCount(1);
 
     // Clicking "Check out" creates a REAL checkout session from the seeded cart and
