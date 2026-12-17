@@ -1192,9 +1192,37 @@ describe("required-CI image guard", () => {
     const discovery = readRepoFile("Dockerfile.corten-discovery-api").split("WORKDIR /app/deployables/corten-pilot")[0];
     const dependencies = external(Array.from(discovery.matchAll(/^COPY (\S+) /gm), (match) => match[1]));
     expect(dependencies).toContain("bounded-contexts/discovery/features/search/domain/query-vocabulary-default.json");
-    expect(
-      external(Array.from(stages.get("workspace").body.matchAll(/\/app\/\.\/(\S+)/g), (match) => match[1])),
-    ).toEqual(dependencies);
+    const workspaceInputs = Array.from(stages.get("workspace").body.matchAll(/\/app\/\.\/(\S+)/g), (match) => match[1]);
+    expect(external(workspaceInputs)).toEqual(dependencies);
+    // Check all members, not just Discovery. A new path dependency otherwise
+    // passes a full-checkout build but can be absent in the isolated image.
+    const pilot = "deployables/corten-pilot";
+    const metadata = spawnSync(
+      "cargo",
+      [
+        "metadata",
+        "--offline",
+        "--locked",
+        "--no-deps",
+        "--format-version=1",
+        "--manifest-path",
+        `${pilot}/Cargo.toml`,
+      ],
+      { cwd: repoRoot, encoding: "utf8" },
+    );
+    expect(metadata.status, metadata.error?.message ?? metadata.stderr).toBe(0);
+    const { packages } = JSON.parse(metadata.stdout);
+    const copied = workspaceInputs.filter((input) => input.endsWith("/"));
+    for (const member of packages) {
+      for (const dependency of member.dependencies) {
+        if (!dependency.path) continue;
+        const directory = path.relative(repoRoot, dependency.path).split(path.sep).join("/") + "/";
+        expect(
+          copied.some((input) => directory.startsWith(input)),
+          `${member.name} needs ${directory}`,
+        ).toBe(true);
+      }
+    }
     expect(stages.get("runtime")).toMatchObject({ base: pinned.node, body: expect.stringContaining("USER node") });
     for (const app of ["admin", "marketplace", "public"]) {
       const binary = `corten-pilot-${app}`;
