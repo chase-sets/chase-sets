@@ -192,7 +192,8 @@ struct Site {
 async fn collector_landing() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let origin = format!("http://{}", listener.local_addr().unwrap());
-    let (config, _calls) = Site::fixture(false, &origin, false).await;
+    let (mut config, _calls) = Site::fixture(false, &origin, false).await;
+    config.discord = Some(format!("{origin}/community"));
     let server = tokio::spawn(corten::serve_on(vec![listener], app(config)));
     let status = tokio::task::spawn_blocking(move || {
         std::process::Command::new("node").args(["../scripts/smoke-collector-home.mjs", &origin]).status()
@@ -687,6 +688,8 @@ async fn the_home_page_draws_the_waitlists_landing_with_a_private_theme() {
     assert!(page.contains(r#"href="/order-protection""#), "{page}");
     // The roster keeps the address's query and lands on the hero's form.
     assert!(page.contains(r#"href="/?game=pokemon#waitlist-form""#), "{page}");
+    assert!(page.contains("Pokémon · English") && page.contains("Founders offer draft"));
+    assert!(page.contains(r#"value="low-sales-fees" selected>Low seller fees</option>"#));
     // Nothing about the visitor reached the API.
     assert!(site.calls.lock().unwrap().iter().all(|(_, h)| h.get(header::COOKIE).is_none()));
 
