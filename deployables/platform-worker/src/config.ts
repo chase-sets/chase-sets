@@ -106,12 +106,14 @@ export type PlatformWorkerConfig = Readonly<{
   projectionWakeDisabledProjections: readonly string[];
   /**
    * Which runtime serves the Discovery category projection. `off` keeps the
-   * TypeScript group; `native` hands it to the image's Rust host.
+   * TypeScript group, which only development, local and test stacks may still
+   * run; `native` hands it to the image's Rust host.
    */
   discoveryCategoryHost: "off" | "native";
   /**
    * Which runtime serves the Discovery search-item projection. `native` hands
-   * it to the same Rust host as the category projection, which must be native.
+   * it to the same Rust host as the category projection, which must be native;
+   * `off` is refused where the category host is required.
    */
   discoverySearchHost: "off" | "native";
   /**
@@ -279,7 +281,11 @@ export function loadConfig(): PlatformWorkerConfig {
   });
 
   const port = Number(process.env.PORT ?? 6183);
-  const discoveryCategoryHost = loadDiscoveryCategoryHostMode(process.env.WORKER_DISCOVERY_CATEGORY_HOST);
+  const discoveryHostRequired = discoveryNativeHostRequired(deploymentEnvironment, runtimeProfile);
+  const discoveryCategoryHost = loadDiscoveryCategoryHostMode(
+    process.env.WORKER_DISCOVERY_CATEGORY_HOST,
+    discoveryHostRequired,
+  );
   const easyPostApiKey = getOptionalEnv("EASYPOST_API_KEY");
   const googleMerchantSyncEnabled = getBooleanEnv("GOOGLE_MERCHANT_SYNC_ENABLED", false);
   const googleMerchantDryRun = getBooleanEnv("GOOGLE_MERCHANT_DRY_RUN", true);
@@ -500,7 +506,11 @@ export function loadConfig(): PlatformWorkerConfig {
     },
     projectionWakeDisabledProjections: getProjectionKeyListEnv("WORKER_WAKE_DISABLED_PROJECTIONS"),
     discoveryCategoryHost,
-    discoverySearchHost: loadDiscoverySearchHostMode(process.env.WORKER_DISCOVERY_SEARCH_HOST, discoveryCategoryHost),
+    discoverySearchHost: loadDiscoverySearchHostMode(
+      process.env.WORKER_DISCOVERY_SEARCH_HOST,
+      discoveryCategoryHost,
+      discoveryHostRequired,
+    ),
     discoveryCategoryHostUrls: loadDiscoveryCategoryHostUrls(process.env),
     ...optionalDiscoveryLocalHost(loadDiscoveryLocalHost(process.env, deploymentEnvironment)),
     paymentReconciliationIntervalMs: getOptionalPositiveNumberEnv("PAYMENT_RECONCILIATION_INTERVAL_MS", 300_000),
@@ -792,10 +802,27 @@ function optionalDiscoveryLocalHost(local: DiscoveryLocalHost | undefined) {
   return local ? { discoveryLocalHost: local } : {};
 }
 
-export function loadDiscoveryCategoryHostMode(value: string | undefined): "off" | "native" {
+/**
+ * Production, staging and preview workers serve the Discovery category and
+ * search-item groups only on the native host: their TypeScript runners are
+ * retired there, so a rollback is a release rollback, not `off`. A landing
+ * worker runs no projection groups.
+ */
+export function discoveryNativeHostRequired(deploymentEnvironment: string, runtimeProfile: string): boolean {
+  return runtimeProfile !== "landing" && NATIVE_HOST_ENVIRONMENTS.some((name) => name === deploymentEnvironment);
+}
+
+const NATIVE_HOST_ENVIRONMENTS = ["production", "staging", "preview"] as const;
+
+export function loadDiscoveryCategoryHostMode(value: string | undefined, required = false): "off" | "native" {
   const mode = value?.trim() || "off";
   if (mode !== "off" && mode !== "native") {
     throw new Error("WORKER_DISCOVERY_CATEGORY_HOST must be off or native.");
+  }
+  if (required && mode !== "native") {
+    throw new Error(
+      "WORKER_DISCOVERY_CATEGORY_HOST must be native in production, staging and preview; the TypeScript runner is retired there.",
+    );
   }
   return mode;
 }
@@ -804,6 +831,7 @@ export function loadDiscoveryCategoryHostMode(value: string | undefined): "off" 
 export function loadDiscoverySearchHostMode(
   value: string | undefined,
   categoryHost: "off" | "native",
+  required = false,
 ): "off" | "native" {
   const mode = value?.trim() || "off";
   if (mode !== "off" && mode !== "native") {
@@ -811,6 +839,11 @@ export function loadDiscoverySearchHostMode(
   }
   if (mode === "native" && categoryHost !== "native") {
     throw new Error("WORKER_DISCOVERY_SEARCH_HOST=native requires WORKER_DISCOVERY_CATEGORY_HOST=native.");
+  }
+  if (required && mode !== "native") {
+    throw new Error(
+      "WORKER_DISCOVERY_SEARCH_HOST must be native in production, staging and preview; the TypeScript runner is retired there.",
+    );
   }
   return mode;
 }
