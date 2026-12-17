@@ -1,11 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import {
-  legacyPublicPresencePromoBarSeedMessages,
-  promoBarLegacySeedMigrations,
   publicPresencePromoBarScenarioMessages,
   seedPublicPresencePromoBarMessages,
-  type PromoBarSeedMessage,
 } from "../features/promo-bar/api/seed";
 import { module as publicPresenceModule } from "../index";
 
@@ -27,8 +24,8 @@ type Row = {
  * Holds promo rows and applies the seed's own SQL: the INSERT column list and the ON CONFLICT
  * assignments are read from the statement text, so the test follows what the seed writes.
  */
-function createPromoTable(initial: readonly Row[] = []) {
-  const rows = new Map(initial.map((row) => [row.id, { ...row }]));
+function createPromoTable() {
+  const rows = new Map<string, Row>();
   let clock = 0;
   const now = () => `2026-12-17 00:00:${String(++clock).padStart(2, "0")}.123456+00`;
   const statements: string[] = [];
@@ -39,7 +36,6 @@ function createPromoTable(initial: readonly Row[] = []) {
         rows: resultRows as Result[],
         rowCount,
       });
-      if (sql.startsWith("SET LOCAL")) return result([]);
       if (sql.includes("INSERT INTO public_presence_promo_bar_messages")) {
         const columns = /\(([^)]*)\)\s*VALUES/
           .exec(sql)![1]!
@@ -75,53 +71,10 @@ function createPromoTable(initial: readonly Row[] = []) {
         }
         return result([], 1);
       }
-      if (sql.includes("SELECT id, title") && sql.includes("FOR UPDATE")) {
-        const ids = values[0] as string[];
-        return result(
-          [...rows.values()]
-            .filter((row) => ids.includes(row.id))
-            .sort((left, right) => left.id.localeCompare(right.id))
-            .map(({ updated_at, ...row }) => ({ ...row, updated_at_text: updated_at })),
-        );
-      }
-      if (sql.includes("SET is_active = false")) {
-        const row = rows.get(String(values[0]));
-        if (!row || !row.is_active || row.updated_at !== values[1]) return result([], 0);
-        row.is_active = false;
-        row.updated_at = now();
-        return result([], 1);
-      }
       throw new Error(`Unexpected SQL in the promo table fake: ${sql}`);
     },
   };
   return { db, rows, statements };
-}
-
-function seededRow(message: PromoBarSeedMessage): Row {
-  return {
-    id: message.id,
-    title: message.title,
-    description: message.description,
-    href: message.href,
-    link_label: message.linkLabel,
-    tone: message.tone,
-    is_active: true,
-    display_order: message.displayOrder,
-    starts_at: null,
-    ends_at: null,
-    updated_at: "2026-11-01 00:00:00.654321+00",
-  };
-}
-
-const [legacyShipping, legacyFees] = legacyPublicPresencePromoBarSeedMessages as readonly [
-  PromoBarSeedMessage,
-  PromoBarSeedMessage,
-];
-
-async function retireLegacyClaims(db: PgQueryable) {
-  const [migration] = promoBarLegacySeedMigrations;
-  expect(migration?.statements).toEqual([]);
-  await migration!.dataStep!(db);
 }
 
 describe("promo bar seed", () => {
@@ -162,7 +115,7 @@ describe("promo bar seed", () => {
     ]);
     for (const message of publicPresencePromoBarScenarioMessages) {
       expect(`${message.title} ${message.description}`).not.toMatch(/\d/);
-      expect(legacyPublicPresencePromoBarSeedMessages.map((legacy) => legacy.id)).not.toContain(message.id);
+      expect(["pbm_seed_shipping_credit", "pbm_seed_beta_listing_fees"]).not.toContain(message.id);
     }
   });
 
@@ -180,32 +133,7 @@ describe("promo bar seed", () => {
     expect(table.rows.get("pbm_scenario_seller_fees")).toMatchObject({ is_active: true });
   });
 
-  it("turns off unchanged legacy claims and leaves edited or operator-authored rows alone", async () => {
-    const operatorRow: Row = { ...seededRow(legacyFees), id: "pbm_operator_launch", title: "Launch week" };
-    const editedFees: Row = { ...seededRow(legacyFees), title: "See seller fees for beta listings." };
-    const table = createPromoTable([seededRow(legacyShipping), editedFees, operatorRow]);
-
-    await retireLegacyClaims(table.db);
-
-    expect(table.rows.get(legacyShipping.id)).toMatchObject({ is_active: false });
-    expect(table.rows.get(legacyFees.id)).toEqual(editedFees);
-    expect(table.rows.get(operatorRow.id)).toEqual(operatorRow);
-  });
-
-  it.each([
-    ["re-scheduled", { starts_at: "2026-12-01 00:00:00+00" }],
-    ["re-ordered", { display_order: 5 }],
-    ["re-linked", { href: "/help/buying/order-protection" }],
-    ["already turned off", { is_active: false }],
-  ] as const)("leaves a legacy claim an operator %s untouched", async (_change, edit) => {
-    const edited: Row = { ...seededRow(legacyShipping), ...edit };
-    const table = createPromoTable([edited]);
-
-    await retireLegacyClaims(table.db);
-
-    expect(table.rows.get(legacyShipping.id)).toEqual(edited);
-  });
-
+  // promo-bar-legacy-claim-retirement.db.test.ts proves what the migration does on PostgreSQL.
   it("retires the legacy claims through the schema migration ledger, once per database", () => {
     expect(publicPresenceModule.schemaMigrations?.map((migration) => migration.migrationId)).toContain(
       "20261217_public_presence_promo_bar_retire_unbacked_seed_claims",
