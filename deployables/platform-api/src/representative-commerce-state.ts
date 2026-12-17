@@ -1018,15 +1018,14 @@ export async function awaitNativeHostProjection(
       while (!(await caughtUp())) {
         signal.throwIfAborted();
         await new Promise<void>((resolve) => {
-          const timer = setTimeout(resolve, options.pollIntervalMs ?? NATIVE_HOST_POLL_INTERVAL_MS);
-          signal.addEventListener(
-            "abort",
-            () => {
-              clearTimeout(timer);
-              resolve();
-            },
-            { once: true },
-          );
+          // Each poll removes its own abort listener, so a long wait never accumulates them.
+          const wake = () => {
+            clearTimeout(timer);
+            signal.removeEventListener("abort", wake);
+            resolve();
+          };
+          const timer = setTimeout(wake, options.pollIntervalMs ?? NATIVE_HOST_POLL_INTERVAL_MS);
+          signal.addEventListener("abort", wake, { once: true });
         });
       }
       signal.throwIfAborted();

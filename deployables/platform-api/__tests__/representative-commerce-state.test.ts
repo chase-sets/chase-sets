@@ -81,6 +81,28 @@ describe("representative commerce state refresh guardrails", () => {
     expect(steps).toEqual(["await native host discovery.discovery-search-item-projection"]);
   });
 
+  it("removes each poll's abort listener so a long wait does not accumulate them", async () => {
+    const { group } = nativeHostGroup("discovery-search-item-projection", 5);
+    const signal = new AbortController().signal;
+    const added = vi.spyOn(signal, "addEventListener");
+    const removed = vi.spyOn(signal, "removeEventListener");
+    const runStep = (async (_name: string, run: (signal: AbortSignal) => Promise<unknown>) => run(signal)) as never;
+
+    await awaitNativeHostProjection(
+      { projectionGroups: [group] } as never,
+      "discovery",
+      "discovery-search-item-projection",
+      { pollIntervalMs: 0 },
+      runStep,
+    );
+
+    expect(added).toHaveBeenCalledTimes(4);
+    expect(removed).toHaveBeenCalledTimes(4);
+    expect(removed.mock.calls.map(([, listener]) => listener)).toEqual(
+      added.mock.calls.map(([, listener]) => listener),
+    );
+  });
+
   it("stops waiting for the native Discovery host when the step is aborted", async () => {
     const { group } = nativeHostGroup("discovery-category-projection", Number.POSITIVE_INFINITY);
     const controller = new AbortController();

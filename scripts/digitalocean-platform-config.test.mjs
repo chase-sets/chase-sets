@@ -7098,6 +7098,9 @@ describe("DigitalOcean platform configuration", () => {
       '--convergence-projection-names "discovery-category-projection,discovery-search-item-projection"',
     );
     expect(stagingCriticalFlowStep).toContain("--convergence-budget-ms 120000");
+    expect(stagingCriticalFlowStep).toContain('--out "$native_gate" >/dev/null 2>&1 || native_status=$?');
+    // A timeout kill is reported as an unfinished wait, not as a wait that could not run.
+    expect(stagingCriticalFlowStep).toContain('if [ "$native_status" -eq 124 ] || [ "$native_status" -eq 137 ]; then');
     expect(stagingCriticalFlowStep).toContain('pnpm exec playwright test "$@" --project="$project" --reporter=json');
     expect(stagingCriticalFlowStep).toContain("MARKETPLACE_E2E_EMAIL");
     expect(stagingCriticalFlowStep).toContain("MARKETPLACE_E2E_PASSWORD");
