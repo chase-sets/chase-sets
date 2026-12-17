@@ -10,18 +10,33 @@ import {
   composeSmokePlatformApiOrigin,
   composeSmokePostgresHost,
   composeSmokePostgresUrl,
+  composeSmokePreviewAdminUrl,
   renderComposeSmokeEnvFile,
 } from "./platform-compose-smoke.mjs";
 import { listContextManifests } from "./lib/repo.mjs";
-import { buildPlatformHelmValues, platformHelmPreviewPostgresName } from "./render-platform-helm-values.mjs";
+import {
+  buildPlatformHelmValues,
+  doksWorkerCategoryHostEnv,
+  doksWorkerSearchHostEnv,
+  platformHelmPreviewPostgresName,
+} from "./render-platform-helm-values.mjs";
 import {
   admitPostgresClientConnection,
   composePreviewPostgresHost,
   previewPostgresHostEnvName,
 } from "../infrastructure/event-core-postgres/pool.ts";
+import {
+  categoryHostTargets,
+  PREVIEW_POSTGRES_CA,
+  previewHostUrl,
+} from "../deployables/platform-worker/src/discovery-category-host.ts";
 
 function envValue(component, name) {
   return component.env.find((entry) => entry.name === name)?.value;
+}
+
+function urlFor(component, name) {
+  return new URL(envValue(component, name));
 }
 
 describe("platform-compose-smoke", () => {
@@ -34,26 +49,38 @@ describe("platform-compose-smoke", () => {
     expect(names).not.toContain("public-web");
   });
 
-  it("substitutes every DATABASE_URL-shaped secret with the compose Postgres URL", () => {
+  it("gives every DATABASE_URL-shaped secret its context's own preview role and database on the compose Postgres", () => {
     const values = buildComposeSmokeValues();
     for (const componentName of composeSmokeComponentNames({ values })) {
       const component = values.components[componentName];
       for (const entry of component.env) {
         if (entry.name.includes("DATABASE_URL") && entry.name !== "PLATFORM_PREVIEW_POSTGRES_ADMIN_URL") {
-          expect(entry.value, `${componentName}.${entry.name}`).toBe(composeSmokePostgresUrl);
+          const url = new URL(entry.value);
+          expect(url.hostname, `${componentName}.${entry.name}`).toBe(composeSmokePostgresHost);
+          expect(url.search, `${componentName}.${entry.name}`).toBe("?sslmode=disable");
+          expect(url.username, `${componentName}.${entry.name}`).toMatch(/^cs_preview_[a-z0-9_]+$/);
+          expect(url.pathname, `${componentName}.${entry.name}`).toBe(
+            `/${url.username.replace(/^cs_preview_/, "chase_sets_preview_")}`,
+          );
         }
       }
     }
+    const worker = values.components["platform-worker"];
+    expect(urlFor(worker, "DATABASE_URL_CATALOG").username).toBe("cs_preview_catalog");
+    expect(urlFor(worker, "BOOTSTRAP_PLATFORM_CONTROL_DATABASE_URL").username).toBe("cs_preview_control");
   });
 
   it("renders a host the compose postgres service owns as a network alias", () => {
     const compose = parseYaml(readFileSync("docker-compose.pr-smoke.yml", "utf8"));
     expect(new URL(composeSmokePostgresUrl).hostname).toBe(composeSmokePostgresHost);
     expect(composeSmokePostgresHost).toBe(platformHelmPreviewPostgresName());
-    // The runtime pool's fixed Compose alias is this host; no Compose component names a release host.
+    // The runtime pool's fixed Compose alias is this host. Only the worker names it, for its native
+    // Discovery host, and naming it there changes nothing the runtime pools resolve.
     expect(composeSmokePostgresHost).toBe(composePreviewPostgresHost);
-    for (const component of Object.values(buildComposeSmokeValues().components)) {
-      expect(envValue(component, previewPostgresHostEnvName)).toBeUndefined();
+    for (const [name, component] of Object.entries(buildComposeSmokeValues().components)) {
+      expect(envValue(component, previewPostgresHostEnvName), name).toBe(
+        name === "platform-worker" ? composePreviewPostgresHost : undefined,
+      );
     }
     expect(compose.services.postgres.networks.default.aliases).toContain(composeSmokePostgresHost);
     for (const [name, service] of Object.entries(compose.services)) {
@@ -71,10 +98,12 @@ describe("platform-compose-smoke", () => {
       const component = values.components[componentName];
       const deploymentEnvironment = envValue(component, "DEPLOYMENT_ENVIRONMENT");
       expect(deploymentEnvironment, componentName).toBe("preview");
-      expect(
-        admitPostgresClientConnection(composeSmokePostgresUrl, { DEPLOYMENT_ENVIRONMENT: deploymentEnvironment })
-          .transport,
-      ).toBe("plaintext-preview");
+      const env = { DEPLOYMENT_ENVIRONMENT: deploymentEnvironment };
+      const named = envValue(component, previewPostgresHostEnvName);
+      if (named !== undefined) env[previewPostgresHostEnvName] = named;
+      for (const entry of component.env.filter(({ name, value }) => name.includes("DATABASE_URL") && value)) {
+        expect(admitPostgresClientConnection(entry.value, env).transport, entry.name).toBe("plaintext-preview");
+      }
     }
     expect(() => admitPostgresClientConnection(composeSmokePostgresUrl, { DEPLOYMENT_ENVIRONMENT: "staging" })).toThrow(
       "remote-postgres-sslmode-downgraded",
@@ -92,8 +121,43 @@ describe("platform-compose-smoke", () => {
 
     for (const contextName of workerContextNames) {
       const envName = `DATABASE_URL_${contextName.toUpperCase().replaceAll("-", "_")}`;
-      expect(envValue(worker, envName), contextName).toBe(composeSmokePostgresUrl);
+      expect(urlFor(worker, envName).username, contextName).toBe(`cs_preview_${contextName.replaceAll("-", "_")}`);
     }
+  });
+
+  it("runs the worker's native Discovery host over verified TLS to the context roles, as a preview pod does", () => {
+    const worker = buildComposeSmokeValues().components["platform-worker"];
+    for (const { name, value } of [...doksWorkerCategoryHostEnv, ...doksWorkerSearchHostEnv]) {
+      if (value !== undefined) expect(envValue(worker, name), name).toBe(value);
+    }
+    const inherited = {
+      DEPLOYMENT_ENVIRONMENT: envValue(worker, "DEPLOYMENT_ENVIRONMENT"),
+      [previewPostgresHostEnvName]: envValue(worker, previewPostgresHostEnvName),
+    };
+    const targets = categoryHostTargets(
+      {
+        catalog: envValue(worker, "BOOTSTRAP_DATABASE_URL_CATALOG"),
+        discovery: envValue(worker, "BOOTSTRAP_DATABASE_URL_DISCOVERY"),
+        control: envValue(worker, "BOOTSTRAP_PLATFORM_CONTROL_DATABASE_URL"),
+      },
+      inherited,
+    );
+    for (const target of Object.values(targets)) {
+      const url = new URL(target.url);
+      expect(url.hostname).toBe(composeSmokePostgresHost);
+      expect(url.searchParams.get("sslmode")).toBe("verify-full");
+      expect(url.searchParams.get("sslrootcert")).toBe(PREVIEW_POSTGRES_CA);
+    }
+    expect(previewHostUrl(envValue(worker, "DATABASE_URL_CATALOG"), inherited)).toContain("sslmode=verify-full");
+    // The compose Postgres serves a certificate for that host from its own CA, mounted where the chart mounts it.
+    const compose = parseYaml(readFileSync("docker-compose.pr-smoke.yml", "utf8"));
+    const entrypoint = compose.services.postgres.entrypoint.join("\n");
+    expect(entrypoint).toContain(`subjectAltName=DNS:${composeSmokePostgresHost}`);
+    expect(compose.services.postgres.command).toEqual(expect.arrayContaining(["ssl=on"]));
+    expect(compose.services["platform-worker"].volumes).toEqual([
+      `preview-postgres-ca:${PREVIEW_POSTGRES_CA.replace(/\/ca\.crt$/, "")}:ro`,
+    ]);
+    expect(compose.services.postgres.volumes).toEqual(["preview-postgres-ca:/preview-postgres-ca"]);
   });
 
   it("never leaves a secret-flagged entry undefined", () => {
@@ -136,9 +200,15 @@ describe("platform-compose-smoke", () => {
     ).toEqual([{ name: "PLATFORM_DATA_PROFILES", value: "critical-bootstrap" }]);
   });
 
-  it("skips the in-cluster preview-Postgres multi-database provisioning path", () => {
+  it("provisions the context databases through the preview admin URL, as a preview release's bootstrap does", () => {
     const values = buildComposeSmokeValues();
-    expect(envValue(values.components["platform-bootstrap"], "PLATFORM_PREVIEW_POSTGRES_ADMIN_URL")).toBe("");
+    expect(envValue(values.components["platform-bootstrap"], "PLATFORM_PREVIEW_POSTGRES_ADMIN_URL")).toBe(
+      composeSmokePreviewAdminUrl,
+    );
+    expect(new URL(composeSmokePreviewAdminUrl).hostname).toBe(composeSmokePostgresHost);
+    expect(
+      admitPostgresClientConnection(composeSmokePreviewAdminUrl, { DEPLOYMENT_ENVIRONMENT: "preview" }).transport,
+    ).toBe("plaintext-preview");
   });
 
   it("renders a component's env as KEY=value lines usable as a docker compose env_file", () => {

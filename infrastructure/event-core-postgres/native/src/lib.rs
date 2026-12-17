@@ -1,7 +1,8 @@
 //! Verified managed connections only. There is no plaintext or ambient-CA mode.
 //! A local development stack may name its own CA explicitly; that trust reaches
-//! `localhost` targets only. A preview release's pods trust the CA the chart
-//! issued for that release's own Postgres, and only for its Service host.
+//! `localhost` targets only. A preview release's containers (its pods, or the
+//! Compose boot smoke's stand-in for them) trust the CA issued for that
+//! release's own Postgres, and only for its Service host.
 use percent_encoding::percent_decode_str;
 use rustls::pki_types::{CertificateDer, DnsName, pem::PemObject};
 use rustls::{ClientConfig, RootCertStore};
@@ -19,7 +20,7 @@ const RUNNER_CA: &str = "digitalocean-managed-postgres-ca.pem";
 /// and only for a development, local or test deployment environment.
 const DEV_CA: &str = "CHASE_SETS_DEV_POSTGRES_CA";
 const DEV_ENVIRONMENTS: &[&str] = &["dev", "local", "test"];
-/// The preview release's Postgres CA, mounted only into a preview release's pods.
+/// The preview release's Postgres CA, mounted only into a preview release's containers.
 const PREVIEW_CA: &str = "/var/run/secrets/chase-sets/preview-postgres/ca.crt";
 /// The Service host the chart names for this release's preview Postgres.
 const PREVIEW_HOST: &str = "CHASE_SETS_PREVIEW_POSTGRES_HOST";
@@ -74,8 +75,9 @@ fn ca_location(
             .filter(|p| p.is_absolute())
             .map(|p| managed(p.join(RUNNER_CA)))
             .ok_or(ConnectionError::UnknownTrustLocation),
-        // A preview pod trusts its release's own CA, for that release's host only.
-        (Some(host), false, true, None) if dns_label(host) => Ok(Trust {
+        // A preview container trusts its release's own CA, for that release's host only:
+        // a pod, or a Compose container (no pod, no runner environment) standing in for one.
+        (Some(host), false, _, None) if dns_label(host) => Ok(Trust {
             ca: PathBuf::from(PREVIEW_CA),
             host: Some(host.to_owned()),
         }),
@@ -249,25 +251,30 @@ mod tests {
             );
         }
         let release = "chase-sets-pr-7-chase-sets-platform-preview-postgres";
-        assert_eq!(
-            ca_location(Some(release), false, true, None, None).unwrap(),
-            Trust {
-                ca: PathBuf::from(PREVIEW_CA),
-                host: Some(release.into())
-            }
-        );
+        // A preview pod, or a Compose container outside Kubernetes and any runner.
+        for pod in [true, false] {
+            assert_eq!(
+                ca_location(Some(release), false, pod, None, None).unwrap(),
+                Trust {
+                    ca: PathBuf::from(PREVIEW_CA),
+                    host: Some(release.into())
+                }
+            );
+        }
         for (preview, runner, pod, dir, dev) in [
             (None, false, false, None, None),
             (None, true, true, Some(temp.as_path()), None),
             (None, true, false, Some(Path::new("relative")), None),
-            // A preview pod needs its release's host, as one DNS label, and no runner or dev CA.
+            // A preview container needs its release's host, as one DNS label, and no runner or dev CA.
             (Some(""), false, true, None, None),
+            (Some(""), false, false, None, None),
             (Some("Preview-Postgres"), false, true, None, None),
-            (Some("preview.postgres"), false, true, None, None),
+            (Some("preview.postgres"), false, false, None, None),
             (Some("-preview"), false, true, None, None),
-            (Some(release), false, false, None, None),
+            (Some(release), true, false, Some(temp.as_path()), None),
             (Some(release), true, true, Some(temp.as_path()), None),
             (Some(release), false, true, None, Some(dev.as_path())),
+            (Some(release), false, false, None, Some(dev.as_path())),
             // A dev CA never applies inside a pod or a preview, or as a relative path.
             (None, false, true, None, Some(dev.as_path())),
             (Some(""), false, false, None, Some(dev.as_path())),
