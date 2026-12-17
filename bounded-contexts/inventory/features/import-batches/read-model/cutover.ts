@@ -109,6 +109,17 @@ export async function activateCutoverBaseline(
   const summary = await ledgerSummary(db, input.accountId, input.runId, 0, 0, { readOnly: false });
   if (!summary || !("run" in summary) || summary.run !== input.runId) throw new CutoverRefused("run-incomplete");
   if (summary.status === "partial" || summary.expected !== summary.staged) throw new CutoverRefused("run-incomplete");
+  const latest = (
+    await db.query<{ run_id: string; finished: boolean }>(
+      `SELECT run_id,received=parts AS finished
+         FROM inventory_switch_runs
+        WHERE account_id=$1
+        ORDER BY touched_at DESC,run_id DESC
+        LIMIT 1`,
+      [input.accountId],
+    )
+  ).rows[0];
+  if (!latest || latest.run_id !== input.runId || !latest.finished) throw new CutoverRefused("run-stale");
   if (summary.status === "empty" || summary.status === "no-baseline") throw new CutoverRefused("no-baseline");
   const comparison = "comparison" in summary ? summary.comparison : null;
   if (summary.status === "review" || (comparison?.differenceCount ?? 0) > 0)
