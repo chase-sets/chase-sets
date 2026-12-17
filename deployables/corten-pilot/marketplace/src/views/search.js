@@ -5,6 +5,57 @@
 // groups the user unfolded and the focus on the field.
 /** @import { ElementId } from "corten" */
 
+// Remember only the item link, never the old DOM or a position a different item could take.
+/** @type {WeakMap<NavigationHistoryEntry, string>} */
+const opened = new WeakMap();
+
+/**
+ * Back restores scroll but not keyboard focus after the list is redrawn (corten-run/corten#3408). Wait for the
+ * browser's own restoration and never scroll, interrupt a new focus, or follow a stale row.
+ * @param {HTMLOListElement} results
+ * @param {AbortSignal} signal
+ */
+export function resultFocus(results, signal) {
+  const nav = window.navigation;
+  if (!nav) return;
+  results.addEventListener(
+    "click",
+    (event) => {
+      if (
+        event.detail !== 0 ||
+        event.defaultPrevented ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey
+      )
+        return;
+      const link = event.target instanceof Element && event.target.closest("h3 a");
+      if (link instanceof HTMLAnchorElement && link === document.activeElement && nav.currentEntry)
+        opened.set(nav.currentEntry, link.href);
+    },
+    { signal },
+  );
+
+  const { currentEntry, transition } = nav;
+  if (!currentEntry || transition?.navigationType !== "traverse") return;
+  const href = opened.get(currentEntry);
+  if (!href) return;
+  opened.delete(currentEntry);
+  transition.finished.then(
+    () => {
+      if (signal.aborted || nav.currentEntry !== currentEntry || document.activeElement !== document.body) return;
+      for (const link of results.querySelectorAll("h3 a")) {
+        if (!(link instanceof HTMLAnchorElement) || link.href !== href) continue;
+        const bounds = link.getBoundingClientRect();
+        if (bounds.bottom > 0 && bounds.top < innerHeight) link.focus({ preventScroll: true });
+        return;
+      }
+    },
+    () => {},
+  );
+}
+
 /**
  * A choice changed: send its form. The words box waits for Enter or its button, and a choice in
  * the filters dialog (a phone) waits for Show results, as the dialog would close.
