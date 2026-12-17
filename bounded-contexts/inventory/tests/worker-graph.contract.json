@@ -612,6 +612,7 @@
       "subscriptionName": "inventory.turnaround-publication-projection",
       "handlerKind": "projection",
       "sourceContextName": "marketplace",
+      "sourceContextMount": "when-mounted",
       "projectionName": "inventory-turnaround-publication-projection",
       "subscriptionVersion": 1,
       "handlers": {

@@ -150,6 +150,7 @@ export const contextManifest = {
       sourceContextName: "marketplace",
       projectionName: "inventory-turnaround-publication-projection",
       subscriptionVersion: 1,
+      sourceContextMount: "when-mounted",
       eventTypes: [
         "marketplace.listing.created",
         "marketplace.listing.published",
