@@ -360,9 +360,11 @@ export const tcgdexPokemonTcgProviderProfile = {
         recordIdKeys: ["idProduct", "productId", "productID", "cardmarketId", "cardMarketId", "cardmarketProductId"],
         pricingRootKeys: ["cardmarket", "cardMarket"],
         pricingScope: "card",
-        // Same repetition as TCGplayer. Only the English and Japanese
-        // editions claim Cardmarket products; a Traditional Chinese print
-        // must not take the Japanese print's product.
+        // Same repetition as TCGplayer. Cardmarket sells one international
+        // product per card across European listing languages, and that product
+        // belongs to the English print, so French, German and other TCGdex
+        // editions do not claim it. Japanese prints have their own Cardmarket
+        // products; a Traditional Chinese print must not take them.
         languageCodes: ["en", "ja"],
       },
     ],
