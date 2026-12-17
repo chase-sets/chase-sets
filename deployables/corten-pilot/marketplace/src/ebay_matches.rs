@@ -11,12 +11,17 @@ use crate::{
     app::{Shared, read_failed, sign_in, url},
     auth::{ChannelsManager, Viewer},
     text::ChannelsMsg,
-    views::{EbayMatchesPage, Layout},
+    views::{EbayCheckPanel, EbayMatchesPage, Layout},
 };
 
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Matches {
+    pub state: String,
+    pub checked: usize,
+    pub total: Option<usize>,
+    pub reason: Option<String>,
+    pub confirmation_failed: bool,
     pub summary: bool,
     pub proof: String,
     pub held: bool,
@@ -55,6 +60,12 @@ pub struct Choice {
     pub quantity: i64,
 }
 
+#[derive(Clone, Debug, Default, Fields, Route)]
+#[route(query)]
+pub struct Place {
+    pub compact: Option<String>,
+}
+
 #[derive(Clone, Debug, Default, Fields)]
 #[serde(default)]
 pub struct Choices {
@@ -71,7 +82,7 @@ pub(crate) async fn page(
     headers: HeaderMap,
     Params(route): Params<url::ebay::EbayMatches<'_>>,
 ) -> HtmlResult {
-    render(&req, &viewer, &config, &headers, &route.id, None).await
+    render(&req, &viewer, &config, &headers, &route.id, route.place.compact.as_deref() == Some("yes"), None).await
 }
 
 pub(crate) async fn link(
@@ -82,13 +93,25 @@ pub(crate) async fn link(
     Params(route): Params<url::ebay::EbayMatches<'_>>,
     Form(form): Form<Choices>,
 ) -> HtmlResult {
-    render(&req, &viewer, &config, &headers, &route.id, Some(form)).await
+    render(&req, &viewer, &config, &headers, &route.id, route.place.compact.as_deref() == Some("yes"), Some(form)).await
 }
 
-async fn render(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap, id: &str, form: Option<Choices>) -> HtmlResult {
+pub(crate) fn api_path(id: &str) -> String {
+    format!("/api/channels/ebay/connections/{}/listing-matches", segment(id))
+}
+
+async fn render(
+    req: &Req,
+    viewer: &Viewer,
+    config: &Shared,
+    headers: &HeaderMap,
+    id: &str,
+    compact: bool,
+    form: Option<Choices>,
+) -> HtmlResult {
     let t: ChannelsMsg = req.t();
     let caller = config.platform.caller(headers, config.proto, None);
-    let path = format!("/api/channels/ebay/connections/{}/listing-matches", segment(id));
+    let path = api_path(id);
     let answer = if let Some(form) = form {
         let choices: Vec<_> = form.choices.into_iter().filter(|value| !value.is_empty()).collect();
         let body = if form.intent == "review" {
@@ -118,6 +141,10 @@ async fn render(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap
         }
     };
     if let Some(action) = req.action() {
+        if compact {
+            return action
+                .patch_with_status(status, html! { <EbayCheckPanel t={t} id={id} screen={screen.as_ref()} reason={reason} /> });
+        }
         return action
             .patch_with_status(status, html! { <EbayMatchesPage t={t} id={id} screen={screen.as_ref()} reason={reason} /> });
     }

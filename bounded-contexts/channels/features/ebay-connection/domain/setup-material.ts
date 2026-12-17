@@ -9,6 +9,8 @@ export class EbaySetupError extends Error {
   constructor(
     public readonly code:
       | "incomplete"
+      | "inventory-changing"
+      | "check-timeout"
       | "invalid-selection"
       | "generation-conflict"
       | "credential-not-current"

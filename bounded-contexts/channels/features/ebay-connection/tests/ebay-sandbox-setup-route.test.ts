@@ -42,7 +42,7 @@ describe("eBay existing offer routes", () => {
     expect((await test.app.request(path, post)).status).toBe(403);
     expect(test.listingMatches).not.toHaveBeenCalled();
   });
-  it("binds the authenticated account and distinguishes preview from a committed response", async () => {
+  it("binds the authenticated account and returns the durable receipt before the result is ready", async () => {
     const test = harness();
     const target = { accountId: "acc_owner", connectionId: "synthetic-connection" };
     const summary = { summary: true, needsAccess: false, linked: 0, held: true };
@@ -61,13 +61,16 @@ describe("eBay existing offer routes", () => {
       held: false,
       canReview: false,
     };
-    test.listingMatches.mockResolvedValueOnce(summary).mockResolvedValue(screen);
+    const receipt = { state: "checking" as const, checked: 0, total: null };
+    test.listingMatches.mockResolvedValueOnce(summary).mockResolvedValueOnce(receipt).mockResolvedValue(screen);
     expect(await (await test.app.request(path)).json()).toEqual(summary);
     expect(test.listingMatches).toHaveBeenCalledExactlyOnceWith(target);
     const response = await test.app.request(path, post);
-    expect(await response.json()).toEqual(screen);
+    expect(await response.json()).toEqual(receipt);
     expect(response.headers.get("Cache-Control")).toBe("no-store");
     expect(test.listingMatches).toHaveBeenLastCalledWith(target, { value: { intent: "scan" }, context: testContext });
+    expect(await (await test.app.request(path)).json()).toEqual(screen);
+    expect(test.listingMatches).toHaveBeenLastCalledWith(target);
     test.listingMatches.mockRejectedValue(new Error("private observation"));
     const refused = await test.app.request(path, post);
     expect(refused.status).toBe(409);
