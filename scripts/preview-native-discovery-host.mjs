@@ -1,7 +1,6 @@
 #!/usr/bin/env node
-// Fails a preview whose worker does not run both Discovery groups on a live native host.
-// Current workers fail startup when the host refuses at boot; older images stayed ready
-// on the TypeScript projections and reported `fallback`, which this still refuses.
+// Fails a preview whose worker fell back to the TypeScript Discovery projections.
+// A host that refuses at boot leaves the worker ready, so only its status shows it.
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
