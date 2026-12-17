@@ -1231,6 +1231,22 @@
   border-radius: var(--radius-xl);
   background: color-mix(in srgb, var(--color-surface) 75%, transparent);
 }
+@media (width < 48rem) {
+  .home {
+    gap: var(--space-3);
+    padding-bottom: var(--space-4);
+  }
+  .section {
+    gap: var(--space-3);
+    padding: var(--space-3);
+  }
+  .section-title {
+    font-size: clamp(1.5rem, 7vw, 2.1rem);
+  }
+  .section[data-section="open_offers"] .card {
+    min-height: 12rem;
+  }
+}
 @media (width < 64rem) {
   .roster-grid > :first-child:nth-last-child(odd) {
     grid-column: 1 / -1;
