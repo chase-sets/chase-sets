@@ -607,7 +607,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             // Sellers who may list at a price: `lister` has a Listing stock location, `starter` has
             // none until its ship-from setup is saved. `lister_ended`'s session ends before its bulk
             // change is sent.
-            "lister" | "starter" | "lister_ended" => actor(&["listings.view", "listings.manage", "offers.view"]),
+            "lister" | "starter" | "lister_ended" | "empty_shop" => actor(&["listings.view", "listings.manage", "offers.view"]),
             // A seller who may read its listings but not change them (the last two's payouts are
             // pending and restricted).
             "lookout" | "lookout_pending" | "lookout_restricted" => actor(&["listings.view"]),
@@ -13315,6 +13315,19 @@ fn listing_list(session: &str, method: &Method, uri: &Uri, headers: &HeaderMap, 
     };
     Some(match (method.as_str(), path) {
         ("GET", "/listings") if waiting => catching_up(),
+        ("GET", "/listings")
+            if session == "empty_shop"
+                || uri.query().is_some_and(|q| q.split('&').any(|p| matches!(p, "search=Missing" | "offset=300"))) =>
+        {
+            let params = query(&uri.to_string());
+            let offset = params["offset"].parse::<usize>().unwrap();
+            let total = if offset == 300 { 2 } else { 0 };
+            Json(json!({
+                "items": [], "total": total, "count": 0, "limit": 100, "offset": offset,
+                "statusCounts": { "active": 0, "draft": 0, "paused": total, "withdrawn": 0 }
+            }))
+            .into_response()
+        }
         ("GET", "/listings") if session == "shop_floor" => {
             let params = query(&uri.to_string());
             let limit = params["limit"].parse::<usize>().unwrap().min(250);
@@ -14284,6 +14297,19 @@ async fn the_sellers_listings_show_the_settings_counts_reliability_rows_and_fee_
 }
 
 #[tokio::test]
+async fn empty_listings_distinguish_a_new_shop_from_a_filter_and_a_missing_page() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get("/account/listings", Some("empty_shop"))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(text(&html).contains("No listings yet"), "{html}");
+    let (_, _, html) = pilot.send(get("/account/listings?search=Missing", Some("lister"))).await;
+    assert!(text(&html).contains("No listings match these filters") && !text(&html).contains("No listings yet"));
+    let (_, _, html) = pilot.send(get("/account/listings?status=paused&search=Base%20Set&offset=300", Some("lister"))).await;
+    assert_eq!(hrefs(&html, "Back to first page"), ["/account/listings?status=paused&amp;search=Base%20Set"]);
+    assert!(!text(&html).contains("Page 4 of 1"));
+}
+
+#[tokio::test]
 async fn the_filters_and_pages_are_links_that_keep_each_other() {
     let pilot = Pilot::new().await;
     let (status, _, html) =
@@ -14587,10 +14613,14 @@ async fn pause_selected_prepares_the_checked_listings_as_one_change_and_the_list
 #[tokio::test]
 async fn a_bulk_change_that_is_refused_lost_or_needs_a_sign_in_says_so() {
     let pilot = Pilot::new().await;
-    // Nothing checked.
-    let (status, _, html) = pilot.send(post(LISTINGS, "lister", "intent=bulk-withdraw-listings", false)).await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(text(&html).contains("Check the listings to pause or withdraw first."), "{html}");
+    // Even a valid form attempt with no selection must not prepare a command.
+    for intent in ["bulk-pause-listings", "bulk-withdraw-listings"] {
+        let body = format!("intent={intent}&attempt={}", new_attempt());
+        let (status, _, html) = pilot.send(post(LISTINGS, "lister", &body, false)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(text(&html).contains("Check the listings to pause or withdraw first."), "{html}");
+        assert!(preparations(&pilot).is_empty());
+    }
     // A form the page did not draw (no attempt) is not prepared or sent.
     let body = "intent=bulk-withdraw-listings&listingIds=lst_active";
     let (status, _, html) = pilot.send(post(LISTINGS, "lister", body, false)).await;
