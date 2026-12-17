@@ -124,6 +124,20 @@ The artifact uses `projection-rebuild-benchmark/v1` and records total wall time,
 
 Commit or attach the benchmark artifact with the runbook note that cites the measured total and slowest context. Rerun after material projection-handler changes, projection-group topology changes, or event-volume milestones; no calendar schedule is required.
 
+### Managed Postgres Recovery In The Staging Release Loop
+
+An online managed-Postgres resize or failover can truncate Catalog's `UNLOGGED`
+projection tables while leaving the logged checkpoints intact. The next status
+refresh marks those groups `recoveryRequired`, and the staging representative
+commerce step gives only those Catalog projection and seed substeps the bounded
+`STAGING_CATALOG_PROJECTION_RECOVERY_TIMEOUT_MS` window (30 minutes by default).
+Schema bootstrap and every other context retain the normal 10-minute bound. The
+command emits the affected projection names and still fails closed when the
+replay exceeds the bound; it never retries or promotes a release after a
+timeout. Wait for the worker recovery to catch up, then let the normal automatic
+main-to-production path run again. Do not raise the general release timeout or
+manually replay the command.
+
 ## Native Discovery Category Host
 
 Production, staging and preview workers run the Discovery category projection (`discovery-category-projection`) only on the native Rust host, with `WORKER_DISCOVERY_CATEGORY_HOST=native` (rendered from `doksWorkerCategoryHostEnv` in `scripts/render-platform-helm-values.mjs`). The host reaches Catalog, Discovery and the control plane on the direct `BOOTSTRAP_*` app-role URLs, and one fleet-wide admission lease bounds those sessions; the [connection budget](../architecture/push-wake-connection-budget.md) counts them. Those workers refuse `off` at startup and fail their startup when the host refuses at boot: the TypeScript runner is retired there and is no longer a handback path. Development, local and test workers refuse `off` too; only a landing worker, which runs no Discovery projections, accepts it, and an unset selector means `native`.
