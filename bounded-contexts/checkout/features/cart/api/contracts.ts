@@ -2,6 +2,7 @@ import type { CheckoutCartReadAuthority } from "../domain/domain";
 import type { CheckoutCartLineRow } from "../read-model/queries";
 import type { CheckoutCartLine } from "../ui/contracts";
 import type { CartReadinessRead } from "../domain/readiness";
+import type { CheckoutSessionLine } from "../../sessions/domain/domain";
 
 export type { CheckoutCartLine } from "../ui/contracts";
 export type {
@@ -17,6 +18,24 @@ export type CheckoutCartRead = Readonly<{
   readiness: CartReadinessRead;
 }>;
 export type { CheckoutCartReadAuthority, CheckoutCartSourceStanding } from "../domain/domain";
+
+export function cartLineToSessionLine(line: CheckoutCartLineRow): CheckoutSessionLine {
+  return {
+    listingId: line.locked_listing_id,
+    cartLineId: line.line_id,
+    catalogItemId: line.catalog_catalog_item_id,
+    productId: line.product_id,
+    itemTitle: line.item_title,
+    itemSubtitle: line.item_subtitle,
+    selectedOptions: [...line.selected_options],
+    productSummary: line.product_summary,
+    quantity: line.quantity,
+    fulfillmentMode: line.fulfillment_mode,
+    lockedListingId: line.locked_listing_id,
+    sellerPreferenceId: line.seller_preference_id,
+    availabilityState: line.availability_state,
+  };
+}
 
 export function normalizePresentedAnonymousCartId(value: string | null | undefined) {
   const normalized = value?.trim() ?? "";

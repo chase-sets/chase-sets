@@ -164,13 +164,13 @@ describeDb("seller-options readiness against the checkout read model", () => {
     expect(proposed.unresolvedLineIds).toEqual([]);
     expect(proposed.lineOutcomes).toContainEqual({ lineId: "cli_charizard", outcome: "checkout", reason: "ready" });
     expect(proposed.optimization).toMatchObject({
-      available: true,
+      available: false,
       proposedLineId: "cli_charizard",
       proposedListingId: "lst_cheap",
       currentListingId: "lst_dear",
-      savingsAmount: "6.00",
+      savingsAmount: null,
     });
-    expect(proposed.customerSafeFacts).toContain("Save USD 6.00 by changing fulfillment before checkout.");
+    expect(proposed.customerSafeFacts).toEqual(["Ready for checkout."]);
 
     const accepted = createCartReadinessSnapshot(cartLines, {
       optimization: { decision: "accepted", lineId: "cli_charizard", listingId: "lst_cheap" },
@@ -248,7 +248,8 @@ describeDb("seller-options readiness against the checkout read model", () => {
 
     const session = sessionSideReadiness(repricedLines, cartSnapshot);
     expect(session.valid).toBe(false);
-    expect(session.current.optimization.savingsAmount).toBe("9.00");
+    expect(session.current.optimization.savingsAmount).toBeNull();
+    expect(repricedLines[0]?.seller_options[0]?.price_amount).toBe("21.00");
   });
 
   it("does not mark locked or Smart Match lines ready when no active options are projected", async () => {
@@ -673,10 +674,10 @@ describeDb("seller-options readiness against the checkout read model", () => {
     });
     expect(snapshot.status).toBe("ready");
     expect(snapshot.optimization).toMatchObject({
-      available: true,
+      available: false,
       proposedListingId: "lst_cheap",
       currentListingId: "lst_dear",
-      savingsAmount: "7.50",
+      savingsAmount: null,
     });
     expect(sessionSideReadiness(cartLines, snapshot).valid).toBe(true);
   });

@@ -290,6 +290,7 @@ describe("run e2e suite", () => {
       "decodeTcgplayerStagedImportReadback",
       "deriveTcgplayerStagedImportReadbackVerdict",
       "isLiveExportAuthorityRequest",
+      "measureStagedExportOnce",
       "parseTcgplayerStagedImportReadback",
       "preflightTcgplayerStagedImport",
       "stagedImportMembershipDigest",

@@ -173,10 +173,6 @@ function moneyValue(amount: string | null | undefined) {
   return Number.isFinite(value) && value >= 0 ? value : null;
 }
 
-function formatAmount(value: number) {
-  return value.toFixed(2);
-}
-
 function optionHasProductMeasure(option: CartReadinessSellerOption) {
   return typeof option.product_measure_snapshot === "object" && option.product_measure_snapshot !== null;
 }
@@ -650,12 +646,13 @@ export function createCartReadinessSnapshot(
     unresolvedLineIds,
     lineOutcomes,
     optimization: {
-      available: Boolean(optimizationProposal),
+      // A lower item price identifies a candidate, not a delivered saving.
+      available: false,
       decision: optimizationDecision,
       proposedLineId: optimizationProposal?.line.line_id ?? null,
       proposedListingId: optimizationProposal?.proposed.listing_id ?? null,
       currentListingId: optimizationProposal?.current.listing_id ?? null,
-      savingsAmount: optimizationProposal ? formatAmount(optimizationProposal.savings) : null,
+      savingsAmount: null,
       currency: optimizationProposal?.current.price_currency_code ?? null,
     },
     fulfillmentGroups,
@@ -666,11 +663,6 @@ export function createCartReadinessSnapshot(
           ? "No cart items are ready for checkout."
           : "Some cart items need attention before checkout.",
       ...(mismatchedLineIds.size > 0 ? ["Cart items use different currencies."] : []),
-      ...(optimizationProposal
-        ? [
-            `Save ${optimizationProposal.current.price_currency_code} ${formatAmount(optimizationProposal.savings)} by changing fulfillment before checkout.`,
-          ]
-        : []),
     ],
   };
   return {
@@ -775,7 +767,7 @@ export function createCartReadinessRead(
 ): CartReadinessRead {
   const loaded = createCartReadinessSnapshot(lines, undefined, unionSource);
   const optimization =
-    loaded.optimization.available && loaded.optimization.proposedLineId && loaded.optimization.proposedListingId
+    loaded.optimization.proposedLineId && loaded.optimization.proposedListingId
       ? {
           lineId: loaded.optimization.proposedLineId,
           listingId: loaded.optimization.proposedListingId,
@@ -805,10 +797,7 @@ export function createCartReadinessRead(
     lineListingIds,
     estimatedSubtotal: estimateCartReadinessSubtotal(lines, declined),
     blockedLineCount: declined.unresolvedLineIds.length,
-    savings:
-      declined.optimization.savingsAmount && declined.optimization.currency
-        ? { amount: declined.optimization.savingsAmount, currency: declined.optimization.currency }
-        : null,
+    savings: null,
   };
 }
 

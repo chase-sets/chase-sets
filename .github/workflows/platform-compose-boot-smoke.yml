@@ -255,6 +255,11 @@ jobs:
             http://localhost:18180 \
             http://localhost:18182
 
+      # A worker whose native Discovery host refused at boot stays live on the
+      # TypeScript projections; only its status shows the fallback.
+      - name: Verify the native Discovery host
+        run: node ./scripts/compose-native-discovery-host.mjs --status-url http://localhost:18191/internal/workers/status
+
       - name: Worker registry boot evidence
         if: always()
         run: docker compose -f docker-compose.pr-smoke.yml logs --no-color platform-worker

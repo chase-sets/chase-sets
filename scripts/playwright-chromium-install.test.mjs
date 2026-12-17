@@ -1874,6 +1874,43 @@ describe("E2E payload authority and retirement", () => {
 });
 
 describe("E2E bounded acquisition", () => {
+  it.each([
+    ["Failed to fetch https://private.invalid/pkg.deb  503", "fetch"],
+    ["The repository 'private' is not signed.", "trust"],
+    ["Unable to locate package private", "dependency"],
+    ["Could not get lock /private", "lock"],
+    ["Sub-process /private/dpkg returned an error code (1)", "dpkg"],
+    ["unclassified private detail", "other"],
+  ])("reports only a fixed APT diagnostic for %s", async (message, category) => {
+    const f = supervisedInstall({ policy: "e2e-acquisition" });
+    const child = f.children[0];
+    child.emit("message", { installerStatus: 1 });
+    // The two streams may drain in either order, even after the failure IPC.
+    child.stderr.write("W: private warning\nE:");
+    child.stderr.write(` ${message}\r\nE: subsequent private detail\n`);
+    child.stdout.write("Installing dependencies...\n");
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(await f.result).toMatchObject({ status: 1, reason: "refused" });
+    expect(f.lines).toContain(`playwright-e2e-apt-error category=${category}`);
+    expect(f.lines.join("\n")).not.toMatch(/private|503|dpkg returned/);
+    expect(f.children).toHaveLength(1);
+    expect(f.delayImpl).not.toHaveBeenCalled();
+  });
+
+  it.each(["", "Installing dependencies...\nDownloading Chromium (playwright chromium v1234) from private\n"])(
+    "does not attribute unrelated refusals to APT: %s",
+    async (markers) => {
+      const f = supervisedInstall({ policy: "e2e-acquisition" });
+      const child = f.children[0];
+      child.stderr.write("E: Unable to locate package private\n");
+      child.stdout.write(markers);
+      child.emit("message", { installerStatus: 1 });
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(await f.result).toMatchObject({ status: 1, reason: "refused" });
+      expect(f.lines.join("\n")).not.toMatch(/playwright-e2e-apt-error|private/);
+    },
+  );
+
   it.each([true, false])(
     "reports a warm-cache dependency refusal even when exit arrives first: %s",
     async (exitFirst) => {
