@@ -105,9 +105,6 @@
       "@chase-sets/channels/context": [
         "./bounded-contexts/channels/context.json"
       ],
-      "@chase-sets/channels/routes/*": [
-        "./bounded-contexts/channels/routes/*.tsx"
-      ],
       "@chase-sets/channels/seed-support/*": [
         "./bounded-contexts/channels/support/seed-support/*.ts"
       ],
@@ -383,6 +380,9 @@
       ],
       "@chase-sets/discovery/server": [
         "./bounded-contexts/discovery/server.ts"
+      ],
+      "@chase-sets/discovery/test-support": [
+        "./bounded-contexts/discovery/features/search/tests/native-host-reference-test-support.ts"
       ],
       "@chase-sets/discovery/web": [
         "./bounded-contexts/discovery/web.ts"
