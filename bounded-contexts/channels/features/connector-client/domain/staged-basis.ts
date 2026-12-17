@@ -8,7 +8,7 @@ import { formatTcgplayerMinorUnits } from "../../tcgplayer-csv/domain/csv";
 import { closedRecord } from "./extension-records";
 import type { OperationUnit } from "./operation-protocol";
 import {
-  parseTcgplayerStagedImportReadback,
+  readStagedExport,
   preflightTcgplayerStagedImport,
   tcgplayerStagedImportReadbackLimits as limits,
 } from "./tcgplayer-staged-import-readback-verdict";
@@ -259,9 +259,11 @@ async function read(ports: Ports) {
     if (Number(response.headers.get("content-length")) > limits.maxBytes || proof.expectedRows > limits.maxRows)
       return overflow();
     if (!Number.isSafeInteger(proof.expectedRows) || proof.expectedRows < 1) return incomplete();
-    const csv = await boundedText(response, limits.maxBytes);
-    if (csv === null) return overflow();
-    return { kind: "read" as const, csv, proof };
+    const pre = await readStagedExport(response, proof.header).catch(() => null);
+    if (!pre) return incomplete();
+    if (pre.completeness?.kind === "overflow") return overflow();
+    if (pre.rows.length !== proof.expectedRows) return incomplete();
+    return { kind: "read" as const, pre, proof };
   } finally {
     if (!response.body.locked) await response.body.cancel().catch(() => {});
   }
@@ -272,15 +274,7 @@ async function compose(
   targets: readonly Target[],
   basis: Extract<Awaited<ReturnType<typeof read>>, { kind: "read" }>,
 ) {
-  const { csv, proof } = basis;
-  let pre;
-  try {
-    pre = parseTcgplayerStagedImportReadback(csv, { expectedHeader: proof.header });
-  } catch {
-    return incomplete();
-  }
-  if (pre.completeness?.kind === "overflow") return overflow();
-  if (pre.rows.length !== proof.expectedRows) return incomplete();
+  const { pre, proof } = basis;
   // Signed in only once the readback parsed and proved its rows: an empty body or a sign-in page
   // served as CSV is no observation, since it cannot be told apart from an outage reliably.
   await ports.signedIn?.(true);

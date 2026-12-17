@@ -170,7 +170,8 @@ describe("malformed sealed responses stay rejected", () => {
   });
 
   const withDetail = (change: Record<string, unknown>) => () => ({ ...observedDetail(1, null), ...change });
-  // The path is the detail schema's own rejection; null means a later guard (grammar or envelope) refuses it.
+  // The path is the detail schema's own rejection, or the Catalog post grammar's ("products[]." paths);
+  // null means a guard that records no path (the provider error envelope) refuses it.
   it.each([
     [
       "a detail without a product id",
@@ -181,14 +182,18 @@ describe("malformed sealed responses stay rejected", () => {
       "productId",
     ],
     ["a numeric rarity", withDetail({ rarityName: 7 }), "rarityName"],
-    ["an empty rarity", withDetail({ rarityName: "" }), null],
+    ["an empty rarity", withDetail({ rarityName: "" }), "products[].rarityName"],
     ["a numeric collector number", withDetail({ customAttributes: { number: 7 } }), "customAttributes.number"],
     [
       "a card type that is not a list",
       withDetail({ customAttributes: { cardType: "Sealed" } }),
       "customAttributes.cardType",
     ],
-    ["an empty card type list", withDetail({ customAttributes: { cardType: [] } }), null],
+    [
+      "an empty card type list",
+      withDetail({ customAttributes: { cardType: [] } }),
+      "products[].customAttributes.cardType",
+    ],
     ["a null release date", withDetail({ customAttributes: { releaseDate: null } }), "customAttributes.releaseDate"],
     ["a provider error", withDetail({ errors: ["synthetic"] }), null],
   ])("posts nothing for %s", async (_name, body, path) => {

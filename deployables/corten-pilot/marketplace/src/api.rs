@@ -2621,6 +2621,8 @@ pub struct Relationship {
 /// A product picture's renditions (`DiscoveryProductAssetSet`).
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct AssetSet {
+    #[serde(rename = "sourcePolicy", skip_serializing)]
+    pub source_policy: Option<platform::catalog_art::SourcePolicy>,
     #[serde(default)]
     pub variants: Vec<AssetVariant>,
 }

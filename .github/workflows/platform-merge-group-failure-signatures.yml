@@ -11,15 +11,16 @@ on:
 
 permissions: {}
 
-# Canonical issue updates are serialized so two completed runs cannot create
-# separate issues for the same signature while crossing a threshold together.
-concurrency:
-  group: platform-delivery-failure-signatures
-  cancel-in-progress: false
-
 jobs:
   evaluate:
     name: Evaluate Delivery Failure Signatures
+    # The detector only analyzes Platform PR on merge_group. Reject ordinary PRs
+    # before they can queue behind, or displace, a delivery observation.
+    if: github.event.workflow_run.name != 'Platform PR' || github.event.workflow_run.event != 'pull_request'
+    concurrency:
+      group: platform-delivery-failure-signatures
+      cancel-in-progress: false
+      queue: max
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -68,6 +69,11 @@ jobs:
     name: Report Delivery Failure Signatures Failure
     needs: evaluate
     if: ${{ always() && needs.evaluate.result == 'failure' }}
+    # The alert action looks up an existing issue before creating one.
+    concurrency:
+      group: platform-delivery-failure-signatures-alert
+      cancel-in-progress: false
+      queue: max
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

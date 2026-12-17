@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { registerHooks } from "node:module";
 import { dirname, relative, resolve } from "node:path";
@@ -34,28 +33,7 @@ const compileCommand = "pnpm --filter @chase-sets/public-presence run compile:pu
 const isCli = resolve(process.argv[1] ?? "") === fileURLToPath(import.meta.url);
 const fix = isCli && process.argv.includes("--fix");
 
-if (fix) {
-  if (process.argv.includes("--check")) throw new Error("--check is read-only and cannot be combined with --fix.");
-  // Keep this snapshot out of the registry's module cache. The compiler must
-  // load the updated bindings, including the refs derived from shared evidence.
-  const { privacyPilotEvidencedFacts, colorModeWriters } =
-    await import("../domain/privacy-policy-product-truth.ts?repin");
-  const { planPrivacyEvidenceRepin } = await import("./repin-privacy-evidence.ts");
-  const truthPath = resolve(integrationsDirectory, "../domain/privacy-policy-product-truth.ts");
-  const controlPath = resolve(integrationsDirectory, "../domain/privacy-policy.test.ts");
-  const truth = await readFile(truthPath, "utf8");
-  const control = await readFile(controlPath, "utf8");
-  const plan = planPrivacyEvidenceRepin(
-    [...privacyPilotEvidencedFacts.flatMap((fact) => fact.evidence), ...colorModeWriters],
-    truth,
-    control,
-    (path) => readFileSync(resolve(repoRoot, path), "utf8"),
-  );
-  if (plan.truth !== truth) await writeFile(truthPath, plan.truth);
-  if (plan.control !== control) await writeFile(controlPath, plan.control);
-  console.log(`Privacy evidence: ${plan.changes.length} change(s).`);
-  for (const change of plan.changes) console.log(change);
-}
+if (fix && process.argv.includes("--check")) throw new Error("--check is read-only and cannot be combined with --fix.");
 
 const { isConsentActivatable, validatePublicPolicyArtifactStructure } = await import("../domain/policy-artifact.ts");
 const { publicPolicyRegistry } = await import("../domain/policy-registry.ts");
@@ -240,7 +218,7 @@ if (isCli) {
     await main();
   } catch (error) {
     if (process.argv.includes("--check"))
-      console.error(`For moved pilot privacy evidence, run ${compileCommand} --fix.`);
+      console.error(`After reviewing changes to privacy evidence, run ${compileCommand} --fix.`);
     throw error;
   }
 }

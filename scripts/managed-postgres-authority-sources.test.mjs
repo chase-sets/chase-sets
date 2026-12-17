@@ -853,6 +853,35 @@ function applyReviewedStepInsertions(record) {
   return applyStepInsertions(record, reviewedStepInsertions);
 }
 
+// Only the image build jobs need a builder. The two removed setup attempts
+// preceded image verification (formerly step 21 in staging, 16 in production).
+function removeDeploymentBuilders(grants) {
+  const deployment = (record) =>
+    record.file === workflowPath && ["deploy-staging", "deploy-production"].includes(record.jobId);
+  const action = "uses:docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5";
+  const retired = (record) => deployment(record) && [action, action + "#2"].includes(record.stepAnchor);
+  const removals = ["deploy-staging", "deploy-production"].flatMap((jobId) =>
+    [action, action + "#2"].flatMap((stepAnchor) =>
+      ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"].map((secretName) => ({
+        file: workflowPath,
+        jobId,
+        stepAnchor,
+        secretName,
+        purpose: "terraform-infra",
+      })),
+    ),
+  );
+  expect(multiset(grants.filter(retired))).toEqual(multiset(removals));
+  return grants
+    .filter((record) => !retired(record))
+    .map((record) => {
+      if (!deployment(record)) return record;
+      const named = /^(name:.*#)(\d+)$/.exec(record.stepAnchor);
+      if (!named || Number(named[2]) < (record.jobId === "deploy-staging" ? 21 : 16)) return record;
+      return { ...record, stepAnchor: named[1] + (Number(named[2]) - 2) };
+    });
+}
+
 function movePreviewCleanupWorker(record) {
   if (record.file !== ".github/workflows/platform-preview-cleanup.yml" || record.jobId !== "destroy-preview") {
     return record;
@@ -1415,7 +1444,7 @@ describe("managed Postgres authority source generator", () => {
     expect(multiset(expected.grants.filter(isRetiredPreviewCleanupInitGrant))).toEqual(
       multiset(reviewedPreviewCleanupInitRemovals),
     );
-    expected.grants = expected.grants
+    expected.grants = removeDeploymentBuilders(expected.grants)
       .filter((record) => !isRetiredPreviewCleanupInitGrant(record))
       .map(moveReviewedPreviewCleanupAnchors);
     // Exact stable-record multiset parity below is the authority; a whole-corpus total would only re-conflict.

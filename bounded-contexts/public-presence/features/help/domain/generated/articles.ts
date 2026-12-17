@@ -6236,7 +6236,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Chase Sets is a trading card marketplace built for accounts that both buy and sell. At launch it supports five games — Pokemon (English and Japanese), Magic: The Gathering, Yu-Gi-Oh!, Disney Lorcana, and One Piece Card Game — each with a full curated catalog covering raw and graded singles.",
+              "Chase Sets is a trading card marketplace where one account can buy and sell. The launch lineup focuses on trading card singles at every price point, graded cards, and sealed products such as booster boxes and collection boxes.",
           },
         ],
       },
@@ -6246,7 +6246,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Marketplace checkout is not open yet. During prelaunch the public site takes early-access signups, and buyers can already see how pricing works: delivered totals are shown before payment, with no hidden buyer fees at checkout.",
+              "The first five games are Pokémon (English and Japanese), Magic: The Gathering, Yu-Gi-Oh!, Disney Lorcana, and One Piece Card Game. Product selection will vary by game. Early access is by invitation, and the waitlist is open.",
           },
         ],
       },
@@ -6512,7 +6512,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Beta supports graded-card listings. Each one needs a certification number, checked against the grading company's number format where the listing rules set one (PSA, BGS, CGC, and SGC at launch), plus slab, front, and back photos. Chase Sets does not look certificates up with the grading company.",
+              "Graded listings require a certification number and photos of the slab, front, and back. A number format check is not verification with the grading company. Chase Sets does not look up certificates with the grader.",
           },
         ],
       },
@@ -6534,7 +6534,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Buyers can post open offers — the price they will pay for a card — so sellers can sell into demand instead of waiting for a search.",
+              "Open offers are not public yet. An open offer lets a buyer name a price for a specific card so a seller can accept it without waiting for a search.",
           },
         ],
       },

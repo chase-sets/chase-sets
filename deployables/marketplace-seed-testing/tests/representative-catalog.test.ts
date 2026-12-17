@@ -861,7 +861,7 @@ async function writeSyntheticScrydexPack(conflictingCoordinate = false): Promise
   const envelope = {
     unitKey: "scrydex:one-piece:single-card:source-observation-import",
     providerKey: "scrydex",
-    externalKey: "card:op01-001",
+    externalKey: "card:op01-003",
     payload,
     provenance: { sourceUrl: payload.sourceUrl, sourceUpdatedAt: "2022-12-02", fetchedAt: "2026-06-23T00:00:00.000Z" },
   };

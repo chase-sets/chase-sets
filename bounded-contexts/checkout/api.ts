@@ -44,7 +44,14 @@ export function createCheckoutCommercialTermsResolver(db: PgQueryable) {
 export function buildCheckoutApi(services: CheckoutServices) {
   const app = new Hono<CheckoutApiEnv>();
 
-  app.route("/account", createAccountCartRoutes(services.cart, services.checkoutObservabilityTelemetry));
+  app.route(
+    "/account",
+    createAccountCartRoutes(
+      services.cart,
+      services.checkoutObservabilityTelemetry,
+      services.sessions.firstPreviewShippingAddress,
+    ),
+  );
   app.route(
     "/account",
     createAccountCommandAttemptRoutes({

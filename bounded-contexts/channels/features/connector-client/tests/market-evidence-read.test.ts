@@ -543,7 +543,7 @@ describe("paired market evidence reads", () => {
 
   it("never sends a market read outside a budget slot", async () => {
     const provider = vi.fn(() => json({ seller: { sellerKey: "private-seller-key" } }));
-    const raw = mutatedStagedImport({ coordinator: [["(send) => send(build())", "() => ports.request(build())"]] });
+    const raw = mutatedStagedImport({ coordinator: [["(send) => send(build(), {", "() => ports.request(build(), {"]] });
     const m = await grantedMarketFixture(provider, raw.createConnectorOperationCoordinator);
     // A raw request is a wiring error: the coordinator fails the pass rather than report a result.
     await expect(m.coordinator.coordinate({ ...m.f.input, reason: "work" })).rejects.toThrow(
@@ -754,7 +754,7 @@ describe("paired market evidence reads", () => {
     const atReceipt = mutatedStagedImport({
       coordinator: [
         [
-          "serverAuthority.confirmed(input.connectionId, claimStarted.monotonic ?? claimStarted.wall)",
+          "serverAuthority.confirmed(input.connectionId, claimStarted)",
           "serverAuthority.confirmed(input.connectionId)",
         ],
       ],

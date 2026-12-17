@@ -37,10 +37,10 @@ describe("server authority fence", () => {
     let now = 50_000;
     const fence = createServerAuthorityFence({ now: () => now });
     const check = vi.fn(async () => true);
-    fence.confirmed("a", now - serverAuthorityMaxStaleMs);
+    fence.confirmed("a", { wall: now - serverAuthorityMaxStaleMs });
     await fence.run("a", check, send);
     expect(check).toHaveBeenCalledTimes(1);
-    fence.confirmed("a", 0);
+    fence.confirmed("a", { wall: 0 });
     await fence.run("a", check, send);
     expect(check).toHaveBeenCalledTimes(1);
   });
@@ -67,6 +67,23 @@ describe("server authority fence", () => {
     await expect(fence.run("a", check, late)).rejects.toBeInstanceOf(ServerAuthorityStale);
     expect(check).toHaveBeenCalledTimes(serverAuthorityMaxAttempts);
     expect(sent).toHaveLength(2);
+  });
+  it("ages a confirmation by the longer of wall-clock and monotonic time", async () => {
+    let wall = 0;
+    let monotonic = 0;
+    const fence = createServerAuthorityFence({ now: () => wall, monotonic: () => monotonic });
+    const check = vi.fn(async () => false);
+    // The browser was suspended: the wall clock moved 45 s, the monotonic clock 1 s.
+    fence.confirmed("a");
+    wall += 45_000;
+    monotonic += 1_000;
+    await expect(fence.run("a", check, send)).rejects.toBeInstanceOf(ServerAuthorityRefused);
+    // The wall clock was set back while 45 s passed.
+    fence.confirmed("b");
+    wall -= 60_000;
+    monotonic += 45_000;
+    await expect(fence.run("b", check, send)).rejects.toBeInstanceOf(ServerAuthorityRefused);
+    expect(check).toHaveBeenCalledTimes(2);
   });
   it("checks a connection it never confirmed, and confirmations do not cross connections", async () => {
     const fence = createServerAuthorityFence({ now: () => 0 });
