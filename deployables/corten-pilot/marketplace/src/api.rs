@@ -10971,6 +10971,20 @@ pub struct ManualSyncPanel {
     /// `ready`, `unknown` or `recovery`.
     pub attention_reason: Option<String>,
     pub verification_candidate: Option<VerificationCandidate>,
+    /// The server-derived seller-facing state for connector Staged imports.
+    pub staged_status: Option<SellerStagedStatus>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SellerStagedStatus {
+    /// `staged`, `held` or `needs-review`.
+    pub kind: String,
+    /// `signed-out`, `basis-changed`, `too-many-listings` or `unknown`.
+    pub reason: Option<String>,
+    pub held_listings: u64,
+    /// One recovery action, selected by the API's durable state.
+    pub action: String,
 }
 
 impl ManualSyncPanel {

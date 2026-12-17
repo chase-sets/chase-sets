@@ -53,6 +53,7 @@ export type ManualSyncPanel = Readonly<{
   composedListingCount: number;
   attentionReason: "ready" | "unknown" | "recovery" | null;
   verificationCandidate: ManualSyncVerificationCandidate | null;
+  stagedStatus?: import("./staged-status").SellerStagedStatus | null;
 }>;
 
 export type FounderExportIngestProbe = Readonly<{

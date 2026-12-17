@@ -248,6 +248,33 @@ export const channelsEnglishTranslations = {
   "channels.manualSync.title": "Manual TCGplayer sync",
   "channels.manualSync.description":
     "Download the exact Staged batch, upload it in TCGplayer, then ingest the resulting export for verification.",
+  "channels.manualSync.staged.title": "Staged: changes are waiting, not live yet",
+  "channels.manualSync.staged.description":
+    "Your connector has prepared changes in TCGplayer Staged. They are not live until the Staged result is confirmed.",
+  "channels.manualSync.staged.action": "Review Staged changes",
+  "channels.manualSync.held.title": "Held: nothing will be resent yet",
+  "channels.manualSync.held.description":
+    "Chase Sets is holding these changes until the connection or Staged inventory is safe to check again.",
+  "channels.manualSync.held.action": "Review connection",
+  "channels.manualSync.held.signedOut.title": "Held: TCGplayer needs you to sign in",
+  "channels.manualSync.held.signedOut.description":
+    "The connector is signed out, so Chase Sets is keeping these changes on hold.",
+  "channels.manualSync.held.signedOut.action": "Open connection",
+  "channels.manualSync.held.basisChanged.title": "Held: your Staged inventory changed",
+  "channels.manualSync.held.basisChanged.description":
+    "The Staged inventory changed while this update was being prepared. Chase Sets will not use an old basis.",
+  "channels.manualSync.held.basisChanged.action": "Review Staged changes",
+  "channels.manualSync.held.tooManyListings.title": "Held: more than 512 listings",
+  "channels.manualSync.held.tooManyListings.description":
+    "This inventory is larger than the safe Staged readback limit, so Chase Sets will not partially apply it.",
+  "channels.manualSync.held.tooManyListings.action": "Review listings",
+  "channels.manualSync.needsReview.title": "Needs review: Chase Sets will not resend this change",
+  "channels.manualSync.needsReview.description":
+    "The last Staged result could not be confirmed. Check TCGplayer Staged before taking another action.",
+  "channels.manualSync.needsReview.action": "Review Staged inventory",
+  "channels.manualSync.staged.details": "Why is this waiting?",
+  "channels.manualSync.staged.limit":
+    "A Staged read checks at most 512 rows. Larger inventories stay held rather than being partially applied.",
   "channels.manualSync.error.title": "Manual TCGplayer sync is unavailable",
   "channels.manualSync.error.description": "We could not load this connection's manual sync. Try again in a moment.",
   "channels.manualSync.coverage.dark": "Inbound sales visibility is dark",

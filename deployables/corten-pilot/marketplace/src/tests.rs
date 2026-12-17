@@ -24819,7 +24819,8 @@ fn channels_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
     let connection = |id: &str, status: &str| json!({ "connectionId": id, "providerKey": "tcgplayer", "environment": "sandbox", "status": status, "createdAt": "2026-10-29T08:00:00.000Z", "allowedActions": allowed(status) });
     let status_of = |id: &str| match id {
         "conn_pending" => Some("pending-setup"),
-        "conn_active" | "conn_now" | "conn_hours" | "conn_day" | "conn_days" | "conn_empty" | "conn_failure" => Some("active"),
+        "conn_active" | "conn_now" | "conn_hours" | "conn_day" | "conn_days" | "conn_empty" | "conn_failure"
+        | "conn_held_signin" | "conn_held_basis" | "conn_held_overflow" | "conn_review" => Some("active"),
         "conn_paused" => Some("paused"),
         _ => None,
     };
@@ -25047,7 +25048,7 @@ fn manual_sync_api(method: &str, id: &str, rest: &str, query: &str, body: &str) 
         ("GET", "conn_pending", "") => {
             refusal(StatusCode::SERVICE_UNAVAILABLE, "manual-sync-unavailable", "manual-sync-unavailable")
         }
-        ("GET", "conn_active", "") => Json(json!({
+        ("GET", id, "") if id != "conn_pending" => Json(json!({
             "connection": { "connectionId": id, "providerKey": "tcgplayer", "environment": "sandbox", "status": "active" },
             "inboundCoverage": { "state": "dark", "reason": "no-inbound-authority" },
             "run": { "runId": "run_1", "revision": 2, "state": "composed", "leaseExpiresAt": "2026-10-30T12:30:00.000Z",
@@ -25057,6 +25058,17 @@ fn manual_sync_api(method: &str, id: &str, rest: &str, query: &str, body: &str) 
             "requestedListingCount": 3,
             "composedListingCount": 2,
             "attentionReason": "ready",
+            "stagedStatus": if id == "conn_held_signin" {
+                json!({ "kind": "held", "reason": "signed-out", "heldListings": 3, "action": "sign-in" })
+            } else if id == "conn_held_basis" {
+                json!({ "kind": "held", "reason": "basis-changed", "heldListings": 2, "action": "review-staged" })
+            } else if id == "conn_held_overflow" {
+                json!({ "kind": "held", "reason": "too-many-listings", "heldListings": 513, "action": "review-listings" })
+            } else if id == "conn_review" {
+                json!({ "kind": "needs-review", "reason": "unknown", "heldListings": 1, "action": "review-staged" })
+            } else {
+                json!({ "kind": "staged", "reason": null, "heldListings": 0, "action": "review-staged" })
+            },
             "verificationCandidate": null,
         }))
         .into_response(),
@@ -25799,6 +25811,10 @@ async fn a_connections_manual_sync_shows_channels_panel_and_its_writes() {
     assert!(html.contains(r#"name="runId" value="run_1""#) && html.contains(r#"name="expectedRevision" value="2""#));
     assert!(html.contains(r#"action="/account/channels/conn_active?do=ingest" enctype="multipart/form-data""#), "{html}");
     assert!(words.contains("Ingest Staged export") && !words.contains("Ingest Live export"), "Channels' actions only: {words}");
+    assert!(
+        words.contains("Staged: changes are waiting, not live yet") && words.contains("A Staged read checks at most 512 rows"),
+        "{words}"
+    );
     assert!(!html.contains(r#"value="compose""#) && !html.contains(r#"value="release""#));
 
     // A reader sees the panel without its forms; a connection whose panel is unavailable says so.
@@ -25876,6 +25892,26 @@ async fn a_connections_manual_sync_shows_channels_panel_and_its_writes() {
         .find(|c| c.path.contains("/manual-sync/ingest"))
         .map(|c| c.headers.clone());
     assert!(sent.unwrap().contains_key("x-channel-export-captured-at"), "the capture time goes to Channels");
+}
+
+#[tokio::test]
+async fn seller_sync_states_are_plain_and_have_one_recovery_action_each() {
+    let pilot = Pilot::new().await;
+    for (id, title, action) in [
+        ("conn_held_signin", "Held: TCGplayer needs you to sign in", "Open connection"),
+        ("conn_held_basis", "Held: your Staged inventory changed", "Review Staged changes"),
+        ("conn_held_overflow", "Held: more than 512 listings", "Review listings"),
+        ("conn_review", "Needs review: Chase Sets will not resend this change", "Review Staged inventory"),
+    ] {
+        let (status, _, html) = pilot.send(get(&format!("/account/channels/{id}"), Some("channeler"))).await;
+        assert_eq!(status, StatusCode::OK, "{id}: {html}");
+        let words = text(&html);
+        assert_eq!(html.matches("data-staged-recovery-action=").count(), 1, "{id}: {html}");
+        assert!(
+            words.contains(title) && words.contains(action) && words.contains("A Staged read checks at most 512 rows"),
+            "{id}: {words}"
+        );
+    }
 }
 
 /// Checkout start's own calls, as the stand-in answers them: a guest cart holds two lines when the

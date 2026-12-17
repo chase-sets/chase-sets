@@ -1164,6 +1164,9 @@ fn ManualSync<'a>(t: ChannelsMsg, id: &'a str, panel: &'a ManualSyncPanel, said:
                 }
             </div>
             <p class={Muted}>{t.manual_sync_description()}</p>
+            if let Some(status) = &panel.staged_status {
+                <StagedStatus t={t} id={id} status={status} />
+            }
             if recovery {
                 <div class={Banner} data-tone="warning" role="status">
                     <p class={Strong}>{t.manual_sync_recovery_title()}</p>
@@ -1339,6 +1342,76 @@ fn ManualSync<'a>(t: ChannelsMsg, id: &'a str, panel: &'a ManualSyncPanel, said:
                 }
             }
         </section>
+    }
+}
+
+/// The seller-facing summary for the connector's server-derived Staged state. The API chooses
+/// the state and one recovery action; this page only renders the words and the existing routes.
+#[component(css = ChannelsPage)]
+fn StagedStatus<'a>(t: ChannelsMsg, id: &'a str, status: &'a crate::api::SellerStagedStatus) -> impl Render {
+    let (title, description, action, href) = match status.kind.as_str() {
+        "staged" => (
+            t.manual_sync_staged_title(),
+            t.manual_sync_staged_description(),
+            t.manual_sync_staged_action(),
+            url::ChannelConnection { id, place: Default::default() }.href(),
+        ),
+        "held" => match status.reason.as_deref() {
+            Some("signed-out") => (
+                t.manual_sync_held_signed_out_title(),
+                t.manual_sync_held_signed_out_description(),
+                t.manual_sync_held_signed_out_action(),
+                url::ChannelConnection { id, place: Default::default() }.href(),
+            ),
+            Some("basis-changed") => (
+                t.manual_sync_held_basis_changed_title(),
+                t.manual_sync_held_basis_changed_description(),
+                t.manual_sync_held_basis_changed_action(),
+                url::ChannelConnection { id, place: Default::default() }.href(),
+            ),
+            Some("too-many-listings") => (
+                t.manual_sync_held_too_many_listings_title(),
+                t.manual_sync_held_too_many_listings_description(),
+                t.manual_sync_held_too_many_listings_action(),
+                url::SellerListings::default().href(),
+            ),
+            _ => (
+                t.manual_sync_held_title(),
+                t.manual_sync_held_description(),
+                t.manual_sync_held_action(),
+                url::ChannelConnection { id, place: Default::default() }.href(),
+            ),
+        },
+        "needs-review" => (
+            t.manual_sync_needs_review_title(),
+            t.manual_sync_needs_review_description(),
+            t.manual_sync_needs_review_action(),
+            url::ChannelConnection { id, place: Default::default() }.href(),
+        ),
+        _ => (
+            t.manual_sync_held_title(),
+            t.manual_sync_held_description(),
+            t.manual_sync_held_action(),
+            url::ChannelConnection { id, place: Default::default() }.href(),
+        ),
+    };
+    html! {
+        <div
+            class={Banner}
+            data-staged-status={status.kind.as_str()}
+            data-tone={if status.kind == "staged" { "info" } else { "warning" }}
+            role="status"
+        >
+            <p class={Strong}>{title}</p>
+            <p>{description}</p>
+            <p class={Row}>
+                <a class={(Button, Secondary)} data-staged-recovery-action={status.action.as_str()} href={&href}>{action}</a>
+            </p>
+            <details>
+                <summary>{t.manual_sync_staged_details()}</summary>
+                <p class={Muted}>{t.manual_sync_staged_limit()}</p>
+            </details>
+        </div>
     }
 }
 
