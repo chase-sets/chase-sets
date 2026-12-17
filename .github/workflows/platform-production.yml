@@ -2829,6 +2829,7 @@ jobs:
             rm -f "$remote_evidence_path"
           kubectl exec --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" --container platform-api "$pod" -- \
             env DEPLOYMENT_ENVIRONMENT=staging \
+              REPRESENTATIVE_COMMERCE_STATE_CATALOG_RECOVERY_TIMEOUT_MS="$REPRESENTATIVE_COMMERCE_STATE_CATALOG_RECOVERY_TIMEOUT_MS" \
               REPRESENTATIVE_COMMERCE_STATE_CONFIRM='seed staging commerce' \
               REPRESENTATIVE_COMMERCE_STATE_EVIDENCE_OUT="$remote_evidence_path" \
               pnpm --filter @chase-sets/app-platform-api run representative-commerce-state:production

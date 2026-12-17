@@ -6453,6 +6453,9 @@ describe("DigitalOcean platform configuration", () => {
     expect(representativeStep).toContain("DEPLOYMENT_ENVIRONMENT=staging");
     expect(representativeStep).toContain("REPRESENTATIVE_COMMERCE_STATE_CATALOG_RECOVERY_TIMEOUT_MS");
     expect(representativeStep).toContain("STAGING_CATALOG_PROJECTION_RECOVERY_TIMEOUT_MS || '1800000'");
+    expect(representativeStep).toContain(
+      'REPRESENTATIVE_COMMERCE_STATE_CATALOG_RECOVERY_TIMEOUT_MS="$REPRESENTATIVE_COMMERCE_STATE_CATALOG_RECOVERY_TIMEOUT_MS"',
+    );
     expect(representativeStep).toContain("REPRESENTATIVE_COMMERCE_STATE_CONFIRM='seed staging commerce'");
     expect(representativeStep).toContain(
       "pnpm --filter @chase-sets/app-platform-api run representative-commerce-state:production",
