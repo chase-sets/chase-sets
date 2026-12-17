@@ -638,18 +638,18 @@ export async function collectDbDurationJobs(options) {
       }
       for (const attempt of new Set(candidates.map((job) => job.run_attempt))) {
         const members = candidates.filter((job) => job.run_attempt === attempt);
-        const skippedMatrix = members.find((job) => isUnexpandedMatrix(job.name));
-        if (skippedMatrix) {
+        const placeholder = members.find((job) => isUnexpandedMatrix(job.name));
+        if (placeholder) {
           if (
             members.length !== 1 ||
-            skippedMatrix.status !== "completed" ||
-            skippedMatrix.conclusion !== "skipped" ||
-            !hasNoAssignedRunner(skippedMatrix) ||
-            !Array.isArray(skippedMatrix.steps) ||
-            skippedMatrix.steps.length !== 0
+            placeholder.status !== "completed" ||
+            !["skipped", "cancelled"].includes(placeholder.conclusion) ||
+            !hasNoAssignedRunner(placeholder) ||
+            !Array.isArray(placeholder.steps) ||
+            placeholder.steps.length !== 0
           )
-            throw new Error(`Invalid skipped DB matrix: ${run.id}/${attempt}`);
-          excluded.push({ runId: run.id, jobId: skippedMatrix.id, reason: "job-skipped" });
+            throw new Error(`Invalid unexpanded DB matrix: ${run.id}/${attempt}`);
+          excluded.push({ runId: run.id, jobId: placeholder.id, reason: `job-${placeholder.conclusion}` });
           continue;
         }
         const observedTopology = jobTopology(members);
