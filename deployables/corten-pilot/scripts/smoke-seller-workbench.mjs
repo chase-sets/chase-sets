@@ -381,12 +381,22 @@ async function seller(width, theme, js) {
   await reset.click();
   await expect(page.locator('input[value="lst_active"]')).not.toBeChecked();
   await expect(bulk.getByRole("button")).toHaveCount(0);
+  if (!js || width === 1280) {
+    await first.check();
+    await reset.press("Enter");
+    await expect(bulk.getByRole("button")).toHaveCount(0);
+    await page.keyboard.press("Shift+Tab");
+    await expect(bulk.getByRole("link", { name: "Next page" })).toBeFocused();
+  }
   await visit(page, "/account/listings?search=Missing");
   await expect(bulk.getByText("No listings match these filters")).toBeVisible();
   await expect(bulk.getByText("No listings yet")).toHaveCount(0);
   await expect(bulk.getByRole("checkbox")).toHaveCount(0);
   await expect(bulk.getByRole("button")).toHaveCount(0);
-  await bulk.scrollIntoViewIfNeeded();
+  const hint = bulk.getByText("Change or clear your filters.", { exact: true });
+  await expect(hint).toBeInViewport({ ratio: 1 });
+  const box = await hint.boundingBox();
+  assert.ok(box.y + box.height <= dockTop, "empty-list guidance above the navigation");
   await capture(page, "listings-empty", theme);
   await page.getByRole("link", { name: "Clear filters", exact: true }).click();
   await expect(bulk.getByRole("checkbox")).toHaveCount(2);

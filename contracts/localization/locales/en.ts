@@ -8561,7 +8561,7 @@ export const englishTranslations = {
   "marketplace.features.listings.ui.listingListPage.fee.lock.report": "Fee Lock Report",
   "marketplace.features.listings.ui.listingListPage.fee.lock.report.empty": "Create or publish listings to review fee lock audit rows here.",
   "marketplace.features.listings.ui.listingListPage.fee.quote.unavailable": "Fee quote unavailable",
-  "marketplace.features.listings.ui.listingListPage.filter.help": "Try another title or clear the filters.",
+  "marketplace.features.listings.ui.listingListPage.filter.help": "Change or clear your filters.",
   "marketplace.features.listings.ui.listingListPage.filters": "Filters",
   "marketplace.features.listings.ui.listingListPage.first.page": "Back to first page",
   "marketplace.features.listings.ui.listingListPage.if.you.create.the.listing.now": "If you create the listing now, this quote will be frozen on the listing.",

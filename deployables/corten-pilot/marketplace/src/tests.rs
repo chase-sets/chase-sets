@@ -13317,7 +13317,9 @@ fn listing_list(session: &str, method: &Method, uri: &Uri, headers: &HeaderMap, 
         ("GET", "/listings") if waiting => catching_up(),
         ("GET", "/listings")
             if session == "empty_shop"
-                || uri.query().is_some_and(|q| q.split('&').any(|p| matches!(p, "search=Missing" | "offset=300"))) =>
+                || uri
+                    .query()
+                    .is_some_and(|q| q.split('&').any(|p| matches!(p, "search=Missing" | "status=withdrawn" | "offset=300"))) =>
         {
             let params = query(&uri.to_string());
             let offset = params["offset"].parse::<usize>().unwrap();
@@ -14302,11 +14304,14 @@ async fn empty_listings_distinguish_a_new_shop_from_a_filter_and_a_missing_page(
     let (status, _, html) = pilot.send(get("/account/listings", Some("empty_shop"))).await;
     assert_eq!(status, StatusCode::OK);
     assert!(text(&html).contains("No listings yet"), "{html}");
-    let (_, _, html) = pilot.send(get("/account/listings?search=Missing", Some("lister"))).await;
-    assert!(text(&html).contains("No listings match these filters") && !text(&html).contains("No listings yet"));
+    for path in ["/account/listings?search=Missing", "/account/listings?status=withdrawn"] {
+        let (_, _, html) = pilot.send(get(path, Some("lister"))).await;
+        assert!(text(&html).contains("No listings match these filters") && !text(&html).contains("No listings yet"));
+    }
     let (_, _, html) = pilot.send(get("/account/listings?status=paused&search=Base%20Set&offset=300", Some("lister"))).await;
+    assert!(text(&html).contains("There are no more listings on this page."));
     assert_eq!(hrefs(&html, "Back to first page"), ["/account/listings?status=paused&amp;search=Base%20Set"]);
-    assert!(!text(&html).contains("Page 4 of 1"));
+    assert!(!html.contains(r#"aria-label="Listing pages""#));
 }
 
 #[tokio::test]

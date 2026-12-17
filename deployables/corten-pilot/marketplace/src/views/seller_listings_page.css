@@ -497,6 +497,11 @@
   .section {
     gap: var(--space-2);
   }
+  .bulk [data-empty] .card {
+    gap: var(--space-1);
+    padding: var(--space-2) var(--space-3);
+    scroll-margin-block-end: calc(var(--shell-bottom-nav-height) + env(safe-area-inset-bottom, 0px));
+  }
   .search-form {
     padding: var(--space-2);
     gap: var(--space-2);

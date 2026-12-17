@@ -456,7 +456,7 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.listings.ui.listingListPage.empty.page": "There are no more listings on this page.",
   "marketplace.features.listings.ui.listingListPage.first.page": "Back to first page",
   "marketplace.features.listings.ui.listingListPage.no.filter.matches": "No listings match these filters",
-  "marketplace.features.listings.ui.listingListPage.filter.help": "Try another title or clear the filters.",
+  "marketplace.features.listings.ui.listingListPage.filter.help": "Change or clear your filters.",
   "marketplace.features.listings.ui.listingListPage.create.and.publish": "Create and publish",
   "marketplace.features.listings.ui.listingListPage.create.listing": "Create Listing",
   "marketplace.features.listings.ui.listingListPage.draft.listings": "Draft listings",
