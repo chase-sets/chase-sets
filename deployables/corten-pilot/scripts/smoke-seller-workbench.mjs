@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { chromium, expect } from "@playwright/test";
+import { checkSectionPanel } from "./check-section-panel.mjs";
 
 const origin = process.argv[2];
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
@@ -222,6 +223,13 @@ async function seller(width, theme, js) {
       commands.push(new URL(request.url()).pathname);
   });
   await reviewListings(page, account, width, theme, js);
+  await visit(page, "/account/inventory/locations");
+  await checkSectionPanel(page, "Create Location");
+  await checkSectionPanel(page, "Current Locations");
+  if (js) await capture(page, "locations", theme);
+  await visit(page, "/account/inventory/restock-decisions");
+  await checkSectionPanel(page, "Pending decisions");
+  if (js) await capture(page, "restock", theme);
   await visit(page, imports);
   if (width < 600) await checkDock(page, ["Inventory", "Browse"], "Inventory");
   await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
