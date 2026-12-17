@@ -6,7 +6,7 @@ import type { PostageBatchPackage } from "../api/postage-contract";
  *
  * Postage purchase is deliberately not implemented here. The postage batch owns
  * that operation and supplies the resulting label. This module owns the physical
- * package after review: one packing action, one label/void, one dispatch, and the
+ * package after review: one packing action, one dispatch, and the
  * per-order connector intents that dispatch makes eligible.
  */
 
