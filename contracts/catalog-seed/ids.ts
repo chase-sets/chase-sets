@@ -148,6 +148,8 @@ export const catalogSeedIds = {
     onePieceSealedProduct: "dtp_seed_one_piece_sealed_product" as SeedDisplayTemplateId,
     lorcanaCardPrintDefault: "dtp_seed_lorcana_card_print_default" as SeedDisplayTemplateId,
     lorcanaSealedProduct: "dtp_seed_lorcana_sealed_product" as SeedDisplayTemplateId,
+    yugiohCardPrintDefault: "dtp_seed_yugioh_card_print_default" as SeedDisplayTemplateId,
+    yugiohSealedProduct: "dtp_seed_yugioh_sealed_product" as SeedDisplayTemplateId,
   },
   productContentTypes: {
     card: "pct_seed_card" as SeedProductContentTypeId,
@@ -174,6 +176,9 @@ export const catalogSeedIds = {
     lorcanaCardPrintIdentity: "cmp_seed_lorcana_card_print_identity" as SeedComponentId,
     lorcanaCardProductResolution: "cmp_seed_lorcana_card_product_resolution" as SeedComponentId,
     lorcanaSealedProductIdentity: "cmp_seed_lorcana_sealed_product_identity" as SeedComponentId,
+    yugiohCardPrintIdentity: "cmp_seed_yugioh_card_print_identity" as SeedComponentId,
+    yugiohCardProductResolution: "cmp_seed_yugioh_card_product_resolution" as SeedComponentId,
+    yugiohSealedProductIdentity: "cmp_seed_yugioh_sealed_product_identity" as SeedComponentId,
   },
   blueprints: {
     pokemonCardSingle: "bpr_seed_pokemon_card_single" as SeedBlueprintId,
@@ -184,6 +189,8 @@ export const catalogSeedIds = {
     onePieceSealedProduct: "bpr_seed_one_piece_sealed_product" as SeedBlueprintId,
     lorcanaCardPrint: "bpr_seed_lorcana_card_print" as SeedBlueprintId,
     lorcanaSealedProduct: "bpr_seed_lorcana_sealed_product" as SeedBlueprintId,
+    yugiohCardPrint: "bpr_seed_yugioh_card_print" as SeedBlueprintId,
+    yugiohSealedProduct: "bpr_seed_yugioh_sealed_product" as SeedBlueprintId,
   },
   categories: {
     pokemonTcg: "ctg_seed_pokemon_tcg" as SeedCategoryId,
@@ -243,6 +250,9 @@ export const catalogSeedIds = {
     lorcanaCollectionStarters: "ctg_seed_lorcana_collection_starters" as SeedCategoryId,
     lorcanaPrereleaseBoxes: "ctg_seed_lorcana_prerelease_boxes" as SeedCategoryId,
     lorcanaQuestsAndProductBundles: "ctg_seed_lorcana_quests_and_product_bundles" as SeedCategoryId,
+    yugioh: "ctg_seed_yugioh" as SeedCategoryId,
+    yugiohCardPrints: "ctg_seed_yugioh_card_prints" as SeedCategoryId,
+    yugiohSealedProducts: "ctg_seed_yugioh_sealed_products" as SeedCategoryId,
   },
   items: {
     charizardBaseSet: "cat_seed_charizard_base_set" as SeedCatalogItemId,

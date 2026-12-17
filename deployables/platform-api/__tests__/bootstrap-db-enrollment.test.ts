@@ -682,8 +682,13 @@ const postCaptureOfferConsent = {
 // context-owned bootstraps gained Catalog Product Measure reaction assertions; the seed-command case's Measure
 // Profile fixture stopped declaring a product kind as a Physical Flag; the payout-fee console case gained a Wallet
 // Adjustment limits revision through the policy console. The lost Catalog Item projection rebuild counts one more
-// seeded item event: the representative One Piece Luffy seed gained its card type.
+// seeded item event: the representative One Piece Luffy seed gained its card type. The frozen seed identity corpus
+// grew from 290 to 298 when Catalog seeded the Yu-Gi-Oh! blueprints, components and categories (#12757), which also
+// raised the clean scenario-seed Catalog integration aggregate count from 131 to 139.
 const postCaptureCaseIdentities: Readonly<Record<string, string>> = Object.freeze({
+  "reconciles all required aggregates for a clean scenario-seed-only module seed": "171a60b463165ad5",
+  "reconciles every inspecting scenario-seed context to its frozen identity corpus and active state":
+    "d1e474edc128ab82",
   "upgrades legacy published Display Templates through the not-empty Catalog reconciliation path": "7882457baf190a3b",
   "payout-fee-console-and-resolve bootstraps every whitelisted value in the production landing profile":
     "5fdb2c0f5f9da735",
@@ -4196,7 +4201,7 @@ describe("Platform API bootstrap DB enrollment", () => {
     const expected = [
       {
         name: "reconciles all required aggregates for a clean scenario-seed-only module seed",
-        identity: "c749fe673131aada",
+        identity: "171a60b463165ad5",
       },
       {
         name: "does not re-author unchanged Product Measures facts on scenario-seed repeat",
@@ -4341,7 +4346,7 @@ describe("Platform API bootstrap DB enrollment", () => {
     expect(support).not.toContain("createPlatformApiBootstrapTestHarness(");
 
     // Each independent red control changes only its named variable, never the frozen identity or helper input.
-    const assertion = sources[0]!.replace(".toBe(131)", ".toBe(132)");
+    const assertion = sources[0]!.replace(".toBe(139)", ".toBe(140)");
     const profile = sources[0]!.replace(
       'enabledDataProfiles: ["scenario-seed"]',
       'enabledDataProfiles: ["integration-seed"]',
