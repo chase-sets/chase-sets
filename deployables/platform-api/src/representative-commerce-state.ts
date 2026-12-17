@@ -483,9 +483,9 @@ export async function runRepresentativeCommerceState(
         },
       });
     const nativeHostRequired = discoveryNativeHostRequired(
-      execution.deploymentEnvironment,
       config?.runtimeProfile ?? "public",
     );
+    const runtime = scopeRepresentativeProjectionRuntime(hostRuntime, nativeHostRequired);
     const recoveryBudgetConfigured = Boolean(process.env.REPRESENTATIVE_COMMERCE_STATE_CATALOG_RECOVERY_TIMEOUT_MS);
     const catalogRecovery = recoveryBudgetConfigured
       ? await readCatalogRecoveryState(runtime)
@@ -506,7 +506,6 @@ export async function runRepresentativeCommerceState(
         }),
       );
     }
-    const runtime = scopeRepresentativeProjectionRuntime(hostRuntime, nativeHostRequired);
     const syncProjection = (
       contextName: string,
       projectionName: string,
