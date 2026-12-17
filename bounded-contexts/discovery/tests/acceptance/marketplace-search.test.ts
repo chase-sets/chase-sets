@@ -37,6 +37,7 @@ import {
 } from "../../features/search/read-model/projection";
 import { createDiscoveryServices } from "../../support/runtime-support/services";
 import { buildDiscoveryMarketProjectionHandlers } from "../../support/market-support/projection";
+import { nativeHostReferenceRunner } from "../../support/runtime-support/native-host-reference.test-support";
 import { module as discoveryModule } from "../..";
 import {
   populateDiscoverySearchIdentityTerms,
@@ -713,10 +714,11 @@ describe("marketplace search", () => {
         projectionHandlerSets: discoveryModule.projectionHandlerSets?.(discoveryServices) ?? [],
       },
     ] as const;
-    // The native Discovery host alone applies its groups (category); this harness seeds categories directly.
-    const mountedRunners = resolveModuleSubscriptions(mountedContexts);
-    subscriptionRunners = mountedRunners.filter((runner) => runner.nativeHost !== true);
-    projectionGroups = resolveModuleProjectionGroups(mountedContexts, mountedRunners);
+    // No native host runs here, so its Catalog-sourced category group is applied by the incumbent's reference handlers.
+    subscriptionRunners = resolveModuleSubscriptions(mountedContexts).map((runner) =>
+      nativeHostReferenceRunner(runner, { target: pools.discovery, source: pools.catalog }),
+    );
+    projectionGroups = resolveModuleProjectionGroups(mountedContexts, subscriptionRunners);
     app = new Hono();
     app.route("/api/marketplace", buildDiscoveryApi(discoveryServices));
   });
