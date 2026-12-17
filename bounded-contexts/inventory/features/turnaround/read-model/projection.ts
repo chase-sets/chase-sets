@@ -74,8 +74,9 @@ export function buildInventoryTurnaroundProjectionHandlers(db: PgQueryable): Pro
       const sale = turnaroundSaleFact(event);
       await db.query(
         `INSERT INTO inventory_turnaround_sales (
-           event_id, account_id, item_id, currency_code, gross_cents, fee_cents, sold_at, recorded_at
-         ) VALUES ($1, $2, $3, $4, $5::numeric, $6::numeric, $7, $8)
+           event_id, account_id, item_id, currency_code, gross_cents, applied_quantity, refused_quantity,
+           fee_cents, sold_at, recorded_at
+         ) VALUES ($1, $2, $3, $4, $5::numeric, $6, $7, $8::numeric, $9, $10)
          ON CONFLICT (event_id) DO NOTHING`,
         [
           sale.eventId,
@@ -83,6 +84,8 @@ export function buildInventoryTurnaroundProjectionHandlers(db: PgQueryable): Pro
           sale.itemId,
           sale.currencyCode,
           sale.grossCents,
+          sale.appliedQuantity,
+          sale.refusedQuantity,
           sale.feeCents,
           sale.soldAt,
           sale.recordedAt,

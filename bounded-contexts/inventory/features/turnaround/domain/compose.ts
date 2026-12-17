@@ -14,9 +14,23 @@ export type TurnaroundSummary = Readonly<{
   currencies: readonly TurnaroundReport[];
   /** Sale lines the channel reported without a price; they cannot be counted in any currency. */
   salesWithoutPrice: number;
-  /** Receipt lots with no known cost or currency; they cannot absorb proceeds in any currency. */
-  lotsWithoutCost: number;
+  /**
+   * Receipt lots that cannot absorb proceeds in any currency: no actual paid cost (unknown or
+   * estimated status, or no total), no currency, or no purchase date.
+   */
+  lotsNotAttributable: number;
 }>;
+
+/** Only actual paid cents with a currency and a purchase date can fund attribution. */
+function attributable(lot: TurnaroundLot): boolean {
+  return (
+    lot.costStatus === "actual" &&
+    lot.costCents !== null &&
+    lot.currencyCode !== null &&
+    lot.occurredAt !== null &&
+    Number.isFinite(Date.parse(lot.occurredAt))
+  );
+}
 
 function later(left: TurnaroundReceiptEntryFact, right: TurnaroundReceiptEntryFact): number {
   return Date.parse(left.recordedAt) - Date.parse(right.recordedAt) || left.entryId.localeCompare(right.entryId);
@@ -73,13 +87,17 @@ export function composeTurnaround(accountId: string, facts: TurnaroundFacts): Tu
       salesWithoutPrice += 1;
       continue;
     }
-    const fee = sale.feeCents === null ? 0n : BigInt(sale.feeCents);
+    // A channel fee is reported for the whole line; when Inventory refused some units it cannot
+    // be split honestly, so those proceeds stay gross and the fee counts as unknown.
+    const feeKnown = sale.feeCents !== null && sale.refusedQuantity === 0;
+    const fee = feeKnown ? BigInt(sale.feeCents!) : 0n;
     sales.push({
       saleId: sale.eventId,
       sellerAccountId: accountId,
       currencyCode: sale.currencyCode,
       proceedsCents: (BigInt(sale.grossCents) - fee).toString(),
-      feeKnown: sale.feeCents !== null,
+      feeKnown,
+      refusedUnits: sale.refusedQuantity,
       occurredAt: sale.soldAt,
     });
   }
@@ -92,7 +110,11 @@ export function composeTurnaround(accountId: string, facts: TurnaroundFacts): Tu
     costStatus: current.costStatus,
     occurredAt: original.occurredAt,
     occurrenceSource: original.occurrenceSource,
-    publicationAt: firstPublicationAtOrAfter(statesByItem.get(original.itemId) ?? [], original.recordedAt),
+    // The lot's clock is when the stock was acquired, never when it was recorded.
+    publicationAt:
+      original.occurredAt === null
+        ? null
+        : firstPublicationAtOrAfter(statesByItem.get(original.itemId) ?? [], original.occurredAt),
   }));
 
   const currencies = [
@@ -105,6 +127,6 @@ export function composeTurnaround(accountId: string, facts: TurnaroundFacts): Tu
     accountId,
     currencies: currencies.map((currency) => attributeTurnaround(accountId, currency, sales, lots)),
     salesWithoutPrice,
-    lotsWithoutCost: lots.filter((lot) => lot.currencyCode === null).length,
+    lotsNotAttributable: lots.filter((lot) => !attributable(lot)).length,
   };
 }

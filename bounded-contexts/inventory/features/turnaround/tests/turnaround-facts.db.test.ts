@@ -41,7 +41,7 @@ function event(type: string, data: Record<string, unknown>, id: string, streamId
   });
 }
 
-function sellerEvents(accountId: string, suffix: string, unitPrice: string): TransportEvent[] {
+function sellerEvents(accountId: string, suffix: string, unitPrice: string, appliedQuantity = 2): TransportEvent[] {
   const itemId = `inv_${suffix}`;
   return [
     event(
@@ -54,6 +54,7 @@ function sellerEvents(accountId: string, suffix: string, unitPrice: string): Tra
         unitPriceAmount: unitPrice,
         currencyCode: "USD",
         soldAt: "2026-01-01T00:00:00.000Z",
+        result: { requestedQuantity: 2, appliedQuantity, refusedQuantity: 2 - appliedQuantity },
       },
       `evt_sale_${suffix}`,
       `inventory.external-channel-sale-${suffix}`,
@@ -135,7 +136,8 @@ describeDb("Inventory turnaround facts", () => {
 
   const all = [
     ...sellerEvents("acc_a", "a", "5.00"),
-    ...sellerEvents("acc_b", "b", "90.00"),
+    // acc_b's second unit was already gone, so Inventory refused it.
+    ...sellerEvents("acc_b", "b", "90.00", 1),
     ...publicationEvents("acc_a", "a"),
   ];
 
@@ -162,8 +164,16 @@ describeDb("Inventory turnaround facts", () => {
     const facts = await loadTurnaroundFacts(pool, "acc_a");
     expect(facts.sales.map((sale) => sale.eventId)).toEqual(["evt_sale_a"]);
     expect(facts.receiptEntries.every((entry) => entry.accountId === "acc_a")).toBe(true);
-    const other = composeTurnaround("acc_b", await loadTurnaroundFacts(pool, "acc_b"));
-    expect(other.currencies[0]).toMatchObject({ waitingCents: "17300", inLotsUnpublishedCents: "700" });
+    const otherFacts = await loadTurnaroundFacts(pool, "acc_b");
+    expect(otherFacts.sales).toEqual([
+      expect.objectContaining({ grossCents: "9000", appliedQuantity: 1, refusedQuantity: 1 }),
+    ]);
+    const other = composeTurnaround("acc_b", otherFacts);
+    expect(other.currencies[0]).toMatchObject({
+      waitingCents: "8300",
+      inLotsUnpublishedCents: "700",
+      sales: { refusedUnits: 1 },
+    });
   });
 
   it("replays and rebuilds to identical rows and the same report", async () => {

@@ -6,6 +6,8 @@ export type TurnaroundSale = Readonly<{
   proceedsCents: string | null;
   /** False when the channel sent no fee, so the proceeds are gross. */
   feeKnown: boolean;
+  /** Sold units Inventory refused as oversold; they never left stock and carry no proceeds. */
+  refusedUnits: number;
   occurredAt: string | null;
 }>;
 
@@ -39,7 +41,7 @@ export type TurnaroundReport = Readonly<{
   publishedCents: string;
   /** Proceeds from sales without a sale time; they cannot be ordered against purchases. */
   untimedCents: string;
-  sales: Readonly<{ total: number; withAmount: number; timed: number; feesKnown: number }>;
+  sales: Readonly<{ total: number; withAmount: number; timed: number; feesKnown: number; refusedUnits: number }>;
   lots: Readonly<{ total: number; usable: number; sellerSupplied: number; importSupplied: number }>;
   publication: Readonly<{ fundedLots: number; publishedLots: number }>;
   hops: Readonly<{
@@ -161,6 +163,7 @@ export function attributeTurnaround(
       withAmount: withAmount.length,
       timed: timedSales.length,
       feesKnown: withAmount.filter((sale) => sale.feeKnown).length,
+      refusedUnits: scopedSales.reduce((sum, sale) => sum + sale.refusedUnits, 0),
     },
     lots: {
       total: scopedLots.length,

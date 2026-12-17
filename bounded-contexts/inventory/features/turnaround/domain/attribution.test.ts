@@ -13,6 +13,7 @@ function sale(
     currencyCode: "USD",
     proceedsCents: cents,
     feeKnown: true,
+    refusedUnits: 0,
     occurredAt: at,
     ...overrides,
   };
@@ -115,7 +116,7 @@ describe("turnaround attribution", () => {
       "USD",
       [
         sale("s1", "1000", "2026-01-01T00:00:00Z", { feeKnown: false }),
-        sale("s2", "250", null),
+        sale("s2", "250", null, { refusedUnits: 2 }),
         sale("s3", null, null),
       ],
       [
@@ -129,7 +130,7 @@ describe("turnaround attribution", () => {
       waitingCents: "900",
       inLotsUnpublishedCents: "100",
       untimedCents: "250",
-      sales: { total: 3, withAmount: 2, timed: 1, feesKnown: 1 },
+      sales: { total: 3, withAmount: 2, timed: 1, feesKnown: 1, refusedUnits: 2 },
       lots: { total: 4, usable: 1, sellerSupplied: 3, importSupplied: 1 },
     });
     expect(report.hops.receiptToPublication).toEqual({ medianDays: null, observations: 0 });

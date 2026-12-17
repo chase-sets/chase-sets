@@ -17,6 +17,8 @@ type SaleRow = {
   item_id: string;
   currency_code: string | null;
   gross_cents: string | null;
+  applied_quantity: number;
+  refused_quantity: number;
   fee_cents: string | null;
   sold_at: Instant | null;
   recorded_at: Instant;
@@ -51,7 +53,7 @@ type ListingStateRow = {
 export async function loadTurnaroundFacts(db: PgQueryable, accountId: string): Promise<TurnaroundFacts> {
   const sales = await db.query<SaleRow>(
     `SELECT event_id, account_id, item_id, currency_code, gross_cents::text AS gross_cents,
-            fee_cents::text AS fee_cents, sold_at, recorded_at
+            applied_quantity, refused_quantity, fee_cents::text AS fee_cents, sold_at, recorded_at
        FROM inventory_turnaround_sales
       WHERE account_id = $1
       ORDER BY event_id`,
@@ -85,6 +87,8 @@ export async function loadTurnaroundFacts(db: PgQueryable, accountId: string): P
       itemId: row.item_id,
       currencyCode: row.currency_code,
       grossCents: row.gross_cents,
+      appliedQuantity: Number(row.applied_quantity),
+      refusedQuantity: Number(row.refused_quantity),
       feeCents: row.fee_cents,
       soldAt: iso(row.sold_at),
       recordedAt: iso(row.recorded_at),

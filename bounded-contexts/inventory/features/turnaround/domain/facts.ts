@@ -8,13 +8,19 @@ import { moneyToCents } from "@chase-sets/primitives/money";
  */
 export type TurnaroundItemFact = Readonly<{ itemId: string; accountId: string }>;
 
-/** One external channel sale line. Gross is unit price times the quantity the buyer bought. */
+/**
+ * One external channel sale line. Gross is unit price times the units Inventory actually applied,
+ * the stock that left and needs replacing. Units it refused as oversold never left stock, so they
+ * are kept only as a count.
+ */
 export type TurnaroundSaleFact = Readonly<{
   eventId: string;
   accountId: string;
   itemId: string;
   currencyCode: string | null;
   grossCents: string | null;
+  appliedQuantity: number;
+  refusedQuantity: number;
   feeCents: string | null;
   soldAt: string | null;
   recordedAt: string;
@@ -106,7 +112,9 @@ export function turnaroundSaleFact(
     accountId: data.accountId,
     itemId: data.inventoryItemId,
     currencyCode: data.currencyCode ?? null,
-    grossCents: unit === null ? null : (unit * BigInt(data.requestedQuantity)).toString(),
+    grossCents: unit === null ? null : (unit * BigInt(data.result.appliedQuantity)).toString(),
+    appliedQuantity: data.result.appliedQuantity,
+    refusedQuantity: data.result.refusedQuantity,
     feeCents: fee === null ? null : fee.toString(),
     soldAt: data.soldAt ?? null,
     recordedAt: event.timing.recordedAt,

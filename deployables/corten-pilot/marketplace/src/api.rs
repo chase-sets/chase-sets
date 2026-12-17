@@ -11238,7 +11238,8 @@ impl Listing {
 pub struct Turnaround {
     pub currencies: Vec<TurnaroundCurrency>,
     pub sales_without_price: u64,
-    pub lots_without_cost: u64,
+    /// Lots without an actual paid cost, a currency or a purchase date.
+    pub lots_not_attributable: u64,
 }
 
 /// One currency's attribution (`TurnaroundReport`).
@@ -11263,6 +11264,8 @@ pub struct TurnaroundSales {
     pub with_amount: u64,
     pub timed: u64,
     pub fees_known: u64,
+    /// Sold units Inventory refused as already out of stock; they carry no proceeds.
+    pub refused_units: u64,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]

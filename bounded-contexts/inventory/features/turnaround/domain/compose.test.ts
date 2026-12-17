@@ -27,6 +27,8 @@ function saleFact(overrides: Partial<TurnaroundSaleFact> & Pick<TurnaroundSaleFa
     itemId: "inv_0",
     currencyCode: "USD",
     grossCents: "1000",
+    appliedQuantity: 1,
+    refusedQuantity: 0,
     feeCents: null,
     soldAt: "2026-01-01T00:00:00.000Z",
     recordedAt: "2026-01-01T00:05:00.000Z",
@@ -128,12 +130,73 @@ describe("compose turnaround", () => {
     expect(composeTurnaround("acc_b", leaked).currencies[0]).toMatchObject({ waitingCents: "99300" });
   });
 
-  it("counts unpriced sales and costless lots outside any currency", () => {
+  it("counts unpriced sales and unattributable lots outside any currency", () => {
     const summary = composeTurnaround("acc_a", {
       sales: [saleFact({ eventId: "evt_free", currencyCode: null, grossCents: null })],
       receiptEntries: [entry({ entryId: "evt_unknown", currencyCode: null, totalCents: null, costStatus: "unknown" })],
       listingStates: [],
     });
-    expect(summary).toEqual({ accountId: "acc_a", currencies: [], salesWithoutPrice: 1, lotsWithoutCost: 1 });
+    expect(summary).toEqual({ accountId: "acc_a", currencies: [], salesWithoutPrice: 1, lotsNotAttributable: 1 });
+  });
+
+  it("counts every lot that cannot fund attribution, including USD lots without an actual cost or date", () => {
+    const summary = composeTurnaround("acc_a", {
+      ...facts,
+      receiptEntries: [
+        entry({ entryId: "evt_receipt_1" }),
+        entry({ entryId: "evt_estimated", costStatus: "estimated" }),
+        entry({ entryId: "evt_unknown_cost", costStatus: "unknown", totalCents: null }),
+        entry({ entryId: "evt_no_total", totalCents: null }),
+        entry({ entryId: "evt_no_currency", currencyCode: null }),
+        entry({ entryId: "evt_no_date", occurredAt: null, occurrenceSource: null }),
+      ],
+    });
+    expect(summary.lotsNotAttributable).toBe(5);
+    // Only the actual, dated USD lot is funded, so the money matches the single-lot case.
+    expect(summary.currencies[0]).toMatchObject({
+      waitingCents: "275",
+      publishedCents: "600",
+      lots: { total: 5, usable: 1 },
+    });
+  });
+
+  it("dates publication from when stock was acquired, not when it was recorded", () => {
+    // Acquired Jan 3, listed Jan 4, entered into Inventory Jan 5.
+    const summary = composeTurnaround("acc_a", {
+      ...facts,
+      receiptEntries: [entry({ entryId: "evt_receipt_1", recordedAt: "2026-01-05T00:00:00.000Z" })],
+      listingStates: [{ ...facts.listingStates[0]!, at: "2026-01-04T00:00:00.000Z" }],
+    });
+    expect(summary.currencies[0]).toMatchObject({
+      publishedCents: "600",
+      hops: {
+        saleToReceipt: { medianDays: 2 },
+        receiptToPublication: { medianDays: 1 },
+        saleToPublication: { medianDays: 3 },
+      },
+    });
+  });
+
+  it("leaves publication unknown when the lot has no acquisition time", () => {
+    const summary = composeTurnaround("acc_a", {
+      ...facts,
+      receiptEntries: [entry({ entryId: "evt_receipt_1", occurredAt: null, occurrenceSource: null })],
+    });
+    expect(summary.currencies[0]).toMatchObject({ publishedCents: "0", publication: { fundedLots: 0 } });
+    expect(summary.lotsNotAttributable).toBe(1);
+  });
+
+  it("prices only applied units and keeps a partly refused line's fee unknown", () => {
+    const summary = composeTurnaround("acc_a", {
+      ...facts,
+      // Three requested at 5.00: two applied (1000 cents), one refused as oversold. The line fee
+      // covers all three, so it cannot be netted against the two that left stock.
+      sales: [saleFact({ eventId: "evt_partial", appliedQuantity: 2, refusedQuantity: 1, feeCents: "150" })],
+    });
+    expect(summary.currencies[0]).toMatchObject({
+      waitingCents: "400",
+      publishedCents: "600",
+      sales: { total: 1, withAmount: 1, feesKnown: 0, refusedUnits: 1 },
+    });
   });
 });

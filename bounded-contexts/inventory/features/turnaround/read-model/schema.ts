@@ -1,28 +1,30 @@
 import type { BcSchemaMigration } from "@chase-sets/bounded-context-module";
 
-/**
+/*
  * Immutable per-seller turnaround facts. Every row is keyed by the event that produced it and is
  * written once, so a replay writes identical rows and a correction is a new row. Money stays in
  * integer cents.
  */
-const turnaroundFactStatements = [
-  `CREATE TABLE IF NOT EXISTS inventory_turnaround_items (
+const turnaroundItemsTableSql = `CREATE TABLE IF NOT EXISTS inventory_turnaround_items (
   item_id text PRIMARY KEY,
   account_id text NOT NULL
-)`,
-  `CREATE TABLE IF NOT EXISTS inventory_turnaround_sales (
+)`;
+
+/** Gross is for the units Inventory applied; refused oversold units are only counted. */
+const turnaroundSalesTableSql = `CREATE TABLE IF NOT EXISTS inventory_turnaround_sales (
   event_id text PRIMARY KEY,
   account_id text NOT NULL,
   item_id text NOT NULL,
   currency_code text NULL CHECK (currency_code ~ '^[A-Z]{3}$'),
   gross_cents numeric(38, 0) NULL,
+  applied_quantity integer NOT NULL CHECK (applied_quantity >= 0),
+  refused_quantity integer NOT NULL CHECK (refused_quantity >= 0),
   fee_cents numeric(38, 0) NULL,
   sold_at timestamptz NULL,
   recorded_at timestamptz NOT NULL
-)`,
-  `CREATE INDEX IF NOT EXISTS inventory_turnaround_sales_account_idx
-  ON inventory_turnaround_sales (account_id)`,
-  `CREATE TABLE IF NOT EXISTS inventory_turnaround_receipt_entries (
+)`;
+
+const turnaroundReceiptEntriesTableSql = `CREATE TABLE IF NOT EXISTS inventory_turnaround_receipt_entries (
   entry_id text PRIMARY KEY,
   receipt_id text NOT NULL,
   corrects_entry_id text NULL,
@@ -34,40 +36,68 @@ const turnaroundFactStatements = [
   occurred_at timestamptz NULL,
   occurrence_source text NULL CHECK (occurrence_source IN ('seller-supplied', 'import-supplied')),
   recorded_at timestamptz NOT NULL
-)`,
-  `CREATE INDEX IF NOT EXISTS inventory_turnaround_receipt_entries_item_idx
-  ON inventory_turnaround_receipt_entries (item_id)`,
-] as const;
+)`;
 
 /** Marketplace listings of a seller's items and when each became, or stopped being, orderable. */
-const turnaroundPublicationStatements = [
-  `CREATE TABLE IF NOT EXISTS inventory_turnaround_listings (
+const turnaroundListingsTableSql = `CREATE TABLE IF NOT EXISTS inventory_turnaround_listings (
   listing_id text PRIMARY KEY,
   item_id text NOT NULL,
   account_id text NOT NULL
-)`,
-  `CREATE INDEX IF NOT EXISTS inventory_turnaround_listings_account_idx
-  ON inventory_turnaround_listings (account_id, item_id)`,
-  `CREATE TABLE IF NOT EXISTS inventory_turnaround_listing_states (
+)`;
+
+const turnaroundListingStatesTableSql = `CREATE TABLE IF NOT EXISTS inventory_turnaround_listing_states (
   event_id text PRIMARY KEY,
   listing_id text NOT NULL,
   stream_version bigint NOT NULL CHECK (stream_version > 0),
   state text NOT NULL CHECK (state IN ('active', 'inactive')),
   at timestamptz NOT NULL
-)`,
-  `CREATE INDEX IF NOT EXISTS inventory_turnaround_listing_states_listing_idx
-  ON inventory_turnaround_listing_states (listing_id, stream_version)`,
-] as const;
+)`;
 
-const statements = [...turnaroundFactStatements, ...turnaroundPublicationStatements];
+const salesAccountIndex = `inventory_turnaround_sales_account_idx
+  ON inventory_turnaround_sales (account_id)`;
+const receiptEntriesItemIndex = `inventory_turnaround_receipt_entries_item_idx
+  ON inventory_turnaround_receipt_entries (item_id)`;
+const listingsAccountIndex = `inventory_turnaround_listings_account_idx
+  ON inventory_turnaround_listings (account_id, item_id)`;
+const listingStatesListingIndex = `inventory_turnaround_listing_states_listing_idx
+  ON inventory_turnaround_listing_states (listing_id, stream_version)`;
 
-export const inventoryTurnaroundSchemaSql = statements.map((statement) => `${statement};`).join("\n\n");
+/** Fresh boot runs as one script, so its indexes are plain; the migration builds them concurrently. */
+export const inventoryTurnaroundSchemaSql = [
+  turnaroundItemsTableSql,
+  turnaroundSalesTableSql,
+  `CREATE INDEX IF NOT EXISTS ${salesAccountIndex}`,
+  turnaroundReceiptEntriesTableSql,
+  `CREATE INDEX IF NOT EXISTS ${receiptEntriesItemIndex}`,
+  turnaroundListingsTableSql,
+  `CREATE INDEX IF NOT EXISTS ${listingsAccountIndex}`,
+  turnaroundListingStatesTableSql,
+  `CREATE INDEX IF NOT EXISTS ${listingStatesListingIndex}`,
+]
+  .map((statement) => `${statement};`)
+  .join("\n\n");
 
+const salesAccountIndexConcurrentlySql = `CREATE INDEX CONCURRENTLY IF NOT EXISTS ${salesAccountIndex}`;
+const receiptEntriesItemIndexConcurrentlySql = `CREATE INDEX CONCURRENTLY IF NOT EXISTS ${receiptEntriesItemIndex}`;
+const listingsAccountIndexConcurrentlySql = `CREATE INDEX CONCURRENTLY IF NOT EXISTS ${listingsAccountIndex}`;
+const listingStatesListingIndexConcurrentlySql = `CREATE INDEX CONCURRENTLY IF NOT EXISTS ${listingStatesListingIndex}`;
+
+/** Each statement runs on its own (no data step), so the concurrent index builds never take a write lock. */
 export const inventoryTurnaroundSchemaMigrations: readonly BcSchemaMigration[] = [
   {
     migrationId: "20261217_inventory_turnaround_facts",
     description:
       "Record each seller's channel sales, receipt cost entries and listing publication as immutable turnaround facts.",
-    statements,
+    statements: [
+      turnaroundItemsTableSql,
+      turnaroundSalesTableSql,
+      salesAccountIndexConcurrentlySql,
+      turnaroundReceiptEntriesTableSql,
+      receiptEntriesItemIndexConcurrentlySql,
+      turnaroundListingsTableSql,
+      listingsAccountIndexConcurrentlySql,
+      turnaroundListingStatesTableSql,
+      listingStatesListingIndexConcurrentlySql,
+    ],
   },
 ];

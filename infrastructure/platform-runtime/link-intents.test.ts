@@ -42,10 +42,12 @@ describe("canonical link intents", () => {
     // marketplace serves from these metadata-only records. The hash is the
     // catalog main composed while marketplace-web still had route modules, so
     // a change here changes a published link or the route that wins a parse.
-    expect(marketplace.partition).toHaveLength(94);
-    expect(marketplace.intents).toHaveLength(20);
+    // Since then it adds only the Corten seller page inventory.account-desk-turnaround;
+    // without that record the catalog hashes to 665ad8ff...408eb6 as before.
+    expect(marketplace.partition).toHaveLength(95);
+    expect(marketplace.intents).toHaveLength(21);
     expect(createHash("sha256").update(JSON.stringify(marketplace)).digest("hex")).toBe(
-      "665ad8ff3604577e947307c4cc36b5d8c18bb9c71362c7812b2fdaf508408eb6",
+      "c3d29a7d68f42e1af839ea113c8abf3d3cdb070a8861ffac2dfd3e16f2269dba",
     );
   });
 

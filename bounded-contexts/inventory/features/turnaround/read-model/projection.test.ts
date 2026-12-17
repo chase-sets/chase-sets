@@ -90,6 +90,8 @@ const inventoryEvents = [
       channelFeeAmount: "1.10",
       currencyCode: "USD",
       soldAt: "2026-01-01T00:00:00.000Z",
+      // Inventory applied two units; the third was already gone and was refused.
+      result: { requestedQuantity: 3, appliedQuantity: 2, refusedQuantity: 1 },
     },
     "evt_sale",
     "inventory.external-channel-sale-k1",
@@ -97,7 +99,7 @@ const inventoryEvents = [
 ];
 
 describe("turnaround projection", () => {
-  it("records sale, receipt and correction facts in cents keyed by event", async () => {
+  it("records sale, receipt and correction facts in cents keyed by event, pricing only applied units", async () => {
     const { db, snapshot } = memoryDb();
     const handlers = buildInventoryTurnaroundProjectionHandlers(db);
     for (const event of inventoryEvents) await handlers[event.type]!(event);
@@ -121,7 +123,8 @@ describe("turnaround projection", () => {
         ["evt_fix", "evt_created", "evt_created", "inv_1", 2, "actual", "USD", "1100", null, null, timing.recordedAt],
       ],
       inventory_turnaround_sales: [
-        ["evt_sale", "acc_a", "inv_0", "USD", "1275", "110", "2026-01-01T00:00:00.000Z", timing.recordedAt],
+        // 2 applied units at 4.25, not the 3 requested; the refused unit is kept as a count.
+        ["evt_sale", "acc_a", "inv_0", "USD", "850", 2, 1, "110", "2026-01-01T00:00:00.000Z", timing.recordedAt],
       ],
     });
   });

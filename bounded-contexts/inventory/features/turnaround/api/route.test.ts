@@ -16,6 +16,8 @@ const facts: TurnaroundFacts = {
       itemId: "inv_0",
       currencyCode: "USD",
       grossCents: "1000",
+      appliedQuantity: 2,
+      refusedQuantity: 0,
       feeCents: null,
       soldAt: "2026-01-01T00:00:00.000Z",
       recordedAt: "2026-01-01T00:00:00.000Z",
@@ -26,6 +28,8 @@ const facts: TurnaroundFacts = {
       itemId: "inv_9",
       currencyCode: "USD",
       grossCents: "5000",
+      appliedQuantity: 1,
+      refusedQuantity: 0,
       feeCents: null,
       soldAt: "2026-01-01T00:00:00.000Z",
       recordedAt: "2026-01-01T00:00:00.000Z",
@@ -71,7 +75,7 @@ describe("turnaround route", () => {
     expect(body).toMatchObject({
       accountId: "acc_a",
       salesWithoutPrice: 0,
-      lotsWithoutCost: 0,
+      lotsNotAttributable: 0,
       currencies: [
         {
           currencyCode: "USD",

@@ -981,6 +981,29 @@ export const contextManifest = {
             reason: "Portable data operations have not been extracted for this route.",
           },
         },
+        {
+          routeId: "account-desk-turnaround",
+          routePath: "account/desk/turnaround",
+          routeType: "route",
+          sourceContext: "inventory",
+          delivery: "server-only",
+          authorization: {
+            kind: "authenticated",
+            requiredPermissions: ["inventory.view"],
+          },
+          canonicalLink: {
+            kind: "route-derived",
+          },
+          availability: {
+            web: true,
+            mobile: false,
+          },
+          unsupportedMobile: {
+            owner: "inventory",
+            followUp: "#5238",
+            reason: "Portable data operations have not been extracted for this route.",
+          },
+        },
       ],
     },
     {

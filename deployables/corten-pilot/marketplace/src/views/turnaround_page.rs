@@ -186,6 +186,12 @@ pub fn TurnaroundPage<'a>(t: TurnaroundMsg, screen: &'a TurnaroundScreen) -> imp
                                         <dt>{t.sources()}</dt>
                                         <dd>{sources(t, report)}</dd>
                                     </div>
+                                    if report.sales.refused_units > 0 {
+                                        <div>
+                                            <dt>{t.refused()}</dt>
+                                            <dd data-turnaround="refused">{t.number(report.sales.refused_units).to_string()}</dd>
+                                        </div>
+                                    }
                                     if cents(&report.untimed_cents) > 0 {
                                         <div>
                                             <dt>{t.untimed()}</dt>
@@ -202,8 +208,8 @@ pub fn TurnaroundPage<'a>(t: TurnaroundMsg, screen: &'a TurnaroundScreen) -> imp
                     if summary.sales_without_price > 0 {
                         <p class={Muted}>{t.unpriced(summary.sales_without_price)}</p>
                     }
-                    if summary.lots_without_cost > 0 {
-                        <p class={Muted}>{t.costless(summary.lots_without_cost)}</p>
+                    if summary.lots_not_attributable > 0 {
+                        <p class={Muted}>{t.unmatched_lots(summary.lots_not_attributable)}</p>
                     }
                 } else if screen.report_hidden {
                     <p class={Muted}>{t.report_hidden()}</p>
