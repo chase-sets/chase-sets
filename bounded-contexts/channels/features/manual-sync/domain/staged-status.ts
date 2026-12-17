@@ -3,51 +3,52 @@ import type { ChannelSyncRun } from "../../tcgplayer-csv/domain/contracts";
 export type SellerStagedHold = Readonly<{
   reason: string;
   heldListings: number;
+  summary: string;
+  nextAction: string;
+  reconnectId?: string;
+  reviewListings?: true;
 }>;
 
 export type SellerStagedStatus =
-  | Readonly<{ kind: "staged"; action: "review-staged" }>
+  | Readonly<{ kind: "staged-applied"; action: "none"; holds: readonly SellerStagedHold[] }>
+  | Readonly<{ kind: "moving-live"; action: "none"; holds: readonly SellerStagedHold[] }>
   | Readonly<{
       kind: "held";
-      reason: "signed-out" | "basis-changed" | "too-many-listings";
-      heldListings: number;
-      action: "sign-in" | "review-staged" | "review-listings";
+      action: "none" | "reconnect" | "sign-in" | "review-listings";
+      holds: readonly SellerStagedHold[];
     }>
-  | Readonly<{ kind: "needs-review"; reason: "unknown"; heldListings: number; action: "review-staged" }>;
+  | Readonly<{
+      kind: "needs-review";
+      action: "review-staged";
+      heldListings: number;
+      holds: readonly SellerStagedHold[];
+    }>;
 
-/** Derives the seller-facing Staged status only from durable run and hold facts. */
+/** Derives the seller-facing status only from durable run and hold facts. */
 export function deriveSellerStagedStatus(
   run: ChannelSyncRun | null,
   holds: readonly SellerStagedHold[],
 ): SellerStagedStatus | null {
-  const signIn = holds.find((hold) => hold.reason === "signIn" || hold.reason === "session");
-  if (signIn) return { kind: "held", reason: "signed-out", heldListings: signIn.heldListings, action: "sign-in" };
+  const primary = holds[0];
+  if (primary) return { kind: "held", action: primaryAction(primary), holds };
 
-  const changed = holds.find((hold) => hold.reason === "changed");
-  if (changed)
-    return { kind: "held", reason: "basis-changed", heldListings: changed.heldListings, action: "review-staged" };
-
-  const overflow = holds.find((hold) => hold.reason === "overflow");
-  if (overflow) {
+  if (run?.claimant.claimantKind !== "connector") return null;
+  if (run.state === "staged-applied") return { kind: "staged-applied", action: "none", holds };
+  if (run.state === "awaiting-live-verification") return { kind: "moving-live", action: "none", holds };
+  if (run.state === "application-unknown") {
     return {
-      kind: "held",
-      reason: "too-many-listings",
-      heldListings: overflow.heldListings,
-      action: "review-listings",
+      kind: "needs-review",
+      action: "review-staged",
+      heldListings: run.members.filter((member) => member.memberKind === "composed").length,
+      holds,
     };
   }
-
-  if (run?.claimant.claimantKind === "connector" && run.state === "application-unknown") {
-    return { kind: "needs-review", reason: "unknown", heldListings: run.members.length, action: "review-staged" };
-  }
-
-  if (
-    run?.claimant.claimantKind === "connector" &&
-    run.basisKind === "connector-readback" &&
-    (run.state === "composed" || run.state === "claimed" || run.state === "awaiting-verification")
-  ) {
-    return { kind: "staged", action: "review-staged" };
-  }
-
   return null;
+}
+
+function primaryAction(hold: SellerStagedHold): "none" | "reconnect" | "sign-in" | "review-listings" {
+  if (hold.reconnectId) return "reconnect";
+  if (hold.reason === "signIn") return "sign-in";
+  if (hold.reviewListings) return "review-listings";
+  return "none";
 }

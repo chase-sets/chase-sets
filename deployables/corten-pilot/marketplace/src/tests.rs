@@ -24819,8 +24819,22 @@ fn channels_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
     let connection = |id: &str, status: &str| json!({ "connectionId": id, "providerKey": "tcgplayer", "environment": "sandbox", "status": status, "createdAt": "2026-10-29T08:00:00.000Z", "allowedActions": allowed(status) });
     let status_of = |id: &str| match id {
         "conn_pending" => Some("pending-setup"),
-        "conn_active" | "conn_now" | "conn_hours" | "conn_day" | "conn_days" | "conn_empty" | "conn_failure"
-        | "conn_held_signin" | "conn_held_basis" | "conn_held_overflow" | "conn_review" => Some("active"),
+        "conn_active"
+        | "conn_now"
+        | "conn_hours"
+        | "conn_day"
+        | "conn_days"
+        | "conn_empty"
+        | "conn_failure"
+        | "conn_held_signin"
+        | "conn_held_session"
+        | "conn_held_basis"
+        | "conn_held_overflow"
+        | "conn_held_multiple"
+        | "conn_review"
+        | "conn_held_review_listings"
+        | "conn_staged_applied"
+        | "conn_moving_live" => Some("active"),
         "conn_paused" => Some("paused"),
         _ => None,
     };
@@ -25059,15 +25073,23 @@ fn manual_sync_api(method: &str, id: &str, rest: &str, query: &str, body: &str) 
             "composedListingCount": 2,
             "attentionReason": "ready",
             "stagedStatus": if id == "conn_held_signin" {
-                json!({ "kind": "held", "reason": "signed-out", "heldListings": 3, "action": "sign-in" })
+                json!({ "kind": "held", "action": "sign-in", "holds": [{ "reason": "signIn", "heldListings": 3, "summary": "All automatic TCGplayer inventory changes are paused. TCGplayer needs you to sign in.", "nextAction": "Sign in to TCGplayer.", "reconnectId": null, "reviewListings": false }] })
+            } else if id == "conn_held_session" {
+                json!({ "kind": "held", "action": "reconnect", "holds": [{ "reason": "session", "heldListings": 2, "summary": "2 listings on hold. Your TCGplayer connector lost its connection to Chase Sets.", "nextAction": "Reconnect the TCGplayer connector.", "reconnectId": "conn_reconnect", "reviewListings": false }] })
             } else if id == "conn_held_basis" {
-                json!({ "kind": "held", "reason": "basis-changed", "heldListings": 2, "action": "review-staged" })
+                json!({ "kind": "held", "action": "none", "holds": [{ "reason": "changed", "heldListings": 2, "summary": "2 listings on hold. The connected seller or listing details changed.", "nextAction": "We'll check again automatically.", "reconnectId": null, "reviewListings": false }] })
             } else if id == "conn_held_overflow" {
-                json!({ "kind": "held", "reason": "too-many-listings", "heldListings": 513, "action": "review-listings" })
+                json!({ "kind": "held", "action": "none", "holds": [{ "reason": "overflow", "heldListings": 513, "summary": "All automatic TCGplayer inventory changes are paused. Your TCGplayer inventory is over the current automatic sync limit of 512 listings or a 1 MB inventory export.", "nextAction": "No action is needed.", "reconnectId": null, "reviewListings": false }] })
+            } else if id == "conn_held_multiple" {
+                json!({ "kind": "held", "action": "none", "holds": [{ "reason": "pending", "heldListings": 3, "summary": "3 listings on hold. TCGplayer has pending quantity changes.", "nextAction": "Review pending changes on TCGplayer.", "reconnectId": null, "reviewListings": false }, { "reason": "invalid", "heldListings": 1, "summary": "1 listing on hold. A listing has an invalid price or quantity.", "nextAction": "Check your listing price and quantity.", "reconnectId": null, "reviewListings": true }] })
+            } else if id == "conn_held_review_listings" {
+                json!({ "kind": "held", "action": "review-listings", "holds": [{ "reason": "invalid", "heldListings": 1, "summary": "1 listing on hold. A listing has an invalid price or quantity.", "nextAction": "Check your listing price and quantity.", "reconnectId": null, "reviewListings": true }] })
             } else if id == "conn_review" {
-                json!({ "kind": "needs-review", "reason": "unknown", "heldListings": 1, "action": "review-staged" })
+                json!({ "kind": "needs-review", "action": "review-staged", "heldListings": 1, "holds": [] })
+            } else if id == "conn_moving_live" {
+                json!({ "kind": "moving-live", "action": "none", "holds": [] })
             } else {
-                json!({ "kind": "staged", "reason": null, "heldListings": 0, "action": "review-staged" })
+                json!({ "kind": "staged-applied", "action": "none", "holds": [] })
             },
             "verificationCandidate": null,
         }))
@@ -25812,7 +25834,8 @@ async fn a_connections_manual_sync_shows_channels_panel_and_its_writes() {
     assert!(html.contains(r#"action="/account/channels/conn_active?do=ingest" enctype="multipart/form-data""#), "{html}");
     assert!(words.contains("Ingest Staged export") && !words.contains("Ingest Live export"), "Channels' actions only: {words}");
     assert!(
-        words.contains("Staged: changes are waiting, not live yet") && words.contains("A Staged read checks at most 512 rows"),
+        words.contains("Staged: changes were proven")
+            && words.contains("A Staged read checks at most 512 listings or a 1 MB inventory export"),
         "{words}"
     );
     assert!(!html.contains(r#"value="compose""#) && !html.contains(r#"value="release""#));
@@ -25897,20 +25920,36 @@ async fn a_connections_manual_sync_shows_channels_panel_and_its_writes() {
 #[tokio::test]
 async fn seller_sync_states_are_plain_and_have_one_recovery_action_each() {
     let pilot = Pilot::new().await;
-    for (id, title, action) in [
-        ("conn_held_signin", "Held: TCGplayer needs you to sign in", "Open connection"),
-        ("conn_held_basis", "Held: your Staged inventory changed", "Review Staged changes"),
-        ("conn_held_overflow", "Held: more than 512 listings", "Review listings"),
-        ("conn_review", "Needs review: Chase Sets will not resend this change", "Review Staged inventory"),
+    for (id, title, action, href) in [
+        ("conn_held_signin", "Held: TCGplayer needs you to sign in", "Open TCGplayer", "https://store.tcgplayer.com/"),
+        (
+            "conn_held_session",
+            "Held: reconnect the TCGplayer connector",
+            "Reconnect connector",
+            "/account/channels/conn_reconnect",
+        ),
+        ("conn_held_basis", "Held: your Staged inventory changed", "", ""),
+        ("conn_held_overflow", "Held: inventory is over the safe limit", "", ""),
+        ("conn_held_multiple", "Held: automatic inventory sync is waiting", "", ""),
+        ("conn_held_review_listings", "Held: automatic inventory sync is waiting", "Review listings", "/account/listings"),
+        (
+            "conn_review",
+            "Needs review: Chase Sets will not resend this change",
+            "Review Staged inventory",
+            "https://store.tcgplayer.com/inventory",
+        ),
+        ("conn_moving_live", "Moving to Live: your Staged changes were proven", "", ""),
     ] {
         let (status, _, html) = pilot.send(get(&format!("/account/channels/{id}"), Some("channeler"))).await;
         assert_eq!(status, StatusCode::OK, "{id}: {html}");
         let words = text(&html);
-        assert_eq!(html.matches("data-staged-recovery-action=").count(), 1, "{id}: {html}");
-        assert!(
-            words.contains(title) && words.contains(action) && words.contains("A Staged read checks at most 512 rows"),
-            "{id}: {words}"
-        );
+        assert!(words.contains(title) && (action.is_empty() || words.contains(action)), "{id}: {words}");
+        if action.is_empty() {
+            assert_eq!(html.matches("data-staged-recovery-action=").count(), 0, "{id}: {html}");
+        } else {
+            assert_eq!(html.matches("data-staged-recovery-action=").count(), 1, "{id}: {html}");
+            assert!(html.contains(href), "{id}: {href} not in {html}");
+        }
     }
 }
 

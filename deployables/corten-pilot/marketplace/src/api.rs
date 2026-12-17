@@ -10978,13 +10978,23 @@ pub struct ManualSyncPanel {
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct SellerStagedStatus {
-    /// `staged`, `held` or `needs-review`.
+    /// `staged-applied`, `moving-live`, `held` or `needs-review`.
     pub kind: String,
-    /// `signed-out`, `basis-changed`, `too-many-listings` or `unknown`.
-    pub reason: Option<String>,
+    pub holds: Vec<SellerStagedHold>,
     pub held_listings: u64,
-    /// One recovery action, selected by the API's durable state.
+    /// `none`, `reconnect`, `sign-in`, `review-listings` or `review-staged`.
     pub action: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SellerStagedHold {
+    pub reason: String,
+    pub held_listings: u64,
+    pub summary: String,
+    pub next_action: String,
+    pub reconnect_id: Option<String>,
+    pub review_listings: bool,
 }
 
 impl ManualSyncPanel {

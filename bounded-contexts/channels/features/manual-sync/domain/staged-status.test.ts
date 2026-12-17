@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ChannelSyncRun } from "../../tcgplayer-csv/domain/contracts";
-import { deriveSellerStagedStatus } from "./staged-status";
+import { deriveSellerStagedStatus, type SellerStagedHold } from "./staged-status";
 
 const run = (overrides: Partial<ChannelSyncRun> = {}): ChannelSyncRun =>
   ({
@@ -31,71 +31,81 @@ const run = (overrides: Partial<ChannelSyncRun> = {}): ChannelSyncRun =>
     ...overrides,
   }) as ChannelSyncRun;
 
+const hold = (overrides: Partial<SellerStagedHold> = {}): SellerStagedHold => ({
+  reason: "changed",
+  heldListings: 2,
+  summary: "2 listings on hold. The connected seller or listing details changed.",
+  nextAction: "We'll check again automatically.",
+  ...overrides,
+});
+
 describe("deriveSellerStagedStatus", () => {
-  it("shows a connector-readback run waiting in Staged", () => {
-    expect(deriveSellerStagedStatus(run(), [])).toEqual({ kind: "staged", action: "review-staged" });
+  it("shows a proven connector Staged result", () => {
+    expect(deriveSellerStagedStatus(run({ state: "staged-applied" }), [])).toMatchObject({
+      kind: "staged-applied",
+      action: "none",
+    });
   });
 
-  it("shows signed-out holds before other facts", () => {
+  it("shows a proven Staged result moving to Live", () => {
+    expect(deriveSellerStagedStatus(run({ state: "awaiting-live-verification" }), [])).toMatchObject({
+      kind: "moving-live",
+      action: "none",
+    });
+  });
+
+  it("shows a connector session hold as reconnect", () => {
     expect(
-      deriveSellerStagedStatus(run(), [
-        { reason: "signIn", heldListings: 3 },
-        { reason: "changed", heldListings: 1 },
+      deriveSellerStagedStatus(null, [
+        hold({ reason: "session", reconnectId: "connection-1", nextAction: "Reconnect the TCGplayer connector." }),
       ]),
-    ).toEqual({
+    ).toMatchObject({ kind: "held", action: "reconnect", holds: [{ reason: "session", reconnectId: "connection-1" }] });
+  });
+
+  it("shows signed-out, changed and overflow with the source hold action", () => {
+    expect(
+      deriveSellerStagedStatus(null, [hold({ reason: "signIn", nextAction: "Sign in to TCGplayer." })]),
+    ).toMatchObject({
       kind: "held",
-      reason: "signed-out",
-      heldListings: 3,
       action: "sign-in",
     });
-  });
-
-  it("shows a changed basis hold", () => {
-    expect(deriveSellerStagedStatus(null, [{ reason: "changed", heldListings: 2 }])).toEqual({
+    expect(deriveSellerStagedStatus(null, [hold({ reason: "changed" })])).toMatchObject({
       kind: "held",
-      reason: "basis-changed",
-      heldListings: 2,
-      action: "review-staged",
+      action: "none",
+    });
+    expect(
+      deriveSellerStagedStatus(null, [hold({ reason: "overflow", nextAction: "No action is needed." })]),
+    ).toMatchObject({
+      kind: "held",
+      action: "none",
     });
   });
 
-  it("shows the 512-listing overflow hold", () => {
-    expect(deriveSellerStagedStatus(null, [{ reason: "overflow", heldListings: 513 }])).toEqual({
-      kind: "held",
-      reason: "too-many-listings",
-      heldListings: 513,
-      action: "review-listings",
-    });
+  it("keeps the first hold as the headline and all later holds for details", () => {
+    const holds = [
+      hold({ reason: "pending", heldListings: 3, nextAction: "Review pending changes on TCGplayer." }),
+      hold({
+        reason: "invalid",
+        heldListings: 1,
+        reviewListings: true,
+        nextAction: "Check your listing price and quantity.",
+      }),
+    ];
+    expect(deriveSellerStagedStatus(null, holds)).toMatchObject({ kind: "held", action: "none", holds });
   });
 
   it("shows an unknown connector outcome without inventing a resend", () => {
-    expect(deriveSellerStagedStatus(run({ state: "application-unknown" }), [])).toEqual({
+    const members = [{ memberKind: "composed" }, { memberKind: "already-satisfied" }];
+    expect(deriveSellerStagedStatus(run({ state: "application-unknown", members } as never), [])).toMatchObject({
       kind: "needs-review",
-      reason: "unknown",
-      heldListings: 0,
       action: "review-staged",
+      heldListings: 1,
     });
   });
 
-  it("does not label a manual run as seller Staged", () => {
-    expect(
-      deriveSellerStagedStatus(run({ claimant: { claimantKind: "manual", claimantId: "operator" } }), []),
-    ).toBeNull();
-  });
-
-  it("does not label an applied connector run as waiting in Staged", () => {
+  it("does not label in-progress or manual runs as seller Staged", () => {
+    expect(deriveSellerStagedStatus(run(), [])).toBeNull();
     expect(deriveSellerStagedStatus(run({ state: "applied" }), [])).toBeNull();
-  });
-
-  it("does not turn an unrelated pending hold into a seller status", () => {
-    expect(deriveSellerStagedStatus(null, [{ reason: "pending", heldListings: 1 }])).toBeNull();
-  });
-
-  it("does not treat an incomplete readback as the 512-row overflow hold", () => {
-    expect(deriveSellerStagedStatus(null, [{ reason: "incomplete", heldListings: 512 }])).toBeNull();
-  });
-
-  it("does not treat an unknown manual outcome as a connector needs-review state", () => {
     expect(
       deriveSellerStagedStatus(
         run({ claimant: { claimantKind: "manual", claimantId: "operator" }, state: "application-unknown" }),
