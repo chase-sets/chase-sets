@@ -305,6 +305,8 @@ type ChannelsHostPorts = ChannelConnectionHostPorts &
     channelSkuReads?: ChannelSkuReadPort;
     /** Inventory's check of each automatic TCGplayer Live export; absent, exports persist as snapshots only. */
     liveExportShadowImports?: LiveExportShadowImportPort;
+    /** Inventory's account-scoped legacy cutover fence; absent for contexts without migration. */
+    readInventoryCutoverHold?: (accountId: string) => Promise<Readonly<{ held: boolean; reason: "cutover" | null }>>;
   }>;
 
 const contextModule = defineBoundedContextModule<ChannelsServices, PgTransactionalPool, ChannelsHostPorts>({
@@ -464,8 +466,14 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
           } catch {
             // A policy this process never loaded and cannot read fails closed as an operator hold.
           }
-          const sources: ("health" | "operator-kill")[] = [];
+          const sources: ("health" | "operator-kill" | "cutover")[] = [];
           if (await readChannelHealthHold(connectionId, db)) sources.push("health");
+          if (ports.readInventoryCutoverHold) {
+            const cutover = await ports.readInventoryCutoverHold(
+              (await readReconciliationConnection(db, connectionId))?.accountId ?? "",
+            );
+            if (cutover.held) sources.push("cutover");
+          }
           if (
             killSwitch === null ||
             killSwitch.heldConnectionIds.includes(connectionId) ||

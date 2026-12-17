@@ -33,6 +33,7 @@ import { module as settlementModule } from "@chase-sets/settlement";
 
 import {
   createInventoryConnectorShadowImportPort,
+  createInventoryCutoverAuthorityForPool,
   createInventoryItemGradedCardAuthority,
   createInventoryStockAuthorityForPool,
   createStorageLocationAuthorityBinding,
@@ -380,6 +381,9 @@ const constructWorkerRuntime = (marketplaceLabelPostageActivation?: MarketplaceL
       // Each automatic TCGplayer Live export is checked as an Inventory import that is never applied.
       ...(pools.inventory
         ? { liveExportShadowImports: createInventoryConnectorShadowImportPort(() => runtime?.services.inventory) }
+        : {}),
+      ...(pools.inventory
+        ? { readInventoryCutoverHold: createInventoryCutoverAuthorityForPool(pools.inventory).readOutboundHold }
         : {}),
       storageLocationAuthority: createStorageLocationAuthorityBinding(pools.inventory),
       // The Inventory draft consumer reads an imported item's grading here before it creates the draft Listing.
