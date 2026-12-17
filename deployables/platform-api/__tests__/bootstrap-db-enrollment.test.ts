@@ -689,7 +689,7 @@ const postCaptureCaseIdentities: Readonly<Record<string, string>> = Object.freez
   "reconciles all required aggregates for a clean scenario-seed-only module seed": "171a60b463165ad5",
   "reconciles every inspecting scenario-seed context to its frozen identity corpus and active state":
     "d1e474edc128ab82",
-  "upgrades legacy published Display Templates through the not-empty Catalog reconciliation path": "7882457baf190a3b",
+  "upgrades legacy published Display Templates through the not-empty Catalog reconciliation path": "5e70303e4e6d3421",
   "payout-fee-console-and-resolve bootstraps every whitelisted value in the production landing profile":
     "5fdb2c0f5f9da735",
   "serializes two concurrent full production-like API host bootstraps with a database advisory lock":
@@ -699,6 +699,9 @@ const postCaptureCaseIdentities: Readonly<Record<string, string>> = Object.freez
   "rebuilds lost Catalog Item projections from retained streams without appending item events": "d13e8aaa5d473b16",
   "resumes the real representative commerce command after offer acceptance without duplicate creation events":
     "e8d00848b4304bfc",
+  "limits and reconciles every production-like seed context against current-code state": "966f6698a81c2530",
+  "publishes the existing 85-Product bootstrap profile atomically through context and replaces all six consumer tables":
+    "386485c55a2d39db",
 });
 const capturedAssignment: Readonly<Record<string, BootstrapDbEnrollmentPartition["executionUnit"]>> = Object.freeze({
   "bootstrap-production-reconciliation.db.test.ts": "test:db:1",

@@ -87,12 +87,12 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
       {
         name: "limits and reconciles every production-like seed context against current-code state",
         referenceDurationMs: 30029,
-        identity: "727db2f4716f86e3",
+        identity: "966f6698a81c2530",
       },
       {
         name: "upgrades legacy published Display Templates through the not-empty Catalog reconciliation path",
         referenceDurationMs: 32273,
-        identity: "7882457baf190a3b",
+        identity: "5e70303e4e6d3421",
       },
       {
         name: "proves the reviewed projection guard fails at User, then resumes a full retained Identity seed",
@@ -122,7 +122,7 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
       {
         name: "publishes the existing 85-Product bootstrap profile atomically through context and replaces all six consumer tables",
         referenceDurationMs: 118369,
-        identity: "fc9c67744e82c259",
+        identity: "386485c55a2d39db",
       },
       {
         name: "resumes the real representative commerce command after offer acceptance without duplicate creation events",
