@@ -387,7 +387,6 @@ describe("committed existing offer links", () => {
 
     await jobs.listingMatches(target, command);
     const sameCensus = (await claimCheck(db))!;
-    await saveProgress(db, sameCensus, { census: "same", checked: 0, total: 5, offers: [] });
     await saveProgress(db, sameCensus, { census: "same", checked: 4, total: 5, offers: [] });
     expect(await interruptCheck(db, sameCensus, "incomplete")).toBe(false);
     await db.query("UPDATE channels_ebay_listing_checks SET due_at=now() WHERE binding_id=$1", [sameCensus.bindingId]);
