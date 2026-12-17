@@ -3,21 +3,8 @@ name: Platform Staging Reset
 on:
   workflow_dispatch:
     inputs:
-      release_ref:
-        description: Ref to redeploy after reset. Defaults to main.
-        required: false
-        default: main
-        type: string
-      mode:
-        description: Use full-reset for a healthy staging environment or resume-recreate only after partial destruction.
-        required: true
-        default: full-reset
-        type: choice
-        options:
-          - full-reset
-          - resume-recreate
       confirm:
-        description: Type "reset staging" for full-reset or "resume staging recreate" for resume-recreate.
+        description: Type "reset staging" to recreate staging context databases and Catalog assets.
         required: true
         type: string
       allow_scrydex_usage_check:
@@ -101,28 +88,17 @@ jobs:
           TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
           TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
           TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
-          RESET_MODE: ${{ inputs.mode }}
           RESET_CONFIRM: ${{ inputs.confirm }}
         run: |
           set -euo pipefail
-          case "$RESET_MODE" in
-            full-reset)
-              if [ "$RESET_CONFIRM" != "reset staging" ]; then
-                echo "Confirmation input must exactly equal 'reset staging'." >&2
-                exit 1
-              fi
-              ;;
-            resume-recreate)
-              if [ "$RESET_CONFIRM" != "resume staging recreate" ]; then
-                echo "Confirmation input must exactly equal 'resume staging recreate'." >&2
-                exit 1
-              fi
-              ;;
-            *)
-              echo "Unsupported staging reset mode '${RESET_MODE}'." >&2
-              exit 1
-              ;;
-          esac
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "Staging reset requires main." >&2
+            exit 1
+          fi
+          if [ "$RESET_CONFIRM" != "reset staging" ]; then
+            echo "Confirmation input must exactly equal 'reset staging'." >&2
+            exit 1
+          fi
 
       - name: Configure Git defaults
         env:
@@ -148,7 +124,7 @@ jobs:
         run: |
           set -euo pipefail
           node ./scripts/resolve-release-commit.mjs \
-            --release-ref "${{ inputs.release_ref }}" \
+            --release-ref "$GITHUB_SHA" \
             --github-output "$GITHUB_OUTPUT"
 
       - name: Validate release checks
@@ -266,7 +242,6 @@ jobs:
           fi
 
       - name: Gate staging refresh provider and set-matrix preflight
-        if: inputs.mode == 'full-reset'
         env:
           TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
           TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
@@ -295,7 +270,7 @@ jobs:
           TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
           TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
           TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
-        if: ${{ always() && inputs.mode == 'full-reset' }}
+        if: ${{ always() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: staging-refresh-preflight-${{ github.run_id }}
@@ -377,17 +352,6 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
         run: terraform validate
 
-      - name: Terraform apply staging environment DNS
-        working-directory: infrastructure/digitalocean/environment-dns
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
-          TF_VAR_google_workspace_dkim_txt_value: ${{ vars.GOOGLE_WORKSPACE_DKIM_TXT_VALUE || '' }}
-        run: terraform apply -auto-approve
-
       - name: Terraform init
         working-directory: infrastructure/digitalocean/platform
         env:
@@ -419,8 +383,7 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
         run: terraform fmt -check -recursive
 
-      - name: Fail closed unless staging is absent for resume
-        if: inputs.mode == 'resume-recreate'
+      - name: Verify staging database identity before reset
         working-directory: infrastructure/digitalocean/platform
         env:
           TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
@@ -431,47 +394,31 @@ jobs:
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
         run: |
           set -euo pipefail
-
-          state_resources="$(terraform state list)"
-          state_platform_resources="$(printf '%s\n' "$state_resources" | grep -E '(^|\.)digitalocean_(app\.platform|database_cluster\.postgres)(\[|$)' || true)"
-          if [ -n "$state_platform_resources" ]; then
-            echo "Resume-recreate requires the staging app and database to be absent from Terraform state; found:" >&2
-            printf '%s\n' "$state_platform_resources" >&2
+          cluster_id="$(terraform output -raw postgres_cluster_id)"
+          if [[ ! "$cluster_id" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] ||
+             ! doctl databases get "$cluster_id" --output json | jq -e --arg id "$cluster_id" '
+               type == "array" and length == 1 and
+               (.[0] | .id == $id and .name == "chase-sets-staging-postgres" and
+                .engine == "pg" and .region == "nyc3" and .status == "online")' >/dev/null; then
+            echo "Staging reset requires the original online staging PostgreSQL cluster." >&2
             exit 1
           fi
+          echo "RESET_CLUSTER_ID=$cluster_id" >> "$GITHUB_ENV"
+          # Stop before deleting any data if the existing cluster needs convergence.
+          terraform plan -target=digitalocean_database_cluster.postgres -detailed-exitcode -no-color >/dev/null
 
-          databases_json="$(doctl databases list --output json)"
-          if printf '%s' "$databases_json" | jq -e \
-            'any(.[]; .name == "chase-sets-staging-postgres")' >/dev/null; then
-            echo "Resume-recreate refused: DigitalOcean still reports chase-sets-staging-postgres." >&2
-            exit 1
-          fi
-
-          apps_json="$(doctl apps list --output json)"
-          if printf '%s' "$apps_json" | jq -e \
-            'any(.[]; .spec.name == "chase-sets-staging-platform")' >/dev/null; then
-            echo "Resume-recreate refused: DigitalOcean still reports chase-sets-staging-platform." >&2
-            exit 1
-          fi
-
-          for attempt in 1 2 3; do
-            admin_status="$(curl --silent --show-error --location --max-time 15 \
-              --output /dev/null --write-out '%{http_code}' \
-              https://admin.staging.chasesets.com/api/health/ready || true)"
-            echo "Admin readiness returned ${admin_status:-none} on absence probe ${attempt}."
-            if [[ ! "$admin_status" =~ ^5[0-9][0-9]$ ]]; then
-              echo "Resume-recreate requires three consecutive admin readiness 5xx responses; refusing status ${admin_status:-none}." >&2
-              exit 1
-            fi
-            if [ "$attempt" -lt 3 ]; then
-              sleep 5
-            fi
-          done
-
-          echo "Staging absence proven; resume-recreate may converge remaining reset resources."
+      - name: Terraform apply staging environment DNS
+        working-directory: infrastructure/digitalocean/environment-dns
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
+          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
+          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
+          TF_VAR_google_workspace_dkim_txt_value: ${{ vars.GOOGLE_WORKSPACE_DKIM_TXT_VALUE || '' }}
+        run: terraform apply -auto-approve
 
       - name: Re-check staging refresh overlap before destroy
-        if: inputs.mode == 'full-reset'
         env:
           TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
           TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
@@ -523,16 +470,33 @@ jobs:
           TF_VAR_observability_otlp_endpoint: ${{ vars.OBSERVABILITY_OTLP_ENDPOINT || '' }}
           TF_VAR_observability_otlp_headers: ${{ secrets.OBSERVABILITY_OTLP_HEADERS || '' }}
         run: |
-          node ../../../scripts/disable-terraform-prevent-destroy.mjs main.tf
-          terraform destroy -auto-approve \
-            -target=digitalocean_monitor_alert.managed_postgres \
+          set -euo pipefail
+          terraform plan -destroy -out=reset.tfplan \
             -target=terraform_data.wake_listener_database_grants \
             -target=terraform_data.context_database_grants \
             -target=digitalocean_database_connection_pool.contexts \
             -target=digitalocean_database_user.wake_listeners \
             -target=digitalocean_database_user.contexts \
-            -target=digitalocean_database_db.contexts \
-            -target=digitalocean_database_cluster.postgres
+            -target=digitalocean_database_db.contexts
+          # Targeting alone is not a boundary: Terraform includes dependants.
+          if ! terraform show -json reset.tfplan | jq -e --arg id "$RESET_CLUSTER_ID" '
+              [.resource_changes[] | select(.change.actions != ["no-op"])] as $deletes |
+              .errored == false and
+              any($deletes[]; .type == "digitalocean_database_db") and
+              all($deletes[]; .mode == "managed" and .change.actions == ["delete"] and
+                (if .type == "terraform_data" then
+                   .name == "context_database_grants" or .name == "wake_listener_database_grants"
+                 else
+                   .change.before.cluster_id == $id and
+                   ((.name == "contexts" and
+                     (.type == "digitalocean_database_db" or .type == "digitalocean_database_user" or
+                      .type == "digitalocean_database_connection_pool")) or
+                    (.type == "digitalocean_database_user" and .name == "wake_listeners"))
+                 end))' >/dev/null; then
+            echo "Staging reset refused a plan outside the verified context databases." >&2
+            exit 1
+          fi
+          terraform apply -auto-approve reset.tfplan
 
       - name: Terraform init catalog assets
         working-directory: infrastructure/digitalocean/catalog-assets
@@ -693,7 +657,18 @@ jobs:
           TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
           TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
           TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
-        run: terraform plan -out=tfplan
+        run: |
+          set -euo pipefail
+          terraform plan -out=tfplan
+          if ! terraform show -json tfplan | jq -e --arg id "$RESET_CLUSTER_ID" '
+              .complete == true and .errored == false and
+              ([.resource_changes[] | select(.type == "digitalocean_database_cluster")] |
+                length == 1 and (.[0] | .address == "digitalocean_database_cluster.postgres[0]" and
+                  .mode == "managed" and .change.actions == ["no-op"] and
+                  .change.before.id == $id and .change.after.id == $id))' >/dev/null; then
+            echo "Staging reset cannot create, replace or modify the managed cluster." >&2
+            exit 1
+          fi
 
       - name: Terraform apply staging recreate
         working-directory: infrastructure/digitalocean/platform
@@ -705,14 +680,10 @@ jobs:
           TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         run: terraform apply -auto-approve tfplan
 
-      - name: Queue DOKS redeploy after database recreation
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
-          GH_TOKEN: ${{ github.token }}
+      - name: Report staging recovery required
         run: |
-          set -euo pipefail
-          release_commit="${{ steps.release.outputs.release_commit }}"
-          gh workflow run platform-production.yml             --ref main             -f release_ref="$release_commit"             -f dispatch_source=recovery             -f reason="staging managed Postgres reset ${GITHUB_RUN_ID}"
-          echo "Queued the DOKS deployment workflow to rotate runtime database Secrets and redeploy staging."
+          {
+            echo "### Staging reset complete, application recovery required"
+            echo "Staging is not ready. Use the authorized staging-only recovery procedure with prior image receipts."
+            echo "Verify runtime credential rotation and staging smoke before resuming clients."
+          } >> "$GITHUB_STEP_SUMMARY"

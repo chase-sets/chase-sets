@@ -78,7 +78,9 @@ The preflight proposes the version you supplied against trusted `main`; it does 
 
 ## Staging Reset And Recovery Drills
 
-Platform Staging Reset targets only managed-Postgres resources protected by its reviewed reset flow. It preserves DOKS routing and queues a fresh DOKS deploy after recreation. The database restore, Helm recovery, bootstrap-hook, and rollback drill workflows are the supported rehearsal paths; do not reproduce them with ad-hoc applies.
+Platform Staging Reset is a separately authorized, destructive operation, not part of a release. Run the [staging refresh preflight](staging-representative-commerce-state.md) and arrange a quiet window with staging clients drained. Dispatch only from main with `reset staging`. The workflow checks the original online cluster against Terraform before changing DNS, then recreates context databases, users, pools, grants and staging Catalog assets. It retains the managed cluster, its alerts, destroy protection and DOKS routing. A new cluster may not qualify for the existing plan. Before starting, retain the exact staging application SHA and all four verified image digests. Reset does not deploy. After recreation use [staging-only recovery](release-process-evolution.md) with those receipts. Verify credential rotation, staging smoke and the applied marker before resuming clients. Do not use a general release to finish a reset.
+
+If the cluster is absent, the plan differs, or a reset is interrupted, stop and inspect the last successful step and live state. Do not rerun a partial reset or create a replacement cluster. Use the reviewed database restore, Helm recovery, bootstrap-hook and rollback drill paths, not ad-hoc applies.
 
 For a real loss of application compute or production database integrity, follow the complete [DOKS catastrophe-recovery contract](./doks-platform-operations.md#catastrophe-recovery-contract). It covers incident locking, managed-Postgres PITR, recovery from a retained `cs-prod-rp-*` fork, the source-owned Helm rollback command, mandatory revision evidence, verification, and durable reconciliation. App Platform is not a fallback.
 

@@ -2951,20 +2951,6 @@ function evaluateRestorePointWorkflowExpression(expression, { eventName, emergen
   return Function(`"use strict"; return (${javascriptExpression});`)();
 }
 
-function stagingResumeInverseGateViolations(source) {
-  const gate = workflowStep(source, "Fail closed unless staging is absent for resume");
-  const requirements = [
-    ["resume-only condition", "if: inputs.mode == 'resume-recreate'"],
-    ["Terraform state app/database absence", "digitalocean_(app\\.platform|database_cluster\\.postgres)"],
-    ["DigitalOcean database absence", 'any(.[]; .name == "chase-sets-staging-postgres")'],
-    ["DigitalOcean app absence", 'any(.[]; .spec.name == "chase-sets-staging-platform")'],
-    ["admin readiness 5xx-only result", '[[ ! "$admin_status" =~ ^5[0-9][0-9]$ ]]'],
-    ["three consecutive admin probes", "for attempt in 1 2 3"],
-  ];
-
-  return requirements.filter(([, fragment]) => !gate.includes(fragment)).map(([description]) => description);
-}
-
 function workflowSteps(source, stepName) {
   const steps = [];
   const stepPattern = new RegExp(`- name: ${stepName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "gm");
@@ -4218,6 +4204,22 @@ describe("DigitalOcean platform configuration", () => {
     expect(platformProductionRestorePointCleanupWorkflow).toContain("PRODUCTION_DB_RESTORE_POINT_CLEANUP_HOLD_NAMES");
   });
 
+  it("resets context data without disabling protection or replacing the managed staging cluster", () => {
+    const steps = parse(platformStagingResetWorkflow).jobs["reset-staging"].steps;
+    const destroy = steps.find((step) => step.name === "Terraform destroy staging platform");
+    expect(destroy["working-directory"]).toBe("infrastructure/digitalocean/platform");
+    expect(destroy.run).not.toContain("disable-terraform-prevent-destroy");
+    expect(destroy.run).not.toContain("digitalocean_database_cluster");
+    expect(destroy.run).not.toContain("digitalocean_monitor_alert");
+    expect(destroy.run).toContain("-target=digitalocean_database_db.contexts");
+    expect(destroy.run).toContain("-target=digitalocean_database_connection_pool.contexts");
+    expect(destroy.run).toContain("terraform plan -destroy -out=reset.tfplan");
+    expect(destroy.run).toContain("terraform apply -auto-approve reset.tfplan");
+    expect(terraformResourceBlock(platformMain, "digitalocean_database_cluster", "postgres")).toContain(
+      "prevent_destroy = true",
+    );
+  });
+
   it("gates a destructive staging reset on the support-safe staging-refresh preflight", () => {
     const preflightStep = workflowStep(
       platformStagingResetWorkflow,
@@ -4227,7 +4229,7 @@ describe("DigitalOcean platform configuration", () => {
     expect(platformStagingResetWorkflow).toContain("allow_scrydex_usage_check:");
     expect(platformStagingResetWorkflow).toContain("confirm_no_staging_evidence_overlap:");
     expect(platformStagingResetWorkflow).toContain("actions: read");
-    expect(preflightStep).toContain("if: inputs.mode == 'full-reset'");
+    expect(preflightStep).not.toMatch(/^\s*if:/m);
     expect(preflightStep).toContain("node ./scripts/staging-refresh-preflight.mjs");
     expect(preflightStep).toContain("--skip-github-metadata");
     expect(preflightStep).toContain("--skip-deployed-secret-check");
@@ -4246,7 +4248,7 @@ describe("DigitalOcean platform configuration", () => {
       platformStagingResetWorkflow,
       "Re-check staging refresh overlap before destroy",
     );
-    expect(overlapRecheckStep).toContain("if: inputs.mode == 'full-reset'");
+    expect(overlapRecheckStep).not.toMatch(/^\s*if:/m);
     expect(overlapRecheckStep).toContain("node ./scripts/staging-refresh-preflight.mjs --overlap-only");
     const overlapRecheckIndex = platformStagingResetWorkflow.indexOf(
       "- name: Re-check staging refresh overlap before destroy",
@@ -4258,55 +4260,109 @@ describe("DigitalOcean platform configuration", () => {
     );
   });
 
-  it("resumes recreation only after a fail-closed staging absence proof", () => {
-    expect(platformStagingResetWorkflow).toContain("mode:");
-    expect(platformStagingResetWorkflow).toContain("default: full-reset");
-    expect(platformStagingResetWorkflow).toContain("- resume-recreate");
-
-    const inverseGateStep = workflowStep(
-      platformStagingResetWorkflow,
-      "Fail closed unless staging is absent for resume",
-    );
-    expect(inverseGateStep).toContain("if: inputs.mode == 'resume-recreate'");
-    expect(inverseGateStep).toContain("terraform state list");
-    expect(inverseGateStep).toContain("digitalocean_(app\\.platform|database_cluster\\.postgres)");
-    expect(inverseGateStep).toContain("doctl databases list --output json");
-    expect(inverseGateStep).toContain('any(.[]; .name == "chase-sets-staging-postgres")');
-    expect(inverseGateStep).toContain("doctl apps list --output json");
-    expect(inverseGateStep).toContain('any(.[]; .spec.name == "chase-sets-staging-platform")');
-    expect(inverseGateStep).toContain("https://admin.staging.chasesets.com/api/health/ready");
-    expect(inverseGateStep).toContain('[[ ! "$admin_status" =~ ^5[0-9][0-9]$ ]]');
-    expect(inverseGateStep).toContain("for attempt in 1 2 3");
-    expect(stagingResumeInverseGateViolations(platformStagingResetWorkflow)).toEqual([]);
-
-    const preflightStep = workflowStep(
-      platformStagingResetWorkflow,
-      "Gate staging refresh provider and set-matrix preflight",
-    );
-    expect(preflightStep).toContain("if: inputs.mode == 'full-reset'");
-    const preflightUploadStep = workflowStep(platformStagingResetWorkflow, "Upload staging refresh preflight evidence");
-    expect(preflightUploadStep).toContain("inputs.mode == 'full-reset'");
-    expect(platformStagingResetWorkflow.indexOf("Fail closed unless staging is absent for resume")).toBeLessThan(
-      platformStagingResetWorkflow.indexOf("Terraform destroy staging platform"),
-    );
-
-    const sharedResetBackHalf = platformStagingResetWorkflow.slice(
-      platformStagingResetWorkflow.indexOf("- name: Terraform destroy staging platform"),
-    );
-    expect(sharedResetBackHalf).not.toContain("inputs.mode");
-    expect(sharedResetBackHalf).toContain("- name: Terraform plan staging recreate");
-    expect(sharedResetBackHalf).toContain("- name: Terraform apply staging recreate");
-    expect(sharedResetBackHalf).toContain("- name: Queue DOKS redeploy after database recreation");
-  });
-
-  it("negative control: rejects a resume gate that would accept healthy admin readiness", () => {
-    const weakenedWorkflow = platformStagingResetWorkflow.replace(
-      '[[ ! "$admin_status" =~ ^5[0-9][0-9]$ ]]',
-      '[[ ! "$admin_status" =~ ^[25][0-9][0-9]$ ]]',
-    );
-    expect(weakenedWorkflow).not.toBe(platformStagingResetWorkflow);
-    expect(stagingResumeInverseGateViolations(weakenedWorkflow)).toContain("admin readiness 5xx-only result");
-  });
+  it("checks the original staging cluster before any mutation and applies only the inspected plans", () => {
+    const workflow = parse(platformStagingResetWorkflow);
+    const steps = workflow.jobs["reset-staging"].steps;
+    const step = (name) => steps.find((item) => item.name === name);
+    expect(workflow.on.workflow_dispatch.inputs).not.toHaveProperty("mode");
+    expect(step("Resolve release commit").run).toContain('--release-ref "$GITHUB_SHA"');
+    expect(step("Upload staging refresh preflight evidence").if).toBe("${{ always() }}");
+    const verify = step("Verify staging database identity before reset");
+    const destroy = step("Terraform destroy staging platform");
+    const recreate = step("Terraform plan staging recreate");
+    const apply = step("Terraform apply staging recreate");
+    for (const item of [verify, destroy, recreate, apply]) {
+      expect(item["working-directory"]).toBe("infrastructure/digitalocean/platform");
+      expect(item.if).toBeUndefined();
+      expect(item["continue-on-error"]).toBeUndefined();
+    }
+    expect(steps.indexOf(verify)).toBeLessThan(steps.indexOf(step("Terraform apply staging environment DNS")));
+    expect(steps.indexOf(verify)).toBeLessThan(steps.indexOf(destroy));
+    expect(steps.indexOf(recreate)).toBeLessThan(steps.indexOf(apply));
+    expect(apply.run).toBe("terraform apply -auto-approve tfplan");
+    const id = "12345678-1234-1234-1234-123456789012";
+    const cluster = { id, name: "chase-sets-staging-postgres", region: "nyc3", status: "online", engine: "pg" };
+    const jq = resolveDoksTestJqPath();
+    const run = (item, data, planStatus = 0) =>
+      spawnSync(
+        operatorBash,
+        [
+          "-c",
+          `
+        jq() { "$TEST_JQ" "$@"; }
+        doctl() { [[ "$*" == "databases get $RESET_CLUSTER_ID --output json" ]] && echo "$FIXTURE"; }
+        terraform() {
+          case "$1" in
+            output) [[ "$*" == "output -raw postgres_cluster_id" ]] && echo "$RESET_CLUSTER_ID" ;;
+            plan) return "$PLAN_STATUS" ;;
+            show) echo "$FIXTURE" ;;
+            apply) echo "applied $3" ;;
+            *) return 1 ;;
+          esac
+        }
+        ${item.run}
+      `,
+        ],
+        {
+          encoding: "utf8",
+          env: {
+            PATH: process.env.PATH,
+            TEST_JQ: jq,
+            RESET_CLUSTER_ID: id,
+            GITHUB_ENV: "/dev/null",
+            FIXTURE: JSON.stringify(data),
+            PLAN_STATUS: String(planStatus),
+          },
+        },
+      );
+    expect(run(verify, [cluster]).status).toBe(0);
+    for (const data of [
+      [],
+      [cluster, cluster],
+      [{ ...cluster, id: "other" }],
+      [{ ...cluster, status: "offline" }],
+      [{ ...cluster, name: "chase-sets-production-postgres" }],
+      [{ ...cluster, region: "other" }],
+      [{ ...cluster, engine: "other" }],
+    ]) {
+      expect(run(verify, data).status).toBe(1);
+    }
+    expect(run(verify, [cluster], 2).status).toBe(2);
+    const db = {
+      type: "digitalocean_database_db",
+      name: "contexts",
+      mode: "managed",
+      change: { actions: ["delete"], before: { cluster_id: id } },
+    };
+    const plan = (...resource_changes) => ({ complete: true, errored: false, resource_changes });
+    expect(run(destroy, plan(db)).stdout.trim()).toBe("applied reset.tfplan");
+    for (const data of [
+      plan(),
+      plan(db, { ...db, type: "digitalocean_database_cluster" }),
+      plan(db, { ...db, change: { ...db.change, before: { cluster_id: "other" } } }),
+      plan(db, { ...db, change: { ...db.change, actions: ["delete", "create"] } }),
+    ]) {
+      const result = run(destroy, data);
+      expect(result.status).toBe(1);
+      expect(result.stdout).not.toContain("applied");
+    }
+    const pg = {
+      mode: "managed",
+      type: "digitalocean_database_cluster",
+      address: "digitalocean_database_cluster.postgres[0]",
+      change: { actions: ["no-op"], before: { id }, after: { id } },
+    };
+    expect(run(recreate, plan(pg)).status).toBe(0);
+    for (const data of [
+      plan(),
+      plan(pg, pg),
+      plan({ ...pg, change: { ...pg.change, after: { id: "other" } } }),
+      plan({ ...pg, change: { ...pg.change, actions: ["update"] } }),
+      { ...plan(pg), complete: false },
+    ]) {
+      expect(run(recreate, data).status).toBe(1);
+    }
+  }, 30000);
 
   it("keeps shared Catalog asset buckets and CDN domains in their own stable root", () => {
     expect(catalogAssetsMain).toContain('resource "digitalocean_spaces_bucket" "catalog_assets"');
@@ -4689,9 +4745,8 @@ describe("DigitalOcean platform configuration", () => {
     );
     const resetJob = workflowJob(platformStagingResetWorkflow, "reset-staging");
     expect(resetJob).not.toContain("docker/setup-buildx-action");
-    expect(workflowStep(resetJob, "Queue DOKS redeploy after database recreation")).toContain(
-      "gh workflow run platform-production.yml",
-    );
+    expect(resetJob).not.toContain("gh workflow run");
+    expect(workflowStep(resetJob, "Report staging recovery required")).toContain("staging-only recovery");
     expect(deployLaneStep).toContain('{ workflow: "platform-production.yml" }');
     expect(deployLaneStep).toContain('{ workflow: "platform-staging-reset.yml" }');
     expect(deployLaneStep).toContain('{ workflow: "platform-release-candidate.yml", event: "push" }');
@@ -6869,10 +6924,6 @@ describe("DigitalOcean platform configuration", () => {
       "notify-staging-advisory-dispatch-failure",
     );
     const advisoryDispatchStep = workflowStep(platformProductionWorkflow, "Dispatch advisory staging evidence");
-    const stagingResetRedeployStep = workflowStep(
-      platformStagingResetWorkflow,
-      "Queue DOKS redeploy after database recreation",
-    );
     const stagingPlaywrightVersionStep = workflowStep(
       platformStagingAdvisoryEvidenceWorkflow,
       "Resolve Playwright Chromium version",
@@ -6924,9 +6975,7 @@ describe("DigitalOcean platform configuration", () => {
     expect(advisoryDispatchStep).toContain('--field release_commit="$RELEASE_COMMIT"');
     expect(advisoryDispatchStep).toContain('--field platform_image="$PLATFORM_IMAGE"');
     expect(advisoryDispatchStep).toContain('--field platform_image_digest="$PLATFORM_IMAGE_DIGEST"');
-    expect(stagingResetRedeployStep).toContain("gh workflow run platform-production.yml");
-    expect(stagingResetRedeployStep).toContain("--ref main");
-    expect(stagingResetRedeployStep).toContain("-f dispatch_source=recovery");
+    expect(platformStagingResetWorkflow).not.toContain("platform-production.yml");
     expect(deployStagingJob.indexOf("- name: Wait for staging ingress URLs")).toBeLessThan(
       deployStagingJob.indexOf("- name: Dispatch advisory staging evidence"),
     );
