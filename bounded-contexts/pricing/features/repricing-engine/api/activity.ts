@@ -42,9 +42,13 @@ export type RepricingActivityRow = Readonly<{
     appliedAt: string;
     priceAmount: string;
     decision: "snapped" | "kept" | "floor";
-    units: number;
+    /** Sales counted in the applied currency; null when the applied change recorded no currency, so none are counted. */
+    units: number | null;
     firstSoldAt: string | null;
-    /** The listing's price currency, which the applied price and the counted sales are in; never the policy's current rule. */
+    /**
+     * The currency the price was applied in, never the listing's current one or the policy's current rule's;
+     * null for a change recorded before the currency was traced.
+     */
     currencyCode: string | null;
     /** Added by the route: the threshold a snapped price sits under, null for kept or floor. */
     thresholdAmount?: string | null;
@@ -99,15 +103,15 @@ export async function listRepricingActivity(
          AND outcome.shipping_application->>'policyId' = outcome.policy_id
          THEN jsonb_build_object('shippingThresholdSales',
            (outcome.shipping_application - 'sellerAccountId' - 'policyId') || (
-           SELECT jsonb_build_object('units', COALESCE(sum(trade.quantity), 0), 'firstSoldAt', min(trade.sold_at),
-             'currencyCode', (SELECT priced.price_currency_code FROM pricing_market_listing_inputs AS priced
-               WHERE priced.listing_id = outcome.listing_id AND priced.seller_account_id = outcome.seller_account_id))
+           SELECT jsonb_build_object('units', CASE WHEN outcome.shipping_application->>'currencyCode' IS NOT NULL
+               THEN COALESCE(sum(trade.quantity), 0) END, 'firstSoldAt', min(trade.sold_at),
+             'currencyCode', outcome.shipping_application->'currencyCode')
            FROM pricing_market_listing_inputs AS listing
            JOIN pricing_market_trades AS trade
              ON trade.seller_account_id = listing.seller_account_id AND trade.inventory_item_id = listing.inventory_item_id
            WHERE listing.listing_id = outcome.listing_id AND listing.seller_account_id = outcome.seller_account_id
              AND trade.catalog_catalog_item_id = outcome.catalog_catalog_item_id AND trade.product_id = outcome.product_id
-             AND trade.currency_code = listing.price_currency_code AND NOT trade.excluded
+             AND trade.currency_code = outcome.shipping_application->>'currencyCode' AND NOT trade.excluded
              AND trade.unit_price_amount = (outcome.shipping_application->>'priceAmount')::numeric
              AND trade.order_created_at > (outcome.shipping_application->>'appliedAt')::timestamptz
              AND trade.sold_at <= $3::timestamptz

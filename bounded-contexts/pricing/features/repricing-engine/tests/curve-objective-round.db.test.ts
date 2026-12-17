@@ -574,6 +574,58 @@ describeDb("curve-objective rounds through live, preview and dry-run pages", () 
         currencyCode: "USD",
       },
     });
+    expect(data.listings.find((trace) => trace.listingId === listings.percentile)).toMatchObject({
+      outcome: "changed",
+      priceCurrencyCode: "USD",
+    });
+    const salesAt = async () =>
+      (
+        await listRepricingActivity(pool, {
+          accountId: seller,
+          policyId,
+          limit: 10,
+          now: new Date(Date.parse(data.evaluatedAt) + 86_400_000).toISOString(),
+        })
+      ).rows.find((row) => row.listingId === listings.percentile)!.shippingThresholdSales;
+
+    // The seller then edits the listing to EUR at the same amount. Sales stay counted in the applied USD.
+    await pool.query(`UPDATE pricing_market_listing_inputs SET price_currency_code = 'EUR' WHERE listing_id = $1`, [
+      listings.percentile,
+    ]);
+    await pool.query(
+      `INSERT INTO pricing_market_trades (order_id,line_id,seller_account_id,buyer_account_id,inventory_item_id,
+         catalog_catalog_item_id,product_id,unit_price_amount,currency_code,quantity,sale_channel,
+         order_created_at,sold_at,updated_at)
+       VALUES ('later_eur','line',$1,'buyer','inv_goal_percentile',$2,$3,8.99,'EUR',5,'listing',
+         $4::timestamptz + interval '1 hour',$4::timestamptz + interval '2 hours',$4::timestamptz + interval '2 hours')`,
+      [seller, product.catalogItemId, product.productId, data.evaluatedAt],
+    );
+    expect(await salesAt()).toMatchObject({ evaluationId: data.evaluationId, units: 2, currencyCode: "USD" });
+
+    // A change recorded before the currency was traced names none, and no sales are counted against a guess.
+    const legacy = {
+      ...data,
+      evaluationId: "evl_legacy_changed",
+      evaluatedAt: new Date(Date.parse(data.evaluatedAt) + 120_000).toISOString(),
+      listings: data.listings.map(({ priceCurrencyCode: _currency, ...trace }) => trace),
+    };
+    await eventStore.appendToStream({
+      streamId: "pricing.repricing-evaluation-legacy-changed",
+      expectedVersion: "no_stream",
+      context,
+      events: [{ eventType: repricingPolicyEvaluatedEventType, payload: legacy }],
+    });
+    const recorded = (await eventStore.readAll()).find(
+      (entry) => (entry.payload as { evaluationId?: string }).evaluationId === legacy.evaluationId,
+    )!;
+    await services.projectors[0]!.handlers[recorded.eventType]!(toTransportEvent(recorded));
+    expect(await salesAt()).toMatchObject({
+      evaluationId: legacy.evaluationId,
+      priceAmount: "8.99",
+      decision: "snapped",
+      units: null,
+      currencyCode: null,
+    });
   });
 
   it("prefilters seller orders with the indexed evidence window before qualifying all their lines", async () => {

@@ -207,19 +207,39 @@ describe("repricing activity routes", () => {
       "removed-rule": { ...thresholdSales("snapped", "9.99", "GBP"), thresholdAmount: "10.00" },
     });
   });
+  it("passes a change recorded before its currency was traced through without a currency or a sales count", async () => {
+    const { app, services } = buildApp();
+    const page = await services.activity({ accountId: "account-a", policyId: "policy-a", limit: 25, now: "now" });
+    const [row] = page.rows;
+    vi.mocked(services.activity).mockResolvedValueOnce({
+      ...page,
+      rows: [{ ...row!, listingId: "legacy", shippingThresholdSales: thresholdSales("snapped", "4.99", null) }],
+    });
+
+    const response = await app.request(`${base}/policy-a/activity`);
+
+    expect(response.status).toBe(200);
+    expect(await salesByListing(response)).toEqual({
+      legacy: { ...thresholdSales("snapped", "4.99", null), units: null, currencyCode: null, thresholdAmount: "5.00" },
+    });
+  });
   it.each(["/policy-a/activity", "/attention-summary"])("requires authentication and permission: %s", async (path) => {
     expect((await buildApp("account-a", [], false).app.request(base + path)).status).toBe(401);
     expect((await buildApp("account-a", []).app.request(base + path)).status).toBe(403);
   });
 });
 
-function thresholdSales(decision: "snapped" | "kept" | "floor", priceAmount: string, currencyCode = "USD") {
+function thresholdSales(
+  decision: "snapped" | "kept" | "floor",
+  priceAmount: string,
+  currencyCode: string | null = "USD",
+) {
   return {
     evaluationId: `evaluation-${decision}`,
     appliedAt: "2026-09-15T00:00:00.000Z",
     priceAmount,
     decision,
-    units: decision === "snapped" ? 3 : 0,
+    units: currencyCode === null ? null : decision === "snapped" ? 3 : 0,
     firstSoldAt: decision === "snapped" ? "2026-09-15T06:00:00.000Z" : null,
     currencyCode,
   };

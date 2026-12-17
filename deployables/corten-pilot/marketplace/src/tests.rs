@@ -16317,6 +16317,24 @@ fn repricing(stand: &Stand, session: &str, method: &Method, uri: &Uri, headers: 
                 removed["trace"]["ruleIndex"] = json!(7);
                 removed["shippingThresholdSales"] = sales("snapped", "9.99", 1, json!("10.00"));
                 removed["shippingThresholdSales"]["currencyCode"] = json!("GBP");
+                // The same amounts as the USD gain line, but applied in EUR: a different decision, so it stays.
+                let mut euro_gain = row("lst_12", "skipped", json!("within-tolerance"), 0);
+                euro_gain["trace"]["targetPriceAmount"] = json!("4.99");
+                euro_gain["trace"]["shippingBenefit"] = json!({"threshold":"5.00","estimatedGain":"0.10","reason":"shipping"});
+                euro_gain["shippingThresholdSales"] = sales("snapped", "4.99", 2, json!("5.00"));
+                euro_gain["shippingThresholdSales"]["currencyCode"] = json!("EUR");
+                // Recorded before the applied currency was traced: no amounts and no sales, rather than a guess.
+                let unpriced = |listing: &str, decision: &str, price: &str, threshold: Value| {
+                    let mut legacy = row(listing, "skipped", json!("within-tolerance"), 0);
+                    legacy["trace"]["targetPriceAmount"] = json!("4.99");
+                    legacy["trace"]["shippingBenefit"] = json!({"threshold":"5.00","estimatedGain":"0.10","reason":"shipping"});
+                    legacy["shippingThresholdSales"] = sales(decision, price, 0, threshold);
+                    legacy["shippingThresholdSales"]["currencyCode"] = Value::Null;
+                    legacy["shippingThresholdSales"]["units"] = Value::Null;
+                    legacy
+                };
+                let legacy_snapped = unpriced("lst_13", "snapped", "4.99", json!("5.00"));
+                let legacy_kept = unpriced("lst_14", "kept", "5.25", Value::Null);
                 priced["shippingThresholdSales"] = sales("snapped", "4.99", 3, json!("5.00"));
                 let mut held = row("lst_5", "skipped", json!("within-tolerance"), 0);
                 held["shippingThresholdSales"] = sales("snapped", "4.99", 0, json!("5.00"));
@@ -16324,7 +16342,13 @@ fn repricing(stand: &Stand, session: &str, method: &Method, uri: &Uri, headers: 
                 kept["shippingThresholdSales"] = sales("kept", "5.25", 1, Value::Null);
                 let mut limited = row("lst_7", "changed", Value::Null, 0);
                 limited["shippingThresholdSales"] = sales("floor", "5.10", 0, Value::Null);
-                page(vec![priced, faster, held, kept, limited, kept_before, floor_before, euros, removed], Value::Null)
+                page(
+                    vec![
+                        priced, faster, held, kept, limited, kept_before, floor_before, euros, removed, euro_gain,
+                        legacy_snapped, legacy_kept,
+                    ],
+                    Value::Null,
+                )
             } else if query.contains("filter=floor-binding") {
                 page(vec![row("lst_1", "changed", Value::Null, 0)], Value::Null)
             } else {
@@ -17117,7 +17141,8 @@ async fn shipping_threshold_activity_shows_what_sold_after_each_decision() {
             text(&line[..line.find("</span>").unwrap()]).split_whitespace().collect::<Vec<_>>().join(" ")
         })
     };
-    let lines = ["lst_3", "lst_4", "lst_5", "lst_6", "lst_7", "lst_8", "lst_9", "lst_10", "lst_11"].map(outcome);
+    let lines = ["lst_3", "lst_4", "lst_5", "lst_6", "lst_7", "lst_8", "lst_9", "lst_10", "lst_11", "lst_12", "lst_13", "lst_14"]
+        .map(outcome);
     assert_eq!(
         lines.iter().map(Option::as_deref).collect::<Vec<_>>(),
         [
@@ -17132,6 +17157,11 @@ async fn shipping_threshold_activity_shows_what_sold_after_each_decision() {
             // The applied price's currency, not the rule's current USD, and not lost with a removed rule.
             Some("Priced just under your €5.00 threshold. 2 sold at €4.99 since Oct 28, 2026."),
             Some("Priced just under your £10.00 threshold. 1 sold at £9.99 since Oct 28, 2026."),
+            // A EUR outcome under the USD gain line keeps its own decision.
+            Some("Priced just under your €5.00 threshold. 2 sold at €4.99 since Oct 28, 2026."),
+            // No applied currency: the decision without amounts, and no bare numbers or sales count.
+            Some("Priced just under your shipping threshold."),
+            Some("Kept at or above your shipping threshold."),
         ],
         "{html}"
     );

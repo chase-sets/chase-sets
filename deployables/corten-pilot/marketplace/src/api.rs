@@ -7910,10 +7910,12 @@ pub struct ShippingThresholdSales {
     pub decision: String,
     pub price_amount: String,
     pub applied_at: String,
-    pub units: u64,
+    /// Sales counted in the applied currency; none when the change recorded no currency.
+    pub units: Option<u64>,
     /// The threshold a snapped price sits under; none for kept or floor.
     pub threshold_amount: Option<String>,
-    /// The currency the applied price and the counted sales are in, not the policy's current rule's.
+    /// The currency the price was applied in and the sales are counted in, never the listing's current
+    /// one or the policy's current rule's; none for a change recorded before it was traced.
     pub currency_code: Option<String>,
 }
 

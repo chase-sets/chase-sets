@@ -10747,6 +10747,7 @@ export const englishTranslations = {
   "pricing.features.repricingPolicies.ui.activity.shipping_after_floor": "Your price limits kept it at or above your shipping threshold.",
   "pricing.features.repricingPolicies.ui.activity.shipping_after_kept": "Kept at or above your shipping threshold.",
   "pricing.features.repricingPolicies.ui.activity.shipping_after_snapped": "Priced just under your {threshold} threshold.",
+  "pricing.features.repricingPolicies.ui.activity.shipping_after_snapped_unpriced": "Priced just under your shipping threshold.",
   "pricing.features.repricingPolicies.ui.activity.shipping_both": "overall (lower shipping costs and a faster sale)",
   "pricing.features.repricingPolicies.ui.activity.shipping_cost": "after shipping",
   "pricing.features.repricingPolicies.ui.activity.shipping_faster": "overall (sells faster)",
