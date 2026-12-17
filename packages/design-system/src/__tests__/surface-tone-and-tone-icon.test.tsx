@@ -129,6 +129,25 @@ describe("Surface tone and glow treatments", () => {
 });
 
 describe("Surface elevation prop contract", () => {
+  it.each([
+    ["editorial", "ds-surface-editorial"],
+    ["spotlight", "ds-surface-spotlight"],
+    ["process", "ds-surface-process"],
+  ] as const)("renders the Ink & Foil %s role through the shared material class", (elevation, material) => {
+    render(
+      <Surface elevation={elevation} data-testid={`${elevation}-surface`}>
+        role content
+      </Surface>,
+    );
+
+    const surface = screen.getByTestId(`${elevation}-surface`);
+    expect(surface.className).toContain(material);
+    expect(surface.className.split(" ")).toEqual(
+      expect.arrayContaining(["min-w-0", "max-w-full", "rounded-tokenLg", "p-4"]),
+    );
+    expect(surface.textContent).toBe("role content");
+  });
+
   it("renders the neutral flush treatment without a fill or shadow", () => {
     render(
       <Surface tone="neutral" elevation="flush" data-testid="flush-surface">

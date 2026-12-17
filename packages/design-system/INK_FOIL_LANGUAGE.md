@@ -14,10 +14,13 @@ Chase Sets helps people find the precise item and make a whole order economical.
 and individual sellers keep stock and orders accurate. Every screen should make the next decision
 legible without overstating availability, savings, automation, condition, or profit.
 
-Launch merchandise is trading-card singles at every price point, graded cards, and sealed product
-such as booster and collection boxes. Catalog art is evidence for an item, not an endorsement by
-the publisher. When an image is unavailable, preserve the item identity and use the neutral
-fallback rather than inventing a face.
+The product is merchandise-neutral and all-value: model the item, condition, provenance, and
+fulfillment evidence as data rather than baking a card-only assumption into the interface. The
+initial launch assortment is trading-card singles at every price point, graded cards, and sealed
+product such as booster and collection boxes. Other merchandise categories, including supplies,
+apparel, figures, and plush, should fit the same item and variant model as they become available.
+Catalog art is evidence for an item, not an endorsement by the publisher. When an image is
+unavailable, preserve the item identity and use the neutral fallback rather than inventing a face.
 
 ## Semantic Roles
 
@@ -39,8 +42,9 @@ belongs to a badge or alert.
 ## Typography And Data
 
 - Lead with the human outcome, then the proof or next action.
-- Use the canonical type scale and IBM Plex Sans. Use tabular numerals for prices, quantities,
-  ratings, fees, and totals.
+- Use the canonical type scale. Display headings use Space Grotesk; body, labels, and controls use
+  IBM Plex Sans. Use IBM Plex Mono with tabular numerals for prices, quantities, ratings, fees, and
+  totals.
 - Keep catalog identity exact: game, set, printed number, condition, and grading data stay
   distinct. Do not merge catalog art, an estimate, and a delivered total into one figure.
 - Use status words such as `estimated`, `exact`, `unavailable`, `coming`, and `draft` when the

@@ -743,11 +743,20 @@ export type SurfaceTone = SurfaceStructuralTone | SurfaceSemanticTone;
 export interface SurfaceOwnProps extends PropsWithChildren, SystemProps {
   element?: BoxElement;
   tone?: SurfaceTone;
-  elevation?: "flush" | "tinted" | "outlined" | "elevated";
+  elevation?:
+    | "flush"
+    | "tinted"
+    | "outlined"
+    | "elevated"
+    | "editorial"
+    | "spotlight"
+    | "process";
   glow?: boolean;
 }
 
-type SurfaceElevation = NonNullable<SurfaceOwnProps["elevation"]>;
+export type SurfaceElevation = NonNullable<SurfaceOwnProps["elevation"]>;
+type SurfaceChromeElevation = Exclude<SurfaceElevation, "elevated" | "editorial" | "spotlight" | "process">;
+type SurfaceRole = Exclude<SurfaceElevation, SurfaceChromeElevation | "elevated">;
 
 export type SurfaceProps<TTarget extends ElementType = "div"> = PolymorphicProps<TTarget, SurfaceOwnProps>;
 
@@ -779,7 +788,7 @@ const surfaceToneClasses: Record<SurfaceTone, string> = {
  * `ds-glass`, shadows, and `ds-glow` render only under unspecified legacy and
  * explicit `elevated`.
  */
-const surfaceElevationToneClasses: Record<Exclude<SurfaceElevation, "elevated">, Record<SurfaceTone, string>> = {
+const surfaceElevationToneClasses: Record<SurfaceChromeElevation, Record<SurfaceTone, string>> = {
   flush: {
     default: "",
     muted: "",
@@ -822,8 +831,21 @@ const surfaceElevationToneClasses: Record<Exclude<SurfaceElevation, "elevated">,
 };
 
 /**
+ * Narrative and workflow roles use named semantic treatments rather than
+ * asking each consumer to rebuild gradients, stripes, or contrast rules.
+ * These roles intentionally ignore `tone`: tone is for status, while the
+ * role owns the material and chrome of the surface.
+ */
+const surfaceRoleClasses: Record<SurfaceRole, string> = {
+  editorial: "ds-surface-editorial",
+  spotlight: "ds-surface-spotlight",
+  process: "ds-surface-process",
+};
+
+/**
  * Canonical flush-by-default furniture surface with tone-driven fills and
- * `flush`/`tinted`/`outlined`/`elevated` elevation intents.
+ * `flush`/`tinted`/`outlined`/`elevated` plus the narrative `editorial`,
+ * `spotlight`, and workflow `process` intents.
  *
  * `tone` names the background family wherever a fill exists; `elevation` owns
  * fill presence and the surface chrome (glass, border, shadow). Omitting
@@ -856,6 +878,12 @@ export const Surface = forwardRef(function Surface(
     gap,
     textAlign,
   });
+  const treatmentClasses =
+    elevation === "elevated"
+      ? undefined
+      : elevation in surfaceRoleClasses
+        ? surfaceRoleClasses[elevation as SurfaceRole]
+        : surfaceElevationToneClasses[elevation as SurfaceChromeElevation][tone];
 
   return (
     <Component
@@ -870,7 +898,11 @@ export const Surface = forwardRef(function Surface(
               "shadow-tokenLg",
               glow && "ds-glow",
             )
-          : cx("min-w-0 max-w-full rounded-tokenLg", surfaceElevationToneClasses[elevation][tone], systemClasses)
+          : cx(
+              "min-w-0 max-w-full rounded-tokenLg",
+              treatmentClasses,
+              systemClasses,
+            )
       }
     >
       {children}

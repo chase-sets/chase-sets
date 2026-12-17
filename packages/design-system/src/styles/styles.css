@@ -619,6 +619,46 @@
     color: transparent;
   }
 
+  /* Ink & Foil semantic surface roles. These are shared paint recipes, not
+   page-owned decoration, so React consumers and Corten use the same names. */
+  .ds-surface-editorial {
+    background: linear-gradient(135deg, var(--primary-soft), var(--surface-2));
+    border: var(--border-width-sm) solid var(--border);
+    color: var(--text-primary);
+  }
+
+  .ds-surface-spotlight {
+    background-color: var(--primary-active);
+    border: var(--border-width-sm) solid var(--primary);
+    box-shadow: var(--shadow-lg);
+    color: var(--primary-foreground);
+  }
+
+  .ds-surface-process {
+    background-color: var(--surface-2);
+    background-image: repeating-linear-gradient(
+      135deg,
+      color-mix(in srgb, var(--border) 48%, transparent) 0,
+      color-mix(in srgb, var(--border) 48%, transparent) 1px,
+      transparent 1px,
+      transparent 10px
+    );
+    border: var(--border-width-sm) solid var(--border);
+    color: var(--text-primary);
+  }
+
+  @media (forced-colors: active) {
+    .ds-surface-editorial,
+    .ds-surface-spotlight,
+    .ds-surface-process {
+      background: Canvas;
+      background-image: none;
+      border-color: ButtonText;
+      box-shadow: none;
+      color: CanvasText;
+    }
+  }
+
   @media (forced-colors: active) {
     .ds-brand-foil-text {
       background-image: none;
