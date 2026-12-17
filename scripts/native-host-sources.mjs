@@ -62,7 +62,12 @@ export function nativeCrateClosure(contextRoot, rootCrate = nativeHostRootCrate,
     for (const dependency of owner[0].dependencies) {
       // cargo reports `path` only for path dependencies; registry and git dependencies never ship as source.
       if (dependency.path === undefined) continue;
-      pending.push(contextRelative(root, dependency.path, `${crate}'s path dependency ${dependency.name}`));
+      // Keep the path as written, so the check above sees a crate that is really a link to another one.
+      const relative = path.relative(root, path.resolve(dependency.path));
+      if (relative === "" || relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+        throw new Error(`${crate}'s path dependency ${dependency.name} resolves outside the build context.`);
+      }
+      pending.push(relative.split(path.sep).join("/"));
     }
   }
   return [...crates].sort();
