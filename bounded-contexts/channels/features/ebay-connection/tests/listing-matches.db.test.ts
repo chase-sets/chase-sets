@@ -367,9 +367,16 @@ describe("committed existing offer links", () => {
     await jobs.listingMatches(target, command);
     for (let pass = 0; pass < 3; pass++) {
       const job = (await claimCheck(db))!;
-      expect(job.restarts).toBe(pass);
       const census = "changed-" + pass;
       await saveProgress(db, job, { census, checked: 0, total: 5, offers: [] });
+      expect(
+        (
+          await db.query<{ restarts: number }>(
+            "SELECT restarts FROM channels_ebay_listing_checks WHERE binding_id=$1",
+            [job.bindingId],
+          )
+        ).rows[0]!.restarts,
+      ).toBe(pass);
       await saveProgress(db, job, { census, checked: 4, total: 5, offers: [] });
       expect(await interruptCheck(db, job, "incomplete")).toBe(false);
       await db.query("UPDATE channels_ebay_listing_checks SET due_at=now() WHERE connection_id=$1", [connectionId]);
@@ -377,6 +384,26 @@ describe("committed existing offer links", () => {
     await jobs.processListingCheck();
     expect(await jobs.listingMatches(target)).toMatchObject({ state: "failed", reason: "inventory-changing" });
     expect(await jobs.processListingCheck()).toBe(0);
+
+    await jobs.listingMatches(target, command);
+    const sameCensus = (await claimCheck(db))!;
+    await saveProgress(db, sameCensus, { census: "same", checked: 0, total: 5, offers: [] });
+    await saveProgress(db, sameCensus, { census: "same", checked: 4, total: 5, offers: [] });
+    expect(await interruptCheck(db, sameCensus, "incomplete")).toBe(false);
+    await db.query("UPDATE channels_ebay_listing_checks SET due_at=now() WHERE binding_id=$1", [sameCensus.bindingId]);
+    const resumed = (await claimCheck(db))!;
+    expect(resumed.restarts).toBe(0);
+    await expect(
+      saveProgress(db, resumed, { census: "same", checked: 5, total: 5, offers: [] }),
+    ).resolves.toBeUndefined();
+    expect(await jobs.listingMatches(target)).toEqual({ state: "checking", checked: 5, total: 5 });
+    expect(
+      (
+        await db.query<{ restarts: number }>("SELECT restarts FROM channels_ebay_listing_checks WHERE binding_id=$1", [
+          resumed.bindingId,
+        ])
+      ).rows[0]!.restarts,
+    ).toBe(0);
 
     await db.query(
       "UPDATE channels_ebay_seller_bindings SET capabilities=capabilities-'inventoryPublication' WHERE current_connection_id=$1",

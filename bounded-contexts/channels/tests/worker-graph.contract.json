@@ -487,7 +487,6 @@
         "channels.connection.paused": "<function>",
         "channels.connection.resumed": "<function>",
         "channels.connection.disconnected": "<function>",
-        "channels.ebay-listing-check.finished": "<function>",
         "channels.channel-publication-configuration.settings-replaced": "<function>",
         "channels.channel-publication-configuration.mapping-candidate-recorded": "<function>",
         "channels.channel-publication-configuration.mapping-review-decided": "<function>",
@@ -761,6 +760,7 @@
       "subscriptionVersion": 1,
       "handlers": {
         "channels.connection.connected": "<function>",
+        "channels.ebay-listing-check.finished": "<function>",
         "channels.ebay-listing-scan.completed": "<function>",
         "channels.connection.activated": "<function>",
         "channels.connection.paused": "<function>",
