@@ -768,6 +768,7 @@
     "docs_no_prices": "No prices are shown on this slip.",
     "package_packed": "Packed",
     "pack_package": "Pack package",
-    "mark_shipped": "Mark shipped"
+    "mark_shipped": "Mark shipped",
+    "package_shipped": "Shipped"
   }
 }

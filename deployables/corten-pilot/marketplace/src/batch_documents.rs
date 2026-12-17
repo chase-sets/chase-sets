@@ -82,6 +82,8 @@ pub struct Slip {
     pub package_version: u64,
     #[serde(default)]
     pub packing_state: Option<String>,
+    #[serde(default)]
+    pub shipped: bool,
 }
 
 /// One label size's sheet: its bought labels, test labels included, as one PDF.

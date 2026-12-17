@@ -92,7 +92,7 @@ export async function readyQueue(
          SELECT 1 FROM event_store_events e
          WHERE e.stream_id='fulfillment.channel-fulfillment-record-' || authority.channel_fulfillment_record_id
            AND e.event_type NOT IN ('fulfillment.channel-fulfillment-record.created',
-              'fulfillment.channel-fulfillment-record.snapshot-part','fulfillment.channel-fulfillment-record.label-attached','fulfillment.channel-fulfillment-record.dispatched'))
+              'fulfillment.channel-fulfillment-record.snapshot-part','fulfillment.channel-fulfillment-record.label-attached'))
      ORDER BY resolved_at,channel_fulfillment_record_id`,
             [access.accountId, ids, access.locationScope ?? null, access.tenantId ?? null],
           )

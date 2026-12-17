@@ -35,7 +35,11 @@ import {
   packagePackedEvent,
   recordDispatchedEvent,
 } from "../integrations/package-events";
-import { applyChannelPackageEvent, buildChannelPackageProjectionHandlers, readChannelPackagePages } from "../read-model/package-projection";
+import {
+  applyChannelPackageEvent,
+  buildChannelPackageProjectionHandlers,
+  readChannelPackagePages,
+} from "../read-model/package-projection";
 import { createChannelPackage, attachChannelPackageLabel, type ChannelPackage } from "../domain/package-shipping";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import type { ChannelPackagePackedPayload } from "@chase-sets/event-core/public-event-payloads";
@@ -100,6 +104,7 @@ export function createChannelFulfillmentRuntime(
       store,
       actor,
       view.orders.map((order) => order.recordId),
+      true,
     );
     if (entries.length !== view.orders.length) return null;
     let pkg: ChannelPackage = createChannelPackage({
@@ -126,8 +131,9 @@ export function createChannelFulfillmentRuntime(
       labelOrder: batch.packages.findIndex((candidate) => candidate.recordId === packageId),
     });
     const recordVersions = new Map(entries.map((entry) => [entry.record.channelFulfillmentRecordId, entry.version]));
+    const recordTenants = new Map(entries.map((entry) => [entry.record.channelFulfillmentRecordId, entry.tenantId]));
     if (!view.labelReference || !view.providerMode)
-      return { package: pkg, version: 0, batchId: batch.batch, recordVersions };
+      return { package: pkg, version: 0, batchId: batch.batch, recordVersions, recordTenants };
     pkg = attachChannelPackageLabel(pkg, {
       mode: view.providerMode,
       labelReference: view.labelReference,
@@ -137,7 +143,13 @@ export function createChannelFulfillmentRuntime(
     });
     const history = await readCompleteStream(store, { streamId: `fulfillment.channel-package-${packageId}` });
     for (const event of history) pkg = applyPackageEventToDomain(pkg, event as never);
-    return { package: pkg, version: history.at(-1)?.streamVersion ?? 0, batchId: batch.batch, recordVersions };
+    return {
+      package: pkg,
+      version: history.at(-1)?.streamVersion ?? 0,
+      batchId: batch.batch,
+      recordVersions,
+      recordTenants,
+    };
   }
 
   function applyPackageEventToDomain(pkg: ChannelPackage, event: Parameters<typeof applyChannelPackageEvent>[1]) {
@@ -219,7 +231,10 @@ export function createChannelFulfillmentRuntime(
           streamId: `fulfillment.channel-fulfillment-record-${member.recordId}`,
           expectedVersion: recordVersion,
           wakeSourceContextName: "fulfillment" as const,
-          context,
+          context: {
+            ...context,
+            tenantId: (loaded.recordTenants.get(member.recordId) ?? context.tenantId) as EventStoreContext["tenantId"],
+          },
           events: [
             recordDispatchedEvent({
               recordId: member.recordId,

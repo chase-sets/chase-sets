@@ -34,14 +34,25 @@ export type ChannelPackageReadModel = Readonly<{
 }>;
 
 export async function readChannelPackagePages(db: PgQueryable, packageIds: readonly string[]) {
-  if (!packageIds.length) return new Map<string, Pick<ChannelPackageReadModel, "version" | "packing">>();
-  const result = await db.query<{ package_id: string; package_version: number; packing: ChannelPackageReadModel["packing"] }>(
-    `SELECT package_id, package_version, packing
+  if (!packageIds.length)
+    return new Map<string, Pick<ChannelPackageReadModel, "version" | "packing" | "dispatchedAt">>();
+  const result = await db.query<{
+    package_id: string;
+    package_version: number;
+    packing: ChannelPackageReadModel["packing"];
+    dispatched_at: string | null;
+  }>(
+    `SELECT package_id, package_version, packing, dispatched_at
        FROM fulfillment_channel_package_pages
       WHERE package_id = ANY($1::text[])`,
     [packageIds],
   );
-  return new Map(result.rows.map((row) => [row.package_id, { version: row.package_version, packing: row.packing }]));
+  return new Map(
+    result.rows.map((row) => [
+      row.package_id,
+      { version: row.package_version, packing: row.packing, dispatchedAt: row.dispatched_at },
+    ]),
+  );
 }
 
 function membersFromPacked(data: ChannelPackagePackedPayload): PackageMemberReadModel[] {

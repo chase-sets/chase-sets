@@ -196,6 +196,7 @@ export type PackageSlip = Readonly<{
   packageId?: string;
   packageVersion?: number;
   packingState?: "awaiting-packing" | "packing" | "packed";
+  shipped?: boolean;
 }>;
 
 /** One label size's printable sheet: how many bought labels it holds, test labels included. */

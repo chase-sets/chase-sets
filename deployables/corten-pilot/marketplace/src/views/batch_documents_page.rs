@@ -97,7 +97,9 @@ pub fn BatchDocumentsPage<'a>(t: Pilot, documents: &'a Documents, format: Format
                                     if !slip.test_label {
                                         if let Some(package_id) = &slip.package_id {
                                             <div class={PackageActions}>
-                                                if slip.packing_state.as_deref() == Some("packed") {
+                                                if slip.shipped {
+                                                    <span class={Muted}>{t.postage_package_shipped()}</span>
+                                                } else if slip.packing_state.as_deref() == Some("packed") {
                                                     <span class={Muted}>{t.postage_package_packed()}</span>
                                                     <form
                                                         method="post"
