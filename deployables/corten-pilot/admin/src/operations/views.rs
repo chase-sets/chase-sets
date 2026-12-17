@@ -8,7 +8,7 @@ pub use attention_page::{AttentionPage, queue_body};
 
 /// The area's components: its stylesheet. Its live status is the app's (`views::COMPONENTS`): the
 /// catalog's lists show it too.
-pub const COMPONENTS: &[Component] = &[AttentionPage];
+pub const COMPONENTS: &[Component] = &[AttentionPage, platform::surface::Surface];
 
 pub mod ids {
     use corten::prelude::*;

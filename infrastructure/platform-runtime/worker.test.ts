@@ -417,6 +417,68 @@ describe("native projection transport", () => {
       }),
     ).toThrow("unavailable");
   });
+  it("names each projection's own source binding, and refuses one it was not configured with", () => {
+    const named = (name: string) => ({
+      database: name + "_db",
+      schema: name,
+      role: name + "_role",
+      server: "localhost:5433",
+    });
+    const binding = {
+      sourceContextName: "collections",
+      targetContextName: "discovery",
+      projectionName: "discovery-saved-list-picker-projection",
+      checkpointKey: "discovery-saved-list-picker-projection:collections:v1",
+      subscriptionName: "discovery.collections-saved-list-picker-projection",
+      subscriptionVersion: 1,
+      projectionRevision: 1,
+      order: 6,
+      eventTypes: ["collections.saved-list.line-added", "collections.saved-list.created"],
+    };
+    const databases = { discovery: named("discovery"), control: named("control") };
+    // The same line the native host attests for its picker socket (see its host tests).
+    expect(
+      categoryHostFingerprint({
+        build: "0123abc",
+        binding,
+        databases: { ...databases, collections: named("collections") },
+      }),
+    ).toBe(
+      "fingerprint v1 build=0123abc source=collections target=discovery " +
+        "subscription=discovery.collections-saved-list-picker-projection@1 " +
+        "projection=discovery-saved-list-picker-projection@1 " +
+        "checkpoint=discovery-saved-list-picker-projection:collections:v1 " +
+        "lease=projection-group:discovery.discovery-saved-list-picker-projection " +
+        "events=collections.saved-list.created,collections.saved-list.line-added " +
+        "collections=collections_db.collections.collections_role@localhost:5433 " +
+        "discovery=discovery_db.discovery.discovery_role@localhost:5433 " +
+        "control=control_db.control.control_role@localhost:5433\n",
+    );
+    // A Catalog binding does not stand in for Collections, and no other source is hosted.
+    expect(() =>
+      categoryHostFingerprint({ build: "0123abc", binding, databases: { ...databases, catalog: named("catalog") } }),
+    ).toThrow("unavailable");
+    expect(() =>
+      categoryHostFingerprint({
+        build: "0123abc",
+        binding: { ...binding, sourceContextName: "inventory" },
+        databases: { ...databases, collections: named("collections") },
+      }),
+    ).toThrow("unavailable"); // Never Discovery or control as a source, an inherited key, or a malformed name.
+    for (const sourceContextName of [
+      "discovery",
+      "control",
+      "toString",
+      "constructor",
+      "Collections",
+      "collections ",
+    ]) {
+      const all = { ...databases, collections: named("collections"), catalog: named("catalog") };
+      expect(() =>
+        categoryHostFingerprint({ build: "0123abc", binding: { ...binding, sourceContextName }, databases: all }),
+      ).toThrow("unavailable");
+    }
+  });
   it("attests the search host's alias setting where the native host puts it", () => {
     const binding = {
       sourceContextName: "catalog",
@@ -533,8 +595,9 @@ describe("native projection transport", () => {
     }
   });
   it("bounds each receipt's processed count by a page plus that projection's cascade budget", async () => {
-    expect(HOST_CASCADE_BUDGET).toEqual({ category: 0, search: 500 });
+    expect(HOST_CASCADE_BUDGET).toEqual({ category: 0, search: 500, picker: 0 });
     const search = "native-search-" + "b".repeat(32);
+    const picker = "native-picker-" + "c".repeat(32);
     for (const [projection, ownerId, receipt, accepted] of [
       ["category", owner, "200 100", true],
       ["category", owner, "200 101", false],
@@ -545,6 +608,11 @@ describe("native projection transport", () => {
       // A first chunk may commit before any checkpoint exists.
       ["search", search, "0 500", true],
       ["search", search, "0 501", false],
+      ["picker", picker, "200 100", true],
+      ["picker", picker, "3 4", false],
+      // Each socket's owner names its projection: another projection's receipt is refused.
+      ["picker", search, "200 100", false],
+      ["category", picker, "200 100", false],
     ] as const) {
       const { connect, peer } = socket();
       try {

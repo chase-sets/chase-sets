@@ -152,7 +152,7 @@ const devPostgresCaName = "CHASE_SETS_DEV_POSTGRES_CA";
 
 /**
  * Points the worker at the host it built and at the sandbox's own databases over verified TLS: the
- * Catalog, Discovery and control owners, each with its own role, as a deployed host binds them.
+ * Catalog, Collections, Discovery and control owners, each with its own role, as a deployed host binds them.
  */
 export function devDiscoveryHostWorkerEnv({ binary, ca, sandbox }) {
   if (!path.isAbsolute(binary) || !path.isAbsolute(ca))
@@ -166,14 +166,17 @@ export function devDiscoveryHostWorkerEnv({ binary, ca, sandbox }) {
     url.searchParams.set("uselibpqcompat", "true");
     return url.toString();
   };
-  const { catalog, discovery } = sandbox.contextDatabaseUrls;
-  if (!catalog || !discovery) throw new Error("The sandbox has no Catalog or Discovery database.");
+  const { catalog, collections, discovery } = sandbox.contextDatabaseUrls;
+  if (!catalog || !collections || !discovery)
+    throw new Error("The sandbox has no Catalog, Collections or Discovery database.");
   return {
     WORKER_DISCOVERY_CATEGORY_HOST: "native",
     WORKER_DISCOVERY_SEARCH_HOST: "native",
+    WORKER_DISCOVERY_PICKER_HOST: "native",
     WORKER_DISCOVERY_HOST_BINARY: binary,
     CHASE_SETS_DEV_POSTGRES_CA: ca,
     BOOTSTRAP_DATABASE_URL_CATALOG: verified(catalog),
+    BOOTSTRAP_DATABASE_URL_COLLECTIONS: verified(collections),
     BOOTSTRAP_DATABASE_URL_DISCOVERY: verified(discovery),
     BOOTSTRAP_PLATFORM_CONTROL_DATABASE_URL: verified(sandbox.controlDatabaseUrl),
   };

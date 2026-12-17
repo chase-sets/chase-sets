@@ -135,6 +135,15 @@ describe("preview Postgres connection demand (#10022)", () => {
     );
   });
 
+  it("refuses a native host that serves the picker until its Collections sessions are counted", () => {
+    const readSource = withRuntimeValues((values) => {
+      values.components["platform-worker"].env.push({ name: "WORKER_DISCOVERY_PICKER_HOST", value: "native" });
+    });
+    expect(() => previewPostgresDemand({ readSource })).toThrow(
+      "Preview native Discovery host serves the picker, whose Collections sessions are not counted.",
+    );
+  });
+
   it("raises demand for a distinct pool or a larger rendered maximum, not for an alias", () => {
     const baseline = previewPostgresDemand();
     const added = previewPostgresDemand({

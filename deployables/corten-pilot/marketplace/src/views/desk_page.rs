@@ -7,6 +7,7 @@
 //! No script: every row is a link. One column on a phone; the KPIs two across from 30rem and four
 //! from 64rem, and a row's link beside its summary from 48rem.
 use corten::prelude::*;
+use platform::surface::{Elevation, Surface};
 use serde_json::{Map, Value};
 
 use crate::{
@@ -207,7 +208,11 @@ pub fn DeskPage<'a>(t: DeskMsg, screen: &'a DeskScreen) -> impl Render {
                 </div>
             </dl>
         </section>
-        <section class={Section} aria-labelledby="desk-queue-title">
+        <section
+            class={(Section, Surface { elevation: Elevation::Process })}
+            data-surface-role="seller-queue"
+            aria-labelledby="desk-queue-title"
+        >
             <div class={Tight}>
                 <h2 id="desk-queue-title" class={PartTitle}>{t.queue_title()}</h2>
                 <p class={Muted}>{t.queue_description()}</p>

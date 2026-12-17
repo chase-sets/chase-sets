@@ -47,7 +47,7 @@ import type {
   RenewProjectionWakeIntentInput,
 } from "./work-signal-store";
 import { PROJECTION_WAKE_INTENT_WORK_SIGNAL_CHANNEL } from "./work-signal-store";
-import { categoryHostFingerprint } from "./projection-socket";
+import { categoryHostFingerprint, type HostDatabases } from "./projection-socket";
 
 const NOW = new Date("2026-06-10T12:00:05.000Z");
 const CREATED_AT = new Date("2026-06-10T12:00:00.000Z");
@@ -135,7 +135,13 @@ function selectedProjection(
   const database = (name: string) => ({ database: name, schema: name, role: name, server: "db.internal:5432" });
   const host = {
     build: "test",
-    databases: { catalog: database("catalog"), discovery: database("discovery"), control: database("control") },
+    // The fixture's checkout group stands in for a hosted source: the fingerprint names whichever
+    // source database the binding was configured with.
+    databases: {
+      checkout: database("checkout"),
+      discovery: database("discovery"),
+      control: database("control"),
+    } as HostDatabases,
   };
   const fingerprint = categoryHostFingerprint({ ...host, binding });
   const applied = (position: bigint, processed = 0) => {
