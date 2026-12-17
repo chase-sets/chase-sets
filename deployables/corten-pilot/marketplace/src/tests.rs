@@ -2521,7 +2521,11 @@ fn singles() -> Value {
 fn search(uri: &Uri, illustrated: bool) -> Option<Response> {
     let path = uri.path();
     if path == "/api/marketplace/categories" {
-        return Some(Json(json!({ "items": [singles()], "total": 1, "count": 1 })).into_response());
+        let mut category = singles();
+        if illustrated {
+            category["item_count"] = json!(1);
+        }
+        return Some(Json(json!({ "items": [category], "total": 1, "count": 1 })).into_response());
     }
     if let Some(slug) = path.strip_prefix("/api/marketplace/categories/") {
         return Some(if slug == "singles-x1" {
@@ -2552,7 +2556,13 @@ fn search(uri: &Uri, illustrated: bool) -> Option<Response> {
         return Some(StatusCode::INTERNAL_SERVER_ERROR.into_response());
     }
     let from = if cursor == Some("c1") { 25 } else { 1 };
-    let shown = limit.min(31 - from);
+    let total = match words {
+        "one-print" => 1,
+        "absent-print" => 0,
+        "related-prints" => 2,
+        _ => 30,
+    };
+    let shown = limit.min((total + 1usize).saturating_sub(from));
     let last = from + shown - 1;
     let items: Vec<Value> = (from..=last)
         .map(|n| {
@@ -2594,10 +2604,14 @@ fn search(uri: &Uri, illustrated: bool) -> Option<Response> {
     }
     let mut page = json!({
         "items": items, "facets": facets, "category_counts": [{ "slug": "singles-x1", "count": 7 }],
-        "total": cursor.is_none().then_some(30),
-        "count": shown, "nextCursor": (last < 30).then_some("c1"), "retrievalMode": "lexical",
+        "total": cursor.is_none().then_some(total),
+        "count": shown, "nextCursor": (last < total).then_some("c1"), "retrievalMode": "lexical",
         "interpretation": interpretation, "queryHash": QUERY_HASH, "resultSetKey": RESULT_SET_KEY,
     });
+    if words == "related-prints" {
+        page["retrievalMode"] = json!("rescue");
+        page["lexicalCount"] = json!(1);
+    }
     if cursor == Some("gone") {
         page["cursorRestarted"] = json!(true);
     }
@@ -7970,6 +7984,20 @@ async fn search_moves_old_addresses_for_good_and_applies_the_filters_its_words_n
     // change drops it.
     assert!(html.contains(r#"href="/search?q=charizard&amp;interpreted=dimension.dim_grade""#), "{html}");
     assert!(html.contains(r#"href="/search?dimension.dim_grade=chc_10""#), "the words' chip: {html}");
+}
+
+#[tokio::test]
+async fn search_counts_agree_in_the_results_and_filter_sheet() {
+    let pilot = Pilot::new().await;
+    for (words, label) in [("absent-print", "0 results"), ("one-print", "1 result"), ("related-prints", "2 results")] {
+        let (status, _, html) = pilot.send(get(&format!("/search?q={words}"), None)).await;
+        assert_eq!(status, StatusCode::OK);
+        let summary = format!("{label} in All Categories");
+        assert_eq!(html.matches(&summary).count(), 2, "{summary}");
+        if words == "related-prints" {
+            assert!(html.contains("1 text match appears first, followed by related items"));
+        }
+    }
 }
 
 #[tokio::test]
