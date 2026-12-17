@@ -912,7 +912,7 @@ async function reapplyMissingCandidateAssets(
   if (
     !needsCandidatePicture(target, baseline) ||
     target.blueprintId !== plan.catalogMapping.blueprintId ||
-    target.languageCode !== snapshot.identity.languageCode
+    !sameLanguage(target.languageCode, snapshot.identity.languageCode)
   )
     return null;
   verifyBoundTargetHistory(baseline, plan, "applied-prefix");
@@ -1041,7 +1041,10 @@ async function acquireCandidateTarget(
       }
       const item = evidence.items.get(owner)!;
       if (item.status !== "draft" && item.status !== "active") throw blocked("inactive-target", owner);
-      if (item.languageCode !== input.snapshot.identity.languageCode || item.blueprintId !== input.blueprintId)
+      if (
+        !sameLanguage(item.languageCode, input.snapshot.identity.languageCode) ||
+        item.blueprintId !== input.blueprintId
+      )
         throw blocked(
           "incompatible-target",
           incompatibleTargetDetail(evidence, owner, item, input.snapshot, input.blueprintId),
@@ -1049,6 +1052,14 @@ async function acquireCandidateTarget(
       return owner;
     },
   });
+}
+
+/**
+ * Language tags compare case-insensitively: Catalog Items store the BCP 47 form
+ * (zh-TW) while candidate identities are lower-cased (zh-tw).
+ */
+function sameLanguage(itemLanguageCode: string | null | undefined, candidateLanguageCode: string): boolean {
+  return typeof itemLanguageCode === "string" && itemLanguageCode.toLowerCase() === candidateLanguageCode.toLowerCase();
 }
 
 const incompatibleTargetSharedKeyLimit = 10;

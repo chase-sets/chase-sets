@@ -1406,6 +1406,15 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
     expect(fixture.putObject).not.toHaveBeenCalled();
   });
 
+  it("refreshes a same-language Item whose stored language differs from the candidate identity only in case", async () => {
+    const fixture = await arrange([member("scryfall", "magic-card-print")], itemWithoutPicture("zh-tw"), undefined, {
+      identity: { ...reviewSnapshot().identity, languageCode: "zh-tw" },
+    });
+    expect(fixture.item().languageCode).toBe("zh-TW");
+
+    await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted", appliedMode: "refresh" });
+  });
+
   it("adds a picture when application refreshes an existing Item without an asset set", async () => {
     const fixture = await arrange([member("scryfall", "magic-card-print")], itemWithoutPicture());
     await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted", appliedMode: "refresh" });
