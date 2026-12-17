@@ -988,20 +988,20 @@ it.skipIf(!config)(
         "a-wakes=5",
         "b=applied 29:0:0 29:1:0 29:1:0 29:1:0 29:2:0 29:1:0",
         "b-wakes=2",
-        "b2=applied 73:3:0 73:0:0 73:8:0 73:3:0 73:30:0 73:0:0",
-        "b2-wakes=5",
+        "b2=applied 74:3:0 74:0:0 74:8:0 74:3:0 74:31:0 74:0:0",
+        "b2-wakes=6",
         "c-incumbent=1",
-        "c-native=applied 75:1:0 75:0:0 75:0:0 75:0:0 75:0:0 75:0:0",
+        "c-native=applied 76:1:0 76:0:0 76:0:0 76:0:0 76:0:0 76:0:0",
         "c-native-wakes=1",
         // The blocked Catalog order stops every later order.
-        "d=applied 78:0:0 78:2:1",
+        "d=applied 79:0:0 79:2:1",
         "d-wakes=0",
         'd-blocked=[["discovery-market-projection:catalog:v2","catalog.product-measures-cat_c"]]',
         // Identity's refused page rolls back the pass; the incumbent applies the
         // fact and the native pass resumes behind the still-blocked Catalog order.
         "e-native=page refused",
         "e-incumbent=1",
-        "e-resume=applied 79:0:0 79:0:1",
+        "e-resume=applied 80:0:0 80:0:1",
       ]);
     } finally {
       listener.release();
