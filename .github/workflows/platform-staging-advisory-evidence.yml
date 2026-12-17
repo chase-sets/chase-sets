@@ -556,7 +556,7 @@ jobs:
           # inside the lists' shared deadline, for its category and search groups to report caught up
           # before the lists search the seeded items. The gate exits 0 when its budget runs out and nonzero
           # only when it cannot run; its output is discarded like the lists'. Either way the lists still run.
-          if ! pnpm run guest-buy-now:freshness-probe -- \
+          if ! node ./scripts/guest-buy-now-freshness-probe.mjs \
             --convergence-gate \
             --environment staging \
             --admin-base-url "https://${admin_domain}" \
