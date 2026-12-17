@@ -64,10 +64,10 @@ This does not prove managed authority or live cutover.
   `values` property splits supplementary characters into UTF-16 units.
   Replacement text in the hash and escaped surrogate facets are parity
   targets, not approved behavior.
-- The native reset refuses while `public.discovery_suggestion_items` or
-  `public.discovery_similar_items_reader` exists, so the TypeScript recovery
-  keeps the reset and its view rebind
-  ([#12469 Rebind the Discovery similar-items reader view when the search index rebuild swaps generations](https://github.com/chase-sets/chase-sets/pull/12469))
-  there. Neither view existed in staging or production in December 2026, and
-  the Discovery host role owned the swapped index tables. Prove the rebind
-  natively, with the deployed view owners and grants, before lifting the refusal.
+- The native reset rebinds `public.discovery_suggestion_items` and
+  `public.discovery_similar_items_reader` when they exist, as the incumbent
+  does ([#12469 Rebind the Discovery similar-items reader view when the search index rebuild swaps generations](https://github.com/chase-sets/chase-sets/pull/12469)).
+  The PG18 parity case proves it with the host role owning the index tables and
+  views and a reader holding SELECT on the views only. The reset still runs in
+  one pass budget (40 s); a catalog that overruns it falls back to the
+  TypeScript recovery until the reset is resumable.

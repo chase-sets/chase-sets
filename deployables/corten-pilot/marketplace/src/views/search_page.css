@@ -1,7 +1,5 @@
-/* SearchPage: stacked on a phone, the filters a dialog the Filters button opens; from 64rem the
-   filters are a rail beside the results (the dialog drawn in place) and the cards two a row
-   (marketplace's Grid base 1, lg 2; its third column from 96rem needs a wider page than the
-   pilot's 72rem). */
+/* Browse uses a full-width shelf. A focused search keeps the filters in a sheet
+   on phones and moves them into a rail beside the results from 64rem. */
 .page {
   display: grid;
   gap: var(--space-4);
@@ -96,7 +94,7 @@
 .chip {
   display: inline-flex;
   align-items: center;
-  min-height: 2.5rem;
+  min-height: var(--control-height);
   padding: var(--space-1) var(--space-3);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-full);
@@ -132,25 +130,169 @@
   color: var(--color-text-secondary);
   font-size: 0.875rem;
 }
-.summary-wide {
-  display: none;
-  margin: 0;
-  color: var(--color-text-secondary);
-  font-size: 0.875rem;
+.submit-icon {
+  display: inline-flex;
 }
-
+.submit-text {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  overflow: hidden;
+  white-space: nowrap;
+}
+.mast {
+  display: flex;
+  align-items: center;
+  border-radius: var(--radius-full);
+  background: var(--color-surface-2);
+  min-width: 0;
+}
+.mast .words {
+  position: relative;
+  flex-direction: row;
+  gap: 0;
+  border-radius: var(--radius-full);
+  background: var(--color-surface-2);
+}
+.mast .words label {
+  flex: 1;
+  border-radius: var(--radius-full);
+  background: var(--color-surface-2);
+  border-color: transparent;
+  box-shadow: none;
+}
+.mast .words input {
+  font-size: 1rem;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+.mast .words input::placeholder {
+  color: var(--color-text-secondary);
+}
+.mast .words:focus-within {
+  outline: 2px solid var(--color-ring);
+  outline-offset: 2px;
+}
+.mast .words .primary,
+.mast .secondary {
+  min-height: 2.875rem;
+  border-radius: var(--radius-full);
+  background: var(--color-surface-2);
+  border-color: transparent;
+  color: var(--color-text);
+  font-size: 0.875rem;
+  padding-inline: var(--space-3);
+}
+.mast .words .primary {
+  flex: none;
+  width: 2.875rem;
+  padding: 0;
+  color: var(--color-primary);
+  font-size: 1.25rem;
+}
+.mast .words:has(input:placeholder-shown):not(:focus-within) .primary {
+  position: absolute;
+  overflow: hidden;
+  clip-path: inset(50%);
+  width: 1px;
+}
+.mast .secondary {
+  flex: none;
+  min-width: 2.875rem;
+}
+.mast .secondary svg {
+  font-size: 1.125rem;
+}
+.mast .words .primary:hover,
+.mast .secondary:hover {
+  background: var(--color-primary-soft);
+}
+.mast .count {
+  white-space: nowrap;
+  padding-inline: var(--space-1);
+}
+@media (width < 48rem) {
+  .filter-label {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  .page {
+    gap: var(--space-3);
+    margin: -1rem -0.5rem 0;
+  }
+  /* The catalog owns the shell's second row. Keep the same filter-aware
+     field in reach, without a duplicate input or a jump in the results. */
+  .mast {
+    position: sticky;
+    top: calc(4rem + var(--space-2));
+    z-index: 9;
+    transition: translate var(--motion-base) var(--motion-ease);
+  }
+  .mast::before {
+    content: "";
+    position: absolute;
+    inset: calc(-1 * var(--space-2)) -1rem;
+    z-index: -1;
+    background: var(--color-background);
+  }
+  body[data-search-row-state="collapsed"] .mast:not(:focus-within) {
+    translate: 0 calc(-100% - 1rem);
+    pointer-events: none;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .mast {
+      transition: none;
+    }
+  }
+  .controls .sort {
+    flex: 1;
+    min-width: 0;
+  }
+  .controls .sort select {
+    width: 100%;
+  }
+  .controls > a {
+    display: none;
+  }
+  .controls .bulk button {
+    flex: 1.2;
+    color: var(--color-primary);
+    border-color: transparent;
+    background: var(--color-primary-soft);
+    font-size: 0.8125rem;
+    padding-inline: var(--space-2);
+  }
+}
 .hero {
   display: grid;
-  gap: var(--space-5);
+  gap: var(--space-4);
+  min-width: 0;
+}
+.hero .chips {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  padding: var(--space-1);
+  margin: calc(-1 * var(--space-1));
 }
 .hero .chip {
   gap: var(--space-2);
-  min-height: var(--control-height-sm);
-  border-radius: var(--radius-md);
+  min-height: var(--control-height);
+  font-weight: 600;
+  border: 0;
+  background: var(--color-surface-2);
+  padding-inline: var(--space-4);
+  white-space: nowrap;
 }
 .hero .chip[aria-current] {
-  background: var(--color-primary);
-  color: var(--color-primary-foreground);
+  background: var(--color-text);
+  color: var(--color-background);
+  box-shadow: var(--shadow-sm);
 }
 .badges {
   display: flex;
@@ -176,44 +318,102 @@
   background: var(--color-success-soft);
   color: var(--color-success);
 }
+.window {
+  display: grid;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  align-items: center;
+  color: white;
+  min-height: clamp(13rem, 32vw, 22rem);
+  padding: clamp(1rem, 4vw, 3rem);
+  border-radius: clamp(1.25rem, 2vw, 2rem);
+  background: #291855;
+}
+.sky,
+.window::after {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  z-index: -2;
+}
+.window::after {
+  content: "";
+  z-index: -1;
+  background: linear-gradient(90deg, #1a0b43e6, #2c1458b8 48%, transparent 73%);
+}
+.pitch {
+  position: relative;
+  width: 57%;
+  display: grid;
+  justify-items: start;
+  gap: clamp(0.75rem, 2vw, 1.25rem);
+}
+.kicker {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  margin: 0;
+  font-size: clamp(0.75rem, 1.3vw, 0.9375rem);
+  font-weight: 600;
+}
+.kicker svg {
+  color: #ffe59b;
+  fill: currentColor;
+}
 .headline {
   margin: 0;
-  font: 600 2.25rem/1.25 var(--font-display);
-  text-wrap: balance;
+  font: 600 clamp(1.55rem, 5.3vw, 4.25rem)/0.99 var(--font-display);
+  letter-spacing: -0.065em;
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
 }
-@media (--md) {
-  .headline {
-    font-size: 3rem;
-    line-height: 1.15;
+/* The illustrated window stays dark in both palettes, including under the light gold foil. */
+@media (forced-colors: none) {
+  .headline span {
+    filter: brightness(1.35);
   }
 }
-.trust-strip {
-  display: flex;
-  align-items: center;
-  gap: var(--space-4);
-  padding: var(--space-5);
-  border: 1px solid var(--color-primary-soft);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface);
-  box-shadow: var(--shadow-md);
-}
-.trust-icon {
+.explore {
   display: inline-flex;
-  flex: none;
-  padding: var(--space-3);
-  border-radius: var(--radius-lg);
-  background: var(--color-primary);
-  color: var(--color-primary-foreground);
-  font-size: 1.5rem;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--control-height);
+  border-radius: var(--radius-full);
+  background: white;
+  color: #241633;
+  box-shadow: 0 0.25rem 0.75rem #190e3d40;
+  padding: var(--space-2) clamp(0.75rem, 2vw, 1.5rem);
+  font-size: clamp(0.8125rem, 1.2vw, 1rem);
+  font-weight: 600;
+  text-decoration: none;
 }
-.trust-title {
-  margin: 0 0 var(--space-1);
-  font: 600 1.25rem/1.25 var(--font-display);
+.explore:focus-visible {
+  outline-color: white;
 }
-.lead {
-  margin: 0;
-  color: var(--color-text-secondary);
-  font-size: clamp(1rem, 2.5vw, 1.125rem);
+.spotlight {
+  position: absolute;
+  inset: 6% 3% 6% auto;
+  width: min(36%, 14rem);
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+}
+.spotlight img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  object-fit: contain;
+}
+.spotlight:focus-visible {
+  outline: 3px solid white;
+  outline-offset: 3px;
+}
+.window:not(:has(.spotlight)) .pitch {
+  width: min(70%, 36rem);
 }
 .promo,
 .banner {
@@ -257,7 +457,7 @@
   font: 600 1.25rem/1.2 var(--font-display);
 }
 
-/* The filters, as a phone's dialog: the whole screen, the form scrolling under its head and foot. */
+/* A bottom sheet on phones, a full tablet dialog and an in-page desktop rail. */
 .filters {
   width: 100%;
   max-width: 100%;
@@ -271,6 +471,61 @@
 }
 .filters::backdrop {
   background: var(--color-overlay);
+}
+@media (width < 48rem) {
+  .filters {
+    inset: auto 0 0;
+    height: min(90dvh, 48rem);
+    border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+    box-shadow: var(--shadow-overlay);
+    scroll-padding-block: 10rem 6rem;
+  }
+  .filters .filters-head {
+    padding-block-start: 0;
+  }
+  .filters-head > :not(.close, .filters-title) {
+    grid-column: 1 / -1;
+  }
+  .filters-head .filters-title {
+    align-self: center;
+    grid-row: 2;
+    font-size: 1.375rem;
+    letter-spacing: -0.035em;
+  }
+  .filters-head .close {
+    grid-column: 2;
+    grid-row: 2;
+    justify-self: end;
+    margin: 0;
+    min-height: var(--control-height);
+    padding-inline: var(--space-3);
+    border: 0;
+    border-radius: var(--radius-full);
+    color: var(--color-primary);
+    background: var(--color-primary-soft);
+    font: 600 0.875rem var(--font-body);
+  }
+  .filters-head {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .filters-foot .primary {
+    flex: 1;
+  }
+  .filters-foot > * {
+    min-width: 0;
+    text-align: center;
+    overflow-wrap: anywhere;
+  }
+  .filters input,
+  .sort select,
+  .words input {
+    font-size: 1rem;
+  }
+  .filters .choices a {
+    min-height: var(--control-height);
+    display: flex;
+    align-items: center;
+  }
 }
 .filter-form {
   display: grid;
@@ -303,6 +558,7 @@
   gap: var(--space-2);
   justify-content: flex-end;
   padding: var(--space-3) var(--space-4);
+  padding-bottom: max(var(--space-3), env(safe-area-inset-bottom));
   border-top: 1px solid var(--color-border);
   background: var(--color-surface);
 }
@@ -312,10 +568,31 @@
 }
 .facet summary {
   display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: var(--space-1);
   min-height: 2.75rem;
   align-content: center;
   cursor: pointer;
+}
+.facet summary::after {
+  content: "";
+  grid-column: 2;
+  grid-row: 1;
+  align-self: center;
+  width: 0.5rem;
+  height: 0.5rem;
+  margin-inline: var(--space-2);
+  border-inline-end: 2px solid var(--color-text-secondary);
+  border-block-end: 2px solid var(--color-text-secondary);
+  rotate: 45deg;
+}
+.facet[open] > summary::after {
+  rotate: 225deg;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .facet summary::after {
+    transition: rotate var(--motion-base) var(--motion-ease);
+  }
 }
 .facet > .muted,
 .facet > .choices,
@@ -465,60 +742,96 @@
   display: none;
 }
 
-/* A result: its picture beside its words, 124px wide, 164px from 48rem. */
+/* Artwork sets the width; controls and server-patched prices stay attached to their tile. */
 .grid {
   display: grid;
-  gap: var(--space-4);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-6) var(--space-3);
   margin: 0;
   padding: 0;
   list-style: none;
 }
 .card {
   display: grid;
-  grid-template-columns: 7.75rem minmax(0, 1fr);
-  gap: var(--space-3);
-  padding: var(--space-3);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface);
-  scroll-margin-top: var(--space-6);
+  grid-template-rows: auto 1fr;
+  position: relative;
+  min-width: 0;
+  gap: var(--space-2);
+  scroll-margin-top: calc(var(--shell-header-height, 0px) + var(--space-3));
 }
 .card-media {
-  display: block;
-  align-self: start;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 6/7;
+  min-width: 0;
+  overflow: hidden;
+  border-radius: var(--radius-xl);
+  background: radial-gradient(ellipse at 45% 20%, var(--color-primary-soft), var(--color-surface-2) 95%);
+  box-shadow: inset 0 0 0 1px var(--color-border);
+}
+.card:nth-child(3n + 2) .card-media {
+  background: linear-gradient(
+    145deg,
+    var(--color-surface-2),
+    color-mix(in srgb, var(--color-logo-mid) 19%, var(--color-surface-2))
+  );
+}
+.card:nth-child(3n) .card-media {
+  background: linear-gradient(
+    155deg,
+    var(--color-surface-2),
+    color-mix(in srgb, var(--color-info) 15%, var(--color-surface-2))
+  );
 }
 .card-media img,
 .no-image {
   display: block;
-  width: 100%;
-  height: auto;
-  aspect-ratio: 224 / 314;
+  width: 85%;
+  height: 82%;
+  min-height: 0;
   object-fit: contain;
-  border-radius: var(--radius-md);
+  filter: drop-shadow(0 0.375rem 0.45rem #15102640);
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .card-media img {
+    transition: transform var(--motion-settle) var(--motion-ease);
+  }
+  .card-media:hover img {
+    transform: translateY(-2%) scale(1.045);
+  }
 }
 .no-image {
   display: grid;
   place-items: center;
-  background: var(--color-surface-2);
+  aspect-ratio: 5/7;
+  width: auto;
+  border-radius: var(--radius-md);
+  border: 1px dashed var(--color-border-strong);
+  background: var(--color-surface);
   color: var(--color-text-muted);
   font-size: 1.5rem;
 }
 .card-body {
   display: grid;
   align-content: start;
-  gap: var(--space-1);
+  gap: 0.125rem;
   min-width: 0;
 }
 .card-title {
   margin: 0;
-  font-size: 1rem;
-  line-height: 1.3;
+  font: 600 clamp(1rem, 1.4vw, 1.125rem)/1.2 var(--font-display);
+  letter-spacing: -0.025em;
+  overflow-wrap: anywhere;
 }
-/* The title is the card's link, tall enough to tap (the picture's link is the same, unannounced). */
+/* Let the title's touch target include the caption. */
 .card-title a {
   display: inline-flex;
   align-items: center;
-  min-height: 2.5rem;
+  min-height: 1.5rem;
+  padding-block: 0.625rem;
+  margin-block: -0.625rem;
   color: var(--color-text);
   text-decoration: none;
 }
@@ -531,30 +844,54 @@
 }
 .price {
   margin: var(--space-1) 0 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.price .muted {
+  margin-inline-end: 0.25em;
 }
 .intents {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-1);
-  margin: var(--space-2) 0 0;
+  gap: 0;
+  margin: var(--space-1) 0 0;
 }
 .intents .primary,
 .intents .ghost {
-  min-height: 2.5rem;
-  padding: var(--space-1) var(--space-3);
-  font-size: 0.875rem;
+  min-height: var(--control-height);
+  max-width: 100%;
+  border-radius: var(--radius-lg);
+  text-align: center;
+  overflow-wrap: anywhere;
+  padding: var(--space-1) var(--space-2);
+  font-size: 0.8125rem;
 }
-/* Add to List's form, whose button sits among the intents. */
+.card-body .muted {
+  font-size: 0.8125rem;
+  line-height: 1.4;
+}
+.card-body .badges {
+  margin-top: var(--space-1);
+}
 .save {
-  display: contents;
+  position: absolute;
+  top: var(--space-1);
+  right: var(--space-1);
+}
+.save .ghost {
+  border-radius: var(--radius-full);
+  width: var(--control-height);
+  background: var(--color-surface-elevated);
+  color: var(--color-text);
+  box-shadow: var(--shadow-sm);
+  font-size: 1.125rem;
 }
 /* Add matching products to Buy Cart's form, whose button sits among the controls as one of them. */
 .bulk {
   display: contents;
 }
 
-/* The home page's shelf: featured categories (1, 2 from md, 4 from xl) and new arrivals (1, 2
-   from lg, 3 from 2xl), as marketplace's grids are. */
+/* Home arrivals scroll as one row. Set pages use the wrapping grid. */
 .shelf-section {
   display: grid;
   gap: var(--space-3);
@@ -564,7 +901,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-3);
-  align-items: end;
+  align-items: center;
   justify-content: space-between;
 }
 .shelf-head > div {
@@ -581,7 +918,38 @@
   list-style: none;
 }
 .arrivals {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 11rem), 1fr));
   gap: var(--space-4);
+}
+.shelf-head .secondary {
+  border: 0;
+  background: none;
+  color: var(--color-primary);
+  padding-inline: 0;
+  font-size: 0.875rem;
+}
+.shelf-head .muted {
+  display: none;
+}
+.shelf-section .arrivals {
+  display: flex;
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+  padding: var(--space-1);
+  margin: calc(-1 * var(--space-1));
+}
+.shelf-section .card {
+  flex: 1 0 clamp(9rem, 41vw, 13rem);
+  scroll-snap-align: start;
+}
+.shelf-section .card-media {
+  aspect-ratio: 1;
+}
+.arrivals .intents .primary {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--color-primary);
 }
 .feature {
   display: grid;
@@ -619,8 +987,9 @@
 }
 
 @media (--md) {
-  .card {
-    grid-template-columns: 10.25rem minmax(0, 1fr);
+  .grid {
+    grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+    gap: var(--space-6) var(--space-4);
   }
   .featured {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -628,13 +997,21 @@
 }
 
 @media (min-width: 64rem) {
+  .shelf-section .card-media {
+    aspect-ratio: 3 / 2;
+  }
   .body {
     grid-template-columns: 17rem minmax(0, 1fr);
     align-items: start;
   }
-  .grid,
-  .arrivals {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .body[data-browse] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .body[data-browse] .filters:not([open], [hidden]) {
+    display: none !important;
+  }
+  .page:has(.body[data-browse]) .filter-bar {
+    display: flex;
   }
   /* The dialog drawn in place as the rail, by the rule Corten's styles guide gives for a closed
      dialog drawn from a breakpoint: components.css hides a closed dialog with !important, and
@@ -651,26 +1028,25 @@
     border: 1px solid var(--color-border);
     border-radius: var(--radius-lg);
   }
-  .filters-head .muted,
-  .close {
+  .filters:not(:modal) .filters-head .muted,
+  .filters:not(:modal) .close {
     display: none;
+  }
+  .filters:modal {
+    position: fixed;
+    inset: 0;
+    margin: auto;
+    width: min(32rem, 90vw);
+    height: min(80dvh, 47rem);
+    box-shadow: var(--shadow-overlay);
   }
   .filter-bar {
     display: none;
-  }
-  .summary-wide {
-    display: block;
   }
 }
 
 @media (min-width: 80rem) {
   .featured {
     grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-}
-
-@media (min-width: 96rem) {
-  .arrivals {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }

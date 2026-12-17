@@ -16,6 +16,13 @@ pub trait Projection {
     /// The incumbent's `streamPrefixes`: when set, a page reads only events on
     /// streams with one of these prefixes, as the incumbent's page read does.
     const STREAM_PREFIXES: &'static [&'static str] = &[];
+    /// Subscribed types the incumbent has no handler for: it reads them but
+    /// neither claims nor applies them, so neither does a pass or retry.
+    const UNHANDLED: &'static [&'static str] = &[];
+    /// The subscription's manifest `order` within a group of several
+    /// subscriptions (see `run_group_fenced`). A single-subscription group
+    /// leaves it unset.
+    const ORDER: u32 = 0;
     fn apply(
         &self,
         handler: &mut Handler<'_>,
@@ -66,11 +73,15 @@ pub async fn truncate_owned_tables(
     Ok(())
 }
 
+mod group;
 mod lease;
+pub mod realtime;
 mod recovery;
 mod retry;
+pub mod row;
 pub(crate) mod source;
 pub(crate) mod target;
+pub use group::{GroupApplied, GroupPass, MemberPass, Members, run_group_fenced};
 pub use lease::{run_fenced, run_once};
 pub use recovery::{Recovered, Recovery, Request, recover_fenced};
 pub use retry::{
@@ -94,6 +105,7 @@ pub enum Error {
     Drain,
 }
 
+#[derive(Clone, Copy)]
 pub struct Endpoint<'a> {
     pub url: &'a str,
     pub database: &'a str,

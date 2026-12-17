@@ -8,6 +8,7 @@ import {
   type TcgplayerImportSummary,
 } from "./contracts";
 import { tcgplayerExternalListingId } from "./composition";
+import { isTcgplayerStagedImportReadbackVerdict } from "../../connector-client/domain/tcgplayer-staged-import-readback-verdict";
 
 export type ChannelSyncRunTransition = Readonly<{
   from: ChannelSyncRunState;
@@ -28,6 +29,11 @@ export const channelSyncRunTransitions: readonly ChannelSyncRunTransition[] = Ob
   { from: "awaiting-verification", trigger: "report-upload-attempted", to: "application-unknown" },
   { from: "awaiting-verification", trigger: "verify", to: "applied" },
   { from: "awaiting-verification", trigger: "reservation-lease-expired", to: "application-unknown" },
+  // Connector-readback runs: Staged and Live are distinct results. Issue: https://github.com/chase-sets/chase-sets/issues/12495
+  { from: "awaiting-verification", trigger: "verify-staged", to: "staged-applied" },
+  { from: "awaiting-verification", trigger: "admit-move", to: "awaiting-live-verification" },
+  { from: "awaiting-live-verification", trigger: "verify-live", to: "applied" },
+  { from: "awaiting-live-verification", trigger: "reservation-lease-expired", to: "application-unknown" },
 ]);
 
 export function decideChannelSyncRunTransition(
@@ -44,8 +50,11 @@ export function decideChannelSyncRunTransition(
     (candidate) => candidate.from === state && candidate.trigger === trigger,
   );
   if (!transition) throw new ChannelSyncRunError("illegal-transition");
-  if (state === "awaiting-verification" && trigger === "verify" && options.verificationMatched !== true) {
-    return "application-unknown";
+  if (
+    (state === "awaiting-verification" && trigger === "verify") ||
+    (state === "awaiting-live-verification" && trigger === "verify-live")
+  ) {
+    if (options.verificationMatched !== true) return "application-unknown";
   }
   return transition.to;
 }
@@ -66,6 +75,27 @@ export function deriveClaimedOperationOutcomes(run: ChannelSyncRun): readonly Cl
     };
     if (member.memberKind === "refused") {
       return { ...fence, outcome: { kind: "rejected", code: "validation" } };
+    }
+    // A connector-readback run is a Live publication only once a fresh Live readback proved its move;
+    // a Staged-applied or unknown run leaves every listing unknown. Issue: https://github.com/chase-sets/chase-sets/issues/12495
+    if (run.basisKind === "connector-readback") {
+      if (run.state === "applied") {
+        if (run.liveMove?.liveReadback?.kind !== "applied")
+          throw new ChannelSyncRunError("illegal-transition", "A Live result needs its Live readback proof.");
+        return {
+          ...fence,
+          outcome: {
+            kind: "applied",
+            result: {
+              kind: "succeeded",
+              externalListingId: tcgplayerExternalListingId(member.externalKey, member.conditionText),
+            },
+          },
+        };
+      }
+      if (run.state !== "application-unknown" && run.state !== "staged-applied")
+        throw new ChannelSyncRunError("illegal-transition", "A non-terminal run cannot be acknowledged.");
+      return { ...fence, outcome: { kind: "outcome-unknown" } };
     }
     if (member.memberKind === "already-satisfied") {
       return {
@@ -100,9 +130,12 @@ export function deriveClaimedOperationOutcomes(run: ChannelSyncRun): readonly Cl
         return { ...fence, outcome: { kind: "abandoned", reason: "superseded-basis" } };
       case "abandoned":
         return { ...fence, outcome: { kind: "abandoned", reason: "released" } };
+      case "staged-applied":
+        throw new ChannelSyncRunError("illegal-transition", "Only a connector-readback run can be Staged-applied.");
       case "composed":
       case "claimed":
       case "awaiting-verification":
+      case "awaiting-live-verification":
         throw new ChannelSyncRunError("illegal-transition", "A non-terminal run cannot be acknowledged.");
       default:
         return assertNever(run.state);
@@ -128,7 +161,7 @@ export function applicationMatchesSnapshot(
     }>[];
   }>,
 ): boolean {
-  if (run.membershipCompleteness.kind !== "complete") return false;
+  if (run.membershipCompleteness.kind !== "complete" || run.basisSnapshotGeneration === null) return false;
   if (verification.snapshotGeneration <= run.basisSnapshotGeneration) return false;
   const keyedRows = verification.rows.map(
     (row) => [`${row.externalKey}\u0000${row.conditionText ?? ""}`, row] as const,
@@ -171,6 +204,14 @@ export function assertChannelSyncRunSettlement(
 ): void {
   if (isChannelSyncRunTerminalState(run.state)) throw new ChannelSyncRunError("terminal");
   if (run.state !== settlement.fromState || run.membershipCompleteness.kind !== "complete") refuseSettlement();
+  if (run.basisKind === "connector-readback") return assertConnectorReadbackSettlement(run, settlement, options);
+  // Staged-applied and Live verification exist only for connector-readback runs.
+  if (
+    settlement.liveReadback !== undefined ||
+    settlement.toState === "staged-applied" ||
+    run.state === "awaiting-live-verification"
+  )
+    refuseSettlement();
   const verdict = settlement.stagedReadback;
   const snapshot = settlement.verificationSnapshotId !== null || settlement.verificationSnapshotGeneration !== null;
   const uploadAttemptedAt = settlement.uploadAttemptedAt ?? run.uploadAttemptedAt;
@@ -196,8 +237,7 @@ export function assertChannelSyncRunSettlement(
       if (verdict.kind === "basis-diverged") refuseSettlement();
       const composedCount = run.members.filter((member) => member.memberKind === "composed").length;
       if (verdict.counts.members !== composedCount) refuseSettlement();
-      const toState = verdict.kind === "applied" ? "applied" : "application-unknown";
-      if (settlement.toState !== toState) refuseSettlement();
+      if (settlement.toState !== (verdict.kind === "applied" ? "applied" : "application-unknown")) refuseSettlement();
       return;
     }
     if (
@@ -228,6 +268,87 @@ export function assertChannelSyncRunSettlement(
           : "reservation-lease-expired";
   if (settlement.toState === "validation-rejected" && uploadAttemptedAt !== null) refuseSettlement();
   if (decideChannelSyncRunTransition(run.state, trigger) !== settlement.toState) refuseSettlement();
+}
+
+/**
+ * A connector-readback run reaches a result in two distinct steps. From `awaiting-verification` its
+ * Staged readback settles it `staged-applied` (proven Staged, no move sent) or `application-unknown`.
+ * From `awaiting-live-verification`, after its one journaled move, only a Live readback verdict settles
+ * it: `applied` exactly when that verdict is applied, otherwise `application-unknown`. A lapsed lease
+ * without evidence settles unknown. Neither step carries upload or import evidence; the upload was
+ * recorded when the run was bound. Issue: https://github.com/chase-sets/chase-sets/issues/12495
+ */
+function assertConnectorReadbackSettlement(
+  run: ChannelSyncRun,
+  settlement: ClaimedReservationRunSettlement,
+  options: Readonly<{ leaseExpired?: boolean }>,
+): void {
+  if (
+    run.claimant.claimantKind !== "connector" ||
+    run.uploadAttemptedAt === null ||
+    settlement.verificationSnapshotId !== null ||
+    settlement.verificationSnapshotGeneration !== null ||
+    settlement.uploadAttemptedAt !== null ||
+    settlement.uploadFileName !== null ||
+    settlement.importSummary !== null
+  )
+    refuseSettlement();
+  const staged = settlement.stagedReadback;
+  const live = settlement.liveReadback;
+  const lapsed = () => {
+    if (settlement.toState !== "application-unknown" || options.leaseExpired !== true) refuseSettlement();
+  };
+  if (run.state === "awaiting-verification") {
+    if (live !== undefined) refuseSettlement();
+    if (staged === null) return lapsed();
+    if (staged.kind === "basis-diverged") refuseSettlement();
+    const composedCount = run.members.filter((member) => member.memberKind === "composed").length;
+    if (staged.counts.members !== composedCount) refuseSettlement();
+    if (settlement.toState !== (staged.kind === "applied" ? "staged-applied" : "application-unknown"))
+      refuseSettlement();
+    return;
+  }
+  if (run.state === "awaiting-live-verification") {
+    // The Staged proof was journaled with the move; only the Live verdict decides the result.
+    if (staged !== null || !run.liveMove || run.liveMove.liveReadback !== null) refuseSettlement();
+    if (live === undefined) return lapsed();
+    if (live.counts.members !== run.members.filter((member) => member.memberKind !== "refused").length)
+      refuseSettlement();
+    if (settlement.toState !== (live.kind === "applied" ? "applied" : "application-unknown")) refuseSettlement();
+    return;
+  }
+  refuseSettlement();
+}
+
+/**
+ * Whether the run's one Live move may be journaled now: a bound connector-readback run still awaiting
+ * its Staged verdict, an applied Staged readback over exactly its composed members, and a lease that has
+ * not lapsed. Issue: https://github.com/chase-sets/chase-sets/issues/12495
+ */
+export function assertChannelSyncRunMoveAdmission(
+  run: ChannelSyncRun,
+  admission: Readonly<{ stagedReadback: unknown; moveAttemptedAt: string }>,
+): void {
+  if (
+    run.basisKind !== "connector-readback" ||
+    run.claimant.claimantKind !== "connector" ||
+    run.membershipCompleteness.kind !== "complete" ||
+    run.liveMove !== undefined ||
+    run.uploadAttemptedAt === null
+  )
+    refuseSettlement();
+  if (isChannelSyncRunTerminalState(run.state)) throw new ChannelSyncRunError("terminal");
+  if (decideChannelSyncRunTransition(run.state, "admit-move") !== "awaiting-live-verification") refuseSettlement();
+  const staged = admission.stagedReadback;
+  if (
+    !isTcgplayerStagedImportReadbackVerdict(staged) ||
+    staged.kind !== "applied" ||
+    staged.counts.members !== run.members.filter((member) => member.memberKind === "composed").length
+  )
+    refuseSettlement();
+  const at = Date.parse(admission.moveAttemptedAt);
+  if (!Number.isFinite(at) || at < Date.parse(run.uploadAttemptedAt) || at >= Date.parse(run.leaseExpiresAt))
+    refuseSettlement();
 }
 
 function refuseSettlement(): never {

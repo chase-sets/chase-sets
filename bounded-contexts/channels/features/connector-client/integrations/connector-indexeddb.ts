@@ -2,7 +2,11 @@ import { canonicalJson } from "../../outbound-sync/domain/validation";
 import { RetentionError } from "../domain/raw-export-record";
 import { assertHandoffTransition } from "../domain/order-pull-handoff";
 import { assertLiveExportHandoffTransition } from "../domain/live-export-handoff";
-import { assertStagedImportTimingTransition } from "../domain/staged-import-dispatch";
+import {
+  assertStagedImportLiveMoveReconciliationTransition,
+  assertStagedImportReconciliationTransition,
+  assertStagedImportTimingTransition,
+} from "../domain/staged-import-dispatch";
 import {
   OperationProtocolError,
   assertTotalResult,
@@ -293,6 +297,17 @@ export function createOperationJournal(indexedDB: IDBFactory, ranges: typeof IDB
                   )
                     throw new OperationProtocolError("stale-fence");
                   assertStagedImportTimingTransition(prior.stagedImport, row.stagedImport);
+                }
+                // Reconciliation evidence is added to a journaled reservation once and then only spent.
+                if ("executorKey" in row && (row.stagedReconciliation || row.liveMoveReconciliation) && !prior)
+                  throw new OperationProtocolError("stale-fence");
+                if (prior && "executorKey" in prior) {
+                  if (!("executorKey" in row)) throw new OperationProtocolError("stale-fence");
+                  assertStagedImportReconciliationTransition(prior.stagedReconciliation, row.stagedReconciliation);
+                  assertStagedImportLiveMoveReconciliationTransition(
+                    prior.liveMoveReconciliation,
+                    row.liveMoveReconciliation,
+                  );
                 }
                 if (prior && "operationKind" in prior && prior.operationKind === "tcgplayer-order-pull") {
                   if (

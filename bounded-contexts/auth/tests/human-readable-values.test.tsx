@@ -2,11 +2,7 @@
 
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
-import { act, cleanup, render } from "@testing-library/react";
-import { hydrateRoot } from "react-dom/client";
-import { renderToString } from "react-dom/server";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { SessionDetailPage } from "../features/sessions/ui/session-detail-page";
+import { describe, expect, it } from "vitest";
 import { AUTH_SESSION_STATUSES } from "../features/sessions/ui/list-filters";
 
 const authRoot = path.resolve(import.meta.dirname, "..");
@@ -19,17 +15,11 @@ const expectedHitsByFile = {
   "features/invitation-acceptance/ui/invitation-acceptance-page.tsx": 4,
   "features/registration/ui/guest-payment-claim-error-boundary.tsx": 5,
   "features/registration/ui/register-page.tsx": 7,
-  "features/sessions/ui/session-detail-page.tsx": 4,
-  "features/sessions/ui/session-list-page.tsx": 10,
-  "features/sign-in/ui/sign-in-page.tsx": 9,
-  "support/route-support/magic-link-landing.tsx": 1,
 } as const;
 
 const machineOnlyFiles = new Set([
   "features/invitation-acceptance/ui/invitation-acceptance-page.tsx",
   "features/registration/ui/register-page.tsx",
-  "features/sign-in/ui/sign-in-page.tsx",
-  "support/route-support/magic-link-landing.tsx",
 ]);
 const machineOnlyLine =
   /(?:===|!==|defaultValue=|\.filter\(|filters\.status|key:\s*"|HiddenInput|\.length|\.map\(|(?:error|readError)\.status)/;
@@ -82,53 +72,6 @@ function classify(hit: CensusHit): Disposition {
   throw new Error(`Unclassified Auth raw-value hit: ${hit.file}:${hit.line}`);
 }
 
-const sessionFixture = Object.freeze({
-  session_id: "session_operator_reference",
-  user_id: "usr_operator_reference",
-  user_display_name: "Alex Clerk",
-  user_primary_email: "alex@example.com",
-  account_id: "acc_active",
-  account_display_name: "Card Vault",
-  account_name: "Card Vault LLC",
-  available_account_ids: Object.freeze(["acc_active", "acc_operator_reference"]),
-  authentication_method: "magic-link",
-  status: "active",
-  expires_at: "2026-07-15T12:00:00.000Z",
-  updated_at: "2026-07-14T12:00:00.000Z",
-});
-
-function sessionPage() {
-  return <SessionDetailPage data={sessionFixture} />;
-}
-
-async function hydrateAcrossDefaultLocales() {
-  const OriginalDateTimeFormat = Intl.DateTimeFormat;
-  let defaultLocale = "fr-FR";
-  const spy = vi.spyOn(Intl, "DateTimeFormat").mockImplementation(function DateTimeFormat(locales, options) {
-    return new OriginalDateTimeFormat(locales ?? defaultLocale, options);
-  } as typeof Intl.DateTimeFormat);
-  const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
-  const container = document.createElement("div");
-  document.body.append(container);
-
-  try {
-    container.innerHTML = renderToString(sessionPage());
-    const serverText = container.textContent;
-    defaultLocale = "de-DE";
-    const root = hydrateRoot(container, sessionPage());
-    await act(async () => undefined);
-    expect(container.textContent).toBe(serverText);
-    expect(consoleError.mock.calls.flat().join(" ")).not.toMatch(/hydration|did not match/i);
-    root.unmount();
-  } finally {
-    container.remove();
-    consoleError.mockRestore();
-    spy.mockRestore();
-  }
-}
-
-afterEach(cleanup);
-
 describe("Auth human-readable values", () => {
   it("reconciles every current Identity/Auth visible-machine-value caller", () => {
     const hits = census();
@@ -137,7 +80,7 @@ describe("Auth human-readable values", () => {
     );
     const partition = hits.map((hit) => ({ ...hit, disposition: classify(hit) }));
 
-    expect(hits).toHaveLength(47);
+    expect(hits).toHaveLength(23);
     expect(counts).toEqual(expectedHitsByFile);
     expect(partition).toHaveLength(hits.length);
     expect(
@@ -153,19 +96,7 @@ describe("Auth human-readable values", () => {
     ).toThrow(/Unclassified Auth raw-value hit/);
   });
 
-  it("keeps raw Identity/Auth values in filters forms and routes while localizing visible text", () => {
-    const sessionListSource = readFileSync(path.join(authRoot, "features/sessions/ui/session-list-page.tsx"), "utf8");
-    expect(sessionListSource).toContain("value: status");
-    expect(sessionListSource).toContain("defaultValue={filters.status}");
-    expect(render(sessionPage()).container.textContent).toContain("Magic link");
-  });
-
-  it("retains labeled operator references without exposing them on customer surfaces", () => {
-    const text = render(sessionPage()).container.textContent ?? "";
-    expect(text).toContain("Session ID");
-    expect(text).toContain("session_operator_reference");
-    expect(text).toContain("acc_operator_reference");
-
+  it("keeps operator references off customer surfaces", () => {
     const agentGrantListSource = readFileSync(
       path.join(authRoot, "features/agent-grants/ui/agent-grant-list-page.tsx"),
       "utf8",
@@ -173,22 +104,7 @@ describe("Auth human-readable values", () => {
     expect(agentGrantListSource).not.toMatch(/user_id|account_id|session_id/);
   });
 
-  it("preserves raw filter order and exposes localized status text accessibly", () => {
+  it("preserves raw filter order", () => {
     expect(AUTH_SESSION_STATUSES).toEqual(["active", "revoked", "expired"]);
-    const view = render(sessionPage());
-    expect(view.getByText("Active")).toBeTruthy();
-    expect(view.getByText("Magic link")).toBeTruthy();
-  });
-
-  it("hydrates Identity/Auth machine-value fixtures without date text mismatch", async () => {
-    await hydrateAcrossDefaultLocales();
-  });
-
-  it("keeps human-readable Identity/Auth presentation stable on repeated render and hydration", async () => {
-    const first = renderToString(sessionPage());
-    const second = renderToString(sessionPage());
-    expect(second).toBe(first);
-    expect(sessionFixture.available_account_ids).toEqual(["acc_active", "acc_operator_reference"]);
-    await hydrateAcrossDefaultLocales();
   });
 });

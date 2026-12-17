@@ -192,10 +192,14 @@ export function createProjectionDispatch(
       subscription.inlineApply ||
       !binding.eventTypes.length ||
       !sameEvents(subscription.eventTypes) ||
-      !sameEvents(Object.keys(subscription.handlers ?? {})) ||
-      !binding.eventTypes.every(
-        (type, i) => typeof handlers[i] === "function" && subscription.handlers?.[type] === handlers[i],
-      )
+      // A group only the host applies carries no handlers; otherwise the incumbent's
+      // handlers must cover exactly the bound events and stay the ones bound.
+      (subscription.nativeHost === true
+        ? Object.keys(subscription.handlers ?? {}).length > 0
+        : !sameEvents(Object.keys(subscription.handlers ?? {})) ||
+          !binding.eventTypes.every(
+            (type, i) => typeof handlers[i] === "function" && subscription.handlers?.[type] === handlers[i],
+          ))
     )
       refuse();
   }

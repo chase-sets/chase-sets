@@ -28,7 +28,7 @@ pub(crate) async fn pass<P: Projection>(
         fencing_token: token,
     };
     replay(
-        (config, P::STREAM_PREFIXES),
+        (config, P::STREAM_PREFIXES, P::UNHANDLED),
         t,
         lease,
         active,
@@ -57,9 +57,14 @@ pub(crate) fn classify(config: &Replay, err: &Error) -> SubscriptionHandlerFailu
     }
 }
 
-/// stream_prefixes narrows the page as the incumbent's streamPrefixes do.
+/// stream_prefixes narrows the page as the incumbent's streamPrefixes do;
+/// unhandled types are read past without a claim, as the incumbent does.
 async fn replay<T: SubscriptionBatchTarget<Fact, Error = Error>>(
-    (config, stream_prefixes): (Replay, &'static [&'static str]),
+    (config, stream_prefixes, unhandled): (
+        Replay,
+        &'static [&'static str],
+        &'static [&'static str],
+    ),
     t: &mut T,
     lease: SubscriptionCheckpointLease<'_>,
     active: &(impl Fn() -> bool + ?Sized),
@@ -126,7 +131,10 @@ async fn replay<T: SubscriptionBatchTarget<Fact, Error = Error>>(
                     &mut clock,
                     now,
                     active,
-                    |e| config.event_types.contains(&e.kind.as_str()),
+                    |e| {
+                        let kind = e.kind.as_str();
+                        config.event_types.contains(&kind) && !unhandled.contains(&kind)
+                    },
                     |err| classify(&config, err),
                 )
                 .await

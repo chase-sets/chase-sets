@@ -6,7 +6,12 @@ import { promisify } from "node:util";
 import ts from "@chase-sets/typescript-compiler-api";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { categoryHostFingerprint, HOST_CASCADE_BUDGET } from "@chase-sets/platform-runtime/worker";
-import { loadDiscoveryCategoryHostMode, loadDiscoveryCategoryHostUrls, loadDiscoveryLocalHost } from "../src/config";
+import {
+  discoveryNativeHostRequired,
+  loadDiscoveryCategoryHostMode,
+  loadDiscoveryCategoryHostUrls,
+  loadDiscoveryLocalHost,
+} from "../src/config";
 import {
   DISCOVERY_CATEGORY_PROJECTION_BINDING,
   categoryHostEnvironment,
@@ -791,6 +796,25 @@ describe("Discovery category host configuration", () => {
     expect(loadDiscoveryCategoryHostMode("native")).toBe("native");
     expect(() => loadDiscoveryCategoryHostMode("on")).toThrow("off or native");
   });
+
+  it("requires the native host in every worker that runs projection groups", () => {
+    expect(discoveryNativeHostRequired("public")).toBe(true);
+    expect(discoveryNativeHostRequired("proof")).toBe(true);
+    // A landing worker runs no Discovery projections.
+    expect(discoveryNativeHostRequired("landing")).toBe(false);
+    expect(loadDiscoveryCategoryHostMode("native", true)).toBe("native");
+    // Unset means native where the host is required.
+    expect(loadDiscoveryCategoryHostMode(undefined, true)).toBe("native");
+    expect(loadDiscoveryCategoryHostMode(" ", true)).toBe("native");
+    expect(() => loadDiscoveryCategoryHostMode("off", true)).toThrow(
+      "WORKER_DISCOVERY_CATEGORY_HOST must be native; the TypeScript runner is retired",
+    );
+    expect(loadDiscoverySearchHostMode("native", "native", true)).toBe("native");
+    expect(loadDiscoverySearchHostMode(undefined, "native", true)).toBe("native");
+    expect(() => loadDiscoverySearchHostMode("off", "native", true)).toThrow(
+      "WORKER_DISCOVERY_SEARCH_HOST must be native; the TypeScript runner is retired",
+    );
+  });
 });
 
 function hostDatabases() {
@@ -1348,8 +1372,7 @@ describe("Discovery category host admission", () => {
     const admission = createHostAdmission(port, "worker-a", { retryMs: 10 });
     let stopping = false;
     const starting = admission.start(() => stopping);
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(calls.length).toBeGreaterThan(1);
+    await waitFor(() => calls.length > 1, 5_000);
     free = true;
     const end = await starting;
     expect(end).not.toBeNull();
@@ -1641,7 +1664,7 @@ describe("Discovery category host supervisor", () => {
     expect(children).toHaveLength(1);
   });
 
-  it("starts nothing when off and falls back after stopping the host when the dispatcher is refused", async () => {
+  it("starts nothing when off and fails startup after stopping the host when the dispatcher is refused", async () => {
     const root = await socketRoot();
     const { children, spawnProcess } = fakeSpawn();
     const control = { query: async () => ({ rows: [] }) } as never;
@@ -1672,12 +1695,13 @@ describe("Discovery category host supervisor", () => {
     await waitFor(() => children.length === 1 && children[0]!.signals.length === 1, 5_000);
     expect(children[0]!.signals).toEqual(["SIGTERM"]);
     children[0]!.exit(0);
-    await expect(starting).resolves.toEqual({ state: "fallback" });
+    // No TypeScript runner takes the group over: the deployed worker fails its startup.
+    await expect(starting).rejects.toThrow("native Discovery host refused at boot (dispatcher)");
     // The startup hold ends once the host is stopped.
     expect(calls).toEqual(["acquire", "release 1"]);
     expect(errors).toEqual([
       [
-        expect.stringContaining("TypeScript runner keeps the group"),
+        expect.stringContaining("the worker stops"),
         expect.objectContaining({
           type: "discovery-category-host.boot_refused",
           stage: "dispatcher",
@@ -1688,7 +1712,7 @@ describe("Discovery category host supervisor", () => {
     expect((await promisify(readdir)(root)).filter((name) => name !== "build")).toEqual([]);
   });
 
-  it("fails a development stack's boot instead of falling back when its own host is refused", async () => {
+  it("fails a development stack's boot when its own host is refused", async () => {
     const root = await socketRoot();
     const { children, spawnProcess } = fakeSpawn();
     const errors: unknown[][] = [];
@@ -1726,7 +1750,7 @@ describe("Discovery category host supervisor", () => {
     ]);
   });
 
-  it("falls back without spawning when the build or bindings are refused, never echoing a URL", async () => {
+  it("fails startup without spawning when the build or bindings are refused, never echoing a URL", async () => {
     const root = await socketRoot();
     const { children, spawnProcess } = fakeSpawn();
     const control = { query: async () => ({ rows: [] }) } as never;
@@ -1751,7 +1775,7 @@ describe("Discovery category host supervisor", () => {
           logger: recording,
           launch,
         }),
-      ).resolves.toEqual({ state: "fallback" });
+      ).rejects.toThrow("native Discovery host refused at boot (host)");
       expect(calls).toEqual(["acquire", "release 1"]);
     }
     expect(children).toHaveLength(0);
@@ -1779,13 +1803,13 @@ describe("Discovery category host supervisor", () => {
     await waitFor(() => children.length === 2, 5_000);
     await waitFor(() => children[1]!.signals.length > 0, 10_000);
     children[1]!.exit(0);
-    await expect(starting).resolves.toEqual({ state: "fallback" });
+    await expect(starting).rejects.toThrow("native Discovery host refused at boot (ready)");
     // Ending the first boot's hold never releases the restart's.
     expect(calls.filter((call) => call === "release 1")).toHaveLength(1);
     expect(calls.at(-1)).toBe("release 2");
   }, 20_000);
 
-  it("falls back after stopping a host that never becomes ready", async () => {
+  it("fails startup after stopping a host that never becomes ready", async () => {
     const root = await socketRoot();
     const { children, spawnProcess } = fakeSpawn();
     const errors: unknown[][] = [];
@@ -1801,7 +1825,7 @@ describe("Discovery category host supervisor", () => {
     });
     await waitFor(() => children.length === 1 && children[0]!.signals.length === 1, 5_000);
     children[0]!.exit(0);
-    await expect(starting).resolves.toEqual({ state: "fallback" });
+    await expect(starting).rejects.toThrow("native Discovery host refused at boot (ready)");
     expect(errors).toEqual([[expect.any(String), expect.objectContaining({ stage: "ready" })]]);
     expect((await promisify(readdir)(root)).filter((name) => name !== "build")).toEqual([]);
   });
@@ -2001,7 +2025,7 @@ describe("Discovery category host supervisor", () => {
     await expect(stopping).resolves.toBe(true);
   });
 
-  it("keeps category native when only the search dispatcher is refused at boot", async () => {
+  it("fails startup, stopping the shared host, when only the search dispatcher is refused at boot", async () => {
     if (process.platform === "win32") return;
     const root = await socketRoot();
     const { children, spawnProcess } = fakeSpawn();
@@ -2026,20 +2050,22 @@ describe("Discovery category host supervisor", () => {
       await new Promise<void>((resolve) => server.listen(children[0]!.env[name], resolve));
       servers.push(server);
     }
-    const native = await starting;
-    expect(native).toMatchObject({ state: "native" });
-    expect(native).not.toHaveProperty("searchDispatch");
+    // Category alone would be ready; the refused search dispatcher stops the host instead.
+    await waitFor(() => children[0]!.signals.length === 1, 5_000);
+    children[0]!.exit(0);
+    await expect(starting).rejects.toThrow("native Discovery host refused at boot (search)");
     expect(errors).toEqual([
       [
-        expect.stringContaining("TypeScript runner keeps the group"),
-        expect.objectContaining({ type: "discovery-search-host.boot_refused", stage: "dispatcher" }),
+        expect.stringContaining("the worker stops"),
+        expect.objectContaining({
+          type: "discovery-category-host.boot_refused",
+          stage: "search",
+          hostStoppedCleanly: true,
+        }),
       ],
     ]);
     for (const server of servers) await new Promise((resolve) => server.close(resolve));
-    if (native.state !== "native") throw new Error("expected native");
-    const stopping = native.host.stop();
-    children[0]!.exit(0);
-    await expect(stopping).resolves.toBe(true);
+    expect(children).toHaveLength(1);
   });
 
   it("serves the picker socket beside category and search: its binding, readiness on every socket and cleanup", async () => {

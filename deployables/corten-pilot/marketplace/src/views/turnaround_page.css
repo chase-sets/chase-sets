@@ -1,0 +1,122 @@
+.page {
+  display: grid;
+  gap: var(--space-5);
+}
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.eyebrow {
+  margin: 0;
+  color: var(--color-primary);
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.title,
+.part-title {
+  margin: 0;
+  font-family: var(--font-display);
+  overflow-wrap: anywhere;
+}
+.title {
+  font-size: 1.875rem;
+  line-height: 1.2;
+}
+.part-title {
+  font-size: 1.125rem;
+  line-height: 1.4;
+}
+.tight {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+  max-width: 48rem;
+}
+.tight p {
+  margin: 0;
+}
+.muted {
+  margin: 0;
+  color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
+}
+.section {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.headline {
+  margin: 0;
+  max-width: 48rem;
+  font-size: 1.125rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.currency {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.currency-title {
+  margin: 0;
+  font-size: 1rem;
+  line-height: 1.4;
+}
+.banner {
+  padding: var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+}
+.details {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+.details summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.facts {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+}
+.facts > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-3);
+  border-bottom: 1px solid var(--color-border);
+  padding-bottom: var(--space-2);
+}
+.facts dt {
+  color: var(--color-text-secondary);
+}
+.facts dd {
+  margin: 0;
+  font-weight: 600;
+  text-align: end;
+  overflow-wrap: anywhere;
+}
+.list {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.list li {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}

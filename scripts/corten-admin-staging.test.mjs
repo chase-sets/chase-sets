@@ -49,7 +49,9 @@ describe("Corten admin staging deployment", () => {
       // Then for retiring admin-web: no PRODUCTION_ADMIN_APP, and admin-corten is always readied and smoked.
       // Then for retiring public-web: no PRODUCTION_PUBLIC_APP, and public-corten is always deployed.
       // Then for refusing managed PostgreSQL major changes before applying the saved plan.
-      "deploy-production": "1edfc4fc6c4648f4f24635d9e550923e3943537aaad6b680cfe3275f04b234c4",
+      // Then for pooled production query URLs outside the landing profile (#12534).
+      // Promotion verifies registry manifests without starting a builder.
+      "deploy-production": "1201635e99c8e13a9c04333e3b49b5bb9acc9ad385d2bbaba6d6e218eeec2c5c",
       "notify-production-deploy-incident": "5dc71a8ede89c4398c474610a6649d85999bc9318febeef75fd77630035c40b7",
       "notify-production-rollback-incident": "1e0678d269ac8786b26137cfe55aff92a8b044ba54346b8fba9ca4658a599616",
     };
@@ -90,8 +92,8 @@ describe("Corten admin staging deployment", () => {
   });
 
   it.each([
-    "Dockerfile.corten-admin",
-    "Dockerfile.corten-admin.dockerignore",
+    "Dockerfile.corten-app",
+    "Dockerfile.corten-app.dockerignore",
     "deployables/corten-pilot/Cargo.toml",
     "deployables/corten-pilot/Cargo.lock",
     "deployables/corten-pilot/admin/src/main.rs",
@@ -250,23 +252,6 @@ describe("Corten admin staging deployment", () => {
     expect(helper).toContain('required "component.image is required for separately built components" $component.image');
   });
 
-  it("builds exported assets before the locked Rust binary from pinned existing mirrors", () => {
-    const dockerfile = read("Dockerfile.corten-admin");
-    const mirrors = JSON.parse(read("scripts/ci-image-sources.json")).sources;
-    for (const reference of [...dockerfile.matchAll(/^FROM (\S+)/gm)].map((match) => match[1])) {
-      expect(mirrors.some(({ mirror, tag, digest }) => reference === `${mirror}:${tag}@${digest}`)).toBe(true);
-    }
-    expect(dockerfile.indexOf("pnpm run deps:install")).toBeLessThan(
-      dockerfile.indexOf("node --import tsx deployables/corten-pilot/scripts/export.mjs"),
-    );
-    expect(dockerfile.indexOf("scripts/export.mjs")).toBeLessThan(
-      dockerfile.indexOf("cargo build --release --locked -p corten-pilot-admin"),
-    );
-    expect(dockerfile).toContain("USER node");
-    expect(read(".dockerignore")).toContain("\ndeployables/corten-pilot\n");
-    expect(read("Dockerfile.corten-admin.dockerignore")).not.toContain("\ndeployables/corten-pilot\n");
-  });
-
   it("requires pilot readiness in both the staging ingress wait and the Smoke check, with no advisory admin step", () => {
     const steps = workflow.jobs["deploy-staging"].steps;
     const url = "https://admin-corten.staging.chasesets.com/health/ready";
@@ -305,7 +290,6 @@ describe("Corten admin staging deployment", () => {
     expect(build.steps.indexOf(gate)).toBeLessThan(build.steps.indexOf(push));
     expect(push.if).toBe("steps.corten_pilot_gate.outcome == 'success'");
     expect(push.env.IMAGE).toBe("${{ steps.corten_pilot_gate.outputs.image }}");
-    expect(push.run).toContain('--file "Dockerfile.corten-${PILOT}"');
     expect(push.run).toContain('--cache-from "type=gha,scope=corten-${PILOT}-image"');
     expect(push.run).toContain('echo "image=${IMAGE}@${digest}"');
     // The reference reaches the job output only after a successful push.
@@ -433,6 +417,7 @@ describe("Corten admin staging deployment", () => {
     };
     const runLeg = ({
       pilot = "admin",
+      legacy = false,
       registryHasImage = false,
       gateExit = 0,
       gateRecord,
@@ -444,6 +429,7 @@ describe("Corten admin staging deployment", () => {
     }) => {
       const scratch = mkdtempSync(join(tmpdir(), "corten-pilot-image-"));
       try {
+        writeFileSync(join(scratch, legacy ? `Dockerfile.corten-${pilot}` : "Dockerfile.corten-app"), "");
         if (staleRecord) {
           mkdirSync(join(scratch, "artifacts/release-health"), { recursive: true });
           writeFileSync(
@@ -525,12 +511,23 @@ describe("Corten admin staging deployment", () => {
       expect(calls).not.toContain("buildx build");
     });
 
-    it("admits, builds and publishes a new image in an independent sibling leg", () => {
-      const { conclusion, published, calls } = runLeg({ pilot: "marketplace" });
+    it.each(["admin", "marketplace", "public"])(
+      "builds only the admitted %s target from the shared recipe",
+      (pilot) => {
+        const { conclusion, published, calls } = runLeg({ pilot });
+        expect(conclusion).toBe("success");
+        expect(published).toEqual({ [`corten_${pilot}_image`]: image(pilot) + "@" + digestValue });
+        expect(calls).toContain(`--file Dockerfile.corten-app --target ${pilot} `);
+        expect(calls.indexOf("assert-writable")).toBeGreaterThan(-1);
+        expect(calls.indexOf("assert-writable")).toBeLessThan(calls.indexOf("buildx build"));
+      },
+    );
+
+    it("can rebuild a checked-out historical release with its own app recipe", () => {
+      const { conclusion, calls } = runLeg({ pilot: "marketplace", legacy: true });
       expect(conclusion).toBe("success");
-      expect(published).toEqual({ corten_marketplace_image: image("marketplace") + "@" + digestValue });
-      expect(calls.indexOf("assert-writable")).toBeGreaterThan(-1);
-      expect(calls.indexOf("assert-writable")).toBeLessThan(calls.indexOf("buildx build"));
+      expect(calls).toContain("--file Dockerfile.corten-marketplace ");
+      expect(calls).not.toContain("--target");
     });
 
     it.each(["admin", "marketplace", "public"])(

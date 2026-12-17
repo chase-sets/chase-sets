@@ -32,6 +32,7 @@ import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
 import { module as settlementModule } from "@chase-sets/settlement";
 
 import {
+  createInventoryConnectorShadowImportPort,
   createInventoryItemGradedCardAuthority,
   createInventoryStockAuthorityForPool,
   createStorageLocationAuthorityBinding,
@@ -60,7 +61,6 @@ import {
   createProjectionGroupRunnerName,
   createWorkerHost,
   createWorkerRunnerLoop,
-  createProjectionDispatchRecovery,
   createNativeProjectionDispatchRecovery,
   createNativeProjectionDispatchRetry,
   startProjectionDispatchPump,
@@ -137,7 +137,12 @@ import {
 import { loadConfig } from "./config";
 import { createAgentWebhookOrderResolvers } from "@chase-sets/auth/server";
 import { getActivePolicy, resolveOrderRecipient, resolveShipmentOrderId } from "@chase-sets/ordering/server";
-import { closePlatformWorkerPools, createPlatformWorkerPools, createSettlementBootstrapPool } from "./database-pools";
+import {
+  closePlatformWorkerPools,
+  createPlatformWorkerPools,
+  createSettlementBootstrapPool,
+  createWorkSignalListenerPool,
+} from "./database-pools";
 import {
   DISCOVERY_CATEGORY_HOST_STOP_TIMEOUT_MS,
   admitDiscoveryCategoryStartup,
@@ -156,13 +161,16 @@ const config = loadConfig();
 const workerKind = PLATFORM_WORKER_KIND;
 const platformWorkerGroupsEnabled = config.runtimeProfile !== "landing";
 const pools = createPlatformWorkerPools(config);
+// The only direct work-signal connection: the wake push dispatcher's LISTEN.
+const workSignalListenerPool = createWorkSignalListenerPool(config);
 await runWorkerStartupDatabaseStep("bootstrap platform control plane", () =>
   bootstrapPlatformControlPlane(pools.control),
 );
 const runtimeLifecycle = createRuntimeLifecycleRegistry();
+// The worker never waits on projection-operation events, so it gives the control plane no
+// direct listener pool; a wait would poll on the pooled control pool.
 const controlPlane = createPostgresPlatformControlPlane(pools.control, {
   lifecycle: runtimeLifecycle,
-  notificationWaiterPool: pools.workSignal,
 });
 const evidenceWindowCorrelation =
   config.evidenceWindowAdmissionSecret && config.stripeEffectiveMode === "test"
@@ -219,7 +227,9 @@ const completeProjectionWakeLeaseHandoff = (event: ProjectionWakeIntentLifecycle
     });
   }
 };
-const workSignalStore = createPostgresWorkSignalStore(pools.workSignal, {
+// Claims, enqueues, renewals and cleanup are transaction-pooling safe, so they share the
+// pooled control pool instead of holding direct work-signal backends.
+const workSignalStore = createPostgresWorkSignalStore(pools.control, {
   observer: {
     projectionWakeIntentEnqueued: (event) => {
       requestProjectionWakeLeaseHandoff(event);
@@ -367,6 +377,10 @@ const constructWorkerRuntime = (marketplaceLabelPostageActivation?: MarketplaceL
       ...(pools.inventory
         ? { channelSaleRecorder: createChannelsWorkerExternalChannelSaleRecorder(pools.inventory, pools.marketplace) }
         : {}),
+      // Each automatic TCGplayer Live export is checked as an Inventory import that is never applied.
+      ...(pools.inventory
+        ? { liveExportShadowImports: createInventoryConnectorShadowImportPort(() => runtime?.services.inventory) }
+        : {}),
       storageLocationAuthority: createStorageLocationAuthorityBinding(pools.inventory),
       // The Inventory draft consumer reads an imported item's grading here before it creates the draft Listing.
       ...(pools.inventory
@@ -421,10 +435,12 @@ try {
 }
 
 const discoveryCategory = await startDiscoveryCategoryNative({
-  // Default off. When native, the image's Rust host serves the Discovery category
-  // projection on a private socket, and every TypeScript path to that group
-  // (polling, operations and wakes) goes through one fenced dispatcher. A host
-  // that cannot start falls back to the TypeScript runner instead of failing boot.
+  // Native in every worker but a landing one, which runs no Discovery
+  // projections. The Rust host (the image's, or a development stack's build)
+  // serves the Discovery category projection on a private socket, and every
+  // TypeScript path to that group (polling, operations and wakes) goes through
+  // one fenced dispatcher. A host that cannot start fails
+  // the worker's startup.
   startup: discoveryCategoryStartup,
   projectionGroups: runtime.projectionGroups,
   urls: config.discoveryCategoryHostUrls,
@@ -432,9 +448,9 @@ const discoveryCategory = await startDiscoveryCategoryNative({
   logger,
   // A development stack runs the host it built, against its own TLS Postgres.
   ...(config.discoveryLocalHost ? { local: config.discoveryLocalHost } : {}),
-  // Default off. When native, the same host also serves the search-item group on
-  // its own socket, with the alias setting this worker's TypeScript projection
-  // would apply. A dispatcher that refuses at boot leaves search on TypeScript.
+  // When native, the same host also serves the search-item group on its own
+  // socket, with the alias setting this worker's TypeScript projection would
+  // apply. A search dispatcher that refuses at boot fails startup too.
   ...(config.discoverySearchHost === "native" ? { search: { aliases: aliasSearchContributionEnabled() } } : {}),
   // Default off. When native, the same host also serves the Saved List picker
   // group on a third socket, binding Collections. A dispatcher that refuses at
@@ -587,20 +603,11 @@ const projectionWakeRunners = config.projectionWakeScheduler.enabled
     })
   : [];
 // A group that needs crash recovery, a revision change or an unfinished rebuild
-// is reset and replayed under its group lease: by the host itself when it
-// recovers the group (category and search), else in TypeScript. A failed native recovery
-// falls back to the TypeScript one; native passes resume once it is caught up.
+// is reset and replayed under its group lease by its host. A failed native
+// recovery is retried with backoff (no TypeScript fallback); native passes
+// resume once it is caught up.
 function recoveryFailureReason(cause: unknown) {
   return cause instanceof Error ? cause.message.slice(0, 300) : String(cause).slice(0, 300);
-}
-function typescriptDispatchRecovery(dispatch: ProjectionDispatch) {
-  return createProjectionDispatchRecovery(dispatch, {
-    controlPlane,
-    workerId: config.workerId,
-    leaseTtlMs: config.leaseTtlMs,
-    leaseRenewIntervalMs: config.leaseRenewIntervalMs,
-    workSignalStore,
-  });
 }
 // The event-type prefix of a hosted group's log events.
 function nativeHostName(dispatch: ProjectionDispatch) {
@@ -609,18 +616,9 @@ function nativeHostName(dispatch: ProjectionDispatch) {
   if (dispatch === inventoryAllocationDispatch) return "discovery-allocation-host";
   return "discovery-category-host";
 }
-// The host's own recovery of a group it recovers, falling back to TypeScript.
+// The host's own recovery of its group.
 function nativeDispatchRecovery(dispatch: ProjectionDispatch) {
-  const host = nativeHostName(dispatch);
-  return createNativeProjectionDispatchRecovery(dispatch, {
-    workSignalStore,
-    fallback: typescriptDispatchRecovery(dispatch),
-    onFallback: (cause) =>
-      logger.error("Native projection group recovery failed; recovering it in TypeScript.", {
-        type: `${host}.recovery_native_failed`,
-        reason: recoveryFailureReason(cause),
-      }),
-  });
+  return createNativeProjectionDispatchRecovery(dispatch, { workSignalStore });
 }
 // An operator's retry of a blocked stream of a group its host recovers.
 function nativeDispatchRetry(dispatch: ProjectionDispatch) {
@@ -639,7 +637,7 @@ function nativeDispatchRetry(dispatch: ProjectionDispatch) {
 const dispatchRecovery = (dispatch: NonNullable<typeof discoveryCategoryDispatch>, host: string) => {
   const reason = recoveryFailureReason;
   return {
-    recover: dispatch.recoversNatively ? nativeDispatchRecovery(dispatch) : typescriptDispatchRecovery(dispatch),
+    recover: nativeDispatchRecovery(dispatch),
     onRecovery: (outcome: "recovered" | "contended" | "failed", cause?: unknown) => {
       const fields = { type: `${host}.recovery_${outcome}` };
       if (outcome === "failed")
@@ -753,7 +751,7 @@ projectionWakeRunnerLoop = runnerLoops.find((runnerLoop) => runnerLoop.name === 
 const projectionWakePushDispatcher =
   config.projectionWakeScheduler.pushDispatchEnabled && projectionWakeRunnerLoop
     ? startPostgresProjectionWakePushDispatcher({
-        listenerPool: pools.workSignal,
+        listenerPool: workSignalListenerPool,
         listenRetryCooldownMs: config.projectionWakeScheduler.pollIntervalMs,
         listenerObserver: {
           notificationReceived: (event) => {
@@ -1006,11 +1004,9 @@ const buildWorkerStatusPayload = async (): Promise<Record<string, unknown>> => {
     durableWorkflows,
     discoveryCategoryHost: discoveryCategoryHost
       ? { mode: "native", ...discoveryCategoryHost.status() }
-      : { mode: config.discoveryCategoryHost, ...(discoveryCategory.state === "fallback" ? { fallback: true } : {}) },
-    // Selected but not dispatched (host or dispatcher refused): TypeScript keeps the group.
-    discoverySearchHost: discoverySearchDispatch
-      ? { mode: "native" }
-      : { mode: config.discoverySearchHost, ...(config.discoverySearchHost === "native" ? { fallback: true } : {}) },
+      : { mode: config.discoveryCategoryHost },
+    discoverySearchHost: { mode: discoverySearchDispatch ? "native" : config.discoverySearchHost },
+    // Selected but not dispatched (its binding or dispatcher refused): TypeScript keeps the group.
     discoveryPickerHost: discoveryPickerDispatch
       ? { mode: "native" }
       : { mode: config.discoveryPickerHost, ...(config.discoveryPickerHost === "native" ? { fallback: true } : {}) },
@@ -1207,9 +1203,11 @@ startGracefulHttpServer({
       );
     },
     async () => {
-      await runWithRuntimeLifecycleTimeout("platform-worker.close-pools", () => closePlatformWorkerPools(pools), {
-        logger,
-      });
+      await runWithRuntimeLifecycleTimeout(
+        "platform-worker.close-pools",
+        () => closePlatformWorkerPools({ ...pools, workSignalListenerPool }),
+        { logger },
+      );
     },
     async () => observability.shutdown(),
   ],

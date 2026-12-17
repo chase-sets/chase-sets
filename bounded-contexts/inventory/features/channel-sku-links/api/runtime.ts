@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import {
   readTcgplayerSkuFacts,
@@ -21,14 +21,20 @@ import {
 import { channelSkuHeldReason, type ChannelSkuHeldReason } from "../domain/seller-copy";
 import {
   claimDueChannelSkuLinks,
+  claimDueChannelSkuLinksForOneProduct,
   countChannelSkuLinks,
   deferChannelSkuLink,
+  hasChannelSkuLinks,
+  hasMatchingChannelSkuLinks,
   holdsGradedChannelSkuUnit,
   listChannelSkuLinks,
   openChannelSkuLinks,
   readChannelSkuFormAssertion,
+  recordChannelSkuReviewLookPage,
+  seesEveryHeldChannelSku,
   readChannelSkuLink,
   readMatchedChannelSkuLinks,
+  readTcgplayerProductIdsForSkus,
   setChannelSkuFormAssertion,
   setChannelSkuLinkIgnored,
   writeChannelSkuResolution,
@@ -60,12 +66,17 @@ export type ChannelSkuEnrichmentResult = Readonly<{
   claim: number;
   outcome: ChannelSkuEnrichmentOutcome;
 }>;
+/**
+ * `productId` is the TCGplayer product the Catalog mirror says the SKU belongs to, or null when the
+ * mirror cannot name exactly one; the connector reads that product's detail to observe the SKU.
+ */
 export type ChannelSkuEnrichmentWork = Readonly<{
   skuId: string;
   evidenceDigest: string;
   claim: number;
   productLine: string;
   setName: string;
+  productId: string | null;
 }>;
 
 export type ChannelSkuReviewAction =
@@ -96,6 +107,18 @@ export type ChannelSkuFormStatement = Readonly<{
   revision: number;
   awaiting: number;
 }>;
+/**
+ * A page of one review list. On the awaiting list, `look` is the reviewer's look this page was
+ * recorded in (null when it continues none), and `lookComplete` whether that look has now shown
+ * them every page, which "the rest are raw" needs.
+ */
+export type ChannelSkuReviewPage = Readonly<{
+  items: readonly ChannelSkuReviewItem[];
+  nextCursor: string | null;
+  look?: string | null;
+  lookComplete?: boolean;
+}>;
+
 export type ChannelSkuReview = Readonly<{
   status: ChannelSkuReviewStatus;
   counts: ChannelSkuLinkCounts;
@@ -106,10 +129,12 @@ const formAssertions = new Set<string>(["all-raw", "some-graded", "raw-except-ma
 
 const SKU_ID = /^[1-9]\d{0,15}$/;
 const DIGEST = /^[0-9a-f]{64}$/;
+const EXPORT_SEQUENCE = /^[1-9]\d{0,18}$/;
 const MAX_LISTED = 100_000;
 const OPEN_CHUNK = 5_000;
 const MAX_CLAIM = 500;
 const MAX_PAGE = 100;
+const LOOK_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const RETRY_BASE_SECONDS = 60;
 const RETRY_CEILING_SECONDS = 6 * 60 * 60;
 const listingFields = ["productLine", "setName", "productName", "number", "condition"] as const;
@@ -295,20 +320,52 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
     return { ...base, reason: channelSkuHeldReason(row.reason, "not-in-catalog"), action: { kind: "ignore" } };
   }
 
+  /**
+   * A page of one review list. For the listings held on the form question, a reviewer's page is
+   * also recorded in their look (`domain/review-look.ts`): the first page starts it or adds to it,
+   * and a page after a listing it already showed them adds to it, so paging, Back and reading a page
+   * again never cost them their progress. `look` is null when the page continues nothing (another
+   * reviewer's link, or a page skipped ahead to), so they start again from the first page.
+   */
   async function readReviewItems(
     input: Readonly<{
       accountId: string;
       group: "needs-you" | "awaiting-form" | "excluded";
       cursor?: string | null;
       limit?: number;
+      /** The reviewer, for the awaiting list's look; none, and no look is kept. */
+      actorId?: string | null;
     }>,
-  ) {
+  ): Promise<ChannelSkuReviewPage> {
     const limit = Math.min(Math.max(Math.trunc(input.limit ?? 20), 1), MAX_PAGE);
     const after = input.cursor ?? null;
     if (after !== null && !SKU_ID.test(after)) invalid("Channel SKU review cursor is invalid.");
+    // Read before the page: a statement changed in between makes the look stale, never wider.
+    const statement =
+      input.group === "awaiting-form" && input.actorId
+        ? await readChannelSkuFormAssertion(deps.db, input.accountId)
+        : null;
     const rows = await listChannelSkuLinks(deps.db, { accountId: input.accountId, group: input.group, after, limit });
     const items = await Promise.all(rows.map(reviewItem));
-    return { items, nextCursor: rows.length === limit ? rows[rows.length - 1]!.skuId : null };
+    const nextCursor = rows.length === limit ? rows[rows.length - 1]!.skuId : null;
+    if (!statement || !input.actorId) return { items, nextCursor };
+    const look = await recordChannelSkuReviewLookPage(deps.db, {
+      scope: {
+        accountId: input.accountId,
+        actorId: input.actorId,
+        assertionRevision: Math.max(statement.revision, 1),
+      },
+      page: { cursor: after, seen: Object.fromEntries(rows.map((row) => [row.skuId, row.revision])), nextCursor },
+      lookId: randomUUID(),
+      now: now(),
+    });
+    // Complete once the look reached the end and shows every listing now held, so a listing held
+    // after the reviewer finished (or on a page they skipped) keeps "the rest are raw" from them.
+    const lookComplete =
+      look !== null &&
+      look.nextCursor === null &&
+      (await seesEveryHeldChannelSku(deps.db, { accountId: input.accountId, seen: look.seen }));
+    return { items, nextCursor, look: look?.lookId ?? null, lookComplete };
   }
 
   return {
@@ -321,10 +378,14 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
         accountId: string;
         connectionId: string;
         listings: readonly Readonly<{ skuId: string; listing: ChannelSkuListing }>[];
+        /** The channel's admission order of the export; rows from an export older than one already noted open nothing. */
+        exportSequence?: string;
       }>,
-    ): Promise<Readonly<{ opened: number }>> {
+    ): Promise<Readonly<{ opened: number; superseded?: true }>> {
       if (!input.accountId || !input.connectionId) invalid("Channel SKU listing scope is required.");
       if (input.listings.length > MAX_LISTED) invalid("Too many channel SKUs in one listing.");
+      if (input.exportSequence !== undefined && !EXPORT_SEQUENCE.test(input.exportSequence))
+        invalid("Channel export sequence is invalid.");
       const bySku = new Map<string, { skuId: string; evidenceDigest: string; listing: ChannelSkuListing }>();
       for (const entry of input.listings) {
         if (!SKU_ID.test(entry.skuId)) invalid("Channel SKU id is invalid.");
@@ -341,12 +402,16 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
       const at = now();
       let opened = 0;
       for (let index = 0; index < skus.length; index += OPEN_CHUNK) {
-        opened += await openChannelSkuLinks(deps.db, {
+        const chunk = await openChannelSkuLinks(deps.db, {
           accountId: input.accountId,
           connectionId: input.connectionId,
           skus: skus.slice(index, index + OPEN_CHUNK),
+          ...(input.exportSequence !== undefined ? { exportSequence: input.exportSequence } : {}),
           now: at,
         });
+        // A newer export was noted meanwhile: it lists every SKU again, so stop here.
+        if (chunk === null) return { opened, superseded: true };
+        opened += chunk;
       }
       return { opened };
     },
@@ -366,13 +431,60 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
         leaseUntil: new Date(Date.parse(at) + input.leaseSeconds * 1000).toISOString(),
         now: at,
       });
+      const products = await readTcgplayerProductIdsForSkus(
+        deps.db,
+        rows.map((row) => row.skuId),
+      );
       return rows.map((row) => ({
         skuId: row.skuId,
         evidenceDigest: row.evidenceDigest,
         claim: row.claimGeneration,
         productLine: row.listing.productLine,
         setName: row.listing.setName,
+        productId: products.get(row.skuId) ?? null,
       }));
+    },
+
+    /**
+     * Due work for one TCGplayer product: the connector makes one product-detail read per claim,
+     * so a claim never asks it for more provider requests than that.
+     */
+    async claimProductReadWork(
+      input: Readonly<{ accountId: string; limit: number; leaseSeconds: number }>,
+    ): Promise<readonly ChannelSkuEnrichmentWork[]> {
+      if (!Number.isSafeInteger(input.limit) || input.limit < 1 || input.limit > MAX_CLAIM)
+        invalid("Channel SKU work limit is invalid.");
+      if (!Number.isSafeInteger(input.leaseSeconds) || input.leaseSeconds < 1 || input.leaseSeconds > 86_400)
+        invalid("Channel SKU work lease is invalid.");
+      const at = now();
+      const rows = await claimDueChannelSkuLinksForOneProduct(deps.db, {
+        accountId: input.accountId,
+        limit: input.limit,
+        leaseUntil: new Date(Date.parse(at) + input.leaseSeconds * 1000).toISOString(),
+        now: at,
+      });
+      const products = await readTcgplayerProductIdsForSkus(
+        deps.db,
+        rows.map((row) => row.skuId),
+      );
+      return rows.map((row) => ({
+        skuId: row.skuId,
+        evidenceDigest: row.evidenceDigest,
+        claim: row.claimGeneration,
+        productLine: row.listing.productLine,
+        setName: row.listing.setName,
+        productId: products.get(row.skuId) ?? null,
+      }));
+    },
+
+    /** Whether the account has SKUs still to be read, so its connector should be asked for read access. */
+    async hasEnrichmentWork(input: Readonly<{ accountId: string }>): Promise<boolean> {
+      return hasMatchingChannelSkuLinks(deps.db, input.accountId);
+    },
+
+    /** Whether the account has any channel SKU link yet. */
+    async hasLinks(input: Readonly<{ accountId: string }>): Promise<boolean> {
+      return hasChannelSkuLinks(deps.db, input.accountId);
     },
 
     /**
@@ -511,24 +623,35 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
     /**
      * The seller's account-level answer about form, or null to revoke it. `all-raw` is the
      * default action; `some-graded` keeps SKUs held while the seller marks slabs one by one from
-     * the awaiting list; `raw-except-marked` then confirms the rest are raw.
+     * the awaiting list; `raw-except-marked` then confirms the rest are raw, but only what the
+     * reviewer's complete `look` at the awaiting list showed them (others are asked about by
+     * themselves); without such a look it is refused as `unseen`.
      */
     async setFormAssertion(
-      input: Readonly<{ accountId: string; actorId: string; assertion: string | null; revision: number }>,
+      input: Readonly<{
+        accountId: string;
+        actorId: string;
+        assertion: string | null;
+        revision: number;
+        look?: string | null;
+      }>,
     ) {
       if (input.assertion !== null && !formAssertions.has(input.assertion))
         return { kind: "refused", reason: "invalid" } as const;
       if (!Number.isSafeInteger(input.revision) || input.revision < 0)
         return { kind: "refused", reason: "invalid" } as const;
+      // A look id that is not one names no look: "the rest are raw" is then refused as unseen.
+      const lookId = input.look && LOOK_ID.test(input.look) ? input.look : null;
       if (!input.actorId) invalid("A seller is required to answer for their listings.");
       const result = await setChannelSkuFormAssertion(deps.db, {
         accountId: input.accountId,
         assertion: input.assertion as ChannelSkuFormAssertion | null,
         expectedRevision: input.revision,
         actorId: input.actorId,
+        lookId,
         now: now(),
       });
-      return result.kind === "saved" ? result : ({ kind: "refused", reason: "changed" } as const);
+      return result;
     },
 
     /** Managed supply reads only matched, un-ignored links; every other SKU is held out. */

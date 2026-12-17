@@ -391,8 +391,21 @@ export type MountedContextTestRuntime<
   subscriptionRunners: readonly ContextSubscriptionRunner[];
 }>;
 
+export type MountedContextTestRuntimeOptions = Readonly<{
+  /**
+   * Stands in for a native projection host the test does not run: maps each runner only that host
+   * applies (nativeHost) to one the test can drain, given the pools the runtime built it on.
+   * Without it those runners refuse to run, so a drain that reaches them fails.
+   */
+  nativeHostRunner?: (
+    runner: ContextSubscriptionRunner,
+    pools: Readonly<{ target: PgTransactionalPool; source: PgTransactionalPool }>,
+  ) => ContextSubscriptionRunner;
+}>;
+
 export function createMountedContextTestRuntime<const TDefinitions extends readonly MountedContextTestDefinition[]>(
   definitions: TDefinitions,
+  options: MountedContextTestRuntimeOptions = {},
 ): MountedContextTestRuntime<TDefinitions> {
   const resolvedServices: Record<string, unknown> = {};
   const mountedContexts: MountedContextRuntimeEntry[] = [];
@@ -414,7 +427,17 @@ export function createMountedContextTestRuntime<const TDefinitions extends reado
     } satisfies MountedContextRuntimeEntry);
   }
 
-  const subscriptionRunners = resolveModuleSubscriptions(mountedContexts);
+  const nativeHostRunner = options.nativeHostRunner;
+  const poolOf = (contextName: string) => {
+    const entry = mountedContexts.find((context) => context.contextName === contextName);
+    if (!entry) throw new Error(`Context '${contextName}' is not mounted in the test runtime.`);
+    return entry.pool as PgTransactionalPool;
+  };
+  const subscriptionRunners = resolveModuleSubscriptions(mountedContexts).map((runner) =>
+    nativeHostRunner && runner.nativeHost === true
+      ? nativeHostRunner(runner, { target: poolOf(runner.targetContextName), source: poolOf(runner.sourceContextName) })
+      : runner,
+  );
   const projectionGroups = resolveModuleProjectionGroups(mountedContexts, subscriptionRunners);
 
   return {
@@ -430,25 +453,33 @@ export async function seedMountedContextTestRuntimeIfEmpty(
   lifecycleContextOrder: readonly string[],
   options?: BcSeedOptions,
 ): Promise<void> {
+  const seedContexts = await prepareMountedContextTestSeed(runtime);
+  await seedContexts(lifecycleContextOrder, options);
+}
+
+// Reuse the prepared lifecycle only within one test, never across a schema reset.
+export async function prepareMountedContextTestSeed(runtime: MountedContextTestRuntime) {
   const mountedContextsByName = new Map(runtime.mountedContexts.map((entry) => [entry.contextName, entry]));
 
   for (const context of runtime.mountedContexts) {
     await bootstrapContextDatabase(context.module, context.pool);
   }
 
-  for (const contextName of lifecycleContextOrder) {
-    const context = mountedContextsByName.get(contextName);
-    if (!context) {
-      throw new Error(`Runtime is missing mounted context '${contextName}' required by the test lifecycle order.`);
+  return async (lifecycleContextOrder: readonly string[], options?: BcSeedOptions): Promise<void> => {
+    for (const contextName of lifecycleContextOrder) {
+      const context = mountedContextsByName.get(contextName);
+      if (!context) {
+        throw new Error(`Runtime is missing mounted context '${contextName}' required by the test lifecycle order.`);
+      }
+
+      await syncContextProjectionGroups(runtime, context.contextName, {
+        requiredOnly: true,
+      });
+      await seedApiModuleIfEmpty(context.module, context.pool, context.services, options);
+      await syncContextProjectionGroups(runtime, context.contextName);
+      await drainContextRuntime(runtime);
     }
 
-    await syncContextProjectionGroups(runtime, context.contextName, {
-      requiredOnly: true,
-    });
-    await seedApiModuleIfEmpty(context.module, context.pool, context.services, options);
-    await syncContextProjectionGroups(runtime, context.contextName);
     await drainContextRuntime(runtime);
-  }
-
-  await drainContextRuntime(runtime);
+  };
 }

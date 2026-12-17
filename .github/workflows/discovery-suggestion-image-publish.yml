@@ -58,6 +58,8 @@ jobs:
           install: true
 
       - uses: docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5 # v4.1.0
+        with:
+          driver-opts: image=ghcr.io/chase-sets/ci-mirror-buildkit:buildx-stable-1@sha256:cec9f139f45e93c5c69c60f8b07cfad9f43f4ef6b6a6cd917527fea5ff2e3dea
 
       - name: Build once and prove the exact packaged image against the disposable fixture
         id: fixture
@@ -150,7 +152,8 @@ jobs:
           docker image inspect "$IMAGE_ID" > "$RUNNER_TEMP/discovery-loaded-image.json"
           node ./scripts/discovery-suggestion-image-publish.mjs inspect "$RUNNER_TEMP/discovery-loaded-image.json" "$IMAGE_ID"
 
-      - uses: docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5 # v4.1.0
+      - name: Check the runner's registry inspector without user Docker configuration
+        run: docker --config "$RUNNER_TEMP/empty-docker-config" buildx imagetools inspect --help > /dev/null
 
       - uses: digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f # v2.5.2
         with:
@@ -166,8 +169,6 @@ jobs:
           export DOCKER_CONFIG
           DOCKER_CONFIG="$(mktemp -d)"
           trap 'rm -rf -- "$DOCKER_CONFIG"' EXIT
-          # Preserve only the Buildx plugin installation, not the default registry auth config.
-          export DOCKER_CLI_PLUGIN_EXTRA_DIRS="$HOME/.docker/cli-plugins"
           node ./scripts/digitalocean-registry-gc-gate.mjs assert-writable --registry=chase-sets > /dev/null 2>&1
           doctl registry login --expiry-seconds 900 > /dev/null 2>&1
           docker tag "$IMAGE_ID" "$tag"

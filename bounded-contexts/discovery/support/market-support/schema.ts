@@ -1,4 +1,24 @@
-import type { BcSchemaMigration } from "@chase-sets/bounded-context-module";
+import type { BcSchemaMigration, BcSchemaMigrationClient } from "@chase-sets/bounded-context-module";
+import { refreshSearchIndexMarketSignals } from "../../features/search/read-model/market-signals";
+
+// One pass per row. The nested CASE parses only text that pg_input_is_valid accepts, so a
+// malformed value cannot fail the bootstrap; any other non-object snapshot becomes SQL NULL.
+// A snapshot that was JSON null or malformed hid nothing in SQL before (JSON null passes
+// IS NOT NULL), so its item's persisted search signals must be recomputed afterwards.
+const listingJsonObjectBackfillSql = `UPDATE discovery_market_listings
+   SET product_measure_snapshot = CASE
+         WHEN jsonb_typeof(product_measure_snapshot) = 'object' THEN product_measure_snapshot
+         WHEN jsonb_typeof(product_measure_snapshot) = 'string'
+              AND pg_input_is_valid(product_measure_snapshot #>> '{}', 'jsonb')
+           THEN CASE
+                  WHEN jsonb_typeof((product_measure_snapshot #>> '{}')::jsonb) = 'object'
+                    THEN (product_measure_snapshot #>> '{}')::jsonb
+                END
+       END,
+       graded_card = CASE WHEN jsonb_typeof(graded_card) = 'null' THEN NULL ELSE graded_card END
+   WHERE jsonb_typeof(product_measure_snapshot) <> 'object'
+      OR jsonb_typeof(graded_card) = 'null'
+   RETURNING catalog_catalog_item_id`;
 
 export const discoveryMarketSchemaSql = `CREATE TABLE IF NOT EXISTS discovery_buyer_offer_standing (
   account_id text PRIMARY KEY,
@@ -295,9 +315,37 @@ CREATE INDEX IF NOT EXISTS discovery_item_detail_sell_list_lines_seller_idx
 
 CREATE UNIQUE INDEX IF NOT EXISTS discovery_item_detail_sell_list_lines_offer_unique_idx
   ON discovery_item_detail_sell_list_lines (seller_account_id, offer_id)
-  WHERE offer_id IS NOT NULL;`;
+  WHERE offer_id IS NOT NULL;
+
+-- One row per Marketplace photo fact the listing photo projection has decided. A reset never
+-- truncates it, so a rebuild or a replay finds the decision and notifies nobody again.
+CREATE TABLE IF NOT EXISTS discovery_listing_photo_notification_decisions (
+  event_id text PRIMARY KEY,
+  listing_id text NOT NULL,
+  source_global_position bigint NOT NULL CHECK (source_global_position >= 0),
+  notified boolean NOT NULL,
+  recorded_at timestamptz NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS discovery_listing_photo_notification_decisions_recorded_idx
+  ON discovery_listing_photo_notification_decisions (recorded_at);`;
 
 export const discoveryMarketSchemaMigrations: readonly BcSchemaMigration[] = [
+  {
+    migrationId: "20261217_discovery_market_listing_json_objects",
+    description:
+      "Store Discovery market listing shipping measures and graded cards as jsonb objects or SQL NULL, converting the JSON text and JSON null that listing creation wrote, and refresh the search market signals of affected items (#12748).",
+    statements: [],
+    // Runs in the migration transaction with the ledger row, so a retry repeats both the
+    // conversion and the refresh. Rolling back the code needs no data rollback: earlier
+    // readers accept objects and SQL NULL, and the earlier writer only touches new rows.
+    dataStep: async (db: BcSchemaMigrationClient) => {
+      await db.query("SET LOCAL lock_timeout = '5s'");
+      const converted = await db.query<{ catalog_catalog_item_id: string }>(listingJsonObjectBackfillSql);
+      const catalogItemIds = [...new Set(converted.rows.map((row) => row.catalog_catalog_item_id))].sort();
+      for (const catalogItemId of catalogItemIds) await refreshSearchIndexMarketSignals(db, catalogItemId);
+    },
+  },
   {
     migrationId: "20261017_discovery_market_account_status_stream_version",
     description: "Add stream-fenced account lifecycle status to Discovery market mirrors.",

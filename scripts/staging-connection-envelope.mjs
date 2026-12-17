@@ -146,6 +146,10 @@ export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd()) {
       categoryHostSource.includes(
         'port: admittedHostPort( timedHostPort( createProjectionSocket(() => search.socket, "search"), observe, ), input.admission, ),',
       ) &&
+      // So does the Saved List picker projection.
+      categoryHostSource.includes(
+        'port: admittedHostPort( timedHostPort( createProjectionSocket(() => picker.socket, "picker"), observe, ), input.admission, ),',
+      ) &&
       categoryHostSource.includes("logger: input.logger, admission });") &&
       categoryHostSource.includes("const end = await admission.start(() => uptimeMs() >= deadlineMs);") &&
       // Every mode waits, so a rollout that turns the host off stays inside the bound.
@@ -445,7 +449,7 @@ export function enforceStagingConnectionEnvelope(input) {
     nonLockPhases,
     phases,
     headroom: headroom(phases, input.limit),
-    rollingTriggerHeadroom: input.trigger - nonLockPhases.rolling,
+    rollingTriggerHeadroom: input.trigger - (phases.rolling > input.trigger ? nonLockPhases.rolling : phases.rolling),
     productionLocks,
     nonLockProductionPhases,
     productionPhases,

@@ -3,6 +3,7 @@ import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import process from "node:process";
+import { isDeepStrictEqual } from "node:util";
 
 const DURABLE_DATABASE_DESTRUCTIVE_RESOURCE_NAMES = new Map([
   ["digitalocean_database_cluster", new Set(["postgres"])],
@@ -15,6 +16,7 @@ const DESTRUCTIVE_APPROVAL_STATE_ACTIVE = "active";
 const DESTRUCTIVE_APPROVAL_STATE_NONE = "no-active-approval";
 const POSTGRES_CLUSTER_ADDRESS = "digitalocean_database_cluster.postgres";
 const STAGING_PREVIEW_POOL_ADDRESS = "digitalocean_kubernetes_node_pool.preview[0]";
+const DOKS_CLUSTER_ADDRESS = "digitalocean_kubernetes_cluster.platform";
 
 function commandOutput(command, args) {
   return new Promise((resolve, reject) => {
@@ -419,6 +421,184 @@ export async function assertTerraformPlanSafe(tfplanPath, options = {}) {
   return assertNoDestructiveChanges(JSON.parse(output), options);
 }
 
+// Terraform mirrors nested collections in after_unknown, even when every leaf is known.
+function knownPlanValue(mask) {
+  return mask === false || ((isObject(mask) || Array.isArray(mask)) && Object.values(mask).every(knownPlanValue));
+}
+
+function assertIdlePreviewResize({ before, after, after_unknown: unknown }, clusterId) {
+  if (before?.actual_node_count !== 0 || !Array.isArray(before.nodes) || before.nodes.length !== 0) {
+    throw new Error("The staging preview pool must have zero actual nodes and an empty node inventory.");
+  }
+  if (
+    !knownTerraformId(clusterId) ||
+    !knownTerraformId(before.size) ||
+    before.size === after?.size ||
+    after?.size !== "s-8vcpu-16gb" ||
+    !isObject(unknown)
+  ) {
+    throw new Error("Expected a staging preview pool size change to the reviewed 16 GB target on a known cluster.");
+  }
+
+  const fixed = {
+    cluster_id: clusterId,
+    name: "preview",
+    auto_scale: true,
+    min_nodes: 0,
+    max_nodes: 3,
+    labels: { "chase-sets.com/environment": "staging", "chase-sets.com/pool": "preview" },
+    taint: [{ key: "chase-sets.com/preview-only", value: "true", effect: "NoSchedule" }],
+  };
+  for (const key of [...Object.keys(fixed), "size", "tags", "node_count"]) {
+    if (Object.hasOwn(unknown, key) && !knownPlanValue(unknown[key])) {
+      throw new Error("The staging preview pool has unknown configuration in the saved plan.");
+    }
+  }
+  for (const pool of [before, after]) {
+    if (
+      Object.entries(fixed).some(([key, value]) => !isDeepStrictEqual(pool[key], value)) ||
+      (pool.node_count ?? 0) !== 0 ||
+      !Array.isArray(pool.tags) ||
+      !pool.tags.every((tag) => typeof tag === "string")
+    ) {
+      throw new Error("The staging preview pool must preserve its identity, isolation and 0-3 autoscaling bounds.");
+    }
+  }
+  if (!isDeepStrictEqual([...before.tags].sort(), [...after.tags].sort())) {
+    throw new Error("The staging preview pool must preserve its tags.");
+  }
+}
+
+// Terraform's human diff can omit computed drift. Report only schema names,
+// never identifiers, labels, tag contents, arbitrary keys or provider values.
+const clusterFields = new Set([
+  "id",
+  "name",
+  "region",
+  "version",
+  "status",
+  "created_at",
+  "updated_at",
+  "urn",
+  "endpoint",
+  "ipv4_address",
+  "vpc_uuid",
+  "worker_subnet_uuid",
+  "cluster_subnet",
+  "service_subnet",
+  "auto_upgrade",
+  "surge_upgrade",
+  "ha",
+  "registry_integration",
+  "destroy_all_associated_resources",
+  "tags",
+  "maintenance_policy",
+  "kubeconfig_expire_seconds",
+  "control_plane_firewall",
+  "routing_agent",
+  "cluster_autoscaler_configuration",
+  "sso",
+  "coredns_autoscaler",
+  "amd_gpu_device_plugin",
+  "amd_gpu_device_metrics_exporter_plugin",
+  "nvidia_gpu_device_plugin",
+  "rdma_shared_device_plugin",
+  "node_pool",
+]);
+const poolFields = new Set([
+  "id",
+  "name",
+  "size",
+  "auto_scale",
+  "node_count",
+  "actual_node_count",
+  "min_nodes",
+  "max_nodes",
+  "tags",
+  "labels",
+  "taint",
+  "nodes",
+]);
+const nodeFields = new Set(["id", "name", "droplet_id", "status", "created_at", "updated_at"]);
+
+function clusterDriftFields(before, after) {
+  const changed = new Set();
+  function compare(left, right, fields, prefix) {
+    for (const key of new Set([...Object.keys(left), ...Object.keys(right)])) {
+      const a = left[key];
+      const b = right[key];
+      if (Object.hasOwn(left, key) === Object.hasOwn(right, key) && isDeepStrictEqual(a, b)) continue;
+      const label = prefix + (fields.has(key) ? key : "unrecognized");
+      const children = label === "node_pool" ? poolFields : label === "node_pool.nodes" ? nodeFields : null;
+      if (
+        children &&
+        Array.isArray(a) &&
+        Array.isArray(b) &&
+        a.length === b.length &&
+        a.every(isObject) &&
+        b.every(isObject)
+      ) {
+        a.forEach((item, index) => compare(item, b[index], children, label + "."));
+      } else {
+        changed.add(label);
+      }
+    }
+  }
+  compare(before, after, clusterFields, "");
+  return [...changed].sort().join(", ") || "unrecognized";
+}
+
+// DOKS refreshes the computed kube_config during plan. The sensitive root
+// output must reflect exactly that refresh, never a planned cluster change.
+function assertKubeconfigRefresh(plan, drift, output) {
+  const refuse = (reason) => {
+    throw new Error(`Preview-pool-only plan refused cluster refresh: ${reason}.`);
+  };
+  const clusters = plan.resource_changes.filter((resource) => resource.address === DOKS_CLUSTER_ADDRESS);
+  const [cluster] = clusters;
+  const { before, after } = drift.change;
+  if (clusters.length !== 1 || cluster.mode !== "managed" || !isDeepStrictEqual(cluster.change.actions, ["no-op"])) {
+    refuse("cluster action");
+  }
+  if (
+    !isObject(before) ||
+    !isObject(after) ||
+    after.id !== plan.planned_values.outputs.cluster_id?.value ||
+    after.name !== plan.planned_values.outputs.cluster_name.value
+  ) {
+    refuse("cluster identity");
+  }
+  if (!isDeepStrictEqual(cluster.change.before, after) || !isDeepStrictEqual(cluster.change.after, after)) {
+    refuse("no-op snapshot");
+  }
+  const { kube_config: prior, updated_at: priorUpdatedAt, ...oldCluster } = before;
+  const { kube_config: current, updated_at: currentUpdatedAt, ...newCluster } = after;
+  if (!isDeepStrictEqual(oldCluster, newCluster)) {
+    refuse(`other cluster fields (${clusterDriftFields(oldCluster, newCluster)})`);
+  }
+  if (
+    !isDeepStrictEqual(output?.actions, ["update"]) ||
+    output.before_sensitive !== true ||
+    output.after_sensitive !== true ||
+    output.after_unknown !== false ||
+    output.before === output.after
+  ) {
+    refuse("output metadata");
+  }
+  if (
+    ![prior, current].every(
+      (config) =>
+        Array.isArray(config) &&
+        config.length === 1 &&
+        typeof config[0]?.raw_config === "string" &&
+        config[0].raw_config.length > 0,
+    )
+  )
+    refuse("configuration shape");
+  if (prior[0].raw_config !== output.before) refuse("prior output");
+  if (current[0].raw_config !== output.after) refuse("current output");
+}
+
 export function assertStagingPreviewPoolOnly(plan) {
   if (
     plan?.variables?.environment?.value !== "staging" ||
@@ -468,31 +648,25 @@ export function assertStagingPreviewPoolOnly(plan) {
   if (!replacement) {
     throw new Error("Expected exactly one replacement of the staging preview pool.");
   }
+  const plannedOutputs = plan.planned_values?.outputs;
+  if (plannedOutputs?.cluster_name?.value !== "chase-sets-staging-doks") {
+    throw new Error("The preview pool repair requires the staging cluster name in the saved plan.");
+  }
+  assertIdlePreviewResize(replacement, plannedOutputs.cluster_id?.value);
 
   const outputs = plan.output_changes === undefined ? {} : plan.output_changes;
   if (!outputs || typeof outputs !== "object" || Array.isArray(outputs)) {
     throw new Error("Preview-pool-only plan contains unreadable output changes.");
   }
-  for (const [name, change] of Object.entries(outputs)) {
-    const actions = change?.actions;
-    if (
-      !Array.isArray(actions) ||
-      actions.length !== 1 ||
-      (actions[0] !== "no-op" && !(name === "preview_node_pool" && actions[0] === "update"))
-    ) {
-      throw new Error("Preview-pool-only plan would also change an unrelated output.");
-    }
-  }
-
   const drift = plan.resource_drift === undefined ? [] : plan.resource_drift;
   if (!Array.isArray(drift)) {
     throw new Error("Preview-pool-only plan contains unreadable resource drift.");
   }
+  let refreshed = false;
   for (const resource of drift) {
     const actions = resource?.change?.actions;
     if (
-      resource?.address !== STAGING_PREVIEW_POOL_ADDRESS ||
-      resource.mode !== "managed" ||
+      resource?.mode !== "managed" ||
       resource.previous_address !== undefined ||
       resource.deposed !== undefined ||
       resource.change?.importing !== undefined ||
@@ -502,6 +676,18 @@ export function assertStagingPreviewPoolOnly(plan) {
     ) {
       throw new Error("Preview-pool-only plan would also record unrelated resource drift.");
     }
+    if (resource.address === STAGING_PREVIEW_POOL_ADDRESS) continue;
+    if (refreshed || resource.address !== DOKS_CLUSTER_ADDRESS) {
+      throw new Error("Preview-pool-only plan would also record unrelated resource drift.");
+    }
+    assertKubeconfigRefresh(plan, resource, outputs.kubeconfig);
+    refreshed = true;
+  }
+  for (const [name, change] of Object.entries(outputs)) {
+    if (isDeepStrictEqual(change?.actions, ["no-op"])) continue;
+    if (name === "preview_node_pool" && isDeepStrictEqual(change?.actions, ["update"])) continue;
+    if (name === "kubeconfig" && refreshed) continue;
+    throw new Error("Preview-pool-only plan would also change an unrelated output.");
   }
 }
 

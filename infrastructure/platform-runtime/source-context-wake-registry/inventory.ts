@@ -29,6 +29,7 @@ export const inventoryWakeRegistryEntry = registryEntry({
     "inventory:inventory-reservation-projection",
     "inventory:inventory-recovered-item-projection",
     "inventory:inventory-restock-decision-projection",
+    "inventory:inventory-turnaround-projection",
     "inventory:inventory-storage-location-projection",
     "notifications:notifications-source-facts-outbox-projection",
     "marketplace:marketplace-inventory-supply-projection",

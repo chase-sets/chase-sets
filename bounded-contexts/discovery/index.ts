@@ -18,14 +18,13 @@ import contextManifest from "./context.json" with { type: "json" };
 import { discoveryRetentionSweeps } from "./support/runtime-support/retention-policy";
 import type { DiscoveryServices } from "./support/runtime-support/services";
 import { buildDiscoveryApi } from "./api";
-import { buildDiscoveryCategoryProjectionHandlers } from "./features/categories/read-model/projection";
 import { buildDiscoveryItemDetailProjectionHandlers } from "./features/item-detail/read-model/projection";
 import { buildProductAlertNotificationProjectionHandlers } from "./features/product-alerts/integrations/notifications/notification-projector";
 import { buildProductAlertPageProjectionHandlers } from "./features/product-alerts/read-model/projection";
 import { buildGoogleShoppingFeedRowProjectionHandlers } from "./features/google-shopping-operations/api/projection";
 import { buildDiscoveryMarketProjectionHandlers } from "./support/market-support/projection";
+import { buildDiscoveryListingPhotoProjectionHandlers } from "./support/market-support/listing-photo-invalidation";
 import { buildDiscoveryBuyerOfferStandingHandlers } from "./support/market-support/offer-standing";
-import { buildDiscoverySearchItemProjectionHandlers } from "./features/search/read-model/projection";
 import { buildDiscoverySavedListPickerProjectionHandlers } from "./features/saved-list-addition/integrations/collections/projection";
 import { createDiscoveryServices, type DiscoveryHostPorts } from "./support/runtime-support/services";
 import { discoverySchemaMigrations, discoverySchemaSql } from "./support/runtime-support/schema";
@@ -71,8 +70,9 @@ const baseModule = defineBoundedContextModule<DiscoveryServices, PgTransactional
         "discovery.discovery-product-alert-page-projection": () => buildProductAlertPageProjectionHandlers(services.db),
         "collections.discovery-saved-list-picker-projection": () =>
           buildDiscoverySavedListPickerProjectionHandlers(services.db),
-        "catalog.discovery-category-projection": () => buildDiscoveryCategoryProjectionHandlers(services.db),
-        "catalog.discovery-search-item-projection": () => buildDiscoverySearchItemProjectionHandlers(services.db),
+        // Applied only by the native Discovery host (nativeHost in context.json).
+        "catalog.discovery-category-projection": () => ({}),
+        "catalog.discovery-search-item-projection": () => ({}),
         "catalog.discovery-item-detail-projection": () => buildDiscoveryItemDetailProjectionHandlers(services.db),
         "catalog.discovery-google-shopping-feed-row-projection": () =>
           buildGoogleShoppingFeedRowProjectionHandlers(services.db),
@@ -81,6 +81,8 @@ const baseModule = defineBoundedContextModule<DiscoveryServices, PgTransactional
         "inventory.discovery-market-projection": () => marketProjectionHandlers,
         "checkout.discovery-market-projection": () => marketProjectionHandlers,
         "marketplace.discovery-market-projection": () => marketProjectionHandlers,
+        "marketplace.discovery-listing-photo-projection": () =>
+          buildDiscoveryListingPhotoProjectionHandlers(services.db),
         "marketplace.discovery.offer-standing-projection": () => buildDiscoveryBuyerOfferStandingHandlers(services.db),
         "ordering.discovery-market-projection": () => marketProjectionHandlers,
         "marketplace.discovery-product-alert-notification-projection": (subscription) =>
@@ -96,6 +98,8 @@ const baseModule = defineBoundedContextModule<DiscoveryServices, PgTransactional
 
 function buildDiscoveryProjectionGroups(services: DiscoveryServices): readonly BcProjectionGroup[] {
   return (baseModule.projectionGroups ?? []).map((group) =>
+    // A native-host group refuses a TypeScript reset; this one serves only harnesses that stand in
+    // for the host with the reference runner (features/search/tests/native-host-reference-test-support).
     group.projectionName === "discovery-search-item-projection"
       ? {
           ...group,

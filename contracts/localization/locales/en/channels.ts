@@ -248,6 +248,27 @@ export const channelsEnglishTranslations = {
   "channels.manualSync.title": "Manual TCGplayer sync",
   "channels.manualSync.description":
     "Download the exact Staged batch, upload it in TCGplayer, then ingest the resulting export for verification.",
+  "channels.manualSync.staged.title": "Staged: changes were proven and are moving to Live",
+  "channels.manualSync.staged.description":
+    "Your connector proved these changes in TCGplayer Staged. It will move them to Live automatically when the next check is ready.",
+  "channels.manualSync.movingLive.title": "Moving to Live: your Staged changes were proven",
+  "channels.manualSync.movingLive.description":
+    "The connector is checking Live now. Chase Sets will not send this batch again.",
+  "channels.manualSync.held.title": "Held: automatic inventory sync is waiting",
+  "channels.manualSync.held.signedOut.title": "Held: TCGplayer needs you to sign in",
+  "channels.manualSync.held.signedOut.action": "Open TCGplayer",
+  "channels.manualSync.held.session.title": "Held: reconnect the TCGplayer connector",
+  "channels.manualSync.held.session.action": "Reconnect connector",
+  "channels.manualSync.held.basisChanged.title": "Held: your Staged inventory changed",
+  "channels.manualSync.held.tooManyListings.title": "Held: inventory is over the safe limit",
+  "channels.manualSync.held.tooManyListings.action": "Review listings",
+  "channels.manualSync.needsReview.title": "Needs review: Chase Sets will not resend this change",
+  "channels.manualSync.needsReview.description":
+    "The last Staged result could not be confirmed. Check TCGplayer Staged before taking another action.",
+  "channels.manualSync.needsReview.action": "Review Staged inventory",
+  "channels.manualSync.staged.details": "Why is this waiting?",
+  "channels.manualSync.staged.limit":
+    "A Staged read checks at most 512 listings or a 1 MB inventory export. Larger inventories stay held rather than being partially applied.",
   "channels.manualSync.error.title": "Manual TCGplayer sync is unavailable",
   "channels.manualSync.error.description": "We could not load this connection's manual sync. Try again in a moment.",
   "channels.manualSync.coverage.dark": "Inbound sales visibility is dark",

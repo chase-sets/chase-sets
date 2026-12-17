@@ -12,22 +12,20 @@ import {
   acquireDevSystemHeavySlot,
   assertSandboxPostgresSettings,
   applyDevTargetEnvOverrides,
-  browserE2eProductionBuilds,
   browserE2eCortenAdminTarget,
   browserE2eCortenMarketplaceTarget,
   browserE2eCortenPublicTarget,
-  browserE2eProductionTarget,
   buildPlatformBootstrapEnvironment,
   buildPlatformChildEnvironment,
   buildRepresentativeSnapshotCommandEnvironment,
   createBrowserE2eProductionIngressDefinitions,
+  createAdminWebDevProcessDefinition,
   createMarketplaceDevProcessDefinition,
   createPublicWebDevProcessDefinition,
   isBrowserE2eTarget,
   readSandboxPostgresCa,
   readSandboxPostgresSettings,
   devDiscoveryHostWorkerEnv,
-  typescriptDevDiscoveryHostWorkerEnv,
   resolveDevDiscoveryHost,
 } from "./dev-system-config.mjs";
 import { readEnvFile } from "./lib/env.mjs";
@@ -230,30 +228,17 @@ const processes = [
     },
     port: sandbox.ports.platformWorker,
   },
-  {
-    name: "admin-web",
-    workspace: "@chase-sets/app-admin-web",
-    env: {
-      ...sandboxEnv,
-      PLATFORM_API_URL: sandbox.urls.platformApi,
-      VITE_PLATFORM_API_URL: sandbox.urls.platformApi,
-      PORT: String(sandbox.ports.adminWeb),
-    },
-    port: sandbox.ports.adminWeb,
-  },
+  createAdminWebDevProcessDefinition(sandbox, sandboxEnv),
   createMarketplaceDevProcessDefinition(sandbox, sandboxEnv),
   createPublicWebDevProcessDefinition(sandbox, sandboxEnv),
 ];
 
-// The marketplace and public-web definitions have no workspace of their own; only the Corten marketplace and
-// public targets run them.
+// The admin, marketplace and public definitions have no workspace of their own; only the Corten admin,
+// marketplace and public targets run them.
 const devTargets = {
-  all: processes.filter(({ name }) => !["marketplace", "public-web"].includes(name)).map(({ name }) => name),
+  all: ["platform-api", "platform-worker"],
   "platform-api": ["platform-api"],
   "platform-worker": ["platform-worker"],
-  "admin-web": ["platform-api", "platform-worker", "admin-web"],
-  "browser-e2e": ["platform-api", "platform-worker", "admin-web"],
-  [browserE2eProductionTarget]: ["platform-api", "platform-worker", "admin-web"],
   [browserE2eCortenMarketplaceTarget]: ["platform-api", "platform-worker", "marketplace"],
   [browserE2eCortenAdminTarget]: ["platform-api", "platform-worker", "admin-web"],
   [browserE2eCortenPublicTarget]: ["platform-api", "platform-worker", "public-web"],
@@ -572,10 +557,12 @@ function writeSandboxPostgresCa() {
 }
 
 async function runDev(targetName = "all") {
-  const discoveryHost = resolveDevDiscoveryHost();
+  // Only a target that starts the worker needs the host; check before bootstrap so a missing build fails fast.
+  const startsWorker = resolveProcessesForTarget(targetName).some(({ name }) => name === "platform-worker");
+  const discoveryHost = startsWorker ? resolveDevDiscoveryHost() : undefined;
   if (discoveryHost && !existsSync(discoveryHost.binary)) {
     throw new Error(
-      `The native Discovery host is not built at ${discoveryHost.binary}. Build it with cargo build --features discovery-projections --bin discovery-projections in deployables/platform-worker/native.`,
+      `The native Discovery host is not built at ${discoveryHost.binary}. Build it with cargo build --features discovery-projections --bin discovery-projections in deployables/platform-worker/native, or name another build with WORKER_DISCOVERY_HOST_BINARY.`,
     );
   }
   const lifecycleRecorder = isBrowserE2eTarget(targetName)
@@ -593,36 +580,16 @@ async function runDev(targetName = "all") {
   const selectedProcesses = applyDevTargetEnvOverrides(targetName, resolveProcessesForTarget(targetName));
   const worker = selectedProcesses.find(({ name }) => name === "platform-worker");
   if (worker) {
+    if (!discoveryHost) throw new Error("The platform worker started without the native Discovery host it requires.");
     // In place, so later env refreshes on these same definitions keep it.
     worker.env = {
       ...worker.env,
-      ...(discoveryHost
-        ? devDiscoveryHostWorkerEnv({ binary: discoveryHost.binary, ca: writeSandboxPostgresCa(), sandbox })
-        : typescriptDevDiscoveryHostWorkerEnv),
+      ...devDiscoveryHostWorkerEnv({ binary: discoveryHost.binary, ca: writeSandboxPostgresCa(), sandbox }),
     };
-    if (discoveryHost)
-      prefixedConsole("dev", "platform-worker runs the native Discovery category and search projections.");
+    prefixedConsole("dev", "platform-worker runs the native Discovery category and search projections.");
   }
 
-  if (targetName === browserE2eProductionTarget) {
-    for (const build of browserE2eProductionBuilds) {
-      const processDefinition = selectedProcesses.find((definition) => definition.name === build.name);
-      prefixedConsole("build", `Building production ${build.name} artifact...`);
-      const invocation = buildPackageManagerInvocation(["--filter", build.workspace, "run", "build"]);
-      await runCommand(invocation.command, invocation.args, {
-        env: buildPlatformChildEnvironment(process.env, processDefinition?.env ?? {}),
-        inheritEnv: false,
-        prefix: build.name,
-      });
-    }
-  }
-
-  if (
-    targetName === browserE2eProductionTarget ||
-    targetName === browserE2eCortenMarketplaceTarget ||
-    targetName === browserE2eCortenAdminTarget ||
-    targetName === browserE2eCortenPublicTarget
-  ) {
+  if (isBrowserE2eTarget(targetName)) {
     selectedProcesses.push(
       ...createBrowserE2eProductionIngressDefinitions(selectedProcesses, {
         apiUrl: sandbox.urls.platformApi,

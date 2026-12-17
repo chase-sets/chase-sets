@@ -18,6 +18,7 @@ describe("manual-sync-panel-state-action-matrix", () => {
     "superseded",
     "stale-basis",
     "abandoned",
+    "staged-applied",
   ] as const satisfies readonly ChannelSyncRunState[];
 
   it("exposes only the registered manual actions in every run state", () => {
@@ -26,12 +27,14 @@ describe("manual-sync-panel-state-action-matrix", () => {
       composed: ["download"],
       claimed: ["record-upload-attempt", "record-validation-cancellation", "release"],
       "awaiting-verification": ["ingest-staged", "verify"],
+      "awaiting-live-verification": [],
       applied: noRun,
       "validation-rejected": noRun,
       "application-unknown": noRun,
       superseded: noRun,
       "stale-basis": noRun,
       abandoned: noRun,
+      "staged-applied": noRun,
     };
     for (const [state, actions] of Object.entries(expected)) {
       expect(resolveManualSyncActions(run(state as ChannelSyncRunState))).toEqual(actions);
@@ -192,11 +195,14 @@ function run(state: ChannelSyncRunState): ChannelSyncRun {
     state,
     basisSnapshotId: "snapshot-basis",
     basisSnapshotGeneration: 1,
+    basisKind: "snapshot",
+    basisDigest: null,
     verificationSnapshotId: null,
     verificationSnapshotGeneration: null,
     uploadAttemptedAt: null,
     uploadFileName: null,
     importSummary: null,
+    stagedReadback: null,
     createdAt: "2026-09-10T12:00:00Z",
     updatedAt: "2026-09-10T12:00:00Z",
     membershipCompleteness: { kind: "complete", total: 0 },

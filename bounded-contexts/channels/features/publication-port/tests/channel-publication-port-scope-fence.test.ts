@@ -90,7 +90,6 @@ describe("channel-publication-port-scope-fence", () => {
       "./context",
       "./server",
       "./test-support",
-      "./routes/*",
       "./seed-support/*",
     ]);
     expect(packageJson.exports).toEqual({
@@ -100,7 +99,6 @@ describe("channel-publication-port-scope-fence", () => {
       "./server": "./server.ts",
       "./test-support": "./features/connector-feed/tests/settlement-test-support.ts",
       "./seed-support/*": "./support/seed-support/*.ts",
-      "./routes/*": "./routes/*.tsx",
     });
 
     const contracts = readFileSync(path.join(sliceRoot, "domain/contracts.ts"), "utf8");

@@ -1,0 +1,87 @@
+# Discovery item-detail projection runner
+
+The opt-in `native-postgres` feature runs one leased pass of
+`discovery-item-detail-projection` (source Catalog, target Discovery,
+subscription version 3, revision 1, checkpoint
+`discovery-item-detail-projection:catalog:v3`) and its leased reset-and-replay
+recovery. Its settings are checked against the Discovery worker-graph contract
+and the group in `context.json`. This crate has no worker selection, grant,
+readiness, wake or serving change.
+
+The shared runner owns the sessions, lease, transaction, application ledger,
+cascade cursors and quarantine. `plan.rs` decodes each fact into the
+incumbent handler's statements, in order, with the text the projection helpers
+build and the values node-postgres would send. `postgres.rs` reads the old
+slug before a revision and remembers the redirect after it, then refreshes
+the pages: one item directly, or a blueprint, category, field, reference
+record or dimension through one bounded cascade site that refreshes at most
+500 items per pass in UTF-16 id order and resumes from the saved cursor.
+`page.rs` mirrors `refreshDiscoveryItemDetailPageChunk` in 200-item chunks,
+including the reference graph (four relationships deep) and the product
+schema, whose allowed options sort by display order and then by an en-US
+collator.
+
+The three subscribed category lifecycle facts have no incumbent handler. The
+incumbent reads past them without a claim, deferral or retry, and so does the
+shared runner for this group's `UNHANDLED` types.
+
+## Differences from the incumbent
+
+- A wrong stream for a stream-keyed fact quarantines the stream on both sides.
+- Every other refusal stalls the group without writing. For some shapes the
+  incumbent applies the fact on handback (a numeric `optionIds` member, a
+  number where a string id is bound); for others it throws and quarantines
+  the stream (a non-string `subtitle`, a non-array `lines` or `optionIds`, a
+  null product-contents line).
+- Some refusals come from stored state, not the fact: a null field-value
+  entry, a field-value `fieldId` that is an array or object, and a blueprint
+  dimension rule with a non-string `dimensionId`, clause or option id. Each
+  stalls every later refresh of the items that hold it, including cascades
+  over them, until the state is repaired. The incumbent renders most of them;
+  a null field-value entry or a null `appliesWhen` clause throws there and
+  quarantines the stream instead.
+- A number where the incumbent binds text keeps its JavaScript text. An
+  object bound to a text column is serialized in stored key order, while
+  `JSON.stringify` puts integer-like keys first; this only affects an object
+  where a string id is expected. jsonb columns normalize key order.
+- With no cascade budget left, the native site saves a pending cursor row
+  where the incumbent only marks the pass exhausted. Both resume the same
+  work on the next pass.
+
+## Evidence boundary
+
+Unit tests check the settings against the contract and group, the plan for
+every handler, its refusals and the binds. They do not establish database
+parity. The opt-in
+[`item-detail-native-runner-parity.db.test.ts`](../item-detail-native-runner-parity.db.test.ts)
+runs the native runner against the real TypeScript subscription and compares
+every owned table, the redirects, the ledger, the cascade cursors and
+quarantine. It covers every handler with localized, tied and numeric
+options, a reference graph with odd edges, field values with absent, null,
+numeric and boolean ids, an empty blueprint id, resolved product contents
+and fan-out revisions; handback in both directions; lost-marker recovery
+over deleted rows; a numeric `optionIds` stall with its handback; a
+non-object payload that stops both reads until repaired; rejections that
+quarantine on both sides with operator retries, including an unhandled fact
+on a quarantined stream; a 501-item category cascade; and an incumbent
+finishing a native cascade cursor on the native target.
+
+Use only a fresh disposable PG18 cluster. Set `DISCOVERY_DETAIL_RUNNER_URL`
+to a literal 127.0.0.1 nondefault port, with database and disposable
+superuser owner both `detail_runner_parity` and an independent 64-hex
+password. Set the database comment externally to `detail-runner-parity:`
+followed by the fresh 64-hex `DISCOVERY_DETAIL_RUNNER_MARKER`. Set
+`DISCOVERY_DETAIL_RUNNER_BINARY` to the absolute path of the
+`item_detail_runner_parity` example built with `native-postgres`. Destroy the
+cluster afterward. This does not prove managed authority or live cutover.
+
+## Before cutover
+
+- Census stored Catalog facts and the item-detail mirrors for every refused
+  shape above, including the stored-state refusals, which recur on refresh.
+- The option sort assumes the worker's `localeCompare` resolves to en-US
+  (V8 maps `C` and `en_US_POSIX` to it) and that the pinned ICU4X collation
+  data matches the worker's Node ICU. Confirm both for the deployed images.
+- A timestamp without an offset is read in the session time zone on both
+  sides. Stored facts carry `Z`; confirm the native host's roles and the
+  incumbent's resolve the same `TimeZone` in the target database.

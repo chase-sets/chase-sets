@@ -19,6 +19,10 @@ const MANIFEST_LIFE: Duration = Duration::from_secs(3600);
 /// How long a browser keeps the favicon (`public, max-age=86400`).
 const FAVICON_LIFE: Duration = Duration::from_secs(86_400);
 
+/// Literal counterparts of the exported canvas colors for browser metadata.
+pub const LIGHT_BACKGROUND: &str = "#f7f5f1";
+pub const DARK_BACKGROUND: &str = "#0e0c15";
+
 /// The manifest's fields (public-web's `buildPublicManifest`).
 pub fn manifest(t: HomeMsg) -> serde_json::Value {
     json!({
@@ -31,7 +35,7 @@ pub fn manifest(t: HomeMsg) -> serde_json::Value {
         "orientation": "any",
         "categories": ["shopping", "productivity"],
         "theme_color": "#4845c6",
-        "background_color": "#f7f5f1",
+        "background_color": LIGHT_BACKGROUND,
         "icons": [],
     })
 }

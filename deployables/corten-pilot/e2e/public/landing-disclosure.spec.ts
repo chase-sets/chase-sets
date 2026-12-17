@@ -358,10 +358,9 @@ for (const variant of ["seller_first_v1", "seller_first_v2"] as const) {
 // First-screen signup fit (#8504), measured under #8503's contract: light
 // scheme, scroll 0, after `document.fonts.ready`, with the counter shown. The
 // count and promo responses are stubbed in the browser so the counter and the
-// promo bar above the nav always render, as they do in production. Two linked
-// messages give the bar its link button and carousel controls, so the space
-// above the hero is no smaller than production's. Every target must be present
-// and visible, never conditionally skipped.
+// promo bar both render. Corten places announcements after the invitation,
+// keeping the waitlist in front of rotating offers. Every target must be
+// present and visible, never conditionally skipped.
 const firstScreenDisplayCount = 125;
 const firstScreenPromoMessages = {
   items: [1, 2].map((index) => ({
@@ -408,6 +407,37 @@ for (const variant of ["seller_first_v1", "seller_first_v2"] as const) {
       });
       expect(await page.evaluate(() => window.scrollY)).toBe(0);
 
+      if (onCortenPublic) {
+        // Both states keep the invitation primary, even before the catalog is populated.
+        const access = page.locator('nav [data-cta="nav"]');
+        await expect(access).toBeInViewport({ ratio: 1 });
+        const checklist = page.getByRole("group", { name: "Explore three sets" });
+        if (await checklist.count()) {
+          const print = checklist.getByRole("radio", { name: /166\/165/i });
+          await expect(print).toBeInViewport({ ratio: 1 });
+          await expect(print).toBeChecked();
+          await print.press("ArrowRight");
+          const ariel = checklist.getByRole("radio", { name: /137\/204/i });
+          await expect(ariel).toBeChecked();
+          await expect(ariel).toBeFocused();
+          await checklist.evaluate((frame) => frame.scrollTo({ top: frame.clientHeight / 2, behavior: "instant" }));
+          expect(await checklist.evaluate((frame) => frame.scrollTop)).toBe(0);
+          await expect(checklist.getByText("Ariel - Whoseit Collector")).toBeVisible();
+          await expect(checklist.getByText("Ariel - Whoseit Collector")).toBeInViewport({ ratio: 1 });
+          await expect(checklist.locator("img:visible")).toHaveAttribute("src", /\/home\/ariel-137\.webp$/);
+        } else {
+          const link = page.locator("[data-catalog-prints] a").first();
+          await expect(link).toBeInViewport();
+          await expect(link).toHaveAttribute("href", /\/items\/.+/);
+          await expect(link.locator("img")).toHaveCSS("object-fit", "contain");
+        }
+        await expect(page.getByRole("link", { name: "Search the marketplace" })).toHaveAttribute("href", /\/search$/);
+        await expect(page.getByRole("link", { name: "Seller access" })).toHaveAttribute("href", /\/account\/sales$/);
+        await page.screenshot({ path: testInfo.outputPath("first-screen.png") });
+        await access.click();
+        await expect(page).toHaveURL(/#waitlist-form$/);
+        await expect(panel.locator('input[name="email"]')).toBeInViewport({ ratio: 1 });
+      }
       const email = panel.locator('input[name="email"]');
       const submit = panel.locator('button[type="submit"]');
       await expect(email).toHaveCount(1);
@@ -421,7 +451,7 @@ for (const variant of ["seller_first_v1", "seller_first_v2"] as const) {
       const innerHeight = await page.evaluate(() => window.innerHeight);
       const navBottom = await page.locator("nav").evaluate((nav) => nav.getBoundingClientRect().bottom);
       testInfo.annotations.push({
-        type: "first-screen",
+        type: onCortenPublic ? "waitlist-jump" : "first-screen",
         description: JSON.stringify({
           innerHeight,
           navBottom,
@@ -430,14 +460,12 @@ for (const variant of ["seller_first_v1", "seller_first_v2"] as const) {
           submitBottom: submitBox!.y + submitBox!.height,
         }),
       });
-      await page.screenshot({ path: testInfo.outputPath("first-screen.png") });
+      await page.screenshot({ path: testInfo.outputPath(onCortenPublic ? "waitlist-jump.png" : "first-screen.png") });
 
       expect(emailBox!.y).toBeGreaterThanOrEqual(0);
-      expect(emailBox!.y + emailBox!.height, "email input bottom within the first screen").toBeLessThanOrEqual(
-        innerHeight,
-      );
+      expect(emailBox!.y + emailBox!.height, "email input bottom within the viewport").toBeLessThanOrEqual(innerHeight);
       if (viewport.submitInFirstScreen) {
-        expect(submitBox!.y + submitBox!.height, "submit button bottom within the first screen").toBeLessThanOrEqual(
+        expect(submitBox!.y + submitBox!.height, "submit button bottom within the viewport").toBeLessThanOrEqual(
           innerHeight,
         );
       }

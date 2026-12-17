@@ -219,6 +219,7 @@ function panel(state: ChannelSyncRunState | null): ManualSyncPanel {
     composedListingCount: value ? 1 : 0,
     attentionReason: state === "application-unknown" ? "unknown" : state === "composed" ? "ready" : null,
     verificationCandidate: null,
+    stagedStatus: null,
   };
 }
 
@@ -260,11 +261,14 @@ function run(state: ChannelSyncRunState): ChannelSyncRun {
     state,
     basisSnapshotId: "snapshot-basis",
     basisSnapshotGeneration: 1,
+    basisKind: "snapshot",
+    basisDigest: null,
     verificationSnapshotId: null,
     verificationSnapshotGeneration: null,
     uploadAttemptedAt: null,
     uploadFileName: null,
     importSummary: null,
+    stagedReadback: null,
     createdAt: "2026-09-10T12:00:00Z",
     updatedAt: "2026-09-10T12:00:00Z",
     membershipCompleteness: { kind: "complete", total: 1 },

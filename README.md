@@ -86,7 +86,6 @@ Each context has its own `README.md` and `GLOSSARY.md` where useful. Treat those
 
 Deployables are thin composition roots. Business behavior should not live in deployables. Every package-backed directory under `deployables/` is listed, including operational services and test harnesses; omissions are intentional only for directories without `package.json`.
 
-- `deployables/admin-web` (`@chase-sets/app-admin-web`): package scripts `build`, `dev`, `start`, `test`, `typecheck`.
 - `deployables/agent-apps` (`@chase-sets/app-agent-apps`): package scripts `build`, `test`, `test:chromium`, `typecheck`.
 - `deployables/marketplace-seed-testing` (`@chase-sets/marketplace-seed-testing`): package scripts `test:db`, `test:db:1`, `test:db:2`, `test:db:3`, `test:db:4`, `typecheck`.
 - `deployables/platform-api` (`@chase-sets/app-platform-api`): package scripts `admin-qa-actor-fixtures`, `admin-qa-actor-fixtures:production`, `bootstrap`, `bootstrap:production`, `build`, `dev`, `representative-commerce-state`, `representative-commerce-state:production`, `start`, `start:production`, `test`, `test:db`, `test:db:1`, `test:db:2`, `test:db:3`, `test:db:4`, `test:fast`, `test:unit`, `test:watch`, `typecheck`.
@@ -113,6 +112,7 @@ without the sandbox env:
 - Node.js 24 LTS.
 - pnpm 11.0.9. Run `npm install -g pnpm@11.0.9` if it is not already available.
 - Docker with Docker Compose.
+- A Rust toolchain (`rustup`), for the Corten apps and the platform worker's native Discovery host.
 - Optional: Stripe CLI for webhook-driven payment smoke tests.
 
 CI, Docker, and remote preview sessions run on Node 24 LTS and use `pnpm install --frozen-lockfile`, so local development should do the same when starting from a fresh checkout. The project folder keeps the main checkout in `main/` and feature worktrees beside it; all checkouts on the same drive share pnpm's per-drive content-addressed store automatically. Set `CHASE_SETS_PNPM_STORE_DIR` to relocate the store.
@@ -122,13 +122,16 @@ CI, Docker, and remote preview sessions run on Node 24 LTS and use `pnpm install
 ```bash
 pnpm run setup:worktree
 pnpm run dev:bootstrap
+(cd deployables/platform-worker/native && cargo build --features discovery-projections --bin discovery-projections)
 pnpm run dev
 ```
 
 `pnpm run dev` creates or refreshes the current worktree sandbox, starts its
 Docker-scoped Postgres, provisions the platform control database and
 per-context databases, bootstraps platform services, and runs the full local
-system.
+system. Its platform worker runs the native Discovery host built above, as every
+deployed environment does; the TypeScript category and search projections are
+retired.
 
 Inspect the active sandbox:
 
@@ -139,7 +142,8 @@ pnpm run sandbox:doctor
 Focused dev targets are available when you only need part of the system:
 
 ```bash
-pnpm run dev:admin-web
+pnpm run dev:platform-api
+pnpm run dev:browser-e2e # platform-api plus the Corten admin (build corten-pilot-admin and the host first)
 ```
 
 Useful local lifecycle commands:

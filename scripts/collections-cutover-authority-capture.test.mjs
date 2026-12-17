@@ -1770,6 +1770,27 @@ describe("holder-census", () => {
     expect(sessionItem(fields, POOLER_PID)).toMatchObject({ classification: "pooler" });
   });
 
+  it("treats a step that branches between direct and pooled exports as a pooled holder", async () => {
+    const state = world();
+    const branching = [
+      "      - run: |",
+      '          if [ "$PROFILE" = "landing" ]; then',
+      '            node ./scripts/platform-kubernetes-secret.mjs --export-database-urls "$state_path" --database-environment production --query-connection-mode direct',
+      "          else",
+      '            node ./scripts/platform-kubernetes-secret.mjs --export-database-urls "$state_path" --database-environment production --query-connection-mode pooled',
+      "          fi",
+      "",
+    ].join("\n");
+    state.workflows[DEPLOY_WORKFLOW] = state.workflows[DEPLOY_WORKFLOW].replace(
+      '      - run: node ./scripts/platform-kubernetes-secret.mjs --export-database-urls "$state_path" --database-environment production --query-connection-mode direct\n',
+      branching,
+    );
+    const production = await capture(state, {}, { target: "production" });
+    expect(holderIds(production.fields)).toContain(`workflow:${DEPLOY_WORKFLOW}#deploy-production/1`);
+    const staging = await capture(state);
+    expect(exclusionIds(staging.fields)).toContain(`workflow:${DEPLOY_WORKFLOW}#deploy-production/1 target-mismatch`);
+  });
+
   it("lists a newly found pooled holder and an unresolved-context holder instead of omitting them", async () => {
     const state = world();
     state.workflows[".github/workflows/synthetic-new.yml"] = `name: Synthetic New
@@ -2079,10 +2100,15 @@ jobs:
       expect(sessionItem(real.fields, POOLER_PID).classification).toBe("pooler");
     });
 
-    it("lists the catalog-only pooled consumers as explicit exclusions", () => {
+    it("lists the catalog-only and production-only pooled consumers as explicit exclusions", () => {
       expect(exclusionIds(real.fields).filter((id) => id.startsWith("workflow:"))).toEqual([
         expect.stringMatching(
           /^workflow:\.github\/workflows\/catalog-provider-refresh-watch\.yml#[a-z0-9-]+\/\d+ contexts-exclude-collections$/,
+        ),
+        // Production query URLs are pooled (#12534), so the production deploy holds the pooled credential for
+        // production only and a staging capture excludes it by target.
+        expect.stringMatching(
+          /^workflow:\.github\/workflows\/platform-production\.yml#deploy-production\/\d+ target-mismatch$/,
         ),
       ]);
     });

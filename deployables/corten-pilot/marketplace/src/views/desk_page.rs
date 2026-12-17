@@ -263,6 +263,7 @@ pub fn DeskPage<'a>(t: DeskMsg, screen: &'a DeskScreen) -> impl Render {
                 <a class={(Button, Secondary)} href={url::SaleShipments::default()}>{t.surfaces_shipments()}</a>
                 <a class={(Button, Secondary)} href={&payouts}>{t.surfaces_payouts()}</a>
                 <a class={(Button, Secondary)} href={url::Inventory::default()}>{t.surfaces_inventory()}</a>
+                <a class={(Button, Secondary)} href={url::Turnaround}>{t.surfaces_turnaround()}</a>
             </nav>
         </section>
     }

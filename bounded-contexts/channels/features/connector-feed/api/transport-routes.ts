@@ -183,12 +183,22 @@ function claimResponse(result: Awaited<ReturnType<ConnectorTransportServices["cl
       response.headers.set("X-Channel-History-Access", "required");
     else if ("history" in result && result.history)
       response.headers.set("X-Channel-History", JSON.stringify(result.history));
+    if ("skuReads" in result && result.skuReads === "permission")
+      response.headers.set("X-Channel-Sku-Reads-Access", "required");
+    else if ("skuReads" in result && result.skuReads)
+      response.headers.set("X-Channel-Sku-Reads", JSON.stringify(result.skuReads));
+    if ("marketEvidence" in result && result.marketEvidence === "permission")
+      response.headers.set("X-Channel-Market-Evidence-Access", "required");
+    else if ("marketEvidence" in result && result.marketEvidence)
+      response.headers.set("X-Channel-Market-Evidence", JSON.stringify(result.marketEvidence));
     if ("inventoryHold" in result && result.inventoryHold)
       response.headers.set("X-Channel-Inventory-Hold", result.inventoryHold);
     if ("providerWindow" in result && result.providerWindow)
       response.headers.set("X-Channel-Provider-Window", result.providerWindow);
     if (result.requiredLeaseMs !== undefined)
       response.headers.set("X-Channel-Required-Lease-Ms", String(result.requiredLeaseMs));
+    if ("connectionState" in result && result.connectionState)
+      response.headers.set("X-Channel-Connection-State", result.connectionState);
     return response;
   }
   // Serialize each bounded producer member once. A million-member policy must not hit a smaller whole-response/string cap.

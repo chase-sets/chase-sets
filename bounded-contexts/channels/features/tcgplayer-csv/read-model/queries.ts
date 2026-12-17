@@ -14,6 +14,9 @@ import { tcgplayerLocalRefusalReasons, tcgplayerLocalSnapshotRowCeiling } from "
 import { digestChannelSyncRunMembers } from "../domain/digest";
 import { assertBoundedText, assertClosedRecord, assertSafeInteger } from "../domain/validation";
 import { tcgplayerExternalListingId } from "../domain/composition";
+import type { ConnectorReadbackRunOperation } from "../domain/connector-readback-run";
+import { isTcgplayerStagedImportReadbackVerdict } from "../../connector-client/domain/tcgplayer-staged-import-readback-verdict";
+import { isTcgplayerLiveMoveReadbackVerdict } from "../../connector-client/domain/tcgplayer-live-move-readback-verdict";
 
 export async function readAppliedListingMembership(
   db: PgQueryable,
@@ -27,7 +30,7 @@ export async function readAppliedListingMembership(
        SELECT member.channel_listing_id,run.run_id,
          dense_rank() OVER (PARTITION BY member.channel_listing_id ORDER BY run.sequence DESC) AS rank
        FROM channel_sync_runs AS run JOIN channel_sync_run_rows AS member USING (run_id)
-       WHERE run.connection_id=$1 AND run.state='applied' AND member.member_kind<>'refused'
+       WHERE run.connection_id=$1 AND run.state='applied' AND run.basis_kind='snapshot' AND member.member_kind<>'refused'
      ) SELECT channel_listing_id,run_id FROM ranked WHERE rank=1
        ORDER BY channel_listing_id,run_id LIMIT $2`,
     [input.connectionId, input.maxRows + 1],
@@ -80,6 +83,74 @@ export async function readAppliedListingMembership(
   return result;
 }
 
+/**
+ * Locks a reservation's claimed operations with the seller's current link for exactly each claimed desire.
+ * Returns null unless every operation under the reservation is in flight for this pairing and unexpired.
+ */
+export async function lockConnectorReadbackRunOperations(
+  db: PgQueryable,
+  input: Readonly<{ reservationId: string; connectionId: string; pairingId: string; at: string }>,
+): Promise<readonly ConnectorReadbackRunOperation[] | null> {
+  // Hold the seller's links first. The desired-state projection writes these rows without the
+  // connection lock, so a newer desire either committed before this lock (and the read below, a new
+  // statement, sees it) or waits until this transaction ends. The outer join below cannot lock them.
+  await db.query(
+    `SELECT 1
+       FROM channels_channel_listing_links l
+      WHERE (l.connection_id,l.channel_listing_id,l.listing_id) IN (
+              SELECT o.connection_id,o.channel_listing_id,o.listing_id
+                FROM channel_outbound_operations o
+               WHERE o.reservation_id=$1)
+      ORDER BY l.connection_id,l.channel_listing_id,l.listing_id
+      FOR SHARE OF l`,
+    [input.reservationId],
+  );
+  const result = await db.query<{
+    operation_id: string;
+    attempt_id: string | null;
+    claim_generation: string | number;
+    source_desired_state_sequence: string | number;
+    payload_digest: string;
+    channel_listing_id: string;
+    listing_id: string;
+    listing_revision: string | number;
+    payload: unknown;
+    external_listing_id: string | null;
+    claimed_until: string | Date | null;
+    held: boolean;
+  }>(
+    `SELECT o.operation_id,o.attempt_id,o.claim_generation,o.source_desired_state_sequence,o.payload_digest,
+            o.channel_listing_id,o.listing_id,o.listing_revision,o.payload,o.claimed_until,
+            (o.connection_id=$2 AND o.claimant_kind='connector' AND o.claim_owner_id=$3 AND o.status='in-flight'
+              AND o.claimed_until > $4) AS held,
+            l.external_listing_id
+       FROM channel_outbound_operations o
+       LEFT JOIN channels_channel_listing_links l
+         ON l.connection_id=o.connection_id AND l.channel_listing_id=o.channel_listing_id
+        AND l.listing_id=o.listing_id AND l.last_desired_state_sequence=o.source_desired_state_sequence
+        AND l.last_desired_listing_revision=o.listing_revision AND l.last_desired_intent=o.operation_kind
+        AND l.last_desired_state_hash=o.source_desired_state_hash AND l.publish_state <> 'blocked'
+      WHERE o.reservation_id=$1
+      ORDER BY o.operation_id
+      FOR UPDATE OF o`,
+    [input.reservationId, input.connectionId, input.pairingId, input.at],
+  );
+  if (result.rows.length === 0 || result.rows.some((row) => row.held !== true)) return null;
+  return result.rows.map((row) => ({
+    operationId: row.operation_id,
+    attemptId: text(row.attempt_id),
+    claimGeneration: number(row.claim_generation),
+    desiredStateSequence: number(row.source_desired_state_sequence),
+    payloadDigest: row.payload_digest,
+    channelListingId: row.channel_listing_id,
+    listingId: row.listing_id,
+    listingRevision: number(row.listing_revision),
+    payload: row.payload,
+    externalListingId: row.external_listing_id,
+    claimedUntil: instant(row.claimed_until as string | Date),
+  }));
+}
+
 type RunRow = Readonly<{
   run_id: string;
   revision: string | number;
@@ -91,8 +162,14 @@ type RunRow = Readonly<{
   lease_expires_at: string | Date;
   manual_claim_lease_policy_snapshot: ManualClaimLeasePolicySnapshot | null;
   state: ChannelSyncRun["state"];
-  basis_snapshot_id: string;
-  basis_snapshot_generation: string | number;
+  basis_kind: ChannelSyncRun["basisKind"];
+  basis_snapshot_id: string | null;
+  basis_snapshot_generation: string | number | null;
+  basis_digest: string | null;
+  staged_readback: unknown;
+  /** Absent from rows read before the Live move columns existed. */
+  move_attempted_at?: string | Date | null;
+  live_readback?: unknown;
   verification_snapshot_id: string | null;
   verification_snapshot_generation: string | number | null;
   upload_attempted_at: string | Date | null;
@@ -335,14 +412,18 @@ async function mapRun(db: PgQueryable, row: RunRow): Promise<ChannelSyncRun> {
     leaseExpiresAt: instant(row.lease_expires_at),
     manualClaimLeasePolicySnapshot: row.manual_claim_lease_policy_snapshot,
     state: row.state,
+    basisKind: basisKind(row.basis_kind),
     basisSnapshotId: row.basis_snapshot_id,
-    basisSnapshotGeneration: number(row.basis_snapshot_generation),
+    basisSnapshotGeneration: nullableNumber(row.basis_snapshot_generation),
+    basisDigest: row.basis_digest,
     verificationSnapshotId: row.verification_snapshot_id,
     verificationSnapshotGeneration:
       row.verification_snapshot_generation === null ? null : number(row.verification_snapshot_generation),
     uploadAttemptedAt: row.upload_attempted_at === null ? null : instant(row.upload_attempted_at),
     uploadFileName: row.upload_file_name,
     importSummary: row.import_summary,
+    stagedReadback: stagedReadback(row.staged_readback),
+    ...liveMove(row),
     createdAt: instant(row.created_at),
     updatedAt: instant(row.updated_at),
     membershipCompleteness: complete
@@ -394,8 +475,8 @@ function mapMember(row: Record<string, unknown>): ChannelSyncRunMember {
     ...common,
     externalKey: text(row.external_key),
     conditionText: nullableText(row.condition_text),
-    basisSnapshotId: text(row.basis_snapshot_id),
-    basisSnapshotGeneration: number(row.basis_snapshot_generation),
+    basisSnapshotId: nullableText(row.basis_snapshot_id),
+    basisSnapshotGeneration: nullableNumber(row.basis_snapshot_generation),
     basisTotalQuantity: number(row.basis_total_quantity),
     basisPriceAmountMinor: number(row.basis_price_amount_minor),
     targetQuantity: number(row.target_quantity),
@@ -410,6 +491,26 @@ function mapMember(row: Record<string, unknown>): ChannelSyncRunMember {
   return { ...details, memberKind: "composed", csvRow: record(row.csv_row_json) };
 }
 
+function basisKind(value: unknown): ChannelSyncRun["basisKind"] {
+  if (value !== "snapshot" && value !== "connector-readback") throw new Error("Persisted run basis kind is invalid.");
+  return value;
+}
+/** A run's admitted Live move and its Live verdict, present only once the move was journaled. */
+function liveMove(row: RunRow): Pick<ChannelSyncRun, "liveMove"> {
+  const live = row.live_readback ?? null;
+  if (row.move_attempted_at === undefined || row.move_attempted_at === null) {
+    if (live !== null) throw new Error("Persisted Live readback has no admitted move.");
+    return {};
+  }
+  if (live !== null && !isTcgplayerLiveMoveReadbackVerdict(live))
+    throw new Error("Persisted Live readback verdict is invalid.");
+  return { liveMove: { moveAttemptedAt: instant(row.move_attempted_at), liveReadback: live } };
+}
+function stagedReadback(value: unknown): ChannelSyncRun["stagedReadback"] {
+  if (value === null) return null;
+  if (!isTcgplayerStagedImportReadbackVerdict(value)) throw new Error("Persisted Staged readback verdict is invalid.");
+  return value;
+}
 function number(value: unknown): number {
   const parsed = typeof value === "number" ? value : Number(value);
   if (!Number.isSafeInteger(parsed)) throw new Error("Persisted integer is invalid.");

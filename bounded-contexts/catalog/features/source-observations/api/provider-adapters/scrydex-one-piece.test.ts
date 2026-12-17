@@ -383,7 +383,7 @@ describe("Scrydex One Piece provider adapter", () => {
         },
       },
     ]);
-    expect(cards.items.map((item) => item.value)).toEqual(["op01-001", "op01-002", "op01-003"]);
+    expect(cards.items.map((item) => item.value)).toEqual(["op01-003", "op01-002", "op01-016"]);
     expect(sealed.items).toEqual([
       expect.objectContaining({
         value: "op01-booster-box",
@@ -414,7 +414,7 @@ describe("Scrydex One Piece provider adapter", () => {
     expect(fixture.calls.every((call) => call.apiKey === fixtureCredentials.apiKey)).toBe(true);
     expect(fixture.calls.every((call) => call.teamId === fixtureCredentials.teamId)).toBe(true);
     expect(fixture.calls.map((call) => endpoint(call.url))).not.toEqual(
-      expect.arrayContaining(["/cards/op01-001", "/sealed/op01-booster-box", "/expansions/op-01"]),
+      expect.arrayContaining(["/cards/op01-003", "/sealed/op01-booster-box", "/expansions/op-01"]),
     );
   });
 
@@ -500,9 +500,9 @@ describe("Scrydex One Piece provider adapter", () => {
       },
     });
     expect(payloads.map((payload) => payload.externalKey)).toEqual([
-      "card:op01-001",
-      "card:op01-002",
       "card:op01-003",
+      "card:op01-002",
+      "card:op01-016",
       "sealed:op01-booster-box",
     ]);
     expect(progress).toEqual([
@@ -518,7 +518,7 @@ describe("Scrydex One Piece provider adapter", () => {
       "/expansions/op-01/sealed",
     ]);
     expect(fixture.calls.map((call) => endpoint(call.url))).not.toEqual(
-      expect.arrayContaining(["/cards/op01-001", "/cards/op01-002", "/cards/op01-003", "/sealed/op01-booster-box"]),
+      expect.arrayContaining(["/cards/op01-003", "/cards/op01-002", "/cards/op01-016", "/sealed/op01-booster-box"]),
     );
     expect(
       fixture.calls.filter((call) => endpoint(call.url) === "/cards").map((call) => search(call.url, "q")),
@@ -859,12 +859,12 @@ describe("Scrydex One Piece provider adapter", () => {
     const plan = await firstAdapter.planImport({
       unitKey: SCRYDEX_ONE_PIECE_SINGLE_CARD_SOURCE_OBSERVATION_IMPORT_UNIT_KEY,
       scopeKey: "single-card",
-      values: { cardId: "op01-001" },
+      values: { cardId: "op01-003" },
     });
     const repeatPlan = await secondAdapter.planImport({
       unitKey: SCRYDEX_ONE_PIECE_SINGLE_CARD_SOURCE_OBSERVATION_IMPORT_UNIT_KEY,
       scopeKey: "single-card",
-      values: { cardId: "op01-001" },
+      values: { cardId: "op01-003" },
     });
     const payload = (await collectPayloads(firstAdapter.fetchPayloads(plan)))[0]!;
     const repeatPayload = (await collectPayloads(secondAdapter.fetchPayloads(repeatPlan)))[0]!;
@@ -873,9 +873,9 @@ describe("Scrydex One Piece provider adapter", () => {
       expect.objectContaining({
         unitKey: SCRYDEX_ONE_PIECE_SINGLE_CARD_SOURCE_OBSERVATION_IMPORT_UNIT_KEY,
         providerKey: "scrydex",
-        externalKey: "card:op01-001",
+        externalKey: "card:op01-003",
         provenance: expect.objectContaining({
-          sourceUrl: "https://fixture.chase-sets.local/scrydex/onepiece/v1/cards/op01-001",
+          sourceUrl: "https://fixture.chase-sets.local/scrydex/onepiece/v1/cards/op01-003",
           sourceUpdatedAt: "2022-12-02",
           fetchedAt: "2026-06-22T00:00:00.000Z",
           contentHash: expect.stringMatching(/^sha256:/),
@@ -883,17 +883,17 @@ describe("Scrydex One Piece provider adapter", () => {
         payload: {
           kind: "one-piece-card",
           card: {
-            id: "op01-001",
+            id: "op01-003",
             name: "Monkey.D.Luffy",
-            number: "001",
-            printed_number: "OP01-001",
+            number: "003",
+            printed_number: "OP01-003",
             rarity: "Leader",
             rarity_code: "L",
             type: "Leader",
             imageUrls: [
-              "https://images.scrydex.example/op01-001/large",
-              "https://images.scrydex.example/op01-001/medium",
-              "https://images.scrydex.example/op01-001/small",
+              "https://images.scrydex.example/op01-003/large",
+              "https://images.scrydex.example/op01-003/medium",
+              "https://images.scrydex.example/op01-003/small",
             ],
             language: "English",
             language_code: "en",
@@ -912,7 +912,7 @@ describe("Scrydex One Piece provider adapter", () => {
               { name: "mangaAltArt", printings: ["PRB01"] },
             ],
           },
-          sourceUrl: "https://fixture.chase-sets.local/scrydex/onepiece/v1/cards/op01-001",
+          sourceUrl: "https://fixture.chase-sets.local/scrydex/onepiece/v1/cards/op01-003",
         },
       }),
     );
@@ -920,7 +920,7 @@ describe("Scrydex One Piece provider adapter", () => {
     expect(JSON.stringify(payload)).not.toMatch(/market_price|price|seller|api-key-fixture|team-id-fixture|X-Api-Key/i);
     expect(firstFixture.calls.map((call) => endpoint(call.url))).toEqual([
       "/scrydex/account/v1/usage",
-      "/cards/op01-001",
+      "/cards/op01-003",
     ]);
     expect(plan.usageEstimate).toMatchObject({
       requestStrategy: "single-record",
@@ -1025,7 +1025,7 @@ function scrydexFixtureFetch(): Readonly<{
       market_price: "199.99",
       seller: { account: "not-catalog-truth" },
     },
-    [`${fixtureBaseUrl}/cards/op01-001`]: {
+    [`${fixtureBaseUrl}/cards/op01-003`]: {
       ...scrydexCards[0],
       market_price: "99.99",
       seller: { account: "not-catalog-truth" },
@@ -1101,19 +1101,19 @@ const scrydexLorcanaExpansion = {
 
 const scrydexCards = [
   {
-    id: "op01-001",
+    id: "op01-003",
     name: "Monkey.D.Luffy",
-    number: "001",
-    printed_number: "OP01-001",
+    number: "003",
+    printed_number: "OP01-003",
     rarity: "Leader",
     rarity_code: "L",
     type: "Leader",
     images: [
       {
         type: "front",
-        small: "https://images.scrydex.example/op01-001/small",
-        medium: "https://images.scrydex.example/op01-001/medium",
-        large: "https://images.scrydex.example/op01-001/large",
+        small: "https://images.scrydex.example/op01-003/small",
+        medium: "https://images.scrydex.example/op01-003/medium",
+        large: "https://images.scrydex.example/op01-003/large",
       },
     ],
     language: "English",
@@ -1124,13 +1124,13 @@ const scrydexCards = [
       {
         name: "normal",
         printings: ["OP-01"],
-        images: [{ large: "https://images.scrydex.example/op01-001/large" }],
+        images: [{ large: "https://images.scrydex.example/op01-003/large" }],
         prices: [{ market: 20 }],
       },
       {
         name: "mangaAltArt",
         printings: ["PRB01"],
-        images: [{ large: "https://images.scrydex.example/op01-001-manga/large" }],
+        images: [{ large: "https://images.scrydex.example/op01-003-manga/large" }],
         prices: [{ market: 2000 }],
       },
     ],
@@ -1150,10 +1150,10 @@ const scrydexCards = [
     variants: [{ name: "normal", printings: ["OP-01"] }],
   },
   {
-    id: "op01-003",
+    id: "op01-016",
     name: "Nami",
-    number: "003",
-    printed_number: "OP01-003",
+    number: "016",
+    printed_number: "OP01-016",
     rarity: "Rare",
     rarity_code: "R",
     type: "Character",

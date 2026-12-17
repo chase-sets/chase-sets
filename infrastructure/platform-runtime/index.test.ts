@@ -28,7 +28,6 @@ import {
   type WebContextRegistry,
   type WebHostNavOptions,
 } from "./web";
-import { resolveWebHostRouteConfigRecords, toRouteConfigEntry } from "./web-route-config";
 
 const unexpectedLabelKey: Translate = (key) => {
   throw new Error(`Unexpected navigation label key: ${key}`);
@@ -2259,51 +2258,6 @@ describe("platform host web registry", () => {
     ).toEqual([]);
   });
 
-  it("keeps route config ids unique when routes share a module file", () => {
-    const sharedModuleRoute = (routeId: string, routePath: string) => ({
-      routeId,
-      routePath,
-      fileExport: "./routes/admin/help",
-      routeType: "route" as const,
-      sourceContext: "public-presence",
-      section: "support" as const,
-    });
-    const registry = [
-      {
-        contextName: "public-presence",
-        packageName: "@test/public-presence",
-        manifest: {
-          contextName: "public-presence",
-          deployableContributions: [
-            {
-              deployable: "admin-web",
-              routes: [sharedModuleRoute("help", "help"), sharedModuleRoute("help-category", "help/:categorySlug")],
-            },
-          ],
-        },
-      },
-    ] satisfies WebContextRegistry;
-    const routeConfig = resolveWebHostRouteConfigRecords(registry, "admin-web").map((routeRecord) =>
-      toRouteConfigEntry(routeRecord, {
-        index: (file, options) => ({ file, index: true, ...options }),
-        route: (path, file, options) => ({ path: path ?? undefined, file, ...options }),
-      }),
-    );
-
-    expect(routeConfig).toEqual([
-      expect.objectContaining({
-        id: "public-presence/support/help",
-        path: "support/help",
-        file: "../../../bounded-contexts/public-presence/routes/admin/help.tsx",
-      }),
-      expect.objectContaining({
-        id: "public-presence/support/help-category",
-        path: "support/help/:categorySlug",
-        file: "../../../bounded-contexts/public-presence/routes/admin/help.tsx",
-      }),
-    ]);
-  });
-
   it("keeps public-web route contributions metadata only", () => {
     const publicRegistry = [
       {
@@ -2321,20 +2275,14 @@ describe("platform host web registry", () => {
       },
     ] satisfies WebContextRegistry;
     expect(resolveWebHostRouteRecords(publicRegistry, "public-web").map((route) => route.routeId)).toEqual(["faq"]);
-    expect(() => resolveWebHostRouteConfigRecords(publicRegistry, "public-web")).toThrow(
-      /public-web contributes route metadata only/,
-    );
   });
 
   it("keeps marketplace-web route contributions metadata only", () => {
-    expect(metadataOnlyWebHosts).toEqual(["marketplace-web", "public-web"]);
+    expect(metadataOnlyWebHosts).toEqual(["admin-web", "marketplace-web", "public-web"]);
     expect(resolveWebHostRouteRecords(webRegistry, "marketplace-web").map((route) => route.routeId)).toEqual([
       "category",
       "search",
     ]);
-    expect(() => resolveWebHostRouteConfigRecords(webRegistry, "marketplace-web")).toThrow(
-      /marketplace-web contributes route metadata only/,
-    );
     const withModule = (field: "fileExport" | "pageComponentExport") =>
       [
         {
@@ -2354,38 +2302,6 @@ describe("platform host web registry", () => {
     for (const field of ["fileExport", "pageComponentExport"] as const) {
       expect(() => resolveWebHostRouteRecords(withModule(field), "marketplace-web")).toThrow(
         /'marketplace\/search' is metadata only/,
-      );
-    }
-  });
-
-  it("requires a route module on every host that is not metadata only", () => {
-    const withoutModule = (deployable: "admin-web") =>
-      [
-        {
-          contextName: "test-context",
-          packageName: "@test/context",
-          manifest: {
-            contextName: "test-context",
-            deployableContributions: [
-              {
-                deployable,
-                routes: [
-                  {
-                    routeId: "no-module",
-                    routePath: "no-module",
-                    routeType: "route",
-                    sourceContext: "test-context",
-                    section: "catalog",
-                  },
-                ],
-              },
-            ],
-          },
-        },
-      ] satisfies WebContextRegistry;
-    for (const host of ["admin-web"] as const) {
-      expect(() => resolveWebHostRouteRecords(withoutModule(host), host)).toThrow(
-        new RegExp(`'test-context/no-module' contributed to ${host} must name its route module`),
       );
     }
   });

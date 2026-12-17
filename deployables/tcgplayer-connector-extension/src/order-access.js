@@ -2,7 +2,7 @@ const button = document.querySelector("button");
 const message = document.querySelector('[role="status"]');
 async function granted() {
   button.hidden = true;
-  message.textContent = "Order access is on. You can close this tab.";
+  message.textContent = "Access is on. You can close this tab.";
   await chrome.storage.session.remove(["orderHistoryPrompt", "orderHistoryDeclined"]);
   // An older tab must not replace a newer pause, hold or pairing warning.
   if ((await chrome.action.getTitle({})) === document.querySelector("h1").textContent)

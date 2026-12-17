@@ -6,20 +6,24 @@ import {
   expectAccessibleMain,
 } from "@chase-sets/playwright-evidence";
 import { registerSyntheticAccount, signInWithPassword, syntheticAccountFor } from "./support/auth";
+import { registerMarketCoverageTests } from "./support/market-coverage";
 import { registerMarketplaceInkFoilTests } from "./support/marketplace-ink-foil";
 import { registerMarketplaceInteractionTests } from "./support/marketplace-interactions";
 import { registerSellerPickTests } from "./support/seller-picks";
 import { registerSellerPostageTests } from "./support/seller-postage";
+import { registerSellerSkuReviewTests } from "./support/seller-sku-review";
 import { marketplaceBrowserE2eSeedContract, marketplaceBrowserE2eSellerCredentials } from "./support/seed-contract";
 import { settleSearchResults } from "./support/search-settle";
 import { hasIdentifierSubmitHandler } from "./support/sign-in-readiness";
 import { onCortenMarketplace, onDeployedMarketplace } from "./support/system";
 
 // The required Corten browser gate runs an explicit list of specs that includes this file.
+registerMarketCoverageTests();
 registerMarketplaceInkFoilTests();
 registerMarketplaceInteractionTests();
 registerSellerPickTests();
 registerSellerPostageTests();
+registerSellerSkuReviewTests();
 
 const configuredMarketplaceAccount = {
   email: process.env.MARKETPLACE_E2E_EMAIL?.trim() ?? "",
@@ -488,10 +492,15 @@ test.describe("marketplace critical flows", () => {
   test("signed-out shoppers can browse, search, and reach auth entry points @marketplace-browse", async ({ page }) => {
     await expectPageOk(page, "/search");
 
-    const searchBox = page.getByRole("searchbox").first();
+    const searchBox = onCortenMarketplace
+      ? page.getByRole("main").getByRole("combobox", { name: "Marketplace search" })
+      : page.getByRole("searchbox").first();
     await expect(searchBox).toBeVisible();
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Find trading cards worth chasing.");
-    await expect(searchBox).toHaveAttribute("placeholder", "Search Charizard, Black Lotus, Dark Magician, Luffy...");
+    await expect(searchBox).toHaveAttribute(
+      "placeholder",
+      onCortenMarketplace ? "Search catalog items..." : "Search Charizard, Black Lotus, Dark Magician, Luffy...",
+    );
     await expect(page.getByRole("link", { name: "Sign In" }).first()).toBeVisible();
     await expect(page.getByRole("link", { name: "Register" }).first()).toBeVisible();
 
@@ -700,7 +709,10 @@ test.describe("marketplace critical flows", () => {
     await browseAction.click();
 
     await expect(page).toHaveURL(/\/search(?:$|\?)/);
-    await expect(page.getByRole("searchbox").first()).toBeVisible();
+    const search = onCortenMarketplace
+      ? page.getByRole("main").getByRole("combobox", { name: "Marketplace search" })
+      : page.getByRole("searchbox").first();
+    await expect(search).toBeVisible();
     await expect(page.getByRole("heading", { name: /^Marketplace error$/i })).toHaveCount(0);
   });
 

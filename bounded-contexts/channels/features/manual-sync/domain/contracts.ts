@@ -6,6 +6,7 @@ import {
   type TcgplayerRowRefusalReason,
 } from "../../tcgplayer-csv/domain/contracts";
 import { isChannelSyncRunTerminalState } from "../../tcgplayer-csv/domain/lifecycle";
+import type { SellerStagedStatus } from "./staged-status";
 
 export const channelInboundCoverageStates = ["live", "dark"] as const;
 export type ChannelInboundCoverageState = (typeof channelInboundCoverageStates)[number];
@@ -53,6 +54,7 @@ export type ManualSyncPanel = Readonly<{
   composedListingCount: number;
   attentionReason: "ready" | "unknown" | "recovery" | null;
   verificationCandidate: ManualSyncVerificationCandidate | null;
+  stagedStatus: SellerStagedStatus | null;
 }>;
 
 export type FounderExportIngestProbe = Readonly<{
@@ -115,6 +117,9 @@ export function resolveManualSyncActions(
       return ["record-upload-attempt", "record-validation-cancellation", "release"];
     case "awaiting-verification":
       return ["ingest-staged", "verify"];
+    // Only a connector run moves to Live, and a manual run never reaches it.
+    case "awaiting-live-verification":
+      return [];
   }
 }
 

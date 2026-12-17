@@ -1,6 +1,52 @@
 import { describe, expect, it } from "vitest";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
-import { listPurchases, listSales, resolveOrderRecipient, resolveShipmentOrderId } from "./queries";
+import {
+  getPurchase,
+  getSale,
+  listPurchases,
+  listSales,
+  resolveOrderRecipient,
+  resolveShipmentOrderId,
+} from "./queries";
+
+const listingKey = (listingId: string, photoId: string) =>
+  `marketplace/listings/${listingId}/${photoId}/catalog-detail-480w-1x-abc-trim-alpha-v1-def.webp`;
+const legacyKey = "marketplace/listings/acc_seller/lst_halo/lpho_old/catalog-detail-480w-1x.webp";
+const snapshotAsset = (storageKey: string, role = "catalog-detail") => ({
+  role,
+  storageKey,
+  // Recorded at upload by a local origin; never republished.
+  publicUrl: `http://localhost:8080/marketplace-listing-photos/${storageKey}`,
+  width: 480,
+  height: 640,
+  density: 1,
+  mediaType: "image/webp",
+  byteSize: 1234,
+});
+const snapshotItem = (photoId: string, sortOrder: number, storageKey: string) => ({
+  photoId,
+  slotId: "front",
+  viewKind: "front",
+  sortOrder,
+  sourceHash: `hash_${photoId}`,
+  assetRevision: `rev_${photoId}`,
+  capturedAt: null,
+  uploadedAt: "2026-07-10T00:00:00.000Z",
+  // Snapshots record the source first, as buildListingEvidenceSnapshot does; it is never public.
+  assets: [snapshotAsset(storageKey.replace("catalog-detail-", "source-"), "source"), snapshotAsset(storageKey)],
+});
+const listingEvidenceSnapshot = {
+  schemaVersion: 1,
+  policyHash: null,
+  snapshotHash: "hash",
+  createdAt: "2026-07-10T00:00:00.000Z",
+  evidence: [
+    snapshotItem("lpho_old", 0, legacyKey),
+    snapshotItem("lpho_new", 1, listingKey("lst_halo", "lpho_new")),
+    snapshotItem("lpho_moved", 2, listingKey("lst_other", "lpho_moved")),
+  ],
+};
+const photoDelivery = { baseUrl: "https://photos.test", allowLocal: false };
 
 describe("ordering order read-model queries", () => {
   it("computes order-list line stats per visible order instead of aggregating the full line table", async () => {
@@ -67,5 +113,36 @@ describe("ordering order read-model queries", () => {
 
     await expect(resolveOrderRecipient(db, "ord_missing")).resolves.toBeNull();
     await expect(resolveShipmentOrderId(db, "shp_missing")).resolves.toBeNull();
+  });
+
+  it("serves order photos from the current base and leaves out legacy, other-listing and unhosted ones", async () => {
+    const db = {
+      query: async <T>(sql: string) => ({
+        rows: (sql.includes("FROM ordering_order_pages AS page")
+          ? [{ order_id: "ord_1" }]
+          : sql.includes("FROM ordering_order_line_pages")
+            ? [
+                {
+                  line_id: "oln_1",
+                  listing_id: "lst_halo",
+                  selected_options: [],
+                  listing_evidence_snapshot: listingEvidenceSnapshot,
+                },
+              ]
+            : []) as T[],
+      }),
+    } satisfies PgQueryable;
+
+    for (const read of [getPurchase, getSale]) {
+      const order = await read(db, "ord_1", "acc_1", photoDelivery);
+      const [line] = order?.lines ?? [];
+      expect(line?.listing_evidence_gallery.map((image) => image.photoId)).toEqual(["lpho_new"]);
+      expect(line?.listing_evidence_gallery[0]?.assets.map((asset) => asset.publicUrl)).toEqual([
+        `https://photos.test/${listingKey("lst_halo", "lpho_new")}`,
+      ]);
+      expect(JSON.stringify(order)).not.toMatch(/acc_seller|localhost|storageKey|listing_evidence_snapshot/);
+      const unhosted = await read(db, "ord_1", "acc_1");
+      expect(unhosted?.lines[0]?.listing_evidence_gallery).toEqual([]);
+    }
   });
 });

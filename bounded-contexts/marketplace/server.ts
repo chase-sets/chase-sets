@@ -72,6 +72,7 @@ export type {
   MarketplaceListingPublicGalleryImage,
   MarketplaceListingPublicGalleryImageAsset,
 } from "./features/listings/domain/evidence-gallery";
+export type { ListingPhotoDelivery } from "./features/listings/domain/listing-photo-urls";
 export { evaluateEvidenceCoverage } from "./features/listings/domain/evidence-coverage";
 export type {
   EvidenceCoverageCode,

@@ -10,6 +10,7 @@ import {
   collectSnapshot,
   dedupeEvents,
   filterPreviewNamespaces,
+  formatCensusSummary,
   reduceContainerPeaks,
   runCensus,
 } from "./preview-pool-census.mjs";
@@ -32,6 +33,56 @@ const fixtureValues = {
 };
 
 describe("preview-pool-census reducers and controls", () => {
+  it("reports observed capacity and regional backoff without publishing provider details", () => {
+    const record = {
+      result: "success",
+      finishedAt: "2026-12-16T12:04:40.661Z",
+      nodes: [
+        { pool: "preview", ready: true, instanceType: "s-4vcpu-16gb-320gb-intel" },
+        { pool: "runtime", ready: true, instanceType: "runtime-only" },
+      ],
+      namespaces: [{}, {}],
+      sizing: { N: { live: 0, maxNodes: 3 } },
+      autoscalerStatus: `nodeGroups:
+  - name: private-pool-id
+    scaleUp:
+      status: Backoff
+      backoffInfo:
+        errorMessage: "422 private-request-id region has insufficient capacity for pool resize"`,
+    };
+    const summary = formatCensusSummary(record);
+    expect(summary).toContain(record.finishedAt);
+    expect(summary).toContain("Ready: 1; free: 0; namespaces: 2");
+    expect(summary).toContain("s-4vcpu-16gb-320gb-intel");
+    expect(summary).toContain("insufficient regional capacity");
+    expect(summary).not.toMatch(/private-|runtime-only|422/);
+    expect(formatCensusSummary({ ...record, result: "partial" })).not.toContain("free: 0");
+    expect(formatCensusSummary({ ...record, autoscalerStatus: "[" })).toContain("unknown");
+  });
+
+  it("counts namespaces with unassigned Pending pods only in a complete snapshot", () => {
+    const record = {
+      result: "success",
+      mode: "snapshot",
+      finishedAt: "2026-12-16T19:31:28.000Z",
+      nodes: [],
+      namespaces: [{}, {}, {}, {}],
+      containers: [
+        { namespace: "chase-sets-pr-41", phase: "Pending", node: null },
+        { namespace: "chase-sets-pr-41", phase: "Pending", node: null },
+        { namespace: "chase-sets-pr-42", phase: "Pending", node: "preview-1" },
+        { namespace: "chase-sets-gate-43-1", phase: "Pending", node: null },
+        { namespace: "chase-sets-verify-44-1", phase: "Failed", node: null },
+      ],
+    };
+    const summary = formatCensusSummary(record);
+    expect(summary).toContain("Namespaces with unscheduled Pending pods: 2.");
+    expect(summary).not.toContain("chase-sets-");
+    expect(formatCensusSummary({ ...record, containers: [] })).toContain("unscheduled Pending pods: 0.");
+    expect(formatCensusSummary({ ...record, mode: "sample" })).not.toContain("unscheduled");
+    expect(formatCensusSummary({ ...record, result: "partial" })).not.toContain("unscheduled");
+  });
+
   it("keeps only preview namespaces and classifies their pool kind", () => {
     expect(
       filterPreviewNamespaces([

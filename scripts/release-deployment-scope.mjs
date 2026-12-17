@@ -42,7 +42,11 @@ export function resolveReleaseDeploymentScope(options, dependencies = {}) {
   const eventName = requireNonEmpty(options.eventName, "event name is required.");
   const releaseCommit = requireNonEmpty(options.releaseCommit, "release commit is required.");
 
-  git(exec, gitPath, ["fetch", "origin", "production"], { cwd, ignoreFailure: true });
+  // Every ordinary Platform Deploy is a dispatch, including automatic promotion.
+  // A cached ref or the candidate's parent can hide earlier, coalesced changes.
+  const requireMarker = eventName === "workflow_dispatch" && !options.forceDeploy;
+  const ref = requireMarker ? "refs/heads/production" : "production";
+  git(exec, gitPath, ["fetch", "origin", ref], { cwd, ignoreFailure: !requireMarker });
 
   if (eventName === "workflow_dispatch" && options.forceDeploy === true) {
     writeOutputs(append, options.githubOutputPath, forceDeployOutput);
@@ -51,7 +55,12 @@ export function resolveReleaseDeploymentScope(options, dependencies = {}) {
     return { deploy: true, reason: "manual-force", baseCommit: null, latestMain: null, output: forceDeployOutput };
   }
 
-  const baseCommit = resolveReleaseDiffBase({ exec, gitPath, cwd, releaseCommit });
+  const baseCommit = requireMarker
+    ? git(exec, gitPath, ["rev-parse", "--verify", "FETCH_HEAD^{commit}"], { cwd }).stdout.trim()
+    : resolveReleaseDiffBase({ exec, gitPath, cwd, releaseCommit });
+  if (requireMarker && !/^[a-f0-9]{40}$/.test(baseCommit)) {
+    throw new Error("Cannot verify the production marker for release scope.");
+  }
   if (!baseCommit) {
     writeOutputs(append, options.githubOutputPath, forceDeployOutput);
     writeChangedFilesFile(writeFile, options.changedFilesOutPath, forceDeployOutput.changed_files_json);

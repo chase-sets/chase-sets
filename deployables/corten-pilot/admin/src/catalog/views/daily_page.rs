@@ -8,6 +8,8 @@
 use corten::prelude::*;
 use corten::{Href, Local};
 use platform::{
+    glyphs,
+    ink_foil::{Density, FoilPanel},
     theme::gap_4,
     ui::{
         accordion::Accordion,
@@ -15,7 +17,9 @@ use platform::{
         button::{Button, ButtonSize, ButtonVariant},
         checkbox::Checkbox,
         dialog::{Dialog, DialogFooter, DialogHeader, DialogSize},
+        icon::Icon,
         input::Input,
+        motion::{Effect, Motion},
         pagination::PreviousNext,
         radio_group::{Radio, RadioGroup},
         sheet::{Sheet, SheetHeader, SheetWidth, Side},
@@ -50,6 +54,12 @@ use crate::{
 /// The form whose refusal the page draws (a refused command's message at the top of the page).
 #[derive(Id, Clone, Copy)]
 pub struct DailyRefusalId;
+
+#[derive(Id, Clone, Copy)]
+struct ImportActivityId;
+
+#[derive(Id, Clone, Copy)]
+struct WorkflowId;
 
 /// A refused command's message, where the page's notice goes, in the kit's destructive alert.
 #[component(css = DailyPage)]
@@ -151,6 +161,7 @@ pub fn DailyPage<'a>(
                 Some(Said::Refused(errors)) => { <DailyRefusal errors={errors} /> }
                 None => { <div class={Notice} id={DailyRefusalId}></div> }
             }
+            <WorkLinks t={t} req={req} model={model} />
             <Signals t={t} req={req} model={model} context={context} />
             <super::ImportContext
                 t={t}
@@ -163,6 +174,67 @@ pub fn DailyPage<'a>(
             <WorksetModule t={t} p={p} req={req} model={model} context={context} manage={screen.manage} />
             <Stages t={t} p={p} req={req} screen={screen} context={context} />
         </Shell>
+    }
+}
+
+/// The workflow and the running work are different destinations. Neither link submits a command.
+#[component(css = DailyPage)]
+fn WorkLinks<'a>(t: Cat, req: &'a Req, model: &'a Daily) -> impl Render {
+    let exception = model.import_jobs.jobs.iter().find(|job| !job.failure_groups.is_empty() || !job.blockers.is_empty());
+    html! {
+        <div class={(WorkLinks, Motion { effect: Effect::Controls })} data-catalog-work-links>
+            <a href={WorkflowId.fragment()}>
+                <Icon glyph={glyphs::GRID} />
+                <span>
+                    <strong>{t.wb_stage_flow_title()}</strong>
+                </span>
+                <Icon glyph={glyphs::CHEVRON_DOWN} />
+            </a>
+            <a href={ImportActivityId.fragment()}>
+                <Icon glyph={glyphs::CLOCK} />
+                <span>
+                    <strong>{t.wb_import_operations_title()}</strong>
+                    <small>{t.wb_import_operations_status(model.import_jobs.active_job_count)}</small>
+                </span>
+                <Icon glyph={glyphs::CHEVRON_DOWN} />
+            </a>
+            if let Some(job) = exception {
+                let (scope, tone) = job_scope(t, job);
+                <div class={Exception}>
+                    <Pill text={&state_label(&job.state)} tone={job_tone(&job.state)} />
+                    <Pill text={scope} tone={tone} />
+                    <strong>{&job.summary}</strong>
+                    <JobReasons t={t} job={job} />
+                    <Evidence req={req} href={&job.audit_evidence_url} label={t.wb_jobs_evidence_link()} />
+                </div>
+            }
+        </div>
+    }
+}
+
+fn job_scope(t: Cat, job: &ImportJob) -> (&'static str, &'static str) {
+    if job.scope_matches_route {
+        (t.wb_jobs_context_current_scope(), "success")
+    } else {
+        (t.wb_jobs_context_overlapping_scope(), "warning")
+    }
+}
+
+/// Use the API's categorized reasons in the overview and the full activity row, never raw errors.
+#[component(css = DailyPage)]
+fn JobReasons<'a>(t: Cat, job: &'a ImportJob) -> impl Render {
+    html! {
+        if !job.failure_groups.is_empty() {
+            <span class={Badges}>
+                for group in &job.failure_groups {
+                    let label = t.wb_jobs_failure_group(crate::text::cat::WbJobsFailureGroup { label: &group.label, count: group.count }).to_string();
+                    <Pill text={&label} tone={if group.severity == "error" { "danger" } else { "warning" }} />
+                }
+            </span>
+        }
+        if !job.blockers.is_empty() {
+            <Blockers t={t} blockers={&job.blockers} />
+        }
     }
 }
 
@@ -236,7 +308,9 @@ pub fn Stages<'a>(t: Cat, p: Pilot, req: &'a Req, screen: &'a DailyScreen, conte
                 state: step_state(p, *state),
             })
             .collect();
-        <Steps label={t.wb_stage_flow_title()} layout={StepsLayout::Row} steps={&steps} />
+        <div class={Waypoint} id={WorkflowId} tabindex="-1">
+            <Steps label={t.wb_stage_flow_title()} layout={StepsLayout::Row} steps={&steps} />
+        </div>
         if !blocker_names.is_empty() {
             <section class={Blocked} aria-labelledby="wb-blockers">
                 <h2 id="wb-blockers">{t.wb_stage_blockers_title()}</h2>
@@ -244,7 +318,7 @@ pub fn Stages<'a>(t: Cat, p: Pilot, req: &'a Req, screen: &'a DailyScreen, conte
                 <Blockers t={t} blockers={&blocker_names} />
             </section>
         }
-        <div class={Stages}>
+        <div class={(Stages, Motion { effect: Effect::Controls })}>
             for (stage, _) in &flow {
                 let stage = *stage;
                 let summary = stage_summary(t, model, stage);
@@ -268,17 +342,6 @@ pub fn Stages<'a>(t: Cat, p: Pilot, req: &'a Req, screen: &'a DailyScreen, conte
                                     t={t}
                                     p={p}
                                     model={model}
-                                    run={screen.run.as_ref()}
-                                    units={&screen.units}
-                                    context={context}
-                                    manage={screen.manage}
-                                />
-                                <JobsModule
-                                    t={t}
-                                    p={p}
-                                    req={req}
-                                    model={model}
-                                    preflight={&screen.preflight}
                                     context={context}
                                     manage={screen.manage}
                                 />
@@ -303,6 +366,24 @@ pub fn Stages<'a>(t: Cat, p: Pilot, req: &'a Req, screen: &'a DailyScreen, conte
                     </div>
                 </details>
             }
+        </div>
+        // A change of stage must not hide a failed job, its evidence or the parent run.
+        <div id={ImportActivityId} class={(Activity, Waypoint, Motion { effect: Effect::Controls })} tabindex="-1">
+            if let Some(run) = &screen.run {
+                <RunProgress t={t} p={p} run={run} />
+            }
+            if !screen.units.is_empty() {
+                <UnitStates t={t} units={&screen.units} context={context} manage={screen.manage} />
+            }
+            <JobsModule
+                t={t}
+                p={p}
+                req={req}
+                model={model}
+                preflight={&screen.preflight}
+                context={context}
+                manage={screen.manage}
+            />
         </div>
         <EvidenceSheet t={t} p={p} evidence={screen.evidence.as_ref()} context={context} />
     }
@@ -510,17 +591,9 @@ fn sync_startable(model: &Daily) -> bool {
 
 /// Catalog scope sync (`CatalogSyncScopeModule`): the scope, the plan, its estimate for the units
 /// the preview selected, and the units, each with its box, inside the form that starts the sync;
-/// then the run the address names and the scope's durable sync state.
+/// ongoing jobs and their outcomes sit outside the stage disclosures.
 #[component(css = DailyPage)]
-fn SyncModule<'a>(
-    t: Cat,
-    p: Pilot,
-    model: &'a Daily,
-    run: Option<&'a SyncRun>,
-    units: &'a [UnitState],
-    context: &'a str,
-    manage: bool,
-) -> impl Render {
+fn SyncModule<'a>(t: Cat, p: Pilot, model: &'a Daily, context: &'a str, manage: bool) -> impl Render {
     let sync = &model.catalog_sync;
     let scope = &sync.scope;
     let none = || p.integrations_sync_not_selected().to_owned();
@@ -565,7 +638,7 @@ fn SyncModule<'a>(
             if !sync.action.blockers.is_empty() {
                 <Blockers t={t} blockers={&sync.action.blockers} />
             }
-            <div class={Panel} data-catalog-sync-cost-preview="true">
+            <div class={FoilPanel { density: Density::Work }} data-catalog-sync-cost-preview="true">
                 <p class={Strong}>{t.wb_sync_cost_preview_title()}</p>
                 <Pairs items={&cost} />
                 if !estimate.credit_consuming_providers.is_empty() {
@@ -674,12 +747,6 @@ fn SyncModule<'a>(
                     </button>
                 </div>
             </form>
-            if let Some(run) = run {
-                <RunProgress t={t} p={p} run={run} />
-            }
-            if !units.is_empty() {
-                <UnitStates t={t} units={units} context={context} manage={manage} />
-            }
         </Module>
     }
 }
@@ -701,7 +768,11 @@ fn RunProgress<'a>(t: Cat, p: Pilot, run: &'a SyncRun) -> impl Render {
     let title = t.wb_sync_progress_parent_run(&run.sync_run_id).to_string();
     let status = state_label(&run.status);
     html! {
-        <div class={Panel} data-catalog-sync-run={&run.status} data-catalog-sync-run-id={&run.sync_run_id}>
+        <div
+            class={(Waypoint, FoilPanel { density: Density::Work })}
+            data-catalog-sync-run={&run.status}
+            data-catalog-sync-run-id={&run.sync_run_id}
+        >
             <div class={Row}>
                 <span>
                     <p class={Strong}>{title}</p>
@@ -916,7 +987,7 @@ fn JobsModule<'a>(
             title={t.wb_import_operations_title()}
             description={t.wb_import_operations_description()}
             status={status}
-            tone={if jobs.active_job_count > 0 { "warning" } else { "success" }}
+            tone={if jobs.active_job_count > 0 { "info" } else { "neutral" }}
         >
             if planned {
                 match preflight {
@@ -958,11 +1029,7 @@ fn JobsModule<'a>(
                                 let profile = t.wb_jobs_table_profile(&profile_label(t, job)).to_string();
                                 let unit = t.wb_jobs_context_unit(job.unit_key.as_deref().unwrap_or(t.wb_not_selected())).to_string();
                                 let scope = t.wb_jobs_context_scope(job.import_scope.as_deref().unwrap_or(t.wb_not_selected())).to_string();
-                                let (route, route_tone) = if job.scope_matches_route {
-                                    (t.wb_jobs_context_current_scope(), "success")
-                                } else {
-                                    (t.wb_jobs_context_overlapping_scope(), "warning")
-                                };
+                                let (route, route_tone) = job_scope(t, job);
                                 let state = state_label(&job.state);
                                 let operator = t.wb_jobs_operator_status(&state_label(&job.operator_status)).to_string();
                                 let progress = t.wb_jobs_progress_value(crate::text::cat::WbJobsProgressValue { completed: job.completed, total: job.total, percent: job.progress_percent }).to_string();
@@ -996,6 +1063,9 @@ fn JobsModule<'a>(
                                         <span class={CellBlock}>
                                             <Pill text={&state} tone={job_tone(&job.state)} />
                                             <small>{operator}</small>
+                                            if job.total > 0 {
+                                                <progress class={Meter} max="100" value={job.progress_percent} aria-label={&progress}></progress>
+                                            }
                                             <small>{progress}</small>
                                             <small>{created}</small>
                                             <small>{started}</small>
@@ -1003,18 +1073,10 @@ fn JobsModule<'a>(
                                     </td>
                                     <td>
                                         <CellLabel>{t.wb_jobs_table_failures()}</CellLabel>
-                                        if job.failure_groups.is_empty() {
-                                            <Pill text={none} tone="success" />
+                                        if job.failure_groups.is_empty() && job.blockers.is_empty() {
+                                            <Pill text={none} tone="neutral" />
                                         } else {
-                                            <span class={Badges}>
-                                                for group in &job.failure_groups {
-                                                    let label = t.wb_jobs_failure_group(crate::text::cat::WbJobsFailureGroup { label: &group.label, count: group.count }).to_string();
-                                                    <Pill
-                                                        text={&label}
-                                                        tone={if group.severity == "error" { "danger" } else { "warning" }}
-                                                    />
-                                                }
-                                            </span>
+                                            <JobReasons t={t} job={job} />
                                         }
                                     </td>
                                     <td>
@@ -2440,7 +2502,7 @@ fn CreateModule<'a>(t: Cat, p: Pilot, req: &'a Req, model: &'a Daily, context: &
                     (t.wb_stage_create_outcome_promoted(), result.promoted_count.to_string()),
                     (t.wb_stage_create_outcome_recorded_at(), maybe_when(t, Some(result.completed_at.as_str()))),
                 ];
-                <div class={Panel} data-catalog-promotion-outcome={&result.status}>
+                <div class={FoilPanel { density: Density::Work }} data-catalog-promotion-outcome={&result.status}>
                     <p class={Strong}>{t.wb_stage_create_outcome_title()}</p>
                     <p class={Muted}>{t.wb_stage_create_outcome_description(&result.result_id).to_string()}</p>
                     <Pairs items={&items} />
@@ -2487,10 +2549,14 @@ fn CreateModule<'a>(t: Cat, p: Pilot, req: &'a Req, model: &'a Daily, context: &
                         </button>
                     </div>
                     <PromotionValidation t={t} preview={preview} />
-                    <Checkbox label={&confirm}>
-                        <input type="checkbox" name={f.confirm} value="true" disabled={!open || !fresh || blocked}>
-                    </Checkbox>
-                    <div class={Row}>
+                    <fieldset class={Decision}>
+                        <legend>{t.wb_stage_create_preview_title()}</legend>
+                        if !preview.blockers.is_empty() {
+                            <Blockers t={t} blockers={&preview.blockers} />
+                        }
+                        <Checkbox label={&confirm}>
+                            <input type="checkbox" name={f.confirm} value="true" disabled={!open || !fresh || blocked}>
+                        </Checkbox>
                         <button
                             type="submit"
                             class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Sm }}
@@ -2500,10 +2566,7 @@ fn CreateModule<'a>(t: Cat, p: Pilot, req: &'a Req, model: &'a Daily, context: &
                         >
                             {t.wb_stage_create_commit()}
                         </button>
-                    </div>
-                    if !preview.blockers.is_empty() {
-                        <Blockers t={t} blockers={&preview.blockers} />
-                    }
+                    </fieldset>
                 </form>
             }
             if let Some(href) = &handoff {

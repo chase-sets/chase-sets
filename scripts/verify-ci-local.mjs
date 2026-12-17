@@ -184,7 +184,7 @@ export function createLocalCommandPlan({ plan, baseSha, headSha, scope }) {
             "exec",
             "playwright",
             "test",
-            "deployables/admin-web/e2e/catalog-staging-provider-sync.uat.spec.ts",
+            "deployables/corten-pilot/e2e/admin/catalog-staging-provider-sync.uat.spec.ts",
             "--project=admin-web-chromium",
           ],
           {

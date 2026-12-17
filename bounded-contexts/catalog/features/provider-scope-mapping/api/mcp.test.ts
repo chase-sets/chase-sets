@@ -70,34 +70,15 @@ describe("Provider Scope Mapping MCP handlers", () => {
       "catalog.propose-scope-mapping",
     ]);
     expect(contextManifest.agentCoverage["scope-landing"]).toEqual({ pending: "#9685" });
-    const route = readFileSync(new URL("../ui/routes/scope-coverage.tsx", import.meta.url), "utf8");
-    const detail = readFileSync(new URL("../ui/routes/scope-coverage-detail.tsx", import.meta.url), "utf8");
-    const landing = readFileSync(
-      new URL("../../source-observations/ui/routes/scope-landing.tsx", import.meta.url),
-      "utf8",
-    );
-    const landingLoader = readFileSync(
-      new URL(
-        "../../source-observations/ui/route-support/admin-scope-landing/scope-landing-loader.ts",
-        import.meta.url,
-      ),
-      "utf8",
-    );
-    expect([...new Set([...landingLoader.matchAll(/api\.(\w+)/g)].map((match) => match[1]))].sort()).toEqual(
-      ["getCatalogAliasReviewReadModel", "getCatalogAttentionQueueReadModel", "listCatalogScopeRecords"].sort(),
-    );
-    expect(landing).toMatch(/export async function action\(/);
-    expect([...route.matchAll(/api\.(\w+)(?:<[^>]+>)?\(/g)].map((match) => match[1]).sort()).toEqual(
-      ["getUnmappedScopeInbox"].sort(),
-    );
-    expect([...detail.matchAll(/api\.(\w+)(?:<[^>]+>)?\(/g)].map((match) => match[1]).sort()).toEqual([
-      "getScopeCoverageMatrix",
-    ]);
-    const hook = readFileSync(new URL("../ui/use-provider-scope-mapping.ts", import.meta.url), "utf8");
-    const hookCalls = [...hook.matchAll(/api\.(\w+)(?:<[^>]+>)?\(/g)].map((match) => match[1]);
-    expect(hookCalls.filter((name) => name === "getUnmappedScopeInbox")).toHaveLength(1);
-    expect(hookCalls.filter((name) => name === "proposeProviderScopeMapping")).toHaveLength(1);
-    expect(hookCalls.filter((name) => name === "dispatchProviderScopeMappingReviewCommand")).toHaveLength(3);
+    // The Corten admin serves these routes: the inbox and a scope's coverage page read the provider-scope-mapping
+    // inbox and matrix, and the scope page posts its review commands and proposals.
+    const cortenCatalog = new URL("../../../../../deployables/corten-pilot/admin/src/catalog/", import.meta.url);
+    const coverage = readFileSync(new URL("coverage.rs", cortenCatalog), "utf8");
+    const scope = readFileSync(new URL("scope.rs", cortenCatalog), "utf8");
+    const reads = [...coverage.matchAll(/read_at::<\w+>\(Kind::ProviderScopeMappings, &format!\("([^"{?]+)/g)];
+    expect(reads.map((match) => match[1]).sort()).toEqual(["/coverage", "/inbox"]);
+    expect(scope).toContain('Method::POST, Kind::ProviderScopeMappings, "/commands"');
+    expect(scope).toContain('Method::POST, Kind::ProviderScopeMappings, "/propose"');
   });
 
   it("keeps HTTP and MCP parsing aligned for inbox and review inputs", async () => {

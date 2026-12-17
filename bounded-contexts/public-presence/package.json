@@ -12,9 +12,10 @@
     "check:developer-articles": "node ./features/developer-portal/integrations/compile-developer-articles.mjs --check",
     "pretest": "pnpm run check:public-policies && pnpm run check:help-articles && pnpm run check:developer-articles",
     "typecheck": "node ../../scripts/verify-typecheck.mjs --workspace=@chase-sets/public-presence",
-    "test": "vitest run --config ./tests/vitest.config.mjs",
+    "test": "vitest run --config ./tests/vitest.config.mjs --exclude tests/promo-bar-legacy-claim-retirement.db.test.ts",
     "pretest:unit": "pnpm run check:public-policies && pnpm run check:help-articles && pnpm run check:developer-articles",
-    "test:unit": "vitest run --config ./tests/vitest.config.mjs",
+    "test:unit": "vitest run --config ./tests/vitest.config.mjs --exclude tests/promo-bar-legacy-claim-retirement.db.test.ts",
+    "test:db": "vitest run --config ./tests/vitest.config.mjs tests/promo-bar-legacy-claim-retirement.db.test.ts",
     "test:watch": "vitest --config ./tests/vitest.config.mjs",
     "generate:landing-image-variants": "node ./features/waitlist/ui/assets/generate-image-variants.mjs",
     "generate:og-images": "node ./features/waitlist/ui/assets/generate-og-images.mjs"
@@ -22,7 +23,6 @@
   "exports": {
     ".": "./index.ts",
     "./context": "./context.json",
-    "./routes/*": "./routes/*.tsx",
     "./server": "./server.ts"
   },
   "types": "./index.ts",
@@ -45,6 +45,7 @@
     "react-router": "^7.18.5"
   },
   "devDependencies": {
+    "@chase-sets/bounded-context-runtime": "workspace:*",
     "@chase-sets/typescript-compiler-api": "workspace:*",
     "@testing-library/react": "^16.3.2",
     "@testing-library/user-event": "^14.6.1",

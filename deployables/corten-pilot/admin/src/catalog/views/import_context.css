@@ -2,7 +2,20 @@
    holding the context form and the source options. The fields share a row as room allows and
    stack on a phone; every control and name wraps inside its box. */
 .bar {
+  min-width: 0;
   margin-block-end: var(--space-2);
+}
+.bar > summary {
+  scroll-margin-block-start: 6rem;
+}
+.bar[open] > summary .title {
+  color: var(--color-primary);
+}
+.bar .body {
+  padding: var(--space-4);
+  background: var(--color-surface-2);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--color-border);
 }
 .head {
   display: grid;
@@ -10,7 +23,8 @@
   min-width: 0;
 }
 .title {
-  font-weight: 600;
+  font: 600 1.125rem/1.3 var(--font-display);
+  letter-spacing: -0.02em;
 }
 .line {
   color: var(--color-text-secondary);
@@ -20,7 +34,6 @@
 .body {
   display: grid;
   gap: var(--space-4);
-  padding-block: var(--space-3);
   min-width: 0;
 }
 .form {

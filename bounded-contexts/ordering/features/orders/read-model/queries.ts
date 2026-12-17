@@ -4,6 +4,7 @@ import type { VersionSelectedOptionEntry } from "../domain/common";
 import {
   toPublicListingEvidenceSnapshotGallery,
   type ListingEvidenceSnapshot,
+  type ListingPhotoDelivery,
   type MarketplaceListingPublicGalleryImage,
 } from "../../../support/request-support/listing-evidence";
 
@@ -317,12 +318,15 @@ const baseOrderSelect = `
     ON payment_deadline.order_id = page.order_id
 `;
 
-function mapOrderLine(row: OrderLinePageRow): OrderingOrderLineRow {
+function mapOrderLine(row: OrderLinePageRow, photoDelivery: ListingPhotoDelivery | undefined): OrderingOrderLineRow {
   const { listing_evidence_snapshot, ...safeRow } = row;
   return {
     ...safeRow,
     selected_options: Array.isArray(row.selected_options) ? (row.selected_options as VersionSelectedOptionEntry[]) : [],
-    listing_evidence_gallery: toPublicListingEvidenceSnapshotGallery(listing_evidence_snapshot),
+    listing_evidence_gallery: toPublicListingEvidenceSnapshotGallery(listing_evidence_snapshot, {
+      delivery: photoDelivery,
+      listingId: row.listing_id,
+    }),
   };
 }
 
@@ -445,6 +449,8 @@ export async function getPurchase(
   db: PgQueryable,
   orderId: string,
   buyerAccountId: string,
+  /** Where Listing photos are served from now; without it the order's photo galleries are empty. */
+  photoDelivery?: ListingPhotoDelivery,
 ): Promise<OrderingOrderDetailRow | null> {
   const result = await db.query<BaseOrderPageRow>(
     `${baseOrderSelect}
@@ -504,7 +510,7 @@ export async function getPurchase(
 
   return {
     ...row,
-    lines: linesResult.rows.map(mapOrderLine),
+    lines: linesResult.rows.map((line) => mapOrderLine(line, photoDelivery)),
     inventory_holds: holdsResult.rows,
     money_timeline: moneyTimeline,
   };
@@ -543,6 +549,8 @@ export async function getSale(
   db: PgQueryable,
   orderId: string,
   sellerAccountId: string,
+  /** Where Listing photos are served from now; without it the order's photo galleries are empty. */
+  photoDelivery?: ListingPhotoDelivery,
 ): Promise<OrderingOrderDetailRow | null> {
   const result = await db.query<BaseOrderPageRow>(
     `${baseOrderSelect}
@@ -602,7 +610,7 @@ export async function getSale(
 
   return {
     ...row,
-    lines: linesResult.rows.map(mapOrderLine),
+    lines: linesResult.rows.map((line) => mapOrderLine(line, photoDelivery)),
     inventory_holds: holdsResult.rows,
     money_timeline: moneyTimeline,
   };

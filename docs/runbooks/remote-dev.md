@@ -88,6 +88,17 @@ pnpm run remote-dev -- prune-expired --force
 
 The session name is generated from branch, short SHA, and a random suffix. Pass `--name <slug>` to choose one.
 
+Known gap: the platform worker runs the Discovery category and search projections only on
+the native Rust host, and a session does not provision it. Cloud-init installs no Rust
+toolchain, so `up` (which runs `pnpm run dev`) stops before start because the host is not
+built, and the `preview` worker, which runs as `remote-dev`, refuses to start without a host.
+A session that needs the worker must build the host on the Droplet first; `preview` also needs
+`remote-dev` admitted as a local host environment in the worker's configuration.
+
+Changes to the root `.dockerignore` rebuild the platform image and run Compose
+boot and smoke checks without reserving a cluster node. A deployment change
+in the same PR still selects the full cluster check instead.
+
 GitHub Actions creates Kubernetes PR previews through
 `.github/workflows/platform-pr.yml` for same-repository deploy-scoped PRs. Add
 the `preview` label to create or refresh one same-repository PR preview for

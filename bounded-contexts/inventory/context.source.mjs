@@ -67,6 +67,7 @@ export const contextManifest = {
     "recovered-items",
     "restock-decisions",
     "storage-locations",
+    "turnaround",
   ],
   allowedSupportDirectories: [
     "catalog-item-support",
@@ -78,7 +79,6 @@ export const contextManifest = {
   publicExports: [
     ".",
     "./context",
-    "./routes/*",
     "./seed-support/*",
     "./server",
     "./web",
@@ -145,6 +145,22 @@ export const contextManifest = {
       eventTypes: ["fulfillment.return-shipment.facility-intake-completed.v1"],
       order: 31,
       projectionHandlerSetNames: ["inventory-fulfillment-recovered-item-workflow"],
+    },
+    {
+      sourceContextName: "marketplace",
+      projectionName: "inventory-turnaround-publication-projection",
+      subscriptionVersion: 1,
+      sourceContextMount: "when-mounted",
+      eventTypes: [
+        "marketplace.listing.created",
+        "marketplace.listing.published",
+        "marketplace.listing.paused",
+        "marketplace.listing.auto-unlisted",
+        "marketplace.listing.operator-unlisted",
+        "marketplace.listing.withdrawn",
+      ],
+      order: 40,
+      projectionHandlerSetNames: ["inventory-turnaround-publication-projection"],
     },
   ],
   projectionGroups: [
@@ -244,6 +260,21 @@ export const contextManifest = {
       resetStrategy: "truncate-owned-tables",
     },
     storageLocations.projectionGroup,
+    {
+      projectionName: "inventory-turnaround-projection",
+      sourceContextNames: ["inventory"],
+      ownedTables: ["inventory_turnaround_items", "inventory_turnaround_sales", "inventory_turnaround_receipt_entries"],
+      requiredDuringBootstrap: false,
+      resetStrategy: "truncate-owned-tables",
+    },
+    {
+      projectionName: "inventory-turnaround-publication-projection",
+      sourceContextNames: ["marketplace"],
+      optionalSourceContextNames: ["marketplace"],
+      ownedTables: ["inventory_turnaround_listings", "inventory_turnaround_listing_states"],
+      requiredDuringBootstrap: false,
+      resetStrategy: "truncate-owned-tables",
+    },
   ],
   hostPorts: [
     {
@@ -785,11 +816,7 @@ export const contextManifest = {
       owner: "inventory",
       risk: "important",
       strategy: "snapshot-return",
-      surfaces: [
-        "api-route:bounded-contexts/inventory/features/recovered-items/api/route.ts:POST /:id/actions",
-        "post-form:bounded-contexts/inventory/features/recovered-items/ui/recovered-items-page.tsx:H1abed2c1c746#1",
-        "route-action:bounded-contexts/inventory/features/recovered-items/ui/routes/recovered-items.tsx",
-      ],
+      surfaces: ["api-route:bounded-contexts/inventory/features/recovered-items/api/route.ts:POST /:id/actions"],
       visibleDestination: {
         routeId: "inventory-recovered-items",
         description:
@@ -802,7 +829,6 @@ export const contextManifest = {
           "bounded-contexts/inventory/features/recovered-items/api/runtime.test.ts",
           "bounded-contexts/inventory/features/recovered-items/api/route.test.ts",
           "bounded-contexts/inventory/features/recovered-items/domain/recovered-item.test.ts",
-          "bounded-contexts/inventory/features/recovered-items/ui/recovered-items-page.test.tsx",
         ],
       },
     },
@@ -957,6 +983,29 @@ export const contextManifest = {
             reason: "Portable data operations have not been extracted for this route.",
           },
         },
+        {
+          routeId: "account-desk-turnaround",
+          routePath: "account/desk/turnaround",
+          routeType: "route",
+          sourceContext: "inventory",
+          delivery: "server-only",
+          authorization: {
+            kind: "authenticated",
+            requiredPermissions: ["inventory.view"],
+          },
+          canonicalLink: {
+            kind: "route-derived",
+          },
+          availability: {
+            web: true,
+            mobile: false,
+          },
+          unsupportedMobile: {
+            owner: "inventory",
+            followUp: "#5238",
+            reason: "Portable data operations have not been extracted for this route.",
+          },
+        },
       ],
     },
     {
@@ -965,7 +1014,6 @@ export const contextManifest = {
         {
           routeId: "inventory-recovered-items",
           routePath: "recovered-items",
-          fileExport: "./routes/admin/recovered-items",
           routeType: "route",
           sourceContext: "inventory",
           section: "commerce",
@@ -1091,6 +1139,12 @@ export const contextManifest = {
       expectedConsumers: ["Internal inventory module composition"],
     },
     "storage-locations": storageLocations.directoryIntent,
+    turnaround: {
+      classification: "slice",
+      purpose:
+        "Own the turnaround slice: immutable per-seller sale, receipt-cost and listing-publication facts and the FIFO attribution of sale proceeds to replacement lots and publication.",
+      expectedConsumers: ["Internal Inventory module composition and the seller turnaround screen"],
+    },
     "catalog-item-support": {
       classification: "support",
       purpose: "Provide reusable catalog-item-support assets shared by inventory-owned features and composition seams.",

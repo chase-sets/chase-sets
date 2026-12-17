@@ -1,11 +1,22 @@
 .panel {
+  scroll-margin-top: 4rem;
   display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
   margin-block-end: var(--space-5);
   padding: var(--space-4);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface);
+  border-radius: var(--radius-xl);
+  background:
+    radial-gradient(
+      ellipse 90% 22rem at 100% 0,
+      color-mix(in srgb, var(--color-primary) 13%, transparent),
+      transparent 72%
+    ),
+    var(--color-surface);
+  font-variant-numeric: tabular-nums;
+  box-shadow: var(--shadow-sm);
 }
 .head {
   display: flex;
@@ -15,8 +26,16 @@
   justify-content: space-between;
 }
 .title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  letter-spacing: -0.025em;
   margin: 0;
   font: 600 1.25rem/1.3 var(--font-display);
+}
+.title svg {
+  width: 1.25rem;
+  color: var(--color-primary);
 }
 .description {
   margin: var(--space-1) 0 0;
@@ -26,15 +45,26 @@
 }
 .metrics {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(12rem, 1.2fr);
   gap: var(--space-3);
   margin: 0;
 }
 .metric {
-  padding: var(--space-3);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-surface-2);
+  padding-inline-start: var(--space-3);
+  border-inline-start: 2px solid var(--color-border-strong);
+  overflow-wrap: anywhere;
+}
+.metric:first-child {
+  border-color: var(--color-danger);
+}
+.metric:nth-child(2) {
+  border-color: var(--color-warning);
+}
+.metric:nth-child(3) {
+  border-color: var(--color-primary);
+}
+.metric:last-child .value {
+  font: 600 0.875rem/1.5 var(--font-display);
 }
 .metric dt {
   font-size: 0.75rem;
@@ -47,7 +77,7 @@
   margin: 0;
 }
 .value {
-  font: 600 1.25rem/1.4 var(--font-display);
+  font: 600 1.625rem/1.3 var(--font-display);
   overflow-wrap: anywhere;
 }
 .trend {
@@ -60,12 +90,17 @@
 }
 .coverage-list {
   display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
   gap: var(--space-2);
   margin: 0;
 }
 .coverage-kind {
   display: grid;
   gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  background: var(--color-surface-2);
+  border-radius: var(--radius-md);
+  overflow-wrap: anywhere;
 }
 .coverage-kind dt {
   font-size: 0.875rem;
@@ -87,6 +122,7 @@
 }
 .scroll {
   max-height: 32rem;
+  scroll-padding-block-start: 3rem;
   overflow: auto;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
@@ -122,6 +158,18 @@
 .table tr:last-child td {
   border-bottom: 0;
 }
+.table tr[data-priority="critical"] {
+  box-shadow: inset 3px 0 var(--color-danger);
+}
+.table tr[data-priority="warning"] {
+  box-shadow: inset 3px 0 var(--color-warning);
+}
+.table tr[data-priority="info"] {
+  box-shadow: inset 3px 0 var(--color-primary);
+}
+.table tbody tr:is(:hover, :focus-within) {
+  background: color-mix(in srgb, var(--color-primary) 6%, var(--color-surface));
+}
 .item,
 .scope {
   display: grid;
@@ -150,15 +198,21 @@
 .actions form {
   display: contents;
 }
+.actions form button {
+  background: var(--color-surface);
+  color: var(--color-text);
+  border: 1px solid var(--color-border-strong);
+}
 .small {
+  scroll-margin-block: 6rem;
   min-height: 2rem;
   padding: 0 var(--space-3);
   font-size: 0.875rem;
 }
 .secondary {
-  background: var(--color-secondary);
-  color: var(--color-secondary-foreground);
-  border-color: var(--color-border-strong);
+  background: var(--color-primary);
+  color: var(--color-primary-foreground);
+  border-color: var(--color-primary);
 }
 .banner {
   display: flex;
@@ -201,6 +255,9 @@
 }
 .sheet dl {
   margin: 0;
+  padding: var(--space-3);
+  background: var(--color-surface-2);
+  border-radius: var(--radius-lg);
 }
 .sheet dd {
   overflow-wrap: anywhere;
@@ -208,6 +265,9 @@
 .link {
   justify-self: start;
   font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-height);
 }
 .park {
   display: flex;
@@ -226,16 +286,30 @@
   color: var(--color-text-secondary);
 }
 
-/* Wider: each kind's name beside its line. */
-@media (--md) {
-  .coverage-kind {
-    grid-template-columns: minmax(10rem, 14rem) 1fr;
-    align-items: center;
+/* A single scroll surface on touch screens; a desktop queue has its own sticky header. */
+@media (width < 62rem) {
+  .metrics {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
-}
-
-/* A phone: each row a card, each cell under its heading. */
-@media not (--md) {
+  .metric:last-child {
+    grid-column: 1 / -1;
+  }
+  .metric dt {
+    letter-spacing: 0;
+    text-transform: none;
+  }
+  .metric {
+    padding-inline-start: var(--space-2);
+  }
+  .scroll {
+    max-height: none;
+    overflow: visible;
+    border: 0;
+  }
+  .table tbody {
+    display: grid;
+    gap: var(--space-3);
+  }
   .table thead {
     position: absolute;
     width: 1px;
@@ -244,17 +318,14 @@
     clip-path: inset(50%);
   }
   .table,
-  .table tbody,
   .table tr,
   .table td {
     display: block;
   }
   .table tr {
     padding: var(--space-2) 0;
-    border-bottom: 1px solid var(--color-border);
-  }
-  .table tr:last-child {
-    border-bottom: 0;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-lg);
   }
   .table td {
     border-bottom: 0;
@@ -268,6 +339,44 @@
   }
   .actions {
     justify-content: flex-start;
+    margin-top: var(--space-1);
+  }
+  .actions .small {
+    flex: 1 1 auto;
+  }
+  .actions .secondary {
+    flex-basis: 100%;
+  }
+}
+@media (width < 28rem) {
+  .panel {
+    padding: var(--space-3);
+  }
+  .metrics {
+    gap: var(--space-2);
+  }
+  .metric:last-child {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--space-1) var(--space-2);
+  }
+  .metric:last-child .value {
+    font-size: 0.8125rem;
+  }
+  .metric .value {
+    font-size: 1.25rem;
+  }
+  .coverage-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .coverage-kind {
+    align-content: start;
+    padding: var(--space-2);
+  }
+  .coverage-kind dt,
+  .kind-row {
+    font-size: 0.8125rem;
   }
 }
 

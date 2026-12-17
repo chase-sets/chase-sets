@@ -89,12 +89,17 @@ deployables/platform-worker/native/**/target
 # files come back for it; the runtime stage deletes them again. A cited path this file excludes
 # fails scripts/docker-build-context-cited-evidence.test.mjs.
 deployables/corten-pilot
+!deployables/corten-pilot/admin/src/app.rs
+!deployables/corten-pilot/admin/src/site.rs
 !deployables/corten-pilot/marketplace/src/app.rs
 !deployables/corten-pilot/marketplace/src/views/checkout_page.js
 !deployables/corten-pilot/marketplace/src/views/connect_surface.js
 !deployables/corten-pilot/marketplace/src/views/payment_entry.js
 !deployables/corten-pilot/marketplace/src/views/payment_setup.js
 !deployables/corten-pilot/marketplace/src/views/stripe.js
+!deployables/corten-pilot/platform/src/session.rs
+!deployables/corten-pilot/platform/src/ui/appearance.rs
+!deployables/corten-pilot/public/src/home.rs
 .env
 .env.*
 !.env.example

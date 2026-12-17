@@ -6,6 +6,58 @@
 // the bridge public-web's root installs (allowlisted fields, sendBeacon), the API. Everything
 // here is extra: the page reads and both forms post without it.
 
+// Only a successful response includes the chosen mode. The initial document already has it.
+/** @param {HTMLElement} picker */
+export function applied(picker) {
+  const choice = picker.dataset.saved;
+  if (!choice) return;
+  const root = document.documentElement;
+  if (choice === "system") delete root.dataset.theme;
+  else root.dataset.theme = choice;
+  root.dataset.colorMode = choice;
+  for (const scheme of ["dark", "light"]) {
+    const bar = document.querySelector(`meta[name="theme-color"][data-scheme="${scheme}"]`);
+    const media = choice === "system" ? `(prefers-color-scheme: ${scheme})` : choice === scheme ? "all" : "not all";
+    bar?.setAttribute("media", media);
+  }
+  // Corten preserves open popovers and focus across the patch. Close after that restoration.
+  requestAnimationFrame(() => {
+    if (!picker.isConnected) return;
+    const form = picker.querySelector("form");
+    // A slow save may finish after the visitor has moved on to another field.
+    const returnFocus = document.activeElement === document.body || picker.contains(document.activeElement);
+    if (form?.matches(":popover-open")) form.hidePopover();
+    if (returnFocus) picker.querySelector("button")?.focus({ preventScroll: true });
+  });
+}
+
+// Fragment links reveal the same comparison inline without script or dialog support.
+/** @param {MouseEvent} event @param {HTMLElement} link */
+export function compareShipping(event, link) {
+  if (event.ctrlKey || event.shiftKey || event.metaKey || event.altKey || !(link instanceof HTMLAnchorElement)) return;
+  const example = document.getElementById(link.hash.slice(1));
+  const dialog = example?.nextElementSibling;
+  if (
+    !example ||
+    typeof HTMLDialogElement === "undefined" ||
+    !(dialog instanceof HTMLDialogElement) ||
+    !dialog.showModal
+  )
+    return;
+  event.preventDefault();
+  dialog.append(example);
+  dialog.addEventListener("close", () => dialog.before(example), { once: true });
+  dialog.showModal();
+}
+
+/** @param {MouseEvent} event @param {HTMLElement} link */
+export function dismiss(event, link) {
+  const dialog = link.closest("dialog");
+  if (!dialog?.open) return;
+  event.preventDefault();
+  dialog.close();
+}
+
 const EVENTS = new Set([
   "landing_page_view",
   "cta_clicked",
@@ -111,8 +163,9 @@ function choose(root, role, interest) {
   root.dataset.role = role;
   root.dataset.interest = interest;
   root.dataset.variant = variant;
-  for (const copy of Array.from(root.querySelectorAll("[data-variant-copy]"))) {
-    /** @type {HTMLElement} */ (copy).hidden = copy.getAttribute("data-variant-copy") !== variant;
+  for (const copy of Array.from(root.querySelectorAll("[data-variant-copy], [data-variant-invitation]"))) {
+    const forVariant = copy.getAttribute("data-variant-copy") ?? copy.getAttribute("data-variant-invitation");
+    /** @type {HTMLElement} */ (copy).hidden = forVariant !== variant;
   }
   for (const radio of Array.from(root.querySelectorAll('input[type="radio"][name="role"]'))) {
     const input = /** @type {HTMLInputElement} */ (radio);
@@ -148,6 +201,15 @@ const fieldName = (name) => (name === "marketing_consent" ? "marketingConsent" :
  */
 export function start(root) {
   bridge();
+  // A Catalog asset can be withdrawn after this page was rendered. Keep the item link.
+  for (const node of root.querySelectorAll("[data-catalog-prints] img")) {
+    if (!(node instanceof HTMLImageElement)) continue;
+    const unavailable = () => {
+      node.hidden = true;
+    };
+    node.addEventListener("error", unavailable, { once: true });
+    if (node.complete && !node.naturalWidth) unavailable();
+  }
   const checked = /** @type {HTMLInputElement | null} */ (
     root.querySelector('input[type="radio"][name="role"]:checked')
   );
@@ -196,16 +258,16 @@ function sticky(root) {
   let heroOut = false;
   let finalIn = false;
   const show = () => {
-    mobile.hidden = !heroOut;
+    mobile.hidden = !heroOut || finalIn;
     desktop.hidden = !heroOut || finalIn;
-    document.documentElement.toggleAttribute("data-sticky-bar", heroOut);
+    document.documentElement.toggleAttribute("data-sticky-bar", heroOut && !finalIn);
   };
   new IntersectionObserver(
     ([entry]) => {
-      heroOut = !entry?.isIntersecting;
+      heroOut = Boolean(entry && !entry.isIntersecting && entry.boundingClientRect.bottom <= 0);
       show();
     },
-    { threshold: 0.08 },
+    { threshold: 0 },
   ).observe(hero);
   if (final) {
     new IntersectionObserver(([entry]) => {
@@ -337,7 +399,9 @@ export function promos(bar, signal) {
     return;
   }
   const timer = setInterval(() => {
-    if (bar.dataset.paused !== "true") showPromo(bar, Number(bar.dataset.active ?? 0) + 1);
+    if (bar.dataset.paused !== "true" && !bar.matches(":focus-within, :hover") && !document.hidden) {
+      showPromo(bar, Number(bar.dataset.active ?? 0) + 1);
+    }
   }, 7000);
   signal.addEventListener("abort", () => clearInterval(timer), { once: true });
 }

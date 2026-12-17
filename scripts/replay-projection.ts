@@ -12,7 +12,12 @@ import {
   type ContextProjectionGroup,
 } from "@chase-sets/bounded-context-runtime";
 import { type PgTransactionalPool } from "@chase-sets/event-core-postgres";
-import { listProjectionReplayTargets, rebuildProjectionSelection } from "./replay-projection-selection.ts";
+import { isNativeHostProjectionGroup } from "@chase-sets/platform-runtime/native-host-projections";
+import {
+  listProjectionReplayTargets,
+  rebuildProjectionSelection,
+  withoutNativeHostReplayGroups,
+} from "./replay-projection-selection.ts";
 
 type RuntimeShape = Readonly<{
   projectionGroups: readonly ContextProjectionGroup[];
@@ -287,6 +292,7 @@ async function main(): Promise<void> {
       await rebuildProjectionSelection(runtime, contextName, projectionName, {
         rebuildAllContextProjectionGroups,
         rebuildContextProjectionGroup,
+        appliedOnlyByNativeHost: (group) => isNativeHostProjectionGroup(group),
       });
 
       await printStatuses(deployableName, runtime, contextName);
@@ -297,7 +303,12 @@ async function main(): Promise<void> {
       const benchmarkArgs = parseBenchmarkArgs(
         [contextName, projectionName, ...remainingArgs].filter((value): value is string => Boolean(value)),
       );
-      const artifact = await benchmarkProjectionRebuilds(deployableName, runtime, benchmarkArgs);
+      // Groups only the native host applies are rebuilt by the worker, not benchmarked here.
+      const artifact = await benchmarkProjectionRebuilds(
+        deployableName,
+        withoutNativeHostReplayGroups(runtime, (group) => isNativeHostProjectionGroup(group)),
+        benchmarkArgs,
+      );
 
       if (artifact.contexts.length === 0) {
         throw new Error("No projection contexts matched the benchmark selection.");

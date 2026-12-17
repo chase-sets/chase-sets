@@ -6,7 +6,10 @@ import {
   drainLocalProjectionHandlerSets,
   SCHEMA_MIGRATIONS_TABLE,
   seedProfilesOverlap,
+  syncProjectionGroup,
 } from "@chase-sets/bounded-context-runtime";
+import { nativeHostReferenceProjectionGroup } from "@chase-sets/discovery/test-support";
+import { withoutNativeHostProjections } from "@chase-sets/platform-runtime/native-host-projections";
 import { module as catalogModule } from "@chase-sets/catalog";
 import { catalogSeedIds, representativeProductContentsScenario } from "@chase-sets/catalog-seed";
 import { module as identityModule } from "@chase-sets/identity";
@@ -73,6 +76,13 @@ const testProjectionGroupLeasePort = {
     work(undefined as never),
 };
 import type { PlatformApiTestPools } from "./bootstrap-db-test-support";
+
+// No native Discovery host runs here; drain every other group, as the seed drain leaves the host's to it.
+function drainWithoutNativeHost<
+  T extends Parameters<typeof withoutNativeHostProjections>[0] & Parameters<typeof drainContextRuntime>[0],
+>(runtime: T) {
+  return drainContextRuntime(withoutNativeHostProjections(runtime));
+}
 
 type DirectCaller = "admin" | "representative" | "all-groups";
 
@@ -1054,7 +1064,7 @@ describe("platform api bootstrap production reconciliation", () => {
     expect(Number(marketplaceListings.rows[0]?.count ?? 0)).toBe(0);
     expect(Number(reputationReviews.rows[0]?.count ?? 0)).toBe(0);
 
-    await drainContextRuntime(runtime);
+    await drainWithoutNativeHost(runtime);
     await expect(
       seedApiHostIfEmpty(apiContextRegistry, "platform-api", probedRuntime, bootstrapOptions),
     ).resolves.toBeUndefined();
@@ -1119,7 +1129,7 @@ describe("platform api bootstrap production reconciliation", () => {
     } as const;
 
     await seedApiHostIfEmpty(apiContextRegistry, "platform-api", runtime, bootstrapOptions);
-    await drainContextRuntime(runtime);
+    await drainWithoutNativeHost(runtime);
 
     // Recreate the long-lived production shape: both active card-scope Reference Types
     // predate additive seed attributes, while the active template projection still has
@@ -1271,7 +1281,8 @@ describe("platform api bootstrap production reconciliation", () => {
        WHERE display_template_id = $1`,
       [
         catalogSeedIds.displayTemplates.pokemonSingleCardDefault,
-        JSON.stringify(["card-name", "card-number", "expansion"]),
+        // The shape before rarity became optional, so the current seed must reconcile it.
+        JSON.stringify(["card-name", "card-number", "expansion", "rarity"]),
       ],
     );
 
@@ -1286,7 +1297,7 @@ describe("platform api bootstrap production reconciliation", () => {
           target: { kind: "blueprint", id: catalogSeedIds.blueprints.pokemonCardSingle },
           priority: 10,
           titleTemplate: "{field.card-name} {field.card-number}[/{reference.expansion.attributes.printed-card-count}]",
-          subtitleTemplate: "{reference.expansion.name} [{field.card-variant} ]{field.rarity}",
+          subtitleTemplate: "{reference.expansion.name} [{field.card-variant} ][{field.rarity}]",
         },
         context: {
           tenantId: "tnt_bootstrap-negative-control" as never,
@@ -1341,7 +1352,7 @@ describe("platform api bootstrap production reconciliation", () => {
     expect(recoveredProjectionFailure.rows[0]?.state).toBe("resolved");
     expect(recoveredBlockedStream.rows[0]?.state).toBe("resolved");
     expect(activeTemplate.rows[0]).toEqual({
-      required_field_keys: ["card-name", "card-number", "expansion", "rarity"],
+      required_field_keys: ["card-name", "card-number", "expansion"],
       status: "active",
     });
   }, 240_000);
@@ -1700,19 +1711,19 @@ describe("platform api bootstrap production reconciliation", () => {
     const publishedBefore = "cat_measure_reaction_before";
     await publishCatalogItem(publishedBefore);
     expect(await measureStreamEvents()).toEqual([]);
-    await drainContextRuntime(runtime);
+    await drainWithoutNativeHost(runtime);
     await expectPublishedMeasures(publishedBefore);
 
     // Published after the reaction has run.
     const publishedAfter = "cat_measure_reaction_after";
     await publishCatalogItem(publishedAfter);
     expect(await publicationCount(publishedAfter)).toBe(0);
-    await drainContextRuntime(runtime);
+    await drainWithoutNativeHost(runtime);
     await expectPublishedMeasures(publishedAfter);
     await expectPublishedMeasures(publishedBefore);
 
     const settled = await measureStreamEvents();
-    await drainContextRuntime(runtime);
+    await drainWithoutNativeHost(runtime);
     expect(await measureStreamEvents()).toEqual(settled);
   }
 
@@ -1731,7 +1742,7 @@ describe("platform api bootstrap production reconciliation", () => {
       environmentName: "test",
       projectionGroupLeasePort: testProjectionGroupLeasePort,
     });
-    await drainContextRuntime(runtime);
+    await drainWithoutNativeHost(runtime);
     await ensureRepresentativeProductContentsTestMeasureProfile(runtime);
     const catalogServices = runtime.services.catalog as ReturnType<typeof catalogModule.createServices>;
     const catalogItemId = catalogSeedIds.items.pikachuPrismaticEvolutions;
@@ -1781,7 +1792,7 @@ describe("platform api bootstrap production reconciliation", () => {
     expect(products).toHaveLength(85);
     console.info("[8396-publication-ledger]", JSON.stringify(ledger));
     expect(Buffer.byteLength(JSON.stringify({ catalogItemId, products }), "utf8")).toBeGreaterThan(65_536);
-    await drainContextRuntime(runtime);
+    await drainWithoutNativeHost(runtime);
     const catalog = await pools.catalog.query<{ measure_snapshot: ProductMeasureSnapshot }>(
       "SELECT measure_snapshot FROM catalog_resolved_product_measures WHERE catalog_item_id = $1 ORDER BY product_id",
       [catalogItemId],
@@ -1844,6 +1855,12 @@ describe("platform api bootstrap production reconciliation", () => {
         confirmation: "seed staging commerce",
       },
       evidenceOutPath: null,
+      // No worker runs here, so nothing hosts the native Discovery groups; apply the one the
+      // command waits for in place of the host.
+      nativeHostStandIn: (
+        group: Parameters<typeof syncProjectionGroup>[0],
+        host: Parameters<typeof nativeHostReferenceProjectionGroup>[0],
+      ) => syncProjectionGroup(nativeHostReferenceProjectionGroup(host, group)),
       async afterStepCompleted(stepName: string) {
         if (stepName === "seed data profiles") {
           const catalogContext = runtime.mountedContexts.find((context) => context.contextName === "catalog");

@@ -125,8 +125,18 @@ impl<T: Transaction> Pass<'_, T> {
             .document(Some(i), &contents, self.aliases)
             .map_err(Error::Document)?
             .ok_or(Error::InvalidRow)?;
+        // Before the row is written, so a market refresh still in flight either
+        // commits first or finds this committed row.
+        if target.market.is_some() {
+            self.query(sql::MARKET_LOCK, &[json!(id)])?;
+        }
         if self.query(target.upsert, &document_binds(&d))?.count > 0 {
             self.query(target.terms, &[json!(id), json!(d.identity_terms)])?;
+            // As the incumbent does after a live upsert; the rebuild computes
+            // every shadow row's signals itself.
+            if let Some(market) = target.market {
+                self.query(market, &[json!(id)])?;
+            }
         }
         Ok(())
     }
@@ -193,6 +203,7 @@ struct Target {
     missing_terms: &'static str,
     archived: &'static str,
     archived_terms: &'static str,
+    market: Option<&'static str>,
     cascade: bool,
 }
 
@@ -203,6 +214,7 @@ const LIVE: Target = Target {
     missing_terms: sql::MISSING_TERMS,
     archived: sql::ARCHIVED,
     archived_terms: sql::ARCHIVED_TERMS,
+    market: Some(sql::MARKET),
     cascade: true,
 };
 
@@ -213,5 +225,6 @@ const SHADOW: Target = Target {
     missing_terms: sql::SHADOW_MISSING_TERMS,
     archived: sql::SHADOW_ARCHIVED,
     archived_terms: sql::SHADOW_ARCHIVED_TERMS,
+    market: None,
     cascade: false,
 };

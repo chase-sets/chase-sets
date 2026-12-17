@@ -852,8 +852,8 @@ describe("ProviderAdapterRegistry", () => {
             cardNumber: "41",
             setCode: "1",
             setName: "The First Chapter",
-            rarity: "Super Rare",
-            cardType: "Storyborn Hero Queen",
+            rarity: "Uncommon",
+            cardType: "Dreamborn Hero Queen Sorcerer",
             inkColor: "Amethyst",
             tcgplayerProductId: "1005010",
           },
@@ -1267,9 +1267,11 @@ describe("ProviderAdapterRegistry", () => {
       new URL("../runtime.ts", import.meta.url),
       new URL("../route.ts", import.meta.url),
       new URL("../route-modules/route-helpers.ts", import.meta.url),
-      new URL("../../ui/workbench-shell.tsx", import.meta.url),
-      new URL("../../ui/integrations-surface-page.tsx", import.meta.url),
-      new URL("../../ui/workbench-workspace-renderers.tsx", import.meta.url),
+      new URL("../../../../../../deployables/corten-pilot/admin/src/catalog/integrations.rs", import.meta.url),
+      new URL(
+        "../../../../../../deployables/corten-pilot/admin/src/catalog/views/integrations_page.rs",
+        import.meta.url,
+      ),
     ];
 
     for (const fileUrl of guardedFiles) {

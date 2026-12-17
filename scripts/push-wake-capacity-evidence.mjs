@@ -184,6 +184,8 @@ export function buildPushWakeCapacityEvidence(input) {
     deployOverlap: 2 * lockPoolMax * input.defaults.apiComponentCount * apiInstances,
   });
   const stagingLocks = lockDemand(input.defaults.stagingApiInstances);
+  const stagingAllowance =
+    input.defaults.stagingDatabaseSize === "db-s-2vcpu-4gb" ? AUTH_PENDING_REGISTRATION_LOCK_ALLOWANCE : null;
   const productionLocks = lockDemand(input.defaults.productionApiInstances);
 
   const staging = buildEnvironmentBudget({
@@ -199,7 +201,7 @@ export function buildPushWakeCapacityEvidence(input) {
     directAppBackendDemand: 0,
     productionLikeDirectBindings: false,
     authPendingRegistrationLocks: stagingLocks,
-    allowance: AUTH_PENDING_REGISTRATION_LOCK_ALLOWANCE,
+    allowance: stagingAllowance,
   });
 
   const productionApiPoolDemand =
@@ -241,7 +243,7 @@ export function buildPushWakeCapacityEvidence(input) {
       directAppBackendDemand: 0,
       productionLikeDirectBindings: false,
       authPendingRegistrationLocks: stagingLocks,
-      allowance: AUTH_PENDING_REGISTRATION_LOCK_ALLOWANCE,
+      allowance: stagingAllowance,
     }),
     queryConnectionMode: "transaction-pool",
     queryConnectionSource:
@@ -360,6 +362,13 @@ export function renderPushWakeCapacityMarkdown(evidence) {
   const active = evidence.expansionDecision.activeRegistryDirectListenerExpansion;
   const posture = (label, budget) =>
     `- ${label}: ${budget.total}/${budget.limit} (base ${budget.base} + ${budget.locks} Auth pending-registration direct locks; headroom ${budget.headroom})`;
+  const trigger = ({ upgradeTrigger, limit, upgradeTriggerPercent, deployOverlap }) => {
+    const { allowance, upgradeTriggerHeadroom } = deployOverlap;
+    const detail = allowance
+      ? `non-lock headroom ${upgradeTriggerHeadroom}, allowance \`${allowance}\``
+      : `headroom ${upgradeTriggerHeadroom}, no allowance`;
+    return `- Tier-upgrade trigger: ${upgradeTrigger}/${limit} (${upgradeTriggerPercent}%; ${detail})`;
+  };
   return [
     "# Push-Wake Capacity Evidence",
     "",
@@ -372,7 +381,7 @@ export function renderPushWakeCapacityMarkdown(evidence) {
     `- Database tier: \`${production.databaseSize}\` (${production.limit} backend budget)`,
     posture("Steady state", production.steadyState),
     posture("Rolling-deploy overlap", production.deployOverlap),
-    `- Tier-upgrade trigger: ${production.upgradeTrigger}/${production.limit} (${production.upgradeTriggerPercent}%; headroom ${production.deployOverlap.upgradeTriggerHeadroom}, no allowance)`,
+    trigger(production),
     `- Additional direct listener contexts that fit current tier during overlap: ${production.deployOverlap.additionalDirectListenerContextsAtCurrentTier}`,
     `- Additional direct listener contexts before upgrade trigger: ${production.deployOverlap.additionalDirectListenerContextsBeforeUpgradeTrigger}`,
     "",
@@ -382,7 +391,7 @@ export function renderPushWakeCapacityMarkdown(evidence) {
     `- Worker pool: ${doksStaging.workerCapacity.previousDatabasePoolMax} -> ${doksStaging.workerCapacity.databasePoolMax}; wake max ${doksStaging.workerCapacity.wakeMaxConcurrentRunners}; standard lane ${doksStaging.workerCapacity.wakeStandardLaneRunnerCount}`,
     posture("Steady state", doksStaging.steadyState),
     posture("Rolling-deploy overlap", doksStaging.deployOverlap),
-    `- Tier-upgrade trigger: ${doksStaging.upgradeTrigger}/${doksStaging.limit} (${doksStaging.upgradeTriggerPercent}%; non-lock headroom ${doksStaging.deployOverlap.upgradeTriggerHeadroom}, allowance \`${doksStaging.deployOverlap.allowance}\`)`,
+    trigger(doksStaging),
     "",
     "## Listener Expansion Decision",
     "",

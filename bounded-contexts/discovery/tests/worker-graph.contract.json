@@ -34,19 +34,7 @@
       "targetContextName": "discovery",
       "subscriptionVersion": 2,
       "checkpointKey": "discovery-category-projection:catalog:v2",
-      "handlers": {
-        "catalog.category.created": "<function>",
-        "catalog.category.revised": "<function>",
-        "catalog.category.published": "<function>",
-        "catalog.category.deprecated": "<function>",
-        "catalog.category.archived": "<function>",
-        "catalog.catalog-item.created": "<function>",
-        "catalog.catalog-item.category-assigned": "<function>",
-        "catalog.catalog-item.category-removed": "<function>",
-        "catalog.catalog-item.published": "<function>",
-        "catalog.catalog-item.retired": "<function>",
-        "catalog.catalog-item.archived": "<function>"
-      },
+      "handlers": {},
       "inlineApply": false,
       "errorPolicy": "strict-per-stream",
       "checkpointBatchSize": 100,
@@ -67,7 +55,8 @@
         "catalog.catalog-item.archived"
       ],
       "streamPrefixes": "<undefined>",
-      "order": 10
+      "order": 10,
+      "nativeHost": true
     },
     {
       "subscriptionName": "discovery.catalog-google-shopping-feed-row-projection",
@@ -501,6 +490,37 @@
       "order": 35
     },
     {
+      "subscriptionName": "discovery.marketplace-listing-photos",
+      "handlerKind": "projection",
+      "projectionName": "discovery-listing-photo-projection",
+      "sourceContextName": "marketplace",
+      "targetContextName": "discovery",
+      "subscriptionVersion": 1,
+      "checkpointKey": "discovery-listing-photo-projection:marketplace:v1",
+      "handlers": {
+        "marketplace.listing.photos-added": "<function>",
+        "marketplace.listing.photo-classified": "<function>",
+        "marketplace.listing.photo-replaced": "<function>",
+        "marketplace.listing.photo-removed": "<function>",
+        "marketplace.listing.photos-reordered": "<function>"
+      },
+      "inlineApply": false,
+      "errorPolicy": "strict-per-stream",
+      "checkpointBatchSize": 100,
+      "projectionCascadeChunkSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "eventTypes": [
+        "marketplace.listing.photos-added",
+        "marketplace.listing.photo-classified",
+        "marketplace.listing.photo-replaced",
+        "marketplace.listing.photo-removed",
+        "marketplace.listing.photos-reordered"
+      ],
+      "streamPrefixes": "<undefined>",
+      "order": 36
+    },
+    {
       "subscriptionName": "discovery.product-alert-page-projection",
       "handlerKind": "projection",
       "projectionName": "discovery-product-alert-page-projection",
@@ -576,46 +596,7 @@
       "targetContextName": "discovery",
       "subscriptionVersion": 9,
       "checkpointKey": "discovery-search-item-projection:catalog:v9",
-      "handlers": {
-        "catalog.catalog-item.created": "<function>",
-        "catalog.catalog-item.blueprint-assigned": "<function>",
-        "catalog.catalog-item.field-value-set": "<function>",
-        "catalog.catalog-item.field-value-cleared": "<function>",
-        "catalog.catalog-item.category-assigned": "<function>",
-        "catalog.catalog-item.category-removed": "<function>",
-        "catalog.catalog-item.published": "<function>",
-        "catalog.catalog-item.display-identity-resolved": "<function>",
-        "catalog.catalog-item.aliases-resolved": "<function>",
-        "catalog.product-contents.resolved": "<function>",
-        "catalog.catalog-item.metadata-revised": "<function>",
-        "catalog.catalog-item.tags-set": "<function>",
-        "catalog.catalog-item.image-urls-set": "<function>",
-        "catalog.catalog-item.product-asset-sets-set": "<function>",
-        "catalog.catalog-item.image-fallback-set": "<function>",
-        "catalog.catalog-item.image-fallback-cleared": "<function>",
-        "catalog.catalog-item.retired": "<function>",
-        "catalog.catalog-item.archived": "<function>",
-        "catalog.blueprint.created": "<function>",
-        "catalog.blueprint.revised": "<function>",
-        "catalog.blueprint.dimensions-set": "<function>",
-        "catalog.field.created": "<function>",
-        "catalog.field.configured": "<function>",
-        "catalog.reference-record.created": "<function>",
-        "catalog.reference-record.revised": "<function>",
-        "catalog.reference-record.published": "<function>",
-        "catalog.reference-record.deprecated": "<function>",
-        "catalog.reference-record.archived": "<function>",
-        "catalog.dimension.created": "<function>",
-        "catalog.dimension.revised": "<function>",
-        "catalog.dimension.option-added": "<function>",
-        "catalog.dimension.option-revised": "<function>",
-        "catalog.dimension.options-reordered": "<function>",
-        "catalog.category.created": "<function>",
-        "catalog.category.revised": "<function>",
-        "catalog.category.published": "<function>",
-        "catalog.category.deprecated": "<function>",
-        "catalog.category.archived": "<function>"
-      },
+      "handlers": {},
       "inlineApply": false,
       "errorPolicy": "strict-per-stream",
       "checkpointBatchSize": 100,
@@ -663,7 +644,8 @@
         "catalog.product-contents.resolved"
       ],
       "streamPrefixes": "<undefined>",
-      "order": 10
+      "order": 10,
+      "nativeHost": true
     },
     {
       "subscriptionName": "discovery.platform-policy-document-projection",
@@ -685,7 +667,7 @@
       "projectionStatementTimeoutMs": "<undefined>",
       "eventTypes": ["platform-policy.document.created", "platform-policy.document.revised"],
       "streamPrefixes": ["platform-policy.document-"],
-      "order": 7
+      "order": 5
     }
   ],
   "subscriptions": [
@@ -719,19 +701,7 @@
       "sourceContextName": "catalog",
       "projectionName": "discovery-category-projection",
       "subscriptionVersion": 2,
-      "handlers": {
-        "catalog.category.created": "<function>",
-        "catalog.category.revised": "<function>",
-        "catalog.category.published": "<function>",
-        "catalog.category.deprecated": "<function>",
-        "catalog.category.archived": "<function>",
-        "catalog.catalog-item.created": "<function>",
-        "catalog.catalog-item.category-assigned": "<function>",
-        "catalog.catalog-item.category-removed": "<function>",
-        "catalog.catalog-item.published": "<function>",
-        "catalog.catalog-item.retired": "<function>",
-        "catalog.catalog-item.archived": "<function>"
-      },
+      "handlers": {},
       "eventTypes": [
         "catalog.category.created",
         "catalog.category.revised",
@@ -753,7 +723,8 @@
       "projectionStatementTimeoutMs": "<undefined>",
       "projectionTransactionBudgetEscalationMs": "<undefined>",
       "projectionCascadeChunkSize": "<undefined>",
-      "order": 10
+      "order": 10,
+      "nativeHost": true
     },
     {
       "subscriptionName": "discovery.catalog-google-shopping-feed-row-projection",
@@ -1178,6 +1149,36 @@
       "order": 35
     },
     {
+      "subscriptionName": "discovery.marketplace-listing-photos",
+      "handlerKind": "projection",
+      "sourceContextName": "marketplace",
+      "projectionName": "discovery-listing-photo-projection",
+      "subscriptionVersion": 1,
+      "handlers": {
+        "marketplace.listing.photos-added": "<function>",
+        "marketplace.listing.photo-classified": "<function>",
+        "marketplace.listing.photo-replaced": "<function>",
+        "marketplace.listing.photo-removed": "<function>",
+        "marketplace.listing.photos-reordered": "<function>"
+      },
+      "eventTypes": [
+        "marketplace.listing.photos-added",
+        "marketplace.listing.photo-classified",
+        "marketplace.listing.photo-replaced",
+        "marketplace.listing.photo-removed",
+        "marketplace.listing.photos-reordered"
+      ],
+      "streamPrefixes": "<undefined>",
+      "errorPolicy": "<undefined>",
+      "batchSize": "<undefined>",
+      "checkpointBatchSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "projectionTransactionBudgetEscalationMs": "<undefined>",
+      "projectionCascadeChunkSize": "<undefined>",
+      "order": 36
+    },
+    {
       "subscriptionName": "discovery.product-alert-page-projection",
       "handlerKind": "projection",
       "sourceContextName": "discovery",
@@ -1249,46 +1250,7 @@
       "sourceContextName": "catalog",
       "projectionName": "discovery-search-item-projection",
       "subscriptionVersion": 9,
-      "handlers": {
-        "catalog.catalog-item.created": "<function>",
-        "catalog.catalog-item.blueprint-assigned": "<function>",
-        "catalog.catalog-item.field-value-set": "<function>",
-        "catalog.catalog-item.field-value-cleared": "<function>",
-        "catalog.catalog-item.category-assigned": "<function>",
-        "catalog.catalog-item.category-removed": "<function>",
-        "catalog.catalog-item.published": "<function>",
-        "catalog.catalog-item.display-identity-resolved": "<function>",
-        "catalog.catalog-item.aliases-resolved": "<function>",
-        "catalog.product-contents.resolved": "<function>",
-        "catalog.catalog-item.metadata-revised": "<function>",
-        "catalog.catalog-item.tags-set": "<function>",
-        "catalog.catalog-item.image-urls-set": "<function>",
-        "catalog.catalog-item.product-asset-sets-set": "<function>",
-        "catalog.catalog-item.image-fallback-set": "<function>",
-        "catalog.catalog-item.image-fallback-cleared": "<function>",
-        "catalog.catalog-item.retired": "<function>",
-        "catalog.catalog-item.archived": "<function>",
-        "catalog.blueprint.created": "<function>",
-        "catalog.blueprint.revised": "<function>",
-        "catalog.blueprint.dimensions-set": "<function>",
-        "catalog.field.created": "<function>",
-        "catalog.field.configured": "<function>",
-        "catalog.reference-record.created": "<function>",
-        "catalog.reference-record.revised": "<function>",
-        "catalog.reference-record.published": "<function>",
-        "catalog.reference-record.deprecated": "<function>",
-        "catalog.reference-record.archived": "<function>",
-        "catalog.dimension.created": "<function>",
-        "catalog.dimension.revised": "<function>",
-        "catalog.dimension.option-added": "<function>",
-        "catalog.dimension.option-revised": "<function>",
-        "catalog.dimension.options-reordered": "<function>",
-        "catalog.category.created": "<function>",
-        "catalog.category.revised": "<function>",
-        "catalog.category.published": "<function>",
-        "catalog.category.deprecated": "<function>",
-        "catalog.category.archived": "<function>"
-      },
+      "handlers": {},
       "eventTypes": [
         "catalog.category.created",
         "catalog.category.revised",
@@ -1337,7 +1299,8 @@
       "projectionStatementTimeoutMs": 120000,
       "projectionTransactionBudgetEscalationMs": "<undefined>",
       "projectionCascadeChunkSize": 500,
-      "order": 10
+      "order": 10,
+      "nativeHost": true
     }
   ]
 }

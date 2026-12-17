@@ -9,16 +9,13 @@ import { acquireHeavySlot } from "./scripts/lib/heavy-slot.mjs";
 import { resolveWorktreeSandbox } from "./scripts/lib/sandbox.mjs";
 
 acquireHeavySlot("playwright");
-const retryTelemetryReporterPath = "./deployables/admin-web/e2e/support/retry-telemetry-reporter.ts";
+const retryTelemetryReporterPath = "./scripts/lib/playwright-retry-telemetry-reporter.ts";
 
 const sandbox = resolveWorktreeSandbox();
 const adminWebBaseUrl = process.env.ADMIN_WEB_URL ?? sandbox.urls.adminWeb;
 const marketplaceBaseUrl = process.env.MARKETPLACE_WEB_URL ?? sandbox.urls.marketplaceWeb;
 const publicWebBaseUrl = process.env.PUBLIC_WEB_URL ?? sandbox.urls.publicWeb;
 const isCi = Boolean(process.env.CI);
-const renderedCopySweep = process.argv.some(
-  (argument, index) => argument === "--grep" && process.argv[index + 1] === "@rendered-copy",
-);
 const skipWebServer = process.env.PLAYWRIGHT_SKIP_WEB_SERVER === "true";
 const deployedProfile = {
   grepInvert: skipWebServer ? /@browser-e2e-(?:seed|dev-source)/ : undefined,
@@ -54,8 +51,8 @@ const marketplaceDesktop = {
 };
 const adminWebDesktop = {
   name: "admin-web-chromium",
-  // The kept admin specs, which run against the Corten admin, and the admin-web specs not yet retired.
-  testMatch: ["deployables/corten-pilot/e2e/admin/**/*.spec.ts", "deployables/admin-web/e2e/**/*.spec.ts"],
+  // The kept admin specs, which run against the Corten admin.
+  testMatch: "deployables/corten-pilot/e2e/admin/**/*.spec.ts",
   use: { ...devices["Desktop Chrome"], baseURL: adminWebBaseUrl },
 };
 const projects = [
@@ -119,7 +116,7 @@ export default defineConfig({
   },
   ...deployedProfile,
   outputDir: "artifacts/playwright/test-results",
-  fullyParallel: !renderedCopySweep,
+  fullyParallel: true,
   forbidOnly: isCi,
   retries: isCi ? 2 : 0,
   workers: isCi ? 1 : undefined,
@@ -127,9 +124,6 @@ export default defineConfig({
     ["list"],
     [retryTelemetryReporterPath],
     ["html", { open: "never", outputFolder: "artifacts/playwright/report" }],
-    ...(renderedCopySweep
-      ? [["json", { outputFile: "artifacts/playwright/rendered-copy-results.json" }] as const]
-      : []),
   ],
   use: {
     trace: "on-first-retry",
