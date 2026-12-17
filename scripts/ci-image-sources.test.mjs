@@ -1194,35 +1194,56 @@ describe("required-CI image guard", () => {
     expect(dependencies).toContain("bounded-contexts/discovery/features/search/domain/query-vocabulary-default.json");
     const workspaceInputs = Array.from(stages.get("workspace").body.matchAll(/\/app\/\.\/(\S+)/g), (match) => match[1]);
     expect(external(workspaceInputs)).toEqual(dependencies);
-    // Check all members, not just Discovery. A new path dependency otherwise
-    // passes a full-checkout build but can be absent in the isolated image.
-    const pilot = "deployables/corten-pilot";
-    const metadata = spawnSync(
-      "cargo",
-      [
-        "metadata",
-        "--offline",
-        "--locked",
-        "--no-deps",
-        "--format-version=1",
-        "--manifest-path",
-        `${pilot}/Cargo.toml`,
-      ],
-      { cwd: repoRoot, encoding: "utf8" },
-    );
-    expect(metadata.status, metadata.error?.message ?? metadata.stderr).toBe(0);
-    const { packages } = JSON.parse(metadata.stdout);
+    // --no-deps needs no registry cache, but reports only workspace members.
+    // Follow path edges explicitly so the two recipes cannot omit the same crate.
+    const relative = (file) => path.relative(repoRoot, file).split(path.sep).join("/");
+    const packages = new Map();
+    function readManifest(manifest) {
+      const metadata = spawnSync(
+        "cargo",
+        ["metadata", "--offline", "--locked", "--no-deps", "--format-version=1", "--manifest-path", manifest],
+        { cwd: repoRoot, encoding: "utf8" },
+      );
+      expect(metadata.status, metadata.error?.message ?? metadata.stderr).toBe(0);
+      for (const member of JSON.parse(metadata.stdout).packages) {
+        packages.set(relative(member.manifest_path), member);
+      }
+    }
+    readManifest("deployables/corten-pilot/Cargo.toml");
     const copied = workspaceInputs.filter((input) => input.endsWith("/"));
-    for (const member of packages) {
+    // A Map iterator also visits newly discovered manifests, once per path.
+    for (const member of packages.values()) {
+      for (const target of member.targets) {
+        if (!target.kind.some((kind) => kind === "lib" || kind === "bin")) continue;
+        const source = relative(target.src_path);
+        expect(
+          workspaceInputs.some((input) =>
+            input.endsWith("/") ? source.startsWith(input) : path.matchesGlob(source, input),
+          ),
+          source,
+        ).toBe(true);
+      }
       for (const dependency of member.dependencies) {
         if (!dependency.path) continue;
-        const directory = path.relative(repoRoot, dependency.path).split(path.sep).join("/") + "/";
+        const directory = relative(dependency.path) + "/";
         expect(
           copied.some((input) => directory.startsWith(input)),
           `${member.name} needs ${directory}`,
         ).toBe(true);
+        const manifest = directory + "Cargo.toml";
+        if (!packages.has(manifest)) readManifest(manifest);
+        expect(packages.has(manifest), manifest).toBe(true);
       }
     }
+    // Cargo's generated lock records a source for registry and git packages,
+    // never for local crates. Check the complete inventory, not just its size.
+    const locked = readRepoFile("deployables/corten-pilot/Cargo.lock")
+      .split(/^\[\[package\]\]\r?$/m)
+      .slice(1)
+      .filter((entry) => !/^source = /m.test(entry))
+      .map((entry) => /^name = "([^"]+)"/m.exec(entry)[1]);
+    expect(locked).toContain("corten-pilot-platform");
+    expect(Array.from(packages.values(), (member) => member.name).sort()).toEqual(locked.sort());
     expect(stages.get("runtime")).toMatchObject({ base: pinned.node, body: expect.stringContaining("USER node") });
     for (const app of ["admin", "marketplace", "public"]) {
       const binary = `corten-pilot-${app}`;
