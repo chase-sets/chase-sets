@@ -18,6 +18,8 @@ The previews use the design-system mark and [approved publisher examples](../../
 
 After changing the copy, palette or approved media, run `pnpm --filter @chase-sets/public-presence run generate:og-images` and then `node --import tsx deployables/corten-pilot/scripts/export.mjs` from the repo root. Commit the source PNGs and public copies together. The public app's page heads (`deployables/corten-pilot/public/src/home.rs`, `help.rs` and `policy.rs`) publish `og:image` and `twitter:card=summary_large_image`.
 
+The renderer uses installed fonts (IBM Plex Sans, Segoe UI, Arial, then the system sans serif), not the site's web fonts. Check the renders at phone size for text fit, including the notice on every game card. Font metrics and PNG bytes can differ across machines.
+
 Per-game share links for the weekly series: `https://chasesets.com/?game=pokemon` (also `magic-the-gathering`, `yu-gi-oh`, `disney-lorcana`, `one-piece-card-game`). Append the campaign's UTM parameters; the `game` parameter drives both the preselected signup form and the game-specific preview card.
 
 ## Creator / press fact sheet

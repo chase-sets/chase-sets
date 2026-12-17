@@ -1,7 +1,7 @@
 // Generates the committed 1200x630 Open Graph / Twitter card images for the
 // public landing surfaces: the default landing card, one card per launch
 // game (the `?game=` roster campaign-link variants), and the founders-offer
-// terms card. Deterministic SVG composed from the design-system brand mark
+// terms card. SVG composed from the design-system brand mark
 // and dark-theme palette, rasterized to PNG with sharp -- no runtime OG
 // service, no design tooling. Outputs are committed, so consumers never
 // re-render them at build time.
@@ -91,8 +91,8 @@ async function featured(print) {
   );
   // Keep the whole face, including legal lines, the SAMPLE mark and Ariel's
   // transparent surround. The publisher's square mat needs a larger viewport.
-  const image = await sharp(fileURLToPath(source)).png().toBuffer();
-  const size = print === prints.lorcana ? 570 : 390;
+  const { data: image, info } = await sharp(fileURLToPath(source)).png().toBuffer({ resolveWithObject: true });
+  const size = Math.min(Math.max(info.width, info.height), print === prints.lorcana ? 570 : 390);
   return `<image x="${922 - size / 2}" y="${263 - size / 2}" width="${size}" height="${size}"
        preserveAspectRatio="xMidYMid meet" xlink:href="data:image/png;base64,${image.toString("base64")}"/>
     <g text-anchor="middle" fill="${palette.foreground}">
@@ -151,12 +151,12 @@ async function cardSvg({ name, lines, print }) {
   ${mark(54, 42, 74)}
   <text x="139" y="92" font-size="39" font-weight="700" fill="${palette.foreground}">Chase Sets</text>
   <text x="72" y="206" font-size="22" font-weight="600" letter-spacing="3.8" fill="#b8c1ff">${eyebrow.toUpperCase()}</text>
-  <g font-family="'Space Grotesk', ${fontStack}" font-weight="700" letter-spacing="-4" font-size="${size}">
+  <g font-weight="700" letter-spacing="-4" font-size="${size}">
     ${lines.map((line, i) => `<text x="68" y="${lines.length === 1 ? 344 : 301 + i * 94}" fill="${i === 1 ? palette.gradientMid : palette.foreground}">${escapeXml(line)}</text>`).join("\n    ")}
   </g>
   <text x="72" y="459" font-size="29" fill="${palette.foreground}">${subtitle}</text>
   <text x="72" y="544" font-size="30" font-weight="600" fill="#b8c1ff">${founders ? "chasesets.com/founders" : "Request early access at chasesets.com"}</text>
-  ${print ? `<text x="72" y="583" font-size="17" fill="${palette.muted}">Independent marketplace. No publisher endorsement.</text>` : ""}
+  ${founders ? "" : `<text x="72" y="583" font-size="17" fill="${palette.muted}">Independent marketplace. No publisher endorsement.</text>`}
   ${await featured(print)}
 </svg>`;
 }
