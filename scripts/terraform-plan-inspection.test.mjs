@@ -1,5 +1,5 @@
-import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -519,10 +519,14 @@ describe("Staging PostgreSQL capacity", () => {
     expect(filter).toBeTruthy();
     expect(plan.indexOf(filter)).toBeGreaterThan(plan.indexOf("assert-postgres-major-unchanged"));
     expect(accepts(filter, savedPlan(resize))).toBe(true);
+    expect(accepts(filter, savedPlan(resize, resourceChange("data.other", ["read"])))).toBe(true);
     expect(accepts(filter, savedPlan(postgresChange({ before: after, after })))).toBe(true);
     for (const rejected of [
       savedPlan(),
       savedPlan(resize, resize),
+      savedPlan({ ...resize, previous_address: "old" }),
+      savedPlan({ ...resize, deposed: "old" }),
+      savedPlan({ ...resize, change: { ...resize.change, importing: {} } }),
       savedPlan(resize, resourceChange("digitalocean_record.other", ["update"])),
       { ...savedPlan(resize), complete: false },
       { ...savedPlan(resize), errored: true },
@@ -545,6 +549,52 @@ describe("Staging PostgreSQL capacity", () => {
     ])
       expect(accepts(filter, rejected)).toBe(false);
   });
+
+  it.each(["success", "apply", "output", "invalid-id", "read", "stale"])(
+    "runs the staging apply shell with a stubbed %s path",
+    (scenario) => {
+      const bash =
+        process.platform === "win32"
+          ? resolve(execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim(), "../../../bin/bash.exe")
+          : "bash";
+      const dir = mkdtempSync(join(tmpdir(), "synthetic-staging-capacity-"));
+      try {
+        mkdirSync(join(dir, "artifacts/terraform-plans"), { recursive: true });
+        writeFileSync(join(dir, "artifacts/terraform-plans/staging-tfplan.json"), JSON.stringify(savedPlan(resize)));
+        const stubs = `
+        export GITHUB_WORKSPACE="$PWD"
+        terraform() {
+          if [[ $1 == apply ]]; then [[ $SCENARIO != apply ]]; return; fi
+          [[ "$*" == "output -raw postgres_cluster_id" ]] || return 2
+          if [[ $SCENARIO == invalid-id ]]; then echo invalid; else echo "$EXPECTED_ID"; fi
+          [[ $SCENARIO != output ]]
+        }
+        doctl() {
+          [[ "$*" == "databases get $EXPECTED_ID --output json" ]] || return 2
+          echo called > provider-called
+          echo "$LIVE"
+          [[ $SCENARIO != read ]]
+        }
+      `;
+        const live = {
+          ...after,
+          num_nodes: 1,
+          status: "online",
+          storage_size_mib: scenario === "stale" ? 61440 : 143360,
+        };
+        const result = spawnSync(bash, ["-c", stubs + apply], {
+          cwd: dir,
+          encoding: "utf8",
+          env: { ...process.env, SCENARIO: scenario, EXPECTED_ID: before.id, LIVE: JSON.stringify([live]) },
+        });
+        expect(result.status, result.stderr).toBe(scenario === "success" ? 0 : 1);
+        expect(existsSync(join(dir, "provider-called"))).toBe(["success", "read", "stale"].includes(scenario));
+        expect(result.stdout + result.stderr).not.toContain(before.id);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("requires the same online PostgreSQL 18 instance with the confirmed tier and disk after apply", () => {
     expect(reads).toHaveLength(2);

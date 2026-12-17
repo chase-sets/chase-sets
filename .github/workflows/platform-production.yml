@@ -2092,7 +2092,7 @@ jobs:
           else
             echo "captured=false" >> "$GITHUB_OUTPUT"
             echo "### Staging Terraform errored state" >> "$GITHUB_STEP_SUMMARY"
-            echo "No \`errored.tfstate\` file was present after Terraform apply failed." >> "$GITHUB_STEP_SUMMARY"
+            echo "No \`errored.tfstate\` file was present. Check whether apply completed before the failure." >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Upload staging Terraform errored state
