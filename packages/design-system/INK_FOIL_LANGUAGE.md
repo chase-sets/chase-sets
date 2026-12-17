@@ -32,7 +32,7 @@ unavailable, preserve the item identity and use the neutral fallback rather than
 | `elevated` | An entity a person can act on | Border, fill, and shadow | A listing or product entity |
 | `editorial` | Narrative product explanation | Brand-foil wash and quiet border | Launch story or game roster |
 | `spotlight` | One primary moment | Dark foil field, high contrast, restrained glow | Hero or final CTA |
-| `process` | Sequential work and operational state | Structured stripe texture and boundary | Seller queue or operations queue |
+| `process` | Sequential work and operational state | Structured line texture and boundary | Seller queue or operations queue |
 
 Surface treatment is separate from layout and semantics. A heading still belongs in a semantic
 `section`, `header`, or `article`; a surface role only supplies paint. Do not use an elevated
