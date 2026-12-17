@@ -1,0 +1,76 @@
+import pg from "pg";
+import process from "node:process";
+
+import { postgresClientConfig } from "./lib/postgres-connection.mjs";
+
+const { Client } = pg;
+const DEFAULT_DATABASE_URL_ENV = "BOOTSTRAP_DATABASE_URL_SETTLEMENT";
+const PROBE_SQL = `
+  SELECT
+    pg_is_in_recovery() AS in_recovery,
+    current_setting('default_transaction_read_only') AS default_transaction_read_only,
+    current_setting('transaction_read_only') AS transaction_read_only,
+    has_database_privilege(current_database(), 'CREATE') AS database_create,
+    has_schema_privilege(current_user, 'public', 'CREATE') AS schema_create
+`;
+
+function failureReason(error) {
+  if (error?.code === "25006") return "read-only-transaction";
+  if (error?.code === "57P03") return "database-not-ready";
+  if (error?.code === "28P01" || error?.code === "28000") return "database-authentication";
+  if (error?.code === "ENOTFOUND" || error?.code === "ECONNREFUSED" || error?.code === "ETIMEDOUT") {
+    return "database-unreachable";
+  }
+  return "database-probe-failed";
+}
+
+export function classifyWritableProbe(row) {
+  if (!row || row.in_recovery === true) return "database-recovery";
+  if (row.default_transaction_read_only !== "off" || row.transaction_read_only !== "off") {
+    return "read-only-transaction";
+  }
+  if (row.database_create !== true || row.schema_create !== true) return "database-create-privilege";
+  return "ok";
+}
+
+export async function assertPostgresWritable({
+  databaseUrl = process.env[DEFAULT_DATABASE_URL_ENV],
+  ClientCtor = Client,
+  env = process.env,
+  query = PROBE_SQL,
+  read = undefined,
+} = {}) {
+  if (!databaseUrl) throw new Error("database-url-missing");
+  const connection = new URL(databaseUrl);
+  if (env.PGSSLROOTCERT) connection.searchParams.set("sslrootcert", env.PGSSLROOTCERT);
+  const client = new ClientCtor({
+    ...postgresClientConfig(connection.toString(), env, read),
+    connectionTimeoutMillis: 10_000,
+  });
+  try {
+    await client.connect();
+    const result = await client.query(query);
+    const reason = classifyWritableProbe(result.rows?.[0]);
+    if (reason !== "ok") throw new Error(reason);
+  } catch (error) {
+    if (error?.message && /^[a-z0-9-]+$/.test(error.message)) throw error;
+    throw new Error(failureReason(error));
+  } finally {
+    await client.end().catch(() => undefined);
+  }
+}
+
+export function safeFailureMessage(reason) {
+  return `Staging PostgreSQL writability is not verified (reason=${reason}); refusing application deployment.`;
+}
+
+if (process.argv[1]?.endsWith("postgres-writable-preflight.mjs")) {
+  assertPostgresWritable().then(
+    () => console.log("Staging PostgreSQL writability verified."),
+    (error) => {
+      const reason = /^[a-z0-9-]+$/.test(error?.message ?? "") ? error.message : "database-probe-failed";
+      console.error(safeFailureMessage(reason));
+      process.exitCode = 1;
+    },
+  );
+}

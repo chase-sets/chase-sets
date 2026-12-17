@@ -2387,6 +2387,12 @@ jobs:
           environment: staging
           namespace: ${{ env.CHASE_SETS_KUBERNETES_NAMESPACE }}
 
+      - name: Verify staging PostgreSQL is writable
+        if: env.SHOULD_DEPLOY != 'false'
+        env:
+          PGSSLROOTCERT: ${{ runner.temp }}/digitalocean-managed-postgres-ca.pem
+        run: node ./scripts/postgres-writable-preflight.mjs
+
       # KEDA opens the staging worker scaler's verify-full connection from its own operator pod,
       # so it gets a read-only copy of the reconciled CA certificate (and nothing else).
       - name: Reconcile staging KEDA managed Postgres CA
