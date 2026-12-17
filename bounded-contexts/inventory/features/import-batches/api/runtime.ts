@@ -97,6 +97,7 @@ import {
 import { isImportMigrationPool, migrateInventoryImportSource } from "./source-migration";
 import {
   connectorShadowCommitRefusal,
+  connectorShadowContext,
   ingestConnectorLiveSnapshot,
   type InventoryConnectorLiveSnapshot,
   type InventoryConnectorShadowReceipt,
@@ -2607,8 +2608,11 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
     resolveRow: (params, context) => resolveBatchRow(params, context),
     commitBatch: (params, context) => commitBatchRows(params, context),
     enqueueCreateBatchJob,
-    ingestConnectorLiveSnapshot: (input) =>
-      ingestConnectorLiveSnapshot({ db: deps.db, enqueue: enqueueCreateBatchJob }, input),
+    ingestConnectorLiveSnapshot: (input) => {
+      const ingest = () => ingestConnectorLiveSnapshot({ db: deps.db, enqueue: enqueueCreateBatchJob }, input);
+      // The marker, the supersede and the batch land together, so no read sees half of them.
+      return deps.runInTransaction ? deps.runInTransaction(connectorShadowContext(input.accountId), ingest) : ingest();
+    },
     createSavedListImportBatch: async (params, context) => {
       if (context.audit.forAccountId !== params.accountId) {
         throw new InventoryDomainError("Inventory Saved List import account does not match the authorized account.");
