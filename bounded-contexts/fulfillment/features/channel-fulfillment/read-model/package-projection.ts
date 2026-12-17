@@ -1,10 +1,11 @@
 import type {
   ChannelPackageDispatchedPayload,
-  ChannelPackageLabelVoidedPayload,
   ChannelPackagePackedPayload,
   ChannelPackageWriteBackPayload,
 } from "@chase-sets/event-core/public-event-payloads";
 import type { ChannelPackageEvent } from "../integrations/package-events";
+import { defineProjectorHandlers } from "@chase-sets/event-core/projector";
+import type { FulfillmentEventPayloads } from "@chase-sets/event-core/public-event-payloads";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 
 export type PackageMemberReadModel = Readonly<{
@@ -27,7 +28,6 @@ export type ChannelPackageReadModel = Readonly<{
   version: number;
   packing: "awaiting-packing" | "packing" | "packed";
   labelReference: string | null;
-  labelVoidedAt: string | null;
   dispatchedAt: string | null;
   trackingIdentifier: string | null;
   members: readonly PackageMemberReadModel[];
@@ -61,7 +61,6 @@ export function applyChannelPackageEvent(
           ? "packed"
           : "packing",
       labelReference: previous?.labelReference ?? null,
-      labelVoidedAt: previous?.labelVoidedAt ?? null,
       dispatchedAt: previous?.dispatchedAt ?? null,
       trackingIdentifier: previous?.trackingIdentifier ?? null,
       members: members.map((member) => {
@@ -76,10 +75,6 @@ export function applyChannelPackageEvent(
     };
   }
   if (!previous) throw new Error("A package lifecycle event requires its package state.");
-  if (event.eventType === "fulfillment.channel-package.label-voided") {
-    const data = event.payload as ChannelPackageLabelVoidedPayload;
-    return { ...previous, version: data.packageVersion, labelReference: null, labelVoidedAt: data.voidedAt };
-  }
   if (event.eventType === "fulfillment.channel-package.dispatched") {
     const data = event.payload as ChannelPackageDispatchedPayload;
     return {
@@ -126,7 +121,14 @@ export function applyChannelPackageEvent(
 
 /** SQL projection for seller reads; the event stream remains the source of truth. */
 export function buildChannelPackageProjectionHandlers(db: PgQueryable) {
-  return {
+  return defineProjectorHandlers<
+    Pick<
+      FulfillmentEventPayloads,
+      | "fulfillment.channel-package.packed"
+      | "fulfillment.channel-package.dispatched"
+      | "fulfillment.channel-package.write-back-recorded"
+    >
+  >({
     "fulfillment.channel-package.packed": async ({
       data,
       tenantId,
@@ -159,19 +161,11 @@ export function buildChannelPackageProjectionHandlers(db: PgQueryable) {
         ],
       );
     },
-    "fulfillment.channel-package.label-voided": async ({ data }: { data: ChannelPackageLabelVoidedPayload }) => {
-      await db.query(
-        `UPDATE fulfillment_channel_package_pages
-         SET package_version=$2,label_reference=NULL,label_voided_at=$3,updated_at=$3
-         WHERE package_id=$1 AND package_version=$2-1`,
-        [data.packageId, data.packageVersion, data.voidedAt],
-      );
-    },
     "fulfillment.channel-package.dispatched": async ({ data }: { data: ChannelPackageDispatchedPayload }) => {
       await db.query(
         `UPDATE fulfillment_channel_package_pages
          SET package_version=$2,label_reference=$3,dispatched_at=$4,tracking_identifier=$5,
-             members=COALESCE(members,'[]'::jsonb) || $6::jsonb,updated_at=$4
+             members=$6::jsonb,updated_at=$4
          WHERE package_id=$1 AND package_version=$2-1`,
         [
           data.packageId,
@@ -187,10 +181,18 @@ export function buildChannelPackageProjectionHandlers(db: PgQueryable) {
       await db.query(
         `UPDATE fulfillment_channel_package_pages
          SET package_version=$2,updated_at=$3,
-             members=COALESCE(members,'[]'::jsonb)
-         WHERE package_id=$1`,
-        [data.packageId, data.packageVersion, data.occurredAt],
+             members=(SELECT COALESCE(jsonb_agg(
+               CASE WHEN member->>'recordId'=$4 THEN
+                 jsonb_set(member,'{writeBacks}',COALESCE((SELECT jsonb_agg(
+                   CASE WHEN write_back->>'attemptKey'=$5
+                     THEN write_back || jsonb_build_object('state',$6)
+                     ELSE write_back END
+                 ) FROM jsonb_array_elements(COALESCE(member->'writeBacks','[]'::jsonb)) write_back),'[]'::jsonb))
+               ELSE member END
+             ),'[]'::jsonb) FROM jsonb_array_elements(members) member)
+         WHERE package_id=$1 AND package_version=$2-1`,
+        [data.packageId, data.packageVersion, data.occurredAt, data.recordId, data.attemptKey, data.state],
       );
     },
-  };
+  });
 }

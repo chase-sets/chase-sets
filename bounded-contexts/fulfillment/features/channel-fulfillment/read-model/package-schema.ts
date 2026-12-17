@@ -10,7 +10,6 @@ CREATE TABLE IF NOT EXISTS fulfillment_channel_package_pages (
   package_version integer NOT NULL,
   packing text NOT NULL CHECK (packing IN ('awaiting-packing','packing','packed')),
   label_reference text NULL,
-  label_voided_at timestamptz NULL,
   dispatched_at timestamptz NULL,
   tracking_identifier text NULL,
   members jsonb NOT NULL DEFAULT '[]'::jsonb,

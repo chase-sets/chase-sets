@@ -9,7 +9,6 @@ import {
   packPackagesInLabelOrder,
   packagePackingSlip,
   recordPackageWriteBack,
-  voidChannelPackageLabel,
 } from "./package-shipping";
 
 const member = (recordId: string, externalOrderReference: string, overrides = {}) => ({
@@ -38,7 +37,7 @@ describe("channel package shipping", () => {
     });
   });
 
-  it("attaches and voids one package label without touching the members", () => {
+  it("attaches one package label without touching the members", () => {
     const pkg = createChannelPackage({
       packageId: "pkg_1",
       sellerAccountId: "seller_1",
@@ -52,9 +51,8 @@ describe("channel package shipping", () => {
       trackingIdentifier: "940011",
       labelOrder: 1,
     });
-    expect(voidChannelPackageLabel(labeled, "2026-12-17T12:01:00.000Z")).toMatchObject({
-      label: null,
-      labelVoidedAt: "2026-12-17T12:01:00.000Z",
+    expect(labeled).toMatchObject({
+      label: expect.objectContaining({ labelReference: "lbl_1" }),
       members: pkg.members,
     });
   });

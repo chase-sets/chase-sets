@@ -1,6 +1,5 @@
 import type {
   ChannelPackageDispatchedPayload,
-  ChannelPackageLabelVoidedPayload,
   ChannelPackagePackedPayload,
   ChannelPackageWriteBackPayload,
 } from "@chase-sets/event-core/public-event-payloads";
@@ -14,20 +13,17 @@ import {
   packChannelPackage,
   packChannelPackageLines,
   recordPackageWriteBack,
-  voidChannelPackageLabel,
 } from "../domain/package-shipping";
 
 export const channelPackageStream = (packageId: string) => `fulfillment.channel-package-${packageId}`;
 
 export type ChannelPackageEventType =
   | "fulfillment.channel-package.packed"
-  | "fulfillment.channel-package.label-voided"
   | "fulfillment.channel-package.dispatched"
   | "fulfillment.channel-package.write-back-recorded";
 
 type PackageEventPayload =
   | ChannelPackagePackedPayload
-  | ChannelPackageLabelVoidedPayload
   | ChannelPackageDispatchedPayload
   | ChannelPackageWriteBackPayload;
 
@@ -72,23 +68,6 @@ export function packagePackedEvent(
   };
 }
 
-export function packageLabelVoidedEvent(
-  pkg: ChannelPackage,
-  input: Readonly<{ batchId: string; at: string; packageVersion: number }>,
-): EventRecordToStore {
-  if (!pkg.label) throw new Error("A package label is required before it can be voided.");
-  const next = voidChannelPackageLabel(pkg, input.at);
-  if (next.label) throw new Error("Voiding a package label did not clear it.");
-  return {
-    eventType: "fulfillment.channel-package.label-voided",
-    payload: {
-      ...base(pkg, input.batchId, input.at, input.packageVersion),
-      labelReference: pkg.label.labelReference,
-      voidedAt: input.at,
-    } satisfies ChannelPackageLabelVoidedPayload,
-  };
-}
-
 export function packageDispatchedEvent(
   pkg: ChannelPackage,
   input: Readonly<{ batchId: string; at: string; packageVersion: number; attemptKey: string }>,
@@ -101,6 +80,10 @@ export function packageDispatchedEvent(
     kind: "tracking" as const,
     attemptKey: intent.attemptKey,
     state: "pending" as const,
+    lines:
+      pkg.members
+        .find((member) => member.recordId === intent.recordId)
+        ?.lines?.map((line) => ({ lineId: line.lineId, packedQuantity: line.packedQuantity })) ?? [],
   }));
   const untracked = pkg.members
     .filter((member) => !member.trackingEligible)
@@ -110,6 +93,7 @@ export function packageDispatchedEvent(
       kind: "shipped-no-tracking" as const,
       attemptKey: `${input.attemptKey}:${member.recordId}`,
       state: "pending" as const,
+      lines: member.lines?.map((line) => ({ lineId: line.lineId, packedQuantity: line.packedQuantity })) ?? [],
     }));
   return {
     event: {
@@ -123,6 +107,29 @@ export function packageDispatchedEvent(
       } satisfies ChannelPackageDispatchedPayload,
     },
     intents: dispatched.intents,
+  };
+}
+
+export function recordDispatchedEvent(
+  input: Readonly<{
+    recordId: string;
+    sellerAccountId: string;
+    packageId: string;
+    labelReference: string;
+    trackingIdentifier: string | null;
+    dispatchedAt: string;
+  }>,
+): EventRecordToStore {
+  return {
+    eventType: "fulfillment.channel-fulfillment-record.dispatched",
+    payload: {
+      channelFulfillmentRecordId: input.recordId,
+      sellerAccountId: input.sellerAccountId,
+      packageId: input.packageId,
+      labelReference: input.labelReference,
+      trackingIdentifier: input.trackingIdentifier,
+      dispatchedAt: input.dispatchedAt,
+    },
   };
 }
 

@@ -13,11 +13,6 @@ type Service = Readonly<{
       counts?: Readonly<Record<string, number>>;
     }>,
   ) => Promise<unknown>;
-  void: (
-    actor: any,
-    context: any,
-    input: Readonly<{ packageId: string; attempt: string; expectedVersion: number }>,
-  ) => Promise<unknown>;
   dispatch: (
     actor: any,
     context: any,
@@ -81,27 +76,6 @@ export function createChannelPackageRoutes(service: Service | undefined) {
       );
     } catch (error) {
       return c.json({ error: { code: error instanceof Error ? error.message : "package_pack_failed" } }, 409);
-    }
-  });
-
-  app.post("/:packageId/void", async (c) => {
-    const actor = c.get("actor")!;
-    if (!actor.permissions.includes("fulfillment.manage"))
-      return c.json({ error: { code: "authorization_forbidden" } }, 403);
-    const context = c.get("context");
-    const body = await c.req.json().catch(() => null);
-    if (!context || !requestBody(body) || !attempt(body.attempt) || !expectedVersion(body.expectedVersion))
-      return c.json({ error: { code: "validation_failed" } }, 400);
-    try {
-      return c.json(
-        await service!.void(actor, context, {
-          packageId: c.req.param("packageId"),
-          attempt: body.attempt,
-          expectedVersion: body.expectedVersion,
-        }),
-      );
-    } catch (error) {
-      return c.json({ error: { code: error instanceof Error ? error.message : "package_void_failed" } }, 409);
     }
   });
 

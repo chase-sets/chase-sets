@@ -43,6 +43,7 @@ async function readRecordEntry(store: Store, access: Access, authority: Authorit
           "fulfillment.channel-fulfillment-record.snapshot-part",
           "fulfillment.channel-fulfillment-record.created",
           "fulfillment.channel-fulfillment-record.label-attached",
+          "fulfillment.channel-fulfillment-record.dispatched",
         ].includes(event.eventType),
     )
   )
@@ -61,7 +62,12 @@ async function readRecordEntry(store: Store, access: Access, authority: Authorit
     record,
     tenantId: authority.tenant_id,
     version: history.at(-1)!.streamVersion,
-    labeled: history.some((event) => event.eventType === "fulfillment.channel-fulfillment-record.label-attached"),
+    labeled: history.some((event) =>
+      [
+        "fulfillment.channel-fulfillment-record.label-attached",
+        "fulfillment.channel-fulfillment-record.dispatched",
+      ].includes(event.eventType),
+    ),
   };
   // No split plan carries per-line allocations today. Never guess a package or return a partial order.
   const identities = new Set<string>();
@@ -163,7 +169,7 @@ export async function readChannelRecords(
          SELECT 1 FROM event_store_events e
           WHERE e.stream_id='fulfillment.channel-fulfillment-record-' || channel_fulfillment_record_id
             AND (e.event_type NOT IN ('fulfillment.channel-fulfillment-record.created',
-              'fulfillment.channel-fulfillment-record.snapshot-part','fulfillment.channel-fulfillment-record.label-attached')
+              'fulfillment.channel-fulfillment-record.snapshot-part','fulfillment.channel-fulfillment-record.label-attached','fulfillment.channel-fulfillment-record.dispatched')
               OR ($3::text[] IS NOT NULL AND EXISTS (
                 SELECT 1 FROM jsonb_array_elements(e.payload->'lines') line
                 WHERE NOT coalesce((line->>'storageLocationId')=ANY($3::text[]),false)))))

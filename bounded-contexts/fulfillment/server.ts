@@ -16,7 +16,6 @@ export {
   packPackagesInLabelOrder,
   packagePackingSlip,
   recordPackageWriteBack,
-  voidChannelPackageLabel,
   PackageShippingError,
 } from "./features/channel-fulfillment/domain/package-shipping";
 export type {

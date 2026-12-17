@@ -32,17 +32,14 @@ import { createTestModeLabelFunding, type ChannelLabelFunding } from "./postage-
 import {
   appendChannelPackageEvent,
   packageDispatchedEvent,
-  packageLabelVoidedEvent,
   packagePackedEvent,
+  recordDispatchedEvent,
 } from "../integrations/package-events";
 import { applyChannelPackageEvent } from "../read-model/package-projection";
 import { buildChannelPackageProjectionHandlers } from "../read-model/package-projection";
 import { createChannelPackage, attachChannelPackageLabel, type ChannelPackage } from "../domain/package-shipping";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
-import type {
-  ChannelPackagePackedPayload,
-  ChannelPackageLabelVoidedPayload,
-} from "@chase-sets/event-core/public-event-payloads";
+import type { ChannelPackagePackedPayload } from "@chase-sets/event-core/public-event-payloads";
 import type { PickAccess } from "../read-model/pick-queue";
 
 function postgresPostageOperations(pool: PgTransactionalPool): PostageOperations {
@@ -105,7 +102,6 @@ export function createChannelFulfillmentRuntime(
       view.orders.map((order) => order.recordId),
     );
     if (entries.length !== view.orders.length) return null;
-    const lead = entries[0]!;
     let pkg: ChannelPackage = createChannelPackage({
       packageId,
       sellerAccountId: actor.accountId,
@@ -129,7 +125,9 @@ export function createChannelFulfillmentRuntime(
       })),
       labelOrder: batch.packages.findIndex((candidate) => candidate.recordId === packageId),
     });
-    if (!view.labelReference || !view.providerMode) return { package: pkg, version: 0, batchId: batch.batch };
+    const recordVersions = new Map(entries.map((entry) => [entry.record.channelFulfillmentRecordId, entry.version]));
+    if (!view.labelReference || !view.providerMode)
+      return { package: pkg, version: 0, batchId: batch.batch, recordVersions };
     pkg = attachChannelPackageLabel(pkg, {
       mode: view.providerMode,
       labelReference: view.labelReference,
@@ -139,7 +137,7 @@ export function createChannelFulfillmentRuntime(
     });
     const history = await readCompleteStream(store, { streamId: `fulfillment.channel-package-${packageId}` });
     for (const event of history) pkg = applyPackageEventToDomain(pkg, event as never);
-    return { package: pkg, version: history.at(-1)?.streamVersion ?? 0, batchId: batch.batch };
+    return { package: pkg, version: history.at(-1)?.streamVersion ?? 0, batchId: batch.batch, recordVersions };
   }
 
   function applyPackageEventToDomain(pkg: ChannelPackage, event: Parameters<typeof applyChannelPackageEvent>[1]) {
@@ -154,10 +152,6 @@ export function createChannelFulfillmentRuntime(
         packing: "packed" as const,
         packedAt: data.occurredAt,
       };
-    }
-    if (event.eventType === "fulfillment.channel-package.label-voided") {
-      const data = event.payload as ChannelPackageLabelVoidedPayload;
-      return { ...pkg, label: null, labelVoidedAt: data.voidedAt };
     }
     if (event.eventType === "fulfillment.channel-package.dispatched")
       return { ...pkg, dispatchedAt: event.payload.occurredAt };
@@ -198,31 +192,6 @@ export function createChannelFulfillmentRuntime(
         status: "packed",
       };
     },
-    async void(
-      actor: PickAccess,
-      context: EventStoreContext,
-      input: Readonly<{ packageId: string; attempt: string; expectedVersion: number }>,
-    ) {
-      const loaded = await loadPackage(actor, context, input.packageId, input.attempt);
-      if (!loaded) throw new Error("package_not_found");
-      if (loaded.version !== input.expectedVersion) throw new Error("stale_package");
-      const event = packageLabelVoidedEvent(loaded.package, {
-        batchId: loaded.batchId,
-        at: new Date().toISOString(),
-        packageVersion: loaded.version + 1,
-      });
-      const stored = await appendChannelPackageEvent(store, {
-        packageId: input.packageId,
-        expectedVersion: loaded.version || "no_stream",
-        context,
-        event,
-      });
-      return {
-        packageId: input.packageId,
-        version: stored.at(-1)?.streamVersion ?? loaded.version + 1,
-        status: "label-voided",
-      };
-    },
     async dispatch(
       actor: PickAccess,
       context: EventStoreContext,
@@ -239,15 +208,46 @@ export function createChannelFulfillmentRuntime(
         packageVersion: loaded.version + 1,
         attemptKey: input.idempotencyKey,
       });
-      const stored = await appendChannelPackageEvent(store, {
-        packageId: input.packageId,
-        expectedVersion: loaded.version || "no_stream",
-        context,
-        event: next.event,
+      if (!store.appendToStreams) throw new Error("package_dispatch_unavailable");
+      const memberEvents = loaded.package.members.map((member) => {
+        const record = loaded.package.records.find(
+          (candidate) => candidate.channelFulfillmentRecordId === member.recordId,
+        );
+        const recordVersion = loaded.recordVersions.get(member.recordId);
+        if (!record || recordVersion === undefined) throw new Error("package_record_unavailable");
+        return {
+          streamId: `fulfillment.channel-fulfillment-record-${member.recordId}`,
+          expectedVersion: recordVersion,
+          wakeSourceContextName: "fulfillment" as const,
+          context,
+          events: [
+            recordDispatchedEvent({
+              recordId: member.recordId,
+              sellerAccountId: loaded.package.sellerAccountId,
+              packageId: input.packageId,
+              labelReference: String(loaded.package.label!.labelReference),
+              trackingIdentifier: loaded.package.label!.trackingIdentifier,
+              dispatchedAt: String(next.event.payload.occurredAt),
+            }),
+          ],
+        };
       });
+      const stored = await store.appendToStreams([
+        {
+          streamId: `fulfillment.channel-package-${input.packageId}`,
+          expectedVersion: loaded.version || "no_stream",
+          wakeSourceContextName: "fulfillment",
+          context,
+          events: [next.event],
+        },
+        ...memberEvents,
+      ]);
       return {
         packageId: input.packageId,
-        version: stored.at(-1)?.streamVersion ?? loaded.version + 1,
+        version:
+          stored
+            .find((result) => result.streamId === `fulfillment.channel-package-${input.packageId}`)
+            ?.storedEvents.at(-1)?.streamVersion ?? loaded.version + 1,
         status: "dispatched",
         intents: next.intents,
       };
@@ -263,7 +263,7 @@ export function createChannelFulfillmentRuntime(
       projectionName: "fulfillment-channel-record-projection",
       handlers: {
         ...buildChannelRecordProjectionHandlers(pool),
-        ...(buildChannelPackageProjectionHandlers(pool) as unknown as Record<string, never>),
+        ...buildChannelPackageProjectionHandlers(pool),
       },
     }),
   };

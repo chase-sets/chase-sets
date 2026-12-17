@@ -58,7 +58,6 @@ export type ChannelPackage = Readonly<{
   members: readonly PackageMember[];
   packing: PackagePackingState;
   label: PackageLabel | null;
-  labelVoidedAt: string | null;
   packedAt: string | null;
   dispatchedAt: string | null;
   /** Number used to preserve the seller's package/label order in documents. */
@@ -107,7 +106,6 @@ export type PackageShippingErrorCode =
   | "already-dispatched"
   | "lines-not-packed"
   | "label-required"
-  | "label-not-voidable"
   | "label-already-attached"
   | "invalid-label"
   | "tracking-required"
@@ -162,7 +160,6 @@ export function createChannelPackage(
     members: input.members.map(copyMember),
     packing: "awaiting-packing",
     label: null,
-    labelVoidedAt: null,
     packedAt: null,
     dispatchedAt: null,
     labelOrder: input.labelOrder ?? 0,
@@ -242,12 +239,7 @@ export function attachChannelPackageLabel(pkg: ChannelPackage, label: PackageLab
     fail("label-already-attached", "A package may have only one active label.");
   if (!label.labelReference.trim() || label.labelOrder < 0 || !Number.isSafeInteger(label.labelOrder))
     fail("invalid-label", "A package label needs a reference and a non-negative order.");
-  return { ...pkg, label, labelOrder: label.labelOrder, labelVoidedAt: null };
-}
-
-export function voidChannelPackageLabel(pkg: ChannelPackage, at: string): ChannelPackage {
-  if (!pkg.label || pkg.dispatchedAt) fail("label-not-voidable", "Only an attached, undispatched label can be voided.");
-  return { ...pkg, label: null, labelVoidedAt: at };
+  return { ...pkg, label, labelOrder: label.labelOrder };
 }
 
 function hasHistory(member: PackageMember, labelReference: string): boolean {
