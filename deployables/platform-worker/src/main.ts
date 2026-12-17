@@ -32,6 +32,7 @@ import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
 import { module as settlementModule } from "@chase-sets/settlement";
 
 import {
+  createInventoryConnectorShadowImportPort,
   createInventoryItemGradedCardAuthority,
   createInventoryStockAuthorityForPool,
   createStorageLocationAuthorityBinding,
@@ -376,6 +377,10 @@ const constructWorkerRuntime = (marketplaceLabelPostageActivation?: MarketplaceL
       ebayOAuthConfiguration: config.ebayOAuthConfiguration,
       ...(pools.inventory
         ? { channelSaleRecorder: createChannelsWorkerExternalChannelSaleRecorder(pools.inventory, pools.marketplace) }
+        : {}),
+      // Each automatic TCGplayer Live export is checked as an Inventory import that is never applied.
+      ...(pools.inventory
+        ? { liveExportShadowImports: createInventoryConnectorShadowImportPort(() => runtime?.services.inventory) }
         : {}),
       storageLocationAuthority: createStorageLocationAuthorityBinding(pools.inventory),
       // The Inventory draft consumer reads an imported item's grading here before it creates the draft Listing.

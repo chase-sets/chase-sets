@@ -164,7 +164,8 @@ class ImportBatchReadModelDb implements PgQueryable {
       return { rows: [{ count: String(this.batches.length) } as Row], rowCount: 1 };
     }
 
-    if (sql.includes("FROM inventory_import_batch_rows")) {
+    // The batch read counts held rows in a subquery; the rows read selects them.
+    if (sql.includes("FROM inventory_import_batch_rows") && !sql.includes("AS held_count")) {
       const rows = this.rows.filter((row) => row.batch_id === values[0]);
       const normalized = sql.includes("inventory_import_draft_listing_outbox")
         ? rows.map((row) => ({
@@ -282,6 +283,71 @@ describe("inventory import batch read model queries", () => {
       expect(detail?.rows[0]?.needs_seller).toBe(sourceKey === "saved-list");
     },
   );
+  it("reads a held code only for a rejected, uncommitted row, whatever an older writer left stored", async () => {
+    const stored = new ImportBatchReadModelDb();
+    // Every stored row carries the code; an older release that resolves or commits a row never clears it.
+    const withCode = (
+      change: (row: Record<string, unknown>) => Record<string, unknown> = (row) => row,
+    ): PgQueryable => ({
+      query: async <Row>(sql: string, values?: readonly unknown[]) => {
+        const result = await stored.query<Record<string, unknown>>(sql, values);
+        return {
+          ...result,
+          rows: result.rows.map((row) =>
+            row.row_id ? change({ ...row, held_reason: "tcgplayer_listing_review" }) : row,
+          ) as Row[],
+        };
+      },
+    });
+    const held = await getImportBatch(withCode(), "imb_rejected", "acc_1");
+    expect(held?.rows.map((row) => row.held_reason)).toEqual(["tcgplayer_listing_review"]);
+    // A committed row and a rejected one in the same batch.
+    const mixed = await getImportBatch(withCode(), "imb_mixed", "acc_1");
+    expect(mixed?.rows.map((row) => [row.status, row.held_reason])).toEqual([
+      ["committed", null],
+      ["rejected", "tcgplayer_listing_review"],
+    ]);
+    // An older release resolved the row after its listing matched: accepted, no errors, the code left behind.
+    const resolved = await getImportBatch(
+      withCode((row) => ({ ...row, status: "accepted", validation_errors: [], product_id: "cat_1::form:raw" })),
+      "imb_rejected",
+      "acc_1",
+    );
+    expect(resolved?.rows.map((row) => row.held_reason)).toEqual([null]);
+    // Or committed it.
+    const committed = await getImportBatch(
+      withCode((row) => ({ ...row, status: "committed", committed_at: "2026-06-23T12:00:00.000Z" })),
+      "imb_rejected",
+      "acc_1",
+    );
+    expect(committed?.rows.map((row) => row.held_reason)).toEqual([null]);
+    // The batch counts held rows across every page, by the same rule the rows read back with.
+    const counted = await getImportBatch(
+      {
+        query: async <Row>(sql: string, values?: readonly unknown[]) => {
+          const result = await stored.query<Record<string, unknown>>(sql, values);
+          if (!sql.includes("FROM inventory_import_batches")) return result as PgQueryResult<Row>;
+          expect(sql).toMatch(
+            /held_row\.status = 'rejected' AND held_row\.committed_at IS NULL\s+AND held_row\.held_reason IN \('tcgplayer_listing_review'\)\s*\) AS held_count/,
+          );
+          return { ...result, rows: result.rows.map((row) => ({ ...row, held_count: "3" })) as Row[] };
+        },
+      },
+      "imb_rejected",
+      "acc_1",
+    );
+    expect(counted).toMatchObject({ held_count: 3 });
+    expect(counted).not.toHaveProperty("held_count", "3");
+    expect((await getImportBatch(new ImportBatchReadModelDb(), "imb_rejected", "acc_1"))?.held_count).toBe(0);
+    // An unknown stored value is no code.
+    const unknown = await getImportBatch(
+      withCode((row) => ({ ...row, held_reason: "choose-printing" })),
+      "imb_rejected",
+      "acc_1",
+    );
+    expect(unknown?.rows.map((row) => row.held_reason)).toEqual([null]);
+  });
+
   it("getImportBatch projects needs_seller", async () => {
     const rejected = await getImportBatch(new ImportBatchReadModelDb(), "imb_rejected", "acc_1");
     expect(rejected?.rows[0]).toMatchObject({ needs_seller: true });
@@ -371,7 +437,9 @@ describe("inventory import batch read model queries", () => {
   it("issue-10918 hides only terminal failed delivery through a batch-qualified, read-only outbox join", async () => {
     const db = new ImportBatchReadModelDb();
     await getImportBatch(db, "imb_mixed", "acc_1");
-    const rowRead = db.statements.find((sql) => sql.includes("FROM inventory_import_batch_rows"));
+    const rowRead = db.statements.find(
+      (sql) => sql.includes("FROM inventory_import_batch_rows") && !sql.includes("AS held_count"),
+    );
     const join = /LEFT JOIN inventory_import_draft_listing_outbox AS outbox\s+ON ([\s\S]*?)\s+WHERE/.exec(
       rowRead ?? "",
     );

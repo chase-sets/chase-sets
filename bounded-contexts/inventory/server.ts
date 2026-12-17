@@ -54,6 +54,7 @@ export type {
  */
 export {
   createInventoryChannelSkuReadPort,
+  createInventoryConnectorShadowImportPort,
   createInventoryExternalChannelSaleRecorderForPool,
   createInventoryHoldCleanupAuthorityForPool,
 } from "./support/runtime-support/services";
