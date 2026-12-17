@@ -650,6 +650,11 @@ function scrydexOnePieceDuplicatePreventionMapping(): CatalogProviderIntegration
           { fieldKey: "cardName", valuePath: "name", valueTransform: "localized-text" },
           { fieldKey: "cardVariant", valuePath: "cardType" },
         ],
+        printIdentity: {
+          referenceKeyPrefix: "card:",
+          artVariantFieldKey: "card-variant",
+          standardArtValue: "Standard Art",
+        },
       },
       {
         ruleKey: "future-provider-bridge-review",

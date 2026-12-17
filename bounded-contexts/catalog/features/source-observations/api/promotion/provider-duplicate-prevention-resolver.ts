@@ -14,6 +14,7 @@ import {
   sourceObservationLinkExternalKey,
 } from "../../domain/domain";
 import type {
+  CatalogProviderDeterministicOnePieceCatalogItemFieldMatchRule,
   CatalogProviderDuplicatePreventionIdentityRule,
   CatalogProviderDuplicatePreventionTagRule,
   CatalogProviderIntegrationProfile,
@@ -241,6 +242,18 @@ async function evaluateDuplicatePreventionRule(
       rule,
       setReferenceId,
     });
+    if (rule.printIdentity && input.normalized.kind === "one-piece-card-print" && candidateCatalogItemIds.length > 0) {
+      const contradiction = await onePiecePrintIdentityContradiction(input.db, {
+        guard: rule.printIdentity,
+        providerKey: input.providerKey,
+        externalKey: input.externalKey,
+        normalized: input.normalized,
+        candidateCatalogItemIds,
+      });
+      if (contradiction) {
+        return reviewOnlyRuleEvaluation(rule, candidateCatalogItemIds, contradiction);
+      }
+    }
     return reusableRuleEvaluation(rule, candidateCatalogItemIds, "deterministic One Piece catalog item identity");
   }
 
@@ -499,6 +512,93 @@ async function findCatalogItemIdsForDeterministicOnePieceCatalogItemFields(
   );
 
   return uniqueCatalogItemIds(result.rows.map((row) => row.catalog_item_id));
+}
+
+type OnePiecePrintIdentityRow = Readonly<{
+  catalog_item_id: string;
+  provider_item_keys?: readonly string[] | null;
+  provider_link_keys?: readonly string[] | null;
+  art_variant?: JsonValue;
+}>;
+
+/**
+ * Evidence text when a field-matched candidate cannot be this provider print, or null when every
+ * candidate is consistent with it. See CatalogProviderOnePiecePrintIdentityGuard.
+ */
+async function onePiecePrintIdentityContradiction(
+  db: CatalogProviderDuplicatePreventionDb,
+  input: {
+    guard: NonNullable<CatalogProviderDeterministicOnePieceCatalogItemFieldMatchRule["printIdentity"]>;
+    providerKey: string;
+    externalKey: string;
+    normalized: SourceObservationOnePieceCardPrintNormalized;
+    candidateCatalogItemIds: readonly CatalogItemId[];
+  },
+): Promise<string | null> {
+  const observed = normalizeExternalReferenceKeys({ providerKey: input.providerKey, externalKey: input.externalKey });
+  const referencePrefix = input.guard.referenceKeyPrefix.trim().toLowerCase();
+  const linkKey = sourceObservationLinkExternalKey(input.normalized.languageCode, input.externalKey);
+  const linkPrefix = sourceObservationLinkExternalKey(input.normalized.languageCode, referencePrefix);
+  const standardPrintKey = `${referencePrefix}${input.normalized.cardNumber.trim().toLowerCase()}`;
+  const result = await db.query<OnePiecePrintIdentityRow>(
+    `SELECT print_candidate.catalog_item_id,
+       ARRAY(
+         SELECT item_reference.external_key
+         FROM catalog_external_catalog_item_references AS item_reference
+         WHERE item_reference.catalog_item_id = print_candidate.catalog_item_id
+           AND item_reference.provider_key = $2
+           AND starts_with(item_reference.external_key, $3)
+         ORDER BY item_reference.external_key
+       ) AS provider_item_keys,
+       ARRAY(
+         SELECT link_reference.external_key
+         FROM catalog_external_product_references AS link_reference
+         WHERE link_reference.catalog_item_id = print_candidate.catalog_item_id
+           AND link_reference.provider_key = $2
+           AND starts_with(link_reference.external_key, $4)
+         ORDER BY link_reference.external_key
+       ) AS provider_link_keys,
+       (
+         SELECT entry -> 'value'
+         FROM jsonb_array_elements(print_candidate.field_values) AS entry
+         JOIN catalog_fields AS art_field
+           ON art_field.field_id = entry ->> 'fieldId'
+         WHERE art_field.key = $5
+         LIMIT 1
+       ) AS art_variant
+     FROM catalog_items AS print_candidate
+     WHERE print_candidate.catalog_item_id = ANY($1::text[])
+     ORDER BY print_candidate.catalog_item_id ASC`,
+    [
+      [...input.candidateCatalogItemIds],
+      observed.providerKey,
+      referencePrefix,
+      linkPrefix,
+      input.guard.artVariantFieldKey,
+    ],
+  );
+
+  for (const row of result.rows) {
+    const itemKeys = row.provider_item_keys ?? [];
+    const linkKeys = row.provider_link_keys ?? [];
+    if (itemKeys.length > 0 || linkKeys.length > 0) {
+      if (!itemKeys.includes(observed.externalKey) && !linkKeys.includes(linkKey)) {
+        return `${row.catalog_item_id} already holds ${observed.providerKey} print ${[...itemKeys, ...linkKeys].join(", ")}, not ${observed.externalKey}`;
+      }
+      continue;
+    }
+    const artVariant = row.art_variant ?? null;
+    if (artVariant === null) {
+      continue;
+    }
+    if (artVariant !== input.guard.standardArtValue) {
+      return `${row.catalog_item_id} records art variant ${JSON.stringify(artVariant)}, which ${observed.providerKey} print evidence cannot confirm`;
+    }
+    if (observed.externalKey !== standardPrintKey) {
+      return `${row.catalog_item_id} is the ${input.guard.standardArtValue} print, but ${observed.externalKey} is not ${observed.providerKey}'s standard print ${standardPrintKey}`;
+    }
+  }
+  return null;
 }
 
 async function findPartialDraftCatalogItemIdForPokemonCard(

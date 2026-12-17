@@ -931,6 +931,8 @@ describe("a Scrydex import of the representative One Piece print reuses the seed
     catalog_item_id: string;
     language_code: string;
     field_values: readonly { fieldId: string; value: JsonValue }[];
+    item_references: readonly { providerKey: string; externalKey: string }[];
+    product_references: readonly { providerKey: string; externalKey: string }[];
   }>;
   const luffyId = catalogSeedIds.items.onePieceLuffyRomanceDawn;
   const romanceDawn = catalogSeedIds.referenceRecords.sets.romanceDawn;
@@ -947,13 +949,25 @@ describe("a Scrydex import of the representative One Piece print reuses the seed
 
   async function seededLuffy(): Promise<SeededItem> {
     const fieldValues: { fieldId: string; value: JsonValue }[] = [];
+    const itemReferences: { providerKey: string; externalKey: string }[] = [];
+    const productReferences: { providerKey: string; externalKey: string }[] = [];
     await seedCatalogItems(
       {
         items: {
-          commandHandler: async (input: { command: { type: string; fieldId?: string; value?: JsonValue } }) => {
-            if (input.command.type === "SetCatalogItemFieldValue") {
-              fieldValues.push({ fieldId: input.command.fieldId!, value: input.command.value! });
+          commandHandler: async (input: {
+            command: { type: string; fieldId?: string; value?: JsonValue; providerKey?: string; externalKey?: string };
+          }) => {
+            const { command } = input;
+            if (command.type === "SetCatalogItemFieldValue") {
+              fieldValues.push({ fieldId: command.fieldId!, value: command.value! });
             }
+            // The Catalog Item projection stores reference keys trimmed and lowercased.
+            const reference = {
+              providerKey: command.providerKey?.trim().toLowerCase() ?? "",
+              externalKey: command.externalKey?.trim().toLowerCase() ?? "",
+            };
+            if (command.type === "LinkExternalCatalogItemReference") itemReferences.push(reference);
+            if (command.type === "LinkExternalProductReference") productReferences.push(reference);
           },
         },
       } as never,
@@ -968,21 +982,43 @@ describe("a Scrydex import of the representative One Piece print reuses the seed
       } as never,
       { catalogItemIds: [luffyId] as never },
     );
-    return { catalog_item_id: luffyId, language_code: "en", field_values: fieldValues };
+    return {
+      catalog_item_id: luffyId,
+      language_code: "en",
+      field_values: fieldValues,
+      item_references: itemReferences,
+      product_references: productReferences,
+    };
   }
 
-  /** The seeded print as Scrydex publishes a card: printed number, name, type and expansion. */
-  function scrydexObservation(item: SeededItem, overrides: Readonly<{ name?: string }> = {}) {
+  /** The seeded print as it would stand before any reconciliation recorded its Scrydex reference. */
+  const withoutScrydexReference = (item: SeededItem): SeededItem => ({
+    ...item,
+    item_references: item.item_references.filter((reference) => reference.providerKey !== "scrydex"),
+  });
+
+  const withArtVariant = (item: SeededItem, value: JsonValue): SeededItem => ({
+    ...item,
+    field_values: item.field_values.map((entry) =>
+      entry.fieldId === fieldId("card-variant") ? { ...entry, value } : entry,
+    ),
+  });
+
+  /**
+   * The seeded print as Scrydex publishes a card: printed number, name, type and expansion. `id`
+   * defaults to Scrydex's standard-print id, the lowercased printed number.
+   */
+  function scrydexObservation(item: SeededItem, overrides: Readonly<{ name?: string; id?: string }> = {}) {
     const value = (key: string) => item.field_values.find((entry) => entry.fieldId === fieldId(key))?.value;
     const cardNumber = String(value("card-number"));
     const cardName = (value("card-name") as { values: { en: string } }).values.en;
-    const { normalized } = requireCatalogProviderSourceObservation({
+    return requireCatalogProviderSourceObservation({
       contract: scrydexOnePieceCardPrintSourceObservationMappingContract,
       observedAt: "2026-12-16T00:00:00Z",
       payload: {
         kind: "one-piece-card",
         card: {
-          id: cardNumber.toLowerCase(),
+          id: overrides.id ?? cardNumber.toLowerCase(),
           name: overrides.name ?? cardName,
           number: cardNumber.slice(cardNumber.indexOf("-") + 1),
           printed_number: cardNumber,
@@ -1002,7 +1038,6 @@ describe("a Scrydex import of the representative One Piece print reuses the seed
         sourceUrl: "https://api.scrydex.com/onepiece/v1/expansions/op-01/cards",
       },
     });
-    return normalized;
   }
 
   /** Postgres jsonb `@>`: objects by key, arrays by any element, scalars by equality. */
@@ -1024,6 +1059,28 @@ describe("a Scrydex import of the representative One Piece print reuses the seed
   function catalogItemsDb(items: readonly SeededItem[]): CatalogProviderDuplicatePreventionDb {
     return {
       query: async <T>(sql: string, values: readonly unknown[] = []) => {
+        if (sql.includes("FROM catalog_items AS print_candidate")) {
+          const [ids, providerKey, itemPrefix, linkPrefix, artFieldKey] = values as [
+            string[],
+            string,
+            string,
+            string,
+            string,
+          ];
+          const keys = (references: SeededItem["item_references"], prefix: string) =>
+            references
+              .filter((reference) => reference.providerKey === providerKey && reference.externalKey.startsWith(prefix))
+              .map((reference) => reference.externalKey);
+          const rows = items
+            .filter((item) => ids.includes(item.catalog_item_id))
+            .map((item) => ({
+              catalog_item_id: item.catalog_item_id,
+              provider_item_keys: keys(item.item_references, itemPrefix),
+              provider_link_keys: keys(item.product_references, linkPrefix),
+              art_variant: item.field_values.find((entry) => entry.fieldId === fieldId(artFieldKey))?.value ?? null,
+            }));
+          return { rowCount: rows.length, rows: rows as T[] };
+        }
         const matches =
           sql.includes("FROM catalog_items AS item") && sql.includes("item.status NOT IN")
             ? items.filter(
@@ -1037,13 +1094,14 @@ describe("a Scrydex import of the representative One Piece print reuses the seed
     };
   }
 
-  const resolve = (item: SeededItem, normalized: ReturnType<typeof scrydexObservation>) =>
+  // The observation's own provider and external key, exactly as the normalizer emits them.
+  const resolve = (item: SeededItem, observation: ReturnType<typeof scrydexObservation>) =>
     resolveCatalogProviderDuplicatePrevention({
       db: catalogItemsDb([item]),
       profile: scrydexOnePieceCardPrintProviderProfile,
-      providerKey: "scrydex",
-      externalKey: `card:${normalized.kind === "one-piece-card-print" ? normalized.cardNumber.toLowerCase() : ""}`,
-      normalized,
+      providerKey: observation.providerKey,
+      externalKey: observation.externalKey,
+      normalized: observation.normalized,
       catalog,
       // The seeded set the Scrydex hierarchy resolves Romance Dawn to.
       resolvedReference: { typeKey: "set", referenceRecordId: romanceDawn },
@@ -1051,8 +1109,11 @@ describe("a Scrydex import of the representative One Piece print reuses the seed
 
   it("matches the seeded print through set, card number, name and card type", async () => {
     const item = await seededLuffy();
+    const observation = scrydexObservation(item);
 
-    expect(await resolve(item, scrydexObservation(item))).toMatchObject({
+    expect(observation.externalKey).toBe("card:op01-003");
+    expect(item.item_references).toContainEqual({ providerKey: "scrydex", externalKey: "card:op01-003" });
+    expect(await resolve(item, observation)).toMatchObject({
       status: "matched",
       catalogItemId: luffyId,
       ruleKey: "one-piece-card-print-deterministic-fields",
@@ -1063,5 +1124,58 @@ describe("a Scrydex import of the representative One Piece print reuses the seed
     const item = await seededLuffy();
 
     expect(await resolve(item, scrydexObservation(item, { name: "Roronoa Zoro" }))).toMatchObject({ status: "none" });
+  });
+
+  it("sends a different Scrydex print with identical printed fields to review instead of refreshing the seed", async () => {
+    const item = await seededLuffy();
+    const parallel = scrydexObservation(item, { id: "op01-003-p1" });
+
+    expect(parallel.externalKey).toBe("card:op01-003-p1");
+    expect(parallel.normalized).toMatchObject({ cardNumber: "OP01-003", name: "Monkey.D.Luffy", cardType: "Leader" });
+    expect(await resolve(item, parallel)).toMatchObject({
+      status: "review-only",
+      ruleKey: "one-piece-card-print-deterministic-fields",
+      candidateCatalogItemIds: [luffyId],
+      evidenceSummary: { evidenceText: expect.stringContaining("card:op01-003-p1") },
+    });
+  });
+
+  it("sends a print another Scrydex source-observation link already owns to review", async () => {
+    const item = withoutScrydexReference(await seededLuffy());
+    const linked = {
+      ...item,
+      product_references: [...item.product_references, { providerKey: "scrydex", externalKey: "en:card:op01-003-p1" }],
+    };
+
+    expect(await resolve(linked, scrydexObservation(item))).toMatchObject({ status: "review-only" });
+    expect(await resolve(linked, scrydexObservation(item, { id: "op01-003-p1" }))).toMatchObject({
+      status: "matched",
+      catalogItemId: luffyId,
+    });
+  });
+
+  describe("before the seed holds a Scrydex reference", () => {
+    it("reuses the Standard Art seed only for Scrydex's standard print", async () => {
+      const item = withoutScrydexReference(await seededLuffy());
+
+      expect(await resolve(item, scrydexObservation(item))).toMatchObject({
+        status: "matched",
+        catalogItemId: luffyId,
+      });
+      expect(await resolve(item, scrydexObservation(item, { id: "op01-003-p1" }))).toMatchObject({
+        status: "review-only",
+        candidateCatalogItemIds: [luffyId],
+        evidenceSummary: { evidenceText: expect.stringContaining("not scrydex's standard print card:op01-003") },
+      });
+    });
+
+    it("does not reuse an item recording another art variant, even for the standard print", async () => {
+      const item = withArtVariant(withoutScrydexReference(await seededLuffy()), "Alternate Art");
+
+      expect(await resolve(item, scrydexObservation(item))).toMatchObject({
+        status: "review-only",
+        candidateCatalogItemIds: [luffyId],
+      });
+    });
   });
 });
