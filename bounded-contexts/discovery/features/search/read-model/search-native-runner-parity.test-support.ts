@@ -67,13 +67,7 @@ export async function setup(
   nativeSchema: "search_native" | "public" = "search_native",
 ) {
   const roles = ["search_source_reader", "search_target_writer", "search_lease_writer"] as const;
-  const schemas = [
-    "search_events",
-    nativeSchema,
-    "search_control",
-    "search_incumbent",
-    "incumbent_control",
-  ] as const;
+  const schemas = ["search_events", nativeSchema, "search_control", "search_incumbent", "incumbent_control"] as const;
   const passwords = roles.map(() => randomBytes(32).toString("hex"));
   await withPgTransaction(raw, async (db) => {
     expect(
@@ -129,7 +123,7 @@ export async function setup(
   await control.query(
     "GRANT SELECT,INSERT,UPDATE,DELETE ON platform_control_leases,platform_control_lease_fencing_tokens TO search_lease_writer",
   );
-  return { source, native, inc, control, otherControl, passwords, roles };
+  return { source, native, inc, control, otherControl, passwords, roles, nativeSchema };
 }
 export async function withProbe(
   config: NonNullable<ReturnType<typeof configuration>>,
@@ -191,6 +185,7 @@ export async function withProbe(
             aliases: aliasSearchContributionEnabled(),
             checkpoint,
             processed,
+            ...(setupResult.nativeSchema === "public" ? { target_schema: "public" } : {}),
             ...(recover ? { recover: true } : {}),
             ...(recover === "rebuild" ? { rebuild: true } : {}),
             ...(retry === undefined ? {} : { retry }),
