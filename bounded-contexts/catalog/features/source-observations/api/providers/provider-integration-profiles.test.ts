@@ -931,7 +931,7 @@ describe("catalog provider integration profiles", () => {
       ["tcgplayer", "2026.06.05", "active"],
       ["ygojson", "2026.12.16", "active"],
       ["ygojson", "2026.10.25", "active"],
-      ["ygoprodeck", "2026.10.18", "active"],
+      ["ygoprodeck", "2026.12.16", "active"],
       ["ygoprodeck", "2026.10.18", "active"],
     ]);
     expect(getCatalogProviderIntegrationProfileVersion("mtgjson")).toMatchObject({

@@ -2,6 +2,7 @@ import type { JsonValue } from "@chase-sets/primitives/json";
 import { catalogSeedIds } from "@chase-sets/catalog-seed";
 import {
   YGOPRODECK_PRODUCTION_PROFILE_VERSION,
+  YGOPRODECK_YUGIOH_CARD_PRINT_PROFILE_VERSION,
   YGOPRODECK_YUGIOH_SET_REFERENCE_DATA_UNIT_KEY,
   YGOPRODECK_YUGIOH_SINGLE_CARD_REFERENCE_DATA_UNIT_KEY,
 } from "./adapter";
@@ -189,7 +190,7 @@ export const ygoprodeckYugiohCardReferenceSourceObservationMappingContract = {
   providerKey: "ygoprodeck",
   profileKey: "yugioh-card-print-reference-data",
   displayName: "YGOPRODeck Yu-Gi-Oh Card Print Reference Data",
-  profileVersion: YGOPRODECK_PRODUCTION_PROFILE_VERSION,
+  profileVersion: YGOPRODECK_YUGIOH_CARD_PRINT_PROFILE_VERSION,
   ingestionUnitIdentity: {
     unitKey: YGOPRODECK_YUGIOH_SINGLE_CARD_REFERENCE_DATA_UNIT_KEY,
     providerKey: "ygoprodeck",
@@ -242,7 +243,13 @@ export const ygoprodeckYugiohCardReferenceProviderProfile = {
   providerKey: "ygoprodeck",
   displayName: "YGOPRODeck",
   status: "active",
-  capabilities: ["provider-option-query", "source-observation-import", "external-reference-extraction"],
+  // YGOPRODeck authors Yu-Gi-Oh! singles (#12757); YGOJSON authors sealed products.
+  capabilities: [
+    "provider-option-query",
+    "source-observation-import",
+    "catalog-item-promotion",
+    "external-reference-extraction",
+  ],
   supportedScopes: ["set-name", "product/card"],
   languageOptions: ["en"],
   optionQueries: ygoprodeckOptionQueries,
@@ -290,7 +297,7 @@ export const ygoprodeckYugiohCardReferenceProviderProfile = {
     blueprintKey: "yugioh-card-print",
     categoryKey: "yugioh-card-prints",
     fieldKeys: {
-      cardNumber: "set-code",
+      cardNumber: "card-number",
       cardName: "card-name",
       set: "set",
       expansion: "set",

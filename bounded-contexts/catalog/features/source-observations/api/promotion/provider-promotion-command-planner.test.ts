@@ -90,11 +90,16 @@ describe("planCatalogProviderPromotionCommands", () => {
       metadata: { title: "Synthetic Yu-Gi-Oh! Card", subtitle: "" },
       productAssetSet: null,
     };
-    const referenceOnly = await planPromotion({ ...input, profile: ygoprodeckYugiohCardReferenceProviderProfile });
-    const authorized = await planPromotion({
+    const referenceOnly = await planPromotion({
       ...input,
-      profile: { ...ygoprodeckYugiohCardReferenceProviderProfile, capabilities: ["catalog-item-promotion"] },
+      profile: {
+        ...ygoprodeckYugiohCardReferenceProviderProfile,
+        capabilities: ygoprodeckYugiohCardReferenceProviderProfile.capabilities.filter(
+          (capability) => capability !== "catalog-item-promotion",
+        ),
+      },
     });
+    const authorized = await planPromotion({ ...input, profile: ygoprodeckYugiohCardReferenceProviderProfile });
 
     expect(referenceOnly.plan).toBeNull();
     expect(referenceOnly.diagnostics).toContainEqual(expect.objectContaining({ code: "missing-promotion-capability" }));

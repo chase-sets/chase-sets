@@ -45,7 +45,7 @@ describe("Catalog provider profile review", () => {
       ["scrydex", "2026.06.23", "valid"],
       ["scrydex", "2026.06.23", "valid"],
       ["scrydex", "2026.06.23", "valid"],
-      ["ygoprodeck", "2026.10.18", "valid"],
+      ["ygoprodeck", "2026.12.16", "valid"],
       ["ygoprodeck", "2026.10.18", "valid"],
       ["ygojson", "2026.10.25", "valid"],
       ["ygojson", "2026.12.16", "valid"],
