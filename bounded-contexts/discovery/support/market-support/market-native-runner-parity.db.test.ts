@@ -369,7 +369,13 @@ async function withProbe(
   }
 }
 
-function measure(catalogItemId: string, productId: string, extra: Partial<ProductMeasureSnapshot> = {}) {
+// Stored history can still carry the legacy product kind flags (raw-card,
+// slab, sealed) that both projections keep readable, so fixtures accept them.
+function measure(
+  catalogItemId: string,
+  productId: string,
+  extra: Omit<Partial<ProductMeasureSnapshot>, "physicalFlags"> & { physicalFlags?: readonly string[] } = {},
+) {
   return {
     catalogItemId,
     productId,

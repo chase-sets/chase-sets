@@ -101,5 +101,11 @@ managed authority or live cutover.
   whole group, not only the feed row group.
 - Census stored Product Measure Publications for incomplete or invalid ones,
   which quarantine on both sides.
+- Before wiring, census stored `marketplace.listing.created` payloads for a
+  shipping measure or graded card sent as text that `serde_json` cannot
+  parse. Each one stalls the whole group until it is resolved, where the
+  incumbent stores SQL NULL and continues.
 - The group writes the search index's market signal columns, which the search
-  projection owns. Both must stay on one target database.
+  projection owns. Both must stay on one target database, and the signal
+  update must take the same per-item advisory lock as the search projection's
+  live upsert so that neither writer loses the other's refresh.
