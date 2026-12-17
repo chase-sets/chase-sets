@@ -318,8 +318,8 @@ const searchWriter = {
     "../search-projection-backend/src/apply/rebuild.rs":
       "e81d0bbeb9a1598bb87823fedf9a688a12afccba15782c072ffd74a54e717648",
     "../search-projection-backend/src/apply/refresh.rs":
-      "088e3ce951c51396e73f94535181b61d677774baac0d7d9ac1412ba30e5c3909",
-    "../search-projection-backend/src/apply/sql.rs": "ea555cc810672ffc07102457bced09ea4c6bdde9202bfb65ab1a9d0dc02120d2",
+      "ecbd6bb3fa5dce81060e421d48dcdb9a687ccb5549fc9ef77ca56f82d5852a52",
+    "../search-projection-backend/src/apply/sql.rs": "224214446502d0687c0d7a2c9ea9003c105ef14eb6b87d430e88bf084f9efefc",
     "../search-projection-backend/src/contents.rs": "2f1595e75d04409cbcce9131acf156e112e2ede3cde873936aae18c77b89de0f",
     "../search-projection-backend/src/document.rs": "1b64590151acf9d9c92d4678339ed280613878c94c36ec6139e23956a149dcad",
     "../search-projection-backend/src/embedding.rs": "56e4088bbf3e115ed59ce7550fc1ea2bece1e4b6b3dbf72691e55965e80aeadb",
