@@ -119,9 +119,14 @@ const SUMMARY: &str = "WITH startable_listing AS (
      FROM startable_listing
      WHERE visible_quantity > 0";
 
+/// `lockSearchIndexMarketSignals`: the search projection takes the same item
+/// lock before its live upsert, so neither refresh misses the other's
+/// uncommitted row or listing.
+const SEARCH_SIGNALS_LOCK: &str = "SELECT pg_advisory_xact_lock(hashtextextended('discovery-search-market-signals:' || $1::text, 0))";
+
 /// `refreshSearchIndexMarketSignals` on `discovery_search_items`, with
 /// `buyerVisibleListingQuantitySql` and `buyerVisibleListingPredicateSql`
-/// expanded.
+/// expanded. It runs as its own statement after the lock.
 const SEARCH_SIGNALS: &str = "UPDATE discovery_search_items AS item
      SET lowest_price_amount = market.lowest_price_amount,
          lowest_price_currency_code = market.lowest_price_currency_code,
@@ -157,7 +162,9 @@ const SEARCH_SIGNALS: &str = "UPDATE discovery_search_items AS item
            )
          ) > 0
      ) AS market
-     WHERE item.catalog_item_id = $1";
+     WHERE item.catalog_item_id = $1
+       AND (item.lowest_price_amount, item.lowest_price_currency_code, item.visible_quantity)
+         IS DISTINCT FROM (market.lowest_price_amount, market.lowest_price_currency_code, market.visible_quantity)";
 
 const OFFER: &str = "SELECT
        offer.*,
@@ -392,6 +399,7 @@ pub async fn emit_listing_patch(
         return Ok(());
     };
     let catalog = text(&listing, "catalog_catalog_item_id")?;
+    execute(handler, SEARCH_SIGNALS_LOCK, &[Bind::text(catalog)]).await?;
     execute(handler, SEARCH_SIGNALS, &[Bind::text(catalog)]).await?;
     let topics = [
         PUBLIC_MARKET.to_owned(),

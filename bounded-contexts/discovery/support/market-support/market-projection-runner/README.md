@@ -106,6 +106,7 @@ managed authority or live cutover.
   parse. Each one stalls the whole group until it is resolved, where the
   incumbent stores SQL NULL and continues.
 - The group writes the search index's market signal columns, which the search
-  projection owns. Both must stay on one target database, and the signal
-  update must take the same per-item advisory lock as the search projection's
-  live upsert so that neither writer loses the other's refresh.
+  projection owns. Both must stay on one target database. The signal update
+  takes the same per-item advisory lock as the search projection's live
+  upsert, so neither writer loses the other's refresh, and
+  `market-signals.test.ts` pins both statements to the incumbent's.

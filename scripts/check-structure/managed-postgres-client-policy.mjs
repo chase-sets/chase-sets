@@ -524,7 +524,7 @@ const marketWriter = {
     "src/postgres/checkout.rs": "d172da9c84c1e9329a7eafb830c1371891321a780f0b79f1c2d69e8f66c35107",
     "src/postgres/identity.rs": "f3fcb06dbce2b0731a7e486024b48ea625dfcf4f4816f86e4e2d8c852603cb7d",
     "src/postgres/inventory.rs": "c0cbbd16e30fbafb7d02fd7172921d25bc9188e86a27a3ea5abcad911e21257b",
-    "src/postgres/market.rs": "0c4f5ece8067cc8f8752b16b0ac9073ab2f1af50c51efbaacb7dab1def4d0524",
+    "src/postgres/market.rs": "02cb9bfc57fa599676ccbf89d0d38092194c66470c168a4d1e0806fa3844def0",
     "src/postgres/marketplace.rs": "7abeeab2be34b1238b974757511bba1ba2ee9060b05d01532ebfe51e46d22f24",
     "src/postgres/ordering.rs": "4aa0c5e7d3c1fc927b45fb7c18a53db346b997312f2a2f9d96bc1185f02f29be",
   },
