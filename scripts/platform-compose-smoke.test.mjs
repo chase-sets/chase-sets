@@ -96,6 +96,15 @@ describe("platform-compose-smoke", () => {
       const preview = Buffer.from(runtimeSecret.data[key], "base64").toString("utf8");
       expect(composeSmokeDatabaseUrl(key), key).toBe(preview);
     }
+    // Each rendered entry, by its own name, carries the value its secret key holds in a preview release.
+    const compose = buildComposeSmokeValues();
+    for (const [componentName, component] of Object.entries(values.components)) {
+      for (const entry of component.env ?? []) {
+        if (!entry.secret || !keys.includes(entry.secretKey ?? entry.name)) continue;
+        const preview = Buffer.from(runtimeSecret.data[entry.secretKey ?? entry.name], "base64").toString("utf8");
+        expect(envValue(compose.components[componentName], entry.name), `${componentName}.${entry.name}`).toBe(preview);
+      }
+    }
   });
 
   it("renders a host the compose postgres service owns as a network alias", () => {
