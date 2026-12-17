@@ -385,6 +385,11 @@
       "portName": "inventoryCleanupAuthority",
       "providedBy": "platform-api, platform-worker",
       "purpose": "Required available|not-mounted capability supplying Inventory's read-only reservation and Hold cleanup authority (#7222) so Ordering can decide cleanup from complete Inventory source streams without importing Inventory or reading a projection."
+    },
+    {
+      "portName": "listingPhotoDelivery",
+      "providedBy": "platform-api",
+      "purpose": "Read the public base Listing photos are served from now, so order photo galleries derive URLs from stored keys and never republish a recorded, account-prefixed or local URL."
     }
   ],
   "apiDeployables": ["platform-api"],
