@@ -330,4 +330,31 @@ describeDb("inventory cutover baseline and shadow fence", () => {
       reason: "shadow-drift",
     });
   });
+
+  it("persists a listing difference for the automatic Live completion", async () => {
+    await activateCutoverBaseline(db, { accountId, runId, oldWriterStopped: true, stoppedAt: "2026-12-17T13:00:00Z" });
+    await db.query(
+      `INSERT INTO inventory_import_batches(batch_id,account_id,status,source_key,total_count,accepted_count,rejected_count,created_at,updated_at)
+       VALUES('batch_cutover_drift',$1,'accepted','tcgplayer-live',1,1,0,now(),now())`,
+      [accountId],
+    );
+    await db.query(
+      `INSERT INTO inventory_import_batch_rows(row_id,batch_id,row_number,status,total_quantity,seller_sku,created_at,updated_at)
+       VALUES('row_cutover_drift','batch_cutover_drift',1,'accepted',4,'SKU-CUTOVER',now(),now())`,
+    );
+    await db.query(
+      `INSERT INTO inventory_import_connector_shadows(batch_id,account_id,provider_key,connection_id,snapshot_id,export_sequence,job_id,input_id,captured_at)
+       VALUES('batch_cutover_drift',$1,'tcgplayer','connection_cutover','snapshot_cutover_drift',2,'job_cutover_drift','input_cutover_drift','2026-12-17T14:00:00Z')`,
+      [accountId],
+    );
+    await expect(verifyCutoverShadow(db, { accountId, shadowBatchId: "batch_cutover_drift" })).rejects.toMatchObject({
+      reason: "shadow-drift",
+    });
+    await expect(
+      db.query<{ status: string; drift: Array<{ sku: string }> }>(
+        "SELECT status,drift FROM inventory_switch_cutover_baselines WHERE account_id=$1",
+        [accountId],
+      ),
+    ).resolves.toMatchObject({ rows: [{ status: "awaiting-shadow", drift: [{ sku: "sku-cutover" }] }] });
+  });
 });
