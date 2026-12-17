@@ -31,7 +31,7 @@ import {
 const testDirectory = dirname(fileURLToPath(import.meta.url));
 // Historical timing captures remain immutable. This retained seed-command
 // regression pins one DB file's bytes; no capture binds the checkout's sources.
-const seedCommandSourceSha256 = "aad4ee696b5e93d4d28777392c707690f3d1f638db66baf3d7c388d54a74a456";
+const seedCommandSourceSha256 = "14860b5974e24ae1d7123084961ff7a0f659c9c15b1aa852488ff87bbd52570b";
 // Historical 39498669434 remains the immutable algorithm corpus. The current
 // 39950765563 pair is bound separately to the declared floor.
 // Each artifactDigest is the live `gh api .../actions/artifacts/<id> --jq .digest`
@@ -695,7 +695,7 @@ const postCaptureCaseIdentities: Readonly<Record<string, string>> = Object.freez
   "serializes two concurrent full production-like API host bootstraps with a database advisory lock":
     "6d1a3765438bca21",
   "boots with context-owned pools and replays cross-context projections": "a8d0c5cb21c9870d",
-  "completes representative commerce seeds, projections, fan-outs and post-state": "82a36472c9bb9213",
+  "completes representative commerce seeds, projections, fan-outs and post-state": "6c39435dffe6b39c",
   "rebuilds lost Catalog Item projections from retained streams without appending item events": "d13e8aaa5d473b16",
 });
 const capturedAssignment: Readonly<Record<string, BootstrapDbEnrollmentPartition["executionUnit"]>> = Object.freeze({
@@ -1512,7 +1512,7 @@ describe("Platform API bootstrap DB enrollment", () => {
     const source = readFileSync(join(testDirectory, fileName));
     expect(createHash("sha256").update(source).digest("hex")).toBe(seedCommandSourceSha256);
     expect(deriveBootstrapDbCaseIdentities(fileName, source.toString()).map((testCase) => testCase.identity)).toEqual([
-      "82a36472c9bb9213",
+      "6c39435dffe6b39c",
       "9e7b99abfd2756ab",
     ]);
   });
