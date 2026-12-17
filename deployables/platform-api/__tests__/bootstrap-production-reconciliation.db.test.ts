@@ -8,7 +8,7 @@ import {
   seedProfilesOverlap,
   syncProjectionGroup,
 } from "@chase-sets/bounded-context-runtime";
-import { nativeHostReferenceProjectionGroup } from "@chase-sets/discovery/native-host-reference";
+import { nativeHostReferenceProjectionGroup } from "@chase-sets/discovery/test-support";
 import { withoutNativeHostProjections } from "@chase-sets/platform-runtime/native-host-projections";
 import { module as catalogModule } from "@chase-sets/catalog";
 import { catalogSeedIds, representativeProductContentsScenario } from "@chase-sets/catalog-seed";

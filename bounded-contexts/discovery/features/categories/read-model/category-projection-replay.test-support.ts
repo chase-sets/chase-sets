@@ -12,7 +12,7 @@ import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-po
 import { coerceLocalizedTextMap, resolveLocalizedTextMap } from "@chase-sets/localization";
 import { module as discovery } from "../../../index";
 import { createMarketplaceSlug } from "../../../support/runtime-support/slugs";
-import { nativeHostReferenceSubscription } from "../../../support/runtime-support/native-host-reference.test-support";
+import { nativeHostReferenceSubscription } from "../../search/tests/native-host-reference-test-support";
 
 export const name = "category_projection_parity";
 export const identity = "discovery-category-projection";

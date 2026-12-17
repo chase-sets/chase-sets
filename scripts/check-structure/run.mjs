@@ -1414,7 +1414,10 @@ export function isAllowedDeployableBoundedContextImport(relativeFile, specifier,
   const normalizedFile = relativeFile.replaceAll("\\", "/");
   if (/^@chase-sets\/[^/]+\/test-support(?:[/\\?#]|$)/.test(specifier)) {
     return (
-      /^deployables\/platform-api\/__tests__\/(?:[^/]+\/)*[^/]+\.db\.test\.ts$/.test(normalizedFile) &&
+      (/^deployables\/platform-api\/__tests__\/(?:[^/]+\/)*[^/]+\.db\.test\.ts$/.test(normalizedFile) ||
+        /^deployables\/marketplace-seed-testing\/(?:index\.ts|tests\/(?:[^/]+\/)*[^/]+\.test\.ts)$/.test(
+          normalizedFile,
+        )) &&
       !/[:?#]/.test(normalizedFile) &&
       hasSafePathSegments(normalizedFile) &&
       specifier === `${targetContext?.packageName}/test-support` &&

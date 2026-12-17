@@ -14,7 +14,7 @@ import {
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { module as discovery } from "../index";
-import { nativeHostReferenceSubscription } from "../support/runtime-support/native-host-reference.test-support";
+import { nativeHostReferenceSubscription } from "../features/search/tests/native-host-reference-test-support";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseUrl && process.env.CI) {

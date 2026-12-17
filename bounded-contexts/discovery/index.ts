@@ -99,7 +99,7 @@ const baseModule = defineBoundedContextModule<DiscoveryServices, PgTransactional
 function buildDiscoveryProjectionGroups(services: DiscoveryServices): readonly BcProjectionGroup[] {
   return (baseModule.projectionGroups ?? []).map((group) =>
     // A native-host group refuses a TypeScript reset; this one serves only harnesses that stand in
-    // for the host with the reference runner (support/runtime-support/native-host-reference).
+    // for the host with the reference runner (features/search/tests/native-host-reference-test-support).
     group.projectionName === "discovery-search-item-projection"
       ? {
           ...group,

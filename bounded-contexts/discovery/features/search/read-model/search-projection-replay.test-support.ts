@@ -14,7 +14,7 @@ import {
 import { module as discovery } from "../../../index";
 import { aliasSearchContributionEnabled } from "../domain/alias-rollout";
 import { buildDiscoverySearchItemProjectionHandlers } from "./projection";
-import { nativeHostReferenceSubscription } from "../../../support/runtime-support/native-host-reference.test-support";
+import { nativeHostReferenceSubscription } from "../tests/native-host-reference-test-support";
 
 export const name = "search_projection_parity";
 export const key = "discovery-search-item-projection:catalog:v9";

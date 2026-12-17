@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { drainLocalProjectionHandlerSets, syncProjectionGroup } from "@chase-sets/bounded-context-runtime";
-import { nativeHostReferenceProjectionGroup } from "@chase-sets/discovery/native-host-reference";
+import { nativeHostReferenceProjectionGroup } from "@chase-sets/discovery/test-support";
 import { catalogSeedIds } from "@chase-sets/catalog-seed";
 import { module as catalogModule } from "@chase-sets/catalog";
 import { createFakePaymentProcessorGateway } from "@chase-sets/payment-processing/test-support";

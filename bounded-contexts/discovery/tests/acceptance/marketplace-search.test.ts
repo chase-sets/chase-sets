@@ -37,7 +37,7 @@ import {
 } from "../../features/search/read-model/projection";
 import { createDiscoveryServices } from "../../support/runtime-support/services";
 import { buildDiscoveryMarketProjectionHandlers } from "../../support/market-support/projection";
-import { nativeHostReferenceRunner } from "../../support/runtime-support/native-host-reference.test-support";
+import { nativeHostReferenceRunner } from "../../features/search/tests/native-host-reference-test-support";
 import { module as discoveryModule } from "../..";
 import {
   populateDiscoverySearchIdentityTerms,

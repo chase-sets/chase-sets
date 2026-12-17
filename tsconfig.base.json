@@ -378,11 +378,11 @@
       "@chase-sets/discovery/integration/link-intents": [
         "./bounded-contexts/discovery/support/runtime-support/link-intents.ts"
       ],
-      "@chase-sets/discovery/native-host-reference": [
-        "./bounded-contexts/discovery/support/runtime-support/native-host-reference.test-support.ts"
-      ],
       "@chase-sets/discovery/server": [
         "./bounded-contexts/discovery/server.ts"
+      ],
+      "@chase-sets/discovery/test-support": [
+        "./bounded-contexts/discovery/features/search/tests/native-host-reference-test-support.ts"
       ],
       "@chase-sets/discovery/web": [
         "./bounded-contexts/discovery/web.ts"

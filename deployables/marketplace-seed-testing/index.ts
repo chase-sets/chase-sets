@@ -16,7 +16,7 @@ import { module as collectionsModule } from "@chase-sets/collections";
 import { module as commercialTermsModule } from "@chase-sets/commercial-terms";
 import { createCommercialTermsResolver } from "@chase-sets/commercial-terms/server";
 import { module as discoveryModule } from "@chase-sets/discovery";
-import { nativeHostReferenceRunner } from "@chase-sets/discovery/native-host-reference";
+import { nativeHostReferenceRunner } from "@chase-sets/discovery/test-support";
 import { module as fulfillmentModule } from "@chase-sets/fulfillment";
 import { module as identityModule } from "@chase-sets/identity";
 import { module as inventoryModule } from "@chase-sets/inventory";

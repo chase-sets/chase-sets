@@ -31,7 +31,7 @@ import {
 const testDirectory = dirname(fileURLToPath(import.meta.url));
 // Historical timing captures remain immutable. This retained seed-command
 // regression pins one DB file's bytes; no capture binds the checkout's sources.
-const seedCommandSourceSha256 = "8b0fae909c8530633dbbbd02b3f3ec04566f300065f7b2bf8de45bcc2b2c6a99";
+const seedCommandSourceSha256 = "f0e83bf6938793d1a8e2b6f39968a4201697b5de405050abc1638033c742ebfa";
 // Historical 39498669434 remains the immutable algorithm corpus. The current
 // 39950765563 pair is bound separately to the declared floor.
 // Each artifactDigest is the live `gh api .../actions/artifacts/<id> --jq .digest`

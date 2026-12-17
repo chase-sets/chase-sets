@@ -20,7 +20,7 @@ import { module as checkoutModule } from "@chase-sets/checkout";
 import { module as collectionsModule } from "@chase-sets/collections";
 import { createNoopCommercialTermsResolver } from "@chase-sets/commercial-terms/server";
 import { module as discoveryModule } from "@chase-sets/discovery";
-import { nativeHostReferenceRunner } from "@chase-sets/discovery/native-host-reference";
+import { nativeHostReferenceRunner } from "@chase-sets/discovery/test-support";
 import { module as identityModule } from "@chase-sets/identity";
 import { module as inventoryModule } from "@chase-sets/inventory";
 import { module as marketplaceModule } from "@chase-sets/marketplace";

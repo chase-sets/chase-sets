@@ -234,7 +234,7 @@ Surface meanings:
 - `./web` is deployable-facing shell, layout, provider, and browser-entry code only
 - `./routes/*` is the feature-route surface consumed by manifest-driven deployable composition
 - `./seed-support/*` is seed, bootstrap, and test-only support
-- `./test-support` is one exact slice-local test-helper entry for thin platform-api DB witnesses, not a production contract
+- `./test-support` is one exact slice-local test-helper entry for thin platform-api DB witnesses and the DB-test-only marketplace seed harness, not a production contract
 - `./host-config` is an Auth-specific host integration surface for authentication entry points
 
 Private route and request helpers must stay inside the owning bounded context under explicit support folders, not as ad hoc top-level files.
@@ -258,7 +258,9 @@ this does not execute seed or bootstrap code.
 A bounded context may declare one exact `./test-support` package export to an
 existing slice-owned test-helper module. The only new external consumers are
 repository-relative direct or nested `*.db.test.ts` files under
-`deployables/platform-api/__tests__/`. The import must be exactly
+`deployables/platform-api/__tests__/`, and the DB-test-only
+`deployables/marketplace-seed-testing` package: its `index.ts` entry and its
+direct or nested `tests/**/*.test.ts` files. The import must be exactly
 `<actual target packageName>/test-support`. The target package identity,
 `package.json` name and `context.json` packageName must agree; `publicExports`
 must contain `./test-support` and `exports["./test-support"]` must be a literal
