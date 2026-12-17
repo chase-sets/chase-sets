@@ -4,6 +4,7 @@ import {
   createChannelsConnectorLivenessSweepRunners,
   createChannelsEbayCredentialRefreshRunners,
   createChannelsEbaySellerSetupReconciliationRunners,
+  createChannelsEbayListingCheckRunners,
   createChannelsOutboundRunners,
   createChannelsScheduledReconciliationRunners,
 } from "./support/runtime-support/worker-jobs";
@@ -112,7 +113,8 @@ import contextManifest from "./context.json" with { type: "json" };
 import { buildChannelsApi } from "./api";
 import { createEbayAccountDeletionRuntime } from "./features/ebay-account-deletion/api/runtime";
 import { createEbayConnectionRuntime } from "./features/ebay-connection/api/runtime";
-import { ebayConnectionRetentionSweeps } from "./features/ebay-connection/read-model/retention-policy";
+import { ebayConnectionRetentionSweeps, ebayListingCheckRetention } from "./features/ebay-connection/read-model/retention-policy";
+import { listingCheckMigrations } from "./features/ebay-connection/read-model/listing-checks";
 import { buildSellerMarketEvidenceErasureReactions } from "./features/connector-feed/integrations/seller-market-evidence-erasure";
 import {
   ebayCredentialRefreshSchemaSql,
@@ -313,6 +315,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
     ...ebayCredentialRefreshSchemaMigrations,
     ...ebaySellerSetupSchemaMigrations,
     ...ebaySellerSetupReconciliationMigrations,
+    ...listingCheckMigrations,
     ...ebayDeletionConsumerSchemaMigrations,
     ...channelListingCompositionSchemaMigrations,
     ...outboundSyncSchemaMigrations,
@@ -334,6 +337,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
     ...sellerMarketEvidenceRetentionSweeps,
     ...fulfillmentObservationRetentionSweeps,
     ...ebayConnectionRetentionSweeps,
+    ...ebayListingCheckRetention,
   ],
   retentionExemptions: [
     ...ebayReceiptCustomRetention,
@@ -670,6 +674,7 @@ export const module = {
     createChannelsConnectorLivenessSweepRunners,
     createChannelsEbayCredentialRefreshRunners,
     createChannelsEbaySellerSetupReconciliationRunners,
+    createChannelsEbayListingCheckRunners,
     createChannelsOutboundRunners,
     createChannelsScheduledReconciliationRunners,
   },

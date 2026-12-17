@@ -2,29 +2,46 @@
   "scheduledJobs": [
     {
       "id": "channels.ebay-account-deletion-consumer",
-      "schedule": { "kind": "interval", "intervalMs": 3600000 },
+      "schedule": {
+        "kind": "interval",
+        "intervalMs": 3600000
+      },
       "runnerExport": "createChannelsEbayAccountDeletionConsumerRunners",
       "group": "scheduled",
       "order": 99,
-      "runtimeProfiles": ["proof", "public"],
+      "runtimeProfiles": [
+        "proof",
+        "public"
+      ],
       "lockScope": "job:channels.ebay-account-deletion-consumer"
     },
     {
       "id": "channels.ebay-credential-refresh",
-      "schedule": { "kind": "interval", "intervalMs": 450000 },
+      "schedule": {
+        "kind": "interval",
+        "intervalMs": 450000
+      },
       "runnerExport": "createChannelsEbayCredentialRefreshRunners",
       "group": "scheduled",
       "order": 102,
-      "runtimeProfiles": ["proof", "public"],
+      "runtimeProfiles": [
+        "proof",
+        "public"
+      ],
       "lockScope": "job:channels.ebay-credential-refresh"
     },
     {
       "id": "channels.ebay-seller-setup-reconciliation",
-      "schedule": { "kind": "dispatch" },
+      "schedule": {
+        "kind": "dispatch"
+      },
       "runnerExport": "createChannelsEbaySellerSetupReconciliationRunners",
       "group": "scheduled",
       "order": 103,
-      "runtimeProfiles": ["proof", "public"],
+      "runtimeProfiles": [
+        "proof",
+        "public"
+      ],
       "lockScope": "job:channels.ebay-seller-setup-reconciliation"
     },
     {
@@ -71,6 +88,21 @@
         "public"
       ],
       "lockScope": "job:job:channels.outbound-operations.lane-{lane}"
+    },
+    {
+      "id": "channels.ebay-listing-checks",
+      "schedule": {
+        "kind": "durable",
+        "laneCount": 1
+      },
+      "runnerExport": "createChannelsEbayListingCheckRunners",
+      "group": "jobs",
+      "order": 61,
+      "runtimeProfiles": [
+        "proof",
+        "public"
+      ],
+      "lockScope": "job:job:channels.ebay-listing-checks.lane-{lane}"
     },
     {
       "id": "channels-drift-reconciliation",
@@ -174,10 +206,28 @@
     "manual-sync",
     "reconciliation"
   ],
-  "allowedSupportDirectories": ["request-support", "runtime-support", "seed-support"],
-  "publicExports": [".", "./client", "./context", "./server", "./test-support", "./seed-support/*"],
-  "allowedContextDependencies": ["@chase-sets/marketplace", "@chase-sets/inventory", "@chase-sets/auth"],
-  "seedRequirements": ["inventory"],
+  "allowedSupportDirectories": [
+    "request-support",
+    "runtime-support",
+    "seed-support"
+  ],
+  "publicExports": [
+    ".",
+    "./client",
+    "./context",
+    "./server",
+    "./test-support",
+    "./routes/*",
+    "./seed-support/*"
+  ],
+  "allowedContextDependencies": [
+    "@chase-sets/marketplace",
+    "@chase-sets/inventory",
+    "@chase-sets/auth"
+  ],
+  "seedRequirements": [
+    "inventory"
+  ],
   "hostPorts": [
     {
       "portName": "connectionConsumers",
@@ -231,9 +281,13 @@
       "projectionName": "channel-fulfillment-item-facts",
       "subscriptionVersion": 1,
       "filterToEventTypes": true,
-      "eventTypes": ["inventory.item.created"],
+      "eventTypes": [
+        "inventory.item.created"
+      ],
       "order": 31,
-      "projectionHandlerSetNames": ["channel-fulfillment-item-facts"]
+      "projectionHandlerSetNames": [
+        "channel-fulfillment-item-facts"
+      ]
     },
     {
       "sourceContextName": "marketplace",
@@ -253,7 +307,9 @@
         "marketplace.seller-listing-availability.disabled"
       ],
       "order": 10,
-      "projectionHandlerSetNames": ["channel-marketplace-publication-facts"]
+      "projectionHandlerSetNames": [
+        "channel-marketplace-publication-facts"
+      ]
     },
     {
       "sourceContextName": "catalog",
@@ -269,7 +325,9 @@
         "catalog.catalog-item.external-catalog-item-reference-unlinked"
       ],
       "order": 20,
-      "projectionHandlerSetNames": ["channel-catalog-publication-facts"]
+      "projectionHandlerSetNames": [
+        "channel-catalog-publication-facts"
+      ]
     },
     {
       "sourceContextName": "inventory",
@@ -288,7 +346,9 @@
         "inventory.channel-stock-allocation.set"
       ],
       "order": 30,
-      "projectionHandlerSetNames": ["channel-inventory-publication-facts"]
+      "projectionHandlerSetNames": [
+        "channel-inventory-publication-facts"
+      ]
     },
     {
       "sourceContextName": "channels",
@@ -314,15 +374,22 @@
         "channels.channel-listing-reconciliation.run-settled"
       ],
       "order": 40,
-      "projectionHandlerSetNames": ["channel-connection-publication-facts", "channel-listing-state-projection"]
+      "projectionHandlerSetNames": [
+        "channel-connection-publication-facts",
+        "channel-listing-state-projection"
+      ]
     },
     {
       "sourceContextName": "channels",
       "projectionName": "tcgplayer-csv-projection",
       "subscriptionVersion": 1,
-      "streamPrefixes": ["channels.tcgplayer-sync-run-"],
+      "streamPrefixes": [
+        "channels.tcgplayer-sync-run-"
+      ],
       "order": 50,
-      "projectionHandlerSetNames": ["tcgplayer-csv-projection"]
+      "projectionHandlerSetNames": [
+        "tcgplayer-csv-projection"
+      ]
     }
   ],
   "eventReactions": [
@@ -331,9 +398,13 @@
       "reactionName": "channel-fulfillment-observation-retry",
       "subscriptionVersion": 1,
       "filterToEventTypes": true,
-      "eventTypes": ["inventory.external-channel-sale.recorded"],
+      "eventTypes": [
+        "inventory.external-channel-sale.recorded"
+      ],
       "order": 64,
-      "reactionHandlerSetNames": ["channel-fulfillment-observation-retry"]
+      "reactionHandlerSetNames": [
+        "channel-fulfillment-observation-retry"
+      ]
     },
     {
       "sourceContextName": "channels",
@@ -345,7 +416,9 @@
         "channels.channel-publication-configuration.mapping-review-decided"
       ],
       "order": 65,
-      "reactionHandlerSetNames": ["channel-fulfillment-observation-retry"]
+      "reactionHandlerSetNames": [
+        "channel-fulfillment-observation-retry"
+      ]
     },
     {
       "sourceContextName": "marketplace",
@@ -364,7 +437,9 @@
         "marketplace.seller-listing-availability.disabled"
       ],
       "order": 60,
-      "reactionHandlerSetNames": ["channel-listing-desired-state-reaction"]
+      "reactionHandlerSetNames": [
+        "channel-listing-desired-state-reaction"
+      ]
     },
     {
       "sourceContextName": "catalog",
@@ -380,7 +455,9 @@
         "catalog.catalog-item.external-catalog-item-reference-unlinked"
       ],
       "order": 61,
-      "reactionHandlerSetNames": ["channel-listing-desired-state-reaction"]
+      "reactionHandlerSetNames": [
+        "channel-listing-desired-state-reaction"
+      ]
     },
     {
       "sourceContextName": "inventory",
@@ -399,7 +476,9 @@
         "inventory.channel-stock-allocation.set"
       ],
       "order": 62,
-      "reactionHandlerSetNames": ["channel-listing-desired-state-reaction"]
+      "reactionHandlerSetNames": [
+        "channel-listing-desired-state-reaction"
+      ]
     },
     {
       "sourceContextName": "channels",
@@ -419,35 +498,23 @@
         "channels.channel-listing-reconciliation.run-enqueued",
         "channels.channel-listing-reconciliation.chunk-drained",
         "channels.channel-listing-reconciliation.run-settled",
+        "channels.ebay-listing-check.finished",
         "channels.ebay-listing-scan.completed"
       ],
       "order": 63,
-      "reactionHandlerSetNames": ["channel-listing-desired-state-reaction"]
-    },
-    {
-      "sourceContextName": "identity",
-      "reactionName": "channel-seller-market-evidence-erasure",
-      "subscriptionVersion": 1,
-      "filterToEventTypes": true,
-      "eventTypes": ["identity.account.closed"],
-      "order": 66,
-      "reactionHandlerSetNames": ["channel-seller-market-evidence-erasure"]
+      "reactionHandlerSetNames": [
+        "channel-listing-desired-state-reaction"
+      ]
     }
   ],
   "projectionGroups": [
     {
       "projectionName": "channel-fulfillment-observation-retry",
       "handlerKind": "reaction",
-      "sourceContextNames": ["inventory", "channels"],
-      "ownedTables": [],
-      "sideEffectOnly": true,
-      "requiredDuringBootstrap": false,
-      "resetStrategy": "replay-only"
-    },
-    {
-      "projectionName": "channel-seller-market-evidence-erasure",
-      "handlerKind": "reaction",
-      "sourceContextNames": ["identity"],
+      "sourceContextNames": [
+        "inventory",
+        "channels"
+      ],
       "ownedTables": [],
       "sideEffectOnly": true,
       "requiredDuringBootstrap": false,
@@ -455,35 +522,55 @@
     },
     {
       "projectionName": "channel-fulfillment-item-facts",
-      "sourceContextNames": ["inventory"],
-      "ownedTables": ["channel_fulfillment_item_facts"],
+      "sourceContextNames": [
+        "inventory"
+      ],
+      "ownedTables": [
+        "channel_fulfillment_item_facts"
+      ],
       "requiredDuringBootstrap": true,
       "resetStrategy": "replay-only"
     },
     {
       "projectionName": "channel-connection-projection",
-      "sourceContextNames": ["channels"],
-      "ownedTables": ["channel_connections"],
+      "sourceContextNames": [
+        "channels"
+      ],
+      "ownedTables": [
+        "channel_connections"
+      ],
       "requiredDuringBootstrap": true,
       "resetStrategy": "truncate-owned-tables"
     },
     {
       "projectionName": "ebay-seller-setup-reconciliation",
-      "sourceContextNames": ["channels"],
-      "ownedTables": ["channels_ebay_setup_lifecycle", "channels_ebay_setup_cycles"],
+      "sourceContextNames": [
+        "channels"
+      ],
+      "ownedTables": [
+        "channels_ebay_setup_lifecycle",
+        "channels_ebay_setup_cycles"
+      ],
       "requiredDuringBootstrap": true,
       "resetStrategy": "replay-only"
     },
     {
       "projectionName": "channel-marketplace-publication-facts",
-      "sourceContextNames": ["marketplace"],
-      "ownedTables": ["channels_listing_publication_facts", "channels_seller_availability_facts"],
+      "sourceContextNames": [
+        "marketplace"
+      ],
+      "ownedTables": [
+        "channels_listing_publication_facts",
+        "channels_seller_availability_facts"
+      ],
       "requiredDuringBootstrap": true,
       "resetStrategy": "replay-only"
     },
     {
       "projectionName": "channel-catalog-publication-facts",
-      "sourceContextNames": ["catalog"],
+      "sourceContextNames": [
+        "catalog"
+      ],
       "ownedTables": [
         "channels_catalog_item_category_facts",
         "channels_external_product_reference_facts",
@@ -494,7 +581,9 @@
     },
     {
       "projectionName": "channel-inventory-publication-facts",
-      "sourceContextNames": ["inventory"],
+      "sourceContextNames": [
+        "inventory"
+      ],
       "ownedTables": [
         "channels_inventory_item_facts",
         "channels_inventory_hold_facts",
@@ -505,7 +594,9 @@
     },
     {
       "projectionName": "channel-owned-publication-state",
-      "sourceContextNames": ["channels"],
+      "sourceContextNames": [
+        "channels"
+      ],
       "ownedTables": [
         "channels_connection_facts",
         "channels_connection_publication_settings",
@@ -519,15 +610,25 @@
     },
     {
       "projectionName": "platform-policy-document-projection",
-      "sourceContextNames": ["channels"],
-      "ownedTables": ["platform_policy_documents", "platform_policy_document_history"],
+      "sourceContextNames": [
+        "channels"
+      ],
+      "ownedTables": [
+        "platform_policy_documents",
+        "platform_policy_document_history"
+      ],
       "requiredDuringBootstrap": false,
       "resetStrategy": "replay-only"
     },
     {
       "projectionName": "channel-listing-desired-state-reaction",
       "handlerKind": "reaction",
-      "sourceContextNames": ["marketplace", "catalog", "inventory", "channels"],
+      "sourceContextNames": [
+        "marketplace",
+        "catalog",
+        "inventory",
+        "channels"
+      ],
       "ownedTables": [],
       "sideEffectOnly": true,
       "requiredDuringBootstrap": false,
@@ -535,7 +636,9 @@
     },
     {
       "projectionName": "tcgplayer-csv-projection",
-      "sourceContextNames": ["channels"],
+      "sourceContextNames": [
+        "channels"
+      ],
       "ownedTables": [
         "channel_export_schema_pins",
         "channel_inventory_snapshots",
@@ -547,8 +650,13 @@
       "resetStrategy": "truncate-owned-tables"
     }
   ],
-  "apiDeployables": ["platform-api"],
-  "apiRuntimeProfiles": ["proof", "public"],
+  "apiDeployables": [
+    "platform-api"
+  ],
+  "apiRuntimeProfiles": [
+    "proof",
+    "public"
+  ],
   "apiMounts": [
     {
       "mountPath": "/api/channels",
@@ -557,21 +665,40 @@
       "readFreshnessRoutes": [
         {
           "routePath": "/connections/:id",
-          "methods": ["GET", "HEAD"],
-          "dependencies": [{ "readModelTable": "channel_connections" }]
+          "methods": [
+            "GET",
+            "HEAD"
+          ],
+          "dependencies": [
+            {
+              "readModelTable": "channel_connections"
+            }
+          ]
         },
         {
           "routePath": "/connections/:connectionId/manual-sync",
-          "methods": ["GET", "HEAD"],
+          "methods": [
+            "GET",
+            "HEAD"
+          ],
           "dependencies": [
-            { "readModelTable": "channel_connections" },
-            { "readModelTable": "channel_sync_runs" },
-            { "readModelTable": "channel_sync_run_rows" }
+            {
+              "readModelTable": "channel_connections"
+            },
+            {
+              "readModelTable": "channel_sync_runs"
+            },
+            {
+              "readModelTable": "channel_sync_run_rows"
+            }
           ]
         },
         {
           "routePath": "/publication/:connectionId",
-          "methods": ["GET", "HEAD"],
+          "methods": [
+            "GET",
+            "HEAD"
+          ],
           "dependencies": [
             {
               "readModelTable": "channels_connection_publication_settings"
@@ -591,9 +718,14 @@
       "requiresAuth": false
     }
   ],
-  "workerRuntimeProfiles": ["proof", "public"],
+  "workerRuntimeProfiles": [
+    "proof",
+    "public"
+  ],
   "agentCoverage": {
-    "ebay-account-deletion-lookup": { "pending": "#9238" }
+    "ebay-account-deletion-lookup": {
+      "pending": "#9238"
+    }
   },
   "deployableContributions": [
     {
@@ -685,9 +817,20 @@
           "routeType": "route",
           "sourceContext": "channels",
           "delivery": "server-only",
-          "authorization": { "kind": "authenticated", "requiredPermissions": ["channels.view"] },
-          "canonicalLink": { "kind": "not-applicable", "reason": "Account connection status is private." },
-          "availability": { "web": true, "mobile": false },
+          "authorization": {
+            "kind": "authenticated",
+            "requiredPermissions": [
+              "channels.view"
+            ]
+          },
+          "canonicalLink": {
+            "kind": "not-applicable",
+            "reason": "Account connection status is private."
+          },
+          "availability": {
+            "web": true,
+            "mobile": false
+          },
           "unsupportedMobile": {
             "owner": "channels",
             "followUp": "#5238",
@@ -700,9 +843,20 @@
           "routeType": "route",
           "sourceContext": "channels",
           "delivery": "server-only",
-          "authorization": { "kind": "authenticated", "requiredPermissions": ["channels.view"] },
-          "canonicalLink": { "kind": "not-applicable", "reason": "Account connection status is private." },
-          "availability": { "web": true, "mobile": false },
+          "authorization": {
+            "kind": "authenticated",
+            "requiredPermissions": [
+              "channels.view"
+            ]
+          },
+          "canonicalLink": {
+            "kind": "not-applicable",
+            "reason": "Account connection status is private."
+          },
+          "availability": {
+            "web": true,
+            "mobile": false
+          },
           "unsupportedMobile": {
             "owner": "channels",
             "followUp": "#5238",
@@ -715,9 +869,20 @@
           "routeType": "route",
           "sourceContext": "channels",
           "delivery": "server-only",
-          "authorization": { "kind": "authenticated", "requiredPermissions": ["channels.view"] },
-          "canonicalLink": { "kind": "not-applicable", "reason": "Account publication settings are private." },
-          "availability": { "web": true, "mobile": false },
+          "authorization": {
+            "kind": "authenticated",
+            "requiredPermissions": [
+              "channels.view"
+            ]
+          },
+          "canonicalLink": {
+            "kind": "not-applicable",
+            "reason": "Account publication settings are private."
+          },
+          "availability": {
+            "web": true,
+            "mobile": false
+          },
           "unsupportedMobile": {
             "owner": "channels",
             "followUp": "#5238",
@@ -733,13 +898,18 @@
           "delivery": "web-resource-only",
           "authorization": {
             "kind": "authenticated",
-            "requiredPermissions": ["channels.manage"]
+            "requiredPermissions": [
+              "channels.manage"
+            ]
           },
           "canonicalLink": {
             "kind": "not-applicable",
             "reason": "The attachment response is not a standalone canonical document."
           },
-          "availability": { "web": true, "mobile": false },
+          "availability": {
+            "web": true,
+            "mobile": false
+          },
           "unsupportedMobile": {
             "owner": "channels",
             "followUp": "#5238",
@@ -752,9 +922,20 @@
           "routeType": "route",
           "sourceContext": "channels",
           "delivery": "server-only",
-          "authorization": { "kind": "authenticated", "requiredPermissions": ["channels.view"] },
-          "canonicalLink": { "kind": "not-applicable", "reason": "Account publication settings are private." },
-          "availability": { "web": true, "mobile": false },
+          "authorization": {
+            "kind": "authenticated",
+            "requiredPermissions": [
+              "channels.view"
+            ]
+          },
+          "canonicalLink": {
+            "kind": "not-applicable",
+            "reason": "Account publication settings are private."
+          },
+          "availability": {
+            "web": true,
+            "mobile": false
+          },
           "unsupportedMobile": {
             "owner": "channels",
             "followUp": "#5238",
@@ -769,6 +950,7 @@
         {
           "routeId": "ebay-account-deletion-lookup",
           "routePath": "ebay-account-deletion",
+          "fileExport": "./routes/admin/ebay-account-deletion",
           "routeType": "route",
           "sourceContext": "channels",
           "section": "support"
@@ -786,8 +968,12 @@
       "href": "/account/channels",
       "order": 150,
       "visibility": "signed-in",
-      "requiredPermissions": ["channels.view"],
-      "excludedRoleKeys": ["guest-buyer"]
+      "requiredPermissions": [
+        "channels.view"
+      ],
+      "excludedRoleKeys": [
+        "guest-buyer"
+      ]
     },
     {
       "deployable": "admin-web",
@@ -799,7 +985,9 @@
       "section": "support",
       "order": 7,
       "visibility": "signed-in",
-      "requiredPermissions": ["support.manage"]
+      "requiredPermissions": [
+        "support.manage"
+      ]
     }
   ],
   "readAfterWriteRouteInventory": [
@@ -807,18 +995,30 @@
       "id": "channels.activation-to-manual-sync",
       "owner": "channels",
       "risk": "important",
-      "freshnessSlo": { "flowClass": "important-self-refresh", "p95Ms": 2500, "p99Ms": 5000 },
+      "freshnessSlo": {
+        "flowClass": "important-self-refresh",
+        "p95Ms": 2500,
+        "p99Ms": 5000
+      },
       "source": {
         "routeId": "channels-connection-detail",
-        "actions": ["Activate"],
+        "actions": [
+          "Activate"
+        ],
         "command": "ActivateChannelConnection"
       },
       "destination": {
         "routeId": "channels-connection-detail",
         "apiContextName": "channels",
         "apiRoutePath": "/connections/:connectionId/manual-sync",
-        "readModelTables": ["channel_connections", "channel_sync_runs", "channel_sync_run_rows"],
-        "helperUses": ["loadAfterWrite"],
+        "readModelTables": [
+          "channel_connections",
+          "channel_sync_runs",
+          "channel_sync_run_rows"
+        ],
+        "helperUses": [
+          "loadAfterWrite"
+        ],
         "transientRecovery": {
           "kinds": "refreshable-catching-up",
           "behavior": "The detail resource route renders the canonical loading state for exact-receipt projection lag; activation is never replayed."
@@ -829,19 +1029,31 @@
       "id": "channels.connect-to-detail",
       "owner": "channels",
       "risk": "important",
-      "freshnessSlo": { "flowClass": "important-self-refresh", "p95Ms": 2500, "p99Ms": 5000 },
+      "freshnessSlo": {
+        "flowClass": "important-self-refresh",
+        "p95Ms": 2500,
+        "p99Ms": 5000
+      },
       "source": {
         "routeId": "channels-connections",
-        "actions": ["Connect a channel"],
+        "actions": [
+          "Connect a channel"
+        ],
         "command": "ConnectChannel",
-        "helperUses": ["navigateAfterWrite"]
+        "helperUses": [
+          "navigateAfterWrite"
+        ]
       },
       "destination": {
         "routeId": "channels-connection-detail",
         "apiContextName": "channels",
         "apiRoutePath": "/connections/:id",
-        "readModelTables": ["channel_connections"],
-        "helperUses": ["loadAfterWrite"],
+        "readModelTables": [
+          "channel_connections"
+        ],
+        "helperUses": [
+          "loadAfterWrite"
+        ],
         "transientRecovery": {
           "kinds": "refreshable-catching-up",
           "behavior": "Fresh connection projection lag renders the canonical loading state rather than a missing connection."
@@ -859,15 +1071,21 @@
       },
       "source": {
         "routeId": "channels-publication-connection",
-        "actions": ["Replace settings"],
+        "actions": [
+          "Replace settings"
+        ],
         "command": "ReplaceChannelConnectionPublicationSettings"
       },
       "destination": {
         "routeId": "channels-publication-connection",
         "apiContextName": "channels",
         "apiRoutePath": "/publication/:connectionId",
-        "readModelTables": ["channels_connection_publication_settings"],
-        "helperUses": ["loadAfterWrite"],
+        "readModelTables": [
+          "channels_connection_publication_settings"
+        ],
+        "helperUses": [
+          "loadAfterWrite"
+        ],
         "transientRecovery": {
           "kinds": "refreshable-catching-up",
           "behavior": "Publication projection lag retains the existing form loading state with bounded read revalidation; the settings write is never replayed."
@@ -881,10 +1099,14 @@
       "owner": "channels",
       "risk": "critical",
       "strategy": "snapshot-return",
-      "surfaces": ["api-route:bounded-contexts/channels/features/ebay-connection/api/route.ts:POST /connections/:id/listing-matches"],
-      "visibleDestination": { "description": "The matching page presents committed identities and the remaining seller choices together. Unmatched offers do not create stock." },
+      "surfaces": [
+        "api-route:bounded-contexts/channels/features/ebay-connection/api/route.ts:POST /connections/:id/listing-matches"
+      ],
+      "visibleDestination": {
+        "description": "The matching page presents committed identities and the remaining seller choices together. Unmatched offers do not create stock."
+      },
       "proof": {
-        "authoritativeResponse": "The locked seller binding, active connection and fresh observations are checked again before appending link events in one transaction. The response does not depend on projection lag.",
+        "authoritativeResponse": "The response is the durable check receipt. Refresh reads its current progress or the result committed atomically with link events after the worker rechecks the seller binding, active connection, scan version and lease.",
         "tests": [
           "bounded-contexts/channels/features/ebay-connection/tests/listing-matches.db.test.ts",
           "bounded-contexts/channels/features/ebay-connection/tests/listing-matches.test.ts"
@@ -896,8 +1118,12 @@
       "owner": "channels",
       "risk": "critical",
       "strategy": "snapshot-return",
-      "surfaces": ["api-client:bounded-contexts/channels/features/ebay-connection/api/provider.ts:POST H1c570cc9e4fb#1"],
-      "visibleDestination": { "description": "Background refresh commits custody, its successor schedule and the immutable credential health observation together. No browser mutation or redirect is introduced." },
+      "surfaces": [
+        "api-client:bounded-contexts/channels/features/ebay-connection/api/provider.ts:POST H1c570cc9e4fb#1"
+      ],
+      "visibleDestination": {
+        "description": "Background refresh commits custody, its successor schedule and the immutable credential health observation together. No browser mutation or redirect is introduced."
+      },
       "proof": {
         "authoritativeResponse": "Only a current generation/cycle/attempt/lease can commit an outcome. Failed admission and terminal/exhausted work have no due schedule and expose credential reconnect attention through the existing health contract.",
         "tests": [
@@ -967,6 +1193,8 @@
       "strategy": "snapshot-return",
       "surfaces": [
         "api-route:bounded-contexts/channels/features/ebay-account-deletion/api/staff-route.ts:POST /staff/ebay-account-deletion/lookup",
+        "route-action:bounded-contexts/channels/features/ebay-account-deletion/ui/ebay-account-deletion-route-adapter.tsx",
+        "post-form:bounded-contexts/channels/features/ebay-account-deletion/ui/ebay-account-deletion-lookup-page.tsx:H1abed2c1c746#1",
         "api-client:bounded-contexts/channels/features/ebay-account-deletion/api/receipt-actor-client.ts:POST H86e8b6f60f8f#1"
       ],
       "visibleDestination": {
@@ -978,6 +1206,7 @@
         "tests": [
           "deployables/platform-api/__tests__/ebay-account-deletion-staff-composition.test.ts",
           "bounded-contexts/channels/features/ebay-account-deletion/tests/ebay-account-deletion-receipt-lookup.db.test.ts",
+          "bounded-contexts/channels/features/ebay-account-deletion/tests/ebay-account-deletion-lookup-page.test.tsx",
           "bounded-contexts/channels/features/ebay-account-deletion/tests/ebay-account-deletion-receipt-responses.test.ts"
         ]
       }
@@ -995,7 +1224,9 @@
         "routeId": "channels-connection-detail",
         "apiContextName": "channels",
         "apiRoutePath": "/connections/:id",
-        "readModelTables": ["channel_connections"],
+        "readModelTables": [
+          "channel_connections"
+        ],
         "transientRecovery": {
           "kinds": "refreshable-catching-up",
           "behavior": "The create receipt follows the redirect; the detail loader renders loading while the connection projection catches up."
@@ -1073,13 +1304,17 @@
       "owner": "channels",
       "risk": "important",
       "strategy": "snapshot-return",
-      "surfaces": ["api-route:bounded-contexts/channels/features/tcgplayer-orders/api/history-route.ts:POST /"],
+      "surfaces": [
+        "api-route:bounded-contexts/channels/features/tcgplayer-orders/api/history-route.ts:POST /"
+      ],
       "visibleDestination": {
         "description": "The seller receives inserted and unchanged counts for the submitted file. History never enters stock or shipment intake."
       },
       "proof": {
         "authoritativeResponse": "Only committed new orders contribute to the inserted count. Replays and provider overlap leave the current order unchanged.",
-        "tests": ["bounded-contexts/channels/features/tcgplayer-orders/tests/tcgplayer-orders.db.test.ts"]
+        "tests": [
+          "bounded-contexts/channels/features/tcgplayer-orders/tests/tcgplayer-orders.db.test.ts"
+        ]
       }
     },
     {
@@ -1095,7 +1330,9 @@
       },
       "proof": {
         "authoritativeResponse": "204 means the one-use page is committed against the live pairing. The reservation and Inventory sale are separate outcomes; stale, foreign, or repeated requests do not get a successful arming response.",
-        "tests": ["bounded-contexts/channels/features/tcgplayer-orders/tests/tcgplayer-orders.db.test.ts"]
+        "tests": [
+          "bounded-contexts/channels/features/tcgplayer-orders/tests/tcgplayer-orders.db.test.ts"
+        ]
       }
     },
     {
@@ -1230,17 +1467,24 @@
     "order-fulfillment-observations": {
       "classification": "slice",
       "purpose": "Own the order-fulfillment-observations slice's shared versioned Channel Order Fulfillment Observation reference composer.",
-      "expectedConsumers": ["Channel fulfillment interpreter (#7795)", "Connector fulfillment producer (#8613)"]
+      "expectedConsumers": [
+        "Channel fulfillment interpreter (#7795)",
+        "Connector fulfillment producer (#8613)"
+      ]
     },
     "credentials": {
       "classification": "slice",
       "purpose": "Own the credentials slice canonical codecs, transactional custody, bound secret resolution, and explicit key rotation.",
-      "expectedConsumers": ["Channels server custody callers"]
+      "expectedConsumers": [
+        "Channels server custody callers"
+      ]
     },
     "connection-attention": {
       "classification": "slice",
       "purpose": "Own the connection-attention generation lifecycle, resolution facts, and combined channel-action source and detail panel.",
-      "expectedConsumers": ["Channels health producers, connection detail, and Seller Desk"]
+      "expectedConsumers": [
+        "Channels health producers, connection detail, and Seller Desk"
+      ]
     },
     "connector-feed": {
       "classification": "slice",
@@ -1254,81 +1498,117 @@
     "connection-health": {
       "classification": "slice",
       "purpose": "Own connection-health observations, policy, reason generations, facts, and system pause reads.",
-      "expectedConsumers": ["Channels health producers and outbound hold readers"]
+      "expectedConsumers": [
+        "Channels health producers and outbound hold readers"
+      ]
     },
     "connections": {
       "classification": "slice",
       "purpose": "Own the connections slice lifecycle, setup authority, HTTP contract, and projection.",
-      "expectedConsumers": ["Internal Channels module composition"]
+      "expectedConsumers": [
+        "Internal Channels module composition"
+      ]
     },
     "connector-client": {
       "classification": "slice",
       "purpose": "The connector-client slice owns the Chromium-observed TCGplayer connector extension identity and callback constants.",
-      "expectedConsumers": ["TCGplayer connector extension composition"]
+      "expectedConsumers": [
+        "TCGplayer connector extension composition"
+      ]
     },
     "publication-port": {
       "classification": "slice",
       "purpose": "Own the publication-port provider-neutral Channel Publication contract and immutable provider registry.",
-      "expectedConsumers": ["Internal Channels publication workflows and provider integrations"]
+      "expectedConsumers": [
+        "Internal Channels publication workflows and provider integrations"
+      ]
     },
     "listing-composition": {
       "classification": "slice",
       "purpose": "Own the listing-composition Channel Publication Facts, configuration, eligibility, desired state, Links, and reconciliation runs.",
-      "expectedConsumers": ["Channels account publication routes and registered channel publication consumers"]
+      "expectedConsumers": [
+        "Channels account publication routes and registered channel publication consumers"
+      ]
     },
     "request-support": {
       "classification": "support",
       "purpose": "Compose authenticated Channels publication requests and adapt request-time Marketplace capabilities at the context boundary.",
-      "expectedConsumers": ["connections", "manual-sync", "connector-feed"],
+      "expectedConsumers": [
+        "connections",
+        "manual-sync",
+        "connector-feed"
+      ],
       "crossCuttingRuntimeComposition": true
     },
     "runtime-support": {
       "classification": "support",
       "purpose": "Own the context-level Channels runtime service composition contract.",
-      "expectedConsumers": ["ebay-connection", "manual-sync"]
+      "expectedConsumers": [
+        "ebay-connection",
+        "manual-sync"
+      ]
     },
     "seed-support": {
       "classification": "support",
       "purpose": "Channels test-only browser composition for mapping candidates, bounded row holds, and isolated manual-sync recovery fixtures; never invoked by seed or bootstrap composition.",
-      "expectedConsumers": ["manual-sync"]
+      "expectedConsumers": [
+        "manual-sync"
+      ]
     },
     "manual-sync": {
       "classification": "slice",
       "purpose": "Own the manual-sync Channel Sync Run panel, frozen manual lease policy resolution, bounded export ingress, Marketplace clamp coordination, and manual attention query.",
-      "expectedConsumers": ["Channels account connection route, platform API, platform worker, and Seller Desk"]
+      "expectedConsumers": [
+        "Channels account connection route, platform API, platform worker, and Seller Desk"
+      ]
     },
     "outbound-sync": {
       "classification": "slice",
       "purpose": "Own Channels outbound-sync operations, execution admission, leases, and connection-scoped activity.",
-      "expectedConsumers": ["Internal Channels module composition", "Channel connector and manual claim workflows"]
+      "expectedConsumers": [
+        "Internal Channels module composition",
+        "Channel connector and manual claim workflows"
+      ]
     },
     "tcgplayer-csv": {
       "classification": "slice",
       "purpose": "The tcgplayer-csv slice owns TCGplayer export snapshots, staged CSV composition, and replayable Channel Sync Runs.",
-      "expectedConsumers": ["Channels manual and connector sync workflows"]
+      "expectedConsumers": [
+        "Channels manual and connector sync workflows"
+      ]
     },
     "tcgplayer-orders": {
       "classification": "slice",
       "purpose": "The tcgplayer-orders slice owns recoverable Channel Sale Observations and complete pull accounting through the admitted connector reader.",
-      "expectedConsumers": ["Channels connector consumers and platform worker"]
+      "expectedConsumers": [
+        "Channels connector consumers and platform worker"
+      ]
     },
     "live-export-snapshot": {
       "classification": "slice",
       "purpose": "The live-export-snapshot slice persists each admitted connector export payload as one Live Channel Inventory Snapshot through the tcgplayer-csv owner.",
-      "expectedConsumers": ["Channels module composition and platform worker"]
+      "expectedConsumers": [
+        "Channels module composition and platform worker"
+      ]
     },
     "reconciliation": {
       "classification": "slice",
       "purpose": "Own Channel Drift classification, decisions, reconciliation runs, missed-sale gaps, outbound holds, and bounded metrics.",
-      "expectedConsumers": ["Channels worker composition, connection detail, and downstream health and snapshot owners"]
+      "expectedConsumers": [
+        "Channels worker composition, connection detail, and downstream health and snapshot owners"
+      ]
     },
     "routes": {
       "classification": "routes",
       "purpose": "Expose Channels-owned account route modules consumed by generated deployable adapters.",
-      "expectedConsumers": ["Generated deployable route adapters"]
+      "expectedConsumers": [
+        "Generated deployable route adapters"
+      ]
     }
   },
-  "runtimeDeployables": ["platform-worker"],
+  "runtimeDeployables": [
+    "platform-worker"
+  ],
   "localeCatalogs": [
     "contracts/localization/locales/en/channels.ts",
     "bounded-contexts/channels/features/listing-composition/ui/localization/locales/en.ts"
