@@ -2005,7 +2005,7 @@ jobs:
           node ../../../scripts/terraform-plan-inspection.mjs summarize-plan artifacts/terraform-plans/staging-tfplan.json --title="Staging Terraform plan" >> "$GITHUB_STEP_SUMMARY"
           echo "plan_written=true" >> "$GITHUB_OUTPUT"
           node ../../../scripts/terraform-plan-inspection.mjs assert-postgres-major-unchanged artifacts/terraform-plans/staging-tfplan.json
-          # A tier change must be an isolated in-place resize, never a fresh cluster or a downgrade.
+          # A capacity change must be an isolated in-place increase, never a fresh cluster or a downgrade.
           if ! jq -e '
             [.resource_changes[] | select(.type == "digitalocean_database_cluster")] as $clusters |
             .complete == true and .errored == false and ($clusters | length) == 1 and
@@ -2018,14 +2018,19 @@ jobs:
               .change.after.node_count == 1 and .change.after.region == "nyc3" and
               .change.after.engine == "pg" and .change.after.version == "18" and
               (.change.actions == ["no-op"] or .change.actions == ["update"])) and
-            (if $clusters[0].change.before.size == "db-s-4vcpu-8gb" then
-              ($clusters[0].change | .actions == ["no-op"] and .before == .after)
+            ($clusters[0].change | if .actions == ["no-op"] then
+              .before == .after
             else
-              ($clusters[0].change | .actions == ["update"] and .before.size == "db-s-2vcpu-4gb" and
-                (.before | del(.size)) == (.after | del(.size))) and
-              all(.resource_changes[]; .address == $clusters[0].address or
-                .change.actions == ["no-op"] or .change.actions == ["read"])
-            end)' artifacts/terraform-plans/staging-tfplan.json >/dev/null; then
+              .actions == ["update"] and
+              ((.before.size == "db-s-2vcpu-4gb" and .after.size == "db-s-4vcpu-8gb") or
+                (.before.size == "db-s-4vcpu-8gb" and .after.size == "db-s-4vcpu-8gb")) and
+              .after.storage_size_mib == 143360 and
+              ((.before.storage_size_mib | tonumber) <= (.after.storage_size_mib | tonumber)) and
+              (.before | del(.size, .storage_size_mib)) == (.after | del(.size, .storage_size_mib)) and
+              (.before.size != .after.size or .before.storage_size_mib != .after.storage_size_mib)
+            end) and
+            all(.resource_changes[]; .address == $clusters[0].address or
+              .change.actions == ["no-op"] or .change.actions == ["read"])' artifacts/terraform-plans/staging-tfplan.json >/dev/null; then
             echo "Staging database plan is outside the reviewed capacity transition." >&2
             exit 1
           fi
