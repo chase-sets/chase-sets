@@ -1550,6 +1550,9 @@ describe("shared CI gate plan", () => {
       // Built before the sandbox starts, so the webServer never waits on a cold compile.
       expect(job.indexOf(hostBuild), id).toBeLessThan(job.indexOf("pnpm exec playwright test"));
     }
+    // Room for a cold host build (a PR that changes its Cargo.lock) beside the pilot build and the specs.
+    expect(workflowJob(headWorkflow, "corten-admin-browser").text).toContain("    timeout-minutes: 70\n");
+    expect(workflowJob(headWorkflow, "corten-public-browser").text).toContain("    timeout-minutes: 60\n");
   });
 
   it("selects Corten Pilot Check from the pilot's code, its build and export files, its action and bounded context manifests", () => {

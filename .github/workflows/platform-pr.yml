@@ -765,7 +765,7 @@ jobs:
   corten-admin-browser:
     name: Corten Admin Browser Tests (${{ matrix.shard }}/3)
     runs-on: ubuntu-24.04
-    timeout-minutes: 50
+    timeout-minutes: 70
     permissions:
       contents: read
     needs: change-scope
@@ -821,6 +821,7 @@ jobs:
         timeout-minutes: 25
         working-directory: deployables/platform-worker/native
         run: cargo build --locked --features discovery-projections --bin discovery-projections
+
       - name: Resolve Playwright Chromium cache
         id: browser-cache
         run: node scripts/playwright-chromium-install.mjs --cache-identity
@@ -892,7 +893,7 @@ jobs:
   corten-public-browser:
     name: Corten Public Browser Tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 60
     permissions:
       contents: read
     needs: change-scope
@@ -944,6 +945,7 @@ jobs:
         timeout-minutes: 25
         working-directory: deployables/platform-worker/native
         run: cargo build --locked --features discovery-projections --bin discovery-projections
+
       - name: Resolve Playwright Chromium cache
         id: browser-cache
         run: node scripts/playwright-chromium-install.mjs --cache-identity
