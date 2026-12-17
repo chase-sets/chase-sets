@@ -1,0 +1,103 @@
+//! Marked loopback fixture only. Never return connection fields, payloads or diagnostics.
+use chase_sets_discovery_market_projection_runner::postgres::*;
+use serde_json::Value;
+use std::io::{self, Read, Write};
+use url::Url;
+
+const DB: &str = "market_runner_parity";
+fn endpoint<'a>(
+    v: &'a Value,
+    key: &str,
+    schema: &'a str,
+    role: &'a str,
+    comment: &'a str,
+) -> Option<Endpoint<'a>> {
+    let login = v.get(key)?.as_str()?;
+    let parsed = Url::parse(login).ok()?;
+    if parsed.host_str() != Some("localhost")
+        || !matches!(parsed.port(), Some(p) if p > 0 && p != 5432)
+        || parsed.path() != "/market_runner_parity"
+        || parsed.username() != role
+    {
+        return None;
+    }
+    Some(Endpoint {
+        url: login,
+        database: DB,
+        role,
+        schema,
+        database_comment: Some(comment),
+    })
+}
+async fn probe(data: Value) -> Option<String> {
+    let marker = data.get("marker")?.as_str()?;
+    if marker.len() != 64 || !marker.bytes().all(|v| v.is_ascii_hexdigit()) {
+        return None;
+    }
+    let indexing = data.get("indexing")?.as_bool()?;
+    let comment = format!("market-runner-parity:{marker}");
+    // Every member reads the one fixture event store through the reader role.
+    let source = endpoint(
+        &data,
+        "source",
+        "market_events",
+        "market_source_reader",
+        &comment,
+    )?;
+    let sources = Sources {
+        identity: source,
+        catalog: source,
+        inventory: source,
+        checkout: source,
+        marketplace: source,
+        ordering: source,
+    };
+    let target = endpoint(
+        &data,
+        "target",
+        "market_native",
+        "market_target_writer",
+        &comment,
+    )?;
+    let control = endpoint(
+        &data,
+        "control",
+        "market_control",
+        "market_lease_writer",
+        &comment,
+    )?;
+    Some(
+        match run_group_fenced(sources, target, control, "market-native", indexing).await {
+            Ok(None) => "contended".into(),
+            Ok(Some(GroupApplied { members, .. })) => {
+                let mut receipt = String::from("applied");
+                for m in members {
+                    receipt.push_str(&format!(" {}:{}:{}", m.checkpoint, m.processed, m.blocked));
+                }
+                receipt
+            }
+            Err(Error::Generation) => "generation refused".into(),
+            Err(Error::Lease) => "lease lost".into(),
+            Err(Error::Identity) => "identity refused".into(),
+            Err(Error::Source) => "source refused".into(),
+            Err(Error::Database) => "page refused".into(),
+            Err(Error::Cursor) => "cursor refused".into(),
+            Err(Error::Drain) => "drain unconfirmed".into(),
+            Err(_) => "pass refused".into(),
+        },
+    )
+}
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> io::Result<()> {
+    let mut input = Vec::new();
+    io::stdin().take(16385).read_to_end(&mut input)?;
+    let receipt = if input.len() <= 16384
+        && let Ok(v) = serde_json::from_slice(&input)
+    {
+        probe(v).await.unwrap_or_else(|| "fixture refused".into())
+    } else {
+        "fixture refused".into()
+    };
+    serde_json::to_writer(io::stdout().lock(), &receipt)?;
+    io::stdout().lock().write_all(b"\n")
+}

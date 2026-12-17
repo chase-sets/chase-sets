@@ -1,0 +1,254 @@
+//! The seller's TCGplayer listing review (Inventory's channel SKU links, #12490): the few listings
+//! Chase Sets cannot stock without the seller, and one answer for each. Inventory resolves every
+//! SKU it can on its own; this page asks only what it cannot know.
+//!
+//! Most sellers list only raw cards on TCGplayer, so the first question is one account-level answer
+//! ("Yes, all raw cards" is the default action), never one per SKU. A seller with graded slabs marks
+//! them from a list and confirms the rest are raw. Listings Chase Sets cannot stock at all stay out
+//! of the way behind a disclosure. Every rule is the API's; the page only sends the seller's answer
+//! with the revision it read, and a refused revision draws the page as it is now.
+//!
+//! | Route | Answers |
+//! |---|---|
+//! | `GET /account/inventory/tcgplayer-listings` | the review, and the list `show` opens |
+//! | `POST /account/inventory/tcgplayer-listings` | on success, patch the review or redirect with a notice; show refusals inline |
+use corten::{
+    http::{HeaderMap, StatusCode},
+    prelude::*,
+};
+use serde::Serialize;
+
+use crate::{
+    api::{ChannelSkuAnswer, ChannelSkuGroup as Group, ChannelSkuItemPage, ChannelSkuReview, ChannelSkuReviews},
+    app::{MANAGE, Shared, read_failed, sign_in, url::SkuReview},
+    auth::{Seller, Viewer},
+    text::Pilot,
+    views::{Layout, SkuReviewPage},
+};
+
+/// What the page's address asks for. `show=held` opens the listings Chase Sets cannot stock. Each
+/// list turns its own pages: `needs` (Needs you), `slabs` (the listings to mark) and `held`. The
+/// seller's look through the listings to mark is the API's, found by who they are, so no address
+/// carries one.
+#[derive(Clone, Debug, Default, Fields, Route)]
+#[route(query)]
+pub struct Place {
+    pub show: Option<String>,
+    pub needs: Option<String>,
+    pub slabs: Option<String>,
+    pub held: Option<String>,
+}
+
+impl Place {
+    fn held_open(&self) -> bool {
+        self.show.as_deref() == Some("held")
+    }
+}
+
+/// The page's forms: `intent` is `form` (with `assertion`, empty to change the answer, and for
+/// "the rest are raw" the `look` the API returned with the page), `answer` (with `sku` and
+/// `option`), `ignore` or `include` (with `sku`); `revision` is the one the page read. The
+/// other fields keep the lists the seller had open (see `Place`).
+#[derive(Clone, Debug, Default, Fields)]
+#[serde(default)]
+pub struct ReviewInput {
+    pub intent: String,
+    pub assertion: String,
+    pub revision: String,
+    pub sku: String,
+    pub option: String,
+    pub show: String,
+    pub needs: String,
+    pub slabs: String,
+    pub held: String,
+    pub look: String,
+}
+
+/// What the page says about the seller's last answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Notice {
+    Saved,
+    /// Someone or something changed it first: the page is drawn as it is now.
+    Changed,
+    /// "The rest are raw" before the seller's look reached the list's last page.
+    Unseen,
+    Refused,
+}
+
+#[derive(Serialize, ToJson)]
+pub struct ReviewScreen {
+    pub review: ChannelSkuReview,
+    /// The page of Needs you the address turned to, or the summary's first page.
+    pub needs: ChannelSkuItemPage,
+    /// The listings to mark while the seller says some are slabs.
+    pub slabs: Option<ChannelSkuItemPage>,
+    /// The listings Chase Sets cannot stock, once the seller opens them.
+    pub held: Option<ChannelSkuItemPage>,
+    pub can_manage: bool,
+    /// Only the cursors of the lists on the page, so a list that closes starts again at its top.
+    #[serde(skip)]
+    pub place: Place,
+    #[serde(skip)]
+    pub notice: Option<Notice>,
+}
+
+impl ReviewScreen {
+    /// "The rest are raw" covers only listings the seller has seen: it is offered on the list's last
+    /// page once the API says their own look shows every listing held (never above "Show more").
+    pub fn seen_every_slab(&self) -> bool {
+        self.slabs.as_ref().is_some_and(|page| page.look.is_some() && page.look_complete && page.next_cursor.is_none())
+    }
+
+    /// Whether to offer the first page again: past it, with no look of the seller's, or at the end
+    /// of a list their look does not yet show all of.
+    pub fn start_again(&self) -> bool {
+        self.place.slabs.is_some()
+            && !self.seen_every_slab()
+            && self.slabs.as_ref().is_some_and(|page| page.look.is_none() || page.next_cursor.is_none())
+    }
+
+    /// The seller's look the slabs page was recorded in, which "the rest are raw" answers with.
+    pub fn look(&self) -> Option<&str> {
+        self.slabs.as_ref().and_then(|page| page.look.as_deref())
+    }
+}
+
+pub(crate) async fn page(
+    req: Req,
+    Caller(Seller(viewer)): Caller<Seller>,
+    State(config): State<Shared>,
+    headers: HeaderMap,
+    Params(route): Params<SkuReview>,
+) -> HtmlResult {
+    show(&req, &viewer, &config, &headers, route.place, None).await
+}
+
+/// The review, with each list at the page the address turned it to, and what the last answer did.
+async fn show(
+    req: &Req,
+    viewer: &Viewer,
+    config: &Shared,
+    headers: &HeaderMap,
+    asked: Place,
+    notice: Option<Notice>,
+) -> HtmlResult {
+    let caller = config.platform.caller(headers, config.proto, None);
+    let review = match caller.channel_sku_review().await {
+        Ok(review) => review,
+        Err(error) => return read_failed(req, Some(viewer), error, None),
+    };
+    let mut place = Place { show: asked.show.clone().filter(|_| asked.held_open()), ..Place::default() };
+    let needs = match asked.needs.as_deref().filter(|_| review.counts.needs_you > 0) {
+        Some(after) => match caller.channel_sku_items(Group::NeedsYou, Some(after)).await {
+            Ok(page) => {
+                place.needs = Some(after.to_owned());
+                page
+            }
+            Err(error) => return read_failed(req, Some(viewer), error, None),
+        },
+        None => review.needs_you.clone(),
+    };
+    // While the seller is marking slabs, the listings waiting on that answer are the page's work.
+    // Each page read is recorded in the seller's look, which "the rest are raw" covers; the API
+    // decides, so a page that continues no look of theirs carries none.
+    let slabs = if review.form.assertion.as_deref() == Some("some-graded") {
+        let after = asked.slabs.as_deref();
+        match caller.channel_sku_items(Group::AwaitingForm, after).await {
+            Ok(page) => {
+                place.slabs = after.map(str::to_owned);
+                Some(page)
+            }
+            Err(error) => return read_failed(req, Some(viewer), error, None),
+        }
+    } else {
+        None
+    };
+    let held = if place.show.is_some() && review.counts.excluded > 0 {
+        match caller.channel_sku_items(Group::Excluded, asked.held.as_deref()).await {
+            Ok(page) => {
+                place.held = asked.held.clone();
+                Some(page)
+            }
+            Err(error) => return read_failed(req, Some(viewer), error, None),
+        }
+    } else {
+        None
+    };
+    let screen = ReviewScreen { review, needs, slabs, held, can_manage: viewer.actor.can(MANAGE), place, notice };
+    let status = match notice {
+        Some(Notice::Changed | Notice::Unseen) => StatusCode::CONFLICT,
+        Some(Notice::Refused) => StatusCode::UNPROCESSABLE_ENTITY,
+        _ => StatusCode::OK,
+    };
+    let t: Pilot = req.t();
+    if let Some(script) = req.action() {
+        return script.patch_with_status(status, html! { <SkuReviewPage t={t} screen={&screen} /> });
+    }
+    let view = html! { <SkuReviewPage t={t} screen={&screen} /> };
+    let page = html! { <Layout req={req} viewer={Some(viewer)} title={t.sku_review_title()} head="">{view}</Layout> };
+    if status == StatusCode::OK { req.screen(&screen, page) } else { req.page_with_status(status, page) }
+}
+
+/// Send the seller's answer with the revision the page read. On success, patch the review or
+/// redirect a plain post to the review with a one-time notice.
+pub(crate) async fn act(
+    req: Req,
+    Caller(Seller(viewer)): Caller<Seller>,
+    State(config): State<Shared>,
+    headers: HeaderMap,
+    Form(input): Form<ReviewInput>,
+) -> HtmlResult {
+    let kept = |value: &str| Some(value.to_owned()).filter(|v| !v.is_empty());
+    let mut place =
+        Place { show: kept(&input.show), needs: kept(&input.needs), slabs: kept(&input.slabs), held: kept(&input.held) };
+    let Some(answer) = answer(&input) else {
+        return show(&req, &viewer, &config, &headers, place, Some(Notice::Refused)).await;
+    };
+    let caller = config.platform.caller(&headers, config.proto, None);
+    let notice = match caller.answer_channel_sku(&answer).await {
+        Ok(()) => {
+            // Only a saved account-level answer changes which lists the page shows.
+            if matches!(answer, ChannelSkuAnswer::Form { .. }) {
+                place = Place { show: place.show, ..Place::default() };
+            }
+            if req.action().is_none() {
+                let t: Pilot = req.t();
+                return req.redirect_with_notice(&SkuReview { place }, t.sku_review_saved());
+            }
+            Notice::Saved
+        }
+        Err(error) => match error.status() {
+            Some(StatusCode::CONFLICT) if error.code() == Some("channel_sku_unseen") => Notice::Unseen,
+            Some(StatusCode::CONFLICT) => Notice::Changed,
+            Some(StatusCode::BAD_REQUEST) => Notice::Refused,
+            Some(StatusCode::UNAUTHORIZED) => return sign_in(&req),
+            _ => return read_failed(&req, Some(&viewer), error, None),
+        },
+    };
+    show(&req, &viewer, &config, &headers, place, Some(notice)).await
+}
+
+/// The answer a form sends, or `None` for a form the page never draws.
+fn answer(input: &ReviewInput) -> Option<ChannelSkuAnswer> {
+    let revision: u64 = input.revision.parse().ok()?;
+    let sku = || Some(input.sku.clone()).filter(|s| !s.is_empty() && s.len() <= 16 && s.bytes().all(|b| b.is_ascii_digit()));
+    match input.intent.as_str() {
+        "form" => {
+            let assertion = match input.assertion.as_str() {
+                "" => None,
+                value @ ("all-raw" | "some-graded" | "raw-except-marked") => Some(value.to_owned()),
+                _ => return None,
+            };
+            // Only "the rest are raw" names the look it answers for.
+            let look = Some(input.look.clone())
+                .filter(|look| assertion.as_deref() == Some("raw-except-marked") && !look.is_empty() && look.len() <= 64);
+            Some(ChannelSkuAnswer::Form { assertion, revision, look })
+        }
+        "answer" => {
+            let option_id = Some(input.option.clone()).filter(|o| !o.is_empty() && o.len() <= 128)?;
+            Some(ChannelSkuAnswer::Choose { sku: sku()?, option_id, revision })
+        }
+        intent @ ("ignore" | "include") => Some(ChannelSkuAnswer::Ignore { sku: sku()?, ignored: intent == "ignore", revision }),
+        _ => None,
+    }
+}

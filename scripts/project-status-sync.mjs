@@ -1,5 +1,5 @@
 import process from "node:process";
-import { classified, isEpic as classifiedEpic, isTrackingOnly } from "./backlog-classify.mjs";
+import { classified, isEpic, isTrackingOnly } from "./backlog-classify.mjs";
 import { compareOutcomeOrder, isExecutableOutcome } from "./milestone-policy.mjs";
 
 // Recomputes the delivery board's Status and Target date fields from facts that
@@ -18,7 +18,7 @@ export const TERMINAL_STATUSES = Object.freeze(["Landed", "Canceled"]);
 export const NON_EXECUTABLE_MILESTONES = Object.freeze(["Deferred / Incubation", "Operations"]);
 export const REQUIRED_STATUS_OPTIONS = Object.freeze([...DERIVED_STATUSES, ...TERMINAL_STATUSES]);
 // The board also carries controller-repository issues. Outcome order ranks only
-// this repository's committed outcomes; next-work.mjs scopes the same one.
+// this repository's committed outcomes.
 export const PRODUCT_REPOSITORY = "chase-sets/chase-sets";
 
 export class ProjectStatusSyncConfigurationError extends Error {
@@ -122,12 +122,6 @@ export function toBacklogInput(issue) {
   };
 }
 
-// Kept as a caller-facing compatibility seam; the decision itself lives in
-// backlog-classify.mjs.
-export function isEpic(issue) {
-  return classifiedEpic(toBacklogInput(issue));
-}
-
 function normalizedStateReason(issue) {
   return typeof issue.stateReason === "string" ? issue.stateReason.trim().toLowerCase().replaceAll("-", "_") : null;
 }
@@ -146,7 +140,7 @@ export function deriveStatus(issue) {
       `closed issue has unsupported state reason ${reason === null || reason === "" ? "(none)" : reason}`,
     );
   }
-  if (classifiedEpic(input)) return "Epic";
+  if (isEpic(input)) return "Epic";
   if (isTrackingOnly(input)) return "Tracking";
   if (input.blockedByCount > 0) return "Blocked";
   return classified(input) ? "Refined" : "Backlog";
@@ -198,10 +192,9 @@ function issueReference({ number, repository }) {
   return repository === PRODUCT_REPOSITORY ? `#${number}` : `${repository}#${number}`;
 }
 
-// Project order projects the same cross-track outcome order next-work ranks
-// by. It is never a second editable priority authority. Milestone numbers are
-// per repository, and controller outcomes are committed independently, so
-// foreign rows are excluded before ranking and their stale ranks are cleared.
+// Project order reflects cross-track outcome order, not a second editable
+// priority. Milestone numbers are per repository, so exclude foreign rows
+// before ranking and clear their stale ranks.
 export function planOutcomeOrderUpdates(items) {
   const isProduct = (issue) => issueRepository(issue) === PRODUCT_REPOSITORY;
   const milestones = new Map();
@@ -219,7 +212,7 @@ export function planOutcomeOrderUpdates(items) {
   return items.flatMap((item) => {
     const input = toBacklogInput(item.issue);
     const next =
-      isProduct(item.issue) && input.state === "open" && !classifiedEpic(input) && !isTrackingOnly(input)
+      isProduct(item.issue) && input.state === "open" && !isEpic(input) && !isTrackingOnly(input)
         ? (ranks.get(item.issue.milestone?.number) ?? null)
         : null;
     const previous = item.outcomeOrder ?? null;

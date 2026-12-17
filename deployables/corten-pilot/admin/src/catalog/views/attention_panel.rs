@@ -9,7 +9,14 @@ use corten::{
     prelude::*,
     view::{AttrValue, Id},
 };
-use platform::ui::button::{Button, ButtonSize, ButtonVariant};
+use platform::{
+    glyphs,
+    ui::{
+        button::{Button, ButtonSize, ButtonVariant},
+        icon::Icon,
+        motion::{Effect, Motion},
+    },
+};
 
 use super::{CatalogDialog, Empty, KeyValues, Tone, TonePill, ids};
 use crate::{
@@ -87,10 +94,17 @@ pub fn AttentionPanel<'a>(t: Cat, query: &'a ScopeQuery, queue: Option<&'a Atten
                 let as_of = t.attention_metric_freshness_value(&queue.generated_at).to_string();
                 let review = at::AttentionReview::default().href();
                 let head = [t.attention_table_item(), t.attention_table_scope(), t.attention_table_actions()];
-                <section class={Panel} aria-labelledby="attention-title" data-attention-queue>
+                <section
+                    class={(Panel, Motion {effect: Effect::Controls})}
+                    aria-labelledby="attention-title"
+                    data-attention-queue
+                >
                     <header class={Head}>
                         <div>
-                            <h2 class={Title} id="attention-title">{t.attention_title()}</h2>
+                            <h2 class={Title} id="attention-title">
+                                <Icon glyph={glyphs::BELL} />
+                                {t.attention_title()}
+                            </h2>
                             <p class={Description}>{t.attention_description()}</p>
                         </div>
                         <TonePill text={&count} tone={tone} />
@@ -141,8 +155,8 @@ pub fn AttentionPanel<'a>(t: Cat, query: &'a ScopeQuery, queue: Option<&'a Atten
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    for item in &queue.items {
-                                        <AttentionRow t={t} query={query} item={item} manage={manage} />
+                                    for (index, item) in queue.items.iter().enumerate() {
+                                        <AttentionRow t={t} query={query} item={item} manage={manage} index={index} />
                                     }
                                 </tbody>
                             </table>
@@ -274,18 +288,24 @@ fn Metric<'a>(label: &'a str, value: &'a str, trend: &'a str) -> impl Render {
 
 /// An item: its title, detail and badges; its provider and unit; its commands and Review.
 #[component(css = AttentionPanel)]
-fn AttentionRow<'a>(t: Cat, query: &'a ScopeQuery, item: &'a AttentionItem, manage: bool) -> impl Render {
+fn AttentionRow<'a>(t: Cat, query: &'a ScopeQuery, item: &'a AttentionItem, manage: bool, index: usize) -> impl Render {
     let (title, detail, none) = (Params::title(item), Params::detail(item), Params::none());
     let (severity, tone) = severity(t, item.severity);
+    let description = format!("catalog-attention-{index}");
+    let priority = match item.severity {
+        Severity::Critical => "critical",
+        Severity::Warning => "warning",
+        Severity::Info => "info",
+    };
     let commands: Vec<&Resolution> = std::iter::once(&item.resolution)
         .filter(|r| r.mode == ResolutionMode::Command)
         .chain(&item.secondary_resolutions)
         .collect();
     html! {
-        <tr>
+        <tr data-priority={priority}>
             <td>
                 <div class={Item}>
-                    <strong class={ItemTitle}>{shown(t, &item.title_key, &title)}</strong>
+                    <strong class={ItemTitle} id={&description}>{shown(t, &item.title_key, &title)}</strong>
                     <span class={Muted}>{shown(t, &item.detail_key, &detail)}</span>
                     <span class={Badges}>
                         <TonePill text={severity} tone={tone} />
@@ -303,18 +323,23 @@ fn AttentionRow<'a>(t: Cat, query: &'a ScopeQuery, item: &'a AttentionItem, mana
             </td>
             <td data-label={t.attention_table_actions()}>
                 <div class={Actions}>
-                    for resolution in commands {
-                        <CommandButton t={t} query={query} resolution={resolution} manage={manage} />
-                    }
                     <button
                         type="submit"
                         class={(Small, Secondary)}
+                        aria-describedby={&description}
                         form={ids::ATTENTION_OPEN}
                         name="item"
                         value={&item.item_key}
                     >
-                        {shown(t, &item.resolution.label_key, &none)}
+                        if item.resolution.mode == ResolutionMode::Command {
+                            {t.wb_evidence()}
+                        } else {
+                            {shown(t, &item.resolution.label_key, &none)}
+                        }
                     </button>
+                    for resolution in commands {
+                        <CommandButton t={t} query={query} resolution={resolution} manage={manage} />
+                    }
                 </div>
             </td>
         </tr>
@@ -388,7 +413,7 @@ pub fn AttentionSheet<'a>(
                     open
                     close={t.attention_drawer_close()}
                 >
-                    <div class={Sheet}>
+                    <div class={(Sheet, Motion {effect: Effect::Controls})}>
                         <KeyValues items={&evidence} />
                         match &destination {
                             Some(href) => <a class={Link} href={href} data-attention-destination>{t.attention_action_open_destination()}</a>,

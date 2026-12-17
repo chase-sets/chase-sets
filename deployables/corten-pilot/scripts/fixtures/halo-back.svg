@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 680" width="480" height="680">
+  <defs>
+    <linearGradient id="edge" x2=".75" y2="1">
+      <stop stop-color="#c4e8ff"/><stop offset=".4" stop-color="#ffdc91"/><stop offset=".65" stop-color="#a0e3df"/>
+      <stop offset="1" stop-color="#ba99ff"/>
+    </linearGradient>
+    <radialGradient id="night"><stop stop-color="#52367d"/><stop offset="1" stop-color="#101730"/></radialGradient>
+  </defs>
+  <rect x="50" y="15" width="380" height="648" rx="23" fill="url(#edge)"/>
+  <rect x="58" y="23" width="364" height="632" rx="17" fill="#223049"/>
+  <rect x="67" y="32" width="346" height="89" rx="10" fill="#f6f4ea"/>
+  <text x="240" y="87" text-anchor="middle" fill="#223049" font-family="monospace" font-size="28" letter-spacing="5">IF-80214</text>
+  <g stroke="url(#edge)" fill="none">
+    <rect x="72" y="138" width="336" height="499" rx="15" fill="url(#night)" stroke-width="6"/>
+    <rect x="85" y="151" width="310" height="473" rx="9"/>
+    <circle cx="240" cy="387" r="125"/><circle cx="240" cy="387" r="110"/>
+    <ellipse cx="240" cy="387" rx="78" ry="190" transform="rotate(30 240 387)" stroke-width="4"/>
+    <ellipse cx="240" cy="387" rx="78" ry="190" transform="rotate(-30 240 387)" stroke-width="4"/>
+    <path fill="url(#edge)" d="m240 283 20 84 75 20-75 20-20 84-20-84-75-20 75-20z"/>
+  </g>
+</svg>

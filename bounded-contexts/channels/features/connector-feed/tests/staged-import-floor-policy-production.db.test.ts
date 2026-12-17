@@ -149,6 +149,18 @@ describeDb("staged-import-floor-policy-production", () => {
       { listing_id: "linked-listing", staged_hold_count: 0, minutes: 0 },
       { listing_id: "new-listing", staged_hold_count: 1, minutes: 60 },
     ]);
+    // The report records when each staged hold was reported, and only for a staged hold.
+    expect(
+      (
+        await h.db.query(
+          `SELECT listing_id, staged_hold_at IS NOT NULL AND staged_hold_revision = revision AS stamped
+           FROM channel_outbound_operations ORDER BY listing_id`,
+        )
+      ).rows,
+    ).toEqual([
+      { listing_id: "linked-listing", stamped: false },
+      { listing_id: "new-listing", stamped: true },
+    ]);
     const second = await claim();
     expect(second!.operations.map((row) => row.listingId)).toEqual(["linked-listing"]);
     await release(second!, "staged-overflow");
@@ -190,9 +202,9 @@ describeDb("staged-import-floor-policy-production", () => {
     await h.enqueue("signed-out");
     await h.enqueue("missing");
     await h.db.query(
-      `UPDATE channel_outbound_operations SET staged_hold_count=7, next_attempt_at=$1,
+      `UPDATE channel_outbound_operations SET staged_hold_count=7, next_attempt_at=$1, staged_hold_at=$2, staged_hold_revision=revision,
         last_rejection_code=CASE listing_id WHEN 'expired' THEN 'staged-session' WHEN 'signed-out' THEN 'staged-signIn' ELSE 'staged-absent' END`,
-      [new Date(Date.now() + 3600000).toISOString()],
+      [new Date(Date.now() + 3600000).toISOString(), new Date(Date.now() - 600000).toISOString()],
     );
     const holds = await h.services.outboundSync.readInventorySyncHolds(target.accountId);
     expect(holds.find((hold) => hold.reconnectId)).toMatchObject({
@@ -213,12 +225,17 @@ describeDb("staged-import-floor-policy-production", () => {
       { listing_id: "missing", staged_hold_count: 7, ready: false },
       { listing_id: "signed-out", staged_hold_count: 7, ready: false },
     ]);
+    // Paired well before the observation, beyond the clock allowance.
+    await h.db.query(
+      "UPDATE channel_connector_pairings SET created_at=created_at - interval '1 hour' WHERE connection_id=$1",
+      [target.connectionId],
+    );
     await h.services.connectorFeed.claim(
       { connectionId: target.connectionId, token: h.token },
       { capabilities: ["publish"] },
       () => {},
       true,
-      true,
+      { state: "signed-in", observedAt: new Date().toISOString() },
     );
     expect(await read()).toMatchObject([
       { listing_id: "expired", staged_hold_count: 0 },
@@ -227,28 +244,293 @@ describeDb("staged-import-floor-policy-production", () => {
     ]);
     const log = await h.services.outboundSync.readOutboundOperationLog(target);
     expect(log.items.find((item) => item.listingId === "missing")?.rejectionCode).toBeNull();
+  });
+  it("releases a sign-in hold only for a signed-in observation newer than the hold and this pairing", async () => {
     await h.enqueue("again");
-    await h.db.query(
-      `UPDATE channel_outbound_operations SET staged_hold_count=3, last_rejection_code='staged-signIn', next_attempt_at=$1
-       WHERE listing_id='again'`,
-      [new Date(Date.now() + 3600000).toISOString()],
-    );
-    const hint = () =>
-      h.services.connectorFeed.claim(
+    const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+    const hold = (reportedAt: string) =>
+      h.db.query(
+        `UPDATE channel_outbound_operations SET staged_hold_count=3, last_rejection_code='staged-signIn',
+           next_attempt_at=$1, staged_hold_at=$2, staged_hold_revision=revision WHERE listing_id='again'`,
+        [new Date(Date.now() + 3600000).toISOString(), reportedAt],
+      );
+    const held = async () =>
+      (
+        await h.db.query<{ staged_hold_count: number }>(
+          "SELECT staged_hold_count FROM channel_outbound_operations WHERE listing_id='again'",
+        )
+      ).rows[0]!.staged_hold_count === 3;
+    // Each claim may run the release again: this test is about which evidence counts, not the cooldown.
+    const report = async (state: "signed-in" | "signed-out", observedAt: string) => {
+      await h.db.query("UPDATE channel_connector_pairings SET inventory_recovery_after=NULL WHERE pairing_id=$1", [
+        h.pairingId,
+      ]);
+      await h.services.connectorFeed.claim(
         { connectionId: target.connectionId, token: h.token },
         { capabilities: ["publish"], maxOperations: 0 },
         () => {},
         true,
-        true,
+        { state, observedAt },
       );
-    await hint();
-    expect((await read())[0]).toMatchObject({ listing_id: "again", staged_hold_count: 3, ready: false });
-    await h.db.query("UPDATE channel_connector_pairings SET inventory_recovery_after=$1 WHERE pairing_id=$2", [
-      new Date().toISOString(),
+    };
+    await h.db.query("UPDATE channel_connector_pairings SET created_at=$2 WHERE pairing_id=$1", [
       h.pairingId,
+      minutesAgo(60),
     ]);
-    await hint();
-    expect((await read())[0]).toMatchObject({ listing_id: "again", staged_hold_count: 0, ready: true });
+    const reported = minutesAgo(10);
+    const shifted = (ms: number) => new Date(Date.parse(reported) + ms).toISOString();
+    await hold(reported);
+    // Observed before the hold was reported: the seller signed out after it. Resending it changes nothing.
+    await report("signed-in", minutesAgo(20));
+    await report("signed-in", minutesAgo(20));
+    expect(await held()).toBe(true);
+    // Signed out after the hold: nothing to release.
+    await report("signed-out", minutesAgo(5));
+    expect(await held()).toBe(true);
+    // Stamped 3 s after the hold by a claim pod whose clock runs 3 s ahead of the settling pod's,
+    // the read actually preceded the hold: within the clock allowance, it is kept.
+    await report("signed-in", shifted(3_000));
+    expect(await held()).toBe(true);
+    // Signed in beyond the allowance after the hold: released.
+    await report("signed-in", shifted(6_000));
+    expect(await held()).toBe(false);
+    // The connector resends that observation; a hold reported since then stays.
+    await hold(minutesAgo(1));
+    await report("signed-in", shifted(6_000));
+    expect(await held()).toBe(true);
+    // Evidence from before this pairing never counts, even against an older hold.
+    await hold(minutesAgo(90));
+    await report("signed-in", minutesAgo(70));
+    expect(await held()).toBe(true);
+    // A hold without a stamp (recorded before stamping, or by an older pod during a rolling deploy)
+    // is never released by an observation; it keeps the reconnect and refresh paths only.
+    await h.db.query("UPDATE channel_outbound_operations SET staged_hold_at=NULL WHERE listing_id='again'");
+    await report("signed-in", minutesAgo(5));
+    expect(await held()).toBe(true);
+    // Control: the same hold, stamped, is released by that observation.
+    await hold(minutesAgo(10));
+    await report("signed-in", minutesAgo(5));
+    expect(await held()).toBe(false);
+    // Paused, nothing is released; the connector loses nothing since it resends on its next claim.
+    await hold(minutesAgo(10));
+    await h.pause();
+    await report("signed-in", minutesAgo(5));
+    expect(await held()).toBe(true);
+    // Through the route, the observation travels in a closed-grammar header.
+    const routed = (value: string) =>
+      h.request(
+        "claim",
+        { capabilities: ["publish"], maxOperations: 0 },
+        { headers: { "X-Channel-Seller-Sign-In": value } },
+      );
+    expect((await routed(`signed-in ${minutesAgo(5)}`)).status).toBe(200);
+    expect((await routed("signed-in")).status).toBe(400);
+  });
+  it("never releases by observation a hold an older pod re-reported over an earlier stamp", async () => {
+    await h.enqueue("mixed");
+    const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+    const row = async () =>
+      (
+        await h.db.query<{
+          operation_id: string;
+          revision: string;
+          attempt_id: string | null;
+          claim_generation: string;
+          source_desired_state_sequence: string;
+          status: string;
+          last_rejection_code: string | null;
+          staged_hold_revision: string | null;
+        }>(
+          `SELECT operation_id, revision, attempt_id, claim_generation, source_desired_state_sequence, status,
+             last_rejection_code, staged_hold_revision
+           FROM channel_outbound_operations WHERE listing_id='mixed'`,
+        )
+      ).rows[0]!;
+    const report = async (observedAt: string) => {
+      await h.db.query("UPDATE channel_connector_pairings SET inventory_recovery_after=NULL WHERE pairing_id=$1", [
+        h.pairingId,
+      ]);
+      await h.services.connectorFeed.claim(
+        { connectionId: target.connectionId, token: h.token },
+        { capabilities: ["publish"], maxOperations: 0 },
+        () => {},
+        true,
+        { state: "signed-in", observedAt },
+      );
+    };
+    await h.db.query("UPDATE channel_connector_pairings SET created_at=$2 WHERE pairing_id=$1", [
+      h.pairingId,
+      minutesAgo(60),
+    ]);
+    // A new pod reports a sign-in hold (T0): stamped and bound to the revision its settlement left.
+    const work: ClaimedOperationReservation = (await (await h.request("claim", { capabilities: ["publish"] })).json())
+      .reservation;
+    const member = work.operations[0]!;
+    const outcome = { kind: "abandoned", reason: "staged-signIn" };
+    const reported = await h.request("report", {
+      reservationId: work.reservationId,
+      outcomes: [
+        {
+          operationId: member.operationId,
+          attemptId: member.attemptId,
+          claimGeneration: member.claimGeneration,
+          desiredStateSequence: member.desiredStateSequence,
+          outcome,
+        },
+      ],
+    });
+    expect(reported.status).toBe(200);
+    await h.db.query("UPDATE channel_outbound_operations SET staged_hold_at=$1 WHERE listing_id='mixed'", [
+      minutesAgo(10),
+    ]);
+    const stamped = await row();
+    expect(stamped).toMatchObject({ status: "pending", last_rejection_code: "staged-signIn" });
+    expect(stamped.staged_hold_revision).toBe(stamped.revision);
+    // Signed in at T1, after T0: released.
+    const observed = minutesAgo(5);
+    await report(observed);
+    expect((await row()).last_rejection_code).toBeNull();
+    // An older pod claims the retried row and re-reports the hold (T2) with the settlement SQL from
+    // 8112658dfe, verbatim. It bumps the revision but keeps the earlier, non-null stamp.
+    const manual = await h.services.outboundSync.reserveClaimedOutboundOperations({
+      registry: channelProviderRegistry,
+      connectionId: target.connectionId,
+      claimant: { claimantKind: "manual", claimantId: "manual-older-pod" },
+      maxOperations: 100,
+      leaseMs: connectorPolicyDefaults.leaseMs,
+    });
+    expect(manual?.operations.map((operation) => operation.listingId)).toEqual(["mixed"]);
+    const inFlight = await row();
+    const settled = await h.db.query(
+      `UPDATE channel_outbound_operations
+       SET status = 'pending', revision = revision + 1, attempt_id = NULL, claimant_kind = NULL,
+           claim_owner_id = NULL, reservation_id = NULL, claimed_until = NULL, next_attempt_at = $6,
+           terminal_reason = NULL, last_rejection_code = $7, staged_hold_count = $8
+       WHERE operation_id = $1 AND status = 'in-flight' AND revision = $2
+         AND attempt_id = $3 AND claim_generation = $4 AND source_desired_state_sequence = $5`,
+      [
+        inFlight.operation_id,
+        inFlight.revision,
+        inFlight.attempt_id,
+        inFlight.claim_generation,
+        inFlight.source_desired_state_sequence,
+        new Date(Date.now() + 3_600_000).toISOString(),
+        "staged-signIn",
+        1,
+      ],
+    );
+    expect(settled.rowCount).toBe(1);
+    const rehold = await row();
+    expect(rehold).toMatchObject({ status: "pending", last_rejection_code: "staged-signIn" });
+    // By time alone the resent T1 still postdates the surviving stamp.
+    const older = await h.db.query<{ older: boolean }>(
+      "SELECT staged_hold_at < $1::timestamptz AS older FROM channel_outbound_operations WHERE listing_id='mixed'",
+      [observed],
+    );
+    expect(older.rows[0]!.older).toBe(true);
+    expect(rehold.staged_hold_revision).not.toBe(rehold.revision);
+    // The connector resends T1, which precedes T2: the hold stays.
+    await report(observed);
+    expect((await row()).last_rejection_code).toBe("staged-signIn");
+    // Control: the same row with its stamp bound to the current revision is released by that resend.
+    await h.db.query("UPDATE channel_outbound_operations SET staged_hold_revision=revision WHERE listing_id='mixed'");
+    await report(observed);
+    expect((await row()).last_rejection_code).toBeNull();
+  });
+  function abandon(work: ClaimedOperationReservation, reason: "claimant-cancelled" | "staged-session") {
+    return {
+      reservationId: work.reservationId,
+      outcomes: work.operations.map((member) => ({
+        operationId: member.operationId,
+        attemptId: member.attemptId,
+        claimGeneration: member.claimGeneration,
+        desiredStateSequence: member.desiredStateSequence,
+        outcome: { kind: "abandoned" as const, reason },
+      })),
+    };
+  }
+  const holdRows = async (keptUntil?: string) =>
+    (
+      await h.db.query(
+        `SELECT listing_id,staged_hold_count,last_rejection_code,next_attempt_at <= $1 AS ready,
+                next_attempt_at = $2::timestamptz AS kept
+         FROM channel_outbound_operations ORDER BY listing_id`,
+        [new Date().toISOString(), keptUntil ?? null],
+      )
+    ).rows;
+  it("keeps the hold streak and delay when a seller cancels a manual run", async () => {
+    const later = new Date(Date.now() + 3600000).toISOString();
+    await h.enqueue("held");
+    await h.db.query(
+      "UPDATE channel_outbound_operations SET staged_hold_count=4, last_rejection_code='staged-overflow', next_attempt_at=$1",
+      [later],
+    );
+    const claimant = { claimantKind: "manual" as const, claimantId: "manual-synthetic" };
+    const manual = await h.services.outboundSync.reserveClaimedOutboundOperations({
+      registry: channelProviderRegistry,
+      connectionId: target.connectionId,
+      claimant,
+      maxOperations: 100,
+      leaseMs: connectorPolicyDefaults.leaseMs,
+    });
+    expect(manual!.operations.map((operation) => operation.listingId)).toEqual(["held"]);
+    await h.services.outboundSync.reportClaimedOperationOutcomes({
+      claimant,
+      ...abandon(manual!, "claimant-cancelled"),
+    });
+    expect(await holdRows(later)).toMatchObject([
+      { listing_id: "held", staged_hold_count: 4, last_rejection_code: "staged-overflow", ready: false, kept: true },
+    ]);
+  });
+  it("does not restore a session hold when a manual run that claimed it early is released after recovery", async () => {
+    const later = new Date(Date.now() + 3600000).toISOString();
+    await h.enqueue("held");
+    await h.db.query(
+      "UPDATE channel_outbound_operations SET staged_hold_count=2, last_rejection_code='staged-session', next_attempt_at=$1",
+      [later],
+    );
+    const claimant = { claimantKind: "manual" as const, claimantId: "manual-synthetic" };
+    const manual = await h.services.outboundSync.reserveClaimedOutboundOperations({
+      registry: channelProviderRegistry,
+      connectionId: target.connectionId,
+      claimant,
+      maxOperations: 100,
+      leaseMs: connectorPolicyDefaults.leaseMs,
+    });
+    expect(manual!.operations.map((operation) => operation.listingId)).toEqual(["held"]);
+    await h.refresh();
+    await h.services.outboundSync.reportClaimedOperationOutcomes({
+      claimant,
+      ...abandon(manual!, "claimant-cancelled"),
+    });
+    expect(await holdRows()).toMatchObject([
+      { listing_id: "held", staged_hold_count: 0, last_rejection_code: null, ready: true },
+    ]);
+    expect(await h.services.outboundSync.readInventorySyncHolds(target.accountId)).toEqual([]);
+  });
+  it("drops a session hold reported by a reservation that was in flight when the session recovered", async () => {
+    await h.enqueue("first");
+    await h.enqueue("second");
+    const claim = async (): Promise<ClaimedOperationReservation> =>
+      (await (await h.request("claim", { capabilities: ["publish"], maxOperations: 1 })).json()).reservation;
+    const inFlight = await claim();
+    expect(inFlight.operations).toHaveLength(1);
+    await h.refresh();
+    const afterRecovery = await claim();
+    expect(afterRecovery.operations).toHaveLength(1);
+    expect((await h.request("report", abandon(inFlight, "staged-session"))).status).toBe(200);
+    expect((await h.request("report", abandon(afterRecovery, "staged-session"))).status).toBe(200);
+    const rows = new Map((await holdRows()).map((row) => [row.listing_id, row]));
+    expect(rows.get(inFlight.operations[0]!.listingId)).toMatchObject({
+      staged_hold_count: 0,
+      last_rejection_code: null,
+      ready: true,
+    });
+    expect(rows.get(afterRecovery.operations[0]!.listingId)).toMatchObject({
+      staged_hold_count: 1,
+      last_rejection_code: "staged-session",
+      ready: false,
+    });
   });
   it("never serves the compiled default, missing history or malformed active values", async () => {
     const reservationId = await reserve();

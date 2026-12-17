@@ -7,7 +7,8 @@ import { syntheticClaim } from "../__tests__/harness/claim";
 import { settlement } from "../__tests__/harness/executors.harness";
 
 type Executor = ReturnType<Parameters<typeof composeConnectorBackground>[0]["executors"]>[number];
-const providerOrigin = "https://synthetic-floor.invalid";
+const providerOrigin = "http://127.0.0.1:46175";
+const stagedReadPath = "/Admin/Pricing/DownloadStagedInventoryExportCSV";
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -47,6 +48,7 @@ describe("synthetic staged-import production bootstrap binding, not provider qua
       const starts: number[] = [];
       const nonces: string[] = [];
       const reports: unknown[] = [];
+      const binds: unknown[] = [];
       vi.stubGlobal("fetch", async (request: Request) => {
         const url = new URL(request.url);
         if (url.origin === providerOrigin) {
@@ -65,7 +67,9 @@ describe("synthetic staged-import production bootstrap binding, not provider qua
           return Response.json({ reservation: claims.shift() ?? null, pollWindowSeconds: 60 });
         }
         if (url.pathname.endsWith("/report")) {
-          reports.push(await request.json());
+          const body = await request.json();
+          // The run bind shares the report route; it precedes the first write.
+          (Object.hasOwn(body, "stagedRun") ? binds : reports).push(body);
           return new Response("{}");
         }
         expect(url.pathname).toBe("/channel-connector/oauth/tcgplayer-staged-import-dispatch-policy");
@@ -95,6 +99,7 @@ describe("synthetic staged-import production bootstrap binding, not provider qua
         key: "synthetic-floor",
         unit: "reservation",
         providerRequests: "tcgplayer-staged-import",
+        providerOrigin,
         accepts: [["publish", "draft"]],
         dispatchDeadlineMs: 600000,
         prepare: async (unit) => ({
@@ -134,8 +139,14 @@ describe("synthetic staged-import production bootstrap binding, not provider qua
         }),
         dispatchOnce: async (unit, _signal, _pull, send) => {
           if (!send) throw new Error("missing-production-send-port");
-          for (const i of [0, 1, 2])
-            await send.send(`synthetic-${i}`, new Request(`${providerOrigin}/request`, { redirect: "error" }));
+          // The planned read must be the qualified Staged read; the mutations go anywhere on the origin.
+          for (const i of [0, 1, 2]) {
+            if (i === 1) await send.bind({ batchDigest: "b".repeat(64), csvHeader: [], members: [] });
+            await send.send(
+              `synthetic-${i}`,
+              new Request(`${providerOrigin}${i === 0 ? stagedReadPath : "/request"}`, { redirect: "error" }),
+            );
+          }
           return {
             outcomes: unit.members.map((m) => {
               if (!("desiredStateSequence" in m)) throw new Error("synthetic-listing-only");
@@ -147,7 +158,8 @@ describe("synthetic staged-import production bootstrap binding, not provider qua
                 outcome: { kind: "applied", result: { kind: "succeeded", externalListingId: "synthetic" } },
               };
             }),
-            runSettlement: settlement,
+            // A bound run settles only as itself.
+            runSettlement: { ...settlement, runId: `tcgplayer-staged-${"b".repeat(64)}` },
           };
         },
       };
@@ -162,6 +174,7 @@ describe("synthetic staged-import production bootstrap binding, not provider qua
       await fixture.alarm("connector-work");
       expect(starts).toEqual(removed ? [] : [60000, 120000, 180000]);
       expect(reports).toHaveLength(removed ? 0 : 1);
+      expect(binds).toHaveLength(removed ? 0 : 1);
       expect(new Set(nonces).size).toBe(removed ? 0 : 4);
     },
   );

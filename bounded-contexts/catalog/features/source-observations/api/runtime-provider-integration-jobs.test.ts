@@ -881,7 +881,7 @@ describe("source observation runtime: provider integration jobs", () => {
       expect.objectContaining({
         providerKey: "ygojson",
         value: "ygojson",
-        label: "YGOJSON",
+        label: "YGOJSON Sealed Products",
         metadata: expect.objectContaining({
           status: "active",
           connectorKind: "ygojson-json",
@@ -890,7 +890,7 @@ describe("source observation runtime: provider integration jobs", () => {
       expect.objectContaining({
         providerKey: "ygojson",
         value: "ygojson",
-        label: "YGOJSON Sealed Products",
+        label: "YGOJSON",
         metadata: expect.objectContaining({
           status: "active",
           connectorKind: "ygojson-json",
@@ -2165,16 +2165,16 @@ describe("source observation runtime: provider integration jobs", () => {
     });
     expect(harness.appendedSourceEvents).toHaveLength(1);
     expect(harness.appendedSourceEvents[0]?.payload).toMatchObject({
-      observationId: "scrydex_one_piece_card_en_op01-001",
+      observationId: "scrydex_one_piece_card_en_op01-003",
       providerKey: "scrydex",
-      externalKey: "card:op01-001",
+      externalKey: "card:op01-003",
       sourceProfileKey: "one-piece-card-print-source-observation",
       sourceProfileVersion: "2026.06.22",
       normalized: expect.objectContaining({
         kind: "one-piece-card-print",
         tcg: "one-piece",
         name: "Monkey.D.Luffy",
-        cardNumber: "OP01-001",
+        cardNumber: "OP01-003",
         setId: "op-01",
         setName: "Romance Dawn",
       }),
@@ -2908,8 +2908,8 @@ function lorcanajsonFetch(): typeof globalThis.fetch {
           fullName: "Elsa - Snow Queen",
           number: "41",
           setCode: "1",
-          rarity: "Super Rare",
-          type: "Storyborn Hero Queen",
+          rarity: "Uncommon",
+          type: "Dreamborn Hero Queen Sorcerer",
           color: "Amethyst",
           images: {
             full: "https://images.lorcanajson.org/cards/en/1/041.webp",
@@ -2934,8 +2934,8 @@ function lorcanajsonFetch(): typeof globalThis.fetch {
           fullName: "Elsa - Snow Queen",
           number: "41",
           setCode: "1",
-          rarity: "Super Rare",
-          type: "Storyborn Hero Queen",
+          rarity: "Uncommon",
+          type: "Dreamborn Hero Queen Sorcerer",
           color: "Amethyst",
           images: {
             full: "https://images.lorcanajson.org/cards/en/1/041.webp",
@@ -2986,7 +2986,7 @@ function lorcastFetch(): typeof globalThis.fetch {
         },
         ink: "Amethyst",
         type: ["Character"],
-        rarity: "Super Rare",
+        rarity: "Uncommon",
         collector_number: "41",
         lang: "en",
         tcgplayer_id: 1005010,
@@ -3034,10 +3034,10 @@ function scrydexOnePieceFetch(): typeof globalThis.fetch {
       return jsonResponse({
         data: [
           {
-            id: "op01-001",
+            id: "op01-003",
             name: "Monkey.D.Luffy",
-            number: "001",
-            printed_number: "OP01-001",
+            number: "003",
+            printed_number: "OP01-003",
             rarity: "Leader",
             rarity_code: "L",
             type: "Leader",
@@ -3082,8 +3082,8 @@ function scrydexOnePieceFetch(): typeof globalThis.fetch {
             name: "Elsa - Snow Queen",
             number: "41",
             printed_number: "41/204",
-            rarity: "Super Rare",
-            rarity_code: "SR",
+            rarity: "Uncommon",
+            rarity_code: "U",
             supertype: "Character",
             ink_types: ["Amethyst"],
             language_code: "en",

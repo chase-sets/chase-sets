@@ -27,6 +27,8 @@ import {
 import type { RecordExternalChannelSale } from "../../features/channel-sales/api/contracts";
 import {
   createInventoryImportBatchRuntime,
+  type InventoryConnectorLiveSnapshot,
+  type InventoryConnectorShadowReceipt,
   type InventoryDraftListingDelivery,
 } from "../../features/import-batches/api/runtime";
 import { createInventoryItemRuntime } from "../../features/inventory-items/api/runtime";
@@ -102,6 +104,47 @@ export function createInventorySavedListImportBatchCreator(
     }
 
     throw new Error("Inventory Saved List import service is unavailable.");
+  };
+}
+
+/**
+ * The paired connector's SKU reads, bound lazily to the mounted Inventory services: Channels opens
+ * links from a listed export, hands due SKUs to the seller's connector and records what it read.
+ */
+export function createInventoryChannelSkuReadPort(getInventoryServices: () => unknown) {
+  function links(): InventoryChannelSkuLinkServices {
+    const services = getInventoryServices();
+    if (services && typeof services === "object" && "channelSkuLinks" in services && services.channelSkuLinks)
+      return services.channelSkuLinks as InventoryChannelSkuLinkServices;
+    throw new Error("Inventory channel SKU links are unavailable.");
+  }
+  return {
+    noteListed: (input: Parameters<InventoryChannelSkuLinkServices["noteListedSkus"]>[0]) =>
+      links().noteListedSkus(input),
+    pending: (accountId: string) => links().hasEnrichmentWork({ accountId }),
+    linked: (accountId: string) => links().hasLinks({ accountId }),
+    claim: (input: Parameters<InventoryChannelSkuLinkServices["claimProductReadWork"]>[0]) =>
+      links().claimProductReadWork(input),
+    record: (input: Parameters<InventoryChannelSkuLinkServices["recordEnrichment"]>[0]) =>
+      links().recordEnrichment(input),
+  };
+}
+
+/**
+ * Channels hands each admitted TCGplayer Live export here, bound lazily to the mounted Inventory
+ * services; Inventory checks it as an import batch that is never applied.
+ */
+export function createInventoryConnectorShadowImportPort(getInventoryServices: () => unknown) {
+  return (input: InventoryConnectorLiveSnapshot): Promise<InventoryConnectorShadowReceipt> => {
+    const services = getInventoryServices();
+    const importBatches =
+      services && typeof services === "object" && "importBatches" in services ? services.importBatches : undefined;
+    if (importBatches && typeof importBatches === "object" && "ingestConnectorLiveSnapshot" in importBatches) {
+      const ingest = importBatches.ingestConnectorLiveSnapshot;
+      if (typeof ingest === "function")
+        return (ingest as InventoryServices["importBatches"]["ingestConnectorLiveSnapshot"])(input);
+    }
+    return Promise.reject(new Error("Inventory import batches are unavailable."));
   };
 }
 

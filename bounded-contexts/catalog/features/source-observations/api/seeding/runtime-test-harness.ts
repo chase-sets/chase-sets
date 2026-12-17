@@ -441,8 +441,8 @@ export function lorcanaCardPrintObservation(
     setCode: "TFC",
     setName: "The First Chapter",
     expansionName: "The First Chapter",
-    rarity: "Legendary",
-    cardType: "Storyborn Hero Queen Sorcerer",
+    rarity: "Uncommon",
+    cardType: "Dreamborn Hero Queen Sorcerer",
     inkColor: "Amethyst",
     releaseDate: "2023-08-18",
     releaseYear: 2023,
@@ -528,7 +528,7 @@ export function onePieceCardPrintObservation(
     tcg: "one-piece",
     languageCode: "en",
     name: "Monkey.D.Luffy",
-    cardNumber: "OP01-001",
+    cardNumber: "OP01-003",
     setId: "op01",
     setCode: "OP01",
     setName: "Romance Dawn",
@@ -544,7 +544,7 @@ export function onePieceCardPrintObservation(
       productLineName: "One Piece Card Game",
       setName: "Romance Dawn",
       printedProductName: "Monkey.D.Luffy",
-      collectorNumber: "OP01-001",
+      collectorNumber: "OP01-003",
       languageCode: "en",
       productForm: "one-piece-card-print",
     },
@@ -1241,6 +1241,13 @@ export function createChangedObservationRefreshHarness(
     reusableExternalProductCatalogItemIds?: readonly string[];
     reusableExternalCatalogItemIds?: readonly string[];
     deterministicCatalogItemIds?: readonly string[];
+    /** Retained provider print keys and art variant per field-matched candidate (One Piece print guard). */
+    printIdentityRows?: readonly Readonly<{
+      catalog_item_id: string;
+      provider_item_keys: readonly string[];
+      provider_link_keys: readonly string[];
+      art_variant: JsonValue;
+    }>[];
     partialCatalogItemId?: string | null;
     promotionCommandAlreadyApplied?: { catalogItemId: string };
     referenceRecordRows?: readonly { referenceRecordId: string; typeKey: string; key: string }[];
@@ -1405,6 +1412,12 @@ export function createChangedObservationRefreshHarness(
           rowCount: 1,
           rows: [siblingObservationRows.get(String(values[0])) ?? observationRow] as T[],
         };
+      }
+
+      if (sql.includes("FROM catalog_items AS print_candidate")) {
+        const ids = values[0] as readonly string[];
+        const rows = (input.printIdentityRows ?? []).filter((row) => ids.includes(row.catalog_item_id));
+        return { rowCount: rows.length, rows: rows as unknown as T[] };
       }
 
       if (sql.includes("FROM catalog_items AS item") && sql.includes("item.status NOT IN")) {

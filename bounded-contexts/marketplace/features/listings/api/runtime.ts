@@ -99,7 +99,8 @@ import {
   marketplaceListingEvidencePolicy,
 } from "../../listing-evidence-policy/domain/policy";
 import { evaluateEvidenceCoverage } from "../domain/evidence-coverage";
-import { listingPhotoStorageBaseKey, normalizeListingPhoto } from "./listing-photo-normalization";
+import { listingPhotoStorageBaseKey } from "../domain/listing-photo-urls";
+import { normalizeListingPhoto } from "./listing-photo-normalization";
 import { parseAcquisitionCostSnapshot, parseShipFromAddressSnapshot } from "./listing-snapshot-parsers";
 import {
   decideSellerListingAvailability,
@@ -767,7 +768,7 @@ type MarketplaceListingCoreServices = Readonly<{
     params: Parameters<typeof listSellerListingFeeLockReport>[1],
   ) => Promise<{ items: MarketplaceListingFeeLockReportEntry[]; total: number }>;
   getMarketSummaryForItem: (itemId: string) => ReturnType<typeof getMarketSummaryForItem>;
-  listItemListings: (itemId: string) => ReturnType<typeof listItemListings>;
+  listItemListings: (productId: string, listingId?: string) => ReturnType<typeof listItemListings>;
   getInventoryItemSupply: (itemId: string, accountId?: string) => ReturnType<typeof getInventoryItemSupply>;
   loadListingState: (listingId: string) => Promise<MarketplaceListingState>;
   reconcileInventoryCapacity: (inventoryItemId: string) => Promise<void>;
@@ -3387,7 +3388,11 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     },
     listSellerListingFeeLockReport: (params) => listSellerListingFeeLockReport(deps.db, params),
     getMarketSummaryForItem: (itemId) => getMarketSummaryForItem(deps.db, itemId),
-    listItemListings: (itemId) => listItemListings(deps.db, itemId),
+    listItemListings: (productId, listingId) =>
+      listItemListings(deps.db, productId, {
+        ...(listingId === undefined ? {} : { listingId }),
+        photoDelivery: deps.listingPhotoStorage?.publicDelivery,
+      }),
     getInventoryItemSupply: (itemId, accountId) => getInventoryItemSupply(deps.db, itemId, accountId),
     ...createListingTargetRuntime({ eventStore: deps.eventStore, authority: deps.listingTargetAuthority }),
     loadListingState: async (listingId) => (await repository.load(`marketplace.listing-${listingId}`)).state,

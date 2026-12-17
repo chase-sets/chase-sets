@@ -8,11 +8,13 @@ import type { ObjectStorage } from "@chase-sets/object-storage";
 import type { CommercialTermsResolver } from "../../api";
 import type { ListingEvidencePolicyEvaluator } from "../../features/listings/api/evidence-requirement-resolver";
 import type { MarketplaceGradedCardDetails } from "../../features/listings/domain/domain";
+import type { ListingPhotoDelivery } from "../../features/listings/domain/listing-photo-urls";
 import type { ManagedOfferPricing } from "../../features/offers/api/managed-authority";
 import type { MarketplaceOfferLifecycleAdmission } from "../../features/offers/api/lifecycle-admission";
 import type { ListingTargetAuthority } from "../../features/listings/api/target-contracts";
 
 export type ListingPhotoStorage = Readonly<{
+  publicDelivery?: ListingPhotoDelivery;
   getObject: ObjectStorage["getObject"];
   putObject(
     input: Readonly<{

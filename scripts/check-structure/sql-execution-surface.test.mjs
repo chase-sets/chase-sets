@@ -20,8 +20,7 @@ const sqlExecutionSurfaceFile = path.join(repoRoot, "scripts/check-structure/sql
 const testOnlyDirectorySegments = ["__tests__", "e2e", "fixtures", "tests", "fixture", "test", "test-support"];
 const exactRemovedModules = [
   "bounded-contexts/catalog/support/test-support/source-observation-fixtures.ts",
-  "deployables/admin-web/src/test/setup.ts",
-  // marketplace-web's test setup module left with the deleted deployable.
+  // marketplace-web's and admin-web's test setup modules left with those deleted deployables.
   "deployables/platform-api/src/test-support/provider-gateways.ts",
   "deployables/platform-worker/src/test-support/provider-gateways.ts",
 ];
@@ -350,7 +349,7 @@ describe("SQL execution fixture matrix through the real guard entrypoint", () =>
         "resolveProjectionDb(context, db)",
       ],
       ["bounded-contexts/catalog/features/categories/read-model/queries.ts", 82, "db"],
-      ["bounded-contexts/discovery/features/search/read-model/market-signals.ts", 84, "db"],
+      ["bounded-contexts/discovery/features/search/read-model/market-signals.ts", 92, "db"],
       [fixtureFile, 29, "db"],
       [fixtureFile, 33, "db"],
       [fixtureFile, 37, "db"],
@@ -374,7 +373,7 @@ describe("SQL execution fixture matrix through the real guard entrypoint", () =>
     for (const file of files.slice(0, -1)) {
       expect(result.modules.find((module) => module.file === file)?.outcome, file).toBe("sql-executing");
     }
-    expect(callAt(result, "infrastructure/event-core-postgres/pool.ts", 334)).toMatchObject({
+    expect(callAt(result, "infrastructure/event-core-postgres/pool.ts", 370)).toMatchObject({
       receiver: "client",
       outcome: "not-sql",
     });
@@ -459,7 +458,7 @@ describe("SQL execution fixture matrix through the real guard entrypoint", () =>
       [fixtureFile, 85, "unprovable-form"],
       [fixtureFile, 90, "not-sql"],
       [fixtureFile, 94, "not-sql"],
-      ["infrastructure/event-core-postgres/pool.ts", 334, "not-sql"],
+      ["infrastructure/event-core-postgres/pool.ts", 370, "not-sql"],
     ];
     for (const [file, line, outcome] of expectations) {
       expect(callAt(result, file, line)?.outcome, `${file}:${line}`).toBe(outcome);
@@ -469,11 +468,11 @@ describe("SQL execution fixture matrix through the real guard entrypoint", () =>
       "not-sql",
     );
     expect(callAt(result, "bounded-contexts/identity/features/api-keys/api/route.ts", 168)?.outcome).toBe("not-sql");
-    expect(callAt(result, "contracts/event-core/projector.ts", 130)).toBeUndefined();
+    expect(callAt(result, "contracts/event-core/projector.ts", 136)).toBeUndefined();
     const projectorLines = readFileSync(path.join(repoRoot, "contracts/event-core/projector.ts"), "utf8").split(
       /\r?\n/,
     );
-    expect(projectorLines[129]).toContain('NonNullable<ProjectorHandlerContext["db"]>');
+    expect(projectorLines[135]).toContain('NonNullable<ProjectorHandlerContext["db"]>');
   });
 
   it("reports complete unprovable-form messages and only the sanctioned resolution", () => {
@@ -985,7 +984,7 @@ describe("repository-wide SQL execution partition", () => {
       expect(JSON.stringify(mutant)).not.toBe(baseline);
   });
 
-  it("measures the exact four-module and enforcement-neutral partition transition", () => {
+  it("measures the exact three-module and enforcement-neutral partition transition", () => {
     const trackedFiles = execFileSync("git", ["ls-files", "-z", "--cached"], {
       cwd: repoRoot,
       encoding: "utf8",

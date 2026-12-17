@@ -7,6 +7,7 @@ import {
   assertRepresentativeCanaryBuyerVisible,
   assertRepresentativeCommerceStateRunAllowed,
   assertRepresentativeCommerceStateEvidenceIsSupportSafe,
+  awaitNativeHostProjection,
   buildRepresentativeCatalogReplayBinding,
   buildRepresentativeCommerceCatalogSelection,
   selectChromeUatRepresentativePersona,
@@ -33,6 +34,91 @@ describe("representative commerce state refresh guardrails", () => {
         { contextName: "discovery", projectionName: "discovery-search-item-projection" },
       ],
     });
+  });
+
+  // As a resolved sourced group does, the group's own refresh never reports it caught up; only its
+  // status after the runners' checkpoints are refreshed against their source heads does.
+  function nativeHostGroup(projectionName: string, caughtUpAfterRunnerRefreshes: number) {
+    let runnerRefreshes = 0;
+    const runner = {
+      order: 1,
+      sourceContextName: "catalog",
+      refreshStatus: vi.fn(async () => {
+        runnerRefreshes += 1;
+      }),
+    };
+    const group = {
+      targetContextName: "discovery",
+      projectionName,
+      subscriptionRunners: [runner],
+      refreshStatus: vi.fn(async () => ({ caughtUp: false })),
+      getStatus: vi.fn(() => ({ caughtUp: runnerRefreshes >= caughtUpAfterRunnerRefreshes })),
+      apply: vi.fn(),
+    };
+    return { group, runner };
+  }
+
+  it("waits for the native Discovery host to catch a group up without applying it", async () => {
+    const { group, runner } = nativeHostGroup("discovery-search-item-projection", 3);
+    const runtime = { projectionGroups: [group] } as never;
+    const steps: string[] = [];
+    const runStep = (async (name: string, run: (signal: AbortSignal) => Promise<unknown>) => {
+      steps.push(name);
+      return run(new AbortController().signal);
+    }) as never;
+
+    await awaitNativeHostProjection(
+      runtime,
+      "discovery",
+      "discovery-search-item-projection",
+      { pollIntervalMs: 0 },
+      runStep,
+    );
+
+    expect(runner.refreshStatus).toHaveBeenCalledTimes(3);
+    expect(group.getStatus).toHaveBeenCalledTimes(3);
+    expect(group.apply).not.toHaveBeenCalled();
+    expect(steps).toEqual(["await native host discovery.discovery-search-item-projection"]);
+  });
+
+  it("removes each poll's abort listener so a long wait does not accumulate them", async () => {
+    const { group } = nativeHostGroup("discovery-search-item-projection", 5);
+    const signal = new AbortController().signal;
+    const added = vi.spyOn(signal, "addEventListener");
+    const removed = vi.spyOn(signal, "removeEventListener");
+    const runStep = (async (_name: string, run: (signal: AbortSignal) => Promise<unknown>) => run(signal)) as never;
+
+    await awaitNativeHostProjection(
+      { projectionGroups: [group] } as never,
+      "discovery",
+      "discovery-search-item-projection",
+      { pollIntervalMs: 0 },
+      runStep,
+    );
+
+    expect(added).toHaveBeenCalledTimes(4);
+    expect(removed).toHaveBeenCalledTimes(4);
+    expect(removed.mock.calls.map(([, listener]) => listener)).toEqual(
+      added.mock.calls.map(([, listener]) => listener),
+    );
+  });
+
+  it("stops waiting for the native Discovery host when the step is aborted", async () => {
+    const { group } = nativeHostGroup("discovery-category-projection", Number.POSITIVE_INFINITY);
+    const controller = new AbortController();
+    controller.abort(new Error("step timed out"));
+    const runStep = (async (_name: string, run: (signal: AbortSignal) => Promise<unknown>) =>
+      run(controller.signal)) as never;
+
+    await expect(
+      awaitNativeHostProjection(
+        { projectionGroups: [group] } as never,
+        "discovery",
+        "discovery-category-projection",
+        { pollIntervalMs: 0 },
+        runStep,
+      ),
+    ).rejects.toThrow("step timed out");
   });
 
   it("accepts only a currency-complete positive-quantity canary visible in Marketplace and Discovery", async () => {

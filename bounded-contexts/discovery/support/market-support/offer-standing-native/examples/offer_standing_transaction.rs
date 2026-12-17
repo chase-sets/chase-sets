@@ -53,7 +53,7 @@ impl StandingTransaction for Fixture {
         account: &str,
         away: bool,
         version: i32,
-    ) -> impl Future<Output = Result<bool, ()>> + Send {
+    ) -> impl Future<Output = Result<bool, ()>> {
         ready(
             self.request(json!({"kind": "update", "sql": sql, "values": [account, away, version]})),
         )
@@ -64,7 +64,7 @@ impl StandingTransaction for Fixture {
         sql: &'static str,
         account: &str,
         cursor: &str,
-    ) -> impl Future<Output = Result<Vec<String>, ()>> + Send {
+    ) -> impl Future<Output = Result<Vec<String>, ()>> {
         ready(self.request(json!({"kind": "submitted", "sql": sql, "values": [account, cursor]})))
     }
 
@@ -72,11 +72,11 @@ impl StandingTransaction for Fixture {
         &mut self,
         sql: &'static str,
         offer_id: &str,
-    ) -> impl Future<Output = Result<Option<Value>, ()>> + Send {
+    ) -> impl Future<Output = Result<Option<Value>, ()>> {
         ready(self.request(json!({"kind": "load", "sql": sql, "values": [offer_id]})))
     }
 
-    fn record(&mut self, effect: Effect<'_>) -> impl Future<Output = Result<(), ()>> + Send {
+    fn record(&mut self, effect: Effect<'_>) -> impl Future<Output = Result<(), ()>> {
         ready(self.request(json!({"kind": "record", "effect": effect})))
     }
 }

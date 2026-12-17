@@ -57,17 +57,142 @@ export function assertSandboxPostgresSettings(effective, composeSource) {
   }
 }
 
+// The sandbox Postgres serves TLS from these files, which its entrypoint makes in the data volume.
+const sandboxPostgresTlsSettings = Object.freeze({
+  ssl: "on",
+  ssl_cert_file: "/var/lib/postgresql/tls/server.crt",
+  ssl_key_file: "/var/lib/postgresql/tls/server.key",
+});
+export const sandboxPostgresCaPath = "/var/lib/postgresql/tls/ca.crt";
+
 export function configuredSandboxPostgresSettings(composeSource) {
   const command = parseYaml(composeSource)?.services?.postgres?.command;
   if (!Array.isArray(command) || command[0] !== "postgres") throw new Error("Missing sandbox Postgres command.");
   const settings = {};
   for (let index = 1; index < command.length; index += 2) {
-    const match = /^([a-z_]+)=(\d+)$/.exec(command[index + 1]);
+    const match = /^([a-z_]+)=(\S+)$/.exec(command[index + 1]);
     if (command[index] !== "-c" || !match || Object.hasOwn(settings, match[1]))
       throw new Error("Invalid sandbox Postgres setting.");
-    settings[match[1]] = Number(match[2]);
+    const [, name, value] = match;
+    if (Object.hasOwn(sandboxPostgresTlsSettings, name)) {
+      if (value !== sandboxPostgresTlsSettings[name]) throw new Error("Invalid sandbox Postgres setting.");
+      continue;
+    }
+    if (!/^\d+$/.test(value)) throw new Error("Invalid sandbox Postgres setting.");
+    settings[name] = Number(value);
   }
   return settings;
+}
+
+// The admin host's base definition. It names no workspace: admin is the Corten pilot's, and only the Corten
+// admin browser target runs it, through the pilot binary that applyDevTargetEnvOverrides puts in its place.
+export function createAdminWebDevProcessDefinition(sandbox, sandboxEnvironment) {
+  return {
+    name: "admin-web",
+    env: {
+      ...sandboxEnvironment,
+      PLATFORM_API_URL: sandbox.urls.platformApi,
+      VITE_PLATFORM_API_URL: sandbox.urls.platformApi,
+      PORT: String(sandbox.ports.adminWeb),
+    },
+    port: sandbox.ports.adminWeb,
+  };
+}
+
+/**
+ * Reads the CA the sandbox Postgres entrypoint made, so a native client verifies this server as it
+ * verifies a managed cluster. The certificate is public; the CA key never leaves the entrypoint.
+ */
+export function readSandboxPostgresCa({ invocation, env, execute = spawnSync }) {
+  const result = execute(
+    invocation.command,
+    [...invocation.args, "exec", "-T", "postgres", "cat", sandboxPostgresCaPath],
+    {
+      env: buildMinimalProcessEnvironment(env),
+      encoding: "utf8",
+      windowsHide: true,
+    },
+  );
+  if (result.error || result.status !== 0) {
+    throw new Error(`Unable to read the sandbox Postgres CA. Exit status: ${result.status}.`, { cause: result.error });
+  }
+  const pem = String(result.stdout).replaceAll("\r\n", "\n");
+  if (!/^-----BEGIN CERTIFICATE-----\n[A-Za-z0-9+/=\n]+-----END CERTIFICATE-----\n?$/.test(pem)) {
+    throw new Error("The sandbox Postgres CA is not a single PEM certificate. Recreate the owned Postgres container.");
+  }
+  return pem.endsWith("\n") ? pem : `${pem}\n`;
+}
+
+// The worker runs the native Discovery host (category and search projections), as every deployed
+// environment does. CHASE_SETS_DEV_DISCOVERY_HOST=typescript keeps the TypeScript projections, the
+// deployed handback path, until they are removed. The host serves Unix sockets, or owner-only named
+// pipes on Windows.
+export const devDiscoveryHostModeEnv = "CHASE_SETS_DEV_DISCOVERY_HOST";
+
+export function discoveryHostBinaryPath(environment = process.env, platform = process.platform) {
+  const configured = environment.WORKER_DISCOVERY_HOST_BINARY?.trim();
+  if (configured) return path.resolve(configured);
+  const repositoryRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+  return path.join(
+    repositoryRoot,
+    "deployables",
+    "platform-worker",
+    "native",
+    "target",
+    "debug",
+    platform === "win32" ? "discovery-projections.exe" : "discovery-projections",
+  );
+}
+
+/** The built host to run, or undefined for the TypeScript projections. */
+export function resolveDevDiscoveryHost(environment = process.env, platform = process.platform) {
+  const mode = environment[devDiscoveryHostModeEnv]?.trim() || "native";
+  if (mode === "typescript") return undefined;
+  if (mode !== "native") throw new Error(`${devDiscoveryHostModeEnv} must be typescript or native.`);
+  return { binary: discoveryHostBinaryPath(environment, platform) };
+}
+
+// Explicit development environment the child filter would otherwise read as a database selector:
+// the native Discovery host's CA path. Its value must be the sandbox CA file, nothing else.
+const devPostgresCaName = "CHASE_SETS_DEV_POSTGRES_CA";
+
+/**
+ * Keeps a worker on the TypeScript projections even when the developer's shell carries host settings
+ * (for example a WORKER_DISCOVERY_HOST_BINARY kept for a native run), which it would otherwise inherit.
+ */
+export const typescriptDevDiscoveryHostWorkerEnv = Object.freeze({
+  WORKER_DISCOVERY_CATEGORY_HOST: "off",
+  WORKER_DISCOVERY_SEARCH_HOST: "off",
+  WORKER_DISCOVERY_HOST_BINARY: "",
+});
+
+/**
+ * Points the worker at the host it built and at the sandbox's own databases over verified TLS: the
+ * Catalog, Discovery and control owners, each with its own role, as a deployed host binds them.
+ */
+export function devDiscoveryHostWorkerEnv({ binary, ca, sandbox }) {
+  if (!path.isAbsolute(binary) || !path.isAbsolute(ca))
+    throw new Error("The Discovery host binary and CA must be absolute.");
+  const verified = (databaseUrl) => {
+    const url = new URL(databaseUrl);
+    if (url.hostname !== "localhost" || url.search !== "")
+      throw new Error("Sandbox database URLs must be plain localhost URLs.");
+    url.searchParams.set("sslmode", "verify-full");
+    url.searchParams.set("sslrootcert", ca);
+    url.searchParams.set("uselibpqcompat", "true");
+    return url.toString();
+  };
+  const { catalog, discovery } = sandbox.contextDatabaseUrls;
+  if (!catalog || !discovery) throw new Error("The sandbox has no Catalog or Discovery database.");
+  return {
+    WORKER_DISCOVERY_CATEGORY_HOST: "native",
+    WORKER_DISCOVERY_SEARCH_HOST: "native",
+    WORKER_DISCOVERY_HOST_BINARY: binary,
+    CHASE_SETS_DEV_POSTGRES_CA: ca,
+    BOOTSTRAP_DATABASE_URL_CATALOG: verified(catalog),
+    BOOTSTRAP_DATABASE_URL_DISCOVERY: verified(discovery),
+    BOOTSTRAP_PLATFORM_CONTROL_DATABASE_URL: verified(sandbox.controlDatabaseUrl),
+  };
 }
 
 // The marketplace host's base definition. It names no workspace: the marketplace is the Corten pilot's,
@@ -140,6 +265,7 @@ function isDatabaseUrlName(name) {
     name === "DATABASE_URL" ||
     name === "TEST_DATABASE_URL" ||
     name.startsWith("DATABASE_URL_") ||
+    name.startsWith("BOOTSTRAP_DATABASE_URL_") ||
     name.endsWith("_DATABASE_URL")
   );
 }
@@ -180,6 +306,8 @@ export function buildPlatformChildEnvironment(baseEnvironment, explicitEnvironme
     }
     if (isDatabaseUrlName(normalized)) {
       requireLocalExplicitDatabaseUrl(normalized, value);
+    } else if (normalized === devPostgresCaName) {
+      if (!path.isAbsolute(value) || !value.endsWith(`${path.sep}ca.crt`)) continue;
     } else if (isPotentialDatabaseSelectorName(normalized)) {
       continue;
     }
@@ -292,7 +420,6 @@ export const browserE2ePlatformWorkerCiCommand = Object.freeze(
   resolveBrowserE2ePlatformWorkerCiCommand(process.platform),
 );
 
-export const browserE2eProductionTarget = "browser-e2e-production";
 // The browser e2e sandbox with the marketplace served by the Corten pilot's marketplace binary, against
 // the same platform API and seed. As in production, an ingress on the marketplace port sends /api to the
 // platform API and everything else to the pilot, which listens on its own origin port. The binary is
@@ -344,43 +471,17 @@ export function cortenPublicBinaryPath(environment = process.env, platform = pro
   return path.join(repositoryRoot, "deployables", "corten-pilot", "target", "debug", name);
 }
 
-const browserE2eProductionWorkspaces = Object.freeze({
-  "platform-api": "@chase-sets/app-platform-api",
-  "platform-worker": "@chase-sets/app-platform-worker",
-  "admin-web": "@chase-sets/app-admin-web",
-});
-
-function resolveBrowserE2eProductionCommand(name, platform) {
-  const workspace = browserE2eProductionWorkspaces[name];
-  if (workspace === undefined) return undefined;
-  return platform === "win32"
-    ? { command: undefined, args: undefined, script: "start" }
-    : { command: "pnpm", args: Object.freeze(["--filter", workspace, "run", "start"]) };
-}
-
-export const browserE2eProductionBuilds = Object.freeze([
-  Object.freeze({ name: "admin-web", workspace: "@chase-sets/app-admin-web" }),
-]);
-
 const browserE2eProductionWebOriginPortOffset = 4;
-// The web hosts a browser e2e target serves behind an ingress on their public port: admin and the marketplace.
-const browserE2eIngressWebNames = new Set(["admin-web", "marketplace"]);
-// The web hosts an ingress may front: those, and public-web, which only the Corten public target serves
-// behind one.
-const browserE2eIngressHostNames = new Set([...browserE2eIngressWebNames, "public-web"]);
+// The web hosts a Corten browser e2e target serves behind an ingress on their public port.
+const browserE2eIngressHostNames = new Set(["admin-web", "marketplace", "public-web"]);
 
 export const browserE2eDirectCiCommands = Object.freeze({
   "platform-worker": browserE2ePlatformWorkerCiCommand,
 });
 
 export function resolveBrowserE2eSystemTarget(environment = process.env) {
-  const mode = environment.CHASE_SETS_BROWSER_E2E_SYSTEM ?? "development";
-  if (mode === "development") {
-    return "browser-e2e";
-  }
-  if (mode === "production") {
-    return browserE2eProductionTarget;
-  }
+  // Admin is the default: every browser target serves a Corten app, and the Corten admin hosts most kept specs.
+  const mode = environment.CHASE_SETS_BROWSER_E2E_SYSTEM ?? "corten-admin";
   if (mode === "corten-marketplace") {
     return browserE2eCortenMarketplaceTarget;
   }
@@ -391,14 +492,12 @@ export function resolveBrowserE2eSystemTarget(environment = process.env) {
     return browserE2eCortenPublicTarget;
   }
   throw new Error(
-    `CHASE_SETS_BROWSER_E2E_SYSTEM must be "development", "production", "corten-marketplace", "corten-admin" or "corten-public"; received "${mode}".`,
+    `CHASE_SETS_BROWSER_E2E_SYSTEM must be "corten-marketplace", "corten-admin" or "corten-public"; received "${mode}".`,
   );
 }
 
 export function isBrowserE2eTarget(targetName) {
-  return (
-    targetName === "browser-e2e" || targetName === browserE2eProductionTarget || browserE2eCortenTargets.has(targetName)
-  );
+  return browserE2eCortenTargets.has(targetName);
 }
 
 export function acquireDevSystemHeavySlot(mode, targetName, acquireSlot) {
@@ -438,11 +537,6 @@ export function applyDevTargetEnvOverrides(
   }
 
   return processDefinitions.map((definition) => {
-    const productionCommand =
-      targetName === browserE2eProductionTarget
-        ? resolveBrowserE2eProductionCommand(definition.name, platform)
-        : undefined;
-
     if (definition.name === "platform-api") {
       return {
         ...definition,
@@ -451,12 +545,10 @@ export function applyDevTargetEnvOverrides(
           ...browserE2eRateLimitEnv,
           ...browserE2ePlatformAdminEnv,
           ...browserE2eReadConsistencyEnv,
-          ...(targetName === browserE2eProductionTarget ? browserE2eProductionIngressEnv : {}),
-          ...(browserE2eCortenTargets.has(targetName)
-            ? { ...browserE2eProductionIngressEnv, PLATFORM_INTERNAL_AUTH_SECRET: browserE2eCortenInternalAuthSecret }
-            : {}),
+          ...browserE2eProductionIngressEnv,
+          PLATFORM_INTERNAL_AUTH_SECRET: browserE2eCortenInternalAuthSecret,
         },
-        ...(productionCommand ?? (ci ? browserE2eDirectCiCommands[definition.name] : {})),
+        ...(ci ? browserE2eDirectCiCommands[definition.name] : {}),
       };
     }
 
@@ -469,7 +561,7 @@ export function applyDevTargetEnvOverrides(
           ...browserE2ePlatformWorkerEnv,
           ...(logFilePath === undefined ? {} : { LOG_FILE_PATH: logFilePath }),
         },
-        ...(productionCommand ?? (ci ? resolveBrowserE2ePlatformWorkerCiCommand(platform) : {})),
+        ...(ci ? resolveBrowserE2ePlatformWorkerCiCommand(platform) : {}),
       };
     }
 
@@ -538,27 +630,6 @@ export function applyDevTargetEnvOverrides(
           PORT: String(originPort),
           CHASE_SETS_MARKETPLACE_INDEXING: "off",
         },
-        port: originPort,
-        publicPort: definition.port,
-      };
-    }
-
-    if (productionCommand) {
-      const isProductionWeb = browserE2eIngressWebNames.has(definition.name);
-      const originPort = isProductionWeb ? definition.port + browserE2eProductionWebOriginPortOffset : definition.port;
-      const internalApiOrigin = definition.env.PLATFORM_API_URL ?? definition.env.VITE_PLATFORM_API_URL;
-      if (isProductionWeb && !internalApiOrigin) {
-        throw new Error(`${definition.name} requires PLATFORM_API_URL for production browser e2e.`);
-      }
-      return {
-        ...definition,
-        env: {
-          ...definition.env,
-          ...browserE2eProductionIngressEnv,
-          CHASE_SETS_INTERNAL_API_ORIGIN: internalApiOrigin,
-          PORT: String(originPort),
-        },
-        ...productionCommand,
         port: originPort,
         publicPort: definition.port,
       };

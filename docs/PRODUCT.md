@@ -1,88 +1,41 @@
-# Chase Sets Marketplace Product Brief
+# Chase Sets Product Brief
 
-## Product Overview
+Chase Sets helps people buy and sell trading cards, collectibles and gaming merchandise at every price point. Making small orders profitable at volume is a competitive advantage, not a limit on what belongs in the marketplace. A high-value graded card needs evidence about the specific copy; a bulk order of inexpensive singles needs accurate quantities and economical shipping.
 
-### Vision
+**Launch scope:** Start with trading card singles at every price point, graded cards and sealed products such as booster boxes and collection boxes. Design the catalog for other merchandise, but do not make support for those categories a launch requirement.
 
-Chase Sets is a marketplace designed to make buying and selling trading cards and collectibles **fair, efficient, and transparent**, while optimizing both **purchase experience** and **selling profitability**.
+These are product goals, not a list of features already available.
 
-Every account is a full marketplace participant. Accounts may buy, sell, or do both over time; buying and selling describe transaction posture, not account identity.
+## Seller Workflow
 
-The platform prioritizes:
+1. Connect existing sales channels and authorize the updates Chase Sets may make.
+2. Import and reconcile inventory against exact products. Leave ambiguous matches for review.
+3. Automate pricing and publication only within the seller's standing authorization, goals and margin limits. Obtain any required confirmations before publishing.
+4. Record orders across channels without overselling or counting a sale twice.
+5. Pick, pack, ship and reconcile orders efficiently, including in batches.
+6. See actual proceeds after fees and shipping. Distinguish profit from proceeds when acquisition or other costs are unknown.
 
-- Accurate pricing and liquidity
-- Low-friction fulfillment
-- Fair fee structures
-- Scalable catalog and listing architecture
-- Data-driven decision making
+Show sellers what needs a decision, what is still running and what has already succeeded.
 
-### Problem Statement
+## Buyer Workflow
 
-Existing marketplaces present several inefficiencies:
+Find the exact product and compare condition, evidence, availability and delivered price. Build an economical cart across sellers, see the full cost before paying and receive the purchases reliably. Buying and selling are roles in a transaction, not separate kinds of account.
 
-Accounts purchasing products:
+## Agent-First Administration
 
-- Fragmented listings across sellers
-- Inconsistent condition definitions
-- Poor visibility into fair market pricing
+Operators should be able to delegate set imports, product corrections and routine catalog publication without signing in to a dashboard for each task. Agents, scheduled jobs and human interfaces use the same domain commands and queries. Cover the capability, not the sequence of clicks.
 
-Accounts listing and selling products:
+For example, an authorized agent can propose new products from an approved source, publish exact matches within policy and return conflicts for review. Attribute changes to the actor and grant, enforce revocation and spend limits, and make retries safe. Human-only decisions and explicit approvals stay with the operator.
 
-- High marketplace sales fees
-- Inefficient pricing tools
-- Shipping losses on low-value cards
-- Limited automation and analytics
+## Merchandise Model
 
-### Goals
+Separate the Catalog Item, its resolved Product variants, the physical Inventory Item and the Listing. An ordinary new category or grading company should not require a deployment.
 
-Primary goals:
+- A raw and a graded copy can share a printing. Grade and grading company distinguish the graded Product; the certificate identifies the copy. See [Graded Card Data Model](../bounded-contexts/catalog/docs/graded-card-data-model.md).
+- A sealed box can describe its [Product Contents](../bounded-contexts/catalog/docs/product-contents-contract.md) without creating loose inventory.
+- A hoodie can vary by size and color, a plushie by size, a figurine by edition and sleeves by pack count. None should require a card number, rarity or set.
 
-- Create a marketplace optimized for **high-volume, low-value cards**
-- Reduce shipping inefficiencies
-- Provide transparent pricing mechanisms
-- Enable scalable listing and catalog management
-- Support automation and intelligent repricing
-
-Secondary goals:
-
-- Enable advanced analytics and forecasting
-- Support bulk inventory ingestion
-- Provide strong APIs and automation tooling
-
-## Target Users
-
-Target segments describe the account's current job in the marketplace, not separate buyer or seller account classes.
-
-Listing and selling jobs:
-
-- High-volume trading card sellers
-- Hobbyists selling duplicates
-- Storefront operators
-- Bulk sellers of low-value cards
-
-Purchasing jobs:
-
-- Collectors completing sets
-- Competitive players
-- Bulk buyers
-- Resellers
-
-## Core Value Propositions
-
-Purchasing experience:
-
-- Competitive pricing
-- Accurate and standardized condition definitions
-- Efficient cart building and checkout
-- Stable shipping costs
-
-Listing and selling experience:
-
-- Lower fee structure than competitors
-- Automated pricing assistance
-- Efficient inventory workflows
-- Bulk listing capabilities
-- Better margins on low-value cards
+Keep blueprints, fields, options, references, measurements, policy values and bounded provider mappings in data. Keep identity rules, validation, permissions, state transitions, pricing calculations and provider-specific behavior in typed code. New behavior warrants code, not an expression language in a settings screen.
 
 ## Marketplace Economics
 
@@ -93,7 +46,7 @@ Selling-account marketplace economics:
 - Commercial Terms owns seller-side marketplace fee policy.
 - Marketplace owns seller confirmation before listing publication or offer acceptance.
 - Ordering consumes confirmed Marketplace snapshots when creating orders.
-- Fees should be predictable, transparent, and sustainable for low-value-card selling accounts.
+- Fees should be predictable and sustainable across price points, including for low-value orders.
 
 See [Marketplace Sales Fee Confirmation](../bounded-contexts/marketplace/docs/marketplace-sales-fee-confirmation.md) for implementation rules.
 

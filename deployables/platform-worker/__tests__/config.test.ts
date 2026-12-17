@@ -152,6 +152,8 @@ const envNames = [
   "MARKETPLACE_LISTING_PHOTO_S3_ACCESS_KEY_ID",
   "MARKETPLACE_LISTING_PHOTO_S3_SECRET_ACCESS_KEY",
   "MARKETPLACE_LISTING_PHOTO_S3_FORCE_PATH_STYLE",
+  "WORKER_DISCOVERY_CATEGORY_HOST",
+  "WORKER_DISCOVERY_SEARCH_HOST",
 ];
 
 function clearConfigEnv() {
@@ -162,6 +164,9 @@ function clearConfigEnv() {
 
 beforeEach(() => {
   clearConfigEnv();
+  // As every deployed worker renders them; production, staging and preview refuse anything else.
+  process.env.WORKER_DISCOVERY_CATEGORY_HOST = "native";
+  process.env.WORKER_DISCOVERY_SEARCH_HOST = "native";
 });
 
 afterEach(() => {
@@ -169,6 +174,19 @@ afterEach(() => {
 });
 
 describe("platform worker config", () => {
+  it("refuses the retired TypeScript Discovery runners in deployed workers but not in a development stack", () => {
+    process.env.DATABASE_URL = "postgresql://localhost:5432/local";
+    process.env.STRIPE_CONNECT_WEBHOOK_SECRET = "whsec_synthetic_staging";
+    process.env.DEPLOYMENT_ENVIRONMENT = "staging";
+    process.env.WORKER_DISCOVERY_SEARCH_HOST = "off";
+    expect(() => loadConfig()).toThrow("WORKER_DISCOVERY_SEARCH_HOST must be native");
+    delete process.env.WORKER_DISCOVERY_SEARCH_HOST;
+    process.env.WORKER_DISCOVERY_CATEGORY_HOST = "off";
+    expect(() => loadConfig()).toThrow("WORKER_DISCOVERY_CATEGORY_HOST must be native");
+    process.env.DEPLOYMENT_ENVIRONMENT = "dev";
+    expect(loadConfig()).toMatchObject({ discoveryCategoryHost: "off", discoverySearchHost: "off" });
+  });
+
   it.each([
     [undefined, 60_000],
     ["120000", 120_000],

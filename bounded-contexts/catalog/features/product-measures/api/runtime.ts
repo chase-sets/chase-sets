@@ -443,13 +443,13 @@ function enumerateProducts(item: CatalogProductRow) {
       visit(index + 1, selectedOptions);
       return;
     }
-    if (!dimension.required && dimension.optionIds.length === 0) {
-      visit(index + 1, selectedOptions);
-      return;
-    }
-
     for (const optionId of [...new Set(dimension.optionIds)]) {
       visit(index + 1, [...selectedOptions, { dimensionId, optionId }]);
+    }
+    // An optional dimension may also be left out, as Product resolution allows
+    // (`dimension:-` in the key), so that Product needs its measures too.
+    if (!dimension.required) {
+      visit(index + 1, selectedOptions);
     }
   };
 

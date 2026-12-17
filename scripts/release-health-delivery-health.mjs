@@ -1592,8 +1592,7 @@ function summarizePullRequests(pulls, runs, generatedPaths, window) {
   };
 }
 
-// Feeds the pr-scope-policy/v1 calculator (scripts/lib/pr-scope-policy-v1.mjs,
-// shared with scripts/platform-pr-scope.mjs) with the same per-pull file data
+// Feeds the pr-scope-policy/v1 calculator with the same per-pull file data
 // this collector already fetches for `changedFiles`/`nonGeneratedChurn`,
 // rather than a fixture: production files carry either the GraphQL shape
 // (`path`/`additions`/`deletions` only) or, once truncation is resolved via

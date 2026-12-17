@@ -76,11 +76,52 @@ const channelSkuFormAssertionTable = `CREATE TABLE IF NOT EXISTS inventory_chann
   CHECK ((assertion IS NULL) = (asserted_at IS NULL) AND (assertion IS NULL) = (asserted_by IS NULL))
 )`;
 
+/**
+ * A reviewer's look through the SKUs held on the form question (`domain/review-look.ts`): the
+ * pages they were shown, in order from the first, and each SKU's revision as shown, under one form
+ * statement revision. "The rest are raw" confirms only what its look shows. One look per reviewer
+ * and account. A look expires a day after the last page it recorded: an expired look is never read,
+ * and the account's expired looks are deleted whenever one of its reviewers' looks is written. A
+ * look is also deleted once an answer uses it.
+ */
+const channelSkuReviewLookTable = `CREATE TABLE IF NOT EXISTS inventory_channel_sku_review_looks (
+  look_id text PRIMARY KEY,
+  account_id text NOT NULL,
+  actor_id text NOT NULL,
+  provider_key text NOT NULL CHECK (provider_key = 'tcgplayer'),
+  assertion_revision bigint NOT NULL CHECK (assertion_revision >= 1),
+  seen jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(seen) = 'object'),
+  next_cursor text NULL,
+  started_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  UNIQUE (account_id, provider_key, actor_id)
+)`;
+
 const dueIndex = `CREATE INDEX IF NOT EXISTS inventory_channel_sku_links_due_idx
   ON inventory_channel_sku_links (account_id, provider_key, next_attempt_at) WHERE state = 'matching'`;
 const dueIndexMigration = dueIndex.replace("CREATE INDEX IF NOT EXISTS", "CREATE INDEX CONCURRENTLY IF NOT EXISTS");
+/** Finds the links a Catalog Item decided when Catalog changes that item's card evidence. */
+const catalogItemIndex = `CREATE INDEX IF NOT EXISTS inventory_channel_sku_links_catalog_item_idx
+  ON inventory_channel_sku_links (catalog_item_id) WHERE catalog_item_id IS NOT NULL`;
+const catalogItemIndexMigration = catalogItemIndex.replace(
+  "CREATE INDEX IF NOT EXISTS",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS",
+);
 
-export const inventoryChannelSkuLinkSchemaSql = `${channelSkuLinkTable};\n${dueIndex};\n${channelSkuFenceTable};\n${channelSkuFormAssertionTable};`;
+/**
+ * The newest channel export whose rows opened links, per account and connection, by the channel's
+ * admission order. Rows from an older export never reopen links a newer one already opened.
+ */
+const channelSkuListingMarkTable = `CREATE TABLE IF NOT EXISTS inventory_channel_sku_listing_marks (
+  account_id text NOT NULL,
+  provider_key text NOT NULL CHECK (provider_key = 'tcgplayer'),
+  connection_id text NOT NULL,
+  export_sequence bigint NOT NULL CHECK (export_sequence >= 1),
+  updated_at timestamptz NOT NULL,
+  PRIMARY KEY (account_id, provider_key, connection_id)
+)`;
+
+export const inventoryChannelSkuLinkSchemaSql = `${channelSkuLinkTable};\n${dueIndex};\n${catalogItemIndex};\n${channelSkuFenceTable};\n${channelSkuFormAssertionTable};\n${channelSkuReviewLookTable};\n${channelSkuListingMarkTable};`;
 
 export const inventoryChannelSkuLinkSchemaMigrations: readonly BcSchemaMigration[] = [
   {
@@ -88,5 +129,21 @@ export const inventoryChannelSkuLinkSchemaMigrations: readonly BcSchemaMigration
     description:
       "Create account-scoped channel SKU links to exact Catalog Products, their SKU fences and the seller's form statement.",
     statements: [channelSkuLinkTable, dueIndexMigration, channelSkuFenceTable, channelSkuFormAssertionTable],
+  },
+  {
+    migrationId: "20261215_inventory_channel_sku_links_catalog_item_idx",
+    description:
+      "Index channel SKU links by the Catalog Item that decided them, to reopen them when its card evidence changes.",
+    statements: [catalogItemIndexMigration],
+  },
+  {
+    migrationId: "20261215_inventory_channel_sku_review_looks",
+    description: "Keep each reviewer's look through the TCGplayer listings held on the form question.",
+    statements: [channelSkuReviewLookTable],
+  },
+  {
+    migrationId: "20261215_inventory_channel_sku_listing_marks",
+    description: "Record the newest channel export that opened SKU links, so an older export cannot reopen them.",
+    statements: [channelSkuListingMarkTable],
   },
 ];

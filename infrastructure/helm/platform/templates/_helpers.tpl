@@ -47,6 +47,10 @@ imagePullSecrets:
 {{- printf "%s-preview-postgres" (include "chase-sets-platform.fullname" .) | trunc 63 | trimSuffix "-" -}}
 {{- end -}}
 
+{{- define "chase-sets-platform.previewPostgresTlsName" -}}
+{{- printf "%s-preview-postgres-tls" (include "chase-sets-platform.fullname" .) | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+
 {{- define "chase-sets-platform.observabilityName" -}}
 {{- printf "%s-observability" (include "chase-sets-platform.fullname" .) | trunc 63 | trimSuffix "-" -}}
 {{- end -}}
@@ -231,6 +235,12 @@ affinity:
 {{- end -}}
 {{- end -}}
 {{- $managedPostgresCa := and $component.managedPostgresCa $root.Values.global.managedPostgresCaSha256 -}}
+{{- /*
+  A preview release's worker runs the native Discovery host, which connects only
+  verified: it trusts the CA preview-postgres.yaml issues for this release, for
+  this release's preview Postgres host only.
+*/ -}}
+{{- $previewPostgresCa := and $root.Values.previewPostgres.enabled (eq .name "platform-worker") -}}
 {{- $isQuiesceJob := and (eq $component.kind "job") $component.job.quiesce.enabled -}}
 {{- if and (hasKey $component "useImageDefaultCommand") (not (kindIs "bool" $component.useImageDefaultCommand)) -}}
 {{- fail "useImageDefaultCommand must be a boolean" -}}
@@ -301,11 +311,18 @@ containers:
     {{- end }}
     env:
 {{ include "chase-sets-platform.env" . | nindent 6 }}
-    {{- if $managedPostgresCa }}
+    {{- if or $managedPostgresCa $previewPostgresCa }}
     volumeMounts:
+      {{- if $managedPostgresCa }}
       - name: "managed-postgres-ca"
         mountPath: "/var/run/secrets/chase-sets/managed-postgres"
         readOnly: true
+      {{- end }}
+      {{- if $previewPostgresCa }}
+      - name: "preview-postgres-ca"
+        mountPath: "/var/run/secrets/chase-sets/preview-postgres"
+        readOnly: true
+      {{- end }}
     {{- end }}
     {{- /*
       Probe wiring is intentionally decoupled and each path has exactly one
@@ -352,13 +369,23 @@ containers:
     resources:
 {{ toYaml . | nindent 6 }}
     {{- end }}
-{{- if $managedPostgresCa }}
+{{- if or $managedPostgresCa $previewPostgresCa }}
 volumes:
+  {{- if $managedPostgresCa }}
   - name: "managed-postgres-ca"
     secret:
       secretName: {{ $root.Values.global.existingSecretName | quote }}
       items:
         - key: "managed-postgres-ca.crt"
           path: "ca.crt"
+  {{- end }}
+  {{- if $previewPostgresCa }}
+  - name: "preview-postgres-ca"
+    secret:
+      secretName: {{ include "chase-sets-platform.previewPostgresTlsName" $root | quote }}
+      items:
+        - key: "ca.crt"
+          path: "ca.crt"
+  {{- end }}
 {{- end }}
 {{- end -}}

@@ -121,7 +121,6 @@
     "risk-alerts",
     "support-reference-lookup",
     "support-requests",
-    "csat-dashboard",
     "seller-compliance-sales",
     "account-appeals",
     "seller-compliance-cohorts"
@@ -130,7 +129,6 @@
   "publicExports": [
     ".",
     "./context",
-    "./routes/*",
     "./seed-support/*",
     "./server",
     "./web",
@@ -531,9 +529,6 @@
           "kinds": "refreshable-catching-up",
           "behavior": "Platform feedback detail redirects carry the Platform Operations command receipt so the detail loader reads after the platform feedback projection catches up."
         }
-      },
-      "proof": {
-        "tests": ["bounded-contexts/platform-operations/tests/mutation-consistency-route-actions.test.ts"]
       }
     },
     {
@@ -560,9 +555,6 @@
           "kinds": "refreshable-catching-up",
           "behavior": "Platform feedback queue redirects carry the Platform Operations command receipt so list and metric reads happen after the platform feedback projection catches up."
         }
-      },
-      "proof": {
-        "tests": ["bounded-contexts/platform-operations/tests/mutation-consistency-route-actions.test.ts"]
       }
     },
     {
@@ -599,11 +591,6 @@
           "kinds": "refreshable-catching-up",
           "behavior": "Participant support case redirects carry the command receipt so the detail loader waits for the support request projection before showing the updated timeline and next action."
         }
-      },
-      "proof": {
-        "tests": [
-          "bounded-contexts/platform-operations/tests/mutation-consistency-route-actions.test.ts"
-        ]
       }
     }
   ],
@@ -749,33 +736,6 @@
   },
   "mutationConsistencyInventory": [
     {
-      "id": "platform-operations.projection-operation-command-snapshots",
-      "owner": "platform-operations",
-      "risk": "important",
-      "strategy": "snapshot-return",
-      "surfaces": [
-        "api-client:bounded-contexts/platform-operations/features/projection-operations/api/client.ts:POST H1e2a330b475d#1",
-        "post-form:bounded-contexts/platform-operations/features/projection-operations/ui/projection-operations-page.tsx:H2df726441e2a#1",
-        "post-form:bounded-contexts/platform-operations/features/projection-operations/ui/projection-detail-drawer.tsx:H2df726441e2a#1",
-        "post-form:bounded-contexts/platform-operations/features/projection-operations/ui/projection-detail-drawer.tsx:H2df726441e2a#2",
-        "post-form:bounded-contexts/platform-operations/features/projection-operations/ui/projection-detail-drawer.tsx:H2df726441e2a#3",
-        "post-form:bounded-contexts/platform-operations/features/projection-operations/ui/projection-detail-drawer.tsx:H2df726441e2a#4",
-        "route-action:bounded-contexts/platform-operations/routes/admin/projection-operations.tsx",
-        "route-action:bounded-contexts/platform-operations/routes/admin/projection-operations-reference.tsx"
-      ],
-      "visibleDestination": {
-        "description": "Projection operation commands return live-refresh, queued-operation, or cancellation snapshots; the route action redirects to the same projection console URL so the loader refetches projection, wake, stale, lagging, partial, and unavailable states."
-      },
-      "proof": {
-        "authoritativeResponse": "refreshProjectionStatus normalizes the runtime live-refresh snapshot, retry/rebuild return the enqueued operation snapshot, cancel returns the cancellation result, and the operator route preserves filters before refetching the console loader.",
-        "tests": [
-          "bounded-contexts/platform-operations/features/projection-operations/api/client.test.ts",
-          "bounded-contexts/platform-operations/features/projection-operations/ui/projection-operations-page.test.tsx",
-          "bounded-contexts/platform-operations/tests/mutation-consistency-route-actions.test.ts"
-        ]
-      }
-    },
-    {
       "id": "platform-operations.platform-feedback-command-snapshots",
       "owner": "platform-operations",
       "risk": "important",
@@ -794,14 +754,7 @@
         "api-route:bounded-contexts/platform-operations/features/platform-feedback/api/http.ts:POST /:id/review",
         "api-route:bounded-contexts/platform-operations/features/platform-feedback/api/http.ts:POST /bulk/archive",
         "api-route:bounded-contexts/platform-operations/features/platform-feedback/api/http.ts:POST /bulk/review",
-        "api-route:bounded-contexts/platform-operations/features/platform-feedback/api/http.ts:POST /dismiss",
-        "post-form:bounded-contexts/platform-operations/features/platform-feedback/ui/admin-pages.tsx:H2df726441e2a#1",
-        "post-form:bounded-contexts/platform-operations/features/platform-feedback/ui/admin-pages.tsx:H2df726441e2a#2",
-        "post-form:bounded-contexts/platform-operations/features/platform-feedback/ui/admin-pages.tsx:H2df726441e2a#3",
-        "post-form:bounded-contexts/platform-operations/features/platform-feedback/ui/admin-pages.tsx:H2df726441e2a#4",
-        "post-form:bounded-contexts/platform-operations/features/platform-feedback/ui/admin-pages.tsx:H901edc92b88e#1",
-        "route-action:bounded-contexts/platform-operations/routes/admin/platform-feedback.tsx",
-        "route-action:bounded-contexts/platform-operations/routes/admin/platform-feedback-detail.tsx"
+        "api-route:bounded-contexts/platform-operations/features/platform-feedback/api/http.ts:POST /dismiss"
       ],
       "visibleDestination": {
         "description": "Feedback submit, dismissal, review, archive, bulk status, and operator-note writes return id/version/status, snooze, or action-count snapshots; admin write forms redirect back to the filtered queue or detail route for an authoritative refetch."
@@ -810,8 +763,7 @@
         "authoritativeResponse": "Platform feedback command handlers return the committed feedback, prompt, note, or bulk action snapshot; the API maps those command results to submission, dismissal, reviewed, archived, operator-note, and bulk action responses.",
         "tests": [
           "bounded-contexts/platform-operations/tests/platform-feedback-api.test.ts",
-          "bounded-contexts/platform-operations/support/request-support/api-clients.test.ts",
-          "bounded-contexts/platform-operations/tests/mutation-consistency-route-actions.test.ts"
+          "bounded-contexts/platform-operations/support/request-support/api-clients.test.ts"
         ]
       }
     },
@@ -824,9 +776,7 @@
         "api-client:bounded-contexts/platform-operations/support/request-support/reported-content-client.ts:POST H59fa1e9ad454#1",
         "api-client:bounded-contexts/platform-operations/support/request-support/reported-content-client.ts:POST H712a0c99453d#1",
         "api-route:bounded-contexts/platform-operations/features/reported-content/api/http.ts:POST /:targetType/:targetId/acknowledge",
-        "api-route:bounded-contexts/platform-operations/features/reported-content/api/http.ts:POST /:targetType/:targetId/actions",
-        "post-form:bounded-contexts/platform-operations/features/reported-content/ui/admin-pages.tsx:H901edc92b88e#1",
-        "route-action:bounded-contexts/platform-operations/routes/admin/reported-content-detail.tsx"
+        "api-route:bounded-contexts/platform-operations/features/reported-content/api/http.ts:POST /:targetType/:targetId/actions"
       ],
       "visibleDestination": {
         "description": "Reported content moderation actions return the recorded action id and timestamp; acknowledgement returns its authoritative timestamp, including on retries. The detail route redirects back to the same queue item for projected response state."
@@ -835,8 +785,7 @@
         "authoritativeResponse": "Reported content action recording appends a platform-operations action event and returns the action id with recorded timestamp; the action projection updates the queue row status and latest action audit fields.",
         "tests": [
           "bounded-contexts/platform-operations/features/reported-content/read-model/projection.test.ts",
-          "bounded-contexts/platform-operations/features/reported-content/tests/reported-content-response.test.ts",
-          "bounded-contexts/platform-operations/tests/mutation-consistency-route-actions.test.ts"
+          "bounded-contexts/platform-operations/features/reported-content/tests/reported-content-response.test.ts"
         ]
       }
     },
@@ -889,22 +838,7 @@
         "api-route:bounded-contexts/platform-operations/features/support-requests/api/route.ts:POST /ops/:id/return-delivery",
         "api-route:bounded-contexts/platform-operations/features/support-requests/api/route.ts:POST /ops/:id/return-refund/release",
         "api-route:bounded-contexts/platform-operations/features/support-requests/api/route.ts:POST /ops/escalate-overdue",
-        "post-form:bounded-contexts/platform-operations/features/support-requests/ui/support-operations-page.tsx:Hb08a81ecfd73#1",
-        "post-form:bounded-contexts/platform-operations/features/support-requests/ui/platform-remedy-workflow-panel.tsx:Hb08a81ecfd73#1",
-        "post-form:bounded-contexts/platform-operations/features/support-requests/ui/platform-remedy-workflow-panel.tsx:Hb08a81ecfd73#2",
-        "post-form:bounded-contexts/platform-operations/features/support-requests/ui/platform-remedy-workflow-panel.tsx:Hb08a81ecfd73#3",
-        "post-form:bounded-contexts/platform-operations/features/support-requests/ui/platform-remedy-workflow-panel.tsx:Hb08a81ecfd73#4",
-        "post-form:bounded-contexts/platform-operations/features/support-requests/ui/platform-remedy-workflow-panel.tsx:Hb08a81ecfd73#5",
-        "post-form:bounded-contexts/platform-operations/features/support-requests/ui/platform-remedy-workflow-panel.tsx:Hb08a81ecfd73#6",
-        "post-form:bounded-contexts/platform-operations/features/support-requests/ui/support-request-detail-drawer.tsx:Hb08a81ecfd73#1",
-        "post-form:bounded-contexts/platform-operations/features/support-requests/ui/support-request-detail-drawer.tsx:Hb08a81ecfd73#2",
-        "post-form:bounded-contexts/platform-operations/features/support-requests/ui/support-request-detail-drawer.tsx:Hb08a81ecfd73#3",
-        "post-form:bounded-contexts/platform-operations/features/support-requests/ui/support-request-detail-drawer.tsx:Hb08a81ecfd73#4",
-        "post-form:bounded-contexts/platform-operations/features/support-requests/ui/support-request-detail-drawer.tsx:Hb08a81ecfd73#5",
-        "post-form:bounded-contexts/platform-operations/features/support-requests/ui/support-request-detail-drawer.tsx:Hb08a81ecfd73#6",
         "post-form:bounded-contexts/platform-operations/features/support-requests/ui/support-request-list-page.tsx:Hb08a81ecfd73#1",
-        "route-action:bounded-contexts/platform-operations/routes/admin/request-detail.tsx",
-        "route-action:bounded-contexts/platform-operations/routes/admin/requests.tsx",
         "api-client:bounded-contexts/platform-operations/support/request-support/support-request-api-client.ts:POST Hd0c3e2d71ea3#1",
         "api-client:bounded-contexts/platform-operations/support/request-support/support-request-api-client.ts:POST H4959c5e7dcf3#1",
         "api-client:bounded-contexts/platform-operations/support/request-support/support-request-api-client.ts:POST H745be35ff7eb#1",
@@ -920,7 +854,6 @@
           "bounded-contexts/platform-operations/features/support-requests/api/route.test.ts",
           "bounded-contexts/platform-operations/features/support-requests/api/attachment-access-audit.db.test.ts",
           "bounded-contexts/platform-operations/support/request-support/api-clients.test.ts",
-          "bounded-contexts/platform-operations/tests/mutation-consistency-route-actions.test.ts",
           "bounded-contexts/platform-operations/features/support-requests/api/participant-attempt.db.test.ts",
           "bounded-contexts/platform-operations/features/support-requests/api/participant-inventory.test.ts"
         ]
@@ -951,8 +884,7 @@
       },
       "proof": {
         "tests": [
-          "bounded-contexts/platform-operations/features/support-requests/ui/support-request-detail-page.test.tsx",
-          "bounded-contexts/platform-operations/tests/mutation-consistency-route-actions.test.ts"
+          "bounded-contexts/platform-operations/features/support-requests/ui/support-request-detail-page.test.tsx"
         ]
       }
     },
@@ -980,9 +912,7 @@
       "strategy": "snapshot-return",
       "surfaces": [
         "api-client:bounded-contexts/platform-operations/support/request-support/risk-alert-client.ts:POST Hf4a5fa16a0a6#1",
-        "api-route:bounded-contexts/platform-operations/features/risk-alerts/api/http.ts:POST /:alertId/actions",
-        "post-form:bounded-contexts/platform-operations/features/risk-alerts/ui/admin-pages.tsx:H901edc92b88e#1",
-        "route-action:bounded-contexts/platform-operations/routes/admin/risk-alert-detail.tsx"
+        "api-route:bounded-contexts/platform-operations/features/risk-alerts/api/http.ts:POST /:alertId/actions"
       ],
       "visibleDestination": {
         "description": "Risk alert actions return the recorded action id and timestamp; the detail route redirects back to the same queue item so the loader refetches the projected action status and audit fields."
@@ -1015,10 +945,7 @@
       "risk": "internal",
       "strategy": "snapshot-return",
       "surfaces": [
-        "api-client:bounded-contexts/platform-operations/support/request-support/policy-console-client.ts:POST Hb0f636001602#1",
-        "api-route:bounded-contexts/platform-operations/features/public-doc-reviews/api/routes.ts:POST /:locale/:articleSlug/:policyKey/confirm",
-        "post-form:bounded-contexts/platform-operations/features/policy-console/ui/policy-console-page.tsx:Hb08a81ecfd73#1",
-        "route-action:bounded-contexts/platform-operations/routes/admin/policy-console.tsx"
+        "api-route:bounded-contexts/platform-operations/features/public-doc-reviews/api/routes.ts:POST /:locale/:articleSlug/:policyKey/confirm"
       ],
       "visibleDestination": {
         "description": "Policy Console confirmation returns an authoritative event-append acknowledgement, then redirects to the queue; the revision-pinned projection clears only the reviewed policy revision and a newer revision safely reopens the row."
@@ -1037,10 +964,7 @@
       "risk": "important",
       "strategy": "snapshot-return",
       "surfaces": [
-        "api-client:bounded-contexts/platform-operations/support/request-support/policy-console-client.ts:POST Hf5835e93518c#1",
-        "api-route:bounded-contexts/platform-operations/features/policy-console/api/policy-console-route.ts:POST /:policyKey/revisions",
-        "post-form:bounded-contexts/platform-operations/features/policy-console/ui/policy-console-detail-page.tsx:H1abed2c1c746#1",
-        "route-action:bounded-contexts/platform-operations/routes/admin/policy-console-detail.tsx"
+        "api-route:bounded-contexts/platform-operations/features/policy-console/api/policy-console-route.ts:POST /:policyKey/revisions"
       ],
       "visibleDestination": {
         "description": "The policy console revise route (#4291) returns the command-local id/version/scheduled snapshot from the owning context's own PolicyRuntime before any projection read; the detail route redirects back to the same policy detail route, whose loader reads the same context's platform_policy_documents table directly (same database, no projection lag) for an immediate authoritative refetch."
@@ -1133,7 +1057,6 @@
         {
           "routeId": "support-requests",
           "routePath": "requests",
-          "fileExport": "./routes/admin/requests",
           "routeType": "route",
           "sourceContext": "platform-operations",
           "section": "support"
@@ -1141,7 +1064,6 @@
         {
           "routeId": "support-requests-detail",
           "routePath": "requests/:id",
-          "fileExport": "./routes/admin/request-detail",
           "routeType": "route",
           "sourceContext": "platform-operations",
           "section": "support"
@@ -1149,7 +1071,6 @@
         {
           "routeId": "reported-content",
           "routePath": "reported-content",
-          "fileExport": "./routes/admin/reported-content",
           "routeType": "route",
           "sourceContext": "platform-operations",
           "section": "support"
@@ -1157,7 +1078,6 @@
         {
           "routeId": "reported-content-detail",
           "routePath": "reported-content/:targetType/:targetId",
-          "fileExport": "./routes/admin/reported-content-detail",
           "routeType": "route",
           "sourceContext": "platform-operations",
           "section": "support"
@@ -1165,7 +1085,6 @@
         {
           "routeId": "risk-alerts",
           "routePath": "risk-alerts",
-          "fileExport": "./routes/admin/risk-alerts",
           "routeType": "route",
           "sourceContext": "platform-operations",
           "section": "support"
@@ -1173,7 +1092,6 @@
         {
           "routeId": "support-reference-lookup",
           "routePath": "reference-lookup",
-          "fileExport": "./routes/admin/reference-lookup",
           "routeType": "route",
           "sourceContext": "platform-operations",
           "section": "support"
@@ -1181,7 +1099,6 @@
         {
           "routeId": "risk-alert-detail",
           "routePath": "risk-alerts/:alertId",
-          "fileExport": "./routes/admin/risk-alert-detail",
           "routeType": "route",
           "sourceContext": "platform-operations",
           "section": "support"
@@ -1189,7 +1106,6 @@
         {
           "routeId": "platform-feedback",
           "routePath": "platform-feedback",
-          "fileExport": "./routes/admin/platform-feedback",
           "routeType": "route",
           "sourceContext": "platform-operations",
           "section": "support"
@@ -1197,7 +1113,6 @@
         {
           "routeId": "platform-feedback-detail",
           "routePath": "platform-feedback/:id",
-          "fileExport": "./routes/admin/platform-feedback-detail",
           "routeType": "route",
           "sourceContext": "platform-operations",
           "section": "support"
@@ -1205,7 +1120,6 @@
         {
           "routeId": "csat-dashboard",
           "routePath": "csat",
-          "fileExport": "./routes/admin/csat-dashboard",
           "routeType": "route",
           "sourceContext": "platform-operations",
           "section": "support"
@@ -1213,7 +1127,6 @@
         {
           "routeId": "provider-connections",
           "routePath": "provider-connections",
-          "fileExport": "./routes/admin/provider-connections",
           "routeType": "route",
           "sourceContext": "platform-operations",
           "section": "platform"
@@ -1221,7 +1134,6 @@
         {
           "routeId": "operations-attention",
           "routePath": "operations-attention",
-          "fileExport": "./routes/admin/operations-attention",
           "routeType": "route",
           "sourceContext": "platform-operations",
           "section": "platform"
@@ -1229,7 +1141,6 @@
         {
           "routeId": "projection-operations",
           "routePath": "projections",
-          "fileExport": "./routes/admin/projection-operations",
           "routeType": "route",
           "sourceContext": "platform-operations",
           "section": "platform"
@@ -1237,7 +1148,6 @@
         {
           "routeId": "projection-operations-reference",
           "routePath": "projections/reference",
-          "fileExport": "./routes/admin/projection-operations-reference",
           "routeType": "route",
           "sourceContext": "platform-operations",
           "section": "platform"
@@ -1245,7 +1155,6 @@
         {
           "routeId": "policy-console",
           "routePath": "policy-console",
-          "fileExport": "./routes/admin/policy-console",
           "routeType": "route",
           "sourceContext": "platform-operations",
           "section": "platform"
@@ -1253,7 +1162,6 @@
         {
           "routeId": "policy-console-detail",
           "routePath": "policy-console/:policyKey",
-          "fileExport": "./routes/admin/policy-console-detail",
           "routeType": "route",
           "sourceContext": "platform-operations",
           "section": "platform"
@@ -1261,7 +1169,6 @@
         {
           "routeId": "ops-dashboard",
           "routePath": "insights/ops-dashboard",
-          "fileExport": "./routes/admin/ops-dashboard",
           "routeType": "route",
           "sourceContext": "platform-operations",
           "section": "platform"
@@ -1269,7 +1176,6 @@
         {
           "routeId": "offer-economics",
           "routePath": "insights/offer-economics",
-          "fileExport": "./routes/admin/offer-economics",
           "routeType": "route",
           "sourceContext": "platform-operations",
           "section": "platform"
@@ -1471,11 +1377,6 @@
         "MCP agent clients"
       ]
     },
-    "csat-dashboard": {
-      "classification": "slice",
-      "purpose": "Own the platform-operations csat-dashboard projection-backed analytics and invitation queue read port for the platform-staff operator dashboard.",
-      "expectedConsumers": ["Internal platform-operations module composition", "Admin web route contribution"]
-    },
     "platform-feedback": {
       "classification": "slice",
       "purpose": "Own platform-feedback behavior, read models, UI contracts, and admin review surfaces.",
@@ -1529,7 +1430,7 @@
     "request-support": {
       "classification": "support",
       "purpose": "Provide Platform Operations request API clients shared by platform-feedback and support-requests route modules and prompt UI.",
-      "expectedConsumers": ["csat-dashboard", "platform-feedback", "support-requests"],
+      "expectedConsumers": ["platform-feedback", "support-requests"],
       "crossCuttingRuntimeComposition": true
     },
     "seed-support": {

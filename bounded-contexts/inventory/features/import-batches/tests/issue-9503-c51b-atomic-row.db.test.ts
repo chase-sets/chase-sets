@@ -335,18 +335,21 @@ describeDb("issue-9503-c51b atomic frozen import row", () => {
   });
 
   it("F6 loads frozen input once and avoids full-batch reads before the final unit", async () => {
-    const counts = { frozenInputSelects: 0, fullBatchRowSelects: 0 };
+    const counts = { frozenInputSelects: 0, fullBatchRowSelects: 0, heldCountSelects: 0 };
     const countedPool = countQueries(pools.inventory, (sql) => {
       if (typeof sql !== "string") return;
       if (sql.includes("FROM inventory_import_commit_inputs")) counts.frozenInputSelects += 1;
-      if (sql.includes("FROM inventory_import_batch_rows")) counts.fullBatchRowSelects += 1;
+      // The batch header counts held rows in a subquery: an aggregate, not a read of the rows themselves.
+      if (sql.includes("AS held_count")) counts.heldCountSelects += 1;
+      else if (sql.includes("FROM inventory_import_batch_rows")) counts.fullBatchRowSelects += 1;
     });
     const { inventory, commitJob, batchId } = await setupAcceptedCommitJob(3, countedPool);
     expect((await inventory.importBatches.getBatch(batchId, accountId))?.accepted_count).toBe(3);
     counts.frozenInputSelects = 0;
     counts.fullBatchRowSelects = 0;
+    counts.heldCountSelects = 0;
     expect(await inventory.importBatches.processNextImportBatchJob(claim)).toBe(3);
-    expect(counts).toEqual({ frozenInputSelects: 1, fullBatchRowSelects: 1 });
+    expect(counts).toEqual({ frozenInputSelects: 1, fullBatchRowSelects: 1, heldCountSelects: 1 });
     expect((await inventory.importBatches.getImportBatchJob(commitJob.jobId))?.status).toBe("completed");
     expect((await inventory.importBatches.getBatch(batchId, accountId))?.committed_count).toBe(3);
   });

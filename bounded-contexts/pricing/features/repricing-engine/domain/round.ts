@@ -248,6 +248,21 @@ function evaluationInput(listing: RepricingRoundListing): RepricingListingEvalua
   };
 }
 
+/**
+ * Records the listing beside its evaluation: its quantity, and the currency its price was in, which a
+ * changed price was applied in. A listing without a currency records none rather than a guess.
+ */
+export function withListingSnapshot<Trace extends RepricingPolicyListingTrace>(
+  trace: Trace,
+  listing: Pick<RepricingRoundListing, "quantityCap" | "priceCurrencyCode">,
+): Trace {
+  return {
+    ...trace,
+    quantity: listing.quantityCap,
+    ...(listing.priceCurrencyCode === null ? {} : { priceCurrencyCode: listing.priceCurrencyCode }),
+  };
+}
+
 export function traceFromEvaluation(
   evaluation: RepricingListingEvaluation,
   outcome: RepricingPolicyListingTrace["outcome"],

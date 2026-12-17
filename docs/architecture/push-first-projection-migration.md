@@ -31,7 +31,7 @@ An explicit opt-out (`projectionPushOptOuts` in `projection-push-migration.ts`) 
 
 The validator also rejects opt-outs naming unknown projection groups and duplicates. **Current opt-out count: 0.** Every projection group on the platform is push-first eligible or enabled.
 
-## Projection Groups (196)
+## Projection Groups (200)
 
 Bold source contexts are staging-enabled in the registry. `Enabled` counts sources with relay fan-out enabled.
 
@@ -65,6 +65,7 @@ Bold source contexts are staging-enabled in the registry. `Enabled` counts sourc
 | `channels:channel-listing-desired-state-reaction` | Channels | **catalog**, channels, **inventory**, **marketplace** | push-eligible | 3/4 |
 | `channels:channel-marketplace-publication-facts` | Channels | **marketplace** | push-enabled | 1/1 |
 | `channels:channel-owned-publication-state` | Channels | channels | push-eligible | 0/1 |
+| `channels:channel-seller-market-evidence-erasure` | Channels | **identity** | push-enabled | 1/1 |
 | `channels:ebay-seller-setup-reconciliation` | Channels | channels | push-eligible | 0/1 |
 | `channels:platform-policy-document-projection` | Channels | channels | push-eligible | 0/1 |
 | `channels:tcgplayer-csv-projection` | Channels | channels | push-eligible | 0/1 |
@@ -97,6 +98,7 @@ Bold source contexts are staging-enabled in the registry. `Enabled` counts sourc
 | `discovery:discovery-category-projection` | Discovery | **catalog** | push-enabled | 1/1 |
 | `discovery:discovery-google-shopping-feed-row-projection` | Discovery | **catalog** | push-enabled | 1/1 |
 | `discovery:discovery-item-detail-projection` | Discovery | **catalog** | push-enabled | 1/1 |
+| `discovery:discovery-listing-photo-projection` | Discovery | **marketplace** | push-enabled | 1/1 |
 | `discovery:discovery-market-projection` | Discovery | **catalog**, **checkout**, **identity**, **inventory**, **marketplace**, **ordering** | push-enabled | 6/6 |
 | `discovery:discovery-product-alert-notification-projection` | Discovery | **marketplace** | push-enabled | 1/1 |
 | `discovery:discovery-product-alert-page-projection` | Discovery | discovery | push-eligible | 0/1 |
@@ -212,12 +214,14 @@ Bold source contexts are staging-enabled in the registry. `Enabled` counts sourc
 | `pricing:pricing-market-input-projection` | Pricing | **marketplace** | push-enabled | 1/1 |
 | `pricing:pricing-market-trades-projection` | Pricing | authenticity, fulfillment, **identity**, **ordering**, **payments** | push-eligible | 3/5 |
 | `pricing:pricing-order-input-projection` | Pricing | **ordering** | push-enabled | 1/1 |
+| `pricing:pricing-seller-market-evidence-projection` | Pricing | channels, **identity** | push-eligible | 1/2 |
 | `pricing:pricing-economics-overrides-projection` | Pricing | pricing | push-eligible | 0/1 |
 | `pricing:pricing-forecast-ledger-projection` | Pricing | pricing | push-eligible | 0/1 |
 | `pricing:pricing-repricing-evaluation-projection` | Pricing | pricing | push-eligible | 0/1 |
 | `pricing:pricing-repricing-evaluation-reaction` | Pricing | **marketplace**, pricing | push-eligible | 1/2 |
 | `pricing:pricing-repricing-halt-projection` | Pricing | pricing | push-eligible | 0/1 |
 | `pricing:pricing-repricing-policy-projection` | Pricing | pricing | push-eligible | 0/1 |
+| `pricing:pricing-shipping-evidence-projection` | Pricing | fulfillment, **ordering**, **payments** | push-eligible | 2/3 |
 | `public-presence:platform-policy-document-projection` | Public Presence | **public-presence** | push-enabled | 1/1 |
 | `public-presence:public-presence-waitlist-projection` | Public Presence | **public-presence** | push-enabled | 1/1 |
 | `public-presence:public-presence-waitlist-transactional-email-projection` | Public Presence | **public-presence** | push-enabled | 1/1 |

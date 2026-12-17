@@ -712,30 +712,15 @@ describe("verify-ci-local", () => {
     );
     expect(calls.map(({ gate }) => gate.id)).toEqual(["change-scope", "static", "typecheck"]);
     expect(first.diagnostics).toHaveLength(1);
-    expect(first.result.gates.map(({ evidence }) => evidence)).toEqual([
-      "NOT_RUN_HOSTED_ONLY",
-      "PASSED",
-      "FAILED",
-      "PASSED",
-      "NOT_RUN_NOT_REQUIRED",
-      "NOT_RUN_NOT_REQUIRED",
-      "NOT_RUN_NOT_REQUIRED",
-      "NOT_RUN_NOT_REQUIRED",
-      "NOT_RUN_NOT_REQUIRED",
-      "NOT_RUN_NOT_REQUIRED",
-      "NOT_RUN_NOT_REQUIRED",
-      "NOT_RUN_NOT_REQUIRED",
-      "NOT_RUN_NOT_REQUIRED",
-      "NOT_RUN_NOT_REQUIRED",
-      "NOT_RUN_NOT_REQUIRED",
-      "NOT_RUN_NOT_REQUIRED",
-      "NOT_RUN_NOT_REQUIRED",
-      "NOT_RUN_NOT_REQUIRED",
-      "NOT_RUN_NOT_REQUIRED",
-      "NOT_RUN_NOT_REQUIRED",
-      "NOT_RUN_NOT_REQUIRED",
-      "NOT_RUN_HOSTED_ONLY",
-    ]);
+    const expectedEvidence = {
+      "change-scope": "PASSED",
+      static: "FAILED",
+      typecheck: "PASSED",
+      "pr-required": "NOT_RUN_HOSTED_ONLY",
+    };
+    expect(first.result.gates.map(({ id, evidence }) => [id, evidence])).toEqual(
+      CI_GATE_DEFINITIONS.map(({ id }) => [id, expectedEvidence[id] ?? "NOT_RUN_NOT_REQUIRED"]),
+    );
     const next = captureDiagnostics(() =>
       runCiLocalVerification(input, { gitExec: fakeGit, now: clock(), executor: executorFor(inertScope) }),
     );
@@ -797,9 +782,7 @@ describe("verify-ci-local", () => {
   });
 
   it("executes the same scoped E2E batches on unlabeled PRs and merge groups without a heavy-lane override", () => {
-    const scope = scopeFor([
-      "bounded-contexts/catalog/features/source-observations/api/providers/tcgplayer/adapter.ts",
-    ]);
+    const scope = scopeFor([".github/workflows/platform-pr.yml"]);
     expect(scope.integrationRiskRequired).toBe(false);
     const input = { mode: "pull-request", provenance: "same-repository", labels: [] };
     const records = [];
@@ -823,10 +806,7 @@ describe("verify-ci-local", () => {
     }).get("e2e-tests");
     expect(prCommands).toEqual(groupCommands);
     expect(records.filter(({ gate }) => gate.id === "e2e-tests").map(({ spec }) => spec)).toEqual(prCommands);
-    expect(receipt.plan.gates.find(({ id }) => id === "e2e-tests").e2eBatches).toEqual([
-      "catalog_admin_integrations",
-      "rendered_copy",
-    ]);
+    expect(receipt.plan.gates.find(({ id }) => id === "e2e-tests").e2eBatches).toEqual(["agent_apps"]);
   });
 
   it("executes the resolved pnpm program through the real command executor", () => {
@@ -885,6 +865,11 @@ describe("verify-ci-local", () => {
         hostedAuthorityOutstanding: true,
       });
       expect(receipt.gates).toHaveLength(22);
+      expect(receipt.gates.find(({ id }) => id === "known-failure-guard")).toMatchObject(
+        options.mode === "merge-group"
+          ? { selection: "REQUIRED", evidence: "NOT_RUN_HOSTED_ONLY" }
+          : { selection: "NOT_REQUIRED", evidence: "NOT_RUN_NOT_REQUIRED" },
+      );
       expect(
         receipt.gates.filter(
           ({ selection, executability }) => selection === "REQUIRED" && executability === "HOSTED_ONLY",

@@ -8,7 +8,7 @@ import type {
 } from "../../publication-port/domain/contracts";
 import { resolveConnectionExecutionAdmission } from "../domain/admission";
 import { stagedHold } from "../domain/staged-hold";
-import { readStagedHolds } from "./staged-holds";
+import { readStagedHolds, sessionRecoveredDuring } from "./staged-holds";
 import {
   OUTBOUND_OPERATION_BUDGET_POLICY_FALLBACK,
   resolveOutboundOperationBudget,
@@ -254,7 +254,7 @@ export function createOutboundSyncRuntime(
           if (table.rows[0]?.run_table === "channel_sync_runs") {
             const bound = await db.query(
               `SELECT 1 FROM channel_sync_runs WHERE reservation_id=$1
-               AND state IN ('composed','claimed','awaiting-verification') FOR UPDATE`,
+               AND state IN ('composed','claimed','awaiting-verification','awaiting-live-verification') FOR UPDATE`,
               [input.reservationId],
             );
             if (bound.rows.length > 0) throw new OutboundSyncError("run-settlement-unavailable");
@@ -551,7 +551,10 @@ async function recoverExpiredReservationsWithBoundRuns(
         runId: boundRun.runId,
         expectedRunRevision: boundRun.revision,
         fromState: nonTerminalRunState(boundRun),
-        toState: boundRun.state === "awaiting-verification" ? "application-unknown" : "abandoned",
+        toState:
+          boundRun.state === "awaiting-verification" || boundRun.state === "awaiting-live-verification"
+            ? "application-unknown"
+            : "abandoned",
         verificationSnapshotId: null,
         verificationSnapshotGeneration: null,
         uploadAttemptedAt: null,
@@ -1182,7 +1185,16 @@ async function settleClaimedMember(
       if (Number(removed.rowCount ?? 0) !== 1) throw new OutboundSyncError("stale-fence");
       return;
     }
-    const reason = report.outcome.reason.startsWith("staged-") ? report.outcome.reason : null;
+    const reported = report.outcome.reason.startsWith("staged-") ? report.outcome.reason : null;
+    const prior = operation.lastRejectionCode?.startsWith("staged-") ? operation.lastRejectionCode : null;
+    // A session hold observed before the connector session recovered is stale. Recovery clears carried codes.
+    const recovered =
+      reported === "staged-session" &&
+      operation.reservationId !== null &&
+      (await sessionRecoveredDuring(db, operation.connectionId, operation.reservationId));
+    const reason = recovered ? null : reported;
+    // Abandoning without a Staged verdict (for example a cancelled manual run) is no evidence the hold cleared.
+    const kept = reason || recovered ? null : prior;
     const streak = reason ? (operation.lastRejectionCode === reason ? Math.min(priorHoldCount + 1, 12) : 1) : 0;
     const baseMinutes = reason === "staged-overflow" ? 1440 : reason === "staged-unlinked" ? 60 : 5;
     const capMinutes = reason === "staged-overflow" ? 7 * 1440 : 360;
@@ -1191,8 +1203,10 @@ async function settleClaimedMember(
     const result = await db.query(
       `UPDATE channel_outbound_operations
        SET status = 'pending', revision = revision + 1, attempt_id = NULL, claimant_kind = NULL,
-           claim_owner_id = NULL, reservation_id = NULL, claimed_until = NULL, next_attempt_at = $6,
-           terminal_reason = NULL, last_rejection_code = $7, staged_hold_count = $8
+           claim_owner_id = NULL, reservation_id = NULL, claimed_until = NULL,
+           next_attempt_at = CASE WHEN $9::text IS NULL THEN $6::timestamptz ELSE GREATEST(next_attempt_at, $6::timestamptz) END,
+           terminal_reason = NULL, last_rejection_code = COALESCE($7, $9::text),
+           staged_hold_count = CASE WHEN $9::text IS NULL THEN $8 ELSE staged_hold_count END
        WHERE operation_id = $1 AND status = 'in-flight' AND revision = $2
          AND attempt_id = $3 AND claim_generation = $4 AND source_desired_state_sequence = $5`,
       [
@@ -1204,9 +1218,17 @@ async function settleClaimedMember(
         retryAt,
         reason,
         streak,
+        kept,
       ],
     );
     if (Number(result.rowCount ?? 0) !== 1) throw new OutboundSyncError("stale-fence");
+    // Only sign-in evidence observed after this report may release the hold it records. The stamp is
+    // bound to the revision this settlement left, so any later write (which bumps it) invalidates it.
+    if (reason)
+      await db.query(
+        "UPDATE channel_outbound_operations SET staged_hold_at = $2, staged_hold_revision = revision WHERE operation_id = $1",
+        [operation.operationId, terminalAt],
+      );
     return;
   }
   const outcome =
@@ -1530,13 +1552,13 @@ function membershipMismatch(): never {
 
 function settlementReceiptRunIdentity(settlement: ClaimedReservationRunSettlement | undefined): unknown {
   if (!settlement) return null;
-  const { context: _context, stagedReadback, ...identity } = settlement;
+  const { context: _context, stagedReadback, liveReadback, ...identity } = settlement;
   // Existing null-verdict receipts keep their original identity. A verdict is
   // transient; only its one-way report identity occupies the existing slot.
-  return stagedReadback === null
+  return stagedReadback === null && liveReadback === undefined
     ? identity
     : createHash("sha256")
-        .update(canonicalJson({ ...identity, stagedReadback }))
+        .update(canonicalJson({ ...identity, stagedReadback, ...(liveReadback ? { liveReadback } : {}) }))
         .digest("hex");
 }
 
@@ -1592,16 +1614,24 @@ function assertRunSettlement(value: ClaimedReservationRunSettlement | undefined)
     "verificationSnapshotGeneration",
     "verificationSnapshotId",
   ];
+  // A Live readback is present only on the settlement of an admitted Move to Live.
+  if (Object.hasOwn(value, "liveReadback")) keys.push("liveReadback");
   if (
     Object.keys(value).sort().join(",") !== keys.sort().join(",") ||
     !isText(value.runId) ||
     value.runId.length > 512 ||
     !Number.isSafeInteger(value.expectedRunRevision) ||
     value.expectedRunRevision < 0 ||
-    !["composed", "claimed", "awaiting-verification"].includes(value.fromState) ||
-    !["applied", "validation-rejected", "application-unknown", "superseded", "stale-basis", "abandoned"].includes(
-      value.toState,
-    ) ||
+    !["composed", "claimed", "awaiting-verification", "awaiting-live-verification"].includes(value.fromState) ||
+    ![
+      "applied",
+      "validation-rejected",
+      "application-unknown",
+      "superseded",
+      "stale-basis",
+      "abandoned",
+      "staged-applied",
+    ].includes(value.toState) ||
     (value.verificationSnapshotId !== null && !isText(value.verificationSnapshotId)) ||
     (value.verificationSnapshotGeneration !== null &&
       (!Number.isSafeInteger(value.verificationSnapshotGeneration) || value.verificationSnapshotGeneration < 1)) ||
@@ -1674,7 +1704,7 @@ function assertExpiredBoundRunSettlement(
   if (!Number.isFinite(leaseExpiresAt) || leaseExpiresAt > Date.parse(currentInstant)) {
     throw new OutboundSyncError("stale-fence", "The reservation lease is not expired.");
   }
-  if (run.state === "awaiting-verification") {
+  if (run.state === "awaiting-verification" || run.state === "awaiting-live-verification") {
     if (
       !run.submitMayHaveOccurred ||
       !run.uploadAttemptedAt ||

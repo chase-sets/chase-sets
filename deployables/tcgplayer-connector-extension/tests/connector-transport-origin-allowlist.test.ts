@@ -61,6 +61,166 @@ describe("connector-transport-origin-allowlist", () => {
     await expect(request(read())).rejects.toThrow("connector-transport-origin-refused");
     expect(network).not.toHaveBeenCalled();
   });
+  it("reads only product detail by id, without the seller's session, while the grant holds", async () => {
+    const network = vi.fn(async () => new Response("{}"));
+    vi.stubGlobal("fetch", network);
+    const contains = vi.fn(async () => true);
+    vi.stubGlobal("chrome", { permissions: { contains } });
+    const request = connectorTransport({
+      platformOrigin,
+      hostRegistry: [
+        {
+          origin: portalOrigin,
+          optional: "sku-resolution",
+          endpoint: "product-details",
+          capture: "https://example.invalid/capture",
+        },
+      ],
+      permissionRegistry: ["identity", "storage", "alarms"],
+    });
+    const read = (path = "/v2/product/610001/details") =>
+      new Request(portalOrigin + path, { redirect: "error", credentials: "omit" });
+    await request(read());
+    expect(network).toHaveBeenCalledOnce();
+    network.mockClear();
+    for (const path of [
+      "/v2/product/610001/details?mpfev=1",
+      "/v2/product/0/details",
+      "/v2/product/610001/listings",
+      "/v1/product/610001/listings",
+      "/v1/search/request",
+    ])
+      await expect(request(read(path))).rejects.toThrow("connector-transport-origin-refused");
+    for (const init of [
+      { method: "POST", body: "{}" },
+      { credentials: "include" },
+      { headers: { authorization: "synthetic" } },
+      { redirect: "follow" },
+    ] as const)
+      await expect(request(new Request(read(), init))).rejects.toThrow("connector-transport-origin-refused");
+    contains.mockResolvedValue(false);
+    await expect(request(read())).rejects.toThrow("connector-transport-origin-refused");
+    expect(network).not.toHaveBeenCalled();
+  });
+  it("asks the caller's last check after the browser permission check, directly before fetch", async () => {
+    const network = vi.fn(async () => new Response("{}"));
+    vi.stubGlobal("fetch", network);
+    let checked = false;
+    const contains = vi.fn(async () => {
+      checked = true;
+      return true;
+    });
+    vi.stubGlobal("chrome", { permissions: { contains } });
+    const request = connectorTransport({
+      platformOrigin,
+      hostRegistry: [
+        {
+          origin: portalOrigin,
+          optional: "sku-resolution",
+          endpoint: "product-details",
+          capture: "https://example.invalid/capture",
+        },
+      ],
+      permissionRegistry: ["identity", "storage", "alarms"],
+    });
+    const read = () =>
+      new Request(portalOrigin + "/v2/product/610001/details", { redirect: "error", credentials: "omit" });
+    // A deadline that passes while the permission check is awaited refuses the request.
+    const beforeSend = vi.fn(() => !checked);
+    await expect(request(read(), { beforeSend })).rejects.toThrow("connector-transport-request-expired");
+    expect(beforeSend).toHaveBeenCalledOnce();
+    expect(network).not.toHaveBeenCalled();
+    // An asynchronous refusal is awaited, not taken for a truthy promise.
+    await expect(request(read(), { beforeSend: async () => false })).rejects.toThrow(
+      "connector-transport-request-expired",
+    );
+    expect(network).not.toHaveBeenCalled();
+    await request(read(), { beforeSend: () => true });
+    expect(network).toHaveBeenCalledOnce();
+  });
+  it("reads market prices only through their registered endpoints, without the TCGplayer session", async () => {
+    const network = vi.fn(async () => new Response("{}"));
+    vi.stubGlobal("fetch", network);
+    vi.stubGlobal("chrome", { permissions: { contains: vi.fn(async () => true) } });
+    const sales = "https://sales.example";
+    const shared = "https://shared.example";
+    const capture = "https://example.invalid/capture";
+    const request = connectorTransport({
+      platformOrigin,
+      hostRegistry: [
+        { origin: sales, optional: "market-evidence", endpoint: "latest-sales", capture },
+        // One origin serving two purposes answers each purpose's own endpoint.
+        { origin: shared, optional: "order-history", endpoint: "seller", capture },
+        { origin: shared, optional: "market-evidence", endpoint: "listings", capture },
+      ],
+      permissionRegistry: ["identity", "storage", "alarms"],
+    });
+    const post = (url: string, init: RequestInit = {}) =>
+      new Request(url, {
+        method: "POST",
+        redirect: "error",
+        credentials: "omit",
+        headers: { "content-type": "application/json" },
+        body: "{}",
+        ...init,
+      });
+    await request(post(sales + "/v2/product/101/latestsales"));
+    await request(post(shared + "/v1/product/101/listings"));
+    await request(
+      new Request(shared + "/account/auth-detail?api-version=1.0", { redirect: "error", credentials: "include" }),
+    );
+    expect(network).toHaveBeenCalledTimes(3);
+    network.mockClear();
+    for (const refused of [
+      post(sales + "/v2/product/101/latestsales", { credentials: "include" }),
+      post(sales + "/v2/product/101/latestsales?mpfev=1"),
+      post(sales + "/v2/product/0/latestsales"),
+      post(sales + "/v2/product/101/details"),
+      post(sales + "/v1/product/101/listings"),
+      post(sales + "/v2/product/101/latestsales", { headers: { "content-type": "text/plain" } }),
+      new Request(sales + "/v2/product/101/latestsales", { redirect: "error", credentials: "omit" }),
+      post(shared + "/v1/product/101/listings", { credentials: "include" }),
+      post(shared + "/v2/product/101/latestsales"),
+      new Request(shared + "/account/auth-detail?api-version=1.0", { redirect: "error", credentials: "omit" }),
+    ])
+      await expect(request(refused)).rejects.toThrow("connector-transport-origin-refused");
+    expect(network).not.toHaveBeenCalled();
+  });
+  it("serves card details and market listings from the one product host, each through its own endpoint", async () => {
+    const network = vi.fn(async () => new Response("{}"));
+    vi.stubGlobal("fetch", network);
+    vi.stubGlobal("chrome", { permissions: { contains: vi.fn(async () => true) } });
+    const capture = "https://example.invalid/capture";
+    const request = connectorTransport({
+      platformOrigin,
+      hostRegistry: [
+        { origin: portalOrigin, optional: "sku-resolution", endpoint: "product-details", capture },
+        { origin: portalOrigin, optional: "market-evidence", endpoint: "listings", capture },
+      ],
+      permissionRegistry: ["identity", "storage", "alarms"],
+    });
+    const listings = (init: RequestInit = {}) =>
+      new Request(portalOrigin + "/v1/product/101/listings", {
+        method: "POST",
+        redirect: "error",
+        credentials: "omit",
+        headers: { "content-type": "application/json" },
+        body: "{}",
+        ...init,
+      });
+    await request(new Request(portalOrigin + "/v2/product/101/details", { redirect: "error", credentials: "omit" }));
+    await request(listings());
+    expect(network).toHaveBeenCalledTimes(2);
+    network.mockClear();
+    for (const refused of [
+      new Request(portalOrigin + "/v2/product/101/details", { redirect: "error", credentials: "include" }),
+      new Request(portalOrigin + "/v2/product/101/details", { method: "POST", redirect: "error", credentials: "omit" }),
+      listings({ method: "GET", body: null }),
+      listings({ credentials: "include" }),
+    ])
+      await expect(request(refused)).rejects.toThrow("connector-transport-origin-refused");
+    expect(network).not.toHaveBeenCalled();
+  });
   it("uses exactly the manifest origins and refuses before fetch, including redirects", async () => {
     const network = vi.fn(async () => new Response("{}"));
     vi.stubGlobal("fetch", network);

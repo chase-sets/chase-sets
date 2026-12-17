@@ -145,6 +145,7 @@ describe("Discovery suggestion packaged parity scope", () => {
   it.each([
     "Dockerfile",
     "Dockerfile.corten-marketplace",
+    "Dockerfile.corten-app",
     search + "api/route.ts",
     search + "read-model/queries.db.test.ts",
     search + "read-model/suggestion-backend/examples/native_suggestion_parity.rs",

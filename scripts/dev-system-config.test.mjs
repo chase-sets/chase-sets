@@ -12,9 +12,7 @@ import {
   browserE2ePlatformAdminEnv,
   browserE2ePlatformWorkerCiCommand,
   browserE2ePlatformWorkerEnv,
-  browserE2eProductionBuilds,
   browserE2eProductionIngressEnv,
-  browserE2eProductionTarget,
   browserE2eRateLimitEnv,
   browserE2eReadConsistencyEnv,
   buildPlatformBootstrapEnvironment,
@@ -28,8 +26,13 @@ import {
   cortenAdminBinaryPath,
   cortenPublicBinaryPath,
   cortenMarketplaceBinaryPath,
+  devDiscoveryHostWorkerEnv,
+  discoveryHostBinaryPath,
   isBrowserE2eTarget,
+  readSandboxPostgresCa,
   resolveBrowserE2eSystemTarget,
+  resolveDevDiscoveryHost,
+  typescriptDevDiscoveryHostWorkerEnv,
 } from "./dev-system-config.mjs";
 
 const temporaryDirectories = [];
@@ -43,10 +46,8 @@ function expectMarketplaceCliBinding(source) {
   expect(source).toContain("createMarketplaceDevProcessDefinition,");
   expect(source).toContain("createMarketplaceDevProcessDefinition(sandbox, sandboxEnv),");
   expect(source).toContain('[browserE2eCortenMarketplaceTarget]: ["platform-api", "platform-worker", "marketplace"]');
-  expect(source).toContain('"browser-e2e": ["platform-api", "platform-worker", "admin-web"]');
-  expect(source).toContain(
-    'all: processes.filter(({ name }) => !["marketplace", "public-web"].includes(name)).map(({ name }) => name)',
-  );
+  expect(source).toContain('[browserE2eCortenAdminTarget]: ["platform-api", "platform-worker", "admin-web"]');
+  expect(source).toContain('all: ["platform-api", "platform-worker"]');
   expect(source).toContain("applyDevTargetEnvOverrides(targetName, resolveProcessesForTarget(targetName))");
   expect(source).toContain("env: buildPlatformChildEnvironment(process.env, definition.env)");
 }
@@ -71,7 +72,7 @@ describe("marketplace dev sandbox origin", () => {
         CHASE_SETS_SANDBOX_ID: "synthetic-marketplace-test",
         CHASE_SETS_INTERNAL_API_ORIGIN: "https://synthetic-inherited-api.invalid",
       });
-      const [resolved] = applyDevTargetEnvOverrides("browser-e2e", [definition], { ci });
+      const [resolved] = applyDevTargetEnvOverrides(browserE2eCortenAdminTarget, [definition], { ci });
       expect(resolved).toBe(definition);
       expect(resolved).not.toHaveProperty("workspace");
       const environment = buildPlatformChildEnvironment(
@@ -135,7 +136,7 @@ describe("dev system target env overrides", () => {
 
     expect(applyDevTargetEnvOverrides("public-web", processes, { ci: true })).toBe(processes);
 
-    const browserE2eProcesses = applyDevTargetEnvOverrides("browser-e2e", processes, { ci: true });
+    const browserE2eProcesses = applyDevTargetEnvOverrides(browserE2eCortenAdminTarget, processes, { ci: true });
     expect(browserE2eProcesses).not.toBe(processes);
     expect(browserE2eProcesses[0]).toMatchObject({
       name: "platform-api",
@@ -162,7 +163,7 @@ describe("dev system target env overrides", () => {
   it("starts the CI worker through its declared non-watch script", () => {
     const definition = { name: "platform-worker", workspace: "@chase-sets/app-platform-worker", env: {} };
     for (const platform of ["win32", "linux", "darwin"]) {
-      const [selected] = applyDevTargetEnvOverrides("browser-e2e", [definition], {
+      const [selected] = applyDevTargetEnvOverrides(browserE2eCortenAdminTarget, [definition], {
         ci: true,
         platform,
         environment: {},
@@ -178,13 +179,13 @@ describe("dev system target env overrides", () => {
   it("keeps the watch-based worker loop for local browser development", () => {
     const worker = { name: "platform-worker", env: { PORT: "6183" } };
 
-    expect(applyDevTargetEnvOverrides("browser-e2e", [worker], { ci: false })[0]).toEqual({
+    expect(applyDevTargetEnvOverrides(browserE2eCortenAdminTarget, [worker], { ci: false })[0]).toEqual({
       ...worker,
       env: { ...worker.env, ...browserE2ePlatformWorkerEnv },
     });
   });
 
-  it.each(["browser-e2e", browserE2eProductionTarget])(
+  it.each([browserE2eCortenAdminTarget, browserE2eCortenMarketplaceTarget])(
     "gives only the %s worker a fresh contained structured-log mirror",
     (targetName) => {
       const attemptDirectory = createFreshAttemptDirectory();
@@ -221,7 +222,9 @@ describe("dev system target env overrides", () => {
     };
 
     expect(applyDevTargetEnvOverrides("public-web", [worker], { environment: evidenceEnvironment })).toEqual([worker]);
-    expect(applyDevTargetEnvOverrides("browser-e2e", [worker], { ci: false, environment: {} })[0].env).toEqual({
+    expect(
+      applyDevTargetEnvOverrides(browserE2eCortenAdminTarget, [worker], { ci: false, environment: {} })[0].env,
+    ).toEqual({
       PORT: "6183",
       ...browserE2ePlatformWorkerEnv,
     });
@@ -232,7 +235,7 @@ describe("dev system target env overrides", () => {
     const unresolvedLifecyclePath = `${attemptDirectory}${path.sep}nested${path.sep}..${path.sep}lifecycle.json`;
 
     expect(() =>
-      applyDevTargetEnvOverrides("browser-e2e", [{ name: "platform-worker", env: {} }], {
+      applyDevTargetEnvOverrides(browserE2eCortenAdminTarget, [{ name: "platform-worker", env: {} }], {
         environment: { [browserE2eLifecyclePathEnv]: unresolvedLifecyclePath },
       }),
     ).toThrow(`${browserE2eLifecyclePathEnv} must be an absolute resolved path.`);
@@ -244,21 +247,23 @@ describe("dev system target env overrides", () => {
     const outsideLogPath = path.join(path.dirname(attemptDirectory), "outside-platform-worker.jsonl");
 
     expect(() =>
-      applyDevTargetEnvOverrides("browser-e2e", [{ name: "platform-worker", env: { LOG_FILE_PATH: outsideLogPath } }], {
-        environment: { [browserE2eLifecyclePathEnv]: lifecyclePath },
-      }),
+      applyDevTargetEnvOverrides(
+        browserE2eCortenAdminTarget,
+        [{ name: "platform-worker", env: { LOG_FILE_PATH: outsideLogPath } }],
+        {
+          environment: { [browserE2eLifecyclePathEnv]: lifecyclePath },
+        },
+      ),
     ).toThrow("platform-worker.jsonl must resolve inside the lifecycle evidence directory.");
   });
 
-  it("resolves an explicit production system without changing the development default", () => {
-    expect(resolveBrowserE2eSystemTarget({})).toBe("browser-e2e");
-    expect(resolveBrowserE2eSystemTarget({ CHASE_SETS_BROWSER_E2E_SYSTEM: "development" })).toBe("browser-e2e");
-    expect(resolveBrowserE2eSystemTarget({ CHASE_SETS_BROWSER_E2E_SYSTEM: "production" })).toBe(
-      browserE2eProductionTarget,
-    );
-    expect(() => resolveBrowserE2eSystemTarget({ CHASE_SETS_BROWSER_E2E_SYSTEM: "preview" })).toThrow(
-      /must be "development", "production", "corten-marketplace", "corten-admin" or "corten-public"/,
-    );
+  it("defaults to the Corten admin system and refuses the retired TypeScript admin systems", () => {
+    expect(resolveBrowserE2eSystemTarget({})).toBe(browserE2eCortenAdminTarget);
+    for (const mode of ["development", "production", "preview"]) {
+      expect(() => resolveBrowserE2eSystemTarget({ CHASE_SETS_BROWSER_E2E_SYSTEM: mode })).toThrow(
+        /must be "corten-marketplace", "corten-admin" or "corten-public"/,
+      );
+    }
   });
 
   it("serves admin from the Corten pilot's admin binary behind an ingress on the admin port, with the API's internal capability", () => {
@@ -493,71 +498,25 @@ describe("dev system target env overrides", () => {
       /deployables[\\/]corten-pilot[\\/]target[\\/]debug[\\/]corten-pilot-marketplace$/,
     );
     expect(cortenMarketplaceBinaryPath({ CORTEN_MARKETPLACE_BINARY: "/opt/pilot" }, "linux")).toBe("/opt/pilot");
-    // Any other target leaves the definition as it is, and the API keeps its own default capability.
-    const [devApi, devMarketplace] = applyDevTargetEnvOverrides("browser-e2e", processes, { ci: true });
+    // Any other browser target leaves the marketplace as it is, and outside the browser targets the API keeps
+    // its own default capability.
+    const [, adminTargetMarketplace] = applyDevTargetEnvOverrides(browserE2eCortenAdminTarget, processes, { ci: true });
+    expect(adminTargetMarketplace).toBe(processes[1]);
+    const [devApi] = applyDevTargetEnvOverrides("platform-api", processes, { ci: true });
     expect(devApi.env).not.toHaveProperty("PLATFORM_INTERNAL_AUTH_SECRET");
-    expect(devMarketplace).toBe(processes[1]);
-  });
-
-  it("starts every production browser e2e component without a watch wrapper", () => {
-    const processes = [
-      { name: "platform-api", env: { PORT: "6182" }, port: 6182 },
-      { name: "platform-worker", env: { PORT: "6183" }, port: 6183 },
-      {
-        name: "admin-web",
-        env: { PORT: "6174", PLATFORM_API_URL: "http://localhost:6182" },
-        port: 6174,
-      },
-    ];
-
-    const productionProcesses = applyDevTargetEnvOverrides(browserE2eProductionTarget, processes, {
-      ci: true,
-      platform: "linux",
-    });
-    const windowsProcesses = applyDevTargetEnvOverrides(browserE2eProductionTarget, processes, {
-      ci: true,
-      platform: "win32",
-    });
-    const workspaces = ["@chase-sets/app-platform-api", "@chase-sets/app-platform-worker", "@chase-sets/app-admin-web"];
-
-    productionProcesses.forEach((processDefinition, index) => {
-      expect(processDefinition).toMatchObject({
-        command: "pnpm",
-        args: ["--filter", workspaces[index], "run", "start"],
-      });
-      expect(processDefinition).not.toHaveProperty("script");
-      expect(processDefinition.env).not.toHaveProperty("NODE_ENV");
-      expect(processDefinition.args.join(" ")).not.toContain("watch");
-    });
-    for (const processDefinition of windowsProcesses) {
-      expect(processDefinition).toMatchObject({ command: undefined, args: undefined, script: "start" });
-      expect(processDefinition.env).not.toHaveProperty("NODE_ENV");
-    }
-    expect(productionProcesses[0].env).toMatchObject(browserE2eProductionIngressEnv);
-    expect(productionProcesses[0]).not.toHaveProperty("publicPort");
-    expect(productionProcesses[1]).not.toHaveProperty("publicPort");
-    expect(productionProcesses[2]).toMatchObject({
-      port: 6178,
-      publicPort: 6174,
-      env: {
-        ...browserE2eProductionIngressEnv,
-        CHASE_SETS_INTERNAL_API_ORIGIN: "http://localhost:6182",
-        PORT: "6178",
-      },
-    });
-    expect(productionProcesses).toHaveLength(3);
-    expect(browserE2eProductionBuilds).toEqual([{ name: "admin-web", workspace: "@chase-sets/app-admin-web" }]);
   });
 
   it("recognizes the browser e2e boot targets", () => {
-    expect(isBrowserE2eTarget("browser-e2e")).toBe(true);
-    expect(isBrowserE2eTarget(browserE2eProductionTarget)).toBe(true);
     expect(isBrowserE2eTarget(browserE2eCortenMarketplaceTarget)).toBe(true);
     expect(isBrowserE2eTarget(browserE2eCortenAdminTarget)).toBe(true);
+    expect(isBrowserE2eTarget(browserE2eCortenPublicTarget)).toBe(true);
+    // The TypeScript admin targets retired with admin-web.
+    expect(isBrowserE2eTarget("browser-e2e")).toBe(false);
+    expect(isBrowserE2eTarget("browser-e2e-production")).toBe(false);
     expect(isBrowserE2eTarget("public-web")).toBe(false);
   });
 
-  it.each(["browser-e2e", browserE2eProductionTarget])(
+  it.each([browserE2eCortenAdminTarget, browserE2eCortenMarketplaceTarget, browserE2eCortenPublicTarget])(
     "acquires the script-battery slot for the %s dev target",
     (targetName) => {
       const acquisitions = [];
@@ -633,12 +592,12 @@ describe("dev system target env overrides", () => {
     ]);
   });
 
-  it("fails before boot when a production web lacks its deployed internal API origin", () => {
+  it("fails before boot when the Corten admin lacks its internal API origin", () => {
     expect(() =>
-      applyDevTargetEnvOverrides(browserE2eProductionTarget, [
+      applyDevTargetEnvOverrides(browserE2eCortenAdminTarget, [
         { name: "admin-web", env: { PORT: "6174" }, port: 6174 },
       ]),
-    ).toThrow(/admin-web requires PLATFORM_API_URL/);
+    ).toThrow(/admin-web requires PLATFORM_API_URL for the Corten admin/);
   });
 
   it("scrubs ambient database selectors and every Space credential from platform children", () => {
@@ -759,5 +718,149 @@ describe("dev system target env overrides", () => {
     expect(childEnvironment).not.toHaveProperty("PGHOSTADDR");
     expect(childEnvironment).not.toHaveProperty("RELEASE_EVIDENCE_SPACES_ACCESS_ID");
     expect(childEnvironment).not.toHaveProperty("RELEASE_EVIDENCE_SPACES_SECRET_KEY");
+  });
+});
+
+describe("native Discovery host in a development stack", () => {
+  const ca = path.resolve("/synthetic/artifacts/dev-postgres/ca.crt");
+  const binary = path.resolve("/synthetic/discovery-projections");
+  const sandbox = {
+    contextDatabaseUrls: {
+      catalog: "postgresql://cs_x_catalog:cs_x_catalog@localhost:6400/cs_x_catalog",
+      discovery: "postgresql://cs_x_discovery:cs_x_discovery@localhost:6400/cs_x_discovery",
+    },
+    controlDatabaseUrl: "postgresql://cs_x_control:cs_x_control@localhost:6400/cs_x_control",
+  };
+
+  it("runs the native host unless the TypeScript projections are asked for, on every platform", () => {
+    expect(resolveDevDiscoveryHost({}, "linux")).toEqual({ binary: discoveryHostBinaryPath({}, "linux") });
+    expect(resolveDevDiscoveryHost({ CHASE_SETS_DEV_DISCOVERY_HOST: " " }, "win32")).toEqual({
+      binary: discoveryHostBinaryPath({}, "win32"),
+    });
+    expect(resolveDevDiscoveryHost({ CHASE_SETS_DEV_DISCOVERY_HOST: "typescript" }, "linux")).toBeUndefined();
+    expect(resolveDevDiscoveryHost({ CHASE_SETS_DEV_DISCOVERY_HOST: "typescript" }, "win32")).toBeUndefined();
+    expect(resolveDevDiscoveryHost({ CHASE_SETS_DEV_DISCOVERY_HOST: "native" }, "linux")).toEqual({
+      binary: discoveryHostBinaryPath({}, "linux"),
+    });
+    expect(path.isAbsolute(discoveryHostBinaryPath({}))).toBe(true);
+    expect(discoveryHostBinaryPath({ WORKER_DISCOVERY_HOST_BINARY: binary })).toBe(binary);
+    // Windows runs the same host on named pipes; Cargo names its build with .exe there.
+    const windows = resolveDevDiscoveryHost({ CHASE_SETS_DEV_DISCOVERY_HOST: "native" }, "win32");
+    expect(path.basename(windows.binary)).toBe("discovery-projections.exe");
+    expect(path.basename(discoveryHostBinaryPath({}, "linux"))).toBe("discovery-projections");
+    expect(
+      resolveDevDiscoveryHost(
+        { CHASE_SETS_DEV_DISCOVERY_HOST: "native", WORKER_DISCOVERY_HOST_BINARY: binary },
+        "win32",
+      ),
+    ).toEqual({ binary });
+    expect(() => resolveDevDiscoveryHost({ CHASE_SETS_DEV_DISCOVERY_HOST: "on" }, "linux")).toThrow(
+      "typescript or native",
+    );
+  });
+
+  it("binds the worker's host to each owner over verified TLS with the sandbox CA", () => {
+    const env = devDiscoveryHostWorkerEnv({ binary, ca, sandbox });
+    expect(env).toMatchObject({
+      WORKER_DISCOVERY_CATEGORY_HOST: "native",
+      WORKER_DISCOVERY_SEARCH_HOST: "native",
+      WORKER_DISCOVERY_HOST_BINARY: binary,
+      CHASE_SETS_DEV_POSTGRES_CA: ca,
+    });
+    for (const [name, database] of [
+      ["BOOTSTRAP_DATABASE_URL_CATALOG", "cs_x_catalog"],
+      ["BOOTSTRAP_DATABASE_URL_DISCOVERY", "cs_x_discovery"],
+      ["BOOTSTRAP_PLATFORM_CONTROL_DATABASE_URL", "cs_x_control"],
+    ]) {
+      const url = new URL(env[name]);
+      expect([url.hostname, url.username, url.pathname]).toEqual(["localhost", database, `/${database}`]);
+      expect([...url.searchParams]).toEqual([
+        ["sslmode", "verify-full"],
+        ["sslrootcert", ca],
+        ["uselibpqcompat", "true"],
+      ]);
+    }
+    expect(() =>
+      devDiscoveryHostWorkerEnv({
+        binary,
+        ca,
+        sandbox: { ...sandbox, controlDatabaseUrl: sandbox.controlDatabaseUrl.replace("localhost", "127.0.0.1") },
+      }),
+    ).toThrow("plain localhost");
+    expect(() =>
+      devDiscoveryHostWorkerEnv({
+        binary,
+        ca,
+        sandbox: { ...sandbox, controlDatabaseUrl: `${sandbox.controlDatabaseUrl}?sslmode=disable` },
+      }),
+    ).toThrow("plain localhost");
+    expect(() => devDiscoveryHostWorkerEnv({ binary: "discovery-projections", ca, sandbox })).toThrow("absolute");
+    expect(() => devDiscoveryHostWorkerEnv({ binary, ca: "ca.crt", sandbox })).toThrow("absolute");
+  });
+
+  it("passes the host's explicit bindings and CA to the worker, never ambient ones", () => {
+    const explicit = devDiscoveryHostWorkerEnv({ binary, ca, sandbox });
+    const environment = buildPlatformChildEnvironment(
+      {
+        PATH: "local-path",
+        CHASE_SETS_DEV_POSTGRES_CA: "/ambient/ca.crt",
+        BOOTSTRAP_DATABASE_URL_CATALOG: "postgresql://ambient:ambient@db.invalid/catalog",
+      },
+      explicit,
+    );
+    expect(environment).toEqual({ PATH: "local-path", ...explicit });
+    expect(buildPlatformChildEnvironment({ CHASE_SETS_DEV_POSTGRES_CA: ca }, {})).toEqual({});
+    expect(buildPlatformChildEnvironment({}, { CHASE_SETS_DEV_POSTGRES_CA: "relative/ca.crt" })).toEqual({});
+    expect(buildPlatformChildEnvironment({}, { CHASE_SETS_DEV_POSTGRES_CA: path.resolve("/etc/other.pem") })).toEqual(
+      {},
+    );
+    expect(() =>
+      buildPlatformChildEnvironment(
+        {},
+        { BOOTSTRAP_DATABASE_URL_CATALOG: "postgresql://cs_x_catalog:x@db.invalid/cs_x_catalog" },
+      ),
+    ).toThrow("must be a local sandbox PostgreSQL URL");
+  });
+
+  it("keeps a TypeScript-mode worker off any host settings the developer's shell carries", () => {
+    const environment = buildPlatformChildEnvironment(
+      {
+        PATH: "local-path",
+        WORKER_DISCOVERY_CATEGORY_HOST: "native",
+        WORKER_DISCOVERY_SEARCH_HOST: "native",
+        WORKER_DISCOVERY_HOST_BINARY: binary,
+      },
+      typescriptDevDiscoveryHostWorkerEnv,
+    );
+    expect(environment).toEqual({
+      PATH: "local-path",
+      WORKER_DISCOVERY_CATEGORY_HOST: "off",
+      WORKER_DISCOVERY_SEARCH_HOST: "off",
+      WORKER_DISCOVERY_HOST_BINARY: "",
+    });
+  });
+
+  it("reads exactly one PEM certificate from the owned sandbox Postgres", () => {
+    const pem = "-----BEGIN CERTIFICATE-----\nTUlJQg==\n-----END CERTIFICATE-----\n";
+    const calls = [];
+    const read = (stdout, status = 0) =>
+      readSandboxPostgresCa({
+        invocation: { command: "docker", args: ["compose", "-p", "owned"] },
+        env: { PATH: "local-path", DATABASE_URL: "synthetic-database-url" },
+        execute: (command, args, options) => {
+          calls.push({ command, args, env: options.env });
+          return { status, stdout };
+        },
+      });
+    expect(read(pem)).toBe(pem);
+    expect(calls[0]).toEqual({
+      command: "docker",
+      args: ["compose", "-p", "owned", "exec", "-T", "postgres", "cat", "/var/lib/postgresql/tls/ca.crt"],
+      env: { PATH: "local-path" },
+    });
+    expect(read(pem.replaceAll("\n", "\r\n"))).toBe(pem);
+    expect(() => read("", 1)).toThrow("Unable to read the sandbox Postgres CA");
+    expect(() => read("-----BEGIN PRIVATE KEY-----\nTUlJQg==\n-----END PRIVATE KEY-----\n")).toThrow("single PEM");
+    expect(() => read(`${pem}${pem}`)).toThrow("single PEM");
   });
 });

@@ -3,7 +3,7 @@ import { IDBObjectStore } from "fake-indexeddb";
 import { createConnectorOperationCoordinator } from "../domain/operation-coordinator";
 import type { ConnectorExecutor, OperationUnit } from "../domain/operation-protocol";
 import { mutatedStagedImport } from "./coordinator-mutation-support";
-import { floorFixture, validationRejectedResult } from "./staged-import-floor-test-support";
+import { floorFixture, hop, stagedOrigin, validationRejectedResult } from "./staged-import-floor-test-support";
 
 // File-serial: every row runs the real coordinate() and journal; run this file whole, never focused.
 const rows = ["acked", "reported", "outcome-unknown", "intent", "dispatched", "prepared"] as const;
@@ -20,7 +20,6 @@ const reconcileUnrouted = [
   "return undefined;",
 ] as const;
 const reconcileUnreleasable = ["assertStagedImportTimingTransition(reservation.stagedImport, released);", ""] as const;
-const hop = () => new Request("https://synthetic-provider.invalid/hop", { redirect: "error" });
 
 async function fixture(durations = [1000, 1000]) {
   const f = await floorFixture(durations, (["read", "mutation"] as const).slice(0, durations.length));
@@ -28,12 +27,13 @@ async function fixture(durations = [1000, 1000]) {
   const failures = { report: false, overrun: false };
   const request = f.ports.request;
   f.ports.request = async (req) => {
-    if (req.url.endsWith("/report")) {
+    // A run bind shares the report route but is not a report.
+    if (req.url.endsWith("/report") && !Object.hasOwn(await req.clone().json(), "stagedRun")) {
       reports.push(await req.clone().text());
       if (failures.report) return new Response(null, { status: 500 });
     }
     const response = await request(req);
-    if (failures.overrun && new URL(req.url).origin === "https://synthetic-provider.invalid") f.advance(1);
+    if (failures.overrun && new URL(req.url).origin === stagedOrigin) f.advance(1);
     return response;
   };
   const claim = (id: string) => ({
@@ -79,6 +79,7 @@ async function at(row: Row) {
     withExecutor(f, {
       dispatchOnce: async (_unit, _signal, _pull, stagedImport) => {
         await stagedImport!.send("synthetic-hop-0", hop());
+        await stagedImport!.bind({ batchDigest: "d".repeat(64), csvHeader: [], members: [] });
         await stagedImport!.send("synthetic-hop-1", hop());
         throw new Error("synthetic-loss-after-mutation");
       },

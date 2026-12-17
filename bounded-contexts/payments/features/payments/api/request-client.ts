@@ -18,6 +18,7 @@ export { normalizeRequestedBalanceCreditAmount } from "./balance-credit-request"
 import { createPaymentsApiClient } from "../../../client";
 
 export type PaymentsRequestApiClientOptions = Readonly<{
+  fetch?: typeof globalThis.fetch;
   headers?: HeadersInit;
   afterWriteSource?: unknown;
   nowMs?: number;
@@ -101,7 +102,7 @@ export function createPaymentsRequestApiHeaders(
 export function createPaymentsRequestApiClient(request: Request, options: PaymentsRequestApiClientOptions = {}) {
   return createPaymentsApiClient({
     baseUrl: resolveRequestApiBaseUrl(request, "/api/marketplace"),
-    fetch: createForwardedAuthFetch(request, globalThis.fetch, { readTargetContextName: "payments" }),
+    fetch: createForwardedAuthFetch(request, options.fetch ?? globalThis.fetch, { readTargetContextName: "payments" }),
     headers: createPaymentsRequestApiHeaders(options),
   });
 }

@@ -133,6 +133,7 @@ const referenceTypes: readonly ReferenceTypeDef[] = [
       "mtgjson-set-code",
       "scryfall-set-code",
       "scrydex-set-id",
+      "scrydex-one-piece-set-id",
       "chapter-number",
       "set-kind",
       "lorcanajson-set-code",
@@ -359,6 +360,8 @@ const referenceRecords: readonly ReferenceRecordDef[] = [
     "printed-card-count": 121,
     "release-date": "2022-12-02",
     "scrydex-set-id": "op-01",
+    // The Scrydex One Piece hierarchy finds an existing set by this provider attribute.
+    "scrydex-one-piece-set-id": "op-01",
     "tcgplayer-set-name": "Romance Dawn",
   }),
   lorcanaSet("the-first-chapter", "The First Chapter", setIds.lorcanaTheFirstChapter, {
@@ -378,6 +381,9 @@ const referenceRecords: readonly ReferenceRecordDef[] = [
     "set-kind": "promo-special",
     "printed-card-count": 9,
     "release-date": "2024-08-09",
+    // LorcanaJSON lists the D23 cards as promo grouping D23 and names it D23.
+    "lorcanajson-set-code": "D23",
+    "lorcanajson-set-name": "D23",
     "lorcast-set-code": "D23",
     "lorcast-set-name": "D23 Collection",
     "tcgplayer-set-name": "D23 Promos",
@@ -386,6 +392,20 @@ const referenceRecords: readonly ReferenceRecordDef[] = [
 
 /** The seeded Pokemon expansion records that provider promotion must reuse rather than duplicate. */
 export const pokemonExpansionReferenceRecordSeeds = referenceRecords.filter((def) => def.typeKey === "expansion");
+
+/** The seeded Disney Lorcana product line and sets that provider promotion must reuse rather than duplicate. */
+export const lorcanaReferenceRecordSeeds = referenceRecords.filter(
+  (def) =>
+    def.referenceRecordId === lorcanaProductLineId ||
+    (def.relationships ?? []).some((relationship) => relationship.referenceId === lorcanaProductLineId),
+);
+
+/** The seeded One Piece product line and sets that provider promotion must reuse rather than duplicate. */
+export const onePieceReferenceRecordSeeds = referenceRecords.filter(
+  (def) =>
+    def.referenceRecordId === onePieceProductLineId ||
+    (def.relationships ?? []).some((relationship) => relationship.referenceId === onePieceProductLineId),
+);
 
 /**
  * Provider-provisioned records that duplicate a seeded record. While

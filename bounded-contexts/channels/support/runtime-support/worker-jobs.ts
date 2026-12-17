@@ -191,9 +191,18 @@ export function createChannelsReconciliationRunners(
       );
       return results.length;
     }),
-    createScheduledJobRunner("channels-tcgplayer-orders", 60_000, input.controlPlane, async () =>
-      input.services.tcgplayerOrders.interpretDueConnections(),
-    ),
+    // TCGplayer connection housekeeping. Seller market evidence withdrawals queued by disconnects
+    // are published here, apart from the disconnect transaction. A failure in one half still lets
+    // the other run, then fails the pass so the runner reports it.
+    createScheduledJobRunner("channels-tcgplayer-orders", 60_000, input.controlPlane, async () => {
+      const withdrawals = await input.services.connectorFeed.publishSellerMarketEvidenceWithdrawals().then(
+        (published) => ({ kind: "published" as const, published }),
+        (error: unknown) => ({ kind: "failed" as const, error }),
+      );
+      const interpreted = await input.services.tcgplayerOrders.interpretDueConnections();
+      if (withdrawals.kind === "failed") throw withdrawals.error;
+      return interpreted + withdrawals.published;
+    }),
     createScheduledJobRunner("channels-live-export-snapshots", 60_000, input.controlPlane, async () =>
       input.services.liveExportSnapshots.consumeDueConnections(),
     ),

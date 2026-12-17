@@ -229,6 +229,39 @@ order line facts. Channels interprets it through Inventory's external sale
 recorder; it is not an Order or a stock authority. Pull membership and transport
 revisions do not change its immutable per-product-and-SKU sale identity.
 
+## Seller Market Evidence
+
+**Seller Market Evidence** is TCGplayer market prices one seller's paired
+Connector read for that seller's own pricing. Channels issues each request to
+one connection, pairing and grant, naming the products, the endpoint policy and
+the currency, and admits one answer to it under that grant before it expires.
+The Connector removes the seller's own listings before numbering the other
+sellers, so the admitted fact carries no seller identity. A token refresh keeps
+the grant, so outstanding requests stay answerable; a replaced or revoked grant
+cannot answer them. The connection's **TCGplayer Seller Binding** is shared with
+the order history import: whichever reports first binds the connection to one
+connection-salted seller digest, and either path refuses another signed-in
+seller, recording the mismatch for the seller's status view; the binding is the
+only stored copy of that digest. Channels publishes
+`channels.seller-market-evidence.admitted` under a random per-connection
+**Seller Market Evidence Subject**, never the account, connection or user, and
+Pricing resolves the subject through Channels and keeps the rows out of every
+shared estimate. Disconnect deletes the requests, subject and binding and
+queues the subject alone; a later worker pass publishes
+`channels.seller-market-evidence.withdrawn` for queued subjects in its own
+transaction. Account closure is terminal: it deletes them all and the account
+is never issued, admitted, bound or imported again. One lock row per account
+serializes issuance, binding, history settlement, disconnect and closure.
+
+Requests are issued from the Connector's idle claim, never on a seller click.
+Once the seller grants TCGplayer read access (one browser prompt shared with
+order history), each claim may receive one request for up to three in-stock
+items linked to a TCGplayer product and SKU, least recently requested first,
+at most one every fifteen minutes and never while an earlier request is still
+answerable. The Connector reads the signed-in seller from TCGplayer, stops if
+it is not the bound seller, then reads recent sales and the cheapest live asks
+without the TCGplayer session; price history is never requested.
+
 ## External Order Reference
 
 An **External Order Reference** identifies a provider order within one immutable
@@ -315,6 +348,20 @@ A **Channel Provider Descriptor** declares one provider's identity, setup requir
 ## Channel Sync Run
 
 A **Channel Sync Run** is the execution record for one Channel Sync attempt.
+
+## Connector-Readback Run
+
+A **Connector-Readback Run** is a Channel Sync Run composed by the seller's
+paired extension from its own prior Staged read instead of a Snapshot Basis. The
+extension binds it on the server, through the connector report route, after the
+prior read and before its first provider write. The server rebuilds the run from
+its own claimed operations and the seller's current links, recomputes the batch
+digest, and records the upload attempt at binding, so a lost response settles
+from `awaiting-verification`. The run id is deterministic from the batch digest;
+an identical replay returns the same run and any other binding for the
+reservation is refused. It settles only as itself and only as an unknown Staged
+outcome: a Staged observation is never a publication result, and it never feeds
+the applied membership that snapshot reconciliation reads.
 
 ## Channel Sync Error
 
@@ -473,13 +520,6 @@ grant. Connection writers commit CLOSING before waiting for every registered
 consumer's CLOSED-THROUGH receipt, then install the next epoch with the change.
 Pre-enrollment connections are OPEN at creation epoch zero. A disconnected
 identity never reopens; reconnect uses a new connection identity.
-
-## `ebay-listing-check`
-
-An **eBay Listing Check** is one seller-requested background comparison for a
-connection. Finishing it prompts publication reconciliation even when the scan
-has not changed. A rejected confirmation restores the last complete scan's
-rules; an incomplete scan keeps publication paused.
 
 ## `ebay-listing-scan`
 

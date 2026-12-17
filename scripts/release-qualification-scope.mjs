@@ -105,7 +105,6 @@ export const releaseQualificationScopeRegistry = Object.freeze({
   // Deployables by directory name under deployables/. A directory that is not
   // registered here (for example a renamed deployable) fails closed.
   deployables: Object.freeze({
-    "admin-web": "runtime",
     "agent-apps": "runtime",
     "marketplace-seed-testing": "seed-machinery",
     // Not deployed (deployables/corten-pilot/AGENTS.md). `runtime` keeps a pilot change in the
@@ -280,12 +279,13 @@ export const releaseQualificationScopeRegistry = Object.freeze({
     "collections-anonymous-owner-redaction.yml": "release",
     "collections-cutover-authority-capture.yml": "ci",
     "corten-pilot.yml": "ci",
+    "native-discovery-host-cache.yml": "ci",
     "ci-image-mirrors.yml": "release",
     "discovery-category-decode-census.yml": "ci",
+    "discovery-picker-decode-census.yml": "ci",
     "discovery-suggestion-image-publish.yml": "release",
     "discovery-suggestion-staging-owner.yml": "release",
     "issue-form-labels.yml": "ci",
-    "issue-readiness.yml": "ci",
     "marketplace-easypost-refund-event-replay.yml": "release",
     "marketplace-provider-proof-status.yml": "ci",
     "platform-catalog-assets-apply.yml": "release",

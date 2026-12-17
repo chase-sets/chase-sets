@@ -1,6 +1,12 @@
 import { z } from "zod";
 import { sealedProductLines, sealedRequestMaxProducts } from "./contract";
 import { isSealedRequestResult, sealedRequestFailure, type SealedRequestResult } from "./request-result";
+import {
+  describeSealedShape,
+  sealedSearchIdentityKeys,
+  sealedShapeKind,
+  type SealedShapeIssue,
+} from "./response-shape";
 
 export { sealedProductLines } from "./contract";
 export type SealedSelection = { productLineId: number; setId: number; setName: string };
@@ -24,6 +30,8 @@ export type SealedReceipt = {
   posts: number;
   catalog: { recorded: number; changed: number; unchanged: number; candidateCount: number; exclusions: number };
   verdict: "complete" | "incomplete" | "unqualified";
+  // Value-free schema diagnostics for a rejected search page; never provider values.
+  shape?: SealedShapeIssue[];
 };
 export const newSealedReceipt = (): SealedReceipt => ({
   requests: [],
@@ -46,13 +54,14 @@ const summary = z.object({
   setId: id,
   setName: z.string(),
   setUrlName: z.string(),
-  rarityName: z.string(),
+  // Sealed search results omit rarity and send a null number and card type.
+  rarityName: z.string().optional(),
   sealed: z.boolean(),
   productStatusId: id,
   customAttributes: z.object({
-    number: z.string().optional(),
+    number: z.string().nullish(),
     releaseDate: z.string().optional(),
-    cardType: z.array(z.string()).optional(),
+    cardType: z.array(z.string()).nullish(),
   }),
 });
 const search = z.object({
@@ -67,6 +76,8 @@ const search = z.object({
     )
     .length(1),
 });
+// Exported so tests can bind the shape path allowlist to this schema.
+export { search as sealedSearchResponse };
 export const sealedCollectionLimits = {
   maxPages: 500,
   maxProducts: sealedRequestMaxProducts,
@@ -128,6 +139,15 @@ export async function collectSealedProducts(input: {
   }
   let sawSearchHits = false;
   let sawExactSet = false;
+  // Which identity fields some hit matched, and one hit's JSON kinds, for a value-free refusal.
+  const expected = {
+    productLineId: line.id,
+    productLineName: line.name,
+    setId: input.selection.setId,
+    setName: input.selection.setName,
+  };
+  const matched = new Set<(typeof sealedSearchIdentityKeys)[number]>();
+  let firstHit: Record<(typeof sealedSearchIdentityKeys)[number], unknown> | undefined;
   for (const includeProductLine of [true, false]) {
     const unique = new Set<number>();
     const candidates = new Set<number>();
@@ -152,6 +172,7 @@ export async function collectSealedProducts(input: {
       const parsed = search.safeParse(result.body);
       if (!parsed.success) {
         receipt.requests.at(-1)!.code = "invalid-response";
+        receipt.shape = describeSealedShape("search", result.body, parsed.error);
         receipt.verdict = "unqualified";
         publish();
         return { receipt, details };
@@ -169,6 +190,8 @@ export async function collectSealedProducts(input: {
       const previous = unique.size;
       for (const product of page.results) {
         sawSearchHits = true;
+        firstHit ??= product;
+        for (const key of sealedSearchIdentityKeys) if (product[key] === expected[key]) matched.add(key);
         unique.add(product.productId);
         if (
           product.productLineId === line.id &&
@@ -194,6 +217,16 @@ export async function collectSealedProducts(input: {
     receipt.sealedCandidates = candidates.size;
     if (candidates.size === 0 && includeProductLine) continue;
     if (sawSearchHits && !sawExactSet) {
+      const neverMatched = sealedSearchIdentityKeys.filter((key) => !matched.has(key));
+      // Each field some hit matched on its own, but never all four together: name the hit, not a field.
+      receipt.shape = neverMatched.length
+        ? neverMatched.map((key) => ({
+            stage: "search-match" as const,
+            path: `results[].results[].${key}`,
+            issue: "invalid_value" as const,
+            received: sealedShapeKind(firstHit?.[key]),
+          }))
+        : [{ stage: "search-match", path: "results[].results[]", issue: "invalid_value", received: "object" }];
       receipt.verdict = "unqualified";
       publish();
       return { receipt, details };

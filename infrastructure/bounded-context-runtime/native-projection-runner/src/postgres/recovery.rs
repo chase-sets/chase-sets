@@ -22,6 +22,19 @@ pub enum Recovery {
     Completed { checkpoint: i64 },
 }
 
+/// What a caller asks of one leased step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Request {
+    /// Reset only when the group needs it: a crash, a revision change or an
+    /// unfinished rebuild.
+    Recover,
+    /// An operator's rebuild (the incumbent's `rebuild-projection-group`): reset
+    /// even a current group. A group already rebuilding is not reset again; the
+    /// step continues that rebuild. Callers continue with `Recover` once a step
+    /// has started or continued the rebuild.
+    Rebuild,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct Recovered {
     pub owner_id: String,
@@ -37,6 +50,7 @@ pub async fn recover_fenced<P: Projection>(
     projection: P,
     endpoints: Endpoints<'_>,
     owner: &str,
+    request: Request,
 ) -> Result<Option<Recovered>, Error> {
     let config = P::REPLAY;
     if P::RESET.is_none() {
@@ -54,7 +68,9 @@ pub async fn recover_fenced<P: Projection>(
                     step,
                 }))
             };
-            let (step, started_at) = match prepare(&projection, &session, active, token).await {
+            let (step, started_at) = match prepare(&projection, &session, active, token, request)
+                .await
+            {
                 Ok(prepared) => prepared,
                 Err(Error::Drain) => return WorkerLeaseWork::DrainUnconfirmed(Err(Error::Drain)),
                 Err(e) => return WorkerLeaseWork::Drained(Err(e)),
@@ -71,7 +87,7 @@ pub async fn recover_fenced<P: Projection>(
             let mut target =
                 match Target::rebuilding(session, active, projection, generation, started_at).await
                 {
-                    Ok(t) => t,
+                    Ok(t) => t.with_source(source),
                     Err(e) => return WorkerLeaseWork::Drained(Err(e)),
                 };
             // Replay passes back to back on these sessions while another pass and
@@ -129,6 +145,7 @@ async fn prepare<P: Projection>(
     session: &Session,
     active: &dyn Fn() -> bool,
     token: i64,
+    request: Request,
 ) -> Result<(Step, Option<String>), Error> {
     let config = P::REPLAY;
     let client = session.db.client();
@@ -184,13 +201,18 @@ async fn prepare<P: Projection>(
             .map_err(|_| Error::Recovery)?
             .recovery_required;
         let started_at = generation.as_ref().and_then(|g| g.started_at.clone());
+        // An operator's rebuild resets a group that is serving. One already
+        // rebuilding continues as a recovery would, so a repeated request never
+        // restarts it, and another build's revision still refuses.
+        let rebuild =
+            request == Request::Rebuild && generation.as_ref().is_some_and(|g| g.state == "active");
         let step = recovery::decide(
             config.revision,
             &GroupState {
                 generation,
                 revision,
             },
-            recovery_required,
+            recovery_required || rebuild,
         );
         if step == Step::Reset {
             reset(projection, session, active, &lease, token).await?;

@@ -75,6 +75,7 @@ import {
   type IdentityServices,
 } from "@chase-sets/identity/server";
 import {
+  createInventoryChannelSkuReadPort,
   createInventoryExternalChannelSaleRecorderForPool,
   createInventorySavedListImportBatchCreator,
   createInventoryStockAuthorityForPool,
@@ -451,6 +452,10 @@ export function createPlatformApiHost(
       const services = runtime?.services.channels;
       return isChannelsServices(services) ? services.connections : undefined;
     },
+    getSellerMarketEvidenceSubjects: () => {
+      const services = runtime?.services.channels;
+      return isChannelsServices(services) ? services.connectorFeed.resolveSellerMarketEvidenceSubject : undefined;
+    },
   });
 
   runtime = createApiHost(apiContextRegistry, "platform-api", {
@@ -559,6 +564,9 @@ export function createPlatformApiHost(
       inventoryCleanupAuthority,
       shipmentGroupAdmissionAuthority,
       ...(channelSaleRecorder ? { channelSaleRecorder } : {}),
+      ...(inventoryPool
+        ? { channelSkuReads: createInventoryChannelSkuReadPort(() => runtime?.services.inventory) }
+        : {}),
       storageLocationAuthority: createStorageLocationAuthorityBinding(inventoryPool),
       ...(inventoryPool
         ? {
@@ -582,6 +590,9 @@ export function createPlatformApiHost(
         ? {
             commercialTermsResolver: pricingHostPorts.commercialTermsResolver,
             channelConnectionIdentityReader: pricingHostPorts.channelConnectionIdentityReader,
+            ...(pricingHostPorts.sellerMarketEvidenceSubjects
+              ? { sellerMarketEvidenceSubjects: pricingHostPorts.sellerMarketEvidenceSubjects }
+              : {}),
           }
         : {}),
     },

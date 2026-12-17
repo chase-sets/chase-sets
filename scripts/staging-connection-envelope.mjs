@@ -140,11 +140,11 @@ export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd()) {
         'export const DISCOVERY_CATEGORY_HOST_ADMISSION_LEASE = "projection-host-admission:"',
       ) &&
       categoryHostSource.includes(
-        "port: admittedHostPort(timedHostPort(createCategoryProjectionSocket(input.host.socket), observe), input.admission),",
+        "port: admittedHostPort( timedHostPort( createCategoryProjectionSocket(() => input.host.socket), observe, ), input.admission, ),",
       ) &&
       // The search projection, when the host serves it, holds the same admission.
       categoryHostSource.includes(
-        'port: admittedHostPort(timedHostPort(createProjectionSocket(search.socket, "search"), observe), input.admission),',
+        'port: admittedHostPort( timedHostPort( createProjectionSocket(() => search.socket, "search"), observe, ), input.admission, ),',
       ) &&
       categoryHostSource.includes("logger: input.logger, admission });") &&
       categoryHostSource.includes("const end = await admission.start(() => uptimeMs() >= deadlineMs);") &&
@@ -445,7 +445,7 @@ export function enforceStagingConnectionEnvelope(input) {
     nonLockPhases,
     phases,
     headroom: headroom(phases, input.limit),
-    rollingTriggerHeadroom: input.trigger - nonLockPhases.rolling,
+    rollingTriggerHeadroom: input.trigger - (phases.rolling > input.trigger ? nonLockPhases.rolling : phases.rolling),
     productionLocks,
     nonLockProductionPhases,
     productionPhases,

@@ -10,9 +10,10 @@ import {
 
 type Ports = {
   request(request: Request): Promise<Response>;
-  wait(ms: number, signal: AbortSignal): Promise<void>;
   permitted(): Promise<boolean>;
   now(): number;
+  /** Seller-local sign-in evidence: never the session, only signed in or out. */
+  signedIn?(signedIn: boolean): Promise<void> | void;
 };
 const origin = "https://order-management-api.tcgplayer.com/orders/";
 class SignIn extends Error {}
@@ -74,7 +75,9 @@ export async function readHistory(
         redirect: "error",
         credentials: "include",
         cache: "no-store",
-        signal: AbortSignal.timeout(10_000),
+        // Includes waiting for the connection slot. The coordinator starts
+        // the ten-second network timeout only when the request is sent.
+        signal: AbortSignal.timeout(25_000),
         ...(body
           ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
           : {}),
@@ -107,18 +110,24 @@ export async function readHistory(
       throw new Unreadable();
     }
   }
+  // Another seller's session is no recovery for the bound seller, and it replaces an earlier positive.
+  async function wrongSeller() {
+    await ports.signedIn?.(false);
+    return { kind: "wrong-seller" } as const;
+  }
   try {
     if (!cache.current || cache.current.connectionId !== connectionId || cache.current.scanId !== work.scanId) {
       const session = await read("https://sp-api.tcgplayer.com/account/auth-detail?api-version=1.0");
       const sellerKey = session?.seller?.sellerKey;
       if (typeof sellerKey !== "string" || !sellerKey.trim() || sellerKey.length > 512) throw new SignIn();
       const seller = await digest([connectionId, sellerKey]);
-      if (work.seller !== null && seller !== work.seller) return { kind: "wrong-seller" };
+      if (work.seller !== null && seller !== work.seller) return await wrongSeller();
       cache.current = { connectionId, scanId: work.scanId, seller, sellerKey };
-      await ports.wait(10_000, AbortSignal.timeout(20_000));
+      // Signed in only once the session decoded to a seller and that seller is the bound one.
+      await ports.signedIn?.(true);
     }
     const { seller, sellerKey } = cache.current;
-    if (work.seller !== null && seller !== work.seller) return { kind: "wrong-seller" };
+    if (work.seller !== null && seller !== work.seller) return await wrongSeller();
     if (work.orderNumber !== null) {
       const detail = await read(origin + encodeURIComponent(work.orderNumber) + "?api-version=2.0", undefined, true);
       try {
@@ -154,6 +163,7 @@ export async function readHistory(
     if (error instanceof Missing) return { kind: "missing" };
     if (error instanceof Unreadable) return { kind: "unreadable" };
     delete cache.current;
+    if (error instanceof SignIn) await ports.signedIn?.(false);
     return { kind: error instanceof SignIn ? "sign-in" : "unavailable" };
   }
 }

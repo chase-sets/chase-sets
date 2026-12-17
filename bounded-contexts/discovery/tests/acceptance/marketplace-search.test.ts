@@ -51,7 +51,10 @@ import {
 } from "../../features/search/read-model/queries";
 import { retrieveDiscoveryItems } from "../../features/search/read-model/hybrid-retrieval";
 import { createQueryEmbeddingCache } from "../../features/search/domain/query-embedding-cache";
-import { refreshAllSearchIndexMarketSignals } from "../../features/search/read-model/market-signals";
+import {
+  refreshAllSearchIndexMarketSignals,
+  refreshSearchIndexMarketSignals,
+} from "../../features/search/read-model/market-signals";
 import { suggestDiscoveryItems } from "../../features/search/read-model/suggestions";
 import { classifyProtectedSearchTokens } from "../../features/search/domain/protected-search-tokens";
 import { lookupServedSearchSetCodes } from "../../features/search/read-model/queries";
@@ -2265,6 +2268,116 @@ describe("marketplace search", () => {
     expect(await loadSearchIndexRow("cat_converges")).toEqual(incremental);
   });
 
+  // The market projection and the search projection both refresh a live item's price and stock. A
+  // search row written while a market transaction is still open must not keep the pre-market
+  // signals in either commit order, whether the search write creates the row or rewrites it.
+  it.each([
+    ["new", "market"],
+    ["new", "search"],
+    ["existing", "market"],
+    ["existing", "search"],
+  ] as const)("keeps a %s search row's price and stock when the %s transaction commits first", async (row, first) => {
+    const itemId = `cat_signal_race_${row}_${first}`;
+    await pools.discovery.query(
+      `INSERT INTO discovery_market_accounts (account_id) VALUES ('signal-race-seller') ON CONFLICT DO NOTHING`,
+    );
+    const list = (db: PgQueryable) =>
+      db.query(
+        `INSERT INTO discovery_market_listings
+             (listing_id, account_id, inventory_item_id, catalog_catalog_item_id, product_id, price_amount,
+              price_currency_code, listing_stream_version, quantity_cap, supply_total_quantity, active_held_quantity,
+              status, product_measure_snapshot)
+           VALUES ($1, 'signal-race-seller', $1, $2, $2 || '::raw', '7.50', 'USD', 1, 3, 3, 0, 'active', '{}'::jsonb)`,
+        [`lst_${itemId}`, itemId],
+      );
+    const publish = async (db: PgQueryable, globalPosition: number) => {
+      const handlers = buildDiscoverySearchItemProjectionHandlers(db);
+      if (globalPosition === 2)
+        await handlers["catalog.catalog-item.created"]!(
+          projectionEvent(
+            "catalog.catalog-item.created",
+            { itemId, title: l10n("Signal Race"), subtitle: null, description: l10n("Race") },
+            `catalog.item-${itemId}`,
+            1,
+          ),
+        );
+      await handlers["catalog.catalog-item.published"]!(
+        projectionEvent(
+          "catalog.catalog-item.published",
+          { blueprintId: null },
+          `catalog.item-${itemId}`,
+          globalPosition,
+        ),
+      );
+    };
+    const signals = async () =>
+      (
+        await pools.discovery.query(
+          `SELECT lowest_price_amount::text AS price, lowest_price_currency_code AS currency, visible_quantity
+               FROM discovery_search_items WHERE catalog_item_id = $1`,
+          [itemId],
+        )
+      ).rows;
+    if (row === "existing") {
+      await list(pools.discovery);
+      await publish(pools.discovery, 2);
+      expect(await signals()).toEqual([{ price: "7.50", currency: "USD", visible_quantity: 3 }]);
+    }
+    // The market writer's side: a new buyer-visible listing or a price change, then its item's refresh.
+    const market = async (db: PgQueryable) => {
+      if (row === "new") await list(db);
+      else
+        await db.query("UPDATE discovery_market_listings SET price_amount = '5.00' WHERE listing_id = $1", [
+          `lst_${itemId}`,
+        ]);
+      await refreshSearchIndexMarketSignals(db, itemId);
+    };
+    // The search writer's side: the item's first live row, or a rewrite of it.
+    const search = (db: PgQueryable) => publish(db, row === "new" ? 2 : 3);
+    const [open, then] = first === "market" ? [market, search] : [search, market];
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let opened!: () => void;
+    const wrote = new Promise<void>((resolve) => (opened = resolve));
+    const firstTx = withPgTransaction(pools.discovery, async (db) => {
+      await open(db);
+      opened();
+      await held;
+    });
+    await wrote;
+    // The second writer either waits on the item's lock, as it must, or (without the lock) finishes
+    // against the first writer's uncommitted state. Either way, commit the first writer next.
+    const secondTx = withPgTransaction(pools.discovery, (db) => then(db));
+    let secondDone = false;
+    const second = secondTx.then(
+      () => (secondDone = true),
+      () => (secondDone = true),
+    );
+    let waited = false;
+    try {
+      for (let attempt = 0; attempt < 100 && !secondDone && !waited; attempt += 1) {
+        const { rows } = await pools.discovery.query<{ waiting: boolean }>(
+          `SELECT EXISTS (
+               SELECT FROM pg_locks
+               WHERE locktype = 'advisory' AND NOT granted AND objsubid = 1
+                 AND ((classid::bigint << 32) | objid::bigint)
+                   = hashtextextended('discovery-search-market-signals:' || $1::text, 0)
+             ) AS waiting`,
+          [itemId],
+        );
+        waited = rows[0]?.waiting === true;
+        if (!waited) await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+    } finally {
+      release();
+      await firstTx;
+      await second;
+    }
+    await secondTx;
+    expect(await signals()).toEqual([{ price: row === "new" ? "7.50" : "5.00", currency: "USD", visible_quantity: 3 }]);
+    expect(waited).toBe(true);
+  });
+
   it("does not carry an old halfvec under a revised embedding content hash", async () => {
     const handlers = buildDiscoverySearchItemProjectionHandlers(pools.discovery);
     await pools.discovery.query(
@@ -2546,7 +2659,7 @@ describe("marketplace search", () => {
       ["corr_pik_b", "Pikachu", "Jungle 60 nonfoil"],
       ["corr_pik_wrong", "Pikachu", "Jungle 62"],
       ["corr_tsp", "TSP", "136a"],
-      ["corr_luffy", "Luffy", "OP01-001"],
+      ["corr_luffy", "Luffy", "OP01-003"],
       ["corr_tg", "Eevee", "TG05"],
       ["corr_blastoise", "Blastoise", "Base Set"],
       ["corr_box", "Pokemon Booster Box", null],
@@ -2589,7 +2702,7 @@ describe("marketplace search", () => {
       ["zard 4/102", ["corr_char_a", "corr_char_b"]],
       ["chraizard 4/102", ["corr_char_a", "corr_char_b"]],
       ["TSP 136a", ["corr_tsp"]],
-      ["OP01-001", ["corr_luffy"]],
+      ["OP01-003", ["corr_luffy"]],
       ["TG05", ["corr_tg"]],
     ] as const;
     const negatives = [

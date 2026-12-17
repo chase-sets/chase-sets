@@ -43,7 +43,7 @@ describe("channel-subscription-order-fence", () => {
     expect(
       subscriptions.map((entry) => ("eventTypes" in entry && entry.eventTypes ? entry.eventTypes.length : 0)),
     ).toEqual([10, 6, 9, 16, 0]);
-    expect(reactions.map((entry) => entry.eventTypes.length)).toEqual([9, 6, 9, 14]);
+    expect(reactions.map((entry) => entry.eventTypes.length)).toEqual([9, 6, 9, 13]);
     expect(subscriptions.map((entry) => entry.subscriptionVersion)).toEqual([
       1,
       1,
@@ -79,7 +79,6 @@ describe("channel-subscription-order-fence", () => {
     expect(channelOwnedEventTypes).toBeDefined();
     expect(reactions[3]!.eventTypes).toEqual([
       ...(channelOwnedEventTypes ?? []).filter((eventType) => !channelListingOutcomeEvents.includes(eventType)),
-      "channels.ebay-listing-check.finished",
       "channels.ebay-listing-scan.completed",
     ]);
     expect(

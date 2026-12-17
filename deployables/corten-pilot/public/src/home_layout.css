@@ -18,6 +18,9 @@
 .shell > :not(.main) {
   margin-inline: var(--page-gutter);
 }
+.announcements:empty {
+  display: none;
+}
 .main {
   width: 100%;
   max-width: none;

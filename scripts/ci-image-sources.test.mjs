@@ -1170,6 +1170,111 @@ describe("required-CI image guard", () => {
   const pinned = Object.fromEntries(sources.map((entry) => [entry.id, mirrorReference(entry)]));
   const zeroDigest = `sha256:${"0".repeat(64)}`;
 
+  it("exports before compiling each locked Corten app and ships only its own binary", () => {
+    const file = readRepoFile("Dockerfile.corten-app").replaceAll("\r\n", "\n");
+    expect(file.startsWith(`# syntax=${pinned.dockerfile}\n`)).toBe(true);
+    const stages = new Map();
+    for (const block of file.split(/^FROM /m).slice(1)) {
+      const [from, ...lines] = block.split("\n");
+      const [base, name] = from.split(" AS ");
+      expect(stages.has(base) || base === pinned.node, from).toBe(true);
+      expect(stages.has(name)).toBe(false);
+      stages.set(name, { base, body: lines.join("\n").trim() });
+    }
+    expect(stages.get("exported").body).toMatch(
+      /pnpm run deps:install[\s\S]+node --import tsx deployables\/corten-pilot\/scripts\/export\.mjs/,
+    );
+    expect(stages.get("workspace").base).toBe("toolchain");
+    expect(stages.get("workspace").body).toContain("--from=exported");
+    expect(stages.get("workspace").body).toContain("/deployables/corten-pilot/Cargo.lock");
+    // Cargo resolves Discovery's path crates even when building a different workspace member.
+    const external = (inputs) => inputs.filter((input) => !input.startsWith("deployables/corten-pilot/")).sort();
+    const discovery = readRepoFile("Dockerfile.corten-discovery-api").split("WORKDIR /app/deployables/corten-pilot")[0];
+    const dependencies = external(Array.from(discovery.matchAll(/^COPY (\S+) /gm), (match) => match[1]));
+    expect(dependencies).toContain("bounded-contexts/discovery/features/search/domain/query-vocabulary-default.json");
+    const workspaceInputs = Array.from(stages.get("workspace").body.matchAll(/\/app\/\.\/(\S+)/g), (match) => match[1]);
+    expect(external(workspaceInputs)).toEqual(dependencies);
+    // --no-deps needs no registry cache, but reports only workspace members.
+    // Follow path edges explicitly so the two recipes cannot omit the same crate.
+    const relative = (file) => path.relative(repoRoot, file).split(path.sep).join("/");
+    const packages = new Map();
+    function readManifest(manifest) {
+      const metadata = spawnSync(
+        "cargo",
+        ["metadata", "--offline", "--locked", "--no-deps", "--format-version=1", "--manifest-path", manifest],
+        { cwd: repoRoot, encoding: "utf8" },
+      );
+      expect(metadata.status, metadata.error?.message ?? metadata.stderr).toBe(0);
+      for (const member of JSON.parse(metadata.stdout).packages) {
+        packages.set(relative(member.manifest_path), member);
+      }
+    }
+    readManifest("deployables/corten-pilot/Cargo.toml");
+    const copied = workspaceInputs.filter((input) => input.endsWith("/"));
+    // A Map iterator also visits newly discovered manifests, once per path.
+    for (const member of packages.values()) {
+      for (const target of member.targets) {
+        if (!target.kind.some((kind) => kind === "lib" || kind === "bin")) continue;
+        const source = relative(target.src_path);
+        expect(
+          workspaceInputs.some((input) =>
+            input.endsWith("/") ? source.startsWith(input) : path.matchesGlob(source, input),
+          ),
+          source,
+        ).toBe(true);
+      }
+      for (const dependency of member.dependencies) {
+        if (!dependency.path) continue;
+        const directory = relative(dependency.path) + "/";
+        expect(
+          copied.some((input) => directory.startsWith(input)),
+          `${member.name} needs ${directory}`,
+        ).toBe(true);
+        const manifest = directory + "Cargo.toml";
+        if (!packages.has(manifest)) readManifest(manifest);
+        expect(packages.has(manifest), manifest).toBe(true);
+      }
+    }
+    // Cargo's generated lock records a source for registry and git packages,
+    // never for local crates. Check the complete inventory, not just its size.
+    const locked = readRepoFile("deployables/corten-pilot/Cargo.lock")
+      .split(/^\[\[package\]\]\r?$/m)
+      .slice(1)
+      .filter((entry) => !/^source = /m.test(entry))
+      .map((entry) => /^name = "([^"]+)"/m.exec(entry)[1]);
+    expect(locked).toContain("corten-pilot-platform");
+    expect(Array.from(packages.values(), (member) => member.name).sort()).toEqual(locked.sort());
+    expect(stages.get("runtime")).toMatchObject({ base: pinned.node, body: expect.stringContaining("USER node") });
+    for (const app of ["admin", "marketplace", "public"]) {
+      const binary = `corten-pilot-${app}`;
+      const build = stages.get(`build-${app}`);
+      expect(build.base).toBe("workspace");
+      expect(build.body).toContain(`COPY --from=exported /app/deployables/corten-pilot/${app}/ ${app}/`);
+      expect(build.body).toContain(`cargo build --release --locked -p ${binary}`);
+      expect(stages.get(app)).toEqual({
+        base: "runtime",
+        body: `COPY --from=build-${app} /app/deployables/corten-pilot/target/release/${binary} /usr/local/bin/${binary}\nCMD ["/usr/local/bin/${binary}"]`,
+      });
+    }
+    expect(readRepoFile(".dockerignore")).toContain("\ndeployables/corten-pilot\n");
+    expect(readRepoFile("Dockerfile.corten-app.dockerignore")).not.toContain("\ndeployables/corten-pilot\n");
+  });
+
+  it("uses the reviewed BuildKit mirror for every release builder, including retries", () => {
+    const { jobs } = YAML.parse(readRepoFile(".github/workflows/platform-production.yml"));
+    for (const [id, job] of Object.entries(jobs)) {
+      const builders = (job.steps ?? []).filter((step) => step.uses?.startsWith("docker/setup-buildx-action@"));
+      const buildsImages = id === "build-image" || id === "build-corten-pilot-images";
+      expect(builders, id).toHaveLength(buildsImages ? 2 : 0);
+      for (const step of builders) expect(step.with?.["driver-opts"]).toBe(`image=${pinned.buildkit}`);
+    }
+    for (const id of ["deploy-staging", "deploy-production"]) {
+      const image = jobs[id].steps.find((step) => step.id === "image");
+      expect(image.run.match(/docker buildx imagetools inspect/g), id).toHaveLength(1);
+      expect(image.run).toContain("--format '{{.Manifest.Digest}}'");
+    }
+  });
+
   // Plants a mutation into the real file at its real path; refuses a no-op plant.
   function plant(file, from, to) {
     const text = readRepoFile(file);

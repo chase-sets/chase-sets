@@ -106,7 +106,7 @@ import {
   type PlatformApiListingPhotoStorageConfig,
 } from "./config";
 import { closePlatformApiPools, createPlatformApiRuntimePools, runPlatformApiStartup } from "./database-pools";
-import { bindRealtimeLiveStores } from "./realtime-composition";
+import { bindRealtimeLiveStores, selectRealtimeWakeListenerPools } from "./realtime-composition";
 import { buildDiscoverySuggestionHostPorts } from "./discovery-suggestion-reader";
 import { createSupportEvidenceAttachmentStorage, openPlatformSupportEvidenceCanonicalizer } from "./bootstrap-storage";
 import { createProductionTaxQuoteResolverBlocker, shouldBlockProductionTaxQuotes } from "./tax-readiness";
@@ -127,7 +127,10 @@ if (pendingRegistrationLockRefusal) {
 await runPlatformApiStartup(runtimePools, async () => {
   await bootstrapPlatformControlPlane(pools.control);
   const runtimeLifecycle = createRuntimeLifecycleRegistry();
-  const controlPlane = createPostgresPlatformControlPlane(pools.control, { lifecycle: runtimeLifecycle });
+  const controlPlane = createPostgresPlatformControlPlane(pools.control, {
+    lifecycle: runtimeLifecycle,
+    notificationWaiterPool: pools.workSignal,
+  });
   const workSignalStore = createPostgresWorkSignalStore(pools.workSignal, {
     ...(config.readConsistency?.wakeBeforeWaitEnabled || config.readConsistency?.readinessNotificationsEnabled
       ? {
@@ -258,7 +261,15 @@ await runPlatformApiStartup(runtimePools, async () => {
       });
     },
   };
-  const listingPhotoStorage = createListingPhotoStorage(config.listingPhotoStorage);
+  const listingPhotoStorage = {
+    ...createListingPhotoStorage(config.listingPhotoStorage),
+    publicDelivery: {
+      baseUrl: config.listingPhotoStorage.publicBaseUrl,
+      allowLocal:
+        config.listingPhotoStorage.kind === "filesystem" &&
+        (config.deploymentEnvironment === "dev" || config.deploymentEnvironment === "local"),
+    },
+  };
   const returnIntakeEvidenceStorage = createReturnIntakeEvidenceStorage(config.listingPhotoStorage);
   const supportEvidenceAttachmentStorage = createSupportEvidenceAttachmentStorage(config.listingPhotoStorage);
   const supportEvidenceCanonicalizer = await openPlatformSupportEvidenceCanonicalizer(
@@ -331,6 +342,7 @@ await runPlatformApiStartup(runtimePools, async () => {
       checkoutObservabilityTelemetry,
       waitlistAnalyticsRecorder,
       listingPhotoStorage,
+      listingPhotoDelivery: listingPhotoStorage.publicDelivery,
       returnIntakeEvidenceStorage,
       supportEvidenceAttachmentStorage,
       supportEvidenceCanonicalizer,
@@ -469,11 +481,15 @@ await runPlatformApiStartup(runtimePools, async () => {
       });
     },
   } satisfies RealtimeObserver;
+  const realtimeWakeListeners = selectRealtimeWakeListenerPools(realtimeStores);
+  if (config.realtime.wakeSignalEnabled && realtimeWakeListeners.pollingContextNames.length > 0) {
+    logger.info("Realtime contexts without a direct waiter pool poll instead of listening.", {
+      type: "realtime.wake_signal.polling",
+      contextNames: realtimeWakeListeners.pollingContextNames,
+    });
+  }
   const realtimeWakeSignal = config.realtime.wakeSignalEnabled
-    ? createPlatformRealtimeWakeSignal(
-        [...new Set(realtimeStores.map((store) => store.notificationWaiterPool))],
-        realtimeObserver,
-      )
+    ? createPlatformRealtimeWakeSignal(realtimeWakeListeners.listenerPools, realtimeObserver)
     : undefined;
   if (realtimeWakeSignal?.stop) {
     runtimeLifecycle.register({

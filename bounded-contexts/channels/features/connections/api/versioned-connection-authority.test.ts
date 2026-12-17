@@ -130,7 +130,6 @@ describe("Versioned Connection Authority", () => {
       "channels.ebay-credential-refresh.completed",
       "channels.ebay-seller-setup.eligibility-observed",
       "channels.ebay-listing-scan.completed",
-      "channels.ebay-listing-check.finished",
       "channels.channel-listing.existing-managed",
       "channels.channel-listing.existing-ended",
     ]) {
@@ -144,7 +143,6 @@ describe("Versioned Connection Authority", () => {
       "ebay-credential-refresh",
       "ebay-seller-setup-eligibility",
       "ebay-listing-scan",
-      "ebay-listing-check",
       "channel-listing",
     ]) {
       await f.memory.eventStore.appendToStream({

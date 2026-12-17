@@ -113,7 +113,7 @@ function sweepRun(
   writeFileSync(path.join(directory, "run.json"), JSON.stringify(run));
   return { ...base, directory, manifest };
 }
-function judge(f, extra = {}, verdict = "verified-complete") {
+function judge(f, extra = {}, verdict = "verified-complete", files = undefined) {
   const value = evidence(f, verdict);
   value.checks = Object.fromEntries(
     browserUsabilityGoal(f.manifest.goalId).checks.map((id) => [
@@ -121,7 +121,12 @@ function judge(f, extra = {}, verdict = "verified-complete") {
       { status: "pass", reason: "Synthetic moderator observation.", evidence: "proof.txt" },
     ]),
   );
-  return adjudicateProbe({ directory: f.directory, evidence: { ...value, ...extra }, evidenceDirectory: f.root });
+  return adjudicateProbe({
+    directory: f.directory,
+    evidence: { ...value, ...extra },
+    evidenceDirectory: f.root,
+    files,
+  });
 }
 const finding = () => ({
   id: "F1",
@@ -201,22 +206,19 @@ describe("goal selection and preflight", () => {
     expect(selectBrowserUsabilityGoals(["packages/design-system/src/button.tsx"])).toHaveLength(4);
     expect(selectBrowserUsabilityGoals(["infrastructure/subscriptions.ts"])).toEqual([]);
   });
-  it("preserves advisory goals for the relocated Catalog Integrations routes", () => {
-    const catalog = "bounded-contexts/catalog";
-    const goalIds = (file) => selectBrowserUsabilityGoals([catalog + "/" + file]).map(({ id }) => id);
-    const baseGoals = ["find-card", "catalog-promoted-observation"];
-
-    for (const [name, goals] of [
-      ["integrations", baseGoals],
-      ["integrations-governance", [...baseGoals, "catalog-integration-controls"]],
-      ["integrations-settings", [...baseGoals, "catalog-integration-controls"]],
-      ["integrations-health", [...baseGoals, "catalog-integration-controls"]],
-      ["integrations-observation-evidence", [...baseGoals, "catalog-integration-controls"]],
-    ]) {
-      expect(goalIds("routes/admin/" + name + ".tsx"), name).toEqual(goals);
-      expect(goalIds("features/source-observations/ui/routes/" + name + ".tsx"), name).toEqual(goals);
+  it("selects the advisory Catalog Integrations goals from the Corten admin and the feature sources", () => {
+    const goalIds = (file) => selectBrowserUsabilityGoals([file]).map(({ id }) => id);
+    const corten = "deployables/corten-pilot/admin/src/catalog/";
+    for (const file of [corten + "integrations.rs", corten + "views/integrations_page.rs"]) {
+      expect(goalIds(file), file).toEqual(["catalog-promoted-observation", "catalog-integration-controls"]);
     }
-    expect(goalIds("features/source-observations/ui/routes/integrations-health-extra.tsx")).toEqual(baseGoals);
+    expect(
+      goalIds(
+        "bounded-contexts/catalog/features/source-observations/api/governance/catalog-integration-audit-evidence.ts",
+      ),
+    ).toEqual(["find-card", "catalog-observation-origin", "catalog-integration-controls"]);
+    // The admin route modules retired with admin-web claim no goal; only the catalog-wide buyer goal remains.
+    expect(goalIds("bounded-contexts/catalog/routes/admin/integrations.tsx")).toEqual(["find-card"]);
   });
   it.each([
     "https://staging.chasesets.com",
@@ -287,14 +289,18 @@ describe("goal selection and preflight", () => {
 });
 
 describe("surface contracts and coverage", () => {
-  const modules = () => structuredClone(browserUsabilityGoalModules);
-  // The Corten apps serve the guest, buyer and seller pages, so route-map cases use the operator
-  // workspaces surface, whose admin route modules still exist.
+  // No shipped surface has route modules any more, so the route-map cases give a clone of the operator workspaces
+  // surface a synthetic access-admin scope whose sign-in route its sign-in goal claims.
+  const modules = () => {
+    const candidate = structuredClone(browserUsabilityGoalModules);
+    const surface = scoped(candidate);
+    surface.routeScope = ["^bounded-contexts/auth/routes/access-admin/"];
+    surface.goals[0].routes = { [claimedRoute]: surface.goals[0].checks[0] };
+    return candidate;
+  };
   const scoped = (m) => m.find((s) => s.id === "operator-workspaces");
   const claimedRoute = "bounded-contexts/auth/routes/access-admin/sign-in.tsx";
-  // Synthetic operator-workspaces route that no shipped module claims or excludes; every real
-  // in-scope route is claimed or excluded once its surface goals land, so an unclaimed
-  // fixture cannot be a tracked file.
+  // A second synthetic route in that scope that no goal claims or excludes.
   const unclaimedRoute = "bounded-contexts/auth/routes/access-admin/synthetic-unclaimed-fixture.tsx";
   it("validates all five shipped modules and defaults moderator authentication by role", () => {
     expect(() => validateBrowserUsabilityGoalModules(modules())).not.toThrow();
@@ -455,21 +461,19 @@ describe("surface contracts and coverage", () => {
       unclaimed: [],
     });
   });
-  it("partitions representative route fixtures across the surfaces that still have route modules", () => {
-    // The Corten marketplace and public apps serve the guest, buyer and seller surfaces, so they have no React
-    // route modules to scope.
+  it("scopes no surface, since the Corten apps serve every surface's pages", () => {
     expect(browserUsabilityGoalModules.filter((s) => !s.routeScope.length).map((s) => s.id)).toEqual([
       "guest",
       "buyer",
       "seller",
+      "operator-catalog",
+      "operator-workspaces",
     ]);
-    const result = auditBrowserUsabilityRoutes([
-      "bounded-contexts/catalog/routes/scopes.tsx",
-      "deployables/admin-web/app/routes/layout.tsx",
-    ]).coverage;
-    expect(result.unscoped).toEqual([]);
+    const fixtures = ["bounded-contexts/catalog/routes/scopes.tsx", "deployables/admin-web/app/routes/layout.tsx"];
+    const result = auditBrowserUsabilityRoutes(fixtures).coverage;
+    expect(result.unscoped).toEqual(fixtures);
     expect(result.invalid).toEqual([]);
-    expect(Object.values(result.surfaces).map((surface) => surface.inScope)).toEqual([0, 0, 0, 1, 1]);
+    expect(Object.values(result.surfaces).map((surface) => surface.inScope)).toEqual([0, 0, 0, 0, 0]);
   });
   it("supports advisory surface filtering without gating production coverage", () => {
     const result = main(["audit"]).coverage;
@@ -704,11 +708,31 @@ describe("read-only sweep summaries", () => {
     return root;
   }
   const audit = (root, extra = {}) => auditProbeSweep({ root, surfaceId: "buyer", ...extra });
-  // Route coverage needs a surface that still has route modules; the Corten apps serve the buyer, seller and guest
-  // pages, so these use the operator session pages operator-session-review claims and the sign-in page beside them.
-  const routeAudit = (root, extra = {}) => auditProbeSweep({ root, surfaceId: "operator-workspaces", ...extra });
+  // No shipped surface has route modules any more, so the route-coverage cases give the live operator workspaces
+  // surface a synthetic access-admin scope, have operator-session-review claim the session pages, and audit
+  // synthetic route files. Each case restores the surface.
+  const routeAudit = (root, extra = {}) =>
+    auditProbeSweep({ root, surfaceId: "operator-workspaces", files: routeFiles, ...extra });
   const routeGoal = "operator-session-review";
   const accessRoute = (name) => `bounded-contexts/auth/routes/access-admin/${name}.tsx`;
+  const routeFiles = ["sign-in", "sessions", "sessions-detail"].map(accessRoute);
+  function withRouteScope(run) {
+    const surface = browserUsabilityGoalModules.find((s) => s.id === "operator-workspaces");
+    const goal = surface.goals.find((g) => g.id === routeGoal);
+    const routeScope = surface.routeScope;
+    surface.routeScope = ["^bounded-contexts/auth/routes/access-admin/"];
+    // The goal lookup shares this routes object, so claim in place.
+    Object.assign(goal.routes, {
+      [accessRoute("sessions")]: goal.checks[0],
+      [accessRoute("sessions-detail")]: goal.checks[0],
+    });
+    try {
+      return run(surface);
+    } finally {
+      surface.routeScope = routeScope;
+      for (const route of Object.keys(goal.routes)) delete goal.routes[route];
+    }
+  }
   it.each(["finished", "timed-out"])("summarizes a clean or %s terminal attempt", (status) => {
     const root = sweep();
     const f = sweepRun(root, "attempt", { status });
@@ -819,82 +843,95 @@ describe("read-only sweep summaries", () => {
     expect(result.findings.map((f) => f.severity)).toEqual(["blocker", "major", "minor", "polish"]);
     expect(result.findings.every((f) => f.key === `buyer/${f.goalId}/${f.runId}/${f.id}`)).toBe(true);
   });
-  it("does not exercise a blocked navigation target; a reached broken page is exercised", () => {
-    const root = sweep();
-    const target = accessRoute("sessions");
-    const f = sweepRun(root, "blocked", { goalId: routeGoal });
-    judge(f, { findings: [finding()] }, "blocked");
-    const before = routeAudit(root);
-    expect(before.coverage.exercised).not.toContain(target);
-    expect(before.coverage.unexercised).toContainEqual({
-      key: `operator-workspaces/unexercised/${target}`,
-      route: target,
-      goalId: routeGoal,
-      status: "blocked",
-    });
-    const broken = sweepRun(root, "broken", { goalId: routeGoal, preparedAt: "2026-10-03T15:00:00Z" });
-    const receipt = judge(broken, { reachedRoutes: [{ route: target, step: 0, evidence: "proof.txt" }] }, "incorrect");
-    expect(receipt.reachedRoutes[0].evidence.sha256).toMatch(/^[0-9a-f]{64}$/);
-    expect(routeAudit(root).coverage.exercised).toContain(target);
-  });
-  it("uses only selected reachedRoutes, gives exclusions precedence, and partitions the route universe", () => {
-    const root = sweep();
-    const surface = browserUsabilityGoalModules.find((s) => s.id === "operator-workspaces");
-    const excluded = accessRoute("sign-in");
-    const reached = accessRoute("sessions");
-    const old = accessRoute("sessions-detail");
-    judge(sweepRun(root, "older", { goalId: routeGoal }), {
-      reachedRoutes: [{ route: old, step: 0, evidence: "proof.txt" }],
-    });
-    judge(sweepRun(root, "selected", { goalId: routeGoal, preparedAt: "2026-10-03T15:00:00Z" }), {
-      reachedRoutes: [excluded, reached].map((route) => ({ route, step: 0, evidence: "proof.txt" })),
-    });
-    surface.excludedRoutes.push({ path: excluded, reason: "provider-step-only" });
-    try {
-      const coverage = routeAudit(root, { files: [excluded, reached, old] }).coverage;
-      expect(coverage.exercised).toEqual([reached]);
-      expect(coverage.unexercised.map((entry) => entry.route)).toEqual([old]);
-      expect(coverage.excluded).toEqual([{ path: excluded, reason: "provider-step-only" }]);
-      const union = [
-        ...coverage.exercised,
-        ...coverage.unexercised.map((entry) => entry.route),
-        ...coverage.excluded.map((entry) => entry.path),
+  it("does not exercise a blocked navigation target; a reached broken page is exercised", () =>
+    withRouteScope(() => {
+      const root = sweep();
+      const target = accessRoute("sessions");
+      const f = sweepRun(root, "blocked", { goalId: routeGoal });
+      judge(f, { findings: [finding()] }, "blocked");
+      const before = routeAudit(root);
+      expect(before.coverage.exercised).not.toContain(target);
+      expect(before.coverage.unexercised).toContainEqual({
+        key: `operator-workspaces/unexercised/${target}`,
+        route: target,
+        goalId: routeGoal,
+        status: "blocked",
+      });
+      const broken = sweepRun(root, "broken", { goalId: routeGoal, preparedAt: "2026-10-03T15:00:00Z" });
+      const receipt = judge(
+        broken,
+        { reachedRoutes: [{ route: target, step: 0, evidence: "proof.txt" }] },
+        "incorrect",
+        routeFiles,
+      );
+      expect(receipt.reachedRoutes[0].evidence.sha256).toMatch(/^[0-9a-f]{64}$/);
+      expect(routeAudit(root).coverage.exercised).toContain(target);
+    }));
+  it("uses only selected reachedRoutes, gives exclusions precedence, and partitions the route universe", () =>
+    withRouteScope((surface) => {
+      const root = sweep();
+      const excluded = accessRoute("sign-in");
+      const reached = accessRoute("sessions");
+      const old = accessRoute("sessions-detail");
+      judge(
+        sweepRun(root, "older", { goalId: routeGoal }),
+        { reachedRoutes: [{ route: old, step: 0, evidence: "proof.txt" }] },
+        undefined,
+        routeFiles,
+      );
+      judge(
+        sweepRun(root, "selected", { goalId: routeGoal, preparedAt: "2026-10-03T15:00:00Z" }),
+        { reachedRoutes: [excluded, reached].map((route) => ({ route, step: 0, evidence: "proof.txt" })) },
+        undefined,
+        routeFiles,
+      );
+      surface.excludedRoutes.push({ path: excluded, reason: "provider-step-only" });
+      try {
+        const coverage = routeAudit(root, { files: [excluded, reached, old] }).coverage;
+        expect(coverage.exercised).toEqual([reached]);
+        expect(coverage.unexercised.map((entry) => entry.route)).toEqual([old]);
+        expect(coverage.excluded).toEqual([{ path: excluded, reason: "provider-step-only" }]);
+        const union = [
+          ...coverage.exercised,
+          ...coverage.unexercised.map((entry) => entry.route),
+          ...coverage.excluded.map((entry) => entry.path),
+        ];
+        expect(new Set(union).size).toBe(3);
+        expect(union.sort()).toEqual([excluded, reached, old].sort());
+      } finally {
+        surface.excludedRoutes.pop();
+      }
+    }));
+  it.each([false, true])("scopes exclusions to the audited route universe (empty: %s)", (empty) =>
+    withRouteScope((surface) => {
+      const root = sweep();
+      const excluded = accessRoute("sign-in");
+      const outside = accessRoute("sessions");
+      const unexercised = accessRoute("sessions-detail");
+      const files = empty ? [] : [excluded, unexercised];
+      const exclusions = [
+        { path: excluded, reason: "provider-step-only" },
+        { path: outside, reason: "fixture-gap: synthetic unseeded shipment" },
       ];
-      expect(new Set(union).size).toBe(3);
-      expect(union.sort()).toEqual([excluded, reached, old].sort());
-    } finally {
-      surface.excludedRoutes.pop();
-    }
-  });
-  it.each([false, true])("scopes exclusions to the audited route universe (empty: %s)", (empty) => {
-    const root = sweep();
-    const surface = browserUsabilityGoalModules.find((s) => s.id === "operator-workspaces");
-    const excluded = accessRoute("sign-in");
-    const outside = accessRoute("sessions");
-    const unexercised = accessRoute("sessions-detail");
-    const files = empty ? [] : [excluded, unexercised];
-    const exclusions = [
-      { path: excluded, reason: "provider-step-only" },
-      { path: outside, reason: "fixture-gap: synthetic unseeded shipment" },
-    ];
-    surface.excludedRoutes.push(...exclusions);
-    try {
-      expect(routeAudit(root).coverage.excluded).toEqual(surface.excludedRoutes);
-      const coverage = routeAudit(root, { files }).coverage;
-      expect(coverage.exercised).toEqual([]);
-      expect(coverage.unexercised.map((entry) => entry.route)).toEqual(empty ? [] : [unexercised]);
-      expect(coverage.excluded).toEqual(empty ? [] : [exclusions[0]]);
-      const union = [
-        ...coverage.exercised,
-        ...coverage.unexercised.map((entry) => entry.route),
-        ...coverage.excluded.map((entry) => entry.path),
-      ];
-      expect(new Set(union).size).toBe(files.length);
-      expect(union.sort()).toEqual([...files].sort());
-    } finally {
-      surface.excludedRoutes.splice(-exclusions.length);
-    }
-  });
+      surface.excludedRoutes.push(...exclusions);
+      try {
+        expect(routeAudit(root).coverage.excluded).toEqual(surface.excludedRoutes);
+        const coverage = routeAudit(root, { files }).coverage;
+        expect(coverage.exercised).toEqual([]);
+        expect(coverage.unexercised.map((entry) => entry.route)).toEqual(empty ? [] : [unexercised]);
+        expect(coverage.excluded).toEqual(empty ? [] : [exclusions[0]]);
+        const union = [
+          ...coverage.exercised,
+          ...coverage.unexercised.map((entry) => entry.route),
+          ...coverage.excluded.map((entry) => entry.path),
+        ];
+        expect(new Set(union).size).toBe(files.length);
+        expect(union.sort()).toEqual([...files].sort());
+      } finally {
+        surface.excludedRoutes.splice(-exclusions.length);
+      }
+    }),
+  );
   it("supports the CLI summary and leaves every run byte unchanged", () => {
     const root = sweep();
     const f = sweepRun(root, "attempt");

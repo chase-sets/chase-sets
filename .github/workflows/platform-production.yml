@@ -759,10 +759,14 @@ jobs:
           ref: ${{ needs.resolve-release.outputs.release_commit }}
 
       - uses: docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5 # v4.1.0
+        with:
+          driver-opts: image=ghcr.io/chase-sets/ci-mirror-buildkit:buildx-stable-1@sha256:cec9f139f45e93c5c69c60f8b07cfad9f43f4ef6b6a6cd917527fea5ff2e3dea
         id: buildx
         continue-on-error: true
 
       - uses: docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5 # v4.1.0
+        with:
+          driver-opts: image=ghcr.io/chase-sets/ci-mirror-buildkit:buildx-stable-1@sha256:cec9f139f45e93c5c69c60f8b07cfad9f43f4ef6b6a6cd917527fea5ff2e3dea
         if: steps.buildx.outcome == 'failure'
 
       - uses: digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f # v2.5.2
@@ -977,11 +981,15 @@ jobs:
           ref: ${{ needs.resolve-release.outputs.release_commit }}
 
       - uses: docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5 # v4.1.0
+        with:
+          driver-opts: image=ghcr.io/chase-sets/ci-mirror-buildkit:buildx-stable-1@sha256:cec9f139f45e93c5c69c60f8b07cfad9f43f4ef6b6a6cd917527fea5ff2e3dea
         id: buildx
         continue-on-error: true
         timeout-minutes: 3
 
       - uses: docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5 # v4.1.0
+        with:
+          driver-opts: image=ghcr.io/chase-sets/ci-mirror-buildkit:buildx-stable-1@sha256:cec9f139f45e93c5c69c60f8b07cfad9f43f4ef6b6a6cd917527fea5ff2e3dea
         if: steps.buildx.outcome == 'failure'
         timeout-minutes: 3
 
@@ -1047,9 +1055,14 @@ jobs:
               echo "Staging-only recovery cannot push an image." >&2
               exit 1
             fi
+            # Historical release commits have one recipe per app.
+            recipe=(--file "Dockerfile.corten-${PILOT}")
+            if [[ -f Dockerfile.corten-app ]]; then
+              recipe=(--file Dockerfile.corten-app --target "$PILOT")
+            fi
             docker buildx build \
               --pull \
-              --file "Dockerfile.corten-${PILOT}" \
+              "${recipe[@]}" \
               --cache-from "type=gha,scope=corten-${PILOT}-image" \
               --cache-to "type=gha,scope=corten-${PILOT}-image,mode=max" \
               --push --tag "$IMAGE" .
@@ -1904,22 +1917,6 @@ jobs:
           terraform apply -auto-approve \
             2> >(tee "${GITHUB_WORKSPACE}/artifacts/release-health/staging-terraform-diagnostics.txt" >&2)
 
-      - uses: docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5 # v4.1.0
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
-        id: buildx
-        if: env.SHOULD_DEPLOY != 'false'
-        continue-on-error: true
-
-      - uses: docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5 # v4.1.0
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
-        if: env.SHOULD_DEPLOY != 'false' && steps.buildx.outcome == 'failure'
-
       - name: Verify immutable active release image
         if: env.SHOULD_DEPLOY != 'false'
         id: image
@@ -1932,12 +1929,11 @@ jobs:
         run: |
           set -euo pipefail
           doctl registry login --expiry-seconds 3600 --read-only="$STAGING_RECOVERY_ONLY"
-          if ! docker buildx imagetools inspect "$ACTIVE_RELEASE_IMAGE" >/dev/null; then
-            echo "Active release image ${ACTIVE_RELEASE_IMAGE} no longer exists." >&2
+          if ! observed_digest="$(docker buildx imagetools inspect "$ACTIVE_RELEASE_IMAGE" --format '{{.Manifest.Digest}}')"; then
+            echo "Could not inspect active release image ${ACTIVE_RELEASE_IMAGE}." >&2
             exit 1
           fi
-          observed_digest="$(docker buildx imagetools inspect "$ACTIVE_RELEASE_IMAGE" --format '{{.Manifest.Digest}}')"
-          if [ "$observed_digest" != "$ACTIVE_RELEASE_IMAGE_DIGEST" ]; then
+          if [ -z "$observed_digest" ] || [ "$observed_digest" != "$ACTIVE_RELEASE_IMAGE_DIGEST" ]; then
             echo "Active release image digest changed from ${ACTIVE_RELEASE_IMAGE_DIGEST} to ${observed_digest}." >&2
             exit 1
           fi
@@ -2009,6 +2005,30 @@ jobs:
           node ../../../scripts/terraform-plan-inspection.mjs summarize-plan artifacts/terraform-plans/staging-tfplan.json --title="Staging Terraform plan" >> "$GITHUB_STEP_SUMMARY"
           echo "plan_written=true" >> "$GITHUB_OUTPUT"
           node ../../../scripts/terraform-plan-inspection.mjs assert-postgres-major-unchanged artifacts/terraform-plans/staging-tfplan.json
+          # A tier change must be an isolated in-place resize, never a fresh cluster or a downgrade.
+          if ! jq -e '
+            [.resource_changes[] | select(.type == "digitalocean_database_cluster")] as $clusters |
+            .complete == true and .errored == false and ($clusters | length) == 1 and
+            ($clusters[0] | .address == "digitalocean_database_cluster.postgres[0]" and
+              .mode == "managed" and .previous_address == null and .deposed == null and
+              .change.importing == null and (.change.before.id | type == "string" and length > 0) and
+              .change.before.id == .change.after.id and
+              .change.before.name == "chase-sets-staging-postgres" and
+              .change.after.name == .change.before.name and .change.after.size == "db-s-4vcpu-8gb" and
+              .change.after.node_count == 1 and .change.after.region == "nyc3" and
+              .change.after.engine == "pg" and .change.after.version == "18" and
+              (.change.actions == ["no-op"] or .change.actions == ["update"])) and
+            (if $clusters[0].change.before.size == "db-s-4vcpu-8gb" then
+              ($clusters[0].change | .actions == ["no-op"] and .before == .after)
+            else
+              ($clusters[0].change | .actions == ["update"] and .before.size == "db-s-2vcpu-4gb" and
+                (.before | del(.size)) == (.after | del(.size))) and
+              all(.resource_changes[]; .address == $clusters[0].address or
+                .change.actions == ["no-op"] or .change.actions == ["read"])
+            end)' artifacts/terraform-plans/staging-tfplan.json >/dev/null; then
+            echo "Staging database plan is outside the reviewed capacity transition." >&2
+            exit 1
+          fi
           node ../../../scripts/terraform-plan-inspection.mjs assert-no-destructive-changes tfplan --allow-file="../../../${DESTRUCTIVE_CHANGE_ALLOW_FILE}"
 
       - name: Upload staging Terraform plan
@@ -2039,6 +2059,21 @@ jobs:
           mkdir -p "${GITHUB_WORKSPACE}/artifacts/release-health"
           terraform apply -auto-approve tfplan \
             2> >(tee "${GITHUB_WORKSPACE}/artifacts/release-health/staging-terraform-diagnostics.txt" >&2)
+          # Do not give Helm credit for the configured connection budget until the provider confirms it.
+          cluster_id="$(terraform output -raw postgres_cluster_id)"
+          if [[ ! "$cluster_id" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] ||
+             ! jq -e --arg id "$cluster_id" 'any(.resource_changes[];
+               .address == "digitalocean_database_cluster.postgres[0]" and .change.before.id == $id)' \
+               artifacts/terraform-plans/staging-tfplan.json >/dev/null ||
+             ! doctl databases get "$cluster_id" --output json | jq -e --arg id "$cluster_id" '
+               type == "array" and length == 1 and
+               (.[0] | .id == $id and .name == "chase-sets-staging-postgres" and
+                 .region == "nyc3" and .engine == "pg" and .version == "18" and
+                 .size == "db-s-4vcpu-8gb" and .num_nodes == 1 and .status == "online" and
+                 (.storage_size_mib | type == "number" and . >= 143360))' >/dev/null; then
+            echo "Staging database capacity is not verified; refusing application deployment." >&2
+            exit 1
+          fi
 
       - name: Capture staging Terraform errored state
         env:
@@ -2062,7 +2097,7 @@ jobs:
           else
             echo "captured=false" >> "$GITHUB_OUTPUT"
             echo "### Staging Terraform errored state" >> "$GITHUB_STEP_SUMMARY"
-            echo "No \`errored.tfstate\` file was present after Terraform apply failed." >> "$GITHUB_STEP_SUMMARY"
+            echo "No \`errored.tfstate\` file was present. Check whether apply completed before the failure." >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Upload staging Terraform errored state
@@ -4095,22 +4130,6 @@ jobs:
           "$RUNNER_TEMP/doctl" version
           "$RUNNER_TEMP/doctl" auth init --access-token "$DIGITALOCEAN_ACCESS_TOKEN"
 
-      - uses: docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5 # v4.1.0
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
-        id: buildx
-        if: env.SHOULD_DEPLOY != 'false'
-        continue-on-error: true
-
-      - uses: docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5 # v4.1.0
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
-        if: env.SHOULD_DEPLOY != 'false' && steps.buildx.outcome == 'failure'
-
       - name: Verify promoted platform runtime image
         env:
           TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
@@ -4134,12 +4153,10 @@ jobs:
           fi
 
           image="registry.digitalocean.com/${registry_name}/${PLATFORM_IMAGE_REPOSITORY}:${TF_VAR_platform_image_tag}"
-          if ! docker buildx imagetools inspect "$image" >/tmp/promoted-image.txt; then
-            echo "Promoted image ${image} was not found. Run a successful staging deployment for ${TF_VAR_platform_image_tag} first." >&2
+          if ! digest="$(docker buildx imagetools inspect "$image" --format '{{.Manifest.Digest}}')"; then
+            echo "Could not inspect promoted image ${image}." >&2
             exit 1
           fi
-
-          digest="$(docker buildx imagetools inspect "$image" --format '{{.Manifest.Digest}}')"
           if [ "$digest" != "$expected_digest" ]; then
             echo "Promoted image digest ${digest} did not match staging verified digest ${expected_digest}." >&2
             exit 1
@@ -4587,10 +4604,21 @@ jobs:
           set -euo pipefail
           state_path="${RUNNER_TEMP}/platform-production.tfstate.json"
           terraform -chdir=infrastructure/digitalocean/platform state pull > "$state_path"
-          node ./scripts/platform-kubernetes-secret.mjs \
-            --export-database-urls "$state_path" \
-            --database-environment production \
-            --query-connection-mode direct
+          # Query URLs ride the transaction pools only in the proof and public
+          # profiles, which provision a pool for every context. The landing
+          # profile provisions pools for its active contexts only, so it keeps
+          # direct query URLs (#12534).
+          if [ "${TF_VAR_production_runtime_profile:-landing}" = "landing" ]; then
+            node ./scripts/platform-kubernetes-secret.mjs \
+              --export-database-urls "$state_path" \
+              --database-environment production \
+              --query-connection-mode direct
+          else
+            node ./scripts/platform-kubernetes-secret.mjs \
+              --export-database-urls "$state_path" \
+              --database-environment production \
+              --query-connection-mode pooled
+          fi
 
       - name: Apply production Kubernetes runtime secrets
         env:

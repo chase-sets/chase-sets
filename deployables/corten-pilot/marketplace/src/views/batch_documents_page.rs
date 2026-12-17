@@ -1,0 +1,181 @@
+//! A label batch's labels and packing slips. First what is ready (`All 42 labels are ready` or
+//! `40 of 42 labels are ready`), then one Print button per label size that opens every bought
+//! label of that size as one PDF in package order (`Print 40 4x6 labels`), with each package's
+//! own label folded under it, then the slip size and Print, then one slip per package: its number,
+//! where it goes and where from, and every order it holds with that order's lines and no prices.
+//! A test label never counts as ready: it says `Test label, not valid for shipping` beside its
+//! link and on its slip.
+//!
+//! On screen each slip is a sheet the shape of its paper; on a phone the sheets fill the width.
+//! Printed, only the slips are left, each a page of its own size (`@page batch-documents-page-letter`
+//! or `@page batch-documents-page-thermal`).
+use corten::prelude::*;
+use corten_ui::PrintButton;
+use platform::ui::button::{Button, ButtonSize, ButtonVariant};
+
+use crate::{
+    app::url,
+    batch_documents::{Documents, Slip, SlipOrder},
+    packing_slips::Format,
+    text::{Pilot, pilot},
+};
+
+#[derive(Fields)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+struct DocumentsFields {
+    batch: String,
+    format: String,
+}
+
+fn package_title(t: Pilot, number: u64, total: u64) -> String {
+    t.postage_docs_package(pilot::PostageDocsPackage { number, total }).to_string()
+}
+
+/// The package's orders: `Order 1234`, or `Orders 1234, 1240` for a combined package.
+fn orders(t: Pilot, orders: &[SlipOrder]) -> String {
+    match orders {
+        [one] => t.postage_order(&one.external_order_reference).to_string(),
+        many => t
+            .postage_orders(&many.iter().map(|order| order.external_order_reference.as_str()).collect::<Vec<_>>().join(", "))
+            .to_string(),
+    }
+}
+
+/// The page.
+#[component(css)]
+pub fn BatchDocumentsPage<'a>(t: Pilot, documents: &'a Documents, format: Format) -> impl Render {
+    let fields = DocumentsFields::FIELDS;
+    let status = if documents.labels_ready {
+        t.postage_docs_ready(documents.label_count).to_string()
+    } else {
+        t.postage_docs_missing(pilot::PostageDocsMissing { ready: documents.label_count, total: documents.package_count })
+            .to_string()
+    };
+    html! {
+        <div class={Page}>
+            <div class={Screen}>
+                <a href={url::Postage{batch:Some(&documents.attempt)}}>{t.postage_docs_back()}</a>
+                <h1 class={Title}>{t.postage_docs_title()}</h1>
+                <p role="status">{status}</p>
+                if documents.test_label_count > 0 {
+                    <p class={Test}>{t.postage_docs_tests(documents.test_label_count)}</p>
+                }
+                if documents.omitted_count > 0 {
+                    <p class={Muted}>{t.postage_docs_omitted(documents.omitted_count)}</p>
+                }
+                <section class={Panel}>
+                    <h2>{t.postage_docs_labels()}</h2>
+                    if !documents.sheets.is_empty() {
+                        <div class={Actions}>
+                            for sheet in &documents.sheets {
+                                <a
+                                    class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}}
+                                    href={url::PostageLabels{batch:Some(&documents.attempt),size:Some(&sheet.size)}}
+                                    target="_blank"
+                                    rel="noopener"
+                                >
+                                    {t.postage_docs_sheet(pilot::PostageDocsSheet{count:sheet.count,size:&sheet.size})}
+                                </a>
+                            }
+                        </div>
+                    }
+                    <details class={Each} open={documents.sheets.is_empty()}>
+                        <summary>{t.postage_docs_each_label()}</summary>
+                        <ol class={Labels}>
+                            for slip in &documents.packages {
+                                <li>
+                                    <span>
+                                        {package_title(t, slip.number, documents.package_count)}": "{orders(t, &slip.orders)}
+                                    </span>
+                                    if let Some(href) = &slip.label_url {
+                                        if slip.test_label { <strong class={Test}>{t.postage_docs_test_label()}</strong> }
+                                        <a href={href} target="_blank" rel="noopener">{t.postage_open_label()}</a>
+                                    } else {
+                                        <span class={Muted}>{t.postage_docs_no_label()}</span>
+                                    }
+                                </li>
+                            }
+                        </ol>
+                    </details>
+                </section>
+                <section class={Panel}>
+                    <h2>{t.postage_docs_slips()}</h2>
+                    <div class={Actions}>
+                        <form class={Chooser} method="get" action={url::PostageDocuments{batch:None,format:None}}>
+                            <input type="hidden" name={fields.batch} value={&documents.attempt}>
+                            <label class={Field}>
+                                <span>{t.postage_docs_format()}</span>
+                                <select name={fields.format}>
+                                    <option value={Format::Letter.as_str()} selected={format == Format::Letter}>
+                                        {t.postage_docs_letter()}
+                                    </option>
+                                    <option value={Format::Thermal.as_str()} selected={format == Format::Thermal}>
+                                        {t.postage_docs_thermal()}
+                                    </option>
+                                </select>
+                            </label>
+                            <button class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}} type="submit">
+                                {t.postage_docs_change_format()}
+                            </button>
+                        </form>
+                        <PrintButton label={t.postage_docs_print()} class={Print} />
+                    </div>
+                </section>
+            </div>
+            <div class={Sheets} data-format={format.as_str()}>
+                for slip in &documents.packages {
+                    <PackageSlip t={t} slip={slip} total={documents.package_count} />
+                }
+            </div>
+        </div>
+    }
+}
+
+/// One package's slip: every order it holds, each with its lines.
+#[component(css = BatchDocumentsPage)]
+fn PackageSlip<'a>(t: Pilot, slip: &'a Slip, total: u64) -> impl Render {
+    html! {
+        <article class={Sheet}>
+            <header class={SheetHeader}>
+                <h2 class={SheetTitle}>{t.postage_docs_packing_slip()}</h2>
+                <div class={Reference}>{package_title(t, slip.number, total)}</div>
+            </header>
+            if slip.test_label { <p class={Test}>{t.postage_docs_test_label()}</p> }
+            <section class={Addresses}>
+                <div>
+                    <h3 class={SectionTitle}>{t.postage_docs_ship_to()}</h3>
+                    for line in slip.ship_to.lines() { <div class={Line}>{line}</div> }
+                </div>
+                if let Some(from) = &slip.ship_from {
+                    <div>
+                        <h3 class={SectionTitle}>{t.postage_docs_ship_from()}</h3>
+                        for line in from.lines() { <div class={Line}>{line}</div> }
+                    </div>
+                }
+            </section>
+            for order in &slip.orders {
+                <section>
+                    <h3 class={SectionTitle}>{t.postage_order(&order.external_order_reference)}</h3>
+                    <table class={Items}>
+                        <thead>
+                            <tr>
+                                <th scope="col">{t.postage_docs_item()}</th>
+                                <th scope="col" class={Qty}>{t.postage_docs_qty()}</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            for line in &order.lines {
+                                <tr>
+                                    <td>{&line.item_title}</td>
+                                    <td class={Qty}>{line.quantity}</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </section>
+            }
+            <footer><p class={Footer}>{t.postage_docs_no_prices()}</p></footer>
+        </article>
+    }
+}

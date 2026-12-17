@@ -346,7 +346,7 @@ describe("catalog staging Scope Sync Batch preview probe workflow (#9244)", () =
   it("threads the existing admin credential mapping into the probe run and fails by name when withheld", () => {
     assertCredentialsThreaded(workflow());
     const run = workflow().jobs["staging-provider-uat"].steps.find((step) => step.id === "provider-uat");
-    expect(run.run).toContain("deployables/admin-web/e2e/catalog-staging-provider-sync.uat.spec.ts");
+    expect(run.run).toContain("deployables/corten-pilot/e2e/admin/catalog-staging-provider-sync.uat.spec.ts");
 
     const withheld = workflow();
     delete withheld.jobs["staging-provider-uat"].env.CATALOG_ADMIN_E2E_PASSWORD;

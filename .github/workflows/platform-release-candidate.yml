@@ -8,13 +8,14 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: platform-release-candidate
-  cancel-in-progress: true
-
 jobs:
   dispatch-release-candidate:
     name: Dispatch Latest Release Candidate
+    # Coalesce waiting pushes, not a guard already checking an admitted main tip.
+    # Otherwise a stream of merges faster than the guard can starve deployment.
+    concurrency:
+      group: platform-release-candidate
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -27,7 +28,23 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Admit current main push
+        id: candidate
+        env:
+          RELEASE_COMMIT: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          git fetch origin main
+          latest_main="$(git rev-parse FETCH_HEAD)"
+          if [ "$RELEASE_COMMIT" != "$latest_main" ]; then
+            echo "Candidate ${RELEASE_COMMIT} was superseded by ${latest_main} before admission." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "admitted=true" >> "$GITHUB_OUTPUT"
+
       - name: Known Failure Guard
+        id: guard
+        if: steps.candidate.outputs.admitted == 'true'
         env:
           GITHUB_TOKEN: ${{ github.token }}
           DELIVERY_FAILURE_CIRCUIT_ENFORCEMENT: ${{ vars.DELIVERY_FAILURE_RELEASE_CIRCUIT_ENFORCEMENT == 'true' && 'true' || 'false' }}
@@ -45,17 +62,16 @@ jobs:
             --github-summary "$GITHUB_STEP_SUMMARY"
 
       - name: Dispatch automatic release
+        if: steps.guard.outcome == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_COMMIT: ${{ github.sha }}
         run: |
           set -euo pipefail
           git fetch origin main
-          latest_main="$(git rev-parse origin/main)"
-          if [ "$RELEASE_COMMIT" != "$latest_main" ]; then
-            echo "Candidate ${RELEASE_COMMIT} was superseded by ${latest_main} before dispatch." | tee -a "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
+          latest_main="$(git rev-parse FETCH_HEAD)"
+          # Never substitute a newer, unchecked tip for the commit that passed.
+          git merge-base --is-ancestor "$RELEASE_COMMIT" "$latest_main"
 
           gh workflow run platform-production.yml \
             --repo "${{ github.repository }}" \
@@ -65,3 +81,25 @@ jobs:
             --field dispatch_run_id="${{ github.run_id }}" \
             --field dispatch_attempt="${{ github.run_attempt }}"
           echo "Dispatched automatic release candidate ${RELEASE_COMMIT}." | tee -a "$GITHUB_STEP_SUMMARY"
+
+  request-merged-preview-cleanup:
+    name: Request cleanup of the merged preview
+    if: github.ref_protected && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' && github.run_attempt == '1'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 2
+    permissions:
+      actions: write
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/request-merged-preview-cleanup.mjs
+          sparse-checkout-cone-mode: false
+      - name: Request a closed-only recheck
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/request-merged-preview-cleanup.mjs

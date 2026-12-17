@@ -13,6 +13,14 @@ import * as liveExportHandoff from "../domain/live-export-handoff";
 import * as stagedImport from "../domain/staged-import-dispatch";
 import * as stagedBasis from "../domain/staged-basis";
 import * as historyRead from "../domain/history-read";
+import * as skuRead from "../domain/sku-read";
+import * as skuFacts from "@chase-sets/tcgplayer-market-observations/sku-facts";
+import * as skuReads from "../../connector-feed/domain/sku-reads";
+import * as providerBudget from "../domain/provider-budget";
+import * as marketEvidenceRead from "../domain/market-evidence-read";
+import * as serverAuthorityFence from "../domain/server-authority-fence";
+import * as marketEvidenceWork from "../../connector-feed/domain/seller-market-evidence-work";
+import * as sellerSignIn from "../domain/seller-sign-in";
 import * as stagedHolds from "../../outbound-sync/domain/staged-hold";
 import * as stagedImportFit from "../domain/staged-import-fit";
 import * as stagedImportPolicy from "../../connector-feed/domain/staged-import-dispatch-policy";
@@ -20,6 +28,14 @@ import * as pullCodec from "../../outbound-sync/domain/order-pull-codec";
 import * as canary from "../../outbound-sync/domain/ready-to-ship-canary";
 import * as records from "../domain/extension-records";
 import * as codec from "../domain/operation-codec";
+import * as liveExport from "@chase-sets/tcgplayer-market-observations/live-export";
+import * as composition from "../../tcgplayer-csv/domain/composition";
+import * as csv from "../../tcgplayer-csv/domain/csv";
+import * as readbackVerdict from "../domain/tcgplayer-staged-import-readback-verdict";
+import * as liveMoveVerdict from "../domain/tcgplayer-live-move-readback-verdict";
+import * as liveExportAuthority from "../domain/live-export-authority";
+import * as connectionValidation from "../../connections/domain/validation";
+import * as historyDomain from "../../tcgplayer-orders/domain/history";
 
 type Mutant =
   | "captured-cancellation-bypass"
@@ -47,16 +63,27 @@ export function evaluate(source: string, dependencies: Record<string, unknown>):
       Response,
       AbortSignal,
       TextEncoder,
+      TextDecoder,
       setTimeout,
       clearTimeout,
       crypto: globalThis.crypto,
       require: (specifier: string) => {
+        if (Object.hasOwn(dependencies, specifier)) return dependencies[specifier];
         if (specifier === "./staged-basis") return stagedBasis;
         if (specifier === "./history-read") return historyRead;
+        if (specifier === "./sku-read") return skuRead;
+        if (specifier === "../../connector-feed/domain/sku-reads") return skuReads;
+        if (specifier === "./provider-budget") return providerBudget;
+        if (specifier === "./market-evidence-read") return marketEvidenceRead;
+        if (specifier === "./server-authority-fence") return serverAuthorityFence;
+        if (specifier === "../../connector-feed/domain/seller-market-evidence-work") return marketEvidenceWork;
+        if (specifier === "./seller-sign-in") return sellerSignIn;
         if (specifier === "../../outbound-sync/domain/staged-hold") return stagedHolds;
         if (specifier === "../../outbound-sync/domain/contracts") return outboundContracts;
-        if (!Object.hasOwn(dependencies, specifier)) throw new Error(`coordinator-mutant-import-unbound: ${specifier}`);
-        return dependencies[specifier];
+        if (specifier === "./tcgplayer-staged-import-readback-verdict") return readbackVerdict;
+        if (specifier === "./tcgplayer-live-move-readback-verdict") return liveMoveVerdict;
+        if (specifier === "./live-export-authority") return liveExportAuthority;
+        throw new Error(`coordinator-mutant-import-unbound: ${specifier}`);
       },
     },
   );
@@ -148,8 +175,34 @@ export function mutatedStagedImport(
     dispatch?: readonly SourceEdit[];
     journal?: readonly SourceEdit[];
     coordinator?: readonly SourceEdit[];
+    basis?: readonly SourceEdit[];
+    history?: readonly SourceEdit[];
+    sku?: readonly SourceEdit[];
   }>,
 ) {
+  const skuModule = edits.sku
+    ? evaluate(edited("../domain/sku-read.ts", edits.sku), {
+        "@chase-sets/tcgplayer-market-observations/sku-facts": skuFacts,
+        "./provider-budget": providerBudget,
+      })
+    : skuRead;
+  const historyModule = edits.history
+    ? evaluate(edited("../domain/history-read.ts", edits.history), {
+        "../../connections/domain/validation": connectionValidation,
+        "../../tcgplayer-orders/domain/history": historyDomain,
+      })
+    : historyRead;
+  const basisModule = edits.basis
+    ? evaluate(edited("../domain/staged-basis.ts", edits.basis), {
+        "@chase-sets/tcgplayer-market-observations/live-export": liveExport,
+        "../../connector-feed/domain/staged-import-dispatch-policy": stagedImportPolicy,
+        "../../outbound-sync/domain/validation": validation,
+        "../../tcgplayer-csv/domain/composition": composition,
+        "../../tcgplayer-csv/domain/csv": csv,
+        "./extension-records": records,
+        "./tcgplayer-staged-import-readback-verdict": readbackVerdict,
+      })
+    : stagedBasis;
   const fitModule = evaluate(edited("../domain/staged-import-fit.ts", edits.fit ?? []), {
     "./extension-records": records,
     "../../connector-feed/domain/staged-import-dispatch-policy": stagedImportPolicy,
@@ -183,6 +236,9 @@ export function mutatedStagedImport(
     "../../outbound-sync/domain/ready-to-ship-canary": canary,
     "../integrations/connector-indexeddb": journalModule,
     "./operation-protocol": protocol,
+    "./staged-basis": basisModule,
+    "./history-read": historyModule,
+    "./sku-read": skuModule,
   }) as unknown as typeof import("../domain/operation-coordinator");
   for (const exported of [
     fitModule.decodeStagedImportCapturePlan,

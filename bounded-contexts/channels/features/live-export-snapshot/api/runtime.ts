@@ -8,16 +8,19 @@ import {
   assertDerivedTcgplayerSnapshot,
   type DerivedTcgplayerSnapshot,
 } from "../../tcgplayer-csv/domain/derived-snapshot";
+import { liveExportShadowRows, type LiveExportShadowImportPort } from "../domain/shadow-import";
 
 type Dependencies = Readonly<{
   db: PgTransactionalPool;
   readAdmittedConnectorInboundEvents: ConnectorTransportServices["readAdmittedConnectorInboundEvents"];
   resolveConnectorPolicy: () => Promise<Pick<ConnectorPolicy, "maxIngestBytes" | "maxIngestRecords">>;
+  /** Inventory checks the newest export of each pass before the cursor moves past it. */
+  shadowImport?: LiveExportShadowImportPort;
 }>;
 type IngestLimits = Readonly<{ maxRecords: number; maxBytes: number }>;
 type PlannedEvent =
   | Readonly<{ kind: "expired" | "refused" }>
-  | Readonly<{ kind: "snapshot"; snapshotId: string; payload: DerivedTcgplayerSnapshot }>;
+  | Readonly<{ kind: "snapshot"; snapshotId: string; sequence: string; payload: DerivedTcgplayerSnapshot }>;
 export type TcgplayerLiveExportSnapshotServices = ReturnType<typeof createTcgplayerLiveExportSnapshotRuntime>;
 
 /** A pure function of the admitted provider event, so replaying the event can only find its own snapshot. */
@@ -27,11 +30,12 @@ export function liveExportSnapshotId(providerEventId: string): string {
 
 export function createTcgplayerLiveExportSnapshotRuntime(deps: Dependencies) {
   async function consumeConnection(connectionId: string): Promise<number> {
-    const connection = await deps.db.query(
-      `SELECT 1 FROM channel_connections WHERE connection_id=$1 AND provider_key='tcgplayer'`,
+    const connection = await deps.db.query<{ account_id: string }>(
+      `SELECT account_id FROM channel_connections WHERE connection_id=$1 AND provider_key='tcgplayer'`,
       [connectionId],
     );
-    if (connection.rows.length === 0) return 0;
+    const accountId = connection.rows[0]?.account_id;
+    if (accountId === undefined) return 0;
     const progress = await deps.db.query<{ cursor: string | null }>(
       `SELECT cursor FROM channel_live_export_consumer WHERE connection_id=$1`,
       [connectionId],
@@ -100,6 +104,22 @@ export function createTcgplayerLiveExportSnapshotRuntime(deps: Dependencies) {
         );
         if (snapshot) persisted += 1;
       }
+      // Only the newest export matters to Inventory; an older one in the same page would be replaced at once.
+      // A failure leaves the cursor, so the next pass offers the same export again.
+      const newest = planned.reduce<(typeof planned)[number] | null>(
+        (latest, plan) => (plan.kind === "snapshot" ? plan : latest),
+        null,
+      );
+      if (deps.shadowImport && newest?.kind === "snapshot")
+        await deps.shadowImport({
+          accountId,
+          connectionId,
+          snapshotId: newest.snapshotId,
+          exportSequence: newest.sequence,
+          capturedAt: newest.payload.capturedAt,
+          contentSha256: newest.payload.fileSha256,
+          rows: liveExportShadowRows(newest.payload.parsed),
+        });
       await fenced((db) =>
         db.query(
           `UPDATE channel_live_export_consumer SET cursor=$4,last_scanned_at=clock_timestamp()
@@ -155,7 +175,12 @@ function planEvent(event: AdmittedConnectorInboundEvent, limits: IngestLimits): 
   const payload: unknown = event.content.payload;
   try {
     assertDerivedTcgplayerSnapshot(payload, limits);
-    return { kind: "snapshot", snapshotId: liveExportSnapshotId(event.providerEventId), payload };
+    return {
+      kind: "snapshot",
+      snapshotId: liveExportSnapshotId(event.providerEventId),
+      sequence: event.sequence,
+      payload,
+    };
   } catch {
     // tcgplayer-orders invalid-record precedent: a payload the effective policy refuses persists nothing and is passed.
     return { kind: "refused" };

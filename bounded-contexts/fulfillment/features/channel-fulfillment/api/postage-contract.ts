@@ -1,5 +1,6 @@
 import type { BoughtPostageLabel, PostageLabelProvider } from "@chase-sets/postage-labels";
 import type { ChannelPostageService, NotBoughtReason, PackageState } from "../domain/postage";
+import type { LabelSheetSize } from "./label-sheets";
 
 /** One package's funding, keyed by the purchase operation that spends it. */
 export type LabelFundingHold = Readonly<{
@@ -44,18 +45,38 @@ export function createTestModeLabelFunding(
   };
 }
 
-export type PostageSelection = Readonly<{ recordIds: readonly string[] }>;
+/** The selected orders, and those the seller chose to ship on their own rather than combined. */
+export type PostageSelection = Readonly<{
+  recordIds: readonly string[];
+  separate?: readonly string[];
+  /** What the seller's scale read for a package, in ounces, by the package's first order. */
+  weights?: Readonly<Record<string, number>>;
+}>;
 export type PostageConfirmation = PostageSelection & Readonly<{ attempt: string; digest: string }>;
 
+export type PostageOrderRef = Readonly<{ recordId: string; externalOrderReference: string }>;
+
 export type PostagePackageView = Readonly<{
+  /** The package's first order, which names its purchase. */
   recordId: string;
   externalOrderReference: string;
+  /** Every order the package holds, in selection order; more than one when combined. */
+  orders: readonly PostageOrderRef[];
+  combined: boolean;
   mailpiece: "letter" | "parcel";
   service: ChannelPostageService;
   amountCents: number;
   currency: string;
   /** Why this package is not a letter, and what it requires, as the seller reads it. */
   notes: readonly string[];
+  /** The label stock it prints on: 4x6 for a parcel, 7x3 for a letter. */
+  labelSize: LabelSheetSize;
+  /**
+   * What the package weighs, in ounces: what the seller's scale read when `weighed`, else what its
+   * contents and packing weigh. Absent only for batches confirmed before weights were kept.
+   */
+  weightOunces?: number;
+  weighed: boolean;
 }>;
 
 export type PostageExclusion = Readonly<{
@@ -72,6 +93,10 @@ export type PostageFunding = Readonly<{
   balanceAfterCents?: number;
   /** How many packages, in order, the balance covers when it does not cover them all. */
   coversCount?: number;
+  /** What those packages cost together. */
+  coversCents?: number;
+  /** What to add to the wallet to buy every package: the total less the balance. */
+  shortfallCents?: number;
 }>;
 
 export type PostagePreview = Readonly<{
@@ -87,6 +112,14 @@ export type PostagePreview = Readonly<{
   funding: PostageFunding;
   canBuy: boolean;
   blocker?: Readonly<{ code: "test-only" | "funding-unavailable" | "nothing"; reason: string; nextAction: string }>;
+  /** How many packages hold more than one order, and how many orders they hold together. */
+  combinedPackageCount: number;
+  combinedOrderCount: number;
+  /**
+   * The selected orders the seller chose to ship on their own; every order that would have shared a
+   * package with one of them ships on its own too. Send them back with the confirmation.
+   */
+  separate: readonly string[];
 }>;
 
 export type PostageBatchPackage = PostagePackageView &
@@ -105,6 +138,7 @@ export type PostageBatch = Readonly<{
   attempt: string;
   digest: string;
   recordIds: readonly string[];
+  separate: readonly string[];
   packageCount: number;
   totalCents: number;
   currency: string;
@@ -130,8 +164,61 @@ export type UnfinishedPostageBatch = Readonly<{
   orders: readonly string[];
 }>;
 
+export type DocumentAddress = Readonly<{
+  name: string;
+  line1: string;
+  line2?: string;
+  city: string;
+  state: string;
+  postalCode: string;
+  country: string;
+}>;
+
+/** One package's slip: where it goes and, for each order it holds, that order's lines. No prices. */
+export type PackageSlip = Readonly<{
+  /** The package's place in the batch, from 1. Labels and slips print in this order. */
+  number: number;
+  shipTo: DocumentAddress;
+  shipFrom: DocumentAddress | null;
+  orders: readonly Readonly<{
+    externalOrderReference: string;
+    lines: readonly Readonly<{ itemTitle: string; quantity: number }>[];
+  }>[];
+  state: PackageState;
+  labelUrl?: string;
+  /** The label was bought in test mode: it is not valid for shipping. */
+  testLabel?: true;
+  labelSize: LabelSheetSize;
+}>;
+
+/** One label size's printable sheet: how many bought labels it holds, test labels included. */
+export type LabelSheetSummary = Readonly<{ size: LabelSheetSize; count: number; testCount: number }>;
+
+/**
+ * A confirmed batch's documents in package order: a slip for every package whose orders can still
+ * be read, and its bought labels, one per package, never bought again to print again.
+ */
+export type PostageDocuments = Readonly<{
+  attempt: string;
+  /** Packages in the batch, including any with no slip here. Slips are numbered out of this. */
+  packageCount: number;
+  /** Returned packages with a real label, ready to ship. Test labels never count. */
+  labelCount: number;
+  /** Returned packages whose label was bought in test mode and is not valid for shipping. */
+  testLabelCount: number;
+  /** Every package of the batch is here with a real label. */
+  labelsReady: boolean;
+  /** Packages whose orders can no longer be read, so they have no slip here. */
+  omittedCount: number;
+  packages: readonly PackageSlip[];
+  /** The bought labels as one PDF per label size, in package order; sizes with none are left out. */
+  sheets: readonly LabelSheetSummary[];
+}>;
+
 export type PostageNotice = Readonly<{
   code: "funding-insufficient" | "rate-changed" | "checking";
   message: string;
   nextAction?: string;
+  /** For funding: what the packages the wallet did not cover cost together. */
+  amountCents?: number;
 }>;

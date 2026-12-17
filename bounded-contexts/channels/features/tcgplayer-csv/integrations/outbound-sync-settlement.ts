@@ -52,6 +52,10 @@ export function createTcgplayerClaimedReservationRunSettlementPort(
         uploadAttemptedAt: input.uploadAttemptedAt ?? run.uploadAttemptedAt,
         uploadFileName: input.uploadFileName ?? run.uploadFileName,
         importSummary: input.importSummary ?? run.importSummary,
+        stagedReadback: input.stagedReadback ?? run.stagedReadback,
+        ...(run.liveMove
+          ? { liveMove: { ...run.liveMove, liveReadback: input.liveReadback ?? run.liveMove.liveReadback } }
+          : {}),
       };
       if (!sameOutcomes(deriveClaimedOperationOutcomes(settledRun), input.outcomes)) {
         throw new Error("Channel Sync Run settlement outcomes do not match its immutable member partition.");
@@ -69,6 +73,8 @@ export function createTcgplayerClaimedReservationRunSettlementPort(
           uploadAttemptedAt: input.uploadAttemptedAt,
           uploadFileName: input.uploadFileName,
           importSummary: input.importSummary,
+          stagedReadback: input.stagedReadback,
+          ...(input.liveReadback !== undefined ? { liveReadback: input.liveReadback } : {}),
         },
       };
       const stored = await eventStore.appendToStreamInTransaction(transaction, {
@@ -91,7 +97,7 @@ function toBoundRun(run: ChannelSyncRun): BoundClaimedReservationRun {
     revision: run.revision,
     reservationId: run.reservationId,
     state: terminalOrCurrent(run.state),
-    submitMayHaveOccurred: run.state === "awaiting-verification",
+    submitMayHaveOccurred: run.state === "awaiting-verification" || run.state === "awaiting-live-verification",
     uploadAttemptedAt: run.uploadAttemptedAt,
     claimant: run.claimant,
     outcomes: deriveClaimedOperationOutcomesForSettlement(run),
@@ -126,7 +132,8 @@ async function readRunOriginContext(db: PgQueryable, runId: string): Promise<Eve
     `SELECT event.tenant_id,event.performed_by_user_id,event.for_account_id,
             event.trace_id,event.span_id,event.parent_span_id,event.trace_state
      FROM event_store_events AS event
-     WHERE event.stream_id=$1 AND event.event_type='channels.tcgplayer-sync-run.composed'
+     WHERE event.stream_id=$1
+       AND event.event_type IN ('channels.tcgplayer-sync-run.composed','channels.tcgplayer-sync-run.connector-bound')
      ORDER BY event.stream_version
      LIMIT 1`,
     [`channels.tcgplayer-sync-run-${runId}`],
@@ -153,13 +160,19 @@ function deriveClaimedOperationOutcomesForSettlement(run: ChannelSyncRun) {
   if (run.state === "composed" || run.state === "claimed") {
     return deriveClaimedOperationOutcomes({ ...run, state: "abandoned" });
   }
-  if (run.state === "awaiting-verification") {
+  if (run.state === "awaiting-verification" || run.state === "awaiting-live-verification") {
     return deriveClaimedOperationOutcomes({ ...run, state: "application-unknown" });
   }
   return deriveClaimedOperationOutcomes(run);
 }
 
 function terminalOrCurrent(state: ChannelSyncRun["state"]): BoundClaimedReservationRun["state"] {
-  if (state === "composed" || state === "claimed" || state === "awaiting-verification") return state;
+  if (
+    state === "composed" ||
+    state === "claimed" ||
+    state === "awaiting-verification" ||
+    state === "awaiting-live-verification"
+  )
+    return state;
   return "terminal";
 }

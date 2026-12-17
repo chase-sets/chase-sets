@@ -329,7 +329,7 @@ function collectChannelsSurfaceViolations(candidate, relativeFiles) {
     violations.push("allowedSupportDirectories");
   }
   if (candidate.eventSubscriptions?.length !== 6) violations.push("eventSubscriptions");
-  if (candidate.eventReactions?.length !== 6) violations.push("eventReactions");
+  if (candidate.eventReactions?.length !== 7) violations.push("eventReactions");
   if (candidate.deployableContributions?.[0]?.routes?.length !== 8) violations.push("deployableContributions");
   if (candidate.shellContributions?.[0]?.requiredPermissions?.[0] !== "channels.view")
     violations.push("shellContributions");
@@ -468,7 +468,7 @@ describe("channels-context-foundation", () => {
         "reconciliation",
       ],
       allowedSupportDirectories: ["request-support", "runtime-support", "seed-support"],
-      publicExports: [".", "./client", "./context", "./server", "./test-support", "./routes/*", "./seed-support/*"],
+      publicExports: [".", "./client", "./context", "./server", "./test-support", "./seed-support/*"],
       allowedContextDependencies: ["@chase-sets/marketplace", "@chase-sets/inventory", "@chase-sets/auth"],
       seedRequirements: ["inventory"],
       hostPorts: [
@@ -535,7 +535,7 @@ describe("channels-context-foundation", () => {
       "channels",
       "channels",
     ]);
-    expect(manifest.eventReactions.map((entry) => entry.order)).toEqual([64, 65, 60, 61, 62, 63]);
+    expect(manifest.eventReactions.map((entry) => entry.order)).toEqual([64, 65, 60, 61, 62, 63, 66]);
     expect(manifest.deployableContributions[0].routes.map((route) => route.authorization.requiredPermissions)).toEqual([
       ["channels.manage"],
       ["channels.manage"],
@@ -668,7 +668,6 @@ describe("channels-context-foundation", () => {
         "./client": "./client.ts",
         "./context": "./context.json",
         "./server": "./server.ts",
-        "./routes/*": "./routes/*.tsx",
       },
       dependencies: {
         "@chase-sets/design-system": "workspace:*",
@@ -814,9 +813,10 @@ describe("channels-foundation-deployable-registration", () => {
   it("registers Channels in API, worker, marketplace, and admin-web support hosts while excluding public-web", () => {
     const { violations, registries } = validateContextRegistries();
     expect(violations).toEqual([]);
-    // marketplace-web and public-web are metadata-only hosts with no registry module, so their rows report the
-    // contexts whose manifests still contribute to them.
+    // admin-web, marketplace-web and public-web are metadata-only hosts with no registry module, so their rows
+    // report the contexts whose manifests still contribute to them.
     expect(registries.filter(({ metadataOnly }) => metadataOnly).map(({ path }) => path)).toEqual([
+      registryPaths[2],
       registryPaths[3],
       registryPaths[4],
     ]);
@@ -1039,12 +1039,14 @@ describe("deployable-browser-test-support-import-fence", () => {
   const specifier = "@chase-sets/neutral-package/seed-support/neutral";
   const eligible = [
     "deployables/corten-pilot/e2e/admin/access-api-keys.spec.ts",
-    "deployables/admin-web/e2e/arbitrary/nested/neutral.multi.spec.ts",
+    "deployables/corten-pilot/e2e/arbitrary/nested/neutral.multi.spec.ts",
     "deployables/corten-pilot/e2e/critical-flows.spec.ts",
     "deployables/corten-pilot/e2e/public/privacy-policy.spec.ts",
   ];
   const ineligible = [
-    // marketplace-web's browser specs left with that deployable.
+    // marketplace-web's and admin-web's browser specs left with those deployables.
+    "deployables/admin-web/e2e/neutral.spec.ts",
+    "deployables/admin-web/e2e/arbitrary/nested/neutral.multi.spec.ts",
     "deployables/marketplace/e2e/manual-sync-recovery.spec.ts",
     "deployables/marketplace/e2e/neutral.spec.ts",
     "deployables/admin-web/app/neutral.ts",
@@ -1055,18 +1057,18 @@ describe("deployable-browser-test-support-import-fence", () => {
     "deployables/marketplace/e2e/neutral.test.ts",
     "deployables/corten-pilot/marketplace/src/neutral.spec.ts",
     "deployables/corten-pilot/e2e/support/neutral.ts",
-    "deployables/admin-web/e2e/neutral.spec.tsx",
-    "deployables/admin-web/e2e/neutral.spec.js",
+    "deployables/corten-pilot/e2e/neutral.spec.tsx",
+    "deployables/corten-pilot/e2e/neutral.spec.js",
     "deployables/admin-web/arbitrary/neutral.spec.ts",
     "deployables/public-web/e2e/privacy-policy.spec.ts",
     "deployables/tcgplayer-connector-extension/e2e/chromium-authority.spec.ts",
     "deployables/synthetic-neutral-sibling/e2e/neutral.spec.ts",
-    "deployables/admin-web/e2e//neutral.spec.ts",
-    "deployables/admin-web/e2e/./neutral.spec.ts",
-    "deployables/admin-web/e2e/../neutral.spec.ts",
-    "/deployables/admin-web/e2e/neutral.spec.ts",
-    "prefix/deployables/admin-web/e2e/neutral.spec.ts",
-    "C:/deployables/admin-web/e2e/neutral.spec.ts",
+    "deployables/corten-pilot/e2e//neutral.spec.ts",
+    "deployables/corten-pilot/e2e/./neutral.spec.ts",
+    "deployables/corten-pilot/e2e/../neutral.spec.ts",
+    "/deployables/corten-pilot/e2e/neutral.spec.ts",
+    "prefix/deployables/corten-pilot/e2e/neutral.spec.ts",
+    "C:/deployables/corten-pilot/e2e/neutral.spec.ts",
   ];
 
   function declaredTarget() {
@@ -1203,8 +1205,10 @@ describe("deployable-browser-test-support-import-fence", () => {
     ["deployables/admin-web/app/neutral.ts", false, true],
     ["deployables/platform-api/src/neutral.ts", true, false],
     ["deployables/admin-web/tests/neutral.test.ts", true, true],
-    ["deployables/admin-web/e2e/catalog-staging-provider-sync.uat.spec.ts", false, true],
-    ["deployables/admin-web/e2e/support/representative-catalog-evidence.ts", false, true],
+    // These two moved out of admin-web's e2e tree, so they take the Corten pilot's deployable fence, which, unlike a
+    // web host's, admits the root entrypoint. Both import only "@chase-sets/catalog/server".
+    ["deployables/corten-pilot/e2e/admin/catalog-staging-provider-sync.uat.spec.ts", true, true],
+    ["deployables/corten-pilot/e2e/admin/support/representative-catalog-evidence.ts", true, true],
   ])("retains public-entrypoint results for %s", (file, rootAllowed, webSurfacesAllowed) => {
     expect(isAllowedDeployableBoundedContextImport(file, "@chase-sets/catalog")).toBe(rootAllowed);
     expect(isAllowedDeployableBoundedContextImport(file, "@chase-sets/catalog/server")).toBe(true);
@@ -1523,7 +1527,7 @@ describe.each([
     "./support/seed-support/*.ts",
     "seed-support/neutral",
     "support/seed-support/neutral.ts",
-    ["deployables/admin-web/e2e/neutral.spec.ts", "deployables/marketplace/e2e/nested/neutral.probe.spec.ts"],
+    ["deployables/corten-pilot/e2e/neutral.spec.ts", "deployables/marketplace/e2e/nested/neutral.probe.spec.ts"],
   ],
   [
     "API DB",
@@ -1712,6 +1716,7 @@ describe("channels-wake-registry-derivation", () => {
         "channels:platform-policy-document-projection",
         "channels:tcgplayer-csv-projection",
         "fulfillment:fulfillment-channel-observation-subscription",
+        "pricing:pricing-seller-market-evidence-projection",
       ],
       routeDependencyIds: [
         "channels.activation-to-manual-sync",
@@ -1742,6 +1747,7 @@ describe("channels-wake-registry-derivation", () => {
       "channels:tcgplayer-csv-projection",
       "fulfillment:fulfillment-channel-observation-subscription",
       "neutral-consumer:connection-view",
+      "pricing:pricing-seller-market-evidence-projection",
     ]);
     expect(projectionMutant.affectedProjectionNames).not.toEqual(entry.affectedProjectionNames);
     const routeMutant = derive(

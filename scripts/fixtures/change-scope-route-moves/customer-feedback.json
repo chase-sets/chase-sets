@@ -4,21 +4,24 @@
   "selectorCases": [
     {
       "file": "bounded-contexts/customer-feedback/routes/admin/attention.tsx",
-      "suites": ["admin_support"],
-      "batches": ["admin_support"],
-      "cortenMarketplaceBrowser": false
+      "suites": [],
+      "batches": [],
+      "cortenMarketplaceBrowser": false,
+      "cortenAdminBrowser": true
     },
     {
       "file": "bounded-contexts/customer-feedback/features/attention/ui/routes/attention.tsx",
-      "suites": ["admin_support"],
-      "batches": ["admin_support"],
-      "cortenMarketplaceBrowser": false
+      "suites": [],
+      "batches": [],
+      "cortenMarketplaceBrowser": false,
+      "cortenAdminBrowser": true
     },
     {
       "file": "bounded-contexts/customer-feedback/features/attention/ui/localization/locales/en.ts",
-      "suites": ["admin_support"],
-      "batches": ["admin_support"],
-      "cortenMarketplaceBrowser": false
+      "suites": [],
+      "batches": [],
+      "cortenMarketplaceBrowser": false,
+      "cortenAdminBrowser": true
     }
   ]
 }

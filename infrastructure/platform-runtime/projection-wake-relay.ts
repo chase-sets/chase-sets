@@ -9,6 +9,7 @@ import {
   EVENT_STORE_WAKE_NOTIFICATION_SCHEMA_VERSION,
   type EventStoreWakeNotificationEnvelope,
   type EventStoreWakeNotificationPayload,
+  isTransactionPooledPgPool,
   type PgPoolClient,
   type PgTransactionalPool,
 } from "@chase-sets/event-core-postgres";
@@ -41,6 +42,11 @@ const PROJECTION_WAKE_RELAY_FAN_OUT_METADATA_VERSION = 1;
 export const PROJECTION_WAKE_RELAY_ACTIVE_LEASE_NAME = "projection-wake-relay:active";
 const DEFAULT_PROJECTION_WAKE_RELAY_CATCH_UP_BATCH_SIZE = 100;
 const DEFAULT_PROJECTION_WAKE_RELAY_RECONNECT_BACKOFF_MS = 1_000;
+// How long stopping a source waits for its in-flight connects, LISTENs and UNLISTENs before it
+// destroys their clients and lets the session release its lease. A connect started just before
+// the stop settles within the deployed pool connect timeout (10 s), and the worker bounds the
+// whole relay drain at 30 s, so 15 s leaves the lease release half of that drain.
+export const DEFAULT_PROJECTION_WAKE_RELAY_LISTENER_STOP_TIMEOUT_MS = 15_000;
 
 export type ProjectionWakeRelayFanOutStatus = "enqueued" | "skipped";
 export type ProjectionWakeRelaySkippedReason = "source-disabled" | "no-interests";
@@ -94,6 +100,7 @@ export type ProjectionWakeRelayActiveSessionInput = Readonly<{
   leaseRenewIntervalMs: number;
   catchUpBatchSize?: number;
   reconnectBackoffMs?: number;
+  listenerStopTimeoutMs?: number;
   signal?: AbortSignal;
   observer?: ProjectionWakeRelayRuntimeObserver;
   now?: () => Date;
@@ -396,11 +403,31 @@ export async function runProjectionWakeRelayActiveSession(
   );
   renewalTimer.unref?.();
 
+  // One stop budget from the first abort covers both the in-flight catch-up wait and the listener
+  // stop, so the session always reaches its lease release within it.
+  const stopTimeoutMs = projectionWakeRelayListenerStopTimeoutMs(input);
+  let stopDeadlineAtMs: number | null = null;
+  const remainingStopMs = () => {
+    stopDeadlineAtMs ??= performance.now() + stopTimeoutMs;
+    return Math.max(0, stopDeadlineAtMs - performance.now());
+  };
+
   try {
-    await Promise.all(sourceStates.map((state) => connectSourceListener(state)));
-    await Promise.all(sourceStates.map((state) => enqueueSourceCatchUp(state, "startup")));
+    // A hung startup connect, LISTEN or catch-up must not outlive an abort: the stop below bounds it.
+    await Promise.race([
+      Promise.all(sourceStates.map((state) => connectSourceListener(state))),
+      waitForProjectionWakeRelayAbort(abortController.signal),
+    ]);
+    if (!abortController.signal.aborted) {
+      await Promise.race([
+        Promise.all(sourceStates.map((state) => enqueueSourceCatchUp(state, "startup"))),
+        waitForProjectionWakeRelayAbort(abortController.signal),
+      ]);
+    }
     await waitForProjectionWakeRelayAbort(abortController.signal);
-    await Promise.allSettled(sourceStates.map((state) => state.processing));
+    // A catch-up still pending at the deadline is abandoned; its cursor advance carries this
+    // session's lease fencing token.
+    await settleWithin(Promise.allSettled(sourceStates.map((state) => state.processing)), remainingStopMs());
 
     return {
       status: leaseActive ? "stopped" : "lease-lost",
@@ -413,7 +440,8 @@ export async function runProjectionWakeRelayActiveSession(
     input.signal?.removeEventListener("abort", abortFromInput);
     clearInterval(renewalTimer);
     abortController.abort();
-    await Promise.allSettled(sourceStates.map((state) => stopSourceListener(state)));
+    const stopWithinMs = remainingStopMs();
+    await Promise.allSettled(sourceStates.map((state) => stopSourceListener(state, stopWithinMs)));
     await input.controlPlane.releaseLease(lease);
   }
 }
@@ -756,6 +784,11 @@ type ProjectionWakeRelaySourceState = {
   notificationListener: ((message?: Readonly<{ channel?: string; payload?: string }>) => void) | null;
   errorListener: ((message?: Readonly<{ channel?: string; payload?: string }>) => void) | null;
   reconnectTimer: ReturnType<typeof setTimeout> | null;
+  // Connects and error-path disconnects still running. Stopping waits for them, up to the stop
+  // deadline, so the session releases its lease only after none of them can LISTEN or hold a client.
+  readonly inFlight: Set<Promise<unknown>>;
+  // Aborted when the stop deadline passes: pending UNLISTENs stop waiting and destroy their clients.
+  readonly abandon: AbortController;
 };
 
 function selectActiveRelaySources(
@@ -795,11 +828,30 @@ function createRelaySourceState(
     notificationListener: null,
     errorListener: null,
     reconnectTimer: null,
+    inFlight: new Set(),
+    abandon: new AbortController(),
   };
 }
 
-async function connectSourceListener(state: ProjectionWakeRelaySourceState): Promise<boolean> {
-  if (state.signal.aborted || state.stopped || !state.source.listenerPool) {
+function trackInFlight<T>(state: ProjectionWakeRelaySourceState, work: Promise<T>): Promise<T> {
+  state.inFlight.add(work);
+  const settle = () => {
+    state.inFlight.delete(work);
+  };
+  work.then(settle, settle);
+  return work;
+}
+
+function sourceListenerStopping(state: ProjectionWakeRelaySourceState): boolean {
+  return state.signal.aborted || state.stopped;
+}
+
+function connectSourceListener(state: ProjectionWakeRelaySourceState): Promise<boolean> {
+  return trackInFlight(state, openSourceListener(state));
+}
+
+async function openSourceListener(state: ProjectionWakeRelaySourceState): Promise<boolean> {
+  if (sourceListenerStopping(state) || !state.source.listenerPool) {
     return false;
   }
 
@@ -807,8 +859,25 @@ async function connectSourceListener(state: ProjectionWakeRelaySourceState): Pro
     state.config.channel ?? DEFAULT_EVENT_STORE_WAKE_NOTIFICATION_CHANNEL,
   );
 
+  // A transaction-pooled listener URL is a misconfiguration: never LISTEN there and never redial.
+  // The projections it would wake keep their bounded polling. Issue: https://github.com/chase-sets/chase-sets/issues/12534
+  if (isTransactionPooledPgPool(state.source.listenerPool)) {
+    state.input.observer?.listenerUnavailable?.({
+      sourceContextName: state.source.sourceContextName,
+      channel,
+      error: new Error("Projection wake relay listener pool is transaction-pooled; LISTEN needs a direct connection."),
+    });
+    return false;
+  }
+
   try {
     const client = (await state.source.listenerPool.connect()) as ProjectionWakeRelayListenerClient;
+    // The session may have stopped, or given up waiting, while the connect was pending: a late
+    // client never LISTENs and is destroyed rather than returned to the pool.
+    if (sourceListenerStopping(state)) {
+      client.release(true);
+      return false;
+    }
     const onNotification = (message?: Readonly<{ channel?: string; payload?: string }>) => {
       if (message?.channel !== channel) {
         return;
@@ -827,7 +896,10 @@ async function connectSourceListener(state: ProjectionWakeRelaySourceState): Pro
         channel,
         error: message,
       });
-      void disconnectSourceListener(state).finally(() => scheduleSourceListenerReconnect(state));
+      void trackInFlight(
+        state,
+        disconnectSourceListener(state).finally(() => scheduleSourceListenerReconnect(state)),
+      );
     };
 
     state.listenerClient = client;
@@ -836,7 +908,12 @@ async function connectSourceListener(state: ProjectionWakeRelaySourceState): Pro
     client.on?.("notification", onNotification);
     client.on?.("error", onError);
 
-    await client.query(`LISTEN ${channel}`);
+    const listener: PgPoolClient = client;
+    await listener.query(`LISTEN ${channel}`);
+    // A stop that gave up waiting has already destroyed this client; it is not a live listener.
+    if (state.listenerClient !== client) {
+      return false;
+    }
     state.input.observer?.listenerConnected?.({
       sourceContextName: state.source.sourceContextName,
       channel,
@@ -878,14 +955,67 @@ function scheduleSourceListenerReconnect(state: ProjectionWakeRelaySourceState):
   state.reconnectTimer.unref?.();
 }
 
-async function stopSourceListener(state: ProjectionWakeRelaySourceState): Promise<void> {
+function projectionWakeRelayListenerStopTimeoutMs(input: ProjectionWakeRelayActiveSessionInput): number {
+  return Math.max(1, Math.floor(input.listenerStopTimeoutMs ?? DEFAULT_PROJECTION_WAKE_RELAY_LISTENER_STOP_TIMEOUT_MS));
+}
+
+async function settleWithin(work: Promise<unknown>, timeoutMs: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      work,
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, timeoutMs);
+        timer.unref?.();
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function stopSourceListener(state: ProjectionWakeRelaySourceState, timeoutMs: number): Promise<void> {
   state.stopped = true;
   if (state.reconnectTimer) {
     clearTimeout(state.reconnectTimer);
     state.reconnectTimer = null;
   }
 
-  await disconnectSourceListener(state);
+  let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<"deadline">((resolve) => {
+    deadlineTimer = setTimeout(() => {
+      state.abandon.abort();
+      resolve("deadline");
+    }, timeoutMs);
+    deadlineTimer.unref?.();
+  });
+
+  try {
+    // A pending connect either destroys its late client or leaves it as the listener client,
+    // which the disconnect below then releases. Work still pending at the deadline is abandoned:
+    // its client is destroyed whenever it resolves, and it never LISTENs.
+    while (state.inFlight.size > 0) {
+      const outcome = await Promise.race([
+        Promise.allSettled([...state.inFlight]).then(() => "settled" as const),
+        deadline,
+      ]);
+      if (outcome === "deadline") {
+        state.input.observer?.listenerDisconnected?.({
+          sourceContextName: state.source.sourceContextName,
+          channel: assertPostgresEventStoreWakeNotificationChannel(
+            state.config.channel ?? DEFAULT_EVENT_STORE_WAKE_NOTIFICATION_CHANNEL,
+          ),
+          error: new Error(
+            `Projection wake relay listener work did not settle within ${timeoutMs} ms of stopping; abandoning it.`,
+          ),
+        });
+        break;
+      }
+    }
+    await disconnectSourceListener(state);
+  } finally {
+    clearTimeout(deadlineTimer);
+  }
 }
 
 async function disconnectSourceListener(state: ProjectionWakeRelaySourceState): Promise<void> {
@@ -909,7 +1039,8 @@ async function disconnectSourceListener(state: ProjectionWakeRelaySourceState): 
 
   let disconnectError: unknown;
   try {
-    await client.query(`UNLISTEN ${channel}`);
+    const listener: PgPoolClient = client;
+    await untilAbandoned(state, () => listener.query(`UNLISTEN ${channel}`));
   } catch (error) {
     disconnectError = error;
   } finally {
@@ -926,6 +1057,42 @@ async function disconnectSourceListener(state: ProjectionWakeRelaySourceState): 
       error: disconnectError,
     });
   }
+}
+
+class ProjectionWakeRelayListenerAbandonedError extends Error {
+  constructor() {
+    super("Projection wake relay stopped waiting for UNLISTEN; destroying the listener client.");
+    this.name = "ProjectionWakeRelayListenerAbandonedError";
+  }
+}
+
+// Runs work unless the source's stop deadline has passed, and stops waiting for it when the
+// deadline passes; both reject so the caller destroys the client. The abandoned work's own
+// rejection is absorbed.
+function untilAbandoned<T>(state: ProjectionWakeRelaySourceState, start: () => Promise<T>): Promise<T> {
+  const signal = state.abandon.signal;
+  if (signal.aborted) {
+    return Promise.reject(new ProjectionWakeRelayListenerAbandonedError());
+  }
+
+  const work = start();
+  return new Promise<T>((resolve, reject) => {
+    const onAbandon = () => {
+      work.catch(() => undefined);
+      reject(new ProjectionWakeRelayListenerAbandonedError());
+    };
+    signal.addEventListener("abort", onAbandon, { once: true });
+    work.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbandon);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener("abort", onAbandon);
+        reject(error);
+      },
+    );
+  });
 }
 
 function removePostgresListener(
@@ -972,6 +1139,10 @@ async function catchUpRelaySource(
 ): Promise<ProjectionWakeRelaySourceCatchUpResult> {
   const now = state.input.now ?? (() => new Date());
   const startedAtMs = now().getTime();
+  // A stopping session starts no new control-plane read.
+  if (state.signal.aborted) {
+    return { eventCount: 0, cursorAdvanceCount: 0, lastFanOutPosition: null };
+  }
   const cursor = await state.input.controlPlane.getProjectionWakeRelayCursor(state.source.sourceContextName);
   let afterGlobalPosition = cursorPosition(cursor);
   let eventCount = 0;

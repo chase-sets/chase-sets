@@ -48,7 +48,77 @@ const dispatchWindows = `CREATE TABLE IF NOT EXISTS channel_connector_dispatch_w
 )`;
 const recoveryAfter =
   "ALTER TABLE channel_connector_pairings ADD COLUMN IF NOT EXISTS inventory_recovery_after timestamptz";
-export const connectorFeedSchemaSql = [...statements, actorCodeIndex, dispatchWindows, recoveryAfter].join(";\n") + ";";
+const skuReadsGranted =
+  "ALTER TABLE channel_connector_pairings ADD COLUMN IF NOT EXISTS sku_reads_granted boolean NOT NULL DEFAULT false";
+/**
+ * SKU reads handed to a paired connector and not yet answered: who was asked (connection, pairing,
+ * grant, account), which SKU of which product, under which Inventory claim and lease. A result is
+ * admitted only by consuming its row, so a result for work never issued, issued to another pairing
+ * or grant, for another product, or after its lease, is refused.
+ */
+const skuReadClaims = `CREATE TABLE IF NOT EXISTS channel_connector_sku_read_claims (
+  connection_id text NOT NULL,
+  sku_id text NOT NULL,
+  pairing_id text NOT NULL,
+  grant_id text NOT NULL,
+  account_id text NOT NULL,
+  product_id text NOT NULL,
+  evidence_digest text NOT NULL,
+  claim bigint NOT NULL,
+  lease uuid NOT NULL,
+  lease_until timestamptz NOT NULL,
+  PRIMARY KEY (connection_id, sku_id)
+)`;
+const sessionRecoveredReservations =
+  "ALTER TABLE channel_connector_pairings ADD COLUMN IF NOT EXISTS session_recovered_reservations text[] NOT NULL DEFAULT '{}'";
+const marketProductChecksColumn = `ALTER TABLE channel_seller_market_evidence_requests ADD COLUMN IF NOT EXISTS product_checks jsonb`;
+const sellerMarketEvidence = [
+  `CREATE TABLE IF NOT EXISTS channel_seller_market_evidence_requests (
+    request_id uuid PRIMARY KEY,
+    connection_id text NOT NULL,
+    account_id text NOT NULL,
+    pairing_id text NOT NULL,
+    grant_id text NOT NULL,
+    request jsonb NOT NULL,
+    catalog_items jsonb NOT NULL,
+    currency_code text NOT NULL CHECK (currency_code ~ '^[A-Z]{3}$'),
+    issued_at timestamptz NOT NULL,
+    expires_at timestamptz NOT NULL,
+    admitted_digest text,
+    admitted_at timestamptz,
+    CHECK ((admitted_digest IS NULL) = (admitted_at IS NULL))
+  )`,
+  `CREATE INDEX IF NOT EXISTS channel_seller_market_evidence_requests_connection_idx
+    ON channel_seller_market_evidence_requests (connection_id, issued_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS channel_seller_market_evidence_requests_expiry_idx
+    ON channel_seller_market_evidence_requests (expires_at, request_id)`,
+  // The only link from the pseudonym in permanent evidence events back to a seller.
+  // Disconnect and account closure delete it, so replayed events resolve to no one.
+  `CREATE TABLE IF NOT EXISTS channel_seller_market_evidence_subjects (
+    connection_id text PRIMARY KEY,
+    account_id text NOT NULL,
+    subject uuid NOT NULL UNIQUE,
+    created_at timestamptz NOT NULL
+  )`,
+  // Withdrawals waiting to be published. Disconnect writes only the pseudonym here, never the
+  // account or connection, and a later worker pass publishes these in its own transaction.
+  `CREATE TABLE IF NOT EXISTS channel_seller_market_evidence_pending_withdrawals (
+    subject uuid PRIMARY KEY,
+    reason text NOT NULL CHECK (reason IN ('disconnected'))
+  )`,
+  marketProductChecksColumn,
+] as const;
+export const connectorFeedSchemaSql =
+  [
+    ...statements,
+    actorCodeIndex,
+    dispatchWindows,
+    recoveryAfter,
+    sessionRecoveredReservations,
+    ...sellerMarketEvidence,
+    skuReadsGranted,
+    skuReadClaims,
+  ].join(";\n") + ";";
 export const connectorFeedSchemaMigrations: readonly BcSchemaMigration[] = [
   {
     migrationId: "20260914_channels_connector_pairing",
@@ -82,5 +152,34 @@ export const connectorFeedSchemaMigrations: readonly BcSchemaMigration[] = [
     migrationId: "20261214_channels_connector_inventory_recovery",
     description: "Limit sign-in recovery hints to one per paired connector every five minutes.",
     statements: ["SET LOCAL lock_timeout = '5s'", recoveryAfter],
+  },
+  {
+    migrationId: "20261215_channels_connector_session_recovery",
+    description: "Release session holds reported late by reservations in flight when the connector session recovered.",
+    statements: ["SET LOCAL lock_timeout = '5s'", sessionRecoveredReservations],
+  },
+  {
+    migrationId: "20261215_channels_seller_market_evidence",
+    description: "Bind seller-private market evidence requests to the pairing and grant they were issued to.",
+    statements: [
+      sellerMarketEvidence[0],
+      sellerMarketEvidence[3],
+      sellerMarketEvidence[4],
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS channel_seller_market_evidence_requests_connection_idx
+        ON channel_seller_market_evidence_requests (connection_id, issued_at DESC)`,
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS channel_seller_market_evidence_requests_expiry_idx
+        ON channel_seller_market_evidence_requests (expires_at, request_id)`,
+    ],
+  },
+  {
+    migrationId: "20261216_channels_market_product_checks",
+    description: "Retain only successful product check times with the seller's expiring evidence requests.",
+    statements: ["SET LOCAL lock_timeout = '5s'", marketProductChecksColumn],
+  },
+  {
+    migrationId: "20261215_channels_connector_sku_reads",
+    description:
+      "Open SKU links from an export only once the paired connector can read the SKUs, and bind each SKU read result to the work issued.",
+    statements: ["SET LOCAL lock_timeout = '5s'", skuReadsGranted, skuReadClaims],
   },
 ];

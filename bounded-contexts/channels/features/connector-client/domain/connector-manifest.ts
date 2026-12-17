@@ -6,8 +6,8 @@ export type ConnectorManifestInput = Readonly<{
   hostRegistry: readonly Readonly<{
     origin: string;
     capture: string;
-    optional?: "order-history";
-    endpoint?: "seller" | "orders";
+    optional?: "order-history" | "sku-resolution" | "market-evidence";
+    endpoint?: "seller" | "orders" | "product-details" | "latest-sales" | "listings";
   }>[];
   permissionRegistry: readonly string[];
 }>;
@@ -25,6 +25,13 @@ function origin(value: string): string {
     throw new Error("connector-manifest-origin-refused");
   return value;
 }
+
+/** Each optional host serves one purpose, through endpoints the connector transport allowlists. */
+const optionalEndpoints: Readonly<Record<string, readonly string[]>> = {
+  "order-history": ["seller", "orders"],
+  "sku-resolution": ["product-details"],
+  "market-evidence": ["latest-sales", "listings"],
+};
 
 function exactKeys(value: object, keys: readonly string[]) {
   if (Object.keys(value).sort().join("\0") !== [...keys].sort().join("\0"))
@@ -44,15 +51,17 @@ export function buildConnectorManifest(input: ConnectorManifestInput) {
   const hosts = input.hostRegistry.flatMap((entry) => {
     exactKeys(
       entry,
-      entry.optional === "order-history" ? ["origin", "capture", "optional", "endpoint"] : ["origin", "capture"],
+      Object.hasOwn(entry, "optional") ? ["origin", "capture", "optional", "endpoint"] : ["origin", "capture"],
     );
     const capture = new URL(entry.capture);
     if (capture.protocol !== "https:" || capture.username || capture.password)
       throw new Error("connector-manifest-capture-refused");
     const host = origin(entry.origin);
-    if (entry.optional) {
-      if (entry.endpoint !== "seller" && entry.endpoint !== "orders")
-        throw new Error("connector-manifest-fields-refused");
+    if (Object.hasOwn(entry, "optional")) {
+      const endpoints = Object.hasOwn(optionalEndpoints, String(entry.optional))
+        ? optionalEndpoints[String(entry.optional)]
+        : undefined;
+      if (!endpoints?.includes(String(entry.endpoint))) throw new Error("connector-manifest-fields-refused");
       optionalHosts.push(host);
       return [];
     }

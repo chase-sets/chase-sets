@@ -1,7 +1,10 @@
 import { createHash } from "node:crypto";
-import type { ChannelFulfillmentRecordSnapshot } from "@chase-sets/event-core/public-event-payloads";
+import type {
+  ChannelFulfillmentRecordSnapshot,
+  ChannelOrderFulfillmentAcceptedPayload,
+} from "@chase-sets/event-core/public-event-payloads";
 import type { PostageAddress, PostagePackage, QuoteUspsLabelRequest } from "@chase-sets/postage-labels";
-import type { PackagePlanPackage } from "@chase-sets/product-measures";
+import { defaultPackagePlanPolicy, type PackagePlanPackage } from "@chase-sets/product-measures";
 import type { PostageOperationAuthority } from "../../shipments/read-model/postage-operation-authority";
 
 /** The USPS service a package's committed plan asks for, by the provider's service name. */
@@ -125,12 +128,137 @@ export function channelLabelPlan(
       serviceLevel: service,
       deliveryConfirmation: signature ? "signature" : null,
       insuranceAmount: policy?.insuranceRequired ? policy.insuredValueAmount : null,
-      labelSize: letter ? "7x3" : null,
+      labelSize: letter ? "7x3" : "4x6",
       sender: address(from),
       recipient: address(record.shipTo),
       package: labelPackage,
     },
   };
+}
+
+/** The most a package may weigh, in ounces: USPS's 70 pound limit. */
+export const maxPackageWeightOunces = 1120;
+
+/**
+ * A package's weight as the seller's scale read it, in ounces to the tenth, or null when it is not
+ * a weight a package can have: nothing, zero, over 70 pounds, or finer than a tenth of an ounce.
+ */
+export function weighedOunces(value: unknown): number | null {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0 || value > maxPackageWeightOunces) return null;
+  const tenths = Math.round(value * 10);
+  return Math.abs(tenths - value * 10) < 1e-6 ? tenths / 10 : null;
+}
+
+/**
+ * The label for a package that weighs what the seller's scale read. Only the weight changes, except
+ * that a letter weighed over the letter limit ships as a tracked parcel. A weight never makes a
+ * parcel a letter, and never drops a signature or insurance requirement.
+ */
+export function weighedPlan(plan: ChannelLabelPlan, ounces: number): ChannelLabelPlan {
+  const pkg = plan.request.package;
+  if (plan.mailpiece === "letter" && ounces > defaultPackagePlanPolicy.maxLetterWeightOunces)
+    return {
+      ...plan,
+      service: "GroundAdvantage",
+      mailpiece: "parcel",
+      parcelReasons: ["weighed-over-letter-limit"],
+      request: {
+        ...plan.request,
+        serviceLevel: "GroundAdvantage",
+        labelSize: "4x6",
+        package: {
+          mailpieceClass: "parcel",
+          lengthInches: Math.max(pkg.lengthInches, 6),
+          widthInches: Math.max(pkg.widthInches, 4),
+          heightInches: Math.max(pkg.heightInches, 0.75),
+          weightOunces: ounces,
+        },
+      },
+    };
+  return { ...plan, request: { ...plan.request, package: { ...pkg, weightOunces: ounces } } };
+}
+
+/** Ship-to as a label prints it: case, spacing and Unicode form never make two addresses differ. */
+function normalized(value: string | null | undefined) {
+  return (value ?? "").normalize("NFKC").trim().replace(/\s+/g, " ").toUpperCase();
+}
+
+/**
+ * Orders with the same key may share one package: one seller's channel orders on the same
+ * connection, in the same tenant, with the same shipping choice, shipping from the same address to
+ * the identical recipient and address, suite or unit included. Nothing else ever combines.
+ */
+export function combineKey(
+  entry: Readonly<{ record: ChannelFulfillmentRecordSnapshot; tenantId: string }>,
+  plan: ChannelLabelPlan,
+) {
+  const { record } = entry;
+  const to = record.shipTo;
+  return JSON.stringify([
+    entry.tenantId,
+    record.sellerAccountId,
+    record.connectionId,
+    record.providerKey,
+    record.shippingOption,
+    [to.name, to.line1, to.line2, to.city, to.state, to.postalCode, to.country].map(normalized),
+    plan.request.sender,
+  ]);
+}
+
+/**
+ * One order holding every line of the orders it combines, named by the first, to plan their shared
+ * package the way each order's own package was planned. Null unless every order's value is verified
+ * in US dollars: a package's letter, signature and insurance rules follow its total value, which is
+ * never guessed.
+ */
+export function combinedOrder(
+  records: readonly ChannelFulfillmentRecordSnapshot[],
+): ChannelOrderFulfillmentAcceptedPayload | null {
+  const lead = records[0];
+  if (!lead || records.length < 2) return null;
+  let cents = 0;
+  for (const record of records) {
+    const value = verifiedUsdCents(record);
+    if (value === null) return null;
+    cents += value;
+  }
+  if (!Number.isSafeInteger(cents)) return null;
+  return {
+    accountId: lead.sellerAccountId,
+    connectionId: lead.connectionId,
+    providerKey: lead.providerKey,
+    externalOrderReference: lead.externalOrderReference,
+    status: lead.status,
+    orderedAt: lead.orderedAt,
+    acceptedAt: lead.acceptedAt,
+    shippingOption: lead.shippingOption,
+    shipTo: lead.shipTo,
+    lines: records.flatMap((record) => record.lines),
+    productAmount: `${Math.floor(cents / 100)}.${String(cents % 100).padStart(2, "0")}`,
+    shippingAmount: lead.shippingAmount,
+    currencyCode: "USD",
+  };
+}
+
+/**
+ * One value for everything a package's label is bought with: from and to addresses, the parcel,
+ * the service and its options. The batch keeps this value, never the addresses themselves, so a
+ * purchase can prove it still buys exactly what the seller reviewed.
+ */
+export function shipmentInputs(request: QuoteUspsLabelRequest) {
+  return createHash("sha256")
+    .update(
+      JSON.stringify([
+        request.sender,
+        request.recipient,
+        request.package,
+        request.serviceLevel,
+        request.deliveryConfirmation ?? null,
+        request.insuranceAmount ?? null,
+        request.labelSize ?? null,
+      ]),
+    )
+    .digest("hex");
 }
 
 export type FrozenPackage = Readonly<{
@@ -139,13 +267,35 @@ export type FrozenPackage = Readonly<{
   service: ChannelPostageService;
   amountCents: number;
   currency: string;
+  /** Every order the package holds, the first being `recordId`, at the version reviewed. */
+  orders?: readonly Readonly<{ recordId: string; version: number }>[];
+  /** The reviewed shipment inputs, as `shipmentInputs` gives them. */
+  inputs?: string;
 }>;
 
-/** One value for exactly what the seller reviewed: which orders, at which version, for how much. */
-export function postageDigest(packages: readonly FrozenPackage[], funding: string) {
+/**
+ * One value for exactly what the seller reviewed: which orders, at which version, which orders
+ * share a package, what each package's label is bought with, for how much, and which packages, in
+ * order, the funding covers. Older callers that name no covered packages digest as before.
+ */
+export function postageDigest(packages: readonly FrozenPackage[], funding: string, covered?: readonly string[]) {
   const sorted = [...packages].sort((a, b) => (a.recordId < b.recordId ? -1 : a.recordId > b.recordId ? 1 : 0));
   return createHash("sha256")
-    .update(JSON.stringify([funding, sorted.map((p) => [p.recordId, p.version, p.service, p.amountCents, p.currency])]))
+    .update(
+      JSON.stringify([
+        funding,
+        sorted.map((p) => [
+          p.recordId,
+          p.version,
+          p.service,
+          p.amountCents,
+          p.currency,
+          (p.orders ?? []).map((order) => [order.recordId, order.version]),
+          p.inputs ?? null,
+        ]),
+        ...(covered ? [covered] : []),
+      ]),
+    )
     .digest("hex");
 }
 
@@ -175,6 +325,7 @@ export type NotBoughtReason =
   | "elsewhere"
   | "not-purchased"
   | "unavailable"
+  | "changed"
   | "test-only";
 
 /** What a seller can rely on for one package, read from its purchase's durable state. */
@@ -204,6 +355,7 @@ export function packageState(
         "active-target-conflict": "elsewhere",
         "provider-not-purchased": "not-purchased",
         "order-unavailable": "unavailable",
+        "order-changed": "changed",
         "test-only": "test-only",
       };
       return { state: "not-bought", reason: reasons[operation.closed_reason ?? ""] ?? "not-purchased" };

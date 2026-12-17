@@ -120,6 +120,16 @@ const discoveryCategoryDecodeCensusDelta = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES
     purpose: "managed-postgres-boundary",
   }),
 );
+// The read-only Discovery picker decode census exports only the Collections database URL, behind its confirmation job.
+const discoveryPickerDecodeCensusDelta = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"].map(
+  (secretName) => ({
+    file: ".github/workflows/discovery-picker-decode-census.yml",
+    jobId: "census",
+    stepAnchor: "uses:./.github/actions/export-managed-postgres-authority",
+    secretName,
+    purpose: "managed-postgres-boundary",
+  }),
+);
 // The advisory Corten admin smoke that sat at deploy-staging position 43 was deleted with admin-web's retirement
 // from staging and production, together with the seven grants its reviewed insertion had added, and so was the
 // advisory Corten marketplace smoke that sat at position 44 with marketplace-web's, together with its nine. The
@@ -765,6 +775,10 @@ const reviewedStagingBrowserInstallRemovals = new Set([1026, 1027, 1028]);
 const reviewedCatalogIntegrationResetRemovals = new Set([1, 2, 3]);
 // The DOKS apply confirmation validates inputs only and no longer receives infrastructure credentials.
 const reviewedDoksApplyConfirmationRemovals = new Set([143, 144, 145, 146]);
+// The unused staging reset builder and retry occupied steps 18 and 19.
+const reviewedResetBuilderRemovals = new Set([1558, 1559, 1560, 1561, 1562, 1563]);
+// The reset handoff no longer dispatches a release or reads infrastructure credentials.
+const reviewedResetDispatchRemovals = new Set([1423, 1424, 1425]);
 // #9268 reviewed step insertions: positional `#N` anchors at or after each inserted step's final 1-based position
 // shift by one, applied in order. Reviewed record identity (file, job, step name, secret, purpose) never changes.
 // An inserted `uses` step also shifts that action's occurrence anchors at or after its occurrence; no suffix is #1.
@@ -834,7 +848,51 @@ const previewStateRetirementDelta = [
 }));
 
 function applyReviewedStepInsertions(record) {
+  if (record.file === ".github/workflows/platform-staging-reset.yml" && record.jobId === "reset-staging") {
+    // Check the retained cluster before DNS changes; the two removed builder steps preceded init.
+    const resetSteps = new Map([
+      ["name:Terraform apply staging environment DNS#17", "name:Terraform apply staging environment DNS#20"],
+      ["name:Terraform init#20", "name:Terraform init#17"],
+      ["name:Terraform format#21", "name:Terraform format#18"],
+      [
+        "name:Fail closed unless staging is absent for resume#22",
+        "name:Verify staging database identity before reset#19",
+      ],
+    ]);
+    if (resetSteps.has(record.stepAnchor)) return { ...record, stepAnchor: resetSteps.get(record.stepAnchor) };
+    const named = /^(name:.*#)(\d+)$/.exec(record.stepAnchor);
+    if (named && Number(named[2]) >= 20) return { ...record, stepAnchor: named[1] + (Number(named[2]) - 2) };
+  }
   return applyStepInsertions(record, reviewedStepInsertions);
+}
+
+// Only the image build jobs need a builder. The two removed setup attempts
+// preceded image verification (formerly step 21 in staging, 16 in production).
+function removeDeploymentBuilders(grants) {
+  const deployment = (record) =>
+    record.file === workflowPath && ["deploy-staging", "deploy-production"].includes(record.jobId);
+  const action = "uses:docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5";
+  const retired = (record) => deployment(record) && [action, action + "#2"].includes(record.stepAnchor);
+  const removals = ["deploy-staging", "deploy-production"].flatMap((jobId) =>
+    [action, action + "#2"].flatMap((stepAnchor) =>
+      ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"].map((secretName) => ({
+        file: workflowPath,
+        jobId,
+        stepAnchor,
+        secretName,
+        purpose: "terraform-infra",
+      })),
+    ),
+  );
+  expect(multiset(grants.filter(retired))).toEqual(multiset(removals));
+  return grants
+    .filter((record) => !retired(record))
+    .map((record) => {
+      if (!deployment(record)) return record;
+      const named = /^(name:.*#)(\d+)$/.exec(record.stepAnchor);
+      if (!named || Number(named[2]) < (record.jobId === "deploy-staging" ? 21 : 16)) return record;
+      return { ...record, stepAnchor: named[1] + (Number(named[2]) - 2) };
+    });
 }
 
 function movePreviewCleanupWorker(record) {
@@ -921,6 +979,15 @@ const reviewedKedaManagedPostgresCaStepInsertions = [
 
 function applyKedaManagedPostgresCaStepInsertions(record) {
   return applyStepInsertions(record, reviewedKedaManagedPostgresCaStepInsertions);
+}
+
+// The preview deploy verifies the native Discovery host right after the release; no grant moves to the new step.
+const reviewedPreviewNativeHostStepInsertions = [
+  { file: ".github/workflows/platform-pr.yml", jobId: "preview-deploy-smoke", position: 15 },
+];
+
+function applyPreviewNativeHostStepInsertions(record) {
+  return applyStepInsertions(record, reviewedPreviewNativeHostStepInsertions);
 }
 
 function applyStepInsertions(record, insertions) {
@@ -1305,6 +1372,8 @@ describe("managed Postgres authority source generator", () => {
       ...reviewedStagingBrowserInstallRemovals,
       ...reviewedCatalogIntegrationResetRemovals,
       ...reviewedDoksApplyConfirmationRemovals,
+      ...reviewedResetBuilderRemovals,
+      ...reviewedResetDispatchRemovals,
     ]);
     for (const index of reviewedRemovals) expect(original.grants[index]).toBeDefined();
     const retainedOriginalGrants = original.grants.filter((_, index) => !reviewedRemovals.has(index));
@@ -1382,12 +1451,14 @@ describe("managed Postgres authority source generator", () => {
         .concat(postgresConvergencePreflightDelta)
         .concat(discoveryImagePublisherDelta)
         .map(applyKedaManagedPostgresCaStepInsertions)
-        .concat(discoveryCategoryDecodeCensusDelta),
+        .concat(discoveryCategoryDecodeCensusDelta)
+        .concat(discoveryPickerDecodeCensusDelta)
+        .map(applyPreviewNativeHostStepInsertions),
     };
     expect(multiset(expected.grants.filter(isRetiredPreviewCleanupInitGrant))).toEqual(
       multiset(reviewedPreviewCleanupInitRemovals),
     );
-    expected.grants = expected.grants
+    expected.grants = removeDeploymentBuilders(expected.grants)
       .filter((record) => !isRetiredPreviewCleanupInitGrant(record))
       .map(moveReviewedPreviewCleanupAnchors);
     // Exact stable-record multiset parity below is the authority; a whole-corpus total would only re-conflict.

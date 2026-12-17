@@ -1,5 +1,5 @@
 import { type ContextProjectionGroup } from "@chase-sets/bounded-context-runtime";
-import { type EventStoreWakeNotificationEnvelope } from "@chase-sets/event-core-postgres";
+import { markTransactionPooledPgPool, type EventStoreWakeNotificationEnvelope } from "@chase-sets/event-core-postgres";
 import { parseGlobalPosition } from "@chase-sets/event-core/storage";
 import { parseIsoUtcTimestamp } from "@chase-sets/primitives/iso-utc-timestamp";
 import { describe, expect, it } from "vitest";
@@ -504,7 +504,9 @@ describe("projection wake relay active runtime", () => {
             listener.emit("platform_event_store_commits", "{}");
             return;
           }
-          if (event.reason === "notification") {
+          // Stop once both duplicate notifications have caught up: a catch-up queued after the
+          // abort reads nothing.
+          if (completed.filter((completedEvent) => completedEvent.reason === "notification").length === 2) {
             abortController.abort();
           }
         },
@@ -674,6 +676,230 @@ describe("projection wake relay active runtime", () => {
     });
   });
 
+  it("destroys a reconnect that completes after shutdown and releases the lease only after it settles", async () => {
+    const abortController = new AbortController();
+    const firstListener = new FakeRelayListenerClient();
+    const lateListener = new FakeRelayListenerClient();
+    const order: string[] = [];
+    let lateConnectSettled: Promise<void> = Promise.resolve();
+    let connects = 0;
+    const listenerPool = {
+      connect: async () => {
+        connects += 1;
+        if (connects === 1) {
+          return firstListener;
+        }
+        // The reconnect is paused in the pool while the session shuts down.
+        const pending = new Promise<FakeRelayListenerClient>((resolve) => {
+          setTimeout(() => {
+            order.push("late-connect-resolved");
+            resolve(lateListener);
+          }, 20);
+        });
+        lateConnectSettled = pending.then(() => undefined);
+        abortController.abort();
+        return pending;
+      },
+    };
+
+    const result = await runProjectionWakeRelayActiveSession({
+      ...stopTestSessionInput(abortController, listenerPool, order),
+      observer: {
+        sourceCatchUpCompleted: (event) => {
+          if (event.reason === "startup") {
+            firstListener.fail(new Error("connection lost"));
+          }
+        },
+      },
+    });
+    await lateConnectSettled;
+    await settleTimers();
+
+    expect(result).toMatchObject({ status: "stopped" });
+    expect(connects).toBe(2);
+    // The late client never LISTENs, so no listener outlives the lease.
+    expect(lateListener.queries).toEqual([]);
+    expect(order).toEqual(["late-connect-resolved", "lease-released"]);
+    expect(lateListener.releasedWith).toBe(true);
+    expect(firstListener.queries).toEqual([
+      "LISTEN platform_event_store_commits",
+      "UNLISTEN platform_event_store_commits",
+    ]);
+  });
+
+  it("releases the lease at the stop deadline when a reconnect never settles and destroys its late client", async () => {
+    const abortController = new AbortController();
+    const firstListener = new FakeRelayListenerClient();
+    const lateListener = new FakeRelayListenerClient();
+    const order: string[] = [];
+    const listenerEvents: string[] = [];
+    let resolveLateConnect: (client: FakeRelayListenerClient) => void = () => {};
+    let connects = 0;
+    const listenerPool = {
+      connect: async () => {
+        connects += 1;
+        if (connects === 1) {
+          return firstListener;
+        }
+        // The reconnect never settles on its own.
+        abortController.abort();
+        return new Promise<FakeRelayListenerClient>((resolve) => {
+          resolveLateConnect = resolve;
+        });
+      },
+    };
+
+    const result = await runProjectionWakeRelayActiveSession({
+      ...stopTestSessionInput(abortController, listenerPool, order),
+      listenerStopTimeoutMs: 25,
+      observer: {
+        listenerConnected: () => listenerEvents.push("connected"),
+        sourceCatchUpCompleted: (event) => {
+          if (event.reason === "startup") {
+            firstListener.fail(new Error("connection lost"));
+          }
+        },
+      },
+    });
+
+    expect(result).toMatchObject({ status: "stopped" });
+    expect(order).toEqual(["lease-released"]);
+    expect(lateListener.released).toBe(false);
+
+    // The pool hands the client over only after the lease is gone.
+    resolveLateConnect(lateListener);
+    await settleTimers();
+
+    expect(connects).toBe(2);
+    expect(lateListener.queries).toEqual([]);
+    expect(lateListener.releasedWith).toBe(true);
+    expect(listenerEvents).toEqual(["connected"]);
+  });
+
+  it("releases the lease at the stop deadline when a startup LISTEN never settles", async () => {
+    const abortController = new AbortController();
+    let finishListen: () => void = () => {};
+    const listener = new FakeRelayListenerClient({
+      listenGate: new Promise<void>((resolve) => {
+        finishListen = resolve;
+      }),
+    });
+    const order: string[] = [];
+    const listenerEvents: string[] = [];
+    const caughtUp: string[] = [];
+    let cursorReads = 0;
+    setTimeout(() => abortController.abort(), 5);
+    const sessionInput = stopTestSessionInput(abortController, listenerPoolFromClients([listener]), order);
+
+    const result = await runProjectionWakeRelayActiveSession({
+      ...sessionInput,
+      controlPlane: {
+        ...sessionInput.controlPlane,
+        getProjectionWakeRelayCursor: async (sourceContextName: string) => {
+          cursorReads += 1;
+          return sessionInput.controlPlane.getProjectionWakeRelayCursor(sourceContextName);
+        },
+      },
+      listenerStopTimeoutMs: 25,
+      observer: {
+        listenerConnected: () => listenerEvents.push("connected"),
+        sourceCatchUpStarted: (event) => caughtUp.push(event.reason),
+      },
+    });
+
+    expect(result).toMatchObject({ status: "stopped" });
+    expect(order).toEqual(["lease-released"]);
+    // The hung client is destroyed, not returned to the pool for reuse, without queueing UNLISTEN.
+    expect(listener.releasedWith).toBeInstanceOf(Error);
+    expect(listener.queries).toEqual(["LISTEN platform_event_store_commits"]);
+    expect(listener.isListening("notification")).toBe(false);
+
+    finishListen();
+    await settleTimers();
+
+    // A LISTEN that completes on the destroyed client is not reported as a live listener.
+    expect(listenerEvents).toEqual([]);
+    // An aborted startup starts no catch-up, so no cursor read can hold the stop.
+    expect(caughtUp).toEqual([]);
+    expect(cursorReads).toBe(0);
+  });
+
+  it("releases the lease within the stop budget when a catch-up cursor read never settles", async () => {
+    const abortController = new AbortController();
+    const listener = new FakeRelayListenerClient();
+    const order: string[] = [];
+    let cursorReads = 0;
+    const sessionInput = stopTestSessionInput(abortController, listenerPoolFromClients([listener]), order);
+
+    const result = await runProjectionWakeRelayActiveSession({
+      ...sessionInput,
+      controlPlane: {
+        ...sessionInput.controlPlane,
+        getProjectionWakeRelayCursor: () => {
+          cursorReads += 1;
+          // The control database stops answering after the session is told to stop.
+          abortController.abort();
+          return new Promise<never>(() => {});
+        },
+      },
+      listenerStopTimeoutMs: 25,
+    });
+
+    expect(result).toMatchObject({ status: "stopped" });
+    expect(cursorReads).toBe(1);
+    expect(order).toEqual(["lease-released"]);
+    expect(listener.releasedWith).toBeDefined();
+  });
+
+  it("starts no cursor read for a catch-up queued after the session aborted", async () => {
+    const abortController = new AbortController();
+    const listener = new FakeRelayListenerClient();
+    const order: string[] = [];
+    let cursorReads = 0;
+    const sessionInput = stopTestSessionInput(abortController, listenerPoolFromClients([listener]), order);
+
+    await runProjectionWakeRelayActiveSession({
+      ...sessionInput,
+      controlPlane: {
+        ...sessionInput.controlPlane,
+        getProjectionWakeRelayCursor: async (sourceContextName: string) => {
+          cursorReads += 1;
+          return sessionInput.controlPlane.getProjectionWakeRelayCursor(sourceContextName);
+        },
+      },
+      listenerStopTimeoutMs: 25,
+      observer: {
+        sourceCatchUpCompleted: () => {
+          // A notification arrives as the session stops; its queued catch-up reads nothing.
+          abortController.abort();
+          listener.emit("platform_event_store_commits", "{}");
+        },
+      },
+    });
+
+    expect(cursorReads).toBe(1);
+    expect(order).toEqual(["lease-released"]);
+  });
+
+  it("destroys the listener client at the stop deadline when UNLISTEN never settles", async () => {
+    const abortController = new AbortController();
+    const listener = new FakeRelayListenerClient({ unlistenGate: new Promise<void>(() => {}) });
+    const order: string[] = [];
+
+    const result = await runProjectionWakeRelayActiveSession({
+      ...stopTestSessionInput(abortController, listenerPoolFromClients([listener]), order),
+      listenerStopTimeoutMs: 25,
+      observer: {
+        sourceCatchUpCompleted: () => abortController.abort(),
+      },
+    });
+
+    expect(result).toMatchObject({ status: "stopped" });
+    expect(order).toEqual(["lease-released"]);
+    expect(listener.queries).toEqual(["LISTEN platform_event_store_commits", "UNLISTEN platform_event_store_commits"]);
+    expect(listener.releasedWith).toBeInstanceOf(Error);
+  });
+
   it("keeps the listener error handler attached until the listener client is released", async () => {
     const abortController = new AbortController();
     const listener = new FakeRelayListenerClient({ recordErrorListenerDuringUnlisten: true });
@@ -702,6 +928,41 @@ describe("projection wake relay active runtime", () => {
 
     expect(listener.hadErrorListenerDuringUnlisten).toBe(true);
     expect(listener.isListening("error")).toBe(false);
+  });
+
+  it("never LISTENs on a transaction-pooled listener pool and still catches up durable rows (#12534)", async () => {
+    const abortController = new AbortController();
+    const listener = new FakeRelayListenerClient();
+    const { store, inputs } = recordingWorkSignalStore();
+    const controlPlane = recordingRelayControlPlane();
+    const listenerFailures: unknown[] = [];
+
+    const result = await runProjectionWakeRelayActiveSession({
+      workerId: "worker-a",
+      controlPlane,
+      projectionInterestIndex: checkoutProjectionIndex({ eventTypes: ["CheckoutSessionCreated"] }),
+      workSignalStore: store,
+      sources: [
+        {
+          sourceContextName: "checkout",
+          eventStore: eventStoreWithRows([storedEvent({ position: "101", eventType: "CheckoutSessionCreated" })]),
+          listenerPool: markTransactionPooledPgPool(listenerPoolFromClients([listener])),
+        },
+      ],
+      relayConfigs: checkoutRelayConfigs(),
+      leaseTtlMs: 30_000,
+      leaseRenewIntervalMs: 10_000,
+      signal: abortController.signal,
+      observer: {
+        listenerUnavailable: (event) => listenerFailures.push(event.error),
+        sourceCatchUpCompleted: () => abortController.abort(),
+      },
+    });
+
+    expect(listener.queries).toEqual([]);
+    expect(listenerFailures).toHaveLength(1);
+    expect(inputs).toHaveLength(1);
+    expect(result).toMatchObject({ status: "stopped", caughtUpEventCount: 1, cursorAdvanceCount: 1 });
   });
 
   it("continues durable startup catch-up when listener setup cleanup fails", async () => {
@@ -1199,6 +1460,7 @@ class FakeRelayListenerClient {
   readonly queries: string[] = [];
   private readonly listeners = new Map<string, Set<(message?: unknown) => void>>();
   released = false;
+  releasedWith: unknown = undefined;
   hadErrorListenerDuringUnlisten = false;
 
   constructor(
@@ -1206,6 +1468,8 @@ class FakeRelayListenerClient {
       failListen?: boolean;
       failUnlisten?: boolean;
       recordErrorListenerDuringUnlisten?: boolean;
+      listenGate?: Promise<void>;
+      unlistenGate?: Promise<void>;
     }> = {},
   ) {}
 
@@ -1213,6 +1477,12 @@ class FakeRelayListenerClient {
     this.queries.push(sql);
     if (this.options.recordErrorListenerDuringUnlisten && sql.startsWith("UNLISTEN ")) {
       this.hadErrorListenerDuringUnlisten = this.isListening("error");
+    }
+    if (this.options.listenGate && sql.startsWith("LISTEN ")) {
+      await this.options.listenGate;
+    }
+    if (this.options.unlistenGate && sql.startsWith("UNLISTEN ")) {
+      await this.options.unlistenGate;
     }
     if (this.options.failListen && sql.startsWith("LISTEN ")) {
       throw new Error("LISTEN failed");
@@ -1224,8 +1494,9 @@ class FakeRelayListenerClient {
     return { rows: [], rowCount: 0 };
   }
 
-  release() {
+  release(destroy?: unknown) {
     this.released = true;
+    this.releasedWith = destroy;
   }
 
   on(event: "notification" | "error", listener: (message?: unknown) => void) {
@@ -1253,6 +1524,36 @@ class FakeRelayListenerClient {
       listener(error);
     }
   }
+}
+
+function stopTestSessionInput(
+  abortController: AbortController,
+  listenerPool: Pick<ReturnType<typeof listenerPoolFromClients>, "connect">,
+  order: string[],
+) {
+  const controlPlane = recordingRelayControlPlane();
+  return {
+    workerId: "worker-a",
+    controlPlane: {
+      ...controlPlane,
+      releaseLease: async () => {
+        order.push("lease-released");
+        await controlPlane.releaseLease();
+      },
+    },
+    projectionInterestIndex: checkoutProjectionIndex({ eventTypes: ["CheckoutSessionCreated"] }),
+    workSignalStore: recordingWorkSignalStore().store,
+    sources: [{ sourceContextName: "checkout", eventStore: eventStoreWithRows([]), listenerPool }],
+    relayConfigs: checkoutRelayConfigs(),
+    leaseTtlMs: 30_000,
+    leaseRenewIntervalMs: 10_000,
+    reconnectBackoffMs: 1,
+    signal: abortController.signal,
+  };
+}
+
+function settleTimers() {
+  return new Promise((resolve) => setTimeout(resolve, 5));
 }
 
 function listenerPoolFromClients(clients: FakeRelayListenerClient[]) {

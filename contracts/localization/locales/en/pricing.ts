@@ -716,6 +716,15 @@ export const pricingEnglishTranslations = {
   "pricing.features.repricingPolicies.ui.activity.shipping_cost": "after shipping",
   "pricing.features.repricingPolicies.ui.activity.shipping_faster": "overall (sells faster)",
   "pricing.features.repricingPolicies.ui.activity.shipping_both": "overall (lower shipping costs and a faster sale)",
+  "pricing.features.repricingPolicies.ui.activity.shipping_after_snapped":
+    "Priced just under your {threshold} threshold.",
+  "pricing.features.repricingPolicies.ui.activity.shipping_after_snapped_unpriced":
+    "Priced just under your shipping threshold.",
+  "pricing.features.repricingPolicies.ui.activity.shipping_after_kept": "Kept at or above your shipping threshold.",
+  "pricing.features.repricingPolicies.ui.activity.shipping_after_floor":
+    "Your price limits kept it at or above your shipping threshold.",
+  "pricing.features.repricingPolicies.ui.activity.shipping_sold": "{count} sold at {price} since {date}.",
+  "pricing.features.repricingPolicies.ui.activity.shipping_unsold": "None sold at {price} since {date}.",
   "pricing.features.repricingPolicies.ui.policyDetail.shipping.title": "Pricing near a shipping threshold · {summary}",
   "pricing.features.repricingPolicies.ui.policyDetail.shipping.at": "{status}, {threshold} threshold",
   "pricing.features.repricingPolicies.ui.policyDetail.shipping.enabled":
@@ -726,7 +735,21 @@ export const pricingEnglishTranslations = {
   "pricing.features.repricingPolicies.ui.policyDetail.shipping.below": "Your net shipping cost below it",
   "pricing.features.repricingPolicies.ui.policyDetail.shipping.above": "Your net shipping cost at or above it",
   "pricing.features.repricingPolicies.ui.policyDetail.shipping.costs":
-    "Enter postage minus the shipping payment you keep. Use 0 if the buyer covers it.",
+    "Leave both costs blank to use your orders. To override, enter both amounts after subtracting the shipping payment you keep.",
+  "pricing.features.repricingPolicies.ui.policyDetail.shipping.orders": "From your orders",
+  "pricing.features.repricingPolicies.ui.policyDetail.shipping.unavailable":
+    "We couldn't load your order shipping costs. Your saved settings still apply.",
+  "pricing.features.repricingPolicies.ui.policyDetail.shipping.nearbyOther":
+    "Your price stays as set until {count} more sales between {minimum} and {maximum} have shipping costs.",
+  "pricing.features.repricingPolicies.ui.policyDetail.shipping.nearbyOne":
+    "Your price stays as set until {count} more sale between {minimum} and {maximum} has shipping costs.",
+  "pricing.features.repricingPolicies.ui.policyDetail.shipping.waiting":
+    "Your policy price stays in place until 20 orders on each side of your threshold have shipping costs.",
+  "pricing.features.repricingPolicies.ui.policyDetail.shipping.manual": "Using your own amounts",
+  "pricing.features.repricingPolicies.ui.policyDetail.shipping.coverage":
+    "Shipping costs available for {observed} of {total} delivered orders in your recent sales.",
+  "pricing.features.repricingPolicies.ui.policyDetail.shipping.estimates":
+    "Your average net cost is {below} below the threshold and {above} at or above it.",
   "pricing.features.repricingPolicies.ui.policyDetail.shipping.multiple":
     "Your existing shipping bands stay saved when you turn this off.",
   "pricing.features.repricingPolicies.ui.policyDetail.shipping.save": "Save shipping terms",
@@ -736,6 +759,9 @@ export const pricingEnglishTranslations = {
     "Your pricing settings changed. Review the latest terms and try again.",
   "pricing.features.repricingPolicies.ui.policyDetail.shipping.none":
     "Add a shipping threshold to compare prices automatically.",
+  "pricing.features.repricingPolicies.ui.policyDetail.shipping.suggested": "{status}, your orders suggest {threshold}",
+  "pricing.features.repricingPolicies.ui.policyDetail.shipping.suggestion":
+    "Your recent orders average {below} in net shipping cost below {threshold} and {above} at or above it. Turn this on to price one cent below it when that earns more.",
   "pricing.features.repricingPolicies.ui.policyDetail.shipping.on": "On",
   "pricing.features.repricingPolicies.ui.policyDetail.shipping.off": "Off",
   "pricing.features.repricingPolicies.ui.activity.column.clamps": "Limits applied",

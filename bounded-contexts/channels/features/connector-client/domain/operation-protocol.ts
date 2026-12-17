@@ -41,7 +41,12 @@ import type { LiveExportExecution } from "./live-export-execution";
 import type { StagedBasisReader, StagedBasisRun } from "./staged-basis";
 import type { createConnectorRetentionStore } from "./connector-retention-store";
 import {
+  parseStagedImportLiveMoveReconciliation,
+  parseStagedImportReconciliation,
   parseStagedImportTiming,
+  type StagedImportLiveMoveReconciliation,
+  type StagedImportReconciliation,
+  type StagedImportReconciliationRead,
   type StagedImportTiming,
   type StagedImportPreparation,
   type StagedImportSend,
@@ -107,6 +112,9 @@ export type OperationReservation = Readonly<{
   executorKey: string;
   pairingId?: string;
   stagedImport?: StagedImportTiming;
+  stagedReconciliation?: StagedImportReconciliation;
+  /** Present once a Move to Live was journaled; the reservation then reconciles only on Live. */
+  liveMoveReconciliation?: StagedImportLiveMoveReconciliation;
   reservedAt: string;
   leaseExpiresAt: string;
   memberOperationIds: readonly string[];
@@ -124,21 +132,41 @@ export function canRetryAbandoned(
   next: OperationAttempt | ClaimedSubjectOperation,
   reservation: OperationReservation | undefined,
 ) {
+  const reported = reservation?.reportEnvelope?.outcomes.find((item) => item.operationId === prior.operationId);
   return (
     prior.operationId === next.operationId &&
     prior.state === "acked" &&
-    !prior.dispatchedAt &&
-    !prior.receipt &&
     !prior.unknownReason &&
     !("handoff" in prior && prior.handoff) &&
     reservation?.reservationId === prior.reservationId &&
     reservation.phase === "acked" &&
-    !reservation.stagedImport &&
     !reservation.reportEnvelope?.runSettlement &&
-    reservation.reportEnvelope?.outcomes.find((item) => item.operationId === prior.operationId)?.outcome.kind ===
-      "abandoned" &&
+    reported?.outcome.kind === "abandoned" &&
+    (neverDispatched(prior, reservation) || stagedRefusedBeforeWrite(prior, reservation, reported)) &&
     next.claimGeneration > prior.claimGeneration &&
     next.attemptId !== prior.attemptId
+  );
+}
+
+function neverDispatched(prior: OperationAttempt, reservation: OperationReservation) {
+  return !prior.dispatchedAt && !prior.receipt && !reservation.stagedImport;
+}
+
+/**
+ * A run-less Staged hold or release reached only through the send handle's own pre-write proof, which
+ * alone saves `released` timing without a run settlement; a completed bracket always carries one.
+ * Issue: https://github.com/chase-sets/chase-sets/issues/12623
+ */
+function stagedRefusedBeforeWrite(
+  prior: OperationAttempt,
+  reservation: OperationReservation,
+  reported: ConnectorReport["outcomes"][number],
+) {
+  return (
+    reservation.stagedImport?.state === "released" &&
+    !prior.receipt?.runSettlement &&
+    (!prior.receipt ||
+      (prior.receipt.outcomes.length === 1 && canonicalJson(prior.receipt.outcomes[0]) === canonicalJson(reported)))
   );
 }
 
@@ -175,7 +203,6 @@ export function unstartedStagedAdmission(row: OperationReservation, members: rea
 /** Composition ports a registered executor may close over; per-claim custody arrives through dispatch. */
 export type ConnectorExecutorPorts = Readonly<{
   retentionStore: Pick<ReturnType<typeof createConnectorRetentionStore>, "write" | "read" | "accept">;
-  request(request: Request): Promise<Response>;
   clock: Readonly<{ now(): number }>;
 }>;
 export type ConnectorExecutor = Readonly<{
@@ -188,6 +215,8 @@ export type ConnectorExecutor = Readonly<{
   dispatchDeadlineMs: number;
   readyToShipCanary?: true;
   providerRequests?: "tcgplayer-staged-import";
+  /** A staged-import executor's provider origin; the dispatch handle refuses every other origin. */
+  providerOrigin?: string;
   stagedBasis?: StagedBasisReader;
   prepare(
     unit: OperationUnit,
@@ -207,6 +236,7 @@ export type ConnectorExecutor = Readonly<{
     unit: OperationUnit,
     pull?: OrderPullExecution,
     liveExport?: LiveExportExecution,
+    stagedImport?: StagedImportReconciliationRead,
   ): Promise<ExecutorResult | null>;
 }>;
 
@@ -365,13 +395,33 @@ export function parseOperationReservation(value: unknown): OperationReservation 
       "memberOperationIds",
       "phase",
     ],
-    ["reportEnvelope", "reportedAt", "ackedAt", "serverAckedAt", "lastRefusal", "pairingId", "stagedImport"],
+    [
+      "reportEnvelope",
+      "reportedAt",
+      "ackedAt",
+      "serverAckedAt",
+      "lastRefusal",
+      "pairingId",
+      "stagedImport",
+      "stagedReconciliation",
+      "liveMoveReconciliation",
+    ],
   );
   if (row.schemaVersion !== 1) throw new OperationProtocolError("upgrade-required");
   if (!safeRevision(row.revision)) refuse();
   for (const key of ["connectionId", "reservationId", "executorKey"]) identifier(row[key]);
   if (Object.hasOwn(row, "pairingId")) identifier(row.pairingId);
   if (Object.hasOwn(row, "stagedImport")) parseStagedImportTiming(row.stagedImport);
+  // Reconciliation evidence exists only beside the floor timing it was journaled under.
+  if (Object.hasOwn(row, "stagedReconciliation")) {
+    if (!Object.hasOwn(row, "stagedImport")) refuse();
+    parseStagedImportReconciliation(row.stagedReconciliation);
+  }
+  // Live move evidence follows a journaled Staged bracket, never stands alone.
+  if (Object.hasOwn(row, "liveMoveReconciliation")) {
+    if (!Object.hasOwn(row, "stagedReconciliation")) refuse();
+    parseStagedImportLiveMoveReconciliation(row.liveMoveReconciliation);
+  }
   instant(row.reservedAt);
   instant(row.leaseExpiresAt);
   state(row.phase);

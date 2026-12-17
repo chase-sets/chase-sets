@@ -1,0 +1,892 @@
+import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { copyFile, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { isAbsolute, join } from "node:path";
+import { expect, it } from "vitest";
+import {
+  composeModuleSchemaSql,
+  createProjectionAwarePool,
+  createSubscriptionRunner,
+  rebuildProjectionGroup,
+  resolveModuleProjectionGroups,
+} from "@chase-sets/bounded-context-runtime";
+import {
+  closeMultiContextTestPools,
+  createMultiContextTestPools,
+} from "@chase-sets/bounded-context-runtime/test-support";
+import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import type { ProjectionRunContext } from "@chase-sets/event-core/projector";
+import {
+  createPostgresEventStore,
+  withPgTransaction,
+  type PgQueryable,
+  type PgTransactionalPool,
+} from "@chase-sets/event-core-postgres";
+import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
+import type { JsonObject } from "@chase-sets/primitives/json";
+import { platformControlPlaneSchemaSql } from "@chase-sets/platform-runtime/control-plane";
+import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-sets/platform-runtime/worker-lease";
+import { module as discovery } from "../../../index";
+import { discoverySlugSchemaSql } from "../../../support/runtime-support/slug-schema";
+import { fixtureCaPath } from "../../search/read-model/native-suggestion-probe.test-support";
+import { discoveryItemDetailSchemaMigrations, discoveryItemDetailSchemaSql } from "./schema";
+
+const name = "detail_runner_parity";
+const identity = "discovery-item-detail-projection";
+const key = identity + ":catalog:v3";
+const leaseName = "projection-group:discovery." + identity;
+const roles = ["detail_source_reader", "detail_target_writer", "detail_lease_writer"] as const;
+const schemas = ["detail_events", "detail_native", "detail_control", "detail_incumbent", "incumbent_control"] as const;
+const owned = [
+  "discovery_item_detail_catalog_items",
+  "discovery_item_detail_catalog_blueprints",
+  "discovery_item_detail_catalog_categories",
+  "discovery_item_detail_catalog_fields",
+  "discovery_item_detail_catalog_reference_records",
+  "discovery_item_detail_catalog_dimensions",
+  "discovery_item_detail_catalog_dimension_options",
+  "discovery_item_detail_product_contents",
+  "discovery_item_detail_pages",
+] as const;
+const tables = [...owned, "discovery_slug_redirects"] as const;
+
+// The incumbent's event store replaces a row-mapping error with this generic
+// read failure and keeps no cause.
+function globalReadFailed(error: unknown): boolean {
+  return error instanceof Error && error.message === "Failed to read global events from Postgres event store.";
+}
+
+function configuration() {
+  const url = process.env.DISCOVERY_DETAIL_RUNNER_URL,
+    marker = process.env.DISCOVERY_DETAIL_RUNNER_MARKER,
+    binary = process.env.DISCOVERY_DETAIL_RUNNER_BINARY,
+    // Staging runs PostgreSQL 18 and production 16; the fixture asserts the one it is given.
+    major = process.env.DISCOVERY_DETAIL_RUNNER_PG_MAJOR ?? "18";
+  if ([url, marker, binary].every((v) => v === undefined)) return undefined;
+  const u =
+    url &&
+    /^postgresql:\/\/detail_runner_parity:[0-9a-f]{64}@127\.0\.0\.1:[1-9]\d{0,4}\/detail_runner_parity$/u.test(url)
+      ? URL.parse(url)
+      : null;
+  if (
+    !u ||
+    u.port === "5432" ||
+    !marker ||
+    !/^[a-f0-9]{64}$/u.test(marker) ||
+    !binary ||
+    !["16", "18"].includes(major) ||
+    !isAbsolute(binary) ||
+    /^[/\\]{2}/u.test(binary)
+  )
+    throw new Error("invalid item detail runner fixture");
+  return { url: u, marker, binary, major: Number(major) };
+}
+
+function schemaPool(raw: PgTransactionalPool, schema: (typeof schemas)[number]): PgTransactionalPool {
+  const connect = async () => {
+    const client = await raw.connect();
+    try {
+      await client.query("SELECT set_config('search_path', $1, false)", [schema + ", pg_catalog"]);
+      return client;
+    } catch (error) {
+      client.release(error);
+      throw error;
+    }
+  };
+  return {
+    connect,
+    async query<Row>(sql: string, values?: readonly unknown[]) {
+      const client = await connect();
+      try {
+        return await client.query<Row>(sql, values);
+      } finally {
+        client.release();
+      }
+    },
+  };
+}
+
+async function setup(raw: PgTransactionalPool, marker: string, major: number) {
+  const passwords = roles.map(() => randomBytes(32).toString("hex"));
+  await withPgTransaction(raw, async (db) => {
+    expect(
+      (
+        await db.query(
+          `SELECT current_database()=$1 AND current_user=current_database() AND session_user=current_user AND d.datdba=r.oid AND r.rolsuper
+        AND shobj_description(d.oid,'pg_database')=$2 AND current_setting('server_version_num')::int / 10000=$4
+        AND NOT EXISTS (SELECT FROM pg_roles WHERE rolname=ANY($3::text[]))
+        AND NOT EXISTS (SELECT FROM pg_namespace WHERE nspname !~ '^pg_' AND nspname NOT IN ('public','information_schema')) AS fresh
+        FROM pg_database d JOIN pg_roles r ON r.rolname=current_user WHERE d.datname=current_database()`,
+          [name, "detail-runner-parity:" + marker, roles, major],
+        )
+      ).rows,
+    ).toEqual([{ fresh: true }]);
+    for (const schema of schemas) await db.query("CREATE SCHEMA " + schema);
+    for (const [i, role] of roles.entries()) {
+      await db.query(`CREATE ROLE ${role} LOGIN PASSWORD '${passwords[i]}'`);
+      await db.query(`ALTER ROLE ${role} IN DATABASE ${name} SET search_path TO ${schemas[i]},pg_catalog`);
+      await db.query(`GRANT USAGE ON SCHEMA ${schemas[i]} TO ${role}`);
+    }
+  });
+  const [source, native, control, inc, otherControl] = schemas.map((schema) => schemaPool(raw, schema)) as [
+    PgTransactionalPool,
+    PgTransactionalPool,
+    PgTransactionalPool,
+    PgTransactionalPool,
+    PgTransactionalPool,
+  ];
+  await source.query(composeModuleSchemaSql({ schemaSql: "" }));
+  for (const target of [native, inc]) {
+    await target.query(
+      composeModuleSchemaSql({ schemaSql: discoveryItemDetailSchemaSql + "\n" + discoverySlugSchemaSql }),
+    );
+    // The deployed unique slug indexes.
+    for (const migration of discoveryItemDetailSchemaMigrations)
+      for (const statement of migration.statements) await target.query(statement);
+  }
+  for (const c of [control, otherControl]) await c.query(platformControlPlaneSchemaSql);
+  await source.query(
+    "GRANT SELECT ON event_store_events, event_store_events_global_position_seq TO detail_source_reader",
+  );
+  // Redirects are remembered and repointed, never deleted.
+  await native.query(`GRANT SELECT,INSERT,UPDATE,DELETE ON ${owned.join(",")} TO detail_target_writer;
+        GRANT SELECT,INSERT,UPDATE ON discovery_slug_redirects TO detail_target_writer;
+        GRANT SELECT,INSERT,UPDATE,DELETE ON event_subscription_applications,event_subscription_checkpoints,event_projection_recovery_markers,event_projection_poison_events,event_projection_blocked_streams,event_projection_cascade_progress TO detail_target_writer;
+        GRANT SELECT,INSERT,UPDATE ON event_projection_group_generations,event_projection_group_revisions TO detail_target_writer`);
+  await control.query(
+    "GRANT SELECT,INSERT,UPDATE,DELETE ON platform_control_leases,platform_control_lease_fencing_tokens TO detail_lease_writer",
+  );
+  return { source, native, control, inc, otherControl, passwords };
+}
+
+function incumbent(target: PgTransactionalPool, source: PgTransactionalPool) {
+  const services = discovery.createServices(createProjectionAwarePool(target), {});
+  const matches = discovery.buildSubscriptions!(services).filter(
+    (s) => s.projectionName === identity && s.sourceContextName === "catalog",
+  );
+  expect(matches).toHaveLength(1);
+  expect(matches[0]!.projectionCascadeChunkSize).toBe(500);
+  const runner = createSubscriptionRunner("discovery", target, source, matches[0]!);
+  expect(runner).toMatchObject({
+    checkpointKey: key,
+    subscriptionVersion: 3,
+    errorPolicy: "strict-per-stream",
+    checkpointBatchSize: 100,
+  });
+  const groups = discovery.buildProjectionGroups(services).filter((g) => g.projectionName === identity);
+  expect(groups).toHaveLength(1);
+  const [group] = resolveModuleProjectionGroups(
+    [
+      {
+        contextName: "discovery",
+        pool: target,
+        services,
+        projectionHandlerSets: [],
+        module: {
+          ...discovery,
+          eventSubscriptions: discovery.eventSubscriptions?.filter((s) => s.projectionName === identity),
+          buildProjectionGroups: () => groups,
+        },
+      },
+    ],
+    [runner],
+  );
+  expect(group).toMatchObject({ resetStrategy: "replay-only", projectionRevision: 1 });
+  return { runner, group: group! };
+}
+async function leased<T>(control: PgQueryable, owner: string, work: (context: ProjectionRunContext) => Promise<T>) {
+  const result = await tryRunWithRenewedLease(
+    createPostgresWorkerLeasePort(control),
+    { leaseName, ownerId: owner, ttlMs: 20000, renewIntervalMs: 1500 },
+    work,
+  );
+  if (!result.acquired) throw new Error("incumbent could not acquire the item detail lease");
+  return result.result;
+}
+async function token(db: PgQueryable) {
+  const r = await db.query<{ fencing_token: string }>(
+    "SELECT fencing_token FROM platform_control_lease_fencing_tokens WHERE lease_name=$1",
+    [leaseName],
+  );
+  return r.rows[0]?.fencing_token;
+}
+async function checkpoint(db: PgQueryable) {
+  const { rows } = await db.query(
+    `SELECT c.last_global_position AS pos,r.last_global_position AS marker,c.lease_owner_id AS owner,c.lease_fencing_token AS token
+        FROM event_subscription_checkpoints c LEFT JOIN event_projection_recovery_markers r ON r.projection_key=c.checkpoint_key AND r.projection_kind='subscription'
+        WHERE c.checkpoint_key=$1 AND projection_name=$2 AND source_context_name='catalog' AND subscription_version=3`,
+    [key, identity],
+  );
+  return rows[0];
+}
+// Every column of every owned table and the redirects, as the server renders them.
+async function rows(db: PgQueryable) {
+  return (
+    await db.query(
+      tables
+        .map((table) => `SELECT '${table}' AS kind, to_jsonb(t)::text AS value FROM ${table} t`)
+        .join(" UNION ALL ") + " ORDER BY kind,value",
+    )
+  ).rows;
+}
+async function ledger(db: PgQueryable) {
+  return (
+    await db.query(
+      "SELECT projection_key,event_id,stream_id,stream_version,global_position,event_type,status,output_global_positions FROM event_subscription_applications ORDER BY global_position",
+    )
+  ).rows;
+}
+async function cursors(db: PgQueryable) {
+  return (
+    await db.query(
+      "SELECT projection_key,event_id,cascade_ordinal,cursor_id,completed FROM event_projection_cascade_progress ORDER BY event_id,cascade_ordinal",
+    )
+  ).rows;
+}
+// Every deterministic column. Only error_message differs by design.
+async function quarantineDetail(db: PgQueryable) {
+  return {
+    blocked: (
+      await db.query(
+        "SELECT stream_id,first_blocked_global_position,first_blocked_stream_version,last_seen_global_position,deferred_event_count,state FROM event_projection_blocked_streams WHERE projection_key=$1 ORDER BY stream_id",
+        [key],
+      )
+    ).rows,
+    poison: (
+      await db.query(
+        "SELECT event_id,projection_name,projection_kind,target_context_name,source_context_name,projection_revision,subscription_version,stream_id,stream_version,event_type,global_position,failure_kind,state,retry_count FROM event_projection_poison_events WHERE projection_key=$1 ORDER BY global_position",
+        [key],
+      )
+    ).rows,
+  };
+}
+
+type ProbeInput = { step?: "recover" | "rebuild"; retry?: string };
+
+async function withProbe(
+  config: NonNullable<ReturnType<typeof configuration>>,
+  passwords: string[],
+  work: (probe: (input: ProbeInput) => Promise<string>) => Promise<void>,
+) {
+  const dir = await mkdtemp(join(tmpdir(), "detail-runner-"));
+  try {
+    const cert = await createCertificates(dir);
+    const proxy = await startTlsProxy(cert.serverA, { host: "127.0.0.1", port: Number(config.url.port) });
+    try {
+      const [source, target, control] = roles.map((role, i) => {
+        const u = new URL(config.url);
+        u.username = role;
+        u.password = passwords[i]!;
+        u.hostname = "localhost";
+        u.port = String(proxy.port);
+        u.search = new URLSearchParams({
+          sslmode: "verify-full",
+          uselibpqcompat: "true",
+          sslrootcert: fixtureCaPath(dir),
+        }).toString();
+        return u.href;
+      });
+      const probe = async (input: ProbeInput) => {
+        const proc = spawn(config.binary, [], {
+          env: { GITHUB_ACTIONS: "true", RUNNER_TEMP: dir, SystemRoot: process.env.SystemRoot },
+          stdio: ["pipe", "pipe", "ignore"],
+          timeout: 55_000,
+          windowsHide: true,
+        });
+        let result = "";
+        proc.stdout.setEncoding("utf8");
+        proc.stdout.on("data", (chunk: string) => {
+          result += chunk;
+          if (result.length > 128) proc.kill();
+        });
+        const done = new Promise<boolean>((resolve) => {
+          proc.once("error", () => resolve(false));
+          proc.once("close", (code) => resolve(code === 0));
+        });
+        proc.stdin.on("error", () => proc.kill());
+        proc.stdin.end(JSON.stringify({ source, target, control, marker: config.marker, ...input }));
+        if (!(await done)) throw new Error("item detail runner exited without receipt");
+        const receipt: unknown = JSON.parse(result);
+        if (typeof receipt !== "string" || receipt.length > 48) throw new Error("invalid runner receipt");
+        return receipt;
+      };
+      // An endpoint signed by an untrusted authority is refused before any session.
+      await copyFile(cert.caB, fixtureCaPath(dir));
+      expect(await probe({})).toBe("pass refused");
+      await copyFile(cert.caA, fixtureCaPath(dir));
+      await work(probe);
+    } finally {
+      await proxy.close();
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+const config = configuration();
+it.skipIf(!config)(
+  "replays stored Catalog facts natively with the incumbent's item pages, redirects, ledger, cascades, quarantine and recovery",
+  async () => {
+    if (!config) throw new Error("missing item detail fixture");
+    const pools = createMultiContextTestPools({ admin: config.url.href });
+    try {
+      const fixture = await setup(pools.admin, config.marker, config.major);
+      const { source, native, control, inc, otherControl } = fixture;
+      const store = createPostgresEventStore({ pool: source });
+      const context = {
+        tenantId: "tnt_detail_fixture",
+        audit: { performedByUserId: "usr_audit", forAccountId: "acc_fixture" },
+      } as EventStoreContext;
+      let head = 0;
+      async function append(streamId: string, type: string, payload: JsonObject = {}) {
+        const [fact] = await store.appendToStream({
+          streamId,
+          expectedVersion: "any",
+          context,
+          events: [{ eventType: "catalog." + type, payload }],
+        });
+        head = Number(fact!.globalPosition);
+        return fact!;
+      }
+      const item = (id: string, type: string, payload: JsonObject = {}) =>
+        append("catalog.item-" + id, "catalog-item." + type, payload);
+      const ts = (db = inc, c = otherControl, owner = "detail-incumbent") =>
+        leased(c, owner, (ctx) => incumbent(db, source).runner.runOnce({ ...ctx, settleIdleCheckpoints: true }));
+      for (const [db, c] of [
+        [inc, otherControl],
+        [native, control],
+      ] as const)
+        await leased(c, "detail-setup", (ctx) => rebuildProjectionGroup(incumbent(db, source).group, ctx));
+      async function parity() {
+        expect(await rows(native)).toEqual(await rows(inc));
+        expect(await ledger(native)).toEqual(await ledger(inc));
+        expect(await cursors(native)).toEqual(await cursors(inc));
+        expect(await quarantineDetail(native)).toEqual(await quarantineDetail(inc));
+      }
+      // Items whose only source is a mirror row, as a cascade's fan-out reads them.
+      async function fanOut(category: string) {
+        for (const db of [native, inc])
+          await db.query(
+            `INSERT INTO discovery_item_detail_catalog_items(catalog_item_id,slug,title,category_ids,updated_at)
+              SELECT $1::text||'-'||lpad(n::text,3,'0'),$1::text||'-'||lpad(n::text,3,'0'),'Fan',jsonb_build_array($1::text),'2025-01-01T00:00:00Z'
+              FROM generate_series(501,1,-1) n`,
+            [category],
+          );
+      }
+      const receipts: string[] = [];
+      const note = (label: string, receipt: string) => {
+        receipts.push(label + "=" + receipt);
+        return receipt;
+      };
+
+      await withProbe(config, fixture.passwords, async (probe) => {
+        note("empty", await probe({}));
+        // Every handler: categories (plain and localized names), fields, a
+        // reference graph with odd edges, ordered and unordered dimensions with
+        // localized, tied and numeric options, a blueprint schema with an
+        // unknown option and dimension, items through their whole lifecycle
+        // (localized text, field values that reference records, categories,
+        // images, fallbacks, a display identity that moves the slug), resolved
+        // product contents, then revisions that fan out to the pages.
+        await append("catalog.category-cat_box", "category.created", { categoryId: "cat_box", name: "Booster Boxes" });
+        await append("catalog.category-cat_single", "category.created", {
+          categoryId: "cat_single",
+          name: { defaultLocale: "en", values: { en: "Singles", fr: "Cartes" } },
+        });
+        await append("catalog.category-cat_box", "category.published");
+        await append("catalog.field-fld_set", "field.created", { fieldId: "fld_set", name: "Set" });
+        await append("catalog.field-fld_rarity", "field.created", { fieldId: "fld_rarity", name: "Rarity" });
+        await append("catalog.reference-record-ref_series", "reference-record.created", {
+          referenceRecordId: "ref_series",
+          typeKey: "series",
+          key: "sv",
+          name: "Scarlet & Violet",
+          attributes: { era: 9 },
+          relationships: [],
+        });
+        await append("catalog.reference-record-ref_set", "reference-record.created", {
+          referenceRecordId: "ref_set",
+          typeKey: "set",
+          key: "sv04",
+          name: { defaultLocale: "en", values: { en: "Paradox Rift" } },
+          attributes: { code: "PAR", total: 182 },
+          relationships: [
+            { relationshipType: "series", referenceId: "ref_series" },
+            { relationshipType: "missing", referenceId: "ref_absent" },
+            { relationshipType: "odd", referenceId: 7 },
+          ],
+        });
+        await append("catalog.reference-record-ref_set", "reference-record.published");
+        await append("catalog.dimension-dim_finish", "dimension.created", {
+          dimensionId: "dim_finish",
+          name: "Finish",
+          valueKind: "unordered",
+        });
+        await append("catalog.dimension-dim_finish", "dimension.option-added", {
+          optionId: "opt_foil",
+          code: "\u00c9clat",
+          label: "Foil",
+          displayOrder: 1,
+        });
+        await append("catalog.dimension-dim_finish", "dimension.option-added", {
+          optionId: "opt_normal",
+          code: "eclat",
+          labels: [
+            { locale: "en", value: "Normal" },
+            { locale: "fr", value: "Normale" },
+            { locale: "en", value: "Plain" },
+          ],
+          displayOrder: 1,
+        });
+        await append("catalog.dimension-dim_grade", "dimension.created", {
+          dimensionId: "dim_grade",
+          name: "Grade",
+          valueKind: "ordered",
+        });
+        await append("catalog.dimension-dim_grade", "dimension.option-added", {
+          optionId: "opt_mint",
+          code: "mint",
+          label: "Mint",
+          displayOrder: 2,
+          numericValue: 9.5,
+        });
+        await append("catalog.dimension-dim_grade", "dimension.option-added", {
+          optionId: "opt_near",
+          code: "near",
+          label: "Near Mint",
+          numericValue: 0.30000000000000004,
+        });
+        await append("catalog.blueprint-bp_card", "blueprint.created", { blueprintId: "bp_card", name: "Card" });
+        await append("catalog.blueprint-bp_card", "blueprint.dimensions-set", {
+          dimensionRules: [
+            { dimensionId: "dim_finish", required: true, allowedOptionIds: ["opt_normal", "opt_foil", "opt_ghost"] },
+            {
+              dimensionId: "dim_grade",
+              appliesWhen: [{ dimensionId: "dim_finish", optionIds: ["opt_foil"] }],
+              allowedOptionIds: ["opt_near", "opt_mint"],
+            },
+          ],
+        });
+        await append("catalog.blueprint-bp_card", "blueprint.product-resolution-rules-set", {
+          canonicalDimensionOrder: ["dim_grade", "dim_finish", "dim_unknown"],
+        });
+        await append("catalog.blueprint-bp_card", "blueprint.published");
+        await item("itm_one", "created", {
+          itemId: "itm_one",
+          title: "Iron Valiant ex",
+          subtitle: "Paradox Rift",
+          description: { defaultLocale: "en", values: { en: "A card", fr: "Une carte" } },
+          languageCode: "en",
+        });
+        await item("itm_one", "blueprint-assigned", { blueprintId: "bp_card" });
+        await item("itm_one", "field-value-set", { fieldId: "fld_set", value: { referenceId: "ref_set" } });
+        await item("itm_one", "field-value-set", { fieldId: "fld_rarity", value: "Double Rare" });
+        await item("itm_one", "field-value-set", { fieldId: "fld_gone", value: null });
+        await item("itm_one", "field-value-cleared", { fieldId: "fld_gone" });
+        await item("itm_one", "category-assigned", { categoryId: "cat_single" });
+        await item("itm_one", "category-assigned", { categoryId: "cat_box" });
+        await item("itm_one", "category-removed", { categoryId: "cat_box" });
+        await item("itm_one", "tags-set", { tags: ["ex", "holo"] });
+        await item("itm_one", "image-urls-set", { imageUrls: ["https://img.example/a.png"] });
+        await item("itm_one", "product-asset-sets-set", {
+          productAssetSets: [{ role: "front", urls: ["https://img.example/f.png"] }],
+        });
+        await item("itm_one", "image-fallback-set", { imageFallback: { kind: "placeholder", label: "Card" } });
+        await item("itm_one", "published");
+        await item("itm_one", "display-identity-resolved", {
+          catalogItemId: "itm_one",
+          title: "Iron Valiant ex",
+          subtitle: "  Paradox Rift 25  ",
+          badges: [{ kind: "rarity", label: "Double Rare" }],
+          languageCode: "en",
+        });
+        await item("itm_one", "metadata-revised", { description: "Updated" });
+        await item("itm_box", "created", {
+          itemId: "itm_box",
+          title: { defaultLocale: "en", values: { en: "Paradox Rift Booster Box" } },
+        });
+        await item("itm_box", "category-assigned", { categoryId: "cat_box" });
+        await item("itm_box", "image-fallback-set", { imageFallback: { kind: "box" } });
+        await item("itm_box", "image-fallback-cleared");
+        await item("itm_box", "product-asset-sets-set", { productAssetSets: "not an array" });
+        await append("catalog.product-contents-itm_box", "product-contents.resolved", {
+          containerCatalogItemId: "itm_box",
+          containerProductId: "prd_box",
+          lines: [
+            {
+              lineId: "ln_1",
+              containerCatalogItemId: "itm_box",
+              containerProductId: "prd_box",
+              containerSelectedOptions: null,
+              containedCatalogItemId: "itm_one",
+              containedSelectedOptions: [{ dimensionId: "dim_finish", optionId: "opt_foil" }],
+              containedProductId: "prd_one",
+              quantity: 36,
+              contentTypeId: "pack",
+              inclusionPolicyId: "pol_1",
+              inclusionPolicyDisplayName: { defaultLocale: "en", values: { en: "Guaranteed" } },
+              provenance: { source: "catalog" },
+              resolutionStatus: "resolved",
+              targetLifecycleStatus: "active",
+            },
+            {
+              lineId: "ln_2",
+              containerCatalogItemId: "itm_box",
+              containerProductId: "prd_box",
+              contentTypeId: "insert",
+              contentTypeDisplayName: { defaultLocale: "en", values: { en: "Insert" } },
+              quantity: null,
+              resolutionStatus: "unresolved",
+            },
+          ],
+          resolvedFactHash: "h1",
+          resolverVersion: 2,
+          resolvedAt: "2026-01-02T03:04:05.678Z",
+        });
+        await item("itm_two", "created", { itemId: "itm_two", title: "Retired Promo" });
+        await item("itm_two", "blueprint-assigned", { blueprintId: "bp_card" });
+        await item("itm_two", "retired");
+        await item("itm_three", "created", { itemId: "itm_three", title: "Archived Promo", subtitle: "" });
+        await item("itm_three", "archived");
+        // Field values whose ids are not strings, or absent (each set drops the
+        // entries whose id is absent or null, so each odd shape gets its own item),
+        // and an empty blueprint id, which the incumbent treats as none.
+        await item("itm_odd", "created", { itemId: "itm_odd", title: "Odd Fields" });
+        await item("itm_odd", "blueprint-assigned", { blueprintId: "" });
+        await item("itm_odd", "field-value-set", { fieldId: 5, value: "five" });
+        await item("itm_odd", "field-value-set", { fieldId: true, value: 1 });
+        await item("itm_odd", "field-value-set", { fieldId: "fld_set", value: { reference_record_id: "ref_set" } });
+        await item("itm_null", "created", { itemId: "itm_null", title: "Null Field" });
+        await item("itm_null", "field-value-set", { fieldId: null, value: "null id" });
+        await item("itm_orphan", "created", { itemId: "itm_orphan", title: "Orphan Field" });
+        await item("itm_orphan", "field-value-set", { value: "orphan" });
+        // Revisions that fan out to the pages that read them.
+        await append("catalog.field-fld_rarity", "field.configured", { name: "Rarity Tier" });
+        await append("catalog.reference-record-ref_series", "reference-record.revised", {
+          typeKey: "series",
+          key: "sv",
+          name: "SV",
+          attributes: {},
+          relationships: [],
+        });
+        await append("catalog.dimension-dim_finish", "dimension.option-revised", {
+          optionId: "opt_foil",
+          code: "\u00c9clat",
+          label: "Holo Foil",
+          displayOrder: 0,
+        });
+        await append("catalog.dimension-dim_grade", "dimension.options-reordered", {
+          optionIds: ["opt_mint", "opt_near", "opt_mint"],
+        });
+        await append("catalog.dimension-dim_grade", "dimension.revised", { name: "Condition", valueKind: "ordered" });
+        await append("catalog.blueprint-bp_card", "blueprint.revised", { name: "Trading Card" });
+        await append("catalog.category-cat_single", "category.revised", { name: "Single Cards" });
+        await append("catalog.category-cat_single", "category.deprecated");
+        await append("catalog.reference-record-ref_series", "reference-record.deprecated");
+        await append("catalog.reference-record-ref_set", "reference-record.archived");
+        // A type neither side reads.
+        await item("itm_one", "renamed", { title: "Unread" });
+        note("a", await probe({}));
+        await ts();
+        await parity();
+        const pages = (
+          await native.query<{ catalog_item_id: string; slug: string; status: string }>(
+            "SELECT catalog_item_id,slug,status FROM discovery_item_detail_pages ORDER BY catalog_item_id",
+          )
+        ).rows;
+        console.info("pages", JSON.stringify(pages));
+        expect(pages.map((p) => p.catalog_item_id)).toEqual([
+          "itm_box",
+          "itm_null",
+          "itm_odd",
+          "itm_one",
+          "itm_orphan",
+          "itm_three",
+          "itm_two",
+        ]);
+        const redirects = (
+          await native.query<{ entity_kind: string }>(
+            "SELECT entity_kind,slug,target_slug FROM discovery_slug_redirects ORDER BY 1,2",
+          )
+        ).rows;
+        console.info("redirects", JSON.stringify(redirects));
+        expect(redirects.map((r) => r.entity_kind)).toEqual(["category", "item"]);
+        expect(
+          (
+            await native.query(
+              "SELECT product_schema IS NOT NULL AS schema FROM discovery_item_detail_pages WHERE catalog_item_id='itm_one'",
+            )
+          ).rows,
+        ).toEqual([{ schema: true }]);
+        expect(
+          (
+            await native.query(
+              "SELECT blueprint_id,blueprint,product_schema,jsonb_array_length(field_values) AS n FROM discovery_item_detail_pages WHERE catalog_item_id='itm_odd'",
+            )
+          ).rows,
+        ).toEqual([{ blueprint_id: "", blueprint: null, product_schema: null, n: 3 }]);
+        console.info("a: every handler, localized and numeric shapes, redirects, contents and fan-out revisions");
+
+        // Hand the leased checkpoint to the incumbent on the native target and back.
+        await item("itm_one", "tags-set", { tags: ["ex"] });
+        const before = await token(control);
+        note("b-incumbent", String((await ts(native, control)).processed));
+        expect(BigInt((await token(control))!)).toBeGreaterThan(BigInt(before!));
+        expect(await checkpoint(native)).toMatchObject({ owner: "detail-incumbent" });
+        await item("itm_one", "metadata-revised", { description: "Handed back" });
+        const handedBack = await token(control);
+        note("b-native", await probe({}));
+        expect(BigInt((await token(control))!)).toBeGreaterThan(BigInt(handedBack!));
+        expect(await checkpoint(native)).toMatchObject({ owner: "detail-native" });
+        await ts();
+        await parity();
+        console.info("b: handback to the incumbent and back on one fenced target with increasing tokens");
+
+        // A lost recovery marker after rows were lost makes the native step
+        // reset and replay the group over the kept rows, restoring them.
+        const settled = await rows(native);
+        await native.query("DELETE FROM discovery_item_detail_pages WHERE catalog_item_id IN ('itm_one','itm_box')");
+        await native.query("DELETE FROM discovery_item_detail_product_contents");
+        await native.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [key]);
+        const steps: string[] = [];
+        for (let i = 0; i < 8 && !["completed", "current", "recovery refused"].includes(steps.at(-1) ?? ""); i++)
+          steps.push(await probe({ step: "recover" }));
+        note("c-steps", steps.join(","));
+        expect(await rows(native)).toEqual(settled);
+        note("c-current", await probe({ step: "recover" }));
+        note("c-after", await probe({}));
+        await parity();
+        console.info("c: lost marker reset and replay restores deleted rows");
+
+        // A numeric option id: the incumbent applies it (node-postgres sends the
+        // number's text); the native runner stalls the group without writing,
+        // then resumes after the incumbent applies it on handback.
+        {
+          const prior = await ledger(native);
+          const at = Number(
+            (
+              await append("catalog.dimension-dim_grade", "dimension.options-reordered", {
+                optionIds: ["opt_near", 7, "opt_mint"],
+              })
+            ).globalPosition,
+          );
+          note("d-native", await probe({}));
+          expect((await checkpoint(native)).pos).toBe(String(at - 1));
+          expect((await ledger(native)).slice(0, prior.length)).toEqual(prior);
+          expect((await quarantineDetail(native)).blocked).toEqual([]);
+          note("d-incumbent", String((await ts(native, control)).processed));
+          note("d-resume", await probe({}));
+          await ts();
+          await parity();
+        }
+        console.info("d: a port-only refusal stalls the native group; the incumbent applies it on handback");
+
+        // A stored non-object payload fails the incumbent's row mapping; the
+        // native read refuses the same page. Neither side writes until repaired.
+        const bad = Number((await item("itm_one", "tags-set", { tags: ["bad"] })).globalPosition);
+        await source.query("UPDATE event_store_events SET payload='[]'::jsonb WHERE global_position=$1", [bad]);
+        const unread = { native: await ledger(native), inc: await ledger(inc) };
+        note("f-native", await probe({}));
+        note(
+          "f-incumbent",
+          await ts().then(
+            (r) => "applied " + r.processed,
+            (e: unknown) => (globalReadFailed(e) ? "global read failed" : "threw"),
+          ),
+        );
+        expect({ native: await ledger(native), inc: await ledger(inc) }).toEqual(unread);
+        await source.query(
+          `UPDATE event_store_events SET payload='{"tags":["repaired"]}'::jsonb WHERE global_position=$1`,
+          [bad],
+        );
+        note("f-repaired", await probe({}));
+        await ts();
+        await parity();
+        console.info("f: a non-object payload stops both reads until repaired");
+
+        // An item fact on a stream outside the item prefix (the incumbent's
+        // stream id parse throws) and an option order and value PostgreSQL
+        // rejects quarantine their streams on both sides; a later fact on a
+        // quarantined stream is deferred while another stream moves on.
+        await append("catalog.items-x", "catalog-item.tags-set", { tags: [] });
+        await append("catalog.dimension-dim_bad", "dimension.created", { dimensionId: "dim_bad", name: "Bad" });
+        await append("catalog.dimension-dim_bad", "dimension.option-added", {
+          optionId: "opt_bad",
+          code: "bad",
+          label: "Bad",
+          displayOrder: "lots",
+        });
+        await append("catalog.dimension-dim_bad", "dimension.option-added", {
+          optionId: "opt_ok",
+          code: "ok",
+          label: "Ok",
+        });
+        await append("catalog.dimension-dim_value", "dimension.created", { dimensionId: "dim_value", name: "Value" });
+        await append("catalog.dimension-dim_value", "dimension.option-added", {
+          optionId: "opt_value",
+          code: "value",
+          label: "Value",
+          numericValue: "abc",
+        });
+        // A handler-less lifecycle fact on a quarantined stream is neither
+        // deferred nor claimed by a pass.
+        await append("catalog.categories-x", "category.revised", { name: "Elsewhere" });
+        const lifecycle = await append("catalog.categories-x", "category.published");
+        await item("itm_one", "tags-set", { tags: ["moves on"] });
+        note("e", await probe({}));
+        await ts();
+        await parity();
+        note(
+          "e-blocked",
+          JSON.stringify((await quarantineDetail(native)).blocked.map((b) => [b.stream_id, b.deferred_event_count])),
+        );
+        note("e-retry", await probe({ retry: "catalog.dimension-dim_bad" }));
+        note("e-retry-none", await probe({ retry: "catalog.dimension-none" }));
+        note(
+          "e-retry-incumbent",
+          (
+            await leased(otherControl, "detail-incumbent", (ctx) =>
+              incumbent(inc, source).runner.retryBlockedStream("catalog.dimension-dim_bad", ctx),
+            )
+          ).state,
+        );
+        note("e-retry-unhandled", await probe({ retry: "catalog.categories-x" }));
+        note(
+          "e-retry-unhandled-incumbent",
+          (
+            await leased(otherControl, "detail-incumbent", (ctx) =>
+              incumbent(inc, source).runner.retryBlockedStream("catalog.categories-x", ctx),
+            )
+          ).state,
+        );
+        await parity();
+        for (const db of [native, inc])
+          expect(
+            (await db.query("SELECT 1 FROM event_subscription_applications WHERE event_id=$1", [lifecycle.eventId]))
+              .rows,
+          ).toEqual([]);
+        // A retry that resolves a stream reads past its handler-less fact
+        // without claiming it, and applies the deferred fact after it.
+        for (const db of [native, inc])
+          await db.query(`CREATE FUNCTION reject_category() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+              IF NEW.category_id='cat_fix' THEN RAISE EXCEPTION USING ERRCODE='23514',MESSAGE='fixture constraint'; END IF;
+              RETURN NEW;
+            END $$;
+            CREATE TRIGGER reject_category BEFORE INSERT OR UPDATE ON discovery_item_detail_catalog_categories
+              FOR EACH ROW EXECUTE FUNCTION reject_category()`);
+        await append("catalog.category-cat_fix", "category.created", { categoryId: "cat_fix", name: "Fix" });
+        const skipped = await append("catalog.category-cat_fix", "category.published");
+        const deferred = await append("catalog.category-cat_fix", "category.revised", { name: "Fixed" });
+        note("e-fix", await probe({}));
+        await ts();
+        await parity();
+        for (const db of [native, inc])
+          await db.query(
+            "DROP TRIGGER reject_category ON discovery_item_detail_catalog_categories; DROP FUNCTION reject_category()",
+          );
+        note("e-fix-retry", await probe({ retry: "catalog.category-cat_fix" }));
+        const fixed = await leased(otherControl, "detail-incumbent", (ctx) =>
+          incumbent(inc, source).runner.retryBlockedStream("catalog.category-cat_fix", ctx),
+        );
+        note("e-fix-retry-incumbent", `${fixed.state} ${fixed.inspectedEvents} ${fixed.appliedEvents}`);
+        await parity();
+        for (const db of [native, inc]) {
+          expect(
+            (await db.query("SELECT 1 FROM event_subscription_applications WHERE event_id=$1", [skipped.eventId])).rows,
+          ).toEqual([]);
+          expect(
+            (await db.query("SELECT status FROM event_subscription_applications WHERE event_id=$1", [deferred.eventId]))
+              .rows,
+          ).toEqual([{ status: "applied" }]);
+          expect(
+            (await db.query("SELECT name FROM discovery_item_detail_catalog_categories WHERE category_id='cat_fix'"))
+              .rows,
+          ).toEqual([{ name: "Fixed" }]);
+        }
+        console.info("e: rejections quarantine the same streams; retries match");
+
+        // A 501-item category cascade: each side refreshes one 500-item budget,
+        // saves the same cursor with the claim started, then finishes.
+        await fanOut("cat_fan");
+        const fan = await append("catalog.category-cat_fan", "category.revised", { name: "Fan" });
+        note("g-native", await probe({}));
+        note("g-incumbent", String((await ts()).processed));
+        await parity();
+        expect(await cursors(native)).toEqual([
+          {
+            projection_key: key,
+            event_id: fan.eventId,
+            cascade_ordinal: 0,
+            cursor_id: "cat_fan-500",
+            completed: false,
+          },
+        ]);
+        note("g-native-done", await probe({}));
+        note("g-incumbent-done", String((await ts()).processed));
+        await parity();
+        expect(await cursors(native)).toEqual([]);
+        expect(
+          (await native.query("SELECT count(*)::int AS n FROM discovery_item_detail_pages WHERE title='Fan'")).rows,
+        ).toEqual([{ n: 501 }]);
+        console.info("g: a bounded 501-item category cascade lands on the incumbent's cursors and pages");
+
+        // The native runner starts a cascade on its target and the incumbent
+        // finishes it there from the native cursor.
+        await fanOut("cat_mid");
+        await append("catalog.category-cat_mid", "category.revised", { name: "Mid" });
+        note("h-native", await probe({}));
+        note("h-incumbent-native-target", String((await ts(native, control)).processed));
+        note("h-incumbent", String((await ts()).processed));
+        note("h-incumbent-done", String((await ts()).processed));
+        await parity();
+        expect(await cursors(native)).toEqual([]);
+        note("h-after", await probe({}));
+        await parity();
+        console.info("h: the incumbent resumes a native cascade cursor on the native target");
+      });
+      console.info("receipts", JSON.stringify(receipts), head);
+      expect(receipts).toEqual([
+        "empty=applied 0 0",
+        // 65 facts; the unread type is not read and the unhandled lifecycle facts are not claimed.
+        "a=applied 65 64",
+        "b-incumbent=1",
+        "b-native=applied 67 1",
+        "c-steps=reset,completed",
+        "c-current=current",
+        "c-after=applied 67 0",
+        // A stalled fact fails the pass; nothing past it commits.
+        "d-native=page refused",
+        "d-incumbent=1",
+        "d-resume=applied 68 0",
+        "f-native=source refused",
+        "f-incumbent=global read failed",
+        "f-repaired=applied 69 1",
+        "e=applied 78 9",
+        'e-blocked=[["catalog.categories-x",0],["catalog.dimension-dim_bad",1],["catalog.dimension-dim_value",0],["catalog.items-x",0]]',
+        "e-retry=still blocked",
+        "e-retry-none=already resolved",
+        "e-retry-incumbent=still-blocked",
+        "e-retry-unhandled=still blocked",
+        "e-retry-unhandled-incumbent=still-blocked",
+        // The rejected create blocks its stream; the retry applies it and the deferred revision, not the lifecycle fact.
+        "e-fix=applied 81 3",
+        "e-fix-retry=resolved 3 2",
+        "e-fix-retry-incumbent=resolved 3 2",
+        // One 500-item budget per pass; the checkpoint stays before the cascade.
+        "g-native=applied 81 500",
+        "g-incumbent=500",
+        "g-native-done=applied 82 1",
+        "g-incumbent-done=1",
+        "h-native=applied 82 500",
+        "h-incumbent-native-target=1",
+        "h-incumbent=500",
+        "h-incumbent-done=1",
+        "h-after=applied 83 0",
+      ]);
+    } finally {
+      await closeMultiContextTestPools(pools);
+    }
+  },
+  600_000,
+);

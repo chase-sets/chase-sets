@@ -4,7 +4,6 @@ import {
   createChannelsConnectorLivenessSweepRunners,
   createChannelsEbayCredentialRefreshRunners,
   createChannelsEbaySellerSetupReconciliationRunners,
-  createChannelsEbayListingCheckRunners,
   createChannelsOutboundRunners,
   createChannelsScheduledReconciliationRunners,
 } from "./support/runtime-support/worker-jobs";
@@ -113,10 +112,8 @@ import contextManifest from "./context.json" with { type: "json" };
 import { buildChannelsApi } from "./api";
 import { createEbayAccountDeletionRuntime } from "./features/ebay-account-deletion/api/runtime";
 import { createEbayConnectionRuntime } from "./features/ebay-connection/api/runtime";
-import {
-  ebayConnectionRetentionSweeps,
-  ebayListingCheckRetention,
-} from "./features/ebay-connection/read-model/retention-policy";
+import { ebayConnectionRetentionSweeps } from "./features/ebay-connection/read-model/retention-policy";
+import { buildSellerMarketEvidenceErasureReactions } from "./features/connector-feed/integrations/seller-market-evidence-erasure";
 import {
   ebayCredentialRefreshSchemaSql,
   ebayCredentialRefreshSchemaMigrations,
@@ -132,7 +129,6 @@ import { createEbaySellerSetupReconciliation } from "./features/ebay-connection/
 import type { EbaySellerSetupReconciliationAdmission } from "./features/ebay-connection/domain/setup-reconciliation";
 import { createEbaySellerSetupReconciliationProjector } from "./features/ebay-connection/read-model/setup-reconciliation-projection";
 import { ebaySellerSetupReconciliationMigrations } from "./features/ebay-connection/read-model/setup-reconciliation-schema";
-import { listingCheckMigrations } from "./features/ebay-connection/read-model/listing-checks";
 import { ebaySetupDeclaration, type EbayOAuthConfiguration } from "./features/ebay-connection/domain/configuration";
 import { createEbayReceiptStaffRoutes } from "./features/ebay-account-deletion/api/staff-route";
 import { createEbayReceiptExpiryStore } from "./features/ebay-account-deletion/read-model/expiry";
@@ -240,6 +236,7 @@ import {
   connectorInboundSchemaSql,
 } from "./features/connector-feed/read-model/inbound-schema";
 import { createConnectorTransport } from "./features/connector-feed/api/transport";
+import type { ChannelSkuReadPort } from "./features/connector-feed/domain/sku-reads";
 import { createStagedImportDispatchPolicyReader } from "./features/connector-feed/api/staged-import-dispatch-policy";
 import { createStagedImportDispatchPolicyRoutes } from "./features/connector-feed/api/staged-import-dispatch-policy-routes";
 import { createConnectorLivenessReader } from "./features/connector-feed/read-model/liveness";
@@ -251,6 +248,7 @@ import { createConnectorTransportRoutes } from "./features/connector-feed/api/tr
 import { connectorTransportPolicy, decodeConnectorPolicy } from "./features/connector-feed/domain/policy";
 import { createTcgplayerOrderRuntime } from "./features/tcgplayer-orders/api/runtime";
 import { createTcgplayerLiveExportSnapshotRuntime } from "./features/live-export-snapshot/api/runtime";
+import type { LiveExportShadowImportPort } from "./features/live-export-snapshot/domain/shadow-import";
 import {
   liveExportSnapshotSchemaSql,
   liveExportSnapshotSchemaMigrations,
@@ -263,6 +261,7 @@ import { createConnectorInboundReader } from "./features/connector-feed/read-mod
 import {
   connectorInboundRetentionExemptions,
   connectorInboundRetentionSweeps,
+  sellerMarketEvidenceRetentionSweeps,
 } from "./features/connector-feed/read-model/retention-policy";
 
 import { createFulfillmentObservationRuntime } from "./features/order-fulfillment-observations/api/runtime";
@@ -297,6 +296,10 @@ type ChannelsHostPorts = ChannelConnectionHostPorts &
     connectionConsumers?: ConnectionConsumerTopology;
     /** Governed TCGplayer order-pull authority; absent until bound, which denies scheduling. */
     resolveTcgplayerOrderPullAuthority?: () => Promise<unknown>;
+    /** Inventory's channel SKU links; absent, connectors are never asked to read SKUs. */
+    channelSkuReads?: ChannelSkuReadPort;
+    /** Inventory's check of each automatic TCGplayer Live export; absent, exports persist as snapshots only. */
+    liveExportShadowImports?: LiveExportShadowImportPort;
   }>;
 
 const contextModule = defineBoundedContextModule<ChannelsServices, PgTransactionalPool, ChannelsHostPorts>({
@@ -310,7 +313,6 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
     ...ebayCredentialRefreshSchemaMigrations,
     ...ebaySellerSetupSchemaMigrations,
     ...ebaySellerSetupReconciliationMigrations,
-    ...listingCheckMigrations,
     ...ebayDeletionConsumerSchemaMigrations,
     ...channelListingCompositionSchemaMigrations,
     ...outboundSyncSchemaMigrations,
@@ -329,12 +331,12 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
   ],
   retentionSweeps: [
     ...connectorInboundRetentionSweeps,
+    ...sellerMarketEvidenceRetentionSweeps,
     ...fulfillmentObservationRetentionSweeps,
     ...ebayConnectionRetentionSweeps,
   ],
   retentionExemptions: [
     ...ebayReceiptCustomRetention,
-    ...ebayListingCheckRetention,
     ...manualSyncRetentionExemptions,
     ...connectorInboundRetentionExemptions,
     ...fulfillmentObservationRetentionExemptions,
@@ -567,6 +569,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
         readAdmittedConnectorInboundEvents: createConnectorInboundReader(pool),
         resolveConnectorPolicy: async () =>
           decodeConnectorPolicy((await policies.resolvePolicy(connectorTransportPolicy)).value),
+        ...(ports.liveExportShadowImports ? { shadowImport: ports.liveExportShadowImports } : {}),
       }),
       tcgplayerCsv,
       manualSync,
@@ -580,7 +583,10 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
           outboundSync,
           registry: channelProviderRegistry,
           readyToShipCanaryOwnerUserId: ports.readyToShipCanaryOwnerUserId,
+          stagedRuns: tcgplayerCsv,
           resolvePolicy: () => policies.resolvePolicy(connectorTransportPolicy),
+          ...(ports.channelSkuReads ? { skuReads: ports.channelSkuReads } : {}),
+          eventStore,
         }),
       },
       db: pool,
@@ -640,6 +646,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
       handlers: {
         "inventory.channel-fulfillment-observation-retry": () =>
           buildFulfillmentObservationReactions(services.fulfillmentObservations),
+        "identity.channel-seller-market-evidence-erasure": () => buildSellerMarketEvidenceErasureReactions(services.db),
         "channels.channel-fulfillment-observation-retry": () =>
           buildFulfillmentObservationReactions(services.fulfillmentObservations),
         "marketplace.channel-listing-desired-state-reaction": () =>
@@ -663,7 +670,6 @@ export const module = {
     createChannelsConnectorLivenessSweepRunners,
     createChannelsEbayCredentialRefreshRunners,
     createChannelsEbaySellerSetupReconciliationRunners,
-    createChannelsEbayListingCheckRunners,
     createChannelsOutboundRunners,
     createChannelsScheduledReconciliationRunners,
   },

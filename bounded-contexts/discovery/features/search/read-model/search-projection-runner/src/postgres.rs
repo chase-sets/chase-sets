@@ -3,7 +3,8 @@ use chase_sets_discovery_search_projection::apply::{
     self, BUDGET, Cursor, Reply, Transaction, rebuild::rebuild,
 };
 pub use chase_sets_projection_runner::postgres::{
-    Applied, Endpoint, Error, Receipt, Recovered, Recovery,
+    Applied, BlockedStreamRetried, BlockedStreamRetryState, Endpoint, Error, Receipt, Recovered,
+    Recovery, Request as RecoveryRequest, Retried, STREAM_ID_LIMIT, StillBlocked,
 };
 use chase_sets_projection_runner::{
     Fact, Replay,
@@ -58,8 +59,20 @@ pub async fn recover_fenced(
     endpoints: Endpoints<'_>,
     owner: &str,
     aliases: bool,
+    request: RecoveryRequest,
 ) -> Result<Option<Recovered>, Error> {
-    postgres::recover_fenced(Search { aliases }, endpoints.into(), owner).await
+    postgres::recover_fenced(Search { aliases }, endpoints.into(), owner, request).await
+}
+
+/// An operator's retry of one blocked stream (see `retry_fenced`). A cascading
+/// event refreshes at most one budget per retry.
+pub async fn retry_fenced(
+    endpoints: Endpoints<'_>,
+    owner: &str,
+    aliases: bool,
+    stream: &str,
+) -> Result<Option<Retried>, Error> {
+    postgres::retry_fenced(Search { aliases }, endpoints.into(), owner, stream).await
 }
 
 // The backend is synchronous and needs each result to choose its next statement.
@@ -156,14 +169,6 @@ async fn drive<T: Send + 'static>(
     worker.await.map_err(|_| Error::State)?
 }
 
-// The incumbent's reset also rebinds the public suggestion and similar-items
-// reader views when they exist. That path is not proven natively, so a reset
-// with either view installed is refused and the worker's TypeScript recovery
-// runs instead. The view lifecycle lock keeps an installer out until this
-// transaction ends; the rebuild takes it again (reentrant) before its own probe.
-const VIEW_LIFECYCLE: &str = "SELECT pg_advisory_xact_lock(hashtextextended('discovery-suggestion-reader-view-lifecycle', 0))";
-const NO_READER_VIEWS: &str = "SELECT to_regclass('public.discovery_suggestion_items') IS NULL AND to_regclass('public.discovery_similar_items_reader') IS NULL";
-
 struct Search {
     aliases: bool,
 }
@@ -182,15 +187,9 @@ impl Projection for Search {
         .await
     }
     async fn reset(&self, handler: &mut Handler<'_>) -> Result<(), Error> {
-        let lock = handler.prepare(VIEW_LIFECYCLE).await?;
-        handler.query(&lock, &[]).await?;
-        let probe = handler.prepare(NO_READER_VIEWS).await?;
-        let rows = handler.query(&probe, &[]).await?;
-        match rows.as_slice() {
-            [row] if matches!(row.try_get::<_, bool>(0), Ok(true)) => {}
-            [_] => return Err(Error::Handler),
-            _ => return Err(Error::State),
-        }
+        // The rebuild takes the reader view lifecycle lock, locks any installed
+        // public suggestion and similar-items views, swaps the index and rebinds
+        // them to it in this transaction, as the incumbent reset does.
         let aliases = self.aliases;
         drive(handler, move |port| rebuild(port, aliases)).await
     }

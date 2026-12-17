@@ -42,7 +42,7 @@ describe("Catalog integration aggregate-state seed", () => {
     };
     await catalogModule.seed(pools.catalog, catalogServices(runtime), options);
     await expectAllRequiredAggregatesActive();
-    expect((await inspectCatalogIntegrationSeedState(pools.catalog)).length).toBe(131);
+    expect((await inspectCatalogIntegrationSeedState(pools.catalog)).length).toBe(139);
     const afterBootOne = await requiredEventCounts();
 
     await catalogModule.seed(pools.catalog, catalogServices(runtime), options);
@@ -157,7 +157,7 @@ describe("Catalog integration aggregate-state seed", () => {
     await ordinaryBoot(runtime, profile);
     expect(await scenarioCatalogItemProjectionCount()).toBe(14);
     const before = await scenarioCatalogItemEventCount();
-    expect(before).toBe(205);
+    expect(before).toBe(206);
 
     await pools.catalog.query("TRUNCATE TABLE catalog_items CASCADE");
     expect(await scenarioCatalogItemProjectionCount()).toBe(0);

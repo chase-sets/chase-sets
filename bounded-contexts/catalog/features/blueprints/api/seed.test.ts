@@ -1,25 +1,94 @@
 import { describe, expect, it } from "vitest";
 import { catalogSeedIds } from "@chase-sets/catalog-seed";
-import { seedLorcanaBlueprints, seedOnePieceBlueprints } from "./seed";
+import type { CatalogServices } from "../../../support/authoring-support/services";
+import type { DimensionIds } from "../../dimensions/api/seed";
+import type { FieldIds } from "../../fields/api/seed";
+import type { ComponentCommand } from "../../components/domain/domain";
+import type { BlueprintCommand } from "../domain/domain";
+import { seedComponents, type ComponentIds } from "../../components/api/seed";
+import { seedBlueprints, seedLorcanaBlueprints, seedOnePieceBlueprints, seedYugiohBlueprints } from "./seed";
+
+function seedFixture() {
+  const commands: Array<{ streamId: string; command: ComponentCommand | BlueprintCommand }> = [];
+  const commandHandler = async ({ streamId, command }: (typeof commands)[number]) => {
+    commands.push({ streamId, command });
+  };
+  const services = {
+    db: { query: async <T>() => ({ rows: [] as T[] }) },
+    components: { commandHandler },
+    blueprints: { commandHandler },
+  };
+  return {
+    commands,
+    services: services as unknown as CatalogServices,
+    fields: keyBackedIds("fld") as FieldIds,
+    dims: dimensions() as DimensionIds,
+  };
+}
 
 describe("blueprint seed", () => {
-  it("seeds One Piece card and sealed blueprints with deterministic product resolution", async () => {
-    const commands: Array<{ streamId: string; command: { type: string } & Record<string, unknown> }> = [];
-    const services = {
-      db: { query: async <T>() => ({ rows: [] as T[] }) },
-      blueprints: {
-        commandHandler: async (input: { streamId: string; command: { type: string } & Record<string, unknown> }) => {
-          commands.push({ streamId: input.streamId, command: input.command });
-        },
-      },
-    };
+  it("keeps raw and graded resolution identical across card components and blueprints, never sealed stock", async () => {
+    const { commands, services, dims, fields } = seedFixture();
+    const components = await seedComponents(services, dims, fields);
+    const blueprints = await seedBlueprints(services, components, dims, fields);
 
-    const ids = await seedOnePieceBlueprints(
-      services as never,
-      keyBackedIds("cmp") as never,
-      dimensions() as never,
-      keyBackedIds("fld") as never,
-    );
+    const rules = [
+      { dimensionId: "dim_form", required: true, allowedOptionIds: ["chc_raw", "chc_graded"] },
+      {
+        dimensionId: "dim_condition",
+        required: true,
+        allowedOptionIds: ["chc_near_mint"],
+        appliesWhen: [{ dimensionId: "dim_form", optionIds: ["chc_raw"] }],
+      },
+      {
+        dimensionId: "dim_grading_company",
+        required: true,
+        allowedOptionIds: ["chc_psa"],
+        appliesWhen: [{ dimensionId: "dim_form", optionIds: ["chc_graded"] }],
+      },
+      {
+        dimensionId: "dim_grade",
+        required: true,
+        allowedOptionIds: ["chc_gem_mint_10"],
+        appliesWhen: [{ dimensionId: "dim_form", optionIds: ["chc_graded"] }],
+      },
+    ];
+    const resolutionCommands = (stream: string) =>
+      commands
+        .filter(({ streamId }) => streamId === stream)
+        .map(({ command }) => command)
+        .filter(
+          ({ type }) =>
+            type === "AddDimensionRuleToComponent" ||
+            type === "SetBlueprintDimensions" ||
+            type === "SetBlueprintProductResolutionRules",
+        );
+
+    for (const [component, card, sealed] of [
+      ["single-card-product-resolution", "pokemon-card-single", "pokemon-sealed-product"],
+      ["magic-card-product-resolution", "magic-card-print", "magic-sealed-product"],
+      ["one-piece-card-product-resolution", "one-piece-card-print", "one-piece-sealed-product"],
+      ["lorcana-card-product-resolution", "lorcana-card-print", "lorcana-sealed-product"],
+      ["yugioh-card-product-resolution", "yugioh-card-print", "yugioh-sealed-product"],
+    ]) {
+      expect(resolutionCommands(`catalog.component-${components[component]}`)).toEqual(
+        rules.map((rule) => ({ type: "AddDimensionRuleToComponent", ...rule })),
+      );
+      expect(resolutionCommands(`catalog.blueprint-${blueprints[card]}`)).toEqual([
+        { type: "SetBlueprintDimensions", dimensionRules: rules },
+        {
+          type: "SetBlueprintProductResolutionRules",
+          canonicalDimensionOrder: ["dim_form", "dim_condition", "dim_grading_company", "dim_grade"],
+        },
+      ]);
+      expect(blueprints[sealed]).toBeDefined();
+      expect(resolutionCommands(`catalog.blueprint-${blueprints[sealed]}`)).toEqual([]);
+    }
+  });
+
+  it("seeds One Piece card and sealed blueprints with deterministic product resolution", async () => {
+    const { commands, services, dims, fields } = seedFixture();
+    const ids = await seedOnePieceBlueprints(services, keyBackedIds("cmp") as ComponentIds, dims, fields);
 
     expect(ids["one-piece-card-print"]).toBe(catalogSeedIds.blueprints.onePieceCardPrint);
     expect(commands).toContainEqual(
@@ -41,6 +110,7 @@ describe("blueprint seed", () => {
             { fieldId: "fld_card-name", required: true },
             { fieldId: "fld_set", required: true },
             { fieldId: "fld_card-variant", required: false },
+            { fieldId: "fld_card-type", required: false },
           ]),
         }),
       }),
@@ -55,22 +125,8 @@ describe("blueprint seed", () => {
   });
 
   it("seeds Lorcana card and sealed blueprints without schema changes", async () => {
-    const commands: Array<{ streamId: string; command: { type: string } & Record<string, unknown> }> = [];
-    const services = {
-      db: { query: async <T>() => ({ rows: [] as T[] }) },
-      blueprints: {
-        commandHandler: async (input: { streamId: string; command: { type: string } & Record<string, unknown> }) => {
-          commands.push({ streamId: input.streamId, command: input.command });
-        },
-      },
-    };
-
-    const ids = await seedLorcanaBlueprints(
-      services as never,
-      keyBackedIds("cmp") as never,
-      dimensions() as never,
-      keyBackedIds("fld") as never,
-    );
+    const { commands, services, dims, fields } = seedFixture();
+    const ids = await seedLorcanaBlueprints(services, keyBackedIds("cmp") as ComponentIds, dims, fields);
 
     expect(ids["lorcana-card-print"]).toBe(catalogSeedIds.blueprints.lorcanaCardPrint);
     expect(commands).toContainEqual(
@@ -121,6 +177,50 @@ describe("blueprint seed", () => {
           command.type === "SetBlueprintProductResolutionRules",
       ),
     ).toBe(false);
+  });
+
+  it("seeds the Yu-Gi-Oh! card print and sealed blueprints the provider profiles map to", async () => {
+    const { commands, services, dims, fields } = seedFixture();
+    const ids = await seedYugiohBlueprints(services, keyBackedIds("cmp") as ComponentIds, dims, fields);
+
+    expect(ids).toEqual({
+      "yugioh-card-print": catalogSeedIds.blueprints.yugiohCardPrint,
+      "yugioh-sealed-product": catalogSeedIds.blueprints.yugiohSealedProduct,
+    });
+    const streamCommands = (blueprintId: string) =>
+      commands.filter(({ streamId }) => streamId === `catalog.blueprint-${blueprintId}`).map(({ command }) => command);
+    const card = streamCommands(catalogSeedIds.blueprints.yugiohCardPrint);
+    expect(card[0]).toMatchObject({ type: "CreateBlueprint", key: "yugioh-card-print" });
+    expect(card).toContainEqual({
+      type: "SetBlueprintFields",
+      fieldRules: [
+        { fieldId: "fld_card-number", required: true },
+        { fieldId: "fld_card-name", required: true },
+        { fieldId: "fld_set", required: true },
+        { fieldId: "fld_rarity", required: false },
+        { fieldId: "fld_card-type", required: false },
+        { fieldId: "fld_release-year", required: false },
+      ],
+    });
+    expect(card).toContainEqual({
+      type: "SetBlueprintProductResolutionRules",
+      canonicalDimensionOrder: ["dim_form", "dim_condition", "dim_grading_company", "dim_grade"],
+    });
+    expect(card.at(-1)).toEqual({ type: "PublishBlueprint" });
+
+    const sealed = streamCommands(catalogSeedIds.blueprints.yugiohSealedProduct);
+    expect(sealed[0]).toMatchObject({ type: "CreateBlueprint", key: "yugioh-sealed-product" });
+    expect(sealed).toContainEqual({
+      type: "SetBlueprintFields",
+      fieldRules: [
+        { fieldId: "fld_set", required: true },
+        { fieldId: "fld_sealed-product-form", required: true },
+        { fieldId: "fld_pack-count", required: false },
+        { fieldId: "fld_release-year", required: false },
+      ],
+    });
+    expect(sealed.some(({ type }) => type === "SetBlueprintProductResolutionRules")).toBe(false);
+    expect(sealed.at(-1)).toEqual({ type: "PublishBlueprint" });
   });
 });
 

@@ -356,7 +356,19 @@ describe("exact-target extraction and trigger/caller structure", () => {
     expect(receiverSteps.indexOf(bootEvidence[0])).toBeLessThan(
       receiverSteps.findIndex((step) => step.name === "Compose teardown"),
     );
-    expect(receiverSteps).toHaveLength(movedStepDigests.length + 5);
+    // The native Discovery host check runs after the smoke, before the worker's logs.
+    const nativeHost = receiverSteps.filter((step) => step.name === "Verify the native Discovery host");
+    expect(nativeHost).toEqual([
+      {
+        name: "Verify the native Discovery host",
+        run: "node ./scripts/compose-native-discovery-host.mjs --status-url http://localhost:18191/internal/workers/status",
+      },
+    ]);
+    expect(receiverSteps.indexOf(nativeHost[0])).toBeGreaterThan(
+      receiverSteps.findIndex((step) => step.name === "Smoke check"),
+    );
+    expect(receiverSteps.indexOf(nativeHost[0])).toBeLessThan(receiverSteps.indexOf(bootEvidence[0]));
+    expect(receiverSteps).toHaveLength(movedStepDigests.length + 6);
   });
 
   const guardIndexIn = (steps) => steps.findIndex(isDockerHubGuardLike);

@@ -32,7 +32,11 @@ import {
   type ReferenceRecordRef,
 } from "../../../support/item-support/reference-records";
 import { createMarketplaceSlug, createSlugBase, rememberSlugRedirect } from "../../../support/runtime-support/slugs";
-import { refreshAllSearchIndexMarketSignals } from "./market-signals";
+import {
+  lockSearchIndexMarketSignals,
+  refreshAllSearchIndexMarketSignals,
+  refreshSearchIndexMarketSignals,
+} from "./market-signals";
 import { fieldFacetSortMetadata } from "./facet-ordering";
 import { extractStructuredCardNumber, extractStructuredSetCode } from "./natural-key-extraction";
 import { similarItemsReaderViewSql } from "./similar-items-reader-views";
@@ -924,6 +928,9 @@ async function refreshDiscoverySearchItem(
     descriptionI18n: item.description_i18n,
   });
 
+  // Before the row is written: a market refresh that has not committed yet either finishes first, so
+  // the refresh below reads its listings, or waits and then finds this committed row.
+  if (targetTable === SEARCH_INDEX_TABLE) await lockSearchIndexMarketSignals(db, item.catalog_item_id);
   const applied = await db.query(
     `INSERT INTO ${targetTable} (
       catalog_item_id,
@@ -1069,6 +1076,14 @@ async function refreshDiscoverySearchItem(
        ON CONFLICT (catalog_item_id, term) DO NOTHING`,
       [itemId, terms],
     );
+  }
+
+  // A live row the market projection could not reach yet (the item's search row did not exist when
+  // its listings changed) would otherwise keep empty price and stock until a rebuild. The lock taken
+  // before the upsert serializes this with the market projection's refresh. The rebuild computes every
+  // shadow row's signals itself.
+  if (applied.rowCount && targetTable === SEARCH_INDEX_TABLE) {
+    await refreshSearchIndexMarketSignals(db, item.catalog_item_id);
   }
 
   if (options.refreshProductContentText) {

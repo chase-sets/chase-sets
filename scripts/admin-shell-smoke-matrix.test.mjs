@@ -18,11 +18,7 @@ import {
 const runbook = readFileSync(resolve("docs/runbooks/admin-shell-smoke-matrix.md"), "utf8");
 const docsIndex = readFileSync(resolve("docs/README.md"), "utf8");
 const platformSmoke = readFileSync(resolve("scripts/platform-smoke.mjs"), "utf8");
-const adminSectionLoaderTest = readFileSync(
-  resolve("deployables/admin-web/app/admin-section-loader.server.test.ts"),
-  "utf8",
-);
-const adminHostTest = readFileSync(resolve("deployables/admin-web/app/host.test.ts"), "utf8");
+const cortenAdminTests = readFileSync(resolve("deployables/corten-pilot/admin/src/tests.rs"), "utf8");
 
 function duplicates(values) {
   const seen = new Set();
@@ -80,12 +76,10 @@ describe("admin shell smoke matrix", () => {
         expect(runbook).toContain(evidenceFile);
       }
 
-      expect(adminSectionLoaderTest).toContain(row.permission);
-      expect(adminHostTest).toContain(row.permission);
+      expect(cortenAdminTests).toContain(row.permission);
 
       for (const path of row.expectedEntryPaths) {
-        const source = path === "/platform" ? `${adminSectionLoaderTest}\n${adminHostTest}` : adminSectionLoaderTest;
-        expect(source).toContain(path);
+        expect(cortenAdminTests).toContain(`"${path}`);
       }
     }
   });

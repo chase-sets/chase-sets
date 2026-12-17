@@ -1,4 +1,5 @@
 import { getWorkerHostContextNames, type WorkerHostContextName } from "@chase-sets/platform-runtime/worker";
+import { discoveryNativeHostRequired } from "@chase-sets/platform-runtime/native-host-projections";
 import {
   getBooleanEnv,
   getBoundedDurationEnv,
@@ -28,6 +29,7 @@ import {
   isPlatformWorkerRuntimeProfile,
   type PlatformWorkerRuntimeProfile,
 } from "@chase-sets/platform-runtime/runtime-profiles";
+import { isAbsolute } from "node:path";
 import { workerContextRegistry } from "./context-registry";
 import {
   parseChannelCredentialKeyring,
@@ -105,12 +107,14 @@ export type PlatformWorkerConfig = Readonly<{
   projectionWakeDisabledProjections: readonly string[];
   /**
    * Which runtime serves the Discovery category projection. `off` keeps the
-   * TypeScript group; `native` hands it to the image's Rust host.
+   * TypeScript group, which only development, local and test stacks may still
+   * run; `native` hands it to the image's Rust host.
    */
   discoveryCategoryHost: "off" | "native";
   /**
    * Which runtime serves the Discovery search-item projection. `native` hands
-   * it to the same Rust host as the category projection, which must be native.
+   * it to the same Rust host as the category projection, which must be native;
+   * `off` is refused where the category host is required.
    */
   discoverySearchHost: "off" | "native";
   /**
@@ -118,6 +122,8 @@ export type PlatformWorkerConfig = Readonly<{
    * URLs go through transaction pools, which the host cannot verify or use.
    */
   discoveryCategoryHostUrls: Readonly<{ catalog?: string; discovery?: string; control?: string }>;
+  /** A locally built host and the development stack's Postgres CA; never set for a deployed worker. */
+  discoveryLocalHost?: DiscoveryLocalHost;
   paymentReconciliationIntervalMs: number | null;
   paymentDeadlineSweepIntervalMs: number | null;
   channelsConnectorLivenessSweepIntervalMs: number | null;
@@ -276,7 +282,11 @@ export function loadConfig(): PlatformWorkerConfig {
   });
 
   const port = Number(process.env.PORT ?? 6183);
-  const discoveryCategoryHost = loadDiscoveryCategoryHostMode(process.env.WORKER_DISCOVERY_CATEGORY_HOST);
+  const discoveryHostRequired = discoveryNativeHostRequired(deploymentEnvironment, runtimeProfile);
+  const discoveryCategoryHost = loadDiscoveryCategoryHostMode(
+    process.env.WORKER_DISCOVERY_CATEGORY_HOST,
+    discoveryHostRequired,
+  );
   const easyPostApiKey = getOptionalEnv("EASYPOST_API_KEY");
   const googleMerchantSyncEnabled = getBooleanEnv("GOOGLE_MERCHANT_SYNC_ENABLED", false);
   const googleMerchantDryRun = getBooleanEnv("GOOGLE_MERCHANT_DRY_RUN", true);
@@ -497,8 +507,13 @@ export function loadConfig(): PlatformWorkerConfig {
     },
     projectionWakeDisabledProjections: getProjectionKeyListEnv("WORKER_WAKE_DISABLED_PROJECTIONS"),
     discoveryCategoryHost,
-    discoverySearchHost: loadDiscoverySearchHostMode(process.env.WORKER_DISCOVERY_SEARCH_HOST, discoveryCategoryHost),
+    discoverySearchHost: loadDiscoverySearchHostMode(
+      process.env.WORKER_DISCOVERY_SEARCH_HOST,
+      discoveryCategoryHost,
+      discoveryHostRequired,
+    ),
     discoveryCategoryHostUrls: loadDiscoveryCategoryHostUrls(process.env),
+    ...optionalDiscoveryLocalHost(loadDiscoveryLocalHost(process.env, deploymentEnvironment)),
     paymentReconciliationIntervalMs: getOptionalPositiveNumberEnv("PAYMENT_RECONCILIATION_INTERVAL_MS", 300_000),
     paymentDeadlineSweepIntervalMs: getOptionalPositiveNumberEnv("PAYMENT_DEADLINE_SWEEP_INTERVAL_MS", 60_000),
     channelsConnectorLivenessSweepIntervalMs: getOptionalPositiveNumberEnv(
@@ -753,10 +768,55 @@ export function loadDiscoveryCategoryHostUrls(env: Readonly<Record<string, strin
   };
 }
 
-export function loadDiscoveryCategoryHostMode(value: string | undefined): "off" | "native" {
+export type DiscoveryLocalHost = Readonly<{
+  binary: string;
+  ca: string;
+  deploymentEnvironment: "dev" | "local" | "test";
+}>;
+
+const LOCAL_HOST_ENVIRONMENTS = ["dev", "local", "test"] as const;
+
+/**
+ * A development stack runs a host it built itself (which attests "unversioned")
+ * against its own TLS Postgres. Both paths are required together, must be
+ * absolute, and are refused outside development, local and test environments,
+ * so a deployed worker only ever runs the image's host.
+ */
+export function loadDiscoveryLocalHost(
+  env: Readonly<Record<string, string | undefined>>,
+  deploymentEnvironment: string,
+): DiscoveryLocalHost | undefined {
+  const binary = env.WORKER_DISCOVERY_HOST_BINARY?.trim() || undefined;
+  const ca = env.CHASE_SETS_DEV_POSTGRES_CA?.trim() || undefined;
+  if (binary === undefined && ca === undefined) return undefined;
+  const environment = LOCAL_HOST_ENVIRONMENTS.find((name) => name === deploymentEnvironment);
+  if (!environment) {
+    throw new Error("WORKER_DISCOVERY_HOST_BINARY and CHASE_SETS_DEV_POSTGRES_CA are for development stacks only.");
+  }
+  if (!binary || !ca || !isAbsolute(binary) || !isAbsolute(ca)) {
+    throw new Error("WORKER_DISCOVERY_HOST_BINARY and CHASE_SETS_DEV_POSTGRES_CA must both be absolute paths.");
+  }
+  return { binary, ca, deploymentEnvironment: environment };
+}
+
+function optionalDiscoveryLocalHost(local: DiscoveryLocalHost | undefined) {
+  return local ? { discoveryLocalHost: local } : {};
+}
+
+// Production, staging and preview workers serve the Discovery category and search-item groups only on
+// the native host, so a rollback is a release rollback, not `off`. The API's bootstrap seed uses the
+// same rule to leave those groups to the host.
+export { discoveryNativeHostRequired };
+
+export function loadDiscoveryCategoryHostMode(value: string | undefined, required = false): "off" | "native" {
   const mode = value?.trim() || "off";
   if (mode !== "off" && mode !== "native") {
     throw new Error("WORKER_DISCOVERY_CATEGORY_HOST must be off or native.");
+  }
+  if (required && mode !== "native") {
+    throw new Error(
+      "WORKER_DISCOVERY_CATEGORY_HOST must be native in production, staging and preview; the TypeScript runner is retired there.",
+    );
   }
   return mode;
 }
@@ -765,6 +825,7 @@ export function loadDiscoveryCategoryHostMode(value: string | undefined): "off" 
 export function loadDiscoverySearchHostMode(
   value: string | undefined,
   categoryHost: "off" | "native",
+  required = false,
 ): "off" | "native" {
   const mode = value?.trim() || "off";
   if (mode !== "off" && mode !== "native") {
@@ -772,6 +833,11 @@ export function loadDiscoverySearchHostMode(
   }
   if (mode === "native" && categoryHost !== "native") {
     throw new Error("WORKER_DISCOVERY_SEARCH_HOST=native requires WORKER_DISCOVERY_CATEGORY_HOST=native.");
+  }
+  if (required && mode !== "native") {
+    throw new Error(
+      "WORKER_DISCOVERY_SEARCH_HOST must be native in production, staging and preview; the TypeScript runner is retired there.",
+    );
   }
   return mode;
 }

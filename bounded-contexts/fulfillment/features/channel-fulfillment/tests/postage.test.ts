@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Hono } from "hono";
+import { PDFDocument } from "pdf-lib";
 import { describe, expect, it, vi } from "vitest";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { buildTransportEvent, createInMemoryEventStore } from "@chase-sets/event-core/test-support";
@@ -26,14 +27,17 @@ import {
   type ChannelLabelFunding,
   type LabelFundingHold,
   type PostageBatch,
+  type PostageDocuments,
   type PostagePreview,
 } from "../api/postage-contract";
 import { createChannelPostageRoutes } from "../api/postage-route";
+import { labelSheet } from "../api/label-sheets";
+import { channelLabelPlan, combineKey, postageBatchId } from "../domain/postage";
 import { channelFulfillmentRecordId } from "../domain/record";
-import { buildChannelObservationHandlers } from "../integrations/observations";
+import { buildChannelObservationHandlers, planChannelRecord } from "../integrations/observations";
 import { readChannelRecordSnapshot } from "../integrations/snapshot";
 import type { ChannelRecordEntry } from "../read-model/pick-orders";
-import { accepted as fixture, ports } from "./fixtures";
+import { accepted as fixture, labelPdf, ports } from "./fixtures";
 
 const seller = fixture.accountId;
 const actor = {
@@ -216,6 +220,8 @@ function fakeProvider(mode: PostageProviderMode = "test") {
   let shipmentMode: PostageProviderMode = mode;
   let behavior: (subjectId: string) => Outcome = () => "buy";
   let retrieveDown = false;
+  let documentsDown = false;
+  const documentReads: string[] = [];
   const charge = (shipment: FakeShipment, tracking = true) => {
     charges.push(shipment.subjectId);
     shipment.label = {
@@ -300,6 +306,17 @@ function fakeProvider(mode: PostageProviderMode = "test") {
       if (retrieveDown || !shipment) throw new PostageLabelProviderError({ kind: "provider", message: "Unavailable" });
       return shipment.label;
     }),
+    readLabelDocument: vi.fn(async ({ providerShipmentId, labelDocumentUrl, maxBytes }) => {
+      documentReads.push(providerShipmentId);
+      const shipment = shipments.get(providerShipmentId);
+      if (documentsDown || !shipment?.label || shipment.label.labelDocumentUrl !== labelDocumentUrl)
+        throw new PostageLabelProviderError({ kind: "provider", message: "Unavailable" });
+      const bytes = labelPdf(providerShipmentId);
+      // As the contract asks: a document over the caller's allowance is refused, never returned.
+      if (maxBytes !== undefined && bytes.byteLength > maxBytes)
+        throw new PostageLabelProviderError({ kind: "provider", message: "Too large" });
+      return { contentType: "application/pdf" as const, bytes };
+    }),
     purchaseUspsLabel: vi.fn(async () => {
       throw new Error("Channel postage never buys through purchaseUspsLabel.");
     }),
@@ -315,6 +332,8 @@ function fakeProvider(mode: PostageProviderMode = "test") {
     shipmentsFor: (subjectId: string) => [...shipments.values()].filter((s) => s.subjectId === subjectId).length,
     setBehavior: (next: (subjectId: string) => Outcome) => void (behavior = next),
     setRetrieveDown: (down: boolean) => void (retrieveDown = down),
+    setDocumentsDown: (down: boolean) => void (documentsDown = down),
+    documentReads,
     setShipmentMode: (next: PostageProviderMode) => void (shipmentMode = next),
     finishSlow: () => finishing.splice(0).forEach((finish) => finish()),
   };
@@ -344,11 +363,26 @@ function wallet(availableCents: number) {
       available += hold.amountCents;
     },
   };
-  return { funding, holds, settled, released, available: () => available };
+  return {
+    funding,
+    holds,
+    settled,
+    released,
+    available: () => available,
+    add: (cents: number) => void (available += cents),
+  };
 }
 
 function setup(
-  options: { mode?: PostageProviderMode; funding?: ChannelLabelFunding; budgetMs?: number; concurrency?: number } = {},
+  options: {
+    mode?: PostageProviderMode;
+    funding?: ChannelLabelFunding;
+    budgetMs?: number;
+    concurrency?: number;
+    labelSheetBytes?: number;
+    /** Plan shared packages, so orders to one address on one connection combine. */
+    combine?: boolean;
+  } = {},
 ) {
   const { eventStore: store } = createInMemoryEventStore();
   let now = new Date("2026-12-14T12:00:00.000Z");
@@ -375,21 +409,48 @@ function setup(
   );
   const receive = buildChannelObservationHandlers(store, store.appendToStream, resolvers);
   const unavailable = new Set<string>();
+  /** Orders changed outside this flow since they were read: their version moved on. */
+  const changed = new Map<string, number>();
+  /** Orders whose ship-from address changed without a new version, as a location's address can. */
+  const moved = new Set<string>();
+  /** Orders read in another tenant. */
+  const tenants = new Map<string, string>();
+  /** Orders that can no longer be read at all, even for printing. */
+  const gone = new Set<string>();
   const history = async (id: string) => (await store.readAll()).filter((event) => event.streamId === recordPrefix + id);
-  const records = vi.fn(async (_access: unknown, ids: readonly string[]): Promise<ChannelRecordEntry[]> => {
+  const read = async (ids: readonly string[], ready: boolean) => {
     const entries: ChannelRecordEntry[] = [];
     for (const id of ids) {
       const events = await history(id);
-      if (!events.length || unavailable.has(id)) continue;
+      if (!events.length || (ready && unavailable.has(id))) continue;
+      const record = readChannelRecordSnapshot(events) as ChannelFulfillmentRecordSnapshot;
       entries.push({
-        record: readChannelRecordSnapshot(events) as ChannelFulfillmentRecordSnapshot,
-        tenantId: tenant,
-        version: events.at(-1)!.streamVersion,
+        record: moved.has(id)
+          ? {
+              ...record,
+              origins: record.origins.map((origin) => ({
+                ...origin,
+                shipFrom: origin.shipFrom && { ...origin.shipFrom, line1: "5 New St" },
+              })),
+            }
+          : record,
+        tenantId: tenants.get(id) ?? tenant,
+        version: events.at(-1)!.streamVersion + (changed.get(id) ?? 0),
         labeled: events.some((event) => event.eventType === labelType),
       });
     }
     return entries;
-  });
+  };
+  const records = vi.fn(
+    async (_access: unknown, ids: readonly string[]): Promise<ChannelRecordEntry[] | null> => read(ids, true),
+  );
+  /** Records for printing, in any state, within the caller's scope. */
+  const entries = async (access: { locationScope?: readonly string[] }, ids: readonly string[]) =>
+    (await read(ids, false)).filter(
+      ({ record }) =>
+        !gone.has(record.channelFulfillmentRecordId) &&
+        (!access.locationScope || record.lines.every((line) => access.locationScope!.includes(line.storageLocationId))),
+    );
   /** The seller's records whose every line is inside the caller's scope, in any state. */
   const visible = async (access: { accountId: string; locationScope?: readonly string[] }, ids: readonly string[]) => {
     const seen = new Set<string>();
@@ -453,15 +514,28 @@ function setup(
     operations: ledger.operations,
     provider: provider.provider,
     funding: options.funding ?? createTestModeLabelFunding(provider.provider),
+    entries,
+    ...(options.combine
+      ? { plan: (order: ChannelOrderFulfillmentAcceptedPayload) => planChannelRecord(order, resolvers) }
+      : {}),
     now: clock,
     budgetMs: options.budgetMs,
     concurrency: options.concurrency,
+    labelSheetBytes: options.labelSheetBytes,
   });
   let orders = 0;
   /** A small order ships as a letter; a valuable one must ship as a parcel. */
   const accept = async (
     kind: "letter" | "parcel" = "letter",
-    value: Partial<Pick<ChannelOrderFulfillmentAcceptedPayload, "productAmount" | "currencyCode">> = {},
+    {
+      storageLocationId,
+      ...value
+    }: Partial<
+      Pick<
+        ChannelOrderFulfillmentAcceptedPayload,
+        "productAmount" | "currencyCode" | "shipTo" | "connectionId" | "externalOrderReference"
+      > & { storageLocationId: string }
+    > = {},
   ) => {
     const line = fixture.lines[0]!;
     const reference = `order-${++orders}`;
@@ -473,6 +547,7 @@ function setup(
           ...line,
           saleKey: { ...line.saleKey, orderLineIdentity: reference },
           unitPriceAmount: kind === "letter" ? "1.50" : line.unitPriceAmount,
+          ...(storageLocationId ? { storageLocationId } : {}),
         },
       ],
       productAmount: kind === "letter" ? "3.00" : fixture.productAmount,
@@ -510,6 +585,11 @@ function setup(
     ledger,
     records,
     unavailable,
+    changed,
+    moved,
+    tenants,
+    gone,
+    resolvers,
     accept,
     labels,
     confirm,
@@ -676,6 +756,8 @@ describe("seller batch postage", () => {
       availableCents: 160,
       balanceAfterCents: 160 - 219,
       coversCount: 2,
+      coversCents: 146,
+      shortfallCents: 219 - 160,
     });
     expect(preview.canBuy).toBe(true);
     const batch = (await postage.buy(actor, context, input)) as PostageBatch;
@@ -684,8 +766,52 @@ describe("seller batch postage", () => {
     expect(batch.notices[0]).toMatchObject({
       code: "funding-insufficient",
       message: "Your wallet covered 2 of 3 labels.",
+      amountCents: 73,
     });
     expect(provider.charges).toHaveLength(2);
+  });
+
+  it("buys only the packages the review said the wallet covers, even when a later one would fit", async () => {
+    const money = wallet(150);
+    const { accept, postage, provider, confirm } = setup({ funding: money.funding, concurrency: 1 });
+    const ids = [await accept(), await accept("parcel"), await accept()];
+    const { preview, input } = await confirm(ids);
+    expect(preview.funding).toMatchObject({ coversCount: 1, coversCents: 73 });
+    const batch = (await postage.buy(actor, context, input)) as PostageBatch;
+    expect(batch.packages.map((pkg) => [pkg.state, pkg.reason])).toEqual([
+      ["bought", undefined],
+      ["not-bought", "funding-insufficient"],
+      ["not-bought", "funding-insufficient"],
+    ]);
+    // Sending the confirmation again buys nothing more: the third letter fits the 77 cents left,
+    // but the seller was promised one label.
+    await postage.buy(actor, context, input);
+    expect(provider.charges).toHaveLength(1);
+    expect(money.available()).toBe(150 - 73);
+  });
+
+  it("asks for a new review when the wallet grows after a review that covered fewer labels", async () => {
+    const money = wallet(73);
+    const { accept, postage, provider, confirm } = setup({ funding: money.funding });
+    const { preview, input } = await confirm([await accept(), await accept()]);
+    expect(preview.funding).toMatchObject({ coversCount: 1 });
+    money.add(73);
+    expect(await postage.buy(actor, context, input)).toMatchObject({
+      error: "rates_changed",
+      preview: { funding: { kind: "wallet", availableCents: 146 } },
+    });
+    expect(provider.charges).toHaveLength(0);
+  });
+
+  it("buys nothing and says what to add when the wallet covers no label", async () => {
+    const money = wallet(50);
+    const { accept, postage, provider, confirm } = setup({ funding: money.funding });
+    const { preview, input } = await confirm([await accept(), await accept()]);
+    expect(preview.funding).toMatchObject({ coversCount: 0, coversCents: 0, shortfallCents: 146 - 50 });
+    expect(preview).toMatchObject({ canBuy: false });
+    expect(preview.blocker).toBeUndefined();
+    expect(await postage.buy(actor, context, input)).toMatchObject({ error: "cannot_buy" });
+    expect(provider.charges).toHaveLength(0);
   });
 
   it("refuses an order cancelled before confirmation and skips one cancelled after it", async () => {
@@ -1044,5 +1170,713 @@ describe("seller batch postage", () => {
       error: { code: "rates_changed" },
       preview: { canBuy: false, excluded: [{ code: "labeled" }] },
     });
+  });
+});
+
+describe("combined packages and batch documents", () => {
+  it("combines orders to one address on one connection into one package and buys one label", async () => {
+    const { accept, postage, provider, ledger, store, buyAll } = setup({ combine: true });
+    const a = await accept();
+    const b = await accept();
+    const preview = (await postage.preview(actor, [a, b])) as PostagePreview;
+    expect(preview).toMatchObject({
+      packageCount: 1,
+      combinedPackageCount: 1,
+      combinedOrderCount: 2,
+      totalCents: 73,
+      separate: [],
+    });
+    expect(preview.packages[0]).toMatchObject({
+      recordId: a,
+      combined: true,
+      mailpiece: "letter",
+      orders: [
+        { recordId: a, externalOrderReference: "order-1" },
+        { recordId: b, externalOrderReference: "order-2" },
+      ],
+    });
+
+    const { batch } = await buyAll([a, b]);
+    expect(batch).toMatchObject({ packageCount: 1, boughtCount: 1, done: true });
+    expect(provider.shipments.size).toBe(1);
+    expect(provider.charges).toEqual([a]);
+    // The package's one shipment carries both orders' lines: four cards and an envelope, not two.
+    expect(provider.provider.createUspsShipment).toHaveBeenCalledTimes(1);
+    expect(provider.provider.createUspsShipment).toHaveBeenCalledWith(
+      expect.objectContaining({ subjectId: a, package: expect.objectContaining({ weightOunces: 0.8 }) }),
+    );
+    expect(ledger.at(b)).toMatchObject([{ status: "effect-applied", request_json: { combinedInto: a } }]);
+    // The confirmation names the package's first order once; reading it back restores every order.
+    const [confirmed] = (await store.readAll()).filter((event) => event.eventType === confirmedType);
+    const stored = (confirmed!.payload as { packages: Record<string, unknown>[] }).packages[0]!;
+    expect(stored).not.toHaveProperty("orders");
+    expect(stored.others).toEqual([{ recordId: b, externalOrderReference: "order-2", version: 1 }]);
+    expect(batch.packages[0]!.orders).toEqual([
+      { recordId: a, externalOrderReference: "order-1" },
+      { recordId: b, externalOrderReference: "order-2" },
+    ]);
+    // Neither order can get another label.
+    const again = (await postage.preview(actor, [a, b])) as PostagePreview;
+    expect(again.excluded.map((item) => item.code)).toEqual(["labeled", "labeled"]);
+  });
+
+  it("never combines another suite, connection, recipient or an unverified value, and ships apart on request", async () => {
+    const { accept, postage } = setup({ combine: true });
+    const a = await accept();
+    const suite = await accept("letter", { shipTo: { ...fixture.shipTo, line2: "Apt 2" } });
+    const connection = await accept("letter", { connectionId: "con_2" });
+    const recipient = await accept("letter", { shipTo: { ...fixture.shipTo, name: "Another Recipient" } });
+    const unverified = await accept("letter", { currencyCode: "CAD" });
+    // Spacing and case are not differences.
+    const same = await accept("letter", { shipTo: { ...fixture.shipTo, line1: "  1 test  st ", city: "chicago" } });
+    const ids = [a, suite, connection, recipient, unverified, same];
+    const preview = (await postage.preview(actor, ids)) as PostagePreview;
+    expect(preview.packages.map((pkg) => pkg.orders.map((order) => order.recordId))).toEqual([
+      [a, same],
+      [suite],
+      [connection],
+      [recipient],
+      [unverified],
+    ]);
+    expect(preview).toMatchObject({ packageCount: 5, combinedPackageCount: 1, combinedOrderCount: 2 });
+
+    // Shipping one order of a package on its own ships every order of that package on its own.
+    const apart = (await postage.preview(actor, ids, [a])) as PostagePreview;
+    expect(apart).toMatchObject({ packageCount: 6, combinedPackageCount: 0, separate: [a, same] });
+    expect(apart.digest).not.toBe(preview.digest);
+    const both = (await postage.preview(actor, ids, [same, a])) as PostagePreview;
+    expect(both).toMatchObject({ packageCount: 6, separate: [a, same] });
+  });
+
+  it("names every order of a combined package when it ships as a parcel", async () => {
+    const { accept, postage } = setup({ combine: true });
+    const a = await accept("letter", { productAmount: "30.00" });
+    const b = await accept("letter", { productAmount: "25.00" });
+    const preview = (await postage.preview(actor, [a, b])) as PostagePreview;
+    // Each order is under $50.00, but together they are not, so the package ships tracked.
+    expect(preview.packages[0]).toMatchObject({
+      combined: true,
+      mailpiece: "parcel",
+      notes: ["Order order-1 (with order-2) is $50.00 or more, so it ships tracked."],
+    });
+  });
+
+  it("fences every order of a combined package, so another batch never buys a second label for one", async () => {
+    const test = setup({ combine: true });
+    const a = await test.accept();
+    const b = await test.accept();
+    const together = await test.confirm([a, b]);
+    const alone = await test.confirm([b]);
+    const real = test.records.getMockImplementation()!;
+    // Both batches are confirmed while nothing holds either order, then neither starts buying.
+    for (const input of [together.input, alone.input]) {
+      test.records.mockImplementationOnce(real).mockImplementationOnce(async () => null);
+      expect(await test.postage.buy(actor, context, input)).toMatchObject({ boughtCount: 0, waitingCount: 1 });
+    }
+    // The single order is bought first; the package that also holds it is then refused.
+    expect(await test.postage.buy(actor, context, alone.input)).toMatchObject({ boughtCount: 1 });
+    const refused = (await test.postage.buy(actor, context, together.input)) as PostageBatch;
+    expect(refused.packages[0]).toMatchObject({ state: "not-bought", reason: "elsewhere" });
+    expect(test.provider.charges).toEqual([b]);
+    expect(test.provider.shipmentsFor(a)).toBe(0);
+
+    // The other way round: the package is bought first and the single order is refused.
+    const second = setup({ combine: true });
+    const c = await second.accept();
+    const d = await second.accept();
+    const both = await second.confirm([c, d]);
+    const one = await second.confirm([d]);
+    const original = second.records.getMockImplementation()!;
+    for (const input of [both.input, one.input]) {
+      second.records.mockImplementationOnce(original).mockImplementationOnce(async () => null);
+      await second.postage.buy(actor, context, input);
+    }
+    expect(await second.postage.buy(actor, context, both.input)).toMatchObject({ boughtCount: 1 });
+    const late = (await second.postage.buy(actor, context, one.input)) as PostageBatch;
+    expect(late.packages[0]).toMatchObject({ state: "not-bought", reason: "elsewhere" });
+    expect(second.provider.charges).toEqual([c]);
+  });
+
+  it("frees every order of a combined package that was not bought", async () => {
+    const { accept, postage, provider, ledger, buyAll } = setup({ combine: true });
+    const a = await accept();
+    const b = await accept();
+    provider.setBehavior(() => "refuse-rate");
+    const { batch } = await buyAll([a, b]);
+    expect(batch.packages[0]).toMatchObject({ state: "not-bought", reason: "rate-changed" });
+    expect(ledger.at(b)).toMatchObject([{ status: "failed-safe", closed_reason: "combined-package-not-bought" }]);
+    provider.setBehavior(() => "buy");
+    const retry = (await postage.preview(actor, [b])) as PostagePreview;
+    expect(retry).toMatchObject({ packageCount: 1, excluded: [] });
+    expect((await buyAll([b])).batch).toMatchObject({ boughtCount: 1 });
+    expect(provider.charges).toEqual([b]);
+  });
+
+  it("voids a confirmation for a package whose order changed after review", async () => {
+    const test = setup({ combine: true });
+    const a = await test.accept();
+    const b = await test.accept();
+    const c = await test.accept("parcel", { shipTo: { ...fixture.shipTo, line1: "9 Other St" } });
+    const { input } = await test.confirm([a, b, c]);
+    const real = test.records.getMockImplementation()!;
+    // The review is frozen with the versions reviewed; then two orders change before any purchase.
+    test.records
+      .mockImplementationOnce(real)
+      .mockImplementationOnce(async () => null)
+      .mockImplementationOnce(async () => null);
+    await test.postage.buy(actor, context, input);
+    test.changed.set(b, 1);
+    test.changed.set(c, 1);
+    const batch = (await test.postage.buy(actor, context, input)) as PostageBatch;
+    expect(batch.packages.map((pkg) => [pkg.state, pkg.reason])).toEqual([
+      ["not-bought", "changed"],
+      ["not-bought", "changed"],
+    ]);
+    expect(batch.packages[0]!.message).toBe(
+      "Order order-1 (with order-2) changed after you reviewed it, so its label was not bought.",
+    );
+    expect(test.provider.shipments.size).toBe(0);
+    expect(test.provider.charges).toEqual([]);
+  });
+
+  it("prints a batch's slips and labels in package order, one slip listing each combined order, without buying", async () => {
+    const { accept, postage, provider, buyAll } = setup({ combine: true });
+    const a = await accept();
+    const b = await accept();
+    const c = await accept("parcel", { shipTo: { ...fixture.shipTo, line1: "9 Other St" } });
+    const { preview } = await buyAll([a, b, c]);
+    const buys = provider.buys.length;
+    const documents = (await postage.documents(actor, context, preview.attempt)) as PostageDocuments;
+    // Every label here is a test label: each is there to print, none counts as ready to ship.
+    expect(documents).toMatchObject({
+      packageCount: 2,
+      labelCount: 0,
+      testLabelCount: 2,
+      labelsReady: false,
+      omittedCount: 0,
+    });
+    expect(documents.packages.map((pkg) => pkg.number)).toEqual([1, 2]);
+    const shipment = (subjectId: string) => [...provider.shipments.values()].find((s) => s.subjectId === subjectId)!.id;
+    expect(documents.packages[0]).toMatchObject({
+      state: "bought",
+      labelUrl: expect.stringContaining(shipment(a)),
+      shipTo: { name: "Synthetic Recipient", line1: "1 Test St", city: "Chicago" },
+      shipFrom: { line1: "2 Test St" },
+      orders: [
+        { externalOrderReference: "order-1", lines: [{ itemTitle: "Synthetic item", quantity: 2 }] },
+        { externalOrderReference: "order-2", lines: [{ itemTitle: "Synthetic item", quantity: 2 }] },
+      ],
+    });
+    expect(documents.packages[1]).toMatchObject({
+      shipTo: { line1: "9 Other St" },
+      labelUrl: expect.stringContaining(shipment(c)),
+    });
+    // Slips carry no prices, and printing never buys.
+    expect(JSON.stringify(documents)).not.toMatch(/unitPriceAmount|productAmount|Amount|Cents/);
+    expect(provider.buys).toHaveLength(buys);
+    expect(await postage.documents({ ...actor, locationScope: ["loc_other"] }, context, preview.attempt)).toBeNull();
+    expect(await postage.documents(actor, context, randomUUID())).toBeNull();
+  });
+
+  it("says when labels are still missing and leaves out a slip whose order can no longer be read", async () => {
+    const { accept, postage, provider, buyAll, gone, ledger } = setup({ combine: true });
+    const a = await accept();
+    const b = await accept("parcel", { shipTo: { ...fixture.shipTo, line1: "9 Other St" } });
+    provider.setBehavior((subjectId) => (subjectId === b ? "lost" : "buy"));
+    const { preview } = await buyAll([a, b]);
+    // Treat the bought label as a real one, so only the omission keeps it from counting.
+    for (const row of ledger.at(a)) ledger.rows.set(row.operation_id, { ...row, provider_mode: "production" });
+    const before = (await postage.documents(actor, context, preview.attempt)) as PostageDocuments;
+    expect(before).toMatchObject({ packageCount: 2, labelCount: 1, labelsReady: false, omittedCount: 0 });
+    gone.add(a);
+    const documents = (await postage.documents(actor, context, preview.attempt)) as PostageDocuments;
+    // The omitted package's label is not counted: only returned slips count.
+    expect(documents).toMatchObject({ packageCount: 2, labelCount: 0, labelsReady: false, omittedCount: 1 });
+    expect(documents.packages).toHaveLength(1);
+    expect(documents.packages[0]).toMatchObject({ number: 2, state: "checking" });
+    expect(documents.packages[0]).not.toHaveProperty("labelUrl");
+  });
+
+  it("marks test labels as not valid for shipping and never counts them as ready", async () => {
+    const { accept, postage, buyAll, ledger } = setup({ combine: true });
+    const a = await accept();
+    const b = await accept("parcel", { shipTo: { ...fixture.shipTo, line1: "9 Other St" } });
+    const { preview } = await buyAll([a, b]);
+    const test = (await postage.documents(actor, context, preview.attempt)) as PostageDocuments;
+    expect(test).toMatchObject({ packageCount: 2, labelCount: 0, testLabelCount: 2, labelsReady: false });
+    expect(test.packages.map((slip) => [slip.testLabel, Boolean(slip.labelUrl)])).toEqual([
+      [true, true],
+      [true, true],
+    ]);
+    // The mode comes from the purchase ledger: a real purchase's label is ready to ship.
+    for (const row of ledger.at(a)) ledger.rows.set(row.operation_id, { ...row, provider_mode: "production" });
+    const mixed = (await postage.documents(actor, context, preview.attempt)) as PostageDocuments;
+    expect(mixed).toMatchObject({ labelCount: 1, testLabelCount: 1, labelsReady: false });
+    expect(mixed.packages[0]).not.toHaveProperty("testLabel");
+  });
+
+  it("keeps each package in the seller's selection order when one order ships apart", async () => {
+    const { accept, postage } = setup({ combine: true });
+    const a1 = await accept();
+    const b = await accept("letter", { shipTo: { ...fixture.shipTo, line1: "9 Other St" } });
+    const a2 = await accept();
+    const together = (await postage.preview(actor, [a1, b, a2])) as PostagePreview;
+    expect(together.packages.map((pkg) => pkg.orders.map((order) => order.recordId))).toEqual([[a1, a2], [b]]);
+    const apart = (await postage.preview(actor, [a1, b, a2], [a1])) as PostagePreview;
+    expect(apart.packages.map((pkg) => pkg.recordId)).toEqual([a1, b, a2]);
+  });
+
+  it("keeps a split for every order of its package, so orders not bought are reviewed apart again", async () => {
+    const { accept, postage, provider } = setup({ combine: true });
+    const a = await accept();
+    const b = await accept();
+    const c = await accept();
+    const apart = (await postage.preview(actor, [a, b, c], [a])) as PostagePreview;
+    expect(apart).toMatchObject({ packageCount: 3, combinedPackageCount: 0, separate: [a, b, c] });
+    provider.setBehavior((subjectId) => (subjectId === a ? "buy" : "refuse-rate"));
+    const batch = (await postage.buy(actor, context, {
+      recordIds: [a, b, c],
+      attempt: apart.attempt,
+      digest: apart.digest,
+      separate: apart.separate,
+    })) as PostageBatch;
+    expect(batch.separate).toEqual([a, b, c]);
+    expect(batch.packages.map((pkg) => pkg.state)).toEqual(["bought", "not-bought", "not-bought"]);
+    provider.setBehavior(() => "buy");
+    // Track's retry sends the orders not bought with the split choices among them.
+    const retry = (await postage.preview(
+      actor,
+      [b, c],
+      batch.separate.filter((id) => id === b || id === c),
+    )) as PostagePreview;
+    expect(retry).toMatchObject({ packageCount: 2, combinedPackageCount: 0, separate: [b, c], excluded: [] });
+  });
+
+  it("prints each slip's sender from the origin its label was bought from", async () => {
+    const { accept, postage, provider, resolvers, buyAll } = setup({ combine: true });
+    const a = await accept();
+    const b = await accept();
+    const c = await accept("letter", { shipTo: { ...fixture.shipTo, line1: "9 Other St" } });
+    // The location's address changes after the orders were recorded and before the review.
+    const location = (await resolvers.storageLocationShipFromResolver("loc_1", seller))!;
+    resolvers.storageLocationShipFromResolver.mockImplementation(async () => ({
+      ...location,
+      ship_from_address: { ...location.ship_from_address!, line1: "99 Changed Place" },
+    }));
+    const { preview, batch } = await buyAll([a, b, c]);
+    expect(batch).toMatchObject({ packageCount: 2, boughtCount: 2 });
+    const sender = (subjectId: string) =>
+      vi
+        .mocked(provider.provider.createUspsShipment!)
+        .mock.calls.find(([request]) => request.subjectId === subjectId)![0].sender.street1;
+    expect([sender(a), sender(c)]).toEqual(["99 Changed Place", "2 Test St"]);
+    const documents = (await postage.documents(actor, context, preview.attempt)) as PostageDocuments;
+    expect(documents.packages.map((pkg) => pkg.shipFrom?.line1)).toEqual(["99 Changed Place", "2 Test St"]);
+    // Once the address changes again, the sender the label was bought from can no longer be shown,
+    // so the slip names none rather than another.
+    resolvers.storageLocationShipFromResolver.mockImplementation(async () => location);
+    const later = (await postage.documents(actor, context, preview.attempt)) as PostageDocuments;
+    expect(later.packages.map((pkg) => pkg.shipFrom?.line1 ?? null)).toEqual([null, "2 Test St"]);
+  });
+
+  it("never combines orders whose lines now ship from different addresses", async () => {
+    const { accept, postage, resolvers } = setup({ combine: true });
+    const a = await accept();
+    const b = await accept("letter", { storageLocationId: "loc_2" });
+    expect(await postage.preview(actor, [a, b])).toMatchObject({ packageCount: 1, combinedPackageCount: 1 });
+    const location = (await resolvers.storageLocationShipFromResolver("loc_1", seller))!;
+    resolvers.storageLocationShipFromResolver.mockImplementation(async (id) => ({
+      ...location,
+      ship_from_address: { ...location.ship_from_address!, line1: id === "loc_2" ? "7 Far Rd" : "2 Test St" },
+    }));
+    const preview = (await postage.preview(actor, [a, b])) as PostagePreview;
+    expect(preview).toMatchObject({ packageCount: 2, combinedPackageCount: 0, excluded: [] });
+    expect(preview.packages.map((pkg) => pkg.orders.map((order) => order.recordId))).toEqual([[a], [b]]);
+  });
+
+  it("records a hundred packages with long order references within the confirmation size", async () => {
+    const { accept, postage, store, buyAll } = setup({ concurrency: 8 });
+    const ids: string[] = [];
+    for (let index = 0; index < 100; index++)
+      ids.push(await accept("parcel", { externalOrderReference: `TCG-${String(index).padStart(16, "0")}` }));
+    const { preview, batch } = await buyAll(ids);
+    expect(preview.packageCount).toBe(100);
+    expect(batch).toMatchObject({ packageCount: 100, boughtCount: 100, done: true });
+    const [confirmed] = (await store.readAll()).filter((event) => event.eventType === confirmedType);
+    const stored = confirmed!.payload as { packages: Record<string, unknown>[] };
+    expect(stored.packages.every((pkg) => !("orders" in pkg) && !("others" in pkg))).toBe(true);
+    const read = (await postage.batch(actor, context, preview.attempt)) as PostageBatch;
+    expect(read.packages[99]!.orders).toEqual([{ recordId: ids[99], externalOrderReference: "TCG-0000000000000099" }]);
+  });
+
+  it("never combines orders of another tenant or another seller", async () => {
+    const { accept, postage, records, tenants } = setup({ combine: true });
+    const a = await accept();
+    const b = await accept();
+    tenants.set(b, "tnt_other");
+    const preview = (await postage.preview(actor, [a, b])) as PostagePreview;
+    expect(preview).toMatchObject({ packageCount: 2, combinedPackageCount: 0 });
+    tenants.clear();
+    const [entry] = (await records(actor, [a]))!;
+    const plan = channelLabelPlan(entry!.record);
+    if ("excluded" in plan) throw new Error("The order should have a label plan.");
+    const key = combineKey(entry!, plan);
+    expect(combineKey({ ...entry!, tenantId: "tnt_other" }, plan)).not.toBe(key);
+    expect(combineKey({ ...entry!, record: { ...entry!.record, sellerAccountId: "acc_other" } }, plan)).not.toBe(key);
+  });
+
+  it("binds the reviewed addresses, parcel and service, and refuses to buy after a ship-from change", async () => {
+    const { accept, postage, provider, moved, records, confirm } = setup({ combine: true });
+    const a = await accept();
+    const b = await accept("parcel", { shipTo: { ...fixture.shipTo, line1: "9 Other St" } });
+    const { preview, input } = await confirm([a, b]);
+    // Changed before the confirmation is recorded: it is refused as a changed review.
+    moved.add(a);
+    expect(((await postage.preview(actor, [a, b])) as PostagePreview).digest).not.toBe(preview.digest);
+    expect(await postage.buy(actor, context, input)).toMatchObject({ error: "rates_changed" });
+    moved.clear();
+    // Changed after the confirmation is recorded and before anything is bought.
+    const real = records.getMockImplementation()!;
+    records
+      .mockImplementationOnce(real)
+      .mockImplementationOnce(async () => null)
+      .mockImplementationOnce(async () => null);
+    expect(await postage.buy(actor, context, input)).toMatchObject({ waitingCount: 2 });
+    moved.add(a);
+    const batch = (await postage.buy(actor, context, input)) as PostageBatch;
+    expect(batch.packages.map((pkg) => [pkg.state, pkg.reason])).toEqual([
+      ["not-bought", "changed"],
+      ["bought", undefined],
+    ]);
+    expect(provider.shipmentsFor(a)).toBe(0);
+    expect(provider.chargesFor(a)).toBe(0);
+  });
+
+  it("recovers a label on Check but buys again only while the package is exactly as reviewed", async () => {
+    const { accept, postage, provider, changed, moved, check, confirm } = setup({ combine: true });
+    const a = await accept();
+    const b = await accept();
+    const c = await accept("parcel", { shipTo: { ...fixture.shipTo, line1: "9 Other St" } });
+    provider.setBehavior(() => "dropped");
+    const { input, preview } = await confirm([a, b, c]);
+    const first = (await postage.buy(actor, context, input)) as PostageBatch;
+    expect(first.packages.map((pkg) => pkg.state)).toEqual(["checking", "checking"]);
+    provider.setBehavior(() => "buy");
+    const buys = provider.buys.length;
+    // One order of the combined package changed: nothing new is bought, and it keeps checking.
+    changed.set(b, 1);
+    expect((await check(preview.attempt, a)).packages[0]!.state).toBe("checking");
+    // The other package's sender changed without a new version: nothing new is bought either.
+    moved.add(c);
+    expect((await check(preview.attempt, c)).packages[1]!.state).toBe("checking");
+    expect(provider.buys).toHaveLength(buys);
+    changed.clear();
+    moved.clear();
+    // Exactly as reviewed again: each package's same shipment is bought, once.
+    expect((await check(preview.attempt, a)).packages[0]!.state).toBe("bought");
+    expect((await check(preview.attempt, c)).packages[1]!.state).toBe("bought");
+    expect(provider.shipments.size).toBe(2);
+    expect([...provider.charges].sort()).toEqual([a, c].sort());
+  });
+
+  it("recovers a label the provider already bought even after the package changed", async () => {
+    const { accept, provider, changed, check, buyAll } = setup({ combine: true });
+    const a = await accept();
+    const b = await accept();
+    provider.setBehavior(() => "lost");
+    const { preview } = await buyAll([a, b]);
+    changed.set(b, 1);
+    expect((await check(preview.attempt, a)).packages[0]!.state).toBe("bought");
+    expect(provider.charges).toEqual([a]);
+  });
+
+  it("reads a batch confirmed before packages could hold several orders, keeping its digest", async () => {
+    const { accept, postage, provider, store, ledger } = setup({ combine: true });
+    const a = await accept();
+    const attempt = randomUUID();
+    const batch = postageBatchId(seller, attempt);
+    const legacy = {
+      batch,
+      attempt,
+      digest: "legacy-digest",
+      recordIds: [a],
+      totalCents: 73,
+      currency: "USD",
+      packages: [
+        {
+          recordId: a,
+          externalOrderReference: "order-1",
+          tenantId: tenant,
+          version: 1,
+          mailpiece: "letter",
+          service: "First",
+          amountCents: 73,
+          currency: "USD",
+          parcelReasons: [],
+          signature: false,
+        },
+      ],
+    };
+    await store.appendToStream({
+      streamId: `fulfillment.channel-postage-batch-${batch}`,
+      expectedVersion: "no_stream",
+      wakeSourceContextName: "fulfillment",
+      context,
+      events: [{ eventType: confirmedType, payload: legacy }],
+    });
+    const read = (await postage.batch(actor, context, attempt)) as PostageBatch;
+    expect(read).toMatchObject({ digest: "legacy-digest", separate: [], packageCount: 1 });
+    expect(read.packages[0]).toMatchObject({
+      recordId: a,
+      combined: false,
+      orders: [{ recordId: a, externalOrderReference: "order-1" }],
+      state: "waiting",
+    });
+    expect(await postage.documents(actor, context, attempt)).toMatchObject({ packageCount: 1, omittedCount: 0 });
+    // Without the reviewed shipment inputs nothing new is bought: the seller reviews it again.
+    const continued = (await postage.buy(actor, context, {
+      recordIds: [a],
+      attempt,
+      digest: "legacy-digest",
+    })) as PostageBatch;
+    expect(continued.packages[0]).toMatchObject({ state: "not-bought", reason: "changed" });
+    expect(provider.shipments.size).toBe(0);
+    expect(ledger.at(a)).toMatchObject([{ status: "failed-safe", closed_reason: "order-changed" }]);
+  });
+
+  it("serves documents and Ship separately through the routes", async () => {
+    const { accept, postage } = setup({ combine: true });
+    const a = await accept();
+    const b = await accept();
+    const app = new Hono<FulfillmentApiEnv>()
+      .use("*", async (c, next) => {
+        c.set("actor", actor);
+        c.set("context", context as never);
+        await next();
+      })
+      .route("/p", createChannelPostageRoutes(postage));
+    const post = (path: string, body: unknown) =>
+      app.request("/p" + path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    expect((await post("/preview", { recordIds: [a, b], separate: ["nope"] })).status).toBe(400);
+    const apart = (await (await post("/preview", { recordIds: [a, b], separate: [b, a] })).json()) as PostagePreview;
+    expect(apart).toMatchObject({ packageCount: 2, separate: [a, b] });
+    const bought = await post("/buy", {
+      recordIds: [a, b],
+      attempt: apart.attempt,
+      digest: apart.digest,
+      separate: apart.separate,
+    });
+    expect(bought.status).toBe(200);
+    expect(await bought.json()).toMatchObject({ packageCount: 2, boughtCount: 2, separate: [a, b] });
+    const documents = await post("/documents", { attempt: apart.attempt });
+    expect(documents.status).toBe(200);
+    expect(await documents.json()).toMatchObject({ packageCount: 2, labelCount: 0, testLabelCount: 2 });
+    expect((await post("/documents", { attempt: randomUUID() })).status).toBe(404);
+    expect((await post("/documents", { attempt: "nope" })).status).toBe(400);
+  });
+});
+
+describe("weighed packages and label sheets", () => {
+  /** The weight each shipment the provider was asked for weighs, in ounces. */
+  const shippedWeights = (provider: ReturnType<typeof fakeProvider>) =>
+    vi.mocked(provider.provider.createUspsShipment!).mock.calls.map(([request]) => request.package.weightOunces);
+
+  it("buys at what the seller's scale read, and asks for a new review when a weight changes", async () => {
+    const { accept, postage, provider } = setup();
+    const id = await accept("parcel");
+    const planned = (await postage.preview(actor, [id])) as PostagePreview;
+    expect(planned.packages[0]).toMatchObject({ weighed: false, labelSize: "4x6" });
+    const contents = planned.packages[0]!.weightOunces!;
+    expect(contents).toBeGreaterThan(0);
+    const weighed = (await postage.preview(actor, [id], [], { [id]: 12.5 })) as PostagePreview;
+    expect(weighed.packages[0]).toMatchObject({ weighed: true, weightOunces: 12.5, service: "GroundAdvantage" });
+    expect(weighed.digest).not.toBe(planned.digest);
+    expect(vi.mocked(provider.provider.quoteUspsLabel!).mock.calls.at(-1)![0].package.weightOunces).toBe(12.5);
+    // A confirmation sent without the weight it was reviewed with buys nothing.
+    const input = { recordIds: [id], attempt: weighed.attempt, digest: weighed.digest };
+    expect(await postage.buy(actor, context, input)).toMatchObject({ error: "rates_changed" });
+    expect(provider.charges).toHaveLength(0);
+    const batch = (await postage.buy(actor, context, { ...input, weights: { [id]: 12.5 } })) as PostageBatch;
+    expect(batch).toMatchObject({ boughtCount: 1, done: true });
+    expect(batch.packages[0]).toMatchObject({ weighed: true, weightOunces: 12.5 });
+    expect(shippedWeights(provider)).toEqual([12.5]);
+    // Continuing the same confirmation reads the weight it froze.
+    expect(await postage.buy(actor, context, { ...input, weights: { [id]: 12.5 } })).toMatchObject({ boughtCount: 1 });
+    expect(provider.charges).toHaveLength(1);
+  });
+
+  it("keeps the contents' weight for a package the seller did not weigh", async () => {
+    const { accept, postage, provider } = setup();
+    const [a, b] = [await accept("parcel"), await accept("parcel")];
+    const preview = (await postage.preview(actor, [a, b], [], { [b]: 20 })) as PostagePreview;
+    const contents = preview.packages[0]!.weightOunces!;
+    expect(preview.packages.map((pkg) => pkg.weighed)).toEqual([false, true]);
+    const batch = (await postage.buy(actor, context, {
+      recordIds: [a, b],
+      attempt: preview.attempt,
+      digest: preview.digest,
+      weights: { [b]: 20 },
+    })) as PostageBatch;
+    expect(batch.boughtCount).toBe(2);
+    expect(shippedWeights(provider).sort()).toEqual([contents, 20].sort());
+  });
+
+  it("ships a letter weighed over 3.5 oz as a tracked parcel and says why", async () => {
+    const { accept, postage } = setup();
+    const id = await accept("letter");
+    const letter = (await postage.preview(actor, [id])) as PostagePreview;
+    expect(letter.packages[0]).toMatchObject({ mailpiece: "letter", service: "First", labelSize: "7x3" });
+    const light = (await postage.preview(actor, [id], [], { [id]: 3.5 })) as PostagePreview;
+    expect(light.packages[0]).toMatchObject({ mailpiece: "letter", weightOunces: 3.5 });
+    const heavy = (await postage.preview(actor, [id], [], { [id]: 3.6 })) as PostagePreview;
+    expect(heavy.packages[0]).toMatchObject({ mailpiece: "parcel", service: "GroundAdvantage", labelSize: "4x6" });
+    expect(heavy.packages[0]!.notes).toEqual([
+      `Order ${heavy.packages[0]!.externalOrderReference} weighs more than 3.5 oz, so it ships as a parcel.`,
+    ]);
+    expect(heavy.totalCents).toBe(499);
+  });
+
+  it("uses a weight only for the package its order leads", async () => {
+    const { accept, postage } = setup({ combine: true });
+    const [a, b] = [await accept(), await accept()];
+    const combined = (await postage.preview(actor, [a, b], [], { [b]: 9 })) as PostagePreview;
+    expect(combined.packages).toHaveLength(1);
+    expect(combined.packages[0]).toMatchObject({ recordId: a, weighed: false });
+    const together = (await postage.preview(actor, [a, b], [], { [a]: 2.2 })) as PostagePreview;
+    expect(together.packages[0]).toMatchObject({ recordId: a, weighed: true, weightOunces: 2.2 });
+  });
+
+  it("prints every bought label of a size as one PDF in package order, without buying again", async () => {
+    const { accept, postage, provider, buyAll } = setup({ concurrency: 1 });
+    const ids = [await accept("parcel"), await accept("letter"), await accept("parcel")];
+    const { batch } = await buyAll(ids);
+    expect(batch.boughtCount).toBe(3);
+    const shipment = (id: string) => [...provider.shipments.values()].find((s) => s.subjectId === id)!.id;
+    const parcels = await postage.labels(actor, context, batch.attempt, "4x6");
+    expect(parcels).toMatchObject({ count: 2 });
+    const sheet = await PDFDocument.load((parcels as { pdf: Uint8Array }).pdf);
+    expect(sheet.getPages().map((page) => [page.getWidth(), page.getHeight()])).toEqual([
+      [288, 432],
+      [288, 432],
+    ]);
+    expect(provider.documentReads).toEqual([shipment(ids[0]!), shipment(ids[2]!)]);
+    const letters = await postage.labels(actor, context, batch.attempt, "7x3");
+    const envelope = await PDFDocument.load((letters as { pdf: Uint8Array }).pdf);
+    expect(envelope.getPages().map((page) => [page.getWidth(), page.getHeight()])).toEqual([[504, 216]]);
+    expect(provider.charges).toHaveLength(3);
+    const documents = (await postage.documents(actor, context, batch.attempt)) as PostageDocuments;
+    expect(documents.sheets).toEqual([
+      { size: "4x6", count: 2, testCount: 2 },
+      { size: "7x3", count: 1, testCount: 1 },
+    ]);
+    expect(documents.packages.map((slip) => slip.labelSize)).toEqual(["4x6", "7x3", "4x6"]);
+  });
+
+  it("refuses a sheet missing any label, and says when a size has none", async () => {
+    const { accept, postage, provider, buyAll } = setup();
+    const { batch } = await buyAll([await accept("letter")]);
+    expect(await postage.labels(actor, context, batch.attempt, "4x6")).toEqual({ error: "no_labels" });
+    provider.setDocumentsDown(true);
+    expect(await postage.labels(actor, context, batch.attempt, "7x3")).toEqual({ error: "labels_unavailable" });
+    provider.setDocumentsDown(false);
+    expect(await postage.labels(actor, context, batch.attempt, "7x3")).toMatchObject({ count: 1 });
+    expect(await postage.labels(actor, context, randomUUID(), "7x3")).toBeNull();
+    expect(await postage.labels({ ...actor, accountId: "acct_other" }, context, batch.attempt, "7x3")).toBeNull();
+  });
+
+  it("holds no more label bytes for a sheet than its budget, across every read", async () => {
+    const one = labelPdf("shp_1").byteLength;
+    const { accept, postage, provider, buyAll } = setup({ concurrency: 2, labelSheetBytes: one * 2 + one / 2 });
+    const { batch } = await buyAll([await accept(), await accept(), await accept()]);
+    expect(batch.boughtCount).toBe(3);
+    expect(await postage.labels(actor, context, batch.attempt, "7x3")).toEqual({ error: "labels_unavailable" });
+    // The first read may use the whole budget; the second waits for it, then gets what it left.
+    const allowances = vi.mocked(provider.provider.readLabelDocument!).mock.calls.map(([request]) => request.maxBytes);
+    expect(allowances).toEqual([one * 2 + one / 2, one + one / 2, one / 2]);
+  });
+
+  it("refuses a sheet with a label document that has no page, or with too many pages", async () => {
+    const empty = await (await PDFDocument.create()).save({ addDefaultPage: false });
+    const label = { contentType: "application/pdf" as const, bytes: labelPdf("shp_1") };
+    await expect(labelSheet("4x6", [label, { contentType: "application/pdf", bytes: empty }])).rejects.toThrow(
+      /no page/,
+    );
+    await expect(labelSheet("4x6", [label, label, label], 2)).rejects.toThrow(/too many pages/);
+    await expect(labelSheet("4x6", [label, label], 2)).resolves.toBeInstanceOf(Uint8Array);
+  });
+
+  it("lays a label on its sheet's page whatever its shape, an image or a PDF", async () => {
+    const wide = await PDFDocument.create();
+    wide.addPage([432, 288]).drawRectangle({ x: 10, y: 10, width: 400, height: 260 });
+    // A one-pixel PNG.
+    const png = Uint8Array.from(
+      atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="),
+      (char) => char.charCodeAt(0),
+    );
+    const pdf = await labelSheet("4x6", [
+      { contentType: "application/pdf", bytes: await wide.save() },
+      { contentType: "image/png", bytes: png },
+      { contentType: "application/pdf", bytes: labelPdf("shp_1") },
+    ]);
+    const sheet = await PDFDocument.load(pdf);
+    expect(sheet.getPageCount()).toBe(3);
+    expect(sheet.getPages().every((page) => page.getWidth() === 288 && page.getHeight() === 432)).toBe(true);
+    await expect(
+      labelSheet("4x6", [{ contentType: "application/pdf", bytes: new TextEncoder().encode("%PDF-broken") }]),
+    ).rejects.toThrow();
+  });
+
+  it("takes weights and serves a label sheet through the routes", async () => {
+    const { accept, postage } = setup();
+    const id = await accept("parcel");
+    const app = new Hono<FulfillmentApiEnv>()
+      .use("*", async (c, next) => {
+        c.set("actor", actor);
+        c.set("context", context as never);
+        await next();
+      })
+      .route("/p", createChannelPostageRoutes(postage));
+    const post = (path: string, body: unknown) =>
+      app.request("/p" + path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    for (const weights of [
+      { [id]: 0 },
+      { [id]: 3.55 },
+      { [id]: 1120.1 },
+      { [id]: "4" },
+      { [id]: null },
+      { nope: 4 },
+      [4],
+    ])
+      expect((await post("/preview", { recordIds: [id], weights })).status, JSON.stringify(weights)).toBe(400);
+    const preview = (await (
+      await post("/preview", { recordIds: [id], weights: { [id]: 1120 } })
+    ).json()) as PostagePreview;
+    expect(preview.packages[0]).toMatchObject({ weighed: true, weightOunces: 1120 });
+    const bought = await post("/buy", {
+      recordIds: [id],
+      attempt: preview.attempt,
+      digest: preview.digest,
+      weights: { [id]: 1120 },
+    });
+    expect(await bought.json()).toMatchObject({ boughtCount: 1 });
+    const sheet = await post("/labels", { attempt: preview.attempt, size: "4x6" });
+    expect(sheet.status).toBe(200);
+    expect(sheet.headers.get("content-type")).toBe("application/pdf");
+    expect(sheet.headers.get("content-disposition")).toBe('inline; filename="labels-4x6.pdf"');
+    expect(sheet.headers.get("cache-control")).toBe("private, no-store");
+    expect((await PDFDocument.load(new Uint8Array(await sheet.arrayBuffer()))).getPageCount()).toBe(1);
+    const none = await post("/labels", { attempt: preview.attempt, size: "7x3" });
+    expect(none.status).toBe(404);
+    expect(await none.json()).toMatchObject({ error: { code: "no_labels" } });
+    expect((await post("/labels", { attempt: preview.attempt, size: "8x11" })).status).toBe(400);
+    expect((await post("/labels", { attempt: randomUUID(), size: "4x6" })).status).toBe(404);
   });
 });

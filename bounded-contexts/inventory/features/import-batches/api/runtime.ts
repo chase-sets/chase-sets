@@ -46,6 +46,7 @@ import { buildNativeInventoryExportCsv, buildNativeInventoryImportCsvTemplate, t
 import { ImportRowResolveConflict, isImportRowFingerprint, isImportRowVersion } from "../domain/row-resolve-conflict";
 import {
   INVENTORY_IMPORT_COMMIT_JOB_KIND,
+  INVENTORY_IMPORT_CONNECTOR_SHADOW_JOB_KIND,
   INVENTORY_IMPORT_CREATE_JOB_KINDS,
   INVENTORY_IMPORT_SNAPSHOT_JOB_KIND,
   isInventoryImportCreateJobKind,
@@ -81,7 +82,13 @@ import {
   type InventorySavedListImportBatchHandoff,
 } from "./saved-list-import";
 import { validateImportProduct } from "../domain/product-validation";
+import {
+  CONNECTOR_SHADOW_STORED_STATUS,
+  isConnectorShadowSql,
+  removeSupersededConnectorShadows,
+} from "../read-model/connector-shadows";
 import { channelSkuHeldMessage } from "../../channel-sku-links/domain/seller-copy";
+import { importRowHeldReason, type InventoryImportRowHeldReason } from "../domain/row-held-reason";
 import {
   channelSkuIdsOf,
   channelSkuImportRefusal,
@@ -95,6 +102,15 @@ import {
   type InventoryImportSnapshotHeader,
 } from "./safe-snapshot";
 import { isImportMigrationPool, migrateInventoryImportSource } from "./source-migration";
+import {
+  ConnectorShadowRefused,
+  connectorShadowCommitRefusal,
+  connectorShadowContext,
+  ingestConnectorLiveSnapshot,
+  refuseConnectorShadowCommit,
+  type InventoryConnectorLiveSnapshot,
+  type InventoryConnectorShadowReceipt,
+} from "./connector-shadow";
 import {
   initializeProductResolutionProgress,
   normalizeProductResolutionPage,
@@ -125,6 +141,7 @@ export type { InventoryDraftListingDelivery } from "./draft-listing-delivery";
 export type { InventoryDraftListingDeliveryResult } from "./draft-listing-delivery";
 export type { DraftListingHandoffScan } from "./draft-listing-retention";
 export type { InventoryImportProductResolutionMaintenanceReceipt } from "./product-resolution-maintenance";
+export type { InventoryConnectorLiveSnapshot, InventoryConnectorShadowReceipt } from "./connector-shadow";
 
 export type CreateInventoryImportBatch = Readonly<{
   accountId: AccountId;
@@ -176,6 +193,11 @@ export type InventoryImportBatchServices = Readonly<{
     params: CreateInventorySavedListImportBatch,
     context: EventStoreContext,
   ) => Promise<InventorySavedListImportBatchHandoff>;
+  /**
+   * Checks a paired connector's TCGplayer Live export as an import batch that is never applied, so
+   * the seller sees how their listings match the Catalog without uploading a file.
+   */
+  ingestConnectorLiveSnapshot: (input: InventoryConnectorLiveSnapshot) => Promise<InventoryConnectorShadowReceipt>;
   getImportBatchJob: (jobId: string) => Promise<InventoryImportBatchJob | null>;
   listImportBatchJobEvents: (
     jobId: string,
@@ -202,6 +224,8 @@ export type InventoryImportBatchServices = Readonly<{
     jobs: number;
     stagedInputs: number;
     ledgerRecords: number;
+    /** Superseded connector shadows removed once their validation finished. */
+    connectorShadows: number;
     handoffs: DraftListingHandoffScan;
     commitJobsHeld: boolean;
   }>;
@@ -287,6 +311,7 @@ type ValidatedImportRow = Readonly<{
   listingQuantityCap: number | null;
   rowNote: string | null;
   validationErrors: readonly string[];
+  heldReason: InventoryImportRowHeldReason | null;
 }>;
 
 type ExistingImportTargetItem = Readonly<{
@@ -298,6 +323,7 @@ type ExistingImportTargetItem = Readonly<{
 const MONEY_PATTERN = /^\d+(\.\d{1,2})?$/;
 const IMPORT_BATCH_JOB_KIND_CREATE = INVENTORY_IMPORT_CREATE_JOB_KINDS[0];
 const IMPORT_BATCH_JOB_KIND_SNAPSHOT = INVENTORY_IMPORT_SNAPSHOT_JOB_KIND;
+const IMPORT_BATCH_JOB_KIND_CONNECTOR_SHADOW = INVENTORY_IMPORT_CONNECTOR_SHADOW_JOB_KIND;
 const IMPORT_BATCH_JOB_KIND_COMMIT = INVENTORY_IMPORT_COMMIT_JOB_KIND;
 export const INVENTORY_IMPORT_PRODUCT_RESOLUTION_MAINTENANCE_JOB_KIND = PRODUCT_RESOLUTION_JOB_ID;
 export const INVENTORY_IMPORT_PRODUCT_RESOLUTION_MAINTENANCE_UNIT_KIND = PRODUCT_RESOLUTION_UNIT_ID;
@@ -372,6 +398,8 @@ type InventoryImportBatchCreateIdentity = Readonly<{
   jobId: string;
   inputId: string;
   inputFingerprint: string;
+  /** Only a connector shadow names its own kind; every other create is the fenced snapshot kind. */
+  jobKind?: typeof INVENTORY_IMPORT_CONNECTOR_SHADOW_JOB_KIND;
 }>;
 
 type InventoryImportBatchWorkUnitPayload = Readonly<{
@@ -888,6 +916,7 @@ async function refreshBatchCounts(db: PgQueryable, batchId: string) {
          rejected_count = counts.rejected_count,
          committed_count = counts.committed_count,
          status = CASE
+           WHEN ${isConnectorShadowSql("batch.batch_id")} THEN '${CONNECTOR_SHADOW_STORED_STATUS}'
            WHEN counts.total_count > 0
             AND counts.accepted_count > 0
             AND counts.committed_count = counts.accepted_count THEN 'committed'
@@ -1140,6 +1169,7 @@ export function createInventoryImportRowValidator(deps: Pick<InventoryImportBatc
       listingQuantityCap: hasListingDraftFields ? listingQuantityCap : null,
       rowNote: clean(values.rowNote),
       validationErrors: errors,
+      heldReason: importRowHeldReason(channelSkuRefusal),
     };
   };
 }
@@ -1169,6 +1199,8 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
         INVENTORY_IMPORT_PRODUCT_RESOLUTION_MAINTENANCE_JOB_KIND,
         IMPORT_BATCH_JOB_KIND_CREATE,
         IMPORT_BATCH_JOB_KIND_SNAPSHOT,
+        // A shadow's job is its replay identity; it goes only with the shadow's own cleanup.
+        IMPORT_BATCH_JOB_KIND_CONNECTOR_SHADOW,
         // Pruned only through the ACK-gated pruneAcknowledgedImportCommitJobs.
         IMPORT_BATCH_JOB_KIND_COMMIT,
       ],
@@ -1339,6 +1371,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
       if (!detail || !row) {
         throw new ImportRowResolveConflict("row_not_found");
       }
+      if (detail.connector_shadow) throw new ConnectorShadowRefused();
       if (row.status === "committed") {
         throw new ImportRowResolveConflict("terminal_row");
       }
@@ -1386,6 +1419,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
              listing_quantity_cap = $18,
              row_note = $19,
              validation_errors = $20::jsonb,
+             held_reason = NULL,
              updated_at = clock_timestamp()
          WHERE row_id = $1
            AND batch_id = $21
@@ -1522,6 +1556,8 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
   ): Promise<Readonly<{ status: InventoryImportRowStatus; inventoryItemId: string | null; listingId: string | null }>> {
     let activeContext = context;
     const work = async () => {
+      // First in the row's transaction, before its claim: a shadow's commit writes nothing.
+      await refuseConnectorShadowCommit(deps.db, params.batchId);
       if (claim) {
         const claimed = await deps.db.query<{
           status: InventoryImportRowStatus;
@@ -1720,6 +1756,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
     if (!detail) {
       throw new InventoryDomainError("Import batch not found.");
     }
+    if (detail.connector_shadow) throw new ConnectorShadowRefused();
     if (detail.status === "expired")
       throw new InventoryDomainError("Import batch expired; create a new import from the source.");
     if (["validating", "failed-safe", "ambiguous"].includes(detail.status)) {
@@ -1763,6 +1800,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
       }
       const references = commitRowReferences(detail.source_key, row);
       const commitRow = async () => {
+        await refuseConnectorShadowCommit(deps.db, params.batchId);
         if (!row.catalog_item_id || !row.storage_location_id || !row.product_id) {
           throw new InventoryDomainError("Import row is incomplete and cannot be committed.");
         }
@@ -2056,7 +2094,10 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
         default_storage_location_id,
         created_at,
         updated_at
-      ) VALUES ($1, $2, 'uploaded', $3, $4, $5, $6, now(), now())
+      ) VALUES (
+        $1, $2,
+        CASE WHEN ${isConnectorShadowSql("$1")} THEN '${CONNECTOR_SHADOW_STORED_STATUS}' ELSE 'uploaded' END,
+        $3, $4, $5, $6, now(), now())
       ON CONFLICT (batch_id) DO NOTHING`,
       [
         batchId,
@@ -2102,12 +2143,13 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
         listing_quantity_cap,
         row_note,
         validation_errors,
+        held_reason,
         created_at,
         updated_at
       ) VALUES (
         $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
         $11, $12, $13, $14, $15, $16, $17, $18,
-        $19, $20, $21, $22, $23, $24, now(), now()
+        $19, $20, $21, $22, $23, $24, $25, now(), now()
       )
       ON CONFLICT (batch_id, row_number) DO NOTHING`,
       [
@@ -2143,6 +2185,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
         validated.listingQuantityCap,
         validated.rowNote,
         JSON.stringify(validated.validationErrors),
+        validated.heldReason,
       ],
     );
     await refreshBatchCounts(queryable, batchId);
@@ -2215,6 +2258,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
   ): void {
     if (
       !isCreateBatchJobKind(job.jobKind) ||
+      (identity.jobKind !== undefined && job.jobKind !== identity.jobKind) ||
       job.payload.accountId !== accountId ||
       job.payload.batchId !== identity.batchId ||
       job.payload.create?.batchId !== identity.batchId ||
@@ -2279,7 +2323,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
     try {
       job = await jobStore.enqueue({
         jobId,
-        jobKind: IMPORT_BATCH_JOB_KIND_SNAPSHOT,
+        jobKind: identity?.jobKind ?? IMPORT_BATCH_JOB_KIND_SNAPSHOT,
         payload: {
           batchId,
           accountId: params.accountId,
@@ -2593,6 +2637,11 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
     resolveRow: (params, context) => resolveBatchRow(params, context),
     commitBatch: (params, context) => commitBatchRows(params, context),
     enqueueCreateBatchJob,
+    ingestConnectorLiveSnapshot: (input) => {
+      const ingest = () => ingestConnectorLiveSnapshot({ db: deps.db, enqueue: enqueueCreateBatchJob }, input);
+      // The marker, the supersede and the batch land together, so no read sees half of them.
+      return deps.runInTransaction ? deps.runInTransaction(connectorShadowContext(input.accountId), ingest) : ingest();
+    },
     createSavedListImportBatch: async (params, context) => {
       if (context.audit.forAccountId !== params.accountId) {
         throw new InventoryDomainError("Inventory Saved List import account does not match the authorized account.");
@@ -2621,6 +2670,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
       if (!detail) {
         throw new InventoryDomainError("Import batch not found.");
       }
+      if (detail.connector_shadow) throw new ConnectorShadowRefused();
 
       if (detail.status === "expired") {
         throw new InventoryDomainError("Import batch expired; create a new import from the source.");
@@ -2739,10 +2789,17 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
         completedBefore,
         parseRetentionInstant(stagedInputCreatedBefore),
       );
+      // A superseded shadow that finished validating after its connection's last export goes here.
+      const connectorShadows = await removeSupersededConnectorShadows(
+        deps.db,
+        null,
+        Math.max(1, Math.min(input.limit ?? 100, 500)),
+      );
       return {
         jobs: otherJobs + commitJobs,
         stagedInputs: Number(result.rowCount ?? 0),
         ledgerRecords,
+        connectorShadows,
         handoffs,
         commitJobsHeld,
       };
@@ -2763,7 +2820,12 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
       const claimed = await jobStore.claimNext({
         claimOwnerId: input.claimOwnerId,
         claimTtlMs: input.claimTtlMs,
-        jobKinds: [IMPORT_BATCH_JOB_KIND_SNAPSHOT, IMPORT_BATCH_JOB_KIND_CREATE, IMPORT_BATCH_JOB_KIND_COMMIT],
+        jobKinds: [
+          IMPORT_BATCH_JOB_KIND_SNAPSHOT,
+          IMPORT_BATCH_JOB_KIND_CONNECTOR_SHADOW,
+          IMPORT_BATCH_JOB_KIND_CREATE,
+          IMPORT_BATCH_JOB_KIND_COMMIT,
+        ],
       });
       if (!claimed) {
         return 0;
@@ -3058,15 +3120,16 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
         await workUnitStore.releaseClaim(fence);
         return 0;
       }
+      const refused = error instanceof ConnectorShadowRefused;
       await workUnitStore.recordTerminal({
         ...fence,
         state: "failed",
         unitResult: { rowId: claim.unit.unitId, status: "rejected" },
-        errorMessage: "import_job_failed_reconciliation_required",
+        errorMessage: refused ? "import_commit_refused_connector_shadow" : "import_job_failed_reconciliation_required",
         parentProgress: {
           ...claim.job.progress,
           phase: "failed",
-          message: "Import row commit failed; reconciliation is required.",
+          message: refused ? connectorShadowCommitRefusal : "Import row commit failed; reconciliation is required.",
         },
         failJob: true,
       });
@@ -3088,7 +3151,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
       claimTtlMs: input.claimTtlMs,
       workflowMaxActiveClaims: input.workflowMaxActiveClaims ?? 1,
       jobMaxActiveClaims: input.jobMaxActiveClaims ?? 1,
-      jobKinds: [IMPORT_BATCH_JOB_KIND_SNAPSHOT, IMPORT_BATCH_JOB_KIND_CREATE],
+      jobKinds: [IMPORT_BATCH_JOB_KIND_SNAPSHOT, IMPORT_BATCH_JOB_KIND_CONNECTOR_SHADOW, IMPORT_BATCH_JOB_KIND_CREATE],
       laneName: input.laneName ?? null,
     });
     const claim = claimResult.claim;

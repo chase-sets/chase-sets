@@ -122,6 +122,11 @@ async function context(options = {}) {
   return { ctx, page, problems };
 }
 const main = (page) => page.evaluate(() => document.querySelector("main")?.innerText.replace(/\s+/g, " ") ?? "");
+async function openSettings(page) {
+  const settings = page.locator("details:has(> summary #time-away-title)");
+  if (!(await settings.evaluate((node) => node.open))) await settings.locator("summary").click();
+}
+
 async function submit(page, button) {
   await Promise.all([page.waitForNavigation(), button.click()]);
 }
@@ -171,6 +176,7 @@ try {
   {
     const { ctx, page, problems } = await context();
     await page.goto(`${base}/account/listings`);
+    await openSettings(page);
     await page.getByLabel("Maximum open orders").fill("37");
     await submit(page, page.getByRole("button", { name: "Set capacity" }));
     check(
@@ -279,6 +285,7 @@ try {
     );
     if (before.availability?.status === "available" && !before.availability.away_window_starts_at) {
       await page.goto(`${base}/account/listings`);
+      await openSettings(page);
       await page.locator("#away-reason").selectOption("travel");
       await page.locator("#away-starts").fill(day(30));
       await submit(page, page.getByRole("button", { name: "Schedule away window" }));

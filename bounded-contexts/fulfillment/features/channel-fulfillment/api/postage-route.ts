@@ -1,6 +1,8 @@
 import { Hono, type Context } from "hono";
 import type { FulfillmentApiEnv } from "../../../api";
+import { weighedOunces } from "../domain/postage";
 import { t } from "../ui/localization/translator";
+import { labelSheetSizes, type LabelSheetSize } from "./label-sheets";
 import type { createChannelPostage } from "./postage";
 
 type Postage = ReturnType<typeof createChannelPostage>;
@@ -23,6 +25,38 @@ function recordIds(value: unknown): value is string[] {
     value.length <= 100 &&
     new Set(value).size === value.length &&
     value.every((id) => typeof id === "string" && recordId.test(id))
+  );
+}
+
+/** The orders a seller chose to ship on their own: absent, or record ids. */
+function separateIds(value: unknown): value is string[] | undefined {
+  return (
+    value === undefined ||
+    (Array.isArray(value) && value.length <= 100 && value.every((id) => typeof id === "string" && recordId.test(id)))
+  );
+}
+
+/**
+ * What the seller's scale read for packages, by each package's first order: absent, or at most 100
+ * weights in ounces to the tenth, above zero and at most 70 pounds.
+ */
+function weightsOf(value: unknown): value is Record<string, number> | undefined {
+  if (value === undefined) return true;
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const entries = Object.entries(value);
+  return (
+    entries.length <= 100 &&
+    entries.every(([id, ounces]) => recordId.test(id) && typeof ounces === "number" && weighedOunces(ounces) === ounces)
+  );
+}
+
+/** A body with exactly `keys`, plus `separate` and `weights` when sent. */
+function selection(input: unknown, keys: readonly string[]) {
+  return (
+    body(input, [...keys, "separate", "weights"]) ??
+    body(input, [...keys, "separate"]) ??
+    body(input, [...keys, "weights"]) ??
+    body(input, keys)
   );
 }
 
@@ -78,6 +112,29 @@ function failure(c: Context<FulfillmentApiEnv>, error: string | undefined, extra
         },
         409,
       );
+    case "labels_unavailable":
+      c.header("Retry-After", "5");
+      return c.json(
+        {
+          error: {
+            code: error,
+            message: t("fulfillment.features.channelFulfillment.postage.sheetUnavailable"),
+            nextAction: t("fulfillment.features.channelFulfillment.postage.sheetUnavailableAction"),
+          },
+        },
+        503,
+      );
+    case "no_labels":
+      return c.json(
+        {
+          error: {
+            code: error,
+            message: t("fulfillment.features.channelFulfillment.postage.sheetEmpty"),
+            nextAction: t("fulfillment.features.channelFulfillment.postage.sheetEmptyAction"),
+          },
+        },
+        404,
+      );
     default:
       return c.json(
         {
@@ -118,9 +175,10 @@ export function createChannelPostageRoutes(postage: Postage | undefined) {
     return c.json(result);
   });
   app.post("/preview", async (c) => {
-    const input = body(await c.req.json().catch(() => null), ["recordIds"]);
-    if (!input || !recordIds(input.recordIds)) return c.json({ error: { code: "validation_failed" } }, 400);
-    const result = await postage!.preview(c.get("actor")!, input.recordIds);
+    const input = selection(await c.req.json().catch(() => null), ["recordIds"]);
+    if (!input || !recordIds(input.recordIds) || !separateIds(input.separate) || !weightsOf(input.weights))
+      return c.json({ error: { code: "validation_failed" } }, 400);
+    const result = await postage!.preview(c.get("actor")!, input.recordIds, input.separate ?? [], input.weights ?? {});
     if ("error" in result) return failure(c, result.error);
     return c.json(result);
   });
@@ -129,10 +187,12 @@ export function createChannelPostageRoutes(postage: Postage | undefined) {
       return c.json({ error: { code: "authorization_forbidden" } }, 403);
     const scope = writer(c);
     if (!scope) return c.json({ error: { code: "authorization_forbidden" } }, 403);
-    const input = body(await c.req.json().catch(() => null), ["recordIds", "attempt", "digest"]);
+    const input = selection(await c.req.json().catch(() => null), ["recordIds", "attempt", "digest"]);
     if (
       !input ||
       !recordIds(input.recordIds) ||
+      !separateIds(input.separate) ||
+      !weightsOf(input.weights) ||
       typeof input.attempt !== "string" ||
       !attemptId.test(input.attempt) ||
       typeof input.digest !== "string" ||
@@ -143,6 +203,8 @@ export function createChannelPostageRoutes(postage: Postage | undefined) {
       recordIds: input.recordIds,
       attempt: input.attempt,
       digest: input.digest,
+      separate: input.separate ?? [],
+      weights: input.weights ?? {},
     });
     if ("error" in result) return failure(c, result.error, "preview" in result ? { preview: result.preview } : {});
     return c.json(result);
@@ -156,6 +218,38 @@ export function createChannelPostageRoutes(postage: Postage | undefined) {
     const result = await postage!.batch(scope.actor, scope.context, input.attempt);
     if (!result) return c.json({ error: { code: "not_found" } }, 404);
     return c.json(result);
+  });
+  app.post("/documents", async (c) => {
+    const scope = writer(c);
+    if (!scope) return c.json({ error: { code: "authorization_forbidden" } }, 403);
+    const input = body(await c.req.json().catch(() => null), ["attempt"]);
+    if (!input || typeof input.attempt !== "string" || !attemptId.test(input.attempt))
+      return c.json({ error: { code: "validation_failed" } }, 400);
+    const result = await postage!.documents(scope.actor, scope.context, input.attempt);
+    if (!result) return c.json({ error: { code: "not_found" } }, 404);
+    if ("error" in result) return failure(c, result.error);
+    return c.json(result);
+  });
+  app.post("/labels", async (c) => {
+    const scope = writer(c);
+    if (!scope) return c.json({ error: { code: "authorization_forbidden" } }, 403);
+    const input = body(await c.req.json().catch(() => null), ["attempt", "size"]);
+    if (
+      !input ||
+      typeof input.attempt !== "string" ||
+      !attemptId.test(input.attempt) ||
+      !labelSheetSizes.includes(input.size as LabelSheetSize)
+    )
+      return c.json({ error: { code: "validation_failed" } }, 400);
+    const size = input.size as LabelSheetSize;
+    const result = await postage!.labels(scope.actor, scope.context, input.attempt, size);
+    if (!result) return c.json({ error: { code: "not_found" } }, 404);
+    if ("error" in result) return failure(c, result.error);
+    return c.body(new Uint8Array(result.pdf), 200, {
+      "Content-Type": "application/pdf",
+      "Content-Disposition": `inline; filename="labels-${size}.pdf"`,
+      "X-Label-Count": String(result.count),
+    });
   });
   app.post("/check", async (c) => {
     if (!c.get("actor")!.permissions.includes("fulfillment.manage"))

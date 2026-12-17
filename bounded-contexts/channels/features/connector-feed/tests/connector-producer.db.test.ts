@@ -120,16 +120,15 @@ describeDb("tcgplayer-run-settlement-readback-retention / tcgplayer-run-law-read
         expect(() => channelSyncRunEventCodec.decode(event)).not.toThrow();
         await projection[event.eventType]?.(toTransportEvent(event));
       }
-      expect((await h.services.tcgplayerCsv.readRun(run.runId))?.state).toBe(state);
+      const persistedRun = await h.services.tcgplayerCsv.readRun(run.runId);
+      expect(persistedRun?.state).toBe(state);
+      // The run keeps its Staged readback verdict as settlement evidence. The verdict is a closed
+      // record of kind, reason and row counts only, never provider row values, so retaining it is
+      // allowed; anything outside that grammar is refused before it is persisted (the sentinel below).
+      // https://github.com/chase-sets/chase-sets/issues/12623
+      expect(persistedRun?.stagedReadback).toEqual(settlement.stagedReadback);
       const persisted = JSON.stringify((await h.effects()).e1);
-      for (const forbidden of [
-        "stagedReadback",
-        "preRows",
-        "postRows",
-        "non-member-drift",
-        "READBACK_BYTES_SENTINEL_9974",
-      ])
-        expect(persisted).not.toContain(forbidden);
+      expect(persisted).not.toContain("READBACK_BYTES_SENTINEL_9974");
       expect(JSON.stringify((await h.db.query("SELECT * FROM channel_connector_audit")).rows)).not.toContain(
         "READBACK_BYTES_SENTINEL_9974",
       );

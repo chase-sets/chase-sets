@@ -1,8 +1,8 @@
 # Chase Sets
 
-Chase Sets is a trading card and collectibles marketplace built for high-volume, low-value commerce. The platform is designed to make buying and selling fair, efficient, and transparent while protecting seller margins through predictable fees, efficient workflows, and scalable marketplace operations.
+Chase Sets is a marketplace and commerce automation platform for trading cards at every price point, collectibles and related gaming merchandise. Buyers compare exact products by total delivered cost. Sellers manage inventory, pricing, orders and fulfillment across channels.
 
-The codebase is a TypeScript monorepo organized around bounded contexts, event-sourced domain behavior, event-driven integration, and thin deployable composition roots.
+The web applications run on Corten. The migration from TypeScript to Rust and Corten extends to the APIs, workers, contracts and agent interfaces. See the [Corten applications](deployables/corten-pilot/README.md) for current coverage.
 
 ## License
 
@@ -22,13 +22,9 @@ exceptions remain unaffected. See [LICENSE](LICENSE) for the complete terms.
 
 ## Product Direction
 
-Chase Sets prioritizes:
-
-- Competitive product pricing and transparent marketplace economics.
-- Efficient buying workflows for collectors, players, bulk buyers, and resellers.
-- Sales workflows that support bulk inventory, low-friction fulfillment, repricing, and better low-value card margins.
-- A scalable catalog and listing model where downstream commerce references resolved products, not ambiguous labels.
-- Natural language that matches both internal implementation and external product surfaces.
+- Make high-volume, low-value orders economical and protect high-value transactions with accurate identity and evidence.
+- Model each kind of merchandise on its own terms, from graded cards and sealed boxes to apparel and supplies.
+- Let operators manage routine work through authorized agents using the same capabilities as the human interface.
 
 Start with [docs/PRODUCT.md](docs/PRODUCT.md) for the product brief and [docs/GLOSSARY.md](docs/GLOSSARY.md) for marketplace language.
 
@@ -39,7 +35,7 @@ Start with [docs/PRODUCT.md](docs/PRODUCT.md) for the product brief and [docs/GL
 - Vertical slices are preferred over layered sprawl.
 - Shared code stays tiny and explicit. Code used by one slice belongs in that slice.
 - Cross-context contracts belong in `contracts/`; provider and runtime implementations belong in `infrastructure/`.
-- Domain behavior favors clear event-sourced state transitions, functional patterns, composition, and single responsibility.
+- Business events are the authoritative history. Commands enforce invariants; queries use purpose-built, rebuildable projections.
 - The design system is the canonical source of truth for UI components and patterns. Application code should compose exported design-system components without custom overrides.
 
 Breaking changes are welcome when they reduce entropy and make the model clearer.
@@ -90,7 +86,6 @@ Each context has its own `README.md` and `GLOSSARY.md` where useful. Treat those
 
 Deployables are thin composition roots. Business behavior should not live in deployables. Every package-backed directory under `deployables/` is listed, including operational services and test harnesses; omissions are intentional only for directories without `package.json`.
 
-- `deployables/admin-web` (`@chase-sets/app-admin-web`): package scripts `build`, `dev`, `start`, `test`, `typecheck`.
 - `deployables/agent-apps` (`@chase-sets/app-agent-apps`): package scripts `build`, `test`, `test:chromium`, `typecheck`.
 - `deployables/marketplace-seed-testing` (`@chase-sets/marketplace-seed-testing`): package scripts `test:db`, `test:db:1`, `test:db:2`, `test:db:3`, `test:db:4`, `typecheck`.
 - `deployables/platform-api` (`@chase-sets/app-platform-api`): package scripts `admin-qa-actor-fixtures`, `admin-qa-actor-fixtures:production`, `bootstrap`, `bootstrap:production`, `build`, `dev`, `representative-commerce-state`, `representative-commerce-state:production`, `start`, `start:production`, `test`, `test:db`, `test:db:1`, `test:db:2`, `test:db:3`, `test:db:4`, `test:fast`, `test:unit`, `test:watch`, `typecheck`.
@@ -117,6 +112,7 @@ without the sandbox env:
 - Node.js 24 LTS.
 - pnpm 11.0.9. Run `npm install -g pnpm@11.0.9` if it is not already available.
 - Docker with Docker Compose.
+- A Rust toolchain (`rustup`), for the Corten apps and the platform worker's native Discovery host.
 - Optional: Stripe CLI for webhook-driven payment smoke tests.
 
 CI, Docker, and remote preview sessions run on Node 24 LTS and use `pnpm install --frozen-lockfile`, so local development should do the same when starting from a fresh checkout. The project folder keeps the main checkout in `main/` and feature worktrees beside it; all checkouts on the same drive share pnpm's per-drive content-addressed store automatically. Set `CHASE_SETS_PNPM_STORE_DIR` to relocate the store.
@@ -126,13 +122,16 @@ CI, Docker, and remote preview sessions run on Node 24 LTS and use `pnpm install
 ```bash
 pnpm run setup:worktree
 pnpm run dev:bootstrap
+(cd deployables/platform-worker/native && cargo build --features discovery-projections --bin discovery-projections)
 pnpm run dev
 ```
 
 `pnpm run dev` creates or refreshes the current worktree sandbox, starts its
 Docker-scoped Postgres, provisions the platform control database and
 per-context databases, bootstraps platform services, and runs the full local
-system.
+system. Its platform worker runs the native Discovery host built above, as every
+deployed environment does; set `CHASE_SETS_DEV_DISCOVERY_HOST=typescript` to run
+the TypeScript projections instead while they remain.
 
 Inspect the active sandbox:
 
@@ -143,7 +142,8 @@ pnpm run sandbox:doctor
 Focused dev targets are available when you only need part of the system:
 
 ```bash
-pnpm run dev:admin-web
+pnpm run dev:platform-api
+pnpm run dev:browser-e2e # platform-api plus the Corten admin (build corten-pilot-admin and the host first)
 ```
 
 Useful local lifecycle commands:

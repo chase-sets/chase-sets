@@ -12,6 +12,10 @@ pub struct Fact {
     pub kind: String,
     pub payload: Value,
     pub recorded_at: String,
+    /// `occurredAt` as the incumbent's row mapping renders it.
+    pub occurred_at: String,
+    /// The stored trace id. The incumbent reads a null or empty one as absent.
+    pub trace_id: Option<String>,
 }
 impl SubscriptionEvent for Fact {
     fn application_identity(&self) -> ApplicationEvent<'_> {
@@ -25,6 +29,7 @@ impl SubscriptionEvent for Fact {
     }
 }
 
+pub mod js;
 #[cfg(feature = "native-postgres")]
 mod pass;
 #[cfg(feature = "native-postgres")]

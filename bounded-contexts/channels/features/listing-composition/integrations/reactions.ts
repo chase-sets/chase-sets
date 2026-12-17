@@ -64,7 +64,6 @@ const connectionEvents = [
   "channels.connection.disconnected",
 ] as const;
 const configurationEvents = [
-  "channels.ebay-listing-check.finished",
   "channels.ebay-listing-scan.completed",
   "channels.channel-publication-configuration.settings-replaced",
   "channels.channel-publication-configuration.mapping-candidate-recorded",

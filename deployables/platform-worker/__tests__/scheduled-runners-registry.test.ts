@@ -263,6 +263,7 @@ describe("static worker job registry", () => {
       jobs: 4,
       stagedInputs: 5,
       ledgerRecords: 9,
+      connectorShadows: 2,
       commitJobsHeld: 1,
       handoffs: { complete: false, pages: 1, counts: {}, findings: Array.from({ length: 12 }, (_, i) => i) },
     });
@@ -288,7 +289,7 @@ describe("static worker job registry", () => {
     await expect(runner.runOnce()).resolves.toMatchObject({ processed: 0 });
     expect(catalogAuthoring).not.toHaveBeenCalled();
     vi.mocked(input.controlPlane.claimScheduledRunner).mockResolvedValue(true);
-    await expect(runner.runOnce()).resolves.toMatchObject({ processed: 45 });
+    await expect(runner.runOnce()).resolves.toMatchObject({ processed: 47 });
     expect(input.claims).toEqual([{ runnerName: runner.name, intervalMs: 3_600_000 }]);
     expect(input.controlPlane.recordScheduledRunnerCompleted).toHaveBeenCalledExactlyOnceWith({
       runnerName: runner.name,

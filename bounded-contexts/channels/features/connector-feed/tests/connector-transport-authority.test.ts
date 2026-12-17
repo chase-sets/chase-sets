@@ -112,7 +112,10 @@ describe("connector authority and producer boundary", () => {
     ])
       await expect(h.services.ingest(h.input, invalid, h.identify)).rejects.toMatchObject({ code: "invalid-request" });
     expect(h.calls).toEqual([]);
-    vi.mocked(h.db.query).mockResolvedValue({ rows: [] });
+    // The account's seller lock is open, but no scan holds this lease for the pairing.
+    vi.mocked(h.db.query).mockImplementation(async (sql) =>
+      sql.includes("FROM channel_tcgplayer_seller_binding_accounts") ? { rows: [{ closed: false }] } : { rows: [] },
+    );
     await expect(h.services.ingest(h.input, value, h.identify)).rejects.toMatchObject({ code: "conflict" });
     expect(h.db.query).toHaveBeenCalledWith(expect.stringContaining("pairing_id=$3 AND lease=$4"), [
       "connection_test",
@@ -288,13 +291,18 @@ describe("connector authority and producer boundary", () => {
       reservation: null,
       pollWindowSeconds: 60,
       requiredLeaseMs: connectorPolicyDefaults.leaseMs,
+      connectionState: "active",
     });
     expect(h.calls).toEqual(["authority", "E2", "commit"]);
     expect(h.reserve).not.toHaveBeenCalled();
   });
   it("commits fenced E2 before the sole producer reservation call", async () => {
     const h = harness();
-    expect(await h.services.claim(h.input, {}, h.identify, true)).toEqual({ reservation: null, pollWindowSeconds: 60 });
+    expect(await h.services.claim(h.input, {}, h.identify, true)).toEqual({
+      reservation: null,
+      pollWindowSeconds: 60,
+      connectionState: "active",
+    });
     expect(h.calls).toEqual(["authority", "E2", "commit", "reserve"]);
     expect(h.reserve).toHaveBeenCalledTimes(1);
     expect(h.reserve).toHaveBeenCalledWith(
@@ -349,7 +357,12 @@ describe("connector authority and producer boundary", () => {
   it("does not even call reserve on paused polls, including a producer that would throw", async () => {
     const h = harness(true);
     h.reserve.mockRejectedValue(new Error("must-not-call-reserve"));
-    expect(await h.services.claim(h.input, {}, h.identify, true)).toEqual({ reservation: null, pollWindowSeconds: 60 });
+    // A paused connection is not active: a connector's server check refuses provider reads.
+    expect(await h.services.claim(h.input, {}, h.identify, true)).toEqual({
+      reservation: null,
+      pollWindowSeconds: 60,
+      connectionState: "inactive",
+    });
     expect(h.calls).toEqual(["authority", "E2", "commit"]);
     expect(h.reserve).not.toHaveBeenCalled();
   });

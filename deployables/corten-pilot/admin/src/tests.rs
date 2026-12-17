@@ -244,6 +244,26 @@ async fn platform(State(calls): State<Calls>, method: Method, uri: Uri, headers:
     if uri.path() == "/api/auth/session" && cookie.contains("chase_sets_session=ordinary-social") {
         return Json(json!({ "actor": { "userId": "usr_1", "accountId": "acc_platform", "roleKey": "platform-admin", "permissions": ["catalog.view"] } })).into_response();
     }
+    if cookie.contains("chase_sets_session=appearance-admin") {
+        if uri.path() == "/api/auth/admin/session" {
+            return Json(json!({ "actor": {
+                "sessionId": if cookie.contains("appearance-admin-plain") { "ses_plain" } else { "ses_staff" },
+                "userId": "usr_1", "accountId": "acc_platform",
+                "roleKey": "platform-admin", "permissions": ["postage-policies.view", "catalog.view"]
+            } }))
+            .into_response();
+        }
+        if uri.path() == "/api/identity/preferences" && method == Method::GET {
+            return Json(json!({ "userId": "usr_1", "colorMode": "light", "reducedMotion": "always" })).into_response();
+        }
+        if uri.path() == "/api/identity/preferences" && method == Method::PUT {
+            let changes: Value = serde_json::from_str(&body).unwrap();
+            return Json(json!({ "version": 2, "preferences": {
+                "userId": "usr_1", "colorMode": changes["colorMode"], "reducedMotion": "always"
+            } }))
+            .into_response();
+        }
+    }
     if uri.path() == "/api/auth/admin/session" {
         if cookie.contains("chase_sets_session=no-actor") {
             return Json(json!({ "actor": null })).into_response();
@@ -1207,13 +1227,17 @@ struct Pilot {
 
 impl Pilot {
     async fn new() -> Self {
+        let (config, calls) = Self::fixture().await;
+        Pilot { router: app(config).router(), calls }
+    }
+
+    async fn fixture() -> (Config, Calls) {
         let calls = Calls::default();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let origin = format!("http://{}", listener.local_addr().unwrap());
         let stand_in = Router::new().fallback(platform).with_state(calls.clone());
         tokio::spawn(async move { axum::serve(listener, stand_in).await.unwrap() });
-        let router = app(Config { platform: Platform::new(&origin), proto: "http" }).router();
-        Pilot { router, calls }
+        (Config { platform: Platform::new(&origin), proto: "http" }, calls)
     }
 
     async fn send(&self, req: Request<Body>) -> (StatusCode, HeaderMap, String) {
@@ -1227,6 +1251,107 @@ impl Pilot {
     fn policy_calls(&self) -> Vec<Call> {
         self.calls.lock().unwrap().iter().filter(|c| c.path.starts_with(POLICIES)).cloned().collect()
     }
+}
+
+async fn exercise_browser(scenario: &'static str) -> Calls {
+    let (config, calls) = Pilot::fixture().await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(corten::serve_on(vec![listener], app(config)));
+    let status = tokio::task::spawn_blocking(move || {
+        std::process::Command::new("node").args(["../scripts/smoke-operator-workbench.mjs", &origin, scenario]).status()
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    server.abort();
+    assert!(status.success(), "{scenario}: {status}");
+    calls
+}
+
+#[tokio::test]
+#[ignore = "requires Playwright Chromium; run explicitly for account preference changes"]
+async fn staff_appearance_interactions() {
+    let calls = exercise_browser("appearance").await;
+    let calls = calls.lock().unwrap();
+    let writes: Vec<_> = calls.iter().filter(|call| call.method != Method::GET).collect();
+    assert_eq!(writes.len(), 2, "one preference save per browser mode");
+    for call in writes {
+        assert_eq!(call.method, Method::PUT);
+        assert_eq!(call.path, "/api/identity/preferences");
+        assert_eq!(serde_json::from_str::<Value>(&call.body).unwrap(), json!({ "colorMode": "system" }));
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires Playwright Chromium; run explicitly for operator workflow changes"]
+async fn operator_workbench() {
+    let calls = exercise_browser("review").await;
+    // Catalog reads a scope's durable status by sending the scope descriptor as a JSON body.
+    for call in calls.lock().unwrap().iter() {
+        assert!(
+            call.method == Method::GET
+                || (call.method == Method::POST && call.path == "/api/catalog/source-observations/catalog-sync-scope/state"),
+            "review must not execute a command: {} {}",
+            call.method,
+            call.path
+        );
+    }
+}
+
+#[tokio::test]
+async fn staff_can_change_their_own_theme_without_any_management_permission() {
+    let pilot = Pilot::new().await;
+    let key = "3f2504e0-4f89-41d3-9a0c-0305e82c3301";
+    let input = format!(
+        "appearance_attempt={key}&owner=usr_1&return_to=%2Fcommerce%2Fpostage-policies&color=dark&previous_color=light&motion=always&previous_motion=always"
+    );
+    let (status, headers, _) = pilot.send(post_as("appearance-admin", "/access/appearance", &input, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers[header::LOCATION], "/commerce/postage-policies");
+    let calls = pilot.calls_to("/api/identity/preferences");
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].method, Method::PUT);
+    assert_eq!(calls[0].headers["idempotency-key"], key);
+    assert_eq!(serde_json::from_str::<Value>(&calls[0].body).unwrap(), json!({ "colorMode": "dark" }));
+}
+
+#[tokio::test]
+async fn staff_appearance_overrides_the_browser_cookie_only_for_its_own_session() {
+    let pilot = Pilot::new().await;
+    for session in ["appearance-admin", "appearance-admin", "staff"] {
+        let (status, _, html) =
+            pilot.send(get("/commerce/postage-policies", Some(&format!("{session}; chase_sets_color_mode=dark")))).await;
+        assert_eq!(status, StatusCode::OK);
+        let root = html.split_once("<html ").unwrap().1.split('>').next().unwrap();
+        if session == "staff" {
+            assert!(root.contains(r#"data-theme="dark""#));
+            assert!(!html.contains(r#"data-reduced-motion="true""#));
+        } else {
+            assert!(root.contains(r#"data-theme="light""#));
+            assert!(html.contains(r#"data-reduced-motion="true""#));
+        }
+    }
+    assert_eq!(pilot.calls_to("/api/identity/preferences").len(), 1);
+}
+
+#[tokio::test]
+async fn guest_theme_is_resolved_on_the_first_paint_without_an_identity_lookup() {
+    let pilot = Pilot::new().await;
+    for (value, theme) in [("invalid", Some("dark")), ("light", Some("light")), ("dark", Some("dark")), ("system", None)] {
+        let mut req = get("/access/sign-in", None);
+        req.headers_mut().insert(header::COOKIE, format!("chase_sets_color_mode={value}").parse().unwrap());
+        let (status, headers, html) = pilot.send(req).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(!headers.contains_key(header::SET_COOKIE));
+        let root = html.split_once("<html ").unwrap().1.split('>').next().unwrap();
+        if let Some(theme) = theme {
+            assert!(root.contains(&format!(r#"data-theme="{theme}""#)), "{root}");
+        } else {
+            assert!(!root.contains("data-theme=") && root.contains(r#"data-color-mode="system""#), "{root}");
+        }
+    }
+    assert!(pilot.calls.lock().unwrap().iter().all(|c| c.path != "/api/auth/admin/session"));
 }
 
 fn get(uri: &str, session: Option<&str>) -> Request<Body> {
@@ -1726,6 +1851,7 @@ async fn a_bearer_session_token_signs_in_as_the_session_cookie_does() {
 async fn the_account_menu_signs_out_and_the_cookies_go() {
     let pilot = Pilot::new().await;
     let (_, _, html) = pilot.send(get("/commerce/postage-policies", Some("staff"))).await;
+    assert!(html.split('>').nth(1).unwrap().contains(r#"data-color-mode="system""#));
     let shell = html.split_once("<main ").unwrap().0;
     assert!(
         shell.contains(r#"<span class="visually-hidden__visually-hidden">Account menu</span>"#)
@@ -2965,12 +3091,14 @@ async fn the_catalog_is_an_area_with_its_own_guard_and_stylesheet() {
         (StatusCode::SEE_OTHER, &"/catalog/dimensions".parse::<header::HeaderValue>().unwrap())
     );
 
-    // Each area's pages link its stylesheet, and only theirs; the shared one has neither's rules.
+    // Each area owns its standalone stylesheet. Shared kit components may make the asset server
+    // emit a combined stylesheet for more than one area, so only the standalone cross-area link is
+    // forbidden here.
     let (_, _, catalog) = pilot.send(get("/catalog/dimensions", Some("staff"))).await;
     let (_, _, postage) = pilot.send(get("/commerce/postage-policies", Some("staff"))).await;
-    assert!(catalog.contains("sections/catalog") && !catalog.contains("sections/commerce"), "{catalog}");
-    assert!(postage.contains("sections/commerce/postage-policies") && !postage.contains("sections/catalog"), "{postage}");
-    let section = pilot.stylesheet(&catalog, "sections/catalog").await.unwrap();
+    assert!(catalog.contains("sections/catalog.css") && !catalog.contains("sections/commerce/postage-policies.css"), "{catalog}");
+    assert!(postage.contains("sections/commerce/postage-policies.css") && !postage.contains("sections/catalog.css"), "{postage}");
+    let section = pilot.stylesheet(&catalog, "sections/catalog.css").await.unwrap();
     let shared = pilot.stylesheet(&catalog, "components").await.unwrap();
     assert!(section.contains(".list-page__table") && section.contains(".catalog-dialog__form"), "{section}");
     assert!(!section.contains(".policy-table__"), "{section}");
@@ -3043,8 +3171,9 @@ async fn the_section_pages_are_a_rail_a_section_bar_a_sheet_and_a_phone_bar() {
     assert!(shown.contains(r#"href="/catalog/dimensions""#) && shown.contains(r#"href="/catalog/fields""#), "{shown}");
     assert!(!shown.contains(r#"href="/catalog/components""#), "{shown}");
     assert!(
-        more.contains(r#"<ul class="admin-nav__more" id="admin-more" popover data-on='click:section_nav.picked($e,$t)'>"#)
-            && more.contains(r#"href="/catalog/components""#),
+        more.contains(
+            r#"<ul class="admin-nav__more motion__pop" id="admin-more" popover data-on='click:section_nav.picked($e,$t)'>"#
+        ) && more.contains(r#"href="/catalog/components""#),
         "{more}"
     );
     // Import is current in the rail, the sheet and the phone bar.
@@ -4590,6 +4719,14 @@ async fn the_attention_queue_sits_above_the_scopes_with_its_counts_and_items() {
         "one Review form, keeping the filters: {html}"
     );
     assert!(html.contains(&format!(r#"form="attention-open" name="item" value="{HEALTH}">Review health</button>"#)), "{html}");
+    let panel = html[queue..].split_once("</section>").unwrap().0;
+    for hash in ["h1", "h2"] {
+        assert!(
+            panel.contains(&format!(r#"form="attention-open" name="item" value="alias-candidate:{hash}">Evidence</button>"#)),
+            "inspect a proposed alias without accepting it: {panel}"
+        );
+    }
+    assert_eq!(panel.matches(">Accept</button>").count(), 2, "only the actual alias commands say Accept");
     assert!(
         html.contains(r#"action="/catalog/scopes/attention/alias/reject?status=active" data-patch><input type="hidden" name="alias_hashes" value="h1"><input type="hidden" name="reason" value="Reject">"#),
         "a reject sends its label as the reason: {html}"
@@ -5047,11 +5184,16 @@ fn operations_attention(cookie: &str) -> Response {
         ])
     };
     if cookie.contains("chase_sets_session=ops-empty") {
+        let missing = cookie.contains("ops-empty-partial");
         return Json(json!({
             "items": [],
             "rollup": { "total": 0, "bySeverity": { "critical": 0, "warning": 0, "info": 0 }, "bySource": {} },
-            "sources": sources(json!({ "id": "wake-stalled-job", "status": "available", "itemCount": 0, "total": "unknown" })),
-            "degraded": false,
+            "sources": sources(if missing {
+                json!({ "id": "wake-stalled-job", "status": "unavailable", "reason": "wake status unavailable" })
+            } else {
+                json!({ "id": "wake-stalled-job", "status": "available", "itemCount": 0, "total": "unknown" })
+            }),
+            "degraded": missing,
         }))
         .into_response();
     }
@@ -5190,6 +5332,10 @@ async fn an_empty_queue_says_so_and_a_queue_the_api_cannot_read_is_an_error() {
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains("Nothing needs you") && html.contains(r#"<dt>Total</dt><dd class="stats__value">0</dd>"#), "{html}");
     assert!(!html.contains("Some sources are unavailable") && !html.contains("<table"), "{html}");
+    let (status, _, html) = pilot.send(get("/platform/operations-attention", Some("ops-empty-partial"))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("Some sources are unavailable") && html.contains("wake status unavailable"), "{html}");
+    assert!(!html.contains("Nothing needs you") && !html.contains("The queue is clear"), "{html}");
     let (status, _, _) = pilot.send(get("/platform/operations-attention", Some("ops-down"))).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY);
 }
@@ -11123,7 +11269,7 @@ async fn the_daily_workbench_draws_the_apis_read_with_its_stages_and_commands() 
 
     // Each command's form patches the page with JavaScript and posts without it.
     assert_eq!(
-        html.matches("data-patch").count(),
+        page_body(&html).matches("data-patch").count(),
         10,
         "the sync's, a failed unit's retry, the job's, the candidate's, its split, the review's, its Evidence, a unit's Sync and Reapply and the create stage's: {html}"
     );
@@ -12969,6 +13115,10 @@ async fn the_site_files_are_admin_webs() {
 #[tokio::test]
 async fn the_offline_page_is_the_same_for_everyone() {
     let pilot = Pilot::new().await;
+    let mut light = get("/offline", None);
+    light.headers_mut().insert(header::COOKIE, "chase_sets_color_mode=light".parse().unwrap());
+    let (_, _, offline) = pilot.send(light).await;
+    assert!(offline.contains(r#"data-theme="dark""#), "do not precache one browser's choice");
     for session in [None, Some("staff")] {
         let before = pilot.calls.lock().unwrap().len();
         let (status, headers, page) = pilot.send(get("/offline", session)).await;

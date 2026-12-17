@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { drainProjectionGroups, syncProjectionGroup } from "@chase-sets/bounded-context-runtime";
+import {
+  drainProjectionGroups,
+  refreshProjectionGroupStatuses,
+  syncProjectionGroup,
+} from "@chase-sets/bounded-context-runtime";
 import {
   createProjectionGroupLeasePort,
   representativeCommerceStateDataProfiles,
@@ -36,6 +40,10 @@ vi.mock("@chase-sets/bounded-context-runtime", async (original) => ({
   }),
   syncProjectionGroup: vi.fn(),
   drainProjectionGroups: vi.fn(),
+  // Staging runs the native Discovery host, which these runs wait on; it has caught up.
+  refreshProjectionGroupStatuses: vi.fn(async ({ projectionGroups }: { projectionGroups: readonly object[] }) =>
+    projectionGroups.map((group) => ({ ...group, caughtUp: true })),
+  ),
 }));
 vi.mock("@chase-sets/catalog/server", async (original) => ({
   ...(await original<object>()),
@@ -290,13 +298,13 @@ describe("representative refresh phase isolation (synthetic runtime)", () => {
       state.completed.indexOf("publish representative listings"),
     );
     const calls = vi.mocked(syncProjectionGroup).mock.calls;
+    // Staging leaves the search group to the native Discovery host and waits for it instead.
     expect(calls.map(([group]) => `${group.targetContextName}.${group.projectionName}`)).toEqual([
       "catalog.catalog-item-projection",
       "catalog.catalog-blueprint-projection",
       "catalog.catalog-dimension-projection",
       "catalog.catalog-product-contents-projection",
       "discovery.discovery-item-detail-projection",
-      "discovery.discovery-search-item-projection",
       "marketplace.marketplace-identity-account-projection",
       "inventory.inventory-item-projection",
       "inventory.inventory-item-projection",
@@ -320,6 +328,13 @@ describe("representative refresh phase isolation (synthetic runtime)", () => {
       "ordering.ordering-inventory-reservation-outcomes",
       "ordering.ordering-order-projection",
     ]);
+    expect(
+      vi
+        .mocked(refreshProjectionGroupStatuses)
+        .mock.calls.flatMap(([{ projectionGroups }]) =>
+          projectionGroups.map((group) => `${group.targetContextName}.${group.projectionName}`),
+        ),
+    ).toEqual(["discovery.discovery-search-item-projection"]);
     for (const [, context] of calls) {
       expect(context).toEqual(
         expect.objectContaining({

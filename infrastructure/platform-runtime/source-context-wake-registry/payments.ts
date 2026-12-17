@@ -34,6 +34,7 @@ export const paymentsWakeRegistryEntry = registryEntry({
     "platform-operations:seller-compliance-sales-projection",
     "platform-operations:support-affected-line-amount-projection",
     "pricing:pricing-market-trades-projection",
+    "pricing:pricing-shipping-evidence-projection",
     "settlement:settlement-account-risk-source-projection",
     "settlement:settlement-support-hold-projection",
     "settlement:settlement-payment-input-projection",

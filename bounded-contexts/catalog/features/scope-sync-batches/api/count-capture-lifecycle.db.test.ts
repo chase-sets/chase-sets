@@ -59,6 +59,11 @@ const usage = (remainingCredits: number | null, observedAt: string) => ({
   observedAt,
   attemptedAt: observedAt,
   attemptState: "checked" as const,
+  billingPeriod: {
+    startsAt: "2026-01-01T00:00:00.000Z",
+    endsAt: "2027-01-01T00:00:00.000Z",
+    overageCreditsConsumed: 0,
+  },
   providerUpdatedAt: null,
   lagCategory: "unobserved" as const,
   diagnosticCode: null,
@@ -141,6 +146,10 @@ describe("closed count capture on PostgreSQL", () => {
     await f.lifecycle.baseline(captureSession(), { scopeRecordId: captureScope, authority });
     const run = await f.store.activeRun(countCaptureSessionOwner(captureSession(), "staging"));
     await f.lifecycle.initialNotice(captureSession());
+    // The provider reports a larger allowance than the fixture's seeded snapshot. Within one
+    // period that never raises the conservative view, so the account starts from this report.
+    await f.pool.query("DELETE FROM catalog_scope_sync_count_history WHERE event_kind='usage'");
+    await f.pool.query("DELETE FROM catalog_scope_sync_count_usage_authority");
     await expect(f.lifecycle.usage(captureSession())).rejects.toThrow(CountCaptureStopped);
     expect(await f.store.read(run.runId)).toMatchObject({
       status: "stopped",
@@ -190,11 +199,14 @@ describe("closed count capture on PostgreSQL", () => {
         ...usage(100, f.clock.now),
         billingPeriod: { startsAt, endsAt: "2027-01-01T00:00:00.000Z", overageCreditsConsumed: 0 },
       });
-    await retain("2026-10-13T08:02:00.001Z");
-    expect((await f.countStore.periodLedger("synthetic-next-run")).durableCredits).toBe(0);
     await retain("2026-10-13T08:02:00.000Z");
     expect((await f.countStore.periodLedger("synthetic-next-run")).durableCredits).toBe(1);
     expect((await f.countStore.periodLedger(run.runId)).durableCredits).toBe(0);
+    // An overlapping period never replaces the held one, so clear retained usage to check just after the start.
+    await pools.catalog.query("DELETE FROM catalog_scope_sync_count_history WHERE event_kind='usage'");
+    await pools.catalog.query("DELETE FROM catalog_scope_sync_count_usage_authority");
+    await retain("2026-10-13T08:02:00.001Z");
+    expect((await f.countStore.periodLedger("synthetic-next-run")).durableCredits).toBe(0);
     expect(f.fetch).not.toHaveBeenCalled();
   });
   it("freezes a closed receipt", async () => {

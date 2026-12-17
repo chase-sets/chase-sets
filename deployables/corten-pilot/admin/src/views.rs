@@ -51,6 +51,9 @@ pub use status_badge::StatusBadge;
 /// because no area can be at `/`.
 pub const COMPONENTS: &[Component] = &[
     theme::TOKENS,
+    platform::ui::motion::Motion,
+    platform::ui::appearance::AppearanceSheet,
+    platform::ui::appearance::handlers::COMPONENT,
     platform::numeric_value::NumericValue,
     theme::PageCanvas,
     platform::ui::nav_bar::NavBar,
@@ -85,7 +88,8 @@ pub const OFFLINE: &[Component] = &[OfflinePage];
 pub const LIVE: &[Component] = &[platform::ui::status_dot::StatusDot, LiveStatus];
 
 /// The postage screen's components: its area's stylesheet.
-pub const POSTAGE: &[Component] = &[StatusBadge, PolicyTable, PolicyFields, PolicySheet, Lifecycle, corten_ui::dialog::COMPONENT];
+pub const POSTAGE: &[Component] =
+    &[platform::ui::card::Card, StatusBadge, PolicyTable, PolicyFields, PolicySheet, Lifecycle, corten_ui::dialog::COMPONENT];
 
 /// A form's typed values and what is wrong with them.
 #[derive(Clone, Debug)]
@@ -196,10 +200,17 @@ fn Frame<'a, H: Render, T: Render, C: Render>(
     children: C,
 ) -> impl Document + 'a {
     let p: Pilot = req.t();
-    let theme = viewer.and_then(|v| v.color_mode.theme());
+    // The service worker installs a single offline document for every visitor.
+    let account = viewer.map(|v| v.presentation);
+    let choice = if req.is_current(&crate::site::offline_page::Offline, false) {
+        platform::session::ColorMode::VISITOR_DEFAULT
+    } else {
+        account.map_or_else(platform::session::ColorMode::current, |p| p.color_mode)
+    };
+    let theme = choice.theme();
     html! {
         <!DOCTYPE html>
-        <html lang={req.lang()} data-theme={theme}>
+        <html lang={req.lang()} data-theme={theme} data-color-mode={choice.as_str()}>
             <head>
                 <meta charset="utf-8">
                 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -217,7 +228,7 @@ fn Frame<'a, H: Render, T: Render, C: Render>(
                 <Corten />
                 <script type="module" src={req.asset(crate::app::Static::APP_JS)}></script>
             </head>
-            <body class={theme::PageCanvas {}}>
+            <body class={theme::PageCanvas {}} data-reduced-motion={account.and_then(|p| p.motion_override())}>
                 <a class={Skip} href={MainContentId.fragment()}>{p.shell_skip()}</a>
                 if let Some(viewer) = viewer {
                     <AdminNav p={p} req={req} viewer={viewer} />
@@ -239,7 +250,12 @@ fn Frame<'a, H: Render, T: Render, C: Render>(
 /// The page for a failed request, in the layout (`App::error_page`), for who is asking: the staff
 /// member's nav and theme, and none for someone not signed in or when the session could not be
 /// read. Under `corten dev` it shows the error; Corten sends it with `X-Robots-Tag: noindex`.
-pub async fn error_page(failure: Failure, req: Req, viewer: Option<Caller<Viewer>>) -> HtmlResult {
+pub async fn error_page(
+    failure: Failure,
+    req: Req,
+    viewer: Option<Caller<Viewer>>,
+    headers: corten::http::HeaderMap,
+) -> HtmlResult {
     let p: Pilot = req.t();
     let site: SiteMsg = req.t();
     // Each case is named, so a case Corten adds stops this compiling.
@@ -269,17 +285,19 @@ pub async fn error_page(failure: Failure, req: Req, viewer: Option<Caller<Viewer
     };
     let detail = failure.detail().map(str::to_owned);
     let viewer = viewer.map(|Caller(viewer)| viewer);
-    req.page(html! {
-        <Layout req={&req} viewer={viewer.as_ref()} title={title} head="">
-            <h1>{title}</h1>
-            <p>{text}</p>
-            if matches!(failure, Failure::NotFound) {
-                <p><a href={crate::site::files::Home}>{site.root_go_to_admin_home()}</a></p>
-            }
-            if let Some(detail) = &detail {
-                <pre>{detail}</pre>
-            }
-        </Layout>
+    platform::session::Appearance::error_page(&headers, || {
+        req.page(html! {
+            <Layout req={&req} viewer={viewer.as_ref()} title={title} head="">
+                <h1>{title}</h1>
+                <p>{text}</p>
+                if matches!(failure, Failure::NotFound) {
+                    <p><a href={crate::site::files::Home}>{site.root_go_to_admin_home()}</a></p>
+                }
+                if let Some(detail) = &detail {
+                    <pre>{detail}</pre>
+                }
+            </Layout>
+        })
     })
 }
 

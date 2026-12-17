@@ -320,7 +320,7 @@ function candidateFromGroup(group: readonly MatchableObservation[], addedAt: str
   };
 
   return {
-    candidateId: candidateIdFor(representative.identityFingerprint),
+    candidateId: catalogMergeCandidateIdForFingerprint(representative.identityFingerprint),
     snapshot,
   };
 }
@@ -694,7 +694,8 @@ function fingerprintIdentity(identity: CatalogMergeCandidateIdentity): string {
   })}`;
 }
 
-function candidateIdFor(identityFingerprint: string): string {
+/** The stream ID a matcher-generated candidate takes for its identity fingerprint. */
+export function catalogMergeCandidateIdForFingerprint(identityFingerprint: string): string {
   return `cand_${identityFingerprint.replace(/^sha256:/, "").slice(0, 24)}`;
 }
 

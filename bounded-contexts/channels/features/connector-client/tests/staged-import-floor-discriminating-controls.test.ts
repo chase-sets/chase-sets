@@ -8,7 +8,16 @@ import * as validation from "../../outbound-sync/domain/validation";
 import * as records from "../domain/extension-records";
 import * as codec from "../domain/operation-codec";
 import { evaluate } from "./coordinator-mutation-support";
-import { floorFixture } from "./staged-import-floor-test-support";
+import { floorFixture, hop } from "./staged-import-floor-test-support";
+
+const provider =
+  (
+    request: (req: Request) => Promise<Response>,
+  ): Parameters<typeof dispatch.prepareStagedImportDispatch>[0]["provider"] =>
+  async (_signal, prepare, send) => {
+    await prepare();
+    return send(request);
+  };
 
 function mutant(before: string, after: string): typeof dispatch.prepareStagedImportDispatch {
   const source = readFileSync(new URL("../domain/staged-import-dispatch.ts", import.meta.url), "utf8");
@@ -42,6 +51,7 @@ describe("staged-import single-bypass controls (synthetic, no provider authority
       dispatchDeadlineMs: 600000,
       epoch: "synthetic-epoch",
       platformOrigin: f.ports.platformOrigin,
+      providerOrigin: "http://127.0.0.1:9",
       accessToken: "SYNTHETIC",
       monotonic: f.ports.clock.monotonic,
       wait: f.ports.wait,
@@ -51,13 +61,14 @@ describe("staged-import single-bypass controls (synthetic, no provider authority
         current = { ...current, reservations: [{ ...unit.reservation, stagedImport: timing }] };
       },
       request: f.request,
+      provider: provider(f.request),
     });
-    for (const index of [0, 1, 2])
-      await guard.send(
-        `synthetic-hop-${index}`,
-        new Request("https://synthetic-provider.invalid/hop", { redirect: "error" }),
-        new AbortController().signal,
-      );
+    for (const index of [0, 1, 2]) {
+      // The run binds before the first planned mutation.
+      if (index === 1)
+        await guard.bind({ batchDigest: "d".repeat(64), csvHeader: [], members: [] }, new AbortController().signal);
+      await guard.send(`synthetic-hop-${index}`, hop(), new AbortController().signal);
+    }
     expect(f.starts).toEqual(bypass ? [0, 1000, 2000] : [60000, 120000, 180000]);
   });
   it.each([
@@ -97,6 +108,7 @@ describe("staged-import single-bypass controls (synthetic, no provider authority
         : "synthetic-new-epoch",
       freshBasis,
       platformOrigin: f.ports.platformOrigin,
+      providerOrigin: "http://127.0.0.1:9",
       accessToken: "SYNTHETIC",
       monotonic: f.ports.clock.monotonic,
       wait: f.ports.wait,
@@ -111,12 +123,9 @@ describe("staged-import single-bypass controls (synthetic, no provider authority
         };
       },
       request: f.request,
+      provider: provider(f.request),
     });
-    await guard.send(
-      "synthetic-hop-0",
-      new Request("https://synthetic-provider.invalid/hop", { redirect: "error" }),
-      new AbortController().signal,
-    );
+    await guard.send("synthetic-hop-0", hop(), new AbortController().signal);
     expect(f.starts).toEqual(bypass ? [60000, 120000] : [60000, 121000]);
   });
   it.each([false, true])(
@@ -140,6 +149,7 @@ describe("staged-import single-bypass controls (synthetic, no provider authority
           dispatchDeadlineMs: 600000,
           epoch: "synthetic-epoch",
           platformOrigin: f.ports.platformOrigin,
+          providerOrigin: "http://127.0.0.1:9",
           accessToken: "SYNTHETIC",
           monotonic: f.ports.clock.monotonic,
           wait: f.ports.wait,
@@ -148,6 +158,7 @@ describe("staged-import single-bypass controls (synthetic, no provider authority
           save: async (timing) => {
             current = { ...current, reservations: [{ ...unit.reservation, stagedImport: timing }] };
           },
+          provider: provider(f.request),
           request: async (req) => {
             const response = await f.request(req);
             if (!req.url.includes("dispatch-policy")) return response;
@@ -155,11 +166,7 @@ describe("staged-import single-bypass controls (synthetic, no provider authority
             return Response.json({ ...value, requestNonce: "0".repeat(32) });
           },
         });
-        await guard.send(
-          "synthetic-hop-0",
-          new Request("https://synthetic-provider.invalid/hop", { redirect: "error" }),
-          new AbortController().signal,
-        );
+        await guard.send("synthetic-hop-0", hop(), new AbortController().signal);
       } catch (failure) {
         error = failure;
       }

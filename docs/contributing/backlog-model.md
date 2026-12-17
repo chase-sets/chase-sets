@@ -120,11 +120,8 @@ marker:
 
 The steering marker has exactly `version`, `source` and `until` keys. Version is
 `1`; `source` is the GitHub issue-comment URL holding Todd's ruling; and `until`
-is non-empty prose of at most 500 characters. A marked open committed outcome
-is ranked ahead of every unmarked outcome in its lane class. The `steering`
-section of `next-work/v1` lists those marked executable outcomes; a marker on a
-candidate, unmarked or otherwise non-executable open milestone is the
-`STEERING_ON_NON_EXECUTABLE` defect. Malformed metadata fails closed.
+is non-empty prose of at most 500 characters. The retired controller used
+this marker to prioritize a committed outcome. It no longer ranks issues.
 
 Terminal gate references remain in the description's `Exit gates:` clause,
 ending at `Canonical sequencing:`. List current terminal evidence issues there;
@@ -165,12 +162,10 @@ An issue lives in the repository its change merges into.
 
 ### Agents own placement and priority
 
-Todd's steering is an override, not a required approval queue. Planning and the
-controller select outcomes, assign issues, split independently usable outcomes,
-re-sequence work, and promote or defer ordinary candidate work themselves.
-Record a compact reason for a material change on the program roadmap, naming
-the affected outcome and issues. Never ask Todd which milestone a routine
-issue belongs in or require him to maintain ranks.
+This section describes how the retired controller placed and ranked work.
+For current work, follow [Direct delivery](../../AGENTS.md#direct-delivery).
+Todd sets product priorities and scope; agents decide how to sequence the
+work within them. Historical rankings do not override current decisions.
 
 Apply this placement test at intake:
 
@@ -192,27 +187,11 @@ not an invented score. The experimental impact rubric is not dispatch authority.
 Favor finishing the current usable outcome over starting adjacent improvements.
 Do not starve product work with general delivery-tooling improvements.
 
-Record explicit Todd steering in the roadmap with its scope and stated end
-condition, and put the ruling's comment URL in the outcome's steering marker.
-If no end condition is stated, preserve it until the requested outcome is
-achieved or Todd supersedes it. A clause that puts an outcome first, or requires
-it immediately after or ahead of a marked outcome, or says to prioritize it, is
-dispositioned `mark`;
-one that only orders unmarked outcomes is `order` and uses a unique outcome
-`order` without a marker. Never mark an `order` clause: a marker lifts the
-outcome above every unmarked outcome. Every marker's `source` is the comment
-holding Todd's ruling; a clause recorded only in a milestone description cites
-the #4129 placement comment that records it. Once its condition is met, it is
-`ended` only after the host files the priority question as a comment on
-#4388 under the milestone-orchestrator section 11 rule and Todd answers it.
-Remove the marker only after that answer and record the removal on #4129. Agents
-translate active steering into outcome order and issue Dispatch rank; they do
-not ask Todd to edit either.
-The milestone description must be a string; other shapes fail closed with
-`STEERING_DESCRIPTION_INVALID`, and an `until` value must not contain the HTML comment closing delimiter.
-A later calculated score or routine review cannot silently reverse steering.
-Only genuinely new product, legal, provider-authority, or similarly consequential
-choices outside accepted scope use the existing decision route.
+Honor Todd's explicit priorities, scope, holds and end conditions. If no end
+condition was stated, preserve the decision until the outcome is achieved or
+Todd supersedes it. Record material changes with the affected work. The
+retired controller's ranking, escalation and capacity rules below explain
+historical records; they do not set today's staffing or approval process.
 
 Todd owns product prioritization
 ([#4388 ruling](https://github.com/chase-sets/chase-sets/issues/4388#issuecomment-5838628573)).
@@ -220,18 +199,10 @@ Todd decides which product outcome or pilot is the current priority, and whether
 accepted product scope is added or dropped. Agents propose such a change as one
 short question and keep delivering on the current priority meanwhile. Every other
 planning and delivery decision stays with agents. That includes ordering inside
-the priority, and ops, tooling and test-infrastructure placement. Whenever ready,
-runnable `kind:product` work exists, at least two delivery lanes run on it. If
-fewer than two product issues are ready, planning lanes that make product issues
-ready take precedence over new infrastructure probes ([product capacity floor](https://github.com/chase-sets/chase-sets/issues/4388#issuecomment-5838576100)).
-Controller, platform and test-infrastructure work use the remaining capacity.
+the priority, and ops, tooling and test-infrastructure placement.
+
+Do not interrupt running work to start another task.
 Heavy-slot admission order is unchanged; nothing preempts a live heavy owner.
-When the current priority outcome has fewer ready product issues than the
-floor (for example because it is a serial chain), the remaining product lanes take ready
-`kind:product` issues from the next committed outcomes in marker order
-([#4388 ruling](https://github.com/chase-sets/chase-sets/issues/4388#issuecomment-5845981597)). That backfill is not a priority change and needs no
-question. The current priority keeps first claim on each lane that frees, and
-backfill never preempts a running lane.
 
 A new issue changes an active commitment only when it is required for its
 acceptance or directly covered by steering. Record the gate it serves and the
@@ -299,9 +270,9 @@ prompted it ships? If no, it belongs in the epic body.
 
 ## Refined vs. backlog
 
-**Refined ≡ classified.** `scripts/backlog-classify.mjs` is the executable
-definition used by the roadmap and delivery-board status jobs. An issue is
-classified only when all of these hold:
+**Refined ≡ classified.** The offline draft checker and manual board sync
+use `classified` in `scripts/backlog-classify.mjs`. An issue is classified
+only when all of these hold:
 
 - state is open;
 - native issue type is not `Epic`;
@@ -311,8 +282,8 @@ classified only when all of these hold:
 - it has at least one label from each of `priority:*`, `area:*`, and `kind:*`.
 
 Unknown or malformed inputs fail closed. `status:tracking-only` issues are
-continuity records, not backlog; generated status reports them separately and
-the board sync projects them to the non-executable `Tracking` status.
+continuity records, not backlog. The board sync projects them to the
+non-executable `Tracking` status.
 
 - **Refined / classified** — passes the current classification gate.
 - **Backlog** — captured but not classified. Normal for far-horizon work.
@@ -396,20 +367,6 @@ Todd's explicit deferral; Epics stay unmilestoned and write-once, and
 superseding an Epic takes a superseding comment, plus closure when it is
 `full`.
 
-### Controller consumer
-
-The reviewed installed milestone-orchestrator is an out-of-band consumer of the
-same shared outcome policy. Ship its contract update with a consumer-compatible
-repository release; activate candidate/reordered metadata only after those
-consumers are available. Record the exact release and live migration on the
-program roadmap. Existing active lane ownership survives a portfolio update.
-
-Readiness receipts bind the milestone's node identity, number, title, description,
-and state as well as the issue revision. A receipt consumer supplies those live
-milestone values in `currentRevision.milestone`; a metadata-only change makes the
-receipt stale. Regenerate older receipts that lack the milestone authority fields
-before dispatch. Editing a milestone does not reliably change an issue revision.
-
 ## Rollup and progress
 
 Two numbers per wave, both generated:
@@ -457,48 +414,6 @@ Completion forecasting is owned by #7465.
 
 `dispatch:flush-window` requires a drained merge queue with no sibling pull
 request against the file being split.
-
-## Selection (the orchestrator contract)
-
-`scripts/next-work.mjs` is the computed Selection. It reads live GitHub facts
-in one paced, read-only pass and reports the ranked runnable frontier as
-`next-work/v1` (text, or JSON with `--json <path>`). Every open issue is either ranked once or counted
-once under its first exclusion reason (`EPIC`, `TRACKING_ONLY`, `PLATFORM_HELD`, `NO_MILESTONE`,
-`NOT_COMMITTED_OUTCOME`, `EXCLUDED_MILESTONE`, `BLOCKED`). Each ranked issue
-carries one action (`operator-wait`, `replan`, `planning-repair`, `decide`,
-`pr-open` or `implement`) and belongs to one **lane class**: `product` is
-`kind:product`; `ops` is `kind:ops` or a title starting `[controller]`; `other`
-is everything else. `--exclude-milestone` takes the platform-owned milestones.
-`--check` exits 1 when the report has defects, such as an `OUTCOME_ORDER_TIE`;
-incomplete facts exit 2 and write no file.
-
-1. Exclude Epics, tracking-only records, platform-held or platform-return issues
-   (`PLATFORM_HELD`), candidates, Deferred / Incubation and
-   Operations. Preserve existing ownership for active lanes.
-2. Apply current Todd steering from each milestone's steering marker, then take
-   the computed Selection: each lane class is ranked by marked outcomes first,
-   then outcome order and milestone number, Dispatch rank
-   (missing last), priority p0 to p3 (missing last), dependency unlock count
-   (descending) and issue number. An evidenced p0 emergency may run ahead of
-   its rank only with a recorded `p0-emergency` reason (#9946). The per-track
-   committed pull window from `scripts/dispatch-window.mjs` uses the same
-   milestone policy; never derive title order again.
-3. Within an outcome, Dispatch rank, then priority and native dependency
-   topology order the work. Agents update ranks; Todd never has to supply them.
-4. Open native blockers make a slice unrunnable. Entry and terminal evidence
-   gates cannot run before the state they observe exists. External operator
-   windows are queued outside implementation lanes.
-5. Be work-conserving across safe committed outcomes and eligible tracks. A
-   necessary enabling slice can run ahead with its blocker relationship named.
-   Candidate scope becomes eligible only after the agent explicitly promotes a
-   finite outcome with its gate and placement recorded.
-6. Spread concurrent lanes across disjoint footprints. Serialize conflicting
-   page, schema, contract, event, localization and deployment changes. Use the
-   shared deploy lane without idling independent implementation.
-7. Finish and close a committed outcome when all admitted required work and
-   terminal evidence are accepted. Reconcile tracking predecessors and give
-   optional remainder an explicit destination; never silently drop acceptance
-   or close a milestone merely because its forecast or percentage looks done.
 
 ## Replanning
 

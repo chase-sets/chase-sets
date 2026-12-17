@@ -60,6 +60,8 @@ export const channelFulfillmentEnglishTranslations = {
   "fulfillment.features.channelFulfillment.postage.noteSize":
     "Order {order} ships as a parcel because it is too large or heavy for a letter.",
   "fulfillment.features.channelFulfillment.postage.noteParcel": "Order {order} ships as a parcel.",
+  "fulfillment.features.channelFulfillment.postage.noteWeighed":
+    "Order {order} weighs more than 3.5 oz, so it ships as a parcel.",
   "fulfillment.features.channelFulfillment.postage.noteSignature": "Order {order} needs a signature on delivery.",
   "fulfillment.features.channelFulfillment.postage.checking":
     "We're confirming whether order {order}'s label was bought. You have not been charged twice.",
@@ -76,7 +78,8 @@ export const channelFulfillmentEnglishTranslations = {
     "The rate for order {order} changed, so its label was not bought.",
   "fulfillment.features.channelFulfillment.postage.rateChangedAction": "Review the new total.",
   "fulfillment.features.channelFulfillment.postage.fundingInsufficient": "Your wallet did not cover order {order}.",
-  "fulfillment.features.channelFulfillment.postage.fundingInsufficientAction": "Add funds, then review again.",
+  "fulfillment.features.channelFulfillment.postage.fundingInsufficientAction":
+    "Review it again when your wallet covers it.",
   "fulfillment.features.channelFulfillment.postage.fundingFailed":
     "Wallet funding was not available for order {order}, so its label was not bought.",
   "fulfillment.features.channelFulfillment.postage.fundingFailedAction": "Review again in a moment.",
@@ -91,8 +94,18 @@ export const channelFulfillmentEnglishTranslations = {
   "fulfillment.features.channelFulfillment.postage.unavailable":
     "Order {order} is no longer ready to ship, so its label was not bought.",
   "fulfillment.features.channelFulfillment.postage.unavailableAction": "Refresh the ready orders.",
+  "fulfillment.features.channelFulfillment.postage.changed":
+    "Order {order} changed after you reviewed it, so its label was not bought.",
+  "fulfillment.features.channelFulfillment.postage.changedAction": "Review again to buy it.",
+  "fulfillment.features.channelFulfillment.postage.withOrders": "{order} (with {others})",
   "fulfillment.features.channelFulfillment.postage.covers": "Your wallet covered {bought} of {total} labels.",
-  "fulfillment.features.channelFulfillment.postage.coversAction": "Add funds, then review the rest.",
+  "fulfillment.features.channelFulfillment.postage.coversAction": "Review the rest when your wallet covers them.",
+  "fulfillment.features.channelFulfillment.postage.sheetUnavailable":
+    "We couldn't put these labels into one file right now. Nothing was bought again.",
+  "fulfillment.features.channelFulfillment.postage.sheetUnavailableAction":
+    "Try again in a moment, or open each label from the list.",
+  "fulfillment.features.channelFulfillment.postage.sheetEmpty": "This batch has no bought labels of that size.",
+  "fulfillment.features.channelFulfillment.postage.sheetEmptyAction": "Go back to the batch to see its labels.",
   "fulfillment.features.channelFulfillment.postage.ratesChangedOne":
     "The rate changed for 1 package, so it was not bought.",
   "fulfillment.features.channelFulfillment.postage.ratesChangedMany":

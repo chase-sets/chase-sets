@@ -129,7 +129,7 @@ export const contextManifest = {
     "shell-support",
     "test-support",
   ],
-  publicExports: [".", "./client", "./context", "./routes/*", "./server", "./test-support", "./web"],
+  publicExports: [".", "./client", "./context", "./server", "./test-support", "./web"],
   allowedContextDependencies: [],
   seedRequirements: [],
   hostPorts: [
@@ -300,19 +300,7 @@ export const contextManifest = {
       classification: "support",
       purpose:
         "Provide reusable request parsing and context-local API client assets shared by catalog-owned features and composition seams.",
-      expectedConsumers: [
-        "blueprints",
-        "catalog-items",
-        "categories",
-        "components",
-        "dimensions",
-        "display-templates",
-        "fields",
-        "provider-scope-mapping",
-        "reference-data",
-        "scope-sync-batches",
-        "source-observations",
-      ],
+      expectedConsumers: ["dimensions", "product-contents", "scope-sync-batches"],
       crossCuttingRuntimeComposition: true,
     },
     "runtime-support": {
@@ -480,10 +468,7 @@ export const contextManifest = {
       proof: {
         authoritativeResponse:
           "The issue-owned routes respond from the command handler's evolved aggregate state, the bulk lifecycle preview result, or the authoring job enqueue result. Tests prove stale projection detail reads are not consulted after a command snapshot and that lifecycle and bulk preview/confirm responses carry the committed or durable snapshot needed for the operator UI.",
-        tests: [
-          "bounded-contexts/catalog/tests/catalog-admin-model-mutation-consistency.test.ts",
-          "bounded-contexts/catalog/tests/catalog-admin-post-write-default-safe-contract.test.ts",
-        ],
+        tests: ["bounded-contexts/catalog/tests/catalog-admin-model-mutation-consistency.test.ts"],
       },
     },
     ...catalogItems.mutationConsistencyInventory,
@@ -492,8 +477,6 @@ export const contextManifest = {
     ...aliasEquivalence.mutationConsistencyInventory,
     ...attentionQueue.mutationConsistencyInventory,
     ...providerScopeMapping.mutationConsistencyInventory,
-    sourceObservations.scopeDetailMutationConsistency,
-    sourceObservations.scopeLandingMutationConsistency,
   ],
   apiRuntimeProfiles: ["landing", "proof", "public"],
   workerRuntimeProfiles: ["landing", "proof", "public"],

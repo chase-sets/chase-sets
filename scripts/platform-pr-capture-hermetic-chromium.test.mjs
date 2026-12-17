@@ -11,15 +11,16 @@ const workflow = parse(readFileSync(resolve(".github/workflows/platform-pr.yml")
 const job = workflow.jobs["capture-hermetic-chromium"];
 const gate = workflow.jobs["pr-required"].steps.find((step) => step.name === "Verify required jobs");
 const condition =
-  "needs['change-scope'].outputs.e2e_tests_required == 'true' && contains(fromJson(needs['change-scope'].outputs.e2e_suites_json), 'tcgplayer_connector_extension')";
+  "needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.e2e_tests_required == 'true' && contains(fromJson(needs['change-scope'].outputs.e2e_suites_json), 'tcgplayer_connector_extension')";
 const bash =
   process.platform === "win32"
     ? resolve(execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim(), "../../../bin/bash.exe")
     : "bash";
 
-function runGate(required, suites, result) {
+function runGate(required, suites, result, matrixResult = "success") {
   const run = gate.run.replace(/\$\{\{\s*(.*?)\s*\}\}/g, (_, expression) => {
     if (expression === "needs['capture-hermetic-chromium'].result") return result;
+    if (expression === "needs['e2e-tests'].result") return matrixResult;
     if (expression === "needs['change-scope'].outputs.e2e_tests_required") return required;
     if (expression.endsWith(".result")) return "success";
     if (expression.endsWith("_required")) return "true";
@@ -34,6 +35,30 @@ function runGate(required, suites, result) {
 }
 
 describe("Capture Hermetic Chromium hosted proof", () => {
+  it.each(["__tests__/extension-restart-probe-chromium.spec.ts", "e2e/chromium-authority.spec.ts"])(
+    "requires both isolated matrix legs and hermetic capture for %s alone",
+    (spec) => {
+      const scope = classifyChanges({ changedFiles: [`deployables/tcgplayer-connector-extension/${spec}`] });
+      const { e2e_suites_json: suites, e2e_suite_batches_json: batches } = toGithubOutputMap(scope);
+      expect(JSON.parse(suites)).toEqual(["tcgplayer_connector_extension"]);
+      expect(JSON.parse(batches)).toEqual([
+        "tcgplayer_connector_extension_authority",
+        "tcgplayer_connector_extension_restart_probe",
+      ]);
+      for (const mode of ["pull-request", "merge-group"]) {
+        const plan = createCiGatePlan({ mode, provenance: "same-repository", scope });
+        expect(plan.gates.find(({ id }) => id === "e2e-tests")).toMatchObject({
+          selection: "REQUIRED",
+          e2eBatches: JSON.parse(batches),
+        });
+      }
+      expect(job.if).toBe(condition);
+      expect(runGate("true", suites, "success").status).toBe(0);
+      expect(runGate("true", suites, "skipped").output).toContain("Capture Hermetic Chromium was required");
+      expect(runGate("true", suites, "success", "failure").output).toContain("E2E Tests was required");
+    },
+  );
+
   it("selects connector-client changes with the unchanged shared scope and gate plan", () => {
     const scope = classifyChanges({
       changedFiles: [

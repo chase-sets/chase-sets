@@ -276,7 +276,6 @@
         "channels.connection.paused": "<function>",
         "channels.connection.resumed": "<function>",
         "channels.connection.disconnected": "<function>",
-        "channels.ebay-listing-check.finished": "<function>",
         "channels.ebay-listing-scan.completed": "<function>",
         "channels.channel-publication-configuration.settings-replaced": "<function>",
         "channels.channel-publication-configuration.mapping-candidate-recorded": "<function>",
@@ -305,7 +304,6 @@
         "channels.channel-listing-reconciliation.run-enqueued",
         "channels.channel-listing-reconciliation.chunk-drained",
         "channels.channel-listing-reconciliation.run-settled",
-        "channels.ebay-listing-check.finished",
         "channels.ebay-listing-scan.completed"
       ],
       "streamPrefixes": "<undefined>",
@@ -558,6 +556,8 @@
       "checkpointKey": "tcgplayer-csv-projection:channels:v1",
       "handlers": {
         "channels.tcgplayer-sync-run.composed": "<function>",
+        "channels.tcgplayer-sync-run.connector-bound": "<function>",
+        "channels.tcgplayer-sync-run.move-admitted": "<function>",
         "channels.tcgplayer-sync-run.transitioned": "<function>"
       },
       "inlineApply": false,
@@ -566,9 +566,35 @@
       "projectionCascadeChunkSize": "<undefined>",
       "projectionTransactionTimeoutMs": "<undefined>",
       "projectionStatementTimeoutMs": "<undefined>",
-      "eventTypes": ["channels.tcgplayer-sync-run.composed", "channels.tcgplayer-sync-run.transitioned"],
+      "eventTypes": [
+        "channels.tcgplayer-sync-run.composed",
+        "channels.tcgplayer-sync-run.connector-bound",
+        "channels.tcgplayer-sync-run.move-admitted",
+        "channels.tcgplayer-sync-run.transitioned"
+      ],
       "streamPrefixes": ["channels.tcgplayer-sync-run-"],
       "order": 50
+    },
+    {
+      "subscriptionName": "channels.channel-seller-market-evidence-erasure",
+      "handlerKind": "reaction",
+      "projectionName": "channel-seller-market-evidence-erasure",
+      "sourceContextName": "identity",
+      "targetContextName": "channels",
+      "subscriptionVersion": 1,
+      "checkpointKey": "channel-seller-market-evidence-erasure:identity:v1",
+      "handlers": {
+        "identity.account.closed": "<function>"
+      },
+      "inlineApply": false,
+      "errorPolicy": "strict-per-stream",
+      "checkpointBatchSize": 1,
+      "projectionCascadeChunkSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "eventTypes": ["identity.account.closed"],
+      "streamPrefixes": "<undefined>",
+      "order": 66
     }
   ],
   "subscriptions": [
@@ -732,7 +758,6 @@
       "subscriptionVersion": 1,
       "handlers": {
         "channels.connection.connected": "<function>",
-        "channels.ebay-listing-check.finished": "<function>",
         "channels.ebay-listing-scan.completed": "<function>",
         "channels.connection.activated": "<function>",
         "channels.connection.paused": "<function>",
@@ -759,7 +784,6 @@
         "channels.channel-listing-reconciliation.run-enqueued",
         "channels.channel-listing-reconciliation.chunk-drained",
         "channels.channel-listing-reconciliation.run-settled",
-        "channels.ebay-listing-check.finished",
         "channels.ebay-listing-scan.completed"
       ],
       "streamPrefixes": "<undefined>",
@@ -932,6 +956,8 @@
       "subscriptionVersion": 1,
       "handlers": {
         "channels.tcgplayer-sync-run.composed": "<function>",
+        "channels.tcgplayer-sync-run.connector-bound": "<function>",
+        "channels.tcgplayer-sync-run.move-admitted": "<function>",
         "channels.tcgplayer-sync-run.transitioned": "<function>"
       },
       "eventTypes": "<undefined>",
@@ -944,6 +970,21 @@
       "projectionTransactionBudgetEscalationMs": "<undefined>",
       "projectionCascadeChunkSize": "<undefined>",
       "order": 50
+    },
+    {
+      "subscriptionName": "channels.channel-seller-market-evidence-erasure",
+      "handlerKind": "reaction",
+      "sourceContextName": "identity",
+      "projectionName": "channel-seller-market-evidence-erasure",
+      "reactionName": "channel-seller-market-evidence-erasure",
+      "subscriptionVersion": 1,
+      "handlers": {
+        "identity.account.closed": "<function>"
+      },
+      "eventTypes": ["identity.account.closed"],
+      "streamPrefixes": "<undefined>",
+      "errorPolicy": "<undefined>",
+      "order": 66
     }
   ]
 }

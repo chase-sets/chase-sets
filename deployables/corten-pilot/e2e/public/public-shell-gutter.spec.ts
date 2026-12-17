@@ -12,7 +12,7 @@ import { expect, test, type Locator } from "@playwright/test";
 // target must be present and visible, never conditionally skipped.
 
 // The Corten public app wraps each page in one block that carries the page gutter; its first
-// child is a full-bleed hero (the landing page below lg) or a 48rem text measure (the compare
+// child is a collector spread (the landing page) or a 48rem text measure (the compare
 // header), so on it the gutter is measured on that wrapper. Its hero is a section with
 // `data-section="hero"` holding the image and one shown h1.
 const onCortenPublic = process.env.CHASE_SETS_BROWSER_E2E_SYSTEM === "corten-public";
@@ -20,7 +20,7 @@ const firstSectionSelector = onCortenPublic
   ? "main#main-content > :first-child"
   : "main#main-content > :first-child > :first-child";
 const heroImageSelector = onCortenPublic
-  ? 'main section[data-section="hero"] > img'
+  ? 'main section[data-section="hero"] [data-collection-art]'
   : '[data-public-presence-section="hero"] > section > img';
 const heroHeadingSelector = onCortenPublic
   ? 'main section[data-section="hero"] h1:visible'
@@ -132,6 +132,38 @@ for (const viewport of heroViewports) {
     const image = await requireEdges(heroImage, "hero image");
     const heading = await requireEdges(page.locator(heroHeadingSelector), "hero h1");
     const clientWidth = await page.evaluate(() => document.documentElement.clientWidth);
+
+    if (onCortenPublic) {
+      if (await heroImage.locator("[data-checklist]").count()) {
+        await expect(heroImage.getByRole("radio")).toHaveCount(3);
+        await expect(heroImage.getByText("Scarlet & Violet—151")).toBeVisible();
+        await expect(heroImage.locator("img")).toHaveCount(3);
+        const front = heroImage.locator("img:visible");
+        await expect(front).toHaveAttribute("src", /^\/assets\/[^/]+\/home\/bulbasaur-166\.webp$/);
+        await expect(front).toHaveCSS("object-fit", "contain");
+        await front.evaluate((img: HTMLImageElement) => img.decode());
+      } else {
+        const front = heroImage.locator('[data-catalog-prints] img[fetchpriority="high"]');
+        await expect(front).toBeVisible();
+        await front.evaluate((img: HTMLImageElement) => img.decode());
+      }
+      const radius = await heroImage.evaluate((el) => Number.parseFloat(getComputedStyle(el).borderTopLeftRadius));
+      expect(radius, "the collection clips its artwork at rounded corners").toBeGreaterThan(0);
+      expect(Math.abs(heading.left - promo.left)).toBeLessThanOrEqual(edgeToleranceCssPx);
+      expect(Math.abs(image.right - nav.right)).toBeLessThanOrEqual(edgeToleranceCssPx);
+      if (viewport.width < 768) {
+        expect(Math.abs(image.left - nav.left)).toBeLessThanOrEqual(edgeToleranceCssPx);
+        expect((await heroImage.boundingBox())!.y).toBeGreaterThan(
+          (await page.locator(heroHeadingSelector).boundingBox())!.y,
+        );
+      } else {
+        expect(image.left).toBeGreaterThan(heading.right);
+        expect(image.right - image.left).toBeGreaterThan((nav.right - nav.left) * 0.45);
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(clientWidth);
+      await page.screenshot({ path: testInfo.outputPath("landing-hero.png"), fullPage: false });
+      return;
+    }
 
     const expectedImageEdges = viewport.imageEdges === "viewport" ? { left: 0, right: clientWidth } : nav;
     expect(

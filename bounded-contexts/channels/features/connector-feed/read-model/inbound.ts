@@ -58,26 +58,27 @@ export async function readAdmittedConnectorInboundEvents(
 function lockKey(connectionId: string, inboundKind: ConnectorInboundKind) {
   return JSON.stringify(["channels.connector-inbound", connectionId, inboundKind]);
 }
+/** Returns the event's provider id when this call newly admitted it, or null for a replay. */
 export async function admitConnectorInbound(
   db: PgQueryable,
   connectionId: string,
   input: ConnectorInbound,
   receivedAt: string,
-): Promise<void> {
+): Promise<string | null> {
   // Sequence allocation happens only behind this transaction lock. A horizon cannot overtake a late commit.
   await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [lockKey(connectionId, input.inboundKind)]);
   const providerEventId = JSON.stringify([connectionId, input.inboundKind, input.externalReference]);
-  async function assertExactCanaryReplay() {
-    if (!input.canaryReservationId) return;
+  async function assertExactCanaryReplay(): Promise<null> {
+    if (!input.canaryReservationId) return null;
     const exact = await db.query(
       `SELECT 1 FROM channel_connector_inbound_payloads WHERE provider_event_id=$1 AND payload=$2::jsonb`,
       [providerEventId, JSON.stringify(input.payload)],
     );
     if (!exact.rows.length) throw new ConnectorPairingError("authorization-refused");
+    return null;
   }
   if (await hasProcessedProviderWebhookEvent(db, { tableName: "channel_connector_inbound_events", providerEventId })) {
-    await assertExactCanaryReplay();
-    return;
+    return assertExactCanaryReplay();
   }
   const inserted = await recordProviderWebhookEvent(db, {
     tableName: "channel_connector_inbound_events",
@@ -93,6 +94,7 @@ export async function admitConnectorInbound(
     (provider_event_id, inbound_kind, received_at, payload) VALUES ($1,$2,$3,$4::jsonb)`,
     [providerEventId, input.inboundKind, receivedAt, JSON.stringify(input.payload)],
   );
+  return providerEventId;
 }
 
 export function createConnectorInboundReader(pool: PgTransactionalPool) {

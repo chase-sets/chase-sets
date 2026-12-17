@@ -34,7 +34,7 @@ const barcode = z
 const sku = z.strictObject({ sku: identifier, condition: label, variant: label, language: label });
 const product = z.strictObject({
   productTypeName: label,
-  rarityName: label,
+  rarityName: label.optional(),
   sealed: z.literal(true),
   productName: label,
   setId: identifier,
@@ -95,6 +95,9 @@ const post = z
     );
   });
 
+// Exported so the browser can describe a refused product by schema path and so tests can bind
+// the shape path allowlist to this schema.
+export { post as tcgplayerSealedProductObservationPostSchema };
 export type TcgplayerSealedProductDetail = z.infer<typeof product>;
 export type TcgplayerSealedProductObservationPost = z.infer<typeof post>;
 

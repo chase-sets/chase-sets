@@ -2,6 +2,7 @@ import type { JsonValue } from "@chase-sets/primitives/json";
 import { catalogSeedIds } from "@chase-sets/catalog-seed";
 import {
   YGOPRODECK_PRODUCTION_PROFILE_VERSION,
+  YGOPRODECK_YUGIOH_CARD_PRINT_PROFILE_VERSION,
   YGOPRODECK_YUGIOH_SET_REFERENCE_DATA_UNIT_KEY,
   YGOPRODECK_YUGIOH_SINGLE_CARD_REFERENCE_DATA_UNIT_KEY,
 } from "./adapter";
@@ -189,7 +190,7 @@ export const ygoprodeckYugiohCardReferenceSourceObservationMappingContract = {
   providerKey: "ygoprodeck",
   profileKey: "yugioh-card-print-reference-data",
   displayName: "YGOPRODeck Yu-Gi-Oh Card Print Reference Data",
-  profileVersion: YGOPRODECK_PRODUCTION_PROFILE_VERSION,
+  profileVersion: YGOPRODECK_YUGIOH_CARD_PRINT_PROFILE_VERSION,
   ingestionUnitIdentity: {
     unitKey: YGOPRODECK_YUGIOH_SINGLE_CARD_REFERENCE_DATA_UNIT_KEY,
     providerKey: "ygoprodeck",
@@ -242,7 +243,13 @@ export const ygoprodeckYugiohCardReferenceProviderProfile = {
   providerKey: "ygoprodeck",
   displayName: "YGOPRODeck",
   status: "active",
-  capabilities: ["provider-option-query", "source-observation-import", "external-reference-extraction"],
+  // YGOPRODeck authors Yu-Gi-Oh! singles; YGOJSON authors sealed products.
+  capabilities: [
+    "provider-option-query",
+    "source-observation-import",
+    "catalog-item-promotion",
+    "external-reference-extraction",
+  ],
   supportedScopes: ["set-name", "product/card"],
   languageOptions: ["en"],
   optionQueries: ygoprodeckOptionQueries,
@@ -290,7 +297,7 @@ export const ygoprodeckYugiohCardReferenceProviderProfile = {
     blueprintKey: "yugioh-card-print",
     categoryKey: "yugioh-card-prints",
     fieldKeys: {
-      cardNumber: "set-code",
+      cardNumber: "card-number",
       cardName: "card-name",
       set: "set",
       expansion: "set",
@@ -478,6 +485,11 @@ function ygoprodeckCardNormalizedObservation(): YgoprodeckNormalizedObservation 
         "hash-material",
         "merge-identity",
       ]),
+      // A Yu-Gi-Oh! print code (for example GLAS-EN001) is the printed card number within its set.
+      cardNumber: ygoprodeckPathExpression("selectedPrint.set_code", "catalog-truth", [
+        "normalized-observation",
+        "merge-identity",
+      ]),
       rarity: ygoprodeckOptionalPathExpression("selectedPrint.set_rarity", "catalog-truth", [
         "normalized-observation",
         "hash-material",
@@ -502,6 +514,10 @@ function ygoprodeckCardNormalizedObservation(): YgoprodeckNormalizedObservation 
           printedProductName: ygoprodeckPathExpression("card.name", "catalog-merge-evidence", ["merge-identity"]),
           setName: ygoprodeckPathExpression("selectedPrint.set_name", "catalog-merge-evidence", ["merge-identity"]),
           setCode: ygoprodeckPathExpression("selectedPrint.set_code", "catalog-merge-evidence", ["merge-identity"]),
+          // Without a collector number every card in a set shares one merge identity and one candidate.
+          collectorNumber: ygoprodeckPathExpression("selectedPrint.set_code", "catalog-merge-evidence", [
+            "merge-identity",
+          ]),
           languageCode: ygoprodeckConstantExpression("en", "catalog-merge-evidence", ["merge-identity"]),
           productForm: ygoprodeckConstantExpression("yugioh-card-print", "catalog-merge-evidence", ["merge-identity"]),
         },
