@@ -8,6 +8,11 @@ Marketplace and admin applications should compose screens from exported design-s
 
 Use [Component Index](./COMPONENT_INDEX.md) to find the current generated root export surface, source module, documented purpose when one exists, and an example production consumer.
 
+The shared product voice and semantic visual contract is [Ink & Foil Language](./INK_FOIL_LANGUAGE.md).
+Read it before introducing a new surface treatment, marketing claim, image treatment, or
+responsive pattern. The same roles are implemented for Corten in
+`deployables/corten-pilot/platform/src/surface.rs`.
+
 Application code should not introduce:
 
 - raw layout HTML outside the app mount root
