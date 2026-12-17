@@ -6,7 +6,12 @@ import { createStripePaymentProcessorGateway } from "@chase-sets/stripe-payments
 import { createStripeConnectMoneyMovementGateway } from "@chase-sets/stripe-connect";
 import { createEasyPostPostageLabelProvider } from "@chase-sets/easypost-postage";
 import { createFilesystemObjectStorage, createS3ObjectStorage, type ObjectStorage } from "@chase-sets/object-storage";
-import { drainProjectionGroups, getProjectionGroup, syncProjectionGroup } from "@chase-sets/bounded-context-runtime";
+import {
+  drainProjectionGroups,
+  getProjectionGroup,
+  refreshProjectionGroupStatuses,
+  syncProjectionGroup,
+} from "@chase-sets/bounded-context-runtime";
 import {
   discoveryNativeHostRequired,
   isNativeHostProjectionGroup,
@@ -1006,10 +1011,25 @@ export async function awaitNativeHostProjection(
     `await native host ${contextName}.${projectionName}`,
     async (signal) => {
       const group = getProjectionGroup(runtime, contextName, projectionName);
-      while (!(await group.refreshStatus()).caughtUp) {
+      // A group's own refresh reads no runner checkpoints; the shared status refresh reads each
+      // runner's checkpoint against its source head, which the native host advances.
+      const caughtUp = async () =>
+        (await refreshProjectionGroupStatuses({ projectionGroups: [group] }))[0]?.caughtUp === true;
+      while (!(await caughtUp())) {
         signal.throwIfAborted();
-        await new Promise((resolve) => setTimeout(resolve, options.pollIntervalMs ?? NATIVE_HOST_POLL_INTERVAL_MS));
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, options.pollIntervalMs ?? NATIVE_HOST_POLL_INTERVAL_MS);
+          signal.addEventListener(
+            "abort",
+            () => {
+              clearTimeout(timer);
+              resolve();
+            },
+            { once: true },
+          );
+        });
       }
+      signal.throwIfAborted();
     },
     { timeoutMs: options.timeoutMs, awaitCancellation: true },
   );

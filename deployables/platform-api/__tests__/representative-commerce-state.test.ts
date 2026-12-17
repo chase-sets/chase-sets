@@ -36,13 +36,30 @@ describe("representative commerce state refresh guardrails", () => {
     });
   });
 
+  // As a resolved sourced group does, the group's own refresh never reports it caught up; only its
+  // status after the runners' checkpoints are refreshed against their source heads does.
+  function nativeHostGroup(projectionName: string, caughtUpAfterRunnerRefreshes: number) {
+    let runnerRefreshes = 0;
+    const runner = {
+      order: 1,
+      sourceContextName: "catalog",
+      refreshStatus: vi.fn(async () => {
+        runnerRefreshes += 1;
+      }),
+    };
+    const group = {
+      targetContextName: "discovery",
+      projectionName,
+      subscriptionRunners: [runner],
+      refreshStatus: vi.fn(async () => ({ caughtUp: false })),
+      getStatus: vi.fn(() => ({ caughtUp: runnerRefreshes >= caughtUpAfterRunnerRefreshes })),
+      apply: vi.fn(),
+    };
+    return { group, runner };
+  }
+
   it("waits for the native Discovery host to catch a group up without applying it", async () => {
-    const refreshStatus = vi
-      .fn()
-      .mockResolvedValueOnce({ caughtUp: false })
-      .mockResolvedValueOnce({ caughtUp: false })
-      .mockResolvedValueOnce({ caughtUp: true });
-    const group = { targetContextName: "discovery", projectionName: "discovery-search-item-projection", refreshStatus };
+    const { group, runner } = nativeHostGroup("discovery-search-item-projection", 3);
     const runtime = { projectionGroups: [group] } as never;
     const steps: string[] = [];
     const runStep = (async (name: string, run: (signal: AbortSignal) => Promise<unknown>) => {
@@ -58,16 +75,14 @@ describe("representative commerce state refresh guardrails", () => {
       runStep,
     );
 
-    expect(refreshStatus).toHaveBeenCalledTimes(3);
+    expect(runner.refreshStatus).toHaveBeenCalledTimes(3);
+    expect(group.getStatus).toHaveBeenCalledTimes(3);
+    expect(group.apply).not.toHaveBeenCalled();
     expect(steps).toEqual(["await native host discovery.discovery-search-item-projection"]);
   });
 
   it("stops waiting for the native Discovery host when the step is aborted", async () => {
-    const group = {
-      targetContextName: "discovery",
-      projectionName: "discovery-category-projection",
-      refreshStatus: vi.fn().mockResolvedValue({ caughtUp: false }),
-    };
+    const { group } = nativeHostGroup("discovery-category-projection", Number.POSITIVE_INFINITY);
     const controller = new AbortController();
     controller.abort(new Error("step timed out"));
     const runStep = (async (_name: string, run: (signal: AbortSignal) => Promise<unknown>) =>

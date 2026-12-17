@@ -1,6 +1,7 @@
 // Projection groups that a deployed worker applies only on the native Discovery host. Where the
 // host is required, nothing else may apply them: seed drains and operator commands leave them to
-// the host and wait for it instead of running the retired TypeScript handlers.
+// the host and wait for it instead of running the TypeScript handlers, which a deployed worker
+// runs only after a handback.
 export const nativeHostProjectionGroups = Object.freeze([
   Object.freeze({ targetContextName: "discovery", projectionName: "discovery-category-projection" }),
   Object.freeze({ targetContextName: "discovery", projectionName: "discovery-search-item-projection" }),

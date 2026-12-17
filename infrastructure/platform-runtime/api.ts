@@ -615,7 +615,8 @@ async function seedApiHostIfEmptyWithHeldBootstrapLock(
   runWithLease: ProjectionGroupLeaseRunner,
 ): Promise<void> {
   // Where the native Discovery host is required, its groups are the host's alone: no seed sync or
-  // drain applies them through the retired TypeScript handlers, and the host catches up after.
+  // drain applies them through the TypeScript handlers, which run there only on a handback, and the
+  // host catches up after.
   const runtime = discoveryNativeHostRequired(options.environmentName, options.runtimeProfile)
     ? withoutNativeHostProjections(hostRuntime)
     : hostRuntime;

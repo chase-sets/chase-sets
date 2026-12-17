@@ -554,18 +554,21 @@ jobs:
           lists_deadline=$(( $(date +%s) + 540 ))
           # The scenario seed leaves the native Discovery host's groups to the host. Wait, bounded and
           # inside the lists' shared deadline, for its category and search groups to report caught up
-          # before the lists search the seeded items. The gate exits 0 when its budget runs out and nonzero
-          # only when it cannot run; its output is discarded like the lists'. Either way the lists still run.
-          if ! node ./scripts/guest-buy-now-freshness-probe.mjs \
+          # before the lists search the seeded items. The gate checks its budget between polls, so a hard
+          # timeout bounds a hung request. It exits 0 when its budget runs out and nonzero only when it
+          # cannot run; only its convergence fields are printed. Either way the lists still run.
+          native_gate="${RUNNER_TEMP}/native-discovery-convergence.json"
+          if ! timeout --kill-after=5s 130s node ./scripts/guest-buy-now-freshness-probe.mjs \
             --convergence-gate \
             --environment staging \
             --admin-base-url "https://${admin_domain}" \
             --convergence-budget-ms 120000 \
             --convergence-poll-interval-ms 5000 \
             --convergence-projection-names "discovery-category-projection,discovery-search-item-projection" \
-            >/dev/null 2>&1; then
+            --out "$native_gate" >/dev/null 2>&1; then
             echo "The native Discovery convergence wait could not run; running the lists anyway." >&2
           fi
+          echo "Native Discovery host converged: $(jq -r 'if .gate.converged == null then "unknown" else (.gate.converged | tostring) end' "$native_gate" 2>/dev/null || echo unknown), after ms: $(jq -r '.gate.convergedAfterMs // "none"' "$native_gate" 2>/dev/null || echo none)"
           reports_dir="${RUNNER_TEMP}/staging-kept-specs"
           rm -rf "$reports_dir"
           mkdir -p "$reports_dir"

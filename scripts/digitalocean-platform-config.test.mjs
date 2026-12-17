@@ -7089,7 +7089,9 @@ describe("DigitalOcean platform configuration", () => {
     expect(stagingCriticalFlowStep).toContain('timeout --kill-after=10s "${remaining}s"');
     // The native Discovery host applies the seeded category and search events. The lists wait for it,
     // bounded and inside their shared deadline, and still run if the wait cannot.
-    const nativeWait = stagingCriticalFlowStep.indexOf("node ./scripts/guest-buy-now-freshness-probe.mjs");
+    const nativeWait = stagingCriticalFlowStep.indexOf(
+      "timeout --kill-after=5s 130s node ./scripts/guest-buy-now-freshness-probe.mjs",
+    );
     expect(nativeWait).toBeGreaterThan(stagingCriticalFlowStep.indexOf("lists_deadline=$(( $(date +%s) + 540 ))"));
     expect(nativeWait).toBeLessThan(stagingCriticalFlowStep.indexOf("run_kept_specs corten-marketplace "));
     expect(stagingCriticalFlowStep).toContain(
