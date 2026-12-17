@@ -482,7 +482,10 @@ export async function runRepresentativeCommerceState(
       config?.runtimeProfile ?? "public",
     );
     const runtime = scopeRepresentativeProjectionRuntime(hostRuntime, nativeHostRequired);
-    const catalogRecovery = await readCatalogRecoveryState(runtime);
+    const recoveryBudgetConfigured = Boolean(process.env.REPRESENTATIVE_COMMERCE_STATE_CATALOG_RECOVERY_TIMEOUT_MS);
+    const catalogRecovery = recoveryBudgetConfigured
+      ? await readCatalogRecoveryState(runtime)
+      : { required: false, projectionNames: [] as readonly string[] };
     const catalogRecoveryTimeoutMs = catalogRecovery.required
       ? readRepresentativeTimeoutMs(
           "REPRESENTATIVE_COMMERCE_STATE_CATALOG_RECOVERY_TIMEOUT_MS",
