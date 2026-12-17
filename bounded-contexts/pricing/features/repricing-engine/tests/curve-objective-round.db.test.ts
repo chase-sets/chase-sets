@@ -571,6 +571,7 @@ describeDb("curve-objective rounds through live, preview and dry-run pages", () 
         decision: "snapped",
         units: 2,
         firstSoldAt: expect.any(String),
+        currencyCode: "USD",
       },
     });
   });

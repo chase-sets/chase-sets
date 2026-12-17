@@ -16296,8 +16296,27 @@ fn repricing(stand: &Stand, session: &str, method: &Method, uri: &Uri, headers: 
                 faster["trace"]["shippingBenefit"] = json!({"threshold":"5.00","estimatedGain":"0.08","reason":"faster-sale"});
                 let sales = |decision: &str, price: &str, units: u64, threshold: Value| {
                     json!({ "evaluationId": "ev_applied", "appliedAt": "2026-10-28T08:00:00.000Z", "priceAmount": price,
-                            "decision": decision, "units": units, "firstSoldAt": null, "thresholdAmount": threshold })
+                            "decision": decision, "units": units, "firstSoldAt": null, "thresholdAmount": threshold,
+                            "currencyCode": "USD" })
                 };
+                // The current evaluation shows a gain, but the last applied change near the threshold kept or floored.
+                let gain = json!({"threshold":"5.00","estimatedGain":"0.10","reason":"shipping"});
+                let mut kept_before = row("lst_8", "skipped", json!("within-tolerance"), 0);
+                kept_before["trace"]["targetPriceAmount"] = json!("4.99");
+                kept_before["trace"]["shippingBenefit"] = gain.clone();
+                kept_before["shippingThresholdSales"] = sales("kept", "5.25", 0, Value::Null);
+                let mut floor_before = row("lst_9", "skipped", json!("within-tolerance"), 0);
+                floor_before["trace"]["targetPriceAmount"] = json!("4.99");
+                floor_before["trace"]["shippingBenefit"] = gain;
+                floor_before["shippingThresholdSales"] = sales("floor", "5.10", 0, Value::Null);
+                // Applied in EUR before the policy's rule was revised to USD, and by a rule since removed.
+                let mut euros = row("lst_10", "skipped", json!("within-tolerance"), 0);
+                euros["shippingThresholdSales"] = sales("snapped", "4.99", 2, json!("5.00"));
+                euros["shippingThresholdSales"]["currencyCode"] = json!("EUR");
+                let mut removed = row("lst_11", "skipped", json!("within-tolerance"), 0);
+                removed["trace"]["ruleIndex"] = json!(7);
+                removed["shippingThresholdSales"] = sales("snapped", "9.99", 1, json!("10.00"));
+                removed["shippingThresholdSales"]["currencyCode"] = json!("GBP");
                 priced["shippingThresholdSales"] = sales("snapped", "4.99", 3, json!("5.00"));
                 let mut held = row("lst_5", "skipped", json!("within-tolerance"), 0);
                 held["shippingThresholdSales"] = sales("snapped", "4.99", 0, json!("5.00"));
@@ -16305,7 +16324,7 @@ fn repricing(stand: &Stand, session: &str, method: &Method, uri: &Uri, headers: 
                 kept["shippingThresholdSales"] = sales("kept", "5.25", 1, Value::Null);
                 let mut limited = row("lst_7", "changed", Value::Null, 0);
                 limited["shippingThresholdSales"] = sales("floor", "5.10", 0, Value::Null);
-                page(vec![priced, faster, held, kept, limited], Value::Null)
+                page(vec![priced, faster, held, kept, limited, kept_before, floor_before, euros, removed], Value::Null)
             } else if query.contains("filter=floor-binding") {
                 page(vec![row("lst_1", "changed", Value::Null, 0)], Value::Null)
             } else {
@@ -17082,7 +17101,8 @@ async fn shipping_terms_without_a_threshold_offer_the_one_the_sellers_orders_sug
 }
 
 /// Each listing whose last price change went through the shipping threshold comparison says what
-/// that change decided and what sold at its price since, without repeating a gain line's threshold.
+/// that change decided and what sold at its price since, in that price's currency, without repeating
+/// a gain line that describes the same snapped price.
 #[tokio::test]
 async fn shipping_threshold_activity_shows_what_sold_after_each_decision() {
     let pilot = Pilot::new().await;
@@ -17097,7 +17117,7 @@ async fn shipping_threshold_activity_shows_what_sold_after_each_decision() {
             text(&line[..line.find("</span>").unwrap()]).split_whitespace().collect::<Vec<_>>().join(" ")
         })
     };
-    let lines = ["lst_3", "lst_4", "lst_5", "lst_6", "lst_7"].map(outcome);
+    let lines = ["lst_3", "lst_4", "lst_5", "lst_6", "lst_7", "lst_8", "lst_9", "lst_10", "lst_11"].map(outcome);
     assert_eq!(
         lines.iter().map(Option::as_deref).collect::<Vec<_>>(),
         [
@@ -17106,6 +17126,12 @@ async fn shipping_threshold_activity_shows_what_sold_after_each_decision() {
             Some("Priced just under your $5.00 threshold. None sold at $4.99 since Oct 28, 2026."),
             Some("Kept at or above your shipping threshold. 1 sold at $5.25 since Oct 28, 2026."),
             Some("Your price limits kept it at or above your shipping threshold. None sold at $5.10 since Oct 28, 2026."),
+            // A current gain does not hide an earlier kept or floor decision.
+            Some("Kept at or above your shipping threshold. None sold at $5.25 since Oct 28, 2026."),
+            Some("Your price limits kept it at or above your shipping threshold. None sold at $5.10 since Oct 28, 2026."),
+            // The applied price's currency, not the rule's current USD, and not lost with a removed rule.
+            Some("Priced just under your €5.00 threshold. 2 sold at €4.99 since Oct 28, 2026."),
+            Some("Priced just under your £10.00 threshold. 1 sold at £9.99 since Oct 28, 2026."),
         ],
         "{html}"
     );

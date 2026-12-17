@@ -7913,6 +7913,8 @@ pub struct ShippingThresholdSales {
     pub units: u64,
     /// The threshold a snapped price sits under; none for kept or floor.
     pub threshold_amount: Option<String>,
+    /// The currency the applied price and the counted sales are in, not the policy's current rule's.
+    pub currency_code: Option<String>,
 }
 
 /// A page of a policy's activity, the cursor of the next, and each filter's count.

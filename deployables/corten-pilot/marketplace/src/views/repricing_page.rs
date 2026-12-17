@@ -104,14 +104,22 @@ fn shipping_benefit(t: RepricingMsg, trace: &RepricingTrace, currency: Option<&s
 }
 
 /// What sold after a listing's last price change near a shipping threshold: the decision, unless the
-/// gain line already names it, and the units sold at that price since (observed, not attributed).
-fn shipping_outcome(t: RepricingMsg, row: &RepricingActivityRow, currency: Option<&str>) -> Option<(Option<String>, String)> {
+/// gain line describes that same snapped price, and the units sold at that price since (observed,
+/// not attributed). Amounts are in the applied price's currency, never the policy's current rule's,
+/// which may since have changed currency or gone.
+fn shipping_outcome(t: RepricingMsg, row: &RepricingActivityRow) -> Option<(Option<String>, String)> {
     let sales = row.shipping_threshold_sales.as_ref()?;
+    let currency = sales.currency_code.as_deref();
     let price = money(t, &sales.price_amount, currency);
     let date = parse_timestamp(&sales.applied_at)
         .map_or_else(|| sales.applied_at.clone(), |at| t.date(at, DateStyle::Medium).to_string());
+    let gain_names_it = row.trace.shipping_benefit.as_ref().is_some_and(|benefit| {
+        sales.decision == "snapped"
+            && sales.threshold_amount.as_deref() == Some(benefit.threshold.as_str())
+            && row.trace.target_price_amount.as_deref() == Some(sales.price_amount.as_str())
+    });
     let decision = match (sales.decision.as_str(), &sales.threshold_amount) {
-        _ if row.trace.shipping_benefit.is_some() => None,
+        _ if gain_names_it => None,
         ("snapped", Some(threshold)) => Some(t.activity_shipping_after_snapped(&money(t, threshold, currency)).to_string()),
         ("kept", _) => Some(t.activity_shipping_after_kept().to_string()),
         ("floor", _) => Some(t.activity_shipping_after_floor().to_string()),
@@ -1764,7 +1772,7 @@ fn ActivityPart<'a>(t: RepricingMsg, screen: &'a PolicyScreen) -> impl Render {
                                     if let Some(reason) = shipping_benefit(t, &row.trace, currency(row.trace.rule_index)) {
                                         <span class={Hint}>{reason}</span>
                                     }
-                                    if let Some((decision, sold)) = shipping_outcome(t, row, currency(row.trace.rule_index)) {
+                                    if let Some((decision, sold)) = shipping_outcome(t, row) {
                                         <span class={Hint} data-shipping-outcome="true">
                                             if let Some(decision) = decision {
                                                 {decision} " "

@@ -44,6 +44,8 @@ export type RepricingActivityRow = Readonly<{
     decision: "snapped" | "kept" | "floor";
     units: number;
     firstSoldAt: string | null;
+    /** The listing's price currency, which the applied price and the counted sales are in; never the policy's current rule. */
+    currencyCode: string | null;
     /** Added by the route: the threshold a snapped price sits under, null for kept or floor. */
     thresholdAmount?: string | null;
   }>;
@@ -97,7 +99,9 @@ export async function listRepricingActivity(
          AND outcome.shipping_application->>'policyId' = outcome.policy_id
          THEN jsonb_build_object('shippingThresholdSales',
            (outcome.shipping_application - 'sellerAccountId' - 'policyId') || (
-           SELECT jsonb_build_object('units', COALESCE(sum(trade.quantity), 0), 'firstSoldAt', min(trade.sold_at))
+           SELECT jsonb_build_object('units', COALESCE(sum(trade.quantity), 0), 'firstSoldAt', min(trade.sold_at),
+             'currencyCode', (SELECT priced.price_currency_code FROM pricing_market_listing_inputs AS priced
+               WHERE priced.listing_id = outcome.listing_id AND priced.seller_account_id = outcome.seller_account_id))
            FROM pricing_market_listing_inputs AS listing
            JOIN pricing_market_trades AS trade
              ON trade.seller_account_id = listing.seller_account_id AND trade.inventory_item_id = listing.inventory_item_id
