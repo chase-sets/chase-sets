@@ -359,6 +359,7 @@ function detail(rows: readonly InventoryImportBatchRow[]): InventoryImportBatchD
     }),
     can_commit: acceptedCount > committedCount,
     commit_ready_count: acceptedCount - committedCount,
+    held_count: 0,
     rows,
   };
 }

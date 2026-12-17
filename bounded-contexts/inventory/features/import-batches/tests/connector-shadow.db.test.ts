@@ -158,6 +158,7 @@ describeDb("connector Live export shadow batches (issue 12490 criterion 4)", () 
     expect(detail!.rows.map((row) => [row.status, row.held_reason])).toEqual([
       ["rejected", "tcgplayer_listing_review"],
     ]);
+    expect(detail!.held_count).toBe(1);
     // The seller's message stays as it was.
     expect(detail!.rows[0]!.validation_errors[0]).toBe(
       "We're still matching this TCGplayer listing to the catalog. Check the import again in a few minutes.",
@@ -174,6 +175,7 @@ describeDb("connector Live export shadow batches (issue 12490 criterion 4)", () 
     expect(stored.rows).toEqual([{ held_reason: "tcgplayer_listing_review" }]);
     const resolved = await inventory.importBatches.getBatch(shadow.batchId, accountId);
     expect(resolved!.rows.map((row) => [row.status, row.held_reason])).toEqual([["accepted", null]]);
+    expect(resolved!.held_count).toBe(0);
   });
 
   it("leaves seller attention to the imports a person started", async () => {

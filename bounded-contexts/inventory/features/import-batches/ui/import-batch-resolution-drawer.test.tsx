@@ -85,7 +85,7 @@ function row(overrides: Partial<InventoryImportBatchRow> = {}): InventoryImportB
 }
 
 function detail(rows: readonly InventoryImportBatchRow[]): InventoryImportBatchDetail {
-  return { ...batch({ total_count: rows.length }), can_commit: false, commit_ready_count: 0, rows };
+  return { ...batch({ total_count: rows.length }), can_commit: false, commit_ready_count: 0, held_count: 0, rows };
 }
 
 afterEach(() => cleanup());

@@ -1,4 +1,8 @@
-import { readImportRowHeldReason, type InventoryImportRowHeldReason } from "../domain/row-held-reason";
+import {
+  INVENTORY_IMPORT_ROW_HELD_REASONS,
+  readImportRowHeldReason,
+  type InventoryImportRowHeldReason,
+} from "../domain/row-held-reason";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type {
   InventoryImportExternalReference,
@@ -88,6 +92,8 @@ export type InventoryImportBatchDetail = InventoryImportBatch &
   Readonly<{
     can_commit: boolean;
     commit_ready_count: number;
+    /** Rows across the whole batch that read back with a held_reason: rejected, uncommitted and held. */
+    held_count: number;
     rows: readonly InventoryImportBatchRow[];
   }>;
 
@@ -388,7 +394,7 @@ export async function getImportBatch(
   page?: Readonly<{ limit: number; offset?: number }>,
   options?: Readonly<{ stockProgressionEnabled?: boolean }>,
 ): Promise<InventoryImportBatchDetail | null> {
-  const batchResult = await db.query<InventoryImportBatch>(
+  const batchResult = await db.query<InventoryImportBatch & Readonly<{ held_count?: number | string | null }>>(
     `SELECT
        batch_id,
        account_id,
@@ -403,16 +409,22 @@ export async function getImportBatch(
        committed_count,
        created_at,
        updated_at,
-       ${connectorShadowColumnSql}
+       ${connectorShadowColumnSql},
+       (SELECT count(*)::integer FROM inventory_import_batch_rows AS held_row
+        WHERE held_row.batch_id = inventory_import_batches.batch_id
+          AND held_row.status = 'rejected' AND held_row.committed_at IS NULL
+          AND held_row.held_reason IN (${INVENTORY_IMPORT_ROW_HELD_REASONS.map((reason) => `'${reason}'`).join(", ")})
+       ) AS held_count
      FROM inventory_import_batches
      WHERE batch_id = $1
        AND account_id = $2`,
     [batchId, accountId],
   );
-  const batch = batchResult.rows[0];
-  if (!batch) {
+  const stored = batchResult.rows[0];
+  if (!stored) {
     return null;
   }
+  const { held_count: heldCount, ...batch } = stored;
 
   const rows = await db.query<RawImportBatchRow>(
     `SELECT
@@ -469,6 +481,7 @@ export async function getImportBatch(
   const shadow = Boolean(batch.connector_shadow);
   return {
     ...batch,
+    held_count: Number(heldCount ?? 0),
     can_commit: readiness.canCommit && !shadow,
     commit_ready_count: shadow ? 0 : readiness.commitReadyCount,
     rows: rows.rows.map((row) => {
