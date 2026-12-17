@@ -43,7 +43,6 @@ export function mapStagedHold(
   input: Readonly<{ reason: StagedHoldReason; listings: number; reconnectId?: string | null }>,
 ) {
   return {
-    reason: input.reason,
     ...stagedHold(input.reason, input.listings),
     ...(input.reconnectId ? { reconnectId: input.reconnectId } : {}),
     ...(input.reason === "duplicate" || input.reason === "invalid" ? { reviewListings: true as const } : {}),
