@@ -417,8 +417,13 @@ for (const variant of ["seller_first_v1", "seller_first_v2"] as const) {
           await expect(print).toBeInViewport({ ratio: 1 });
           await expect(print).toBeChecked();
           await print.press("ArrowRight");
-          await expect(checklist.getByRole("radio", { name: /137\/204/i })).toBeChecked();
+          const ariel = checklist.getByRole("radio", { name: /137\/204/i });
+          await expect(ariel).toBeChecked();
+          await expect(ariel).toBeFocused();
+          await checklist.evaluate((frame) => frame.scrollTo({ top: frame.clientHeight / 2, behavior: "instant" }));
+          expect(await checklist.evaluate((frame) => frame.scrollTop)).toBe(0);
           await expect(checklist.getByText("Ariel - Whoseit Collector")).toBeVisible();
+          await expect(checklist.getByText("Ariel - Whoseit Collector")).toBeInViewport({ ratio: 1 });
           await expect(checklist.locator("img:visible")).toHaveAttribute("src", /\/home\/ariel-137\.webp$/);
         } else {
           const link = page.locator("[data-catalog-prints] a").first();

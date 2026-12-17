@@ -11,6 +11,15 @@ const errors = [];
 const evidence = createRequire(new URL("../../../infrastructure/playwright-evidence/package.json", import.meta.url));
 const axe = createRequire(evidence.resolve("@axe-core/playwright"))("axe-core");
 
+async function checkPrintFrame(hand) {
+  // Centering a focused control must not pan the artwork inside the fieldset.
+  await hand
+    .getByRole("radio", { checked: true })
+    .evaluate((input) => input.scrollIntoView({ block: "center", behavior: "instant" }));
+  expect(await hand.evaluate((frame) => frame.scrollTop)).toBe(0);
+  await expect(hand.locator("strong:visible")).toBeInViewport({ ratio: 1 });
+}
+
 async function open(width, javaScriptEnabled = true) {
   const context = await browser.newContext({
     baseURL: origin,
@@ -265,6 +274,7 @@ try {
       await expect(left).toBeChecked();
       await expect(hand.getByText("Monkey.D.Luffy")).toBeVisible();
       await hand.locator("img:visible").evaluate((image) => image.decode());
+      await checkPrintFrame(hand);
       await capture(page, "hand-left");
       await left.press("ArrowRight");
       const center = hand.getByRole("radio", { name: /166\/165/i });
@@ -273,6 +283,7 @@ try {
       await expect(hand.getByRole("radio", { name: /137\/204/i })).toBeChecked();
       await expect(hand.getByText("Ariel - Whoseit Collector")).toBeVisible();
       await hand.locator("img:visible").evaluate((image) => image.decode());
+      await checkPrintFrame(hand);
       await capture(page, "hand-right");
       await expect(page.locator('#waitlist-form input[value="both"]')).toBeChecked();
     }
@@ -392,6 +403,7 @@ try {
   const print = noScript.getByRole("radio", { name: /OP01-003/i });
   await print.tap();
   await expect(print).toBeChecked();
+  await checkPrintFrame(noScript.getByRole("group", { name: "Explore three sets" }));
   await noScript.getByRole("link", { name: "Compare shipping" }).click();
   const inline = noScript.locator("#compare-shipping");
   await expect(inline).toBeVisible();
