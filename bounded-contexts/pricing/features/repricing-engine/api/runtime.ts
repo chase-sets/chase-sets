@@ -25,7 +25,13 @@ import {
   reserveProductRoundCooldown,
 } from "../read-model/product-round-state";
 import type { RepricingListingEvaluation } from "../domain/evaluate";
-import { planRepricingRound, planRepricingShadows, readsDemandCurve, traceFromEvaluation } from "../domain/round";
+import {
+  planRepricingRound,
+  planRepricingShadows,
+  readsDemandCurve,
+  traceFromEvaluation,
+  withListingSnapshot,
+} from "../domain/round";
 import { createRepricingDryRunServices } from "./dry-run";
 import {
   repricingPolicyEvaluatedEventType,
@@ -825,10 +831,10 @@ async function executeAdmittedProductRound(
         listingsSkipped: traces.filter((trace) => trace.outcome !== "changed").length,
         listings: traces.map((trace, index) => {
           const shadow = shadows.get(trace.listingId)?.map(forecastsAt);
-          const traced = {
-            ...(trace.anchor?.goal ? forecastsAt(trace) : trace),
-            quantity: plan.entries[index]!.listing.quantityCap,
-          };
+          const traced = withListingSnapshot(
+            trace.anchor?.goal ? forecastsAt(trace) : trace,
+            plan.entries[index]!.listing,
+          );
           return shadow ? { ...traced, shadow } : traced;
         }),
         ...goalInputsFor(plan.entries, round),

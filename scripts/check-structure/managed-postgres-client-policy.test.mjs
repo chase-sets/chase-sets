@@ -490,6 +490,7 @@ describe("managed Postgres Rust client recognition", () => {
     "src/postgres/retry.rs",
     "src/postgres/row.rs",
     "src/postgres/realtime.rs",
+    "src/postgres/group.rs",
   ];
   function writerFiles() {
     const files = nativeFiles();
@@ -1058,6 +1059,56 @@ describe("managed Postgres Rust client recognition", () => {
         expectUnrecognizedRust(bad, notifyWriterDir + "/" + path);
     },
   );
+
+  const affectedLineWriterDir =
+    "bounded-contexts/platform-operations/features/support-requests/integrations/source/affected-line-amount-runner";
+  function affectedLineWriterFiles() {
+    const files = writerFiles();
+    for (const target of [
+      "Cargo.toml",
+      "examples/affected_line_amount_runner_parity.rs",
+      "src/lib.rs",
+      "src/postgres.rs",
+      "src/tests.rs",
+    ]) {
+      const path = posix.join(affectedLineWriterDir, target);
+      files[path] = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
+    }
+    return files;
+  }
+  it("binds the complete affected line amount group writer but not a sibling consumer of its sessions", () => {
+    const files = affectedLineWriterFiles();
+    const report = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(report)).toEqual([]);
+    expect(member(report, affectedLineWriterDir + "/Cargo.toml")?.class).toBe("rust-bound-writer-manifest");
+    for (const path of ["src/postgres.rs", "src/lib.rs", "examples/affected_line_amount_runner_parity.rs"])
+      expect(member(report, affectedLineWriterDir + "/" + path)?.class).toBe("rust-validated-seam-writer");
+    const sibling = affectedLineWriterDir + "/examples/unbound.rs";
+    const bad = scanNativeFixture({
+      ...files,
+      [sibling]: "use chase_sets_support_affected_line_amount_runner::postgres::run_group_fenced;",
+    });
+    expectUnrecognizedRust(bad, sibling);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+  });
+  it.each([
+    ["src/postgres.rs", "WHERE order_id = $1 AND line_id = $2", "WHERE order_id = $1 OR line_id = $2"],
+    ["src/lib.rs", "version: 1,", "version: 2,"],
+    [
+      "src/postgres.rs",
+      "matches!(*ty, Type::TEXT | Type::NUMERIC)",
+      "matches!(*ty, Type::TEXT | Type::NUMERIC | Type::JSONB)",
+    ],
+  ])("refuses the unchanged affected line amount writer manifest after changing %s: %s", (target, before, after) => {
+    const files = affectedLineWriterFiles();
+    const path = posix.join(affectedLineWriterDir, target);
+    expect(files[path]).toContain(before);
+    files[path] = files[path].replace(before, after);
+    const bad = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+    for (const path of ["Cargo.toml", "src/postgres.rs", "examples/affected_line_amount_runner_parity.rs"])
+      expectUnrecognizedRust(bad, affectedLineWriterDir + "/" + path);
+  });
 
   const itemDetailWriterDir = "bounded-contexts/discovery/features/item-detail/read-model/item-detail-runner";
   function itemDetailWriterFiles() {

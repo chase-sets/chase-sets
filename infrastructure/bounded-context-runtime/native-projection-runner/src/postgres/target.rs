@@ -96,6 +96,30 @@ impl<'a, P: Projection> Target<'a, P> {
     pub fn drained(&self) -> bool {
         self.state == State::Idle
     }
+    /// The group's next member reuses this session once the pass has drained.
+    pub(super) fn into_session(self) -> Result<Session, Error> {
+        if self.state == State::Idle {
+            Ok(self.session)
+        } else {
+            Err(Error::Drain)
+        }
+    }
+    /// Blocked and retrying streams of this subscription after its pass, the
+    /// count the incumbent's group runner stops its later orders on.
+    pub(super) async fn blocked(&self) -> Result<i64, Error> {
+        self.guard()?;
+        if self.state != State::Idle {
+            return Err(Error::State);
+        }
+        self.session
+            .db
+            .client()
+            .query_one(recovery::BLOCKED, &[&P::REPLAY.checkpoint])
+            .await
+            .map_err(|_| Error::Database)?
+            .try_get(0)
+            .map_err(|_| Error::Database)
+    }
     fn guard(&self) -> Result<(), Error> {
         if !(self.active)() {
             Err(Error::Lease)
