@@ -1111,16 +1111,6 @@
   text-align: start;
   box-shadow: inset 0 1px 0 #ffffff12;
 }
-.section[data-section="game_roster"] .button::after {
-  color: var(--color-primary);
-  content: "↗";
-  font-size: 1.25rem;
-  transition: transform 180ms ease;
-}
-.section[data-section="game_roster"] .button:hover::after,
-.section[data-section="game_roster"] .button:focus-visible::after {
-  transform: translate(0.15rem, -0.15rem);
-}
 
 .section[data-section="open_offers"] .card {
   position: relative;
