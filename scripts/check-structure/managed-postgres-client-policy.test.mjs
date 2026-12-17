@@ -490,6 +490,7 @@ describe("managed Postgres Rust client recognition", () => {
     "src/postgres/retry.rs",
     "src/postgres/row.rs",
     "src/postgres/realtime.rs",
+    "src/postgres/group.rs",
   ];
   function writerFiles() {
     const files = nativeFiles();
