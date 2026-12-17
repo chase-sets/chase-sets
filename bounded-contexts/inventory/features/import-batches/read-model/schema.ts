@@ -3,6 +3,7 @@ import { durableJobWorkUnitSchemaSql } from "@chase-sets/platform-runtime/durabl
 import type { BcSchemaMigration } from "@chase-sets/bounded-context-module";
 import { contractInventoryImportSources } from "../api/source-migration";
 import { inventoryDraftListingOutboxSchemaSql } from "../api/draft-listing-delivery";
+import { connectorShadowIndex, connectorShadowIndexMigration, connectorShadowTable } from "./connector-shadows";
 
 export const inventoryImportSnapshotSchemaSql = `
 ALTER TABLE inventory_import_batch_job_inputs
@@ -210,9 +211,17 @@ ${durableJobWorkUnitSchemaSql({
 })}
 
 ${inventoryDraftListingOutboxSchemaSql}
+
+${connectorShadowTable};
+${connectorShadowIndex};
 `;
 
 export const inventoryImportBatchSchemaMigrations: readonly BcSchemaMigration[] = [
+  {
+    migrationId: "20261216_inventory_import_connector_shadows",
+    description: "Mark import batches Inventory builds from a connector's Live export, which are never applied.",
+    statements: [connectorShadowTable, connectorShadowIndexMigration],
+  },
   {
     migrationId: "20261215_inventory_switch_shadow",
     description: "Stage seller ledger revisions separately from managed stock and committed imports.",

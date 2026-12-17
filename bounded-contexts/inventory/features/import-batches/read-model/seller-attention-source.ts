@@ -11,6 +11,7 @@ import {
   type SellerAttentionSource,
 } from "@chase-sets/seller-attention-queue";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { notConnectorShadowSql } from "./connector-shadows";
 
 export const importResolutionRowPredicateSql = `row.status = 'rejected'
   AND row.committed_at IS NULL
@@ -77,6 +78,7 @@ export function createImportResolutionAttentionSourceFromReadModel(db: PgQueryab
            ON row.batch_id = batch.batch_id
          WHERE batch.account_id = $1
            AND ${importResolutionRowPredicateSql}
+           AND ${notConnectorShadowSql("batch.batch_id")}
          GROUP BY batch.batch_id
          ORDER BY MIN(row.updated_at) ASC, batch.batch_id ASC`,
         [context.accountId],

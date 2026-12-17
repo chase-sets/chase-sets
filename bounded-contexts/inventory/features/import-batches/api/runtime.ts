@@ -96,6 +96,12 @@ import {
 } from "./safe-snapshot";
 import { isImportMigrationPool, migrateInventoryImportSource } from "./source-migration";
 import {
+  connectorShadowCommitRefusal,
+  ingestConnectorLiveSnapshot,
+  type InventoryConnectorLiveSnapshot,
+  type InventoryConnectorShadowReceipt,
+} from "./connector-shadow";
+import {
   initializeProductResolutionProgress,
   normalizeProductResolutionPage,
   productResolutionReceipt,
@@ -125,6 +131,7 @@ export type { InventoryDraftListingDelivery } from "./draft-listing-delivery";
 export type { InventoryDraftListingDeliveryResult } from "./draft-listing-delivery";
 export type { DraftListingHandoffScan } from "./draft-listing-retention";
 export type { InventoryImportProductResolutionMaintenanceReceipt } from "./product-resolution-maintenance";
+export type { InventoryConnectorLiveSnapshot, InventoryConnectorShadowReceipt } from "./connector-shadow";
 
 export type CreateInventoryImportBatch = Readonly<{
   accountId: AccountId;
@@ -176,6 +183,11 @@ export type InventoryImportBatchServices = Readonly<{
     params: CreateInventorySavedListImportBatch,
     context: EventStoreContext,
   ) => Promise<InventorySavedListImportBatchHandoff>;
+  /**
+   * Checks a paired connector's TCGplayer Live export as an import batch that is never applied, so
+   * the seller sees how their listings match the Catalog without uploading a file.
+   */
+  ingestConnectorLiveSnapshot: (input: InventoryConnectorLiveSnapshot) => Promise<InventoryConnectorShadowReceipt>;
   getImportBatchJob: (jobId: string) => Promise<InventoryImportBatchJob | null>;
   listImportBatchJobEvents: (
     jobId: string,
@@ -1339,6 +1351,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
       if (!detail || !row) {
         throw new ImportRowResolveConflict("row_not_found");
       }
+      if (detail.connector_shadow) throw new InventoryDomainError(connectorShadowCommitRefusal);
       if (row.status === "committed") {
         throw new ImportRowResolveConflict("terminal_row");
       }
@@ -1720,6 +1733,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
     if (!detail) {
       throw new InventoryDomainError("Import batch not found.");
     }
+    if (detail.connector_shadow) throw new InventoryDomainError(connectorShadowCommitRefusal);
     if (detail.status === "expired")
       throw new InventoryDomainError("Import batch expired; create a new import from the source.");
     if (["validating", "failed-safe", "ambiguous"].includes(detail.status)) {
@@ -2593,6 +2607,8 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
     resolveRow: (params, context) => resolveBatchRow(params, context),
     commitBatch: (params, context) => commitBatchRows(params, context),
     enqueueCreateBatchJob,
+    ingestConnectorLiveSnapshot: (input) =>
+      ingestConnectorLiveSnapshot({ db: deps.db, enqueue: enqueueCreateBatchJob }, input),
     createSavedListImportBatch: async (params, context) => {
       if (context.audit.forAccountId !== params.accountId) {
         throw new InventoryDomainError("Inventory Saved List import account does not match the authorized account.");
@@ -2621,6 +2637,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
       if (!detail) {
         throw new InventoryDomainError("Import batch not found.");
       }
+      if (detail.connector_shadow) throw new InventoryDomainError(connectorShadowCommitRefusal);
 
       if (detail.status === "expired") {
         throw new InventoryDomainError("Import batch expired; create a new import from the source.");

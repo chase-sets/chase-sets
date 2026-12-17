@@ -48,6 +48,7 @@ type StoredBatch = Readonly<{
   committed_count: number;
   created_at: string;
   updated_at: string;
+  connector_shadow?: Readonly<{ captured_at: string; superseded: boolean }> | null;
 }>;
 
 type StoredRow = Readonly<{
@@ -3221,5 +3222,69 @@ describe("issue-7169-ac7 resolve authority", () => {
       expect((await post(attempt, body(batch))).status).toBe(200);
       expect(receipts.size).toBe(1);
     });
+  });
+});
+
+describe("connector Live export shadow batches are never applied (issue 12490 criterion 4)", () => {
+  async function shadowBatch(shadow: boolean) {
+    const db = dbWithLocations();
+    const creations: Array<Parameters<InventoryItemServices["createItem"]>[0]> = [];
+    const services = runtime(db, [], [], creations);
+    const batch = await services.createBatch(
+      {
+        accountId: "acc_1" as AccountId,
+        defaultStorageLocationId: "loc_active",
+        parsedRows: [
+          {
+            rowNumber: 1,
+            values: { catalogItemId: "cat_active", totalQuantity: "2", "option:condition": "near_mint" },
+          },
+          { rowNumber: 2, values: { catalogItemId: "cat_unknown", totalQuantity: "1" } },
+        ],
+      },
+      context,
+    );
+    if (shadow)
+      db.batches.set(batch.batch_id, {
+        ...db.batches.get(batch.batch_id)!,
+        connector_shadow: { captured_at: "2026-12-16T12:00:00.000Z", superseded: false },
+      });
+    return { db, services, creations, batchId: batch.batch_id };
+  }
+
+  it("reads as not committable and refuses every commit and row fix before any write", async () => {
+    const { db, services, creations, batchId } = await shadowBatch(true);
+    const detail = (await services.getBatch(batchId, "acc_1"))!;
+    expect(detail).toMatchObject({ can_commit: false, connector_shadow: { superseded: false } });
+    const refusal = "checked automatically from your TCGplayer listings";
+    const before = db.queries.length;
+    await expect(services.commitBatch({ accountId: "acc_1" as AccountId, batchId }, context)).rejects.toThrow(refusal);
+    await expect(services.enqueueCommitBatchJob({ accountId: "acc_1" as AccountId, batchId }, context)).rejects.toThrow(
+      refusal,
+    );
+    const held = detail.rows[1]!;
+    await expect(
+      services.resolveRow(
+        {
+          accountId: "acc_1" as AccountId,
+          batchId,
+          rowId: held.row_id,
+          ...rowFacts(detail, held.row_id),
+          catalogItemId: "cat_active",
+          storageLocationId: "loc_active",
+          selectedOptions: [{ dimensionId: "condition", optionId: "near_mint" }],
+        },
+        context,
+      ),
+    ).rejects.toThrow(refusal);
+    expect(db.queries.slice(before).every(({ sql }) => /^\s*SELECT\b/.test(sql))).toBe(true);
+    expect(creations).toEqual([]);
+  });
+
+  it("leaves a batch a person started committable", async () => {
+    const { services, creations, batchId } = await shadowBatch(false);
+    expect(await services.getBatch(batchId, "acc_1")).toMatchObject({ can_commit: true });
+    await services.commitBatch({ accountId: "acc_1" as AccountId, batchId }, context);
+    expect(creations).toHaveLength(1);
   });
 });

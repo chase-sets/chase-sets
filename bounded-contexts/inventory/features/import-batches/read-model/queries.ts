@@ -5,6 +5,11 @@ import type {
   InventoryImportSourceKey,
 } from "../domain/import-source-adapters";
 import { importBatchCommitReadiness, importRowNeedsSeller } from "../domain/import-batch-review";
+import {
+  connectorShadowColumnSql,
+  notSupersededConnectorShadowSql,
+  type InventoryImportConnectorShadow,
+} from "./connector-shadows";
 import { INVENTORY_IMPORT_CREATE_JOB_KINDS } from "../domain/job-kinds";
 
 export type InventoryImportBatchStatus =
@@ -71,6 +76,8 @@ export type InventoryImportBatch = Readonly<{
   committed_count: number;
   created_at: string;
   updated_at: string;
+  /** Present when Inventory built the batch from a connector's Live export; such a batch is never applied. */
+  connector_shadow?: InventoryImportConnectorShadow | null;
 }>;
 
 export type InventoryImportBatchDetail = InventoryImportBatch &
@@ -383,7 +390,8 @@ export async function getImportBatch(
        rejected_count,
        committed_count,
        created_at,
-       updated_at
+       updated_at,
+       ${connectorShadowColumnSql}
      FROM inventory_import_batches
      WHERE batch_id = $1
        AND account_id = $2`,
@@ -446,7 +454,7 @@ export async function getImportBatch(
   });
   return {
     ...batch,
-    can_commit: readiness.canCommit,
+    can_commit: readiness.canCommit && !batch.connector_shadow,
     commit_ready_count: readiness.commitReadyCount,
     rows: rows.rows.map((row) => normalizeRow(row, batch.source_key)),
   };
@@ -462,7 +470,8 @@ export async function listImportBatches(
     db.query<{ count: string }>(
       `SELECT COUNT(*)::text AS count
        FROM inventory_import_batches
-       WHERE account_id = $1`,
+       WHERE account_id = $1
+         AND ${notSupersededConnectorShadowSql("inventory_import_batches.batch_id")}`,
       [params.accountId],
     ),
     db.query<InventoryImportBatch>(
@@ -479,9 +488,11 @@ export async function listImportBatches(
          rejected_count,
          committed_count,
          created_at,
-         updated_at
+         updated_at,
+         ${connectorShadowColumnSql}
        FROM inventory_import_batches
        WHERE account_id = $1
+         AND ${notSupersededConnectorShadowSql("inventory_import_batches.batch_id")}
        ORDER BY updated_at DESC, batch_id DESC
        LIMIT $2 OFFSET $3`,
       [params.accountId, limit, offset],
