@@ -5294,6 +5294,7 @@ async fn the_attention_queue_draws_its_counts_its_missing_sources_and_its_items_
     );
     assert!(html.contains(r#"id="attention-live" src="/platform/operations-attention/live""#), "{html}");
     assert!(html.contains(r#"<div id="attention-queue">"#), "{html}");
+    assert!(html.contains(r#"data-surface-role="operations-queue""#), "the operations queue uses the process surface: {html}");
     assert!(
         html.contains(r#"href="/assets/"#) && html.contains("/sections/platform/operations-attention.css"),
         "the area's own stylesheet: {html}"

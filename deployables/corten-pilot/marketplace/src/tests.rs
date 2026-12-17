@@ -4715,6 +4715,7 @@ async fn the_cart_shows_each_line_the_total_and_the_lower_price_the_api_offers()
     let pilot = Pilot::new().await;
     let (status, headers, html) = pilot.send(get(CART_SCREEN, Some("buyer"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains(r#"data-surface-role="cart-overview""#), "the cart overview uses a semantic surface: {html}");
     let csp = headers[header::CONTENT_SECURITY_POLICY].to_str().unwrap();
     assert!(csp.contains("form-action 'self' http://localhost:7753;"), "the checkout forms may go to marketplace: {csp}");
     let page = text(&html);
@@ -4883,6 +4884,10 @@ async fn the_nav_draws_the_carts_count_for_a_member_a_guest_cart_or_none() {
     // A full load draws the account's count in both bars, with or without JavaScript.
     let (status, _, html) = pilot.send(get("/search", Some("buyer"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(
+        html.contains(r#"data-surface-role="discovery-feature""#),
+        "the discovery feature uses the spotlight surface: {html}"
+    );
     assert_eq!(cart_badges(&html), [(total.clone(), false), (total.clone(), false)], "{html}");
     assert_eq!(account_reads(&pilot), 1, "the count is one cart read");
     // A navigation keeps the header the full load drew, so nothing is read for it.
@@ -16326,6 +16331,7 @@ async fn the_desk_shows_the_queue_in_its_own_words_and_the_counts_it_could_read(
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get(DESK, Some("seller"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains(r#"data-surface-role="seller-queue""#), "the seller queue uses the process surface: {html}");
     let page = text(&html);
     for shown in [
         "Seller Desk",
