@@ -405,12 +405,12 @@ describe("resolveCatalogItemDisplayIdentity", () => {
           { fieldId: "fld_set", value: { referenceId: "ref_tfc" } },
           { fieldId: "fld_variant", value: "Standard" },
           { fieldId: "fld_ink", value: "Amethyst" },
-          { fieldId: "fld_rarity", value: "Super Rare" },
+          { fieldId: "fld_rarity", value: "Uncommon" },
         ],
       }),
     ).resolves.toMatchObject({
       title: "Elsa - Snow Queen 41/204",
-      subtitle: "The First Chapter Standard Amethyst Super Rare",
+      subtitle: "The First Chapter Standard Amethyst Uncommon",
       templateKey: "lorcana-card-print-default",
     });
   });

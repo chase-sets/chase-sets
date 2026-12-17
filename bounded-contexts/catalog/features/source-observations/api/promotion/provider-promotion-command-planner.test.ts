@@ -854,7 +854,7 @@ describe("planCatalogProviderPromotionCommands", () => {
       normalized: lorcanaCardPrintObservation(),
       catalog: lorcanaCardPrintCatalogMapping(),
       setReferenceId: "ref_lorcanajson_lorcana_tfc" as ReferenceRecordId,
-      metadata: { title: "Elsa - Snow Queen", subtitle: "The First Chapter Storyborn" },
+      metadata: { title: "Elsa - Snow Queen", subtitle: "The First Chapter Dreamborn" },
       productAssetSet: null,
     });
 
@@ -875,7 +875,7 @@ describe("planCatalogProviderPromotionCommands", () => {
         },
         {
           type: "SetCatalogItemTags",
-          tags: ["lorcana", "lorcanajson", "set:tfc", "kind:lorcana-card-print", "card-type:storyborn", "ink:amethyst"],
+          tags: ["lorcana", "lorcanajson", "set:tfc", "kind:lorcana-card-print", "card-type:dreamborn", "ink:amethyst"],
         },
         {
           type: "LinkExternalCatalogItemReference",
@@ -2134,8 +2134,8 @@ function lorcanaCardPrintObservation(
     imageUrls: ["https://images.example/lorcana/tfc-17.jpg"],
     setId: "tfc",
     setCode: "TFC",
-    rarity: "Legendary",
-    cardType: "Storyborn",
+    rarity: "Uncommon",
+    cardType: "Dreamborn",
     inkColor: "Amethyst",
     releaseDate: "2023-08-18",
     releaseYear: 2023,
