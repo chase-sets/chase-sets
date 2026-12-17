@@ -248,6 +248,7 @@
       "projectionTransactionTimeoutMs": 120000,
       "projectionStatementTimeoutMs": 120000,
       "order": 10,
+      "nativeHost": true,
       "projectionHandlerSetNames": ["discovery-search-item-projection"]
     },
     {

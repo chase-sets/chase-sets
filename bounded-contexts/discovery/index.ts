@@ -25,7 +25,6 @@ import { buildGoogleShoppingFeedRowProjectionHandlers } from "./features/google-
 import { buildDiscoveryMarketProjectionHandlers } from "./support/market-support/projection";
 import { buildDiscoveryListingPhotoProjectionHandlers } from "./support/market-support/listing-photo-invalidation";
 import { buildDiscoveryBuyerOfferStandingHandlers } from "./support/market-support/offer-standing";
-import { buildDiscoverySearchItemProjectionHandlers } from "./features/search/read-model/projection";
 import { buildDiscoverySavedListPickerProjectionHandlers } from "./features/saved-list-addition/integrations/collections/projection";
 import { createDiscoveryServices, type DiscoveryHostPorts } from "./support/runtime-support/services";
 import { discoverySchemaMigrations, discoverySchemaSql } from "./support/runtime-support/schema";
@@ -73,7 +72,7 @@ const baseModule = defineBoundedContextModule<DiscoveryServices, PgTransactional
           buildDiscoverySavedListPickerProjectionHandlers(services.db),
         // Applied only by the native Discovery host (nativeHost in context.json).
         "catalog.discovery-category-projection": () => ({}),
-        "catalog.discovery-search-item-projection": () => buildDiscoverySearchItemProjectionHandlers(services.db),
+        "catalog.discovery-search-item-projection": () => ({}),
         "catalog.discovery-item-detail-projection": () => buildDiscoveryItemDetailProjectionHandlers(services.db),
         "catalog.discovery-google-shopping-feed-row-projection": () =>
           buildGoogleShoppingFeedRowProjectionHandlers(services.db),
@@ -99,6 +98,8 @@ const baseModule = defineBoundedContextModule<DiscoveryServices, PgTransactional
 
 function buildDiscoveryProjectionGroups(services: DiscoveryServices): readonly BcProjectionGroup[] {
   return (baseModule.projectionGroups ?? []).map((group) =>
+    // A native-host group refuses a TypeScript reset; this one serves only harnesses that stand in
+    // for the host with the reference runner (support/runtime-support/native-host-reference).
     group.projectionName === "discovery-search-item-projection"
       ? {
           ...group,

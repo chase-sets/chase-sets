@@ -8,6 +8,7 @@ import {
   seedProfilesOverlap,
   syncProjectionGroup,
 } from "@chase-sets/bounded-context-runtime";
+import { nativeHostReferenceProjectionGroup } from "@chase-sets/discovery/native-host-reference";
 import { module as catalogModule } from "@chase-sets/catalog";
 import { catalogSeedIds, representativeProductContentsScenario } from "@chase-sets/catalog-seed";
 import { module as identityModule } from "@chase-sets/identity";
@@ -1848,7 +1849,10 @@ describe("platform api bootstrap production reconciliation", () => {
       evidenceOutPath: null,
       // No worker runs here, so nothing hosts the native Discovery groups; apply the one the
       // command waits for in place of the host.
-      nativeHostStandIn: (group: Parameters<typeof syncProjectionGroup>[0]) => syncProjectionGroup(group),
+      nativeHostStandIn: (
+        group: Parameters<typeof syncProjectionGroup>[0],
+        host: Parameters<typeof nativeHostReferenceProjectionGroup>[0],
+      ) => syncProjectionGroup(nativeHostReferenceProjectionGroup(host, group)),
       async afterStepCompleted(stepName: string) {
         if (stepName === "seed data profiles") {
           const catalogContext = runtime.mountedContexts.find((context) => context.contextName === "catalog");

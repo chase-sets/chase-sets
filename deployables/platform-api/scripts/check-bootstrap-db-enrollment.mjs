@@ -127,7 +127,7 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
       {
         name: "resumes the real representative commerce command after offer acceptance without duplicate creation events",
         referenceDurationMs: 58342,
-        identity: "bee0a8b5c26999cb",
+        identity: "e8d00848b4304bfc",
       },
     ],
   },
@@ -296,7 +296,7 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
       {
         name: "completes representative commerce seeds, projections, fan-outs and post-state",
         referenceDurationMs: 27984,
-        identity: "6c39435dffe6b39c",
+        identity: "119bb40d9a59a721",
       },
       {
         name: "completes admin-QA fixtures and retains their seeded identity post-state",
@@ -318,7 +318,7 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
       {
         name: "boots with context-owned pools and replays cross-context projections",
         referenceDurationMs: 95835,
-        identity: "a8d0c5cb21c9870d",
+        identity: "8083282efbefb7ef",
       },
       {
         name: "revokes agent-owned saved instruments through the composed OAuth route with a valid audit context",

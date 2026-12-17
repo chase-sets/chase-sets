@@ -14,6 +14,7 @@ import {
 import { module as discovery } from "../../../index";
 import { aliasSearchContributionEnabled } from "../domain/alias-rollout";
 import { buildDiscoverySearchItemProjectionHandlers } from "./projection";
+import { nativeHostReferenceSubscription } from "../../../support/runtime-support/native-host-reference.test-support";
 
 export const name = "search_projection_parity";
 export const key = "discovery-search-item-projection:catalog:v9";
@@ -70,12 +71,14 @@ export function schemaPool(
 }
 
 export function runner(target: PgTransactionalPool, source: PgTransactionalPool, apply?: ProjectorHandler) {
-  const services = discovery.createServices(createProjectionAwarePool(target), {});
+  const db = createProjectionAwarePool(target);
+  const services = discovery.createServices(db, {});
   const matches = discovery.buildSubscriptions!(services).filter(
     (s) => s.projectionName === "discovery-search-item-projection" && s.sourceContextName === "catalog",
   );
   expect(matches).toHaveLength(1);
-  const subscription = matches[0]!;
+  // Only the native host applies this group; the runner applies the incumbent reference handlers.
+  const subscription = nativeHostReferenceSubscription(matches[0]!, db);
   expect(subscription.projectionCascadeChunkSize).toBe(500);
   const result = createSubscriptionRunner(
     "discovery",

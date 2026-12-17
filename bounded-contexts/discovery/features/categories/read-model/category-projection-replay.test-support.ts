@@ -12,6 +12,7 @@ import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-po
 import { coerceLocalizedTextMap, resolveLocalizedTextMap } from "@chase-sets/localization";
 import { module as discovery } from "../../../index";
 import { createMarketplaceSlug } from "../../../support/runtime-support/slugs";
+import { nativeHostReferenceSubscription } from "../../../support/runtime-support/native-host-reference.test-support";
 
 export const name = "category_projection_parity";
 export const identity = "discovery-category-projection";
@@ -177,12 +178,14 @@ export function nativeStatements(binary: string, event: Parameters<ProjectorHand
 }
 
 export function fixtureRunner(target: PgTransactionalPool, source: PgTransactionalPool, apply?: ProjectorHandler) {
-  const services = discovery.createServices(createProjectionAwarePool(target), {});
+  const db = createProjectionAwarePool(target);
+  const services = discovery.createServices(db, {});
   const matches = discovery.buildSubscriptions!(services).filter(
     (s) => s.projectionName === identity && s.sourceContextName === "catalog",
   );
   expect(matches).toHaveLength(1);
-  const subscription = matches[0]!;
+  // Only the native host applies this group; the runner applies the incumbent reference handlers.
+  const subscription = nativeHostReferenceSubscription(matches[0]!, db);
   const runner = createSubscriptionRunner(
     "discovery",
     target,

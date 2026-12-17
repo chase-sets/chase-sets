@@ -1,4 +1,4 @@
-import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-sets/event-core/projector";
+import type { ProjectionHandlerSet } from "@chase-sets/event-core/projector";
 import type { DiscoveryRuntimeDeps } from "../../../support/runtime-support";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type {
@@ -23,7 +23,7 @@ import {
   type DiscoverySearchCursorState,
   type DiscoverySearchParams,
 } from "../read-model/queries";
-import { buildDiscoverySearchItemProjectionHandlers, rebuildDiscoverySearchIndex } from "../read-model/projection";
+import { rebuildDiscoverySearchIndex } from "../read-model/projection";
 import { appendSearchSessionStarted } from "../../../support/request-support/lifecycle-events";
 import type { DiscoverySearchSuggestion } from "../../../support/client-support/contracts";
 import { suggestDiscoveryItems } from "../read-model/suggestions";
@@ -171,12 +171,8 @@ export function createDiscoveryItemSearchRuntime(
         sessionId: sessionId as SessionId,
       });
     },
-    projectors: [
-      createProjectionHandlerSet({
-        projectionName: "discovery-search-item-projection",
-        handlers: buildDiscoverySearchItemProjectionHandlers(deps.db),
-      }),
-    ],
+    // The search projection has no TypeScript handlers: only the native Discovery host applies it.
+    projectors: [],
   };
 }
 

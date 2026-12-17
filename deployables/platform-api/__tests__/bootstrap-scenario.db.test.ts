@@ -11,6 +11,7 @@ import { resolveOfferPaymentEnforcement, type MarketplaceServices } from "@chase
 import { module as paymentsModule } from "@chase-sets/payments";
 import { cardAuthenticationPolicy } from "@chase-sets/payments/server";
 import { getApiHostSeedOrder, nonProductionDataProfiles, seedApiHostIfEmpty } from "@chase-sets/platform-runtime/api";
+import { withoutNativeHostProjections } from "@chase-sets/platform-runtime/native-host-projections";
 import type { ResolvedActor } from "@chase-sets/platform-runtime/auth";
 import { createFakePaymentProcessorGateway } from "@chase-sets/payment-processing/test-support";
 import { productMeasurePublicationCompleted } from "@chase-sets/product-measures";
@@ -237,7 +238,8 @@ describe("platform api bootstrap scenario", () => {
 
     // The scenario seed resolved every Catalog Item. The Product Measure reaction caught up on the same items
     // during bootstrap, and neither that catch-up nor a further drain may publish equal measures again.
-    await drainContextRuntime(runtime);
+    // The native Discovery host's groups are left to it, as the seed drain leaves them.
+    await drainContextRuntime(withoutNativeHostProjections(runtime));
     const measurePublications = await pools.catalog.query<Readonly<{ catalog_item_id: string; publications: string }>>(
       `SELECT item.catalog_item_id,
               COUNT(event.event_id) FILTER (WHERE event.event_type = ANY($1::text[])) AS publications
