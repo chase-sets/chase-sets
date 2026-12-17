@@ -487,7 +487,8 @@ fn Row<'a>(t: ImportsMsg, row: &'a ImportRow, batch: &'a str, offset: u64, resol
 /// listings are held), then the listings themselves behind a fold. Counts are Inventory's: matched
 /// its accepted rows, held its held rows, errors the other rejected ones. Only a check that was read
 /// whole shows them; one still being read says so, and one that did not finish or missed listings
-/// says it is incomplete, with nothing counted. A replaced check offers nothing to act on.
+/// says it is incomplete, with nothing counted, and points to the recent imports, where the next
+/// check appears. A replaced check offers nothing to act on.
 #[component(css = ImportsPage)]
 fn LiveCheck<'a>(
     t: ImportsMsg,
@@ -534,8 +535,11 @@ fn LiveCheck<'a>(
                 <div class={Notice} data-tone="warning" data-check="incomplete">
                     <p class={Strong}>{title}</p>
                     <p class={Muted}>{hint}</p>
+                    // A later check is a new batch: the recent imports are where it shows up.
                     if live {
-                        <p><a class={(Button, Secondary, Small)} href={&screen.here}>{p.imports_shadow_check_again()}</a></p>
+                        <p>
+                            <a class={(Button, Secondary, Small)} href={url::Imports::default()}>{p.imports_shadow_recent()}</a>
+                        </p>
                     }
                 </div>
             } else if !done && live {
@@ -667,11 +671,12 @@ fn Recent<'a>(t: ImportsMsg, p: Pilot, batches: &'a [ImportBatch]) -> impl Rende
                                 <td data-label={t.page_status()}>
                                     match &batch.connector_shadow {
                                         Some(shadow) => {
-                                            <span class={Badge} data-tone="warning">
+                                            <span class={Badge} data-tone={if counted(batch) { "warning" } else { "neutral" }}>
                                                 {match check_state(batch) {
                                                     _ if shadow.superseded => p.imports_shadow_badge_replaced(),
+                                                    CheckState::Reading => p.imports_shadow_badge_checking(),
                                                     CheckState::Partial | CheckState::Unfinished => p.imports_shadow_badge_incomplete(),
-                                                    CheckState::Reading | CheckState::Done => p.imports_shadow_badge(),
+                                                    CheckState::Done => p.imports_shadow_badge(),
                                                 }}
                                             </span>
                                         }
@@ -685,8 +690,17 @@ fn Recent<'a>(t: ImportsMsg, p: Pilot, batches: &'a [ImportBatch]) -> impl Rende
                                         }
                                     }
                                 </td>
-                                <td data-label={t.page_accepted()} class={End}>{batch.accepted_count}</td>
-                                <td data-label={t.page_rejected()} class={End}>{batch.rejected_count}</td>
+                                if counted(batch) {
+                                    <td data-label={t.page_accepted()} class={End}>{batch.accepted_count}</td>
+                                    <td data-label={t.page_rejected()} class={End}>{batch.rejected_count}</td>
+                                } else {
+                                    <td data-label={t.page_accepted()} class={End}>
+                                        <span class={Small}>{p.imports_shadow_not_counted()}</span>
+                                    </td>
+                                    <td data-label={t.page_rejected()} class={End}>
+                                        <span class={Small}>{p.imports_shadow_not_counted()}</span>
+                                    </td>
+                                }
                                 <td data-label={t.page_actions()}>
                                     // A batch starts a new review at its summary, not at the upload page's scroll offset.
                                     <a class={(Button, Secondary, Small)} href={batch_href(&batch.batch_id, 0)} data-reload>
@@ -700,6 +714,12 @@ fn Recent<'a>(t: ImportsMsg, p: Pilot, batches: &'a [ImportBatch]) -> impl Rende
             }
         </section>
     }
+}
+
+/// Whether a recent batch's totals are final: every batch a person started, and a connector's check
+/// once it was read whole. One still being read or one that did not finish counts nothing yet.
+fn counted(batch: &ImportBatch) -> bool {
+    batch.connector_shadow.is_none() || check_state(batch) == CheckState::Done
 }
 
 fn when(t: ImportsMsg, at: &str) -> String {

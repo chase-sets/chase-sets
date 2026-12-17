@@ -23814,11 +23814,17 @@ fn imports_api(method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> O
     };
     let answer = match (method.as_str(), rest) {
         ("GET", "") => {
-            let mut check = live_check("imb_check").unwrap();
-            check.as_object_mut().unwrap().remove("rows");
-            let items =
-                [import_batch("imb_1", "ready-to-commit", 3, 1, 2, 0), import_batch("imb_done", "committed", 1, 1, 0, 1), check];
-            Json(json!({ "items": items, "total": 3, "count": 3 })).into_response()
+            let mut items =
+                vec![import_batch("imb_1", "ready-to-commit", 3, 1, 2, 0), import_batch("imb_done", "committed", 1, 1, 0, 1)];
+            for id in ["imb_check", "imb_checking", "imb_check_failed"] {
+                let mut check = live_check(id).unwrap();
+                check.as_object_mut().unwrap().remove("rows");
+                // Inventory's running totals, which only a finished check's row shows.
+                check["accepted_count"] = json!(2);
+                check["rejected_count"] = json!(2);
+                items.push(check);
+            }
+            Json(json!({ "count": items.len(), "total": items.len(), "items": items })).into_response()
         }
         ("GET", "/templates/native-csv") => csv("chase-sets-native-inventory-template.csv"),
         ("GET", "/exports/native-csv") => csv("chase-sets-native-inventory-export.csv"),
@@ -28244,7 +28250,8 @@ async fn a_connector_check_that_did_not_finish_says_it_is_incomplete_and_counts_
         let shown = text(&html);
         assert!(shown.contains(title) && shown.contains("Nothing was applied"), "{batch}: {shown}");
         assert!(shown.contains("Your paired browser sends a new check"), "{batch}: {shown}");
-        assert!(html.contains(&format!(r#"href="/account/inventory/imports/{batch}">Check again"#)), "{batch}: {html}");
+        assert!(html.contains(r#"href="/account/inventory/imports">See recent imports"#), "{batch}: {html}");
+        assert!(!shown.contains("Check again"), "nothing here asks for a new check: {shown}");
         for absent in ["Matched", "Held for review", "Errors", "Show listings (", "/account/inventory/tcgplayer-listings"] {
             assert!(!shown.contains(absent) && !html.contains(absent), "{batch} {absent}: {shown}");
         }
@@ -28258,9 +28265,24 @@ async fn the_recent_imports_label_a_connector_check_as_not_applied() {
     let (status, _, html) = pilot.send(get(IMPORTS_SCREEN, Some("seller"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let shown = text(&html);
-    assert!(shown.contains("Automatic TCGplayer check") && shown.contains("Not applied"), "{shown}");
-    assert_eq!(shown.matches("Automatic TCGplayer check").count(), 1, "only the check: {shown}");
+    assert_eq!(shown.matches("Automatic TCGplayer check").count(), 3, "only the checks: {shown}");
     assert!(html.contains(r#"href="/account/inventory/imports/imb_check""#), "{html}");
+    // A finished check shows its totals; one being read or one that did not finish counts nothing yet.
+    for (batch, label, counted) in
+        [("imb_check", "Not applied", true), ("imb_checking", "Checking", false), ("imb_check_failed", "Incomplete", false)]
+    {
+        let row = text(recent_row(&html, batch));
+        assert!(row.contains(label), "{batch}: {row}");
+        assert_eq!(row.contains(" 2 2 "), counted, "{batch}: {row}");
+        assert_eq!(row.matches("Not counted").count(), if counted { 0 } else { 2 }, "{batch}: {row}");
+    }
+}
+
+/// The recent imports' row for `batch`.
+fn recent_row<'a>(html: &'a str, batch: &str) -> &'a str {
+    let at = html.find(&format!(">{batch}<")).expect("the batch's row");
+    let start = html[..at].rfind("<tr").unwrap();
+    &html[start..at + html[at..].find("</tr>").unwrap()]
 }
 
 #[tokio::test]

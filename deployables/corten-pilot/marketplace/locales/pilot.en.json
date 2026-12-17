@@ -526,7 +526,6 @@
     "shadow_unfinished_hint": "We couldn’t read these listings, so there’s nothing to count. Your paired browser sends a new check the next time it reads your TCGplayer listings.",
     "shadow_partial": "This check is incomplete",
     "shadow_partial_hint": "Some listings weren’t read, so these counts wouldn’t be complete. Your paired browser sends a new check the next time it reads your TCGplayer listings.",
-    "shadow_check_again": "Check again",
     "shadow_recent": "See recent imports",
     "shadow_matched": "Matched",
     "shadow_held_label": "Held for review",
@@ -544,6 +543,8 @@
     "shadow_badge": "Not applied",
     "shadow_badge_replaced": "Replaced",
     "shadow_badge_incomplete": "Incomplete",
+    "shadow_badge_checking": "Checking",
+    "shadow_not_counted": "Not counted",
     "shadow_source": "Automatic TCGplayer check",
     "shadow_refused": "This is a check of your TCGplayer listings. Nothing in it can be applied."
   },

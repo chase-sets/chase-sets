@@ -66,6 +66,15 @@ const unfinished = {
   rows: [],
 };
 
+// A newer capture, still being read: its running totals are not counted yet.
+const checking = {
+  ...check,
+  batch_id: "imb_check_reading",
+  status: "validating",
+  accepted_count: 1,
+  rejected_count: 0,
+};
+
 function checkApi() {
   const writes: string[] = [];
   const json = (res: ServerResponse, body: unknown, status = 200) => {
@@ -88,7 +97,7 @@ function checkApi() {
       return json(res, { error: { code: "connector_shadow", message: "Never applied." } }, 409);
     }
     if (url.pathname === "/api/inventory/import-batches")
-      return json(res, { items: [check, { ...unfinished, rows: undefined }], total: 2, count: 2 });
+      return json(res, { items: [check, { ...checking }, { ...unfinished, rows: undefined }], total: 3, count: 3 });
     if (url.pathname === "/api/inventory/import-batches/imb_check_failed") return json(res, unfinished);
     // The seller's TCGplayer listings review, where the held listing waits on its printing.
     if (url.pathname === "/api/inventory/channel-skus")
@@ -174,10 +183,28 @@ async function seeTheCheck(page: Page, shot: string) {
     // A check that did not finish says so and counts nothing.
     await page.goto(origin + "/account/inventory/imports/imb_check_failed");
     await expect(page.getByText("This check didn’t finish")).toBeVisible();
-    await expect(page.getByRole("link", { name: "Check again" })).toBeVisible();
     await expect(page.getByText("Matched")).toHaveCount(0);
     await expect(page.getByRole("link", { name: "Review TCGplayer listings" })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Check again" })).toHaveCount(0);
     await page.screenshot({ path: test.info().outputPath(shot + "-incomplete.png"), fullPage: true });
+    // The next check is a new batch, so the way on is the recent imports: finished, checking and incomplete.
+    await page.getByRole("link", { name: "See recent imports" }).click();
+    await expect(page).toHaveURL(origin + "/account/inventory/imports");
+    const row = (batch: string) => page.getByRole("row").filter({ hasText: batch });
+    await expect(row("imb_check_failed")).toContainText("Incomplete");
+    await expect(row("imb_check_failed")).toContainText("Not counted");
+    await expect(row("imb_check_reading")).toContainText("Checking");
+    await expect(row("imb_check_reading")).toContainText("Not counted");
+    const finished = page.getByRole("row").filter({ hasText: "imb_check" }).filter({ hasNotText: "imb_check_" });
+    await expect(finished).toContainText("Not applied");
+    await expect(finished).not.toContainText("Not counted");
+    // The list alone, in a viewport tall enough that the shell's fixed bars stay clear of it.
+    const width = page.viewportSize()?.width ?? 1280;
+    await page.setViewportSize({ width, height: 3000 });
+    await page
+      .locator("section")
+      .filter({ has: page.getByRole("heading", { name: "Recent imports" }) })
+      .screenshot({ path: test.info().outputPath(shot + "-recent.png") });
     expect(writes).toEqual([]);
   });
 }
