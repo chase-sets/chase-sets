@@ -9,6 +9,8 @@ export async function checkSectionPanel(page, name) {
   await expect(panel).toBeVisible();
   const appearance = await panel.evaluate((el) => {
     const style = getComputedStyle(el);
+    const bounds = el.getBoundingClientRect();
+    const fits = el.scrollWidth <= el.clientWidth + 1 && bounds.left >= -1 && bounds.right <= innerWidth + 1;
     const reference = document.createElement("div");
     reference.style.cssText =
       "position:absolute;color:var(--color-text);background:var(--muted);padding:var(--card-padding)";
@@ -19,7 +21,7 @@ export async function checkSectionPanel(page, name) {
       muted: style.backgroundColor === expected.backgroundColor && style.backgroundColor !== "rgba(0, 0, 0, 0)",
       padding: style.paddingLeft === expected.paddingLeft && parseFloat(style.paddingLeft) > 0,
       quiet: style.borderTopWidth === "0px" && style.boxShadow === "none",
-      fits: el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right <= innerWidth + 1,
+      fits,
     };
     reference.remove();
     return result;

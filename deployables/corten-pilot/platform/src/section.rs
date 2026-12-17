@@ -2,6 +2,7 @@ use crate::ui::card::{CardPanel, CardSize, CardSurface};
 use corten::prelude::*;
 
 /// A titled part of the page with a quiet surface for its content.
+/// Register `platform::ui::card::Card` in each area that renders this panel.
 #[component(css)]
 pub fn Section<'a, C: Render>(title: &'a str, children: C) -> impl Render {
     html! {
