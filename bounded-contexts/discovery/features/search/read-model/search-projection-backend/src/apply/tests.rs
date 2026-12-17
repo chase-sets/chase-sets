@@ -126,6 +126,27 @@ fn stale_upserts_cannot_replace_terms_or_claim_a_redirect() {
         assert!(tx.seen.contains(&sql::REPAIR));
         assert!(tx.seen.contains(&sql::UPSERT));
         assert_eq!(tx.seen.contains(&sql::TERMS), applied == 1);
+        // Only a live row the upsert wrote refreshes its market signals, after its terms.
+        assert_eq!(tx.seen.contains(&sql::MARKET), applied == 1);
+        if applied == 1 {
+            let at = |s| tx.seen.iter().position(|&q| q == s).unwrap();
+            assert!(at(sql::MARKET_LOCK) < at(sql::UPSERT));
+            assert!(at(sql::TERMS) < at(sql::MARKET));
+        }
+        assert!(tx.seen.contains(&sql::MARKET_LOCK));
+        let mut shadow = Fake {
+            applied,
+            ..Fake::default()
+        };
+        Pass {
+            tx: &mut shadow,
+            aliases: false,
+        }
+        .rebuild_item("box")
+        .unwrap();
+        assert!(shadow.seen.contains(&sql::SHADOW_UPSERT));
+        assert!(!shadow.seen.contains(&sql::MARKET));
+        assert!(!shadow.seen.contains(&sql::MARKET_LOCK));
         let plan = Plan {
             id: "category".into(),
             recorded_at: "at".into(),

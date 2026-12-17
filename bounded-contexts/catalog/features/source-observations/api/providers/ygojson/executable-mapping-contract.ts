@@ -411,7 +411,7 @@ export const ygojsonYugiohSealedProductReferenceProviderProfile = {
     blueprintKey: "yugioh-sealed-product",
     categoryKey: "yugioh-sealed-products",
     fieldKeys: {
-      cardNumber: "sealed-product-id",
+      cardNumber: "sealed-product-number",
       cardName: "sealed-product-name",
       set: "set",
       expansion: "set",

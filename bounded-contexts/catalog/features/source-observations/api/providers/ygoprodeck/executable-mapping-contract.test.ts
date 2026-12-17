@@ -28,7 +28,7 @@ describe("YGOPRODeck executable mapping contract", () => {
     expect(ygoprodeckYugiohCardReferenceSourceObservationMappingContract).toMatchObject({
       providerKey: "ygoprodeck",
       profileKey: "yugioh-card-print-reference-data",
-      profileVersion: "2026.10.18",
+      profileVersion: "2026.12.16",
       ingestionUnitIdentity: {
         unitKey: "ygoprodeck:yugioh:single-card:reference-data",
         productDomain: "yugioh",
@@ -62,7 +62,12 @@ describe("YGOPRODeck executable mapping contract", () => {
   it("declares profile-driven set and card option queries without image hotlink outputs", () => {
     expect(ygoprodeckYugiohCardReferenceProviderProfile).toMatchObject({
       providerKey: "ygoprodeck",
-      capabilities: ["provider-option-query", "source-observation-import", "external-reference-extraction"],
+      capabilities: [
+        "provider-option-query",
+        "source-observation-import",
+        "catalog-item-promotion",
+        "external-reference-extraction",
+      ],
       supportedScopes: ["set-name", "product/card"],
       optionQueries: [
         expect.objectContaining({ queryKind: "sets", operation: "ygoprodeck-list-sets" }),

@@ -8,7 +8,6 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { JsonObject } from "@chase-sets/primitives/json";
 import { createPostgresWorkerLeasePort } from "@chase-sets/platform-runtime/worker-lease";
 import { key, runner } from "./search-projection-replay.test-support";
-import { discoveryMarketSchemaSql } from "../../../support/market-support/schema";
 import {
   configuration,
   setup,
@@ -301,13 +300,14 @@ it.skipIf(!config)(
         // A page that mixes ordinary events with two 501-item cascades. A
         // native pass refreshes at most one cascade budget, and the shared page
         // refreshes nothing, so no chunk is refreshed twice (the sequence counts
-        // every refresh write, including rolled-back ones). The incumbent spends
-        // a budget per event. Both land on the same rows, ledger and cursors.
+        // every document write, including rolled-back ones; the market-signal
+        // update after each one sets no updated_at). The incumbent spends a
+        // budget per event. Both land on the same rows, ledger and cursors.
         for (const db of targets) {
           await db.query(`CREATE SEQUENCE mix_refreshes;
             CREATE FUNCTION count_mix_refresh() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path FROM CURRENT AS $$
               BEGIN PERFORM nextval('mix_refreshes'); RETURN NEW; END $$;
-            CREATE TRIGGER count_mix_refresh AFTER INSERT OR UPDATE ON discovery_search_items
+            CREATE TRIGGER count_mix_refresh AFTER INSERT OR UPDATE OF updated_at ON discovery_search_items
               FOR EACH ROW WHEN (NEW.blueprint_name LIKE 'Mix %') EXECUTE FUNCTION count_mix_refresh()`);
         }
         const refreshes = async () => {
@@ -479,13 +479,10 @@ it.skipIf(!config)(
     try {
       const fixture = await setup(pools.admin, config.marker);
       const { source, inc, native, otherControl } = fixture;
-      // The rebuild folds market signals from the market projection's tables.
-      for (const db of [native, inc]) await db.query(discoveryMarketSchemaSql);
       // Recovery authority, as the production host role has it: it owns the
       // index tables it rebuilds and swaps, may create the shadow tables, and
       // starts and completes generations.
-      await native.query(`GRANT SELECT ON discovery_market_listings,discovery_market_accounts TO search_target_writer;
-        GRANT INSERT,UPDATE ON event_projection_group_generations,event_projection_group_revisions TO search_target_writer;
+      await native.query(`GRANT INSERT,UPDATE ON event_projection_group_generations,event_projection_group_revisions TO search_target_writer;
         GRANT CREATE ON SCHEMA search_native TO search_target_writer;
         ALTER TABLE discovery_search_items OWNER TO search_target_writer;
         ALTER TABLE discovery_search_item_identity_terms OWNER TO search_target_writer`);

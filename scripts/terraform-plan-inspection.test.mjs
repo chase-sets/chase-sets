@@ -227,6 +227,14 @@ describe("DOKS staging preview-pool-only apply", () => {
     expect(() => assertStagingPreviewPoolOnly(refreshedPlan())).not.toThrow();
   });
 
+  it("accepts provider refresh timestamps without accepting other cluster drift", () => {
+    const plan = refreshedPlan();
+    const { before, after } = plan.resource_drift[0].change;
+    before.updated_at = "prior-provider-refresh";
+    after.updated_at = "current-provider-refresh";
+    expect(() => assertStagingPreviewPoolOnly(plan)).not.toThrow();
+  });
+
   it.each([
     ["prior output", (p) => (p.output_changes.kubeconfig.before = "confidential")],
     ["current output", (p) => (p.output_changes.kubeconfig.after = "confidential")],
@@ -246,15 +254,15 @@ describe("DOKS staging preview-pool-only apply", () => {
   it("names changed fields without disclosing drift values, map keys or unknown provider fields", () => {
     const plan = refreshedPlan();
     const { before, after } = plan.resource_drift[0].change;
-    before.updated_at = "confidential";
-    after.updated_at = "also confidential";
+    before.status = "confidential";
+    after.status = "also confidential";
     before.node_pool = [{ labels: { confidential: "secret" }, nodes: [{ id: "unchanged", updated_at: "old" }] }];
     after.node_pool = [{ labels: {}, nodes: [{ id: "unchanged", updated_at: "new" }] }];
     before["confidential\n::warning::"] = "secret";
     after.another_private_key = null;
     expect(() => assertStagingPreviewPoolOnly(plan)).toThrow(
       new Error(
-        "Preview-pool-only plan refused cluster refresh: other cluster fields (node_pool.labels, node_pool.nodes.updated_at, unrecognized, updated_at).",
+        "Preview-pool-only plan refused cluster refresh: other cluster fields (node_pool.labels, node_pool.nodes.updated_at, status, unrecognized).",
       ),
     );
   });

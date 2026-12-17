@@ -161,6 +161,8 @@ async function record(item: Item, enabled: boolean) {
       const read = (result: unknown[]) => ({ rows: result as Row[] });
       const q = sql.trim();
       if (q.startsWith("DELETE FROM discovery_search_product_contents")) return read([]);
+      // The item's market signal lock and refresh around the live write are not document binds.
+      if (q.includes("pg_advisory_xact_lock") || q.startsWith("UPDATE discovery_search_items AS item")) return read([]);
       if (q.startsWith("INSERT INTO discovery_search_product_contents")) {
         contents.push({ content_search_text: values[7], content_search_text_simple: values[8] });
         writes.push(["contents", values[3], ...values.slice(6, 9)]);
