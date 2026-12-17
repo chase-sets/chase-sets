@@ -556,7 +556,8 @@ jobs:
           # inside the lists' shared deadline, for its category and search groups to report caught up
           # before the lists search the seeded items. The gate checks its budget between polls, so a hard
           # timeout bounds a hung request. It exits 0 when its budget runs out and nonzero only when it
-          # cannot run; only its convergence fields are printed. Either way the lists still run.
+          # cannot run; the hard timeout ends it with 124 (or 137 after the kill grace), reported as not
+          # finishing in time. Only its convergence fields are printed. In every case the lists still run.
           native_gate="${RUNNER_TEMP}/native-discovery-convergence.json"
           native_status=0
           timeout --kill-after=5s 130s node ./scripts/guest-buy-now-freshness-probe.mjs \
