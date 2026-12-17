@@ -5,6 +5,7 @@ use super::market::{
     emit_account_market_patches, emit_listing_patch, emit_offer_patch, emit_seller_listing_patches,
     refresh_feed_row, refresh_seller_feed_rows, remember_slug_redirect,
 };
+use crate::listing_json::{listing_json_object, listing_json_object_parameter};
 use crate::{MARKETPLACE, MARKETPLACE_ORDER, scoring};
 use chase_sets_discovery_projection_slugs::create_marketplace_slug;
 use chase_sets_projection_runner::{
@@ -477,16 +478,19 @@ impl Marketplace {
         ];
         let listing_slug = create_marketplace_slug(&parts, listing_id);
         let product_slug = create_marketplace_slug(&parts, product_id);
-        // `productMeasureSnapshotFromUnknown(...) ?? load(...)`: the snapshot's
-        // JSON text, which the upsert's jsonb cast then stringifies again.
-        let measures = match field(data, "productMeasureSnapshot")? {
-            Some(snapshot @ (Value::Object(_) | Value::Array(_))) => Some(js::stringify(snapshot)),
-            _ => {
+        // `listingJsonObject(snapshot) ?? load(...)`, bound as
+        // `listingJsonObjectParameter`: the object's JSON text, or SQL NULL.
+        let measures = match listing_json_object(field(data, "productMeasureSnapshot")?)
+            .map_err(|_| Error::State)?
+        {
+            Some(snapshot) => Some(snapshot),
+            None => {
                 let binds = [Bind::value(catalog)?, Bind::value(product)?];
-                first_text(&query(handler, PRODUCT_MEASURES, &binds).await?, 0)?
+                let stored = first_text(&query(handler, PRODUCT_MEASURES, &binds).await?, 0)?;
+                listing_json_object(stored.map(Value::String).as_ref()).map_err(|_| Error::State)?
             }
         };
-        let measures = measures.map_or(Value::Null, Value::String);
+        let measures = measures.map(|snapshot| js::stringify(&Value::Object(snapshot)));
         let current = query(handler, CURRENT_SLUGS, &[Bind::text(listing_id)]).await?;
         let current_listing_slug = first_text(&current, 0)?;
         let current_product_slug = first_text(&current, 1)?;
@@ -494,11 +498,8 @@ impl Marketplace {
             Some(options @ Value::Array(_)) => options.clone(),
             _ => Value::Array(vec![]),
         };
-        // `gradedCard && typeof gradedCard === "object"`.
-        let graded = match field(data, "gradedCard")? {
-            Some(card @ (Value::Object(_) | Value::Array(_))) => card.clone(),
-            _ => Value::Null,
-        };
+        let graded =
+            listing_json_object_parameter(field(data, "gradedCard")?).map_err(|_| Error::State)?;
         let limits = field(data, "purchaseLimits")?;
         let allowance = match field(data, "shippingAllowancePercentageBps")? {
             None | Some(Value::Null) => Bind::int(500),
@@ -516,8 +517,8 @@ impl Marketplace {
             Bind::value(field(data, "itemSubtitle")?)?,
             Bind::json(Some(&options)),
             Bind::value(field(data, "productSummary")?)?,
-            Bind::json(Some(&measures)),
-            Bind::json(Some(&graded)),
+            measures.as_deref().map_or(Bind::Null, Bind::text),
+            graded.as_deref().map_or(Bind::Null, Bind::text),
             Bind::value(field(data, "storageLocationName")?)?,
             Bind::value(field(data, "shipFromCode")?)?,
             Bind::value(field(data, "priceAmount")?)?,

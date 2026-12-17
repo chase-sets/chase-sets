@@ -4,6 +4,7 @@
 //! statements and in its order.
 use super::bind::{Bind, execute, ids, query};
 use crate::PROJECTION;
+use crate::listing_json::listing_json_object;
 use chase_sets_projection_runner::{
     Fact,
     postgres::{
@@ -340,12 +341,14 @@ fn listing_patch(
         None | Some(Value::Null) => 0.0,
         Some(v) => v.as_f64().ok_or(Error::State)?,
     };
+    // Older rows can hold the snapshot as JSON text until the schema backfill
+    // converts them.
+    let measured = listing_json_object(listing.get("product_measure_snapshot"))
+        .map_err(|_| Error::State)?
+        .is_some();
     let real = listing.get("status").and_then(Value::as_str) == Some("active")
         && seller_active
-        && matches!(
-            listing.get("product_measure_snapshot"),
-            Some(Value::Object(_) | Value::Array(_))
-        )
+        && measured
         && visible > 0.0;
     let buyable = real
         && listing

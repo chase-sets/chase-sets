@@ -680,10 +680,8 @@ it.skipIf(!config)(
         const listing = (await rows(native)).discovery_market_listings.find(
           (r) => (r as { listing_id: string }).listing_id === "lst_2",
         ) as { product_measure_snapshot: unknown };
-        // The incumbent stringifies the stored measure's JSON text again, so
-        // the listing holds a jsonb string; the port keeps that shape.
-        expect(typeof listing.product_measure_snapshot).toBe("string");
-        expect(JSON.parse(listing.product_measure_snapshot as string)).toMatchObject({
+        // The stored measure is kept as a jsonb object (#12748).
+        expect(listing.product_measure_snapshot).toMatchObject({
           productId: "prd_b1",
           physicalFlags: ["slab", "metal"],
         });
@@ -784,6 +782,17 @@ it.skipIf(!config)(
             gradedCard: { grader: "BGS", grade: "9.5" },
           }),
         );
+        // Measures and a graded card that arrive as JSON text are stored as
+        // objects (#12748).
+        await append(
+          "marketplace.listing-lst_4",
+          "marketplace.listing.created",
+          listingCreated("lst_4", {
+            productId: "prd_3",
+            productMeasureSnapshot: JSON.stringify(snapshot),
+            gradedCard: JSON.stringify({ grader: "CGC", grade: "8" }),
+          }),
+        );
         await append("marketplace.listing-lst_3", "marketplace.listing.certification-number-set", {
           certificationNumber: "0012345",
         });
@@ -881,12 +890,16 @@ it.skipIf(!config)(
           (r) => (r as { status: string }).status === "active",
         ) as { listing_id: string; product_measure_snapshot: unknown }[];
         expect(active.map((r) => r.listing_id).sort()).toEqual(["lst_1", "lst_3"]);
-        // The payload snapshot is kept as its JSON.stringify text in the
-        // stored fact's jsonb key order (length, then bytes), which a sorted
-        // map would reorder.
-        expect(active.find((r) => r.listing_id === "lst_3")?.product_measure_snapshot).toBe(
-          '{"z":1,"ab":[true],"productId":"prd_3","catalogItemId":"cat_a","unitWeightOunces":0.1}',
-        );
+        // Payload snapshots, as an object or as JSON text, are stored as the
+        // same object, and so is a graded card sent as text.
+        const listings = market.discovery_market_listings as {
+          listing_id: string;
+          product_measure_snapshot: unknown;
+          graded_card: unknown;
+        }[];
+        for (const id of ["lst_3", "lst_4"])
+          expect(listings.find((r) => r.listing_id === id)?.product_measure_snapshot).toEqual(snapshot);
+        expect(listings.find((r) => r.listing_id === "lst_4")?.graded_card).toEqual({ grader: "CGC", grade: "8" });
         // Parity above would also hold if both sides only removed; pin that
         // b2 reaches the buyable and structurally real upserts and the search
         // signals with a live listing.

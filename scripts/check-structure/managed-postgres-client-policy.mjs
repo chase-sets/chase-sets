@@ -482,13 +482,13 @@ const marketWriter = {
   dir: "bounded-contexts/discovery/support/market-support/market-projection-runner",
   manifest: "79ec8f67fdb104e93f0e38118942aadb501b9f4473d551c0105721536041e231",
   statements: {
-    "src/postgres/marketplace/sql.rs": "0320a3132766bc4bed3af9b7e9f0a91a4fc9302f6c7710146707699a7d8fb76d",
+    "src/postgres/marketplace/sql.rs": "6a2787616c9e45321c78422741397b214ca32882396e135014777964e54faa3b",
     "../../runtime-support/slug-backend/Cargo.toml": "acde3879ec2ec03b201d4c3503e8104b671d829e1bb23eb24ae7f6c818cefd78",
     "../../runtime-support/slug-backend/src/lib.rs": "37f6b757c1cc962751f0ea54cfa59984f3a8ab70536da29ef6e37072aaf7cf19",
   },
   consumers: {
     "examples/market_projection_runner_parity.rs": "624812ab1fd0974cf71406ff129ae4dd5b5138c79337ce1e20c9ef13769f76fb",
-    "src/lib.rs": "a150033111ef108a0381adea0acfec0ca01bf32e33fabfa63147b3c96ed38d70",
+    "src/lib.rs": "c4752a4f5757e3d5ea6c9a21734d0b79615ab1776ad3be21ec731fa163039fee",
     "src/measures.rs": "6521c881b4b3b03d6458dae8ec7ca385e7d1aa9558202017b87e9aada1968755",
     "src/scoring.rs": "c87ace787b262ca65d9a422f50aac2acc30589b1dba624c9be1df18b6f14b87c",
     "src/tests.rs": "2af438668194bdb133961e68d4ee797bf16a8537ee4f947a6ce54b50d7bbc538",
@@ -498,8 +498,8 @@ const marketWriter = {
     "src/postgres/checkout.rs": "d172da9c84c1e9329a7eafb830c1371891321a780f0b79f1c2d69e8f66c35107",
     "src/postgres/identity.rs": "f3fcb06dbce2b0731a7e486024b48ea625dfcf4f4816f86e4e2d8c852603cb7d",
     "src/postgres/inventory.rs": "c0cbbd16e30fbafb7d02fd7172921d25bc9188e86a27a3ea5abcad911e21257b",
-    "src/postgres/market.rs": "428f234b78f6d0924a8572f99dc993deb67623b82875a4ce075d5d0c297d0752",
-    "src/postgres/marketplace.rs": "4e3e178c298bc599a5d91dfd76daceebbcf82eb7657ae64f2ff754c5f1301a57",
+    "src/postgres/market.rs": "0c4f5ece8067cc8f8752b16b0ac9073ab2f1af50c51efbaacb7dab1def4d0524",
+    "src/postgres/marketplace.rs": "29b0c7011cd32e2f498b4f5b291aba45d37e84d33091435104938a54fce5d875",
     "src/postgres/ordering.rs": "4aa0c5e7d3c1fc927b45fb7c18a53db346b997312f2a2f9d96bc1185f02f29be",
   },
 };

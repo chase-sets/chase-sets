@@ -42,27 +42,25 @@ Every value binds as node-postgres binds it: in text format, arrays as its
   prefix, a NULL id returned from a statement, an invalid Product Measure
   Publication or a conflicting staged part), the port quarantines the same
   stream.
+- A shipping measure or graded card that arrives as text `serde_json` cannot
+  parse stalls the group. The incumbent's `JSON.parse` refuses most such text
+  too and stores SQL NULL, but reads lone surrogate escapes and numbers beyond
+  a double that `serde_json` rejects, so the port does not guess.
 
 ## Incumbent behaviour kept as is
 
 These are reproduced exactly so that both runners write the same rows. They
 are for Product to decide on, not for this port to change:
 
-- `marketplace.listing.created` stores `product_measure_snapshot` encoded
-  twice. The snapshot's JSON text, whether from the payload or the stored
-  measure, is stringified again for the `jsonb` cast, so the listing holds a
-  `jsonb` string. With no snapshot it holds `jsonb` `'null'`, not SQL NULL. A
-  later Catalog replacement writes an object.
-- A payload snapshot's text keeps the key order of the stored fact, which is
-  `jsonb` order (shorter keys first), not the order the producer wrote. The
-  port depends on `serde_json`'s `preserve_order` to keep that order.
-- Because that snapshot is a `jsonb` string rather than an object, a newly
-  created listing is never structurally real or buyable in its realtime
-  patches (they remove it), although it counts in the market summary and
-  search signals. It becomes real once a Catalog replacement rewrites the
-  snapshot as an object.
-- A `null` graded card on that fact is stored as `jsonb` `'null'`, not SQL
-  NULL.
+- `marketplace.listing.created` stores `product_measure_snapshot` and
+  `graded_card` as `jsonb` objects, or SQL NULL, as `listing-json-columns.ts`
+  does ([#12748 Keep a new listing in public market rows when its measures arrive as text](https://github.com/chase-sets/chase-sets/issues/12748)).
+  A payload value that is JSON text is parsed; an array, a scalar or text
+  that is not an object is stored as SQL NULL, and a missing snapshot falls
+  back to the stored measure. Rows written before the fix may still hold a
+  `jsonb` string until Discovery's schema backfill converts them; the
+  realtime listing patch reads both shapes, as `createDiscoveryListingPatch`
+  does.
 
 ## Evidence boundary
 
