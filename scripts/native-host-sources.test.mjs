@@ -120,4 +120,16 @@ describe("native host sources", () => {
     symlinkSync("../README.md", path.join(root, "infrastructure", "normal", "fixtures", "linked.md"));
     expect(() => projectNativeHostSources(root, tempDir())).toThrow(/only regular files and directories/);
   });
+
+  it.skipIf(process.platform === "win32")("refuses a crate directory or manifest that links elsewhere", () => {
+    const linkedCrate = context();
+    rmSync(path.join(linkedCrate, "infrastructure", "dev"), { recursive: true });
+    symlinkSync("unrelated", path.join(linkedCrate, "infrastructure", "dev"));
+    expect(() => nativeCrateClosure(linkedCrate)).toThrow(/host crates must not be links/);
+
+    const linkedManifest = context();
+    rmSync(path.join(linkedManifest, "infrastructure", "dev", "Cargo.toml"));
+    symlinkSync("../unrelated/Cargo.toml", path.join(linkedManifest, "infrastructure", "dev", "Cargo.toml"));
+    expect(() => nativeCrateClosure(linkedManifest)).toThrow(/host manifests must not be links/);
+  });
 });

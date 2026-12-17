@@ -46,8 +46,15 @@ export function nativeCrateClosure(contextRoot, rootCrate = nativeHostRootCrate,
   while (pending.length > 0) {
     const crate = pending.pop();
     if (crates.has(crate)) continue;
+    // Cargo reads only a manifest that is really at the crate's own path inside the context.
+    if (contextRelative(root, path.join(root, ...crate.split("/")), crate) !== crate) {
+      throw new Error(`${crate} resolves to another directory; host crates must not be links.`);
+    }
     const manifest = path.join(root, ...crate.split("/"), "Cargo.toml");
     const canonical = realpathSync(manifest);
+    if (contextRelative(root, path.dirname(canonical), `${crate}/Cargo.toml`) !== crate) {
+      throw new Error(`${crate}/Cargo.toml resolves to another directory; host manifests must not be links.`);
+    }
     const metadata = cargoMetadata(canonical, cargo);
     const owner = metadata.packages.filter((candidate) => realpathSync(candidate.manifest_path) === canonical);
     if (owner.length !== 1) throw new Error(`cargo metadata did not describe exactly ${crate}.`);
