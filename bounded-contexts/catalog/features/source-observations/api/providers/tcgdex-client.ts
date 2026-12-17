@@ -330,6 +330,7 @@ async function toObservations(input: {
     input.profile,
     input.card,
     cardVariants,
+    input.languageCode,
   );
 
   return cardVariants.map((variant) => {
@@ -459,6 +460,7 @@ function marketplaceCatalogItemReferencesByVariantKey(
   profile: CatalogProviderIntegrationProfile,
   card: TcgdexCard,
   cardVariants: readonly PokemonCardVariant[],
+  languageCode: string,
 ): Map<
   string,
   readonly NonNullable<SourceObservationPokemonCardNormalized["externalCatalogItemReferences"]>[number][]
@@ -484,6 +486,7 @@ function marketplaceCatalogItemReferencesByVariantKey(
           rules: marketplaceReferenceRules(profile).filter((rule) => rule.target === "catalog-item-reference"),
           payload: toJsonValue(payload),
           variant: variantScope,
+          languageCode,
         }).externalCatalogItemReferences,
     );
     referencesByVariant.set(variant.key, uniqueExternalCatalogItemReferences(resultReferences));
