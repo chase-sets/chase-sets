@@ -12,6 +12,11 @@
 //! changed since. Which rows need the seller, whether a batch can commit and the next row to
 //! resolve are Inventory's answers, read from the batch and from a resolve.
 //!
+//! A batch the paired connector read in from the seller's live TCGplayer listings (its
+//! `connector_shadow`) is a check that is never applied: the page shows what it would change,
+//! read-only, and reads again while it is still being checked. Inventory refuses a commit or a fix
+//! to one; the pilot does not send them either.
+//!
 //! The recent batches and the storage locations are reads the page can go without: one that
 //! fails for now (no answer, a 408, 429 or 5xx) leaves its part empty with a notice and Check
 //! again, as marketplace's `secondaryRead` does. The writes wait (their buttons are disabled)
@@ -35,7 +40,7 @@ use platform::receipt::Receipt;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    api::{ApiError, ImportBatch, ImportBatchDetail, ImportRow, Imports as _, Location, NewImport, RowFix},
+    api::{ApiError, ConnectorShadow, ImportBatch, ImportBatchDetail, ImportRow, Imports as _, Location, NewImport, RowFix},
     app::{Shared, read_failed, url},
     auth::{Seller, Viewer},
     items::Raw,
@@ -287,6 +292,41 @@ impl ImportsScreen {
     pub fn location_writes_wait(&self) -> bool {
         self.writes_wait() || self.locations_unavailable
     }
+
+    /// The batch shown, when the paired connector read it in: a check that is never applied.
+    pub fn shadow(&self) -> Option<&ConnectorShadow> {
+        self.detail.as_ref().and_then(|detail| detail.batch.connector_shadow.as_ref())
+    }
+}
+
+/// Whether a connector's check is still being read, so the page reads it again.
+fn checking(detail: &ImportBatchDetail) -> bool {
+    detail.batch.connector_shadow.is_some() && detail.batch.status == "validating"
+}
+
+/// The batch, when it is a connector's check, which nothing applies. A batch that cannot be read
+/// here is left to the API, which refuses a write to a check as well.
+async fn shadow_batch(caller: &crate::api::Caller<'_>, id: &str, offset: u64) -> Option<ImportBatchDetail> {
+    caller.import_batch(id, offset).await.ok().filter(|detail| detail.batch.connector_shadow.is_some())
+}
+
+/// The check again, saying nothing in it can be applied (422).
+async fn shadow_refused(
+    req: &Req,
+    viewer: &Viewer,
+    caller: &crate::api::Caller<'_>,
+    detail: ImportBatchDetail,
+    offset: u64,
+) -> HtmlResult {
+    let lists = match lists(caller).await {
+        Ok(lists) => lists,
+        Err(error) => return read_failed(req, Some(viewer), error, None),
+    };
+    let p: crate::text::Pilot = req.t();
+    let upload = Upload { error: Some(p.imports_shadow_refused().to_owned()), ..Upload::default() };
+    let here = batch_href(&detail.batch.batch_id, offset);
+    let screen = ImportsScreen { detail: Some(detail), upload, offset, ..ImportsScreen::at(lists, here) };
+    draw(req, viewer, &screen, false, StatusCode::UNPROCESSABLE_ENTITY)
 }
 
 /// The shown rows that Inventory says need the seller, in row order.
@@ -436,13 +476,14 @@ pub(crate) async fn batch(
         Err(error) => return read_failed(&req, Some(&viewer), error, None),
     };
     let running = job.as_ref().is_some_and(|j| !j.failed);
+    let still_checking = detail.as_ref().is_some_and(checking);
     let fixing = match &detail {
         Some(detail) => fixing(&plain, detail, place.resolving(), &raw, None).await,
         None => None,
     };
     let here = url::ImportBatch { batch: &id, place }.href();
     let screen = ImportsScreen { detail, pending, job, offset, fixing, ..ImportsScreen::at(lists, here) };
-    draw(&req, &viewer, &screen, running || pending, StatusCode::OK)
+    draw(&req, &viewer, &screen, running || pending || still_checking, StatusCode::OK)
 }
 
 pub(crate) async fn create(
@@ -531,6 +572,9 @@ pub(crate) async fn commit(
 ) -> HtmlResult {
     let id = route.batch;
     let caller = config.platform.caller(&headers, config.proto, None);
+    if let Some(detail) = shadow_batch(&caller, &id, 0).await {
+        return shadow_refused(&req, &viewer, &caller, detail, 0).await;
+    }
     // A form without its key (sent before the page carried one) is refused before the API.
     let sent = if valid_attempt(attempt_text(&input.attempt)) {
         caller.commit_import(&id, attempt_text(&input.attempt)).await
@@ -579,6 +623,9 @@ pub(crate) async fn resolve(
     let f = FixFields::FIELDS;
     let offset = first(&raw, f.offset.as_str()).parse().unwrap_or(0);
     let caller = config.platform.caller(&headers, config.proto, None);
+    if let Some(detail) = shadow_batch(&caller, &id, offset).await {
+        return shadow_refused(&req, &viewer, &caller, detail, offset).await;
+    }
     let catalog = listing_new::catalog(&caller, &Draft::read(&raw)).await;
     let location = first(&raw, f.storage_location_id.as_str());
     let attempt = first(&raw, f.attempt.as_str());

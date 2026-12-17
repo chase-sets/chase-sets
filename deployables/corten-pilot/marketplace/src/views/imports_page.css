@@ -417,6 +417,33 @@
   background: var(--color-danger-soft);
   color: var(--color-danger);
 }
+.badge[data-tone="warning"] {
+  background: var(--color-warning-soft);
+  color: var(--color-warning);
+}
+
+/* A connector's check: its three counts one to a line on a phone, side by side when there is
+   room, each coloured only when it counts something. */
+.figures.check-figures {
+  grid-template-columns: minmax(0, 1fr);
+}
+@media (min-width: 34rem) {
+  .figures.check-figures {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+.check-figures .figure .value {
+  color: var(--color-text);
+}
+.check-figures .figure[data-tone="success"] .value {
+  color: var(--color-success);
+}
+.check-figures .figure[data-tone="warning"] .value {
+  color: var(--color-warning);
+}
+.check-figures .figure[data-tone="danger"] .value {
+  color: var(--color-danger);
+}
 
 /* A phone: each row a card, its cells labelled by their column. */
 .table,

@@ -9,6 +9,10 @@
 //! submission recovery outside it stays reachable, and here a submit the drawer gets no answer for
 //! is said inside it (`corten_ui::dialog::failed`).
 //!
+//! A connector's check of the seller's live TCGplayer listings (`LiveCheck`) is never applied: its
+//! counts first, then the listings behind a fold, read-only, with no Commit, fix or upload. Rows
+//! waiting on the seller send them to the TCGplayer listings review.
+//!
 //! Labelled cards become table rows on wider screens.
 use corten::{
     i18n::{Currency, DateStyle, TimeStyle, parse_timestamp},
@@ -17,7 +21,7 @@ use corten::{
 
 use super::{inventory_page::Picker, listing_new_page::handlers as picker};
 use crate::{
-    api::{ImportBatch, ImportRow, segment},
+    api::{ConnectorShadow, ImportBatch, ImportBatchDetail, ImportRow, segment},
     app::url,
     imports::{
         CommitFields, FixFields, Fixing, ImportFields, ImportsScreen, MODES, SOURCES, batch_href, commit_ready, resolve_href,
@@ -76,6 +80,7 @@ fn money(t: ImportsMsg, amount: Option<&str>, currency: Option<&str>) -> String 
 pub fn ImportsPage<'a>(req: &'a Req, t: ImportsMsg, p: Pilot, m: InventoryMsg, screen: &'a ImportsScreen) -> impl Render {
     let detail = screen.detail.as_ref();
     let expired = detail.is_some_and(|d| d.batch.status == "expired");
+    let shadow = screen.shadow();
     html! {
         <div class={(Page, Motion { effect: Effect::Controls })}>
             <header class={Header}>
@@ -153,8 +158,11 @@ pub fn ImportsPage<'a>(req: &'a Req, t: ImportsMsg, p: Pilot, m: InventoryMsg, s
                     <p class={Muted}>{t.import_expired_description()}</p>
                 </div>
             }
-            match detail {
-                Some(detail) => {
+            match (detail, shadow) {
+                (Some(detail), Some(shadow)) => {
+                    <LiveCheck t={t} p={p} screen={screen} detail={detail} shadow={shadow} />
+                }
+                (Some(detail), None) => {
                     if let Some(fixing) = &screen.fixing {
                         <FixDialog t={t} p={p} m={m} screen={screen} batch={&detail.batch.batch_id} fixing={fixing} />
                     }
@@ -166,16 +174,16 @@ pub fn ImportsPage<'a>(req: &'a Req, t: ImportsMsg, p: Pilot, m: InventoryMsg, s
                         <div><a class={(Button, Secondary)} href={url::Imports::default()}>{t.page_upload_csv()}</a></div>
                     }
                 }
-                None => {
+                (None, _) => {
                     <div class={Intake}>
                         <UploadForm t={t} p={p} screen={screen} />
                         if !screen.pending && !screen.batches_unavailable {
-                            <Recent t={t} batches={&screen.batches} />
+                            <Recent t={t} p={p} batches={&screen.batches} />
                         }
                     </div>
                 }
             }
-            if !screen.upload.ebay_conflict {
+            if !screen.upload.ebay_conflict && shadow.is_none() {
                 <details class={Fold}>
                     <summary>{t.import_resume_title()}</summary>
                     <p class={Muted}>{t.import_resume_description()}</p>
@@ -474,9 +482,141 @@ fn Row<'a>(t: ImportsMsg, row: &'a ImportRow, batch: &'a str, offset: u64, resol
     }
 }
 
+/// A connector's check of the seller's live TCGplayer listings, which nothing applies: when it was
+/// captured and what it would change, then the one next step (the TCGplayer listings review, when
+/// listings wait on the seller), then the listings themselves behind a fold. Counts are
+/// Inventory's: matched its accepted rows, needs review its held rows, errors the other rejected
+/// ones.
+#[component(css = ImportsPage)]
+fn LiveCheck<'a>(
+    t: ImportsMsg,
+    p: Pilot,
+    screen: &'a ImportsScreen,
+    detail: &'a ImportBatchDetail,
+    shadow: &'a ConnectorShadow,
+) -> impl Render {
+    let batch = &detail.batch;
+    let held = detail.held_count;
+    let checking = batch.status == "validating";
+    let figures = [
+        (p.imports_shadow_matched(), batch.accepted_count, "success"),
+        (p.imports_shadow_needs_review(), held, "warning"),
+        (p.imports_shadow_errors(), batch.rejected_count.saturating_sub(held), "danger"),
+    ];
+    let shown = detail.rows.len() as u64;
+    let previous = (screen.offset > 0).then(|| batch_href(&batch.batch_id, screen.offset.saturating_sub(100)));
+    let next = (screen.offset + shown < batch.total_count).then(|| batch_href(&batch.batch_id, screen.offset + 100));
+    html! {
+        <section class={Overview} aria-labelledby="import-check-title">
+            <div class={BatchHead}>
+                <h2 id="import-check-title" class={PartTitle}>{p.imports_shadow_title()}</h2>
+                <span class={Small}>{p.imports_shadow_checked(&when(t, &shadow.captured_at))}</span>
+            </div>
+            <div class={Notice} data-tone="info">
+                <p class={Strong}>{p.imports_shadow_nothing_applied()}</p>
+                <p class={Muted}>{p.imports_shadow_explain()}</p>
+            </div>
+            if shadow.superseded {
+                <div class={Notice} data-tone="warning">
+                    <p class={Strong}>{p.imports_shadow_replaced()}</p>
+                    <p><a class={(Button, Secondary, Small)} href={url::Imports::default()}>{p.imports_shadow_recent()}</a></p>
+                </div>
+            } else if checking {
+                <div class={Notice} data-tone="info">
+                    <p class={Muted}>{p.imports_shadow_checking()}</p>
+                </div>
+            }
+            if !checking {
+                <dl class={(Figures, CheckFigures)}>
+                    for (label, value, tone) in figures {
+                        <div class={Figure} data-tone={(value > 0).then_some(tone)}>
+                            <dt class={Label}>{label}</dt>
+                            <dd class={Value}>{value}</dd>
+                        </div>
+                    }
+                </dl>
+            }
+        </section>
+        if held > 0 && !shadow.superseded {
+            <div class={(Notice, Attention)} data-tone="warning">
+                <p class={Strong}>{p.imports_shadow_held(held)}</p>
+                <p class={Muted}>{p.imports_shadow_held_hint()}</p>
+                <p><a class={Button} href={url::SkuReview::default()}>{p.imports_shadow_review()}</a></p>
+            </div>
+        }
+        if batch.total_count > 0 {
+            <details class={Fold} open={screen.offset > 0}>
+                <summary>{p.imports_shadow_listings(&batch.total_count.to_string())}</summary>
+                <table class={Table}>
+                    <thead>
+                        <tr>
+                            <th scope="col">{t.page_row()}</th>
+                            <th scope="col">{p.imports_shadow_listing()}</th>
+                            <th scope="col">{t.page_catalog_item()}</th>
+                            <th scope="col" class={End}>{t.page_quantity()}</th>
+                            <th scope="col">{p.imports_shadow_outcome()}</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        for row in &detail.rows {
+                            <CheckRow t={t} p={p} row={row} />
+                        }
+                    </tbody>
+                </table>
+                if previous.is_some() || next.is_some() {
+                    <nav class={Actions} aria-label={p.imports_rows()}>
+                        if let Some(href) = &previous {
+                            <a class={(Button, Secondary)} href={href}>{t.import_rows_previous()}</a>
+                        }
+                        if let Some(href) = &next {
+                            <a class={(Button, Secondary)} href={href}>{t.import_rows_next()}</a>
+                        }
+                    </nav>
+                }
+            </details>
+        }
+    }
+}
+
+/// A listing in a connector's check, read-only: what it is, what it would link to, and what
+/// would happen, with Inventory's reasons kept in view.
+#[component(css = ImportsPage)]
+fn CheckRow<'a>(t: ImportsMsg, p: Pilot, row: &'a ImportRow) -> impl Render {
+    let (name, detail, quantity) = source_row(t, row);
+    let held = row.held_for_review();
+    let (tone, outcome) = match row.status.as_str() {
+        "accepted" | "committed" => ("success", p.imports_shadow_row_matched()),
+        _ if held => ("warning", p.imports_shadow_row_held()),
+        _ => ("danger", p.imports_shadow_row_error()),
+    };
+    html! {
+        <tr class={Line} data-review={held.then_some("")}>
+            <td data-label={t.page_row()}>{row.row_number}</td>
+            <td data-label={p.imports_shadow_listing()}>
+                <span class={Strong}>{name}</span>
+                <span class={Small}>{detail}</span>
+            </td>
+            <td data-label={t.page_catalog_item()}>
+                <span class={Strong}>{row.catalog_item_id.as_deref().unwrap_or(t.page_not_set())}</span>
+                <span class={Small}>{row.product_id.as_deref().unwrap_or(t.page_product_unresolved())}</span>
+            </td>
+            <td data-label={t.page_quantity()} class={End}>{quantity}</td>
+            <td data-label={p.imports_shadow_outcome()}>
+                <span><span class={Badge} data-tone={tone}>{outcome}</span></span>
+                for message in &row.validation_errors {
+                    <span class={Small}>{message}</span>
+                }
+                if held {
+                    <a class={(Button, Secondary, Small)} href={url::SkuReview::default()}>{p.imports_shadow_review()}</a>
+                }
+            </td>
+        </tr>
+    }
+}
+
 /// The recent imports, each with Open.
 #[component(css = ImportsPage)]
-fn Recent<'a>(t: ImportsMsg, batches: &'a [ImportBatch]) -> impl Render {
+fn Recent<'a>(t: ImportsMsg, p: Pilot, batches: &'a [ImportBatch]) -> impl Render {
     html! {
         <section class={Section} aria-labelledby="import-recent-title">
             <h2 id="import-recent-title" class={PartTitle}>{t.page_recent_imports()}</h2>
@@ -501,15 +641,27 @@ fn Recent<'a>(t: ImportsMsg, batches: &'a [ImportBatch]) -> impl Render {
                             <tr class={Line}>
                                 <td data-label={t.page_batch()}>
                                     <span class={Strong}>{&batch.batch_id}</span>
+                                    if batch.connector_shadow.is_some() {
+                                        <span class={Small}>{p.imports_shadow_source()}</span>
+                                    }
                                     <span class={Small}>{when(t, &batch.updated_at)}</span>
                                 </td>
                                 <td data-label={t.page_status()}>
-                                    <span
-                                        class={Badge}
-                                        data-tone={if batch.status == "committed" { "success" } else { "neutral" }}
-                                    >
-                                        {&batch.status}
-                                    </span>
+                                    match &batch.connector_shadow {
+                                        Some(shadow) => {
+                                            <span class={Badge} data-tone="warning">
+                                                {if shadow.superseded { p.imports_shadow_badge_replaced() } else { p.imports_shadow_badge() }}
+                                            </span>
+                                        }
+                                        None => {
+                                            <span
+                                                class={Badge}
+                                                data-tone={if batch.status == "committed" { "success" } else { "neutral" }}
+                                            >
+                                                {&batch.status}
+                                            </span>
+                                        }
+                                    }
                                 </td>
                                 <td data-label={t.page_accepted()} class={End}>{batch.accepted_count}</td>
                                 <td data-label={t.page_rejected()} class={End}>{batch.rejected_count}</td>
