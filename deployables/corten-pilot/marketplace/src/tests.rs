@@ -20808,18 +20808,16 @@ async fn the_money_page_shows_the_wallet_the_payouts_and_what_needs_a_next_step(
 }
 
 #[tokio::test]
-async fn proceeds_turnaround_is_currency_isolated_and_keeps_publication_unknown() {
+async fn proceeds_turnaround_reports_unknown_cash_facts_and_keeps_quantity_proxy_separate() {
     let pilot = Pilot::new().await;
-    let (status, _, html) = pilot.send(get(TURNAROUND, Some("banker"))).await;
+    let (status, _, html) = pilot.send(get(TURNAROUND, Some("seller"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains("Proceeds turnaround"), "{html}");
-    assert!(html.contains("Waiting for release") && html.contains("Available to fund stock"), "{html}");
-    assert!(html.contains("$30.00") && html.contains("$56.83"), "sale and correction remain separate from fees: {html}");
     assert!(html.contains("Cash-to-publication timing"));
-    assert!(html.contains("Replacement listing publication confirmation is unavailable"));
+    assert!(html.contains("Channel sale proceeds, receipt lots, and listing publication"));
+    assert!(html.contains("Waiting proceeds") && html.contains("In replacement lots") && html.contains("Published money"));
     assert!(html.contains("Existing quantity proxy") && html.contains("not cash turnaround"), "{html}");
-    assert!(html.contains("Existing quantity proxy") && html.contains("not cash turnaround"));
-    assert!(pilot.stand.calls.lock().unwrap().iter().any(|c| c.path == "/api/settlement/wallet/entries"));
+    assert!(!pilot.stand.calls.lock().unwrap().iter().any(|c| c.path == "/api/settlement/wallet/entries"));
 }
 
 #[tokio::test]

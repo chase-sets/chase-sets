@@ -270,6 +270,7 @@ pub mod url {
     };
     pub use support::{SupportCase, SupportList};
     pub use team::Team;
+    pub use turnaround::Turnaround;
 
     /// The routes in no area, all public. The home page: marketplace's index route is its search
     /// route, so it is the search at `/` (with nothing asked, the landing and its shelf); an area's
@@ -1070,9 +1071,10 @@ pub mod url {
 
     /// Settlement proceeds attributed by currency, with the existing pricing quantity proxy kept
     /// separate from cash-to-publication timing (see `turnaround`).
-    #[corten::routes(state = crate::app::Shared, area = Turnaround, caller = crate::auth::PayoutViewer)]
+    #[corten::routes(state = crate::app::Shared, area = Turnaround, caller = crate::auth::DeskSeller)]
     pub mod turnaround {
         #[route("/account/desk/turnaround", get = crate::turnaround::page)]
+        #[derive(Clone, Copy, Debug, Default)]
         pub struct Turnaround;
     }
 

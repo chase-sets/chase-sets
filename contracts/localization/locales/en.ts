@@ -9001,6 +9001,7 @@ export const englishTranslations = {
   "marketplace.features.sellerDesk.surfaces.offers": "Offers",
   "marketplace.features.sellerDesk.surfaces.payouts": "Payouts",
   "marketplace.features.sellerDesk.surfaces.sales": "Sales",
+  "marketplace.features.sellerDesk.surfaces.turnaround": "Proceeds turnaround",
   "marketplace.features.sellerDesk.surfaces.shipments": "Shipments",
   "marketplace.features.sellerDesk.surfaces.title": "Jump to",
   "marketplace.features.sellerDesk.title": "Seller Desk",
