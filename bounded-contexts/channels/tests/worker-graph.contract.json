@@ -62,9 +62,7 @@
         "channels.connection.paused",
         "channels.connection.resumed"
       ],
-      "streamPrefixes": [
-        "channels."
-      ],
+      "streamPrefixes": ["channels."],
       "order": 0
     },
     {
@@ -91,9 +89,7 @@
         "channels.connection.disconnected",
         "channels.ebay-seller-setup.selected"
       ],
-      "streamPrefixes": [
-        "channels."
-      ],
+      "streamPrefixes": ["channels."],
       "order": 1
     },
     {
@@ -124,9 +120,7 @@
         "channels.connection.paused",
         "channels.connection.resumed"
       ],
-      "streamPrefixes": [
-        "channels."
-      ],
+      "streamPrefixes": ["channels."],
       "order": 5
     },
     {
@@ -146,9 +140,7 @@
       "projectionCascadeChunkSize": "<undefined>",
       "projectionTransactionTimeoutMs": "<undefined>",
       "projectionStatementTimeoutMs": "<undefined>",
-      "eventTypes": [
-        "inventory.item.created"
-      ],
+      "eventTypes": ["inventory.item.created"],
       "streamPrefixes": "<undefined>",
       "order": 31
     },
@@ -194,9 +186,7 @@
       "projectionCascadeChunkSize": "<undefined>",
       "projectionTransactionTimeoutMs": "<undefined>",
       "projectionStatementTimeoutMs": "<undefined>",
-      "eventTypes": [
-        "inventory.external-channel-sale.recorded"
-      ],
+      "eventTypes": ["inventory.external-channel-sale.recorded"],
       "streamPrefixes": "<undefined>",
       "order": 64
     },
@@ -439,9 +429,7 @@
         "channels.channel-publication-configuration.mapping-review-decided",
         "channels.channel-publication-configuration.settings-replaced"
       ],
-      "streamPrefixes": [
-        "channels."
-      ],
+      "streamPrefixes": ["channels."],
       "order": 6
     },
     {
@@ -499,6 +487,7 @@
         "channels.connection.paused": "<function>",
         "channels.connection.resumed": "<function>",
         "channels.connection.disconnected": "<function>",
+        "channels.ebay-listing-check.finished": "<function>",
         "channels.channel-publication-configuration.settings-replaced": "<function>",
         "channels.channel-publication-configuration.mapping-candidate-recorded": "<function>",
         "channels.channel-publication-configuration.mapping-review-decided": "<function>",
@@ -556,13 +545,8 @@
       "projectionCascadeChunkSize": "<undefined>",
       "projectionTransactionTimeoutMs": "<undefined>",
       "projectionStatementTimeoutMs": "<undefined>",
-      "eventTypes": [
-        "platform-policy.document.created",
-        "platform-policy.document.revised"
-      ],
-      "streamPrefixes": [
-        "platform-policy.document-"
-      ],
+      "eventTypes": ["platform-policy.document.created", "platform-policy.document.revised"],
+      "streamPrefixes": ["platform-policy.document-"],
       "order": 7
     },
     {
@@ -575,6 +559,8 @@
       "checkpointKey": "tcgplayer-csv-projection:channels:v1",
       "handlers": {
         "channels.tcgplayer-sync-run.composed": "<function>",
+        "channels.tcgplayer-sync-run.connector-bound": "<function>",
+        "channels.tcgplayer-sync-run.move-admitted": "<function>",
         "channels.tcgplayer-sync-run.transitioned": "<function>"
       },
       "inlineApply": false,
@@ -585,12 +571,33 @@
       "projectionStatementTimeoutMs": "<undefined>",
       "eventTypes": [
         "channels.tcgplayer-sync-run.composed",
+        "channels.tcgplayer-sync-run.connector-bound",
+        "channels.tcgplayer-sync-run.move-admitted",
         "channels.tcgplayer-sync-run.transitioned"
       ],
-      "streamPrefixes": [
-        "channels.tcgplayer-sync-run-"
-      ],
+      "streamPrefixes": ["channels.tcgplayer-sync-run-"],
       "order": 50
+    },
+    {
+      "subscriptionName": "channels.channel-seller-market-evidence-erasure",
+      "handlerKind": "reaction",
+      "projectionName": "channel-seller-market-evidence-erasure",
+      "sourceContextName": "identity",
+      "targetContextName": "channels",
+      "subscriptionVersion": 1,
+      "checkpointKey": "channel-seller-market-evidence-erasure:identity:v1",
+      "handlers": {
+        "identity.account.closed": "<function>"
+      },
+      "inlineApply": false,
+      "errorPolicy": "strict-per-stream",
+      "checkpointBatchSize": 1,
+      "projectionCascadeChunkSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "eventTypes": ["identity.account.closed"],
+      "streamPrefixes": "<undefined>",
+      "order": 66
     }
   ],
   "subscriptions": [
@@ -635,9 +642,7 @@
       "handlers": {
         "inventory.item.created": "<function>"
       },
-      "eventTypes": [
-        "inventory.item.created"
-      ],
+      "eventTypes": ["inventory.item.created"],
       "streamPrefixes": "<undefined>",
       "errorPolicy": "<undefined>",
       "batchSize": "<undefined>",
@@ -677,9 +682,7 @@
       "handlers": {
         "inventory.external-channel-sale.recorded": "<function>"
       },
-      "eventTypes": [
-        "inventory.external-channel-sale.recorded"
-      ],
+      "eventTypes": ["inventory.external-channel-sale.recorded"],
       "streamPrefixes": "<undefined>",
       "errorPolicy": "<undefined>",
       "order": 64
@@ -758,7 +761,6 @@
       "subscriptionVersion": 1,
       "handlers": {
         "channels.connection.connected": "<function>",
-        "channels.ebay-listing-check.finished": "<function>",
         "channels.ebay-listing-scan.completed": "<function>",
         "channels.connection.activated": "<function>",
         "channels.connection.paused": "<function>",
@@ -958,12 +960,12 @@
       "subscriptionVersion": 1,
       "handlers": {
         "channels.tcgplayer-sync-run.composed": "<function>",
+        "channels.tcgplayer-sync-run.connector-bound": "<function>",
+        "channels.tcgplayer-sync-run.move-admitted": "<function>",
         "channels.tcgplayer-sync-run.transitioned": "<function>"
       },
       "eventTypes": "<undefined>",
-      "streamPrefixes": [
-        "channels.tcgplayer-sync-run-"
-      ],
+      "streamPrefixes": ["channels.tcgplayer-sync-run-"],
       "errorPolicy": "<undefined>",
       "batchSize": "<undefined>",
       "checkpointBatchSize": "<undefined>",
@@ -972,6 +974,21 @@
       "projectionTransactionBudgetEscalationMs": "<undefined>",
       "projectionCascadeChunkSize": "<undefined>",
       "order": 50
+    },
+    {
+      "subscriptionName": "channels.channel-seller-market-evidence-erasure",
+      "handlerKind": "reaction",
+      "sourceContextName": "identity",
+      "projectionName": "channel-seller-market-evidence-erasure",
+      "reactionName": "channel-seller-market-evidence-erasure",
+      "subscriptionVersion": 1,
+      "handlers": {
+        "identity.account.closed": "<function>"
+      },
+      "eventTypes": ["identity.account.closed"],
+      "streamPrefixes": "<undefined>",
+      "errorPolicy": "<undefined>",
+      "order": 66
     }
   ]
 }

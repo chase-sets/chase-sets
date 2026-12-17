@@ -525,7 +525,7 @@ pub fn EbayPage<'a>(t: ChannelsMsg, screen: &'a EbayScreen, place: &'a EbayPlace
             <section class={Section} aria-labelledby="ebay-state">
                 <h2 id="ebay-state" class={PartTitle}>{state}</h2>
                 if let Some(id) = live.filter(|_| screen.state == EbayState::Connected && screen.authorization_available) {
-                    <EbayCheckPanel t={t} id={id} screen={None} reason={None} />
+                    <EbayCheckPanel t={t} id={id} screen={screen.matches.as_ref()} reason={None} />
                 }
                 if matches!(screen.state, EbayState::Failed | EbayState::Declined) {
                     <div class={Banner} data-tone="warning" role="alert">

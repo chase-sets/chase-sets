@@ -24908,6 +24908,12 @@ fn channels_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
 /// generation the connection holds activates it; any other is a `generation-conflict`.
 fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
     let rest = uri.path().strip_prefix("/api/channels/ebay/")?;
+    if rest == "connections/ebay_checking/listing-matches" {
+        return Some(Json(json!({"state":"checking","checked":128,"total":245})).into_response());
+    }
+    if rest == "connections/ebay_interrupted/listing-matches" {
+        return Some(Json(json!({"state":"failed","checked":64,"total":245,"reason":"incomplete"})).into_response());
+    }
     if rest == "connections/conn_active/listing-matches" {
         if body.contains("stale") {
             return Some((StatusCode::CONFLICT, Json(json!({"error":{"code":"generation-conflict"}}))).into_response());
@@ -24942,7 +24948,7 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
     if let Some(id) = rest.strip_prefix("connections/").and_then(|r| r.strip_suffix("/setup")) {
         let conflict = || (StatusCode::CONFLICT, Json(json!({ "error": { "code": "generation-conflict" } }))).into_response();
         let generation = match id {
-            "conn_active" => 3,
+            "conn_active" | "ebay_checking" => 3,
             "ebay_pending" | "ebay_partial" | "ebay_empty" => 0,
             "ebay_broken" => return Some(conflict()),
             _ => return Some((StatusCode::CONFLICT, Json(json!({ "error": { "code": "invalid-selection" } }))).into_response()),
@@ -25010,7 +25016,7 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
         ("GET", connection) => {
             let id = connection.strip_prefix("connections/")?;
             let (status, available) = match id {
-                "conn_active" => ("active", true),
+                "conn_active" | "ebay_checking" => ("active", true),
                 "ebay_paused" => ("paused", true),
                 "ebay_pending" | "ebay_partial" | "ebay_empty" | "ebay_broken" => ("pending-setup", true),
                 "ebay_off" => ("disconnected", true),
@@ -25558,6 +25564,29 @@ async fn ebays_return_commits_consent_or_says_it_was_declined_or_failed() {
         let (_, headers, _) = pilot.send(get(&format!("/channels/ebay/declined?{refused}"), Some("channeler"))).await;
         assert_eq!(headers[header::LOCATION], failed, "{refused}");
     }
+}
+
+#[tokio::test]
+async fn ebay_listing_matches_show_background_progress_and_only_poll_with_get() {
+    let pilot = Pilot::new().await;
+    let path = "/account/channels/ebay/ebay_checking/listings";
+    let (status, _, html) = pilot.send(post(path, "channeler", "", false)).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains("Checked 128 of 245 inventory items") && html.contains("Refresh progress"), "{html}");
+    assert!(html.contains(r#"method="get""#) && html.contains("data-patch"));
+    assert!(!html.contains("No listings were available") && !html.contains("Check for existing eBay listings"));
+    let mut poll = get(path, Some("channeler"));
+    poll.headers_mut().insert("corten", "action".parse().unwrap());
+    let (status, headers, patch) = pilot.send(poll).await;
+    assert_eq!(status, StatusCode::OK, "{patch}");
+    assert!(headers.contains_key("corten-patch") && patch.contains("Refresh progress"));
+    let (status, _, page) = pilot.send(get(&format!("{EBAY_SCREEN}?connectionId=ebay_checking"), Some("channeler"))).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains("Checked 128 of 245 inventory items") && page.contains("Refresh progress"), "{page}");
+    let (status, _, failed) = pilot.send(get("/account/channels/ebay/ebay_interrupted/listings", Some("channeler"))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(failed.contains("Checked 64 of 245 inventory items") && failed.contains("Check listings again"), "{failed}");
+    assert!(!failed.contains("Refresh progress"));
 }
 
 #[tokio::test]

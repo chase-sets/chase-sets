@@ -113,7 +113,10 @@ import contextManifest from "./context.json" with { type: "json" };
 import { buildChannelsApi } from "./api";
 import { createEbayAccountDeletionRuntime } from "./features/ebay-account-deletion/api/runtime";
 import { createEbayConnectionRuntime } from "./features/ebay-connection/api/runtime";
-import { ebayConnectionRetentionSweeps, ebayListingCheckRetention } from "./features/ebay-connection/read-model/retention-policy";
+import {
+  ebayConnectionRetentionSweeps,
+  ebayListingCheckRetention,
+} from "./features/ebay-connection/read-model/retention-policy";
 import { listingCheckMigrations } from "./features/ebay-connection/read-model/listing-checks";
 import { buildSellerMarketEvidenceErasureReactions } from "./features/connector-feed/integrations/seller-market-evidence-erasure";
 import {
@@ -337,13 +340,13 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
     ...sellerMarketEvidenceRetentionSweeps,
     ...fulfillmentObservationRetentionSweeps,
     ...ebayConnectionRetentionSweeps,
-    ...ebayListingCheckRetention,
   ],
   retentionExemptions: [
     ...ebayReceiptCustomRetention,
     ...manualSyncRetentionExemptions,
     ...connectorInboundRetentionExemptions,
     ...fulfillmentObservationRetentionExemptions,
+    ...ebayListingCheckRetention,
   ],
   seedProfiles: ["scenario-seed"],
   seed: (pool, services) => seedManualSyncScenario(pool, services),

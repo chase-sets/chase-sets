@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
 import { expect, test } from "@playwright/test";
-import { withMarketplace } from "./local-marketplace";
+import { withLocalMarketplace } from "./local-marketplace";
 import { onCortenMarketplace, onDeployedMarketplace } from "./system";
 
 export function registerEbayListingCheckTests() {
@@ -55,7 +55,7 @@ export function registerEbayListingCheckTests() {
         ],
       });
     });
-    await withMarketplace(page, api, async (origin) => {
+    await withLocalMarketplace(page, api, async (origin) => {
       await page.goto(origin + "/account/channels/ebay/conn_active/listings");
       const scan = page.getByRole("button", { name: "Check for existing eBay listings" });
       await scan.click();
