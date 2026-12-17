@@ -451,7 +451,9 @@ pub(super) const MARKET: &str = "UPDATE discovery_search_items AS item
            )
          ) > 0
      ) AS market
-     WHERE item.catalog_item_id = $1";
+     WHERE item.catalog_item_id = $1
+       AND (item.lowest_price_amount, item.lowest_price_currency_code, item.visible_quantity)
+         IS DISTINCT FROM (market.lowest_price_amount, market.lowest_price_currency_code, market.visible_quantity)";
 
 pub(super) const ITEM_SLUG: &str =
     "SELECT slug FROM discovery_search_catalog_items WHERE catalog_item_id = $1";

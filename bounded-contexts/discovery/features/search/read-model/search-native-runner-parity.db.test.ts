@@ -8,7 +8,6 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { JsonObject } from "@chase-sets/primitives/json";
 import { createPostgresWorkerLeasePort } from "@chase-sets/platform-runtime/worker-lease";
 import { key, runner } from "./search-projection-replay.test-support";
-import { discoveryMarketSchemaSql } from "../../../support/market-support/schema";
 import {
   configuration,
   setup,
@@ -480,13 +479,10 @@ it.skipIf(!config)(
     try {
       const fixture = await setup(pools.admin, config.marker);
       const { source, inc, native, otherControl } = fixture;
-      // The rebuild folds market signals from the market projection's tables.
-      for (const db of [native, inc]) await db.query(discoveryMarketSchemaSql);
       // Recovery authority, as the production host role has it: it owns the
       // index tables it rebuilds and swaps, may create the shadow tables, and
       // starts and completes generations.
-      await native.query(`GRANT SELECT ON discovery_market_listings,discovery_market_accounts TO search_target_writer;
-        GRANT INSERT,UPDATE ON event_projection_group_generations,event_projection_group_revisions TO search_target_writer;
+      await native.query(`GRANT INSERT,UPDATE ON event_projection_group_generations,event_projection_group_revisions TO search_target_writer;
         GRANT CREATE ON SCHEMA search_native TO search_target_writer;
         ALTER TABLE discovery_search_items OWNER TO search_target_writer;
         ALTER TABLE discovery_search_item_identity_terms OWNER TO search_target_writer`);
