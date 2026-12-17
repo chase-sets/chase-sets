@@ -116,6 +116,7 @@ import {
   createSubscriptionRunner,
   listProjectionBlockedStreamDetails,
   LocalProjectorSubscriptionDeclarationError,
+  NativeHostSubscriptionError,
   refreshProjectionGroupStatuses,
   resolveModuleSubscriptions,
   retryLocalProjectionBlockedStream,
@@ -285,6 +286,47 @@ describe("bounded context subscription runner", () => {
     expect(checks).toEqual([
       { pool: "source", values: ["marketplace-listing-projection:marketplace:v2", "evt_7", stream, "7"] },
     ]);
+  });
+
+  it("refuses to apply, retry or reset a subscription only the native host applies, but reads its status", async () => {
+    const targetPool = createMockPool();
+    const sourcePool = createMockPool();
+    const type = "catalog.category.created";
+    sourceEventsByPool.set(sourcePool, [createStoredEvent("1", type, {}, "catalog.category-c1")]);
+    const subscription = {
+      subscriptionName: "native.category",
+      sourceContextName: "catalog",
+      projectionName: "native-category",
+      subscriptionVersion: 1,
+      eventTypes: [type],
+      handlers: {},
+      nativeHost: true,
+    };
+    const runner = createSubscriptionRunner("discovery", targetPool as never, sourcePool as never, subscription);
+    expect(runner.nativeHost).toBe(true);
+    const queries = vi.spyOn(targetPool, "query");
+    const connects = vi.spyOn(targetPool, "connect");
+    await expect(runner.runOnce()).rejects.toBeInstanceOf(NativeHostSubscriptionError);
+    await expect(runner.retryBlockedStream("catalog.category-c1")).rejects.toBeInstanceOf(NativeHostSubscriptionError);
+    await expect(runner.reset()).rejects.toBeInstanceOf(NativeHostSubscriptionError);
+    expect(queries).not.toHaveBeenCalled();
+    expect(connects).not.toHaveBeenCalled();
+    expect(getCheckpointStore(targetPool).size).toBe(0);
+    // Status stays readable: the host's dispatcher reads it.
+    await expect(runner.refreshStatus()).resolves.toMatchObject({ lastGlobalPosition: "0" });
+    // A native-host subscription must be a handlerless projection with declared events.
+    expect(() =>
+      createSubscriptionRunner("discovery", targetPool as never, sourcePool as never, {
+        ...subscription,
+        handlers: { [type]: async () => undefined },
+      }),
+    ).toThrow("must be a handlerless projection");
+    expect(() =>
+      createSubscriptionRunner("discovery", targetPool as never, sourcePool as never, {
+        ...subscription,
+        eventTypes: [],
+      }),
+    ).toThrow("must be a handlerless projection");
   });
 
   it("checks a source projection on the open transaction's client when source and target share one pool", async () => {
@@ -3463,7 +3505,7 @@ const SUBSCRIPTIONS_PATH = "infrastructure/bounded-context-runtime/subscriptions
 const PAGER_CONTRACT_TEST_PATH = "infrastructure/bounded-context-runtime/subscription-runner.test.ts";
 const PAGER_SITE_ID = "infrastructure/bounded-context-runtime/subscriptions.ts#readStream#2";
 const PAGER_CONTRACT_POINTER = `@stream-read-contract ${PAGER_CONTRACT_TEST_PATH}`;
-const PAGER_BASELINE_SHA256 = "7b06430337243e9b2fcdd9d49a03105366f373f3c0a3493106493b72c8e74053";
+const PAGER_BASELINE_SHA256 = "491be6f8d3986374b105acd73ede9d4b7aa90041f095b803aab8bcb6451ae64d";
 const BLOCKED_STREAM_ID = "catalog.item-cat_pager_acceptance";
 const BLOCKED_STREAM_PROJECTION_NAME = "pager-acceptance-projection";
 const BLOCKED_STREAM_PROJECTION_KEY = `${BLOCKED_STREAM_PROJECTION_NAME}:catalog:v1`;

@@ -713,8 +713,10 @@ describe("marketplace search", () => {
         projectionHandlerSets: discoveryModule.projectionHandlerSets?.(discoveryServices) ?? [],
       },
     ] as const;
-    subscriptionRunners = resolveModuleSubscriptions(mountedContexts);
-    projectionGroups = resolveModuleProjectionGroups(mountedContexts, subscriptionRunners);
+    // The native Discovery host alone applies its groups (category); this harness seeds categories directly.
+    const mountedRunners = resolveModuleSubscriptions(mountedContexts);
+    subscriptionRunners = mountedRunners.filter((runner) => runner.nativeHost !== true);
+    projectionGroups = resolveModuleProjectionGroups(mountedContexts, mountedRunners);
     app = new Hono();
     app.route("/api/marketplace", buildDiscoveryApi(discoveryServices));
   });

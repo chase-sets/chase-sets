@@ -194,6 +194,7 @@
         "catalog.catalog-item.archived"
       ],
       "order": 10,
+      "nativeHost": true,
       "projectionHandlerSetNames": ["discovery-category-projection"]
     },
     {

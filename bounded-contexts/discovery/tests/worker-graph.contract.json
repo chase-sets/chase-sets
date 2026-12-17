@@ -34,19 +34,7 @@
       "targetContextName": "discovery",
       "subscriptionVersion": 2,
       "checkpointKey": "discovery-category-projection:catalog:v2",
-      "handlers": {
-        "catalog.category.created": "<function>",
-        "catalog.category.revised": "<function>",
-        "catalog.category.published": "<function>",
-        "catalog.category.deprecated": "<function>",
-        "catalog.category.archived": "<function>",
-        "catalog.catalog-item.created": "<function>",
-        "catalog.catalog-item.category-assigned": "<function>",
-        "catalog.catalog-item.category-removed": "<function>",
-        "catalog.catalog-item.published": "<function>",
-        "catalog.catalog-item.retired": "<function>",
-        "catalog.catalog-item.archived": "<function>"
-      },
+      "handlers": {},
       "inlineApply": false,
       "errorPolicy": "strict-per-stream",
       "checkpointBatchSize": 100,
@@ -67,7 +55,8 @@
         "catalog.catalog-item.archived"
       ],
       "streamPrefixes": "<undefined>",
-      "order": 10
+      "order": 10,
+      "nativeHost": true
     },
     {
       "subscriptionName": "discovery.catalog-google-shopping-feed-row-projection",
@@ -716,7 +705,7 @@
       "projectionStatementTimeoutMs": "<undefined>",
       "eventTypes": ["platform-policy.document.created", "platform-policy.document.revised"],
       "streamPrefixes": ["platform-policy.document-"],
-      "order": 7
+      "order": 6
     }
   ],
   "subscriptions": [
@@ -750,19 +739,7 @@
       "sourceContextName": "catalog",
       "projectionName": "discovery-category-projection",
       "subscriptionVersion": 2,
-      "handlers": {
-        "catalog.category.created": "<function>",
-        "catalog.category.revised": "<function>",
-        "catalog.category.published": "<function>",
-        "catalog.category.deprecated": "<function>",
-        "catalog.category.archived": "<function>",
-        "catalog.catalog-item.created": "<function>",
-        "catalog.catalog-item.category-assigned": "<function>",
-        "catalog.catalog-item.category-removed": "<function>",
-        "catalog.catalog-item.published": "<function>",
-        "catalog.catalog-item.retired": "<function>",
-        "catalog.catalog-item.archived": "<function>"
-      },
+      "handlers": {},
       "eventTypes": [
         "catalog.category.created",
         "catalog.category.revised",
@@ -784,7 +761,8 @@
       "projectionStatementTimeoutMs": "<undefined>",
       "projectionTransactionBudgetEscalationMs": "<undefined>",
       "projectionCascadeChunkSize": "<undefined>",
-      "order": 10
+      "order": 10,
+      "nativeHost": true
     },
     {
       "subscriptionName": "discovery.catalog-google-shopping-feed-row-projection",

@@ -295,6 +295,37 @@ describe("delegated projection wakes", () => {
     await expect(dispatch.pass()).rejects.toThrow("handback");
     expect(port.run).not.toHaveBeenCalled();
   });
+  it("binds a group only the native host applies, which carries no handlers", () => {
+    const { group, binding, host, port, publish } = selectedProjection();
+    const [runner] = group.subscriptionRunners;
+    const hosted = (handlers: Record<string, () => Promise<void>>) => ({
+      ...group,
+      subscriptionRunners: [{ ...runner!, nativeHost: true, handlers }],
+    });
+    const handlerless = hosted({});
+    expect(createProjectionDispatch({ binding, projectionGroups: [handlerless], port, publish, host }).group).toBe(
+      handlerless,
+    );
+    // A native-host group that still registers handlers, or omits a bound event, is refused.
+    expect(() =>
+      createProjectionDispatch({
+        binding,
+        projectionGroups: [hosted({ "checkout.started": async () => {} })],
+        port,
+        publish,
+        host,
+      }),
+    ).toThrow("handback");
+    expect(() =>
+      createProjectionDispatch({
+        binding: { ...binding, eventTypes: ["checkout.started", "checkout.other"] },
+        projectionGroups: [handlerless],
+        port,
+        publish,
+        host,
+      }),
+    ).toThrow("handback");
+  });
   it("skips the host on a caught-up poll, except once per idle interval and for wakes", async () => {
     let now = 1_000;
     const f = selectedProjection({ dispatch: { now: () => now } });
