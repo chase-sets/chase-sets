@@ -806,7 +806,7 @@ function optionalDiscoveryLocalHost(local: DiscoveryLocalHost | undefined) {
  * Production, staging and preview workers serve the Discovery category and
  * search-item groups only on the native host: their TypeScript runners are
  * retired there, so a rollback is a release rollback, not `off`. A landing
- * worker runs no projection groups.
+ * worker mounts no Discovery groups, so it is exempt.
  */
 export function discoveryNativeHostRequired(deploymentEnvironment: string, runtimeProfile: string): boolean {
   return runtimeProfile !== "landing" && NATIVE_HOST_ENVIRONMENTS.some((name) => name === deploymentEnvironment);
