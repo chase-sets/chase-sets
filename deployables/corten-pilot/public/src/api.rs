@@ -6,6 +6,7 @@ use corten::http::{HeaderMap, header};
 use serde::Deserialize;
 
 pub use platform::api::{ApiError, Caller, Platform, segment};
+pub mod showcase;
 
 /// `GET /api/marketplace/public/market-pages/{slug}` (`PublicMarketPageData`), the fields the page
 /// draws.
@@ -31,18 +32,26 @@ pub struct MarketPage {
     pub shared: Option<Duration>,
 }
 
-/// The display policy's bounds for `publicPageCacheTtlSeconds` (`display-policy.ts`): a minute
-/// to a week.
-const SHARED_BOUNDS: (u64, u64) = (60, 604_800);
-
-/// The `s-maxage` in an answer's `Cache-Control`, within the display policy's bounds.
+/// Pricing sends a public s-maxage up to one week. Never extend a shorter lifetime or
+/// apply the legacy no-header default to an explicit restriction.
 pub fn shared_lifetime(headers: &HeaderMap) -> Option<Duration> {
-    let control = headers.get(header::CACHE_CONTROL)?.to_str().ok()?;
-    let seconds = control.split(',').find_map(|directive| {
-        let (name, value) = directive.trim().split_once('=')?;
-        name.eq_ignore_ascii_case("s-maxage").then(|| value.trim().parse::<u64>().ok()).flatten()
-    })?;
-    Some(Duration::from_secs(seconds.clamp(SHARED_BOUNDS.0, SHARED_BOUNDS.1)))
+    if !headers.contains_key(header::CACHE_CONTROL) {
+        return None;
+    }
+    let mut seconds = None;
+    for header in headers.get_all(header::CACHE_CONTROL) {
+        let Ok(control) = header.to_str() else { return Some(Duration::ZERO) };
+        for directive in control.split(',') {
+            let (name, value) = directive.split_once('=').unwrap_or((directive, ""));
+            match name.trim().to_ascii_lowercase().as_str() {
+                "no-cache" | "no-store" | "private" => return Some(Duration::ZERO),
+                "s-maxage" if seconds.is_some() => return Some(Duration::ZERO),
+                "s-maxage" => seconds = Some(value.trim().parse::<u64>().unwrap_or(0)),
+                _ => {}
+            }
+        }
+    }
+    Some(Duration::from_secs(seconds.unwrap_or(0).min(604_800)))
 }
 
 /// A day of the product's trades (`ProductRollupSeriesPoint`).

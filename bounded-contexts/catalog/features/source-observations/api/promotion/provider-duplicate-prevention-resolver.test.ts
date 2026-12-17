@@ -1,6 +1,6 @@
 import { normalizedObservation } from "../../../../support/test-support/source-observation-fixtures";
 import { describe, expect, it } from "vitest";
-import type { BlueprintId, CatalogItemId, CategoryId, FieldId } from "../../../../ids";
+import type { BlueprintId, CatalogItemId, CategoryId, FieldId, ReferenceRecordId } from "../../../../ids";
 import type {
   SourceObservationMagicCardPrintNormalized,
   SourceObservationMagicSealedProductNormalized,
@@ -126,6 +126,70 @@ describe("resolveCatalogProviderDuplicatePrevention", () => {
       [{ fieldId: "field_card_variant", value: "Standard Set Foil" }],
       [{ fieldId: "field_expansion", value: { referenceId: "ref_expansion_swsh1" } }],
     ]);
+  });
+
+  it("refuses two matching Japanese items through the promotion's resolved expansion record, not its display name", async () => {
+    const referenceLookups: unknown[][] = [];
+    const itemOperands: unknown[][] = [];
+    const db: CatalogProviderDuplicatePreventionDb = {
+      query: async <T>(sql: string, values: readonly unknown[] = []) => {
+        if (sql.includes("FROM catalog_reference_records")) {
+          // TCGdex provisions expansions by provider id; no record is keyed by a display name.
+          referenceLookups.push([...values]);
+          const found = values[0] === "expansion" && values[1] === "sv1a";
+          return {
+            rowCount: found ? 1 : 0,
+            rows: (found ? [{ reference_record_id: "ref_tcgdex_expansion_sv1a" }] : []) as T[],
+          };
+        }
+        if (sql.includes("FROM catalog_items AS item") && sql.includes("item.status NOT IN")) {
+          itemOperands.push([...values]);
+          const sameExpansion = values.includes(
+            JSON.stringify([{ fieldId: "field_expansion", value: { referenceId: "ref_tcgdex_expansion_sv1a" } }]),
+          );
+          return rows<T>(sameExpansion ? ["cat_ja_a", "cat_ja_b"] : []);
+        }
+        return { rowCount: 0, rows: [] as T[] };
+      },
+    };
+    const normalized = pokemonCardObservation({
+      languageCode: "ja",
+      name: "ニャオハ",
+      setId: "sv1a",
+      setName: "トリプレットビート",
+      expansionId: "sv1a",
+      expansionName: "トリプレットビート",
+    });
+    const resolveJa = (resolvedReference?: { typeKey: string; referenceRecordId: ReferenceRecordId }) =>
+      resolveCatalogProviderDuplicatePrevention({
+        db,
+        profile: tcgdexPokemonTcgProviderProfile,
+        providerKey: "tcgdex",
+        externalKey: "ja:sv1a-001",
+        normalized,
+        catalog: catalogMapping(),
+        ...(resolvedReference ? { resolvedReference } : {}),
+      });
+
+    // Control: the display name normalizes to an empty key, so the name lookup finds nothing to refuse.
+    await expect(resolveJa()).resolves.toMatchObject({ status: "none" });
+    expect(itemOperands).toEqual([]);
+
+    await expect(
+      resolveJa({ typeKey: "expansion", referenceRecordId: "ref_tcgdex_expansion_sv1a" as ReferenceRecordId }),
+    ).resolves.toMatchObject({
+      status: "blocked",
+      ruleKey: "pokemon-card-deterministic-fields",
+      candidateCatalogItemIds: ["cat_ja_a", "cat_ja_b"],
+    });
+    expect(referenceLookups).toEqual([]);
+    expect(itemOperands).toHaveLength(1);
+    expect(itemOperands[0]![0]).toBe("ja");
+
+    // A resolved record of another type never replaces the rule's own reference.
+    await expect(
+      resolveJa({ typeKey: "set", referenceRecordId: "ref_tcgdex_expansion_sv1a" as ReferenceRecordId }),
+    ).resolves.toMatchObject({ status: "none" });
   });
 
   it("reuses a partial Pokemon draft through draft status, required tags, and array-wrapped field operands", async () => {
@@ -296,7 +360,7 @@ describe("resolveCatalogProviderDuplicatePrevention", () => {
       db,
       profile: scrydexOnePieceCardPrintProviderProfile,
       providerKey: "scrydex",
-      externalKey: "card:op01-001",
+      externalKey: "card:op01-003",
       normalized: onePieceCardPrintObservation({
         externalCatalogItemReferences: [{ providerKey: "tcgplayer", externalKey: "product:551001" }],
       }),
@@ -321,10 +385,10 @@ describe("resolveCatalogProviderDuplicatePrevention", () => {
       db,
       profile: scrydexOnePieceCardPrintProviderProfile,
       providerKey: "scrydex",
-      externalKey: "card:op01-001-parallel",
+      externalKey: "card:op01-003-parallel",
       normalized: onePieceCardPrintObservation({
         name: "Monkey.D.Luffy",
-        cardNumber: "OP01-001",
+        cardNumber: "OP01-003",
         setName: "Romance Dawn",
         expansionName: "Romance Dawn",
         cardType: "parallel",
@@ -343,7 +407,7 @@ describe("resolveCatalogProviderDuplicatePrevention", () => {
       },
     });
     expect(fieldContainmentOperands(db, "item.status NOT IN")).toEqual([
-      [{ fieldId: "field_card_number", value: "OP01-001" }],
+      [{ fieldId: "field_card_number", value: "OP01-003" }],
       [{ fieldId: "field_card_name", value: { defaultLocale: "en", values: { en: "Monkey.D.Luffy" } } }],
       [{ fieldId: "field_card_variant", value: "parallel" }],
       [{ fieldId: "field_set", value: { referenceId: "ref_expansion_swsh1" } }],
@@ -436,7 +500,7 @@ describe("resolveCatalogProviderDuplicatePrevention", () => {
       db: duplicatePreventionDb({ deterministicCatalogItemIds: ["cat_op_a", "cat_op_b"] }),
       profile: scrydexOnePieceCardPrintProviderProfile,
       providerKey: "scrydex",
-      externalKey: "card:op01-001",
+      externalKey: "card:op01-003",
       normalized: onePieceCardPrintObservation({ externalCatalogItemReferences: [] }),
       catalog: catalogMapping(),
     });
@@ -642,7 +706,7 @@ function onePieceCardPrintObservation(
     tcg: "one-piece",
     languageCode: "en",
     name: "Monkey.D.Luffy",
-    cardNumber: "OP01-001",
+    cardNumber: "OP01-003",
     setId: "op-01",
     setCode: "OP-01",
     setName: "Romance Dawn",
@@ -658,7 +722,7 @@ function onePieceCardPrintObservation(
       productLineName: "One Piece Card Game",
       setName: "Romance Dawn",
       printedProductName: "Monkey.D.Luffy",
-      collectorNumber: "OP01-001",
+      collectorNumber: "OP01-003",
       languageCode: "en",
       productForm: "one-piece-card-print",
     },

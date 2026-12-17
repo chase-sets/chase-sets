@@ -261,9 +261,9 @@ jobs:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright-chromium
         run: |
           if [ "$CATALOG_STAGING_PROVIDER_UAT_SCOPE" = 'admin-origin-generate-probe' ]; then
-            pnpm exec playwright test deployables/admin-web/e2e/catalog-staging-provider-sync.uat.spec.ts --project=admin-web-chromium --grep '@catalog-staging-provider-uat' --retries=0 --reporter=line
+            pnpm exec playwright test deployables/corten-pilot/e2e/admin/catalog-staging-provider-sync.uat.spec.ts --project=admin-web-chromium --grep '@catalog-staging-provider-uat' --retries=0 --reporter=line
           else
-            pnpm exec playwright test deployables/admin-web/e2e/catalog-staging-provider-sync.uat.spec.ts --project=admin-web-chromium
+            pnpm exec playwright test deployables/corten-pilot/e2e/admin/catalog-staging-provider-sync.uat.spec.ts --project=admin-web-chromium
           fi
 
       - name: Validate Admin-origin generate receipt

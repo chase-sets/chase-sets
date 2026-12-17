@@ -188,17 +188,19 @@ describe("Google Shopping MCP", () => {
     const h = harness();
     expect(contextManifest.agentCoverage["google-shopping"].tools).toEqual(names);
     expect(Object.keys(createGoogleShoppingMcpHandlers(h.sync).toolHandlers)).toEqual(names);
-    const route = readFileSync(new URL("../../../routes/admin/google-shopping.tsx", import.meta.url), "utf8");
-    const mappedCalls = [
-      "listFeedRows",
-      "enqueueFullSyncJob",
-      "enqueueMaintenanceSyncJob",
-      "enqueueDiagnosticsRefreshJob",
-    ];
-    expect([...route.matchAll(/await api\.(\w+)\(/g)].map((match) => match[1]).sort()).toEqual([...mappedCalls].sort());
-    expect(route).toContain(
-      'intent === "live-full-sync" || intent === "live-maintenance-sync" || intent === "targeted-retry"',
+    // The Corten admin's Google Shopping page reads the feed and queues the three dry runs; each call has a tool.
+    const route = readFileSync(
+      new URL("../../../../../deployables/corten-pilot/admin/src/growth/google_shopping.rs", import.meta.url),
+      "utf8",
     );
+    for (const call of [
+      "{BASE}/feed-rows?",
+      'post("/sync-jobs"',
+      '"/maintenance/sync-jobs"',
+      'post("/diagnostics/refresh-jobs"',
+    ]) {
+      expect(route).toContain(call);
+    }
     for (const name of [fullSync, diagnostics]) {
       expect((await h.call(name, writeArgs(name, { batchSize: 25 }))).result.structuredContent).toEqual(
         toGoogleShoppingFullSyncJobStatus(job),

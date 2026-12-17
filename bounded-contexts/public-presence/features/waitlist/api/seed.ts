@@ -1,7 +1,8 @@
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { AccountId, TenantId, UserId } from "@chase-sets/primitives/typed-ids";
+import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import type { PolicyRuntime } from "@chase-sets/platform-policy/runtime";
 import { BETA_WAVE_LAUNCH_POLICY_VALUE, betaWavePolicy } from "../domain/wave-policy";
-import type { PublicPresenceServices } from "../../../support/runtime-support/services";
 
 const seedContext: EventStoreContext = {
   tenantId: "tnt_public_presence" as TenantId,
@@ -11,7 +12,7 @@ const seedContext: EventStoreContext = {
   },
 };
 
-export async function seedBetaWavePolicyIfMissing(services: PublicPresenceServices) {
+export async function seedBetaWavePolicyIfMissing(services: Readonly<{ db: PgQueryable; policies: PolicyRuntime }>) {
   try {
     const existing = await services.db.query(
       "SELECT 1 FROM platform_policy_documents WHERE policy_key = $1 AND status = 'active' LIMIT 1",

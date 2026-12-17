@@ -23,8 +23,9 @@ export function composeConnectorBackground({
   const alarms = chromeAlarms();
   const database = chromeIndexedDB();
   const orders = optionalHosts(connectorHostRegistry, "order-history", 2);
+  const skuReads = optionalHosts(connectorHostRegistry, "sku-resolution", 1);
   // Market evidence also needs the seller endpoint, so its access covers every optional origin.
-  const readAccess = optionalHosts(connectorHostRegistry, ["order-history", "market-evidence"], 4);
+  const readAccess = optionalHosts(connectorHostRegistry, ["order-history", "sku-resolution", "market-evidence"], 4);
   const clock = { now: () => Date.now(), monotonic: () => performance.now() };
   const platformOrigin = import.meta.env.VITE_PLATFORM_API_URL;
   const request = connectorTransport({
@@ -47,6 +48,7 @@ export function composeConnectorBackground({
     request,
     clock,
     historyAccess: orders.access,
+    skuAccess: skuReads.access,
     marketEvidenceAccess: readAccess.access,
   });
   const background = createConnectorBackground({

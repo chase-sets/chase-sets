@@ -137,7 +137,12 @@ import {
 import { loadConfig } from "./config";
 import { createAgentWebhookOrderResolvers } from "@chase-sets/auth/server";
 import { getActivePolicy, resolveOrderRecipient, resolveShipmentOrderId } from "@chase-sets/ordering/server";
-import { closePlatformWorkerPools, createPlatformWorkerPools, createSettlementBootstrapPool } from "./database-pools";
+import {
+  closePlatformWorkerPools,
+  createPlatformWorkerPools,
+  createSettlementBootstrapPool,
+  createWorkSignalListenerPool,
+} from "./database-pools";
 import {
   DISCOVERY_CATEGORY_HOST_STOP_TIMEOUT_MS,
   admitDiscoveryCategoryStartup,
@@ -156,13 +161,16 @@ const config = loadConfig();
 const workerKind = PLATFORM_WORKER_KIND;
 const platformWorkerGroupsEnabled = config.runtimeProfile !== "landing";
 const pools = createPlatformWorkerPools(config);
+// The only direct work-signal connection: the wake push dispatcher's LISTEN.
+const workSignalListenerPool = createWorkSignalListenerPool(config);
 await runWorkerStartupDatabaseStep("bootstrap platform control plane", () =>
   bootstrapPlatformControlPlane(pools.control),
 );
 const runtimeLifecycle = createRuntimeLifecycleRegistry();
+// The worker never waits on projection-operation events, so it gives the control plane no
+// direct listener pool; a wait would poll on the pooled control pool.
 const controlPlane = createPostgresPlatformControlPlane(pools.control, {
   lifecycle: runtimeLifecycle,
-  notificationWaiterPool: pools.workSignal,
 });
 const evidenceWindowCorrelation =
   config.evidenceWindowAdmissionSecret && config.stripeEffectiveMode === "test"
@@ -219,7 +227,9 @@ const completeProjectionWakeLeaseHandoff = (event: ProjectionWakeIntentLifecycle
     });
   }
 };
-const workSignalStore = createPostgresWorkSignalStore(pools.workSignal, {
+// Claims, enqueues, renewals and cleanup are transaction-pooling safe, so they share the
+// pooled control pool instead of holding direct work-signal backends.
+const workSignalStore = createPostgresWorkSignalStore(pools.control, {
   observer: {
     projectionWakeIntentEnqueued: (event) => {
       requestProjectionWakeLeaseHandoff(event);
@@ -730,7 +740,7 @@ projectionWakeRunnerLoop = runnerLoops.find((runnerLoop) => runnerLoop.name === 
 const projectionWakePushDispatcher =
   config.projectionWakeScheduler.pushDispatchEnabled && projectionWakeRunnerLoop
     ? startPostgresProjectionWakePushDispatcher({
-        listenerPool: pools.workSignal,
+        listenerPool: workSignalListenerPool,
         listenRetryCooldownMs: config.projectionWakeScheduler.pollIntervalMs,
         listenerObserver: {
           notificationReceived: (event) => {
@@ -1165,9 +1175,11 @@ startGracefulHttpServer({
       );
     },
     async () => {
-      await runWithRuntimeLifecycleTimeout("platform-worker.close-pools", () => closePlatformWorkerPools(pools), {
-        logger,
-      });
+      await runWithRuntimeLifecycleTimeout(
+        "platform-worker.close-pools",
+        () => closePlatformWorkerPools({ ...pools, workSignalListenerPool }),
+        { logger },
+      );
     },
     async () => observability.shutdown(),
   ],

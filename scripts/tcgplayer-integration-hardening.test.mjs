@@ -48,9 +48,15 @@ const scenarioFiles = [
     ],
   },
   {
+    // The Corten admin serves the review pages admin-web's workbench did; the observation reader there never
+    // reads the redacted source payload.
     name: "Catalog admin review coverage",
-    file: "bounded-contexts/catalog/features/source-observations/ui/primary-workbench-page.test.tsx",
-    evidence: ["renders Source Observation evidence rows", "Provider payload withheld", "Preview promotion"],
+    file: "deployables/corten-pilot/admin/src/tests.rs",
+    evidence: [
+      "a_source_observation_shows_its_values_and_offers_what_its_status_allows",
+      "preview_promotion_sends_the_reads_selection_and_confirmation_and_the_commit_presents_its_token",
+      ">Preview promotion<",
+    ],
   },
   {
     name: "Inventory SKU and Product ID resolution",

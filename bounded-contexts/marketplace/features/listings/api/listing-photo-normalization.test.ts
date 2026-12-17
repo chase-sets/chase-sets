@@ -1,10 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { listingErrorResponse } from "./listing-errors";
-import {
-  listingPhotoStorageBaseKey,
-  normalizeListingPhoto,
-  type ListingPhotoImageProcessor,
-} from "./listing-photo-normalization";
+import { listingPhotoPublicUrl, listingPhotoStorageBaseKey } from "../domain/listing-photo-urls";
+import { normalizeListingPhoto, type ListingPhotoImageProcessor } from "./listing-photo-normalization";
 
 function normalize(sourceBody: Uint8Array, imageProcessor?: ListingPhotoImageProcessor) {
   const stored: string[] = [];
@@ -96,6 +93,12 @@ describe("normalizeListingPhoto", () => {
       },
     });
     expect(photo.assetSet.variants).toHaveLength(6);
+    for (const variant of photo.assetSet.variants) {
+      expect(listingPhotoPublicUrl("https://new.test", "lst_1", photo.photoId, variant)).toBe(
+        `https://new.test/${variant.storageKey}`,
+      );
+    }
+    expect(listingPhotoPublicUrl("https://new.test", "lst_1", photo.photoId, photo.assetSet.source)).toBeNull();
     expect(stored.every((entry) => entry.contentType === "image/webp")).toBe(true);
     expect(stored.map((entry) => entry.key)).toEqual(
       expect.arrayContaining([

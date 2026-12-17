@@ -10,7 +10,7 @@
   "productLineName": "One Piece Card Game",
   "productTypeName": "Cards",
   "customAttributes": {
-    "number": "OP01-001"
+    "number": "OP01-003"
   },
   "productForm": "single",
   "barcode": null,
@@ -39,7 +39,7 @@
     "productLineName": "One Piece Card Game",
     "setName": "Romance Dawn",
     "printedProductName": "Monkey.D.Luffy",
-    "collectorNumber": "OP01-001",
+    "collectorNumber": "OP01-003",
     "languageCode": "en",
     "productForm": "single",
     "barcode": null

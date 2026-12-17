@@ -5,6 +5,7 @@ import { tcgplayerLiveExportHeader } from "../../tcgplayer-csv/domain/profile";
 import { createConnectorOperationCoordinator } from "../domain/operation-coordinator";
 import { browserPayloadDigest, type ExecutorResult, type OperationUnit } from "../domain/operation-protocol";
 import type { StagedBasisRun } from "../domain/staged-basis";
+import { stagedImportBoundRunId } from "../domain/staged-import-dispatch";
 import { tcgplayerStagedImportCandidateClassification } from "../domain/tcgplayer-staged-import-classification";
 import {
   createTcgplayerStagedImportExecutor,
@@ -208,7 +209,7 @@ export function syntheticSettle(
     return { ...fence, outcome: { kind: "outcome-unknown" } };
   });
   const base = {
-    runId: "synthetic-run",
+    runId: stagedImportBoundRunId(run.batchDigest),
     verificationSnapshotId: null,
     verificationSnapshotGeneration: null,
     importSummary: null,
@@ -262,7 +263,10 @@ export async function executorFixture(origin: string, provider: ReturnType<typeo
     beforeSend: new Map<string, () => void>(),
     /** Replace the nth provider response (1-based, counting the basis read) without contacting the stand-in. */
     respond: new Map<number, () => Response>(),
+    /** The platform's answer to the run bind; the default binds. */
+    bindResponse: () => Response.json({}) as Response,
   };
+  const binds: unknown[] = [];
   let proofReads = 0;
   const decisions: TcgplayerStagedImportBracketDecision[] = [];
   const settle = vi.fn((unit: OperationUnit, run: StagedBasisRun, decision: TcgplayerStagedImportBracketDecision) => {
@@ -292,6 +296,13 @@ export async function executorFixture(origin: string, provider: ReturnType<typeo
   });
   const providerRequests: Request[] = [];
   const request = vi.fn(async (req: Request) => {
+    if (!req.url.startsWith(origin) && new URL(req.url).pathname.endsWith("/report")) {
+      const body = await req.clone().json();
+      if (Object.hasOwn(body, "stagedRun")) {
+        binds.push(body);
+        return settings.bindResponse();
+      }
+    }
     if (req.url.startsWith(origin)) {
       providerRequests.push(req.clone());
       const path = new URL(req.url).pathname;
@@ -311,6 +322,7 @@ export async function executorFixture(origin: string, provider: ReturnType<typeo
     ...f,
     provider,
     settings,
+    binds,
     /** The basis endpoint's claimed members; a re-claim advances their fences. */
     basisMembers: members,
     decisions,

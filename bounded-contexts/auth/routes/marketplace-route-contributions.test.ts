@@ -130,12 +130,9 @@ describe("Auth marketplace route contributions", () => {
   });
 
   it("enumerates every route mount of the migrated auth page components", () => {
-    // The marketplace mounts left with marketplace-web; the Corten marketplace serves those pages.
-    expect(migratedRouteMounts()).toEqual({
-      SignInPage: ["routes/access-admin/sign-in.tsx", "routes/catalog-admin/sign-in.tsx"],
-      AccountSelectionPage: ["routes/access-admin/account-select.tsx"],
-      SessionDetailPage: ["routes/access-admin/sessions-detail.tsx"],
-    });
+    // The marketplace and admin mounts left with marketplace-web and admin-web; the Corten marketplace and
+    // Corten admin serve those pages, so no TypeScript route module mounts an Auth page component.
+    expect(migratedRouteMounts()).toEqual({});
   });
 
   it("declares the Auth-owned guest checkout exit route", () => {

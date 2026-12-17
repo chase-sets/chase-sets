@@ -67,6 +67,16 @@ export function deriveClaimedOperationOutcomes(run: ChannelSyncRun): readonly Cl
     if (member.memberKind === "refused") {
       return { ...fence, outcome: { kind: "rejected", code: "validation" } };
     }
+    // A connector-readback run observed only the seller's Staged surface, never a Live listing.
+    // Issue: https://github.com/chase-sets/chase-sets/issues/12495
+    if (run.basisKind === "connector-readback") {
+      if (run.state !== "application-unknown")
+        throw new ChannelSyncRunError(
+          "illegal-transition",
+          "A connector-readback run has no Staged-only outcome to report yet.",
+        );
+      return { ...fence, outcome: { kind: "outcome-unknown" } };
+    }
     if (member.memberKind === "already-satisfied") {
       return {
         ...fence,
@@ -128,7 +138,7 @@ export function applicationMatchesSnapshot(
     }>[];
   }>,
 ): boolean {
-  if (run.membershipCompleteness.kind !== "complete") return false;
+  if (run.membershipCompleteness.kind !== "complete" || run.basisSnapshotGeneration === null) return false;
   if (verification.snapshotGeneration <= run.basisSnapshotGeneration) return false;
   const keyedRows = verification.rows.map(
     (row) => [`${row.externalKey}\u0000${row.conditionText ?? ""}`, row] as const,
@@ -181,6 +191,16 @@ export function assertChannelSyncRunSettlement(
     return;
   }
   if (run.claimant.claimantKind === "connector" && snapshot) refuseSettlement();
+  // Staged-applied is not a Live publication result; until a Staged-only outcome exists, a
+  // connector-readback run settles only as unknown. Issue: https://github.com/chase-sets/chase-sets/issues/12495
+  if (
+    run.basisKind === "connector-readback" &&
+    (settlement.toState !== "application-unknown" ||
+      settlement.uploadAttemptedAt !== null ||
+      settlement.uploadFileName !== null ||
+      settlement.importSummary !== null)
+  )
+    refuseSettlement();
   if (verdict !== null && (run.claimant.claimantKind !== "connector" || uploadAttemptedAt === null)) refuseSettlement();
   const corroborated = { ...run, uploadFileName: settlement.uploadFileName ?? run.uploadFileName };
   if (
@@ -196,7 +216,10 @@ export function assertChannelSyncRunSettlement(
       if (verdict.kind === "basis-diverged") refuseSettlement();
       const composedCount = run.members.filter((member) => member.memberKind === "composed").length;
       if (verdict.counts.members !== composedCount) refuseSettlement();
-      const toState = verdict.kind === "applied" ? "applied" : "application-unknown";
+      // A connector-readback verdict, applied included, is recorded Staged evidence; its run target
+      // stays unknown and is never derived as applied. Issue: https://github.com/chase-sets/chase-sets/issues/12495
+      const toState =
+        verdict.kind === "applied" && run.basisKind !== "connector-readback" ? "applied" : "application-unknown";
       if (settlement.toState !== toState) refuseSettlement();
       return;
     }

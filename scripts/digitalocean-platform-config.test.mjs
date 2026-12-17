@@ -2214,6 +2214,37 @@ describe("Platform Deploy staging recovery", () => {
     expect(push.calls).toBe("");
   });
 
+  it.each([
+    ["deploy-staging", "Verify immutable active release image"],
+    ["deploy-production", "Verify promoted platform runtime image"],
+  ])("pins %s to one successful registry read matching the staged digest", (job, name) => {
+    const image = "registry.digitalocean.com/synthetic/platform:release";
+    const stubs = [
+      'doctl() { case "$1 $2" in "registry get") echo synthetic;; "registry login") :;; *) return 90;; esac; }',
+      'docker() { echo "$*" >> calls; printf "%s" "$ACTUAL_DIGEST"; return "$INSPECT_STATUS"; }',
+    ].join("\n");
+    const run = (actual, status) =>
+      runRecoveryStep(job, name, stubs, {
+        GITHUB_ENV: "env",
+        ACTIVE_RELEASE_IMAGE: image,
+        ACTIVE_RELEASE_IMAGE_DIGEST: digests[0],
+        PLATFORM_IMAGE_REPOSITORY: "platform",
+        TF_VAR_platform_image_tag: "release",
+        TF_VAR_platform_image_digest: digests[0],
+        STAGING_RECOVERY_ONLY: "false",
+        ACTUAL_DIGEST: actual,
+        INSPECT_STATUS: String(status),
+      });
+    const matched = run(digests[0], 0);
+    expect(matched.status).toBe(0);
+    expect(matched.calls).toBe(`buildx imagetools inspect ${image} --format {{.Manifest.Digest}}\n`);
+    expect(matched.output).toBe(`image=${image}\ndigest=${digests[0]}\n`);
+    for (const refused of [run("", 0), run(digests[1], 0), run(digests[0], 1)]) {
+      expect(refused.status).toBe(1);
+      expect(refused.output).toBe("");
+    }
+  });
+
   it("checks actual platform and pilot references before allowing any staging mutation", () => {
     const prefix = "registry.digitalocean.com/chase-sets/chase-sets-corten";
     const env = {
@@ -2673,7 +2704,6 @@ const platformRepresentativeWorkflow = readFileSync(
   resolve(".github/workflows/platform-staging-representative-commerce-state.yml"),
   "utf8",
 );
-const adminWebViteConfig = readFileSync(resolve("deployables/admin-web/vite.config.ts"), "utf8");
 
 function occurrenceCount(source, needle) {
   return source.split(needle).length - 1;
@@ -3212,13 +3242,6 @@ function terraformStringMap(source, localName) {
   const match = new RegExp(`${localName} = \\{([\\s\\S]*?)\\n  \\}`).exec(source);
   expect(match).not.toBeNull();
   return Object.fromEntries([...match[1].matchAll(/"([^"]+)"\s+=\s+"([^"]+)"/g)].map((entry) => [entry[1], entry[2]]));
-}
-
-function viteProxyPrefixes() {
-  return [...adminWebViteConfig.matchAll(/"([^"]+)"\s*:\s*\{/g)]
-    .map((entry) => entry[1])
-    .filter((prefix) => prefix.startsWith("/api/"))
-    .sort();
 }
 
 function pathCoveredByPrefix(path, prefix) {
@@ -4664,7 +4687,11 @@ describe("DigitalOcean platform configuration", () => {
     expect(readFileSync(resolve("scripts/production-release-marker.mjs"), "utf8")).toMatch(
       /"docker",\s*\["buildx",\s*"imagetools",\s*"create",\s*"--tag",\s*image,/,
     );
-    expect(platformStagingResetWorkflow).toContain("Staging reset rebuilds and pushes the platform image");
+    const resetJob = workflowJob(platformStagingResetWorkflow, "reset-staging");
+    expect(resetJob).not.toContain("docker/setup-buildx-action");
+    expect(workflowStep(resetJob, "Queue DOKS redeploy after database recreation")).toContain(
+      "gh workflow run platform-production.yml",
+    );
     expect(deployLaneStep).toContain('{ workflow: "platform-production.yml" }');
     expect(deployLaneStep).toContain('{ workflow: "platform-staging-reset.yml" }');
     expect(deployLaneStep).toContain('{ workflow: "platform-release-candidate.yml", event: "push" }');
@@ -4831,9 +4858,7 @@ describe("DigitalOcean platform configuration", () => {
     expect(uploadStep).not.toContain("if-no-files-found: ignore");
   });
 
-  it("keeps admin-web API dependency inventory aligned with local proxy coverage", () => {
-    const localProxyPrefixes = viteProxyPrefixes();
-
+  it("keeps the admin API dependency inventory tied to its callers and API prefixes", () => {
     expect(ADMIN_WEB_API_DEPENDENCIES.map((dependency) => dependency.callerType)).toEqual(
       expect.arrayContaining(["server-loader/action", "direct-download", "event-source", "durable-job-event-source"]),
     );
@@ -4870,11 +4895,6 @@ describe("DigitalOcean platform configuration", () => {
       (dependency) => `${dependency.surface}: ${dependency.apiPath} is not covered by ${dependency.localProxyPrefix}`,
     );
     expect(missingProxy).toEqual([]);
-
-    const missingConfiguredProxy = ADMIN_WEB_API_DEPENDENCIES.filter(
-      (dependency) => !localProxyPrefixes.includes(dependency.localProxyPrefix),
-    ).map((dependency) => `${dependency.surface}: ${dependency.localProxyPrefix}`);
-    expect(missingConfiguredProxy).toEqual([]);
 
     expect(ADMIN_WEB_API_DEPENDENCIES.filter((dependency) => dependency.proofAdminIngressPrefix)).toEqual([]);
   });
@@ -6400,6 +6420,14 @@ describe("DigitalOcean platform configuration", () => {
     ).toBe(true);
   });
 
+  it("checks rollback image availability without starting a builder", () => {
+    const { steps } = parse(platformRollbackReadinessWorkflow).jobs.readiness;
+    expect(steps.some((step) => step.uses?.startsWith("docker/setup-buildx-action@"))).toBe(false);
+    const check = steps.findIndex((step) => step.run?.includes("docker buildx imagetools inspect --help"));
+    expect(check).toBeGreaterThan(-1);
+    expect(check).toBeLessThan(steps.findIndex((step) => step.id === "evidence"));
+  });
+
   it("records the DOKS release and namespace in emergency and rollback-readiness evidence", () => {
     for (const workflow of [platformEmergencyRecoveryWorkflow, platformRollbackReadinessWorkflow]) {
       expect(workflow).toContain("CHASE_SETS_HELM_RELEASE: chase-sets-platform");
@@ -7726,9 +7754,7 @@ describe("DigitalOcean platform configuration", () => {
     expect(playwrightConfig).toContain('testMatch: "deployables/corten-pilot/e2e/*.spec.ts"');
     expect(playwrightConfig).toContain("baseURL: marketplaceBaseUrl");
     expect(playwrightConfig).toContain('name: "admin-web-chromium"');
-    expect(playwrightConfig).toContain(
-      'testMatch: ["deployables/corten-pilot/e2e/admin/**/*.spec.ts", "deployables/admin-web/e2e/**/*.spec.ts"]',
-    );
+    expect(playwrightConfig).toContain('testMatch: "deployables/corten-pilot/e2e/admin/**/*.spec.ts"');
     expect(playwrightConfig).toContain("baseURL: adminWebBaseUrl");
     expect(playwrightConfig).toContain('name: "public-web-chromium"');
     expect(playwrightConfig).toContain('testMatch: "deployables/corten-pilot/e2e/public/**/*.spec.ts"');
@@ -7748,7 +7774,7 @@ describe("DigitalOcean platform configuration", () => {
     );
     expect(projectTestMatches).toEqual([
       "deployables/corten-pilot/e2e/*.spec.ts",
-      ["deployables/corten-pilot/e2e/admin/**/*.spec.ts", "deployables/admin-web/e2e/**/*.spec.ts"],
+      "deployables/corten-pilot/e2e/admin/**/*.spec.ts",
       "deployables/corten-pilot/e2e/public/**/*.spec.ts",
     ]);
     expect(playwrightConfig).not.toContain("deployables/*/e2e");

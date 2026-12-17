@@ -75,10 +75,15 @@ afterEach(() => {
 });
 
 // Real supervisor lifecycle with a fake detached child per attempt and fake time.
-function supervisedInstall({ signalGroupImpl = vi.fn(), cancelSignal, removeCacheImpl = removeCache, policy } = {}) {
+function supervisedInstall({
+  signalGroupImpl = vi.fn(),
+  cancelSignal,
+  removeCacheImpl = removeCache,
+  policy,
+  cache = makeCache(),
+} = {}) {
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-10-27T00:00:00Z"));
-  const cache = makeCache();
   const children = [];
   const signalsAtSpawn = [];
   const spawnImpl = vi.fn(() => {
@@ -1869,6 +1874,119 @@ describe("E2E payload authority and retirement", () => {
 });
 
 describe("E2E bounded acquisition", () => {
+  it.each([
+    ["Failed to fetch https://private.invalid/pkg.deb  503", "fetch"],
+    ["The repository 'private' is not signed.", "trust"],
+    ["Unable to locate package private", "dependency"],
+    ["Could not get lock /private", "lock"],
+    ["Sub-process /private/dpkg returned an error code (1)", "dpkg"],
+    ["unclassified private detail", "other"],
+  ])("reports only a fixed APT diagnostic for %s", async (message, category) => {
+    const f = supervisedInstall({ policy: "e2e-acquisition" });
+    const child = f.children[0];
+    child.emit("message", { installerStatus: 1 });
+    // The two streams may drain in either order, even after the failure IPC.
+    child.stderr.write("W: private warning\nE:");
+    child.stderr.write(` ${message}\r\nE: subsequent private detail\n`);
+    child.stdout.write("Installing dependencies...\n");
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(await f.result).toMatchObject({ status: 1, reason: "refused" });
+    expect(f.lines).toContain(`playwright-e2e-apt-error category=${category}`);
+    expect(f.lines.join("\n")).not.toMatch(/private|503|dpkg returned/);
+    expect(f.children).toHaveLength(1);
+    expect(f.delayImpl).not.toHaveBeenCalled();
+  });
+
+  it.each(["", "Installing dependencies...\nDownloading Chromium (playwright chromium v1234) from private\n"])(
+    "does not attribute unrelated refusals to APT: %s",
+    async (markers) => {
+      const f = supervisedInstall({ policy: "e2e-acquisition" });
+      const child = f.children[0];
+      child.stderr.write("E: Unable to locate package private\n");
+      child.stdout.write(markers);
+      child.emit("message", { installerStatus: 1 });
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(await f.result).toMatchObject({ status: 1, reason: "refused" });
+      expect(f.lines.join("\n")).not.toMatch(/playwright-e2e-apt-error|private/);
+    },
+  );
+
+  it.each([true, false])(
+    "reports a warm-cache dependency refusal even when exit arrives first: %s",
+    async (exitFirst) => {
+      const cache = makeCache();
+      mkdirSync(path.join(cache, "chromium-1"));
+      writeFileSync(path.join(cache, "chromium-1", "chrome"), "payload");
+      const f = supervisedInstall({ policy: "e2e-acquisition", cache });
+      const child = f.children[0];
+      const exit = () => child.emit("message", { installerStatus: 1 });
+      await vi.advanceTimersByTimeAsync(60_000);
+      if (exitFirst) exit();
+      child.stdout.write("Installing depen");
+      child.stdout.write(
+        "dencies...\nprivate-token\nFailed to install browsers\nError: Installation process exited with code: 100\n",
+      );
+      if (!exitFirst) exit();
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(await f.result).toMatchObject({ status: 1, reason: "refused", cache: "complete" });
+      expect(f.lines).toContain("playwright-e2e-refused phase=native-dependencies");
+      expect(f.lines.join("\n")).not.toMatch(/private-token|Installation process exited|Installing dependencies/);
+      expect(f.children).toHaveLength(1);
+      expect(f.delayImpl).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ["no recognized marker", [], "unobserved", "unobserved"],
+    ["native dependency entry", ["Installing depen", "dencies...\r\n"], "native-dependencies", "unobserved"],
+    [
+      "browser download entry",
+      [
+        "Installing dependencies...\n",
+        "Downloading Chrome for Testing 148.0.0.0 (playwright chro",
+        "mium v1223) from https://synthetic.invalid/private-token\n",
+      ],
+      "browser-download",
+      "provider-download",
+    ],
+  ])("records %s on a supervised cold timeout without relaying output", async (_case, chunks, phase, source) => {
+    const remove = vi.fn();
+    const f = supervisedInstall({
+      policy: "e2e-acquisition",
+      removeCacheImpl: remove,
+      cache: path.join(makeCache(), "cold"),
+    });
+    expect(remove).not.toHaveBeenCalled();
+    const child = f.children[0];
+    child.stdout.write("prefix Installing dependencies...\nDownloading Chromium https://synthetic.invalid\n");
+    child.stderr.write("Installing dependencies...\n");
+    for (const chunk of chunks) child.stdout.write(chunk);
+    await vi.advanceTimersByTimeAsync(545_000);
+    expect(await f.result).toMatchObject({ status: 1, reason: "timeout" });
+
+    const prefix = "playwright-e2e-attempt-end ";
+    const receipts = f.lines.filter((line) => line.startsWith(prefix));
+    expect(receipts).toHaveLength(1);
+    expect(JSON.parse(receipts[0].slice(prefix.length))).toMatchObject({
+      installerAttempt: 1,
+      cache: { state: "cold", complete: false },
+      elapsedMs: 545_000,
+      phase,
+      source,
+      status: 1,
+      terminalOutcome: "timeout",
+    });
+    expect(f.lines.join("\n")).not.toMatch(/synthetic\.invalid|private-token|Installing dependencies/);
+    expect(f.lines.some((line) => line.startsWith("playwright-e2e-native-after "))).toBe(false);
+    expect(f.signalGroupImpl.mock.calls).toEqual([
+      [4567, "TERM"],
+      [4567, "KILL"],
+    ]);
+    expect(f.children).toHaveLength(1);
+    expect(f.delayImpl).not.toHaveBeenCalled();
+    expect(remove).toHaveBeenCalledExactlyOnceWith(f.cache);
+  });
+
   it("M-180-cutoff/M-default-600-changed: E2E succeeds after 300s through the same supervisor", async () => {
     const f = supervisedInstall({ policy: "e2e-acquisition" });
     await vi.advanceTimersByTimeAsync(300_000);

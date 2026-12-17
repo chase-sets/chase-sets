@@ -198,7 +198,7 @@ Each mutation strategy must name evidence in the owning context or platform pack
 | `snapshot-return` | API/command tests proving the returned snapshot is scoped, versioned, and reflects the committed aggregate; client tests proving stale snapshots do not overwrite newer state; contract tests for stale quote/fingerprint responses when money, fee, fulfillment, or availability data can drift. |
 | `realtime-correction` | Contract tests for `projection.patch` and `sync.required`; topic authorization/redaction tests; durable outbox replay and retention expiry tests; route/client tests that apply compatible patches and reload/refetch on `sync.required`; stream failure/backoff/close tests; patch ordering or stale patch tests where the route mutates paged/list state. |
 
-Existing evidence includes `infrastructure/platform-runtime/realtime-routes.test.ts`, `infrastructure/platform-runtime/realtime-web.test.ts`, `infrastructure/platform-runtime/realtime-outbox.test.ts`, `infrastructure/platform-runtime/realtime.db.test.ts`, `contracts/realtime/index.test.ts`, `bounded-contexts/catalog/support/shell-support/ui/realtime-revalidation.test.tsx`, `bounded-contexts/marketplace/tests/realtime-patches.test.ts`, and `bounded-contexts/discovery/tests/realtime-market.test.ts`.
+Existing evidence includes `infrastructure/platform-runtime/realtime-routes.test.ts`, `infrastructure/platform-runtime/realtime-web.test.ts`, `infrastructure/platform-runtime/realtime-outbox.test.ts`, `infrastructure/platform-runtime/realtime.db.test.ts`, `contracts/realtime/index.test.ts`, `bounded-contexts/marketplace/tests/realtime-patches.test.ts`, and `bounded-contexts/discovery/tests/realtime-market.test.ts`.
 
 Local verification for policy or structure changes should normally include:
 

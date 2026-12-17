@@ -53,8 +53,8 @@ export const REQUIRED_PRIVACY_CAMPAIGN_DISCLOSURE_TOKENS = [
 export const LANDING_CONVERSION_SURFACE_FILES = [
   "deployables/corten-pilot/public/src/home.rs",
   "deployables/corten-pilot/public/src/views/home_page.rs",
-  "bounded-contexts/public-presence/routes/admin/waitlist.tsx",
-  "bounded-contexts/public-presence/features/waitlist/ui/admin-pages.tsx",
+  "deployables/corten-pilot/admin/src/growth/waitlist.rs",
+  "deployables/corten-pilot/admin/src/growth/views/waitlist_page.rs",
   "bounded-contexts/public-presence/features/waitlist/integrations/transactional-email/transactional-email-intents.ts",
   "deployables/corten-pilot/public/src/welcome.rs",
   "deployables/corten-pilot/public/src/views/welcome_page.rs",
@@ -63,13 +63,13 @@ export const LANDING_CONVERSION_SURFACE_FILES = [
 export const ANALYTICS_CAPTURE_FILES = [
   "bounded-contexts/public-presence/features/waitlist/api/analytics.ts",
   "bounded-contexts/public-presence/features/waitlist/ui/analytics.ts",
-  "bounded-contexts/public-presence/routes/admin/campaign-analytics.tsx",
-  "bounded-contexts/public-presence/features/waitlist/ui/campaign-analytics-page.tsx",
+  "deployables/corten-pilot/admin/src/growth/campaign.rs",
+  "deployables/corten-pilot/admin/src/growth/views/campaign_page.rs",
 ];
 
 const ANALYTICS_UTM_REFERENCE_FILES = [
   "bounded-contexts/public-presence/features/waitlist/api/analytics.ts",
-  "bounded-contexts/public-presence/features/waitlist/ui/campaign-analytics-page.tsx",
+  "deployables/corten-pilot/admin/src/growth/campaign.rs",
 ];
 
 export function parseCampaignStartGateArgs(argv, env = process.env) {

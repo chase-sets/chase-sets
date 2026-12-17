@@ -480,6 +480,7 @@ pub struct Screen {
     /// A session that creates orders but recorded no preview yet.
     pub preview_missing: bool,
     pub payment: Option<PaymentPreview>,
+    pub recorded_payment: Option<PaymentSummary>,
     pub wallet: Option<Wallet>,
     pub wallet_unavailable: bool,
     pub addresses: Vec<SavedAddress>,
@@ -610,6 +611,7 @@ pub struct Reads {
     pub addresses: Vec<SavedAddress>,
     pub instruments: Vec<SavedInstrument>,
     pub payment: Option<PaymentPreview>,
+    pub recorded_payment: Option<PaymentSummary>,
     pub can_save_payment: bool,
     pub guest: bool,
     /// A guest's contact as Auth holds it; read only for a guest's buy checkout.
@@ -682,8 +684,18 @@ fn asked_method(place: &Place, instruments: &[SavedInstrument]) -> String {
 
 impl Screen {
     pub fn new(reads: Reads, place: Place, error: Option<String>) -> Screen {
-        let Reads { session, wallet, addresses, instruments, payment, can_save_payment, guest, contact: guest_contact, expired } =
-            reads;
+        let Reads {
+            session,
+            wallet,
+            addresses,
+            instruments,
+            payment,
+            recorded_payment,
+            can_save_payment,
+            guest,
+            contact: guest_contact,
+            expired,
+        } = reads;
         let offer = session.source_type == "offer-intent";
         let guest_contact = guest_contact.filter(|_| guest && !offer);
         let creates_orders = !offer;
@@ -696,7 +708,7 @@ impl Screen {
             _ => None,
         };
         let has_payment = session.payment_id.is_some();
-        let payment = if wallet_unavailable && !has_payment { None } else { payment };
+        let payment = if wallet_unavailable || has_payment { None } else { payment };
 
         // The methods Payments quoted, else card and bank account; the one asked for when quoted.
         let mut methods: Vec<String> = Vec::new();
@@ -818,6 +830,7 @@ impl Screen {
             preview,
             preview_missing,
             payment,
+            recorded_payment,
             wallet,
             wallet_unavailable,
             addresses,
@@ -876,12 +889,9 @@ impl Screen {
         self.preview.as_ref().and_then(|p| p.seller_groups.first())
     }
 
-    /// The payable total: Payments' quote, else the preview's.
-    pub fn total(&self) -> Option<&str> {
-        self.payment
-            .as_ref()
-            .map(|p| p.marketplace_checkout_fee.total_amount.as_str())
-            .or_else(|| self.preview.as_ref().and_then(|p| p.totals.total_amount.as_deref()))
+    /// Only Payments quotes the payable total. Fulfillment's preview excludes the checkout fee.
+    pub fn quoted_total(&self) -> Option<&str> {
+        self.payment.as_ref().map(|p| p.marketplace_checkout_fee.total_amount.as_str())
     }
 
     /// The authenticity check is offered, and chosen.
@@ -1042,7 +1052,7 @@ async fn render(
         }
     }
     let wallet = async {
-        if offer || guest || !actor.can(PAYOUTS_VIEW) {
+        if offer || guest || session.payment_id.is_some() || !actor.can(PAYOUTS_VIEW) {
             return WalletRead::NotAsked;
         }
         match caller.wallet().await {
@@ -1074,7 +1084,11 @@ async fn render(
             Vec::new()
         })
     };
-    let (wallet, addresses, instruments) = tokio::join!(wallet, addresses, instruments);
+    let recorded = async {
+        let id = session.payment_id.as_deref()?;
+        recorded_payment(&caller, id).await
+    };
+    let (wallet, addresses, instruments, recorded_payment) = tokio::join!(wallet, addresses, instruments, recorded);
     // Payments' quote for the preview's total, the wallet's balance applied (`loadPaymentPreview`),
     // or once the orders exist for the quote they were bound to.
     let total = session
@@ -1082,7 +1096,7 @@ async fn render(
         .as_ref()
         .or_else(|| committed_quote(&session))
         .and_then(|p| p.totals.total_amount.clone());
-    let payment = match (&total, &wallet, expired) {
+    let payment = match (&total, &wallet, expired || session.payment_id.is_some()) {
         (Some(_), WalletRead::Unavailable, _) | (None, _, _) | (_, _, true) => None,
         (Some(total), wallet, false) => {
             let (currency, credit) = match wallet {
@@ -1098,7 +1112,8 @@ async fn render(
         }
     };
     let can_save_payment = !offer && !guest && actor.can(ORDERS_MANAGE);
-    let reads = Reads { session, wallet, addresses, instruments, payment, can_save_payment, guest, contact, expired };
+    let reads =
+        Reads { session, wallet, addresses, instruments, payment, recorded_payment, can_save_payment, guest, contact, expired };
     let (status, error) = match &answer {
         Answer::Refused(status, error) => (*status, Some(error.clone())),
         Answer::Contact(ContactStop::Attempt(_)) => (StatusCode::UNPROCESSABLE_ENTITY, None),
@@ -1124,7 +1139,9 @@ async fn render(
     });
     screen.card = card_key(config).and_then(|key| deferred_card(&screen, key));
     let t: CheckoutMsg = req.t();
-    let description = if screen.offer {
+    let description = if screen.session.payment_id.is_some() {
+        t.confirmation_summary_description()
+    } else if screen.offer {
         t.page_confirm_shipping_place_purchase_intent()
     } else {
         t.route_enter_contact_delivery_shipping_payment()
@@ -1160,6 +1177,20 @@ pub struct ConfirmationScreen {
     pub payment: Option<PaymentSummary>,
     #[serde(skip)]
     pub payment_href: String,
+}
+
+/// A started payment must never be repriced from the buyer's current wallet or selected method.
+async fn recorded_payment(caller: &crate::api::Caller<'_>, id: &str) -> Option<PaymentSummary> {
+    if id.trim().is_empty() {
+        return None;
+    }
+    caller.checkout_payment_summary(id).await.ok().filter(|summary| {
+        summary.payment_id == id
+            && matches!(
+                summary.status.as_str(),
+                "pending-confirmation" | "captured" | "failed" | "cancelled" | "refunded" | "partially-refunded" | "disputed"
+            )
+    })
 }
 
 /// Checkout received (marketplace's confirmation loader): the session read after Pay now's
@@ -1200,7 +1231,7 @@ pub(crate) async fn confirmation(
     };
     // Best effort, as marketplace's: a failed summary is Pending and Preparing payment.
     let caller = config.platform.caller(&headers, config.proto, None);
-    let payment = caller.checkout_payment_summary(&payment_id).await.ok();
+    let payment = recorded_payment(&caller, &payment_id).await;
     let after_write = place.after_write.clone().filter(|a| !a.is_empty());
     let payment_href = payment_href(viewer.guest(), &payment_id, after_write);
     let screen = ConfirmationScreen {
@@ -1212,8 +1243,8 @@ pub(crate) async fn confirmation(
         payment_href,
     };
     let t: CheckoutMsg = req.t();
-    let view = html! { <views::BuyConfirmationPage t={t} screen={&screen} /> };
-    let head = html! { <meta name="description" content={t.confirmation_route_description()}> };
+    let view = html! { <views::BuyConfirmationPage t={t} p={req.t()} screen={&screen} /> };
+    let head = html! { <meta name="description" content={t.confirmation_summary_description()}> };
     req.screen(
         &screen,
         html! {
@@ -1733,6 +1764,7 @@ mod tests {
                 payment_method_quotes: vec![quote("card", "638.83"), quote("bank-account", "623.12")],
                 ..Default::default()
             }),
+            recorded_payment: None,
             can_save_payment: true,
             guest: false,
             contact: None,
@@ -1777,7 +1809,7 @@ mod tests {
         assert!(!screen.steps.show_contact && !screen.steps.show_delivery && !screen.steps.show_shipping);
         assert!(screen.steps.show_payment, "no saved method: the payment step shows");
         assert_eq!(screen.address.shipping_address_id.as_deref(), Some("adr_home"));
-        assert_eq!(screen.total(), Some("638.83"));
+        assert_eq!(screen.quoted_total(), Some("638.83"));
         assert_eq!(screen.methods, ["card", "bank-account"]);
         assert!(screen.can_confirm && !screen.needs_quote);
         assert_eq!(screen.authenticity(), (true, false));
@@ -1788,9 +1820,25 @@ mod tests {
     fn without_a_quote_the_page_asks_to_update_totals_and_a_new_buyer_sees_every_form() {
         let screen = Screen::new(reads(Vec::new(), false), Place::default(), None);
         assert!(screen.needs_quote);
-        assert_eq!(screen.total(), Some("620.00"));
+        assert_eq!(screen.preview.as_ref().unwrap().totals.total_amount.as_deref(), Some("620.00"));
+        assert_eq!(screen.quoted_total(), None, "the fulfillment preview is not the payable total");
+        assert!(deferred_card(&screen, "test").is_none());
         assert!(screen.steps.show_contact && screen.steps.show_delivery && !screen.steps.show_shipping);
         assert_eq!(screen.address.country, "US");
+    }
+
+    #[test]
+    fn card_entry_uses_only_the_processor_amount_after_wallet_credit() {
+        let mut buyer = reads(vec![home()], true);
+        let payment = buyer.payment.as_mut().unwrap();
+        payment.currency_code = "usd".into();
+        payment.wallet_credit.applied_amount = "25.00".into();
+        payment.marketplace_checkout_fee.processor_amount = "613.83".into();
+        let screen = Screen::new(buyer, Place::default(), None);
+        assert_eq!(screen.quoted_total(), Some("638.83"));
+        let card = deferred_card(&screen, "test").unwrap();
+        assert_eq!(card.amount, 61_383);
+        assert_eq!(card.quote, "chk_1:fp-card");
     }
 
     #[test]

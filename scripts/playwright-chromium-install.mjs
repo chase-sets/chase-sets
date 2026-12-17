@@ -751,6 +751,7 @@ async function installAttempts({
         installerEnv: explicitEnv,
         cacheHit: cacheBefore.state === "complete",
         requireComplete: false,
+        ...(e2e ? { trackPlaywrightProgress: true } : {}),
         cancelSignal,
         timeoutSeconds,
         now,
@@ -766,7 +767,15 @@ async function installAttempts({
     const cacheAfter = result?.status === 0 ? inspectCacheImpl(cachePath) : cacheBefore;
     if (e2e)
       write(
-        `playwright-e2e-attempt-end ${JSON.stringify({ ...result.record, step: "Install Playwright Chromium", installerAttempt, cache: cacheAfter, status: result.status })}`,
+        `playwright-e2e-attempt-end ${JSON.stringify({
+          ...result.record,
+          step: "Install Playwright Chromium",
+          installerAttempt,
+          phase: result.record?.phase === "terminal" ? "terminal" : (result.playwrightPhase ?? "unobserved"),
+          source: result.playwrightPhase === "browser-download" ? "provider-download" : "unobserved",
+          cache: cacheAfter,
+          status: result.status,
+        })}`,
       );
     const outcome = result?.record?.terminalOutcome;
     let reason = result?.startRefused === true ? "start-refusal" : (outcome ?? "incomplete-cache");

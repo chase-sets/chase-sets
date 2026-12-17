@@ -16,6 +16,9 @@ pub trait Projection {
     /// The incumbent's `streamPrefixes`: when set, a page reads only events on
     /// streams with one of these prefixes, as the incumbent's page read does.
     const STREAM_PREFIXES: &'static [&'static str] = &[];
+    /// Subscribed types the incumbent has no handler for: it reads them but
+    /// neither claims nor applies them, so neither does a pass or retry.
+    const UNHANDLED: &'static [&'static str] = &[];
     fn apply(
         &self,
         handler: &mut Handler<'_>,
@@ -67,8 +70,10 @@ pub async fn truncate_owned_tables(
 }
 
 mod lease;
+pub mod realtime;
 mod recovery;
 mod retry;
+pub mod row;
 pub(crate) mod source;
 pub(crate) mod target;
 pub use lease::{run_fenced, run_once};

@@ -84,6 +84,7 @@ import {
   requireReferenceDataPromotionProfileVersionForReapply,
   requirePromotionAssetPorts,
   resolveAliasPromotionServices,
+  resolveDuplicatePreventionReference,
 } from "./source-observation-promotion-execution";
 import { resolveReferenceDataPromotionHierarchy } from "./source-observation-promotion-reference-hierarchy";
 import { sourceObservationStreamId } from "./source-observation-stream-identity";
@@ -235,6 +236,10 @@ export function createSourceObservationPromotionReapplyRuntime({
     }
 
     const catalogMapping = await loadCatalogItemPromotionProfile(deps, providerProfile);
+    // The expansion or set record this promotion will reference, never one rebuilt from a display name.
+    const resolvedReference = !existingCatalogItemId
+      ? await resolveDuplicatePreventionReference({ deps, profile: providerProfile, normalized })
+      : undefined;
     const duplicatePreventionResult = !existingCatalogItemId
       ? await resolveCatalogProviderDuplicatePrevention({
           db: deps.db,
@@ -247,6 +252,7 @@ export function createSourceObservationPromotionReapplyRuntime({
             categoryId: catalogMapping.categoryId,
             fieldIds: catalogMapping.fieldIds,
           },
+          ...(resolvedReference ? { resolvedReference } : {}),
         })
       : null;
     if (duplicatePreventionResult?.status === "blocked") {
@@ -975,6 +981,10 @@ export function createSourceObservationPromotionReapplyRuntime({
           ? (observation.promoted_catalog_item_id as CatalogItemId | null)
           : null;
       const catalogMapping = await loadCatalogItemPromotionProfile(reads, providerProfile);
+      // The same expansion or set record the promotion resolves, so the preview blocks what the apply blocks.
+      const resolvedReference = !existingCatalogItemId
+        ? await resolveDuplicatePreventionReference({ deps: reads, profile: providerProfile, normalized })
+        : undefined;
       const duplicatePreventionResult = !existingCatalogItemId
         ? await resolveCatalogProviderDuplicatePrevention({
             db: reads.db,
@@ -987,6 +997,7 @@ export function createSourceObservationPromotionReapplyRuntime({
               categoryId: catalogMapping.categoryId,
               fieldIds: catalogMapping.fieldIds,
             },
+            ...(resolvedReference ? { resolvedReference } : {}),
           })
         : null;
       if (duplicatePreventionResult?.status === "blocked") {

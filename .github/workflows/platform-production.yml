@@ -759,10 +759,14 @@ jobs:
           ref: ${{ needs.resolve-release.outputs.release_commit }}
 
       - uses: docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5 # v4.1.0
+        with:
+          driver-opts: image=ghcr.io/chase-sets/ci-mirror-buildkit:buildx-stable-1@sha256:cec9f139f45e93c5c69c60f8b07cfad9f43f4ef6b6a6cd917527fea5ff2e3dea
         id: buildx
         continue-on-error: true
 
       - uses: docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5 # v4.1.0
+        with:
+          driver-opts: image=ghcr.io/chase-sets/ci-mirror-buildkit:buildx-stable-1@sha256:cec9f139f45e93c5c69c60f8b07cfad9f43f4ef6b6a6cd917527fea5ff2e3dea
         if: steps.buildx.outcome == 'failure'
 
       - uses: digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f # v2.5.2
@@ -977,11 +981,15 @@ jobs:
           ref: ${{ needs.resolve-release.outputs.release_commit }}
 
       - uses: docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5 # v4.1.0
+        with:
+          driver-opts: image=ghcr.io/chase-sets/ci-mirror-buildkit:buildx-stable-1@sha256:cec9f139f45e93c5c69c60f8b07cfad9f43f4ef6b6a6cd917527fea5ff2e3dea
         id: buildx
         continue-on-error: true
         timeout-minutes: 3
 
       - uses: docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5 # v4.1.0
+        with:
+          driver-opts: image=ghcr.io/chase-sets/ci-mirror-buildkit:buildx-stable-1@sha256:cec9f139f45e93c5c69c60f8b07cfad9f43f4ef6b6a6cd917527fea5ff2e3dea
         if: steps.buildx.outcome == 'failure'
         timeout-minutes: 3
 
@@ -1904,22 +1912,6 @@ jobs:
           terraform apply -auto-approve \
             2> >(tee "${GITHUB_WORKSPACE}/artifacts/release-health/staging-terraform-diagnostics.txt" >&2)
 
-      - uses: docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5 # v4.1.0
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
-        id: buildx
-        if: env.SHOULD_DEPLOY != 'false'
-        continue-on-error: true
-
-      - uses: docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5 # v4.1.0
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
-        if: env.SHOULD_DEPLOY != 'false' && steps.buildx.outcome == 'failure'
-
       - name: Verify immutable active release image
         if: env.SHOULD_DEPLOY != 'false'
         id: image
@@ -1932,12 +1924,11 @@ jobs:
         run: |
           set -euo pipefail
           doctl registry login --expiry-seconds 3600 --read-only="$STAGING_RECOVERY_ONLY"
-          if ! docker buildx imagetools inspect "$ACTIVE_RELEASE_IMAGE" >/dev/null; then
-            echo "Active release image ${ACTIVE_RELEASE_IMAGE} no longer exists." >&2
+          if ! observed_digest="$(docker buildx imagetools inspect "$ACTIVE_RELEASE_IMAGE" --format '{{.Manifest.Digest}}')"; then
+            echo "Could not inspect active release image ${ACTIVE_RELEASE_IMAGE}." >&2
             exit 1
           fi
-          observed_digest="$(docker buildx imagetools inspect "$ACTIVE_RELEASE_IMAGE" --format '{{.Manifest.Digest}}')"
-          if [ "$observed_digest" != "$ACTIVE_RELEASE_IMAGE_DIGEST" ]; then
+          if [ -z "$observed_digest" ] || [ "$observed_digest" != "$ACTIVE_RELEASE_IMAGE_DIGEST" ]; then
             echo "Active release image digest changed from ${ACTIVE_RELEASE_IMAGE_DIGEST} to ${observed_digest}." >&2
             exit 1
           fi
@@ -4095,22 +4086,6 @@ jobs:
           "$RUNNER_TEMP/doctl" version
           "$RUNNER_TEMP/doctl" auth init --access-token "$DIGITALOCEAN_ACCESS_TOKEN"
 
-      - uses: docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5 # v4.1.0
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
-        id: buildx
-        if: env.SHOULD_DEPLOY != 'false'
-        continue-on-error: true
-
-      - uses: docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5 # v4.1.0
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
-        if: env.SHOULD_DEPLOY != 'false' && steps.buildx.outcome == 'failure'
-
       - name: Verify promoted platform runtime image
         env:
           TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
@@ -4134,12 +4109,10 @@ jobs:
           fi
 
           image="registry.digitalocean.com/${registry_name}/${PLATFORM_IMAGE_REPOSITORY}:${TF_VAR_platform_image_tag}"
-          if ! docker buildx imagetools inspect "$image" >/tmp/promoted-image.txt; then
-            echo "Promoted image ${image} was not found. Run a successful staging deployment for ${TF_VAR_platform_image_tag} first." >&2
+          if ! digest="$(docker buildx imagetools inspect "$image" --format '{{.Manifest.Digest}}')"; then
+            echo "Could not inspect promoted image ${image}." >&2
             exit 1
           fi
-
-          digest="$(docker buildx imagetools inspect "$image" --format '{{.Manifest.Digest}}')"
           if [ "$digest" != "$expected_digest" ]; then
             echo "Promoted image digest ${digest} did not match staging verified digest ${expected_digest}." >&2
             exit 1

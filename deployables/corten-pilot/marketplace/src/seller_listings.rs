@@ -341,7 +341,10 @@ async fn render(
         zone,
     };
     let t: SellerListingsMsg = req.t();
-    let view = html! { <views::SellerListingsPage t={t} p={req.t()} r={req.t()} screen={&screen} /> };
+    let returning_to_settings = place.settings_action.is_some() || place.availability_action.is_some();
+    let view = html! {
+        <views::SellerListingsPage t={t} p={req.t()} r={req.t()} screen={&screen} returning_to_settings={returning_to_settings} />
+    };
     let page = html! {
         <Layout req={req} viewer={Some(viewer)} title={t.route_listings_marketplace()} head={()}>{view}</Layout>
     };
@@ -367,6 +370,9 @@ async fn seller_zone(req: &Req, caller: &Api<'_>) -> DrawZone {
     let here = req.zone();
     if here.is_known() {
         return DrawZone::from(here);
+    }
+    if let Some(zone) = platform::session::Appearance::fresh_zone() {
+        return DrawZone::from(Visitor::named(&zone));
     }
     match caller.user_preferences().await {
         Ok(preferences) => DrawZone::from(preferences.time_zone.map_or_else(Visitor::default, |name| Visitor::named(&name))),

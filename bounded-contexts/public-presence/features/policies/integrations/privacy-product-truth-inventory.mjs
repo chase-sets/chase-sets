@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import ts from "@chase-sets/typescript-compiler-api";
+import { colorModeWriters, privacyPilotEvidencedFacts } from "../domain/privacy-policy-product-truth.ts";
 
 // Privacy product-truth inventory.
 //
@@ -246,7 +247,7 @@ function createModuleResolver(trackedPaths, workspacePackages) {
       if (!subpath.startsWith(prefix) || !subpath.endsWith(suffix)) continue;
       const star = subpath.slice(prefix.length, subpath.length - suffix.length);
       const target = pickExportTarget(value);
-      if (target !== null) return target.replace("*", star);
+      if (target !== null) return target.replaceAll("*", star);
     }
     return null;
   };
@@ -1313,7 +1314,14 @@ function deriveWebStorage(index) {
 const cspScriptDirectives = ["script-src", "frame-src"];
 const externalOriginPattern = /https:\/\/[a-z0-9.*-]+\.[a-z]{2,}/gi;
 
-function deriveConsumerRouteGraph(index, repoRoot, trackedPaths, consumerDeployables, metadataOnlyDeployables) {
+function deriveConsumerRouteGraph(
+  index,
+  repoRoot,
+  trackedPaths,
+  consumerDeployables,
+  metadataOnlyDeployables,
+  manifestSources,
+) {
   const importsOf = new Map();
   const externalPackagesOf = new Map();
 
@@ -1335,7 +1343,7 @@ function deriveConsumerRouteGraph(index, repoRoot, trackedPaths, consumerDeploya
   for (const manifestPath of trackedPaths.filter((entry) => entry.endsWith("/context.json"))) {
     let manifest;
     try {
-      manifest = JSON.parse(readTrackedText(repoRoot, manifestPath));
+      manifest = JSON.parse(manifestSources[manifestPath] ?? readTrackedText(repoRoot, manifestPath));
     } catch {
       continue;
     }
@@ -1944,15 +1952,18 @@ function deriveSocialProviderProfiles(index) {
 export const defaultConsumerDeployables = ["marketplace-web", "public-web"];
 
 // Consumer hosts whose route records are metadata only (no route module); the
-// Corten pilot serves their pages. Mirrors metadataOnlyWebHosts in
-// infrastructure/platform-runtime/web.ts, which the inventory test pins.
+// Corten pilot serves their pages. Mirrors the consumer hosts in
+// metadataOnlyWebHosts in infrastructure/platform-runtime/web.ts, which the
+// inventory test pins.
 export const defaultMetadataOnlyConsumerDeployables = ["marketplace-web", "public-web"];
 
 /**
  * Derives every fact family from an already-loaded set of source records. Pure
  * with respect to the working tree apart from reading tracked manifests, so
  * partition fixtures and one-variable mutants run the exact production
- * derivation rather than a lookalike.
+ * derivation rather than a lookalike. `manifestSources` supplies a context
+ * manifest's text by tracked path in place of the working-tree read, so a
+ * control can add a routed host without writing to the checkout.
  */
 export function derivePrivacyProductTruthInventory(input) {
   const {
@@ -1963,6 +1974,7 @@ export function derivePrivacyProductTruthInventory(input) {
     externalPackageClassifications = {},
     consumerDeployables = defaultConsumerDeployables,
     metadataOnlyDeployables = defaultMetadataOnlyConsumerDeployables,
+    manifestSources = {},
   } = input;
 
   const workspacePackages = readWorkspacePackages(repoRoot, trackedPaths);
@@ -1972,7 +1984,14 @@ export function derivePrivacyProductTruthInventory(input) {
     .filter((record) => record.readError !== undefined)
     .map((record) => ({ relativePath: record.relativePath, reason: record.readError }));
 
-  const graph = deriveConsumerRouteGraph(index, repoRoot, trackedPaths, consumerDeployables, metadataOnlyDeployables);
+  const graph = deriveConsumerRouteGraph(
+    index,
+    repoRoot,
+    trackedPaths,
+    consumerDeployables,
+    metadataOnlyDeployables,
+    manifestSources,
+  );
 
   const cookies = deriveFirstPartyCookies(index);
   const webStorage = deriveWebStorage(index);
@@ -2078,13 +2097,33 @@ export function collectPrivacyProductTruthInventory({
 
 const citedRefPattern = /^(.+?):(\d+)(?:-(\d+))?$/;
 
+// Only the reviewed pilot bindings can introduce named references. Shared
+// evidence objects may be cited by several facts, never redefined by another.
+const pilotAnchors = new Map();
+for (const evidence of new Set([...privacyPilotEvidencedFacts.flatMap((fact) => fact.evidence), ...colorModeWriters])) {
+  const { ref, token, before = 0, after = 0 } = evidence;
+  const [file, name, ...extra] = ref.split("#");
+  if (
+    !/^deployables\/corten-pilot\/(?:(?:marketplace|admin)\/src\/[\w/-]+\.(?:rs|js)|platform\/src\/(?:session|ui\/appearance)\.rs|public\/src\/home\.rs)$/.test(
+      file,
+    ) ||
+    !name ||
+    !/^[a-z][a-z0-9-]*$/.test(name) ||
+    extra.length ||
+    pilotAnchors.has(ref) ||
+    !token.trim() ||
+    /[\r\n]/.test(token) ||
+    ![before, after].every((n) => Number.isSafeInteger(n) && n >= 0)
+  )
+    throw new Error(`Invalid or duplicate pilot evidence: ${ref}`);
+  pilotAnchors.set(ref, { file, token, before, after });
+}
+
 export function readCitedSourceSlice(repoRoot, ref) {
+  const anchor = pilotAnchors.get(ref);
   const match = citedRefPattern.exec(ref.trim());
-  if (match === null) return { ref, error: "not a 'path:line' or 'path:start-end' reference" };
-  const [, relativePath, startText, endText] = match;
-  const start = Number(startText);
-  const end = endText === undefined ? start : Number(endText);
-  if (end < start) return { ref, error: "inverted line range" };
+  if (!anchor && !match) return { ref, error: "unknown pilot anchor or invalid line reference" };
+  const relativePath = anchor?.file ?? match[1];
   let content;
   try {
     content = normalizeSource(readTrackedText(repoRoot, relativePath));
@@ -2092,6 +2131,19 @@ export function readCitedSourceSlice(repoRoot, ref) {
     return { ref, error: `unreadable cited source (${error instanceof Error ? error.message : String(error)})` };
   }
   const lines = content.split("\n");
+  let start, end;
+  if (anchor) {
+    const position = content.indexOf(anchor.token);
+    if (position < 0) return { ref, error: "missing token" };
+    if (position !== content.lastIndexOf(anchor.token)) return { ref, error: "ambiguous token" };
+    const line = content.slice(0, position).split("\n").length;
+    start = line - anchor.before;
+    end = line + anchor.after;
+  } else {
+    start = Number(match[2]);
+    end = Number(match[3] ?? match[2]);
+  }
+  if (end < start) return { ref, error: "inverted line range" };
   if (start < 1 || end > lines.length) return { ref, error: "cited line range is outside the file" };
   return { ref, relativePath, start, end, text: lines.slice(start - 1, end).join("\n") };
 }
@@ -2115,7 +2167,7 @@ export function computePrivacyCitedSourceDigest(repoRoot, bindings) {
         errors.push(`${binding.factId}: ${ref} — ${slice.error}`);
         continue;
       }
-      citedSources.push({ ref: slice.ref, text: slice.text });
+      citedSources.push({ ref: slice.ref, anchor: pilotAnchors.get(ref), text: slice.text });
     }
     resolved.push({
       factId: binding.factId,

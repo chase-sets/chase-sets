@@ -568,48 +568,5 @@
       "owningContext": "channels",
       "purpose": "Staff exact-user encrypted eBay deletion receipt lookup and Production subject-data counts, owned by Channels."
     }
-  ],
-  "infrastructureRoutes": {
-    "admin-web": [
-      "manifest.webmanifest",
-      "service-worker.js",
-      "favicon.svg",
-      "favicon.ico",
-      "health/ready",
-      "health/live",
-      "offline",
-      "/",
-      "access",
-      "catalog",
-      "commerce",
-      "growth",
-      "support",
-      "platform"
-    ],
-    "marketplace-web": [
-      "manifest.webmanifest",
-      "service-worker.js",
-      "favicon.svg",
-      "favicon.ico",
-      ".well-known/appspecific/com.chrome.devtools.json",
-      "robots.txt",
-      "sitemap.xml",
-      "sitemap/:kind/:page.xml",
-      "health/ready",
-      "health/live",
-      "offline",
-      "*"
-    ],
-    "public-web": [
-      "manifest.webmanifest",
-      "favicon.svg",
-      "favicon.ico",
-      ".well-known/appspecific/com.chrome.devtools.json",
-      "robots.txt",
-      "sitemap.xml",
-      "health/ready",
-      "health/live",
-      "*"
-    ]
-  }
+  ]
 }

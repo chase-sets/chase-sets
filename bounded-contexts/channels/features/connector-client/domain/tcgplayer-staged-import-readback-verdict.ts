@@ -47,6 +47,44 @@ export type TcgplayerStagedImportReadbackVerdict =
     }>
   | Readonly<{ kind: "basis-diverged"; counts: Readonly<{ preRows: number; postRows: number; members: number }> }>;
 
+const outcomeUnknownReasons: readonly string[] = [
+  "missing-completeness-discriminator",
+  "incomplete-readback",
+  "overflow-readback",
+  "authority-unavailable",
+  "id-set-changed",
+  "member-projection-mismatch",
+  "non-member-drift",
+] satisfies readonly Extract<TcgplayerStagedImportReadbackVerdict, { kind: "outcome-unknown" }>["reason"][];
+
+/** The closed persisted verdict grammar: exact keys, a known kind and reason, and bounded counts. */
+export function isTcgplayerStagedImportReadbackVerdict(value: unknown): value is TcgplayerStagedImportReadbackVerdict {
+  const closed = (record: unknown, keys: readonly string[]): record is Record<string, unknown> =>
+    typeof record === "object" &&
+    record !== null &&
+    !Array.isArray(record) &&
+    Object.getPrototypeOf(record) === Object.prototype &&
+    Object.keys(record).length === keys.length &&
+    keys.every((key) => Object.hasOwn(record, key));
+  if (typeof value !== "object" || value === null || !("kind" in value) || !("counts" in value)) return false;
+  if (value.kind === "outcome-unknown") {
+    if (!closed(value, ["kind", "reason", "counts"]) || !("reason" in value)) return false;
+    if (typeof value.reason !== "string" || !outcomeUnknownReasons.includes(value.reason)) return false;
+  } else if (value.kind !== "applied" && value.kind !== "basis-diverged") return false;
+  else if (!closed(value, ["kind", "counts"])) return false;
+  const counts = value.counts;
+  if (!closed(counts, ["preRows", "postRows", "members"])) return false;
+  return (["preRows", "postRows", "members"] as const).every((key) => {
+    const count = counts[key];
+    return (
+      typeof count === "number" &&
+      Number.isSafeInteger(count) &&
+      count >= 0 &&
+      count <= (key === "members" ? 500 : tcgplayerStagedImportReadbackLimits.maxRows)
+    );
+  });
+}
+
 export type TcgplayerStagedImportPreflight =
   | Readonly<{ kind: "proceed"; counts: Readonly<{ preRows: number; members: number }> }>
   | Readonly<{ kind: "basis-diverged"; counts: Readonly<{ preRows: number; members: number }> }>

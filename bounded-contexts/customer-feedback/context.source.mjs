@@ -13,7 +13,7 @@ export const contextManifest = {
   apiBasePath: "/api/customer-feedback",
   slices: [csat.slice, cases.slice, attention.slice, privacy.slice],
   allowedSupportDirectories: ["runtime-support"],
-  publicExports: [".", "./context", "./routes/*", "./server", "./integration/link-intents"],
+  publicExports: [".", "./context", "./server", "./integration/link-intents"],
   allowedContextDependencies: [],
   seedRequirements: [],
   eventReactions: cases.eventReactions,

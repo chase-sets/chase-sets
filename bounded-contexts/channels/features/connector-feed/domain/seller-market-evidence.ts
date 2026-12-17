@@ -207,6 +207,30 @@ export function parseSellerMarketEvidenceBatch(
   return { ...batch, capturedAt: new Date(capturedAt).toISOString() };
 }
 
+// Report a product check, not a price for every variant. Empty results and
+// bounded samples are valid checks; a broken page or a refused row is not.
+export function marketProductChecks(products: readonly SecondaryProduct[], admittedAt: Date) {
+  const checks: Record<string, string> = {};
+  for (const { productId, sales, listings } of products) {
+    if (
+      [sales, listings].some(
+        (endpoint) =>
+          endpoint.status !== "observed" ||
+          endpoint.responseObservedAt === null ||
+          endpoint.coverage === "unknown" ||
+          endpoint.coverage === "inconsistent" ||
+          endpoint.rejectedRows > 0,
+      )
+    )
+      continue;
+    // Both reads must still be fresh. Browser skew must not extend freshness.
+    checks[String(productId)] = new Date(
+      Math.min(admittedAt.getTime(), Date.parse(sales.responseObservedAt!), Date.parse(listings.responseObservedAt!)),
+    ).toISOString();
+  }
+  return checks;
+}
+
 export function sellerMarketEvidencePayload(
   subject: string,
   request: TcgplayerMarketObservationRequest,

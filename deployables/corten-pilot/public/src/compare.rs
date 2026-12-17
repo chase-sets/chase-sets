@@ -27,13 +27,8 @@ use crate::{
     views::{self, HomeLayout},
 };
 
-const FRESH: Duration = Duration::from_secs(60);
-const SHARED: Duration = Duration::from_secs(240);
-const STALE: Duration = Duration::from_secs(60);
 const READ_WAIT: Duration = Duration::from_secs(2);
-/// How long the schedule is kept in the process: with a shared cache's four minutes and one
-/// stale, a schedule change shows within the six minutes the fees article promises
-/// (`propagationSeconds`), and a seller's calculations within a minute read nothing.
+/// The authoritative schedule is reused for a minute, within the six-minute fee propagation limit.
 pub const SCHEDULE_LIFE: Duration = crate::home::POLICY_LIFE;
 const USD: Currency = Currency::new("USD");
 
@@ -326,13 +321,6 @@ async fn schedule(config: &Shared) -> Option<Schedule> {
     }
 }
 
-type Page = corten::Result<corten::HtmlResponse<corten::ForAll>>;
-
-fn public(page: Page, whole: bool) -> Public<HtmlResult> {
-    let public = Public::new(FRESH, page).stale_while_revalidate(STALE);
-    if whole { public.shared(SHARED) } else { public }
-}
-
 /// `buildCompareFaqEntries`: the questions the page shows and its structured data answers.
 pub fn faq(c: CompareMsg, t: HomeMsg, competitor: Competitor) -> Vec<(&'static str, String, String)> {
     let facts = competitor.facts(t);
@@ -393,13 +381,14 @@ pub(crate) async fn page(
     req: Req,
     State(config): State<Shared>,
     Params(route): Params<crate::app::url::compare::Compare<'_>>,
-) -> Public<HtmlResult> {
+) -> HtmlResult {
     let (slug, inputs) = (route.competitor, route.inputs);
     let Some(competitor) = Competitor::read(&slug) else {
-        return public(Err(corten::Error::status(StatusCode::NOT_FOUND)), false);
+        return Err(corten::Error::status(StatusCode::NOT_FOUND));
     };
     let sent = inputs.price.is_some() || inputs.cards.is_some();
-    let (schedule, (promos, read)) = tokio::join!(schedule(&config), shell(&config));
+    let (schedule, promos) = tokio::join!(schedule(&config), crate::home::promos(&config));
+    let promos = promos.unwrap_or_default();
     let t: HomeMsg = req.t();
     let c: CompareMsg = req.t();
     let calculator = schedule.map(|s| Calculator::new(competitor, s, &inputs, sent, &config.origin));
@@ -421,7 +410,6 @@ pub(crate) async fn page(
         <JsonLd value={&ld} />
     };
     let p: Pilot = req.t();
-    let live = calculator.is_some();
     let calculator = calculator.as_ref();
     let draw = || async {
         req.page(html! {
@@ -431,19 +419,17 @@ pub(crate) async fn page(
         })
     };
     // With a script, the calculator's form answers with its section alone.
-    let page = match calculator {
+    match calculator {
         Some(calculator) => {
             req.patch_or(html! { <views::FeeCalculator t={t} c={c} p={p} calculator={calculator} /> }, draw).await
         }
         None => draw().await,
-    };
-    // A share link's page is about one comparison; only the plain page is worth a shared cache.
-    public(page, read && live && !sent)
+    }
 }
 
 /// Contact (`PublicInfoPage`): the support address and the current status.
-pub(crate) async fn contact(req: Req, State(config): State<Shared>) -> Public<HtmlResult> {
-    let (promos, read) = shell(&config).await;
+pub(crate) async fn contact(req: Req, State(config): State<Shared>) -> HtmlResult {
+    let promos = crate::home::promos(&config).await.unwrap_or_default();
     let t: HomeMsg = req.t();
     let c: CompareMsg = req.t();
     let p: Pilot = req.t();
@@ -455,7 +441,7 @@ pub(crate) async fn contact(req: Req, State(config): State<Shared>) -> Public<Ht
         }
         <link rel="canonical" href={&page_url}>
     };
-    let page = req.page(html! {
+    req.page(html! {
         <HomeLayout
             req={&req}
             t={t}
@@ -467,15 +453,7 @@ pub(crate) async fn contact(req: Req, State(config): State<Shared>) -> Public<Ht
         >
             <views::ContactPage c={c} />
         </HomeLayout>
-    });
-    public(page, read)
-}
-
-async fn shell(config: &Shared) -> (Vec<crate::presence::Promo>, bool) {
-    match crate::home::promos(config).await {
-        Ok(promos) => (promos, true),
-        Err(()) => (Vec::new(), false),
-    }
+    })
 }
 
 #[cfg(test)]

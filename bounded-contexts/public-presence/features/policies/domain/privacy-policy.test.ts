@@ -136,7 +136,7 @@ describe("Privacy Policy candidate", () => {
   it("cites only product-truth references that resolve to real source lines", () => {
     for (const section of privacyPolicyArtifact.sections) {
       for (const reference of section.reviewManifest.productTruthRefs) {
-        if (!/:\d+(-\d+)?$/.test(reference)) continue;
+        if (!/:\d+(-\d+)?$/.test(reference) && !reference.startsWith("deployables/corten-pilot/")) continue;
         const slice = readCitedSourceSlice(repoRoot, reference);
         expect(slice.error, `${section.id} -> ${reference}`).toBeUndefined();
       }
@@ -183,8 +183,9 @@ describe("Privacy Policy candidate", () => {
     );
   });
 
-  it("lists exactly the consumer facts the Corten marketplace now evidences", () => {
+  it("lists exactly the facts the Corten marketplace and admin now evidence", () => {
     expect(privacyPilotEvidencedFacts.map((fact) => fact.factId).sort()).toEqual([
+      "cache-storage-admin-pwa",
       "cache-storage-marketplace-pwa",
       "provider-loader-connect-js-notification-banner",
       "provider-loader-connect-js-payout-setup-page",
@@ -393,7 +394,9 @@ describe(
           expect.stringContaining(
             "operator-only subject 'catalog.primaryWorkbench.observationSelection.*' is not counsel-visible",
           ),
-          expect.stringContaining("operator-only subject 'chase-sets-admin-pwa-v1' is not counsel-visible"),
+          expect.stringContaining(
+            "operator-only subject 'corten-pwa@deployables/corten-pilot/admin' is not counsel-visible",
+          ),
         ]),
       );
     });
@@ -469,7 +472,7 @@ describe(
       }));
       expectSoleViolation(
         evaluate(privacyPolicyArtifact, privacyProductTruthBindings, mutant),
-        /pilot evidence 'deployables\/corten-pilot\/marketplace\/src\/app\.rs:2052' for binding 'cache-storage-marketplace-pwa' no longer carries '\.pwa\(retired_pwa\(\)\)'\./,
+        /pilot evidence 'deployables\/corten-pilot\/marketplace\/src\/app\.rs#register-pwa' for binding 'cache-storage-marketplace-pwa' no longer carries '\.pwa\(retired_pwa\(\)\)'\./,
       );
     });
 
@@ -495,9 +498,29 @@ describe(
       );
     });
 
+    it("requires every Corten appearance writer as well as the derived Identity cookie", () => {
+      const binding = privacyProductTruthBindings.find((entry) => entry.factId === "cookie-color-mode")!;
+      expect(binding.evidenceRefs).toHaveLength(6);
+      for (const removed of binding.evidenceRefs) {
+        const bindings = privacyProductTruthBindings.map((entry) =>
+          entry === binding ? { ...entry, evidenceRefs: entry.evidenceRefs.filter((ref) => ref !== removed) } : entry,
+        );
+        expectSoleViolation(evaluate(privacyPolicyArtifact, bindings), /stale evidence on binding 'cookie-color-mode'/);
+        if (removed.startsWith("deployables/corten-pilot/")) {
+          const result = evaluatePrivacyProductTruthBindings({
+            inventory,
+            artifact: privacyPolicyArtifact,
+            readCitedSource: (ref) => (ref === removed ? { text: "writer removed" } : readCitedSource(ref)),
+          });
+          expectSoleViolation(result, /for binding 'cookie-color-mode' no longer carries/);
+        }
+      }
+    });
+
     it("pilot evaluation fails closed without a cited-source reader", () => {
       const violations = evaluatePrivacyProductTruthBindings({ inventory, artifact: privacyPolicyArtifact });
-      expect(violations).toHaveLength(privacyPilotEvidencedFacts.length);
+      expect(violations).toHaveLength(privacyPilotEvidencedFacts.length + 1);
+      expect(violations.some((violation) => violation.includes("'cookie-color-mode'"))).toBe(true);
       for (const violation of violations)
         expect(violation).toMatch(/cannot be checked without a cited-source reader\./);
     });

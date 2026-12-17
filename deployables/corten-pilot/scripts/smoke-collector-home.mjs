@@ -1,0 +1,410 @@
+// Run through tests::collector_landing only. Both the Corten app and its API are local fixtures.
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
+import { chromium, expect } from "@playwright/test";
+
+const origin = process.argv[2];
+assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
+const browser = await chromium.launch();
+const errors = [];
+const evidence = createRequire(new URL("../../../infrastructure/playwright-evidence/package.json", import.meta.url));
+const axe = createRequire(evidence.resolve("@axe-core/playwright"))("axe-core");
+
+async function open(width, javaScriptEnabled = true) {
+  const context = await browser.newContext({
+    baseURL: origin,
+    viewport: { width, height: width < 600 ? 844 : 900 },
+    isMobile: width < 600,
+    hasTouch: width < 600,
+    javaScriptEnabled,
+    colorScheme: "light",
+    reducedMotion: width === 320 ? "reduce" : "no-preference",
+    serviceWorkers: "block",
+  });
+  await context.route("**/*", (route) =>
+    new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
+  );
+  const page = await context.newPage();
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto("/");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect(page.locator("h1:visible")).toHaveText("Finish a set. Stock a shop.");
+  const hand = page.getByRole("group", { name: "Explore three sets" });
+  await expect(hand.getByRole("radio")).toHaveCount(3);
+  await expect(hand.getByText("Bulbasaur")).toBeVisible();
+  await expect(hand.locator('img[loading="eager"]')).toHaveCount(1);
+  await expect(hand.locator('img[loading="lazy"]')).toHaveCount(2);
+  for (const label of await hand.locator("label").all()) {
+    await expect(label).toBeInViewport({ ratio: 1 });
+    const box = await label.boundingBox();
+    assert(box && box.width >= 44 && box.height >= 44, "each set selector is fully tappable");
+  }
+  await expect(hand.getByRole("radio", { name: /166\/165/i })).toBeChecked();
+  await expect(page.getByRole("link", { name: "Search the marketplace" })).toHaveAttribute(
+    "href",
+    "https://marketplace.chasesets.com/search",
+  );
+  await expect(page.getByRole("link", { name: "Seller access" })).toHaveAttribute(
+    "href",
+    "https://marketplace.chasesets.com/account/sales",
+  );
+  const shelf = page.getByRole("list", { name: "What’s coming at launch" });
+  await expect(shelf.getByRole("listitem")).toHaveCount(3);
+  await expect(shelf.locator("strong")).toHaveText(["Trading card singles", "Graded cards", "Sealed products"]);
+  await expect(shelf.getByText("Booster boxes and collection boxes")).toBeVisible();
+  await expect(shelf.getByRole("link")).toHaveCount(0);
+  await expect(page.locator('form[method="post"][action="/"]')).toHaveCount(2);
+  await expect(page.locator('form[method="post"][action="/appearance"]')).toHaveCount(1);
+  await expect(page.locator('[data-sticky="mobile"]')).toBeHidden();
+  return page;
+}
+
+async function capture(page, name) {
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    await Promise.all(
+      [...document.images]
+        .filter((img) => img.getBoundingClientRect().height && img.loading !== "lazy")
+        .map((img) => img.decode()),
+    );
+  });
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  assert.ok(overflow <= 1, name + " overflows by " + overflow + "px");
+  const path = fileURLToPath(new URL("../../../artifacts/corten-pilot/" + name + ".png", import.meta.url));
+  await page.screenshot({ path, animations: "disabled" });
+}
+
+async function auditMain(page, name) {
+  if (!(await page.evaluate(() => Boolean(window.axe)))) await page.evaluate(axe.source);
+  const audit = await page.locator("main").evaluate(async (main) => {
+    const { violations, incomplete } = await window.axe.run(main, {
+      runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"] },
+    });
+    return {
+      violations: violations.map((v) => [v.id, v.nodes[0].target, v.nodes[0].failureSummary]),
+      incomplete: incomplete.map((v) => [v.id, v.nodes.map((n) => [n.target, n.any[0]?.data?.fgColor])]),
+    };
+  });
+  console.log("Main audit:", name, JSON.stringify(audit));
+  assert.deepEqual(audit.violations, []);
+}
+
+async function choose(page, name, current, shot, scripted = true, nextField = null) {
+  const trigger = page.getByRole("button", { name: "Appearance", exact: true });
+  await trigger.focus();
+  await page.keyboard.press("Enter");
+  const choices = page.getByRole("form", { name: "Appearance" });
+  await expect(choices).toBeVisible();
+  // The browser animates the native popover even with scripting disabled. Wait for
+  // its final position before taking a screenshot, measuring contrast or clicking.
+  await choices.evaluate((form) => Promise.allSettled(form.getAnimations({ subtree: true }).map((a) => a.finished)));
+  await expect(choices.getByRole("button", { name: current, exact: true })).toHaveAttribute("aria-pressed", "true");
+  if (shot && page.viewportSize().width < 640) {
+    const search = page.getByRole("link", { name: "Search the marketplace" });
+    const menu = await choices.boundingBox();
+    assert(menu.x >= 12 && menu.x + menu.width <= page.viewportSize().width - 12, "Appearance needs side gutters");
+    assert(menu.y + menu.height <= (await search.boundingBox()).y, "Appearance covers the search action");
+    const modes = choices.getByRole("button");
+    await expect(modes).toHaveCount(3);
+    for (const mode of await modes.all()) {
+      await expect(mode).toBeInViewport({ ratio: 1 });
+      const box = await mode.boundingBox();
+      assert(box.width >= 44 && box.height >= 44, "small appearance target");
+    }
+  }
+  if (shot) await capture(page, shot);
+  if (scripted && page.viewportSize().width === 390) {
+    if (!(await page.evaluate(() => Boolean(window.axe)))) await page.evaluate(axe.source);
+    const audit = await choices.evaluate(async (form) => {
+      const result = await window.axe.run(form, {
+        runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"] },
+      });
+      return {
+        violations: result.violations.map((v) => [v.id, v.nodes[0].failureSummary]),
+        incomplete: result.incomplete.map((v) => v.id),
+      };
+    });
+    console.log("Appearance audit:", current, audit);
+    assert.deepEqual(audit.violations, []);
+  }
+  const button = choices.getByRole("button", { name, exact: true });
+  await expect(button).toBeInViewport({ ratio: 1 });
+  const before = page.url();
+  const posted = page.waitForResponse(
+    (res) => res.url() === origin + "/appearance" && res.request().method() === "POST",
+  );
+  if (scripted) {
+    const pending = Promise.withResolvers();
+    await page.route("**/appearance", (route) => pending.resolve(route), { times: 1 });
+    const clicked = button.click();
+    const route = await pending.promise;
+    try {
+      await expect(page.locator("html")).toHaveAttribute("data-color-mode", current.toLowerCase());
+      if (nextField) {
+        await page.keyboard.press("Escape");
+        await nextField.focus();
+        await expect(nextField).toBeFocused();
+      }
+    } finally {
+      await route.continue();
+    }
+    await clicked;
+  } else {
+    await button.click();
+  }
+  assert.equal((await posted).status(), scripted ? 200 : 303);
+  await expect(page.locator("html")).toHaveAttribute("data-color-mode", name.toLowerCase());
+  await expect(page).toHaveURL(before);
+  const toolbar = await page.evaluate(() =>
+    [...document.querySelectorAll('meta[name="theme-color"]')]
+      .filter((tag) => matchMedia(tag.media).matches)
+      .map((tag) => tag.dataset.scheme),
+  );
+  assert.deepEqual(toolbar, [await page.locator("html").evaluate((el) => getComputedStyle(el).colorScheme)]);
+  if (scripted) {
+    await expect(choices).toBeHidden();
+    // Check after the patch's popover and focus restoration, even if we already dismissed it.
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    await expect(nextField ?? trigger).toBeFocused();
+  }
+  const cookie = (await page.context().cookies()).find((entry) => entry.name === "chase_sets_color_mode");
+  assert.ok(cookie?.httpOnly && cookie.value === name.toLowerCase());
+}
+
+async function compare(page, snapshot) {
+  const trigger = page.getByRole("link", { name: "Compare shipping" });
+  await trigger.focus();
+  await page.keyboard.press("Enter");
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toHaveJSProperty("open", true);
+  assert.ok(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), "comparison sheet overflows");
+  await expect(dialog.locator("dl:visible")).toHaveCount(1);
+  await expect(dialog.locator("dl:visible")).toContainText("$7.50");
+  await expect(dialog.locator("dl:visible dd")).toHaveText(["$4.00", "$3.50", "$7.50"]);
+  await expect(dialog.locator(".foil-panel__amounts:visible")).toHaveCSS("display", "grid");
+  await expect(dialog.locator("#compare-shipping")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(dialog.getByRole("link", { name: "Close" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(dialog.getByRole("radio").first()).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await expect(dialog.locator("dl:visible")).toHaveCount(1);
+  await expect(dialog.locator("dl:visible")).toContainText("$6.25");
+  await expect(dialog.locator("dl:visible dd")).toHaveText(["$4.75", "$1.50", "$6.25"]);
+  await expect(dialog.locator("dl:visible")).toContainText("1 package");
+  if (snapshot) await capture(page, snapshot);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(trigger).toBeFocused();
+  await trigger.click();
+  await expect(dialog.locator("dl:visible")).toContainText("$6.25");
+  await dialog.getByRole("link", { name: "Close" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(trigger).toBeFocused();
+  await expect(page.locator('#waitlist-form input[value="both"]')).toBeChecked();
+}
+
+try {
+  for (const [width, height] of [
+    [375, 667],
+    [390, 664],
+    [768, 1024],
+    [1440, 900],
+  ]) {
+    const page = await open(width);
+    await page.setViewportSize({ width, height });
+    await page.evaluate(() => document.fonts.ready);
+    const nav = await page.locator("nav").boundingBox();
+    const heading = await page.locator("h1:visible").boundingBox();
+    const art = await page.locator("[data-collection-art]").boundingBox();
+    assert(Math.abs(heading.x - nav.x) <= 1 && Math.abs(art.x + art.width - nav.x - nav.width) <= 1, "hero gutters");
+    if (width >= 768) {
+      assert(art.x > heading.x + heading.width && art.width > nav.width * 0.45, "side-by-side collector art");
+    } else {
+      assert(Math.abs(art.x - nav.x) <= 1 && art.y >= heading.y + heading.height, "stacked collector art");
+      for (const path of ["/", "/?intent=buy"]) {
+        await page.goto(path);
+        const access = page.locator('nav [data-cta="nav"]');
+        await expect(access).toBeInViewport({ ratio: 1 });
+        await expect(page.getByRole("radio", { name: /166\/165/i })).toBeInViewport({ ratio: 1 });
+        await access.click();
+        await expect(page.locator('#waitlist-form input[name="email"]')).toBeInViewport({ ratio: 1 });
+        if (width === 390)
+          await expect(page.locator('#waitlist-form button[type="submit"]')).toBeInViewport({ ratio: 1 });
+      }
+    }
+    await page.context().close();
+  }
+  for (const width of [390, 1280, 320, 768]) {
+    const page = await open(width);
+    const theme = page.getByRole("button", { name: "Appearance", exact: true });
+    await expect(page.locator("html")).toHaveCSS("color-scheme", "dark");
+    await capture(page, "public-dark-" + width);
+    if (width === 390) {
+      const art = await page.evaluate(() => {
+        const images = performance.getEntriesByType("resource").filter((entry) => entry.initiatorType === "img");
+        return {
+          requests: images.length,
+          bytes: images.reduce((sum, entry) => sum + entry.encodedBodySize, 0),
+        };
+      });
+      console.log("First mobile visit, image requests and encoded body bytes:", art);
+      assert.ok(
+        art.requests === 1 && art.bytes > 0 && art.bytes < 50_000,
+        "only the selected publisher example should load on entry, under 50 KB",
+      );
+    }
+    if (width === 390) {
+      await expect(page.locator('#waitlist-form button[type="submit"]')).toBeInViewport({ ratio: 1 });
+      await auditMain(page, "landing dark");
+      const hand = page.getByRole("group", { name: "Explore three sets" });
+      const left = hand.getByRole("radio", { name: /OP01-003/i });
+      await left.tap();
+      await expect(left).toBeChecked();
+      await expect(hand.getByText("Monkey.D.Luffy")).toBeVisible();
+      await hand.locator("img:visible").evaluate((image) => image.decode());
+      await capture(page, "hand-left");
+      await left.press("ArrowRight");
+      const center = hand.getByRole("radio", { name: /166\/165/i });
+      await expect(center).toBeFocused();
+      await center.press("ArrowRight");
+      await expect(hand.getByRole("radio", { name: /137\/204/i })).toBeChecked();
+      await expect(hand.getByText("Ariel - Whoseit Collector")).toBeVisible();
+      await hand.locator("img:visible").evaluate((image) => image.decode());
+      await capture(page, "hand-right");
+      await expect(page.locator('#waitlist-form input[value="both"]')).toBeChecked();
+    }
+    const nav = page.locator('[data-cta="nav"]');
+    const themeBox = await theme.boundingBox();
+    const navBox = await nav.boundingBox();
+    assert.ok(Math.abs(themeBox.y - navBox.y) < 2, "navigation should fit in a single row");
+    await compare(page, width === 390 ? "public-shipping" : null);
+    const draft = page.locator('#waitlist-form input[type="email"]');
+    await draft.fill("collector@example.test");
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await choose(page, "Light", "Dark", "public-appearance-" + width);
+    await expect(draft).toHaveValue("collector@example.test");
+    await page.reload();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+    await page.emulateMedia({ colorScheme: "dark" });
+    await expect(page.locator("html")).toHaveCSS("color-scheme", "light");
+    await capture(page, "public-light-" + width);
+    if (width === 390) {
+      await auditMain(page, "landing light");
+      await page.setViewportSize({ width, height: 664 });
+      const fit = await page.evaluate(() => ({
+        screens: document.documentElement.scrollHeight / innerHeight,
+        words: document.querySelector("main").innerText.trim().split(/\s+/).length,
+      }));
+      console.log("Landing fit:", fit);
+      assert.ok(fit.screens <= 8 && fit.words <= 600, JSON.stringify(fit));
+    }
+    await nav.click();
+    await expect(page.locator("#waitlist-form")).toBeInViewport();
+    await page.locator('#waitlist-form label:has-text("Buy")').click();
+    await expect(page.locator("h1:visible")).toHaveText("One card short of a full set?");
+    await expect(page.locator('[data-variant-copy="seller_first_v2"]')).toBeVisible();
+    await expect(page.locator('[data-variant-invitation="seller_first_v2"]')).toBeVisible();
+    await expect(page.locator('#waitlist-form-final select[name="role"]')).toHaveValue("buy");
+    await expect(page.locator('[data-sticky="mobile"]')).toBeHidden();
+    await page.goBack();
+    await expect(page).toHaveURL(origin + "/");
+    if (width === 390) {
+      await page.goto("/compare/ebay?price=40&cards=3");
+      const amount = page.locator("#fee-calculator-price");
+      await amount.fill("52");
+      const result = page.locator('[data-public-presence-section="fee_calculator"] caption');
+      await expect(result).toContainText("$156.00");
+      await choose(page, "System", "Light", null, true, amount);
+      await expect(page.locator("html")).not.toHaveAttribute("data-theme", /.+/);
+      await expect(amount).toHaveValue("52");
+      await expect(result).toContainText("$156.00");
+    }
+    await page.context().close();
+  }
+  for (const scripted of [true, false]) {
+    const market = await open(390, scripted);
+    for (const choice of ["dark", "light", "system"]) {
+      const response = await market.goto("/market/twilight");
+      assert.equal(response.status(), 200);
+      assert.equal(response.headers()["cache-control"], "private, no-cache");
+      await expect(market.locator("html")).toHaveAttribute("data-color-mode", choice);
+      await expect(market.locator("html")).toHaveCSS("color-scheme", choice === "dark" ? "dark" : "light");
+      await expect(market.getByRole("heading", { level: 1 })).toHaveText("Twilight Masquerade Elite Trainer Box");
+      await expect(market.getByText("Starting at $43.25", { exact: true })).toBeInViewport({ ratio: 1 });
+      const listings = market.getByRole("link", { name: "View active listings" });
+      await expect(listings).toBeInViewport({ ratio: 1 });
+      await expect(listings).toHaveAttribute("href", /\/items\/twilight$/);
+      if (scripted) {
+        await capture(market, "market-" + choice + "-390");
+        await auditMain(market, "mobile " + choice);
+      }
+      if (choice === "dark") await choose(market, "Light", "Dark", null, scripted);
+      if (choice === "light") await choose(market, "System", "Light", null, scripted);
+    }
+    const promos = market.getByRole("region", { name: "Marketplace announcements" });
+    await expect(promos).toHaveCount(0);
+    await market.getByRole("link", { name: "Home", exact: true }).click();
+    await expect(market).toHaveURL(origin + "/");
+    await expect(promos).toBeVisible();
+    await market.goBack();
+    await expect(market.getByRole("heading", { level: 1 })).toHaveText("Twilight Masquerade Elite Trainer Box");
+    await expect(promos).toHaveCount(0);
+    await market.context().close();
+  }
+  const history = await open(1280);
+  await history.goto("/market/charizard");
+  for (const choice of ["dark", "light"]) {
+    await expect(history.getByRole("heading", { name: "Price history (USD)" })).toBeVisible();
+    await expect(history.getByRole("heading", { name: "Market stats (CAD)" })).toBeVisible();
+    await expect(history.getByText("Price unavailable", { exact: true })).toHaveCount(1);
+    await capture(history, "market-" + choice + "-1280");
+    await auditMain(history, "desktop " + choice);
+    if (choice === "dark") await choose(history, "Light", "Dark", null);
+  }
+  await history.context().close();
+  const noScript = await open(390, false);
+  await choose(noScript, "Light", "Dark", null, false);
+  await noScript.reload();
+  await expect(noScript.locator("html")).toHaveAttribute("data-theme", "light");
+  await choose(noScript, "System", "Light", null, false);
+  await expect(noScript.locator("html")).not.toHaveAttribute("data-theme", /.+/);
+  await expect(noScript.locator("html")).toHaveCSS("color-scheme", "light");
+  await noScript.emulateMedia({ colorScheme: "dark" });
+  await expect(noScript.locator("html")).toHaveCSS("color-scheme", "dark");
+  await noScript.goto("/compare/ebay?price=40&cards=3");
+  await choose(noScript, "Dark", "System", null, false);
+  for (const [slug, title] of [
+    ["one-piece-card-game", "Monkey.D.Luffy"],
+    ["disney-lorcana", "Ariel - Whoseit Collector"],
+    ["pokemon", "Bulbasaur"],
+  ]) {
+    await noScript.goto("/?game=" + slug);
+    const panel = noScript.locator("[data-checklist]");
+    await expect(panel.getByText(title)).toBeVisible();
+    await expect(panel.locator('img[fetchpriority="high"]')).toBeVisible();
+    await expect(panel.locator("img:visible")).toHaveCount(1);
+    await panel.locator("img:visible").evaluate((image) => image.decode());
+  }
+  await noScript.goto("/");
+  const print = noScript.getByRole("radio", { name: /OP01-003/i });
+  await print.tap();
+  await expect(print).toBeChecked();
+  await noScript.getByRole("link", { name: "Compare shipping" }).click();
+  const inline = noScript.locator("#compare-shipping");
+  await expect(inline).toBeVisible();
+  await expect(inline.locator("dl:visible")).toContainText("$7.50");
+  await inline.getByRole("radio", { name: "One seller" }).check();
+  await expect(inline.locator("dl:visible")).toContainText("$6.25");
+  await inline.getByRole("link", { name: "Close" }).click();
+  await expect(inline).toBeHidden();
+  await noScript.locator('[data-cta="nav"]').click();
+  await expect(noScript.locator("#waitlist-form")).toBeInViewport();
+  await noScript.context().close();
+  assert.deepEqual(errors, []);
+  console.log("Collector landing: four widths, both themes, keyboard, Back, waitlist role sync and no-script passed.");
+} finally {
+  await browser.close();
+}

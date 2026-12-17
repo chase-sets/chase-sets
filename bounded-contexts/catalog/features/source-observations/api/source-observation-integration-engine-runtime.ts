@@ -64,6 +64,7 @@ import {
   requireCatalogPromotionProfileVersion,
   requirePromotionAssetPorts,
   requireSourceObservationMappingContract,
+  resolveDuplicatePreventionReference,
 } from "./source-observation-promotion-execution";
 import type { SourceObservationProviderImportRuntime } from "./source-observation-provider-import-runtime";
 
@@ -140,6 +141,12 @@ export function createSourceObservationIntegrationEngineRuntime({
         input.providerKey,
       );
       const catalogMapping = await loadCatalogItemPromotionProfile(deps, version.profile);
+      // The same expansion or set record a promotion would resolve, read-only.
+      const resolvedReference = await resolveDuplicatePreventionReference({
+        deps,
+        profile: version.profile,
+        normalized,
+      });
       const result = await resolveCatalogProviderDuplicatePrevention({
         db: deps.db,
         profile: version.profile,
@@ -151,6 +158,7 @@ export function createSourceObservationIntegrationEngineRuntime({
           categoryId: catalogMapping.categoryId,
           fieldIds: catalogMapping.fieldIds,
         },
+        ...(resolvedReference ? { resolvedReference } : {}),
       });
 
       return duplicatePreventionCandidatePreview(result);

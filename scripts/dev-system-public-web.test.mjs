@@ -21,9 +21,7 @@ function expectPublicCliBinding(source) {
   expect(source).toContain("createPublicWebDevProcessDefinition,");
   expect(source).toContain("createPublicWebDevProcessDefinition(sandbox, sandboxEnv),");
   expect(source).toContain('[browserE2eCortenPublicTarget]: ["platform-api", "platform-worker", "public-web"]');
-  expect(source).toContain(
-    'all: processes.filter(({ name }) => !["marketplace", "public-web"].includes(name)).map(({ name }) => name)',
-  );
+  expect(source).toContain('all: ["platform-api", "platform-worker"]');
   expect(source).not.toContain('"public-web": ["platform-api", "platform-worker", "public-web"]');
   expect(source).toContain("applyDevTargetEnvOverrides(targetName, resolveProcessesForTarget(targetName))");
 }

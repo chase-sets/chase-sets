@@ -18,7 +18,7 @@ import {
   connectorTransportPolicy,
   decodeConnectorPolicy,
 } from "../domain/policy";
-import { assertConnectorInbound, assertConnectorReport } from "../domain/transport";
+import { assertConnectorInbound, assertConnectorReport, isConnectorStagedRunBinding } from "../domain/transport";
 import { createConnectorTransportRoutes } from "../api/transport-routes";
 import type { ConnectorTransportServices } from "../api/transport";
 import { ConnectorPairingError } from "../domain/contracts";
@@ -211,6 +211,24 @@ it("passes only a closed-grammar seller sign-in observation to the claim, and re
     expect(response.status, value).toBe(400);
   }
   expect(route.services.claim).toHaveBeenCalledTimes(4);
+});
+
+describe("connector staged run binding on the report route", () => {
+  it("routes only a closed { reservationId, stagedRun } body to the bind, leaving reports to the report grammar", () => {
+    expect(isConnectorStagedRunBinding({ reservationId: "reservation-1", stagedRun: {} })).toBe(true);
+    expect(isConnectorStagedRunBinding({ reservationId: "reservation-1", outcomes: [], runSettlement: null })).toBe(
+      false,
+    );
+    expect(isConnectorStagedRunBinding(null)).toBe(false);
+    expect(isConnectorStagedRunBinding([])).toBe(false);
+    // A body that claims to bind but carries anything else is refused, never read as a report.
+    for (const body of [
+      { reservationId: "reservation-1", stagedRun: {}, outcomes: [] },
+      { stagedRun: {} },
+      { reservationId: "", stagedRun: {} },
+    ])
+      expect(() => isConnectorStagedRunBinding(body)).toThrow();
+  });
 });
 
 describe("connector-policy-manual-ingest-parity", () => {
