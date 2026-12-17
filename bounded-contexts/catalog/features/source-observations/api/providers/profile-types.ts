@@ -413,6 +413,14 @@ export type CatalogProviderExternalReferenceRule = Readonly<{
   recordIdKeys: readonly string[];
   pricingRootKeys: readonly string[];
   pricingScope: "by-variant" | "card";
+  /**
+   * Language editions the marketplace catalogs under these identifiers. A
+   * provider product identifier names one printed product, so an observation
+   * in any other language must not carry it, even when the source repeats the
+   * same pricing block across languages. Omit when the rule is not
+   * language-specific.
+   */
+  languageCodes?: readonly string[];
 }>;
 
 export type CatalogProviderReferenceRecordRule = Readonly<{

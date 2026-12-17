@@ -231,14 +231,18 @@ describe("browser workflow steps and image smoke", () => {
   const candidate = baseWorkflow.replace("test-catalog", "new-catalog").replace("test-browser", "new-browser");
   const files = [".dockerignore", "playwright.config.ts"];
 
-  it("boots the real image in Compose when only selected browser jobs change steps", () => {
-    const { resolved, full } = resolve(candidate, files, { baseWorkflow });
+  it.each([
+    { paths: files, image: true },
+    { paths: ["playwright.config.ts"], image: false },
+  ])("keeps selected browser steps independent of smoke selection (image: $image)", ({ paths, image }) => {
+    const { resolved, full } = resolve(candidate, paths, { baseWorkflow });
     expect(full).toMatchObject({
+      dockerImageRequired: image,
       clusterPreviewRequired: true,
       catalogUatSyntheticRequired: true,
       e2eTestsRequired: true,
     });
-    expect(resolved).toEqual({ ...full, clusterPreviewRequired: false, composeSmokeRequired: true });
+    expect(resolved).toEqual({ ...full, clusterPreviewRequired: false, composeSmokeRequired: image });
     for (const labels of [[], ["preview"]]) {
       const { gates } = createCiGatePlan({
         mode: "pull-request",
@@ -249,13 +253,36 @@ describe("browser workflow steps and image smoke", () => {
       const required = gates.filter((gate) => gate.selection === "REQUIRED").map((gate) => gate.id);
       expect(required).toContain("catalog-uat-synthetic");
       expect(required).toContain("e2e-tests");
-      expect(required).toContain(labels.length ? "preview-deploy-smoke" : "compose-preview-smoke");
+      expect(required.includes("preview-deploy-smoke")).toBe(labels.includes("preview"));
+      expect(required.includes("compose-preview-smoke")).toBe(image && !labels.includes("preview"));
     }
+  });
+
+  it("keeps the workflow's own E2E and DB gates when no other path changed", () => {
+    const { resolved, full } = resolve(baseWorkflow.replace("test-browser", "new-browser"), [], { baseWorkflow });
+    expect(full).toMatchObject({ e2eTestsRequired: true, dbTestsRequired: true, dockerImageRequired: false });
+    expect(resolved).toEqual({ ...full, clusterPreviewRequired: false });
+  });
+
+  it("runs the changed Corten browser steps against the development stack without a deployment", () => {
+    const base = baseWorkflow.replace("catalog-uat-synthetic:", "corten-public-browser:");
+    const { resolved, full } = resolve(base.replace("test-catalog", "build-host"), ["scripts/dev-system.mjs"], {
+      baseWorkflow: base,
+      firstParent: true,
+    });
+    expect(full).toMatchObject({
+      cortenPublicBrowserRequired: true,
+      dockerImageRequired: false,
+      deployRequired: false,
+    });
+    expect(resolved).toEqual({ ...full, clusterPreviewRequired: false });
   });
 
   it.each([
     ["unselected catalog tests", candidate, [".dockerignore"]],
-    ["no image build", candidate, ["playwright.config.ts"]],
+    ["unselected steps without an image", candidate, []],
+    ["chart without an image", candidate, ["playwright.config.ts", "infrastructure/helm/platform/values.yaml"]],
+    ["deploy step without an image", candidate.replace("deploy-preview", "deploy-other"), ["playwright.config.ts"]],
     ["image definition", candidate, [...files, "Dockerfile"]],
     ["chart", candidate, [...files, "infrastructure/helm/platform/values.yaml"]],
     ["preview wiring", candidate, [...files, "scripts/preview-native-discovery-host.mjs"]],

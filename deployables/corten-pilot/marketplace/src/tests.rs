@@ -30,6 +30,8 @@ const RESTOCK: &str = "/api/inventory/restock-decisions";
 const RESTOCK_SCREEN: &str = "/account/inventory/restock-decisions";
 const CART: &str = "/api/marketplace/account/cart";
 const CART_SCREEN: &str = "/account/cart";
+const DELIVERED: &str = "/account/cart/delivered";
+const QUOTE: &str = "/api/marketplace/account/cart/delivered-quote";
 const ITEMS: &str = "/api/marketplace/items/";
 const RECEIPT: &str = r#"[{"sourceContextName":"inventory","maxGlobalPosition":"42","eventIds":["e1"]}]"#;
 
@@ -304,6 +306,15 @@ fn snapshot(id: &str, status: &str, lines: &[Presented], decision: &str, offer: 
 fn cart(session: &str) -> Value {
     let charizard = [("lst_chase_charizard", "Chase Sets", "399.99"), ("lst_vault_charizard", "Card Vault", "389.00")];
     match session {
+        "delivered" | "quote_down" | "mismatched" | "wrong_revision" | "missing_switch" => {
+            let mut ordinary = cart("buyer");
+            let r = &mut ordinary["readiness"];
+            r["loaded"]["optimization"] = json!({"available":false, "decision":"none"});
+            r["declined"] = r["loaded"].clone();
+            r["accepted"] = Value::Null;
+            r["savings"] = Value::Null;
+            ordinary
+        }
         "collector" => {
             let mut plush = cart_line(
                 "cli_luna",
@@ -512,6 +523,12 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
         return Json(json!({ "actor": { "userId": "usr_guest", "accountId": "acc_guest", "roleKey": "guest-buyer", "permissions": permissions } }))
             .into_response();
     }
+    if uri.path() == "/api/auth/session" && session == "guest_role" {
+        return Json(
+            json!({ "actor": { "userId": "usr_guest", "accountId": "acc_guest", "roleKey": "guest-buyer", "permissions": [] } }),
+        )
+        .into_response();
+    }
     if uri.path() == "/api/auth/session" && session == "payment_staff" {
         // Platform staff who may see a payment's provider details.
         let permissions = ["orders.view", "support.manage"];
@@ -572,6 +589,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             // A buyer: any account has a cart, and none of these may see inventory.
             // `stale`'s session ends before its cart write is sent.
             "other" | "buyer" | "collector" | "blocked" | "empty" | "stale" | "unpresented" | "supply_waiting" => actor(&[]),
+            "delivered" | "quote_down" | "mismatched" | "wrong_revision" | "missing_switch" => actor(&[]),
             "guest" => actor(&["guest-checkout.manage"]),
             // An account that sees items as a seller and may take offers.
             "trader" => actor(&["offers.view", "listings.view", "offers.manage"]),
@@ -1043,6 +1061,12 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
     if let Some(answer) = saved_lists(&stand, session, &method, uri.path(), &headers, &body) {
         return answer;
     }
+    if uri.path() == QUOTE {
+        if session == "quote_down" {
+            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        }
+        return Json(quoted_cart(session)).into_response();
+    }
     if uri.path() == CART {
         return match waits_for(&headers).as_deref() {
             Some("43") => refusal(
@@ -1233,7 +1257,12 @@ fn checkout(stand: &Stand, session: &str, method: &Method, path: &str, body: &st
         "/api/marketplace/account/cart/readiness" => {
             let decisions: Value = serde_json::from_str(body).unwrap_or_default();
             let decision = decisions["optimization"]["decision"].as_str().unwrap_or("none");
-            Json(json!({ "readiness": snapshot("cr_fresh", "ready", &[], decision, true) })).into_response()
+            let id = match (session, decision) {
+                ("delivered", "accepted") => "cr_accepted",
+                ("delivered", "declined") => "cr_declined",
+                _ => "cr_fresh",
+            };
+            Json(json!({ "readiness": snapshot(id, "ready", &[], decision, true) })).into_response()
         }
         "/api/marketplace/account/checkout-sessions" if body.contains(r#""entryAttemptKey":"conflict-"#) => refusal(
             StatusCode::CONFLICT,
@@ -2521,7 +2550,11 @@ fn singles() -> Value {
 fn search(uri: &Uri, illustrated: bool) -> Option<Response> {
     let path = uri.path();
     if path == "/api/marketplace/categories" {
-        return Some(Json(json!({ "items": [singles()], "total": 1, "count": 1 })).into_response());
+        let mut category = singles();
+        if illustrated {
+            category["item_count"] = json!(1);
+        }
+        return Some(Json(json!({ "items": [category], "total": 1, "count": 1 })).into_response());
     }
     if let Some(slug) = path.strip_prefix("/api/marketplace/categories/") {
         return Some(if slug == "singles-x1" {
@@ -2552,7 +2585,13 @@ fn search(uri: &Uri, illustrated: bool) -> Option<Response> {
         return Some(StatusCode::INTERNAL_SERVER_ERROR.into_response());
     }
     let from = if cursor == Some("c1") { 25 } else { 1 };
-    let shown = limit.min(31 - from);
+    let total = match words {
+        "one-print" => 1,
+        "absent-print" => 0,
+        "related-prints" => 2,
+        _ => 30,
+    };
+    let shown = limit.min((total + 1usize).saturating_sub(from));
     let last = from + shown - 1;
     let items: Vec<Value> = (from..=last)
         .map(|n| {
@@ -2594,10 +2633,14 @@ fn search(uri: &Uri, illustrated: bool) -> Option<Response> {
     }
     let mut page = json!({
         "items": items, "facets": facets, "category_counts": [{ "slug": "singles-x1", "count": 7 }],
-        "total": cursor.is_none().then_some(30),
-        "count": shown, "nextCursor": (last < 30).then_some("c1"), "retrievalMode": "lexical",
+        "total": cursor.is_none().then_some(total),
+        "count": shown, "nextCursor": (last < total).then_some("c1"), "retrievalMode": "lexical",
         "interpretation": interpretation, "queryHash": QUERY_HASH, "resultSetKey": RESULT_SET_KEY,
     });
+    if words == "related-prints" {
+        page["retrievalMode"] = json!("rescue");
+        page["lexicalCount"] = json!(1);
+    }
     if cursor == Some("gone") {
         page["cursorRestarted"] = json!(true);
     }
@@ -4438,6 +4481,184 @@ async fn the_restock_read_after_a_write_waits_and_says_when_it_cannot_be_verifie
 /// The calls to the cart read.
 fn cart_calls(pilot: &Pilot) -> Vec<Call> {
     pilot.stand.calls.lock().unwrap().iter().filter(|c| c.path == CART).cloned().collect()
+}
+
+fn quoted_cart(session: &str) -> Value {
+    let estimated = |amount: &str| json!({"state": "estimated", "amount": amount});
+    let exact = |amount: &str| json!({"state": "exact", "amount": amount});
+    let missing = json!({"state": "unavailable", "amount": null});
+    let mut answer = cart("buyer");
+    answer["readiness"]["savings"]["amount"] = json!("6.12");
+    answer["deliveredQuote"] = json!({
+        "sourceRevision":"cr_rev", "currency":"USD", "destination":"first-saved",
+        "shippingOption":"standard", "paymentMethodCategory":"card", "requestedBalanceCreditAmount":"0.00",
+        "comparison":"lower", "savings":estimated("6.12"),
+        "current":{"snapshotId":"cr_declined","items":exact("421.49"), "shipping":estimated("2.50"),
+            "tax":estimated("30.00"),"fees":estimated("10.00"),"deliveredTotal":estimated("463.99")},
+        "alternative":{"snapshotId":"cr_accepted","items":exact("410.50"), "shipping":estimated("8.37"),
+            "tax":estimated("29.00"),"fees":estimated("10.00"),"deliveredTotal":estimated("457.87")}
+    });
+    match session {
+        "mismatched" => answer["deliveredQuote"]["alternative"]["snapshotId"] = json!("wrong-cart"),
+        "wrong_revision" => answer["deliveredQuote"]["sourceRevision"] = json!("old"),
+        "missing_switch" => answer["deliveredQuote"]["alternative"] = Value::Null,
+        _ => {}
+    }
+    if session == "collector" {
+        let mut mixed = cart("collector");
+        mixed["readiness"]["declined"] = mixed["readiness"]["loaded"].clone();
+        let q = &mut answer["deliveredQuote"];
+        q["current"] = json!({"snapshotId":"cr_loaded", "items":estimated("158.00"), "shipping":missing,
+            "fees":missing, "tax":missing, "deliveredTotal":missing, "unavailableReason":"destination-required"});
+        q["alternative"] = Value::Null;
+        q["comparison"] = json!("no-candidate");
+        q["savings"] = missing;
+        q["destination"] = json!("unavailable");
+        mixed["deliveredQuote"] = q.take();
+        return mixed;
+    }
+    answer
+}
+
+#[tokio::test]
+async fn delivered_cart_is_one_private_read_bound_to_the_presented_cart_and_decision() {
+    let pilot = Pilot::new().await;
+    let with_cart = |mut req: Request<Body>| {
+        req.headers_mut()
+            .insert(header::COOKIE, "chase_sets_session=delivered; chase_sets_anonymous_cart=anon_1".parse().unwrap());
+        req
+    };
+    let (status, _, initial) = pilot.send(with_cart(get(CART_SCREEN, None))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(initial.contains("Compare delivered costs") && !initial.contains("$463.99"));
+    assert!(initial.contains(r#"href="/account/cart/delivered#cart-costs""#));
+    assert!(!initial.contains("autofocus"));
+    assert!(!pilot.stand.calls.lock().unwrap().iter().any(|call| call.path == QUOTE));
+    let address = format!("{DELIVERED}?snapshot=cr_loaded&revision=cr_rev");
+    let (status, headers, patch) = pilot.send(with_cart(get_patch(&address))).await;
+    assert_eq!(status, StatusCode::OK, "{patch}");
+    assert!(headers[header::CACHE_CONTROL].to_str().unwrap().contains("no-store"));
+    assert!(patch.contains("$463.99") && patch.contains("$457.87") && patch.contains("$6.12"), "{patch}");
+    assert!(!patch.contains("$10.99") && !patch.contains("data-cart-line"));
+    assert!(!patch.contains("autofocus"), "the background read must not move focus");
+    {
+        let calls = pilot.stand.calls.lock().unwrap();
+        let reads: Vec<_> = calls.iter().filter(|c| c.path == CART || c.path == QUOTE).collect();
+        assert_eq!(reads.len(), 2);
+        assert!(reads.iter().all(|c| c.headers["x-checkout-anonymous-cart-id"] == "anon_1"));
+        assert!(calls.iter().all(|c| c.method == Method::GET));
+    }
+    let (status, headers, html) = pilot.send(with_cart(get(DELIVERED, None))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(headers[header::CACHE_CONTROL].to_str().unwrap().contains("no-store"));
+    assert!(html.contains("Pikachu") && html.contains("Card Vault") && html.contains("$463.99"));
+    assert_eq!(html.matches(r#"id="cart-costs""#).count(), 1);
+    assert!(html.contains(r#"href="/account/cart/delivered""#), "refresh must request another quote");
+    let forms = checkout_forms(&html);
+    assert_eq!(forms.len(), 2);
+    for (form, choice) in forms.iter().zip(["accepted", "declined"]) {
+        assert!(form.contains(&format!(r#"name="snapshot" value="cr_{choice}""#)));
+        assert!(form.contains(&format!(r#"name="offer" value="{choice}""#)));
+    }
+    let body = "offer=accepted&line=cli_charizard&listing=lst_vault_charizard&snapshot=cr_accepted";
+    let (status, _, _) = pilot.send(with_cart(post(CHECK_OUT, "delivered", body, false))).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let calls = checkout_calls(&pilot);
+    assert_eq!(calls.len(), 3);
+    assert!(calls.iter().all(|c| c.headers["x-checkout-anonymous-cart-id"] == "anon_1"));
+    let started: Value = serde_json::from_str(&calls[2].body).unwrap();
+    assert_eq!(started["source"]["readinessSnapshotId"], "cr_accepted");
+    assert_eq!(started["source"]["readinessSourceRevision"], "cr_rev");
+}
+
+#[tokio::test]
+async fn delivered_cart_never_patches_another_revision_or_starts_a_stale_choice() {
+    let pilot = Pilot::new().await;
+    for query in ["snapshot=old&revision=cr_rev", "snapshot=cr_loaded&revision=old"] {
+        let mut req = get(&format!("{DELIVERED}?{query}"), Some("delivered"));
+        req.headers_mut().insert("corten", "action".parse().unwrap());
+        let (status, _, patch) = pilot.send(req).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(patch.contains("Your cart changed") && !patch.contains("$463.99"));
+    }
+    let (status, _, html) = pilot.send(post(CHECK_OUT, "delivered", &format!("{DECLINED}&snapshot=old"), false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(html.contains("Your cart changed"));
+    assert_eq!(checkout_calls(&pilot).len(), 1);
+    assert!(html.contains("Compare delivered costs") && html.contains(r#"href="/account/cart/delivered#cart-costs""#));
+    for session in ["mismatched", "wrong_revision", "missing_switch"] {
+        let (status, _, html) = pilot.send(get(DELIVERED, Some(session))).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(!html.contains("$457.87") && !html.contains("$6.12") && html.contains("Update totals"));
+        let forms = checkout_forms(&html);
+        assert_eq!(forms.len(), 1);
+        assert!(forms[0].contains(r#"name="offer" value="""#) && !forms[0].contains(r#"name="snapshot""#));
+    }
+}
+
+#[tokio::test]
+async fn a_changed_cart_after_merge_can_check_out_again_without_the_stale_quote() {
+    let pilot = Pilot::new().await;
+    let cookie = "chase_sets_session=delivered; chase_sets_anonymous_cart=anon_lines";
+    let (status, _, html) = pilot.send(visitor_post(CHECK_OUT, Some(cookie), &format!("{DECLINED}&snapshot=before_merge"))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(html.contains("Your cart changed"));
+    assert!(html.contains("Compare delivered costs") && !html.contains("data-corten-read-again"));
+    let forms = checkout_forms(&html);
+    assert_eq!(forms.len(), 1);
+    assert!(!forms[0].contains(r#"name="snapshot""#) && forms[0].contains(r#"name="offer" value="""#));
+    assert_eq!(checkout_calls(&pilot).len(), 2);
+    let (status, _, _) = pilot.send(visitor_post(CHECK_OUT, Some(cookie), "offer=&line=&listing=")).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let calls = checkout_calls(&pilot);
+    let sessions: Vec<_> = calls.iter().filter(|c| c.path.ends_with("/checkout-sessions")).collect();
+    assert_eq!(sessions.len(), 1);
+    let started: Value = serde_json::from_str(&sessions[0].body).unwrap();
+    assert_eq!(started["source"]["readinessSnapshotId"], "cr_fresh");
+}
+
+#[tokio::test]
+async fn delivered_cart_never_carries_an_account_choice_into_guest_checkout() {
+    let pilot = Pilot::new().await;
+    for cookie in [
+        GUEST_LINES,
+        "chase_sets_guest_checkout=gst_1; chase_sets_anonymous_cart=anon_lines",
+        "chase_sets_session=guest_role; chase_sets_anonymous_cart=anon_lines",
+    ] {
+        for body in [
+            "offer=&line=&listing=&snapshot=cr_loaded",
+            "offer=accepted&line=cli_charizard&listing=lst_vault_charizard&snapshot=cr_accepted",
+            "offer=declined&line=cli_charizard&listing=lst_vault_charizard&snapshot=cr_declined",
+        ] {
+            let (status, headers, _) = pilot.send(visitor_post(CHECK_OUT, Some(cookie), body)).await;
+            assert_eq!(status, StatusCode::SEE_OTHER);
+            assert_eq!(headers[header::LOCATION], "/sign-in?returnTo=%2Faccount%2Fcart");
+        }
+    }
+    assert!(pilot.stand.calls.lock().unwrap().iter().all(|c| c.method == Method::GET && c.path != QUOTE));
+}
+
+#[tokio::test]
+async fn delivered_cart_refuses_guests_and_distinguishes_unknown_from_free() {
+    let pilot = Pilot::new().await;
+    for session in [None, Some("guest"), Some("guest_role")] {
+        let (status, _, _) = pilot.send(get(DELIVERED, session)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+    assert!(!pilot.stand.calls.lock().unwrap().iter().any(|c| c.path == QUOTE));
+    let (status, _, html) = pilot.send(get(DELIVERED, Some("collector"))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("Add a shipping address") && html.contains("Unavailable") && !html.contains("$0.00"), "{html}");
+    assert_eq!(html.matches(r#"id="cart-costs""#).count(), 1);
+    assert_eq!(checkout_forms(&html).len(), 1);
+    assert!(html.contains(r#"name="offer" value="""#));
+    let (status, _, html) = pilot.send(get(DELIVERED, Some("quote_down"))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("Update totals") && html.contains("Pikachu") && html.contains("Check out"));
+    assert_eq!(html.matches(r#"id="cart-costs""#).count(), 1);
+    assert!(html.contains(r#"href="/account/cart/delivered""#));
+    assert!(!html.contains("data-corten-read-again"));
+    assert_eq!(pilot.stand.calls.lock().unwrap().iter().filter(|c| c.path == QUOTE).count(), 2);
 }
 
 /// Each form on the page that starts checkout, in order.
@@ -7970,6 +8191,20 @@ async fn search_moves_old_addresses_for_good_and_applies_the_filters_its_words_n
     // change drops it.
     assert!(html.contains(r#"href="/search?q=charizard&amp;interpreted=dimension.dim_grade""#), "{html}");
     assert!(html.contains(r#"href="/search?dimension.dim_grade=chc_10""#), "the words' chip: {html}");
+}
+
+#[tokio::test]
+async fn search_counts_agree_in_the_results_and_filter_sheet() {
+    let pilot = Pilot::new().await;
+    for (words, label) in [("absent-print", "0 results"), ("one-print", "1 result"), ("related-prints", "2 results")] {
+        let (status, _, html) = pilot.send(get(&format!("/search?q={words}"), None)).await;
+        assert_eq!(status, StatusCode::OK);
+        let summary = format!("{label} in All Categories");
+        assert_eq!(html.matches(&summary).count(), 2, "{summary}");
+        if words == "related-prints" {
+            assert!(html.contains("1 text match appears first, followed by related items"));
+        }
+    }
 }
 
 #[tokio::test]
@@ -16294,7 +16529,61 @@ fn repricing(stand: &Stand, session: &str, method: &Method, uri: &Uri, headers: 
                 faster["trace"]["targetPriceAmount"] = json!("4.99");
                 faster["trace"]["clamps"] = json!({});
                 faster["trace"]["shippingBenefit"] = json!({"threshold":"5.00","estimatedGain":"0.08","reason":"faster-sale"});
-                page(vec![priced, faster], Value::Null)
+                let sales = |decision: &str, price: &str, units: u64, threshold: Value| {
+                    json!({ "evaluationId": "ev_applied", "appliedAt": "2026-10-28T08:00:00.000Z", "priceAmount": price,
+                            "decision": decision, "units": units, "firstSoldAt": null, "thresholdAmount": threshold,
+                            "currencyCode": "USD" })
+                };
+                // The current evaluation shows a gain, but the last applied change near the threshold kept or floored.
+                let gain = json!({"threshold":"5.00","estimatedGain":"0.10","reason":"shipping"});
+                let mut kept_before = row("lst_8", "skipped", json!("within-tolerance"), 0);
+                kept_before["trace"]["targetPriceAmount"] = json!("4.99");
+                kept_before["trace"]["shippingBenefit"] = gain.clone();
+                kept_before["shippingThresholdSales"] = sales("kept", "5.25", 0, Value::Null);
+                let mut floor_before = row("lst_9", "skipped", json!("within-tolerance"), 0);
+                floor_before["trace"]["targetPriceAmount"] = json!("4.99");
+                floor_before["trace"]["shippingBenefit"] = gain;
+                floor_before["shippingThresholdSales"] = sales("floor", "5.10", 0, Value::Null);
+                // Applied in EUR before the policy's rule was revised to USD, and by a rule since removed.
+                let mut euros = row("lst_10", "skipped", json!("within-tolerance"), 0);
+                euros["shippingThresholdSales"] = sales("snapped", "4.99", 2, json!("5.00"));
+                euros["shippingThresholdSales"]["currencyCode"] = json!("EUR");
+                let mut removed = row("lst_11", "skipped", json!("within-tolerance"), 0);
+                removed["trace"]["ruleIndex"] = json!(7);
+                removed["shippingThresholdSales"] = sales("snapped", "9.99", 1, json!("10.00"));
+                removed["shippingThresholdSales"]["currencyCode"] = json!("GBP");
+                // The same amounts as the USD gain line, but applied in EUR: a different decision, so it stays.
+                let mut euro_gain = row("lst_12", "skipped", json!("within-tolerance"), 0);
+                euro_gain["trace"]["targetPriceAmount"] = json!("4.99");
+                euro_gain["trace"]["shippingBenefit"] = json!({"threshold":"5.00","estimatedGain":"0.10","reason":"shipping"});
+                euro_gain["shippingThresholdSales"] = sales("snapped", "4.99", 2, json!("5.00"));
+                euro_gain["shippingThresholdSales"]["currencyCode"] = json!("EUR");
+                // Recorded before the applied currency was traced: no amounts and no sales, rather than a guess.
+                let unpriced = |listing: &str, decision: &str, price: &str, threshold: Value| {
+                    let mut legacy = row(listing, "skipped", json!("within-tolerance"), 0);
+                    legacy["trace"]["targetPriceAmount"] = json!("4.99");
+                    legacy["trace"]["shippingBenefit"] = json!({"threshold":"5.00","estimatedGain":"0.10","reason":"shipping"});
+                    legacy["shippingThresholdSales"] = sales(decision, price, 0, threshold);
+                    legacy["shippingThresholdSales"]["currencyCode"] = Value::Null;
+                    legacy["shippingThresholdSales"]["units"] = Value::Null;
+                    legacy
+                };
+                let legacy_snapped = unpriced("lst_13", "snapped", "4.99", json!("5.00"));
+                let legacy_kept = unpriced("lst_14", "kept", "5.25", Value::Null);
+                priced["shippingThresholdSales"] = sales("snapped", "4.99", 3, json!("5.00"));
+                let mut held = row("lst_5", "skipped", json!("within-tolerance"), 0);
+                held["shippingThresholdSales"] = sales("snapped", "4.99", 0, json!("5.00"));
+                let mut kept = row("lst_6", "changed", Value::Null, 0);
+                kept["shippingThresholdSales"] = sales("kept", "5.25", 1, Value::Null);
+                let mut limited = row("lst_7", "changed", Value::Null, 0);
+                limited["shippingThresholdSales"] = sales("floor", "5.10", 0, Value::Null);
+                page(
+                    vec![
+                        priced, faster, held, kept, limited, kept_before, floor_before, euros, removed, euro_gain,
+                        legacy_snapped, legacy_kept,
+                    ],
+                    Value::Null,
+                )
             } else if query.contains("filter=floor-binding") {
                 page(vec![row("lst_1", "changed", Value::Null, 0)], Value::Null)
             } else {
@@ -17068,6 +17357,49 @@ async fn shipping_terms_without_a_threshold_offer_the_one_the_sellers_orders_sug
     // With a threshold set, the suggestion is gone.
     let (_, _, set) = pilot.send(get("/account/desk/repricing/pol_1", Some("pricer"))).await;
     assert!(!text(&set).contains("your orders suggest"), "{set}");
+}
+
+/// Each listing whose last price change went through the shipping threshold comparison says what
+/// that change decided and what sold at its price since, in that price's currency, without repeating
+/// a gain line that describes the same snapped price.
+#[tokio::test]
+async fn shipping_threshold_activity_shows_what_sold_after_each_decision() {
+    let pilot = Pilot::new().await;
+    let (_, _, html) = pilot.send(get("/account/desk/repricing/pol_1?after=lst_2", Some("pricer"))).await;
+    // The outcome line in a listing's row, as words: the text between its opening tag and </span>.
+    let outcome = |listing: &str| {
+        let row = &html[html.find(&format!(r#"data-repricing-activity-row="{listing}""#)).unwrap()..];
+        let row = &row[..row.find("</tr>").unwrap()];
+        let opening = r#"data-shipping-outcome="true">"#;
+        row.find(opening).map(|at| {
+            let line = &row[at + opening.len()..];
+            text(&line[..line.find("</span>").unwrap()]).split_whitespace().collect::<Vec<_>>().join(" ")
+        })
+    };
+    let lines = ["lst_3", "lst_4", "lst_5", "lst_6", "lst_7", "lst_8", "lst_9", "lst_10", "lst_11", "lst_12", "lst_13", "lst_14"]
+        .map(outcome);
+    assert_eq!(
+        lines.iter().map(Option::as_deref).collect::<Vec<_>>(),
+        [
+            Some("3 sold at $4.99 since Oct 28, 2026."),
+            None,
+            Some("Priced just under your $5.00 threshold. None sold at $4.99 since Oct 28, 2026."),
+            Some("Kept at or above your shipping threshold. 1 sold at $5.25 since Oct 28, 2026."),
+            Some("Your price limits kept it at or above your shipping threshold. None sold at $5.10 since Oct 28, 2026."),
+            // A current gain does not hide an earlier kept or floor decision.
+            Some("Kept at or above your shipping threshold. None sold at $5.25 since Oct 28, 2026."),
+            Some("Your price limits kept it at or above your shipping threshold. None sold at $5.10 since Oct 28, 2026."),
+            // The applied price's currency, not the rule's current USD, and not lost with a removed rule.
+            Some("Priced just under your €5.00 threshold. 2 sold at €4.99 since Oct 28, 2026."),
+            Some("Priced just under your £10.00 threshold. 1 sold at £9.99 since Oct 28, 2026."),
+            // A EUR outcome under the USD gain line keeps its own decision.
+            Some("Priced just under your €5.00 threshold. 2 sold at €4.99 since Oct 28, 2026."),
+            // No applied currency: the decision without amounts, and no bare numbers or sales count.
+            Some("Priced just under your shipping threshold."),
+            Some("Kept at or above your shipping threshold."),
+        ],
+        "{html}"
+    );
 }
 
 #[tokio::test]

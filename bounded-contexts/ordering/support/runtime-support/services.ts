@@ -16,6 +16,7 @@ import { createPostagePolicyRuntime } from "../../features/postage-policies/api/
 import { defaultShippingQuotePolicy, type ShippingQuotePolicy } from "../../features/orders/domain/policies";
 import { shippingRatesPolicy } from "../../features/orders/domain/shipping-rates";
 import type { AuthenticityFeePolicyResolver } from "../../features/orders/api/authenticity-fee-policy-resolver";
+import type { ListingPhotoDelivery } from "../request-support/listing-evidence";
 import {
   assertOrderingInventoryCleanupAuthorityCapability,
   type OrderingInventoryCleanupAuthorityCapability,
@@ -26,6 +27,8 @@ export type OrderingServiceOptions = Readonly<{
   taxQuoteResolver?: TaxQuoteResolver;
   notificationOutbox?: NotificationOutbox;
   authenticityFeePolicyResolver?: AuthenticityFeePolicyResolver;
+  /** Where Listing photos are served from now, so order photo galleries follow the public photo URL rule. */
+  listingPhotoDelivery?: ListingPhotoDelivery;
   /**
    * Required host capability. Every host states one of two explicit
    * variants: it either mounts the Inventory cleanup authority or it does
@@ -71,6 +74,7 @@ export function createOrderingServices(pool: PgTransactionalPool, options: Order
     notificationOutbox,
     authenticityFeePolicyResolver: options.authenticityFeePolicyResolver,
     inventoryCleanupAuthority,
+    listingPhotoDelivery: options.listingPhotoDelivery,
   });
 
   return {
