@@ -5026,12 +5026,9 @@ describe("change-scope", () => {
     const sources = stage("category-host-sources");
     expect(sources).toContain("RUN --network=none \\\n");
     expect([...sources.matchAll(/--mount=(\S+)/gu)].map((match) => match[1])).toEqual(
-      [
-        "scripts/native-host-sources.mjs",
-        "bounded-contexts",
-        "infrastructure",
-        nativeHostRootCrate,
-      ].map((root) => `type=bind,source=${root},target=/context/${root}`),
+      ["scripts/native-host-sources.mjs", "bounded-contexts", "infrastructure", nativeHostRootCrate].map(
+        (root) => `type=bind,source=${root},target=/context/${root}`,
+      ),
     );
     expect(sources).toContain("node /context/scripts/native-host-sources.mjs /context /out");
     expect([...stage("category-host").matchAll(/^(?:COPY|ADD) .*$/gmu)].map((match) => match[0])).toEqual([
