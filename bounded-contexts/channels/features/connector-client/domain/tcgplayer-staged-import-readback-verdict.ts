@@ -565,3 +565,136 @@ export function deriveTcgplayerStagedImportReadbackVerdict(
   }
   return { kind: "applied", counts };
 }
+
+/**
+ * The exact Staged state a completed bracket must leave, kept as digests so a later read can prove it
+ * without retaining any seller row. Members are named by a hash of their row id; every digest covers
+ * seller columns only, so provider-computed market columns may move between reads.
+ * Issue: https://github.com/chase-sets/chase-sets/issues/12624
+ */
+export type TcgplayerStagedImportExpectedState = Readonly<{
+  preRows: number;
+  members: number;
+  memberKeys: readonly string[];
+  ids: string;
+  expectedMembers: string;
+  priorMembers: string;
+  others: string;
+}>;
+
+const hexDigest = /^[a-f0-9]{64}$/;
+
+async function sha256(text: string): Promise<string> {
+  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+const memberKey = (id: string) => sha256(`tcgplayer-staged-member:${id}`);
+
+function stateDigest(rows: readonly (readonly [string, Readonly<Record<string, string>>])[]): Promise<string> {
+  const sorted = [...rows].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return sha256(JSON.stringify(sorted.map(([id, columns]) => [id, Object.entries(columns).sort(byKey)])));
+}
+
+function byKey(a: readonly [string, string], b: readonly [string, string]) {
+  return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0;
+}
+
+/**
+ * Digests of the post-state the bracket expects, computed from the confirmed prior read before the
+ * first write. Null unless the prior read would let the bracket proceed.
+ */
+export async function deriveTcgplayerStagedImportExpectedState(
+  pre: TcgplayerStagedImportReadback,
+  members: readonly unknown[],
+): Promise<TcgplayerStagedImportExpectedState | null> {
+  if (preflightTcgplayerStagedImport(pre, members).kind !== "proceed") return null;
+  const decoded = decodeMembers(members)!;
+  const rows = new Map(pre.rows.map((row) => [row.id, row]));
+  const memberIds = new Set(decoded.map((member) => idOf(member.externalKey)!));
+  const expected = decoded.map((member) => {
+    const id = idOf(member.externalKey)!;
+    return [id, expectedMemberRow(rows.get(id)!, member)] as const;
+  });
+  return {
+    preRows: pre.rows.length,
+    members: decoded.length,
+    memberKeys: (await Promise.all([...memberIds].map(memberKey))).sort(),
+    ids: await sha256(JSON.stringify(pre.rows.map((row) => row.id).sort())),
+    expectedMembers: await stateDigest(expected),
+    priorMembers: await stateDigest([...memberIds].map((id) => [id, rows.get(id)!.sellerColumns] as const)),
+    others: await stateDigest(
+      pre.rows.filter((row) => !memberIds.has(row.id)).map((row) => [row.id, row.sellerColumns] as const),
+    ),
+  };
+}
+
+/** Whether a journaled expected state is well formed; anything else cannot prove a bracket. */
+export function isTcgplayerStagedImportExpectedState(value: unknown): value is TcgplayerStagedImportExpectedState {
+  if (!isRecord(value) || Object.getPrototypeOf(value) !== Object.prototype) return false;
+  if (
+    !exactKeys(value, ["preRows", "members", "memberKeys", "ids", "expectedMembers", "priorMembers", "others"]) ||
+    !Number.isSafeInteger(value.preRows) ||
+    Number(value.preRows) < 1 ||
+    Number(value.preRows) > tcgplayerStagedImportReadbackLimits.maxRows ||
+    !Number.isSafeInteger(value.members) ||
+    Number(value.members) < 1 ||
+    Number(value.members) > 500 ||
+    Number(value.members) > Number(value.preRows) ||
+    !Array.isArray(value.memberKeys) ||
+    value.memberKeys.length !== value.members ||
+    !value.memberKeys.every(
+      (key, index, keys) => typeof key === "string" && hexDigest.test(key) && (!index || keys[index - 1] < key),
+    )
+  )
+    return false;
+  return (["ids", "expectedMembers", "priorMembers", "others"] as const).every(
+    (key) => typeof value[key] === "string" && hexDigest.test(value[key]),
+  );
+}
+
+/**
+ * The verdict of one reconciliation read against the journaled expected state. Only a complete read
+ * whose ids, members and non-members all equal the expected post-state is applied. A read that still
+ * shows the prior basis is not proof of a rollback: it stays unknown like any other mismatch.
+ */
+export async function deriveTcgplayerStagedImportReconciliationVerdict(
+  input: Readonly<{
+    expected: TcgplayerStagedImportExpectedState;
+    post: TcgplayerStagedImportReadback;
+    authority: TcgplayerStagedImportReadbackAuthority;
+  }>,
+): Promise<TcgplayerStagedImportReadbackVerdict> {
+  const { expected, post } = input;
+  const counts = { preRows: expected.preRows, postRows: post.rows.length, members: expected.members };
+  const state = complete(post);
+  if (state === "missing") return { kind: "outcome-unknown", reason: "missing-completeness-discriminator", counts };
+  if (state === "overflow") return { kind: "outcome-unknown", reason: "overflow-readback", counts };
+  if (state === "incomplete") return { kind: "outcome-unknown", reason: "incomplete-readback", counts };
+  if (
+    input.authority.origin !== "worker" ||
+    input.authority.method !== "GET" ||
+    input.authority.path !== "/Admin/Pricing/DownloadStagedInventoryExportCSV" ||
+    input.authority.status !== 200 ||
+    !input.authority.contentType.toLowerCase().startsWith("text/csv")
+  )
+    return { kind: "outcome-unknown", reason: "authority-unavailable", counts };
+  if ((await sha256(JSON.stringify(post.rows.map((row) => row.id).sort()))) !== expected.ids)
+    return { kind: "outcome-unknown", reason: "id-set-changed", counts };
+  const keys = new Set(expected.memberKeys);
+  const memberRows: (readonly [string, Readonly<Record<string, string>>])[] = [];
+  const otherRows: (readonly [string, Readonly<Record<string, string>>])[] = [];
+  for (const row of post.rows)
+    (keys.has(await memberKey(row.id)) ? memberRows : otherRows).push([row.id, row.sellerColumns]);
+  const observed = await stateDigest(memberRows);
+  // An expected state equal to the prior basis proves nothing about whether the upload landed.
+  if (
+    memberRows.length !== expected.members ||
+    expected.expectedMembers === expected.priorMembers ||
+    observed !== expected.expectedMembers
+  )
+    return { kind: "outcome-unknown", reason: "member-projection-mismatch", counts };
+  if ((await stateDigest(otherRows)) !== expected.others)
+    return { kind: "outcome-unknown", reason: "non-member-drift", counts };
+  return { kind: "applied", counts };
+}

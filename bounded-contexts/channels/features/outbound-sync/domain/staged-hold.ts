@@ -43,3 +43,17 @@ export function stagedHold(reason: StagedHoldReason, heldListings: number): Stag
     : `${count} on hold.`;
   return { heldListings, summary: `${scope} ${explanation}`, nextAction };
 }
+
+/**
+ * The seller exception for a Staged change that one reconciliation read could not confirm. Nothing is
+ * resent automatically, so the one recovery action is the seller's own check of their Staged inventory.
+ * Issue: https://github.com/chase-sets/chase-sets/issues/12624
+ */
+export function stagedUnconfirmed(heldListings: number): StagedHold {
+  const count = heldListings === 1 ? "1 listing" : `${heldListings} listings`;
+  return {
+    heldListings,
+    summary: `${count} on hold. Chase Sets couldn't confirm whether its last change reached your TCGplayer Staged inventory, so it won't resend it.`,
+    nextAction: "Check these listings in your TCGplayer Staged inventory.",
+  };
+}
