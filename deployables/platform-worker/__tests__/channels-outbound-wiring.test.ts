@@ -267,6 +267,7 @@ function validChannelsCandidate(
   return {
     ebayConnection: { callback: vi.fn<NonNullable<ChannelsServices["ebayConnection"]>["callback"]>() },
     ebaySellerSetup: {
+      processListingCheck: vi.fn(async () => 0 as const),
       listingMatches: vi.fn<NonNullable<ChannelsServices["ebaySellerSetup"]>["listingMatches"]>(),
       load: vi.fn<NonNullable<ChannelsServices["ebaySellerSetup"]>["load"]>(),
       select: vi.fn<NonNullable<ChannelsServices["ebaySellerSetup"]>["select"]>(),
