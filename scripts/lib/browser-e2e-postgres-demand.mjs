@@ -649,6 +649,12 @@ export function previewPostgresDemand({ readSource = defaultReadSource } = {}) {
         () => worker.createWorkSignalListenerPool(config),
       );
       if (env.WORKER_DISCOVERY_CATEGORY_HOST === "native") {
+        // A host that also serves the Saved List picker opens a Collections session this count lacks.
+        if (env.WORKER_DISCOVERY_PICKER_HOST === "native") {
+          throw new Error(
+            "Preview native Discovery host serves the picker, whose Collections sessions are not counted.",
+          );
+        }
         // The native Discovery host beside the worker's pools: one direct session per binding (Catalog,
         // Discovery, control) for each of its two services' single pass in flight, as in a dev stack.
         for (const key of [

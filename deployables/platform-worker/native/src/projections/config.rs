@@ -1,4 +1,5 @@
 use chase_sets_discovery_category_runner::postgres::{Endpoint, Endpoints, Error};
+use chase_sets_discovery_saved_list_picker_runner::postgres::Endpoints as PickerEndpoints;
 use chase_sets_discovery_search_runner::postgres::Endpoints as SearchEndpoints;
 #[cfg(unix)]
 use std::path::{Component, Path, PathBuf};
@@ -34,9 +35,17 @@ pub struct Search {
     pub aliases: bool,
 }
 
+/// The Saved List picker projection's private socket. It reads Collections, so
+/// it brings a fourth binding; socket and binding are configured together.
+pub struct Picker {
+    pub socket: String,
+    collections: Target,
+}
+
 pub struct Config {
     pub socket: String,
     pub search: Option<Search>,
+    pub picker: Option<Picker>,
     targets: [Target; 3],
     comment: Option<String>,
 }
@@ -132,21 +141,45 @@ impl Config {
             })
         };
         let targets = [target("CATALOG")?, target("DISCOVERY")?, target("CONTROL")?];
-        for (i, a) in targets.iter().enumerate() {
-            if targets[..i]
+        let picker = match get("DISCOVERY_PICKER_SOCKET") {
+            None if ["URL", "ROLE", "DATABASE", "SCHEMA"]
                 .iter()
+                .all(|key| get(&format!("DISCOVERY_CATEGORY_COLLECTIONS_{key}")).is_none()) =>
+            {
+                None
+            }
+            Some(path)
+                if socket_path(&path)
+                    && path != socket
+                    && search.as_ref().is_none_or(|s| s.socket != path) =>
+            {
+                Some(Picker {
+                    socket: path,
+                    collections: target("COLLECTIONS")?,
+                })
+            }
+            _ => return None,
+        };
+        let all = targets
+            .iter()
+            .chain(picker.as_ref().map(|p| &p.collections));
+        for (i, a) in all.clone().enumerate() {
+            if all
+                .clone()
+                .take(i)
                 .any(|b| a.role == b.role || (a.database == b.database && a.schema == b.schema))
             {
                 return None;
             }
         }
         // The parity marker selects the category fixture's database only.
-        if comment.is_some() && search.is_some() {
+        if comment.is_some() && (search.is_some() || picker.is_some()) {
             return None;
         }
         Some(Self {
             socket,
             search,
+            picker,
             targets,
             comment,
         })
@@ -163,6 +196,21 @@ impl Config {
         ]
         .map(|(name, t)| format!("{name}={}.{}.{}@{}", t.database, t.schema, t.role, t.server))
         .join(" ")
+    }
+
+    /// The picker's attested binding: its Collections source in place of Catalog.
+    pub fn picker_binding(&self) -> Option<String> {
+        let [_, discovery, control] = &self.targets;
+        let picker = self.picker.as_ref()?;
+        Some(
+            [
+                ("collections", &picker.collections),
+                ("discovery", discovery),
+                ("control", control),
+            ]
+            .map(|(name, t)| format!("{name}={}.{}.{}@{}", t.database, t.schema, t.role, t.server))
+            .join(" "),
+        )
     }
 
     pub fn endpoints(&self) -> Endpoints<'_> {
@@ -190,11 +238,29 @@ impl Config {
         }
     }
 
+    /// The picker reads Collections and writes Discovery under the Discovery
+    /// role, with its own lease on the control plane.
+    pub fn picker_endpoints(&self) -> Option<PickerEndpoints<'_>> {
+        let picker = self.picker.as_ref()?;
+        let Endpoints {
+            discovery, control, ..
+        } = self.endpoints();
+        Some(PickerEndpoints {
+            collections: picker.collections.endpoint(self.comment.as_deref()),
+            discovery,
+            control,
+        })
+    }
+
     pub async fn verify(&self) -> Result<(), ()> {
         for delay in [0, 200, 800] {
             sleep(Duration::from_millis(delay)).await;
             let verify = async {
-                for target in &self.targets {
+                for target in self
+                    .targets
+                    .iter()
+                    .chain(self.picker.as_ref().map(|p| &p.collections))
+                {
                     target.endpoint(self.comment.as_deref()).verify().await?;
                 }
                 Ok(())

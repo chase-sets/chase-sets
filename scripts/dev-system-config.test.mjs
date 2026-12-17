@@ -726,6 +726,7 @@ describe("native Discovery host in a development stack", () => {
   const sandbox = {
     contextDatabaseUrls: {
       catalog: "postgresql://cs_x_catalog:cs_x_catalog@localhost:6400/cs_x_catalog",
+      collections: "postgresql://cs_x_collections:cs_x_collections@localhost:6400/cs_x_collections",
       discovery: "postgresql://cs_x_discovery:cs_x_discovery@localhost:6400/cs_x_discovery",
     },
     controlDatabaseUrl: "postgresql://cs_x_control:cs_x_control@localhost:6400/cs_x_control",
@@ -751,11 +752,13 @@ describe("native Discovery host in a development stack", () => {
     expect(env).toMatchObject({
       WORKER_DISCOVERY_CATEGORY_HOST: "native",
       WORKER_DISCOVERY_SEARCH_HOST: "native",
+      WORKER_DISCOVERY_PICKER_HOST: "native",
       WORKER_DISCOVERY_HOST_BINARY: binary,
       CHASE_SETS_DEV_POSTGRES_CA: ca,
     });
     for (const [name, database] of [
       ["BOOTSTRAP_DATABASE_URL_CATALOG", "cs_x_catalog"],
+      ["BOOTSTRAP_DATABASE_URL_COLLECTIONS", "cs_x_collections"],
       ["BOOTSTRAP_DATABASE_URL_DISCOVERY", "cs_x_discovery"],
       ["BOOTSTRAP_PLATFORM_CONTROL_DATABASE_URL", "cs_x_control"],
     ]) {
@@ -781,6 +784,10 @@ describe("native Discovery host in a development stack", () => {
         sandbox: { ...sandbox, controlDatabaseUrl: `${sandbox.controlDatabaseUrl}?sslmode=disable` },
       }),
     ).toThrow("plain localhost");
+    const { collections: _, ...withoutCollections } = sandbox.contextDatabaseUrls;
+    expect(() =>
+      devDiscoveryHostWorkerEnv({ binary, ca, sandbox: { ...sandbox, contextDatabaseUrls: withoutCollections } }),
+    ).toThrow("no Catalog, Collections or Discovery database");
     expect(() => devDiscoveryHostWorkerEnv({ binary: "discovery-projections", ca, sandbox })).toThrow("absolute");
     expect(() => devDiscoveryHostWorkerEnv({ binary, ca: "ca.crt", sandbox })).toThrow("absolute");
   });

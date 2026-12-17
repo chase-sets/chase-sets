@@ -297,11 +297,11 @@ const categoryWriter = {
 };
 const categoryHost = {
   dir: "deployables/platform-worker/native",
-  manifest: "5d6902b749229ff6d46b7e70046f04d371daf329b7ca2b2fc70a53e197a8498b",
+  manifest: "64d6baf078456f66e724f9df354bd59dedbe134844714dfad7565a05378b04d6",
   consumers: {
-    "src/bin/discovery-projections.rs": "1e54af0d2c4ee76032bed1230877b57138955a7f85bd061bf78b394c669752a2",
-    "src/projections/config.rs": "82e92bab57535a0cb1610bb6ca3c389da628f3c9725830d8bfee3b692bc2938f",
-    "src/projections/tests.rs": "6ff95c848eddec3ae79a98a2d360393d4d14911ac195c8159f7c2f72003dafb6",
+    "src/bin/discovery-projections.rs": "180d00db448b09403d3f219ce837592727b73bd937b3ca938e1f95942285b70c",
+    "src/projections/config.rs": "99fff0f069fce59cf80e5aa22c6124001d0dd861a5517056682615bc0de84520",
+    "src/projections/tests.rs": "bc086c59380f49596c39c0df680bb32278fbed235bd771325773ef2aac616d48",
   },
 };
 const searchWriter = {
@@ -584,8 +584,11 @@ function markRustBindings(files) {
     if (searchBound) writers.push(searchWriter);
     if (boundWriter(allocationWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir]))
       writers.push(allocationWriter);
-    if (boundWriter(pickerWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir]))
-      writers.push(pickerWriter);
+    const pickerBound = boundWriter(pickerWriter, [
+      /^chase-sets-projection-runner = \{ path = "([^"]+)"/mu,
+      projectionRunner.dir,
+    ]);
+    if (pickerBound) writers.push(pickerWriter);
     if (boundWriter(feedRowWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir]))
       writers.push(feedRowWriter);
     // The market writer calls the feed row writer, so it binds only when that one is bound.
@@ -618,13 +621,15 @@ function markRustBindings(files) {
       boundWriter(affectedLineWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir])
     )
       writers.push(affectedLineWriter);
-    // The host runs both writers, so it binds only when each resolves exactly to its bound writer.
+    // The host runs every writer, so it binds only when each resolves exactly to its bound writer.
     if (
       searchBound &&
+      pickerBound &&
       boundWriter(
         categoryHost,
         [/^chase-sets-discovery-category-runner = \{ path = "([^"]+)"/mu, categoryWriter.dir],
         [/^chase-sets-discovery-search-runner = \{ path = "([^"]+)"/mu, searchWriter.dir],
+        [/^chase-sets-discovery-saved-list-picker-runner = \{ path = "([^"]+)"/mu, pickerWriter.dir],
         [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir],
       )
     )

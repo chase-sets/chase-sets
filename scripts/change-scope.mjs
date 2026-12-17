@@ -253,6 +253,8 @@ const dockerPatterns = [/^Dockerfile$/, /^deployables\/[^/]+\/Dockerfile$/];
 export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/discovery/features/categories/read-model/category-projection-backend",
   "bounded-contexts/discovery/features/categories/read-model/category-projection-runner",
+  "bounded-contexts/discovery/features/saved-list-addition/read-model/saved-list-picker-projection",
+  "bounded-contexts/discovery/features/saved-list-addition/read-model/saved-list-picker-runner",
   "bounded-contexts/discovery/features/search/read-model/search-projection-backend",
   "bounded-contexts/discovery/features/search/read-model/search-projection-runner",
   "bounded-contexts/discovery/support/runtime-support/slug-backend",
