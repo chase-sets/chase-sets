@@ -469,7 +469,8 @@ const affectedLineWriter = {
   manifest: "94b8bf9107591434868d41d33df516ada434c73ba56a15e6af532f9e2ff97abf",
   statements: {},
   consumers: {
-    "examples/affected_line_amount_runner_parity.rs": "6aec2f94eee131d7f3d62b8a18cb5be607ae80e0a06091036e400493143dd3f2",
+    "examples/affected_line_amount_runner_parity.rs":
+      "6aec2f94eee131d7f3d62b8a18cb5be607ae80e0a06091036e400493143dd3f2",
     "src/lib.rs": "5b75077338abfdf75a680a65cfd5330b33382d280ca105a36e818a6b744856c1",
     "src/postgres.rs": "16ce19c35dceef7c3837eee5323917f193394cff9f1d67aee15c89cd73a10e84",
     "src/tests.rs": "465bba803580b4ad383a552f75dbc247ec9953232d3dd105b78f73ea9dc02a84",

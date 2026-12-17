@@ -1044,7 +1044,11 @@ describe("managed Postgres Rust client recognition", () => {
   it.each([
     ["src/postgres.rs", "WHERE order_id = $1 AND line_id = $2", "WHERE order_id = $1 OR line_id = $2"],
     ["src/lib.rs", "version: 1,", "version: 2,"],
-    ["src/postgres.rs", "matches!(*ty, Type::TEXT | Type::NUMERIC)", "matches!(*ty, Type::TEXT | Type::NUMERIC | Type::JSONB)"],
+    [
+      "src/postgres.rs",
+      "matches!(*ty, Type::TEXT | Type::NUMERIC)",
+      "matches!(*ty, Type::TEXT | Type::NUMERIC | Type::JSONB)",
+    ],
   ])("refuses the unchanged affected line amount writer manifest after changing %s: %s", (target, before, after) => {
     const files = affectedLineWriterFiles();
     const path = posix.join(affectedLineWriterDir, target);
