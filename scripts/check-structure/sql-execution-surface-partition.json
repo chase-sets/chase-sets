@@ -368,6 +368,8 @@
     "bounded-contexts/inventory/features/restock-decisions/read-model/queries.ts",
     "bounded-contexts/inventory/features/storage-locations/read-model/projection.ts",
     "bounded-contexts/inventory/features/storage-locations/read-model/queries.ts",
+    "bounded-contexts/inventory/features/turnaround/read-model/projection.ts",
+    "bounded-contexts/inventory/features/turnaround/read-model/queries.ts",
     "bounded-contexts/inventory/index.ts",
     "bounded-contexts/inventory/support/runtime-support/inventory-adjustment-idempotency.ts",
     "bounded-contexts/inventory/support/runtime-support/mutation-attempt.ts",
