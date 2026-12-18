@@ -1,6 +1,4 @@
-use crate::{
-    OWNED_TABLES, REPLAY, Statement, TRUNCATE, account, clear, instrument, instruments,
-};
+use crate::{OWNED_TABLES, REPLAY, Statement, TRUNCATE, account, clear, instrument, instruments};
 use bytes::BytesMut;
 pub use chase_sets_projection_runner::postgres::{
     Applied, BlockedStreamRetried, BlockedStreamRetryState, Endpoint, Endpoints, Error, Receipt,
@@ -109,7 +107,11 @@ async fn run(handler: &mut Handler<'_>, planned: &Statement) -> Result<u64, Erro
     if stmt.params().len() != planned.values.len() || !stmt.params().iter().all(TextBind::accepts) {
         return Err(Error::State);
     }
-    let binds: Vec<TextBind<'_>> = planned.values.iter().map(|v| TextBind(v.as_deref())).collect();
+    let binds: Vec<TextBind<'_>> = planned
+        .values
+        .iter()
+        .map(|v| TextBind(v.as_deref()))
+        .collect();
     let refs: Vec<&(dyn ToSql + Sync)> = binds.iter().map(|b| b as &(dyn ToSql + Sync)).collect();
     handler.execute(&stmt, &refs).await
 }

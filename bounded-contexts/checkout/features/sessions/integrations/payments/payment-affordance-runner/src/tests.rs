@@ -109,7 +109,10 @@ fn the_context_declares_the_subscription_reset_and_table() {
     assert_eq!(groups[0]["sourceContextNames"], json!([REPLAY.source]));
     assert!(groups[0].get("projectionRevision").is_none());
     assert_eq!(REPLAY.revision, 1);
-    assert_eq!(TRUNCATE, format!("TRUNCATE TABLE {}", OWNED_TABLES.join(", ")));
+    assert_eq!(
+        TRUNCATE,
+        format!("TRUNCATE TABLE {}", OWNED_TABLES.join(", "))
+    );
 }
 
 /// Each statement is the incumbent's text, in its order.
@@ -205,7 +208,13 @@ fn the_loop_iterates_as_the_incumbent_or_poisons_where_it_throws() {
     assert_eq!(list(Some(json!("a😀"))), Ok(vec![json!("a"), json!("😀")]));
     assert_eq!(list(Some(json!(""))), Ok(vec![]));
     assert_eq!(list(Some(json!([1, true, [], {}]))).map(|v| v.len()), Ok(4));
-    for thrown in [None, Some(Value::Null), Some(json!(1)), Some(json!(true)), Some(json!({}))] {
+    for thrown in [
+        None,
+        Some(Value::Null),
+        Some(json!(1)),
+        Some(json!(true)),
+        Some(json!({})),
+    ] {
         assert_eq!(list(thrown), Err(Poison));
     }
     assert_eq!(list(Some(json!([{}, null]))), Err(Poison));
@@ -230,9 +239,15 @@ fn members_bind_as_node_postgres_prepares_them() {
         vec![Some("7".into()), Some("0.1".into()), Some("4".into())]
     );
     let item = json!({"checkoutEligible": "yes", "isDefault": 1, "readiness": ["r"]});
-    assert_eq!(instrument(&row, &item), Err(Refusal::ArrayBind("readiness")));
+    assert_eq!(
+        instrument(&row, &item),
+        Err(Refusal::ArrayBind("readiness"))
+    );
     let item = json!({"removedAt": {}});
-    assert_eq!(instrument(&row, &item), Err(Refusal::ObjectBind("removedAt")));
+    assert_eq!(
+        instrument(&row, &item),
+        Err(Refusal::ObjectBind("removedAt"))
+    );
     let row = fact(json!({"accountId": ["acc_1"]}));
     assert_eq!(account(&row), Err(Refusal::ArrayBind("accountId")));
 }
