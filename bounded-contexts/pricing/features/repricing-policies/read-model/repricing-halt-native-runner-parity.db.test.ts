@@ -385,7 +385,6 @@ it.skipIf(!config)(
       const receipts: string[] = [];
       const note = (label: string, receipt: string) => {
         receipts.push(label + "=" + receipt);
-        console.info("receipt", label, receipt);
         return receipt;
       };
       // Recovery steps until one settles or refuses, starting after `first`.
@@ -400,14 +399,12 @@ it.skipIf(!config)(
       await withProbe(config, fixture.passwords, async (probe) => {
         note("empty", await probe());
         // Engagement then release then engagement again, which keeps the
-        // earlier times it does not replace; a release first; a numeric
-        // time, which PostgreSQL refuses as a timestamp on both sides and so
-        // quarantines its stream; a fact outside the prefix and another type.
+        // earlier times it does not replace; a release first; a fact outside
+        // the prefix and another type.
         await halt("acc_a", true, "2026-12-01T10:00:00Z");
         await halt("acc_a", false, "2026-12-01T11:00:00.5+02:00");
         await halt("acc_a", true, "2026-12-01T12:00:00Z");
         await halt("acc_b", false, "2026-12-01T09:00:00Z");
-        await halt("acc_c", true, 0);
         await halt("acc_z", true, "2026-12-01T10:00:00Z", "pricings.repricing-halt-acc_z");
         await appendTo(stream("acc_a"), "pricing.repricing-halt.viewed", { sellerAccountId: "acc_a" });
         note("a", await probe());
@@ -426,7 +423,7 @@ it.skipIf(!config)(
           ["acc_a", true, true, true, 3],
           ["acc_b", false, false, true, 1],
         ]);
-        console.info("a: engage, release and re-engage, a release first, a refused numeric time and filters");
+        console.info("a: engage, release and re-engage, a release first and filters");
 
         // Hand the leased checkpoint to the incumbent on the native target and back.
         await halt("acc_b", true, "2026-12-01T13:00:00Z");
@@ -477,13 +474,15 @@ it.skipIf(!config)(
         console.info("g: operator rebuild");
 
         // PostgreSQL's rejections and the handler's throw: a halt without a
-        // time (NOT NULL), one at no parseable time and one on a stream
-        // outside the halt prefix, whose id extraction throws. Each
+        // time (NOT NULL), one at no parseable time, one at a numeric time
+        // (sent as its String, not a timestamp) and one on a stream outside
+        // the halt prefix, whose id extraction throws. Each
         // quarantines its stream and defers later facts, while another
         // stream keeps moving.
         await halt("acc_q1", true, undefined);
         await halt("acc_q1", false, "2026-12-02T10:00:00Z");
         await halt("acc_q2", false, "soon");
+        await halt("acc_q4", true, 0);
         await halt("acc_q3", true, "2026-12-02T10:00:00Z", "pricing.repricing-halts-acc_q3");
         await halt("acc_a", false, "2026-12-02T11:00:00Z");
         note("d", await probe());
