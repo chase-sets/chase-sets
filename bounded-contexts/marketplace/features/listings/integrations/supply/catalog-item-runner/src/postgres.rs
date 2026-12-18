@@ -1,6 +1,6 @@
 use crate::{CHECKPOINT, MIRROR, Op, REPLAY, Step, plan, sql};
-use chase_sets_catalog_mirror::measures;
 use bytes::BytesMut;
+use chase_sets_catalog_mirror::measures;
 use chase_sets_catalog_mirror::schema::{self, Choice};
 use chase_sets_catalog_mirror::sql::Statements;
 pub use chase_sets_projection_runner::postgres::{
@@ -130,7 +130,9 @@ impl Projection for CatalogMirror {
                     let parts = query(handler, sql::TAKE, &binds)
                         .await?
                         .iter()
-                        .map(|staged| Ok((staged.try_get(0)?, staged.try_get::<_, Json<Value>>(1)?.0)))
+                        .map(|staged| {
+                            Ok((staged.try_get(0)?, staged.try_get::<_, Json<Value>>(1)?.0))
+                        })
                         .collect::<Result<Vec<(i64, Value)>, tokio_postgres::Error>>()
                         .map_err(|_| Error::State)?;
                     let products =
@@ -188,7 +190,9 @@ async fn replace(
     products: String,
 ) -> Result<(), Error> {
     let binds = [item, Some(products), Some(row.recorded_at.clone())];
-    execute(handler, sql::REPLACE_MEASURES, &binds).await.map(drop)
+    execute(handler, sql::REPLACE_MEASURES, &binds)
+        .await
+        .map(drop)
 }
 
 /// The text binds, checked against the statement's parameters.

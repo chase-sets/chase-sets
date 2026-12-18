@@ -66,4 +66,5 @@ pub const TAKE: &str = r#"SELECT stream_version, payload FROM event_projection_m
      ORDER BY stream_version"#;
 
 /// `resetProductMeasurePublicationParts`, the group's own reset.
-pub const RESET_PARTS: &str = r#"DELETE FROM event_projection_measure_publication_parts WHERE checkpoint_key = $1"#;
+pub const RESET_PARTS: &str =
+    r#"DELETE FROM event_projection_measure_publication_parts WHERE checkpoint_key = $1"#;

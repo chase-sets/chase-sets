@@ -138,9 +138,9 @@ fn the_options_and_statements_are_the_incumbent_ones() {
         assert!(!projection.contains(unset), "{unset}");
     }
     // The staging key is the subscription's checkpoint key.
-    assert!(source.contains(
-        "subscription.projectionName === \"marketplace-catalog-item-projection\","
-    ));
+    assert!(
+        source.contains("subscription.projectionName === \"marketplace-catalog-item-projection\",")
+    );
     assert_eq!(
         (MIRROR.published, MIRROR.retired, MIRROR.archived),
         ("active", "retired", "archived")
@@ -157,7 +157,10 @@ fn the_options_and_statements_are_the_incumbent_ones() {
         sql::DEPRECATE_CATEGORY,
         sql::ARCHIVE_CATEGORY,
     ] {
-        assert!(projection.contains(&format!("`{statement}`")), "{statement}");
+        assert!(
+            projection.contains(&format!("`{statement}`")),
+            "{statement}"
+        );
     }
     let staging = include_str!(
         "../../../../../../../../infrastructure/event-core-postgres/measure-publication-staging.ts"
@@ -293,7 +296,12 @@ fn categories_plan_the_incumbent_writes() {
         )]
     );
     assert_eq!(
-        plan(&fact(CATEGORY_REMOVED_EVENT, "catalog.item-itm_1", json!({}))).unwrap(),
+        plan(&fact(
+            CATEGORY_REMOVED_EVENT,
+            "catalog.item-itm_1",
+            json!({})
+        ))
+        .unwrap(),
         vec![Step::Write(
             sql::REMOVE_CATEGORY,
             vec![s("itm_1"), None, s(AT)]
@@ -370,7 +378,11 @@ fn a_category_name_reads_as_category_name_does() {
         json!({"defaultLocale": "constructor", "values": {"en": "Cards"}}),
         json!({"defaultLocale": "__proto__", "values": {"en": "Cards"}}),
     ] {
-        assert_eq!(name(unnamed.clone()).unwrap(), "Unnamed category", "{unnamed}");
+        assert_eq!(
+            name(unnamed.clone()).unwrap(),
+            "Unnamed category",
+            "{unnamed}"
+        );
     }
     assert_eq!(name(json!({"values": {"en": "Cards"}})).unwrap(), "Cards");
     assert_eq!(
@@ -386,10 +398,7 @@ fn a_category_name_reads_as_category_name_does() {
         "Cards"
     );
     assert!(category_name(None).is_ok_and(|n| n == "Unnamed category"));
-    assert_eq!(
-        name(json!({"values": ["Cards"]})),
-        Err(Refused::ArrayName)
-    );
+    assert_eq!(name(json!({"values": ["Cards"]})), Err(Refused::ArrayName));
 }
 
 #[test]
@@ -415,7 +424,12 @@ fn measure_facts_plan_the_staging_steps() {
     });
     let part = json!({"catalogItemId": "itm_1", "partIndex": 0, "products": [product]});
     assert_eq!(
-        plan(&fact(PART_RECORDED_EVENT, "catalog.product-measures-itm_1", part.clone())).unwrap(),
+        plan(&fact(
+            PART_RECORDED_EVENT,
+            "catalog.product-measures-itm_1",
+            part.clone()
+        ))
+        .unwrap(),
         vec![Step::Stage(js::stringify(&part))]
     );
     let completion = json!({
@@ -423,14 +437,24 @@ fn measure_facts_plan_the_staging_steps() {
         "productsDigest": measures::digest(std::slice::from_ref(&product))
     });
     assert_eq!(
-        plan(&fact(PUBLICATION_COMPLETED_EVENT, "catalog.product-measures-itm_1", completion)).unwrap(),
+        plan(&fact(
+            PUBLICATION_COMPLETED_EVENT,
+            "catalog.product-measures-itm_1",
+            completion
+        ))
+        .unwrap(),
         vec![Step::Complete {
             item: "itm_1".into(),
             part_count: 1
         }]
     );
     // The publication's identity is checked against the stream.
-    let refusal = plan(&fact(PART_RECORDED_EVENT, "catalog.product-measures-itm_2", part)).unwrap_err();
+    let refusal = plan(&fact(
+        PART_RECORDED_EVENT,
+        "catalog.product-measures-itm_2",
+        part,
+    ))
+    .unwrap_err();
     assert_eq!(refusal, Refused::Measures);
     assert!(refusal.quarantines());
     assert_eq!(
