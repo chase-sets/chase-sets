@@ -434,7 +434,6 @@ it.skipIf(!config)(
       }
       const receipts: string[] = [];
       const note = (label: string, receipt: string) => {
-        console.info("receipt", label, receipt);
         receipts.push(label + "=" + receipt);
         return receipt;
       };
@@ -669,7 +668,26 @@ it.skipIf(!config)(
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each member's receipt is checkpoint:processed:blocked, Catalog, Marketplace then Ordering.
-      expect(receipts).toEqual(["pin"]);
+      expect(receipts).toEqual([
+        "empty=applied 0:0:0 0:0:0 0:0:0",
+        "a=applied 0:0:0 1022:22:0 2003:3:0",
+        "b=applied 5:5:0 1022:0:0 2003:0:0",
+        "c-incumbent=3",
+        "c-native=applied 7:1:0 1024:1:0 2005:1:0",
+        "d-object=page refused",
+        "d-object-incumbent=1",
+        "d-spread=page refused",
+        "d-spread-incumbent=1",
+        "d-array=page refused",
+        "d-array-incumbent=1",
+        "d-resume=applied 7:0:0 1027:0:0 2006:0:0",
+        // A Marketplace quarantine halts Ordering, and a Catalog one both later members.
+        "e=applied 7:0:0 1033:6:4",
+        "e-resume=applied 7:0:0 1033:0:4",
+        "f=applied 9:2:1",
+        "f-resume=applied 9:0:1",
+        'f-blocked=[["catalog","catalog.product-measures-cat_c",0],["marketplace","marketplace.listing-lst_1",1],["marketplace","marketplace.listing-lst_3",0],["marketplace","marketplace.listing-lst_bad",0],["marketplace","marketplace.listings-lst_1",0]]',
+      ]);
     } finally {
       await closeMultiContextTestPools(pools);
     }
