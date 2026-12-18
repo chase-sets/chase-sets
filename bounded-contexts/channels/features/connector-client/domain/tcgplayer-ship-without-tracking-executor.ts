@@ -146,7 +146,7 @@ export function createTcgplayerShipWithoutTrackingExecutor(ports: Ports): Connec
         return outcome(attempt, digest, { kind: "not-attempted", reason: "detail-unavailable" });
       }
       if (before.kind === "detail" && (before.shipped || before.hasTracking))
-        return outcome(attempt, digest, { kind: "applied", message: "sent" });
+        return outcome(attempt, digest, { kind: "applied", message: "disabled" });
       if (before.kind !== "detail") return outcome(attempt, digest, { kind: "not-attempted", reason: before.reason });
 
       let response: Response;
@@ -167,7 +167,7 @@ export function createTcgplayerShipWithoutTrackingExecutor(ports: Ports): Connec
         try {
           const after = await readDetail(execution, signal, payload);
           return after.kind === "detail" && after.verified
-            ? outcome(attempt, digest, { kind: "applied", message: "sent" })
+            ? outcome(attempt, digest, { kind: "applied", message: "disabled" })
             : outcome(attempt, digest, { kind: "outcome-unknown", reason: "unprovable-response" });
         } catch {
           return outcome(attempt, digest, { kind: "outcome-unknown", reason: "unprovable-response" });
@@ -177,7 +177,7 @@ export function createTcgplayerShipWithoutTrackingExecutor(ports: Ports): Connec
         try {
           const after = await readDetail(execution, signal, payload);
           if (after.kind === "detail" && (after.shipped || after.hasTracking))
-            return outcome(attempt, digest, { kind: "applied", message: "sent" });
+            return outcome(attempt, digest, { kind: "applied", message: "disabled" });
           if (after.kind === "detail")
             return outcome(attempt, digest, { kind: "rejected", reason: "provider-rejected" });
         } catch {

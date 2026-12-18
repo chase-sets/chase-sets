@@ -85,6 +85,14 @@ async function run(current: OperationUnit, responses: { before: Response; write?
   return { result, details, writes, executor };
 }
 
+function expectLetterMessageDisabled(value: Awaited<ReturnType<typeof run>>) {
+  expect(
+    value.result.outcomes.some(
+      ({ outcome }) => outcome.kind === "applied" && "message" in outcome && outcome.message === "sent",
+    ),
+  ).toBe(false);
+}
+
 describe("tcgplayer ship-without-tracking executor", () => {
   it.each([
     ["already shipped", detail("Shipped - In Transit")],
@@ -92,7 +100,8 @@ describe("tcgplayer ship-without-tracking executor", () => {
   ])("reports %s without writing", async (_name, before) => {
     const value = await run(await unit(), { before });
     expect(value.writes).toBe(0);
-    expect(value.result.outcomes[0]?.outcome).toEqual({ kind: "applied", message: "sent" });
+    expect(value.result.outcomes[0]?.outcome).toEqual({ kind: "applied", message: "disabled" });
+    expectLetterMessageDisabled(value);
   });
 
   it("writes once and requires the Unknown / No Tracking Number confirmation", async () => {
@@ -103,7 +112,8 @@ describe("tcgplayer ship-without-tracking executor", () => {
     });
     expect(value.writes).toBe(1);
     expect(value.details).toBe(2);
-    expect(value.result.outcomes[0]?.outcome).toEqual({ kind: "applied", message: "sent" });
+    expect(value.result.outcomes[0]?.outcome).toEqual({ kind: "applied", message: "disabled" });
+    expectLetterMessageDisabled(value);
   });
 
   it("keeps a successful write unknown without confirmation", async () => {
@@ -130,7 +140,8 @@ describe("tcgplayer ship-without-tracking executor", () => {
       write: new Response(null, { status: 400 }),
       after: shipped(),
     });
-    expect(value.result.outcomes[0]?.outcome).toEqual({ kind: "applied", message: "sent" });
+    expect(value.result.outcomes[0]?.outcome).toEqual({ kind: "applied", message: "disabled" });
+    expectLetterMessageDisabled(value);
   });
 
   it("never retries a lost response", async () => {
