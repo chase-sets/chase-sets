@@ -88,6 +88,11 @@ export const SUBCOMMANDS = {
     description:
       "Read-only census of stored Catalog events and Discovery item-detail mirror rows the native item-detail runner would refuse.",
   },
+  "discovery:offer-standing-decode-census": {
+    script: "discovery-offer-standing-decode-census.mjs",
+    description:
+      "Read-only census of stored Marketplace availability events and Discovery offer rows the native offer-standing runner would stall on.",
+  },
   "discovery:picker-decode-census": {
     script: "discovery-picker-decode-census.mjs",
     description:

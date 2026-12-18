@@ -162,6 +162,18 @@ const inventoryChannelAllocationDecodeCensusDelta = [
   secretName,
   purpose: "managed-postgres-boundary",
 }));
+// The read-only Discovery offer-standing decode census exports only the Marketplace and Discovery database URLs, behind its confirmation job.
+const discoveryOfferStandingDecodeCensusDelta = [
+  "DIGITALOCEAN_ACCESS_TOKEN",
+  "SPACES_ACCESS_ID",
+  "SPACES_SECRET_KEY",
+].map((secretName) => ({
+  file: ".github/workflows/discovery-offer-standing-decode-census.yml",
+  jobId: "census",
+  stepAnchor: "uses:./.github/actions/export-managed-postgres-authority",
+  secretName,
+  purpose: "managed-postgres-boundary",
+}));
 // The read-only Discovery picker decode census exports only the Collections database URL, behind its confirmation job.
 const discoveryPickerDecodeCensusDelta = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"].map(
   (secretName) => ({
@@ -1499,6 +1511,7 @@ describe("managed Postgres authority source generator", () => {
         .concat(inventoryChannelAllocationDecodeCensusDelta)
         .concat(discoveryFeedRowDecodeCensusDelta)
         .concat(discoveryAlertPageDecodeCensusDelta)
+        .concat(discoveryOfferStandingDecodeCensusDelta)
         .map(applyPreviewNativeHostStepInsertions),
     };
     expect(multiset(expected.grants.filter(isRetiredPreviewCleanupInitGrant))).toEqual(
