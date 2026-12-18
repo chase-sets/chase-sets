@@ -100,12 +100,13 @@ pub fn account_profile<'v>(stream: &'v str, data: &'v Value) -> Result<Account<'
     })
 }
 
+/// A remaining line's id and quantity, as the entry carries them.
+pub type LineQuantity<'v> = (Option<&'v Value>, Option<&'v Value>);
+
 /// `for (const entry of remainingLineQuantities)` and each entry's line id
 /// and quantity. A string iterates its characters (not ported: stall);
 /// anything else but an array throws a TypeError, as a null entry does.
-pub fn remaining_line_quantities(
-    data: &Value,
-) -> Result<Vec<(Option<&Value>, Option<&Value>)>, Stop> {
+pub fn remaining_line_quantities(data: &Value) -> Result<Vec<LineQuantity<'_>>, Stop> {
     const NAME: &str = "remainingLineQuantities";
     let entries = match field(data, NAME)? {
         Some(Value::Array(entries)) => entries,
