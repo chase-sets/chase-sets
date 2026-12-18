@@ -40,6 +40,13 @@ export type TrackingWriteBackOperationRecord = Readonly<{
 const columns = `operation_id,connection_id,tenant_id,seller_account_id,package_id,record_id,external_order_reference,payload,payload_digest,status,
   revision,attempt_id,claim_generation,claimant_kind,claim_owner_id,reservation_id,claimed_until,outcome,enqueued_at`;
 
+function qualifiedColumns(alias: string): string {
+  return columns
+    .split(",")
+    .map((column) => `${alias}.${column.trim()}`)
+    .join(",");
+}
+
 export function deriveTrackingWriteBackOperationId(
   input: Pick<TrackingWriteBackPayload, "connectionId" | "attemptKey">,
 ) {
@@ -211,7 +218,7 @@ export async function recoverExpiredTrackingWriteBacks(db: PgQueryable, at: stri
             WHERE status='in-flight' AND claimed_until <= $1 ORDER BY claimed_until,operation_id LIMIT 100 FOR UPDATE SKIP LOCKED) expired
      WHERE operation.operation_id=expired.operation_id AND operation.status='in-flight'
        AND operation.revision=expired.revision AND operation.claim_generation=expired.claim_generation
-     RETURNING ${columns}`,
+     RETURNING ${qualifiedColumns("operation")}`,
     [at],
   );
   return result.rows.map(mapTrackingRow);
