@@ -100,13 +100,16 @@ describe("staging KEDA managed Postgres CA workflow steps", () => {
         const result = runStep(jobId, releaseCheckout({ olderRelease: true, operatorInstalled: true }));
         expect(result.status, result.stderr).toBe(0);
         expect(result.stdout).toContain("skipping KEDA CA reconciliation");
-        expect(result.calls).toEqual([]);
+        expect(result.calls).toEqual(
+          jobId === "deploy-staging" ? ["node ./scripts/postgres-writable-preflight.mjs"] : [],
+        );
       });
 
       it("reconciles the KEDA copy for a release whose scaler reads it, then waits for the operator", () => {
         const result = runStep(jobId, releaseCheckout({ olderRelease: false, operatorInstalled: true }));
         expect(result.status, result.stderr).toBe(0);
         expect(result.calls).toEqual([
+          ...(jobId === "deploy-staging" ? ["node ./scripts/postgres-writable-preflight.mjs"] : []),
           "kubectl -n keda get deployment keda-operator --ignore-not-found --output name",
           `node ./scripts/platform-kubernetes-secret.mjs --keda-managed-postgres-ca-sha256 ${"a".repeat(64)} --namespace chase-sets-platform`,
           "kubectl -n keda rollout status deployment/keda-operator --timeout=300s",
@@ -118,7 +121,10 @@ describe("staging KEDA managed Postgres CA workflow steps", () => {
         expect(result.status).toBe(1);
         expect(result.stderr).toContain("Missing prerequisite");
         expect(result.stderr).toContain("keda/keda-operator is not installed");
-        expect(result.calls).toEqual(["kubectl -n keda get deployment keda-operator --ignore-not-found --output name"]);
+        expect(result.calls).toEqual([
+          ...(jobId === "deploy-staging" ? ["node ./scripts/postgres-writable-preflight.mjs"] : []),
+          "kubectl -n keda get deployment keda-operator --ignore-not-found --output name",
+        ]);
       });
     });
   }
