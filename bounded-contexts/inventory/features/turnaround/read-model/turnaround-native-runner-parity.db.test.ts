@@ -484,8 +484,14 @@ it.skipIf(!config)(
           "currencyCode",
           "soldAt",
         ]);
-        await sold("itm_big", { unitPriceAmount: " 9999999999.99\n", result: { appliedQuantity: 2147483647, refusedQuantity: 0 } });
-        await created("itm_a", { accountId: "acc_other", receipt: receipt({ quantity: 1, status: "unknown", totalCents: null }) });
+        await sold("itm_big", {
+          unitPriceAmount: " 9999999999.99\n",
+          result: { appliedQuantity: 2147483647, refusedQuantity: 0 },
+        });
+        await created("itm_a", {
+          accountId: "acc_other",
+          receipt: receipt({ quantity: 1, status: "unknown", totalCents: null }),
+        });
         // The same type off the inventory. prefix, and another type on an
         // item stream, are read by neither side.
         await created("itm_x", {}, "catalog.item-itm_x");
@@ -688,7 +694,6 @@ it.skipIf(!config)(
         expect(await quarantineDetail(native)).toEqual(await quarantineDetail(inc));
         console.info("e: truncate and replay with blocked streams stalls the rebuild on both");
       });
-      console.info(JSON.stringify(receipts));
       expect(receipts).toEqual([
         "empty=applied 0 0",
         // The off-prefix creation and the unsubscribed type are the facts neither side reads.
