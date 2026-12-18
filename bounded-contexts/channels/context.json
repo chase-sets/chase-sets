@@ -533,6 +533,7 @@
       "ownedTables": [
         "channels_connection_facts",
         "channels_connection_publication_settings",
+        "channels_connection_shipped_message_settings",
         "channels_channel_mappings",
         "channels_channel_listing_links",
         "channels_listing_reconciliation_runs",
@@ -606,6 +607,9 @@
           "dependencies": [
             {
               "readModelTable": "channels_connection_publication_settings"
+            },
+            {
+              "readModelTable": "channels_connection_shipped_message_settings"
             }
           ]
         }
@@ -897,7 +901,7 @@
         "routeId": "channels-publication-connection",
         "apiContextName": "channels",
         "apiRoutePath": "/publication/:connectionId",
-        "readModelTables": ["channels_connection_publication_settings"],
+        "readModelTables": ["channels_connection_publication_settings", "channels_connection_shipped_message_settings"],
         "helperUses": ["loadAfterWrite"],
         "transientRecovery": {
           "kinds": "refreshable-catching-up",

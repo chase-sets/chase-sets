@@ -14,6 +14,11 @@ const inventoryAllocationFactTable = `CREATE TABLE IF NOT EXISTS channels_invent
   allocation_stream_version bigint NOT NULL CHECK (allocation_stream_version >= 1)
 )`;
 
+const shippedMessageSettingsTable = `CREATE TABLE IF NOT EXISTS channels_connection_shipped_message_settings (
+  connection_id text PRIMARY KEY, enabled boolean NOT NULL, template text NOT NULL,
+  updated_at timestamptz NOT NULL, last_stream_version bigint NOT NULL
+)`;
+
 const tables = [
   `CREATE TABLE IF NOT EXISTS channels_listing_publication_facts (
     listing_id text PRIMARY KEY, account_id text NOT NULL, inventory_item_id text NOT NULL, catalog_item_id text NOT NULL,
@@ -67,9 +72,7 @@ const tables = [
     description_footer text NOT NULL, category_allowlist jsonb NOT NULL, excluded_listing_ids jsonb NOT NULL,
     updated_at timestamptz NOT NULL, last_stream_version bigint NOT NULL,
     publish_quantity_cap integer NULL,
-    low_stock_withhold_units integer NULL,
-    shipped_message_enabled boolean NULL,
-    shipped_message_template text NULL
+    low_stock_withhold_units integer NULL
   )`,
   `CREATE TABLE IF NOT EXISTS channels_channel_mappings (
     connection_id text NOT NULL, dimension text NOT NULL CHECK (dimension IN ('category','condition','attribute')),
@@ -105,6 +108,7 @@ const tables = [
     updated_at timestamptz NOT NULL, last_stream_version bigint NOT NULL
   )`,
   publicationOperationTable,
+  shippedMessageSettingsTable,
 ] as const;
 
 const indexes = [
@@ -135,7 +139,10 @@ export const channelListingCompositionSchemaMigrations: readonly BcSchemaMigrati
   {
     migrationId: "20260908_channels_listing_desired_state",
     description: "Create the twelve Channel Publication Facts, configuration, Link, and reconciliation projections.",
-    statements: [...tables.filter((table) => table !== publicationOperationTable), ...migrationIndexes],
+    statements: [
+      ...tables.filter((table) => table !== publicationOperationTable && table !== shippedMessageSettingsTable),
+      ...migrationIndexes,
+    ],
   },
   {
     migrationId: "20260909_channels_publication_operation_identity",
@@ -169,10 +176,7 @@ export const channelListingCompositionSchemaMigrations: readonly BcSchemaMigrati
   {
     migrationId: "20261218_channels_shipped_message_settings",
     description: "Retain per-connection TCGplayer shipped-message preferences.",
-    statements: [
-      "ALTER TABLE channels_connection_publication_settings ADD COLUMN IF NOT EXISTS shipped_message_enabled boolean NULL",
-      "ALTER TABLE channels_connection_publication_settings ADD COLUMN IF NOT EXISTS shipped_message_template text NULL",
-    ],
+    statements: [shippedMessageSettingsTable],
   },
 ];
 
@@ -187,6 +191,7 @@ export const channelListingCompositionTableNames = [
   "channels_external_catalog_item_reference_facts",
   "channels_connection_facts",
   "channels_connection_publication_settings",
+  "channels_connection_shipped_message_settings",
   "channels_channel_mappings",
   "channels_channel_listing_links",
   "channels_listing_reconciliation_runs",

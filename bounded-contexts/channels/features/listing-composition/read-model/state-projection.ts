@@ -34,13 +34,13 @@ export function buildChannelListingStateProjectionHandlers(db: PgQueryable): Pro
       const data = record(event.data);
       const settings = record(data.shippedMessage);
       await db.query(
-        `INSERT INTO channels_connection_publication_settings
-           (connection_id,title_prefix,title_suffix,description_footer,category_allowlist,excluded_listing_ids,shipped_message_enabled,shipped_message_template,updated_at,last_stream_version)
-         VALUES ($1,'','', '', '[]'::jsonb, '[]'::jsonb, $2, $3, $4, $5)
-         ON CONFLICT (connection_id) DO UPDATE SET shipped_message_enabled=EXCLUDED.shipped_message_enabled,
-           shipped_message_template=EXCLUDED.shipped_message_template,updated_at=EXCLUDED.updated_at,
+        `INSERT INTO channels_connection_shipped_message_settings
+           (connection_id,enabled,template,updated_at,last_stream_version)
+         VALUES ($1,$2,$3,$4,$5)
+         ON CONFLICT (connection_id) DO UPDATE SET enabled=EXCLUDED.enabled,
+           template=EXCLUDED.template,updated_at=EXCLUDED.updated_at,
            last_stream_version=EXCLUDED.last_stream_version
-         WHERE channels_connection_publication_settings.last_stream_version < EXCLUDED.last_stream_version`,
+         WHERE channels_connection_shipped_message_settings.last_stream_version < EXCLUDED.last_stream_version`,
         [data.connectionId, settings.enabled, settings.template, event.timing.recordedAt, event.streamVersion],
       );
     },

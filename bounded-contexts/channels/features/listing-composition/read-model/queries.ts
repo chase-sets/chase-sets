@@ -71,18 +71,18 @@ export async function readChannelPublicationConnection(
   if (!connection) return null;
   const settings = await readSettings(db, input.connectionId);
   const shippedResult = await db.query<{
-    shipped_message_enabled: boolean | null;
-    shipped_message_template: string | null;
-  }>(
-    `SELECT shipped_message_enabled, shipped_message_template FROM channels_connection_publication_settings WHERE connection_id=$1`,
-    [input.connectionId],
-  );
+    enabled: boolean;
+    template: string;
+  }>(`SELECT enabled, template FROM channels_connection_shipped_message_settings WHERE connection_id=$1`, [
+    input.connectionId,
+  ]);
   const shippedRow = shippedResult.rows[0];
   const mappingReview = await readChannelMappingReviewQueue(db, input);
   const blockedListings = await readChannelPublicationBlockedListings(db, input.connectionId);
   const version = await db.query<{ last_stream_version: string | number }>(
     `SELECT GREATEST(
        COALESCE((SELECT last_stream_version FROM channels_connection_publication_settings WHERE connection_id=$1),0),
+       COALESCE((SELECT last_stream_version FROM channels_connection_shipped_message_settings WHERE connection_id=$1),0),
        COALESCE((SELECT MAX(last_stream_version) FROM channels_channel_mappings WHERE connection_id=$1),0)
      ) AS last_stream_version`,
     [input.connectionId],
@@ -91,10 +91,9 @@ export async function readChannelPublicationConnection(
     connection,
     settings,
     shippedMessage: {
-      enabled: shippedRow?.shipped_message_enabled ?? true,
-      template: shippedRow?.shipped_message_template ?? defaultShippedMessageTemplate,
-      isDefault:
-        !shippedRow || shippedRow.shipped_message_enabled === null || shippedRow.shipped_message_template === null,
+      enabled: shippedRow?.enabled ?? true,
+      template: shippedRow?.template ?? defaultShippedMessageTemplate,
+      isDefault: !shippedRow,
     },
     mappingReview,
     blockedListings,

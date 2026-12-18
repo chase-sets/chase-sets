@@ -61,7 +61,7 @@ export function channelListingCompositionRoutes(services: ChannelListingComposit
       const shippedMessage = record(body.shippedMessage, ["enabled", "template"]);
       input = {
         expectedStreamVersion: integer(body.expectedStreamVersion),
-        shippedMessage: { enabled: boolean(shippedMessage.enabled), template: string(shippedMessage.template) },
+        shippedMessage: { enabled: boolean(shippedMessage.enabled), template: string(shippedMessage.template).trim() },
       };
       assertChannelShippedMessageSettingsPayload(input.shippedMessage);
     } catch {
@@ -75,6 +75,7 @@ export function channelListingCompositionRoutes(services: ChannelListingComposit
       limit: 1,
     });
     if (!owned) return missing(c);
+    if (owned.connection.providerKey !== "tcgplayer") return missing(c);
     const result = await services.replaceChannelConnectionShippedMessageSettings(
       { accountId: actor.accountId, connectionId, ...input },
       c.get("context") as EventStoreContext,

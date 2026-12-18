@@ -313,7 +313,8 @@ export function createChannelListingCompositionRuntime(
       assertClosed(input, ["accountId", "connectionId", "shippedMessage", "expectedStreamVersion"]);
       assertText(input.accountId, 128);
       assertText(input.connectionId, 128);
-      assertChannelShippedMessageSettingsPayload(input.shippedMessage);
+      const shippedMessage = { ...input.shippedMessage, template: input.shippedMessage.template.trim() };
+      assertChannelShippedMessageSettingsPayload(shippedMessage);
       assertVersion(input.expectedStreamVersion);
       if (!(await ownsConnection(deps.db, input.accountId, input.connectionId)))
         return { kind: "refused", code: "unknown-link" };
@@ -322,7 +323,7 @@ export function createChannelListingCompositionRuntime(
       return applyConfigurationDecision(
         input.connectionId,
         loaded.version,
-        decideReplaceChannelShippedMessageSettings(loaded.state, input.connectionId, input.shippedMessage),
+        decideReplaceChannelShippedMessageSettings(loaded.state, input.connectionId, shippedMessage),
         context,
       );
     },

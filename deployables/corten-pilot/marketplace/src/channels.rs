@@ -790,6 +790,7 @@ pub struct PublicationScreen {
     pub said: PublicationSaid,
     /// The settings form as it was sent, drawn again after a refusal.
     pub sent: Option<PublicationForm>,
+    pub shipped_sent: Option<ShippedMessageForm>,
 }
 
 impl PublicationScreen {
@@ -813,6 +814,7 @@ async fn render_publication(
     place: PublicationPlace,
     said: PublicationSaid,
     sent: Option<PublicationForm>,
+    shipped_sent: Option<ShippedMessageForm>,
     status: StatusCode,
 ) -> HtmlResult {
     let t: ChannelsMsg = req.t();
@@ -830,7 +832,15 @@ async fn render_publication(
         said => said,
     };
     let pending = said == PublicationSaid::Pending;
-    let screen = PublicationScreen { id: id.to_owned(), detail, place, manage: viewer.actor.can(CHANNELS_MANAGE), said, sent };
+    let screen = PublicationScreen {
+        id: id.to_owned(),
+        detail,
+        place,
+        manage: viewer.actor.can(CHANNELS_MANAGE),
+        said,
+        sent,
+        shipped_sent,
+    };
     let head = html! {
         <meta name="robots" content="noindex">
         {pending.then_some(ReadAgain { after: Duration::from_secs(2) })}
@@ -852,7 +862,7 @@ pub(crate) async fn publication(
     headers: HeaderMap,
     Params(route): Params<url::channels::ChannelPublication<'_>>,
 ) -> HtmlResult {
-    render_publication(&req, &viewer, &config, &headers, &route.id, route.place, PublicationSaid::Nothing, None, StatusCode::OK)
+    render_publication(&req, &viewer, &config, &headers, &route.id, route.place, PublicationSaid::Nothing, None, None, StatusCode::OK)
         .await
 }
 
@@ -875,7 +885,7 @@ pub(crate) async fn publication_write(
     let place = route.place.here();
     let sent = (form.intent == "replace-settings").then(|| form.clone());
     let refused = |said: PublicationSaid, status: StatusCode| {
-        render_publication(&req, &viewer, &config, &headers, id, place.clone(), said, sent.clone(), status)
+        render_publication(&req, &viewer, &config, &headers, id, place.clone(), said, sent.clone(), None, status)
     };
     let Ok(expected) = form.expected_stream_version.trim().parse::<u64>() else {
         return refused(PublicationSaid::Refused(t.publication_action_failed().to_owned()), StatusCode::UNPROCESSABLE_ENTITY)
@@ -945,6 +955,7 @@ pub(crate) async fn shipped_message_write(
         .trim()
         .parse::<u64>()
         .map_err(|_| corten::Error::status(StatusCode::UNPROCESSABLE_ENTITY))?;
+    let sent = form.clone();
     let reset = form.reset.as_deref() == Some("default");
     let settings = crate::api::ShippedMessageSettings {
         enabled: reset || form.shipped_message_enabled.is_some(),
@@ -962,6 +973,21 @@ pub(crate) async fn shipped_message_write(
             PublicationPlace::default().waiting(answer.stream_version.unwrap_or(expected)),
         )),
         Ok(_) => Err(corten::Error::status(StatusCode::UNPROCESSABLE_ENTITY)),
-        Err(error) => Err(crate::app::api_refused(error)),
+        Err(error) => {
+            let words = error.refusal().unwrap_or("Message could not be updated.").to_owned();
+            render_publication(
+                &req,
+                &viewer,
+                &config,
+                &headers,
+                &route.id,
+                PublicationPlace::default(),
+                PublicationSaid::Refused(words),
+                None,
+                Some(sent),
+                StatusCode::UNPROCESSABLE_ENTITY,
+            )
+            .await
+        }
     }
 }

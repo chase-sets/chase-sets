@@ -10552,12 +10552,18 @@ pub struct ChannelPublication {
     pub configuration_stream_version: u64,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ShippedMessageSettings {
     pub enabled: bool,
     pub template: String,
     pub is_default: bool,
+}
+
+impl Default for ShippedMessageSettings {
+    fn default() -> Self {
+        Self { enabled: true, template: default_shipped_message_template().to_owned(), is_default: true }
+    }
 }
 
 pub fn default_shipped_message_template() -> &'static str {

@@ -279,7 +279,7 @@ export function assertChannelShippedMessageSettingsPayload(value: unknown): void
   const data = record(value);
   closed(data, ["enabled", "template"]);
   if (typeof data.enabled !== "boolean" || typeof data.template !== "string") invalid();
-  validateShippedMessageTemplate(data.template, data.enabled);
+  validateShippedMessageTemplate(data.template);
 }
 
 export function assertChannelMappingCandidatesPayload(value: unknown): void {

@@ -25361,8 +25361,9 @@ fn channel_publication_api(method: &Method, uri: &Uri, body: &str) -> Option<Res
         }
         ("PUT", "settings") => applied(),
         ("PUT", "shipped-message") => {
-            if sent["shippedMessage"]["enabled"].as_bool().unwrap_or(false)
-                && sent["shippedMessage"]["template"].as_str().unwrap_or("").is_empty()
+            if sent["shippedMessage"]["template"].as_str().unwrap_or("").contains('<')
+                || (sent["shippedMessage"]["enabled"].as_bool().unwrap_or(false)
+                    && sent["shippedMessage"]["template"].as_str().unwrap_or("").is_empty())
             {
                 refusal(StatusCode::BAD_REQUEST, "invalid_input", "invalid_input")
             } else {
@@ -25579,6 +25580,7 @@ async fn shipped_message_settings_have_defaults_and_support_disable_edit_and_res
     let (_, _, html) = pilot.send(get(PUBLICATION, Some("channeler"))).await;
     assert!(text(&html).contains("Message buyers when an order ships"), "{html}");
     assert!(text(&html).contains("Your order has shipped. Track it here:"), "{html}");
+    assert!(text(&html).contains("Use {trackingLink} for the buyer's tracking link."), "{html}");
     assert!(html.contains(r#"name="shippedMessageTemplate""#), "{html}");
 
     let form = shipped_message_form(&[]);
@@ -25599,6 +25601,11 @@ async fn shipped_message_settings_have_defaults_and_support_disable_edit_and_res
     assert_eq!(status, StatusCode::SEE_OTHER);
     let (_, sent) = publication_writes(&pilot).pop().unwrap();
     assert_eq!(sent["shippedMessage"]["template"], "Track it: {trackingLink}");
+
+    let invalid = shipped_message_form(&[("shippedMessageTemplate", "<b>{trackingLink}</b>")]);
+    let (status, _, html) = pilot.send(post(SHIPPED_MESSAGE, "channeler", &invalid, false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(text(&html).contains("invalid_input"), "{html}");
 
     let reset = shipped_message_form(&[("reset", "default"), ("shippedMessageTemplate", "bad")]);
     let (status, _, _) = pilot.send(post(SHIPPED_MESSAGE, "channeler", &reset, false)).await;

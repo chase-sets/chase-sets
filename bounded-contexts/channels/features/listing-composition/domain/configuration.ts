@@ -98,7 +98,7 @@ export function decideReplaceChannelShippedMessageSettings(
   connectionId: string,
   shippedMessage: ChannelShippedMessageSettings,
 ): ConfigurationDecision {
-  validateShippedMessageTemplate(shippedMessage.template, shippedMessage.enabled);
+  validateShippedMessageTemplate(shippedMessage.template);
   if (state.shippedMessage && canonicalJson(state.shippedMessage) === canonicalJson(shippedMessage))
     return { kind: "unchanged" };
   return {

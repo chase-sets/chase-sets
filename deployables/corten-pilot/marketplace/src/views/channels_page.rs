@@ -961,25 +961,35 @@ pub fn ChannelPublicationPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Publicat
 fn ShippedMessageForm<'a>(t: ChannelsMsg, screen: &'a PublicationScreen, detail: &'a ChannelPublication) -> impl Render {
     let f = crate::channels::ShippedMessageForm::FIELDS;
     let here = url::channels::ChannelShippedMessage { id: &screen.id };
-    let sample = detail.shipped_message.template.replace("{trackingLink}", "https://track.easypost.com/track/v1/example");
+    let shown = screen.shipped_sent.as_ref().map_or_else(
+        || detail.shipped_message.clone(),
+        |sent| crate::api::ShippedMessageSettings {
+            enabled: sent.shipped_message_enabled.is_some(),
+            template: sent.shipped_message_template.clone(),
+            is_default: false,
+        },
+    );
+    let sample = shown.template.replace("{trackingLink}", "https://track.easypost.com/track/v1/example");
     html! {
         <section class={Section} aria-labelledby="shipped-message-settings">
             <h2 id="shipped-message-settings" class={PartTitle}>{t.publication_settings_shipped_message_title()}</h2>
+            if detail.shipped_message.is_default { <p class={Muted}>{t.publication_settings_shipped_message_default()}</p> }
+            <p class={Strong}>{t.publication_settings_shipped_message_preview_label()}</p>
             <p class={Muted}>{sample}</p>
             <form class={(Card, Form)} method="post" action={&here}>
                 <input type="hidden" name={f.expected_stream_version} value={detail.configuration_stream_version.to_string()}>
                 <fieldset class={Choices} disabled={screen.disabled()}>
                     <label class={Row}>
-                        <input type="checkbox" name={f.shipped_message_enabled} value="on" checked={detail.shipped_message.enabled}>
+                        <input type="checkbox" name={f.shipped_message_enabled} value="on" checked={shown.enabled}>
                         {t.publication_settings_shipped_message_toggle()}
                     </label>
                     <details>
                         <summary>{t.publication_settings_shipped_message_edit()}</summary>
-                        <textarea class={(Control, Area)} name={f.shipped_message_template} rows="3" maxlength="512">{&detail.shipped_message.template}</textarea>
-                        <p class={Muted}>{t.publication_settings_shipped_message_preview("https://track.easypost.com/track/v1/example")}</p>
+                        <textarea class={(Control, Area)} name={f.shipped_message_template} rows="3" maxlength="400">{&shown.template}</textarea>
+                        <p class={Muted}>{t.publication_settings_shipped_message_preview("{trackingLink}")}</p>
                     </details>
                     <button type="submit" name={f.reset} value="default" class={(Button, Secondary)}>{t.publication_settings_shipped_message_reset()}</button>
-                    <button type="submit" class={Button}>{t.publication_settings_save()}</button>
+                    <button type="submit" class={Button}>{t.publication_settings_shipped_message_save()}</button>
                 </fieldset>
             </form>
         </section>
