@@ -441,7 +441,7 @@ it.skipIf(!config)(
         await opened("case_c", { authenticityPlan: { tier: "express" } });
         await step("received", "case_x", { receivedAt: "2026-12-02T00:00:00.000Z" });
         await step("received", "case_a", { receivedAt: "2026-12-09T00:00:00.000Z" }, stream("case_c"));
-        await opened("case_c", { orderId: "ord_case_c2", orderSnapshot: null, sellerAccountId: 42 });
+        await opened("case_c", { orderId: "ord_case_c_reopened", orderSnapshot: null, sellerAccountId: 42 });
         await opened("case_z", {}, "authenticitys.case-case_z");
         await appendTo(stream("case_a"), "authenticity.case.viewed", { caseId: "case_a" });
         note("a", await probe());
@@ -450,7 +450,7 @@ it.skipIf(!config)(
         expect(await summary()).toEqual([
           ["case_a", "ord_case_a", "forwarded", "6"],
           ["case_b", "ord_case_b", "returned", "2"],
-          ["case_c", "ord_case_c2", "awaiting-inbound", "3"],
+          ["case_c", "ord_case_c_reopened", "awaiting-inbound", "3"],
         ]);
         const a = await rows(native);
         expect(a[0]).toMatchObject({
