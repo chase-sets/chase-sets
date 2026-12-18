@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/inventory/features/hold-collisions/read-model/hold-collision-runner",
+  "holds": "The hold collision runner holds Inventory's upsert and truncating reset and reads the shared Fact.",
+  "manifest": "a9bd21fef9c043567865b975f88e4f4abe67ec05694ed15088a0a83f4450a7a7",
+  "consumers": {
+    "examples/hold_collision_runner_parity.rs": "ad1060c80c0196d9cc47bc90361ef161fbab6098e138f8da85e8041e2491f132",
+    "src/lib.rs": "f47ce13b652c2877a35d1a0094fa79c7a9e9d5544c81648cf435a4f4cc456e91",
+    "src/postgres.rs": "9e0797ed84e055d5117f4759b04ddb374607bcaf172710afcc2ddf0590544462",
+    "src/tests.rs": "6eb5ffb8276bd75ba27ce5cf8bff8910eeb2d802acfdb1fff8881088c6039b6f"
+  }
+}

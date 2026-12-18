@@ -1,0 +1,14 @@
+{
+  "dir": "bounded-contexts/inventory/features/inventory-items/integrations/catalog/catalog-item-runner",
+  "holds": "The catalog mirror runner holds Inventory's Catalog mirror writes, reads the mirror back to rebuild product schemas, locks channel SKU fences to reopen links on changed card evidence, and reads the shared Fact.",
+  "manifest": "76f9e39775704505899b8070a9a21a4507a762034c0d8eea385a57e7457671f9",
+  "consumers": {
+    "examples/catalog_item_runner_parity.rs": "03b40d57b8f16e6e2dfe62b4fe16e865ec45c465b8266ae490bb5401aa68e86c",
+    "src/lib.rs": "9f8c197d81074cdb883361a766c6ffc60951804dcd616f63988e37b21234c5a7",
+    "src/postgres.rs": "4f6093a3bc26eef959c083abb69ed12c57cc415c5a4abd7ebd7ea88e56b09e5b",
+    "src/schema.rs": "c98c25f2910034357eb3965379f1025e685e4a9d0d3f3161fe79efdd6c0d7f5d",
+    "src/sql.rs": "81d3d1fef89cdf9ecd18545e72d52191eabb96f3eebe75362b88274359d1ebad",
+    "src/tests.rs": "5da08907ac5d9c1555fcac0d0c62c394a6375ca15b33a7b7fe26755bb047011e",
+    "src/text.rs": "ccd43ab0d569264d7b992c7a4f00469f5188b26dac163da9596c85b278bd7b53"
+  }
+}

@@ -207,28 +207,39 @@ fn result(t: RepricingMsg, trace: &RepricingTrace) -> String {
 /// The stratum a sample anchored to, in words that never name a competitor
 /// (`resolveRepricingAnchorWording`).
 fn anchor(t: RepricingMsg, trace: &RepricingTrace) -> String {
-    let Some(anchor) = &trace.anchor else {
+    if trace.anchor.is_none() {
         return t.editor_mode_none().to_owned();
+    }
+    let wording = trace.anchor.as_ref().map_or_else(
+        || t.editor_mode_none().to_owned(),
+        |anchor| {
+            let key = match anchor.stratum.as_str() {
+                "hard-ask" if anchor.source == "comp-percentile" => "activity.stratum.manual_listing_percentile",
+                "hard-ask" => "activity.stratum.lowest_manual_listing",
+                "any-ask" if trace.flags.iter().any(|f| f == "band-binding") => "activity.stratum.lowest_any_listing_band_floor",
+                "any-ask" => "activity.stratum.lowest_any_listing",
+                "market-estimate"
+                    if trace
+                        .exhausted_anchors
+                        .iter()
+                        .any(|a| matches!(a.source.as_str(), "lowest-competing-ask" | "comp-percentile")) =>
+                {
+                    "activity.stratum.market_estimate_no_manual_listings"
+                }
+                "market-estimate" => "activity.stratum.market_estimate",
+                "last-sold" => "activity.stratum.last_sold",
+                "curve-objective" => "activity.anchor.goal_solved",
+                _ => return t.editor_mode_none().to_owned(),
+            };
+            keyed(t, key)
+        },
+    );
+    let source = match trace.market_source.as_deref() {
+        Some("seller-tcgplayer") => keyed(t, "activity.market_source.seller_tcgplayer"),
+        Some("chase-sets-baseline") => keyed(t, "activity.market_source.chase_sets"),
+        _ => String::new(),
     };
-    let key = match anchor.stratum.as_str() {
-        "hard-ask" if anchor.source == "comp-percentile" => "activity.stratum.manual_listing_percentile",
-        "hard-ask" => "activity.stratum.lowest_manual_listing",
-        "any-ask" if trace.flags.iter().any(|f| f == "band-binding") => "activity.stratum.lowest_any_listing_band_floor",
-        "any-ask" => "activity.stratum.lowest_any_listing",
-        "market-estimate"
-            if trace
-                .exhausted_anchors
-                .iter()
-                .any(|a| matches!(a.source.as_str(), "lowest-competing-ask" | "comp-percentile")) =>
-        {
-            "activity.stratum.market_estimate_no_manual_listings"
-        }
-        "market-estimate" => "activity.stratum.market_estimate",
-        "last-sold" => "activity.stratum.last_sold",
-        "curve-objective" => "activity.anchor.goal_solved",
-        _ => return t.editor_mode_none().to_owned(),
-    };
-    keyed(t, key)
+    if source.is_empty() { wording } else { format!("{source} · {wording}") }
 }
 
 /// The price limits a sample met, in words, joined.

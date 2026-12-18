@@ -629,6 +629,10 @@ export async function collectDbDurationJobs(options) {
     const jobIds = new Set();
     const readInventory = (run) => collectPages(request, `actions/runs/${run.id}/jobs?filter=all`, "jobs");
     const acceptInventory = (run, inventory, completionBound = Infinity) => {
+      if (run.status && run.status !== "completed") {
+        excluded.push({ runId: run.id, reason: "run-incomplete-db-job-inventory" });
+        return;
+      }
       const candidates = inventory.filter(isDbJob);
       if (!candidates.length) throw new Error(`Missing or duplicate DB job: ${run.id}`);
       for (const job of candidates) {
