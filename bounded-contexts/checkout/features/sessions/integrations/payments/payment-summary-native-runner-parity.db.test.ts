@@ -440,7 +440,9 @@ it.skipIf(!config)(
         // `??` takes the false capturedAt over the later cancelledAt, so nothing is written.
         expect(rows.get("pay_d")).toMatchObject({ status: "pending-confirmation", last_stream_version: 1 });
         expect(rows.get("pay_e")).toMatchObject({ amount: "21.00", status: "pending-confirmation" });
-        expect(rows.get("pay_x")).toMatchObject({ status: "captured" });
+        // Read on both sides, but its stream version 1 is not past the creation's.
+        expect(rows.get("pay_x")).toMatchObject({ status: "pending-confirmation" });
+        expect((await ledger(native)).map((l) => l.stream_id)).toContain("ordering.order-ord_1");
         expect(rows.has("pay_none")).toBe(false);
         console.info("a: create, each status, refunds, ?? order, falsy times, absent target, re-creation and filters");
 
