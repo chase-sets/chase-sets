@@ -81,10 +81,10 @@
   max-width: 8.5in;
   aspect-ratio: 8.5 / 11;
   padding: 0.5in;
-  border: 1px solid var(--color-print-border);
-  background: var(--color-print-paper);
-  color: var(--color-print-ink);
-  box-shadow: var(--shadow-print);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text);
+  box-shadow: var(--shadow-lg);
 }
 .sheets[data-format="thermal-4x6"] .sheet {
   aspect-ratio: 4 / 6;
@@ -98,7 +98,7 @@
   gap: 0.5rem;
   align-items: start;
   padding-bottom: 0.75rem;
-  border-bottom: 1px solid var(--color-print-border);
+  border-bottom: 1px solid var(--color-border);
 }
 .sheet-title {
   margin: 0;
@@ -136,7 +136,7 @@
 .items th,
 .items td {
   padding: 0.35rem 0.25rem;
-  border-bottom: 1px solid var(--color-print-rule);
+  border-bottom: 1px solid var(--color-border);
   text-align: left;
   vertical-align: top;
   overflow-wrap: anywhere;
@@ -152,7 +152,7 @@
 }
 .footer {
   margin: 0;
-  color: var(--color-print-muted);
+  color: var(--color-text-secondary);
   font-size: 0.875rem;
   overflow-wrap: anywhere;
 }
@@ -214,7 +214,7 @@
   }
   .items tr {
     padding: 0.5rem 0;
-    border-bottom: 1px solid var(--color-print-rule);
+    border-bottom: 1px solid var(--color-border);
   }
   .items td {
     padding: 0.15rem 0;
