@@ -16,6 +16,7 @@ describe("extension-popup-less-contract", () => {
     });
     expect(manifest.host_permissions).toEqual(["https://platform.example/*", "https://store.tcgplayer.com/*"]);
     expect(manifest.optional_host_permissions).toEqual([
+      "https://messages-api.tcgplayer.com/*",
       "https://mp-search-api.tcgplayer.com/*",
       "https://mpapi.tcgplayer.com/*",
       "https://order-management-api.tcgplayer.com/*",
@@ -41,7 +42,7 @@ describe("extension-popup-less-contract", () => {
     const original = vi.fn(async () => {});
     await fixture.chrome.storage.session.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" });
     // Orders, card details and market prices share one grant, so the seller answers a single browser prompt.
-    const orders = optionalHosts(connectorHostRegistry, ["order-history", "sku-resolution", "market-evidence"], 4);
+    const orders = optionalHosts(connectorHostRegistry, ["order-history", "sku-resolution", "market-evidence"], 5);
     const action = chromeAction(orders);
     action.onClicked(original);
     const status = {
@@ -78,7 +79,7 @@ describe("extension-popup-less-contract", () => {
       origins: expect.arrayContaining(manifest.optional_host_permissions!),
     });
     expect(permissions.request.mock.calls[0]).toEqual([{ origins: expect.any(Array) }]);
-    expect((permissions.request.mock.calls[0] as unknown as [{ origins: string[] }])[0].origins).toHaveLength(4);
+    expect((permissions.request.mock.calls[0] as unknown as [{ origins: string[] }])[0].origins).toHaveLength(5);
     expect(original).not.toHaveBeenCalled();
     permissions.request.mockResolvedValue(false);
     await action.setTitle({ ...status, needsHistoryAccess: true });

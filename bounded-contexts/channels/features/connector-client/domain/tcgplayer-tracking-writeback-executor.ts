@@ -16,12 +16,16 @@ import type { TrackingWriteBackPayload } from "../../outbound-sync/domain/tracki
 export type TrackingWriteBackExecution = Readonly<{
   detail(read: () => Request): Promise<Response>;
   write(request: () => Request): Promise<Response>;
+  seller?(read: () => Request): Promise<Response>;
+  message?(request: () => Request): Promise<Response>;
 }>;
 
 type Attempt = Extract<OperationUnit["members"][number], { operationKind: typeof trackingWriteBackOperationKind }>;
 type Ports = Readonly<{
   clock: Readonly<{ now(): number }>;
   providerOrigin: string;
+  sellerOrigin?: string;
+  messageOrigin?: string;
 }>;
 
 const dispatchDeadlineMs = 120_000;
@@ -79,8 +83,18 @@ function trackingUrl(origin: string, orderReference: string) {
   return `${origin}/orders/${encodeURIComponent(orderReference)}/tracking?api-version=2.0`;
 }
 
+function sellerUrl(origin: string) {
+  return `${origin}/account/auth-detail?api-version=1.0`;
+}
+
+function messageUrl(origin: string) {
+  return `${origin}/messages/threads?api-version=1.0`;
+}
+
 export function createTcgplayerTrackingWriteBackExecutor(ports: Ports): ConnectorExecutor {
   const origin = ports.providerOrigin;
+  const sellerOrigin = ports.sellerOrigin;
+  const messageOrigin = ports.messageOrigin;
   const member = (unit: OperationUnit): Attempt => {
     const [attempt] = unit.members;
     if (unit.members.length !== 1 || attempt?.operationKind !== trackingWriteBackOperationKind) refuse();
@@ -111,6 +125,88 @@ export function createTcgplayerTrackingWriteBackExecutor(ports: Ports): Connecto
       return { kind: "unavailable" as const, reason: "detail-unavailable" as const };
     }
     return { kind: "detail" as const, matches: detailMatches(body, payload) };
+  };
+
+  const readSellerKey = async (execution: TrackingWriteBackExecution, signal: AbortSignal) => {
+    if (!sellerOrigin) return null;
+    if (!execution.seller) return null;
+    const response = await execution.seller(
+      () =>
+        new Request(sellerUrl(sellerOrigin), {
+          method: "GET",
+          credentials: "include",
+          redirect: "error",
+          cache: "no-store",
+          signal,
+        }),
+    );
+    if (response.status !== 200) return null;
+    let body: unknown;
+    try {
+      body = await response.json();
+    } catch {
+      return null;
+    }
+    if (!isRecord(body) || !isRecord(body.seller) || typeof body.seller.sellerKey !== "string") return null;
+    const value = body.seller.sellerKey.trim();
+    return value.length > 0 && value.length <= 512 ? value : null;
+  };
+
+  const reportApplied = async (
+    attempt: Attempt,
+    digest: string,
+    execution: TrackingWriteBackExecution,
+    signal: AbortSignal,
+  ): Promise<ExecutorResult> => {
+    const payload = attempt.payload;
+    if (!payload.shippedMessage) {
+      return outcome(attempt, digest, {
+        kind: "applied",
+        message: payload.publicUrl ? "disabled" : "tracking-url-unavailable",
+      });
+    }
+    if (!messageOrigin || !execution.message)
+      return outcome(attempt, digest, { kind: "applied", message: "message-not-sent" });
+    let sellerKey: string | null;
+    try {
+      sellerKey = await readSellerKey(execution, signal);
+    } catch {
+      return outcome(attempt, digest, { kind: "applied", message: "message-not-sent" });
+    }
+    if (!sellerKey) return outcome(attempt, digest, { kind: "applied", message: "message-not-sent" });
+    let sent = false;
+    try {
+      sent = true;
+      const response = await execution.message(
+        () =>
+          new Request(messageUrl(messageOrigin), {
+            method: "POST",
+            credentials: "include",
+            redirect: "error",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              sellerKey,
+              subjectId: 2,
+              messageBody: payload.shippedMessage,
+              associationType: "SellerOrder",
+              associationValue: payload.externalOrderReference,
+            }),
+            signal,
+          }),
+      );
+      return outcome(attempt, digest, {
+        kind: "applied",
+        message: response.status >= 200 && response.status < 300 ? "sent" : "message-unconfirmed",
+      });
+    } catch (error) {
+      return outcome(attempt, digest, {
+        kind: "applied",
+        message:
+          sent && !signal.aborted && !(error instanceof Error && error.message === "stale-fence")
+            ? "message-unconfirmed"
+            : "message-not-sent",
+      });
+    }
   };
 
   return {
@@ -152,8 +248,7 @@ export function createTcgplayerTrackingWriteBackExecutor(ports: Ports): Connecto
       } catch {
         return outcome(attempt, digest, { kind: "not-attempted", reason: "detail-unavailable" });
       }
-      if (before.kind === "detail" && before.matches)
-        return outcome(attempt, digest, { kind: "applied", message: "tracking-url-unavailable" });
+      if (before.kind === "detail" && before.matches) return reportApplied(attempt, digest, execution, signal);
       if (before.kind !== "detail") return outcome(attempt, digest, { kind: "not-attempted", reason: before.reason });
 
       let response: Response;
@@ -179,7 +274,7 @@ export function createTcgplayerTrackingWriteBackExecutor(ports: Ports): Connecto
         try {
           const after = await readDetail(execution, signal, payload);
           return after.kind === "detail" && after.matches
-            ? outcome(attempt, digest, { kind: "applied", message: "tracking-url-unavailable" })
+            ? reportApplied(attempt, digest, execution, signal)
             : outcome(attempt, digest, { kind: "outcome-unknown", reason: "unprovable-response" });
         } catch {
           return outcome(attempt, digest, { kind: "outcome-unknown", reason: "unprovable-response" });
@@ -191,8 +286,7 @@ export function createTcgplayerTrackingWriteBackExecutor(ports: Ports): Connecto
       if (response.status === 400) {
         try {
           const after = await readDetail(execution, signal, payload);
-          if (after.kind === "detail" && after.matches)
-            return outcome(attempt, digest, { kind: "applied", message: "tracking-url-unavailable" });
+          if (after.kind === "detail" && after.matches) return reportApplied(attempt, digest, execution, signal);
           if (after.kind === "detail")
             return outcome(attempt, digest, { kind: "rejected", reason: "provider-rejected" });
         } catch {

@@ -861,7 +861,29 @@ export function createConnectorOperationCoordinator(transport: Ports) {
             if (!(await fence())) throw new OperationProtocolError("stale-fence");
           },
         );
-      return { detail: run, write: run };
+      const seller = (request: () => Request) =>
+        budget.run(
+          input.connectionId,
+          "orders",
+          "session",
+          signal,
+          (send) => send(request()),
+          async () => {
+            if (!(await fence())) throw new OperationProtocolError("stale-fence");
+          },
+        );
+      const message = (request: () => Request) =>
+        budget.run(
+          input.connectionId,
+          "orders",
+          "message",
+          signal,
+          (send) => send(request()),
+          async () => {
+            if (!(await fence())) throw new OperationProtocolError("stale-fence");
+          },
+        );
+      return { detail: run, write: run, seller, message };
     };
     const executor = executors.get(reservation.executorKey);
     if (

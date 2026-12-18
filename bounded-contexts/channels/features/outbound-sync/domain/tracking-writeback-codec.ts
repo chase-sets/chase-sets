@@ -46,7 +46,10 @@ export type ClaimedTrackingWriteBackOutcome = Readonly<{
   recordId: string;
   payloadDigest: string;
   outcome:
-    | Readonly<{ kind: "applied"; message: "disabled" | "tracking-url-unavailable" | "sent" }>
+    | Readonly<{
+        kind: "applied";
+        message: "disabled" | "tracking-url-unavailable" | "sent" | "message-unconfirmed" | "message-not-sent";
+      }>
     | Readonly<{ kind: "rejected"; reason: "tracking-url-unavailable" | "provider-rejected" | "invalid-tracking" }>
     | Readonly<{ kind: "not-attempted"; reason: "session-unavailable" | "detail-unavailable" | "not-ready" }>
     | Readonly<{ kind: "outcome-unknown"; reason: "interrupted" | "unprovable-response" | "lease-expired" }>;
@@ -173,7 +176,9 @@ function assertClaimedOutcome(value: unknown, operationKind: string): void {
   if (detail.kind === "applied") {
     if (
       Object.keys(detail).length !== 2 ||
-      !["disabled", "tracking-url-unavailable", "sent"].includes(String(detail.message))
+      !["disabled", "tracking-url-unavailable", "sent", "message-unconfirmed", "message-not-sent"].includes(
+        String(detail.message),
+      )
     )
       invalid();
   } else if (detail.kind === "rejected") {

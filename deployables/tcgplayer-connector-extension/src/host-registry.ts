@@ -9,6 +9,10 @@ export const connectorHostRegistry: Parameters<typeof buildConnectorManifest>[0]
     [
       { origin: "https://sp-api.tcgplayer.com", endpoint: "seller" },
       { origin: "https://order-management-api.tcgplayer.com", endpoint: "orders" },
+      {
+        origin: "https://messages-api.tcgplayer.com",
+        endpoint: "messages",
+      },
     ] as const
   ).map(({ origin, endpoint }) => ({
     origin,

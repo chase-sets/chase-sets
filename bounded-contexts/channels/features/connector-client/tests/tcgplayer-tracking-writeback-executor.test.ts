@@ -63,12 +63,28 @@ const detail = (rows: readonly object[]) =>
   });
 const empty = () => detail([]);
 const matching = () => detail([{ carrier: "USPS", trackingNumber: payload.trackingIdentifier, status: "Verifying" }]);
+const seller = () => Response.json({ seller: { sellerKey: "seller_synthetic" } });
 
-async function run(current: OperationUnit, responses: { before: Response; write?: Response; after?: Response }) {
+async function run(
+  current: OperationUnit,
+  responses: {
+    before: Response;
+    write?: Response;
+    after?: Response;
+    seller?: Response;
+    message?: Response;
+    messageThrows?: boolean;
+  },
+  options: { messageOrigin?: string } = {},
+) {
   let details = 0;
   let writes = 0;
   const executor = createTcgplayerTrackingWriteBackExecutor({
     providerOrigin: "https://order-management-api.tcgplayer.com",
+    sellerOrigin: "https://sp-api.tcgplayer.com",
+    messageOrigin: Object.hasOwn(options, "messageOrigin")
+      ? options.messageOrigin
+      : "https://messages-api.tcgplayer.com",
     clock: { now: () => Date.now() },
   });
   const result = await executor.dispatchOnce(current, AbortSignal.timeout(5_000), undefined, undefined, undefined, {
@@ -80,6 +96,11 @@ async function run(current: OperationUnit, responses: { before: Response; write?
       writes++;
       if (!responses.write) throw new Error("lost-response");
       return responses.write;
+    },
+    seller: async () => responses.seller ?? seller(),
+    message: async () => {
+      if (responses.messageThrows) throw new Error("lost-message-response");
+      return responses.message ?? new Response(null, { status: 200 });
     },
   });
   return { result, details, writes, executor };
@@ -101,6 +122,51 @@ describe("tcgplayer tracking write-back executor", () => {
     expect(value.writes).toBe(1);
     expect(value.details).toBe(2);
     expect(value.result.outcomes[0]?.outcome.kind).toBe("applied");
+  });
+
+  it("sends the rendered message once after an already-applied tracking read", async () => {
+    const url = "https://track.easypost.com/track/v1/trk_1";
+    const value = await run(await unit({ publicUrl: url, shippedMessage: `Track: ${url}` }), {
+      before: matching(),
+    });
+    expect(value.result.outcomes[0]?.outcome).toEqual({ kind: "applied", message: "sent" });
+  });
+
+  it("reports disabled and unavailable messages without posting", async () => {
+    const disabled = await run(await unit({ publicUrl: "https://track.easypost.com/track/v1/trk_1" }), {
+      before: matching(),
+    });
+    expect(disabled.result.outcomes[0]?.outcome).toEqual({ kind: "applied", message: "disabled" });
+    const unavailable = await run(await unit({ shippedMessage: null }), {
+      before: matching(),
+    });
+    expect(unavailable.result.outcomes[0]?.outcome).toEqual({ kind: "applied", message: "tracking-url-unavailable" });
+  });
+
+  it("does not send a message when the messages host is undeclared", async () => {
+    const value = await run(
+      await unit({
+        publicUrl: "https://track.easypost.com/track/v1/trk_1",
+        shippedMessage: "Track: https://track.easypost.com/track/v1/trk_1",
+      }),
+      { before: matching() },
+      { messageOrigin: undefined },
+    );
+    expect(value.result.outcomes[0]?.outcome).toEqual({ kind: "applied", message: "message-not-sent" });
+  });
+
+  it("keeps tracking applied when the message response is non-2xx or lost", async () => {
+    const url = "https://track.easypost.com/track/v1/trk_1";
+    const failed = await run(await unit({ publicUrl: url, shippedMessage: `Track: ${url}` }), {
+      before: matching(),
+      message: new Response(null, { status: 503 }),
+    });
+    expect(failed.result.outcomes[0]?.outcome).toEqual({ kind: "applied", message: "message-unconfirmed" });
+    const lost = await run(await unit({ publicUrl: url, shippedMessage: `Track: ${url}` }), {
+      before: matching(),
+      messageThrows: true,
+    });
+    expect(lost.result.outcomes[0]?.outcome).toEqual({ kind: "applied", message: "message-unconfirmed" });
   });
 
   it("proves a provider rejection only after a 400 and a fresh mismatch", async () => {
