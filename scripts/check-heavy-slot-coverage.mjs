@@ -19,6 +19,7 @@ const reviewedCheapNodeEntrypoints = new Set([
   "scripts/check-design-system-color-utilities.mjs",
   "scripts/check-corten-paint-drift.mjs",
   "scripts/check-design-system-export-coverage.mjs",
+  "scripts/check-route-visual-contract.mjs",
   "scripts/check-docs-index.mjs",
   "scripts/check-docs-path-claims.mjs",
   "scripts/check-env-examples.mjs",
