@@ -267,7 +267,10 @@ fn a_withdrawal_writes_each_group() {
     );
     // The consent withdrawal needs only the consent id.
     assert!(matches!(
-        plan(Group::Consent, &fact(WITHDRAWN, json!({"consentId": "con_1"}))),
+        plan(
+            Group::Consent,
+            &fact(WITHDRAWN, json!({"consentId": "con_1"}))
+        ),
         Ok(Some(_))
     ));
 }
@@ -294,7 +297,10 @@ fn normalization_follows_the_incumbent() {
     // A given subject type wins over the ids present.
     let mut data = recorded();
     data["subjectType"] = json!("account");
-    assert_eq!(planned(Group::CurrentState, RECORDED, data).values[1], s("acc_1"));
+    assert_eq!(
+        planned(Group::CurrentState, RECORDED, data).values[1],
+        s("acc_1")
+    );
     // Without a recorded time the fact's occurred time, then the legacy time.
     let mut row = fact(RECORDED, json!({"consentId": "con_1", "userId": "usr_1"}));
     row.recorded_at = "  ".into();
@@ -311,17 +317,29 @@ fn normalization_follows_the_incumbent() {
 fn missing_identities_poison_in_the_incumbent_order() {
     for group in [Group::Consent, Group::CurrentState] {
         assert_eq!(
-            plan(group, &fact(RECORDED, json!({"consentId": " ", "subjectType": 1}))),
+            plan(
+                group,
+                &fact(RECORDED, json!({"consentId": " ", "subjectType": 1}))
+            ),
             Err(Stop::Poison("consentId"))
         );
         assert_eq!(
-            plan(group, &fact(RECORDED, json!({"consentId": "con_1", "subjectType": "users"}))),
+            plan(
+                group,
+                &fact(
+                    RECORDED,
+                    json!({"consentId": "con_1", "subjectType": "users"})
+                )
+            ),
             Err(Stop::Poison("subjectType"))
         );
         assert_eq!(
             plan(
                 group,
-                &fact(RECORDED, json!({"consentId": "con_1", "subjectType": "account", "userId": "usr_1"}))
+                &fact(
+                    RECORDED,
+                    json!({"consentId": "con_1", "subjectType": "account", "userId": "usr_1"})
+                )
             ),
             Err(Stop::Poison("subjectId"))
         );
@@ -331,7 +349,10 @@ fn missing_identities_poison_in_the_incumbent_order() {
         Err(Stop::Poison("consentId"))
     );
     assert_eq!(
-        plan(Group::CurrentState, &fact(WITHDRAWN, json!({"consentId": "con_1"}))),
+        plan(
+            Group::CurrentState,
+            &fact(WITHDRAWN, json!({"consentId": "con_1"}))
+        ),
         Err(Stop::Poison("subjectType"))
     );
 }

@@ -14,7 +14,11 @@ use chase_sets_projection_runner::{
 };
 use tokio_postgres::types::{Format, IsNull, ToSql, Type, to_sql_checked};
 
-pub async fn run_once(group: Group, endpoints: Endpoints<'_>, owner: &str) -> Result<Receipt, Error> {
+pub async fn run_once(
+    group: Group,
+    endpoints: Endpoints<'_>,
+    owner: &str,
+) -> Result<Receipt, Error> {
     match group {
         Group::Consent => postgres::run_once(Consents, endpoints, owner).await,
         Group::CurrentState => postgres::run_once(CurrentStates, endpoints, owner).await,
@@ -59,7 +63,9 @@ pub async fn retry_fenced(
 ) -> Result<Option<Retried>, Error> {
     match group {
         Group::Consent => postgres::retry_fenced(Consents, endpoints, owner, stream).await,
-        Group::CurrentState => postgres::retry_fenced(CurrentStates, endpoints, owner, stream).await,
+        Group::CurrentState => {
+            postgres::retry_fenced(CurrentStates, endpoints, owner, stream).await
+        }
     }
 }
 

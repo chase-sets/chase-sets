@@ -195,8 +195,12 @@ fn normalize(data: &Map<String, Value>) -> Result<Consent<'_>, Stop> {
         _ if account_id.is_some() => "account",
         _ => return Err(Stop::Poison("subjectType")),
     };
-    let subject_id = if subject_type == "user" { user_id } else { account_id }
-        .ok_or(Stop::Poison("subjectId"))?;
+    let subject_id = if subject_type == "user" {
+        user_id
+    } else {
+        account_id
+    }
+    .ok_or(Stop::Poison("subjectId"))?;
     Ok(Consent {
         consent_id,
         subject_type,
@@ -255,7 +259,15 @@ pub fn plan(group: Group, row: &Fact) -> Result<Option<Statement>, Stop> {
         }));
     }
     let fact = normalize(data)?;
-    let (at, updated) = times(row, data, if withdrawn { "withdrawnAt" } else { "recordedAt" });
+    let (at, updated) = times(
+        row,
+        data,
+        if withdrawn {
+            "withdrawnAt"
+        } else {
+            "recordedAt"
+        },
+    );
     let position = Some(row.position.to_string());
     Ok(Some(match (group, withdrawn) {
         (Group::Consent, _) => Statement {
