@@ -709,8 +709,30 @@ it.skipIf(!config)(
         expect(await generation(inc)).toEqual(stalledGeneration);
         console.info("e: replay with blocked streams stalls the rebuild on both");
       });
-      console.info("receipts " + JSON.stringify(receipts));
-      expect(receipts).toEqual([]);
+      expect(receipts).toEqual([
+        "empty=applied 0 0",
+        "a=applied 29 28",
+        "b-incumbent=1",
+        "b-native=applied 31 1",
+        "f-steps=reset,completed",
+        "f-incumbent=completed",
+        'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+        "f-current=current",
+        "f-after=applied 31 0",
+        "g-steps=reset,completed",
+        "g-after=applied 31 0",
+        "h-rebuild=recovery stalled",
+        "d=applied 39 8",
+        'd-blocked=[["catalog.blueprint-bp_jp",0],["catalog.dimension-dim_finish",0],["catalog.dimension-dim_none",1],["catalog.item-itm_s",0],["catalog.item-itm_t",0],["catalog.thing-itm_1",0]]',
+        "d-retry=still blocked",
+        "d-retry-none=already resolved",
+        expect.stringMatching(/^d-retry-incumbent=\{.*"state":"still-blocked","inspectedEvents":1,"appliedEvents":0,/u),
+        "c-native=page refused",
+        "c-incumbent=2",
+        "c-resume=applied 41 0",
+        "e-steps=reset,recovery database error",
+        "e-incumbent=Projection group 'collections.collections-catalog-product-projection' cannot complete rebuild with blocked streams.",
+      ]);
     } finally {
       await closeMultiContextTestPools(pools);
     }
