@@ -2035,6 +2035,61 @@ describe("managed Postgres Rust client recognition", () => {
     },
   );
 
+  const checkoutListingOptionsWriterDir =
+    "bounded-contexts/checkout/features/cart/integrations/marketplace/listing-options-runner";
+  function checkoutListingOptionsWriterFiles() {
+    const files = writerFiles();
+    for (const target of [
+      "Cargo.toml",
+      "examples/listing_options_runner_parity.rs",
+      "src/lib.rs",
+      "src/postgres.rs",
+      "src/tests.rs",
+    ]) {
+      const path = posix.join(checkoutListingOptionsWriterDir, target);
+      files[path] = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
+    }
+    return files;
+  }
+  it("binds the complete Checkout listing options writer but not a sibling consumer of its session", () => {
+    const files = checkoutListingOptionsWriterFiles();
+    const report = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(report)).toEqual([]);
+    expect(member(report, checkoutListingOptionsWriterDir + "/Cargo.toml")?.class).toBe("rust-bound-writer-manifest");
+    for (const path of ["src/postgres.rs", "examples/listing_options_runner_parity.rs"])
+      expect(member(report, checkoutListingOptionsWriterDir + "/" + path)?.class).toBe("rust-validated-seam-writer");
+    const sibling = checkoutListingOptionsWriterDir + "/examples/unbound.rs";
+    const bad = scanNativeFixture({
+      ...files,
+      [sibling]: "use chase_sets_checkout_listing_options_runner::postgres::run_group_fenced;",
+    });
+    expectUnrecognizedRust(bad, sibling);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+  });
+  it.each([
+    [
+      "src/lib.rs",
+      "WHERE checkout_marketplace_seller_options.listing_stream_version < EXCLUDED.listing_stream_version",
+      "WHERE checkout_marketplace_seller_options.listing_stream_version <= EXCLUDED.listing_stream_version",
+    ],
+    ["src/lib.rs", "Some(Value::Object(_)) => return Err(Stop::ObjectBind(name)),", "Some(Value::Object(_)) => None,"],
+    ["src/postgres.rs", "item.filter(|i| !i.is_empty())", "item"],
+    ["src/postgres.rs", "if count(handler, last).await? == 1 {", "if count(handler, last).await? <= 1 {"],
+    ["src/postgres.rs", "Stop::Poison(_) => Error::Handler,", "Stop::Poison(_) => Error::State,"],
+  ])(
+    "refuses the unchanged Checkout listing options writer manifest after changing %s: %s",
+    (target, before, after) => {
+      const files = checkoutListingOptionsWriterFiles();
+      const path = posix.join(checkoutListingOptionsWriterDir, target);
+      expect(files[path]).toContain(before);
+      files[path] = files[path].replace(before, after);
+      const bad = scanNativeFixture(files);
+      expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+      for (const path of ["Cargo.toml", "src/postgres.rs", "examples/listing_options_runner_parity.rs"])
+        expectUnrecognizedRust(bad, checkoutListingOptionsWriterDir + "/" + path);
+    },
+  );
+
   const itemPageDir = "bounded-contexts/discovery/features/item-detail/read-model/item-page-backend";
   const itemPageManifest = `${itemPageDir}/Cargo.toml`;
   const itemPageSource = `${itemPageDir}/src/postgres.rs`;
