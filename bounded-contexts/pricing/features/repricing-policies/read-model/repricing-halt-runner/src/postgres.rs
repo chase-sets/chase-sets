@@ -126,12 +126,7 @@ mod tests {
         for ty in [Type::BOOL, Type::TIMESTAMPTZ, Type::INT4] {
             assert!(TextBind::accepts(&ty));
         }
-        for ty in [
-            Type::INT8,
-            Type::JSONB,
-            Type::TEXT_ARRAY,
-            Type::TIMESTAMP,
-        ] {
+        for ty in [Type::INT8, Type::JSONB, Type::TEXT_ARRAY, Type::TIMESTAMP] {
             assert!(!TextBind::accepts(&ty));
         }
     }

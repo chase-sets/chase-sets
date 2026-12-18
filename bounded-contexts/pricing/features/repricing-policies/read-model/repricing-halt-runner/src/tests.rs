@@ -179,5 +179,8 @@ fn a_non_object_payload_stalls_and_other_types_write_nothing() {
     for kind in EVENT_TYPES {
         assert_eq!(plan(&fact(kind, json!("text"))), Err(Stop::Data), "{kind}");
     }
-    assert_eq!(plan(&fact("pricing.repricing-halt.viewed", json!("text"))), Ok(None));
+    assert_eq!(
+        plan(&fact("pricing.repricing-halt.viewed", json!("text"))),
+        Ok(None)
+    );
 }
