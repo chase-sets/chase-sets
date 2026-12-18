@@ -10546,9 +10546,28 @@ struct ChannelPublicationList {
 pub struct ChannelPublication {
     pub connection: ChannelPublicationSummary,
     pub settings: Option<PublicationSettings>,
+    pub shipped_message: ShippedMessageSettings,
     pub mapping_review: MappingReview,
     pub blocked_listings: BlockedListings,
     pub configuration_stream_version: u64,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ShippedMessageSettings {
+    pub enabled: bool,
+    pub template: String,
+    pub is_default: bool,
+}
+
+impl Default for ShippedMessageSettings {
+    fn default() -> Self {
+        Self { enabled: true, template: default_shipped_message_template().to_owned(), is_default: true }
+    }
+}
+
+pub fn default_shipped_message_template() -> &'static str {
+    "Your order has shipped. Track it here: {trackingLink}"
 }
 
 /// A connection's publication settings (`ChannelPublicationSettings`), as Channels reads and
@@ -10862,6 +10881,12 @@ pub trait ChannelCalls {
         settings: &PublicationSettings,
         expected: u64,
     ) -> Result<ChannelCommandAnswer, ApiError>;
+    async fn replace_shipped_message_settings(
+        &self,
+        id: &str,
+        settings: &ShippedMessageSettings,
+        expected: u64,
+    ) -> Result<ChannelCommandAnswer, ApiError>;
     /// Decide a mapping, made at the configuration version `expected`.
     async fn decide_channel_mapping(
         &self,
@@ -10934,6 +10959,17 @@ impl ChannelCalls for Caller<'_> {
     ) -> Result<ChannelCommandAnswer, ApiError> {
         let body = serde_json::json!({ "settings": settings, "expectedStreamVersion": expected });
         let path = format!("{CHANNEL_PUBLICATION}/{}/settings", segment(id));
+        Ok(self.write(self.request(Method::PUT, &path, CHANNELS).json(&body)).await?.0)
+    }
+
+    async fn replace_shipped_message_settings(
+        &self,
+        id: &str,
+        settings: &ShippedMessageSettings,
+        expected: u64,
+    ) -> Result<ChannelCommandAnswer, ApiError> {
+        let body = serde_json::json!({ "shippedMessage": { "enabled": settings.enabled, "template": settings.template }, "expectedStreamVersion": expected });
+        let path = format!("{CHANNEL_PUBLICATION}/{}/shipped-message", segment(id));
         Ok(self.write(self.request(Method::PUT, &path, CHANNELS).json(&body)).await?.0)
     }
 
