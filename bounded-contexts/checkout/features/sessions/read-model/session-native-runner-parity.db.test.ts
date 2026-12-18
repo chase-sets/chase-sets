@@ -48,7 +48,11 @@ const eventTypes = [
   "checkout.session.shipping-option-selected",
   "checkout.session.started",
 ];
-const roles = ["checkout_session_source_reader", "checkout_session_target_writer", "checkout_session_lease_writer"] as const;
+const roles = [
+  "checkout_session_source_reader",
+  "checkout_session_target_writer",
+  "checkout_session_lease_writer",
+] as const;
 const schemas = [
   "checkout_session_events",
   "checkout_session_native",
@@ -370,8 +374,12 @@ it.skipIf(!config)(
         return Number(fact!.globalPosition);
       }
       const stream = (sessionId: string) => "checkout.session-" + sessionId;
-      const fact = (sessionId: string, type: string, payload: Record<string, unknown> = {}, streamId = stream(sessionId)) =>
-        appendTo(streamId, "checkout.session." + type, { sessionId, ...payload } as JsonObject);
+      const fact = (
+        sessionId: string,
+        type: string,
+        payload: Record<string, unknown> = {},
+        streamId = stream(sessionId),
+      ) => appendTo(streamId, "checkout.session." + type, { sessionId, ...payload } as JsonObject);
       const started = (sessionId: string, extra: Record<string, unknown> = {}, streamId = stream(sessionId)) =>
         fact(
           sessionId,
@@ -429,19 +437,31 @@ it.skipIf(!config)(
           handoffExpiresAt: "2026-12-02T10:00:00Z",
         });
         await started("ses_b", { optimizationGoal: "FEWEST-SHIPMENTS", lines: { a: 1 }, splitGroupHandoff: "text" });
-        await fact("ses_a", "optimization-goal-selected", { optimizationGoal: "lowest-total", selectedAt: "2026-12-01T10:01:00Z" });
+        await fact("ses_a", "optimization-goal-selected", {
+          optimizationGoal: "lowest-total",
+          selectedAt: "2026-12-01T10:01:00Z",
+        });
         await fact("ses_a", "fulfillment-preview-recorded", {
           fulfillmentPreviewRevision: "r2",
           fulfillmentPreviewSnapshot: [1, "two"],
           recordedAt: "2026-12-01T10:02:00Z",
         });
-        await fact("ses_b", "fulfillment-preview-recorded", { fulfillmentPreviewRevision: 4, recordedAt: "2026-12-01T10:02:00Z" });
-        await fact("ses_b", "shipping-option-selected", { shippingOption: "express", selectedAt: "2026-12-01T10:03:00Z" });
+        await fact("ses_b", "fulfillment-preview-recorded", {
+          fulfillmentPreviewRevision: 4,
+          recordedAt: "2026-12-01T10:02:00Z",
+        });
+        await fact("ses_b", "shipping-option-selected", {
+          shippingOption: "express",
+          selectedAt: "2026-12-01T10:03:00Z",
+        });
         await fact("ses_a", "shipping-address-set", {
           shippingAddress: { shippingAddressId: "adr_1", line1: "1 Main", zip: 10001 },
           selectedAt: "2026-12-01T10:04:00Z",
         });
-        await fact("ses_b", "shipping-address-set", { shippingAddress: "adr_text", selectedAt: "2026-12-01T10:04:00Z" });
+        await fact("ses_b", "shipping-address-set", {
+          shippingAddress: "adr_text",
+          selectedAt: "2026-12-01T10:04:00Z",
+        });
         await started("ses_c");
         await fact("ses_c", "shipping-address-set", { shippingAddress: null, selectedAt: "2026-12-01T10:04:00Z" });
         await started("ses_d");
@@ -451,7 +471,10 @@ it.skipIf(!config)(
           quoteFingerprint: null,
           selectedAt: "2026-12-01T10:05:00Z",
         });
-        await fact("ses_b", "authenticity-check-opt-in-selected", { selected: false, selectedAt: "2026-12-01T10:05:00Z" });
+        await fact("ses_b", "authenticity-check-opt-in-selected", {
+          selected: false,
+          selectedAt: "2026-12-01T10:05:00Z",
+        });
         await fact("ses_a", "reservations-recorded", {
           reservations: [
             { holdId: "h1", status: "held" },
@@ -500,7 +523,10 @@ it.skipIf(!config)(
         console.info("a: every handler, defaults, restarts and filters");
 
         // Hand the leased checkpoint to the incumbent on the native target and back.
-        await fact("ses_b", "shipping-option-selected", { shippingOption: "pickup", selectedAt: "2026-12-01T11:01:00Z" });
+        await fact("ses_b", "shipping-option-selected", {
+          shippingOption: "pickup",
+          selectedAt: "2026-12-01T11:01:00Z",
+        });
         const before = await token(control);
         note("b-incumbent", String((await ts(native, control, "checkout-session-incumbent")).processed));
         expect(BigInt((await token(control))!)).toBeGreaterThan(BigInt(before!));
@@ -643,7 +669,34 @@ it.skipIf(!config)(
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each receipt is checkpoint and processed count; a refused page is a stall.
-      expect(receipts).toEqual([]);
+      expect(receipts).toEqual([
+        "empty=applied 0 0",
+        // The stream and type filters pass over two facts.
+        "a=applied 27 25",
+        "b-incumbent=1",
+        "b-native=applied 29 1",
+        "f-steps=reset,completed",
+        "f-incumbent=completed",
+        'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+        "f-current=current",
+        "f-after=applied 29 0",
+        "g-steps=reset,completed",
+        "g-after=applied 29 0",
+        "h-rebuild=recovery stalled",
+        "d=applied 39 10",
+        'd-blocked=[["checkout.session-ses_q1",1],["checkout.session-ses_q2",0],["checkout.session-ses_q3",0],["checkout.session-ses_q4",0],["checkout.session-ses_q5",0]]',
+        "d-retry=still blocked",
+        "d-retry-none=already resolved",
+        "d-retry-incumbent=still-blocked",
+        "c-native=page refused",
+        "c-incumbent=1",
+        "c-resume=applied 40 0",
+        "o-native=page refused",
+        "o-incumbent=1",
+        "o-resume=applied 41 0",
+        "e-steps=reset,recovery database error",
+        "e-incumbent=Projection group 'checkout.checkout.session-projection' cannot complete rebuild with blocked streams.",
+      ]);
     } finally {
       await closeMultiContextTestPools(pools);
     }
