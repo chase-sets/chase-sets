@@ -126,11 +126,12 @@ describe("channel package routes", () => {
       body: JSON.stringify({ attempt: ATTEMPT, expectedVersion: 1, idempotencyKey: IDEMPOTENCY }),
     });
     expect(response.status).toBe(200);
-    expect(packageService.dispatch).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.anything(),
-      { packageId: "pkg_1", attempt: ATTEMPT, expectedVersion: 1, idempotencyKey: IDEMPOTENCY },
-    );
+    expect(packageService.dispatch).toHaveBeenCalledWith(expect.anything(), expect.anything(), {
+      packageId: "pkg_1",
+      attempt: ATTEMPT,
+      expectedVersion: 1,
+      idempotencyKey: IDEMPOTENCY,
+    });
   });
 
   it("maps a missing package to a conflict response", async () => {
@@ -147,4 +148,3 @@ describe("channel package routes", () => {
     await expect(response.json()).resolves.toMatchObject({ error: { code: "package_not_found" } });
   });
 });
-
