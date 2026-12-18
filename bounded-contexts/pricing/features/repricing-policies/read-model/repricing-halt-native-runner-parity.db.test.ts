@@ -400,7 +400,8 @@ it.skipIf(!config)(
         note("empty", await probe());
         // Engagement then release then engagement again, which keeps the
         // earlier times it does not replace; a release first; a numeric
-        // time; a fact outside the prefix and another type.
+        // time, which PostgreSQL refuses as a timestamp on both sides and so
+        // quarantines its stream; a fact outside the prefix and another type.
         await halt("acc_a", true, "2026-12-01T10:00:00Z");
         await halt("acc_a", false, "2026-12-01T11:00:00.5+02:00");
         await halt("acc_a", true, "2026-12-01T12:00:00Z");
@@ -423,9 +424,8 @@ it.skipIf(!config)(
         ).toEqual([
           ["acc_a", true, true, true, 3],
           ["acc_b", false, false, true, 1],
-          ["acc_c", true, true, false, 1],
         ]);
-        console.info("a: engage, release and re-engage, a release first, a numeric time and filters");
+        console.info("a: engage, release and re-engage, a release first, a refused numeric time and filters");
 
         // Hand the leased checkpoint to the incumbent on the native target and back.
         await halt("acc_b", true, "2026-12-01T13:00:00Z");
