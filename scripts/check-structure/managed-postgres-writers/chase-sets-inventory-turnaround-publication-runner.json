@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/inventory/features/turnaround/read-model/turnaround-publication-runner",
+  "holds": "The turnaround publication runner holds Inventory's Marketplace listing inserts and truncating reset and reads the shared Fact.",
+  "manifest": "deee7e3f27a7e787515f7102fd5f023a8d99141c8d97915a178725a6f02e83ef",
+  "consumers": {
+    "examples/turnaround_publication_runner_parity.rs": "40e5b148dd55df4d7d6031a4af4b164d2c9a7151753a76e74832411a90937c36",
+    "src/lib.rs": "311a8a3be10410f85f91510c49545baafd58307a07fe9b44e3a1db6956190b3a",
+    "src/postgres.rs": "dee6ba42bf9055bffb76c47f4ac58c15b1f13f7c3a90dfb854e0b73ae438bc45",
+    "src/tests.rs": "973ac6d49b0a4cdcc445094eb0e1ff01dee148140ce71e70fa9e4e6fa3e2b3e6"
+  }
+}

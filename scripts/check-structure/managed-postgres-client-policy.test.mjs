@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,6 +9,7 @@ import {
   managedPostgresClientPolicyFailures,
   managedPostgresClientPolicySource,
   managedPostgresClientPolicyVersion,
+  parseRegisteredWriter,
   scanManagedPostgresClientPolicy,
 } from "./managed-postgres-client-policy.mjs";
 
@@ -2097,57 +2098,6 @@ describe("managed Postgres Rust client recognition", () => {
     },
   );
 
-  const checkoutOfferStandingWriterDir =
-    "bounded-contexts/checkout/features/sell-list/integrations/marketplace/offer-standing-runner";
-  function checkoutOfferStandingWriterFiles() {
-    const files = writerFiles();
-    for (const target of [
-      "Cargo.toml",
-      "examples/offer_standing_runner_parity.rs",
-      "src/lib.rs",
-      "src/postgres.rs",
-      "src/tests.rs",
-    ]) {
-      const path = posix.join(checkoutOfferStandingWriterDir, target);
-      files[path] = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
-    }
-    return files;
-  }
-  it("binds the complete Checkout offer-standing writer but not a sibling consumer of its session", () => {
-    const files = checkoutOfferStandingWriterFiles();
-    const report = scanNativeFixture(files);
-    expect(managedPostgresClientPolicyFailures(report)).toEqual([]);
-    expect(member(report, checkoutOfferStandingWriterDir + "/Cargo.toml")?.class).toBe("rust-bound-writer-manifest");
-    for (const path of ["src/postgres.rs", "examples/offer_standing_runner_parity.rs"])
-      expect(member(report, checkoutOfferStandingWriterDir + "/" + path)?.class).toBe("rust-validated-seam-writer");
-    const sibling = checkoutOfferStandingWriterDir + "/examples/unbound.rs";
-    const bad = scanNativeFixture({
-      ...files,
-      [sibling]: "use chase_sets_checkout_offer_standing_runner::postgres::run_once;",
-    });
-    expectUnrecognizedRust(bad, sibling);
-    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
-  });
-  it.each([
-    [
-      "src/lib.rs",
-      "WHERE checkout_buyer_offer_standing.away_stream_version < EXCLUDED.away_stream_version",
-      "WHERE checkout_buyer_offer_standing.away_stream_version <= EXCLUDED.away_stream_version",
-    ],
-    ["src/lib.rs", "DISABLED => true,", "DISABLED => false,"],
-    ["src/lib.rs", "Some(Value::Object(_)) => return Err(Refusal::ObjectBind),", "Some(Value::Object(_)) => None,"],
-    ["src/postgres.rs", "Some(Reset::TruncateOwnedTables)", "Some(Reset::ReplayOnly)"],
-  ])("refuses the unchanged Checkout offer-standing writer manifest after changing %s: %s", (target, before, after) => {
-    const files = checkoutOfferStandingWriterFiles();
-    const path = posix.join(checkoutOfferStandingWriterDir, target);
-    expect(files[path]).toContain(before);
-    files[path] = files[path].replace(before, after);
-    const bad = scanNativeFixture(files);
-    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
-    for (const path of ["Cargo.toml", "src/postgres.rs", "examples/offer_standing_runner_parity.rs"])
-      expectUnrecognizedRust(bad, checkoutOfferStandingWriterDir + "/" + path);
-  });
-
   const itemPageDir = "bounded-contexts/discovery/features/item-detail/read-model/item-page-backend";
   const itemPageManifest = `${itemPageDir}/Cargo.toml`;
   const itemPageSource = `${itemPageDir}/src/postgres.rs`;
@@ -2240,6 +2190,90 @@ describe("managed Postgres Rust client recognition", () => {
     expect(member(report, consumerManifest)?.class).toBe("rust-bound-manifest");
     expect(member(report, consumerSource)?.class).toBe("rust-validated-seam-consumer");
     for (const path of [adapterManifest, adapterMain, adapterExample]) expectUnrecognizedRust(report, path);
+  });
+
+  const registryDir = new URL("./managed-postgres-writers/", import.meta.url);
+  const registered = readdirSync(registryDir)
+    .filter((name) => name.endsWith(".json"))
+    .sort()
+    .map((name) => parseRegisteredWriter(name, readFileSync(new URL(name, registryDir), "utf8")));
+  function registeredFiles(writer) {
+    const files = writerFiles();
+    for (const target of ["Cargo.toml", ...Object.keys(writer.consumers)]) {
+      const path = posix.join(writer.dir, target);
+      files[path] = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
+    }
+    return files;
+  }
+  const consumerPaths = (writer) =>
+    ["Cargo.toml", ...Object.keys(writer.consumers)].map((target) => posix.join(writer.dir, target));
+
+  it("registers every writer file for a tracked crate of the same name", () => {
+    expect(registered.length).toBeGreaterThan(0);
+    for (const writer of registered) {
+      const manifest = readFileSync(new URL("../../" + writer.dir + "/Cargo.toml", import.meta.url), "utf8");
+      expect(manifest).toMatch(new RegExp(String.raw`^name = "${writer.crate}"$`, "mu"));
+      const sources = ["src", "examples"].flatMap((folder) =>
+        readdirSync(new URL("../../" + writer.dir + "/" + folder + "/", import.meta.url), { recursive: true })
+          .filter((name) => String(name).endsWith(".rs"))
+          .map((name) => folder + "/" + String(name).replaceAll("\\", "/")),
+      );
+      expect(Object.keys(writer.consumers).sort()).toEqual(sources.sort());
+    }
+  });
+
+  it.each(registered.map((writer) => [writer.crate, writer]))(
+    "binds the registered %s writer but not a sibling consumer of its session",
+    (crate, writer) => {
+      const files = registeredFiles(writer);
+      const report = scanNativeFixture(files);
+      expect(managedPostgresClientPolicyFailures(report)).toEqual([]);
+      expect(member(report, writer.dir + "/Cargo.toml")?.class).toBe("rust-bound-writer-manifest");
+      expect(member(report, writer.dir + "/src/postgres.rs")?.class).toBe("rust-validated-seam-writer");
+      const sibling = writer.dir + "/examples/unbound.rs";
+      const bad = scanNativeFixture({ ...files, [sibling]: `use ${crate.replaceAll("-", "_")}::postgres;` });
+      expectUnrecognizedRust(bad, sibling);
+      expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+    },
+  );
+
+  it.each(
+    registered.flatMap((writer) =>
+      ["Cargo.toml", ...Object.keys(writer.consumers)].map((target) => [writer.crate, target, writer]),
+    ),
+  )("refuses the registered %s writer after a change to %s", (crate, target, writer) => {
+    const files = registeredFiles(writer);
+    const path = posix.join(writer.dir, target);
+    files[path] += "\n// changed\n";
+    const bad = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+    for (const member of consumerPaths(writer).filter((p) => p.endsWith("Cargo.toml") || p.endsWith("/postgres.rs")))
+      expectUnrecognizedRust(bad, member);
+  });
+
+  it.each([
+    ["a name that is not a crate", "Chase-Sets-X.json", {}],
+    ["a missing manifest", "chase-sets-x-runner.json", { manifest: undefined }],
+    ["a short digest", "chase-sets-x-runner.json", { manifest: "ab" }],
+    ["a parent directory", "chase-sets-x-runner.json", { dir: "bounded-contexts/../scripts" }],
+    ["an absolute directory", "chase-sets-x-runner.json", { dir: "/etc" }],
+    ["an unknown key", "chase-sets-x-runner.json", { statements: {} }],
+    ["no postgres source", "chase-sets-x-runner.json", { consumers: { "src/lib.rs": "a".repeat(64) } }],
+    [
+      "a consumer outside src and examples",
+      "chase-sets-x-runner.json",
+      { consumers: { "src/lib.rs": "a".repeat(64), "src/postgres.rs": "a".repeat(64), "../x.rs": "a".repeat(64) } },
+    ],
+  ])("rejects a writer registration with %s", (_label, fileName, change) => {
+    const entry = {
+      dir: "bounded-contexts/x/runner",
+      manifest: "a".repeat(64),
+      consumers: { "src/lib.rs": "a".repeat(64), "src/postgres.rs": "a".repeat(64) },
+      ...change,
+    };
+    expect(() => parseRegisteredWriter(fileName, JSON.stringify(entry))).toThrow(
+      "invalid managed Postgres writer registration",
+    );
   });
 });
 
