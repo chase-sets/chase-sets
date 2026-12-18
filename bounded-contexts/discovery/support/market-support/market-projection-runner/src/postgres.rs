@@ -12,6 +12,19 @@ mod market;
 mod marketplace;
 mod ordering;
 
+use crate::decode::Stop;
+
+/// A decode stop as the handler's error: a stall stops the group without
+/// writing, a poison quarantines the stream.
+impl From<Stop> for Error {
+    fn from(stop: Stop) -> Self {
+        match stop {
+            Stop::Stall(_) => Error::State,
+            Stop::Poison(_) => Error::Handler,
+        }
+    }
+}
+
 pub use catalog::Catalog;
 pub use checkout::Checkout;
 pub use identity::Identity;

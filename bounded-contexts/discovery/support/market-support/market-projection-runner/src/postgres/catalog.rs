@@ -3,8 +3,9 @@
 //! `buildProductMeasurePublicationHandlers` staging (parts staged under the
 //! subscription's checkpoint key, assembled and purged at completion) around
 //! its replacement handler.
-use super::bind::{Bind, execute, field, ids, query};
+use super::bind::{Bind, execute, ids, query};
 use super::market::{emit_listing_patch, refresh_feed_row};
+use crate::decode::field;
 use crate::measures::{self, Invalid};
 use crate::{CATALOG, CATALOG_ORDER};
 use chase_sets_projection_runner::{
