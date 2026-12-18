@@ -272,10 +272,14 @@ fn a_refund_needs_a_truthy_time_and_amount() {
         ])
     );
     assert_eq!(
-        plan(REFUNDED, &json!({"refundedAt": AT, "refundedAmount": "1"}), 1)
-            .unwrap()
-            .unwrap()
-            .sql,
+        plan(
+            REFUNDED,
+            &json!({"refundedAt": AT, "refundedAmount": "1"}),
+            1
+        )
+        .unwrap()
+        .unwrap()
+        .sql,
         REFUND
     );
     assert_eq!(values(REFUNDED, json!({"refundedAt": AT})), None);
