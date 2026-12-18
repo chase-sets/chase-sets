@@ -39,6 +39,10 @@ Surface treatment is separate from layout and semantics. A heading still belongs
 surface for page furniture, nest elevated surfaces, or use a surface role to signal a status that
 belongs to a badge or alert.
 
+The `spotlight` role is a dark foil field in both color modes. Its background, card, foreground,
+and border use the canonical `spotlight-*` tokens exported to Corten; consumers must not substitute
+page-local hex values for this role.
+
 ## Typography And Data
 
 - Lead with the human outcome, then the proof or next action.

@@ -9,7 +9,7 @@ import {
   stylesheetStructure,
 } from "./token-contract";
 
-const structureDigest = "e8d6616c77c4d9549040c59eac39ae730b127938b7db71ffa1453a85088941ac";
+const structureDigest = "f28665a21a81d5d71a1545aaa2d417ce8e11e3b508798a6eb2269c947a6676c5";
 
 function assertDeclarationInventory(css: string) {
   const blocks = declarations(css).filter((block) => block.entries.length > 0);
@@ -21,10 +21,10 @@ function assertDeclarationInventory(css: string) {
     actual,
     `declaration inventory by block: ${JSON.stringify(blocks.map((block) => ({ selector: block.selector, names: block.entries.map(([name]) => name) })))}`,
   ).toEqual([
-    { count: 131, sha256: "59c516194c2a5ad71fe9d5709b34ea0dd91029a3ea6937f0658fab519fbb5558" },
-    { count: 70, sha256: "a8f0283fdc4c8679ab7c3ff4f2f262a94ae3533759aa48f6b0db685f9ed9d755" },
-    { count: 70, sha256: "eb87795ec6e9d37bf5f6dc1fcf39f49fdee471f0fc3fafa58b372a8b4b133885" },
-    { count: 70, sha256: "eb87795ec6e9d37bf5f6dc1fcf39f49fdee471f0fc3fafa58b372a8b4b133885" },
+    { count: 135, sha256: "816ea39d458f5cdd5f1a9d00afab305485193ab34731432ef8245863f2b6e503" },
+    { count: 74, sha256: "483e942cfbc22c368d60c87962e4cda5c09eda50758079dcbd23fb88f6a8d8db" },
+    { count: 74, sha256: "527e13f89ae127f6b6434f1f2db0d34a78a13017199d8c372b209076d4a919a7" },
+    { count: 74, sha256: "527e13f89ae127f6b6434f1f2db0d34a78a13017199d8c372b209076d4a919a7" },
     { count: 90, sha256: "07c8338c3d221b605c7d1105315b4b43ed8d453e569d82fe4f1d68a45957f5e2" },
     { count: 14, sha256: "90c3dd2c5be06f45999fdbda901c6915c17b71ab40c0dedf90b32ba71568a92f" },
   ]);
