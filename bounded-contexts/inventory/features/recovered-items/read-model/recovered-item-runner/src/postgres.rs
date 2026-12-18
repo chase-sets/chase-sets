@@ -88,7 +88,7 @@ impl Projection for RecoveredItems {
             return Ok(());
         };
         // The audit row's actor is the stored event's; read it before writing.
-        let actor = handler.source_actor().await?;
+        let actor = handler.source_audit().await?.performed_by_user_id;
         let mut audit = planned.audit;
         audit.insert(ACTOR_BIND, Some(actor));
         // The handler's write, then its audit row, as the incumbent awaits them.

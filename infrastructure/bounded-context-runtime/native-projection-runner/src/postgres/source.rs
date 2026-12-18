@@ -42,9 +42,18 @@ fn readable(payload: &Value, metadata: &Value) -> bool {
 /// unapplied ledger row for it and its stream not blocked at or before it.
 pub(crate) const PROJECTION_APPLIED: &str = "SELECT EXISTS (SELECT 1 FROM event_subscription_checkpoints AS checkpoint JOIN event_projection_recovery_markers AS recovery ON recovery.projection_kind = 'subscription' AND recovery.projection_key = checkpoint.checkpoint_key WHERE checkpoint.checkpoint_key = $1 AND checkpoint.last_global_position >= $4::bigint AND recovery.last_global_position >= checkpoint.last_global_position) AND NOT EXISTS (SELECT 1 FROM event_subscription_applications WHERE projection_key = $1 AND event_id = $2 AND status <> 'applied') AND NOT EXISTS (SELECT 1 FROM event_projection_blocked_streams WHERE projection_key = $1 AND stream_id = $3 AND state IN ('blocked', 'retrying') AND first_blocked_global_position <= $4::bigint) AS applied";
 
-/// The stored actor of one event (the incumbent's `event.audit.performedByUserId`),
-/// matched by its id and global position.
-pub(crate) const ACTOR: &str = "SELECT performed_by_user_id FROM event_store_events WHERE event_id = $1 AND global_position = $2::bigint";
+/// The stored audit of one event (the incumbent's `event.audit`), matched by
+/// its id and global position.
+pub(crate) const AUDIT: &str = "SELECT performed_by_user_id, for_account_id FROM event_store_events WHERE event_id = $1 AND global_position = $2::bigint";
+
+/// The stored audit of one fact: both columns are NOT NULL in the event store.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Audit {
+    /// `event.audit.performedByUserId`
+    pub performed_by_user_id: String,
+    /// `event.audit.forAccountId`
+    pub for_account_id: String,
+}
 
 pub(crate) struct Source(pub(super) Session);
 impl Source {
@@ -73,11 +82,11 @@ impl Source {
             .map(|applied| applied == Some(true))
             .map_err(|_| Error::Source)
     }
-    /// The actor who recorded `fact`. Every failure, including a missing
-    /// row, is `Error::Source`, which the group retries.
-    pub async fn actor(&self, fact: &Fact) -> Result<String, Error> {
+    /// The stored audit of `fact`. Every failure, including a missing row,
+    /// is `Error::Source`, which the group retries.
+    pub async fn audit(&self, fact: &Fact) -> Result<Audit, Error> {
         let client = self.0.db.client();
-        let statement = client.prepare(ACTOR).await.map_err(|_| Error::Source)?;
+        let statement = client.prepare(AUDIT).await.map_err(|_| Error::Source)?;
         let types = statement.params();
         if types.len() != 2
             || types[0] != tokio_postgres::types::Type::TEXT
@@ -85,13 +94,15 @@ impl Source {
         {
             return Err(Error::Source);
         }
-        client
+        let row = client
             .query_opt(&statement, &[&fact.id, &fact.position])
             .await
             .map_err(|_| Error::Source)?
-            .ok_or(Error::Source)?
-            .try_get::<_, String>(0)
-            .map_err(|_| Error::Source)
+            .ok_or(Error::Source)?;
+        Ok(Audit {
+            performed_by_user_id: row.try_get(0).map_err(|_| Error::Source)?,
+            for_account_id: row.try_get(1).map_err(|_| Error::Source)?,
+        })
     }
     pub async fn head(
         &self,

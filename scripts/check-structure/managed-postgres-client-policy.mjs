@@ -260,15 +260,15 @@ const projectionRunner = {
     "src/postgres/recovery.rs": "865f560eb6f10032ea664e31f54028c90188c736170b28ac99dbfa7fbebaf6f8",
     "src/postgres/retry.rs": "a26d8980b5084de19233be2978dbf274c027be6e4a444f0c400a0e32e3771424",
     "src/pass.rs": "6447d309c740fa7b4c71fe02ca7b698b405611177fd630a7a9239a45f5fa4264",
-    "src/postgres.rs": "b22ebe834c5e40e93209cb71bf0474d8f9c6cdc0b2421d84d2f2d822b6494444",
+    "src/postgres.rs": "3b86d2f74902c46efa0936667b2f4072bbc354f8f22d102f56696852155c6a84",
     "src/postgres/row.rs": "f69e4ffc24f9bd412e7b0ef05548bb7cf227fcfc4c393927f91dea8f6af00ea2",
     "src/postgres/realtime.rs": "eedacda585da3e41ffaa5051819f3225c00dc4c6e974af73eb1a5172f366421a",
-    "src/postgres/source.rs": "2039dd0866d03915b6d5033f88e4fdfbf8210a8c5edaee889c6f8249ee71bfc9",
+    "src/postgres/source.rs": "7f8cbf1cfa4fd69178b50a81c09fc1aa7102bcbd6b62456c768152d19ad7e104",
     "src/postgres/target.rs": "f0cb51cd9a90d2f93d2cd31635a6fe77f9a05a901b63bf2d342c5102972a3eea",
     "src/postgres/lease.rs": "ebfd52d90f2c2e5f13483f1354543d32e7cefa7cf8f1ef93439ff9c6757cdc34",
     // Runs a group's member subscriptions under its one lease.
     "src/postgres/group.rs": "f99c836f7efa5cf1f573cb76f6c4f036679ced04992b1a39850e77f52ff45f19",
-    "src/postgres/handler.rs": "3349cb34a4697d9482e9c4474b7337f0de4e687020a7fcb83ad337c3afbb7365",
+    "src/postgres/handler.rs": "8723a6aa3e2c29a8c13ff3f0400688c59b2f238813dc9b36d638811012a87e23",
   },
 };
 const categoryWriter = {
@@ -602,7 +602,7 @@ const recoveredItemWriter = {
   consumers: {
     "examples/recovered_item_runner_parity.rs": "fb7a266f1b7b5fb1ed940438ba8e30d6429ec056fecf8099a8e3b664da85948d",
     "src/lib.rs": "19d9abff2c349e372fea2f6d16c00ae80ee919f9f3e0ca648df52fb8706b83f4",
-    "src/postgres.rs": "b0f2fd05a80de4c3c6268eb025a2ec0e417654172ffc48275807fbd8cc7328d1",
+    "src/postgres.rs": "3774f892af03d7b6e13dc61d73b56caaaadf4a2ae4108cf725eda1ed855ca1cc",
     "src/tests.rs": "93a68216a5b3b14315f9766d4c472eab56a11106f08b17fc61f382605f53619a",
   },
 };

@@ -1,4 +1,7 @@
-use super::{Error, source::Source};
+use super::{
+    Error,
+    source::{Audit, Source},
+};
 use crate::{Cascades, Fact, Replay, rejection_kind};
 use chase_sets_bounded_context_runtime::{
     SubscriptionHandlerFailureKind, SubscriptionHandlerProgress,
@@ -303,18 +306,18 @@ impl<'a> Handler<'a> {
         Ok(applied)
     }
 
-    /// The stored actor of the fact this handler applies (the incumbent's
-    /// `event.audit.performedByUserId`), read on the pass's source session
-    /// outside the target transaction. Any failure, or a handler with no
-    /// source session, is transient, so the group retries the fact.
-    pub async fn source_actor(&self) -> Result<String, Error> {
+    /// The stored audit of the fact this handler applies (the incumbent's
+    /// `event.audit`), read on the pass's source session outside the target
+    /// transaction. Any failure, or a handler with no source session, is
+    /// transient, so the group retries the fact.
+    pub async fn source_audit(&self) -> Result<Audit, Error> {
         self.guard()?;
         let (source, fact) = self.source.ok_or(Error::State)?;
-        let actor = tokio::time::timeout(SOURCE_WAIT_LIMIT, source.actor(fact))
+        let audit = tokio::time::timeout(SOURCE_WAIT_LIMIT, source.audit(fact))
             .await
             .map_err(|_| Error::Source)??;
         self.guard()?;
-        Ok(actor)
+        Ok(audit)
     }
 
     /// Caps the fan-out items this handler may refresh, never above its budget.

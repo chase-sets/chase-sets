@@ -33,7 +33,7 @@ the payload (so an absent list binds NULL and a null one jsonb `null`).
   occurred time and the stream version. The actor is the incumbent's
   `event.audit.performedByUserId`. The shared `Fact` does not carry it, so the
   runner reads `performed_by_user_id` for the fact's id and global position
-  through the shared handler's `source_actor`, on the pass's source session
+  through the shared handler's `source_audit`, on the pass's source session
   under a timeout. Any failure there is transient and the group retries the
   fact.
 
