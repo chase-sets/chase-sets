@@ -224,7 +224,7 @@ function incumbent(target: PgTransactionalPool, source: PgTransactionalPool) {
   const runner = createSubscriptionRunner("marketplace", target, source, matches[0]!);
   expect(runner).toMatchObject({
     checkpointKey: key,
-    subscriptionVersion: 1,
+    subscriptionVersion: 4,
     errorPolicy: "strict-per-stream",
     checkpointBatchSize: 100,
   });
@@ -271,7 +271,7 @@ async function checkpoint(db: PgQueryable) {
   const { rows } = await db.query(
     `SELECT c.last_global_position AS pos,r.last_global_position AS marker,c.lease_owner_id AS owner,c.lease_fencing_token AS token
         FROM event_subscription_checkpoints c LEFT JOIN event_projection_recovery_markers r ON r.projection_key=c.checkpoint_key AND r.projection_kind='subscription'
-        WHERE c.checkpoint_key=$1 AND projection_name=$2 AND source_context_name='catalog' AND subscription_version=1`,
+        WHERE c.checkpoint_key=$1 AND projection_name=$2 AND source_context_name='catalog' AND subscription_version=4`,
     [key, identity],
   );
   return rows[0];
