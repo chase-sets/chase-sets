@@ -593,8 +593,38 @@ it.skipIf(!config)(
         expect(await quarantineDetail(native)).toEqual(await quarantineDetail(inc));
         console.info("e: truncate and replay with blocked streams stalls the rebuild on both");
       });
-      console.info("receipts", JSON.stringify(receipts));
-      expect(receipts).toEqual([]);
+      expect(receipts).toEqual([
+        "empty=applied 0 0",
+        // The unsubscribed type is the one fact neither side reads.
+        "a=applied 14 13",
+        "b-incumbent=1",
+        "b-native=applied 16 1",
+        "f-steps=reset,completed",
+        "f-incumbent=completed",
+        'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+        "f-current=current",
+        "f-after=applied 16 0",
+        "g-steps=reset,completed",
+        "g-after=applied 16 0",
+        "h-rebuild=recovery stalled",
+        "d=applied 22 6",
+        'd-blocked=[["marketplace.listing-lst_d",1],["marketplace.listing-lst_e",0],["marketplace.listing-lst_f",0],["marketplace.listing-lst_g",0]]',
+        "d-retry=still blocked",
+        "d-retry-none=already resolved",
+        expect.stringMatching(/^d-retry-incumbent=\{.*"state":"still-blocked","inspectedEvents":1,"appliedEvents":0,/u),
+        // A stalled fact fails the pass; nothing past it commits.
+        "c-native=page refused",
+        "c-incumbent=1",
+        "c-resume=applied 23 0",
+        'c-stored={"itm_1"}',
+        "o-native=page refused",
+        "o-incumbent=1",
+        "o-resume=applied 24 0",
+        "o-stored=active",
+        // The native replay stalls at the stored array fact (a refused page).
+        "e-steps=reset,recovery database error",
+        "e-incumbent=Projection group 'inventory.inventory-turnaround-publication-projection' cannot complete rebuild with blocked streams.",
+      ]);
     } finally {
       await closeMultiContextTestPools(pools);
     }
