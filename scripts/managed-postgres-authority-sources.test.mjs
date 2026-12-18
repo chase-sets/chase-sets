@@ -1486,6 +1486,8 @@ describe("managed Postgres authority source generator", () => {
         .concat(discoveryCategoryDecodeCensusDelta)
         .concat(discoveryPickerDecodeCensusDelta)
         .concat(discoveryItemDetailDecodeCensusDelta)
+        .concat(inventoryChannelAllocationDecodeCensusDelta)
+        .concat(discoveryFeedRowDecodeCensusDelta)
         .map(applyPreviewNativeHostStepInsertions),
     };
     expect(multiset(expected.grants.filter(isRetiredPreviewCleanupInitGrant))).toEqual(

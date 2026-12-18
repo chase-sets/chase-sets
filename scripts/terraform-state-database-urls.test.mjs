@@ -1112,7 +1112,7 @@ describe("Terraform state database URL export", () => {
         count + (source.match(/uses: \.\/\.github\/actions\/export-managed-postgres-authority/g) ?? []).length,
       0,
     );
-    expect(invocationCount).toBe(25);
+    expect(invocationCount).toBe(26);
     const expectedAuthorityCalls = [
       [
         "catalog-completion-manifest.yml",
