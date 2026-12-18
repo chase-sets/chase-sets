@@ -4849,6 +4849,7 @@ describe("DigitalOcean platform configuration", () => {
     const productionPlanStep = workflowStep(productionJob, "Terraform plan");
     const productionApplyStep = workflowSteps(productionJob, "Terraform apply").at(-1);
     const stagingClassificationStep = workflowStep(stagingJob, "Classify staging deployment failure");
+    const stagingWritabilityStep = workflowStep(stagingJob, "Reconcile staging KEDA managed Postgres CA");
     const productionClassificationStep = workflowStep(productionJob, "Classify production deployment failure");
     const stagingCaptureStep = workflowStep(platformProductionWorkflow, "Capture staging Terraform errored state");
     const stagingUploadStep = workflowStep(platformProductionWorkflow, "Upload staging Terraform errored state");
@@ -4895,6 +4896,10 @@ describe("DigitalOcean platform configuration", () => {
       '2> >(tee "${GITHUB_WORKSPACE}/artifacts/release-health/staging-terraform-diagnostics.txt" >&2)',
     );
     expect(stagingClassificationStep).toContain("artifacts/release-health/staging-terraform-diagnostics.txt");
+    expect(stagingWritabilityStep).toContain("id: staging_postgres_writability");
+    expect(stagingClassificationStep).toContain(
+      "DEPLOY_ROOT_CAUSE_PHASE: ${{ steps.agent_grant_revocation_activation.outcome == 'failure' && 'agent-grant-revocation-activation' || steps.staging_postgres_writability.outcome == 'failure' && 'staging-database-writability' || 'staging-deploy' }}",
+    );
     expect(productionPlanStep).toContain(
       '2> >(tee "${GITHUB_WORKSPACE}/artifacts/release-health/production-terraform-diagnostics.txt" >&2)',
     );

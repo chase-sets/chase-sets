@@ -381,6 +381,20 @@ describe("deployment root-cause taxonomy", () => {
     });
   });
 
+  it("keeps an explicit staging writability phase when the failed step artifact is absent", () => {
+    expect(
+      classifyDeploymentRootCause({
+        phase: "staging-database-writability",
+        diagnostics: [],
+      }),
+    ).toMatchObject({
+      rootCauseCode: "staging-database-writability",
+      phase: "staging-database-writability",
+      affectedComponent: "staging-postgres",
+      providerReason: "staging-postgres-writability-preflight-failed",
+    });
+  });
+
   it("uses normalized provider reasons to distinguish unknown-failure signatures", () => {
     const classifyUnknown = (message) =>
       classifyDeploymentRootCause({
