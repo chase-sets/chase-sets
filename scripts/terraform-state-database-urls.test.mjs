@@ -1075,7 +1075,9 @@ describe("Terraform state database URL export", () => {
       "checkout-order-readiness-trace.yml",
       "collections-anonymous-owner-redaction.yml",
       "collections-cutover-authority-capture.yml",
+      "discovery-alert-page-decode-census.yml",
       "discovery-category-decode-census.yml",
+      "discovery-feed-row-decode-census.yml",
       "discovery-item-detail-decode-census.yml",
       "discovery-offer-standing-decode-census.yml",
       "discovery-picker-decode-census.yml",
@@ -1112,7 +1114,7 @@ describe("Terraform state database URL export", () => {
         count + (source.match(/uses: \.\/\.github\/actions\/export-managed-postgres-authority/g) ?? []).length,
       0,
     );
-    expect(invocationCount).toBe(26);
+    expect(invocationCount).toBe(28);
     const expectedAuthorityCalls = [
       [
         "catalog-completion-manifest.yml",
@@ -1166,6 +1168,22 @@ describe("Terraform state database URL export", () => {
         "discovery-category-decode-census.yml",
         "census",
         "Export catalog database URL and TLS trust",
+        "url-export",
+        "direct",
+        undefined,
+      ],
+      [
+        "discovery-alert-page-decode-census.yml",
+        "census",
+        "Export discovery database URL and TLS trust",
+        "url-export",
+        "direct",
+        undefined,
+      ],
+      [
+        "discovery-feed-row-decode-census.yml",
+        "census",
+        "Export catalog and discovery database URLs and TLS trust",
         "url-export",
         "direct",
         undefined,
@@ -1331,7 +1349,7 @@ describe("Terraform state database URL export", () => {
           .map((step) => ({ name, jobName, step, key: [name, jobName, step.name ?? step.id].join("|") })),
       );
     });
-    expect(authorityCalls).toHaveLength(26);
+    expect(authorityCalls).toHaveLength(28);
     expect(authorityCalls.map(({ key }) => key).sort()).toEqual(
       expectedAuthorityCalls.map(([name, jobName, stepName]) => [name, jobName, stepName].join("|")).sort(),
     );

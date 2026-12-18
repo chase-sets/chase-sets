@@ -823,6 +823,7 @@ describe("managed Postgres Rust client recognition", () => {
       "../feed-row-projection-backend/src/row.rs",
       "Cargo.toml",
       "examples/feed_row_projection_runner_parity.rs",
+      "examples/feed_row_decode_census.rs",
       "src/envelope.rs",
       "src/lib.rs",
       "src/postgres.rs",
@@ -981,6 +982,7 @@ describe("managed Postgres Rust client recognition", () => {
     for (const target of [
       "Cargo.toml",
       "examples/alert_page_runner_parity.rs",
+      "examples/alert_page_decode_census.rs",
       "src/lib.rs",
       "src/plan.rs",
       "src/postgres.rs",
