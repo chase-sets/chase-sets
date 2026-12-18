@@ -151,6 +151,16 @@ describe("PostgreSQL writability preflight", () => {
     ).rejects.toThrow(reason);
   });
 
+  it("maps an unreadable runner CA to the fixed TLS reason", async () => {
+    await expect(
+      assertPostgresWritable({
+        databaseUrl: "postgres://user:password@db.example/staging",
+        env: { PGSSLROOTCERT: "/runner/missing-ca.pem" },
+        ClientCtor: class {},
+      }),
+    ).rejects.toThrow("database-tls");
+  });
+
   it("refuses a missing URL without revealing an environment value", async () => {
     await expect(assertPostgresWritable({ databaseUrl: "" })).rejects.toThrow("database-url-missing");
   });

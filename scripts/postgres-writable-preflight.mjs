@@ -55,13 +55,14 @@ export async function assertPostgresWritable({
   read = undefined,
 } = {}) {
   if (!databaseUrl) throw new Error("database-url-missing");
-  const connection = new URL(databaseUrl);
-  if (env.PGSSLROOTCERT) connection.searchParams.set("sslrootcert", env.PGSSLROOTCERT);
-  const client = new ClientCtor({
-    ...postgresClientConfig(connection.toString(), env, read),
-    connectionTimeoutMillis: 10_000,
-  });
+  let client;
   try {
+    const connection = new URL(databaseUrl);
+    if (env.PGSSLROOTCERT) connection.searchParams.set("sslrootcert", env.PGSSLROOTCERT);
+    client = new ClientCtor({
+      ...postgresClientConfig(connection.toString(), env, read),
+      connectionTimeoutMillis: 10_000,
+    });
     await client.connect();
     const result = await client.query(query);
     const reason = classifyWritableProbe(result.rows?.[0]);
@@ -70,7 +71,7 @@ export async function assertPostgresWritable({
     if (error?.message && /^[a-z0-9-]+$/.test(error.message)) throw error;
     throw new Error(failureReason(error));
   } finally {
-    await client.end().catch(() => undefined);
+    await client?.end().catch(() => undefined);
   }
 }
 
