@@ -150,7 +150,7 @@ export function createTcgplayerTrackingWriteBackExecutor(ports: Ports): Connecto
       try {
         before = await readDetail(execution, signal, payload);
       } catch {
-        return outcome(attempt, digest, { kind: "not-attempted", reason: "session-unavailable" });
+        return outcome(attempt, digest, { kind: "not-attempted", reason: "detail-unavailable" });
       }
       if (before.kind === "detail" && before.matches)
         return outcome(attempt, digest, { kind: "applied", message: "tracking-url-unavailable" });
