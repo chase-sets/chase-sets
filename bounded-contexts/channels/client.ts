@@ -39,6 +39,7 @@ export type {
 } from "./features/connector-client/domain/operation-protocol";
 export { createTcgplayerLiveExportExecutor } from "./features/connector-client/domain/tcgplayer-live-export-executor";
 export { createReadyToShipCanaryExecutor } from "./features/connector-client/domain/ready-to-ship-canary-executor";
+export { createTcgplayerTrackingWriteBackExecutor } from "./features/connector-client/domain/tcgplayer-tracking-writeback-executor";
 export {
   isLiveExportAuthorityRequest,
   tcgplayerLiveExportAuthority,

@@ -38,6 +38,17 @@ describe("connector-transport-origin-allowlist", () => {
     await request(read());
     expect(network).toHaveBeenCalledOnce();
     network.mockClear();
+    await request(
+      new Request(portalOrigin + "/orders/SHOP-42/tracking?api-version=2.0", {
+        method: "POST",
+        redirect: "error",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ carrier: "USPS", trackingNumber: "9400" }),
+      }),
+    );
+    expect(network).toHaveBeenCalledOnce();
+    network.mockClear();
     for (const path of [
       "/orders/search?api-version=2.0",
       "/orders/SHOP-42?api-version=3.0",

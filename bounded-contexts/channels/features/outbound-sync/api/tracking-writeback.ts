@@ -189,6 +189,18 @@ export async function settleTrackingWriteBack(
   at: string,
 ) {
   assertClaimedTrackingWriteBackOutcome(report);
+  if (report.outcome.kind === "not-attempted") {
+    const released = await db.query(
+      `UPDATE channel_tracking_writeback_operations
+          SET status='pending',revision=revision+1,attempt_id=NULL,claimant_kind=NULL,
+              claim_owner_id=NULL,reservation_id=NULL,claimed_until=NULL,outcome=NULL,terminal_at=NULL
+        WHERE operation_id=$1 AND status='in-flight' AND revision=$2 AND attempt_id=$3
+          AND claim_generation=$4 AND reservation_id=$5`,
+      [member.operationId, member.revision, member.attemptId, member.claimGeneration, member.reservationId],
+    );
+    if (Number(released.rowCount ?? 0) !== 1) throw new OutboundSyncError("stale-fence");
+    return "released" as const;
+  }
   const result = await db.query(
     `UPDATE channel_tracking_writeback_operations
        SET status=$6,revision=revision+1,outcome=$7::jsonb,terminal_at=$8,claimed_until=NULL
@@ -206,6 +218,7 @@ export async function settleTrackingWriteBack(
     ],
   );
   if (Number(result.rowCount ?? 0) !== 1) throw new OutboundSyncError("stale-fence");
+  return "terminal" as const;
 }
 
 export async function recoverExpiredTrackingWriteBacks(db: PgQueryable, at: string) {
