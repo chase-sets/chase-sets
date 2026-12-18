@@ -160,7 +160,10 @@ fn the_statements_are_the_incumbent_text() {
             r#"data.optimizationGoal === "fewest-shipments" ? "fewest-shipments" : "lowest-total","#,
             2,
         ),
-        ("JSON.stringify(data.fulfillmentPreviewSnapshot ?? null),", 2),
+        (
+            "JSON.stringify(data.fulfillmentPreviewSnapshot ?? null),",
+            2,
+        ),
         ("JSON.stringify(data.cartReadinessSnapshot ?? null),", 1),
         ("JSON.stringify(data.splitGroupHandoff ?? null),", 1),
         (
@@ -191,7 +194,10 @@ fn the_statements_are_the_incumbent_text() {
         ("[data.sessionId, data.paymentId, data.recordedAt],", 1),
         ("[data.sessionId, data.offerId, data.recordedAt],", 1),
         ("[data.sessionId, data.shippingOption, data.selectedAt],", 1),
-        ("[data.sessionId, data.cancelledAt, releasedReservationIds],", 1),
+        (
+            "[data.sessionId, data.cancelledAt, releasedReservationIds],",
+            1,
+        ),
         (
             r#"const releasedReservationIds = Array.isArray(data.releasedReservationIds)
         ? data.releasedReservationIds.filter((holdId): holdId is string => typeof holdId === "string")
@@ -249,7 +255,10 @@ fn a_start_binds_every_column() {
     assert_eq!(minimal.values[5..8], [s("null"), s("null"), s("null")]);
     assert_eq!(minimal.values[9], s("[]"));
     assert_eq!(
-        write(GOAL_SELECTED, json!({"sessionId": "ses_1", "selectedAt": AT})),
+        write(
+            GOAL_SELECTED,
+            json!({"sessionId": "ses_1", "selectedAt": AT})
+        ),
         Statement {
             sql: GOAL_SQL,
             values: vec![s("ses_1"), s("lowest-total"), s(AT)],

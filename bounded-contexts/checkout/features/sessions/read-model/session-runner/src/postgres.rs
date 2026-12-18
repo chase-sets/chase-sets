@@ -97,8 +97,7 @@ impl Projection for Sessions {
 
 async fn run(handler: &mut Handler<'_>, planned: &Statement) -> Result<u64, Error> {
     let stmt = handler.prepare(planned.sql).await?;
-    if stmt.params().len() != planned.values.len() || !stmt.params().iter().all(TextBind::accepts)
-    {
+    if stmt.params().len() != planned.values.len() || !stmt.params().iter().all(TextBind::accepts) {
         return Err(Error::State);
     }
     let binds: Vec<TextBind<'_>> = planned
@@ -118,7 +117,10 @@ mod tests {
     fn a_bind_is_sent_as_text_or_null() {
         let mut out = BytesMut::new();
         let bind = TextBind(Some("{\"a\"}"));
-        assert!(matches!(bind.encode_format(&Type::TEXT_ARRAY), Format::Text));
+        assert!(matches!(
+            bind.encode_format(&Type::TEXT_ARRAY),
+            Format::Text
+        ));
         assert!(matches!(
             bind.to_sql(&Type::TEXT_ARRAY, &mut out),
             Ok(IsNull::No)
@@ -131,7 +133,13 @@ mod tests {
         for ty in [Type::JSONB, Type::TIMESTAMPTZ] {
             assert!(TextBind::accepts(&ty));
         }
-        for ty in [Type::BOOL, Type::INT4, Type::INT8, Type::JSON, Type::TIMESTAMP] {
+        for ty in [
+            Type::BOOL,
+            Type::INT4,
+            Type::INT8,
+            Type::JSON,
+            Type::TIMESTAMP,
+        ] {
             assert!(!TextBind::accepts(&ty));
         }
     }

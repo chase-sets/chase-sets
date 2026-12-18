@@ -108,12 +108,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "chase-sets-checkout-cart-runner"
+name = "chase-sets-checkout-session-runner"
 version = "0.1.0"
 dependencies = [
  "bytes",
  "chase-sets-projection-runner",
- "ryu-js",
  "serde_json",
  "tokio",
  "tokio-postgres",

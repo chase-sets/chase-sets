@@ -336,7 +336,11 @@ pub fn plan_data(kind: &str, data: &Map<String, Value>) -> Result<Statement, Sta
             };
             statement(
                 CANCELLED_SQL,
-                vec![session, member("cancelledAt")?, Some(array_string(&released))],
+                vec![
+                    session,
+                    member("cancelledAt")?,
+                    Some(array_string(&released)),
+                ],
             )
         }
     })
