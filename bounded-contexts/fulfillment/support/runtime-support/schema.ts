@@ -10,10 +10,6 @@ import {
   fulfillmentReturnShipmentSchemaMigrations,
   fulfillmentReturnShipmentSchemaSql,
 } from "../../features/return-shipments/read-model/schema";
-import {
-  channelPackageSchemaMigrations,
-  channelPackageSchemaSql,
-} from "../../features/channel-fulfillment/read-model/package-schema";
 
 export const fulfillmentSchemaSql = [
   eventCorePostgresSchemaSql,
@@ -22,11 +18,9 @@ export const fulfillmentSchemaSql = [
   fulfillmentSupportReturnSourceSchemaSql,
   fulfillmentShipmentSchemaSql,
   fulfillmentReturnShipmentSchemaSql,
-  channelPackageSchemaSql,
 ].join("\n\n");
 
 export const fulfillmentSchemaMigrations = [
   ...fulfillmentShipmentSchemaMigrations,
   ...fulfillmentReturnShipmentSchemaMigrations,
-  ...channelPackageSchemaMigrations,
 ] as const;

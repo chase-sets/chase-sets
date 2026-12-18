@@ -68,6 +68,11 @@ export const SUBCOMMANDS = {
     description:
       "Validate a new assisted credential value, write it to one value group, and dispatch its proof workflows.",
   },
+  "discovery:alert-page-decode-census": {
+    script: "discovery-alert-page-decode-census.mjs",
+    description:
+      "Read-only census of stored Discovery product-alert events the native alert-page runner would stall or quarantine.",
+  },
   "discovery:category-decode-census": {
     script: "discovery-category-decode-census.mjs",
     description:
@@ -107,11 +112,6 @@ export const SUBCOMMANDS = {
   "guest-buy-now:freshness-probe": {
     script: "guest-buy-now-freshness-probe.mjs",
     description: "Guest buy-now freshness probe against a deployed environment.",
-  },
-  "inventory:channel-allocation-decode-census": {
-    script: "inventory-channel-allocation-decode-census.mjs",
-    description:
-      "Read-only census of stored Inventory channel allocation events the native allocation runner would stall on or apply differently.",
   },
   "launch:go-no-go-gate": {
     script: "launch-go-no-go-gate.mjs",

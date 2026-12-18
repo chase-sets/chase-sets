@@ -1,7 +1,6 @@
 import { createProjectionHandlerSet } from "@chase-sets/event-core/projector";
 import { toTransportEvent } from "@chase-sets/event-core/transport";
 import { withPgTransaction, type PgTransactionalPool, type PostgresEventStore } from "@chase-sets/event-core-postgres";
-import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { buildChannelObservationHandlers, planChannelRecord } from "../integrations/observations";
 import { buildChannelRecordProjectionHandlers } from "../read-model/projection";
 import type { ChannelPackagePlanPorts } from "./package-plan-ports";
@@ -29,21 +28,6 @@ import {
 } from "../../shipments/read-model/postage-operation-authority";
 import { createChannelPostage, type PostageOperations } from "./postage";
 import { createTestModeLabelFunding, type ChannelLabelFunding } from "./postage-contract";
-import {
-  appendChannelPackageEvent,
-  packageDispatchedEvent,
-  packagePackedEvent,
-  recordDispatchedEvent,
-} from "../integrations/package-events";
-import {
-  applyChannelPackageEvent,
-  buildChannelPackageProjectionHandlers,
-  readChannelPackagePages,
-} from "../read-model/package-projection";
-import { createChannelPackage, attachChannelPackageLabel, type ChannelPackage } from "../domain/package-shipping";
-import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
-import type { ChannelPackagePackedPayload } from "@chase-sets/event-core/public-event-payloads";
-import type { PickAccess } from "../read-model/pick-queue";
 
 function postgresPostageOperations(pool: PgTransactionalPool): PostageOperations {
   const subjectKind = "channel-fulfillment-record" as const;
@@ -80,206 +64,25 @@ export function createChannelFulfillmentRuntime(
   );
   const provider = ports?.postageLabelProvider;
   const reader = createChannelPickReader(pool, store, ports ?? {});
-  const postage = createChannelPostage({
-    store,
-    records: async (access, recordIds) =>
-      (await readReadyChannelRecords(pool, store, ports ?? {}, access, recordIds)) ?? [],
-    visible: (access, recordIds) => visibleChannelRecords(pool, store, access, recordIds),
-    unfinishedBatches: (input) => unfinishedPostageBatches(pool, input),
-    queue: (access, cursor, exclude) => readyQueue(pool, ports ?? {}, access, cursor, exclude),
-    plan: (order) => planChannelRecord(order, ports ?? {}),
-    entries: (access, recordIds) => readChannelRecords(pool, store, access, recordIds),
-    packageState: (packageIds) => readChannelPackagePages(pool, packageIds),
-    operations: postgresPostageOperations(pool),
-    provider,
-    funding: ports?.channelLabelFunding ?? createTestModeLabelFunding(provider),
-  });
-
-  async function loadPackage(actor: PickAccess, context: EventStoreContext, packageId: string, attempt: string) {
-    const batch = await postage.batch(actor, context, attempt);
-    const view = batch?.packages.find((candidate) => candidate.recordId === packageId);
-    if (!batch || !view || view.state !== "bought") return null;
-    const entries = await readChannelRecords(
-      pool,
-      store,
-      actor,
-      view.orders.map((order) => order.recordId),
-      true,
-    );
-    if (entries.length !== view.orders.length) return null;
-    let pkg: ChannelPackage = createChannelPackage({
-      packageId,
-      sellerAccountId: actor.accountId,
-      tenantId: context.tenantId,
-      members: entries.map((entry) => ({
-        recordId: entry.record.channelFulfillmentRecordId,
-        externalOrderReference: entry.record.externalOrderReference,
-        connectionId: entry.record.connectionId,
-        providerKey: entry.record.providerKey,
-        trackingEligible: view.mailpiece !== "letter",
-        lines: entry.record.lines.map((line) => ({
-          lineId: line.saleKey.orderLineIdentity,
-          quantity: line.quantity,
-          packedQuantity: 0,
-        })),
-      })),
-      purchase: view,
-      records: entries.map((entry) => ({
-        channelFulfillmentRecordId: entry.record.channelFulfillmentRecordId,
-        externalOrderReference: entry.record.externalOrderReference,
-      })),
-      labelOrder: batch.packages.findIndex((candidate) => candidate.recordId === packageId),
-    });
-    const recordVersions = new Map(entries.map((entry) => [entry.record.channelFulfillmentRecordId, entry.version]));
-    const recordTenants = new Map(entries.map((entry) => [entry.record.channelFulfillmentRecordId, entry.tenantId]));
-    if (!view.labelReference || !view.providerMode)
-      return { package: pkg, version: 0, batchId: batch.batch, recordVersions, recordTenants };
-    pkg = attachChannelPackageLabel(pkg, {
-      mode: view.providerMode,
-      labelReference: view.labelReference,
-      labelDocumentUrl: view.labelUrl ?? null,
-      trackingIdentifier: view.trackingIdentifier ?? null,
-      labelOrder: pkg.labelOrder,
-    });
-    const history = await readCompleteStream(store, { streamId: `fulfillment.channel-package-${packageId}` });
-    for (const event of history) pkg = applyPackageEventToDomain(pkg, event as never);
-    return {
-      package: pkg,
-      version: history.at(-1)?.streamVersion ?? 0,
-      batchId: batch.batch,
-      recordVersions,
-      recordTenants,
-    };
-  }
-
-  function applyPackageEventToDomain(pkg: ChannelPackage, event: Parameters<typeof applyChannelPackageEvent>[1]) {
-    if (event.eventType === "fulfillment.channel-package.packed") {
-      const data = event.payload as ChannelPackagePackedPayload;
-      return {
-        ...pkg,
-        members: data.members.map((member) => ({
-          ...pkg.members.find((item) => item.recordId === member.recordId)!,
-          lines: member.lines,
-        })),
-        packing: "packed" as const,
-        packedAt: data.occurredAt,
-      };
-    }
-    if (event.eventType === "fulfillment.channel-package.dispatched")
-      return { ...pkg, dispatchedAt: event.payload.occurredAt };
-    return pkg;
-  }
-
-  const packageShipping = {
-    async pack(
-      actor: PickAccess,
-      context: EventStoreContext,
-      input: Readonly<{
-        packageId: string;
-        attempt: string;
-        expectedVersion: number;
-        mode: "all" | "line";
-        counts?: Readonly<Record<string, number>>;
-      }>,
-    ) {
-      const loaded = await loadPackage(actor, context, input.packageId, input.attempt);
-      if (!loaded) throw new Error("package_not_found");
-      if (loaded.version !== input.expectedVersion) throw new Error("stale_package");
-      const event = packagePackedEvent(loaded.package, {
-        batchId: loaded.batchId,
-        at: new Date().toISOString(),
-        packageVersion: loaded.version + 1,
-        mode: input.mode,
-        counts: input.counts,
-      });
-      const stored = await appendChannelPackageEvent(store, {
-        packageId: input.packageId,
-        expectedVersion: loaded.version || "no_stream",
-        context,
-        event,
-      });
-      return {
-        packageId: input.packageId,
-        version: stored.at(-1)?.streamVersion ?? loaded.version + 1,
-        status: "packed",
-      };
-    },
-    async dispatch(
-      actor: PickAccess,
-      context: EventStoreContext,
-      input: Readonly<{ packageId: string; attempt: string; expectedVersion: number; idempotencyKey: string }>,
-    ) {
-      const loaded = await loadPackage(actor, context, input.packageId, input.attempt);
-      if (!loaded) throw new Error("package_not_found");
-      if (loaded.package.dispatchedAt)
-        return { packageId: input.packageId, version: loaded.version, status: "dispatched", intents: [] };
-      if (loaded.version !== input.expectedVersion) throw new Error("stale_package");
-      const next = packageDispatchedEvent(loaded.package, {
-        batchId: loaded.batchId,
-        at: new Date().toISOString(),
-        packageVersion: loaded.version + 1,
-        attemptKey: input.idempotencyKey,
-      });
-      if (!store.appendToStreams) throw new Error("package_dispatch_unavailable");
-      const memberEvents = loaded.package.members.map((member) => {
-        const record = loaded.package.records.find(
-          (candidate) => candidate.channelFulfillmentRecordId === member.recordId,
-        );
-        const recordVersion = loaded.recordVersions.get(member.recordId);
-        if (!record || recordVersion === undefined) throw new Error("package_record_unavailable");
-        return {
-          streamId: `fulfillment.channel-fulfillment-record-${member.recordId}`,
-          expectedVersion: recordVersion,
-          wakeSourceContextName: "fulfillment" as const,
-          context: {
-            ...context,
-            tenantId: (loaded.recordTenants.get(member.recordId) ?? context.tenantId) as EventStoreContext["tenantId"],
-          },
-          events: [
-            recordDispatchedEvent({
-              recordId: member.recordId,
-              sellerAccountId: loaded.package.sellerAccountId,
-              packageId: input.packageId,
-              labelReference: String(loaded.package.label!.labelReference),
-              trackingIdentifier: loaded.package.label!.trackingIdentifier,
-              dispatchedAt: String(next.event.payload.occurredAt),
-            }),
-          ],
-        };
-      });
-      const stored = await store.appendToStreams([
-        {
-          streamId: `fulfillment.channel-package-${input.packageId}`,
-          expectedVersion: loaded.version || "no_stream",
-          wakeSourceContextName: "fulfillment",
-          context,
-          events: [next.event],
-        },
-        ...memberEvents,
-      ]);
-      return {
-        packageId: input.packageId,
-        version:
-          stored
-            .find((result) => result.streamId === `fulfillment.channel-package-${input.packageId}`)
-            ?.storedEvents.at(-1)?.streamVersion ?? loaded.version + 1,
-        status: "dispatched",
-        intents: next.intents,
-      };
-    },
-  };
-
   return {
     picks: { ...reader, session: createPickSession(pool, store, reader) },
-    postage,
-    packageShipping,
+    postage: createChannelPostage({
+      store,
+      records: async (access, recordIds) =>
+        (await readReadyChannelRecords(pool, store, ports ?? {}, access, recordIds)) ?? [],
+      visible: (access, recordIds) => visibleChannelRecords(pool, store, access, recordIds),
+      unfinishedBatches: (input) => unfinishedPostageBatches(pool, input),
+      queue: (access, cursor, exclude) => readyQueue(pool, ports ?? {}, access, cursor, exclude),
+      plan: (order) => planChannelRecord(order, ports ?? {}),
+      entries: (access, recordIds) => readChannelRecords(pool, store, access, recordIds),
+      operations: postgresPostageOperations(pool),
+      provider,
+      funding: ports?.channelLabelFunding ?? createTestModeLabelFunding(provider),
+    }),
     observationHandlers,
     projector: createProjectionHandlerSet({
       projectionName: "fulfillment-channel-record-projection",
-      handlers: {
-        ...buildChannelRecordProjectionHandlers(pool),
-        ...buildChannelPackageProjectionHandlers(pool),
-      },
+      handlers: buildChannelRecordProjectionHandlers(pool),
     }),
   };
 }

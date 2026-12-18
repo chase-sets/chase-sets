@@ -6,7 +6,7 @@
   padding-bottom: clamp(5rem, 9vw, 8rem);
   background:
     radial-gradient(circle at 8% 22%, color-mix(in srgb, var(--color-primary) 8%, transparent), transparent 26rem),
-    radial-gradient(circle at 92% 68%, color-mix(in srgb, var(--color-primary) 7%, transparent), transparent 30rem);
+    radial-gradient(circle at 92% 68%, color-mix(in srgb, #9d7cff 7%, transparent), transparent 30rem);
 }
 .section {
   position: relative;
@@ -585,23 +585,9 @@
   border: 0;
   overflow: hidden;
   background:
-    radial-gradient(
-      ellipse at 50% 118%,
-      color-mix(in srgb, var(--color-danger) 70%, var(--color-spotlight-background)),
-      transparent 63%
-    ),
-    radial-gradient(
-      ellipse at 8% 0%,
-      color-mix(in srgb, var(--color-info) 70%, var(--color-spotlight-background)),
-      transparent 59%
-    ),
-    linear-gradient(
-      130deg,
-      var(--color-spotlight-background),
-      var(--color-spotlight-card) 63%,
-      var(--color-spotlight-background)
-    );
-  color: var(--color-spotlight-foreground);
+    radial-gradient(ellipse at 50% 118%, #a5305b, transparent 63%),
+    radial-gradient(ellipse at 8% 0%, #174c71, transparent 59%), linear-gradient(130deg, #141234, #34225f 63%, #130c2f);
+  color: white;
 }
 .scene {
   /* Focusing a set must not scroll the artwork into its oversized background. */
@@ -619,7 +605,7 @@
   background: repeating-radial-gradient(
     ellipse 64% 26% at 50% 50%,
     transparent 0 3%,
-    color-mix(in srgb, var(--color-spotlight-foreground) 16%, transparent) 3.15% 3.3%,
+    #aeefff28 3.15% 3.3%,
     transparent 3.45% 5%
   );
   transform: rotate(-26deg);
@@ -630,7 +616,7 @@
   left: 0;
   width: 100%;
   text-align: center;
-  color: color-mix(in srgb, var(--color-spotlight-foreground) 88%, var(--color-warning));
+  color: #fff4da;
   font: 600 0.75rem/1.35 var(--font-body);
   letter-spacing: 0.06em;
 }
@@ -656,10 +642,10 @@
   place-items: center;
   min-height: 2.75rem;
   width: 100%;
-  border: 1px solid color-mix(in srgb, var(--color-spotlight-foreground) 30%, transparent);
-  color: var(--color-spotlight-foreground);
+  border: 1px solid #ffffff4a;
+  color: white;
   border-radius: var(--radius-full);
-  background: color-mix(in srgb, var(--color-spotlight-background) 74%, transparent);
+  background: #18142fba;
   font: 600 clamp(0.75rem, 3.5cqw, 1rem)/1 var(--font-display);
   font-variant-numeric: tabular-nums;
 }
@@ -685,7 +671,7 @@
   width: 100%;
   height: 100%;
   object-fit: contain;
-  filter: drop-shadow(0 6px 9px color-mix(in srgb, var(--color-spotlight-background) 65%, transparent));
+  filter: drop-shadow(0 6px 9px #08071566);
 }
 .print[data-print="disney-lorcana"] img {
   /* The publisher's square photograph includes a transparent mat around the entire card. */
@@ -701,7 +687,7 @@
   font-size: 0.6875rem;
   text-transform: uppercase;
   letter-spacing: 0.12em;
-  color: color-mix(in srgb, var(--color-spotlight-foreground) 82%, var(--color-info));
+  color: #d6f8ff;
 }
 .identity strong {
   font: 700 clamp(1.125rem, 6.15cqw, 2.375rem)/1.08 var(--font-display);
@@ -710,42 +696,25 @@
   text-wrap: balance;
 }
 .identity span:last-child {
-  color: color-mix(in srgb, var(--color-spotlight-foreground) 78%, var(--color-warning));
+  color: #ffedba;
   font-variant-numeric: tabular-nums;
 }
 .scene:has([data-print="pokemon"] input:checked) {
-  background:
-    radial-gradient(
-      ellipse at 12% 10%,
-      color-mix(in srgb, var(--color-success) 72%, var(--color-spotlight-background)),
-      transparent 65%
-    ),
-    linear-gradient(125deg, var(--color-spotlight-background), var(--color-spotlight-card));
+  background: radial-gradient(ellipse at 12% 10%, #366859, transparent 65%), linear-gradient(125deg, #102d3d, #201836);
 }
 .scene:has([data-print="disney-lorcana"] input:checked) {
-  background:
-    radial-gradient(
-      ellipse at 12% 10%,
-      color-mix(in srgb, var(--color-info) 76%, var(--color-spotlight-background)),
-      transparent 65%
-    ),
-    linear-gradient(125deg, var(--color-spotlight-background), var(--color-spotlight-card));
+  background: radial-gradient(ellipse at 12% 10%, #146d8b, transparent 65%), linear-gradient(125deg, #0b294a, #282043);
 }
 .print:has(:checked) .face {
   display: grid;
 }
 .print:has(:checked) .serial {
-  color: var(--color-spotlight-background);
-  background: linear-gradient(
-    115deg,
-    color-mix(in srgb, var(--color-info) 42%, var(--color-spotlight-foreground)),
-    color-mix(in srgb, var(--color-warning) 42%, var(--color-spotlight-foreground)) 55%,
-    color-mix(in srgb, var(--color-primary) 34%, var(--color-spotlight-foreground))
-  );
+  color: #171235;
+  background: linear-gradient(115deg, #c7f9ff, #ffefbb 55%, #f3cbff);
 }
 .print:has(:focus-visible) .serial,
 .catalog-print-link:focus-visible {
-  outline: 3px solid var(--color-spotlight-foreground);
+  outline: 3px solid white;
   outline-offset: 3px;
 }
 .gallery {
@@ -759,7 +728,7 @@
   flex: 1;
   max-width: 10rem;
   text-decoration: none;
-  color: var(--color-spotlight-foreground);
+  color: white;
   text-align: center;
   font: 500 0.8125rem/1.3 var(--font-body);
   overflow-wrap: anywhere;
@@ -772,7 +741,7 @@
   object-fit: contain;
 }
 .catalog-print-link span {
-  color: color-mix(in srgb, var(--color-spotlight-foreground) 82%, var(--color-info));
+  color: #e1dffb;
   font-size: 0.75rem;
 }
 .catalog-print-link:hover strong {
@@ -934,7 +903,7 @@
   box-shadow: var(--shadow-lg);
 }
 .example::backdrop {
-  background: color-mix(in srgb, var(--color-spotlight-background) 66%, transparent);
+  background: #0e072ea8;
 }
 .collection > .example-body:not(:target) {
   display: none;
@@ -1004,7 +973,7 @@
   min-height: 3rem;
   font-size: 1rem;
   box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--color-spotlight-foreground) 28%, transparent),
+    inset 0 1px 0 #ffffff47,
     var(--shadow-sm);
 }
 .panel-hero .note {
@@ -1140,7 +1109,7 @@
   padding: var(--space-4) var(--space-5);
   border-radius: var(--radius-lg);
   text-align: start;
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--color-spotlight-foreground) 7%, transparent);
+  box-shadow: inset 0 1px 0 #ffffff12;
 }
 
 .section[data-section="open_offers"] .card {
@@ -1206,7 +1175,7 @@
 
 .section[data-section="fee_comparison"] .table-box {
   border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-lg);
+  box-shadow: 0 1rem 2.5rem #0805111f;
 }
 .section[data-section="fee_comparison"] .table {
   min-width: 42rem;
@@ -1230,36 +1199,32 @@
   max-width: 24ch;
 }
 .section[data-section="founders_offer"] .button {
-  border-color: color-mix(in srgb, var(--color-warning) 46%, var(--color-border));
-  background: linear-gradient(
-    120deg,
-    color-mix(in srgb, var(--color-warning) 36%, var(--color-surface-elevated)),
-    color-mix(in srgb, var(--color-primary) 25%, var(--color-surface-elevated))
-  );
-  color: var(--color-text);
+  border-color: #d8ad5b6e;
+  background: linear-gradient(120deg, #f4d291, #c4a0ff);
+  color: #171126;
   box-shadow:
-    var(--shadow-md),
-    inset 0 1px 0 color-mix(in srgb, var(--color-spotlight-foreground) 34%, transparent);
+    0 0.75rem 1.75rem #d8ad5b26,
+    inset 0 1px 0 #fff8;
 }
 
 .section[data-section="final_cta"] {
   padding: clamp(1.5rem, 5vw, 4rem);
 }
 .section[data-section="final_cta"] .secondary {
-  border-color: color-mix(in srgb, var(--color-spotlight-foreground) 24%, transparent);
-  background: color-mix(in srgb, var(--color-spotlight-foreground) 7%, transparent);
-  color: var(--color-spotlight-foreground);
+  border-color: #ffffff3d;
+  background: #ffffff12;
+  color: #fff;
 }
 .section[data-section="final_cta"] .panel {
-  border-color: color-mix(in srgb, var(--color-spotlight-foreground) 11%, transparent);
-  background: color-mix(in srgb, var(--color-spotlight-foreground) 4%, transparent);
+  border-color: #ffffff1c;
+  background: #ffffff0b;
   box-shadow:
-    var(--shadow-lg),
-    inset 0 1px 0 color-mix(in srgb, var(--color-spotlight-foreground) 8%, transparent);
+    0 1.5rem 3rem #09061366,
+    inset 0 1px 0 #ffffff14;
 }
 .section[data-section="final_cta"] .input {
-  border-color: color-mix(in srgb, var(--color-spotlight-foreground) 18%, transparent);
-  background: color-mix(in srgb, var(--color-spotlight-background) 50%, transparent);
+  border-color: #ffffff2e;
+  background: #09061380;
 }
 
 .section[data-section="faq"] .group {

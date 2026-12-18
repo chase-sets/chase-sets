@@ -772,10 +772,6 @@
     "docs_ship_from": "Ship from",
     "docs_item": "Item",
     "docs_qty": "Qty",
-    "docs_no_prices": "No prices are shown on this slip.",
-    "package_packed": "Packed",
-    "pack_package": "Pack package",
-    "mark_shipped": "Mark shipped",
-    "package_shipped": "Shipped"
+    "docs_no_prices": "No prices are shown on this slip."
   }
 }

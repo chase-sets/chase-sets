@@ -94,46 +94,6 @@ pub fn BatchDocumentsPage<'a>(t: Pilot, documents: &'a Documents, format: Format
                                     } else {
                                         <span class={Muted}>{t.postage_docs_no_label()}</span>
                                     }
-                                    if !slip.test_label {
-                                        if let Some(package_id) = &slip.package_id {
-                                            <div class={PackageActions}>
-                                                if slip.shipped {
-                                                    <span class={Muted}>{t.postage_package_shipped()}</span>
-                                                } else if slip.packing_state.as_deref() == Some("packed") {
-                                                    <span class={Muted}>{t.postage_package_packed()}</span>
-                                                    <form
-                                                        method="post"
-                                                        action={url::PostageDocumentAction { package: package_id, action: "dispatch" }}
-                                                    >
-                                                        <input type="hidden" name="batch" value={&documents.attempt}>
-                                                        <input type="hidden" name="expectedVersion" value={slip.package_version}>
-                                                        <input type="hidden" name="idempotencyKey" value={&documents.attempt}>
-                                                        <button
-                                                            class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}}
-                                                            type="submit"
-                                                        >
-                                                            {t.postage_mark_shipped()}
-                                                        </button>
-                                                    </form>
-                                                } else {
-                                                    <form
-                                                        method="post"
-                                                        action={url::PostageDocumentAction { package: package_id, action: "pack" }}
-                                                    >
-                                                        <input type="hidden" name="batch" value={&documents.attempt}>
-                                                        <input type="hidden" name="expectedVersion" value={slip.package_version}>
-                                                        <input type="hidden" name="idempotencyKey" value={&documents.attempt}>
-                                                        <button
-                                                            class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}}
-                                                            type="submit"
-                                                        >
-                                                            {t.postage_pack_package()}
-                                                        </button>
-                                                    </form>
-                                                }
-                                            </div>
-                                        }
-                                    }
                                 </li>
                             }
                         </ol>

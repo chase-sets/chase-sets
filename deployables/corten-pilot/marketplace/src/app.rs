@@ -251,8 +251,8 @@ pub mod url {
     pub use reviews::{ReceivedReviews, Review, Reviews, WrittenReviews};
     pub use sale_reviews::SaleReview;
     pub use sale_shipments::{
-        Pack, Packing, PackingLine, PackingScan, PackingSlips, PackingStart, PickList, Postage, PostageDocumentAction,
-        PostageDocuments, PostageLabels, SaleShipment, SaleShipments,
+        Pack, Packing, PackingLine, PackingScan, PackingSlips, PackingStart, PickList, Postage, PostageDocuments, PostageLabels,
+        SaleShipment, SaleShipments,
     };
     pub use sales::{OrderHistory, Sale, SaleCancel, Sales};
     pub use search::{Search, SearchCart, SearchLive, SearchSuggest};
@@ -1742,17 +1742,6 @@ pub mod url {
         pub struct PostageDocuments<'a> {
             pub batch: Option<&'a str>,
             pub format: Option<&'a str>,
-        }
-
-        /// Pack or dispatch one bought package from the documents page. The host forwards the
-        /// authenticated seller command to Fulfillment, then returns to the batch documents.
-        #[route(
-            "/account/sales/shipments/postage/documents/package/{package}/{action}",
-            post = crate::batch_documents::package_action
-        )]
-        pub struct PostageDocumentAction<'a> {
-            pub package: &'a str,
-            pub action: &'a str,
         }
 
         /// A label batch's bought labels of one `size` (`4x6` or `7x3`) as one PDF in package

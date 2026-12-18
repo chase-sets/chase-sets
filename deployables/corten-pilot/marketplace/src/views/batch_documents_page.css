@@ -168,13 +168,6 @@
   text-align: right;
   white-space: nowrap;
 }
-.package-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem;
-  margin-top: 0.5rem;
-}
 .footer {
   margin: 0;
   color: #475569;
