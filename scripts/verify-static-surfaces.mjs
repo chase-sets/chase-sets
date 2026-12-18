@@ -602,7 +602,10 @@ export const VERIFY_STATIC_SURFACES = {
   "check:design-system-semantic-aliases": {
     classification: MAY_NARROW,
     rule: "design-system semantic-alias source or its reviewed ledger and guard",
-    evidence: ["scripts/check-design-system-semantic-aliases.mjs:1-18,36-68", "packages/design-system/SEMANTIC_ALIASES.json:1"],
+    evidence: [
+      "scripts/check-design-system-semantic-aliases.mjs:1-18,36-68",
+      "packages/design-system/SEMANTIC_ALIASES.json:1",
+    ],
     include: [
       ...prefix("packages/design-system/src", "bounded-contexts", "deployables"),
       ...exact("packages/design-system/SEMANTIC_ALIASES.json", "scripts/check-design-system-semantic-aliases.mjs"),

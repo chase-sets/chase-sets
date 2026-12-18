@@ -29,9 +29,10 @@ describe("design-system semantic alias guard", () => {
   it("rejects a new file without an explicit baseline", async () => {
     const root = fixtureRoot();
     writeFileSync(path.join(root, "bounded-contexts", "new.ts"), 'export const tone = "deal";');
-    await expect(
-      checkSemanticAliasUsage({ repoRoot: root, ledger: { files: {} } }),
-    ).resolves.toMatchObject({ passed: false, violations: [expect.stringContaining("introduces legacy")] });
+    await expect(checkSemanticAliasUsage({ repoRoot: root, ledger: { files: {} } })).resolves.toMatchObject({
+      passed: false,
+      violations: [expect.stringContaining("introduces legacy")],
+    });
     rmSync(root, { recursive: true, force: true });
   });
 });
