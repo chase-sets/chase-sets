@@ -251,8 +251,14 @@ fn item_lifecycle_facts_follow_the_spec() {
             vec![s("itm_1"), s("active"), s(AT)]
         )]
     );
-    for (spec, retired, archived) in [(&ALL, "retired", "missing"), (&DEFAULT, "archived", "archived")] {
-        for (kind, status) in [(ITEM_RETIRED_EVENT, retired), (ITEM_ARCHIVED_EVENT, archived)] {
+    for (spec, retired, archived) in [
+        (&ALL, "retired", "missing"),
+        (&DEFAULT, "archived", "archived"),
+    ] {
+        for (kind, status) in [
+            (ITEM_RETIRED_EVENT, retired),
+            (ITEM_ARCHIVED_EVENT, archived),
+        ] {
             assert_eq!(
                 plan_with(spec, kind, stream, json!({})).unwrap(),
                 vec![Op::Write(
@@ -271,7 +277,12 @@ fn item_lifecycle_facts_follow_the_spec() {
 fn blueprint_facts_write_and_refresh_their_items() {
     let stream = "catalog.blueprint-bp_1";
     for (spec, created, revised, published) in [
-        (&ALL, SQL.blueprint_created, SQL.blueprint_revised, SQL.blueprint_published),
+        (
+            &ALL,
+            SQL.blueprint_created,
+            SQL.blueprint_revised,
+            SQL.blueprint_published,
+        ),
         (
             &DEFAULT,
             SQL.blueprint_created_draft,
@@ -424,12 +435,23 @@ fn display_identity_trims_a_string_subtitle_and_throws_on_another() {
 #[test]
 fn a_spec_plans_only_its_handlers() {
     let empty = Map::new();
-    for kind in [METADATA_REVISED_EVENT, DISPLAY_IDENTITY_EVENT, "catalog.catalog-item.gtin-linked"] {
+    for kind in [
+        METADATA_REVISED_EVENT,
+        DISPLAY_IDENTITY_EVENT,
+        "catalog.catalog-item.gtin-linked",
+    ] {
         assert!(DEFAULT.plan(kind, "x", &empty, AT).is_none(), "{kind}");
     }
-    assert!(ALL.plan("catalog.catalog-item.gtin-linked", "x", &empty, AT).is_none());
+    assert!(
+        ALL.plan("catalog.catalog-item.gtin-linked", "x", &empty, AT)
+            .is_none()
+    );
     assert_eq!(
-        refused(BLUEPRINT_CREATED_EVENT, "x", json!({"blueprintId": {"a": 1}})),
+        refused(
+            BLUEPRINT_CREATED_EVENT,
+            "x",
+            json!({"blueprintId": {"a": 1}})
+        ),
         Refusal::ObjectBind("blueprintId")
     );
     assert!(!Refusal::Data.quarantines());
