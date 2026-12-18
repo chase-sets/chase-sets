@@ -32,12 +32,8 @@ export type ChannelPublicationSettings = Readonly<{
   excludedListingIds: readonly string[];
   publishQuantityCap: number | null;
   lowStockWithholdUnits: number | null;
-  /** Seller-controlled TCGplayer shipped-message preference. Historical settings omit these and use defaults. */
-  shippedMessageEnabled?: boolean;
-  shippedMessageTemplate?: string;
 }>;
 
-export const defaultShippedMessageTemplate = "Your order has shipped. Track it here: {trackingLink}";
 export type ChannelShippedMessageSettings = Readonly<{ enabled: boolean; template: string }>;
 
 export type ChannelCompositionProfileDerivation = Readonly<{
@@ -365,6 +361,7 @@ export type ChannelPublicationBlockedListingPage = Readonly<{
 export type ChannelPublicationConnectionDetail = Readonly<{
   connection: ChannelPublicationConnectionSummary;
   settings: ChannelPublicationSettings | null;
+  shippedMessage: ChannelShippedMessageSettings & { isDefault: boolean };
   mappingReview: ChannelMappingReviewPage;
   blockedListings: ChannelPublicationBlockedListingPage;
   configurationStreamVersion: number;

@@ -1,7 +1,11 @@
 import { Hono, type Context } from "hono";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { ChannelsApiEnv } from "../../../api";
-import { assertChannelMappingDecisionCommandPayload, assertChannelPublicationSettingsPayload } from "../domain/codecs";
+import {
+  assertChannelMappingDecisionCommandPayload,
+  assertChannelPublicationSettingsPayload,
+  assertChannelShippedMessageSettingsPayload,
+} from "../domain/codecs";
 import type { ChannelListingCompositionServices } from "./runtime";
 
 export function channelListingCompositionRoutes(services: ChannelListingCompositionServices) {
@@ -44,6 +48,35 @@ export function channelListingCompositionRoutes(services: ChannelListingComposit
         connectionId,
         ...input,
       },
+      c.get("context") as EventStoreContext,
+    );
+    if (result.kind === "refused" && result.code === "unknown-link") return missing(c);
+    return c.json(result, result.kind === "refused" && result.code === "stream-version-conflict" ? 409 : 200);
+  });
+
+  app.put("/:connectionId/shipped-message", async (c) => {
+    let input: { expectedStreamVersion: number; shippedMessage: { enabled: boolean; template: string } };
+    try {
+      const body = record(await c.req.json(), ["expectedStreamVersion", "shippedMessage"]);
+      const shippedMessage = record(body.shippedMessage, ["enabled", "template"]);
+      input = {
+        expectedStreamVersion: integer(body.expectedStreamVersion),
+        shippedMessage: { enabled: boolean(shippedMessage.enabled), template: string(shippedMessage.template) },
+      };
+      assertChannelShippedMessageSettingsPayload(input.shippedMessage);
+    } catch {
+      return invalidInput(c);
+    }
+    const actor = c.get("actor");
+    const connectionId = c.req.param("connectionId");
+    const owned = await services.readChannelPublicationConnection({
+      accountId: actor.accountId,
+      connectionId,
+      limit: 1,
+    });
+    if (!owned) return missing(c);
+    const result = await services.replaceChannelConnectionShippedMessageSettings(
+      { accountId: actor.accountId, connectionId, ...input },
       c.get("context") as EventStoreContext,
     );
     if (result.kind === "refused" && result.code === "unknown-link") return missing(c);
@@ -97,7 +130,7 @@ function parseSettingsRequest(value: unknown) {
   const settings = record(
     body.settings,
     ["titlePrefix", "titleSuffix", "descriptionFooter", "categoryAllowlist", "excludedListingIds"],
-    ["publishQuantityCap", "lowStockWithholdUnits", "shippedMessageEnabled", "shippedMessageTemplate"],
+    ["publishQuantityCap", "lowStockWithholdUnits"],
   );
   const parsed = {
     expectedStreamVersion: integer(body.expectedStreamVersion),
@@ -109,8 +142,6 @@ function parseSettingsRequest(value: unknown) {
       excludedListingIds: strings(settings.excludedListingIds),
       publishQuantityCap: settings.publishQuantityCap == null ? null : integer(settings.publishQuantityCap),
       lowStockWithholdUnits: settings.lowStockWithholdUnits == null ? null : integer(settings.lowStockWithholdUnits),
-      shippedMessageEnabled: settings.shippedMessageEnabled == null ? false : boolean(settings.shippedMessageEnabled),
-      shippedMessageTemplate: settings.shippedMessageTemplate == null ? "" : string(settings.shippedMessageTemplate),
     },
   };
   assertChannelPublicationSettingsPayload(parsed.settings);

@@ -1406,6 +1406,14 @@ pub mod url {
             pub place: crate::channels::PublicationPlace,
         }
 
+        #[route(
+            "/account/channels/publication/{id}/shipped-message",
+            post = crate::channels::shipped_message_write
+        )]
+        pub struct ChannelShippedMessage<'a> {
+            pub id: &'a str,
+        }
+
         /// A connection, after the write whose receipt the address carries; its writes post to it,
         /// and an export's ingest (`multipart/form-data`) is its `ingest` post, whose answer is the
         /// connection with Channels' receipt.

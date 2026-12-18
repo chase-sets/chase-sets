@@ -711,14 +711,20 @@ pub struct PublicationForm {
     pub description_footer: String,
     pub publish_quantity_cap: String,
     pub low_stock_withhold_units: String,
-    pub shipped_message_enabled: Option<String>,
-    pub shipped_message_template: String,
     pub category_allowlist: String,
     pub excluded_listing_ids: String,
     pub dimension: String,
     pub source_key: String,
     pub target_key: String,
     pub decision: String,
+}
+
+#[derive(Clone, Debug, Default, Fields)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ShippedMessageForm {
+    pub expected_stream_version: String,
+    pub shipped_message_enabled: Option<String>,
+    pub shipped_message_template: String,
 }
 
 /// A text area's lines, trimmed, without empty ones or repeats, in order
@@ -753,8 +759,6 @@ impl PublicationForm {
             excluded_listing_ids: lines(&self.excluded_listing_ids),
             publish_quantity_cap: whole(&self.publish_quantity_cap)?,
             low_stock_withhold_units: whole(&self.low_stock_withhold_units)?,
-            shipped_message_enabled: self.shipped_message_enabled.is_some(),
-            shipped_message_template: self.shipped_message_template.clone(),
         })
     }
 }
@@ -921,5 +925,28 @@ pub(crate) async fn publication_write(
                 refused(PublicationSaid::Refused(words), refusal_status(status)).await
             }
         },
+    }
+}
+
+pub(crate) async fn shipped_message_write(
+    req: Req,
+    Caller(ChannelsMember(viewer)): Caller<ChannelsMember>,
+    State(config): State<Shared>,
+    headers: HeaderMap,
+    Params(route): Params<url::channels::ChannelShippedMessage<'_>>,
+    Form(form): Form<ShippedMessageForm>,
+) -> HtmlResult {
+    if !viewer.actor.can(CHANNELS_MANAGE) { return Err(corten::Error::status(StatusCode::FORBIDDEN)); }
+    let expected = form.expected_stream_version.trim().parse::<u64>().map_err(|_| corten::Error::status(StatusCode::UNPROCESSABLE_ENTITY))?;
+    let settings = crate::api::ShippedMessageSettings {
+        enabled: form.shipped_message_enabled.is_some(),
+        template: form.shipped_message_template.trim().to_owned(),
+        is_default: false,
+    };
+    let caller = config.platform.caller(&headers, config.proto, None);
+    match caller.replace_shipped_message_settings(&route.id, &settings, expected).await {
+        Ok(answer) if matches!(answer.kind.as_str(), "applied" | "unchanged") => req.redirect(&publication_url(&route.id, PublicationPlace::default().waiting(answer.stream_version.unwrap_or(expected)))),
+        Ok(_) => Err(corten::Error::status(StatusCode::UNPROCESSABLE_ENTITY)),
+        Err(error) => Err(crate::app::api_refused(error)),
     }
 }

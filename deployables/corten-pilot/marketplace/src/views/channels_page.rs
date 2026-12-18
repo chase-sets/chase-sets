@@ -945,12 +945,41 @@ pub fn ChannelPublicationPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Publicat
                     </div>
                 }
                 Some(detail) => {
+                    <ShippedMessageForm t={t} screen={screen} detail={detail} />
                     <PublicationSettingsForm t={t} screen={screen} detail={detail} />
                     <BlockedListings t={t} detail={detail} />
                     <MappingReview t={t} p={p} screen={screen} detail={detail} />
                 }
             }
         </div>
+    }
+}
+
+#[component(css = ChannelsPage)]
+fn ShippedMessageForm<'a>(t: ChannelsMsg, screen: &'a PublicationScreen, detail: &'a ChannelPublication) -> impl Render {
+    let f = crate::channels::ShippedMessageForm::FIELDS;
+    let here = url::channels::ChannelShippedMessage { id: &screen.id };
+    let sample = detail.shipped_message.template.replace("{trackingLink}", "https://track.easypost.com/track/v1/example");
+    html! {
+        <section class={Section} aria-labelledby="shipped-message-settings">
+            <h2 id="shipped-message-settings" class={PartTitle}>{t.publication_settings_shipped_message_title()}</h2>
+            <p class={Muted}>{sample}</p>
+            <form class={(Card, Form)} method="post" action={&here}>
+                <input type="hidden" name={f.expected_stream_version} value={detail.configuration_stream_version.to_string()}>
+                <fieldset class={Choices} disabled={screen.disabled()}>
+                    <label class={Row}>
+                        <input type="checkbox" name={f.shipped_message_enabled} value="on" checked={detail.shipped_message.enabled}>
+                        {t.publication_settings_shipped_message_toggle()}
+                    </label>
+                    <details>
+                        <summary>{t.publication_settings_shipped_message_edit()}</summary>
+                        <textarea class={(Control, Area)} name={f.shipped_message_template} rows="3" maxlength="512">{&detail.shipped_message.template}</textarea>
+                        <p class={Muted}>{t.publication_settings_shipped_message_preview("https://track.easypost.com/track/v1/example")}</p>
+                    </details>
+                    <button type="submit" class={Button}>{t.publication_settings_save()}</button>
+                </fieldset>
+            </form>
+        </section>
     }
 }
 
@@ -966,8 +995,6 @@ fn PublicationSettingsForm<'a>(t: ChannelsMsg, screen: &'a PublicationScreen, de
         description_footer: read.description_footer.clone(),
         publish_quantity_cap: number(read.publish_quantity_cap),
         low_stock_withhold_units: number(read.low_stock_withhold_units),
-        shipped_message_enabled: read.shipped_message_enabled.then(|| "on".to_owned()),
-        shipped_message_template: read.shipped_message_template.clone(),
         category_allowlist: read.category_allowlist.join("\n"),
         excluded_listing_ids: read.excluded_listing_ids.join("\n"),
         ..PublicationForm::default()
@@ -986,15 +1013,6 @@ fn PublicationSettingsForm<'a>(t: ChannelsMsg, screen: &'a PublicationScreen, de
                 <fieldset class={Choices} disabled={screen.disabled()}>
                     <input type="hidden" name={f.intent} value="replace-settings">
                     <input type="hidden" name={f.expected_stream_version} value={detail.configuration_stream_version.to_string()}>
-                    <label class={Field}>
-                        <span class={Strong}>{t.publication_settings_shipped_message_title()}</span>
-                        <label class={Row}>
-                            <input type="checkbox" name={f.shipped_message_enabled} value="on" checked={shown.shipped_message_enabled.is_some()}>
-                            {t.publication_settings_shipped_message_toggle()}
-                        </label>
-                        <textarea class={(Control, Area)} name={f.shipped_message_template} rows="3" maxlength="512">{&shown.shipped_message_template}</textarea>
-                        <small>{t.publication_settings_shipped_message_preview("https://track.easypost.com/track/v1/example")}</small>
-                    </label>
                     <label class={Field}>
                         <span class={Strong}>{t.publication_settings_title_prefix()}</span>
                         <input class={Control} type="text" name={f.title_prefix} value={&shown.title_prefix} maxlength="1000">

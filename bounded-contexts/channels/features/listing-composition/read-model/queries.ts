@@ -27,6 +27,7 @@ import {
   type ChannelStockAllocationBufferPolicyValue,
   type ChannelStockAllocationFacts,
 } from "../domain/allocation";
+import { defaultShippedMessageTemplate } from "../domain/shipped-message";
 
 export async function listChannelPublicationConnections(
   db: PgQueryable,
@@ -69,6 +70,14 @@ export async function readChannelPublicationConnection(
   const connection = summaries.find((item) => item.connectionId === input.connectionId);
   if (!connection) return null;
   const settings = await readSettings(db, input.connectionId);
+  const shippedResult = await db.query<{
+    shipped_message_enabled: boolean | null;
+    shipped_message_template: string | null;
+  }>(
+    `SELECT shipped_message_enabled, shipped_message_template FROM channels_connection_publication_settings WHERE connection_id=$1`,
+    [input.connectionId],
+  );
+  const shippedRow = shippedResult.rows[0];
   const mappingReview = await readChannelMappingReviewQueue(db, input);
   const blockedListings = await readChannelPublicationBlockedListings(db, input.connectionId);
   const version = await db.query<{ last_stream_version: string | number }>(
@@ -81,6 +90,12 @@ export async function readChannelPublicationConnection(
   return {
     connection,
     settings,
+    shippedMessage: {
+      enabled: shippedRow?.shipped_message_enabled ?? true,
+      template: shippedRow?.shipped_message_template ?? defaultShippedMessageTemplate,
+      isDefault:
+        !shippedRow || shippedRow.shipped_message_enabled === null || shippedRow.shipped_message_template === null,
+    },
     mappingReview,
     blockedListings,
     configurationStreamVersion: Number(version.rows[0]?.last_stream_version ?? 0),
@@ -538,11 +553,9 @@ async function readSettings(db: PgQueryable, connectionId: string): Promise<Chan
     excluded_listing_ids: unknown;
     publish_quantity_cap: number | null;
     low_stock_withhold_units: number | null;
-    shipped_message_enabled: boolean | null;
-    shipped_message_template: string | null;
   }>(
     `SELECT title_prefix,title_suffix,description_footer,category_allowlist,excluded_listing_ids,publish_quantity_cap,
-            low_stock_withhold_units,shipped_message_enabled,shipped_message_template
+            low_stock_withhold_units
       FROM channels_connection_publication_settings WHERE connection_id=$1`,
     [connectionId],
   );
@@ -556,8 +569,6 @@ async function readSettings(db: PgQueryable, connectionId: string): Promise<Chan
         excludedListingIds: strings(row.excluded_listing_ids),
         publishQuantityCap: row.publish_quantity_cap,
         lowStockWithholdUnits: row.low_stock_withhold_units,
-        shippedMessageEnabled: row.shipped_message_enabled ?? true,
-        shippedMessageTemplate: row.shipped_message_template ?? "Your order has shipped. Track it here: {trackingLink}",
       }
     : null;
 }

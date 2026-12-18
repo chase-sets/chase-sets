@@ -9,6 +9,7 @@ import {
 } from "./contracts";
 import type { ChannelPublicationConfigurationEvent } from "./configuration";
 import type { ChannelListingReconciliationEvent } from "./reconciliation";
+import { validateShippedMessageTemplate } from "./shipped-message";
 
 export const channelPublicationConfigurationEventCodec: DomainEventCodec<ChannelPublicationConfigurationEvent> = {
   encode: (event) => ({ eventType: event.type, payload: event.data }),
@@ -257,7 +258,7 @@ export function assertChannelPublicationSettingsPayload(value: unknown): void {
   closedOptional(
     data,
     ["titlePrefix", "titleSuffix", "descriptionFooter", "categoryAllowlist", "excludedListingIds"],
-    ["publishQuantityCap", "lowStockWithholdUnits", "shippedMessageEnabled", "shippedMessageTemplate"],
+    ["publishQuantityCap", "lowStockWithholdUnits"],
   );
   text(data.titlePrefix, 1_000, true);
   text(data.titleSuffix, 1_000, true);
@@ -272,32 +273,13 @@ export function assertChannelPublicationSettingsPayload(value: unknown): void {
     integer(data.lowStockWithholdUnits);
     if (Number(data.lowStockWithholdUnits) < 1 || Number(data.lowStockWithholdUnits) > 1_000) invalid();
   }
-  if (Object.hasOwn(data, "shippedMessageEnabled") && typeof data.shippedMessageEnabled !== "boolean") invalid();
-  if (Object.hasOwn(data, "shippedMessageTemplate")) {
-    if (typeof data.shippedMessageTemplate !== "string" || data.shippedMessageTemplate.length > 512) invalid();
-    if (data.shippedMessageTemplate.includes("<") || data.shippedMessageTemplate.includes(">")) invalid();
-    const placeholders = data.shippedMessageTemplate.match(/\{[^}]+\}/g) ?? [];
-    if (
-      placeholders.some((placeholder) => placeholder !== "{trackingLink}") ||
-      placeholders.filter((p) => p === "{trackingLink}").length > 1
-    )
-      invalid();
-    if (data.shippedMessageTemplate.length > 0 && !data.shippedMessageTemplate.includes("{trackingLink}")) invalid();
-  }
 }
 
 export function assertChannelShippedMessageSettingsPayload(value: unknown): void {
   const data = record(value);
   closed(data, ["enabled", "template"]);
-  if (typeof data.enabled !== "boolean" || typeof data.template !== "string" || data.template.length > 512) invalid();
-  if (data.template.includes("<") || data.template.includes(">")) invalid();
-  const placeholders = data.template.match(/\{[^}]+\}/g) ?? [];
-  if (
-    placeholders.some((placeholder) => placeholder !== "{trackingLink}") ||
-    placeholders.filter((p) => p === "{trackingLink}").length > 1
-  )
-    invalid();
-  if (data.enabled && !data.template.includes("{trackingLink}")) invalid();
+  if (typeof data.enabled !== "boolean" || typeof data.template !== "string") invalid();
+  validateShippedMessageTemplate(data.template, data.enabled);
 }
 
 export function assertChannelMappingCandidatesPayload(value: unknown): void {

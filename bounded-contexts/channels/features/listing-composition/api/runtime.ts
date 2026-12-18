@@ -11,6 +11,7 @@ import {
   assertChannelMappingDecisionCommandPayload,
   assertChannelPublicationOutcomePayload,
   assertChannelPublicationSettingsPayload,
+  assertChannelShippedMessageSettingsPayload,
   channelListingEventCodec,
   channelListingReconciliationEventCodec,
   channelPublicationConfigurationEventCodec,
@@ -19,6 +20,7 @@ import {
   decideChannelMappingReview,
   decideRecordChannelMappingCandidates,
   decideReplaceChannelPublicationSettings,
+  decideReplaceChannelShippedMessageSettings,
   evolveChannelPublicationConfiguration,
   initialChannelPublicationConfigurationState,
   type ChannelMappingCandidate,
@@ -35,6 +37,7 @@ import type {
   ChannelPublicationConnectionSummary,
   ChannelPublicationOutcome,
   ChannelPublicationSettings,
+  ChannelShippedMessageSettings,
   ChannelReferenceRead,
 } from "../domain/contracts";
 import {
@@ -88,6 +91,15 @@ export interface ChannelListingCompositionServices {
       accountId: string;
       connectionId: string;
       settings: ChannelPublicationSettings;
+      expectedStreamVersion: number;
+    }>,
+    context: EventStoreContext,
+  ): Promise<ChannelCommandResult>;
+  replaceChannelConnectionShippedMessageSettings(
+    input: Readonly<{
+      accountId: string;
+      connectionId: string;
+      shippedMessage: ChannelShippedMessageSettings;
       expectedStreamVersion: number;
     }>,
     context: EventStoreContext,
@@ -294,6 +306,23 @@ export function createChannelListingCompositionRuntime(
         input.connectionId,
         loaded.version,
         decideReplaceChannelPublicationSettings(loaded.state, input.connectionId, input.settings),
+        context,
+      );
+    },
+    replaceChannelConnectionShippedMessageSettings: async (input, context) => {
+      assertClosed(input, ["accountId", "connectionId", "shippedMessage", "expectedStreamVersion"]);
+      assertText(input.accountId, 128);
+      assertText(input.connectionId, 128);
+      assertChannelShippedMessageSettingsPayload(input.shippedMessage);
+      assertVersion(input.expectedStreamVersion);
+      if (!(await ownsConnection(deps.db, input.accountId, input.connectionId)))
+        return { kind: "refused", code: "unknown-link" };
+      const loaded = await configurationRepository.load(configurationStreamId(input.connectionId));
+      if (loaded.version !== input.expectedStreamVersion) return { kind: "refused", code: "stream-version-conflict" };
+      return applyConfigurationDecision(
+        input.connectionId,
+        loaded.version,
+        decideReplaceChannelShippedMessageSettings(loaded.state, input.connectionId, input.shippedMessage),
         context,
       );
     },
