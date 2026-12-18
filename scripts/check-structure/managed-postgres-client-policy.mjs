@@ -387,7 +387,7 @@ const checkoutSupplyWriter = {
     "src/tests.rs": "4585a41158c9479df9d92e4226ab49729219f63594d72acd311469b601eb30be",
   },
 };
-// The Checkout payment summary runner holds Checkout's payment affordance
+// The Checkout payment affordance runner holds Checkout's payment affordance
 // snapshots, instrument clears and upserts and the truncating reset, and reads the shared Fact.
 const checkoutPaymentAffordanceWriter = {
   dir: "bounded-contexts/checkout/features/sessions/integrations/payments/payment-affordance-runner",
