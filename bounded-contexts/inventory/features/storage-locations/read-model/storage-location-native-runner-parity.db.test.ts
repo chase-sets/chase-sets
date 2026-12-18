@@ -601,8 +601,35 @@ it.skipIf(!config)(
         expect(await quarantineDetail(native)).toEqual(await quarantineDetail(inc));
         console.info("e: reset and replay with blocked streams stalls the rebuild on both");
       });
-      console.info("receipts", JSON.stringify(receipts));
-      expect(receipts.length).toBeGreaterThan(0);
+      expect(receipts).toEqual([
+        "empty=applied 0 0",
+        "a=applied 9 7",
+        "b-incumbent=1",
+        "b-native=applied 11 1",
+        "f-steps=reset,completed",
+        "f-incumbent=completed",
+        'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+        "f-current=current",
+        "f-after=applied 11 0",
+        "g-steps=reset,completed",
+        "g-after=applied 11 0",
+        // The native reset refuses without deleting; the incumbent's throws.
+        "h-rebuild=recovery stalled",
+        "h-incumbent=Cannot reset Inventory storage locations while items exist; reset dependent items first, then rebuild locations, items and holds/restock decisions in order.",
+        "h-after=current",
+        "d=applied 17 6",
+        'd-blocked=[["inventory.storage-location-loc_d",1],["inventory.storage-location-loc_e",0],["inventory.storage-location-loc_f",0]]',
+        "d-retry=still blocked",
+        "d-retry-none=already resolved",
+        expect.stringMatching(/^d-retry-incumbent=\{.*"state":"still-blocked","inspectedEvents":1,"appliedEvents":0,/u),
+        // A stalled fact fails the pass; nothing past it commits.
+        "c-native=page refused",
+        "c-incumbent=1",
+        "c-resume=applied 18 0",
+        // The native replay stalls at the stored array fact (a refused page).
+        "e-steps=reset,recovery database error",
+        "e-incumbent=Projection group 'inventory.inventory-storage-location-projection' cannot complete rebuild with blocked streams.",
+      ]);
     } finally {
       await closeMultiContextTestPools(pools);
     }
