@@ -82,8 +82,10 @@ fn the_replays_match_the_worker_graph_contract() {
         }
         assert_eq!(s["inlineApply"], json!(false));
         assert_eq!(s["eventTypes"], json!(types));
-        // Every subscribed type has a handler, so none is read past unclaimed.
-        assert_eq!(s["handlers"], json!(types));
+        // Every subscribed type has a handler, in the incumbent map's order,
+        // so none is read past unclaimed.
+        let handled: Vec<&String> = s["handlers"].as_object().unwrap().keys().collect();
+        assert_eq!(handled, types);
     }
 }
 
@@ -298,7 +300,11 @@ fn an_address_upserts_after_clearing_other_defaults_when_truthy() {
     assert_eq!(planned.statements[0].sql, ADDRESS_UPSERT);
     assert_eq!(planned.statements[0].values, upsert("false", "t-added"));
     // JavaScript truthiness: a non-empty string or a non-zero number.
-    for (flag, bound) in [(json!("yes"), "yes"), (json!(2), "2"), (json!(true), "true")] {
+    for (flag, bound) in [
+        (json!("yes"), "yes"),
+        (json!(2), "2"),
+        (json!(true), "true"),
+    ] {
         let planned = identity_of(
             "identity.shipping-address.updated",
             address(json!({"isDefault": flag})),
@@ -326,7 +332,11 @@ fn an_address_upserts_after_clearing_other_defaults_when_truthy() {
     )
     .unwrap()
     .unwrap();
-    assert!(planned.statements[0].values[3..13].iter().all(Option::is_none));
+    assert!(
+        planned.statements[0].values[3..13]
+            .iter()
+            .all(Option::is_none)
+    );
 }
 
 #[test]

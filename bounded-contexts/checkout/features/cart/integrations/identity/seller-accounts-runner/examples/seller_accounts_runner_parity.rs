@@ -36,10 +36,34 @@ async fn probe(data: Value) -> Option<String> {
     }
     let comment = format!("seller-accounts-runner-parity:{marker}");
     // Each member reads its own source schema through its own role.
-    let identity = endpoint(&data, "identity", "accounts_events", "accounts_source_reader", &comment)?;
-    let marketplace = endpoint(&data, "marketplace", "accounts_market_events", "accounts_market_reader", &comment)?;
-    let target = endpoint(&data, "target", "accounts_native", "accounts_target_writer", &comment)?;
-    let control = endpoint(&data, "control", "accounts_control", "accounts_lease_writer", &comment)?;
+    let identity = endpoint(
+        &data,
+        "identity",
+        "accounts_events",
+        "accounts_source_reader",
+        &comment,
+    )?;
+    let marketplace = endpoint(
+        &data,
+        "marketplace",
+        "accounts_market_events",
+        "accounts_market_reader",
+        &comment,
+    )?;
+    let target = endpoint(
+        &data,
+        "target",
+        "accounts_native",
+        "accounts_target_writer",
+        &comment,
+    )?;
+    let control = endpoint(
+        &data,
+        "control",
+        "accounts_control",
+        "accounts_lease_writer",
+        &comment,
+    )?;
     Some(
         match run_group_fenced(identity, marketplace, target, control, "accounts-native").await {
             Ok(None) => "contended".into(),

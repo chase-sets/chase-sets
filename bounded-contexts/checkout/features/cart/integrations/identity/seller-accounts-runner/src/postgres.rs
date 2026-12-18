@@ -151,7 +151,10 @@ mod tests {
     fn a_bind_is_sent_as_text_or_null() {
         let mut out = BytesMut::new();
         let bind = TextBind(Some("{\"a\"}"));
-        assert!(matches!(bind.encode_format(&Type::TEXT_ARRAY), Format::Text));
+        assert!(matches!(
+            bind.encode_format(&Type::TEXT_ARRAY),
+            Format::Text
+        ));
         assert!(matches!(
             bind.to_sql(&Type::TEXT_ARRAY, &mut out),
             Ok(IsNull::No)

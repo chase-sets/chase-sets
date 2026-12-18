@@ -86,16 +86,8 @@ const fn replay(
     }
 }
 
-pub const IDENTITY: Replay = replay(
-    "identity",
-    IDENTITY_KEY,
-    &IDENTITY_EVENT_TYPES,
-);
-pub const MARKETPLACE: Replay = replay(
-    "marketplace",
-    MARKETPLACE_KEY,
-    &MARKETPLACE_EVENT_TYPES,
-);
+pub const IDENTITY: Replay = replay("identity", IDENTITY_KEY, &IDENTITY_EVENT_TYPES);
+pub const MARKETPLACE: Replay = replay("marketplace", MARKETPLACE_KEY, &MARKETPLACE_EVENT_TYPES);
 
 /// `identity.account.created` and `.profile-updated` share this text.
 pub const ACCOUNT_UPSERT: &str = "INSERT INTO checkout_seller_accounts (
@@ -327,10 +319,14 @@ pub enum Then {
     },
     /// Refresh the account the update returned, when it returned a row whose
     /// `subject_account_id` is not empty (the incumbent's `if (subjectAccountId)`).
-    RefreshReturned { at: Option<String> },
+    RefreshReturned {
+        at: Option<String>,
+    },
     /// Refresh each distinct account the update returned, in returned order
     /// (the incumbent's `new Set`), with no emptiness check.
-    RefreshEach { at: Option<String> },
+    RefreshEach {
+        at: Option<String>,
+    },
 }
 
 #[derive(Debug, PartialEq)]
@@ -435,7 +431,9 @@ pub fn identity_plan(
                 ],
             }]
         }
-        "identity.account.suspended" | "identity.account.reactivated" | "identity.account.closed" => {
+        "identity.account.suspended"
+        | "identity.account.reactivated"
+        | "identity.account.closed" => {
             let status = match kind {
                 "identity.account.suspended" => "suspended",
                 "identity.account.reactivated" => "active",
@@ -515,7 +513,11 @@ pub fn identity_plan(
             let archived = member("archivedAt")?;
             let mut statements = vec![Statement {
                 sql: ADDRESS_ARCHIVED,
-                values: vec![member("shippingAddressId")?, version.clone(), archived.clone()],
+                values: vec![
+                    member("shippingAddressId")?,
+                    version.clone(),
+                    archived.clone(),
+                ],
             }];
             if truthy(data.get("promotedDefaultShippingAddressId")) {
                 let account = member("accountId")?;
@@ -615,8 +617,8 @@ pub fn marketplace_plan(
             )
         }
         "marketplace.review-scoring.disposition-projected.v1" => {
-            let fact = scoring::fact(&Value::Object(data.clone()))
-                .ok_or(Stop::Poison("scoring fact"))?;
+            let fact =
+                scoring::fact(&Value::Object(data.clone())).ok_or(Stop::Poison("scoring fact"))?;
             let signal = fact
                 .buyer_to_seller
                 .operational_signal
@@ -644,7 +646,11 @@ pub fn marketplace_plan(
             let at = member("lifecycleAt")?;
             one(
                 REVIEW_HELD,
-                vec![member("orderId")?, value(data.get("heldDirections")), at.clone()],
+                vec![
+                    member("orderId")?,
+                    value(data.get("heldDirections")),
+                    at.clone(),
+                ],
                 Then::RefreshEach { at },
             )
         }
