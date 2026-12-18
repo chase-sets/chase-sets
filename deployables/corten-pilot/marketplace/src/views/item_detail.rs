@@ -412,7 +412,10 @@ pub fn ItemDetail<'a>(
                 <li aria-current="page">{&item.title}</li>
             </ol>
         </nav>
-        <div class={(Detail, Surface { elevation: Elevation::Tinted }, Motion { effect: Effect::Controls })} data-surface-role="item-detail">
+        <div
+            class={(Detail, Surface { elevation: Elevation::Tinted }, Motion { effect: Effect::Controls })}
+            data-surface-role="item-detail"
+        >
             <header class={Summary}>
                 <div class={Identity}>
                     if let Some(blueprint) = &item.blueprint {

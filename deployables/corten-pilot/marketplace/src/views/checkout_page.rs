@@ -278,7 +278,11 @@ pub fn CheckoutPage<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Sc
                             }
                         }
                     </section>
-                    <aside class={(Aside, Surface { elevation: Elevation::Elevated })} data-surface-role="checkout-summary" aria-label={t.page_checkout_summary()}>
+                    <aside
+                        class={(Aside, Surface { elevation: Elevation::Elevated })}
+                        data-surface-role="checkout-summary"
+                        aria-label={t.page_checkout_summary()}
+                    >
                         <Summary t={t} screen={screen} in_disclosure={false} />
                     </aside>
                 </div>
