@@ -7,7 +7,7 @@ on:
 
 permissions:
   contents: read
-  pull-requests: write
+  pull-requests: read
 
 concurrency:
   group: platform-pr-${{ github.event.pull_request.number || github.sha }}
@@ -81,6 +81,7 @@ jobs:
       typecheck_required: ${{ steps.gate-plan.outputs.typecheck_required }}
       unit_tests_required: ${{ steps.gate-plan.outputs.unit_tests_required }}
       db_tests_required: ${{ steps.gate-plan.outputs.db_tests_required }}
+      discovery_parity: ${{ steps.discovery-parity.outputs.selected }}
       e2e_tests_required: ${{ steps.gate-plan.outputs.e2e_tests_required }}
       catalog_uat_synthetic_required: ${{ steps.gate-plan.outputs.catalog_uat_synthetic_required }}
       corten_marketplace_browser_required: ${{ steps.gate-plan.outputs.corten_marketplace_browser_required }}
@@ -141,6 +142,15 @@ jobs:
 
           node ./scripts/change-scope.mjs github-output --base="${base}" --head="${head}" $first_parent
 
+      - name: Select Discovery suggestion parity
+        id: discovery-parity
+        env:
+          CHANGED_FILES_JSON: ${{ steps.scope.outputs.changed_files_json }}
+        run: |
+          set -euo pipefail
+          selected="$(node ./scripts/lib/discovery-suggestion-parity-scope.mjs)"
+          echo "selected=$selected" >> "$GITHUB_OUTPUT"
+
       - name: Resolve shared gate plan
         id: gate-plan
         env:
@@ -151,6 +161,9 @@ jobs:
         run: |
           set -euo pipefail
           node ./scripts/ci-gate-plan.mjs github-output
+      - name: Verify the PR merge commit's first parent is in main
+        if: github.event_name == 'pull_request' && steps.gate-plan.outputs.static_required == 'true'
+        run: node ./scripts/check-structure/guard-candidate-provenance.mjs
 
   # Scope consumers need an explicit status check: the guard is a skipped ancestor on PRs.
   static-source:
@@ -330,9 +343,9 @@ jobs:
     if: needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.db_tests_required == 'true'
     strategy:
       fail-fast: false
-      max-parallel: 2
       matrix:
-        db-workspace-group: [api, other]
+        # Only an explicit negative selection omits the independent proof.
+        db-workspace-group: ${{ fromJSON(needs['change-scope'].outputs.discovery_parity == 'false' && '["api","other"]' || '["api","other","discovery-parity"]') }}
     services:
       postgres:
         image: ghcr.io/chase-sets/ci-mirror-pgvector-18:pg18@sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782
@@ -447,60 +460,58 @@ jobs:
           fi
 
       - name: Run DB-profile tests
+        if: matrix.db-workspace-group != 'discovery-parity'
         run: node ./scripts/run-workspaces.mjs "test:db*" --concurrency="$DB_WORKSPACE_CONCURRENCY" --workspace-list="${{ needs['change-scope'].outputs.affected_workspaces }}" --db-workspace-group=${{ matrix.db-workspace-group }} --command-timeout-ms=${{ matrix.db-workspace-group == 'api' && 600000 || 900000 }}
 
       - name: Test Discovery's Rust suggestion parity
-        if: matrix.db-workspace-group == 'other'
+        if: matrix.db-workspace-group == 'discovery-parity'
         env:
           CHANGED_FILES_JSON: ${{ needs['change-scope'].outputs.changed_files_json }}
         run: |
           set -euo pipefail
-          selected="$(node ./scripts/lib/discovery-suggestion-parity-scope.mjs)"
-          if [[ "$selected" == "true" ]]; then
-            discovery=bounded-contexts/discovery
-            target="$RUNNER_TEMP/discovery-suggestion-parity"
-            node ./bounded-contexts/discovery/features/search/read-model/suggestion-backend/generate-unicode17.mjs --check
-            (
-              cd infrastructure/event-core-postgres/native
-              cargo test --locked --target-dir "$target"
-            )
-            (
-              cd "$discovery/features/search/read-model/suggestion-backend"
-              cargo test --locked --target-dir "$target"
-              cargo test --locked --target-dir "$target" --features native-postgres --lib --example native_suggestion_parity
-              cargo build --locked --target-dir "$target" --features native-postgres --example suggestion_parity --example native_suggestion_parity
-            )
-            (
-              cd deployables/corten-pilot
-              cargo test --locked --target-dir "$target" -p corten-discovery-api --lib --bins --tests --example corten_suggestion_parity
-              cargo build --locked --target-dir "$target" -p corten-discovery-api --bin corten-discovery-api --example corten_suggestion_parity
-            )
-            unset DISCOVERY_SUGGESTION_PARITY_IMAGE_ID
-            image_selected="$(node ./scripts/lib/discovery-suggestion-parity-scope.mjs --image)"
-            if [[ "$image_selected" == "true" ]]; then
-              docker=(docker --host unix:///var/run/docker.sock)
-              tag=chase-sets-discovery-suggestion:pr-validation
-              "${docker[@]}" buildx build --load --file Dockerfile.corten-discovery-api --tag "$tag" .
-              image_id="$("${docker[@]}" image inspect --format '{{.Id}}' "$tag")"
-              if ! [[ "$image_id" =~ ^sha256:[a-f0-9]{64}$ ]]; then
-                echo "Discovery suggestion build did not produce an exact local image ID." >&2
-                exit 1
-              fi
-              runtime_config="$("${docker[@]}" image inspect --format '{{.Config.User}} {{len .Config.Entrypoint}} {{json .Config.Cmd}}' "$image_id")"
-              if [[ "$runtime_config" != '65532:65532 0 ["/usr/local/bin/corten-discovery-api"]' ]]; then
-                echo "Discovery suggestion image must default to the non-root service user and binary." >&2
-                exit 1
-              fi
-              export DISCOVERY_SUGGESTION_PARITY_IMAGE_ID="$image_id"
-              echo "Testing local Discovery suggestion image $image_id."
-            elif [[ "$image_selected" != "false" ]]; then
-              echo "Discovery image proof selection did not return true or false." >&2
+          discovery=bounded-contexts/discovery
+          target="$RUNNER_TEMP/discovery-suggestion-parity"
+          node ./bounded-contexts/discovery/features/search/read-model/suggestion-backend/generate-unicode17.mjs --check
+          (
+            cd infrastructure/event-core-postgres/native
+            cargo test --locked --target-dir "$target"
+          )
+          (
+            cd "$discovery/features/search/read-model/suggestion-backend"
+            cargo test --locked --target-dir "$target"
+            cargo test --locked --target-dir "$target" --features native-postgres --lib --example native_suggestion_parity
+            cargo build --locked --target-dir "$target" --features native-postgres --example suggestion_parity --example native_suggestion_parity
+          )
+          (
+            cd deployables/corten-pilot
+            cargo test --locked --target-dir "$target" -p corten-discovery-api --lib --bins --tests --example corten_suggestion_parity
+            cargo build --locked --target-dir "$target" -p corten-discovery-api --bin corten-discovery-api --example corten_suggestion_parity
+          )
+          unset DISCOVERY_SUGGESTION_PARITY_IMAGE_ID
+          image_selected="$(node ./scripts/lib/discovery-suggestion-parity-scope.mjs --image)"
+          if [[ "$image_selected" == "true" ]]; then
+            docker=(docker --host unix:///var/run/docker.sock)
+            tag=chase-sets-discovery-suggestion:pr-validation
+            "${docker[@]}" buildx build --load --file Dockerfile.corten-discovery-api --tag "$tag" .
+            image_id="$("${docker[@]}" image inspect --format '{{.Id}}' "$tag")"
+            if ! [[ "$image_id" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+              echo "Discovery suggestion build did not produce an exact local image ID." >&2
               exit 1
             fi
-            DISCOVERY_SUGGESTION_PARITY_BIN="$target/debug/examples/suggestion_parity" \
-              pnpm --dir "$discovery" exec vitest run --config ./tests/vitest.config.mjs \
-                features/search/read-model/queries.db.test.ts -t 'matches the seeded suggestion HTTP contract'
+            runtime_config="$("${docker[@]}" image inspect --format '{{.Config.User}} {{len .Config.Entrypoint}} {{json .Config.Cmd}}' "$image_id")"
+            if [[ "$runtime_config" != '65532:65532 0 ["/usr/local/bin/corten-discovery-api"]' ]]; then
+              echo "Discovery suggestion image must default to the non-root service user and binary." >&2
+              exit 1
+            fi
+            export DISCOVERY_SUGGESTION_PARITY_IMAGE_ID="$image_id"
+            echo "Testing local Discovery suggestion image $image_id."
+          elif [[ "$image_selected" != "false" ]]; then
+            echo "Discovery image proof selection did not return true or false." >&2
+            exit 1
           fi
+          DISCOVERY_SUGGESTION_PARITY_BIN="$target/debug/examples/suggestion_parity" \
+            pnpm --dir "$discovery" exec vitest run --config ./tests/vitest.config.mjs \
+              features/search/read-model/queries.db.test.ts -t 'matches the seeded suggestion HTTP contract'
 
       - name: Upload bootstrap DB evidence including failures
         if: always() && steps.platform-api-selected.outputs.selected == 'true'
@@ -1017,7 +1028,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-      pull-requests: write
+      pull-requests: read
       actions: read
     timeout-minutes: 25
     needs: change-scope
@@ -2365,6 +2376,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Smoke check
+        id: preview_smoke
         env:
           PLATFORM_ADMIN_EMAIL: ${{ secrets.PLATFORM_ADMIN_EMAIL }}
           PLATFORM_ADMIN_PASSWORD: ${{ secrets.PLATFORM_ADMIN_PASSWORD }}
@@ -2384,6 +2396,7 @@ jobs:
             "https://${{ steps.preview_domains.outputs.admin_domain }}"
 
       - name: Stripe money smoke
+        id: preview_money_smoke
         env:
           SMOKE_REGISTER_SELLER: "true"
           SMOKE_SELLER_EMAIL: stripe-preview+pr-${{ github.event.pull_request.number }}-${{ github.run_id }}-${{ github.run_attempt }}@chasesets.test
@@ -2418,10 +2431,41 @@ jobs:
             --release "$CHASE_SETS_HELM_RELEASE" ||
             echo "::warning::Preview Postgres connection snapshot failed; this run records no held-connection count."
 
-      # Helm's atomic rollback leaves the Postgres hook behind. Release it
-      # under the same PR lock, even if it is still Pending on cancellation.
-      - name: Release failed preview install
-        if: always() && (steps.preview_deploy.outcome == 'failure' || steps.preview_deploy.outcome == 'cancelled')
+      # A review request at dispatch or during smoke keeps this installation.
+      # Uncertain reads never authorize deleting a successful preview.
+      - name: Check whether this smoke preview needs to stay online
+        id: smoke_retention
+        if: >-
+          success() && github.event_name == 'pull_request' &&
+          steps.preview_deploy.outcome == 'success' && steps.preview_smoke.outcome == 'success' &&
+          steps.preview_money_smoke.outcome == 'success' && needs['change-scope'].outputs.gate_plan_json != '' &&
+          !contains(fromJSON(needs['change-scope'].outputs.gate_plan_json).labels, 'preview')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          EXPECTED_PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if timeout 30s gh api --method GET "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" |
+             jq -se --argjson number "$PR_NUMBER" --arg repo "$GITHUB_REPOSITORY" --arg head "$EXPECTED_PR_HEAD" '
+               length == 1 and (.[0] |
+                 .number == $number and .state == "open" and .base.repo.full_name == $repo and
+                 .head.repo.full_name == $repo and .head.sha == $head and
+                 (.labels | type == "array" and all(.[]; (.name | type == "string" and ascii_downcase != "preview")))
+               )' >/dev/null; then
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Keeping preview: review requested or current PR and labels not confirmed."
+          fi
+
+      # Same lock and namespace reset for both cases. Failed installs can leave a
+      # Pending Postgres hook; a successful unlabelled smoke needs no review URL.
+      - name: Release disposable preview namespace
+        id: preview_release
+        if: >-
+          always() && (steps.preview_deploy.outcome == 'failure' || steps.preview_deploy.outcome == 'cancelled' ||
+          (success() && steps.smoke_retention.outputs.release == 'true'))
+        continue-on-error: ${{ steps.smoke_retention.outputs.release == 'true' }}
         timeout-minutes: 6
         env:
           PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -2432,6 +2476,12 @@ jobs:
             exit 1
           fi
           kubectl delete namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" --ignore-not-found --wait=true --timeout=5m
+
+      # A tolerated delete error can have a successful conclusion. Only the raw
+      # outcome confirms removal to the post-merge cleanup requester.
+      - name: Confirm smoke-only preview released (pr-${{ github.event.pull_request.number }})
+        if: success() && steps.preview_release.outcome == 'success'
+        run: echo "Smoke checks passed. Preview released; no review URL was retained." >> "$GITHUB_STEP_SUMMARY"
 
       # Server-side evidence for a failure after a successful deploy (deploy
       # failures keep the diagnostics step above): workload state, events and
@@ -2586,50 +2636,16 @@ jobs:
           CANONICAL_PROOF_RESULT: ${{ needs['canonical-proof-sets'].result }}
         run: node ./scripts/lib/context-proof-sets.mjs require-result
 
-  release-status:
-    name: PR Release Status
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    if: always() && github.event_name == 'pull_request'
-    needs:
-      - change-scope
-      - preview-deploy-smoke
-      - pr-required
-    steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
-
-      - name: Write PR release status
+      - name: Summarize PR release status
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        continue-on-error: true
         env:
-          PR_RELEASE_STATUS_OUT: artifacts/pr-release-status.md
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          PR_REQUIRED_RESULT: ${{ needs['pr-required'].result }}
+          PR_REQUIRED_RESULT: ${{ job.status }}
           DEPLOYMENT_REQUIRED: ${{ needs['change-scope'].outputs.deploy }}
           PREVIEW_RESULT: ${{ needs['preview-deploy-smoke'].result }}
           EXPOSURE_POSTURE_CHANGED: ${{ needs['change-scope'].outputs.exposure_posture_changed }}
           EXPOSURE_POSTURE_CATEGORIES: ${{ needs['change-scope'].outputs.exposure_posture_categories }}
-        run: node ./scripts/pr-release-status.mjs
-
-      - name: Add status to job summary
-        if: always()
-        run: cat artifacts/pr-release-status.md >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Update PR release status comment
-        if: github.event.pull_request.head.repo.full_name == github.repository
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          comment_id="$(
-            gh api "repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/comments" \
-              --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | contains("<!-- chase-sets-pr-release-status -->"))) | .id' | tail -n 1
-          )"
-          if [ -n "$comment_id" ]; then
-            gh api --method PATCH "repos/${{ github.repository }}/issues/comments/${comment_id}" \
-              -f body="$(cat artifacts/pr-release-status.md)" >/dev/null
-          else
-            gh api --method POST "repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/comments" \
-              -f body="$(cat artifacts/pr-release-status.md)" >/dev/null
-          fi
+        run: node ./scripts/pr-release-status.mjs --out "$GITHUB_STEP_SUMMARY"
 
   # Advisory-only release qualification lane classifier (issue #5837).
   # Not a required check: classification outcomes — including fail-closed

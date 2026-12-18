@@ -31,6 +31,7 @@ use crate::{
 };
 use platform::{
     glyphs,
+    surface::{Elevation, Surface},
     ui::{
         icon::Icon,
         motion::{Effect, Motion},
@@ -204,7 +205,11 @@ fn Summary<'a>(t: ImportsMsg, batch: &'a ImportBatch) -> impl Render {
         (t.page_committed(), batch.committed_count),
     ];
     html! {
-        <section class={Overview} aria-labelledby="import-summary-title">
+        <section
+            class={(Overview, Surface { elevation: Elevation::Process })}
+            aria-labelledby="import-summary-title"
+            data-surface-role="imports-summary"
+        >
             <div class={BatchHead}>
                 <h2 id="import-summary-title" class={PartTitle}>{t.page_batch_summary()}</h2>
                 <span class={Small}>{&batch.batch_id}</span>
@@ -242,7 +247,11 @@ fn UploadForm<'a>(t: ImportsMsg, p: Pilot, screen: &'a ImportsScreen) -> impl Re
     let f = ImportFields::FIELDS;
     let u = &screen.upload;
     html! {
-        <section class={Section} aria-labelledby="import-upload-title">
+        <section
+            class={(Section, Surface { elevation: Elevation::Editorial })}
+            aria-labelledby="import-upload-title"
+            data-surface-role="imports-upload"
+        >
             <h2 id="import-upload-title" class={PartTitle}>{t.page_upload_csv()}</h2>
             <form class={Card} method="post" action={url::Imports::default()} enctype="multipart/form-data">
                 {SubmitKey::field(f.attempt)}
@@ -325,7 +334,11 @@ fn Review<'a>(t: ImportsMsg, p: Pilot, screen: &'a ImportsScreen, detail: &'a cr
     let previous = (screen.offset > 0).then(|| batch_href(&batch.batch_id, screen.offset.saturating_sub(100)));
     let next = (screen.offset + shown < batch.total_count).then(|| batch_href(&batch.batch_id, screen.offset + 100));
     html! {
-        <section class={Section} aria-labelledby="import-review-title">
+        <section
+            class={(Section, Surface { elevation: Elevation::Tinted })}
+            aria-labelledby="import-review-title"
+            data-surface-role="imports-review"
+        >
             <h2 id="import-review-title" class={PartTitle}>{t.page_review_batch()}</h2>
             if let Some(first) = open.first() {
                 <div class={(Notice, Attention)} data-tone="warning">
@@ -516,7 +529,11 @@ fn LiveCheck<'a>(
         CheckState::Reading | CheckState::Done => None,
     };
     html! {
-        <section class={Overview} aria-labelledby="import-check-title">
+        <section
+            class={(Overview, Surface { elevation: Elevation::Spotlight })}
+            aria-labelledby="import-check-title"
+            data-surface-role="imports-check"
+        >
             <div class={BatchHead}>
                 <h2 id="import-check-title" class={PartTitle}>{p.imports_shadow_title()}</h2>
                 <span class={Small}>{p.imports_shadow_checked(&when(t, &shadow.captured_at))}</span>
@@ -640,7 +657,11 @@ fn CheckRow<'a>(t: ImportsMsg, p: Pilot, row: &'a ImportRow, live: bool) -> impl
 #[component(css = ImportsPage)]
 fn Recent<'a>(t: ImportsMsg, p: Pilot, batches: &'a [ImportBatch]) -> impl Render {
     html! {
-        <section class={Section} aria-labelledby="import-recent-title">
+        <section
+            class={(Section, Surface { elevation: Elevation::Tinted })}
+            aria-labelledby="import-recent-title"
+            data-surface-role="imports-recent"
+        >
             <h2 id="import-recent-title" class={PartTitle}>{t.page_recent_imports()}</h2>
             if batches.is_empty() {
                 <div class={Empty}>

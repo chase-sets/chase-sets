@@ -185,7 +185,7 @@
 .caution {
   border-color: var(--color-danger);
   background: var(--color-danger);
-  color: var(--color-danger-foreground, #fff);
+  color: var(--color-danger-contrast);
 }
 
 /* A signal and its value: stacked on a phone, side by side from 40rem. */
