@@ -569,6 +569,7 @@ it.skipIf(!config)(
         console.info("b: Product Measures staged, assembled and replaced");
 
         // Hand the group's leased checkpoints to the incumbent on the native target and back.
+        await measures("cat_a", "resolved", { catalogItemId: "cat_a", products: [measure("cat_a", "prd_2")] });
         await listing("lst_2", "price-updated", { priceAmount: "4.00" });
         await capacity("acc_s", "cleared");
         note("c-incumbent", String((await ts(native, control, "options-incumbent")).processed));
