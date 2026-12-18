@@ -96,11 +96,11 @@ export type ChannelPackageWriteBackRetryQueuedPayload = ChannelPackageLifecycleB
     externalOrderReference: string;
     labelReference: string;
     attemptKey: string;
-    kind: "tracking";
+    kind: "tracking" | "shipped-no-tracking";
     connectionId: string;
     providerKey: "tcgplayer";
-    carrierName: string;
-    trackingIdentifier: string;
+    carrierName?: string;
+    trackingIdentifier?: string;
     publicTrackingUrl?: string | null;
   }>;
 

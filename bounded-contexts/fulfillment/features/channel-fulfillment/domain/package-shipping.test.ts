@@ -116,6 +116,64 @@ describe("channel package shipping", () => {
     ]);
   });
 
+  it("queues one ship-without-tracking intent for an eligible low-value letter", () => {
+    const pkg = packChannelPackage(
+      createChannelPackage({
+        packageId: "pkg_letter",
+        sellerAccountId: "seller_1",
+        tenantId: "tenant_1",
+        members: [
+          member("cfr_letter", "TCG-L1", { trackingEligible: false, mailpieceClass: "letter", orderValueCents: 4999 }),
+        ],
+      }),
+      "2026-12-17T12:00:00.000Z",
+    );
+    const labeled = attachChannelPackageLabel(pkg, {
+      mode: "production",
+      labelReference: "lbl_letter",
+      labelDocumentUrl: null,
+      trackingIdentifier: "940011",
+      carrierName: "USPS",
+      labelOrder: 1,
+    });
+    const dispatched = dispatchChannelPackage(labeled, "2026-12-17T12:02:00.000Z", "attempt_letter");
+    expect(dispatched.intents).toEqual([
+      expect.objectContaining({ kind: "shipped-no-tracking", recordId: "cfr_letter" }),
+    ]);
+    expect(dispatched.package.members[0]!.writeBackHistory).toMatchObject([
+      { kind: "shipped-no-tracking", state: "queued" },
+    ]);
+  });
+
+  it.each([
+    ["missing mailpiece", undefined, 1000, "mailpiece-class-unavailable"],
+    ["missing value", "letter", null, "order-value-unavailable"],
+    ["value limit", "letter", 5000, "letter-value-limit"],
+  ] as const)("does not queue a letter when %s", (_label, mailpieceClass, orderValueCents, reason) => {
+    const pkg = packChannelPackage(
+      createChannelPackage({
+        packageId: "pkg_letter_blocked",
+        sellerAccountId: "seller_1",
+        tenantId: "tenant_1",
+        members: [member("cfr_letter_blocked", "TCG-L2", { trackingEligible: false, mailpieceClass, orderValueCents })],
+      }),
+      "2026-12-17T12:00:00.000Z",
+    );
+    const labeled = attachChannelPackageLabel(pkg, {
+      mode: "production",
+      labelReference: "lbl_letter_blocked",
+      labelDocumentUrl: null,
+      trackingIdentifier: "940011",
+      carrierName: "USPS",
+      labelOrder: 1,
+    });
+    const dispatched = dispatchChannelPackage(labeled, "2026-12-17T12:02:00.000Z", "attempt_letter_blocked");
+    expect(dispatched.intents).toEqual([]);
+    expect(dispatched.package.members[0]!.writeBackHistory).toMatchObject([
+      { kind: "shipped-no-tracking", state: "not-sent", reason },
+    ]);
+  });
+
   it("does not retry a write-back that was never sent", () => {
     const pkg = packChannelPackage(
       createChannelPackage({

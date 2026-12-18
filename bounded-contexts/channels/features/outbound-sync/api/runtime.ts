@@ -35,7 +35,12 @@ import { isClaimedOrderPullOutcome } from "../domain/order-pull";
 import { canaryReservationPrefix } from "../domain/ready-to-ship-canary";
 import { expireReadyToShipCanaries, settleReadyToShipCanary } from "./ready-to-ship-canary";
 import { isClaimedLiveExportOutcome } from "../domain/live-export-codec";
-import { isClaimedTrackingWriteBackOutcome, trackingWriteBackOperationKind } from "../domain/tracking-writeback-codec";
+import {
+  isClaimedTrackingWriteBackOutcome,
+  isClaimedShipWithoutTrackingOutcome,
+  trackingWriteBackOperationKind,
+  shipWithoutTrackingOperationKind,
+} from "../domain/tracking-writeback-codec";
 import {
   assertLiveExportReportFence,
   lockReservedLiveExports,
@@ -256,7 +261,11 @@ export function createOutboundSyncRuntime(
           input.outcomes.filter(isClaimedLiveExportOutcome).map((outcome) => [outcome.operationId, outcome]),
         );
         const trackingReports = new Map(
-          input.outcomes.filter(isClaimedTrackingWriteBackOutcome).map((outcome) => [outcome.operationId, outcome]),
+          input.outcomes
+            .filter(
+              (outcome) => isClaimedTrackingWriteBackOutcome(outcome) || isClaimedShipWithoutTrackingOutcome(outcome),
+            )
+            .map((outcome) => [outcome.operationId, outcome]),
         );
         if (reports.size + pullReports.size + liveReports.size + trackingReports.size !== input.outcomes.length)
           membershipMismatch();
@@ -401,7 +410,7 @@ export function createOutboundSyncRuntime(
             db,
             operation,
             {
-              operationKind: trackingWriteBackOperationKind,
+              operationKind: operation.operationKind,
               operationId: operation.operationId,
               attemptId: operation.attemptId ?? `expired:${operation.operationId}`,
               claimGeneration: operation.claimGeneration,
@@ -1594,7 +1603,8 @@ function isListingOutcome(outcome: ClaimedSubjectOutcome): outcome is ClaimedOpe
   return (
     !isClaimedOrderPullOutcome(outcome) &&
     !isClaimedLiveExportOutcome(outcome) &&
-    !isClaimedTrackingWriteBackOutcome(outcome)
+    !isClaimedTrackingWriteBackOutcome(outcome) &&
+    !isClaimedShipWithoutTrackingOutcome(outcome)
   );
 }
 

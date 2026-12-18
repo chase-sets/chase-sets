@@ -22,17 +22,34 @@ export function buildTrackingWriteBackProjectionHandlers(db: PgQueryable) {
       data: ChannelPackageDispatchedPayload;
       tenantId: string;
     }) => {
-      if (data.providerMode !== "production" || !data.trackingIdentifier || !data.carrierName) return;
-      if (!data.carrierName || !["USPS", "UPS", "FedEx"].includes(data.carrierName)) return;
-      const carrier = data.carrierName as "USPS" | "UPS" | "FedEx";
+      if (data.providerMode !== "production") return;
+      const carrier =
+        data.carrierName && ["USPS", "UPS", "FedEx"].includes(data.carrierName)
+          ? (data.carrierName as "USPS" | "UPS" | "FedEx")
+          : null;
       for (const member of data.members) {
-        if (
-          member.state !== "pending" ||
-          member.kind !== "tracking" ||
-          !member.connectionId ||
-          member.providerKey !== "tcgplayer"
-        )
+        if (member.state !== "pending" || !member.connectionId || member.providerKey !== "tcgplayer") continue;
+        if (member.kind === "shipped-no-tracking") {
+          await enqueueTrackingWriteBack(db, {
+            tenantId,
+            sellerAccountId: data.sellerAccountId,
+            payload: {
+              kind: "ship-without-tracking",
+              version: 1,
+              connectionId: member.connectionId,
+              packageId: data.packageId,
+              recordId: member.recordId,
+              externalOrderReference: member.externalOrderReference,
+              providerKey: "tcgplayer",
+              labelReference: data.labelReference,
+              attemptKey: member.attemptKey,
+              shippedMessage: null,
+            },
+            at: data.occurredAt,
+          });
           continue;
+        }
+        if (!carrier || !data.trackingIdentifier) continue;
         const payload = {
           kind: "tracking-writeback" as const,
           version: 1 as const,
@@ -63,9 +80,29 @@ export function buildTrackingWriteBackProjectionHandlers(db: PgQueryable) {
       data: ChannelPackageWriteBackRetryQueuedPayload;
       tenantId: string;
     }) => {
+      if (data.kind === "shipped-no-tracking") {
+        await enqueueTrackingWriteBack(db, {
+          tenantId,
+          sellerAccountId: data.sellerAccountId,
+          payload: {
+            kind: "ship-without-tracking",
+            version: 1,
+            connectionId: data.connectionId,
+            packageId: data.packageId,
+            recordId: data.recordId,
+            externalOrderReference: data.externalOrderReference,
+            providerKey: "tcgplayer",
+            labelReference: data.labelReference,
+            attemptKey: data.attemptKey,
+            shippedMessage: null,
+          },
+          at: data.occurredAt,
+        });
+        return;
+      }
       if (
-        data.kind !== "tracking" ||
         data.providerKey !== "tcgplayer" ||
+        !data.carrierName ||
         !["USPS", "UPS", "FedEx"].includes(data.carrierName) ||
         !data.trackingIdentifier
       )
