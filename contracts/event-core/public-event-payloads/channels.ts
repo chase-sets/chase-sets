@@ -107,6 +107,7 @@ export type ChannelTrackingWriteBackReportedPayload = Readonly<{
   externalOrderReference: string;
   labelReference: string;
   attemptKey: string;
+  kind: "tracking" | "shipped-no-tracking";
   state: "applied" | "rejected" | "unknown";
   reason?: string;
   occurredAt: string;

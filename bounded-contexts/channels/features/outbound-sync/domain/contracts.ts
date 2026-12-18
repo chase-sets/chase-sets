@@ -12,8 +12,10 @@ import type { ClaimedOrderPullOutcome, OrderPullPayload, orderPullOperationKind 
 import type { ClaimedLiveExportOutcome, LiveExportPayload, liveExportOperationKind } from "./live-export-codec";
 import type { ConnectorPolicy } from "../../connector-feed/domain/policy";
 import type {
-  ClaimedTrackingWriteBackOutcome,
   TrackingWriteBackPayload,
+  ClaimedWriteBackOutcome,
+  ShipWithoutTrackingPayload,
+  shipWithoutTrackingOperationKind,
   trackingWriteBackOperationKind,
 } from "./tracking-writeback-codec";
 
@@ -176,12 +178,17 @@ export type ClaimedTrackingWriteBackOperation = Readonly<{
   payloadDigest: string;
   enqueuedAt: string;
 }>;
+export type ClaimedWriteBackOperation = Omit<ClaimedTrackingWriteBackOperation, "operationKind" | "payload"> &
+  (
+    | Readonly<{ operationKind: typeof trackingWriteBackOperationKind; payload: TrackingWriteBackPayload }>
+    | Readonly<{ operationKind: typeof shipWithoutTrackingOperationKind; payload: ShipWithoutTrackingPayload }>
+  );
 
 export type ClaimedSubjectOperation =
   | ClaimedOutboundOperation
   | ClaimedOrderPullOperation
   | ClaimedLiveExportOperation
-  | ClaimedTrackingWriteBackOperation;
+  | ClaimedWriteBackOperation;
 
 export type LiveExportOperationRecord = Readonly<{
   operationId: string;
@@ -257,6 +264,7 @@ export const connectorClaimCapabilities = [
   "tcgplayer-order-pull",
   "tcgplayer-live-export",
   "tcgplayer-tracking-writeback",
+  "tcgplayer-ship-without-tracking",
   ...outboundOperationKinds,
 ] as const;
 export type ConnectorClaimCapability = (typeof connectorClaimCapabilities)[number];
@@ -309,7 +317,7 @@ export type ClaimedSubjectOutcome =
   | ClaimedOperationOutcome
   | ClaimedOrderPullOutcome
   | ClaimedLiveExportOutcome
-  | ClaimedTrackingWriteBackOutcome;
+  | ClaimedWriteBackOutcome;
 
 /**
  * The reservation-side view of a downstream run while its operation members
@@ -510,7 +518,7 @@ export type OutboundSyncRuntimeDependencies = Readonly<{
   recordTrackingWriteBackOutcome?: (
     db: PgQueryable,
     operation: import("../api/tracking-writeback").TrackingWriteBackOperationRecord,
-    outcome: ClaimedTrackingWriteBackOutcome,
+    outcome: ClaimedWriteBackOutcome,
     at: string,
   ) => Promise<void>;
   claimedReservationRunSettlement?: ClaimedReservationRunSettlementPort;
