@@ -181,13 +181,13 @@ describe("discovery item-detail decode census", () => {
       parseDecoderReport(JSON.stringify({ events: 4, refusedStreams: 0, classes: [accepted, unhandled, stall] }), 4)
         .classes,
     ).toEqual([accepted, unhandled, stall]);
-    // A non-object payload the plan refuses quarantines its stream inside an incumbent stall.
+    // A non-object payload is never planned, so it quarantines nothing.
     const notObject = { eventType: TAGS, outcome: "incumbent-stalls:payload-not-object", events: 1, streams: 1 };
-    const stalled = { events: 4, refusedStreams: 2, classes: [accepted, refusedClass, notObject] };
-    expect(parseDecoderReport(JSON.stringify(stalled), 4).refusedStreams).toBe(2);
+    const stalled = { events: 4, refusedStreams: 1, classes: [accepted, refusedClass, notObject] };
+    expect(parseDecoderReport(JSON.stringify(stalled), 4).refusedStreams).toBe(1);
     const variants = [
       "not json",
-      JSON.stringify({ ...stalled, refusedStreams: 3 }),
+      JSON.stringify({ ...stalled, refusedStreams: 2 }),
       JSON.stringify({ ...valid, extra: 1 }),
       JSON.stringify({ ...valid, events: 5 }),
       JSON.stringify({ ...valid, refusedStreams: 0 }),

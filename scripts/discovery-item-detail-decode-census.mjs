@@ -243,11 +243,9 @@ export function parseDecoderReport(text, expectedEvents) {
   });
   if (total !== expectedEvents) refuse();
   const sum = (filter) => classes.filter(filter).reduce((acc, entry) => acc + entry.events, 0);
-  // Each wrong-stream refusal quarantines a stream not yet quarantined, some
-  // inside a non-object payload the plan refuses too.
-  const refused = sum((entry) => entry.outcome === "refused:wrong-stream");
-  if (report.refusedStreams < refused || report.refusedStreams > refused + sum((e) => e.outcome === INCUMBENT_STALL))
-    refuse();
+  // Each wrong-stream refusal quarantines a stream not yet quarantined, and
+  // nothing else does: a non-object payload is never planned.
+  if (report.refusedStreams !== sum((entry) => entry.outcome === "refused:wrong-stream")) refuse();
   if (report.refusedStreams === 0 && classes.some((entry) => entry.outcome === "deferred")) refuse();
   return { classes, refusedStreams: report.refusedStreams };
 }

@@ -16,8 +16,9 @@
 //!   until an operator hands it back (see the README for what the incumbent
 //!   does with each shape).
 //! - `native-stalls:unreadable-payload`: the native page read cannot parse it.
-//! - `incumbent-stalls:payload-not-object`: the incumbent's page read refuses a
-//!   payload that is not an object; the native runner still plans it.
+//! - `incumbent-stalls:payload-not-object`: a payload that is not an object
+//!   stops both page reads before any handler, so it neither plans nor
+//!   quarantines its stream.
 use chase_sets_discovery_item_detail_runner::{EVENT_TYPES, Refusal, UNHANDLED, plan};
 use chase_sets_projection_runner::Fact;
 use serde_json::{Map, Value, json};
@@ -118,16 +119,9 @@ fn census(input: impl BufRead) -> Result<Value, &'static str> {
         let outcome = match serde_json::from_str::<Value>(payload) {
             // The native page read fails the pass on it, in any stream.
             Err(_) => "native-stalls:unreadable-payload".to_owned(),
-            // The incumbent's page read refuses it before any handler, in any
-            // stream; the native runner still plans it.
-            Ok(data) if !data.is_object() => {
-                if !refused_streams.contains(&header.stream_id)
-                    && classify(label, &header.stream_id, data) == "refused:wrong-stream"
-                {
-                    refused_streams.insert(header.stream_id.clone());
-                }
-                "incumbent-stalls:payload-not-object".to_owned()
-            }
+            // Both page reads refuse it before any handler, in any stream, so
+            // it is never planned and quarantines nothing.
+            Ok(data) if !data.is_object() => "incumbent-stalls:payload-not-object".to_owned(),
             Ok(_) if refused_streams.contains(&header.stream_id) => "deferred".to_owned(),
             Ok(data) => classify(label, &header.stream_id, data),
         };
@@ -233,6 +227,24 @@ mod tests {
         );
         assert!(find("catalog.catalog-item.created", "native-stalls:unreadable-payload").is_some());
         assert!(find("catalog.catalog-item.created", "incumbent-stalls:payload-not-object").is_some());
+    }
+
+    #[test]
+    fn a_non_object_payload_on_a_wrong_stream_quarantines_nothing() {
+        // Both page reads stop at the array before planning it, so the
+        // stream's later fact is planned, not deferred.
+        let input = [
+            line("catalog.catalog-item.tags-set", "catalog.other-zq-secret-b", "[1]"),
+            line("catalog.catalog-item.tags-set", "catalog.other-zq-secret-b", r#"{"tags": []}"#),
+        ]
+        .concat();
+        assert_eq!(
+            census(input.as_bytes()).unwrap(),
+            json!({"events": 2, "refusedStreams": 1, "classes": [
+                {"eventType": "catalog.catalog-item.tags-set", "outcome": "incumbent-stalls:payload-not-object", "events": 1, "streams": 1},
+                {"eventType": "catalog.catalog-item.tags-set", "outcome": "refused:wrong-stream", "events": 1, "streams": 1},
+            ]})
+        );
     }
 
     #[test]
