@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/checkout/features/sessions/integrations/payments/payment-summary-runner",
+  "holds": "The Checkout payment summary runner holds Checkout's payment summary upserts and status updates and the truncating reset, and reads the shared Fact.",
+  "manifest": "3633ab42dd7f94eec401e0af15b27ca5cd4afe3cd06dbcf968b88339308ad6f2",
+  "consumers": {
+    "examples/payment_summary_runner_parity.rs": "0622f6adb50a481ba60a502ef54acfce3542b4fc672015513117ebee7d708155",
+    "src/lib.rs": "0994f8a0f5e7d216db13b5b02cca345fe69dc457339d1602e30c78f64746a8c2",
+    "src/postgres.rs": "333f06f86e61a1be4110b1427e4f5d3b83c248bcc868042df0c1d8722da487e2",
+    "src/tests.rs": "3a4d823870cb82e6dd9bea762e4bd071264018e21d8733a60acf6bc0be72fc60"
+  }
+}
