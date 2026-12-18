@@ -356,8 +356,10 @@ fn buyer(stream: &str) -> Result<Option<String>, Outcome> {
 /// no ECMAScript `\s` character.
 fn exact<'a>(value: Option<&'a Value>, prefix: &str) -> Option<&'a str> {
     let value = value?.as_str()?;
-    (value.len() > prefix.len() && value.starts_with(prefix) && !value.chars().any(js::is_whitespace))
-        .then_some(value)
+    (value.len() > prefix.len()
+        && value.starts_with(prefix)
+        && !value.chars().any(js::is_whitespace))
+    .then_some(value)
 }
 
 /// JavaScript truthiness of a parsed JSON value.

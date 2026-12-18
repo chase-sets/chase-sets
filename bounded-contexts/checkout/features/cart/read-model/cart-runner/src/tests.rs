@@ -423,4 +423,3 @@ fn a_non_object_payload_stalls_and_other_types_write_nothing() {
         Ok(None)
     );
 }
-
