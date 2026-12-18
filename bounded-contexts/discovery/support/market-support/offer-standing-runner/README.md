@@ -71,3 +71,11 @@ the cluster afterward. This does not prove managed authority or live cutover.
 - The offer row is `offer.*`. A migration that adds a column of a type the
   renderer does not cover (such as `numeric` or `date`) stalls the group, so it
   must extend the renderer first.
+
+The read-only [Discovery Offer Standing Decode Census](../../../../../.github/workflows/discovery-offer-standing-decode-census.yml)
+(`pnpm run ops discovery:offer-standing-decode-census`) answers all three: it
+runs each stored availability fact through this runner's decoder, and counts
+the submitted offer rows a standing change can load whose timestamps the
+renderer refuses, plus any offer-row column the renderer or the patch builder
+cannot read. It also counts stream versions past the integer range the runner
+binds. Only counts and column names leave the run.

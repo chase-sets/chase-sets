@@ -283,6 +283,7 @@ export const releaseQualificationScopeRegistry = Object.freeze({
     "ci-image-mirrors.yml": "release",
     "discovery-category-decode-census.yml": "ci",
     "discovery-item-detail-decode-census.yml": "ci",
+    "discovery-offer-standing-decode-census.yml": "ci",
     "discovery-picker-decode-census.yml": "ci",
     "discovery-suggestion-image-publish.yml": "release",
     "discovery-suggestion-staging-owner.yml": "release",
