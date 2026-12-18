@@ -1976,6 +1976,57 @@ describe("managed Postgres Rust client recognition", () => {
     },
   );
 
+  const checkoutCartWriterDir = "bounded-contexts/checkout/features/cart/read-model/cart-runner";
+  function checkoutCartWriterFiles() {
+    const files = writerFiles();
+    for (const target of [
+      "Cargo.toml",
+      "examples/cart_runner_parity.rs",
+      "src/lib.rs",
+      "src/postgres.rs",
+      "src/tests.rs",
+    ]) {
+      const path = posix.join(checkoutCartWriterDir, target);
+      files[path] = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
+    }
+    return files;
+  }
+  it("binds the complete Checkout cart writer but not a sibling consumer of its session", () => {
+    const files = checkoutCartWriterFiles();
+    const report = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(report)).toEqual([]);
+    expect(member(report, checkoutCartWriterDir + "/Cargo.toml")?.class).toBe("rust-bound-writer-manifest");
+    for (const path of ["src/postgres.rs", "examples/cart_runner_parity.rs"])
+      expect(member(report, checkoutCartWriterDir + "/" + path)?.class).toBe("rust-validated-seam-writer");
+    const sibling = checkoutCartWriterDir + "/examples/unbound.rs";
+    const bad = scanNativeFixture({
+      ...files,
+      [sibling]: "use chase_sets_checkout_cart_runner::postgres::run_once;",
+    });
+    expectUnrecognizedRust(bad, sibling);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+  });
+  it.each([
+    [
+      "src/lib.rs",
+      "ON CONFLICT (source_owner_key) DO NOTHING",
+      "ON CONFLICT (source_owner_key) DO UPDATE SET account_id = $2",
+    ],
+    ["src/lib.rs", "Some(value) => Some(value),", "Some(value) => value.is_object().then_some(value),"],
+    ["src/lib.rs", "            | '\\u{feff}'\n", ""],
+    ["src/postgres.rs", "Some(Ok(held)) if held == account => Ok(()),", "Some(Ok(_)) => Ok(()),"],
+    ["src/postgres.rs", "Some(Reset::TruncateOwnedTables)", "Some(Reset::ReplayOnly)"],
+  ])("refuses the unchanged Checkout cart writer manifest after changing %s: %s", (target, before, after) => {
+    const files = checkoutCartWriterFiles();
+    const path = posix.join(checkoutCartWriterDir, target);
+    expect(files[path]).toContain(before);
+    files[path] = files[path].replace(before, after);
+    const bad = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+    for (const path of ["Cargo.toml", "src/postgres.rs", "examples/cart_runner_parity.rs"])
+      expectUnrecognizedRust(bad, checkoutCartWriterDir + "/" + path);
+  });
+
   const itemPageDir = "bounded-contexts/discovery/features/item-detail/read-model/item-page-backend";
   const itemPageManifest = `${itemPageDir}/Cargo.toml`;
   const itemPageSource = `${itemPageDir}/src/postgres.rs`;
