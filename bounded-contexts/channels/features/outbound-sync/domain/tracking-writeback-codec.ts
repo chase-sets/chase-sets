@@ -17,8 +17,8 @@ export type TrackingWriteBackPayload = Readonly<{
   trackingIdentifier: string;
   labelReference: string;
   attemptKey: string;
-  /** EasyPost public_url is not captured by the current label contract. */
-  publicUrl: null;
+  /** EasyPost's validated public tracking page, or null when the provider omitted it. */
+  publicUrl: string | null;
   /** Empty by default; message delivery is intentionally not enabled by this slice. */
   shippedMessage: null;
 }>;
@@ -72,7 +72,7 @@ export function assertTrackingWriteBackPayload(value: unknown): asserts value is
     text(row[key]);
   if (
     !trackingCarriers.includes(row.carrier as TrackingCarrier) ||
-    row.publicUrl !== null ||
+    (row.publicUrl !== null && !publicTrackingUrl(row.publicUrl)) ||
     row.shippedMessage !== null
   )
     invalid();
@@ -114,6 +114,18 @@ export function assertClaimedTrackingWriteBackOutcome(
 
 function text(value: unknown): asserts value is string {
   if (typeof value !== "string" || value.length < 1 || value.length > 512) invalid();
+}
+
+function publicTrackingUrl(value: unknown): value is string {
+  if (typeof value !== "string" || value.length < 1 || value.length > 2048) return false;
+  try {
+    const url = new URL(value);
+    return (
+      url.protocol === "https:" && !url.username && !url.password && !url.port && url.hostname === "track.easypost.com"
+    );
+  } catch {
+    return false;
+  }
 }
 function invalid(): never {
   throw new OutboundSyncError("invalid-input", "Invalid tracking write-back payload.");

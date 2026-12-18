@@ -12,11 +12,14 @@ CREATE TABLE IF NOT EXISTS fulfillment_channel_package_pages (
   label_reference text NULL,
   dispatched_at timestamptz NULL,
   tracking_identifier text NULL,
+  public_tracking_url text NULL,
   members jsonb NOT NULL DEFAULT '[]'::jsonb,
   updated_at timestamptz NOT NULL
 );
 CREATE INDEX IF NOT EXISTS fulfillment_channel_package_pages_seller_idx
   ON fulfillment_channel_package_pages (seller_account_id, updated_at DESC, package_id DESC);
+ALTER TABLE IF EXISTS fulfillment_channel_package_pages
+  ADD COLUMN IF NOT EXISTS public_tracking_url text NULL;
 `;
 
 export const channelPackageSchemaMigrations: readonly BcSchemaMigration[] = [];

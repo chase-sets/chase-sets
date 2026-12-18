@@ -76,6 +76,7 @@ describe("channel package lifecycle events", () => {
       labelReference: "lbl_1",
       labelDocumentUrl: "https://labels.test/lbl_1.pdf",
       trackingIdentifier: "9400-1",
+      publicTrackingUrl: "https://track.easypost.com/track/v1/trk_1",
       carrierName: "USPS",
       labelOrder: 1,
     });
@@ -89,6 +90,7 @@ describe("channel package lifecycle events", () => {
     expect(result.intents[0]?.recordId).toBe("cfr_1");
     expect(result.event.payload).toMatchObject({
       labelReference: "lbl_1",
+      publicTrackingUrl: "https://track.easypost.com/track/v1/trk_1",
       members: [
         { recordId: "cfr_1", kind: "tracking" },
         { recordId: "cfr_2", kind: "shipped-no-tracking" },

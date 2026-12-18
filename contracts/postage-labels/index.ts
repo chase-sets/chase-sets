@@ -156,6 +156,7 @@ export type BoughtPostageLabel = Readonly<{
   serviceLevel: string;
   labelDocumentUrl: string | null;
   trackingIdentifier: string | null;
+  publicTrackingUrl?: string | null;
   postageAmountCents: number | null;
   postageCurrency: string | null;
   purchasedAt: string;
@@ -204,6 +205,8 @@ export type PurchasedPostageLabel = Readonly<{
   labelReference: string;
   labelDocumentUrl: string;
   trackingIdentifier: string;
+  /** The provider's public tracking page, when it is an approved absolute URL. */
+  publicTrackingUrl?: string | null;
   postageAmountCents: number | null;
   postageCurrency: string | null;
   purchasedAt: string;

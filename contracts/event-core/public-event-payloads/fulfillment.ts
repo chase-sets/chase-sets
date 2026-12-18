@@ -60,6 +60,8 @@ export type ChannelPackageDispatchedPayload = ChannelPackageLifecycleBase &
   Readonly<{
     labelReference: string;
     trackingIdentifier: string | null;
+    /** Optional for historical dispatch facts that predate public tracking URLs. */
+    publicTrackingUrl?: string | null;
     carrierName: string | null;
     providerMode: "test" | "production";
     members: readonly Readonly<{
@@ -99,6 +101,7 @@ export type ChannelPackageWriteBackRetryQueuedPayload = ChannelPackageLifecycleB
     providerKey: "tcgplayer";
     carrierName: string;
     trackingIdentifier: string;
+    publicTrackingUrl?: string | null;
   }>;
 
 export type FulfillmentShipmentLinePayload = Readonly<{

@@ -33,6 +33,7 @@ export type ChannelPackageReadModel = Readonly<{
   labelReference: string | null;
   dispatchedAt: string | null;
   trackingIdentifier: string | null;
+  publicTrackingUrl: string | null;
   members: readonly PackageMemberReadModel[];
 }>;
 
@@ -88,6 +89,7 @@ export function applyChannelPackageEvent(
       labelReference: previous?.labelReference ?? null,
       dispatchedAt: previous?.dispatchedAt ?? null,
       trackingIdentifier: previous?.trackingIdentifier ?? null,
+      publicTrackingUrl: previous?.publicTrackingUrl ?? null,
       members: members.map((member) => {
         const update = data.members.find((candidate) => candidate.recordId === member.recordId);
         if (!update) return member;
@@ -108,6 +110,7 @@ export function applyChannelPackageEvent(
       dispatchedAt: data.occurredAt,
       labelReference: data.labelReference,
       trackingIdentifier: data.trackingIdentifier,
+      publicTrackingUrl: data.publicTrackingUrl ?? null,
       members: previous.members.map((member) => {
         const writeBack = data.members.find((candidate) => candidate.recordId === member.recordId);
         return writeBack
@@ -224,20 +227,20 @@ export function buildChannelPackageProjectionHandlers(db: PgQueryable) {
     "fulfillment.channel-package.dispatched": async ({ data }: { data: ChannelPackageDispatchedPayload }) => {
       await db.query(
         `UPDATE fulfillment_channel_package_pages
-         SET package_version=$2,label_reference=$3,dispatched_at=$4,tracking_identifier=$5,updated_at=$4,
+         SET package_version=$2,label_reference=$3,dispatched_at=$4,tracking_identifier=$5,public_tracking_url=$6,updated_at=$4,
              members=(SELECT COALESCE(jsonb_agg(
                CASE WHEN dispatch.value IS NULL THEN stored.value
                ELSE jsonb_set(stored.value,'{writeBacks}',
                  COALESCE(stored.value->'writeBacks','[]'::jsonb) || jsonb_build_array(jsonb_build_object(
                    'kind',dispatch.value->>'kind','labelReference',$3::text,
                    'attemptKey',dispatch.value->>'attemptKey',
-                   'state',COALESCE(dispatch.value->>'state','pending'),'at',$7::text
+                   'state',COALESCE(dispatch.value->>'state','pending'),'at',$8::text
                  ) || CASE WHEN dispatch.value ? 'reason'
                    THEN jsonb_build_object('reason',dispatch.value->>'reason') ELSE '{}'::jsonb END))
                END ORDER BY stored.position),'[]'::jsonb)
                FROM jsonb_array_elements(members) WITH ORDINALITY AS stored(value, position)
                LEFT JOIN LATERAL (
-                 SELECT candidate AS value FROM jsonb_array_elements($6::jsonb) candidate
+                 SELECT candidate AS value FROM jsonb_array_elements($7::jsonb) candidate
                   WHERE candidate->>'recordId'=stored.value->>'recordId' LIMIT 1
                ) dispatch ON true)
          WHERE package_id=$1 AND package_version=$2-1`,
@@ -247,6 +250,7 @@ export function buildChannelPackageProjectionHandlers(db: PgQueryable) {
           data.labelReference,
           data.occurredAt,
           data.trackingIdentifier,
+          data.publicTrackingUrl ?? null,
           JSON.stringify(data.members),
           data.occurredAt,
         ],
