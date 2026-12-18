@@ -191,15 +191,14 @@ describeDb("tracking write-back operation claim/report fences", () => {
       leaseExpiresAt: "2026-12-17T00:01:01.000Z",
       attemptId: "attempt_id_not_attempted",
     });
-    const member = await pool.query("SELECT * FROM channel_tracking_writeback_operations WHERE operation_id=$1", [
-      claim!.operationId,
-    ]);
+    const [member] = await lockReservedTrackingWriteBacks(pool, "reservation_not_attempted");
+    expect(member).toMatchObject({ operationId: claim!.operationId, status: "in-flight" });
     const beforeFact = await pool.query(
       "SELECT count(*)::integer AS count FROM event_store_events WHERE event_type='channels.tracking-writeback.reported'",
     );
-    await settleTrackingWriteBack(
+    const released = await settleTrackingWriteBack(
       pool,
-      member.rows[0] as never,
+      member!,
       {
         operationKind: "tcgplayer-tracking-writeback",
         operationId: claim!.operationId,
@@ -211,11 +210,12 @@ describeDb("tracking write-back operation claim/report fences", () => {
       },
       "2026-12-17T00:00:02.000Z",
     );
-    const released = await pool.query(
+    expect(released).toBe("released");
+    const releasedRow = await pool.query(
       "SELECT status,attempt_id,claimant_kind,claim_owner_id,reservation_id,claimed_until,outcome FROM channel_tracking_writeback_operations WHERE operation_id=$1",
       [claim!.operationId],
     );
-    expect(released.rows[0]).toMatchObject({
+    expect(releasedRow.rows[0]).toMatchObject({
       status: "pending",
       attempt_id: null,
       claimant_kind: null,
