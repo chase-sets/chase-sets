@@ -405,29 +405,23 @@ it.skipIf(!config)(
         receipts.push(label + "=" + receipt);
         return receipt;
       };
-      const recoverUntilSettled = async (first?: string) => {
-        const steps = first ? [first] : [];
-        for (
-          let i = 0;
-          i < 6 &&
-          !["completed", "current", "recovery refused", "recovery database error", "recovery stalled"].includes(
-            steps.at(-1) ?? "",
-          );
-          i++
-        )
-          steps.push(await withProbeStep({ step: "recover" }));
-        return steps.join(",");
-      };
-      let withProbeStep: (input?: ProbeInput) => Promise<string> = async () => "unset";
-
       await withProbe(config, fixture.passwords, async (probe) => {
-        withProbeStep = probe;
+        // Recovery steps until one settles or refuses, starting after `first`.
+        const recoverUntilSettled = async (first?: string) => {
+          const steps = first ? [first] : [];
+          const settled = ["completed", "current", "recovery refused", "recovery database error", "recovery stalled"];
+          for (let i = 0; i < 6 && !settled.includes(steps.at(-1) ?? ""); i++)
+            steps.push(await probe({ step: "recover" }));
+          return steps.join(",");
+        };
         note("empty", await probe());
         // Address members with the number shapes JSON.stringify sends after
-        // PostgreSQL's jsonb text, escapes, and a member bound through String;
-        // an update replacing name, description and address; an archive; a
-        // re-creation that un-archives; an update of a location never created.
-        await created("loc_a", {
+        // PostgreSQL's jsonb text, escapes, and a name bound through String, on
+        // a location nothing later changes; an update replacing name,
+        // description and address; an archive; a re-creation that un-archives;
+        // an update of a location never created.
+        await created("loc_n", {
+          name: 42,
           shipFromAddress: {
             line1: 'q"\u00e9\n',
             big: 12345678901234567890,
@@ -437,8 +431,9 @@ it.skipIf(!config)(
             nested: { z: [true, null] },
           },
         });
+        await created("loc_a");
         await updated("loc_a", { name: "Back room", description: "Behind the counter", shipFromAddress: {} });
-        await created("loc_b", { name: 42 });
+        await created("loc_b");
         await archived("loc_b");
         await created("loc_b", { description: "again" });
         await updated("loc_none");
@@ -449,7 +444,7 @@ it.skipIf(!config)(
         note("a", await probe());
         await ts();
         await parity();
-        console.info("rows", JSON.stringify(await locations(native)));
+        expect((await locations(native)).find((r) => r.storage_location_id === "loc_n")).toMatchObject({ name: "42" });
         console.info("a: create, update, archive, re-create, absent target, prefix and type filters");
 
         // Hand the leased checkpoint to the incumbent on the native target and back.
