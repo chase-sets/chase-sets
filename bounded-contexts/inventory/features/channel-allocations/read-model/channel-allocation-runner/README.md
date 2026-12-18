@@ -66,6 +66,14 @@ refers to this crate.
   `failed` only when it was reset as another group's foreign-key dependent,
   which cannot happen to this table.
 
+## Stored-fact census
+
+The confirmed `Inventory Channel Allocation Decode Census` workflow runs
+`examples/channel_allocation_decode_census.rs` over the Inventory event store,
+read-only, and reports counts only: facts the native runner stalls on, payloads
+that stall either runner, metadata the incumbent refuses, and `setAt` values
+without a UTC designator or offset, whose stored instant depends on the
+session's `TimeZone`.
 ## Not covered
 
 - Bootstrap, wake and readiness.

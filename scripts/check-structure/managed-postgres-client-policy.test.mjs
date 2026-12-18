@@ -1298,6 +1298,7 @@ describe("managed Postgres Rust client recognition", () => {
       "../channel-allocation-projection/src/lib.rs",
       "../channel-allocation-projection/src/tests.rs",
       "Cargo.toml",
+      "examples/channel_allocation_decode_census.rs",
       "examples/channel_allocation_runner_parity.rs",
       "src/lib.rs",
       "src/postgres.rs",
