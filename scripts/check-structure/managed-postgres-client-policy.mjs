@@ -213,7 +213,7 @@ const nativeProof = {
 // projection. Each writer below must separately bind its handler and SQL.
 const projectionRunner = {
   dir: "infrastructure/bounded-context-runtime/native-projection-runner",
-  manifest: "1d8685b94d39816e5af17b029036ce9269c0a20c28d3608484ad1348fd8126bb",
+  manifest: "2d6fe26210c32731faf9e21c71e41153eeb8ba097ee5675b7c1d4b80fd448f8b",
   statements: {
     "src/recovery.rs": "fb670ff5d30a85ec06214a5a127c42873c5969af40b2f21313e1a1048f8fd784",
     "src/lib.rs": "aa819bbb7e0385f873669d464ed84b1d19c74f9704b4b26682e1ea25e12a7846",
@@ -265,7 +265,7 @@ const projectionRunner = {
     "src/postgres.rs": "24b2b5de920cdc0f9ec753ba4e66c8b3e01269b8f51f3706f202be6df6aded8d",
     "src/postgres/row.rs": "f69e4ffc24f9bd412e7b0ef05548bb7cf227fcfc4c393927f91dea8f6af00ea2",
     // Stages and assembles Product Measure Publications for a consumer.
-    "src/postgres/measures.rs": "8c9b2e43ecc63b5e806a55d3923c9b24df11dd85514967b35a4d3e05d3f5bf83",
+    "src/postgres/measures.rs": "cfbb4870c477e639bc22452a2042080c614ff66208d30d24a5331c2eebe28d13",
     "src/postgres/realtime.rs": "e20f2fcd30aa43efcaa58638929930e81207b3f818ea3fb514c21a17625bd96e",
     "src/postgres/source.rs": "7f8cbf1cfa4fd69178b50a81c09fc1aa7102bcbd6b62456c768152d19ad7e104",
     "src/postgres/target.rs": "f0cb51cd9a90d2f93d2cd31635a6fe77f9a05a901b63bf2d342c5102972a3eea",
