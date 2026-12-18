@@ -993,7 +993,7 @@ fn PublicationSettingsForm<'a>(t: ChannelsMsg, screen: &'a PublicationScreen, de
                             {t.publication_settings_shipped_message_toggle()}
                         </label>
                         <textarea class={(Control, Area)} name={f.shipped_message_template} rows="3" maxlength="512">{&shown.shipped_message_template}</textarea>
-                        <small>{t.publication_settings_shipped_message_preview()}</small>
+                        <small>{t.publication_settings_shipped_message_preview("https://track.easypost.com/track/v1/example")}</small>
                     </label>
                     <label class={Field}>
                         <span class={Strong}>{t.publication_settings_title_prefix()}</span>
