@@ -396,7 +396,7 @@ const checkoutCartWriter = {
   consumers: {
     "examples/cart_runner_parity.rs": "b5049eb59c1d60e343d782f97888fca517275623facb4a290c842d6a002864e3",
     "src/lib.rs": "95255e2abc067f3df92de495861696a36793d26163e23f88382667a7ea9aec68",
-    "src/postgres.rs": "760417c80aeab28a2041446e4d6b3c5a60ac801bbdc72b7322452bdd860dfb0b",
+    "src/postgres.rs": "41ade03462050d33cea89cc861271beb601fc9524a2ce81e303acf8418e03023",
     "src/tests.rs": "6be46c379c86b63d26dfee569ee5c00e99b017e947cbbff5f4e9ab2668980be2",
   },
 };

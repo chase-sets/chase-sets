@@ -1,6 +1,5 @@
 use crate::{
-    CLAIM, CLAIM_READ, OWNED_TABLES, Plan, REPLAY, STREAM_PREFIXES, Statement, TRUNCATE,
-    plan,
+    CLAIM, CLAIM_READ, OWNED_TABLES, Plan, REPLAY, STREAM_PREFIXES, Statement, TRUNCATE, plan,
 };
 use bytes::BytesMut;
 pub use chase_sets_projection_runner::postgres::{
