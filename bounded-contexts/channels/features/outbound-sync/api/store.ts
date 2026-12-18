@@ -501,9 +501,15 @@ async function reserveClaimedOutboundOperations(
     const live = await reserveLiveExport(db, { ...reservation, attemptId: `coa_${randomUUID()}` });
     if (live) return { ...reservation, operations: [live] };
   }
-  if (capabilities?.includes("tcgplayer-tracking-writeback")) {
-    const tracking = await reserveTrackingWriteBack(db, { ...reservation, attemptId: `coa_${randomUUID()}` });
-    if (tracking) return { ...reservation, operations: [tracking] };
+  const writeBackKinds = ["tcgplayer-tracking-writeback", "tcgplayer-ship-without-tracking"] as const;
+  const admittedWriteBackKinds = capabilities ? writeBackKinds.filter((kind) => capabilities.includes(kind)) : [];
+  if (admittedWriteBackKinds.length) {
+    const writeBack = await reserveTrackingWriteBack(db, {
+      ...reservation,
+      attemptId: `coa_${randomUUID()}`,
+      operationKinds: admittedWriteBackKinds,
+    });
+    if (writeBack) return { ...reservation, operations: [writeBack] };
   }
   const listingKinds = capabilities
     ? outboundOperationKinds.filter((kind) => capabilities.includes(kind))

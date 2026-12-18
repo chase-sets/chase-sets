@@ -189,12 +189,18 @@ export function packageWriteBackRetryQueuedEvent(
         externalOrderReference: next.intent.externalOrderReference,
         labelReference: next.intent.labelReference,
         attemptKey: next.intent.attemptKey,
-        kind: "tracking",
+        kind: next.intent.kind,
         connectionId: next.intent.connectionId,
         providerKey: "tcgplayer",
-        carrierName: next.intent.carrierName ?? "",
-        trackingIdentifier: next.intent.trackingIdentifier,
-        ...(next.intent.publicTrackingUrl !== undefined ? { publicTrackingUrl: next.intent.publicTrackingUrl } : {}),
+        ...(next.intent.kind === "tracking"
+          ? {
+              carrierName: next.intent.carrierName ?? "",
+              trackingIdentifier: next.intent.trackingIdentifier ?? "",
+              ...(next.intent.publicTrackingUrl !== undefined
+                ? { publicTrackingUrl: next.intent.publicTrackingUrl }
+                : {}),
+            }
+          : {}),
       } satisfies ChannelPackageWriteBackRetryQueuedPayload,
     },
     intent: next.intent,
