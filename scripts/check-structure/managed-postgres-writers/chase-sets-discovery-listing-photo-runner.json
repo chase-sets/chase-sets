@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/discovery/support/market-support/listing-photo-runner",
+  "holds": "The plan holds the listing photo statements and reads the shared Fact.",
+  "manifest": "a1a81ca55d7a5f70365950615bbe00c3418ff291cab507774245f25b3fcadf00",
+  "consumers": {
+    "examples/listing_photo_runner_parity.rs": "b5a3c2c333ae125e8bacb51af963f009bb0884f7bcce321b56a07c81e9f35033",
+    "src/lib.rs": "41a36474e2e679d64ceb9642abbba8568ea0462c27fdf885b621e83a382fdf2d",
+    "src/postgres.rs": "38f7e4adb0c518f6432edf666c1a48c84ce979b6f171ad8c0a6cca06fbb1f615",
+    "src/tests.rs": "e23b4ee87ab75f6930cf4afaa816757667e8a3bf41159595b3b54ba76ed39615"
+  }
+}

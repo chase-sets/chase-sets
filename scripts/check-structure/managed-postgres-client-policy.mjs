@@ -16,7 +16,7 @@
 // path vocabulary decides a class.
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseAllDocuments } from "yaml";
@@ -366,59 +366,6 @@ const allocationWriter = {
     "src/postgres.rs": "82f508ddd05ec9de98198e3a7623fc31ac2b7e3b15ab0c14e620dfbec89907e3",
   },
 };
-// The hold collision runner holds Inventory's upsert and truncating reset and reads the shared Fact.
-const holdCollisionWriter = {
-  dir: "bounded-contexts/inventory/features/hold-collisions/read-model/hold-collision-runner",
-  manifest: "a9bd21fef9c043567865b975f88e4f4abe67ec05694ed15088a0a83f4450a7a7",
-  statements: {},
-  consumers: {
-    "examples/hold_collision_runner_parity.rs": "ad1060c80c0196d9cc47bc90361ef161fbab6098e138f8da85e8041e2491f132",
-    "src/lib.rs": "f47ce13b652c2877a35d1a0094fa79c7a9e9d5544c81648cf435a4f4cc456e91",
-    "src/postgres.rs": "9e0797ed84e055d5117f4759b04ddb374607bcaf172710afcc2ddf0590544462",
-    "src/tests.rs": "6eb5ffb8276bd75ba27ce5cf8bff8910eeb2d802acfdb1fff8881088c6039b6f",
-  },
-};
-// The item ledger runner holds Inventory's ledger insert and truncating reset, reads the hold projection's
-// rows for lifecycle facts, and reads the shared Fact and each fact's stored audit through the shared handler.
-const itemLedgerWriter = {
-  dir: "bounded-contexts/inventory/features/inventory-items/read-model/item-ledger-runner",
-  manifest: "47e13245de28ebe892ba30e8feda8975d48b57bec198437ca1ca13fc6c95dbf0",
-  statements: {},
-  consumers: {
-    "examples/item_ledger_runner_parity.rs": "fd090192972d16ba59c1006fd475f0160ce0c1119d1471783784a365f65b83b3",
-    "src/lib.rs": "228af5847dca155613741f5f98f9582d28ee422e10f07d6c74c00c9dbb8fa162",
-    "src/postgres.rs": "80f93f29cc02a28885c5526a003a2233b8e143f87c1b6476b2c2f5c285d845de",
-    "src/tests.rs": "7c85c7bc04959b705b0f67a89f1c091d827edaf3a02473c258bbe55630a3cef2",
-  },
-};
-// The Checkout inventory supply runner holds Checkout's supply upserts, the
-// seller option counter recompute and the replay-only reset, and reads the shared Fact.
-const checkoutSupplyWriter = {
-  dir: "bounded-contexts/checkout/features/cart/integrations/inventory/inventory-supply-runner",
-  manifest: "b91869407d3e352d94d445ea055b1aaa195dbd830c6bcde7066bc85b9268eaaf",
-  statements: {},
-  consumers: {
-    "examples/inventory_supply_runner_parity.rs": "25ca17b40bd0af33ad2e4e0ee275d434ddb352361563eb1560147ad2e3fe4f8f",
-    "src/lib.rs": "af51c0dbaa3c80ace21b5391c4ab7d663c691d56d4c00da877741ab5ad563206",
-    "src/postgres.rs": "8f2b4bbee9eeff774afc5066b320fd6b69887a4b419f21966ac5063f023df7e1",
-    "src/tests.rs": "4585a41158c9479df9d92e4226ab49729219f63594d72acd311469b601eb30be",
-  },
-};
-// The Checkout seller accounts runner holds Checkout's seller account, ship-from
-// address and seller review writes and the as-seller counter refresh, and reads the shared Fact.
-const checkoutSellerAccountsWriter = {
-  dir: "bounded-contexts/checkout/features/cart/integrations/identity/seller-accounts-runner",
-  manifest: "d8e6a5198386b6817583599490a544d3225974236e15c6808de734622af33c47",
-  statements: {},
-  consumers: {
-    "examples/seller_accounts_runner_parity.rs": "66960798928ff7ea7de272fe1c5322d3b2d81f064b95301ab3566170d08f22a5",
-    "src/lib.rs": "18ba0a9c186c74972b9f0534c070a644c2771152102266ca25ceb06ab4d3b975",
-    "src/postgres.rs": "42805965b7052583d03f433cfa8f8c7fac8c2542153a17207a1742688caca5ef",
-    "src/scoring.rs": "73e784992628d3a3bd356282195472605f354363100a9d4578e4b940b8a644aa",
-    "src/slug.rs": "b80c199529599fc03367fdd4f200ffaa89353ecc3d7caa05085154e2b2d91a22",
-    "src/tests.rs": "902c97a92c80b6156f6a45ed1951cce489984c50ae03c5a0812ad1bc77b5a074",
-  },
-};
 const pickerWriter = {
   dir: "bounded-contexts/discovery/features/saved-list-addition/read-model/saved-list-picker-runner",
   manifest: "f044819cb07f1b937971e12936aa664b3277265ba72d2244a3453b97cbe346bd",
@@ -453,22 +400,6 @@ const feedRowWriter = {
     "src/postgres/statements.rs": "67905bf95df65768f357269dbe45f0d35b43ec1a739bf3b7dbcd30e9f60b8d6c",
   },
 };
-// One shared handler set, registered as the same group by each adopting context.
-const policyWriter = {
-  dir: "infrastructure/platform-policy/native-projection-runner",
-  manifest: "e1781f9f359d9c06eb355d8e841d308dc8ca6abb28cc06b06edc14b757108be4",
-  // The plan holds the statements and reads the shared Fact, so it is a consumer too.
-  statements: {},
-  consumers: {
-    "src/plan.rs": "4c14eebcdb70760eadbfe37d2774d8d035eee019fe65730abdfc609fdc0b0bff",
-    "examples/policy_projection_runner_parity.rs": "3ef999e76b01b99c534997a8d2be6efcb65249ea091fdc915ab08bef7daf136e",
-    // The read-only decode census plans facts and opens no session.
-    "examples/policy_decode_census.rs": "a90c7dbf56a96eabde610e568deea63a6d188664b981cca39b37aae7bf7062f2",
-    "src/lib.rs": "29d61fd36061546f2f7a2bca38558729e415a630d1b58f20207559fb19709ebd",
-    "src/postgres.rs": "843e9860ca1dea2ee842522fdc6d85857652aedea983b8d69ebda8406bf823d8",
-    "src/tests.rs": "871c179e93d4412ced87467ec048da5e41189053ec979a68c355e15845546f31",
-  },
-};
 // The runner binds the incumbent's pure offer-standing statements to the shared handler.
 const standingWriter = {
   dir: "bounded-contexts/discovery/support/market-support/offer-standing-runner",
@@ -484,85 +415,6 @@ const standingWriter = {
     "src/lib.rs": "dba85589465118842ed8081736aabbf7fe963410468d4ed001ffb27cb5eded0c",
     "src/postgres.rs": "e965932346dba64d293d6ca7484b62355f6325ca3db824af23219cb82609adab",
     "src/tests.rs": "a83eef5f375b1128169cc11963a73096b5b3fbe9e94f9e468283127cc8286323",
-  },
-};
-// The plan holds the product-alert page statements and reads the shared Fact.
-const alertPageWriter = {
-  dir: "bounded-contexts/discovery/features/product-alerts/read-model/alert-page-runner",
-  manifest: "4788e9dfab3f99410191deee1df3cc6d43a168dc4046b3c81338382392cd07c5",
-  statements: {},
-  consumers: {
-    "examples/alert_page_runner_parity.rs": "511fdd2b843b5dee089962b4232d7877d4d1cfdc9bf24fc88f888965372c79c9",
-    // The read-only decode census plans facts and opens no session.
-    "examples/alert_page_decode_census.rs": "fc1efd182edfcdd0066b1be58d24892588db072d68e4f3f112a280609c7126c1",
-    "src/lib.rs": "866ebec169280c4ff7bd0ba68bbc6922493028c8dfab814d564ba53495665a70",
-    "src/plan.rs": "014645f057e667980e934f559b0faa0323f4487aeea1b45932f4dd122af747c0",
-    "src/postgres.rs": "8cd21c8c2bc0f7d07e02f0e7cd812d4da3cce03fc99e73ff9715789498222511",
-    "src/tests.rs": "89c2865f0b2b3ae36de73a9d90b753684cc486510e7c83bcef3e7f6006e901e7",
-  },
-};
-// The plan holds the product-alert notification statements and reads the shared Fact.
-const notifyWriter = {
-  dir: "bounded-contexts/discovery/features/product-alerts/integrations/notifications/notification-runner",
-  manifest: "ece3a12304a3278a7fcc790dbb2cdc4b291548925abaa746a568a7a6a288fd39",
-  statements: {},
-  consumers: {
-    "examples/alert_notification_runner_parity.rs": "614222e4249a7264c1431f9431f2da2b955d5bee81cda51817f74deb8078f0f8",
-    // The read-only decode census plans facts and opens no session.
-    "examples/alert_notification_decode_census.rs": "d7306a3e54a30aff47f395e08921d9449c4cd8df92157a94d0f082c0d83f62f7",
-    "src/lib.rs": "23843d23e8d029872b07556e80a2f95dd523d7f7e11ae85aec128320aeba02f9",
-    "src/plan.rs": "9a58e666493284f67f1a0ec242ae324d523ecf1a8f6794812d326eca1667d08d",
-    "src/postgres.rs": "94f6f1c34caebea847d26666f2ab5a572d84bf288b61e750b6f20751f9f89742",
-    "src/tests.rs": "7f915ceb0b1412516100cda715ffa807cf4ac18a88ff392049cefc8aa3aff8b8",
-  },
-};
-// The plan holds the listing photo statements and reads the shared Fact.
-const photoWriter = {
-  dir: "bounded-contexts/discovery/support/market-support/listing-photo-runner",
-  manifest: "a1a81ca55d7a5f70365950615bbe00c3418ff291cab507774245f25b3fcadf00",
-  statements: {},
-  consumers: {
-    "examples/listing_photo_runner_parity.rs": "b5a3c2c333ae125e8bacb51af963f009bb0884f7bcce321b56a07c81e9f35033",
-    "src/lib.rs": "41a36474e2e679d64ceb9642abbba8568ea0462c27fdf885b621e83a382fdf2d",
-    "src/postgres.rs": "38f7e4adb0c518f6432edf666c1a48c84ce979b6f171ad8c0a6cca06fbb1f615",
-    "src/tests.rs": "e23b4ee87ab75f6930cf4afaa816757667e8a3bf41159595b3b54ba76ed39615",
-  },
-};
-// The storage location runner holds Inventory's statements and linked reset and reads the shared Fact.
-const storageLocationWriter = {
-  dir: "bounded-contexts/inventory/features/storage-locations/read-model/storage-location-runner",
-  manifest: "a3843a87e783ac2150495046efedd12b0b67507ca055f6491acc802a731b6c96",
-  statements: {},
-  consumers: {
-    "examples/storage_location_runner_parity.rs": "25cb6a3d8c86eeb1d440deb11e20f7fb42ff960660af7425ca2f33862107edc4",
-    "src/lib.rs": "87a02aa3079b7bfbd65d625caf4bf2ab1829fd26ef7fe5814f69eb408f11c0a8",
-    "src/postgres.rs": "aa2ff3d87efdfc4735ccbb71237c97586792f42e8d82b1ba98c2bf637d15bc37",
-    "src/tests.rs": "4d6089f63f3a1152382302b554779b7f6103d38b5952868e5fda7823fa875a62",
-  },
-};
-// The turnaround publication runner holds Inventory's Marketplace listing inserts and truncating reset and reads the shared Fact.
-const turnaroundPublicationWriter = {
-  dir: "bounded-contexts/inventory/features/turnaround/read-model/turnaround-publication-runner",
-  manifest: "deee7e3f27a7e787515f7102fd5f023a8d99141c8d97915a178725a6f02e83ef",
-  statements: {},
-  consumers: {
-    "examples/turnaround_publication_runner_parity.rs":
-      "40e5b148dd55df4d7d6031a4af4b164d2c9a7151753a76e74832411a90937c36",
-    "src/lib.rs": "311a8a3be10410f85f91510c49545baafd58307a07fe9b44e3a1db6956190b3a",
-    "src/postgres.rs": "dee6ba42bf9055bffb76c47f4ac58c15b1f13f7c3a90dfb854e0b73ae438bc45",
-    "src/tests.rs": "973ac6d49b0a4cdcc445094eb0e1ff01dee148140ce71e70fa9e4e6fa3e2b3e6",
-  },
-};
-// The reservation runner holds Inventory's statements and truncating reset and reads the shared Fact.
-const reservationWriter = {
-  dir: "bounded-contexts/inventory/features/reservations/read-model/reservation-runner",
-  manifest: "8cd32e722e2ef59b7ea2b0e3543c0ff577ac0dc746417405385ac33f2097449a",
-  statements: {},
-  consumers: {
-    "examples/reservation_runner_parity.rs": "1cfe7d6496a1695420715775dae745a0dec47fa25ab53ed45996aedc7411950c",
-    "src/lib.rs": "f2ea8aaba118ca5faf8b3e3e7b5bcaa36530240c86bc620e40bd7b2f35d68f10",
-    "src/postgres.rs": "cda84ff8966c3b74d189293bd3ff4477c547d0eb06ff2c1841781ca0295b34bf",
-    "src/tests.rs": "574895823d9e50f6a6d5aef26f560990f65894ff29dcfd108929b26605177641",
   },
 };
 // The item-detail runner holds its statements and reads the shared Fact; it
@@ -596,86 +448,6 @@ const itemDetailWriter = {
     "src/tests.rs": "df9286859e2eb3488206a452e24d6356b6891349a35fb005b77b87558f9165e1",
   },
 };
-// Binds the support affected-line-amount group's two subscriptions to the shared group runner.
-const affectedLineWriter = {
-  dir: "bounded-contexts/platform-operations/features/support-requests/integrations/source/affected-line-amount-runner",
-  manifest: "94b8bf9107591434868d41d33df516ada434c73ba56a15e6af532f9e2ff97abf",
-  statements: {},
-  consumers: {
-    "examples/affected_line_amount_runner_parity.rs":
-      "6aec2f94eee131d7f3d62b8a18cb5be607ae80e0a06091036e400493143dd3f2",
-    // The read-only decode census plans facts and opens no session.
-    "examples/affected_line_decode_census.rs": "655b73f80122b20558c0b1261b6d0e288708fe57ff4f5dc5ee7aea155ff56b85",
-    "src/lib.rs": "4708cc1539f0f79b10b873456a60ac1d5c7b29352b3042971ff11cc555515b44",
-    "src/plan.rs": "4cc02ec085a7e6796cafa820c9c8811c3e1d30fd04b9512367de1d143394c3f9",
-    "src/postgres.rs": "d53cd0c42529a848851ee50ce1934d93243790f227243db9c03ceced78d1d5bb",
-    "src/tests.rs": "465bba803580b4ad383a552f75dbc247ec9953232d3dd105b78f73ea9dc02a84",
-  },
-};
-// The hold runner holds Inventory's hold upsert, transitions and linked reset and reads the shared Fact;
-// its placement retries the item foreign key through the shared handler.
-const holdWriter = {
-  dir: "bounded-contexts/inventory/features/holds/read-model/hold-runner",
-  manifest: "3fb79bdeb8a35326aadd0221fbf800f95b5c6e5927c3d3512db5c4afdfddd700",
-  statements: {},
-  consumers: {
-    "examples/hold_runner_parity.rs": "b290939483cfb03d08ee15d8223390659d40f8edf6ba36950c4f2a7b3371f27b",
-    "src/lib.rs": "6c82f56ed5c19f469416d88d0db60a21944abc688d5826ab7734956edef77005",
-    "src/postgres.rs": "77d90ea11654be0e17171cf6507a3db4ca3cff93dda49f7c1cb3026c2dc4e62a",
-    "src/tests.rs": "3d8e3956d6fd66f548635fc35f779549162fd19d1dbf7863c5e39e98e9beb620",
-  },
-};
-// The restock decision runner holds Inventory's decision upsert, recording and linked reset and reads the
-// shared Fact; its pending decision retries the item foreign key through the shared handler.
-const restockDecisionWriter = {
-  dir: "bounded-contexts/inventory/features/restock-decisions/read-model/restock-decision-runner",
-  manifest: "e21f5871899408f63cf8a19f5a4e25892d7609e84b5f128e84c6e60d4f6b6242",
-  statements: {},
-  consumers: {
-    "examples/restock_decision_runner_parity.rs": "3944656819f2f2cae39ba2da6e91e484c038f603e6558a5f07db6da74067d211",
-    "src/lib.rs": "b70f6c00b95253040350d553f8ffb63c7dcb18660f5924d3624aca47771e47d1",
-    "src/postgres.rs": "d264ebcdb0034aaf932b9ce666676dfdcc45f45f8a40d5cef2635a611a1514a7",
-    "src/tests.rs": "ac3b67eae2f32644d305f42ce03664fa92405ee1e7f52fceb6b7d694416a56ca",
-  },
-};
-// The item runner holds Inventory's item upsert, adjustments, claims and linked reset and reads the
-// shared Fact; its creation retries the storage location foreign key through the shared handler.
-const itemWriter = {
-  dir: "bounded-contexts/inventory/features/inventory-items/read-model/item-runner",
-  manifest: "3f941f7a785d1a3fbc7f43fcb692dad546ebf7ff3571a4d98e7beafddeaace1f",
-  statements: {},
-  consumers: {
-    "examples/item_runner_parity.rs": "a7c1972af1c062eb273c49ddf8585f6c20ba51ad58f28dd6c3921f55f866f0d1",
-    "src/lib.rs": "d4454db18be817d6b37175d711d3cdd8c89c9ad7e646a59799946516b25ac531",
-    "src/postgres.rs": "0ff6d0dde546ceb1673b0b60a04f018b9b1d8cce9b7a8e1c0762efe61879faa0",
-    "src/tests.rs": "1bda424630ee3cfe2416df522471861967c1eb68ab0e6067054ceac0d8cde6a2",
-  },
-};
-// The recovered item runner holds Inventory's recovered item upsert and updates, audit and value inserts and truncating reset;
-// it reads the shared Fact and each fact's stored actor through the shared handler's source session.
-const recoveredItemWriter = {
-  dir: "bounded-contexts/inventory/features/recovered-items/read-model/recovered-item-runner",
-  manifest: "be8786db2b73b2dcbf631da90cad2c23368b350472f44188f0d1a32930b342a8",
-  statements: {},
-  consumers: {
-    "examples/recovered_item_runner_parity.rs": "fb7a266f1b7b5fb1ed940438ba8e30d6429ec056fecf8099a8e3b664da85948d",
-    "src/lib.rs": "19d9abff2c349e372fea2f6d16c00ae80ee919f9f3e0ca648df52fb8706b83f4",
-    "src/postgres.rs": "3774f892af03d7b6e13dc61d73b56caaaadf4a2ae4108cf725eda1ed855ca1cc",
-    "src/tests.rs": "93a68216a5b3b14315f9766d4c472eab56a11106f08b17fc61f382605f53619a",
-  },
-};
-// The turnaround runner holds Inventory's sale, receipt and correction inserts and truncating reset and reads the shared Fact.
-const turnaroundWriter = {
-  dir: "bounded-contexts/inventory/features/turnaround/read-model/turnaround-runner",
-  manifest: "423159c98ed1d7f6c2eca0efe7680a193de8a5f1013f8646e2dacfce9187f76d",
-  statements: {},
-  consumers: {
-    "examples/turnaround_runner_parity.rs": "c37f5164652fbac6069275cb9bbd2cf91bff44dfcf83cab386343a818aad5359",
-    "src/lib.rs": "94892db6e10fc07b0cce9670693faccc47bd523e32c5a727b2a603adbcb8ffcf",
-    "src/postgres.rs": "526e5915cb037c5060ed165dbceb760b38ccf6aa2d95434c2b829f5fcdc4beb7",
-    "src/tests.rs": "c8c0295fa95313a20739fcf72884f52ca944de91981daccdd78289899886b774",
-  },
-};
 // The Checkout catalog mirror runner holds Checkout's Catalog mirror writes and reads the mirror back to rebuild
 // product schemas. Its statements and plan come from the pure shared catalog mirror crate, pinned here.
 const checkoutCatalogWriter = {
@@ -704,20 +476,34 @@ const checkoutCatalogWriter = {
     "src/tests.rs": "85af1bc679593d074f975858bfc91a96a75d415826fbc1371d0ca9c602854700",
   },
 };
-// The catalog mirror runner holds Inventory's Catalog mirror writes, reads the mirror back to rebuild product
-// schemas, locks channel SKU fences to reopen links on changed card evidence, and reads the shared Fact.
-const catalogItemWriter = {
-  dir: "bounded-contexts/inventory/features/inventory-items/integrations/catalog/catalog-item-runner",
-  manifest: "76f9e39775704505899b8070a9a21a4507a762034c0d8eea385a57e7457671f9",
-  statements: {},
+// The Marketplace catalog mirror runner holds Marketplace's Catalog mirror, category and measure writes, stages
+// measure publication parts and reads the mirror back to rebuild product schemas. Its statements and plan come from the pure shared catalog
+// mirror crate, pinned here.
+const marketplaceCatalogWriter = {
+  dir: "bounded-contexts/marketplace/features/listings/integrations/supply/catalog-item-runner",
+  manifest: "4dc8695bbe457b2a573ad24b039033095bdc45172b70be008b2962cc9bcb7943",
+  statements: {
+    "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/Cargo.toml":
+      "81ca15c30d210a7cdd0acc1b11d081696040b7bad1011f26d6988a3b9901818c",
+    "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/lib.rs":
+      "d65c4359bce29c32ff0fecf47f282d98b0bd3fc72bd884e539c8cc47a06f90db",
+    "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/js.rs":
+      "c2f327be3dbd54b46e22561d29311c2c498412da342a04f6534bd24d70f8b3ce",
+    "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/measures.rs":
+      "cd75d943cd837d0884ddc6c74d97999349cc0420727076375ede2683cd35d49b",
+    "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/schema.rs":
+      "c98c25f2910034357eb3965379f1025e685e4a9d0d3f3161fe79efdd6c0d7f5d",
+    "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/sql.rs":
+      "b53dadf0810327b2bc8b80da7a5488dbb44096fea583491eee9df889f6eb5d41",
+    "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/text.rs":
+      "48aa107a47fbaa8189915ecbfdc5d4b9123213303b905d9c43cc704c2d05c4a4",
+  },
   consumers: {
-    "examples/catalog_item_runner_parity.rs": "03b40d57b8f16e6e2dfe62b4fe16e865ec45c465b8266ae490bb5401aa68e86c",
-    "src/lib.rs": "9f8c197d81074cdb883361a766c6ffc60951804dcd616f63988e37b21234c5a7",
-    "src/postgres.rs": "4f6093a3bc26eef959c083abb69ed12c57cc415c5a4abd7ebd7ea88e56b09e5b",
-    "src/schema.rs": "c98c25f2910034357eb3965379f1025e685e4a9d0d3f3161fe79efdd6c0d7f5d",
-    "src/sql.rs": "81d3d1fef89cdf9ecd18545e72d52191eabb96f3eebe75362b88274359d1ebad",
-    "src/tests.rs": "5da08907ac5d9c1555fcac0d0c62c394a6375ca15b33a7b7fe26755bb047011e",
-    "src/text.rs": "ccd43ab0d569264d7b992c7a4f00469f5188b26dac163da9596c85b278bd7b53",
+    "examples/catalog_item_runner_parity.rs": "9535d7743b75d8f40604a2a5279818f199ed59a91adc74f2c148a288dd14f8e0",
+    "src/lib.rs": "086a5c5854d7c1f4956e37e759a311490cffc838db01e6847db5e48d55360d98",
+    "src/postgres.rs": "acae37612e9e5ff25502e803d99cf8de2acd823410599d114ae5c4e5b6078d28",
+    "src/sql.rs": "9c9fe5e055608cc05785483f645f2eeabd2a47b28cf75dc0e16e63fd9172e26e",
+    "src/tests.rs": "41978a31486a73294cfbf8a408798510592a6c09cfac946826fa1dad04f896cb",
   },
 };
 // Binds the Discovery market group's six subscriptions to the shared group
@@ -750,82 +536,76 @@ const marketWriter = {
     "src/postgres/ordering.rs": "459410717dcdf280e413328c03df568b3a0fd475d7757c3f5025a934fdede133",
   },
 };
+// Native projection runners bound only to the shared projection runner, one
+// JSON file per crate in managed-postgres-writers/ named for the crate, so each
+// runner's registration merges independently. Each file holds the crate's
+// directory, its manifest digest and its consumer digests; a crate binds only
+// when its manifest names the crate its file does.
+const registeredWriterDir = new URL("./managed-postgres-writers/", import.meta.url);
+const digestPattern = /^[0-9a-f]{64}$/u;
+const crateNamePattern = /^chase-sets(?:-[a-z0-9]+)+$/u;
+const writerPathPattern = /^(?:[a-z0-9_-]+\/)*[a-z0-9_.-]+$/u;
+export function parseRegisteredWriter(fileName, text) {
+  const crate = fileName.endsWith(".json") ? fileName.slice(0, -".json".length) : "";
+  const entry = JSON.parse(text);
+  const keys = entry && typeof entry === "object" && !Array.isArray(entry) ? Object.keys(entry).sort() : [];
+  const valid =
+    crateNamePattern.test(crate) &&
+    ["consumers", "dir", "manifest"].every((key) => keys.includes(key)) &&
+    keys.every((key) => ["consumers", "dir", "holds", "manifest"].includes(key)) &&
+    (entry.holds === undefined || (typeof entry.holds === "string" && entry.holds.length > 0)) &&
+    typeof entry.dir === "string" &&
+    writerPathPattern.test(entry.dir) &&
+    !entry.dir.split("/").some((part) => part === "." || part === "..") &&
+    digestPattern.test(entry.manifest) &&
+    entry.consumers &&
+    typeof entry.consumers === "object" &&
+    !Array.isArray(entry.consumers) &&
+    ["src/lib.rs", "src/postgres.rs"].every((target) => target in entry.consumers) &&
+    Object.entries(entry.consumers).every(
+      ([target, digest]) =>
+        /^(?:src|examples)\/(?:[a-z0-9_]+\/)*[a-z0-9_]+\.rs$/u.test(target) &&
+        typeof digest === "string" &&
+        digestPattern.test(digest),
+    );
+  if (!valid) throw new Error("invalid managed Postgres writer registration: " + fileName);
+  return { crate, dir: entry.dir, manifest: entry.manifest, statements: {}, consumers: { ...entry.consumers } };
+}
+const registeredWriters = readdirSync(registeredWriterDir)
+  .filter((name) => name.endsWith(".json"))
+  .sort()
+  .map((name) => parseRegisteredWriter(name, readFileSync(new URL(name, registeredWriterDir), "utf8")));
 
-// The Marketplace catalog mirror runner holds Marketplace's Catalog mirror, category and measure writes, stages
-// measure publication parts and reads the mirror back to rebuild product schemas. Its statements and plan come from the pure shared catalog
-// mirror crate, pinned here.
-const marketplaceCatalogWriter = {
-  dir: "bounded-contexts/marketplace/features/listings/integrations/supply/catalog-item-runner",
-  manifest: "4dc8695bbe457b2a573ad24b039033095bdc45172b70be008b2962cc9bcb7943",
-  statements: {
-    "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/Cargo.toml":
-      "81ca15c30d210a7cdd0acc1b11d081696040b7bad1011f26d6988a3b9901818c",
-    "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/lib.rs":
-      "d65c4359bce29c32ff0fecf47f282d98b0bd3fc72bd884e539c8cc47a06f90db",
-    "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/js.rs":
-      "c2f327be3dbd54b46e22561d29311c2c498412da342a04f6534bd24d70f8b3ce",
-    "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/measures.rs":
-      "cd75d943cd837d0884ddc6c74d97999349cc0420727076375ede2683cd35d49b",
-    "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/schema.rs":
-      "c98c25f2910034357eb3965379f1025e685e4a9d0d3f3161fe79efdd6c0d7f5d",
-    "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/sql.rs":
-      "b53dadf0810327b2bc8b80da7a5488dbb44096fea583491eee9df889f6eb5d41",
-    "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/text.rs":
-      "48aa107a47fbaa8189915ecbfdc5d4b9123213303b905d9c43cc704c2d05c4a4",
-  },
-  consumers: {
-    "examples/catalog_item_runner_parity.rs": "9535d7743b75d8f40604a2a5279818f199ed59a91adc74f2c148a288dd14f8e0",
-    "src/lib.rs": "086a5c5854d7c1f4956e37e759a311490cffc838db01e6847db5e48d55360d98",
-    "src/postgres.rs": "acae37612e9e5ff25502e803d99cf8de2acd823410599d114ae5c4e5b6078d28",
-    "src/sql.rs": "9c9fe5e055608cc05785483f645f2eeabd2a47b28cf75dc0e16e63fd9172e26e",
-    "src/tests.rs": "41978a31486a73294cfbf8a408798510592a6c09cfac946826fa1dad04f896cb",
-  },
-};
 // Every native crate that opens or wraps a PostgreSQL session, by its Cargo
 // name, one per line in lexical order so additions merge independently. Its
 // Rust path is the same name with underscores.
 const postgresCrates = [
   "chase-sets-checkout-catalog-item-runner",
-  "chase-sets-checkout-inventory-supply-runner",
-  "chase-sets-checkout-seller-accounts-runner",
   "chase-sets-discovery-category-runner",
   "chase-sets-discovery-feed-row-runner",
   "chase-sets-discovery-item-detail-runner",
-  "chase-sets-discovery-listing-photo-runner",
   "chase-sets-discovery-market-projection-runner",
   "chase-sets-discovery-offer-standing-runner",
-  "chase-sets-discovery-product-alert-notification-runner",
-  "chase-sets-discovery-product-alert-page-runner",
   "chase-sets-discovery-saved-list-picker-runner",
   "chase-sets-discovery-search-runner",
-  "chase-sets-inventory-catalog-item-runner",
   "chase-sets-inventory-channel-allocation-runner",
-  "chase-sets-inventory-hold-collision-runner",
-  "chase-sets-inventory-hold-runner",
-  "chase-sets-inventory-item-ledger-runner",
-  "chase-sets-inventory-item-runner",
-  "chase-sets-inventory-recovered-item-runner",
-  "chase-sets-inventory-reservation-runner",
-  "chase-sets-inventory-restock-decision-runner",
-  "chase-sets-inventory-storage-location-runner",
-  "chase-sets-inventory-turnaround-publication-runner",
-  "chase-sets-inventory-turnaround-runner",
   "chase-sets-marketplace-catalog-item-runner",
-  "chase-sets-platform-policy-projection-runner",
-  "chase-sets-support-affected-line-amount-runner",
 ];
 for (const [i, name] of postgresCrates.entries())
   if (!/^chase-sets(?:-[a-z0-9]+)+$/u.test(name) || (i > 0 && postgresCrates[i - 1] >= name))
     throw new Error("postgresCrates must be unique crate names in lexical order: " + name);
+for (const { crate } of registeredWriters)
+  if (postgresCrates.includes(crate)) throw new Error("a registered writer is also listed in postgresCrates: " + crate);
+const driverCrates = [...postgresCrates, ...registeredWriters.map(({ crate }) => crate)];
 const rustDriver = new RegExp(
   String.raw`\b(?:tokio_postgres(?:_rustls)?|chase_sets_managed_postgres|chase_sets_projection_runner|` +
-    postgresCrates.map((name) => name.replaceAll("-", "_")).join("|") +
+    driverCrates.map((name) => name.replaceAll("-", "_")).join("|") +
     String.raw`|sqlx|diesel|NoTls|postgres_(?:native_tls|openssl))\b|\bpostgres\s*::\s*(?:Client|Config|NoTls|connect)\b|\bNative(?:Suggestion|ItemPage|Similar)Reader\s*::\s*open\b`,
   "u",
 );
 const cargoDriver = new RegExp(
   String.raw`(?<![\w-])(?:tokio-postgres|chase-sets-managed-postgres|chase-sets-projection-runner|` +
-    postgresCrates.join("|") +
+    driverCrates.join("|") +
     String.raw`|chase-sets-discovery-suggestions|postgres|sqlx|diesel)(?![\w-])`,
   "u",
 );
@@ -881,21 +661,6 @@ function markRustBindings(files) {
     if (boundWriter(allocationWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir]))
       writers.push(allocationWriter);
     if (
-      boundWriter(holdCollisionWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir])
-    )
-      writers.push(holdCollisionWriter);
-    if (
-      boundWriter(checkoutSupplyWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir])
-    )
-      writers.push(checkoutSupplyWriter);
-    if (
-      boundWriter(checkoutSellerAccountsWriter, [
-        /^chase-sets-projection-runner = \{ path = "([^"]+)"/mu,
-        projectionRunner.dir,
-      ])
-    )
-      writers.push(checkoutSellerAccountsWriter);
-    if (
       boundWriter(
         checkoutCatalogWriter,
         [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir],
@@ -907,26 +672,16 @@ function markRustBindings(files) {
     )
       writers.push(checkoutCatalogWriter);
     if (
-      boundWriter(recoveredItemWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir])
+      boundWriter(
+        marketplaceCatalogWriter,
+        [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir],
+        [
+          /^chase-sets-catalog-mirror = \{ path = "([^"]+)"/mu,
+          "infrastructure/event-core-postgres/native-catalog-mirror",
+        ],
+      )
     )
-      writers.push(recoveredItemWriter);
-    if (boundWriter(catalogItemWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir]))
-      writers.push(catalogItemWriter);
-    if (boundWriter(itemWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir]))
-      writers.push(itemWriter);
-    if (boundWriter(itemLedgerWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir]))
-      writers.push(itemLedgerWriter);
-    if (
-      boundWriter(restockDecisionWriter, [
-        /^chase-sets-projection-runner = \{ path = "([^"]+)"/mu,
-        projectionRunner.dir,
-      ])
-    )
-      writers.push(restockDecisionWriter);
-    if (boundWriter(holdWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir]))
-      writers.push(holdWriter);
-    if (boundWriter(turnaroundWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir]))
-      writers.push(turnaroundWriter);
+      writers.push(marketplaceCatalogWriter);
     const pickerBound = boundWriter(pickerWriter, [
       /^chase-sets-projection-runner = \{ path = "([^"]+)"/mu,
       projectionRunner.dir,
@@ -948,49 +703,16 @@ function markRustBindings(files) {
       )
     )
       writers.push(marketWriter);
-    if (boundWriter(policyWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir]))
-      writers.push(policyWriter);
     if (boundWriter(standingWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir]))
       writers.push(standingWriter);
-    if (boundWriter(alertPageWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir]))
-      writers.push(alertPageWriter);
-    if (boundWriter(notifyWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir]))
-      writers.push(notifyWriter);
-    if (boundWriter(photoWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir]))
-      writers.push(photoWriter);
-    if (
-      boundWriter(storageLocationWriter, [
-        /^chase-sets-projection-runner = \{ path = "([^"]+)"/mu,
-        projectionRunner.dir,
-      ])
-    )
-      writers.push(storageLocationWriter);
-    if (
-      boundWriter(turnaroundPublicationWriter, [
-        /^chase-sets-projection-runner = \{ path = "([^"]+)"/mu,
-        projectionRunner.dir,
-      ])
-    )
-      writers.push(turnaroundPublicationWriter);
-    if (boundWriter(reservationWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir]))
-      writers.push(reservationWriter);
     if (boundWriter(itemDetailWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir]))
       writers.push(itemDetailWriter);
-    if (
-      boundWriter(affectedLineWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir])
-    )
-      writers.push(affectedLineWriter);
-    if (
-      boundWriter(
-        marketplaceCatalogWriter,
-        [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir],
-        [
-          /^chase-sets-catalog-mirror = \{ path = "([^"]+)"/mu,
-          "infrastructure/event-core-postgres/native-catalog-mirror",
-        ],
+    for (const writer of registeredWriters)
+      if (
+        boundWriter(writer, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir]) &&
+        new RegExp(String.raw`^name = "${writer.crate}"$`, "mu").test(files.get(writer.dir + "/Cargo.toml").text)
       )
-    )
-      writers.push(marketplaceCatalogWriter);
+        writers.push(writer);
     // The host runs every writer, so it binds only when each resolves exactly to its bound writer.
     if (
       searchBound &&

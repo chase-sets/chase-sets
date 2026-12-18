@@ -27,48 +27,14 @@
     }
   },
   "summary": {
-    "scannedFileCount": 677,
+    "scannedFileCount": 290,
     "exemptFileCount": 0,
-    "findingFileCount": 1,
-    "findingCount": 4,
-    "severity": { "error": 0, "warning": 4 },
-    "categories": { "customPixelBreakpoint": 4 }
+    "findingFileCount": 0,
+    "findingCount": 0,
+    "severity": { "error": 0, "warning": 0 },
+    "categories": {}
   },
-  "budgets": { "packages/design-system/src/patterns/app-shells/facets.tsx": { "customPixelBreakpoint": 4 } },
-  "inventory": [
-    {
-      "file": "packages/design-system/src/patterns/app-shells/facets.tsx",
-      "findings": [
-        {
-          "category": "customPixelBreakpoint",
-          "severity": "warning",
-          "line": 428,
-          "column": 24,
-          "detail": "min-[420px]:grid-cols-[minmax(0,1fr)_auto]"
-        },
-        {
-          "category": "customPixelBreakpoint",
-          "severity": "warning",
-          "line": 428,
-          "column": 24,
-          "detail": "min-[420px]:items-center"
-        },
-        {
-          "category": "customPixelBreakpoint",
-          "severity": "warning",
-          "line": 441,
-          "column": 26,
-          "detail": "min-[420px]:flex"
-        },
-        {
-          "category": "customPixelBreakpoint",
-          "severity": "warning",
-          "line": 441,
-          "column": 26,
-          "detail": "min-[420px]:items-center"
-        }
-      ]
-    }
-  ],
+  "budgets": {},
+  "inventory": [],
   "exemptions": []
 }
