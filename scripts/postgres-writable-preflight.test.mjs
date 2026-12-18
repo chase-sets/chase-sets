@@ -137,8 +137,9 @@ describe("PostgreSQL writability preflight", () => {
   it.each([
     ["EAI_AGAIN", "database-unreachable"],
     ["ECONNRESET", "database-unreachable"],
-    ["ENOENT", "database-tls"],
-    ["UNABLE_TO_VERIFY_LEAF_SIGNATURE", "database-tls"],
+    ["ENOENT", "database-tls-ca-unavailable"],
+    ["UNABLE_TO_VERIFY_LEAF_SIGNATURE", "database-tls-untrusted"],
+    ["ERR_TLS_CERT_ALTNAME_INVALID", "database-tls-hostname"],
   ])("maps provider transport code %s to %s", async (code, reason) => {
     class FakeClient {
       async connect() {
@@ -158,7 +159,7 @@ describe("PostgreSQL writability preflight", () => {
         env: { PGSSLROOTCERT: "/runner/missing-ca.pem" },
         ClientCtor: class {},
       }),
-    ).rejects.toThrow("database-tls");
+    ).rejects.toThrow("database-tls-ca-unavailable");
   });
 
   it("refuses a missing URL without revealing an environment value", async () => {

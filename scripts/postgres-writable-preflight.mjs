@@ -27,13 +27,14 @@ function failureReason(error) {
   ) {
     return "database-unreachable";
   }
-  if (
-    error?.code === "ENOENT" ||
-    error?.code === "SELF_SIGNED_CERT_IN_CHAIN" ||
-    error?.code === "UNABLE_TO_VERIFY_LEAF_SIGNATURE" ||
-    error?.code === "ERR_TLS_CERT_ALTNAME_INVALID"
-  ) {
-    return "database-tls";
+  if (error?.code === "ENOENT") {
+    return "database-tls-ca-unavailable";
+  }
+  if (error?.code === "ERR_TLS_CERT_ALTNAME_INVALID") {
+    return "database-tls-hostname";
+  }
+  if (error?.code === "SELF_SIGNED_CERT_IN_CHAIN" || error?.code === "UNABLE_TO_VERIFY_LEAF_SIGNATURE") {
+    return "database-tls-untrusted";
   }
   return "database-probe-failed";
 }
