@@ -384,21 +384,17 @@ process.exit(failures.length ? 1 : 0);
       script,
       "set -euo pipefail\nadmin_domain=a.example marketplace_domain=m.example landing_domain=l.example\n" + run,
     );
-    const result = spawnSync(
-      bash,
-      [script],
-      {
-        cwd,
-        encoding: "utf8",
-        env: {
-          ...env,
-          RUNNER_TEMP: root.replaceAll("\\", "/"),
-          STUB_CALLS: calls,
-          STUB_MODES: JSON.stringify(modes),
-          STUB_MARKER: marker,
-        },
+    const result = spawnSync(bash, [script], {
+      cwd,
+      encoding: "utf8",
+      env: {
+        ...env,
+        RUNNER_TEMP: root.replaceAll("\\", "/"),
+        STUB_CALLS: calls,
+        STUB_MODES: JSON.stringify(modes),
+        STUB_MARKER: marker,
       },
-    );
+    });
     return {
       status: result.status,
       output: String(result.stdout) + String(result.stderr),
