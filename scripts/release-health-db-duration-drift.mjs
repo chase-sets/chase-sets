@@ -302,7 +302,10 @@ export function buildDbDurationDigest({
         }
       : {}),
   };
-  if (collection.status !== "complete") return result;
+  if (collection.status !== "complete") {
+    if (collection.status === "insufficient-cohort") result.state = "insufficient-cohort";
+    return result;
+  }
   const now = parseBaselineInstant(checkedAt);
   let jobs = latestUniqueJobs(collection.jobs);
   if (jobs.some((job) => parseBaselineInstant(job.completedAt) > now)) throw new Error("Future job completion.");
@@ -808,7 +811,9 @@ export async function collectDbDurationJobs(options) {
     latestUniqueJobs(jobs);
     return finish();
   } catch (error) {
-    return finish("unknown", [error.message]);
+    const timedOut =
+      error?.name === "TimeoutError" || /operation was aborted due to timeout/i.test(error?.message ?? "");
+    return finish(timedOut && jobs.length > 0 ? "insufficient-cohort" : "unknown", [error.message]);
   } finally {
     await Promise.all(inFlight);
   }
@@ -931,7 +936,7 @@ export function parseDbDurationArgs(argv) {
 }
 
 export function dbDurationExitCode(state) {
-  return ["unknown", "insufficient-cohort"].includes(state) ? 1 : 0;
+  return state === "unknown" ? 1 : 0;
 }
 
 async function main() {

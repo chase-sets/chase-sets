@@ -1135,7 +1135,7 @@ describe("DB duration command", () => {
 
   it.each([
     ["unknown", 1],
-    ["insufficient-cohort", 1],
+    ["insufficient-cohort", 0],
     ["baseline-pending", 0],
     ["ratified", 0],
     ["insufficient-sample", 0],
@@ -1446,6 +1446,20 @@ describe("DB duration collection", () => {
     const result = await collectDbDurationJobs({ ...options, fetchImpl });
     expect(result).toMatchObject({ status: "unknown", reasons: [reason], jobs: [] });
     expect(fetchImpl.mock.calls.filter(([url]) => url.endsWith("/logs"))).toHaveLength(expected);
+  });
+
+  it("reports a deadline after valid observations as insufficient-cohort", async () => {
+    const data = source(2);
+    let logReads = 0;
+    const fetchImpl = github(data, (suffix) => {
+      if (suffix.endsWith("/logs") && ++logReads > 1)
+        throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+      return undefined;
+    });
+    const result = await collectDbDurationJobs({ ...options, fetchImpl });
+    expect(result.status).toBe("insufficient-cohort");
+    expect(result.jobs.length).toBeGreaterThan(0);
+    expect(dbDurationExitCode("insufficient-cohort")).toBe(0);
   });
 
   it("collects all bounded pages and rejects changed totals", async () => {
