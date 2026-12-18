@@ -102,8 +102,16 @@ fn the_replays_match_the_worker_graph_contract() {
         assert_eq!(s["inlineApply"], json!(false));
         assert_eq!(s["eventTypes"], json!(types));
         // Every subscribed type has a handler, so none is read past unclaimed.
-        let handled: Vec<&String> = s["handlers"].as_object().unwrap().keys().collect();
-        assert_eq!(handled, types);
+        let mut handled: Vec<&str> = s["handlers"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        let mut subscribed = types.to_vec();
+        handled.sort_unstable();
+        subscribed.sort_unstable();
+        assert_eq!(handled, subscribed);
     }
 }
 
@@ -389,12 +397,22 @@ fn text_binds_refuse_arrays_and_objects() {
 
 #[test]
 fn a_resolved_fact_replaces_from_its_products_array() {
+    let replace = resolved(
+        json!({"catalogItemId": "cat_1", "products": [{"productId": "p", "g": 2.0}]})
+            .as_object()
+            .unwrap(),
+        AT,
+    )
+    .unwrap();
+    assert_eq!(replace.sql, REPLACE);
+    assert_eq!(replace.values[0].as_deref(), Some("cat_1"));
+    assert_eq!(replace.values[2].as_deref(), Some(AT));
+    // jsonb ignores key order; the number is rendered as JavaScript does.
+    let products = replace.values[1].as_deref().unwrap();
+    assert!(products.contains("\"g\":2,") || products.contains("\"g\":2}"));
     assert_eq!(
-        resolved(json!({"catalogItemId": "cat_1", "products": [{"productId": "p", "g": 2.0}]}).as_object().unwrap(), AT),
-        Ok(Statement {
-            sql: REPLACE,
-            values: some(&["cat_1", "[{\"productId\":\"p\",\"g\":2}]", AT])
-        })
+        serde_json::from_str::<Value>(products).unwrap(),
+        json!([{"productId": "p", "g": 2}])
     );
     assert_eq!(
         resolved(json!({"catalogItemId": 5, "products": {"productId": "p"}}).as_object().unwrap(), AT),
