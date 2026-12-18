@@ -49,9 +49,10 @@ const TYPES = POLICY_EVENT_TYPES.map((type) => `'${type}'`).join(", ");
 
 // Whether a string effective time does not parse as the target's timestamptz
 // (platform-policy/schema.ts). The write refuses it on both runners. Other
-// JSON types are left to the decoder, which stalls on them first.
+// JSON types, and an absent field, are false: the decoder stalls on the
+// former first. The verdict is never SQL NULL.
 const invalidTime = (field) =>
-  `(jsonb_typeof(payload -> '${field}') = 'string' AND NOT pg_input_is_valid(payload ->> '${field}', 'timestamptz'))`;
+  `CASE WHEN jsonb_typeof(payload -> '${field}') = 'string' THEN NOT pg_input_is_valid(payload ->> '${field}', 'timestamptz') ELSE false END`;
 export const INVALID_TIME_SQL = `(${invalidTime("effectiveFrom")} OR ${invalidTime("effectiveUntil")})`;
 
 // One ordered pass through a cursor in the context's read-only snapshot: the

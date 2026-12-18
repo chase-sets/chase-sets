@@ -139,7 +139,7 @@ describe("platform-policy decode census", () => {
     expect(POLICY_CURSOR_SQL).toContain(`(${INVALID_TIME_SQL}) AS invalid_time`);
     for (const field of ["effectiveFrom", "effectiveUntil"]) {
       expect(INVALID_TIME_SQL).toContain(
-        `(jsonb_typeof(payload -> '${field}') = 'string' AND NOT pg_input_is_valid(payload ->> '${field}', 'timestamptz'))`,
+        `CASE WHEN jsonb_typeof(payload -> '${field}') = 'string' THEN NOT pg_input_is_valid(payload ->> '${field}', 'timestamptz') ELSE false END`,
       );
     }
     const schema = readFileSync(new URL("../infrastructure/platform-policy/schema.ts", import.meta.url), "utf8");
