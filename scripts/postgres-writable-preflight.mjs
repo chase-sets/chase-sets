@@ -18,8 +18,22 @@ function failureReason(error) {
   if (error?.code === "25006") return "read-only-transaction";
   if (error?.code === "57P03") return "database-not-ready";
   if (error?.code === "28P01" || error?.code === "28000") return "database-authentication";
-  if (error?.code === "ENOTFOUND" || error?.code === "ECONNREFUSED" || error?.code === "ETIMEDOUT") {
+  if (
+    error?.code === "ENOTFOUND" ||
+    error?.code === "EAI_AGAIN" ||
+    error?.code === "ECONNREFUSED" ||
+    error?.code === "ECONNRESET" ||
+    error?.code === "ETIMEDOUT"
+  ) {
     return "database-unreachable";
+  }
+  if (
+    error?.code === "ENOENT" ||
+    error?.code === "SELF_SIGNED_CERT_IN_CHAIN" ||
+    error?.code === "UNABLE_TO_VERIFY_LEAF_SIGNATURE" ||
+    error?.code === "ERR_TLS_CERT_ALTNAME_INVALID"
+  ) {
+    return "database-tls";
   }
   return "database-probe-failed";
 }

@@ -134,6 +134,23 @@ describe("PostgreSQL writability preflight", () => {
     );
   });
 
+  it.each([
+    ["EAI_AGAIN", "database-unreachable"],
+    ["ECONNRESET", "database-unreachable"],
+    ["ENOENT", "database-tls"],
+    ["UNABLE_TO_VERIFY_LEAF_SIGNATURE", "database-tls"],
+  ])("maps provider transport code %s to %s", async (code, reason) => {
+    class FakeClient {
+      async connect() {
+        throw Object.assign(new Error("provider transport failure"), { code });
+      }
+      async end() {}
+    }
+    await expect(
+      assertPostgresWritable({ databaseUrl: "postgres://user:password@db.example/staging", ClientCtor: FakeClient }),
+    ).rejects.toThrow(reason);
+  });
+
   it("refuses a missing URL without revealing an environment value", async () => {
     await expect(assertPostgresWritable({ databaseUrl: "" })).rejects.toThrow("database-url-missing");
   });
