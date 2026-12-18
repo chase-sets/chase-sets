@@ -86,7 +86,8 @@ fn the_replay_matches_the_worker_graph_contract() {
 
 #[test]
 fn the_group_declares_a_replay_only_reset() {
-    let context: Value = serde_json::from_str(include_str!("../../../../../../context.json")).unwrap();
+    let context: Value =
+        serde_json::from_str(include_str!("../../../../../../context.json")).unwrap();
     let groups: Vec<&Value> = context["projectionGroups"]
         .as_array()
         .unwrap()
@@ -108,14 +109,19 @@ fn the_group_declares_a_replay_only_reset() {
 /// there fails here.
 #[test]
 fn the_statements_and_options_are_the_incumbent_text() {
-    let mirror = include_str!("../../../../../../../../infrastructure/event-core-postgres/catalog-mirror.ts")
-        .replace("${tables.items}", "inventory_catalog_items")
-        .replace("${tables.blueprints}", "inventory_catalog_blueprints")
-        .replace("${tables.dimensions}", "inventory_catalog_dimensions")
-        .replace("${tables.dimensionOptions}", "inventory_catalog_dimension_options")
-        .replace("${idColumn}", "dimension_id")
-        .replace("${nameColumn}", "name")
-        .replace("${table}", "inventory_catalog_dimensions");
+    let mirror = include_str!(
+        "../../../../../../../../infrastructure/event-core-postgres/catalog-mirror.ts"
+    )
+    .replace("${tables.items}", "inventory_catalog_items")
+    .replace("${tables.blueprints}", "inventory_catalog_blueprints")
+    .replace("${tables.dimensions}", "inventory_catalog_dimensions")
+    .replace(
+        "${tables.dimensionOptions}",
+        "inventory_catalog_dimension_options",
+    )
+    .replace("${idColumn}", "dimension_id")
+    .replace("${nameColumn}", "name")
+    .replace("${table}", "inventory_catalog_dimensions");
     let projection = include_str!("../../projection.ts");
     let store = include_str!("../../../../../channel-sku-links/read-model/store.ts");
     for sql in [
@@ -210,7 +216,11 @@ fn a_created_item_binds_its_resolved_text_and_refreshes() {
 fn item_lifecycle_facts_read_their_stream_id() {
     let stream = "catalog.item-itm_1";
     assert_eq!(
-        ops(BLUEPRINT_ASSIGNED_EVENT, stream, json!({"blueprintId": "bp_1"})),
+        ops(
+            BLUEPRINT_ASSIGNED_EVENT,
+            stream,
+            json!({"blueprintId": "bp_1"})
+        ),
         vec![
             Op::Write(BLUEPRINT_ASSIGNED, vec![s("itm_1"), s("bp_1"), s(AT)]),
             Op::RefreshItem(s("itm_1")),
@@ -241,8 +251,15 @@ fn item_lifecycle_facts_read_their_stream_id() {
 fn blueprint_facts_write_and_refresh_their_items() {
     let stream = "catalog.blueprint-bp_1";
     assert_eq!(
-        ops(BLUEPRINT_CREATED_EVENT, "x", json!({"blueprintId": "bp_1", "name": "Cards"})),
-        vec![Op::Write(BLUEPRINT_CREATED, vec![s("bp_1"), s("Cards"), s(AT)])]
+        ops(
+            BLUEPRINT_CREATED_EVENT,
+            "x",
+            json!({"blueprintId": "bp_1", "name": "Cards"})
+        ),
+        vec![Op::Write(
+            BLUEPRINT_CREATED,
+            vec![s("bp_1"), s("Cards"), s(AT)]
+        )]
     );
     assert_eq!(
         ops(BLUEPRINT_REVISED_EVENT, stream, json!({"name": 3})),
@@ -267,7 +284,11 @@ fn blueprint_facts_write_and_refresh_their_items() {
         )
     );
     assert_eq!(
-        ops(RESOLUTION_RULES_SET_EVENT, stream, json!({"canonicalDimensionOrder": "d"}))[0],
+        ops(
+            RESOLUTION_RULES_SET_EVENT,
+            stream,
+            json!({"canonicalDimensionOrder": "d"})
+        )[0],
         Op::Write(BLUEPRINT_ORDER, vec![s("bp_1"), s("[]"), s(AT)])
     );
     assert_eq!(
@@ -282,7 +303,11 @@ fn blueprint_facts_write_and_refresh_their_items() {
 #[test]
 fn dimension_facts_find_their_blueprints_with_the_incumbent_binds() {
     assert_eq!(
-        ops(DIMENSION_CREATED_EVENT, "x", json!({"dimensionId": "dim_1", "name": "Finish"})),
+        ops(
+            DIMENSION_CREATED_EVENT,
+            "x",
+            json!({"dimensionId": "dim_1", "name": "Finish"})
+        ),
         vec![
             Op::Write(DIMENSION, vec![s("dim_1"), s("Finish"), s(AT)]),
             Op::RefreshByDimension([
@@ -302,7 +327,11 @@ fn dimension_facts_find_their_blueprints_with_the_incumbent_binds() {
         Op::RefreshByDimension([s(r#"[{"dimensionId":5e-7}]"#), s("[5e-7]"), s("5e-7")])
     );
     assert_eq!(
-        ops(DIMENSION_REVISED_EVENT, "catalog.dimension-dim_2", json!({"name": "F"}))[0],
+        ops(
+            DIMENSION_REVISED_EVENT,
+            "catalog.dimension-dim_2",
+            json!({"name": "F"})
+        )[0],
         Op::Write(DIMENSION, vec![s("dim_2"), s("F"), s(AT)])
     );
 }
@@ -354,7 +383,11 @@ fn display_identity_trims_a_string_subtitle_and_throws_on_another() {
     assert_eq!(refusal, Refusal::Subtitle);
     assert!(refusal.quarantines());
     assert_eq!(
-        refused(DISPLAY_IDENTITY_EVENT, "x", json!({"catalogItemId": ["itm_1"]})),
+        refused(
+            DISPLAY_IDENTITY_EVENT,
+            "x",
+            json!({"catalogItemId": ["itm_1"]})
+        ),
         Refusal::ArrayBind("catalogItemId")
     );
 }
@@ -374,7 +407,11 @@ fn references_and_gtins_write_one_statement() {
         )]
     );
     assert_eq!(
-        ops(PRODUCT_REFERENCE_LINKED_EVENT, stream, json!({"providerKey": "p", "externalKey": "e"}))[0],
+        ops(
+            PRODUCT_REFERENCE_LINKED_EVENT,
+            stream,
+            json!({"providerKey": "p", "externalKey": "e"})
+        )[0],
         Op::Write(
             PRODUCT_REFERENCE_LINKED,
             vec![s("p"), s("e"), s("itm_1"), s("[]"), s(AT)]
@@ -382,7 +419,11 @@ fn references_and_gtins_write_one_statement() {
     );
     // Unlinking reads no stream id.
     assert_eq!(
-        ops(PRODUCT_REFERENCE_UNLINKED_EVENT, "elsewhere", json!({"providerKey": "p", "externalKey": "e"})),
+        ops(
+            PRODUCT_REFERENCE_UNLINKED_EVENT,
+            "elsewhere",
+            json!({"providerKey": "p", "externalKey": "e"})
+        ),
         vec![Op::Write(PRODUCT_REFERENCE_UNLINKED, vec![s("p"), s("e")])]
     );
     assert_eq!(
@@ -402,7 +443,11 @@ fn references_and_gtins_write_one_statement() {
 fn only_card_evidence_fields_are_mirrored() {
     let stream = "catalog.item-itm_1";
     assert_eq!(
-        ops(FIELD_VALUE_SET_EVENT, stream, json!({"fieldId": CARD_VARIANT_FIELD, "value": " Holo "})),
+        ops(
+            FIELD_VALUE_SET_EVENT,
+            stream,
+            json!({"fieldId": CARD_VARIANT_FIELD, "value": " Holo "})
+        ),
         vec![Op::Evidence {
             sql: CARD_VARIANT,
             item: "itm_1".into(),
@@ -411,7 +456,11 @@ fn only_card_evidence_fields_are_mirrored() {
         }]
     );
     assert_eq!(
-        ops(FIELD_VALUE_SET_EVENT, stream, json!({"fieldId": CARD_NUMBER_FIELD, "value": 4})),
+        ops(
+            FIELD_VALUE_SET_EVENT,
+            stream,
+            json!({"fieldId": CARD_NUMBER_FIELD, "value": 4})
+        ),
         vec![Op::Evidence {
             sql: CARD_NUMBER,
             item: "itm_1".into(),
@@ -420,7 +469,11 @@ fn only_card_evidence_fields_are_mirrored() {
         }]
     );
     assert_eq!(
-        ops(FIELD_VALUE_CLEARED_EVENT, stream, json!({"fieldId": CARD_NUMBER_FIELD, "value": "4"})),
+        ops(
+            FIELD_VALUE_CLEARED_EVENT,
+            stream,
+            json!({"fieldId": CARD_NUMBER_FIELD, "value": "4"})
+        ),
         vec![Op::Evidence {
             sql: CARD_NUMBER,
             item: "itm_1".into(),
@@ -429,7 +482,14 @@ fn only_card_evidence_fields_are_mirrored() {
         }]
     );
     // Another field writes nothing and reads no stream id.
-    assert!(ops(FIELD_VALUE_SET_EVENT, "elsewhere", json!({"fieldId": "fld_other"})).is_empty());
+    assert!(
+        ops(
+            FIELD_VALUE_SET_EVENT,
+            "elsewhere",
+            json!({"fieldId": "fld_other"})
+        )
+        .is_empty()
+    );
 }
 
 #[test]
@@ -457,7 +517,11 @@ fn localized_text_follows_the_incumbent() {
         "B"
     );
     // Blank and non-string text is dropped before its locale is checked.
-    assert!(one(json!({"values": {"jp": " ", "x": 1}})).unwrap().is_empty());
+    assert!(
+        one(json!({"values": {"jp": " ", "x": 1}}))
+            .unwrap()
+            .is_empty()
+    );
     assert_eq!(one(json!({"values": {"jp": "a"}})), Err(Refusal::Locale));
     assert_eq!(one(json!({"values": ["a"]})), Err(Refusal::Locale));
     assert_eq!(one(json!({"values": {"": "a"}})), Err(Refusal::Locale));
@@ -475,7 +539,10 @@ fn localized_text_follows_the_incumbent() {
         resolve(&one(json!({"values": {"\u{a0}EN": "c"}})).unwrap()),
         "c"
     );
-    let label = coerce_option_label(Some(&json!([{"locale": "en", "value": "A"}, {"locale": "en", "value": "B"}]))).unwrap();
+    let label = coerce_option_label(Some(
+        &json!([{"locale": "en", "value": "A"}, {"locale": "en", "value": "B"}]),
+    ))
+    .unwrap();
     assert_eq!(resolve(&label), "B");
     assert_eq!(
         resolve(&coerce_option_label(Some(&json!("  x"))).unwrap()),
@@ -552,12 +619,21 @@ fn a_schema_rebuilds_from_regular_rules() {
         })
     );
     // A missing option falls back to its id throughout.
-    let missing = rules(&json!([{"dimensionId": "d", "allowedOptionIds": ["o9"]}]), &json!("x")).unwrap();
+    let missing = rules(
+        &json!([{"dimensionId": "d", "allowedOptionIds": ["o9"]}]),
+        &json!("x"),
+    )
+    .unwrap();
     assert_eq!(
         build(&missing, &HashMap::new(), &HashMap::new())["dimensions"][0]["allowedOptions"],
         json!([{"optionId": "o9", "code": "o9", "label_i18n": {"defaultLocale": "en", "values": {"en": "o9"}}, "label": "o9"}])
     );
-    assert!(rules(&json!({"not": "rules"}), &json!(null)).unwrap().rules.is_empty());
+    assert!(
+        rules(&json!({"not": "rules"}), &json!(null))
+            .unwrap()
+            .rules
+            .is_empty()
+    );
 }
 
 #[test]
@@ -571,6 +647,10 @@ fn irregular_rules_refuse_a_schema() {
         json!([{"dimensionId": "d", "appliesWhen": [{"dimensionId": "d2", "optionIds": "o"}]}]),
         json!([{"dimensionId": "d", "allowedOptionIds": [1]}]),
     ] {
-        assert_eq!(rules(&irregular, &json!([])), Err(Refusal::Schema), "{irregular}");
+        assert_eq!(
+            rules(&irregular, &json!([])),
+            Err(Refusal::Schema),
+            "{irregular}"
+        );
     }
 }

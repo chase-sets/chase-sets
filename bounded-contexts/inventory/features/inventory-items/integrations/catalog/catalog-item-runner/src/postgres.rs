@@ -217,7 +217,10 @@ async fn refresh_blueprint(handler: &Handler<'_>, blueprint: &str) -> Result<(),
     execute(
         handler,
         BLUEPRINT_SCHEMA,
-        &[Some(blueprint.to_owned()), schema.as_ref().map(js::stringify)],
+        &[
+            Some(blueprint.to_owned()),
+            schema.as_ref().map(js::stringify),
+        ],
     )
     .await?;
     Ok(())
@@ -246,7 +249,9 @@ async fn version_schema(handler: &Handler<'_>, blueprint: &str) -> Result<Option
     if !dimension_ids.is_empty() {
         for row in query_ids(handler, NAMES, &dimension_ids).await? {
             let row = node_row(&row)?;
-            if let (Some(Value::String(id)), Some(Value::String(name))) = (row.get("id"), row.get("name")) {
+            if let (Some(Value::String(id)), Some(Value::String(name))) =
+                (row.get("id"), row.get("name"))
+            {
                 names.insert(id.clone(), name.clone());
             }
         }

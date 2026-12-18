@@ -22,12 +22,9 @@ pub fn coerce(value: Option<&Value>) -> Result<Values, Refusal> {
                     .into_iter()
                     .map(|(k, v)| (k.to_owned(), v)),
             ),
-            Some(Value::Array(items)) => normalize(
-                items
-                    .iter()
-                    .enumerate()
-                    .map(|(i, v)| (i.to_string(), v)),
-            ),
+            Some(Value::Array(items)) => {
+                normalize(items.iter().enumerate().map(|(i, v)| (i.to_string(), v)))
+            }
             _ => Ok(Values::new()),
         },
         _ => Ok(Values::new()),

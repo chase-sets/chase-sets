@@ -14,9 +14,9 @@ use std::time::Duration;
 pub mod postgres;
 pub mod schema;
 pub mod sql;
-pub mod text;
 #[cfg(test)]
 mod tests;
+pub mod text;
 
 use sql::*;
 

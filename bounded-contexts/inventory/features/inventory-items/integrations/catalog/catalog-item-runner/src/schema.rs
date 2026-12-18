@@ -63,7 +63,11 @@ pub fn rules(dimension_rules: &Value, canonical_order: &Value) -> Result<Rules, 
             .ok_or(Refusal::Schema)
     };
     let mut parsed = Vec::new();
-    for rule in dimension_rules.as_array().map(Vec::as_slice).unwrap_or_default() {
+    for rule in dimension_rules
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+    {
         let Value::Object(rule) = rule else {
             return Err(Refusal::Schema);
         };
