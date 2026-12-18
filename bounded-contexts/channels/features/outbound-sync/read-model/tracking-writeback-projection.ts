@@ -144,10 +144,14 @@ async function shippedMessage(
   externalOrderReference: string,
   publicUrl: string | null,
 ): Promise<string | null> {
+  await db.query(
+    "SELECT pg_advisory_xact_lock(hashtextextended('tracking-writeback-message:' || $1 || ':' || $2, 0))",
+    [connectionId, externalOrderReference],
+  );
   const sent = await db.query(
     `SELECT 1 FROM channel_tracking_writeback_operations
       WHERE connection_id=$1 AND external_order_reference=$2
-        AND status='succeeded' AND payload->>'shippedMessage' IS NOT NULL LIMIT 1`,
+        AND payload->>'shippedMessage' IS NOT NULL LIMIT 1`,
     [connectionId, externalOrderReference],
   );
   if (sent.rows[0]) return null;
