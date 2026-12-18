@@ -99,7 +99,7 @@ test("derives every heavy artifact entry point and requires a reachable guard ac
   ];
   // public-web's vitest config left with that deployable; admin-web's vitest config and its React Router build
   // wrapper left with admin-web.
-  assert.equal(result.entrypoints.length, 86);
+  assert.equal(result.entrypoints.length, 87);
   assert.equal(result.entrypoints.includes("scripts/typecheck-changed.mjs"), false);
   assert.deepEqual(
     expectedEntrypoints.filter((entrypoint) => !result.entrypoints.includes(entrypoint)),
