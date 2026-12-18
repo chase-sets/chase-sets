@@ -4,15 +4,16 @@ import {
   createTcgplayerTrackingWriteBackExecutor,
   type ConnectorExecutor,
 } from "@chase-sets/channels/client";
-import { tcgplayerOrderManagementOrigin } from "./host-registry";
+import { connectorHostRegistry } from "./host-registry";
 
 export const connectorExecutors = (
   ports: Parameters<typeof createTcgplayerLiveExportExecutor>[0],
-): readonly ConnectorExecutor[] => [
-  createTcgplayerLiveExportExecutor(ports),
-  createTcgplayerTrackingWriteBackExecutor({
-    ...ports,
-    providerOrigin: tcgplayerOrderManagementOrigin,
-  }),
-  createReadyToShipCanaryExecutor(),
-];
+): readonly ConnectorExecutor[] => {
+  // Tracking write-back is registered (and so advertised) only when the orders host is declared.
+  const orders = connectorHostRegistry.find((host) => "endpoint" in host && host.endpoint === "orders");
+  return [
+    createTcgplayerLiveExportExecutor(ports),
+    ...(orders ? [createTcgplayerTrackingWriteBackExecutor({ ...ports, providerOrigin: orders.origin })] : []),
+    createReadyToShipCanaryExecutor(),
+  ];
+};

@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { browserPayloadDigest } from "../domain/operation-protocol";
 import { createTcgplayerTrackingWriteBackExecutor } from "../domain/tcgplayer-tracking-writeback-executor";
-import type { ClaimedOperationReservation } from "../../outbound-sync/domain/contracts";
+import type {
+  ClaimedOperationReservation,
+  ClaimedTrackingWriteBackOperation,
+} from "../../outbound-sync/domain/contracts";
 import type { TrackingWriteBackPayload } from "../../outbound-sync/domain/tracking-writeback-codec";
 import { coordinatorFixture } from "./coordinator-test-support";
 
@@ -24,7 +27,7 @@ const trackingPayload: TrackingWriteBackPayload = {
 async function trackingSetup() {
   const fixture = await coordinatorFixture();
   const at = fixture.now();
-  const operation = {
+  const operation: ClaimedTrackingWriteBackOperation = {
     operationId: "tracking-operation-1",
     attemptId: "tracking-attempt-1",
     claimGeneration: 1,
@@ -39,7 +42,11 @@ async function trackingSetup() {
     payloadDigest: await browserPayloadDigest(trackingPayload),
     enqueuedAt: new Date(at).toISOString(),
   };
-  fixture.claims[0] = { ...fixture.claim, operations: [operation] } as ClaimedOperationReservation;
+  const reservation: ClaimedOperationReservation<ClaimedTrackingWriteBackOperation> = {
+    ...fixture.claim,
+    operations: [operation],
+  };
+  fixture.claims[0] = reservation;
   const executor = createTcgplayerTrackingWriteBackExecutor({
     clock: { now: fixture.now },
     providerOrigin: "https://order-management-api.tcgplayer.com",

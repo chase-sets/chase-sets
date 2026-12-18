@@ -37,5 +37,3 @@ export const connectorHostRegistry: Parameters<typeof buildConnectorManifest>[0]
       "https://github.com/chase-sets/chase-sets/blob/bd5e1013dbf7b06e382e06849fc6935a7aa9aa63/bounded-contexts/catalog/docs/tcgplayer-automation-client-contract.md#pricing-provider-endpoints",
   })),
 ];
-
-export const tcgplayerOrderManagementOrigin = connectorHostRegistry.find((host) => host.endpoint === "orders")!.origin;
