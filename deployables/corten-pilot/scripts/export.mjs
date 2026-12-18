@@ -520,12 +520,7 @@ const colors = {
   "logo-mid": "chase-logo-mid",
   "logo-end": "chase-logo-end",
 };
-const shadows = {
-  sm: "shadow-sm",
-  md: "shadow-md",
-  lg: "shadow-lg",
-  overlay: "shadow-overlay",
-};
+const shadows = { sm: "shadow-sm", md: "shadow-md", lg: "shadow-lg", overlay: "shadow-overlay" };
 
 // The values as W3C Design Tokens (DTCG 2025.10), as Corten's `tokens!` reads them: a color is its
 // sRGB components with the hex beside them, a length is a number and a unit, a shadow its parts.
