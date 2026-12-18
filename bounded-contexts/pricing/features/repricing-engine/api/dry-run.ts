@@ -6,7 +6,7 @@ import { createId, parseTypedId } from "@chase-sets/primitives/typed-ids";
 import { moneyToCents, normalizeMoneyAmount } from "@chase-sets/primitives/money";
 import type { EconomicsServices } from "../../economics/api/services";
 import { decideRepricingPolicy, initialRepricingPolicyState } from "../../repricing-policies/domain/domain";
-import { planRepricingRound, traceFromEvaluation } from "../domain/round";
+import { planRepricingRound, readsDemandCurve, traceFromEvaluation } from "../domain/round";
 import type { RepricingEnginePolicyValue } from "../domain/policy";
 import type { RepricingPolicyListingTrace } from "../domain/fact";
 import {
@@ -309,7 +309,20 @@ export function createRepricingDryRunServices(
                     : evaluation.action === "notify-only"
                       ? "notify-only"
                       : "skipped";
-              roundTraces.push(traceFromEvaluation(evaluation, outcome, evaluation.skipReason));
+              roundTraces.push(
+                traceFromEvaluation(
+                  evaluation,
+                  outcome,
+                  evaluation.skipReason,
+                  readsDemandCurve(
+                    round.listings.find((listing) => listing.listingId === evaluation.listingId)?.rules ?? [],
+                  )
+                    ? round.sellerMarketCurves?.has(evaluation.listingId)
+                      ? "seller-tcgplayer"
+                      : "chase-sets-baseline"
+                    : undefined,
+                ),
+              );
             }
             traces.push(...roundTraces);
             const contributions = await buildHealthContributions(

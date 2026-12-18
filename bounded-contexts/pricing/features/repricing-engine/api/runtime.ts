@@ -770,46 +770,56 @@ async function executeAdmittedProductRound(
       );
     }
 
+    const sourceFor = (listingId: string): RepricingPolicyListingTrace["marketSource"] => {
+      const listing = plan.entries.find(({ listing }) => listing.listingId === listingId)?.listing;
+      if (!listing || !readsDemandCurve(listing.rules)) return undefined;
+      return round.sellerMarketCurves?.has(listingId) ? "seller-tcgplayer" : "chase-sets-baseline";
+    };
+    const trace = (
+      evaluation: RepricingListingEvaluation,
+      outcome: RepricingPolicyListingTrace["outcome"],
+      skipReason: RepricingEvaluationSkipReason | null,
+    ) => traceFromEvaluation(evaluation, outcome, skipReason, sourceFor(evaluation.listingId));
     const traces = plan.entries.map(({ listing, evaluation }): RepricingPolicyListingTrace => {
       if (frozenUntil) {
-        return { ...traceFromEvaluation(evaluation, "skipped", "spiral-breaker-frozen"), frozenUntil };
+        return { ...trace(evaluation, "skipped", "spiral-breaker-frozen"), frozenUntil };
       }
       if (evaluation.action === "pause") {
         if (repauseCooldownListingIds.has(listing.listingId)) {
-          return traceFromEvaluation(evaluation, "skipped", "repause-cooldown");
+          return trace(evaluation, "skipped", "repause-cooldown");
         }
-        return traceFromEvaluation(evaluation, "pause-requested", "terminal-pause");
+        return trace(evaluation, "pause-requested", "terminal-pause");
       }
       if (evaluation.action === "notify-only") {
-        return traceFromEvaluation(evaluation, "notify-only", "terminal-notify-only");
+        return trace(evaluation, "notify-only", "terminal-notify-only");
       }
       if (preconditionFailedPolicyIds.has(plan.policyId)) {
-        return traceFromEvaluation(evaluation, "skipped", "policy-precondition-failed");
+        return trace(evaluation, "skipped", "policy-precondition-failed");
       }
       if (evaluation.targetPriceAmount === null) {
-        return traceFromEvaluation(
+        return trace(
           evaluation,
           "skipped",
           (evaluation.skipReason ?? "anchor-chain-exhausted") as RepricingEvaluationSkipReason,
         );
       }
       if (!plan.allowedIds.has(listing.listingId)) {
-        return traceFromEvaluation(evaluation, "skipped", "budget-exhausted");
+        return trace(evaluation, "skipped", "budget-exhausted");
       }
       if (resumeWaitingListingIds.has(listing.listingId)) {
-        return traceFromEvaluation(evaluation, "skipped", "resume-hysteresis");
+        return trace(evaluation, "skipped", "resume-hysteresis");
       }
       const outcome = outcomesByListingId.get(listing.listingId);
       switch (outcome?.outcome) {
         case "applied":
-          return traceFromEvaluation(evaluation, "changed", null);
+          return trace(evaluation, "changed", null);
         case "conflict":
-          return traceFromEvaluation(evaluation, "skipped", "manual-edit-conflict");
+          return trace(evaluation, "skipped", "manual-edit-conflict");
         case "no_op":
-          return traceFromEvaluation(evaluation, "skipped", "domain-no-op");
+          return trace(evaluation, "skipped", "domain-no-op");
         case "error":
         default:
-          return traceFromEvaluation(evaluation, "skipped", "command-error");
+          return trace(evaluation, "skipped", "command-error");
       }
     });
     const evaluatedAt = new Date().toISOString();
