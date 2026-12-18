@@ -52,6 +52,7 @@ async function pages(
       incomplete();
     total = Number(body.total);
     const pageRows = page.map(record);
+    const kept: Record<string, unknown>[] = [];
     if (key === "offers") {
       const pageSeen = new Set<string>();
       for (const row of pageRows) {
@@ -63,14 +64,15 @@ async function pages(
         if (identity) {
           pageSeen.add(identity);
           if (seen.has(identity) && seen.get(identity) !== shape) incomplete();
-          if (seen.has(identity)) {
-            row.__duplicateAcrossPages = true;
-          } else seen.set(identity, shape ?? identity);
+          // An exact repeat from an earlier page collapses to the first observation.
+          if (seen.has(identity)) continue;
+          seen.set(identity, shape ?? identity);
         }
+        kept.push(row);
       }
-    }
+    } else kept.push(...pageRows);
     received += pageRows.length;
-    rows.push(...pageRows.filter((row) => row.__duplicateAcrossPages !== true));
+    rows.push(...kept);
     if (
       received > total ||
       (received === total && body.next) ||
