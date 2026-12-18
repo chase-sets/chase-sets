@@ -10,3 +10,5 @@ publish = false
 ryu-js = "1"
 # JSON.parse reads each number as the nearest double; the default parser can miss by one bit.
 serde_json = { version = "1", features = ["float_roundtrip"] }
+# Product Measure Publication digests.
+sha2 = "0.10"
