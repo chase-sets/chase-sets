@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/identity/features/invitations/read-model/invitation-runner",
+  "holds": "The Identity invitation runner holds Identity's invitation upsert, its status and expiry updates and the truncating reset, and reads the shared Fact.",
+  "manifest": "558a0821026e5afdd6d67cb87a1a573180e99851fc56e2923a407bf6a153d883",
+  "consumers": {
+    "examples/invitation_runner_parity.rs": "0d5cc876ff591ed1a9a908994039ba34aa5b914b3c2d28922002a526890dab0f",
+    "src/lib.rs": "09411dc344be156e46b0adc39b55b76821b71168e4152d3c7babfb1d574b487e",
+    "src/postgres.rs": "11296085ba010b401551160c5c940d8239fd49c4c5edc7446849bdca70204fba",
+    "src/tests.rs": "3791339c0466aa168d1a67399de65bd0ac53e601c482bae891e04b57b718d655"
+  }
+}
