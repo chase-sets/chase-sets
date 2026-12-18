@@ -1028,6 +1028,7 @@ describe("managed Postgres Rust client recognition", () => {
     for (const target of [
       "Cargo.toml",
       "examples/alert_notification_runner_parity.rs",
+      "examples/alert_notification_decode_census.rs",
       "src/lib.rs",
       "src/plan.rs",
       "src/postgres.rs",

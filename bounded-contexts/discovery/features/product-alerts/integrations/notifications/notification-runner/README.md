@@ -106,3 +106,11 @@ managed authority, outbox delivery or live cutover.
 - A timestamp without an offset is read in the session time zone on both
   sides. Confirm the native host's roles and the incumbent's resolve the same
   `TimeZone` in the target database.
+
+The read-only [Discovery Alert Notification Decode Census](../../../../../../../.github/workflows/discovery-alert-notification-decode-census.yml)
+(`pnpm run ops discovery:alert-notification-decode-census`) answers the first
+point: it plans each stored fact with this runner's `plan` and reports field
+stalls, non-USD currencies and unlinkable items that matter only when an alert
+matches (`alert-dependent`), and writes the activity table refuses on both
+runners. It does not read live alerts; an `alert-dependent` result needs that
+check before cutover. Only counts leave the run.
