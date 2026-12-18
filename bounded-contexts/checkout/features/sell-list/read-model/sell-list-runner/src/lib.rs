@@ -480,7 +480,9 @@ fn array_json(value: Option<&Value>) -> String {
 fn seller(data: &Map<String, Value>, stream: &str) -> Option<String> {
     match data.get("sellerAccountId") {
         Some(Value::String(s)) if !js::trim(s).is_empty() => Some(s.clone()),
-        _ => stream.strip_prefix(SELL_LIST_STREAM_PREFIX).map(str::to_owned),
+        _ => stream
+            .strip_prefix(SELL_LIST_STREAM_PREFIX)
+            .map(str::to_owned),
     }
 }
 
@@ -554,18 +556,25 @@ pub fn checkout_plan(
                 then: Then::Nothing,
             }
         }
-        "checkout.sell-list.line-quantity-set" => match seller(data, stream).filter(|s| !s.is_empty()) {
-            Some(seller) => plan(
-                QUANTITY_FOR_SELLER,
-                vec![Some(seller), member("lineId")?, member("quantity")?, recorded],
-                Then::Nothing,
-            ),
-            None => plan(
-                QUANTITY,
-                vec![member("lineId")?, member("quantity")?, recorded],
-                Then::Nothing,
-            ),
-        },
+        "checkout.sell-list.line-quantity-set" => {
+            match seller(data, stream).filter(|s| !s.is_empty()) {
+                Some(seller) => plan(
+                    QUANTITY_FOR_SELLER,
+                    vec![
+                        Some(seller),
+                        member("lineId")?,
+                        member("quantity")?,
+                        recorded,
+                    ],
+                    Then::Nothing,
+                ),
+                None => plan(
+                    QUANTITY,
+                    vec![member("lineId")?, member("quantity")?, recorded],
+                    Then::Nothing,
+                ),
+            }
+        }
         "checkout.sell-list.line-removed" => match seller(data, stream).filter(|s| !s.is_empty()) {
             Some(seller) => plan(
                 REMOVE_FOR_SELLER,
@@ -696,9 +705,15 @@ pub fn marketplace_plan(
                 sql: ACCEPTED_LINE,
                 values: vec![member("sellerAccountId")?, member("offerId")?],
             };
-            let carried = ["buyerAccountId", "catalogItemId", "productId", "itemTitle", "priceAmount"]
-                .iter()
-                .all(|name| truthy(data.get(*name)));
+            let carried = [
+                "buyerAccountId",
+                "catalogItemId",
+                "productId",
+                "itemTitle",
+                "priceAmount",
+            ]
+            .iter()
+            .all(|name| truthy(data.get(*name)));
             if carried {
                 plan(
                     ACCEPTED,
@@ -724,7 +739,12 @@ pub fn marketplace_plan(
             } else {
                 plan(
                     ACCEPTED_EXISTING,
-                    vec![member("offerId")?, member("sellerAccountId")?, accepted, version],
+                    vec![
+                        member("offerId")?,
+                        member("sellerAccountId")?,
+                        accepted,
+                        version,
+                    ],
                     Then::IfReturned(line),
                 )
             }

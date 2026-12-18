@@ -46,13 +46,20 @@ fn the_replays_name_the_incumbent_group() {
         assert!(replay.valid());
         assert_eq!(replay.source, source);
         assert_eq!(replay.version, version);
-        assert_eq!(replay.checkpoint, format!("{PROJECTION}:{source}:v{version}"));
+        assert_eq!(
+            replay.checkpoint,
+            format!("{PROJECTION}:{source}:v{version}")
+        );
         assert_eq!(replay.lease, LEASE);
         assert_eq!(replay.revision, 1);
     }
     assert_eq!(LEASE, format!("projection-group:checkout.{PROJECTION}"));
     assert_eq!(
-        [CHECKOUT.checkpoint, MARKETPLACE.checkpoint, SETTLEMENT.checkpoint],
+        [
+            CHECKOUT.checkpoint,
+            MARKETPLACE.checkpoint,
+            SETTLEMENT.checkpoint
+        ],
         [CHECKOUT_KEY, MARKETPLACE_KEY, SETTLEMENT_KEY]
     );
 }
@@ -73,9 +80,24 @@ fn the_replays_match_the_worker_graph_contract() {
         .collect();
     assert_eq!(found.len(), 3);
     for (s, replay, order, types) in [
-        (found[0], CHECKOUT, CHECKOUT_ORDER, &CHECKOUT_EVENT_TYPES[..]),
-        (found[1], MARKETPLACE, MARKETPLACE_ORDER, &MARKETPLACE_EVENT_TYPES[..]),
-        (found[2], SETTLEMENT, SETTLEMENT_ORDER, &SETTLEMENT_EVENT_TYPES[..]),
+        (
+            found[0],
+            CHECKOUT,
+            CHECKOUT_ORDER,
+            &CHECKOUT_EVENT_TYPES[..],
+        ),
+        (
+            found[1],
+            MARKETPLACE,
+            MARKETPLACE_ORDER,
+            &MARKETPLACE_EVENT_TYPES[..],
+        ),
+        (
+            found[2],
+            SETTLEMENT,
+            SETTLEMENT_ORDER,
+            &SETTLEMENT_EVENT_TYPES[..],
+        ),
     ] {
         assert_eq!(s["subscriptionName"], json!(replay.subscription));
         assert_eq!(s["handlerKind"], json!("projection"));
@@ -118,8 +140,7 @@ fn the_replays_match_the_worker_graph_contract() {
 /// is not required during bootstrap.
 #[test]
 fn the_group_declares_a_truncating_reset() {
-    let context: Value =
-        serde_json::from_str(include_str!("../../../../../context.json")).unwrap();
+    let context: Value = serde_json::from_str(include_str!("../../../../../context.json")).unwrap();
     let groups: Vec<&Value> = context["projectionGroups"]
         .as_array()
         .unwrap()
@@ -159,9 +180,16 @@ fn every_statement_is_the_incumbent_text() {
         assert_eq!(handlers.matches(&format!("`{sql}`")).count(), 1, "{sql}");
     }
     // The quantity update is written twice, once per handler.
-    assert_eq!(handlers.matches(&format!("`{QUANTITY_FOR_SELLER}`")).count(), 2);
+    assert_eq!(
+        handlers
+            .matches(&format!("`{QUANTITY_FOR_SELLER}`"))
+            .count(),
+        2
+    );
     // The line upsert interpolates its conflict target, chosen by the offer.
-    let start = handlers.find("`INSERT INTO checkout_sell_list_line_pages (").unwrap();
+    let start = handlers
+        .find("`INSERT INTO checkout_sell_list_line_pages (")
+        .unwrap();
     let end = start + 1 + handlers[start + 1..].find('`').unwrap();
     let template = &handlers[start + 1..end];
     assert!(handlers.contains(
@@ -200,9 +228,10 @@ fn added(extra: Value) -> Value {
 
 #[test]
 fn an_added_offer_line_replaces_the_offers_other_line_then_upserts_on_the_offer() {
-    let Ok(Some(Plan { statements, then })) =
-        lines("checkout.sell-list.line-added", added(json!({"offerId": "off_1", "offerStreamVersion": 4})))
-    else {
+    let Ok(Some(Plan { statements, then })) = lines(
+        "checkout.sell-list.line-added",
+        added(json!({"offerId": "off_1", "offerStreamVersion": 4})),
+    ) else {
         panic!("no plan");
     };
     assert_eq!(then, Then::Nothing);
@@ -239,7 +268,9 @@ fn an_added_product_line_normalizes_its_type_and_fallback() {
     ] {
         let Ok(Some(Plan { statements, .. })) = lines(
             "checkout.sell-list.line-added",
-            added(json!({"offerId": offer, "lineType": kind, "fallbackMode": fallback, "selectedOptions": {"a": 1}})),
+            added(
+                json!({"offerId": offer, "lineType": kind, "fallbackMode": fallback, "selectedOptions": {"a": 1}}),
+            ),
         ) else {
             panic!("no plan");
         };
@@ -255,24 +286,41 @@ fn an_added_product_line_normalizes_its_type_and_fallback() {
 fn quantity_and_removal_resolve_the_seller_from_the_payload_or_stream() {
     // A non-blank member as given, untrimmed.
     assert_eq!(
-        lines("checkout.sell-list.line-quantity-set", json!({"sellerAccountId": " acc_p ", "lineId": "ln_1", "quantity": 3})),
-        Ok(Some(one(QUANTITY_FOR_SELLER, some(&[" acc_p ", "ln_1", "3", AT]))))
+        lines(
+            "checkout.sell-list.line-quantity-set",
+            json!({"sellerAccountId": " acc_p ", "lineId": "ln_1", "quantity": 3})
+        ),
+        Ok(Some(one(
+            QUANTITY_FOR_SELLER,
+            some(&[" acc_p ", "ln_1", "3", AT])
+        )))
     );
     // A blank or non-string member falls back to the stream.
     for seller in [json!("  "), json!(7), json!(null)] {
         assert_eq!(
-            lines("checkout.sell-list.line-removed", json!({"sellerAccountId": seller, "lineId": "ln_1"})),
+            lines(
+                "checkout.sell-list.line-removed",
+                json!({"sellerAccountId": seller, "lineId": "ln_1"})
+            ),
             Ok(Some(one(REMOVE_FOR_SELLER, some(&["acc_s", "ln_1"]))))
         );
     }
     // Another stream, or the bare prefix, has no seller.
     for stream in ["checkout.sell-lists-acc_s", "checkout.sell-list-"] {
         assert_eq!(
-            checkout(&fact("checkout.sell-list.line-quantity-set", stream, json!({"lineId": "ln_1", "quantity": 1}))),
+            checkout(&fact(
+                "checkout.sell-list.line-quantity-set",
+                stream,
+                json!({"lineId": "ln_1", "quantity": 1})
+            )),
             Ok(Some(one(QUANTITY, some(&["ln_1", "1", AT]))))
         );
         assert_eq!(
-            checkout(&fact("checkout.sell-list.line-removed", stream, json!({"lineId": "ln_1"}))),
+            checkout(&fact(
+                "checkout.sell-list.line-removed",
+                stream,
+                json!({"lineId": "ln_1"})
+            )),
             Ok(Some(one(REMOVE, some(&["ln_1"]))))
         );
     }
@@ -298,7 +346,10 @@ fn confirmed(extra: Value) -> Value {
 #[test]
 fn a_confirmation_records_evidence_deletes_completed_lines_and_sets_remaining_quantities() {
     assert_eq!(
-        lines("checkout.sell-list.checkout-confirmed", confirmed(json!({}))),
+        lines(
+            "checkout.sell-list.checkout-confirmed",
+            confirmed(json!({}))
+        ),
         Ok(Some(Plan {
             statements: vec![
                 Statement {
@@ -324,7 +375,12 @@ fn a_confirmation_records_evidence_deletes_completed_lines_and_sets_remaining_qu
                 // An object without a line id still updates, of no line.
                 Statement {
                     sql: QUANTITY_FOR_SELLER,
-                    values: vec![Some("acc_s".into()), None, Some("2".into()), Some(AT.into())]
+                    values: vec![
+                        Some("acc_s".into()),
+                        None,
+                        Some("2".into()),
+                        Some(AT.into())
+                    ]
                 },
             ],
             then: Then::Nothing,
@@ -345,29 +401,48 @@ fn a_confirmation_records_evidence_deletes_completed_lines_and_sets_remaining_qu
 
 #[test]
 fn a_confirmation_throws_on_remaining_quantities_it_cannot_iterate_before_any_stall() {
-    for remaining in [json!(null), json!(3), json!(true), json!({"lineId": "ln_1"})] {
+    for remaining in [
+        json!(null),
+        json!(3),
+        json!(true),
+        json!({"lineId": "ln_1"}),
+    ] {
         assert_eq!(
-            lines("checkout.sell-list.checkout-confirmed", confirmed(json!({"remainingLineQuantities": remaining}))),
+            lines(
+                "checkout.sell-list.checkout-confirmed",
+                confirmed(json!({"remainingLineQuantities": remaining}))
+            ),
             Err(Stop::Poison("remainingLineQuantities"))
         );
     }
     assert_eq!(
-        lines("checkout.sell-list.checkout-confirmed", json!({"completedLineIds": [{"a": 1}]})),
+        lines(
+            "checkout.sell-list.checkout-confirmed",
+            json!({"completedLineIds": [{"a": 1}]})
+        ),
         Err(Stop::Poison("remainingLineQuantities"))
     );
     assert_eq!(
         lines(
             "checkout.sell-list.checkout-confirmed",
-            confirmed(json!({"sellerAccountId": {"a": 1}, "remainingLineQuantities": [{"lineId": "x"}, null]}))
+            confirmed(
+                json!({"sellerAccountId": {"a": 1}, "remainingLineQuantities": [{"lineId": "x"}, null]})
+            )
         ),
         Err(Stop::Poison("remainingLineQuantities"))
     );
     assert_eq!(
-        lines("checkout.sell-list.checkout-confirmed", confirmed(json!({"completedLineIds": ["a", ["b", {"c": 1}]]}))),
+        lines(
+            "checkout.sell-list.checkout-confirmed",
+            confirmed(json!({"completedLineIds": ["a", ["b", {"c": 1}]]}))
+        ),
         Err(Stop::ObjectBind("completedLineIds"))
     );
     assert_eq!(
-        lines("checkout.sell-list.checkout-confirmed", confirmed(json!({"remainingLineQuantities": [{"lineId": ["x"]}]}))),
+        lines(
+            "checkout.sell-list.checkout-confirmed",
+            confirmed(json!({"remainingLineQuantities": [{"lineId": ["x"]}]}))
+        ),
         Err(Stop::ArrayBind("lineId"))
     );
 }
@@ -375,7 +450,13 @@ fn a_confirmation_throws_on_remaining_quantities_it_cannot_iterate_before_any_st
 #[test]
 fn completed_line_ids_bind_node_postgres_array_literals() {
     assert_eq!(
-        array_string(&[json!("a"), json!(null), json!(1.50), json!(true), json!(["b", "c\\d"])]),
+        array_string(&[
+            json!("a"),
+            json!(null),
+            json!(1.50),
+            json!(true),
+            json!(["b", "c\\d"])
+        ]),
         r#"{"a",NULL,"1.5","true",{"b","c\\d"}}"#
     );
 }
@@ -403,7 +484,10 @@ fn an_acceptance_carrying_the_offer_upserts_then_removes_the_sellers_selected_li
         values: some(&["acc_s", "off_1"]),
     };
     assert_eq!(
-        offers("marketplace.offer.accepted", offer(json!({"selectedOptions": "x"}))),
+        offers(
+            "marketplace.offer.accepted",
+            offer(json!({"selectedOptions": "x"}))
+        ),
         Ok(Some(Plan {
             statements: vec![Statement {
                 sql: ACCEPTED,
@@ -432,8 +516,15 @@ fn an_acceptance_carrying_the_offer_upserts_then_removes_the_sellers_selected_li
         }))
     );
     // Any falsy carried field reads as a bare acceptance.
-    for missing in ["buyerAccountId", "catalogItemId", "productId", "itemTitle", "priceAmount"] {
-        let mut payload = offer(json!({"acceptedAt": "2026-12-02T00:00:00Z", "quantityRequested": null}));
+    for missing in [
+        "buyerAccountId",
+        "catalogItemId",
+        "productId",
+        "itemTitle",
+        "priceAmount",
+    ] {
+        let mut payload =
+            offer(json!({"acceptedAt": "2026-12-02T00:00:00Z", "quantityRequested": null}));
         payload[missing] = json!("");
         assert_eq!(
             offers("marketplace.offer.accepted", payload),
@@ -450,9 +541,10 @@ fn an_acceptance_carrying_the_offer_upserts_then_removes_the_sellers_selected_li
             "{missing}"
         );
     }
-    let Ok(Some(Plan { statements, .. })) =
-        offers("marketplace.offer.accepted", offer(json!({"quantityRequested": 0, "priceAmount": 5})))
-    else {
+    let Ok(Some(Plan { statements, .. })) = offers(
+        "marketplace.offer.accepted",
+        offer(json!({"quantityRequested": 0, "priceAmount": 5})),
+    ) else {
         panic!("no plan");
     };
     assert_eq!(statements[0].values[8].as_deref(), Some("5"));
@@ -462,7 +554,10 @@ fn an_acceptance_carrying_the_offer_upserts_then_removes_the_sellers_selected_li
 #[test]
 fn offer_writes_bind_as_written() {
     assert_eq!(
-        offers("marketplace.offer.submitted", offer(json!({"quantityRequested": 2, "itemSubtitle": "Sub"}))),
+        offers(
+            "marketplace.offer.submitted",
+            offer(json!({"quantityRequested": 2, "itemSubtitle": "Sub"}))
+        ),
         Ok(Some(one(
             SUBMITTED,
             vec![
@@ -483,8 +578,20 @@ fn offer_writes_bind_as_written() {
         )))
     );
     assert_eq!(
-        offers("marketplace.offer.price-updated", json!({"offerId": "off_1", "priceAmount": 6.5})),
-        Ok(Some(one(PRICE, vec![Some("off_1".into()), Some("6.5".into()), None, Some(AT.into()), Some("3".into())])))
+        offers(
+            "marketplace.offer.price-updated",
+            json!({"offerId": "off_1", "priceAmount": 6.5})
+        ),
+        Ok(Some(one(
+            PRICE,
+            vec![
+                Some("off_1".into()),
+                Some("6.5".into()),
+                None,
+                Some(AT.into()),
+                Some("3".into())
+            ]
+        )))
     );
     for (kind, status) in [
         ("marketplace.offer.paused", "paused"),
@@ -500,22 +607,50 @@ fn offer_writes_bind_as_written() {
 
 #[test]
 fn payout_readiness_keeps_its_own_time_when_given() {
-    let payout = |payload| settlement(&fact("settlement.payout-readiness.recorded", "settlement.payout-readiness-acc_s", payload));
+    let payout = |payload| {
+        settlement(&fact(
+            "settlement.payout-readiness.recorded",
+            "settlement.payout-readiness-acc_s",
+            payload,
+        ))
+    };
     assert_eq!(
-        payout(json!({"accountId": "acc_s", "status": "ready", "missingRequirements": ["tax"], "recordedAt": "2026-12-02T00:00:00Z"})),
-        Ok(Some(one(PAYOUT, some(&["acc_s", "ready", "[\"tax\"]", "2026-12-02T00:00:00Z", "3"]))))
+        payout(
+            json!({"accountId": "acc_s", "status": "ready", "missingRequirements": ["tax"], "recordedAt": "2026-12-02T00:00:00Z"})
+        ),
+        Ok(Some(one(
+            PAYOUT,
+            some(&["acc_s", "ready", "[\"tax\"]", "2026-12-02T00:00:00Z", "3"])
+        )))
     );
     assert_eq!(
-        payout(json!({"accountId": "acc_s", "missingRequirements": {"tax": 1}, "recordedAt": null})),
-        Ok(Some(one(PAYOUT, vec![Some("acc_s".into()), None, Some("[]".into()), Some(AT.into()), Some("3".into())])))
+        payout(
+            json!({"accountId": "acc_s", "missingRequirements": {"tax": 1}, "recordedAt": null})
+        ),
+        Ok(Some(one(
+            PAYOUT,
+            vec![
+                Some("acc_s".into()),
+                None,
+                Some("[]".into()),
+                Some(AT.into()),
+                Some("3".into())
+            ]
+        )))
     );
 }
 
 #[test]
 fn a_payload_that_is_not_an_object_stalls_every_member() {
     for payload in [json!(null), json!([]), json!("x"), json!(1)] {
-        assert_eq!(lines(CHECKOUT_EVENT_TYPES[0], payload.clone()), Err(Stop::Data));
-        assert_eq!(offers(MARKETPLACE_EVENT_TYPES[0], payload.clone()), Err(Stop::Data));
+        assert_eq!(
+            lines(CHECKOUT_EVENT_TYPES[0], payload.clone()),
+            Err(Stop::Data)
+        );
+        assert_eq!(
+            offers(MARKETPLACE_EVENT_TYPES[0], payload.clone()),
+            Err(Stop::Data)
+        );
         assert_eq!(
             settlement(&fact(SETTLEMENT_EVENT_TYPES[0], "x", payload.clone())),
             Err(Stop::Data)
@@ -523,13 +658,19 @@ fn a_payload_that_is_not_an_object_stalls_every_member() {
     }
     assert_eq!(lines("checkout.sell-list.created", json!(1)), Ok(None));
     assert_eq!(offers("marketplace.offer.expired", json!(1)), Ok(None));
-    assert_eq!(settlement(&fact("settlement.payout.paid", "x", json!(1))), Ok(None));
+    assert_eq!(
+        settlement(&fact("settlement.payout.paid", "x", json!(1))),
+        Ok(None)
+    );
 }
 
 #[test]
 fn text_binds_refuse_arrays_and_objects() {
     assert_eq!(
-        lines("checkout.sell-list.line-added", added(json!({"lineId": ["l"]}))),
+        lines(
+            "checkout.sell-list.line-added",
+            added(json!({"lineId": ["l"]}))
+        ),
         Err(Stop::ArrayBind("lineId"))
     );
     assert_eq!(
@@ -537,7 +678,10 @@ fn text_binds_refuse_arrays_and_objects() {
         Err(Stop::ObjectBind("offerId"))
     );
     assert_eq!(
-        offers("marketplace.offer.accepted", offer(json!({"acceptedAt": {"a": 1}}))),
+        offers(
+            "marketplace.offer.accepted",
+            offer(json!({"acceptedAt": {"a": 1}}))
+        ),
         Err(Stop::ObjectBind("acceptedAt"))
     );
 }
