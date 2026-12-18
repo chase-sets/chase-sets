@@ -18,7 +18,7 @@ mod tests;
 
 pub const PROJECTION: &str = "checkout.sell-list-projection";
 pub const LEASE: &str = "projection-group:checkout.checkout.sell-list-projection";
-pub const SUBSCRIPTION: &str = "checkout.sell-list-projection";
+pub const SUBSCRIPTION: &str = "checkout.checkout.sell-list-projection";
 pub const CHECKOUT_KEY: &str = "checkout.sell-list-projection:checkout:v1";
 pub const MARKETPLACE_KEY: &str = "checkout.sell-list-projection:marketplace:v3";
 pub const SETTLEMENT_KEY: &str = "checkout.sell-list-projection:settlement:v1";
