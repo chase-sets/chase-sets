@@ -6,6 +6,7 @@ use crate::{Fact, Replay};
 use std::future::Future;
 mod handler;
 pub use handler::{Cursor, Handler};
+pub use source::Audit;
 
 /// A projection supplies fixed replay metadata and only its own handler.
 /// The handler never owns the transaction, checkpoint or session.

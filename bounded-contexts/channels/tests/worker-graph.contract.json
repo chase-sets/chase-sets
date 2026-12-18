@@ -421,6 +421,7 @@
       "checkpointKey": "channel-listing-state-projection:channels:v1",
       "handlers": {
         "channels.channel-publication-configuration.settings-replaced": "<function>",
+        "channels.channel-publication-configuration.shipped-message-replaced": "<function>",
         "channels.channel-publication-configuration.mapping-candidate-recorded": "<function>",
         "channels.channel-publication-configuration.mapping-review-decided": "<function>",
         "channels.channel-listing.desired-state-changed": "<function>",
@@ -449,7 +450,8 @@
         "channels.channel-listing.publication-recorded",
         "channels.channel-publication-configuration.mapping-candidate-recorded",
         "channels.channel-publication-configuration.mapping-review-decided",
-        "channels.channel-publication-configuration.settings-replaced"
+        "channels.channel-publication-configuration.settings-replaced",
+        "channels.channel-publication-configuration.shipped-message-replaced"
       ],
       "streamPrefixes": ["channels."],
       "order": 6
@@ -510,6 +512,7 @@
         "channels.connection.resumed": "<function>",
         "channels.connection.disconnected": "<function>",
         "channels.channel-publication-configuration.settings-replaced": "<function>",
+        "channels.channel-publication-configuration.shipped-message-replaced": "<function>",
         "channels.channel-publication-configuration.mapping-candidate-recorded": "<function>",
         "channels.channel-publication-configuration.mapping-review-decided": "<function>",
         "channels.channel-listing.desired-state-changed": "<function>",
@@ -534,6 +537,7 @@
         "channels.connection.resumed",
         "channels.connection.disconnected",
         "channels.channel-publication-configuration.settings-replaced",
+        "channels.channel-publication-configuration.shipped-message-replaced",
         "channels.channel-publication-configuration.mapping-candidate-recorded",
         "channels.channel-publication-configuration.mapping-review-decided",
         "channels.channel-listing.desired-state-changed",
@@ -956,6 +960,7 @@
         "channels.connection.resumed": "<function>",
         "channels.connection.disconnected": "<function>",
         "channels.channel-publication-configuration.settings-replaced": "<function>",
+        "channels.channel-publication-configuration.shipped-message-replaced": "<function>",
         "channels.channel-publication-configuration.mapping-candidate-recorded": "<function>",
         "channels.channel-publication-configuration.mapping-review-decided": "<function>",
         "channels.channel-listing.desired-state-changed": "<function>",
@@ -974,6 +979,7 @@
         "channels.connection.resumed",
         "channels.connection.disconnected",
         "channels.channel-publication-configuration.settings-replaced",
+        "channels.channel-publication-configuration.shipped-message-replaced",
         "channels.channel-publication-configuration.mapping-candidate-recorded",
         "channels.channel-publication-configuration.mapping-review-decided",
         "channels.channel-listing.desired-state-changed",

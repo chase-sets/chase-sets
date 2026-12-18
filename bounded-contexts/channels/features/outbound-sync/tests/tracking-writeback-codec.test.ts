@@ -33,6 +33,19 @@ describe("tracking write-back codec", () => {
     ).not.toThrow();
   });
 
+  it("accepts a plain shipped message only when it carries the exact public URL", () => {
+    const url = "https://track.easypost.com/track/v1/trk_1";
+    expect(() =>
+      assertTrackingWriteBackPayload({ ...payload(), publicUrl: url, shippedMessage: `Track: ${url}` }),
+    ).not.toThrow();
+    expect(() =>
+      assertTrackingWriteBackPayload({ ...payload(), publicUrl: url, shippedMessage: "Track your order" }),
+    ).toThrow();
+    expect(() =>
+      assertTrackingWriteBackPayload({ ...payload(), publicUrl: null, shippedMessage: "Track: https://x" }),
+    ).toThrow();
+  });
+
   it("preserves tracking success while reporting an unavailable message URL", () => {
     expect(() =>
       assertClaimedTrackingWriteBackOutcome({

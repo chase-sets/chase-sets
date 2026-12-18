@@ -458,9 +458,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
           const state = outcome.kind === "applied" ? "applied" : outcome.kind === "rejected" ? "rejected" : "unknown";
           const reason =
             outcome.kind === "applied"
-              ? outcome.message === "tracking-url-unavailable"
-                ? outcome.message
-                : undefined
+              ? outcome.message
               : outcome.kind === "rejected"
                 ? outcome.reason
                 : outcome.reason;

@@ -21,8 +21,8 @@ export type TrackingWriteBackPayload = Readonly<{
   attemptKey: string;
   /** EasyPost's validated public tracking page, or null when the provider omitted it. */
   publicUrl: string | null;
-  /** Empty by default; message delivery is intentionally not enabled by this slice. */
-  shippedMessage: null;
+  /** Plain text rendered server-side, or null when disabled/unavailable. */
+  shippedMessage: string | null;
 }>;
 export type ShipWithoutTrackingPayload = Readonly<{
   kind: "ship-without-tracking";
@@ -46,7 +46,10 @@ export type ClaimedTrackingWriteBackOutcome = Readonly<{
   recordId: string;
   payloadDigest: string;
   outcome:
-    | Readonly<{ kind: "applied"; message: "disabled" | "tracking-url-unavailable" | "sent" }>
+    | Readonly<{
+        kind: "applied";
+        message: "disabled" | "tracking-url-unavailable" | "sent" | "message-unconfirmed" | "message-not-sent";
+      }>
     | Readonly<{ kind: "rejected"; reason: "tracking-url-unavailable" | "provider-rejected" | "invalid-tracking" }>
     | Readonly<{ kind: "not-attempted"; reason: "session-unavailable" | "detail-unavailable" | "not-ready" }>
     | Readonly<{ kind: "outcome-unknown"; reason: "interrupted" | "unprovable-response" | "lease-expired" }>;
@@ -122,7 +125,14 @@ export function assertTrackingWriteBackPayload(value: unknown): asserts value is
   if (
     !trackingCarriers.includes(row.carrier as TrackingCarrier) ||
     (row.publicUrl !== null && !publicTrackingUrl(row.publicUrl)) ||
-    row.shippedMessage !== null
+    (row.shippedMessage !== null &&
+      (typeof row.shippedMessage !== "string" ||
+        row.shippedMessage.length < 1 ||
+        row.shippedMessage.length > 512 ||
+        row.shippedMessage.includes("<") ||
+        row.shippedMessage.includes(">") ||
+        row.publicUrl === null ||
+        !row.shippedMessage.includes(row.publicUrl)))
   )
     invalid();
 }
@@ -166,7 +176,9 @@ function assertClaimedOutcome(value: unknown, operationKind: string): void {
   if (detail.kind === "applied") {
     if (
       Object.keys(detail).length !== 2 ||
-      !["disabled", "tracking-url-unavailable", "sent"].includes(String(detail.message))
+      !["disabled", "tracking-url-unavailable", "sent", "message-unconfirmed", "message-not-sent"].includes(
+        String(detail.message),
+      )
     )
       invalid();
   } else if (detail.kind === "rejected") {

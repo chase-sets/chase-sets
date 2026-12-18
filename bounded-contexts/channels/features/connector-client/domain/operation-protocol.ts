@@ -227,6 +227,7 @@ export function unstartedStagedAdmission(row: OperationReservation, members: rea
 export type ConnectorExecutorPorts = Readonly<{
   retentionStore: Pick<ReturnType<typeof createConnectorRetentionStore>, "write" | "read" | "accept">;
   clock: Readonly<{ now(): number }>;
+  messageAccess?: () => Promise<"granted" | "required" | undefined>;
 }>;
 export type ConnectorExecutor = Readonly<{
   key: string;
