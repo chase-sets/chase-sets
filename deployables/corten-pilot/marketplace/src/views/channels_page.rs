@@ -985,11 +985,15 @@ fn ShippedMessageForm<'a>(t: ChannelsMsg, screen: &'a PublicationScreen, detail:
                     </label>
                     <details open={screen.shipped_sent.is_some()}>
                         <summary>{t.publication_settings_shipped_message_edit()}</summary>
-                        <textarea class={(Control, Area)} name={f.shipped_message_template} rows="3" maxlength="400">{&shown.template}</textarea>
+                        <textarea class={(Control, Area)} name={f.shipped_message_template} rows="3" maxlength="400">
+                            {&shown.template}
+                        </textarea>
                         <p class={Muted}>{t.publication_settings_shipped_message_preview("{trackingLink}")}</p>
                     </details>
                     <button type="submit" class={Button}>{t.publication_settings_shipped_message_save()}</button>
-                    <button type="submit" name={f.reset} value="default" class={(Button, Secondary)}>{t.publication_settings_shipped_message_reset()}</button>
+                    <button type="submit" name={f.reset} value="default" class={(Button, Secondary)}>
+                        {t.publication_settings_shipped_message_reset()}
+                    </button>
                 </fieldset>
             </form>
         </section>

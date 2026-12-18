@@ -435,7 +435,6 @@
         "channels.connection.resumed",
         "channels.connection.disconnected",
         "channels.channel-publication-configuration.settings-replaced",
-        "channels.channel-publication-configuration.shipped-message-replaced",
         "channels.channel-publication-configuration.mapping-candidate-recorded",
         "channels.channel-publication-configuration.mapping-review-decided",
         "channels.channel-listing.desired-state-changed",

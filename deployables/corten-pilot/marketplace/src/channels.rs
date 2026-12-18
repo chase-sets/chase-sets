@@ -862,8 +862,19 @@ pub(crate) async fn publication(
     headers: HeaderMap,
     Params(route): Params<url::channels::ChannelPublication<'_>>,
 ) -> HtmlResult {
-    render_publication(&req, &viewer, &config, &headers, &route.id, route.place, PublicationSaid::Nothing, None, None, StatusCode::OK)
-        .await
+    render_publication(
+        &req,
+        &viewer,
+        &config,
+        &headers,
+        &route.id,
+        route.place,
+        PublicationSaid::Nothing,
+        None,
+        None,
+        StatusCode::OK,
+    )
+    .await
 }
 
 /// Save publication settings or decide a mapping, at the version the page was drawn with: the page
