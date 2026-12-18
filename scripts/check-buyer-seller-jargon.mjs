@@ -46,7 +46,47 @@ const publicBoundaryPatterns = [
   },
 ];
 
-export function findBuyerSellerJargonViolations({ rootDir = process.cwd(), files } = {}) {
+const productLanguageDriftPatterns = [
+  {
+    label: "guaranteed savings claim",
+    pattern: /\bguaranteed\s+(?:savings?|lower prices?|profits?)\b/i,
+    guidance: "Describe an estimate or delivered comparison only when the underlying evidence exists.",
+  },
+  {
+    label: "hands-free automation claim",
+    pattern: /\b(?:fully automated|hands[- ]free|automatic(?:ally)?\s+(?:price|pack|ship|run your store))\b/i,
+    guidance: "Use coming or draft language until the seller automation capability is shipped.",
+  },
+  {
+    label: "cheapest delivered claim",
+    pattern: /\b(?:cheapest|lowest)\s+delivered\b/i,
+    guidance: "Use the delivered-cost comparison state instead of an unqualified superlative.",
+  },
+  {
+    label: "unqualified availability claim",
+    pattern: /\b(?:in stock everywhere|always available|all listings are live)\b/i,
+    guidance: "Name the current availability state: available, estimated, unavailable, coming, or draft.",
+  },
+  {
+    label: "merged product identity",
+    pattern: /\b(?:card|item)\s+(?:art|image)\s+is\s+the\s+(?:estimate|delivered total|price)\b/i,
+    guidance: "Keep catalog identity, imagery, estimates, and delivered totals distinct.",
+  },
+];
+
+const requiredLanguageEvidence = [
+  { label: "identity vocabulary", pattern: /\b(?:set|printing|collector number|variant)\b/i },
+  { label: "condition vocabulary", pattern: /\b(?:condition|graded|grading)\b/i },
+  { label: "estimate vocabulary", pattern: /\b(?:estimated|estimate|delivered total|exact)\b/i },
+  { label: "availability vocabulary", pattern: /\b(?:unavailable|available|coming|draft)\b/i },
+  { label: "non-card merchandise vocabulary", pattern: /\b(?:sealed|booster|collection box|supplies|apparel)\b/i },
+];
+
+export function findBuyerSellerJargonViolations({
+  rootDir = process.cwd(),
+  files,
+  includeLanguageEvidence = files == null,
+} = {}) {
   const candidates = files ?? listCandidateFiles(rootDir);
   const violations = [];
 
@@ -58,7 +98,7 @@ export function findBuyerSellerJargonViolations({ rootDir = process.cwd(), files
 
     const text = fs.readFileSync(absoluteFile, "utf8");
     const patterns = isEnglishLocalizationFile(relativeFile)
-      ? [...localizationOnlyPatterns, ...publicBoundaryPatterns]
+      ? [...localizationOnlyPatterns, ...publicBoundaryPatterns, ...productLanguageDriftPatterns]
       : publicBoundaryPatterns;
 
     for (const rule of patterns) {
@@ -74,7 +114,25 @@ export function findBuyerSellerJargonViolations({ rootDir = process.cwd(), files
     }
   }
 
+  if (includeLanguageEvidence) {
+    const evidenceText = candidates
+      .filter((relativeFile) => isEnglishLocalizationFile(relativeFile))
+      .map((relativeFile) => fs.readFileSync(path.join(rootDir, relativeFile), "utf8"))
+      .join("\n");
+    for (const evidence of requiredLanguageEvidence) {
+      if (!evidence.pattern.test(evidenceText)) {
+        violations.push(
+          `contracts/localization/locales/en: missing ${evidence.label}; ${languageEvidenceGuidance(evidence.label)}`,
+        );
+      }
+    }
+  }
+
   return violations;
+}
+
+function languageEvidenceGuidance(label) {
+  return `keep ${label} represented in the English product language catalog`;
 }
 
 function listCandidateFiles(rootDir) {

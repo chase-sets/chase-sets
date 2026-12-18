@@ -10801,6 +10801,8 @@ export const englishTranslations = {
   "pricing.features.repricingPolicies.ui.activity.filters.label": "Filter activity",
   "pricing.features.repricingPolicies.ui.activity.frozen": "Frozen · {count} listings",
   "pricing.features.repricingPolicies.ui.activity.frozen.until": "Resumes {frozenUntil}",
+  "pricing.features.repricingPolicies.ui.activity.marketSource.chaseSets": "Chase Sets market baseline",
+  "pricing.features.repricingPolicies.ui.activity.marketSource.sellerTcgplayer": "Your TCGplayer market reads",
   "pricing.features.repricingPolicies.ui.activity.more": "Show more activity",
   "pricing.features.repricingPolicies.ui.activity.outcome.changed": "Price changed",
   "pricing.features.repricingPolicies.ui.activity.outcome.notifyOnly": "Notified only",

@@ -25,6 +25,18 @@ describe("seller-private market evidence isolation", () => {
         SELLER_PRIVATE,
       );
   });
+
+  it("keeps the repricing overlay seller-keyed and in memory", () => {
+    const curveSource = readFileSync(
+      join(PRICING_ROOT, "features/repricing-engine/read-model/seller-market-curve.ts"),
+      "utf8",
+    );
+    const querySource = readFileSync(join(PRICING_ROOT, "features/repricing-engine/read-model/queries.ts"), "utf8");
+    expect(`${curveSource}\n${querySource}`).toMatch(/readSellerMarketEvidence/);
+    expect(curveSource).not.toMatch(
+      /pricing_demand_curve_versions|pricing_market_price_estimates|pricing_market_trades/,
+    );
+  });
 });
 
 function sourceFiles(root: string): readonly string[] {
