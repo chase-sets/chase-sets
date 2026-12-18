@@ -605,7 +605,34 @@ it.skipIf(!config)(
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each receipt is checkpoint and processed count; a refused page is a stall.
-      expect(receipts).toEqual(["@@RECEIPTS@@"]);
+      expect(receipts).toEqual([
+        "empty=applied 0 0",
+        // The stream and type filters pass over two facts.
+        "a=applied 14 12",
+        "b-incumbent=1",
+        "b-native=applied 16 1",
+        "f-steps=reset,completed",
+        "f-incumbent=completed",
+        'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+        "f-current=current",
+        "f-after=applied 16 0",
+        "g-steps=reset,completed",
+        "g-after=applied 16 0",
+        "h-rebuild=recovery stalled",
+        "d=applied 22 6",
+        'd-blocked=[["authenticity.case-case_b",0],["authenticity.case-case_c",0],["authenticity.case-case_q1",1],["authenticity.case-case_q2",0]]',
+        "d-retry=still blocked",
+        "d-retry-none=already resolved",
+        "d-retry-incumbent=still-blocked",
+        "c-native=page refused",
+        "c-incumbent=1",
+        "c-resume=applied 23 0",
+        "o-native=page refused",
+        "o-incumbent=1",
+        "o-resume=applied 24 0",
+        "e-steps=reset,recovery database error",
+        "e-incumbent=Projection group 'authenticity.authenticity-case-projection' cannot complete rebuild with blocked streams.",
+      ]);
     } finally {
       await closeMultiContextTestPools(pools);
     }
