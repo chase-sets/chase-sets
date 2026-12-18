@@ -67,8 +67,9 @@ describe("discovery market decode census", () => {
     const byContext = Object.fromEntries(MARKET_MEMBERS.map((member) => [member.context, member.eventTypes]));
     for (const runner of runners) {
       expect(runner.eventTypes).toEqual(byContext[runner.sourceContextName]);
-      // No member narrows its page by stream prefix.
-      expect(runner.streamPrefixes ?? []).toEqual([]);
+      // No member narrows its page by stream prefix (the contract writes an
+      // absent value as this marker).
+      expect(runner.streamPrefixes).toBe("<undefined>");
     }
     expect(new Set(runners.map((runner) => runner.sourceContextName))).toEqual(new Set(Object.keys(byContext)));
     // The decoder reads the members in the group's order.
