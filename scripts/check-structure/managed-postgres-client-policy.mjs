@@ -387,6 +387,19 @@ const checkoutSupplyWriter = {
     "src/tests.rs": "4585a41158c9479df9d92e4226ab49729219f63594d72acd311469b601eb30be",
   },
 };
+// The Checkout payment summary runner holds Checkout's payment affordance
+// snapshots, instrument clears and upserts and the truncating reset, and reads the shared Fact.
+const checkoutPaymentAffordanceWriter = {
+  dir: "bounded-contexts/checkout/features/sessions/integrations/payments/payment-affordance-runner",
+  manifest: "666230489d7aeaac0f1348f9d1d67b37f84def6b11ab5bd23322baaae383e29a",
+  statements: {},
+  consumers: {
+    "examples/payment_affordance_runner_parity.rs": "94cc1320b1f99ec3a68016e61ae7f3d0f11ab5e4ee756b8d30850147a488a91f",
+    "src/lib.rs": "30c0c1efba088267003a5f4c3c234c08570543b31211c21a301b2dea7c572ab6",
+    "src/postgres.rs": "a5a9ee0bdf6d1200fb0acc30764aa9c6d041df2bc24c2538da632aafe967420d",
+    "src/tests.rs": "26381171fe671372bcfc94bd48de827d3dc22b66b37406b0c392ab887aba9871",
+  },
+};
 const pickerWriter = {
   dir: "bounded-contexts/discovery/features/saved-list-addition/read-model/saved-list-picker-runner",
   manifest: "f044819cb07f1b937971e12936aa664b3277265ba72d2244a3453b97cbe346bd",
@@ -718,9 +731,9 @@ const marketWriter = {
   },
 };
 const rustDriver =
-  /\b(?:tokio_postgres(?:_rustls)?|chase_sets_managed_postgres|chase_sets_projection_runner|chase_sets_discovery_category_runner|chase_sets_discovery_search_runner|chase_sets_discovery_saved_list_picker_runner|chase_sets_discovery_feed_row_runner|chase_sets_platform_policy_projection_runner|chase_sets_discovery_offer_standing_runner|chase_sets_discovery_product_alert_page_runner|chase_sets_discovery_product_alert_notification_runner|chase_sets_discovery_item_detail_runner|chase_sets_discovery_listing_photo_runner|chase_sets_inventory_channel_allocation_runner|chase_sets_inventory_turnaround_publication_runner|chase_sets_inventory_reservation_runner|chase_sets_inventory_hold_collision_runner|chase_sets_checkout_inventory_supply_runner|chase_sets_checkout_catalog_item_runner|chase_sets_inventory_recovered_item_runner|chase_sets_inventory_catalog_item_runner|chase_sets_inventory_item_runner|chase_sets_inventory_restock_decision_runner|chase_sets_inventory_hold_runner|chase_sets_inventory_turnaround_runner|chase_sets_inventory_storage_location_runner|chase_sets_support_affected_line_amount_runner|chase_sets_discovery_market_projection_runner|sqlx|diesel|NoTls|postgres_(?:native_tls|openssl))\b|\bpostgres\s*::\s*(?:Client|Config|NoTls|connect)\b|\bNative(?:Suggestion|ItemPage|Similar)Reader\s*::\s*open\b/u;
+  /\b(?:tokio_postgres(?:_rustls)?|chase_sets_managed_postgres|chase_sets_projection_runner|chase_sets_discovery_category_runner|chase_sets_discovery_search_runner|chase_sets_discovery_saved_list_picker_runner|chase_sets_discovery_feed_row_runner|chase_sets_platform_policy_projection_runner|chase_sets_discovery_offer_standing_runner|chase_sets_discovery_product_alert_page_runner|chase_sets_discovery_product_alert_notification_runner|chase_sets_discovery_item_detail_runner|chase_sets_discovery_listing_photo_runner|chase_sets_inventory_channel_allocation_runner|chase_sets_inventory_turnaround_publication_runner|chase_sets_inventory_reservation_runner|chase_sets_inventory_hold_collision_runner|chase_sets_checkout_inventory_supply_runner|chase_sets_checkout_payment_affordance_runner|chase_sets_checkout_catalog_item_runner|chase_sets_inventory_recovered_item_runner|chase_sets_inventory_catalog_item_runner|chase_sets_inventory_item_runner|chase_sets_inventory_restock_decision_runner|chase_sets_inventory_hold_runner|chase_sets_inventory_turnaround_runner|chase_sets_inventory_storage_location_runner|chase_sets_support_affected_line_amount_runner|chase_sets_discovery_market_projection_runner|sqlx|diesel|NoTls|postgres_(?:native_tls|openssl))\b|\bpostgres\s*::\s*(?:Client|Config|NoTls|connect)\b|\bNative(?:Suggestion|ItemPage|Similar)Reader\s*::\s*open\b/u;
 const cargoDriver =
-  /(?<![\w-])(?:tokio-postgres|chase-sets-managed-postgres|chase-sets-projection-runner|chase-sets-discovery-category-runner|chase-sets-discovery-search-runner|chase-sets-discovery-saved-list-picker-runner|chase-sets-discovery-feed-row-runner|chase-sets-platform-policy-projection-runner|chase-sets-discovery-offer-standing-runner|chase-sets-discovery-product-alert-page-runner|chase-sets-discovery-product-alert-notification-runner|chase-sets-discovery-item-detail-runner|chase-sets-discovery-listing-photo-runner|chase-sets-inventory-channel-allocation-runner|chase-sets-inventory-turnaround-publication-runner|chase-sets-inventory-reservation-runner|chase-sets-inventory-hold-collision-runner|chase-sets-checkout-inventory-supply-runner|chase-sets-checkout-catalog-item-runner|chase-sets-inventory-recovered-item-runner|chase-sets-inventory-catalog-item-runner|chase-sets-inventory-item-runner|chase-sets-inventory-restock-decision-runner|chase-sets-inventory-hold-runner|chase-sets-inventory-turnaround-runner|chase-sets-inventory-storage-location-runner|chase-sets-support-affected-line-amount-runner|chase-sets-discovery-market-projection-runner|chase-sets-discovery-suggestions|postgres|sqlx|diesel)(?![\w-])/u;
+  /(?<![\w-])(?:tokio-postgres|chase-sets-managed-postgres|chase-sets-projection-runner|chase-sets-discovery-category-runner|chase-sets-discovery-search-runner|chase-sets-discovery-saved-list-picker-runner|chase-sets-discovery-feed-row-runner|chase-sets-platform-policy-projection-runner|chase-sets-discovery-offer-standing-runner|chase-sets-discovery-product-alert-page-runner|chase-sets-discovery-product-alert-notification-runner|chase-sets-discovery-item-detail-runner|chase-sets-discovery-listing-photo-runner|chase-sets-inventory-channel-allocation-runner|chase-sets-inventory-turnaround-publication-runner|chase-sets-inventory-reservation-runner|chase-sets-inventory-hold-collision-runner|chase-sets-checkout-inventory-supply-runner|chase-sets-checkout-payment-affordance-runner|chase-sets-checkout-catalog-item-runner|chase-sets-inventory-recovered-item-runner|chase-sets-inventory-catalog-item-runner|chase-sets-inventory-item-runner|chase-sets-inventory-restock-decision-runner|chase-sets-inventory-hold-runner|chase-sets-inventory-turnaround-runner|chase-sets-inventory-storage-location-runner|chase-sets-support-affected-line-amount-runner|chase-sets-discovery-market-projection-runner|chase-sets-discovery-suggestions|postgres|sqlx|diesel)(?![\w-])/u;
 
 function rustDigest(file) {
   return file?.readable && createHash("sha256").update(file.text.replaceAll("\r\n", "\n")).digest("hex");
@@ -780,6 +793,13 @@ function markRustBindings(files) {
       boundWriter(checkoutSupplyWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir])
     )
       writers.push(checkoutSupplyWriter);
+    if (
+      boundWriter(checkoutPaymentAffordanceWriter, [
+        /^chase-sets-projection-runner = \{ path = "([^"]+)"/mu,
+        projectionRunner.dir,
+      ])
+    )
+      writers.push(checkoutPaymentAffordanceWriter);
     if (
       boundWriter(
         checkoutCatalogWriter,

@@ -1976,6 +1976,66 @@ describe("managed Postgres Rust client recognition", () => {
     },
   );
 
+  const checkoutPaymentAffordanceWriterDir =
+    "bounded-contexts/checkout/features/sessions/integrations/payments/payment-affordance-runner";
+  function checkoutPaymentAffordanceWriterFiles() {
+    const files = writerFiles();
+    for (const target of [
+      "Cargo.toml",
+      "examples/payment_affordance_runner_parity.rs",
+      "src/lib.rs",
+      "src/postgres.rs",
+      "src/tests.rs",
+    ]) {
+      const path = posix.join(checkoutPaymentAffordanceWriterDir, target);
+      files[path] = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
+    }
+    return files;
+  }
+  it("binds the complete Checkout payment affordance writer but not a sibling consumer of its session", () => {
+    const files = checkoutPaymentAffordanceWriterFiles();
+    const report = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(report)).toEqual([]);
+    expect(member(report, checkoutPaymentAffordanceWriterDir + "/Cargo.toml")?.class).toBe(
+      "rust-bound-writer-manifest",
+    );
+    for (const path of ["src/postgres.rs", "examples/payment_affordance_runner_parity.rs"])
+      expect(member(report, checkoutPaymentAffordanceWriterDir + "/" + path)?.class).toBe("rust-validated-seam-writer");
+    const sibling = checkoutPaymentAffordanceWriterDir + "/examples/unbound.rs";
+    const bad = scanNativeFixture({
+      ...files,
+      [sibling]: "use chase_sets_checkout_payment_affordance_runner::postgres::run_once;",
+    });
+    expectUnrecognizedRust(bad, sibling);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+  });
+  it.each([
+    [
+      "src/lib.rs",
+      "WHERE checkout_payment_affordance_account_snapshots.last_stream_version < EXCLUDED.last_stream_version",
+      "WHERE checkout_payment_affordance_account_snapshots.last_stream_version <= EXCLUDED.last_stream_version",
+    ],
+    [
+      "src/lib.rs",
+      "Some(Value::Object(_)) => return Err(Refusal::ObjectBind(name)),",
+      "Some(Value::Object(_)) => None,",
+    ],
+    ["src/postgres.rs", "if run(handler, &snapshot).await? == 0 {", "if run(handler, &snapshot).await? == u64::MAX {"],
+    ["src/postgres.rs", "Some(Reset::TruncateOwnedTables)", "Some(Reset::ReplayOnly)"],
+  ])(
+    "refuses the unchanged Checkout payment affordance writer manifest after changing %s: %s",
+    (target, before, after) => {
+      const files = checkoutPaymentAffordanceWriterFiles();
+      const path = posix.join(checkoutPaymentAffordanceWriterDir, target);
+      expect(files[path]).toContain(before);
+      files[path] = files[path].replace(before, after);
+      const bad = scanNativeFixture(files);
+      expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+      for (const path of ["Cargo.toml", "src/postgres.rs", "examples/payment_affordance_runner_parity.rs"])
+        expectUnrecognizedRust(bad, checkoutPaymentAffordanceWriterDir + "/" + path);
+    },
+  );
+
   const itemPageDir = "bounded-contexts/discovery/features/item-detail/read-model/item-page-backend";
   const itemPageManifest = `${itemPageDir}/Cargo.toml`;
   const itemPageSource = `${itemPageDir}/src/postgres.rs`;
