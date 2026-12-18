@@ -392,9 +392,11 @@ mod tests {
 
     #[test]
     fn reads_accounts_from_the_payload_or_the_stream() {
-        let created = account_created(&json!({"accountId": "a1", "displayName": "Ann"})).unwrap();
+        let data = json!({"accountId": "a1", "displayName": "Ann"});
+        let created = account_created(&data).unwrap();
         assert_eq!((created.id, created.display_name), ("a1", Some(&json!("Ann"))));
-        let profile = account_profile("identity.account-a2", &json!({})).unwrap();
+        let empty = json!({});
+        let profile = account_profile("identity.account-a2", &empty).unwrap();
         assert_eq!((profile.id, profile.display_name), ("a2", None));
         assert_eq!(
             check("identity.account.badge-removed", "identity.other-a3", 1, &json!({})),
