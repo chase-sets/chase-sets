@@ -62,8 +62,7 @@ const TYPE_LIST = ALERT_NOTIFICATION_EVENT_TYPES.map((type) => {
 // update whose activity row exists. Non-string and non-integer fields are left
 // to the decoder, which stalls on them first.
 const amount = `jsonb_typeof(payload -> 'priceAmount') = 'string' AND NOT pg_input_is_valid(payload ->> 'priceAmount', 'numeric(12, 2)')`;
-const negative = (key) =>
-  `jsonb_typeof(payload -> '${key}') = 'number' AND (payload ->> '${key}')::numeric < 0`;
+const negative = (key) => `jsonb_typeof(payload -> '${key}') = 'number' AND (payload ->> '${key}')::numeric < 0`;
 export const WRITE_REFUSED_SQL = `(jsonb_typeof(payload) = 'object' AND (
     (event_type IN ('marketplace.listing.created', 'marketplace.listing.price-updated', 'marketplace.offer.submitted', 'marketplace.offer.price-updated') AND ${amount})
     OR (event_type = 'marketplace.offer.price-updated' AND COALESCE(jsonb_typeof(payload -> 'priceAmount'), 'null') = 'null')
@@ -249,7 +248,8 @@ export function buildDiscoveryAlertNotificationDecodeCensus({
     },
     decoder: { sha256: decoderSha256 ?? null },
     interpretation: {
-      accepted: "accepted facts plan the incumbent's exact statements and binds and the activity table accepts the write",
+      accepted:
+        "accepted facts plan the incumbent's exact statements and binds and the activity table accepts the write",
       refusedWrites:
         "refused:write is a created or submitted fact, or an update to an existing activity row, whose price amount numeric(12, 2) does not parse or whose quantity is negative; the same write fails on both runners and quarantines the stream on both, and a refused create makes no activity row",
       deferred: "deferred is a later fact in a stream a refused write quarantined; both runners defer it",
@@ -278,7 +278,8 @@ export function buildDiscoveryAlertNotificationDecodeCensus({
     },
     summary: {
       events,
-      accepted: events - stalls - untracked - currency - link - refusedWrites - deferred - nativeStalls - incumbentStalls,
+      accepted:
+        events - stalls - untracked - currency - link - refusedWrites - deferred - nativeStalls - incumbentStalls,
       stalls,
       untracked,
       alertDependentCurrency: currency,

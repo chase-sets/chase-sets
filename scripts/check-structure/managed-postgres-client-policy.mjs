@@ -446,7 +446,7 @@ const notifyWriter = {
   consumers: {
     "examples/alert_notification_runner_parity.rs": "614222e4249a7264c1431f9431f2da2b955d5bee81cda51817f74deb8078f0f8",
     // The read-only decode census plans facts and opens no session.
-    "examples/alert_notification_decode_census.rs": "242e0bdb4d414f5e52d47f3393dcb7e1cc21fc29558e6f7ba931b47f1f522228",
+    "examples/alert_notification_decode_census.rs": "6ae3f2efafcb094cc6545895203f14a034c668b8e1aae830683783022256cd18",
     "src/lib.rs": "23843d23e8d029872b07556e80a2f95dd523d7f7e11ae85aec128320aeba02f9",
     "src/plan.rs": "9a58e666493284f67f1a0ec242ae324d523ecf1a8f6794812d326eca1667d08d",
     "src/postgres.rs": "94f6f1c34caebea847d26666f2ab5a572d84bf288b61e750b6f20751f9f89742",

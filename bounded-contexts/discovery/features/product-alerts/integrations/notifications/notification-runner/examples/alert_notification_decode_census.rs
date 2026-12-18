@@ -350,7 +350,11 @@ mod tests {
     fn a_refused_create_quarantines_its_stream_and_tracks_no_activity() {
         let input = [
             // The activity table refuses the price, so neither runner makes the row.
-            refused(CREATED, LISTING, r#"{"priceAmount": "abc", "catalogItemId": "zq-secret-c"}"#),
+            refused(
+                CREATED,
+                LISTING,
+                r#"{"priceAmount": "abc", "catalogItemId": "zq-secret-c"}"#,
+            ),
             // Both runners defer the stream's later facts, even a malformed one.
             line(QUANTITY, LISTING, r#"{"quantityCap": "bad"}"#),
             // The same activity id from another stream has no row: untracked.
@@ -360,11 +364,18 @@ mod tests {
                 r#"{"listingId": "zq-secret-a", "quantityCap": "bad"}"#,
             ),
             // A refused update to an activity no fact created writes nothing.
-            refused(QUANTITY, "marketplace.listing-zq-secret-c", r#"{"quantityCap": -1}"#),
+            refused(
+                QUANTITY,
+                "marketplace.listing-zq-secret-c",
+                r#"{"quantityCap": -1}"#,
+            ),
         ]
         .concat();
         let report = census(input.as_bytes()).unwrap();
-        assert!(!report.to_string().contains("zq"), "an identifier or value leaked");
+        assert!(
+            !report.to_string().contains("zq"),
+            "an identifier or value leaked"
+        );
         assert_eq!(
             report,
             json!({"events": 4, "classes": [
@@ -382,7 +393,11 @@ mod tests {
         let input = [
             line(CREATED, LISTING, created),
             refused(QUANTITY, LISTING, r#"{"quantityCap": -2}"#),
-            line(LISTING_PRICE, LISTING, r#"{"priceAmount": "2.00", "priceCurrencyCode": "EUR"}"#),
+            line(
+                LISTING_PRICE,
+                LISTING,
+                r#"{"priceAmount": "2.00", "priceCurrencyCode": "EUR"}"#,
+            ),
             // On the tracked activity from another stream, a field stall comes
             // before the write, so it is not a refused write.
             refused(
