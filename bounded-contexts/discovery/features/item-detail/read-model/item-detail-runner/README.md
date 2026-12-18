@@ -79,6 +79,9 @@ cluster afterward. This does not prove managed authority or live cutover.
 
 - Census stored Catalog facts and the item-detail mirrors for every refused
   shape above, including the stored-state refusals, which recur on refresh.
+  The confirmed `Discovery Item Detail Decode Census` workflow runs
+  `examples/item_detail_decode_census.rs` over the Catalog event store and
+  counts the refusing mirror rows in Discovery, read-only, with counts only.
 - The option sort assumes the worker's `localeCompare` resolves to en-US
   (V8 maps `C` and `en_US_POSIX` to it) and that the pinned ICU4X collation
   data matches the worker's Node ICU. Confirm both for the deployed images.
