@@ -219,6 +219,9 @@ export function createConnectorOperationCoordinator(transport: Ports) {
           (pair[0] === "tcgplayer-tracking-writeback" &&
             pair[1] === "tracking-writeback" &&
             executor.unit === "operation") ||
+          (pair[0] === "tcgplayer-ship-without-tracking" &&
+            pair[1] === "ship-without-tracking" &&
+            executor.unit === "operation") ||
           (["publish", "update"].includes(pair[0]) && pair[1] === "draft")
         )
       )
@@ -823,11 +826,18 @@ export function createConnectorOperationCoordinator(transport: Ports) {
     const trackingExecution = (operationId: string, signal: AbortSignal): TrackingWriteBackExecution | undefined => {
       const current = () => {
         const member = state.members.find((row) => row.operationId === operationId);
-        if (!member || member.operationKind !== "tcgplayer-tracking-writeback") refuse();
+        if (
+          !member ||
+          (member.operationKind !== "tcgplayer-tracking-writeback" &&
+            member.operationKind !== "tcgplayer-ship-without-tracking")
+        )
+          refuse();
         return member;
       };
       if (
-        state.members.find((row) => row.operationId === operationId)?.operationKind !== "tcgplayer-tracking-writeback"
+        !["tcgplayer-tracking-writeback", "tcgplayer-ship-without-tracking"].includes(
+          state.members.find((row) => row.operationId === operationId)?.operationKind ?? "",
+        )
       )
         return undefined;
       const bound = current();
