@@ -574,6 +574,9 @@ it.skipIf(!config)(
         await listing("lst_2", "price-updated", { priceAmount: "4.00" });
         await capacity("acc_s", "cleared");
         note("c-incumbent", String((await ts(native, control, "options-incumbent")).processed));
+        // The incumbent's own target takes the same batches: within one pass it
+        // applies Catalog, Marketplace then Ordering, whatever their recorded order.
+        await ts();
         expect((await checkpoints(native)).map((c) => c.owner)).toEqual([
           "options-incumbent",
           "options-incumbent",
@@ -598,13 +601,16 @@ it.skipIf(!config)(
         await listing("lst_o", "created", created("lst_o", { listingId: { b: 1, ab: 2 } }));
         note("d-object", await probe());
         note("d-object-incumbent", String((await ts(native, control, "options-incumbent")).processed));
+        await ts();
         await listing("lst_2", "photos-added", { evidence: ["loose", { photoId: "p" }] });
         await listing("lst_2", "photo-removed", {});
         note("d-spread", await probe());
         note("d-spread-incumbent", String((await ts(native, control, "options-incumbent")).processed));
+        await ts();
         await capacity(["acc_s"], "reached");
         note("d-array", await probe());
         note("d-array-incumbent", String((await ts(native, control, "options-incumbent")).processed));
+        await ts();
         note("d-resume", await probe());
         await ts();
         await parity();
