@@ -58,6 +58,11 @@ export const SUBCOMMANDS = {
     description:
       "Read-only census of stored Ordering line-amount and Payments payment events the native affected-line runner would stall on.",
   },
+  "platform:policy-decode-census": {
+    script: "platform-policy-decode-census.mjs",
+    description:
+      "Read-only census of stored policy document events in each adopting context that the native policy runner would stall on.",
+  },
   "catalog:production-completion-report": {
     script: "run-catalog-production-completion-report.mjs",
     description:

@@ -162,6 +162,16 @@ const supportAffectedLineDecodeCensusDelta = ["DIGITALOCEAN_ACCESS_TOKEN", "SPAC
     purpose: "managed-postgres-boundary",
   }),
 );
+// The read-only platform policy decode census exports only the ten policy-adopting context database URLs, behind its confirmation job.
+const platformPolicyDecodeCensusDelta = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"].map(
+  (secretName) => ({
+    file: ".github/workflows/platform-policy-decode-census.yml",
+    jobId: "census",
+    stepAnchor: "uses:./.github/actions/export-managed-postgres-authority",
+    secretName,
+    purpose: "managed-postgres-boundary",
+  }),
+);
 // The read-only Discovery item-detail decode census exports only the Catalog and Discovery database URLs, behind its confirmation job.
 const discoveryItemDetailDecodeCensusDelta = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"].map(
   (secretName) => ({
@@ -1536,6 +1546,7 @@ describe("managed Postgres authority source generator", () => {
         .concat(discoveryOfferStandingDecodeCensusDelta)
         .concat(discoveryAlertNotificationDecodeCensusDelta)
         .concat(supportAffectedLineDecodeCensusDelta)
+        .concat(platformPolicyDecodeCensusDelta)
         .map(applyPreviewNativeHostStepInsertions),
     };
     expect(multiset(expected.grants.filter(isRetiredPreviewCleanupInitGrant))).toEqual(
