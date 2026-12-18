@@ -935,12 +935,13 @@ export function parseDbDurationArgs(argv) {
   };
 }
 
-export function dbDurationExitCode(state) {
-  return state === "unknown" ? 1 : 0;
+export function dbDurationExitCode(state, { recompute = false } = {}) {
+  return state === "unknown" || (recompute && state === "insufficient-cohort") ? 1 : 0;
 }
 
 async function main() {
   const argv = process.argv.slice(2);
+  const args = parseDbDurationArgs(argv);
   const outPath = readOption(argv, "--out") ?? "artifacts/release-health/db-duration-drift.json";
   const result = await runDbDurationDrift({
     repository: readOption(argv, "--repository") ?? process.env.GITHUB_REPOSITORY,
@@ -950,12 +951,12 @@ async function main() {
     baselinePath: path.join(repoRoot, DB_DURATION_BASELINE_PATH),
     outPath,
     evidenceDir: `${outPath}.evidence`,
-    ...parseDbDurationArgs(argv),
+    ...args,
   });
   console.log(
     `DB duration drift: ${result.state}; eligible=${result.eligibleCount ?? "unknown"}; cohortReady=${result.cohortReady}; artifact=${outPath}`,
   );
-  process.exitCode = dbDurationExitCode(result.state);
+  process.exitCode = dbDurationExitCode(result.state, args);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

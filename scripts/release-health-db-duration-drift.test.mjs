@@ -1142,6 +1142,10 @@ describe("DB duration command", () => {
   ])("maps CLI state %s to exit %s", (state, code) => {
     expect(dbDurationExitCode(state)).toBe(code);
   });
+
+  it("keeps recompute insufficiency failing closed", () => {
+    expect(dbDurationExitCode("insufficient-cohort", { recompute: true })).toBe(1);
+  });
 });
 
 describe("DB duration recompute", () => {
