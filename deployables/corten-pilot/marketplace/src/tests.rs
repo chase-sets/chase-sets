@@ -16561,8 +16561,8 @@ fn repricing(stand: &Stand, session: &str, method: &Method, uri: &Uri, headers: 
                     "listingId": id, "evaluationId": format!("ev_{id}"), "policyId": "pol_1",
                     "productKey": { "catalogItemId": "ci_1", "productId": "p_1" }, "evaluatedAt": "2026-10-29T08:00:00.000Z",
                     "trace": { "listingId": id, "ruleIndex": 1, "outcome": outcome, "skipReason": skip,
-                               "anchor": { "source": "market-estimate", "stratum": "market-estimate" }, "exhaustedAnchors": [],
-                               "flags": [], "clamps": { "floor": true }, "targetPriceAmount": "9.80", "currentPriceAmount": "10.00" },
+                               "anchor": if id == "lst_4" { Value::Null } else { json!({ "source": "market-estimate", "stratum": "market-estimate" }) }, "exhaustedAnchors": [],
+                               "flags": [], "clamps": { "floor": true }, "marketSource": if id == "lst_2" { "seller-tcgplayer" } else { "chase-sets-baseline" }, "targetPriceAmount": "9.80", "currentPriceAmount": "10.00" },
                     "floorBindingSince": null, "frozenUntil": if frozen > 0 { json!("2026-10-30T08:00:00.000Z") } else { Value::Null },
                     "affectedListingCount": frozen,
                 })
@@ -17321,6 +17321,8 @@ async fn a_policys_page_reads_the_policy_then_its_halt_changes_and_activity() {
         assert!(words.contains(expected), "{expected}: {words}");
     }
     assert!(!words.contains("my own words"), "a pause's reason is the seller's own text and is not shown");
+    assert!(words.contains("Your TCGplayer market reads"), "seller source label: {words}");
+    assert!(words.contains("Chase Sets market baseline"), "baseline source label: {words}");
     assert!(html.contains("/account/desk/repricing/pol_1?after=lst_2"), "the next page");
     assert!(html.contains("/account/desk/repricing/pol_1?filter=floor-binding"), "a filter is an address");
     assert!(

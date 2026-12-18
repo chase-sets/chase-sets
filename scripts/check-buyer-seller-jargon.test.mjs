@@ -69,6 +69,52 @@ export const checkoutEnglishTranslations = {
       }),
     ).toEqual([]);
   });
+
+  it("flags unsupported product promises in English copy", () => {
+    const rootDir = makeTempRoot({
+      "contracts/localization/locales/en/marketing.ts": `
+export const marketingEnglishTranslations = {
+  "marketing.promise": "We provide guaranteed savings and run your store hands-free.",
+} as const;
+`,
+    });
+
+    expect(
+      findBuyerSellerJargonViolations({
+        rootDir,
+        files: ["contracts/localization/locales/en/marketing.ts"],
+      }),
+    ).toEqual([
+      expect.stringContaining("guaranteed savings claim"),
+      expect.stringContaining("hands-free automation claim"),
+    ]);
+  });
+
+  it("requires the shared product-language evidence vocabulary", () => {
+    const rootDir = makeTempRoot({
+      "contracts/localization/locales/en/marketing.ts": `
+export const marketingEnglishTranslations = {
+  "marketing.promise": "Find products.",
+} as const;
+`,
+    });
+
+    expect(
+      findBuyerSellerJargonViolations({
+        rootDir,
+        files: ["contracts/localization/locales/en/marketing.ts"],
+        includeLanguageEvidence: true,
+      }),
+    ).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("missing identity vocabulary"),
+        expect.stringContaining("missing condition vocabulary"),
+        expect.stringContaining("missing estimate vocabulary"),
+        expect.stringContaining("missing availability vocabulary"),
+        expect.stringContaining("missing non-card merchandise vocabulary"),
+      ]),
+    );
+  });
 });
 
 function makeTempRoot(files) {
