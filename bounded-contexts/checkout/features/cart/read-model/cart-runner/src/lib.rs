@@ -3,7 +3,7 @@
 //! bootstrap, wake, readiness or inline apply. Each stored cart fact becomes
 //! the writes of the incumbent `buildCheckoutCartProjectionHandlers` with the
 //! values node-postgres would bind. See the README for what it does not cover.
-use chase_sets_projection_runner::{Cascades, Fact, Replay};
+use chase_sets_projection_runner::{Cascades, Fact, Replay, js};
 use serde_json::Value;
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::time::Duration;
@@ -280,7 +280,7 @@ pub fn plan(row: &Fact) -> Result<Option<Plan>, Outcome> {
                 member("itemImageLoadingSrcSet")?,
                 // JSON.stringify(Array.isArray(selectedOptions) ? selectedOptions : []).
                 Some(match data.get("selectedOptions") {
-                    Some(list @ Value::Array(_)) => stringify(list),
+                    Some(list @ Value::Array(_)) => js::stringify(list),
                     _ => "[]".to_owned(),
                 }),
                 member("productSummary")?,
@@ -356,23 +356,8 @@ fn buyer(stream: &str) -> Result<Option<String>, Outcome> {
 /// no ECMAScript `\s` character.
 fn exact<'a>(value: Option<&'a Value>, prefix: &str) -> Option<&'a str> {
     let value = value?.as_str()?;
-    (value.len() > prefix.len() && value.starts_with(prefix) && !value.chars().any(js_space))
+    (value.len() > prefix.len() && value.starts_with(prefix) && !value.chars().any(js::is_whitespace))
         .then_some(value)
-}
-
-/// ECMAScript WhiteSpace and LineTerminator, the code points `\s` matches.
-fn js_space(c: char) -> bool {
-    matches!(
-        c,
-        '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'
-            ..='\u{200a}'
-                | '\u{2028}'
-                | '\u{2029}'
-                | '\u{202f}'
-                | '\u{205f}'
-                | '\u{3000}'
-                | '\u{feff}'
-    )
 }
 
 /// JavaScript truthiness of a parsed JSON value.
@@ -403,48 +388,4 @@ fn bind(value: Option<&Value>, name: &'static str) -> Result<Option<String>, Out
 /// JavaScript's `String(n)`.
 fn number(n: f64) -> String {
     ryu_js::Buffer::new().format(n).to_owned()
-}
-
-/// `JSON.stringify` of a value parsed from stored JSON. Numbers take
-/// JavaScript's form (`1.0` becomes `1`, integers past 2^53 round, and a
-/// non-finite number is `null`). Member order can differ from the
-/// incumbent's; the jsonb column does not keep it.
-pub fn stringify(value: &Value) -> String {
-    let mut out = String::new();
-    write(value, &mut out);
-    out
-}
-
-fn write(value: &Value, out: &mut String) {
-    match value {
-        Value::Null => out.push_str("null"),
-        Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-        Value::Number(n) => match n.as_f64().filter(|n| n.is_finite()) {
-            Some(n) => out.push_str(&number(n)),
-            None => out.push_str("null"),
-        },
-        Value::String(s) => out.push_str(&Value::String(s.clone()).to_string()),
-        Value::Array(items) => {
-            out.push('[');
-            for (i, item) in items.iter().enumerate() {
-                if i > 0 {
-                    out.push(',');
-                }
-                write(item, out);
-            }
-            out.push(']');
-        }
-        Value::Object(members) => {
-            out.push('{');
-            for (i, (key, item)) in members.iter().enumerate() {
-                if i > 0 {
-                    out.push(',');
-                }
-                out.push_str(&Value::String(key.clone()).to_string());
-                out.push(':');
-                write(item, out);
-            }
-            out.push('}');
-        }
-    }
 }

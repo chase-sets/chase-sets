@@ -424,18 +424,3 @@ fn a_non_object_payload_stalls_and_other_types_write_nothing() {
     );
 }
 
-#[test]
-fn stringify_takes_javascript_number_forms() {
-    assert_eq!(
-        stringify(&json!([
-            1.0,
-            0.1,
-            1e-7,
-            123456789012345678901234567890.0,
-            "\"",
-            null,
-            true
-        ])),
-        r#"[1,0.1,1e-7,1.2345678901234568e+29,"\"",null,true]"#
-    );
-}
