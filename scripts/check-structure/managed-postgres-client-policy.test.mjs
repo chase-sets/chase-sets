@@ -1127,7 +1127,9 @@ describe("managed Postgres Rust client recognition", () => {
     for (const target of [
       "Cargo.toml",
       "examples/affected_line_amount_runner_parity.rs",
+      "examples/affected_line_decode_census.rs",
       "src/lib.rs",
+      "src/plan.rs",
       "src/postgres.rs",
       "src/tests.rs",
     ]) {

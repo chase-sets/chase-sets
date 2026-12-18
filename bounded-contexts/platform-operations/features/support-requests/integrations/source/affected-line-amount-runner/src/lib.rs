@@ -14,6 +14,7 @@ pub const PAYMENTS_EVENT_TYPES: [&str; 1] = ["payments.payment-created"];
 pub const ORDERING_ORDER: u32 = 71;
 pub const PAYMENTS_ORDER: u32 = 72;
 
+pub mod plan;
 #[cfg(feature = "native-postgres")]
 pub mod postgres;
 #[cfg(test)]

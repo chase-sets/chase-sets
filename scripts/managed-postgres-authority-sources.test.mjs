@@ -152,6 +152,16 @@ const discoveryAlertNotificationDecodeCensusDelta = [
   secretName,
   purpose: "managed-postgres-boundary",
 }));
+// The read-only support affected-line decode census exports only the Ordering and Payments database URLs, behind its confirmation job.
+const supportAffectedLineDecodeCensusDelta = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"].map(
+  (secretName) => ({
+    file: ".github/workflows/support-affected-line-decode-census.yml",
+    jobId: "census",
+    stepAnchor: "uses:./.github/actions/export-managed-postgres-authority",
+    secretName,
+    purpose: "managed-postgres-boundary",
+  }),
+);
 // The read-only platform policy decode census exports only the ten policy-adopting context database URLs, behind its confirmation job.
 const platformPolicyDecodeCensusDelta = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"].map(
   (secretName) => ({
@@ -1535,6 +1545,7 @@ describe("managed Postgres authority source generator", () => {
         .concat(discoveryAlertPageDecodeCensusDelta)
         .concat(discoveryOfferStandingDecodeCensusDelta)
         .concat(discoveryAlertNotificationDecodeCensusDelta)
+        .concat(supportAffectedLineDecodeCensusDelta)
         .concat(platformPolicyDecodeCensusDelta)
         .map(applyPreviewNativeHostStepInsertions),
     };

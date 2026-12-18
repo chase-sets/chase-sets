@@ -77,3 +77,14 @@ cutover.
 - Census stored line-amount and payment facts for object or array values
   where the incumbent reads strings, and for lineItems or orderIds stored
   as a string; each one would stall the native group.
+
+The read-only [Support Affected Line Decode Census](../../../../../../../.github/workflows/support-affected-line-decode-census.yml)
+(`pnpm run ops support:affected-line-decode-census`) answers the second
+point: it plans each stored Ordering line-amount fact, then each Payments
+payment fact, with this runner's `plan` in each source's global order. It
+reports the field stalls, the reads both runners poison, and the line and
+order writes the target refuses on both runners (a null order, line or
+amount, or an amount that is not `numeric(12, 2)`), which quarantine the
+stream and defer its later facts. It does not follow a quarantined Ordering
+order into a later Payments fact for that order; both runners halt that fact
+alike. Only counts leave the run.

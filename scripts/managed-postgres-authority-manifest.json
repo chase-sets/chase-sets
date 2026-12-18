@@ -12509,6 +12509,27 @@
       "stepAnchor": "name:Publish representative snapshot set#4",
       "secretName": "SEED_PACKS_SPACES_SECRET_KEY",
       "purpose": "application-runtime"
+    },
+    {
+      "file": ".github/workflows/support-affected-line-decode-census.yml",
+      "jobId": "census",
+      "stepAnchor": "uses:./.github/actions/export-managed-postgres-authority",
+      "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
+      "purpose": "managed-postgres-boundary"
+    },
+    {
+      "file": ".github/workflows/support-affected-line-decode-census.yml",
+      "jobId": "census",
+      "stepAnchor": "uses:./.github/actions/export-managed-postgres-authority",
+      "secretName": "SPACES_ACCESS_ID",
+      "purpose": "managed-postgres-boundary"
+    },
+    {
+      "file": ".github/workflows/support-affected-line-decode-census.yml",
+      "jobId": "census",
+      "stepAnchor": "uses:./.github/actions/export-managed-postgres-authority",
+      "secretName": "SPACES_SECRET_KEY",
+      "purpose": "managed-postgres-boundary"
     }
   ]
 }
