@@ -28,6 +28,8 @@ const context = {
   tenantId: "tnt_identity" as never,
   audit: { performedByUserId: "usr_seller" as never, forAccountId: "acc_seller" as never },
 };
+const databaseUrl = process.env.TEST_DATABASE_URL;
+const describeDb = databaseUrl ? describe : describe.skip;
 
 function packageFixture(mode: "test" | "production" = "production") {
   const packageBase = createChannelPackage({
@@ -75,14 +77,12 @@ function packageFixture(mode: "test" | "production" = "production") {
 }
 
 /** Hosted PostgreSQL coverage. Never run this file on a workstation. */
-describe("channel package lifecycle (hosted DB)", () => {
+describeDb("channel package lifecycle (hosted DB)", () => {
   let pool: PgTransactionalPool;
 
   beforeAll(async () => {
-    const url = process.env.TEST_DATABASE_URL;
-    if (!url) throw new Error("TEST_DATABASE_URL required for channel package lifecycle tests.");
-    const urls = createMultiContextTestDatabaseUrls(url, ["fulfillment"], "channel_package_lifecycle");
-    await ensureMultiContextTestDatabases(url, urls);
+    const urls = createMultiContextTestDatabaseUrls(databaseUrl!, ["fulfillment"], "channel_package_lifecycle");
+    await ensureMultiContextTestDatabases(databaseUrl!, urls);
     pool = createMultiContextTestPools(urls).fulfillment;
   });
 
@@ -147,9 +147,19 @@ describe("channel package lifecycle (hosted DB)", () => {
       packageVersion: 1,
       mode: "all",
     });
-    await appendChannelPackageEvent(store, { packageId: packageValue.packageId, expectedVersion: "no_stream", context, event });
+    await appendChannelPackageEvent(store, {
+      packageId: packageValue.packageId,
+      expectedVersion: "no_stream",
+      context,
+      event,
+    });
     await expect(
-      appendChannelPackageEvent(store, { packageId: packageValue.packageId, expectedVersion: "no_stream", context, event }),
+      appendChannelPackageEvent(store, {
+        packageId: packageValue.packageId,
+        expectedVersion: "no_stream",
+        context,
+        event,
+      }),
     ).rejects.toThrow();
   });
 
@@ -162,4 +172,3 @@ describe("channel package lifecycle (hosted DB)", () => {
     expect(await store.readAll()).toEqual([]);
   });
 });
-

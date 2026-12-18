@@ -58,7 +58,7 @@
       "order": 50
     },
     {
-      "subscriptionName": "fulfillment.fulfillment-channel-record-projection",
+      "subscriptionName": "fulfillment.channel-record-projection",
       "handlerKind": "projection",
       "projectionName": "fulfillment-channel-record-projection",
       "sourceContextName": "fulfillment",
@@ -67,7 +67,10 @@
       "checkpointKey": "fulfillment-channel-record-projection:fulfillment:v1",
       "handlers": {
         "fulfillment.channel-fulfillment-record.created": "<function>",
-        "fulfillment.channel-fulfillment-record.quarantined": "<function>"
+        "fulfillment.channel-fulfillment-record.quarantined": "<function>",
+        "fulfillment.channel-package.packed": "<function>",
+        "fulfillment.channel-package.dispatched": "<function>",
+        "fulfillment.channel-package.write-back-recorded": "<function>"
       },
       "inlineApply": false,
       "errorPolicy": "strict-per-stream",
@@ -77,10 +80,14 @@
       "projectionStatementTimeoutMs": "<undefined>",
       "eventTypes": [
         "fulfillment.channel-fulfillment-record.created",
-        "fulfillment.channel-fulfillment-record.quarantined"
+        "fulfillment.channel-fulfillment-record.quarantined",
+        "fulfillment.channel-package.packed",
+        "fulfillment.channel-package.dispatched",
+        "fulfillment.channel-package.write-back-recorded",
+        "fulfillment.channel-fulfillment-record.dispatched"
       ],
-      "streamPrefixes": ["fulfillment."],
-      "order": 3
+      "streamPrefixes": "<undefined>",
+      "order": 60
     },
     {
       "subscriptionName": "fulfillment.order-group-admission-subscription",
@@ -496,6 +503,37 @@
       "projectionTransactionBudgetEscalationMs": "<undefined>",
       "projectionCascadeChunkSize": "<undefined>",
       "order": 40
+    },
+    {
+      "subscriptionName": "fulfillment.channel-record-projection",
+      "handlerKind": "projection",
+      "sourceContextName": "fulfillment",
+      "projectionName": "fulfillment-channel-record-projection",
+      "subscriptionVersion": 1,
+      "handlers": {
+        "fulfillment.channel-fulfillment-record.created": "<function>",
+        "fulfillment.channel-fulfillment-record.quarantined": "<function>",
+        "fulfillment.channel-package.packed": "<function>",
+        "fulfillment.channel-package.dispatched": "<function>",
+        "fulfillment.channel-package.write-back-recorded": "<function>"
+      },
+      "eventTypes": [
+        "fulfillment.channel-fulfillment-record.created",
+        "fulfillment.channel-fulfillment-record.quarantined",
+        "fulfillment.channel-package.packed",
+        "fulfillment.channel-package.dispatched",
+        "fulfillment.channel-package.write-back-recorded",
+        "fulfillment.channel-fulfillment-record.dispatched"
+      ],
+      "streamPrefixes": "<undefined>",
+      "errorPolicy": "<undefined>",
+      "batchSize": "<undefined>",
+      "checkpointBatchSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "projectionTransactionBudgetEscalationMs": "<undefined>",
+      "projectionCascadeChunkSize": "<undefined>",
+      "order": 60
     }
   ]
 }

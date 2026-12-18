@@ -12,6 +12,10 @@ It is neither a Shipment nor a buyer Order. It grants no payment, inventory, set
 
 A **Channel Pick List** groups the exact products needed for a selection of ready Channel Fulfillment Records. The Storage Location's ship-from code orders locations and its seller-assigned name labels the shelf or bin. The stable Storage Location ID, never a label or an address, determines access and grouping. An allocation identifies a package within one record, not by package ID alone. A refused sale quantity is already short, even before the picker reports missing units.
 
+## Channel Package
+
+A **Channel Package** is the seller's physical package for one or more Channel Fulfillment Records sharing a destination. Packing, the packing slip, the bought label and dispatch belong to the package, while each member record retains its own external reference and shipment write-back history.
+
 ## Shipment
 
 A **Shipment** is the physical delivery workflow that fulfills an order.

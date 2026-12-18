@@ -85,9 +85,8 @@ export function packageDispatchedEvent(
         .find((member) => member.recordId === intent.recordId)
         ?.lines?.map((line) => ({ lineId: line.lineId, packedQuantity: line.packedQuantity })) ?? [],
   }));
-  // These durable pending intents are the handoff for issue #7800 (Queue tracking and
-  // shipped-message write-back as claimed connector operations); issue #7801 owns the extension
-  // execution. This context never contacts a provider.
+  // These durable pending intents are the handoff for the tracking and shipped-message
+  // write-back queue and its connector-extension executor. This context never contacts a provider.
   const untracked = pkg.members
     .filter((member) => !member.trackingEligible)
     .map((member) => ({

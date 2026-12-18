@@ -1,10 +1,12 @@
 import { Hono } from "hono";
+import type { ResolvedActor } from "@chase-sets/auth-context";
+import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { FulfillmentApiEnv } from "../../../api";
 
 type Service = Readonly<{
   pack: (
-    actor: any,
-    context: any,
+    actor: ResolvedActor,
+    context: EventStoreContext,
     input: Readonly<{
       packageId: string;
       attempt: string;
@@ -14,8 +16,8 @@ type Service = Readonly<{
     }>,
   ) => Promise<unknown>;
   dispatch: (
-    actor: any,
-    context: any,
+    actor: ResolvedActor,
+    context: EventStoreContext,
     input: Readonly<{ packageId: string; attempt: string; expectedVersion: number; idempotencyKey: string }>,
   ) => Promise<unknown>;
 }>;
