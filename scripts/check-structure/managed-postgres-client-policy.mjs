@@ -432,6 +432,8 @@ const alertPageWriter = {
   statements: {},
   consumers: {
     "examples/alert_page_runner_parity.rs": "511fdd2b843b5dee089962b4232d7877d4d1cfdc9bf24fc88f888965372c79c9",
+    // The read-only decode census plans facts and opens no session.
+    "examples/alert_page_decode_census.rs": "fc1efd182edfcdd0066b1be58d24892588db072d68e4f3f112a280609c7126c1",
     "src/lib.rs": "866ebec169280c4ff7bd0ba68bbc6922493028c8dfab814d564ba53495665a70",
     "src/plan.rs": "014645f057e667980e934f559b0faa0323f4487aeea1b45932f4dd122af747c0",
     "src/postgres.rs": "8cd21c8c2bc0f7d07e02f0e7cd812d4da3cce03fc99e73ff9715789498222511",

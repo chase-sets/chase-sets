@@ -1,0 +1,175 @@
+name: Discovery Alert Page Decode Census
+
+# Read-only census for the Discovery product-alert page cutover. It classifies
+# the stored Discovery product-alert events the page projection consumes by the
+# native planner its Rust runner uses. The event store is read in one
+# repeatable-read, read-only transaction through the Discovery context URL; it
+# never writes and never calls a provider. The artifact carries counts by event
+# type and class only; payload values and stream, event and alert ids never
+# leave the run.
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Deployed environment whose Discovery event store is read.
+        required: true
+        default: staging
+        type: choice
+        options:
+          - staging
+          - production
+      confirm:
+        description: Type "read Discovery events for the alert-page census" to confirm read-only inspection.
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: discovery-alert-page-decode-census-${{ inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  refuse-unconfirmed:
+    name: Refuse An Unconfirmed Census
+    runs-on: ubuntu-latest
+    if: inputs.confirm != 'read Discovery events for the alert-page census'
+    steps:
+      - name: Refuse an unconfirmed census
+        run: |
+          echo "Confirmation text did not match exactly; expected \"read Discovery events for the alert-page census\"." >&2
+          exit 1
+
+  census:
+    name: Census Discovery Events For The Native Alert Page Planner
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # A mistyped dispatch never reaches the environment or its secrets.
+    needs: refuse-unconfirmed
+    if: always() && needs.refuse-unconfirmed.result == 'skipped' && inputs.confirm == 'read Discovery events for the alert-page census'
+    environment: ${{ inputs.environment }}
+    permissions:
+      contents: read
+    env:
+      TARGET_ENVIRONMENT: ${{ inputs.environment }}
+      CENSUS_DIR: artifacts/discovery-alert-page-census
+      TF_IN_AUTOMATION: "true"
+      TF_INPUT: "false"
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-pnpm-workspace
+        with:
+          install: true
+
+      # Built and tested before any database authority exists in the job.
+      - name: Build and test the census decoder
+        run: |
+          set -euo pipefail
+          crate=bounded-contexts/discovery/features/product-alerts/read-model/alert-page-runner
+          example=alert_page_decode_census
+          target="$RUNNER_TEMP/alert-page-decode-census"
+          cargo test --locked --manifest-path "$crate/Cargo.toml" --target-dir "$target" --example "$example"
+          cargo build --locked --release --manifest-path "$crate/Cargo.toml" --target-dir "$target" --example "$example"
+          decoder="$target/release/examples/$example"
+          [[ -x "$decoder" ]] || {
+            echo "The census decoder was not built." >&2
+            exit 1
+          }
+          echo "CENSUS_DECODER=$decoder" >> "$GITHUB_ENV"
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_wrapper: false
+        env:
+          NODE_OPTIONS: --no-deprecation
+
+      - name: Export discovery database URL and TLS trust
+        uses: ./.github/actions/export-managed-postgres-authority
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
+          DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+        with:
+          environment: ${{ env.TARGET_ENVIRONMENT }}
+          contexts: discovery
+          connection-mode: direct
+
+      - name: Require discovery database authority
+        run: |
+          set -euo pipefail
+          if [ -z "${DATABASE_URL_DISCOVERY:-}" ]; then
+            echo "discovery-database-url-missing: the Discovery context URL was not exported." >&2
+            exit 1
+          fi
+          if [ -z "${PGSSLROOTCERT:-}" ] || [ ! -s "$PGSSLROOTCERT" ]; then
+            echo "managed-postgres-ca-missing: the managed Postgres CA was not exported." >&2
+            exit 1
+          fi
+
+      - name: Run the census
+        id: census
+        run: |
+          set -euo pipefail
+          mkdir -p "$CENSUS_DIR"
+          set +e
+          pnpm run ops discovery:alert-page-decode-census -- \
+            --environment "$TARGET_ENVIRONMENT" \
+            --decoder "$CENSUS_DECODER" \
+            --out "$CENSUS_DIR/discovery-alert-page-decode-census.json"
+          status=$?
+          set -e
+          if [ "$status" -eq 0 ]; then
+            echo "result=clean" >> "$GITHUB_OUTPUT"
+          elif [ "$status" -eq 2 ]; then
+            echo "result=refusals" >> "$GITHUB_OUTPUT"
+          else
+            echo "result=failure" >> "$GITHUB_OUTPUT"
+            exit "$status"
+          fi
+
+      - name: Remove managed Postgres CA
+        if: ${{ always() }}
+        run: |
+          set -euo pipefail
+          if [ -n "${PGSSLROOTCERT:-}" ]; then
+            rm -f -- "$PGSSLROOTCERT"
+          fi
+
+      - name: Summarize the census
+        if: ${{ always() && steps.census.outcome != 'skipped' }}
+        run: |
+          set -euo pipefail
+          record="$CENSUS_DIR/discovery-alert-page-decode-census.json"
+          if [ ! -f "$record" ]; then
+            echo "No Discovery alert-page decode census was written." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          node - "$record" >> "$GITHUB_STEP_SUMMARY" <<'NODE'
+          const fs = require("node:fs");
+          const record = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+          console.log("## Discovery Alert Page Decode Census");
+          console.log("");
+          console.log(`- Environment: ${record.environment}`);
+          console.log(`- Result: ${record.result}`);
+          const s = record.summary;
+          console.log(`- Events: ${s.events} (accepted ${s.accepted}, native stalls ${s.stalls}, refused ${s.refused}, deferred behind a refusal ${s.deferred})`);
+          console.log(`- Refused streams: ${s.refusedStreams}`);
+          console.log(`- Whole-pass stalls: native unreadable payloads ${s.nativeStalls}; incumbent non-object payloads ${s.incumbentStalls} and metadata ${s.metadataNotObject}`);
+          const refusals = record.databaseRefusals ?? {};
+          console.log(`- Created facts the page table refuses on both runners: ${s.databaseRefusals} (missing required ${refusals.missingRequired ?? 0}, market side ${refusals.marketSide ?? 0}, threshold amount ${refusals.thresholdAmount ?? 0})`);
+          for (const entry of record.classes.filter((c) => c.outcome !== "accepted")) {
+            console.log(`- ${entry.eventType} ${entry.outcome}: ${entry.events} events in ${entry.streams} streams`);
+          }
+          NODE
+
+      - name: Upload the census
+        if: ${{ always() && steps.census.outcome != 'skipped' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: discovery-alert-page-decode-census-${{ inputs.environment }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/discovery-alert-page-census/discovery-alert-page-decode-census.json
+          if-no-files-found: error
+          retention-days: 90

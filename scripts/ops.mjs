@@ -68,6 +68,11 @@ export const SUBCOMMANDS = {
     description:
       "Validate a new assisted credential value, write it to one value group, and dispatch its proof workflows.",
   },
+  "discovery:alert-page-decode-census": {
+    script: "discovery-alert-page-decode-census.mjs",
+    description:
+      "Read-only census of stored Discovery product-alert events the native alert-page runner would stall or quarantine.",
+  },
   "discovery:category-decode-census": {
     script: "discovery-category-decode-census.mjs",
     description:
