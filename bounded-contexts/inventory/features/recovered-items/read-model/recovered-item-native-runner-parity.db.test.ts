@@ -711,8 +711,30 @@ it.skipIf(!config)(
         expect(await quarantineDetail(native)).toEqual(await quarantineDetail(inc));
         console.info("e: truncate and replay with blocked streams stalls the rebuild on both");
       });
-      console.info("receipts " + JSON.stringify(receipts));
-      expect(receipts).toEqual([]);
+      expect(receipts).toEqual([
+        "empty=applied 0 0",
+        "a=applied 22 20",
+        "b-incumbent=1",
+        "b-native=applied 24 1",
+        "f-steps=reset,completed",
+        "f-incumbent=completed",
+        'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+        "f-current=current",
+        "f-after=applied 24 0",
+        "g-steps=reset,completed",
+        "g-after=applied 24 0",
+        "h-rebuild=recovery stalled",
+        "d=applied 31 7",
+        'd-blocked=[["inventory.recovered-item-ri_c",0],["inventory.recovered-item-ri_d",1],["inventory.recovered-item-ri_e",0],["inventory.recovered-item-ri_g",0],["inventory.recovered-item-ri_h",0]]',
+        "d-retry=still blocked",
+        "d-retry-none=already resolved",
+        expect.stringMatching(/^d-retry-incumbent=\{.*"state":"still-blocked","inspectedEvents":1,"appliedEvents":0,/u),
+        "c-native=page refused",
+        "c-incumbent=2",
+        "c-resume=applied 33 0",
+        "e-steps=reset,recovery database error",
+        "e-incumbent=Projection group 'inventory.inventory-recovered-item-projection' cannot complete rebuild with blocked streams.",
+      ]);
     } finally {
       await closeMultiContextTestPools(pools);
     }
