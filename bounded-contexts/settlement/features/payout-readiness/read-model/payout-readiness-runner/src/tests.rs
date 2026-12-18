@@ -126,10 +126,7 @@ fn the_context_declares_the_reset_and_tables() {
 #[test]
 fn the_statement_is_the_incumbent_text() {
     let incumbent = include_str!("../../projection.ts");
-    assert_eq!(
-        incumbent.matches(&format!("`{RECORDED_SQL}`")).count(),
-        1
-    );
+    assert_eq!(incumbent.matches(&format!("`{RECORDED_SQL}`")).count(), 1);
     assert_eq!(incumbent.matches(".query(").count(), 1);
     let mut binds = vec![
         "data.accountId,".to_owned(),
@@ -150,13 +147,14 @@ fn the_statement_is_the_incumbent_text() {
     );
     binds.push("data.payoutDestinationFingerprint,".into());
     binds.push("data.payoutDestinationChangedAt,".into());
-    binds.extend(POSTURE.iter().map(|name| format!(r#"data.{name} ?? "unknown","#)));
+    binds.extend(
+        POSTURE
+            .iter()
+            .map(|name| format!(r#"data.{name} ?? "unknown","#)),
+    );
     binds.push("data.recordedAt,".into());
     binds.push("event.streamVersion,".into());
-    let block = format!(
-        "[\n          {}\n        ],",
-        binds.join("\n          ")
-    );
+    let block = format!("[\n          {}\n        ],", binds.join("\n          "));
     assert_eq!(incumbent.matches(&block).count(), 1, "{block}");
 }
 
