@@ -134,7 +134,18 @@ describeDb("channel package lifecycle (hosted DB)", () => {
     expect(row.rows).toHaveLength(1);
     expect(row.rows[0]).toMatchObject({ package_version: 2, packing: "packed" });
     expect(row.rows[0]!.members).toEqual(expect.arrayContaining([expect.objectContaining({ recordId: "cfr_db_1" })]));
-    expect(JSON.stringify(row.rows[0]!.members).match(/attempt_db_1/g)).toHaveLength(1);
+    const members = row.rows[0]!.members as readonly {
+      recordId: string;
+      packedQuantityByLine: Record<string, number>;
+      writeBacks: readonly { kind: string; labelReference: string; attemptKey: string; state: string }[];
+    }[];
+    expect(members.map((member) => member.recordId)).toEqual(["cfr_db_1", "cfr_db_2"]);
+    expect(members[0]!.packedQuantityByLine).toEqual({ line_1: 1 });
+    expect(members[1]!.packedQuantityByLine).toEqual({ line_2: 1 });
+    expect(members.map((member) => member.writeBacks)).toEqual([
+      [{ kind: "tracking", labelReference: "lbl_db_1", attemptKey: "attempt_db_1:cfr_db_1", state: "pending" }],
+      [{ kind: "tracking", labelReference: "lbl_db_1", attemptKey: "attempt_db_1:cfr_db_2", state: "pending" }],
+    ]);
     expect(channelPackageStream(packageValue.packageId)).toBe("fulfillment.channel-package-pkg_db_1");
   });
 

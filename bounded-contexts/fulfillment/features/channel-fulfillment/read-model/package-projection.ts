@@ -187,8 +187,19 @@ export function buildChannelPackageProjectionHandlers(db: PgQueryable) {
     "fulfillment.channel-package.dispatched": async ({ data }: { data: ChannelPackageDispatchedPayload }) => {
       await db.query(
         `UPDATE fulfillment_channel_package_pages
-         SET package_version=$2,label_reference=$3,dispatched_at=$4,tracking_identifier=$5,
-             members=$6::jsonb,updated_at=$4
+         SET package_version=$2,label_reference=$3,dispatched_at=$4,tracking_identifier=$5,updated_at=$4,
+             members=(SELECT COALESCE(jsonb_agg(
+               CASE WHEN dispatch.value IS NULL THEN stored.value
+               ELSE jsonb_set(stored.value,'{writeBacks}',
+                 COALESCE(stored.value->'writeBacks','[]'::jsonb) || jsonb_build_array(jsonb_build_object(
+                   'kind',dispatch.value->>'kind','labelReference',$3::text,
+                   'attemptKey',dispatch.value->>'attemptKey','state','pending')))
+               END ORDER BY stored.position),'[]'::jsonb)
+               FROM jsonb_array_elements(members) WITH ORDINALITY AS stored(value, position)
+               LEFT JOIN LATERAL (
+                 SELECT candidate AS value FROM jsonb_array_elements($6::jsonb) candidate
+                  WHERE candidate->>'recordId'=stored.value->>'recordId' LIMIT 1
+               ) dispatch ON true)
          WHERE package_id=$1 AND package_version=$2-1`,
         [
           data.packageId,
