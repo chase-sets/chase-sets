@@ -2091,6 +2091,59 @@ describe("managed Postgres Rust client recognition", () => {
     },
   );
 
+  const checkoutSellListWriterDir = "bounded-contexts/checkout/features/sell-list/read-model/sell-list-runner";
+  function checkoutSellListWriterFiles() {
+    const files = writerFiles();
+    for (const target of [
+      "Cargo.toml",
+      "examples/sell_list_runner_parity.rs",
+      "src/lib.rs",
+      "src/postgres.rs",
+      "src/tests.rs",
+    ]) {
+      const path = posix.join(checkoutSellListWriterDir, target);
+      files[path] = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
+    }
+    return files;
+  }
+  it("binds the complete Checkout sell list writer but not a sibling consumer of its session", () => {
+    const files = checkoutSellListWriterFiles();
+    const report = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(report)).toEqual([]);
+    expect(member(report, checkoutSellListWriterDir + "/Cargo.toml")?.class).toBe("rust-bound-writer-manifest");
+    for (const path of ["src/postgres.rs", "examples/sell_list_runner_parity.rs"])
+      expect(member(report, checkoutSellListWriterDir + "/" + path)?.class).toBe("rust-validated-seam-writer");
+    const sibling = checkoutSellListWriterDir + "/examples/unbound.rs";
+    const bad = scanNativeFixture({
+      ...files,
+      [sibling]: "use chase_sets_checkout_sell_list_runner::postgres::run_group_fenced;",
+    });
+    expectUnrecognizedRust(bad, sibling);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+  });
+  it.each([
+    [
+      "src/lib.rs",
+      "WHERE checkout_sell_offer_pages.last_stream_version < EXCLUDED.last_stream_version",
+      "WHERE checkout_sell_offer_pages.last_stream_version <= EXCLUDED.last_stream_version",
+    ],
+    ["src/lib.rs", "Some(Value::Object(_)) => return Err(Stop::ObjectBind(name)),", "Some(Value::Object(_)) => None,"],
+    [
+      "src/postgres.rs",
+      "Err(Stop::Poison(_)) => return Err(Error::Handler),",
+      "Err(Stop::Poison(_)) => return Ok(()),",
+    ],
+  ])("refuses the unchanged Checkout sell list writer manifest after changing %s: %s", (target, before, after) => {
+    const files = checkoutSellListWriterFiles();
+    const path = posix.join(checkoutSellListWriterDir, target);
+    expect(files[path]).toContain(before);
+    files[path] = files[path].replace(before, after);
+    const bad = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+    for (const path of ["Cargo.toml", "src/postgres.rs", "examples/sell_list_runner_parity.rs"])
+      expectUnrecognizedRust(bad, checkoutSellListWriterDir + "/" + path);
+  });
+
   const itemPageDir = "bounded-contexts/discovery/features/item-detail/read-model/item-page-backend";
   const itemPageManifest = `${itemPageDir}/Cargo.toml`;
   const itemPageSource = `${itemPageDir}/src/postgres.rs`;
