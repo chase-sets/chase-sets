@@ -177,7 +177,11 @@ fn the_statements_are_the_incumbent_text() {
         assert_eq!(body.matches("db.query").count(), 1, "{kind}");
         assert_eq!(body.matches(&format!("`{sql}`")).count(), 1, "{kind}");
         assert_eq!(body.matches(values).count(), 1, "{kind}");
-        assert_eq!(body.matches("const data = event.data as").count(), 1, "{kind}");
+        assert_eq!(
+            body.matches("const data = event.data as").count(),
+            1,
+            "{kind}"
+        );
     }
 }
 
