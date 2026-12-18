@@ -549,9 +549,9 @@ const turnaroundWriter = {
   statements: {},
   consumers: {
     "examples/turnaround_runner_parity.rs": "c37f5164652fbac6069275cb9bbd2cf91bff44dfcf83cab386343a818aad5359",
-    "src/lib.rs": "f196ff66ca236be708e96fc6d3431c22b737450a482c6f955810b8580a588bd2",
+    "src/lib.rs": "94892db6e10fc07b0cce9670693faccc47bd523e32c5a727b2a603adbcb8ffcf",
     "src/postgres.rs": "526e5915cb037c5060ed165dbceb760b38ccf6aa2d95434c2b829f5fcdc4beb7",
-    "src/tests.rs": "0aa8d8a03613188d4579ebc41f1675b1439d784cf4ebf69ec6a53942508495e0",
+    "src/tests.rs": "c8c0295fa95313a20739fcf72884f52ca944de91981daccdd78289899886b774",
   },
 };
 // Binds the Discovery market group's six subscriptions to the shared group

@@ -369,7 +369,10 @@ fn a_creation_writes_the_item_then_its_receipt_with_the_acquisition_time() {
 #[test]
 fn a_creation_throws_on_its_receipt_before_refusing_an_item_bind() {
     assert_eq!(
-        plan(ITEM_CREATED, json!({"itemId": ["i"], "accountId": "a", "receipt": null})),
+        plan(
+            ITEM_CREATED,
+            json!({"itemId": ["i"], "accountId": "a", "receipt": null})
+        ),
         Err(Refusal::Throws("receipt"))
     );
     assert_eq!(
@@ -377,7 +380,10 @@ fn a_creation_throws_on_its_receipt_before_refusing_an_item_bind() {
         Err(Refusal::ObjectBind("accountId"))
     );
     assert_eq!(
-        plan(ITEM_CREATED, json!({"itemId": ["i"], "receipt": {"quantity": "2"}})),
+        plan(
+            ITEM_CREATED,
+            json!({"itemId": ["i"], "receipt": {"quantity": "2"}})
+        ),
         Err(Refusal::ArrayBind("itemId"))
     );
 }
