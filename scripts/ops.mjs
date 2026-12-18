@@ -78,6 +78,11 @@ export const SUBCOMMANDS = {
     description:
       "Read-only census of stored Catalog events by whether the native Discovery category decoder accepts them.",
   },
+  "discovery:feed-row-decode-census": {
+    script: "discovery-feed-row-decode-census.mjs",
+    description:
+      "Read-only census of stored Catalog events and Discovery listing facts rows the native Google Shopping feed-row runner would refuse.",
+  },
   "discovery:item-detail-decode-census": {
     script: "discovery-item-detail-decode-census.mjs",
     description:

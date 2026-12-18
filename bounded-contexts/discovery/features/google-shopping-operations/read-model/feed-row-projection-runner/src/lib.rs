@@ -6,8 +6,8 @@ pub const PROJECTION: &str = "discovery-google-shopping-feed-row-projection";
 pub const KEY: &str = "discovery-google-shopping-feed-row-projection:catalog:v2";
 pub const LEASE: &str = "projection-group:discovery.discovery-google-shopping-feed-row-projection";
 
-#[cfg(any(feature = "native-postgres", test))]
-mod envelope;
+/// The runner's transport envelope, also planned by the read-only decode census.
+pub mod envelope;
 #[cfg(feature = "native-postgres")]
 pub mod postgres;
 #[cfg(test)]
