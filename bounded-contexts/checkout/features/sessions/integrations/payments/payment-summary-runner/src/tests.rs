@@ -11,7 +11,10 @@ fn values(kind: &str, data: Value) -> Option<Vec<Option<String>>> {
 fn the_replay_names_the_incumbent_group() {
     assert!(REPLAY.valid());
     assert_eq!(REPLAY.checkpoint, format!("{PROJECTION}:payments:v1"));
-    assert_eq!(REPLAY.lease, format!("projection-group:checkout.{PROJECTION}"));
+    assert_eq!(
+        REPLAY.lease,
+        format!("projection-group:checkout.{PROJECTION}")
+    );
 }
 
 /// The replay is the incumbent subscription as Checkout's worker graph
@@ -68,7 +71,8 @@ fn the_replay_matches_the_worker_graph_contract() {
 /// table, with no revision of its own.
 #[test]
 fn the_context_declares_the_subscription_reset_and_table() {
-    let context: Value = serde_json::from_str(include_str!("../../../../../../context.json")).unwrap();
+    let context: Value =
+        serde_json::from_str(include_str!("../../../../../../context.json")).unwrap();
     let subscriptions: Vec<&Value> = context["eventSubscriptions"]
         .as_array()
         .unwrap()
@@ -77,7 +81,10 @@ fn the_context_declares_the_subscription_reset_and_table() {
         .collect();
     assert_eq!(subscriptions.len(), 1);
     assert_eq!(subscriptions[0]["sourceContextName"], json!(REPLAY.source));
-    assert_eq!(subscriptions[0]["subscriptionVersion"], json!(REPLAY.version));
+    assert_eq!(
+        subscriptions[0]["subscriptionVersion"],
+        json!(REPLAY.version)
+    );
     assert_eq!(subscriptions[0]["eventTypes"], json!(EVENT_TYPES));
     assert_eq!(subscriptions[0]["filterToEventTypes"], json!(true));
     let groups: Vec<&Value> = context["projectionGroups"]
@@ -157,9 +164,18 @@ fn a_created_fact_binds_every_member_and_the_stream_version() {
 fn order_ids_are_json_text_and_members_bind_as_node_postgres_prepares_them() {
     let created = |data: Value| values(CREATED, data).unwrap();
     assert_eq!(created(json!({}))[2], None);
-    assert_eq!(created(json!({"orderIds": null}))[2].as_deref(), Some("null"));
-    assert_eq!(created(json!({"orderIds": "x"}))[2].as_deref(), Some(r#""x""#));
-    assert_eq!(created(json!({"orderIds": 1e21}))[2].as_deref(), Some("1e+21"));
+    assert_eq!(
+        created(json!({"orderIds": null}))[2].as_deref(),
+        Some("null")
+    );
+    assert_eq!(
+        created(json!({"orderIds": "x"}))[2].as_deref(),
+        Some(r#""x""#)
+    );
+    assert_eq!(
+        created(json!({"orderIds": 1e21}))[2].as_deref(),
+        Some("1e+21")
+    );
     let v = created(json!({"paymentId": 7.0, "buyerAccountId": true, "amount": 0.1}));
     assert_eq!(v[0].as_deref(), Some("7"));
     assert_eq!(v[1].as_deref(), Some("true"));
@@ -199,10 +215,18 @@ fn a_status_fact_binds_its_status_and_first_present_time() {
     // Any of the five members serves any status, in `??` order: a null is
     // skipped, an empty string is chosen and then writes nothing.
     assert_eq!(
-        values(CAPTURED, json!({"disputedAt": "d", "failedAt": null, "refundedAt": "r"})).unwrap()[2].as_deref(),
+        values(
+            CAPTURED,
+            json!({"disputedAt": "d", "failedAt": null, "refundedAt": "r"})
+        )
+        .unwrap()[2]
+            .as_deref(),
         Some("r")
     );
-    assert_eq!(values(FAILED, json!({"capturedAt": "", "failedAt": AT})), None);
+    assert_eq!(
+        values(FAILED, json!({"capturedAt": "", "failedAt": AT})),
+        None
+    );
 }
 
 #[test]
@@ -236,7 +260,10 @@ fn a_falsy_time_writes_nothing_and_a_truthy_one_binds_as_given() {
 #[test]
 fn a_refund_needs_a_truthy_time_and_amount() {
     assert_eq!(
-        values(REFUNDED, json!({"paymentId": "pay_1", "refundedAt": AT, "refundedAmount": "5.00"})),
+        values(
+            REFUNDED,
+            json!({"paymentId": "pay_1", "refundedAt": AT, "refundedAmount": "5.00"})
+        ),
         Some(vec![
             Some("pay_1".into()),
             Some("5.00".into()),
@@ -244,16 +271,33 @@ fn a_refund_needs_a_truthy_time_and_amount() {
             Some("3".into()),
         ])
     );
-    assert_eq!(plan(REFUNDED, &json!({"refundedAt": AT}), 1).unwrap().unwrap().sql, REFUND);
-    assert_eq!(values(REFUNDED, json!({"refundedAt": AT, "refundedAmount": ""})), None);
-    assert_eq!(values(REFUNDED, json!({"refundedAt": AT, "refundedAmount": 0})), None);
+    assert_eq!(
+        plan(REFUNDED, &json!({"refundedAt": AT, "refundedAmount": "1"}), 1)
+            .unwrap()
+            .unwrap()
+            .sql,
+        REFUND
+    );
+    assert_eq!(values(REFUNDED, json!({"refundedAt": AT})), None);
+    assert_eq!(
+        values(REFUNDED, json!({"refundedAt": AT, "refundedAmount": ""})),
+        None
+    );
+    assert_eq!(
+        values(REFUNDED, json!({"refundedAt": AT, "refundedAmount": 0})),
+        None
+    );
     assert_eq!(values(REFUNDED, json!({"refundedAmount": "5"})), None);
     assert_eq!(
         values(REFUNDED, json!({"capturedAt": AT, "refundedAmount": 5})).unwrap()[1].as_deref(),
         Some("5")
     );
     assert_eq!(
-        plan(REFUNDED, &json!({"refundedAt": AT, "refundedAmount": {"v": 1}}), 1),
+        plan(
+            REFUNDED,
+            &json!({"refundedAt": AT, "refundedAmount": {"v": 1}}),
+            1
+        ),
         Err(Refusal::ObjectBind("refundedAmount"))
     );
 }
@@ -263,7 +307,10 @@ fn a_non_object_payload_stalls_and_other_types_write_nothing() {
     assert_eq!(plan(CAPTURED, &json!("text"), 1), Err(Refusal::Data));
     assert_eq!(plan(CREATED, &json!([]), 1), Err(Refusal::Data));
     assert_eq!(plan(REFUNDED, &Value::Null, 1), Err(Refusal::Data));
-    assert_eq!(plan("payments.payment-authorized", &json!("text"), 1), Ok(None));
+    assert_eq!(
+        plan("payments.payment-authorized", &json!("text"), 1),
+        Ok(None)
+    );
 }
 
 #[test]

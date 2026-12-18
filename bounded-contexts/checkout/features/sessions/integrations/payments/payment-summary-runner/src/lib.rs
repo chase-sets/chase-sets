@@ -183,10 +183,16 @@ pub fn plan(kind: &str, data: &Value, version: i64) -> Result<Option<Statement>,
 /// `timestampForStatus`: the first of these members that is neither
 /// undefined nor null (`??`), whatever its type.
 fn time(data: &Value) -> Option<&Value> {
-    ["capturedAt", "failedAt", "cancelledAt", "refundedAt", "disputedAt"]
-        .into_iter()
-        .filter_map(|name| data.get(name))
-        .find(|v| !v.is_null())
+    [
+        "capturedAt",
+        "failedAt",
+        "cancelledAt",
+        "refundedAt",
+        "disputedAt",
+    ]
+    .into_iter()
+    .filter_map(|name| data.get(name))
+    .find(|v| !v.is_null())
 }
 
 /// JavaScript truthiness of a present, non-null value.
