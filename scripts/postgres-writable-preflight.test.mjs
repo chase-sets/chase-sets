@@ -152,6 +152,20 @@ describe("PostgreSQL writability preflight", () => {
     ).rejects.toThrow(reason);
   });
 
+  it("maps a nested provider TLS code to its fixed reason", async () => {
+    class FakeClient {
+      async connect() {
+        throw Object.assign(new Error("provider transport failure"), {
+          cause: Object.assign(new Error("certificate mismatch"), { code: "ERR_TLS_CERT_ALTNAME_INVALID" }),
+        });
+      }
+      async end() {}
+    }
+    await expect(
+      assertPostgresWritable({ databaseUrl: "postgres://user:password@db.example/staging", ClientCtor: FakeClient }),
+    ).rejects.toThrow("database-tls-hostname");
+  });
+
   it("maps an unreadable runner CA to the fixed TLS reason", async () => {
     await expect(
       assertPostgresWritable({

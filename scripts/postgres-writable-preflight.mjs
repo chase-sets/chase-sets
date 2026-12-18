@@ -14,26 +14,29 @@ const PROBE_SQL = `
     has_schema_privilege(current_user, 'public', 'CREATE') AS schema_create
 `;
 
+function errorCodes(error) {
+  const codes = new Set();
+  for (let current = error; current && codes.size < 12; current = current.cause) {
+    if (typeof current.code === "string") codes.add(current.code);
+  }
+  return codes;
+}
+
 function failureReason(error) {
-  if (error?.code === "25006") return "read-only-transaction";
-  if (error?.code === "57P03") return "database-not-ready";
-  if (error?.code === "28P01" || error?.code === "28000") return "database-authentication";
-  if (
-    error?.code === "ENOTFOUND" ||
-    error?.code === "EAI_AGAIN" ||
-    error?.code === "ECONNREFUSED" ||
-    error?.code === "ECONNRESET" ||
-    error?.code === "ETIMEDOUT"
-  ) {
+  const codes = errorCodes(error);
+  if (codes.has("25006")) return "read-only-transaction";
+  if (codes.has("57P03")) return "database-not-ready";
+  if (codes.has("28P01") || codes.has("28000")) return "database-authentication";
+  if (["ENOTFOUND", "EAI_AGAIN", "ECONNREFUSED", "ECONNRESET", "ETIMEDOUT"].some((code) => codes.has(code))) {
     return "database-unreachable";
   }
-  if (error?.code === "ENOENT") {
+  if (codes.has("ENOENT")) {
     return "database-tls-ca-unavailable";
   }
-  if (error?.code === "ERR_TLS_CERT_ALTNAME_INVALID") {
+  if (codes.has("ERR_TLS_CERT_ALTNAME_INVALID")) {
     return "database-tls-hostname";
   }
-  if (error?.code === "SELF_SIGNED_CERT_IN_CHAIN" || error?.code === "UNABLE_TO_VERIFY_LEAF_SIGNATURE") {
+  if (codes.has("SELF_SIGNED_CERT_IN_CHAIN") || codes.has("UNABLE_TO_VERIFY_LEAF_SIGNATURE")) {
     return "database-tls-untrusted";
   }
   return "database-probe-failed";
