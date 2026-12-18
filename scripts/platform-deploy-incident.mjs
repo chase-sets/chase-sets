@@ -430,13 +430,13 @@ export function classifyDeploymentRootCause(input = {}) {
     /staging-database-writability/.test(phaseHint) ||
     (/^staging(?:-|$)/.test(phaseHint) && stagingDatabaseWritabilityPattern.test(allText))
   ) {
-    return rootCauseRecord(
-      "staging-database-writability",
-      input,
-      steps,
-      text,
-      providerOverridesForMatch(steps, text, stagingDatabaseWritabilityPattern),
-    );
+    const diagnosticReason = relevantTextLine(text, stagingDatabaseWritabilityPattern);
+    return rootCauseRecord("staging-database-writability", input, steps, text, {
+      ...providerOverridesForMatch(steps, text, stagingDatabaseWritabilityPattern),
+      providerReason:
+        diagnosticReason ||
+        (phaseHint === "staging-database-writability" ? "staging-postgres-writability-preflight-failed" : ""),
+    });
   }
   if (/terraform-provider-or-state/.test(phaseHint) || terraformPattern.test(allText)) {
     return rootCauseRecord(

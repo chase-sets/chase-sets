@@ -2392,6 +2392,7 @@ jobs:
       # KEDA opens the staging worker scaler's verify-full connection from its own operator pod,
       # so it gets a read-only copy of the reconciled CA certificate (and nothing else).
       - name: Reconcile staging KEDA managed Postgres CA
+        id: staging_postgres_writability
         if: env.SHOULD_DEPLOY != 'false'
         env:
           MANAGED_POSTGRES_CA_SHA256: ${{ steps.staging_managed_postgres_ca.outputs.managed-postgres-ca-sha256 }}
@@ -3326,7 +3327,7 @@ jobs:
           TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
           TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
           TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
-          DEPLOY_ROOT_CAUSE_PHASE: ${{ steps.agent_grant_revocation_activation.outcome == 'failure' && 'agent-grant-revocation-activation' || 'staging-deploy' }}
+          DEPLOY_ROOT_CAUSE_PHASE: ${{ steps.agent_grant_revocation_activation.outcome == 'failure' && 'agent-grant-revocation-activation' || steps.staging_postgres_writability.outcome == 'failure' && 'staging-database-writability' || 'staging-deploy' }}
         if: failure() && env.SHOULD_DEPLOY != 'false'
         id: staging_failure_classification
         run: |
