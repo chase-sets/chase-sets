@@ -2091,6 +2091,51 @@ describe("managed Postgres Rust client recognition", () => {
     },
   );
 
+  const checkoutSessionWriterDir = "bounded-contexts/checkout/features/sessions/read-model/session-runner";
+  function checkoutSessionWriterFiles() {
+    const files = writerFiles();
+    for (const target of [
+      "Cargo.toml",
+      "examples/session_runner_parity.rs",
+      "src/lib.rs",
+      "src/postgres.rs",
+      "src/tests.rs",
+    ]) {
+      const path = posix.join(checkoutSessionWriterDir, target);
+      files[path] = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
+    }
+    return files;
+  }
+  it("binds the complete Checkout session writer but not a sibling consumer of its session", () => {
+    const files = checkoutSessionWriterFiles();
+    const report = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(report)).toEqual([]);
+    expect(member(report, checkoutSessionWriterDir + "/Cargo.toml")?.class).toBe("rust-bound-writer-manifest");
+    for (const path of ["src/postgres.rs", "examples/session_runner_parity.rs"])
+      expect(member(report, checkoutSessionWriterDir + "/" + path)?.class).toBe("rust-validated-seam-writer");
+    const sibling = checkoutSessionWriterDir + "/examples/unbound.rs";
+    const bad = scanNativeFixture({
+      ...files,
+      [sibling]: "use chase_sets_checkout_session_runner::postgres::run_once;",
+    });
+    expectUnrecognizedRust(bad, sibling);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+  });
+  it.each([
+    ["src/lib.rs", "WHERE session_id = $1", "WHERE session_id <> $1"],
+    ["src/lib.rs", "Some(Value::Object(_)) => return Err(Stall::ObjectBind(name)),", "Some(Value::Object(_)) => None,"],
+    ["src/postgres.rs", "Some(Reset::TruncateOwnedTables)", "Some(Reset::ReplayOnly)"],
+  ])("refuses the unchanged Checkout session writer manifest after changing %s: %s", (target, before, after) => {
+    const files = checkoutSessionWriterFiles();
+    const path = posix.join(checkoutSessionWriterDir, target);
+    expect(files[path]).toContain(before);
+    files[path] = files[path].replace(before, after);
+    const bad = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+    for (const path of ["Cargo.toml", "src/postgres.rs", "examples/session_runner_parity.rs"])
+      expectUnrecognizedRust(bad, checkoutSessionWriterDir + "/" + path);
+  });
+
   const itemPageDir = "bounded-contexts/discovery/features/item-detail/read-model/item-page-backend";
   const itemPageManifest = `${itemPageDir}/Cargo.toml`;
   const itemPageSource = `${itemPageDir}/src/postgres.rs`;

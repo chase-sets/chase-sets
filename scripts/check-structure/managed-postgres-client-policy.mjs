@@ -745,6 +745,20 @@ const marketWriter = {
     "src/postgres/ordering.rs": "459410717dcdf280e413328c03df568b3a0fd475d7757c3f5025a934fdede133",
   },
 };
+
+// The Checkout session runner holds Checkout's session page writes and the
+// truncating reset, and reads the shared Fact.
+const checkoutSessionWriter = {
+  dir: "bounded-contexts/checkout/features/sessions/read-model/session-runner",
+  manifest: "9e4bc0d4a5882a7bbc7482dec6e4e4d75e799dce63f66c3ca51edcfc9eee60d6",
+  statements: {},
+  consumers: {
+    "examples/session_runner_parity.rs": "d89102c1e9c283cac63899ddbba7cfe31f0f8aef6f2f6dfe38f9f9c7b74e584d",
+    "src/lib.rs": "fee59747986f070eaf1e894ecf4457b959831cb57c22fb6f9816ea2adbc65568",
+    "src/postgres.rs": "94b168d71ca5dd70142abf17d55ddcf82ac611d1926b8f2ce2a42736eaa439cc",
+    "src/tests.rs": "aeb8f0120090a3e59bb8ccd0b0cd87ce27b6d41429d6f14e222a953d0f647ead",
+  },
+};
 // Every native crate that opens or wraps a PostgreSQL session, by its Cargo
 // name, one per line in lexical order so additions merge independently. Its
 // Rust path is the same name with underscores.
@@ -752,6 +766,7 @@ const postgresCrates = [
   "chase-sets-checkout-catalog-item-runner",
   "chase-sets-checkout-inventory-supply-runner",
   "chase-sets-checkout-seller-accounts-runner",
+  "chase-sets-checkout-session-runner",
   "chase-sets-discovery-category-runner",
   "chase-sets-discovery-feed-row-runner",
   "chase-sets-discovery-item-detail-runner",
@@ -943,6 +958,13 @@ function markRustBindings(files) {
       boundWriter(affectedLineWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir])
     )
       writers.push(affectedLineWriter);
+    if (
+      boundWriter(checkoutSessionWriter, [
+        /^chase-sets-projection-runner = \{ path = "([^"]+)"/mu,
+        projectionRunner.dir,
+      ])
+    )
+      writers.push(checkoutSessionWriter);
     // The host runs every writer, so it binds only when each resolves exactly to its bound writer.
     if (
       searchBound &&
