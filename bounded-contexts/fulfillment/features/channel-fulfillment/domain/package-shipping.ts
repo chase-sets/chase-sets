@@ -35,6 +35,7 @@ export type PackageLabel = Readonly<{
   labelReference: string;
   labelDocumentUrl: string | null;
   trackingIdentifier: string | null;
+  carrierName?: string | null;
   labelOrder: number;
 }>;
 
@@ -47,6 +48,7 @@ export type PackageWriteBackHistory = Readonly<{
   attemptKey: string;
   state: PackageWriteBackState;
   at: string;
+  reason?: string;
 }>;
 
 export type ChannelPackage = Readonly<{
@@ -77,6 +79,7 @@ export type PackageWriteBackIntent = Readonly<{
   providerKey: string;
   labelReference: string;
   trackingIdentifier: string;
+  carrierName?: string;
   attemptKey: string;
 }>;
 
@@ -323,6 +326,7 @@ export function recordPackageWriteBack(
     kind?: PackageWriteBackKind;
     state: Exclude<PackageWriteBackState, "queued">;
     at: string;
+    reason?: string;
   }>,
 ): ChannelPackage {
   const member = pkg.members.find((candidate) => candidate.recordId === input.recordId);
@@ -343,7 +347,9 @@ export function recordPackageWriteBack(
       : {
           ...candidate,
           writeBackHistory: history.map((entry) =>
-            entry === existing ? { ...entry, state: input.state, at: input.at } : entry,
+            entry === existing
+              ? { ...entry, state: input.state, at: input.at, ...(input.reason ? { reason: input.reason } : {}) }
+              : entry,
           ),
         },
   );

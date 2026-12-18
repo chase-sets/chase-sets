@@ -181,6 +181,7 @@ import { createOutboundSyncRuntime } from "./features/outbound-sync/api/runtime"
 import { outboundOperationBudgetPolicy } from "./features/outbound-sync/domain/policy";
 import { createChannelListingPublicationOutcomeRecorder } from "./features/outbound-sync/integrations/listing-composition";
 import { outboundSyncSchemaMigrations, outboundSyncSchemaSql } from "./features/outbound-sync/read-model/schema";
+import { buildTrackingWriteBackProjectionHandlers } from "./features/outbound-sync/read-model/tracking-writeback-projection";
 import { createTcgplayerCsvRuntime } from "./features/tcgplayer-csv/api/runtime";
 import { tcgplayerCompositionProfiles } from "./features/tcgplayer-csv/domain/profile";
 import { createTcgplayerClaimedReservationRunSettlementPort } from "./features/tcgplayer-csv/integrations/outbound-sync-settlement";
@@ -653,6 +654,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
           ...buildChannelListingStateProjectionHandlers(services.db),
         }),
         "channels.tcgplayer-csv-projection": () => buildTcgplayerCsvProjectionHandlers(services.db),
+        "fulfillment.channel-tracking-writeback": () => buildTrackingWriteBackProjectionHandlers(services.db),
       },
     }),
     ...buildEventReactionsFromManifest({

@@ -77,6 +77,8 @@ export function packageDispatchedEvent(
   const memberIntents = dispatched.intents.map((intent) => ({
     recordId: intent.recordId,
     externalOrderReference: intent.externalOrderReference,
+    connectionId: pkg.members.find((member) => member.recordId === intent.recordId)?.connectionId,
+    providerKey: pkg.members.find((member) => member.recordId === intent.recordId)?.providerKey,
     kind: "tracking" as const,
     attemptKey: intent.attemptKey,
     state: "pending" as const,
@@ -92,6 +94,8 @@ export function packageDispatchedEvent(
     .map((member) => ({
       recordId: member.recordId,
       externalOrderReference: member.externalOrderReference,
+      connectionId: member.connectionId,
+      providerKey: member.providerKey,
       kind: "shipped-no-tracking" as const,
       attemptKey: `${input.attemptKey}:${member.recordId}`,
       state: "pending" as const,
@@ -104,6 +108,7 @@ export function packageDispatchedEvent(
         ...base(pkg, input.batchId, input.at, input.packageVersion),
         labelReference: pkg.label.labelReference,
         trackingIdentifier: pkg.label.trackingIdentifier,
+        carrierName: pkg.label.carrierName ?? null,
         providerMode: pkg.label.mode,
         members: [...memberIntents, ...untracked],
       } satisfies ChannelPackageDispatchedPayload,
@@ -146,6 +151,7 @@ export function packageWriteBackRecordedEvent(
     attemptKey: string;
     kind: "tracking" | "shipped-no-tracking";
     state: "applied" | "rejected" | "unknown";
+    reason?: string;
   }>,
 ): EventRecordToStore {
   const next = recordPackageWriteBack(pkg, input);
@@ -160,6 +166,7 @@ export function packageWriteBackRecordedEvent(
       attemptKey: input.attemptKey,
       kind: input.kind,
       state: input.state,
+      ...(input.reason ? { reason: input.reason } : {}),
     } satisfies ChannelPackageWriteBackPayload,
   };
 }

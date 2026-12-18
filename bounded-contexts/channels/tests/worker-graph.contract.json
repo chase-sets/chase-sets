@@ -2,6 +2,27 @@
   "contextName": "channels",
   "runners": [
     {
+      "subscriptionName": "channels.channel-tracking-writeback",
+      "handlerKind": "projection",
+      "projectionName": "channel-tracking-writeback",
+      "sourceContextName": "fulfillment",
+      "targetContextName": "channels",
+      "subscriptionVersion": 1,
+      "checkpointKey": "channel-tracking-writeback:fulfillment:v1",
+      "handlers": {
+        "fulfillment.channel-package.dispatched": "<function>"
+      },
+      "inlineApply": false,
+      "errorPolicy": "strict-per-stream",
+      "checkpointBatchSize": 100,
+      "projectionCascadeChunkSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "eventTypes": ["fulfillment.channel-package.dispatched"],
+      "streamPrefixes": "<undefined>",
+      "order": 55
+    },
+    {
       "subscriptionName": "channels.channel-catalog-publication-facts",
       "handlerKind": "projection",
       "projectionName": "channel-catalog-publication-facts",
@@ -600,6 +621,26 @@
     }
   ],
   "subscriptions": [
+    {
+      "subscriptionName": "channels.channel-tracking-writeback",
+      "handlerKind": "projection",
+      "sourceContextName": "fulfillment",
+      "projectionName": "channel-tracking-writeback",
+      "subscriptionVersion": 1,
+      "handlers": {
+        "fulfillment.channel-package.dispatched": "<function>"
+      },
+      "eventTypes": ["fulfillment.channel-package.dispatched"],
+      "streamPrefixes": "<undefined>",
+      "errorPolicy": "<undefined>",
+      "batchSize": "<undefined>",
+      "checkpointBatchSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "projectionTransactionBudgetEscalationMs": "<undefined>",
+      "projectionCascadeChunkSize": "<undefined>",
+      "order": 55
+    },
     {
       "subscriptionName": "channels.channel-catalog-publication-facts",
       "handlerKind": "projection",

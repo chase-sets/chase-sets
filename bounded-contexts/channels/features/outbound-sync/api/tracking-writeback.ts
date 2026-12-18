@@ -1,0 +1,255 @@
+import { createHash, randomUUID } from "node:crypto";
+import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import type { ChannelProviderIdentity } from "../../publication-port/domain/contracts";
+import {
+  OutboundSyncError,
+  type ClaimedOperationClaimant,
+  type ClaimedTrackingWriteBackOperation,
+} from "../domain/contracts";
+import {
+  assertClaimedTrackingWriteBackOutcome,
+  assertTrackingWriteBackPayload,
+  trackingWriteBackOperationKind,
+  type ClaimedTrackingWriteBackOutcome,
+  type TrackingWriteBackPayload,
+} from "../domain/tracking-writeback-codec";
+import { payloadDigest } from "./payload-digest";
+
+export type TrackingWriteBackOperationRecord = Readonly<{
+  operationId: string;
+  connectionId: string;
+  packageId: string;
+  recordId: string;
+  externalOrderReference: string;
+  payload: TrackingWriteBackPayload;
+  payloadDigest: string;
+  status: "pending" | "in-flight" | "succeeded" | "failed";
+  revision: number;
+  attemptId: string | null;
+  claimGeneration: number;
+  claimantKind: "connector" | null;
+  claimOwnerId: string | null;
+  reservationId: string | null;
+  claimedUntil: string | null;
+  outcome: ClaimedTrackingWriteBackOutcome["outcome"] | null;
+  enqueuedAt: string;
+}>;
+
+const columns = `operation_id,connection_id,package_id,record_id,external_order_reference,payload,payload_digest,status,
+  revision,attempt_id,claim_generation,claimant_kind,claim_owner_id,reservation_id,claimed_until,outcome,enqueued_at`;
+
+export function deriveTrackingWriteBackOperationId(
+  input: Pick<TrackingWriteBackPayload, "connectionId" | "attemptKey">,
+) {
+  return `ctw_${createHash("sha256")
+    .update(`${trackingWriteBackOperationKind}\0${input.connectionId}\0${input.attemptKey}`, "utf8")
+    .digest("hex")
+    .slice(0, 40)}`;
+}
+
+export async function enqueueTrackingWriteBack(
+  db: PgQueryable,
+  input: Readonly<{
+    sellerAccountId: string;
+    payload: TrackingWriteBackPayload;
+    at: string;
+  }>,
+): Promise<void> {
+  assertTrackingWriteBackPayload(input.payload);
+  const operationId = deriveTrackingWriteBackOperationId(input.payload);
+  await db.query(
+    `INSERT INTO channel_tracking_writeback_operations
+      (operation_id,connection_id,seller_account_id,package_id,record_id,external_order_reference,operation_kind,payload,payload_digest,status,revision,enqueued_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,'pending',1,$10)
+     ON CONFLICT (operation_id) DO NOTHING`,
+    [
+      operationId,
+      input.payload.connectionId,
+      input.sellerAccountId,
+      input.payload.packageId,
+      input.payload.recordId,
+      input.payload.externalOrderReference,
+      trackingWriteBackOperationKind,
+      JSON.stringify(input.payload),
+      payloadDigest(input.payload),
+      input.at,
+    ],
+  );
+}
+
+export async function reserveTrackingWriteBack(
+  db: PgQueryable,
+  input: Readonly<{
+    connectionId: string;
+    providerIdentity: ChannelProviderIdentity;
+    claimant: ClaimedOperationClaimant;
+    reservationId: string;
+    reservedAt: string;
+    leaseExpiresAt: string;
+    attemptId: string;
+  }>,
+): Promise<ClaimedTrackingWriteBackOperation | null> {
+  if (input.claimant.claimantKind !== "connector" || input.providerIdentity.providerKey !== "tcgplayer") return null;
+  const pending = await db.query<TrackingRow>(
+    `SELECT ${columns} FROM channel_tracking_writeback_operations
+     WHERE connection_id=$1 AND status='pending'
+     ORDER BY enqueued_at,operation_id LIMIT 1 FOR UPDATE SKIP LOCKED`,
+    [input.connectionId],
+  );
+  const row = pending.rows[0];
+  if (!row) return null;
+  const member = mapTrackingRow(row);
+  const claimed = await db.query<TrackingRow>(
+    `UPDATE channel_tracking_writeback_operations
+       SET status='in-flight',revision=revision+1,attempt_id=$2,claim_generation=claim_generation+1,
+           claimant_kind='connector',claim_owner_id=$3,reservation_id=$4,claimed_until=$5,
+           attempt_count=attempt_count+1,first_claimed_at=COALESCE(first_claimed_at,$6)
+     WHERE operation_id=$1 AND status='pending' AND revision=$7
+     RETURNING ${columns}`,
+    [
+      member.operationId,
+      input.attemptId,
+      input.claimant.claimantId,
+      input.reservationId,
+      input.leaseExpiresAt,
+      input.reservedAt,
+      member.revision,
+    ],
+  );
+  if (!claimed.rows[0]) throw new OutboundSyncError("stale-fence");
+  const result = mapTrackingRow(claimed.rows[0]);
+  return {
+    operationId: result.operationId,
+    attemptId: result.attemptId!,
+    claimGeneration: result.claimGeneration,
+    connectionId: result.connectionId,
+    providerIdentity: input.providerIdentity,
+    subject: { kind: "connection", connectionId: result.connectionId },
+    operationKind: trackingWriteBackOperationKind,
+    packageId: result.packageId,
+    recordId: result.recordId,
+    externalOrderReference: result.externalOrderReference,
+    payload: result.payload,
+    payloadDigest: result.payloadDigest,
+    enqueuedAt: result.enqueuedAt,
+  };
+}
+
+export async function lockReservedTrackingWriteBacks(db: PgQueryable, reservationId: string) {
+  const result = await db.query<TrackingRow>(
+    `SELECT ${columns} FROM channel_tracking_writeback_operations
+     WHERE reservation_id=$1 AND status='in-flight' ORDER BY operation_id FOR UPDATE`,
+    [reservationId],
+  );
+  return result.rows.map(mapTrackingRow);
+}
+
+export function assertTrackingWriteBackReportFence(
+  member: TrackingWriteBackOperationRecord,
+  report: ClaimedTrackingWriteBackOutcome,
+  claimant: ClaimedOperationClaimant,
+) {
+  if (
+    member.claimantKind !== claimant.claimantKind ||
+    member.claimOwnerId !== claimant.claimantId ||
+    member.attemptId !== report.attemptId ||
+    member.claimGeneration !== report.claimGeneration ||
+    member.recordId !== report.recordId ||
+    member.payloadDigest !== report.payloadDigest
+  )
+    throw new OutboundSyncError("reservation-membership-mismatch");
+}
+
+export async function settleTrackingWriteBack(
+  db: PgQueryable,
+  member: TrackingWriteBackOperationRecord,
+  report: ClaimedTrackingWriteBackOutcome,
+  at: string,
+) {
+  assertClaimedTrackingWriteBackOutcome(report);
+  const result = await db.query(
+    `UPDATE channel_tracking_writeback_operations
+       SET status=$6,revision=revision+1,outcome=$7::jsonb,terminal_at=$8,claimed_until=NULL
+     WHERE operation_id=$1 AND status='in-flight' AND revision=$2 AND attempt_id=$3
+       AND claim_generation=$4 AND reservation_id=$5`,
+    [
+      member.operationId,
+      member.revision,
+      member.attemptId,
+      member.claimGeneration,
+      member.reservationId,
+      report.outcome.kind === "applied" ? "succeeded" : "failed",
+      JSON.stringify(report.outcome),
+      at,
+    ],
+  );
+  if (Number(result.rowCount ?? 0) !== 1) throw new OutboundSyncError("stale-fence");
+}
+
+export async function recoverExpiredTrackingWriteBacks(db: PgQueryable, at: string) {
+  const result = await db.query(
+    `UPDATE channel_tracking_writeback_operations AS operation
+       SET status='pending',revision=operation.revision+1,attempt_id=NULL,claimant_kind=NULL,
+           claim_owner_id=NULL,reservation_id=NULL,claimed_until=NULL
+     FROM (SELECT operation_id,revision,claim_generation FROM channel_tracking_writeback_operations
+            WHERE status='in-flight' AND claimed_until <= $1 ORDER BY claimed_until,operation_id LIMIT 100 FOR UPDATE SKIP LOCKED) expired
+     WHERE operation.operation_id=expired.operation_id AND operation.status='in-flight'
+       AND operation.revision=expired.revision AND operation.claim_generation=expired.claim_generation`,
+    [at],
+  );
+  return Number(result.rowCount ?? 0);
+}
+
+type TrackingRow = Readonly<{
+  operation_id: string;
+  connection_id: string;
+  package_id: string;
+  record_id: string;
+  external_order_reference: string;
+  payload: unknown;
+  payload_digest: string;
+  status: TrackingWriteBackOperationRecord["status"];
+  revision: string | number;
+  attempt_id: string | null;
+  claim_generation: string | number;
+  claimant_kind: "connector" | null;
+  claim_owner_id: string | null;
+  reservation_id: string | null;
+  claimed_until: Date | string | null;
+  outcome: unknown;
+  enqueued_at: Date | string;
+}>;
+function mapTrackingRow(row: TrackingRow): TrackingWriteBackOperationRecord {
+  assertTrackingWriteBackPayload(row.payload);
+  if (
+    payloadDigest(row.payload) !== row.payload_digest ||
+    row.payload.connectionId !== row.connection_id ||
+    row.payload.packageId !== row.package_id ||
+    row.payload.recordId !== row.record_id ||
+    row.payload.externalOrderReference !== row.external_order_reference
+  )
+    throw new OutboundSyncError("stale-fence");
+  const outcome = row.outcome === null ? null : (row.outcome as ClaimedTrackingWriteBackOutcome["outcome"]);
+  return {
+    operationId: row.operation_id,
+    connectionId: row.connection_id,
+    packageId: row.package_id,
+    recordId: row.record_id,
+    externalOrderReference: row.external_order_reference,
+    payload: row.payload,
+    payloadDigest: row.payload_digest,
+    status: row.status,
+    revision: Number(row.revision),
+    attemptId: row.attempt_id,
+    claimGeneration: Number(row.claim_generation),
+    claimantKind: row.claimant_kind,
+    claimOwnerId: row.claim_owner_id,
+    reservationId: row.reservation_id,
+    claimedUntil: timestamp(row.claimed_until),
+    outcome,
+    enqueuedAt: timestamp(row.enqueued_at)!,
+  };
+}
+function timestamp(value: Date | string | null): string | null {
+  return value === null ? null : new Date(value).toISOString();
+}

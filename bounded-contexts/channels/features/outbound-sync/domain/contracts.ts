@@ -11,6 +11,11 @@ import type {
 import type { ClaimedOrderPullOutcome, OrderPullPayload, orderPullOperationKind } from "./order-pull";
 import type { ClaimedLiveExportOutcome, LiveExportPayload, liveExportOperationKind } from "./live-export-codec";
 import type { ConnectorPolicy } from "../../connector-feed/domain/policy";
+import type {
+  ClaimedTrackingWriteBackOutcome,
+  TrackingWriteBackPayload,
+  trackingWriteBackOperationKind,
+} from "./tracking-writeback-codec";
 
 export const outboundOperationKinds = ["publish", "update", "delist"] as const;
 export type OutboundOperationKind = (typeof outboundOperationKinds)[number];
@@ -156,7 +161,27 @@ export type ClaimedLiveExportOperation = Readonly<{
   enqueuedAt: string;
 }>;
 
-export type ClaimedSubjectOperation = ClaimedOutboundOperation | ClaimedOrderPullOperation | ClaimedLiveExportOperation;
+export type ClaimedTrackingWriteBackOperation = Readonly<{
+  operationId: string;
+  attemptId: string;
+  claimGeneration: number;
+  connectionId: string;
+  providerIdentity: ChannelProviderIdentity;
+  subject: Readonly<{ kind: "connection"; connectionId: string }>;
+  operationKind: typeof trackingWriteBackOperationKind;
+  packageId: string;
+  recordId: string;
+  externalOrderReference: string;
+  payload: TrackingWriteBackPayload;
+  payloadDigest: string;
+  enqueuedAt: string;
+}>;
+
+export type ClaimedSubjectOperation =
+  | ClaimedOutboundOperation
+  | ClaimedOrderPullOperation
+  | ClaimedLiveExportOperation
+  | ClaimedTrackingWriteBackOperation;
 
 export type LiveExportOperationRecord = Readonly<{
   operationId: string;
@@ -231,6 +256,7 @@ export type ReserveClaimedOutboundOperationsInput = Readonly<{
 export const connectorClaimCapabilities = [
   "tcgplayer-order-pull",
   "tcgplayer-live-export",
+  "tcgplayer-tracking-writeback",
   ...outboundOperationKinds,
 ] as const;
 export type ConnectorClaimCapability = (typeof connectorClaimCapabilities)[number];
@@ -279,7 +305,11 @@ export type ClaimedOperationOutcome = Readonly<{
 }>;
 
 /** One report member: a listing outcome, or a closed connection-subject order-pull outcome. */
-export type ClaimedSubjectOutcome = ClaimedOperationOutcome | ClaimedOrderPullOutcome | ClaimedLiveExportOutcome;
+export type ClaimedSubjectOutcome =
+  | ClaimedOperationOutcome
+  | ClaimedOrderPullOutcome
+  | ClaimedLiveExportOutcome
+  | ClaimedTrackingWriteBackOutcome;
 
 /**
  * The reservation-side view of a downstream run while its operation members

@@ -60,10 +60,14 @@ export type ChannelPackageDispatchedPayload = ChannelPackageLifecycleBase &
   Readonly<{
     labelReference: string;
     trackingIdentifier: string | null;
+    carrierName: string | null;
     providerMode: "test" | "production";
     members: readonly Readonly<{
       recordId: string;
       externalOrderReference: string;
+      /** The paired Channels connection that owns this external order. */
+      connectionId?: string;
+      providerKey?: string;
       kind: "tracking" | "shipped-no-tracking";
       attemptKey: string;
       state: "pending";
@@ -79,6 +83,7 @@ export type ChannelPackageWriteBackPayload = ChannelPackageLifecycleBase &
     attemptKey: string;
     kind: "tracking" | "shipped-no-tracking";
     state: "applied" | "rejected" | "unknown";
+    reason?: string;
   }>;
 
 export type FulfillmentShipmentLinePayload = Readonly<{

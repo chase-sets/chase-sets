@@ -17,6 +17,8 @@ export type PackageMemberReadModel = Readonly<{
     labelReference: string;
     attemptKey: string;
     state: "pending" | "applied" | "rejected" | "unknown";
+    at: string;
+    reason?: string;
   }>[];
 }>;
 
@@ -117,6 +119,7 @@ export function applyChannelPackageEvent(
                   labelReference: data.labelReference,
                   attemptKey: writeBack.attemptKey,
                   state: "pending" as const,
+                  at: data.occurredAt,
                 },
               ],
             }
@@ -134,7 +137,14 @@ export function applyChannelPackageEvent(
         : {
             ...member,
             writeBacks: member.writeBacks.map((writeBack) =>
-              writeBack.attemptKey === data.attemptKey ? { ...writeBack, state: data.state } : writeBack,
+              writeBack.attemptKey === data.attemptKey
+                ? {
+                    ...writeBack,
+                    state: data.state,
+                    at: data.occurredAt,
+                    ...(data.reason ? { reason: data.reason } : {}),
+                  }
+                : writeBack,
             ),
           },
     ),

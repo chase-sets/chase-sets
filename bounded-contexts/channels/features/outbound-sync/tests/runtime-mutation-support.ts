@@ -19,6 +19,7 @@ import * as canaryContract from "../domain/ready-to-ship-canary";
 import * as canary from "../api/ready-to-ship-canary";
 import * as store from "../api/store";
 import * as runSettlement from "../../connector-feed/domain/run-settlement";
+import * as trackingWriteBack from "../domain/tracking-writeback-codec";
 
 export type SettlementMutant = "omission-guard" | "receipt-identity" | "transaction-split";
 
@@ -53,8 +54,10 @@ export function mutatedOutboundRuntime(
     "../domain/order-pull": orderPullContract,
     "../domain/validation": validation,
     "../domain/subject-outcome-validation": subjectOutcomeValidation,
+    "../domain/tracking-writeback-codec": trackingWriteBack,
     "./order-pull": orderPull,
     "./live-export": liveExport,
+    "./tracking-writeback": trackingWriteBack,
     "../domain/live-export-codec": liveExportContract,
     "../domain/ready-to-ship-canary": canaryContract,
     "./ready-to-ship-canary": canary,

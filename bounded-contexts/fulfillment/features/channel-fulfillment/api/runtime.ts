@@ -139,6 +139,7 @@ export function createChannelFulfillmentRuntime(
       labelReference: view.labelReference,
       labelDocumentUrl: view.labelUrl ?? null,
       trackingIdentifier: view.trackingIdentifier ?? null,
+      carrierName: view.carrierName ?? null,
       labelOrder: pkg.labelOrder,
     });
     const history = await readCompleteStream(store, { streamId: `fulfillment.channel-package-${packageId}` });
