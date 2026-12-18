@@ -75,4 +75,17 @@ describe("shipped-message rendering", () => {
       ),
     ).resolves.toBeNull();
   });
+
+  it("suppresses a second message after an uncertain or applied attempt", async () => {
+    const db = {
+      query: vi
+        .fn()
+        .mockResolvedValueOnce({ rows: [] })
+        .mockResolvedValueOnce({ rows: [{ operation_id: "prior" }] }),
+    };
+    await expect(
+      renderTrackingWriteBackShippedMessage(db, "conn_1", "order_1", "https://track.easypost.com/track/v1/trk_1"),
+    ).resolves.toBeNull();
+    expect(db.query).toHaveBeenCalledTimes(2);
+  });
 });

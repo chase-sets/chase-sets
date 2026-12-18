@@ -152,6 +152,7 @@ test("extension-deterministic-build-and-thin-root", () => {
     permissions: ["identity", "storage", "alarms"],
     host_permissions: [`${platform.origin}/*`, "https://store.tcgplayer.com/*"],
     optional_host_permissions: [
+      "https://messages-api.tcgplayer.com/*",
       "https://mp-search-api.tcgplayer.com/*",
       "https://mpapi.tcgplayer.com/*",
       "https://order-management-api.tcgplayer.com/*",

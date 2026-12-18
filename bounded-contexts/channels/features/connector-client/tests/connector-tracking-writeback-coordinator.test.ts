@@ -24,22 +24,29 @@ const trackingPayload: TrackingWriteBackPayload = {
   shippedMessage: null,
 };
 
-async function trackingSetup() {
+async function trackingSetup(withMessage = false) {
   const fixture = await coordinatorFixture();
   const at = fixture.now();
+  const effectivePayload = withMessage
+    ? {
+        ...trackingPayload,
+        publicUrl: "https://track.easypost.com/track/v1/trk_1",
+        shippedMessage: "Track: https://track.easypost.com/track/v1/trk_1",
+      }
+    : trackingPayload;
   const operation: ClaimedTrackingWriteBackOperation = {
     operationId: "tracking-operation-1",
     attemptId: "tracking-attempt-1",
     claimGeneration: 1,
-    connectionId: trackingPayload.connectionId,
+    connectionId: effectivePayload.connectionId,
     providerIdentity: fixture.claim.providerIdentity,
     subject: { kind: "connection" as const, connectionId: trackingPayload.connectionId },
     operationKind: "tcgplayer-tracking-writeback" as const,
-    packageId: trackingPayload.packageId,
-    recordId: trackingPayload.recordId,
-    externalOrderReference: trackingPayload.externalOrderReference,
-    payload: trackingPayload,
-    payloadDigest: await browserPayloadDigest(trackingPayload),
+    packageId: effectivePayload.packageId,
+    recordId: effectivePayload.recordId,
+    externalOrderReference: effectivePayload.externalOrderReference,
+    payload: effectivePayload,
+    payloadDigest: await browserPayloadDigest(effectivePayload),
     enqueuedAt: new Date(at).toISOString(),
   };
   const reservation: ClaimedOperationReservation<ClaimedTrackingWriteBackOperation> = {
@@ -50,12 +57,21 @@ async function trackingSetup() {
   const executor = createTcgplayerTrackingWriteBackExecutor({
     clock: { now: fixture.now },
     providerOrigin: "https://order-management-api.tcgplayer.com",
+    sellerOrigin: "https://sp-api.tcgplayer.com",
+    messageOrigin: withMessage ? "https://messages-api.tcgplayer.com" : undefined,
   });
   fixture.ports.executors.splice(0, fixture.ports.executors.length, executor);
   const platform = fixture.request.getMockImplementation()!;
   const writes: Request[] = [];
   let detailCount = 0;
   fixture.request.mockImplementation(async (request) => {
+    if (new URL(request.url).origin === "https://messages-api.tcgplayer.com") {
+      writes.push(request);
+      throw new Error("lost-message-response");
+    }
+    if (new URL(request.url).origin === "https://sp-api.tcgplayer.com") {
+      return Response.json({ seller: { sellerKey: "seller_synthetic" } });
+    }
     if (new URL(request.url).origin === "https://order-management-api.tcgplayer.com") {
       if (request.method === "POST") {
         writes.push(request);
