@@ -188,7 +188,7 @@
   "manual_sync.needs_review.description": "The last Staged result could not be confirmed. Check TCGplayer Staged before taking another action.",
   "manual_sync.needs_review.action": "Review Staged inventory",
   "manual_sync.staged.details": "Why is this waiting?",
-  "manual_sync.staged.limit": "A Staged read checks at most 512 listings or a 1 MB inventory export. Larger inventories stay held rather than being partially applied.",
+  "manual_sync.staged.limit": "A Staged read checks at most 100,000 listings or a 16 MiB inventory export. Larger inventories stay held rather than being partially applied.",
   "manual_sync.error.title": "Manual TCGplayer sync is unavailable",
   "manual_sync.error.description": "We could not load this connection's manual sync. Try again in a moment.",
   "manual_sync.coverage.dark": "Inbound sales visibility is dark",

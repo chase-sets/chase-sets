@@ -25266,7 +25266,7 @@ fn manual_sync_api(method: &str, id: &str, rest: &str, query: &str, body: &str) 
             } else if id == "conn_held_basis" {
                 json!({ "kind": "held", "action": "none", "recoveryUrl": null, "holds": [{ "reason": "changed", "heldListings": 2, "summary": "2 listings on hold. The connected seller or listing details changed.", "nextAction": "We'll check again automatically.", "reconnectId": null, "reviewListings": false }] })
             } else if id == "conn_held_overflow" {
-                json!({ "kind": "held", "action": "none", "recoveryUrl": null, "holds": [{ "reason": "overflow", "heldListings": 513, "summary": "All automatic TCGplayer inventory changes are paused. Your TCGplayer inventory is over the current automatic sync limit of 512 listings or a 1 MB inventory export.", "nextAction": "No action is needed.", "reconnectId": null, "reviewListings": false }] })
+                json!({ "kind": "held", "action": "none", "recoveryUrl": null, "holds": [{ "reason": "overflow", "heldListings": 100001, "summary": "All automatic TCGplayer inventory changes are paused. Your TCGplayer inventory is over the automatic sync limit of 100,000 listings or a 16 MiB inventory export.", "nextAction": "No action is needed.", "reconnectId": null, "reviewListings": false }] })
             } else if id == "conn_held_multiple" {
                 json!({ "kind": "held", "action": "none", "recoveryUrl": null, "holds": [{ "reason": "pending", "heldListings": 3, "summary": "3 listings on hold. TCGplayer has pending quantity changes.", "nextAction": "Review pending changes on TCGplayer.", "reconnectId": null, "reviewListings": false }, { "reason": "invalid", "heldListings": 1, "summary": "1 listing on hold. A listing has an invalid price or quantity.", "nextAction": "Check your listing price and quantity.", "reconnectId": null, "reviewListings": true }] })
             } else if id == "conn_held_review_listings" {
@@ -26121,7 +26121,7 @@ async fn a_connections_manual_sync_shows_channels_panel_and_its_writes() {
     assert!(words.contains("Ingest Staged export") && !words.contains("Ingest Live export"), "Channels' actions only: {words}");
     assert!(
         words.contains("Staged: changes were proven")
-            && words.contains("A Staged read checks at most 512 listings or a 1 MB inventory export"),
+            && words.contains("A Staged read checks at most 100,000 listings or a 16 MiB inventory export"),
         "{words}"
     );
     assert!(!html.contains(r#"value="compose""#) && !html.contains(r#"value="release""#));
