@@ -23,6 +23,7 @@ import { browserCheckpointDigest } from "./order-pull-handoff";
 import { createOrderPullExecution, RecoveryBudgetExpired } from "./order-pull-execution";
 import { canaryAuthority, canaryReservationPrefix } from "../../outbound-sync/domain/ready-to-ship-canary";
 import { createLiveExportExecution, liveExportOutcome } from "./live-export-execution";
+import type { TrackingWriteBackExecution } from "./tcgplayer-tracking-writeback-executor";
 import {
   assertStagedImportTimingTransition,
   createStagedImportReconciliationRead,
@@ -215,6 +216,9 @@ export function createConnectorOperationCoordinator(transport: Ports) {
           (pair[0] === "delist" && pair[1] === "delist") ||
           (pair[0] === "tcgplayer-order-pull" && pair[1] === "order-pull" && executor.unit === "operation") ||
           (pair[0] === "tcgplayer-live-export" && pair[1] === "live-export" && executor.unit === "operation") ||
+          (pair[0] === "tcgplayer-tracking-writeback" &&
+            pair[1] === "tracking-writeback" &&
+            executor.unit === "operation") ||
           (["publish", "update"].includes(pair[0]) && pair[1] === "draft")
         )
       )
@@ -809,6 +813,39 @@ export function createConnectorOperationCoordinator(transport: Ports) {
         post: (body, postSignal) => request(input, "ingest", body, postSignal),
       });
     };
+    const trackingExecution = (operationId: string, signal: AbortSignal): TrackingWriteBackExecution | undefined => {
+      const current = () => {
+        const member = state.members.find((row) => row.operationId === operationId);
+        if (!member || member.operationKind !== "tcgplayer-tracking-writeback") refuse();
+        return member;
+      };
+      if (
+        state.members.find((row) => row.operationId === operationId)?.operationKind !== "tcgplayer-tracking-writeback"
+      )
+        return undefined;
+      const bound = current();
+      const fence = async () =>
+        (await authority(input)) === "paired-idle" &&
+        input.reason !== "unpair" &&
+        ports.clock.now() < Date.parse(reservation.leaseExpiresAt) &&
+        canonicalJson(await journal.read(input.connectionId)) === canonicalJson(state) &&
+        current().connectionId === input.connectionId &&
+        current().attemptId === bound.attemptId &&
+        current().claimGeneration === bound.claimGeneration &&
+        current().payloadDigest === bound.payloadDigest;
+      const run = (request: () => Request) =>
+        budget.run(
+          input.connectionId,
+          "orders",
+          "detail",
+          signal,
+          (send) => send(request()),
+          async () => {
+            if (!(await fence())) throw new OperationProtocolError("stale-fence");
+          },
+        );
+      return { detail: run, write: run };
+    };
     const executor = executors.get(reservation.executorKey);
     if (
       executor?.providerRequests === "tcgplayer-staged-import" &&
@@ -1127,7 +1164,9 @@ export function createConnectorOperationCoordinator(transport: Ports) {
             const trackingDisposition =
               "operationKind" in outcome &&
               outcome.operationKind === "tcgplayer-tracking-writeback" &&
-              (outcome.outcome.kind === "rejected" || outcome.outcome.kind === "outcome-unknown");
+              (outcome.outcome.kind === "rejected" ||
+                outcome.outcome.kind === "outcome-unknown" ||
+                outcome.outcome.kind === "not-attempted");
             return !ordinaryValidation && !pullUnknown && !liveUnknown && !trackingDisposition;
           })) ||
         (!held && executor.unit === "reservation" && !result.runSettlement)
@@ -1227,6 +1266,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
                   }
                 : undefined,
               liveExecution(dispatched[0]!.operationId, signal),
+              trackingExecution(dispatched[0]!.operationId, signal),
             ),
             new Promise<never>((_resolve, reject) =>
               signal.addEventListener("abort", () => reject(new OperationProtocolError("incomplete-authority")), {

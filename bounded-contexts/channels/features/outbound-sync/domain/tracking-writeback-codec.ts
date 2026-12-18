@@ -33,6 +33,7 @@ export type ClaimedTrackingWriteBackOutcome = Readonly<{
   outcome:
     | Readonly<{ kind: "applied"; message: "disabled" | "tracking-url-unavailable" | "sent" }>
     | Readonly<{ kind: "rejected"; reason: "tracking-url-unavailable" | "provider-rejected" | "invalid-tracking" }>
+    | Readonly<{ kind: "not-attempted"; reason: "session-unavailable" | "detail-unavailable" | "not-ready" }>
     | Readonly<{ kind: "outcome-unknown"; reason: "interrupted" | "unprovable-response" | "lease-expired" }>;
 }>;
 
@@ -107,6 +108,12 @@ export function assertClaimedTrackingWriteBackOutcome(
     if (
       Object.keys(outcome).length !== 2 ||
       !["interrupted", "unprovable-response", "lease-expired"].includes(String(outcome.reason))
+    )
+      invalid();
+  } else if (outcome.kind === "not-attempted") {
+    if (
+      Object.keys(outcome).length !== 2 ||
+      !["session-unavailable", "detail-unavailable", "not-ready"].includes(String(outcome.reason))
     )
       invalid();
   } else invalid();

@@ -174,4 +174,70 @@ describeDb("tracking write-back operation claim/report fences", () => {
     });
     expect(next?.operationId).toBe(secondOperationId);
   });
+
+  it("releases a not-attempted detail refusal back to pending without a reported fact", async () => {
+    await enqueueTrackingWriteBack(pool, {
+      tenantId: "tnt_tracking" as never,
+      sellerAccountId: "acc_tracking" as never,
+      payload,
+      at: "2026-12-17T00:00:00.000Z",
+    });
+    const claim = await reserveTrackingWriteBack(pool, {
+      connectionId: payload.connectionId,
+      providerIdentity: { providerKey: "tcgplayer", environment: "production" },
+      claimant: { claimantKind: "connector", claimantId: "connector_tracking" },
+      reservationId: "reservation_not_attempted",
+      reservedAt: "2026-12-17T00:00:01.000Z",
+      leaseExpiresAt: "2026-12-17T00:01:01.000Z",
+      attemptId: "attempt_id_not_attempted",
+    });
+    const [member] = await lockReservedTrackingWriteBacks(pool, "reservation_not_attempted");
+    expect(member).toMatchObject({ operationId: claim!.operationId, status: "in-flight" });
+    const beforeFact = await pool.query(
+      "SELECT count(*)::integer AS count FROM event_store_events WHERE event_type='channels.tracking-writeback.reported'",
+    );
+    const released = await settleTrackingWriteBack(
+      pool,
+      member!,
+      {
+        operationKind: "tcgplayer-tracking-writeback",
+        operationId: claim!.operationId,
+        attemptId: claim!.attemptId,
+        claimGeneration: claim!.claimGeneration,
+        recordId: payload.recordId,
+        payloadDigest: claim!.payloadDigest,
+        outcome: { kind: "not-attempted", reason: "detail-unavailable" },
+      },
+      "2026-12-17T00:00:02.000Z",
+    );
+    expect(released).toBe("released");
+    const releasedRow = await pool.query(
+      "SELECT status,attempt_id,claimant_kind,claim_owner_id,reservation_id,claimed_until,outcome FROM channel_tracking_writeback_operations WHERE operation_id=$1",
+      [claim!.operationId],
+    );
+    expect(releasedRow.rows[0]).toMatchObject({
+      status: "pending",
+      attempt_id: null,
+      claimant_kind: null,
+      claim_owner_id: null,
+      reservation_id: null,
+      claimed_until: null,
+      outcome: null,
+    });
+    expect(
+      await reserveTrackingWriteBack(pool, {
+        connectionId: payload.connectionId,
+        providerIdentity: { providerKey: "tcgplayer", environment: "production" },
+        claimant: { claimantKind: "connector", claimantId: "connector_tracking" },
+        reservationId: "reservation_reclaim",
+        reservedAt: "2026-12-17T00:00:03.000Z",
+        leaseExpiresAt: "2026-12-17T00:01:03.000Z",
+        attemptId: "attempt_id_reclaim",
+      }),
+    ).not.toBeNull();
+    const afterFact = await pool.query(
+      "SELECT count(*)::integer AS count FROM event_store_events WHERE event_type='channels.tracking-writeback.reported'",
+    );
+    expect(afterFact.rows[0]?.count).toBe(beforeFact.rows[0]?.count);
+  });
 });

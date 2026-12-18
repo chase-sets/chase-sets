@@ -45,6 +45,7 @@ import {
 import type { TrackingWriteBackPayload } from "../../outbound-sync/domain/tracking-writeback-codec";
 import { assertLiveExportHandoffOutcome, parseLiveExportHandoff, type LiveExportHandoff } from "./live-export-handoff";
 import type { LiveExportExecution } from "./live-export-execution";
+import type { TrackingWriteBackExecution } from "./tcgplayer-tracking-writeback-executor";
 import type { StagedBasisReader, StagedBasisRun } from "./staged-basis";
 import type { createConnectorRetentionStore } from "./connector-retention-store";
 import {
@@ -247,6 +248,7 @@ export type ConnectorExecutor = Readonly<{
     pull?: OrderPullExecution,
     stagedImport?: StagedImportSend,
     liveExport?: LiveExportExecution,
+    trackingWriteBack?: TrackingWriteBackExecution,
   ): Promise<ExecutorResult>;
   reconcileAmbiguous?(
     unit: OperationUnit,
