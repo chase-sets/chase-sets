@@ -2097,6 +2097,64 @@ describe("managed Postgres Rust client recognition", () => {
     },
   );
 
+  const checkoutPaymentSummaryWriterDir =
+    "bounded-contexts/checkout/features/sessions/integrations/payments/payment-summary-runner";
+  function checkoutPaymentSummaryWriterFiles() {
+    const files = writerFiles();
+    for (const target of [
+      "Cargo.toml",
+      "examples/payment_summary_runner_parity.rs",
+      "src/lib.rs",
+      "src/postgres.rs",
+      "src/tests.rs",
+    ]) {
+      const path = posix.join(checkoutPaymentSummaryWriterDir, target);
+      files[path] = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
+    }
+    return files;
+  }
+  it("binds the complete Checkout payment summary writer but not a sibling consumer of its session", () => {
+    const files = checkoutPaymentSummaryWriterFiles();
+    const report = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(report)).toEqual([]);
+    expect(member(report, checkoutPaymentSummaryWriterDir + "/Cargo.toml")?.class).toBe("rust-bound-writer-manifest");
+    for (const path of ["src/postgres.rs", "examples/payment_summary_runner_parity.rs"])
+      expect(member(report, checkoutPaymentSummaryWriterDir + "/" + path)?.class).toBe("rust-validated-seam-writer");
+    const sibling = checkoutPaymentSummaryWriterDir + "/examples/unbound.rs";
+    const bad = scanNativeFixture({
+      ...files,
+      [sibling]: "use chase_sets_checkout_payment_summary_runner::postgres::run_once;",
+    });
+    expectUnrecognizedRust(bad, sibling);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+  });
+  it.each([
+    [
+      "src/lib.rs",
+      "WHERE checkout_payment_summary_pages.last_stream_version < EXCLUDED.last_stream_version",
+      "WHERE checkout_payment_summary_pages.last_stream_version <= EXCLUDED.last_stream_version",
+    ],
+    [
+      "src/lib.rs",
+      "Some(Value::Object(_)) => return Err(Refusal::ObjectBind(name)),",
+      "Some(Value::Object(_)) => None,",
+    ],
+    ["src/lib.rs", ".find(|v| !v.is_null())", ".find(|v| truthy(v))"],
+    ["src/postgres.rs", "Some(Reset::TruncateOwnedTables)", "Some(Reset::ReplayOnly)"],
+  ])(
+    "refuses the unchanged Checkout payment summary writer manifest after changing %s: %s",
+    (target, before, after) => {
+      const files = checkoutPaymentSummaryWriterFiles();
+      const path = posix.join(checkoutPaymentSummaryWriterDir, target);
+      expect(files[path]).toContain(before);
+      files[path] = files[path].replace(before, after);
+      const bad = scanNativeFixture(files);
+      expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+      for (const path of ["Cargo.toml", "src/postgres.rs", "examples/payment_summary_runner_parity.rs"])
+        expectUnrecognizedRust(bad, checkoutPaymentSummaryWriterDir + "/" + path);
+    },
+  );
+
   const itemPageDir = "bounded-contexts/discovery/features/item-detail/read-model/item-page-backend";
   const itemPageManifest = `${itemPageDir}/Cargo.toml`;
   const itemPageSource = `${itemPageDir}/src/postgres.rs`;

@@ -419,6 +419,20 @@ const checkoutSellerAccountsWriter = {
     "src/tests.rs": "902c97a92c80b6156f6a45ed1951cce489984c50ae03c5a0812ad1bc77b5a074",
   },
 };
+
+// The Checkout payment summary runner holds Checkout's payment summary
+// upserts and status updates and the truncating reset, and reads the shared Fact.
+const checkoutPaymentSummaryWriter = {
+  dir: "bounded-contexts/checkout/features/sessions/integrations/payments/payment-summary-runner",
+  manifest: "3633ab42dd7f94eec401e0af15b27ca5cd4afe3cd06dbcf968b88339308ad6f2",
+  statements: {},
+  consumers: {
+    "examples/payment_summary_runner_parity.rs": "0622f6adb50a481ba60a502ef54acfce3542b4fc672015513117ebee7d708155",
+    "src/lib.rs": "0994f8a0f5e7d216db13b5b02cca345fe69dc457339d1602e30c78f64746a8c2",
+    "src/postgres.rs": "333f06f86e61a1be4110b1427e4f5d3b83c248bcc868042df0c1d8722da487e2",
+    "src/tests.rs": "3a4d823870cb82e6dd9bea762e4bd071264018e21d8733a60acf6bc0be72fc60",
+  },
+};
 const pickerWriter = {
   dir: "bounded-contexts/discovery/features/saved-list-addition/read-model/saved-list-picker-runner",
   manifest: "f044819cb07f1b937971e12936aa664b3277265ba72d2244a3453b97cbe346bd",
@@ -754,6 +768,7 @@ const marketWriter = {
 const postgresCrates = [
   "chase-sets-checkout-catalog-item-runner",
   "chase-sets-checkout-inventory-supply-runner",
+  "chase-sets-checkout-payment-summary-runner",
   "chase-sets-checkout-seller-accounts-runner",
   "chase-sets-discovery-category-runner",
   "chase-sets-discovery-feed-row-runner",
@@ -861,6 +876,13 @@ function markRustBindings(files) {
       ])
     )
       writers.push(checkoutSellerAccountsWriter);
+    if (
+      boundWriter(checkoutPaymentSummaryWriter, [
+        /^chase-sets-projection-runner = \{ path = "([^"]+)"/mu,
+        projectionRunner.dir,
+      ])
+    )
+      writers.push(checkoutPaymentSummaryWriter);
     if (
       boundWriter(
         checkoutCatalogWriter,
