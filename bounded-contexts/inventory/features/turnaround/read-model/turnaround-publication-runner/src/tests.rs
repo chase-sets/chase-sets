@@ -94,7 +94,10 @@ fn the_group_declares_its_reset_and_tables() {
     assert_eq!(groups[0]["sourceContextNames"], json!([REPLAY.source]));
     assert!(groups[0].get("projectionRevision").is_none());
     assert_eq!(REPLAY.revision, 1);
-    assert_eq!(TRUNCATE, format!("TRUNCATE TABLE {}", OWNED_TABLES.join(", ")));
+    assert_eq!(
+        TRUNCATE,
+        format!("TRUNCATE TABLE {}", OWNED_TABLES.join(", "))
+    );
     let subscriptions: Vec<&Value> = context["eventSubscriptions"]
         .as_array()
         .unwrap()
@@ -103,7 +106,10 @@ fn the_group_declares_its_reset_and_tables() {
         .collect();
     assert_eq!(subscriptions.len(), 1);
     assert_eq!(subscriptions[0]["sourceContextName"], json!(REPLAY.source));
-    assert_eq!(subscriptions[0]["subscriptionVersion"], json!(REPLAY.version));
+    assert_eq!(
+        subscriptions[0]["subscriptionVersion"],
+        json!(REPLAY.version)
+    );
     assert_eq!(subscriptions[0]["eventTypes"], json!(EVENT_TYPES));
     let index = include_str!("../../../../../index.ts");
     let linked = index
@@ -126,7 +132,11 @@ fn a_created_listing_binds_its_listing_item_and_account() {
     assert_eq!(planned.sql, LISTING);
     assert_eq!(
         planned.values,
-        vec![Some("lst_1".into()), Some("itm_1".into()), Some("42".into())]
+        vec![
+            Some("lst_1".into()),
+            Some("itm_1".into()),
+            Some("42".into())
+        ]
     );
     assert_eq!(
         values(CREATED, "x", json!({})),
@@ -254,7 +264,12 @@ fn a_listing_follows_javascript_truthiness() {
         Err(Refusal::ArrayBind("publishedAt"))
     );
     assert_eq!(
-        values(PUBLISHED, "marketplace.listing-l", json!({"publishedAt": 5})).unwrap()[4],
+        values(
+            PUBLISHED,
+            "marketplace.listing-l",
+            json!({"publishedAt": 5})
+        )
+        .unwrap()[4],
         Some("5".into())
     );
 }
