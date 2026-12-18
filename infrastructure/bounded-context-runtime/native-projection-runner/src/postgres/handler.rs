@@ -303,6 +303,20 @@ impl<'a> Handler<'a> {
         Ok(applied)
     }
 
+    /// The stored actor of the fact this handler applies (the incumbent's
+    /// `event.audit.performedByUserId`), read on the pass's source session
+    /// outside the target transaction. Any failure, or a handler with no
+    /// source session, is transient, so the group retries the fact.
+    pub async fn source_actor(&self) -> Result<String, Error> {
+        self.guard()?;
+        let (source, fact) = self.source.ok_or(Error::State)?;
+        let actor = tokio::time::timeout(SOURCE_WAIT_LIMIT, source.actor(fact))
+            .await
+            .map_err(|_| Error::Source)??;
+        self.guard()?;
+        Ok(actor)
+    }
+
     /// Caps the fan-out items this handler may refresh, never above its budget.
     pub(super) fn with_allowance(mut self, allowance: u32) -> Self {
         if let Some(progress) = self.progress.as_mut() {
