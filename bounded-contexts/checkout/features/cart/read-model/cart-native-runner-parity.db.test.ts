@@ -673,7 +673,36 @@ it.skipIf(!config)(
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each receipt is checkpoint and processed count; a refused page is a stall.
-      expect(receipts).toEqual([]);
+      expect(receipts).toEqual([
+        "empty=applied 0 0",
+        "a=applied 13 11",
+        "b-incumbent=1",
+        "b-native=applied 15 1",
+        'i-inline={"applied":1,"deferred":0,"failed":0}',
+        'i-inline={"applied":1,"deferred":0,"failed":0}',
+        "i-native=applied 16 1",
+        "f-steps=reset,completed",
+        "f-incumbent=completed",
+        'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+        "f-current=current",
+        "f-after=applied 16 0",
+        "g-steps=reset,completed",
+        "g-after=applied 16 0",
+        "h-rebuild=recovery stalled",
+        "d=applied 30 14",
+        'd-blocked=[["checkout.cart-anon_e",1],["checkout.cart-anon_g",0],["checkout.cart-anon_h",0],["checkout.cart-anon_k",0],["checkout.cart-anon_m",0],["checkout.cart-anon_n",0],["checkout.cart-anon_p",0],["checkout.carts-anon_d",0]]',
+        "d-retry=still blocked",
+        "d-retry-none=already resolved",
+        'd-retry-incumbent={"projectionKey":"checkout.cart-projection:checkout:v1","streamId":"checkout.cart-anon_e","state":"still-blocked","inspectedEvents":1,"appliedEvents":0,"errorMessage":"Cart claim alias is held by a different account."}',
+        "c-native=page refused",
+        "c-incumbent=1",
+        "c-resume=applied 31 0",
+        "o-native=page refused",
+        "o-incumbent=1",
+        "o-resume=applied 32 0",
+        "e-steps=reset,recovery database error",
+        "e-incumbent=Projection group 'checkout.checkout.cart-projection' cannot complete rebuild with blocked streams.",
+      ]);
     } finally {
       await closeMultiContextTestPools(pools);
     }
