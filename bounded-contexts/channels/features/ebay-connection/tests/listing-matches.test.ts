@@ -426,6 +426,20 @@ describe("Sandbox inventory and offer observations", () => {
     expect(new Set(result.map((offer) => offer.offerId)).size).toBe(100);
   });
 
+  it("rejects one listing reported under two offer IDs instead of dropping either", async () => {
+    const read = vi.fn(async (url: string) => {
+      if (url.includes("inventory_item")) return { total: 1, inventoryItems: [inventory] };
+      return {
+        total: 2,
+        offers: [
+          { ...published, offerId: "offer-a", listing: { listingId: "listing-1", listingStatus: "ACTIVE" } },
+          { ...published, offerId: "offer-b", listing: { listingId: "listing-1", listingStatus: "ACTIVE" } },
+        ],
+      };
+    });
+    await expect(discoverEbayOffers(read, "fake", AbortSignal.timeout(2000))).rejects.toThrow("incomplete");
+  });
+
   it("keeps repeated certificates visible so matching flags duplicate physical slabs", async () => {
     const graded = {
       ...inventory,

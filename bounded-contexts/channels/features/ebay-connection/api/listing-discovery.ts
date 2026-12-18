@@ -138,7 +138,7 @@ export async function discoverEbayOffers(
   const resume = progress?.resume?.census === census ? progress.resume : undefined;
   const result = resume?.offers.slice() ?? [];
   const priorOffers = new Map(result.map((o) => [o.offerId, `${o.listingId}\u0000${o.variation}`]));
-  const listingKeys = new Set(result.map((o) => `${o.listingId}\u0000${o.variation}`));
+  const listingOffers = new Map(result.map((o) => [`${o.listingId}\u0000${o.variation}`, o.offerId]));
   const skus = new Set<string>();
   const inventoryItems = items.reduce<{ sku: string; item: Record<string, unknown> }[]>((rows, item) => {
     const sku = text(item.sku, 50);
@@ -167,13 +167,14 @@ export async function discoverEbayOffers(
           const offerId = text(offer.offerId);
           if (!listingId || !offerId) incomplete();
           const listingKey = `${listingId}\u0000${variation(sku)}`;
-          // Repeated observations across passes collapse to one candidate;
-          // conflicting reuse of an offer ID is still malformed provider data.
+          // Repeated observations across passes collapse to one candidate. Reusing an
+          // offer ID for another listing, or a listing for another offer, is malformed.
           const priorIdentity = priorOffers.get(offerId);
-          if (priorIdentity && priorIdentity !== listingKey) incomplete();
-          if (priorIdentity || listingKeys.has(listingKey)) return [];
+          const priorOffer = listingOffers.get(listingKey);
+          if ((priorIdentity && priorIdentity !== listingKey) || (priorOffer && priorOffer !== offerId)) incomplete();
+          if (priorIdentity) return [];
           priorOffers.set(offerId, listingKey);
-          listingKeys.add(listingKey);
+          listingOffers.set(listingKey, offerId);
           const price = record(record(offer.pricingSummary ?? {}).price ?? {});
           const amount = text(price.value, 24);
           const quantity = Number.isSafeInteger(offer.availableQuantity) ? Number(offer.availableQuantity) : null;
