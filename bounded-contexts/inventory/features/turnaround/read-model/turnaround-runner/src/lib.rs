@@ -120,18 +120,24 @@ pub fn statements(row: &Fact) -> Result<Vec<Statement>, Refusal> {
         SALE_RECORDED => sale(row, data).map(|s| vec![s]),
         ITEM_CREATED => {
             // `turnaroundItemFact`, then `turnaroundReceiptEntryFact`. The
-            // receipt is read only after the item is written, but every
-            // throw and refusal leaves the event's writes uncommitted, so
-            // planning both first changes no outcome.
+            // incumbent writes the item before it reads the receipt, so a
+            // receipt throw quarantines the stream even when the item
+            // carries a bind this port does not build. Every outcome leaves
+            // the event's writes uncommitted, so only that precedence matters.
+            let item = [
+                bind(data.get("itemId"), "itemId"),
+                bind(data.get("accountId"), "accountId"),
+            ];
+            let receipt = receipt_entry(row, data);
+            if let Err(Refusal::Throws(name)) = receipt {
+                return Err(Refusal::Throws(name));
+            }
             let item = Statement {
                 sql: ITEM,
-                values: vec![
-                    bind(data.get("itemId"), "itemId")?,
-                    bind(data.get("accountId"), "accountId")?,
-                ],
+                values: item.into_iter().collect::<Result<_, _>>()?,
             };
             let mut planned = vec![item];
-            planned.extend(receipt_entry(row, data)?);
+            planned.extend(receipt?);
             Ok(planned)
         }
         ITEM_ADJUSTED => Ok(receipt_entry(row, data)?.into_iter().collect()),

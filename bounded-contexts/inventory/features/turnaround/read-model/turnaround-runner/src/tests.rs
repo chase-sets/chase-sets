@@ -364,6 +364,24 @@ fn a_creation_writes_the_item_then_its_receipt_with_the_acquisition_time() {
     );
 }
 
+/// The incumbent writes the item before it reads the receipt, so a receipt
+/// throw outranks an item bind this port does not build.
+#[test]
+fn a_creation_throws_on_its_receipt_before_refusing_an_item_bind() {
+    assert_eq!(
+        plan(ITEM_CREATED, json!({"itemId": ["i"], "accountId": "a", "receipt": null})),
+        Err(Refusal::Throws("receipt"))
+    );
+    assert_eq!(
+        plan(ITEM_CREATED, json!({"itemId": "i", "accountId": {"id": 1}})),
+        Err(Refusal::ObjectBind("accountId"))
+    );
+    assert_eq!(
+        plan(ITEM_CREATED, json!({"itemId": ["i"], "receipt": {"quantity": "2"}})),
+        Err(Refusal::ArrayBind("itemId"))
+    );
+}
+
 #[test]
 fn a_stock_event_without_a_positive_receipt_writes_no_entry() {
     let item = |receipt: Option<Value>| {

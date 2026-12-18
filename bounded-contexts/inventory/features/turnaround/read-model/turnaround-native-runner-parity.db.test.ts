@@ -595,6 +595,9 @@ it.skipIf(!config)(
         await adjusted("itm_i", { receipt: receipt({ quantity: true }) });
         await sold("itm_j", { currencyCode: "usd" });
         await sold("itm_k", { unitPriceAmount: "1", result: { appliedQuantity: 3000000000, refusedQuantity: 0 } });
+        // An item bind the port does not build, then a null receipt: the
+        // incumbent writes the item, throws on the receipt and rolls back.
+        await created("itm_l", { itemId: ["itm_1"], receipt: null });
         await sold("itm_ok");
         note("d", await probe());
         await ts();
@@ -708,27 +711,27 @@ it.skipIf(!config)(
         "g-steps=reset,completed",
         "g-after=applied 16 0",
         "h-rebuild=recovery stalled",
-        "d=applied 26 10",
-        'd-blocked=[["inventory.item-itm_d",1],["inventory.item-itm_e",0],["inventory.item-itm_f",0],["inventory.item-itm_g",0],["inventory.item-itm_h",0],["inventory.item-itm_i",0],["inventory.item-itm_j",0],["inventory.item-itm_k",0]]',
+        "d=applied 27 11",
+        'd-blocked=[["inventory.item-itm_d",1],["inventory.item-itm_e",0],["inventory.item-itm_f",0],["inventory.item-itm_g",0],["inventory.item-itm_h",0],["inventory.item-itm_i",0],["inventory.item-itm_j",0],["inventory.item-itm_k",0],["inventory.item-itm_l",0]]',
         "d-retry=still blocked",
         "d-retry-none=already resolved",
         expect.stringMatching(/^d-retry-incumbent=\{.*"state":"still-blocked","inspectedEvents":1,"appliedEvents":0,/u),
         // A stalled fact fails the pass; nothing past it commits.
         "c-native=page refused",
         "c-incumbent=1",
-        "c-resume=applied 27 0",
+        "c-resume=applied 28 0",
         "c-stored=acc_seller",
         "o-native=page refused",
         "o-incumbent=1",
-        "o-resume=applied 28 0",
+        "o-resume=applied 29 0",
         'o-stored={"id":"x"}',
         "q-native=page refused",
         "q-incumbent=1",
-        "q-resume=applied 29 0",
+        "q-resume=applied 30 0",
         "q-stored=300",
         "r-native=page refused",
         "r-incumbent=1",
-        "r-resume=applied 30 0",
+        "r-resume=applied 31 0",
         "r-stored=2",
         // The native replay stalls at the stored array fact (a refused page).
         "e-steps=reset,recovery database error",
