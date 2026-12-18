@@ -78,8 +78,13 @@ fn refuses_null(kind: &str, statements: &[Statement<'_>]) -> bool {
             .iter()
             .any(|p| statement.values.get(*p).is_none_or(|v| *v == Bind::Null))
     };
-    let history = statements.last().is_none_or(|h| null(h, &[0, 1, 4, 5, 6, 7]));
-    let document = kind == CREATED && statements.first().is_none_or(|d| null(d, &[0, 1, 2, 3, 4, 5, 6]));
+    let history = statements
+        .last()
+        .is_none_or(|h| null(h, &[0, 1, 4, 5, 6, 7]));
+    let document = kind == CREATED
+        && statements
+            .first()
+            .is_none_or(|d| null(d, &[0, 1, 2, 3, 4, 5, 6]));
     history || document
 }
 

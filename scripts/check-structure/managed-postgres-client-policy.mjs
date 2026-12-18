@@ -405,6 +405,8 @@ const policyWriter = {
   consumers: {
     "src/plan.rs": "4c14eebcdb70760eadbfe37d2774d8d035eee019fe65730abdfc609fdc0b0bff",
     "examples/policy_projection_runner_parity.rs": "3ef999e76b01b99c534997a8d2be6efcb65249ea091fdc915ab08bef7daf136e",
+    // The read-only decode census plans facts and opens no session.
+    "examples/policy_decode_census.rs": "befb629e09df287442aacee511e435ad70f2ba7e332e101c66bbe09e5bbd54f7",
     "src/lib.rs": "29d61fd36061546f2f7a2bca38558729e415a630d1b58f20207559fb19709ebd",
     "src/postgres.rs": "843e9860ca1dea2ee842522fdc6d85857652aedea983b8d69ebda8406bf823d8",
     "src/tests.rs": "871c179e93d4412ced87467ec048da5e41189053ec979a68c355e15845546f31",

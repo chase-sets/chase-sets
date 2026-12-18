@@ -66,3 +66,12 @@ managed authority or live cutover.
 - A timestamp without an offset is read in the session time zone on both
   sides. Confirm the native host's roles and the incumbent's resolve the same
   `TimeZone` in each target database, or census for such timestamps.
+
+The read-only [Platform Policy Decode Census](../../../.github/workflows/platform-policy-decode-census.yml)
+(`pnpm run ops platform:policy-decode-census`) answers the first point for
+every context in `CONTEXTS`: it plans each stored created and revised fact
+with this runner's `plan` in that context's global order, and reports the
+stalls (by field, a missing actor or a stream outside the document prefix)
+and the writes the target refuses on both runners (a NULL in a `NOT NULL`
+column, or an effective time that is not a `timestamptz`), which quarantine
+the stream and defer its later facts. Only counts leave the run.
