@@ -15,7 +15,7 @@
 //! | `GET /account/inventory/restock-decisions?<check>` | the pending restock decisions, and what the last write did |
 //! | `POST /account/inventory/restock-decisions/{id}/restock` | restock a decision's items |
 //! | `POST /account/inventory/restock-decisions/{id}/write-off` | write them off, with a damage note |
-//! | `GET /account/cart?after_write=..` | the account's cart, or a guest's, its readiness and total |
+//! | `GET /account/cart?after_write=..`, `GET /account/cart/delivered` | buyer cart; signed-in delivered comparison |
 //! | `POST /account/cart/quantity` | a line's quantity, one step down or up |
 //! | `POST /account/cart/remove` | remove a line |
 //! | `POST /account/cart/lock` | lock a line to its preferred listing |
@@ -211,7 +211,7 @@ pub mod url {
     pub use agent_consent::AgentConsent;
     pub use agents::{AgentMandate, AgentPage, AgentRevoke, AgentWebhookDisable, Agents};
     pub use bulk_reprice::{BulkReprice, BulkRepriceCancel, BulkRepriceLive, BulkRepriceResults, BulkRepriceTemplate};
-    pub use cart::{Cart, CartCheckout, CartLock, CartQuantity, CartRemove};
+    pub use cart::{Cart, CartCheckout, CartLock, CartQuantity, CartRemove, DeliveredCart};
     pub use categories::Category;
     pub use channels::{
         ChannelConnection, ChannelManualSync, ChannelManualSyncDownload, ChannelPublication, ChannelPublications, Channels,
@@ -227,8 +227,8 @@ pub mod url {
     pub use home::{FakeCdnAsset, Home, Sitemap, SitemapPage, SocialSignIn};
     pub use inventory::{
         Archive, ImportBatch, ImportCommit, ImportExport, ImportResolve, ImportTemplate, Imports, Inventory, Ledger,
-        LedgerTemplate, Location, Locations, OfflineSale, Restock, Restocked, SkuReview, StockHold, StockItem, StockRelease,
-        StockSale, WrittenOff,
+        LedgerActivate, LedgerTemplate, Location, Locations, OfflineSale, Restock, Restocked, SkuReview, StockHold, StockItem,
+        StockRelease, StockSale, WrittenOff,
     };
     pub use invite::Invite;
     pub use items::{Item, ItemBuy, ItemCart, ItemList, ItemLive, ItemOffer, ItemSellList, ItemShipFrom, ItemWatch};
@@ -251,8 +251,8 @@ pub mod url {
     pub use reviews::{ReceivedReviews, Review, Reviews, WrittenReviews};
     pub use sale_reviews::SaleReview;
     pub use sale_shipments::{
-        Pack, Packing, PackingLine, PackingScan, PackingSlips, PackingStart, PickList, Postage, PostageDocuments, SaleShipment,
-        SaleShipments,
+        Pack, Packing, PackingLine, PackingScan, PackingSlips, PackingStart, PickList, Postage, PostageDocumentAction,
+        PostageDocuments, PostageLabels, SaleShipment, SaleShipments,
     };
     pub use sales::{OrderHistory, Sale, SaleCancel, Sales};
     pub use search::{Search, SearchCart, SearchLive, SearchSuggest};
@@ -270,6 +270,7 @@ pub mod url {
     };
     pub use support::{SupportCase, SupportList};
     pub use team::Team;
+    pub use turnaround::Turnaround;
 
     /// The routes in no area, all public. The home page: marketplace's index route is its search
     /// route, so it is the search at `/` (with nothing asked, the landing and its shelf); an area's
@@ -696,6 +697,9 @@ pub mod url {
             pub place: crate::ledger::Place,
         }
 
+        #[route("/account/inventory/switching/activate", post = crate::ledger::activate)]
+        pub struct LedgerActivate;
+
         #[route("/account/inventory/switching/template.csv", get = crate::ledger::template)]
         pub struct LedgerTemplate;
 
@@ -1068,6 +1072,15 @@ pub mod url {
         pub struct Desk;
     }
 
+    /// Settlement proceeds attributed by currency, with the existing pricing quantity proxy kept
+    /// separate from cash-to-publication timing (see `turnaround`).
+    #[corten::routes(state = crate::app::Shared, area = Turnaround, caller = crate::auth::DeskSeller)]
+    pub mod turnaround {
+        #[route("/account/desk/turnaround", get = crate::turnaround::page)]
+        #[derive(Clone, Copy, Debug, Default)]
+        pub struct Turnaround;
+    }
+
     /// Seller checkout (Checkout's `sell-checkout-session` and `sell-checkout-confirmation`): anyone,
     /// a guest's being a review of the guest sell list. Its handlers take who is asking, if anyone
     /// (see `sell_checkout`).
@@ -1438,6 +1451,8 @@ pub mod url {
         #[route("/account/channels/ebay/{id}/listings", get = crate::ebay_matches::page, post = crate::ebay_matches::link, no_store)]
         pub struct EbayMatches<'a> {
             pub id: &'a str,
+            #[route(query)]
+            pub place: crate::ebay_matches::Place,
         }
     }
 
@@ -1729,6 +1744,25 @@ pub mod url {
             pub format: Option<&'a str>,
         }
 
+        /// Pack or dispatch one bought package from the documents page. The host forwards the
+        /// authenticated seller command to Fulfillment, then returns to the batch documents.
+        #[route(
+            "/account/sales/shipments/postage/documents/package/{package}/{action}",
+            post = crate::batch_documents::package_action
+        )]
+        pub struct PostageDocumentAction<'a> {
+            pub package: &'a str,
+            pub action: &'a str,
+        }
+
+        /// A label batch's bought labels of one `size` (`4x6` or `7x3`) as one PDF in package
+        /// order, to print (`batch` names it).
+        #[route("/account/sales/shipments/postage/labels", get = crate::batch_documents::labels)]
+        pub struct PostageLabels<'a> {
+            pub batch: Option<&'a str>,
+            pub size: Option<&'a str>,
+        }
+
         /// The command center (see `command_center`); its actions post to it.
         #[derive(Clone, Debug, Default)]
         #[route("/account/sales/shipments", get = crate::command_center::page, post = crate::command_center::act)]
@@ -1906,6 +1940,12 @@ pub mod url {
         pub struct SignOut;
     }
 
+    #[corten::routes(state = crate::app::Shared, area = Appearance, caller = crate::auth::Session)]
+    pub mod appearance {
+        #[route("/account/appearance", post = crate::sign_in::appearance)]
+        pub struct Appearance;
+    }
+
     /// The buyer's cart: the cart is the area's route, and every handler takes a `Buyer` (the
     /// account's cart, or the guest cart the browser carries).
     #[corten::routes(state = crate::app::Shared, area = Cart, caller = crate::auth::Buyer)]
@@ -1916,6 +1956,14 @@ pub mod url {
         pub struct Cart {
             #[route(query)]
             pub after: crate::cart::AfterWrite,
+        }
+
+        /// One signed-in comparison, as a cart summary patch or a complete page without script.
+        #[derive(Clone, Debug, Default)]
+        #[route("/account/cart/delivered", get = crate::cart::delivered, patches, no_store, gives(crate::chrome::CartCount))]
+        pub struct DeliveredCart {
+            #[route(query)]
+            pub comparison: crate::cart::Comparison,
         }
 
         /// A cart line's quantity, one step down or up.
@@ -2114,6 +2162,7 @@ pub(super) fn app_with_middleware<M: corten::middleware::Middleware>(config: Con
                 .deadline(crate::seller_listing::DEADLINE)
         })
         .area(|area| url::desk::area(area, shared.clone()).components(views::DESK))
+        .area(|area| url::turnaround::area(area, shared.clone()).components(views::TURNAROUND))
         .area(|area| url::desk_offers::area(area, shared.clone()).components(views::SELL_LIST))
         .area(|area| url::sell_checkout::area(area, shared.clone()).components(views::SELL_CHECKOUT))
         .area(|area| url::shipping_setup::area(area, shared.clone()).components(views::SHIPPING_SETUP))
@@ -2169,13 +2218,14 @@ pub(super) fn app_with_middleware<M: corten::middleware::Middleware>(config: Con
         .area(|area| url::invite::area(area, shared.clone()).components(views::REGISTER))
         .area(|area| url::account_select::area(area, shared.clone()).components(views::SIGN_IN))
         .area(|area| url::sign_out::area(area, shared.clone()))
+        .area(|area| url::appearance::area(area, shared.clone()))
         .area(|area| url::offline::area(area, shared.clone()).components(views::OFFLINE))
         .error_page(views::error_page, shared)
 }
 
-pub fn app(config: Config) -> App<(platform::telemetry::Traced, crate::notifications::RetiredSheet)> {
+pub fn app(config: Config) -> App<impl corten::middleware::Middleware> {
     // After naming the span, send links to the retired notification sheet to the notification center.
-    app_with_middleware(config, (platform::telemetry::Traced, crate::notifications::RetiredSheet))
+    app_with_middleware(config, (platform::telemetry::Traced, platform::session::Appearance, crate::notifications::RetiredSheet))
 }
 
 /// Marketplace's sign-in, for a session the API says has ended (the callers' `identify` sends the rest

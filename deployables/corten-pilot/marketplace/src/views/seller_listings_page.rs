@@ -16,8 +16,14 @@ use corten::{
     prelude::*,
 };
 use platform::{
+    glyphs,
+    ink_foil::{Density, FoilPanel},
     theme::gap_3,
     ui::stack::{Gap, Stack as KitStack},
+    ui::{
+        icon::Icon,
+        motion::{Effect, Motion},
+    },
 };
 
 use super::listing_page::options;
@@ -48,6 +54,9 @@ pub struct BulkFormId;
 pub struct ListingHealthId;
 #[derive(Id)]
 pub struct ListingRowsId;
+/// Keep focus on the same offer when a live refresh moves it to another row.
+#[derive(Id)]
+struct SellerListingRowId<'a>(&'a str);
 #[derive(Id)]
 pub struct FeeReportId;
 
@@ -166,62 +175,88 @@ fn sent_day(screen: &ListingsScreen, intent: &str, field: impl Fn(&ListingsForm)
 
 /// The page.
 #[component(css)]
-pub fn SellerListingsPage<'a>(t: SellerListingsMsg, p: Pilot, r: ListingRecoveryMsg, screen: &'a ListingsScreen) -> impl Render {
+pub fn SellerListingsPage<'a>(
+    t: SellerListingsMsg,
+    p: Pilot,
+    r: ListingRecoveryMsg,
+    screen: &'a ListingsScreen,
+    returning_to_settings: bool,
+) -> impl Render {
     let filters = &screen.filters;
+    let available = screen.availability.available();
+    let show_controls = returning_to_settings
+        || !available
+        || screen.availability.away_window_starts_at.is_some()
+        || !screen.sent.intent.is_empty()
+        || screen.open_orders.is_none()
+        || matches!((screen.open_orders, screen.capacity.max_open_orders), (Some(open), Some(cap)) if open >= cap);
     let live = url::SellerListingsLive { place: filters.here().place };
     let (here, clear) = (screen.action.href(), filters.here().href());
     html! {
-        if let Some(recovery) = &screen.recovery {
-            <ListingRecoveryNotice t={r} recovery={recovery} here={&here} clear={&clear} />
-        }
-        <header class={Header}>
-            <div class={Heading}>
-                <p class={Eyebrow}>{t.list_seller()}</p>
-                <h1 class={Title}>{t.list_listings()}</h1>
-                <p class={Muted}>{t.list_create_publish_and_manage_seller_listings()}</p>
+        <div class={Motion {effect: Effect::Controls}}>
+            if let Some(recovery) = &screen.recovery {
+                <ListingRecoveryNotice t={r} recovery={recovery} here={&here} clear={&clear} />
+            }
+            <header class={Header}>
+                <div class={Heading}>
+                    <p class={Eyebrow}>
+                        <Icon glyph={glyphs::STORE} />
+                        {t.list_seller()}
+                    </p>
+                    <h1 class={Title}>{t.list_listings()}</h1>
+                    <p class={Muted}>{t.list_create_publish_and_manage_seller_listings()}</p>
+                </div>
+                <p class={Actions}>
+                    <a class={Button} href={url::NewListing}>{t.list_create_listing()}</a>
+                    <a class={(Button, Secondary)} href={url::Imports::default()}>{t.list_advanced_import()}</a>
+                </p>
+            </header>
+            <div class={Notes} role="status" aria-live="polite">
+                if let Some(message) = screen.errors.form() {
+                    <div class={Banner} data-tone="danger" tabindex="-1">
+                        <p class={Strong}>{t.list_listings()}</p>
+                        <p>{message}</p>
+                    </div>
+                }
             </div>
-            <p class={Actions}>
-                <a class={Button} href={url::NewListing}>{t.list_create_listing()}</a>
-                <a class={(Button, Secondary)} href={url::Imports::default()}>{t.list_advanced_import()}</a>
-            </p>
-        </header>
-        <div class={Notes} role="status" aria-live="polite">
-            if let Some(message) = screen.errors.form() {
-                <div class={Banner} data-tone="danger" tabindex="-1">
-                    <p class={Strong}>{t.list_listings()}</p>
-                    <p>{message}</p>
+            <details class={Controls} open={show_controls}>
+                <summary>
+                    <Icon glyph={glyphs::SETTINGS} />
+                    <span id="time-away-title">{t.list_time_away_and_order_capacity()}</span>
+                    <span class={Badge} data-tone={if available { "success" } else { "warning" }}>
+                        {if available {t.list_listings_available()} else {t.list_listings_unavailable()}}
+                    </span>
+                    <Icon glyph={glyphs::CHEVRON_DOWN} />
+                </summary>
+                <div class={(Card, Tinted)}>
+                    <AvailabilityPart t={t} screen={screen} />
+                    <AwayWindowPart t={t} screen={screen} />
+                    <CapacityPart t={t} screen={screen} />
+                </div>
+            </details>
+            if screen.metrics.is_none() {
+                <div class={Banner} data-tone="warning">
+                    <p class={Strong}>{t.list_seller_reliability()}</p>
+                    <p>{t.degraded()}</p>
                 </div>
             }
+            <Health t={t} counts={&screen.page.status_counts} filters={filters} />
+            <section class={Section} aria-labelledby="current-title">
+                <h2 id="current-title" class={PartTitle}>{t.list_current_listings()}</h2>
+                <FilterForm t={t} filters={filters} />
+                <BulkForm t={t} p={p} screen={screen} />
+            </section>
+            if let Some(metrics) = &screen.metrics {
+                <Reliability t={t} metrics={metrics} />
+            }
+            <section class={Section} aria-labelledby="fee-report-title">
+                <h2 id="fee-report-title" class={PartTitle}>{t.list_fee_lock_report()}</h2>
+                <FeeReport t={t} p={p} fees={&screen.fees} />
+            </section>
+            // The counts, the rows and the report again on each change to the account's listings
+            // (`seller_listings::live`).
+            <corten-live src={&live.href()}></corten-live>
         </div>
-        <section class={Section} aria-labelledby="time-away-title">
-            <h2 id="time-away-title" class={PartTitle}>{t.list_time_away_and_order_capacity()}</h2>
-            <div class={(Card, Tinted)}>
-                <AvailabilityPart t={t} screen={screen} />
-                <AwayWindowPart t={t} screen={screen} />
-                <CapacityPart t={t} screen={screen} />
-            </div>
-        </section>
-        <Health t={t} counts={&screen.page.status_counts} />
-        if let Some(metrics) = &screen.metrics {
-            <Reliability t={t} metrics={metrics} />
-        } else {
-            <div class={Banner} data-tone="warning">
-                <p class={Strong}>{t.list_seller_reliability()}</p>
-                <p>{t.degraded()}</p>
-            </div>
-        }
-        <section class={Section} aria-labelledby="current-title">
-            <h2 id="current-title" class={PartTitle}>{t.list_current_listings()}</h2>
-            <FilterForm t={t} filters={filters} />
-            <BulkForm t={t} p={p} screen={screen} />
-        </section>
-        <section class={Section} aria-labelledby="fee-report-title">
-            <h2 id="fee-report-title" class={PartTitle}>{t.list_fee_lock_report()}</h2>
-            <FeeReport t={t} p={p} fees={&screen.fees} />
-        </section>
-        // The counts, the rows and the report again on each change to the account's listings
-        // (`seller_listings::live`).
-        <corten-live src={&live.href()}></corten-live>
     }
 }
 
@@ -234,7 +269,7 @@ pub fn seller_listings_live_parts<'a>(
     filters: &'a Filters,
 ) -> impl Render + 'a {
     html! {
-        <Health t={t} counts={&page.status_counts} />
+        <Health t={t} counts={&page.status_counts} filters={filters} />
         <Rows t={t} p={p} page={page} filters={filters} />
         <FeeReport t={t} p={p} fees={fees} />
     }
@@ -545,34 +580,35 @@ fn CapacityPart<'a>(t: SellerListingsMsg, screen: &'a ListingsScreen) -> impl Re
 
 /// The listings' counts by status (`Listing health`).
 #[component(css = SellerListingsPage)]
-fn Health<'a>(t: SellerListingsMsg, counts: &'a StatusCounts) -> impl Patch {
+fn Health<'a>(t: SellerListingsMsg, counts: &'a StatusCounts, filters: &'a Filters) -> impl Patch {
     html! {
-        <section id={ListingHealthId} class={Panel} aria-labelledby="health-title">
+        <section id={ListingHealthId} class={(Panel, FoilPanel { density: Density::Work })} aria-labelledby="health-title">
             <div class={Tight}>
                 <h2 id="health-title" class={PartTitle}>{t.list_listing_health()}</h2>
                 <p class={Muted}>{t.list_track_active_supply_drafts_and_sellable()}</p>
             </div>
-            <dl class={Metrics}>
-                <div>
-                    <dt>{t.list_active_listings()}</dt>
-                    <dd class={Big}>{counts.active}</dd>
-                    <dd class={Hint}>{t.list_visible_to_buyers()}</dd>
-                </div>
-                <div>
-                    <dt>{t.list_draft_listings()}</dt>
-                    <dd class={Big}>{counts.draft}</dd>
-                    <dd class={Hint}>{t.list_not_visible_yet()}</dd>
-                </div>
-                <div>
-                    <dt>{t.list_paused_listings()}</dt>
-                    <dd class={Big}>{counts.paused}</dd>
-                    <dd class={Hint}>{t.list_paused_listings_detail()}</dd>
-                </div>
-                <div>
-                    <dt>{t.list_withdrawn_listings()}</dt>
-                    <dd class={Big}>{counts.withdrawn}</dd>
-                    <dd class={Hint}>{t.list_withdrawn_listings_detail()}</dd>
-                </div>
+            <dl class={(Metrics, StatusRail)}>
+                for (status, label, count, hint) in [
+                    ("active", t.list_active_listings(), counts.active, t.list_visible_to_buyers()),
+                    ("draft", t.list_draft_listings(), counts.draft, t.list_not_visible_yet()),
+                    ("paused", t.list_paused_listings(), counts.paused, t.list_paused_listings_detail()),
+                    ("withdrawn", t.list_withdrawn_listings(), counts.withdrawn, t.list_withdrawn_listings_detail()),
+                ] {
+                    <div>
+                        <dt>
+                            <a
+                                href={Filters {status: Some(status), ..filters.clone()}.at(0)}
+                                aria-current={(filters.status == Some(status)).then_some("page")}
+                                aria-describedby={format!("listing-status-{status}")}
+                            >
+                                {label}
+                                <Icon glyph={glyphs::CHEVRON_RIGHT} />
+                            </a>
+                        </dt>
+                        <dd class={Big}>{count}</dd>
+                        <dd class={Hint} id={format!("listing-status-{status}")}>{hint}</dd>
+                    </div>
+                }
             </dl>
         </section>
     }
@@ -582,7 +618,7 @@ fn Health<'a>(t: SellerListingsMsg, counts: &'a StatusCounts) -> impl Patch {
 #[component(css = SellerListingsPage)]
 fn Reliability<'a>(t: SellerListingsMsg, metrics: &'a SellerMetrics) -> impl Render {
     html! {
-        <section class={Panel} aria-labelledby="reliability-title">
+        <section class={(Panel, FoilPanel { density: Density::Work })} aria-labelledby="reliability-title">
             <div class={Tight}>
                 <h2 id="reliability-title" class={PartTitle}>{t.list_seller_reliability()}</h2>
                 <p class={Muted}>{t.list_seller_reliability_description(metrics.window_days)}</p>
@@ -615,7 +651,14 @@ fn FilterForm<'a>(t: SellerListingsMsg, filters: &'a Filters) -> impl Render {
     let all = url::SellerListings { place: Place::default() };
     let applied = filters.status.is_some() || !filters.search.is_empty();
     html! {
-        <form class={(Form, SearchForm)} method="get" action={all.clone()} role="search" aria-label={t.list_filters()}>
+        <form
+            class={(Form, SearchForm)}
+            method="get"
+            action={all.clone()}
+            role="search"
+            aria-label={t.list_filters()}
+            data-listings-search
+        >
             <div class={Grid}>
                 <label class={Field}>
                     <span class={Label}>{t.list_search_by_title()}</span>
@@ -705,20 +748,32 @@ fn Rows<'a>(t: SellerListingsMsg, p: Pilot, page: &'a ListingPage, filters: &'a 
     let f = ListingsForm::FIELDS;
     let limit = filters.limit.max(1);
     let pages = page.total.div_ceil(limit).max(1);
-    let current = filters.offset / limit + 1;
-    let paged = page.total > limit || filters.offset > 0;
-    let next = filters.offset + limit;
+    let current = (filters.offset / limit).saturating_add(1);
+    let paged = !page.items.is_empty() && (page.total > limit || filters.offset > 0);
+    let next = filters.offset.saturating_add(limit);
     html! {
-        <div id={ListingRowsId} class={(KitStack { gap: Gap::App }, gap_3(), Stack)}>
+        <div
+            id={ListingRowsId}
+            class={(KitStack { gap: Gap::App }, gap_3(), Stack)}
+            data-empty={page.items.is_empty().then_some("")}
+        >
             if page.items.is_empty() {
                 <div class={Card}>
-                    <p class={Strong}>{t.list_no_listings_yet()}</p>
-                    <p class={Muted}>{t.list_create_a_listing_from_available_inventory()}</p>
+                    if filters.offset > 0 && page.total > 0 {
+                        <p class={Strong}>{t.list_empty_page()}</p>
+                        <a class={(Button, Secondary)} href={filters.at(0)}>{t.list_first_page()}</a>
+                    } else if filters.status.is_some() || !filters.search.is_empty() {
+                        <p class={Strong}>{t.list_no_filter_matches()}</p>
+                        <p class={Muted}>{t.list_filter_help()}</p>
+                    } else {
+                        <p class={Strong}>{t.list_no_listings_yet()}</p>
+                        <p class={Muted}>{t.list_create_a_listing_from_available_inventory()}</p>
+                    }
                 </div>
             } else {
                 <ul class={Listings}>
                     for row in &page.items {
-                        <li class={Listing}>
+                        <li id={SellerListingRowId(&row.listing_id)} class={Listing}>
                             <label class={Pick}>
                                 <input
                                     type="checkbox"
@@ -777,7 +832,9 @@ fn ListingFacts<'a>(t: SellerListingsMsg, p: Pilot, row: &'a ListingRow) -> impl
                     }
                 </p>
             }
-            if photos > 0 {
+            if photos == 1 {
+                <p class={Hint}>{p.seller_listings_one_photo()}</p>
+            } else if photos > 1 {
                 <p class={Hint}>{t.list_photo_count(photos)}</p>
             }
         </div>
@@ -820,7 +877,13 @@ fn FeeReport<'a>(t: SellerListingsMsg, p: Pilot, fees: &'a [FeeLockRow]) -> impl
         <details id={FeeReportId} class={Disclosure} data-tone={if fees.is_empty() { "neutral" } else { "info" }}>
             <summary>
                 <span class={Strong}>{t.list_fee_lock_report()}</span>
-                <span class={Hint}>{t.list_fee_lock_records_summary(fees.len())}</span>
+                <span class={Hint}>
+                    if fees.len() == 1 {
+                        {p.seller_listings_one_fee_lock()}
+                    } else {
+                        {t.list_fee_lock_records_summary(fees.len())}
+                    }
+                </span>
             </summary>
             if fees.is_empty() {
                 <p class={Strong}>{t.list_no_fee_locks()}</p>

@@ -140,6 +140,7 @@ class ContentProjectionDb implements PgQueryable {
 
     if (
       sql.includes("INSERT INTO discovery_search_items") ||
+      sql.includes("pg_advisory_xact_lock") ||
       sql.includes("INSERT INTO discovery_slug_redirects") ||
       sql.includes("discovery_search_catalog_categories") ||
       sql.includes("discovery_search_catalog_fields") ||

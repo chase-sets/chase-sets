@@ -1,8 +1,9 @@
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { parse } from "yaml";
 import { classifyChanges, listChangedFiles, resolveChangeScope } from "./change-scope.mjs";
 import { createCiGatePlan } from "./ci-gate-plan.mjs";
-import { platformPrChangeDoesNotAffectDb, platformPrWorkflow } from "./lib/platform-pr-db-scope.mjs";
+import { platformPrChangeDoesNotAffectDb, platformPrWorkflow, setupPnpmAction } from "./lib/platform-pr-db-scope.mjs";
 
 const workflow = `name: Platform PR
 on: [pull_request, merge_group]
@@ -62,6 +63,67 @@ const dbWorkspaces = [
     packageJson: { scripts: { "test:db": "vitest run" } },
   },
 ];
+
+it("links the locked workflow parser only for workflow comparisons on a clean runner", () => {
+  const job = parse(readFileSync(platformPrWorkflow, "utf8")).jobs["change-scope"];
+  const setup = job.steps.findIndex((step) => step.uses === "./.github/actions/setup-pnpm-workspace");
+  expect(setup).toBeGreaterThanOrEqual(0);
+  expect(setup).toBeLessThan(job.steps.findIndex((step) => step.id === "scope"));
+  const action = parse(readFileSync(setupPnpmAction, "utf8"));
+  const step = action.runs.steps.find((entry) => entry.name === "Prepare workflow comparison");
+  expect(step.if).toBe("github.job == 'change-scope' && inputs.install != 'true'");
+  expect(step.env.QUEUE_BASE).toBe("${{ github.event.merge_group.base_sha }}");
+  const bash =
+    process.platform === "win32"
+      ? path.resolve(execGit("git", ["--exec-path"], { encoding: "utf8" }).trim(), "../../../bin/bash.exe")
+      : "bash";
+  const run = (diffStatus, parserStatus = 0, queueBase = "") =>
+    spawnSync(
+      bash,
+      [
+        "-c",
+        `
+      git() { echo "$*"; return ${diffStatus}; }
+      pnpm() { echo "$*"; }
+      node() { return ${parserStatus}; }
+      ${step.run}
+    `,
+      ],
+      { encoding: "utf8", env: { ...process.env, QUEUE_BASE: queueBase } },
+    );
+  const diff = `diff --quiet --no-renames HEAD^1...HEAD -- ${platformPrWorkflow}\n`;
+  expect(run(0)).toMatchObject({ status: 0, stdout: diff });
+  expect(run(0, 0, "queue-base")).toMatchObject({ status: 0, stdout: diff.replace("HEAD^1", "queue-base") });
+  expect(run(1)).toMatchObject({
+    status: 0,
+    stdout: diff + "--filter chase-sets install --frozen-lockfile --ignore-scripts\n",
+  });
+  expect(run(1, 1).status).toBe(1);
+  expect(run(128, 1).status).toBe(1);
+});
+
+it("warns and keeps the full selection if the workflow parser cannot load", () => {
+  const result = spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `
+    import { registerHooks } from "node:module";
+    import { platformPrChangeDoesNotAffectDb } from "./scripts/lib/platform-pr-db-scope.mjs";
+    registerHooks({ resolve(id, context, next) {
+      if (id === "yaml") throw new Error("uninstalled");
+      return next(id, context);
+    } });
+    console.log(platformPrChangeDoesNotAffectDb(${JSON.stringify(workflow)}, ${JSON.stringify(lintOnly)}));
+  `,
+    ],
+    { encoding: "utf8" },
+  );
+  expect(result.status).toBe(0);
+  expect(result.stdout.trim()).toBe("false");
+  expect(result.stderr).toContain("Workflow YAML parser unavailable");
+});
 
 describe("Platform PR DB-scope proof", () => {
   it("accepts only isolated changes to existing jobs", () => {
@@ -153,6 +215,88 @@ function resolve(
   };
 }
 
+describe("browser workflow steps and image smoke", () => {
+  const baseWorkflow =
+    workflow +
+    `
+  catalog-uat-synthetic:
+    runs-on: ubuntu-latest
+    steps:
+      - run: test-catalog
+  e2e-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - run: test-browser
+`;
+  const candidate = baseWorkflow.replace("test-catalog", "new-catalog").replace("test-browser", "new-browser");
+  const files = [".dockerignore", "playwright.config.ts"];
+
+  it.each([
+    { paths: files, image: true },
+    { paths: ["playwright.config.ts"], image: false },
+  ])("keeps selected browser steps independent of smoke selection (image: $image)", ({ paths, image }) => {
+    const { resolved, full } = resolve(candidate, paths, { baseWorkflow });
+    expect(full).toMatchObject({
+      dockerImageRequired: image,
+      clusterPreviewRequired: true,
+      catalogUatSyntheticRequired: true,
+      e2eTestsRequired: true,
+    });
+    expect(resolved).toEqual({ ...full, clusterPreviewRequired: false, composeSmokeRequired: image });
+    for (const labels of [[], ["preview"]]) {
+      const { gates } = createCiGatePlan({
+        mode: "pull-request",
+        provenance: "same-repository",
+        labels,
+        scope: resolved,
+      });
+      const required = gates.filter((gate) => gate.selection === "REQUIRED").map((gate) => gate.id);
+      expect(required).toContain("catalog-uat-synthetic");
+      expect(required).toContain("e2e-tests");
+      expect(required.includes("preview-deploy-smoke")).toBe(labels.includes("preview"));
+      expect(required.includes("compose-preview-smoke")).toBe(image && !labels.includes("preview"));
+    }
+  });
+
+  it("keeps the workflow's own E2E and DB gates when no other path changed", () => {
+    const { resolved, full } = resolve(baseWorkflow.replace("test-browser", "new-browser"), [], { baseWorkflow });
+    expect(full).toMatchObject({ e2eTestsRequired: true, dbTestsRequired: true, dockerImageRequired: false });
+    expect(resolved).toEqual({ ...full, clusterPreviewRequired: false });
+  });
+
+  it("runs the changed Corten browser steps against the development stack without a deployment", () => {
+    const base = baseWorkflow.replace("catalog-uat-synthetic:", "corten-public-browser:");
+    const { resolved, full } = resolve(base.replace("test-catalog", "build-host"), ["scripts/dev-system.mjs"], {
+      baseWorkflow: base,
+      firstParent: true,
+    });
+    expect(full).toMatchObject({
+      cortenPublicBrowserRequired: true,
+      dockerImageRequired: false,
+      deployRequired: false,
+    });
+    expect(resolved).toEqual({ ...full, clusterPreviewRequired: false });
+  });
+
+  it.each([
+    ["unselected catalog tests", candidate, [".dockerignore"]],
+    ["unselected steps without an image", candidate, []],
+    ["chart without an image", candidate, ["playwright.config.ts", "infrastructure/helm/platform/values.yaml"]],
+    ["deploy step without an image", candidate.replace("deploy-preview", "deploy-other"), ["playwright.config.ts"]],
+    ["image definition", candidate, [...files, "Dockerfile"]],
+    ["chart", candidate, [...files, "infrastructure/helm/platform/values.yaml"]],
+    ["preview wiring", candidate, [...files, "scripts/preview-native-discovery-host.mjs"]],
+    ["deploy step", candidate.replace("deploy-preview", "deploy-other"), files],
+    ["job condition", candidate.replace("  e2e-tests:", "  e2e-tests:\n    if: false"), files],
+    ["permission", candidate.replace("contents: read", "contents: write"), files],
+    ["invalid workflow", "jobs: [", files],
+  ])("keeps cluster proof for %s", (_name, source, paths) => {
+    const { resolved, full } = resolve(source, paths, { baseWorkflow });
+    expect(resolved).toEqual(full);
+    expect(resolved.clusterPreviewRequired).toBe(true);
+  });
+});
+
 describe("DB selection across workflow changes", () => {
   const withoutApiDb = dbWorkspaces.map((workspace) =>
     workspace.name === "@chase-sets/app-platform-api" ? { ...workspace, packageJson: { scripts: {} } } : workspace,
@@ -239,7 +383,8 @@ describe("DB selection across workflow changes", () => {
   it.each([false, true])("keeps paths, preview and E2E selected (first parent: %s)", (firstParent) => {
     const { resolved, full } = resolve(previewOnly, [], { firstParent });
     expect(full.dbTestsRequired).toBe(true);
-    expect(full.e2eSuiteIds).toContain("admin_auth");
+    // The workflow change selects the shared Chromium setup suite, Agent Apps since admin_auth retired with admin-web.
+    expect(full.e2eSuiteIds).toContain("agent_apps");
     expect(full.clusterPreviewRequired).toBe(true);
     expect(full.workflowLintRequired).toBe(true);
     expect(resolved).toEqual({ ...full, dbTestsRequired: false });
@@ -278,6 +423,6 @@ describe("DB selection across workflow changes", () => {
     expect(resolved).toEqual(full);
   });
 });
-import { execFileSync as execGit } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync as execGit, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";

@@ -5,6 +5,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import {
   batchBrowserE2eSuiteIds,
+  cortenAdminBrowserSelectedByChangedFile,
   cortenMarketplaceBrowserSelectedByChangedFile,
   e2eSuites,
   e2eSuiteIdsForChangedFile,
@@ -14,7 +15,12 @@ import { listWorkspacePackages, normalizePath, repoRoot } from "./lib/repo.mjs";
 import { classifyIntegrationRisk } from "./lib/risk-policy-v1.mjs";
 import { resolveRequiredProofPaths, unavailableChangeSetSelectionMode } from "./lib/context-proof-sets.mjs";
 import { touchesDiscoverySuggestionParity } from "./lib/discovery-suggestion-parity-scope.mjs";
-import { platformPrChangeDoesNotAffectDb, platformPrWorkflow, setupPnpmAction } from "./lib/platform-pr-db-scope.mjs";
+import {
+  onlySelectedBrowserStepsChanged,
+  platformPrChangeDoesNotAffectDb,
+  platformPrWorkflow,
+  setupPnpmAction,
+} from "./lib/platform-pr-db-scope.mjs";
 
 const rootDir = fileURLToPath(new URL("../", import.meta.url));
 
@@ -148,8 +154,8 @@ const platformApiParityDocPatterns = [/^docs\/api\/marketplace\.openapi\.json$/]
 // they run on PR CI without staging. A change to the spec, the support modules it imports, the
 // Playwright config or the Corten admin's catalog screens can turn them red.
 const catalogUatSyntheticPatterns = [
-  /^deployables\/admin-web\/e2e\/catalog-staging-provider-sync\.uat\.spec\.ts$/,
-  /^deployables\/admin-web\/e2e\/support\/(?:whole-game-rehearsal|whole-game-credential-probe-test-support|representative-catalog-evidence)\.ts$/,
+  /^deployables\/corten-pilot\/e2e\/admin\/catalog-staging-provider-sync\.uat\.spec\.ts$/,
+  /^deployables\/corten-pilot\/e2e\/admin\/support\/(?:whole-game-rehearsal|whole-game-credential-probe-test-support|representative-catalog-evidence)\.ts$/,
   /^playwright\.config\.ts$/,
   /^deployables\/corten-pilot\/admin\/src\/catalog\//,
 ];
@@ -181,13 +187,15 @@ const cortenMarketplaceBrowserPatterns = [
 // The Corten admin browser tests run the kept admin browser specs in deployables/corten-pilot/e2e/admin
 // against the Corten pilot's admin, which serves production. A change to the pilot's admin or platform
 // code, its build inputs, those specs and their support modules or the dev-system target that boots it can
-// turn them red. The staging provider UAT, the rendered-copy sweep and the visual-identity evidence spec stay
-// in admin-web and are not kept specs.
+// turn them red. The Bounded Context, route and spec ownership in e2e-suites.mjs selects it too, wherever
+// that ownership picked an admin suite before the Corten admin replaced admin-web. The staging provider UAT
+// and its support modules sit beside the kept specs but are not kept specs: the Catalog UAT Synthetic Tests
+// gate runs them.
 const cortenAdminBrowserPatterns = [
   /^deployables\/corten-pilot\/(?:admin|platform)\/(?!.*\.md$)/,
   /^deployables\/corten-pilot\/Cargo\.(?:toml|lock)$/,
   /^deployables\/corten-pilot\/scripts\/export\.mjs$/,
-  /^deployables\/corten-pilot\/e2e\/admin\//,
+  /^deployables\/corten-pilot\/e2e\/admin\/(?!catalog-staging-provider-sync\.uat\.spec\.ts$|support\/(?:whole-game-rehearsal|whole-game-credential-probe-test-support|representative-catalog-evidence)\.ts$)/,
   /^scripts\/(?:dev-system|dev-system-config|platform-compose-ingress|browser-e2e-readiness)\.mjs$/,
 ];
 // The Corten public browser tests run the kept public browser specs in deployables/corten-pilot/e2e/public
@@ -237,12 +245,16 @@ const workflowPatterns = [/^\.github\/workflows\//, /^\.github\/actions\//];
 const terraformPatterns = [/^infrastructure\/digitalocean\//];
 const planOnlyTerraformPatterns = [/^infrastructure\/digitalocean\/doks\//];
 const helmPatterns = [/^infrastructure\/helm\//];
-const dockerPatterns = [/^Dockerfile$/, /^\.dockerignore$/, /^deployables\/[^/]+\/Dockerfile$/];
+const dockerPatterns = [/^Dockerfile$/, /^deployables\/[^/]+\/Dockerfile$/];
 // The root Dockerfile's category-host stage builds the native Discovery category host from
-// exactly these crates (its COPY lines); their sources ship in the platform image.
+// exactly these crates: the platform worker's native crate and its Cargo path closure, which the
+// category-host-sources stage projects (scripts/native-host-sources.mjs). Their sources ship in
+// the platform image.
 export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/discovery/features/categories/read-model/category-projection-backend",
   "bounded-contexts/discovery/features/categories/read-model/category-projection-runner",
+  "bounded-contexts/discovery/features/saved-list-addition/read-model/saved-list-picker-projection",
+  "bounded-contexts/discovery/features/saved-list-addition/read-model/saved-list-picker-runner",
   "bounded-contexts/discovery/features/search/read-model/search-projection-backend",
   "bounded-contexts/discovery/features/search/read-model/search-projection-runner",
   "bounded-contexts/discovery/support/runtime-support/slug-backend",
@@ -263,6 +275,8 @@ const incumbentImageExcludedPatterns = [
   /^(?:bounded-contexts|infrastructure)\/(?:[^/]+\/)*(?:[^/]*\.rs|Cargo\.(?:toml|lock)|target)(?:\/|$)/,
 ];
 const imageAssetPatterns = [
+  /^\.dockerignore$/,
+  /^scripts\/native-host-sources\.mjs$/,
   /^scripts\/discovery-search-identity-terms-populate\.mjs$/,
   /^scripts\/typescript-resolver-caller-manifests\/discovery-search-identity-terms-populate\.manifest$/,
 ];
@@ -277,7 +291,7 @@ const rootRuntimePatterns = [
 ];
 const rootTestTypecheckPatterns = [/^tsconfig\.tests\.json$/, /^test-env\.d\.ts$/];
 // Shared test configuration can affect verification without changing the
-// shipped runtime. scripts/e2e-suites.mjs still selects the browser E2E suites for the Playwright config.
+// shipped runtime. scripts/e2e-suites.mjs selects the Corten admin and marketplace browser jobs for the Playwright config.
 const rootTestConfigPatterns = [/^vitest\.shared\.mjs$/, /^playwright\.config\.ts$/];
 const schedulerOwnedArtifacts = new Set([
   "scripts/run-workspaces.mjs",
@@ -286,8 +300,8 @@ const schedulerOwnedArtifacts = new Set([
   "scripts/fixtures/workspace-unit-duration-replay-v1.json",
 ]);
 const deploymentScriptPatterns = [
-  /^Dockerfile\.corten-(?:admin|marketplace|public)(?:\.dockerignore)?$/,
-  // What the three Dockerfile.corten-* images build from: the pilot's crates, its Cargo files and the
+  /^Dockerfile\.corten-(?:app|admin|marketplace|public)(?:\.dockerignore)?$/,
+  // What the three app targets build from: the pilot's crates, its Cargo files and the
   // export they run. Markdown in the pilot (README, AGENTS.md, workarounds/) ships in no image.
   /^deployables\/corten-pilot\/(?:(?:admin|marketplace|platform|public)\/(?!.*\.md$)|Cargo\.(?:toml|lock)$|scripts\/export\.mjs$)/,
   /^\.github\/workflows\/platform-production-stale-helm-recovery\.yml$/,
@@ -298,6 +312,8 @@ const deploymentScriptPatterns = [
   /^scripts\/apply-digitalocean-database-grant\.mjs$/,
 ];
 const workflowLintScriptPatterns = [
+  /^scripts\/actionlint-queue\.patch$/,
+  /^scripts\/build-ci-actionlint-queue\.sh$/,
   /^scripts\/platform-ingress-wait\.mjs$/,
   /^scripts\/platform-kubernetes-secret\.mjs$/,
 ];
@@ -520,7 +536,8 @@ export function classifyChanges({
     catalogUatSyntheticChanged ||= matchesAny(filePath, catalogUatSyntheticPatterns);
     cortenMarketplaceBrowserChanged ||=
       matchesAny(filePath, cortenMarketplaceBrowserPatterns) || cortenMarketplaceBrowserSelectedByChangedFile(filePath);
-    cortenAdminBrowserChanged ||= matchesAny(filePath, cortenAdminBrowserPatterns);
+    cortenAdminBrowserChanged ||=
+      matchesAny(filePath, cortenAdminBrowserPatterns) || cortenAdminBrowserSelectedByChangedFile(filePath);
     cortenPublicBrowserChanged ||= matchesAny(filePath, cortenPublicBrowserPatterns);
     cortenPilotCheckChanged ||= matchesAny(filePath, cortenPilotCheckPatterns);
     for (const [category, patterns] of Object.entries(exposurePosturePatterns)) {
@@ -829,14 +846,14 @@ function readChangeSet(base, head, options) {
   return { changedFiles, comparisonBase: mergeBase };
 }
 
-function hasUnrelatedPlatformPrChange(comparisonBase, head, options) {
+function checkPlatformPrChange(comparisonBase, head, options, changedFiles, check) {
   const exec = options.execFileSync ?? execFileSync;
   const gitOptions = { cwd: options.cwd ?? repoRoot, encoding: "utf8" };
   try {
     const diffRef = `${comparisonBase}...${head}`;
-    // Verify the single path losslessly without changing the other selectors.
+    // Refuse a narrower selection if Git quoted or split any path.
     const names = exec("git", ["diff", "--no-renames", "--name-only", "-z", diffRef], gitOptions);
-    if (names !== `${platformPrWorkflow}\0`) return false;
+    if (names !== `${changedFiles.join("\0")}\0`) return false;
     const status = exec(
       "git",
       ["diff", "--no-renames", "--name-status", diffRef, "--", platformPrWorkflow],
@@ -848,11 +865,7 @@ function hasUnrelatedPlatformPrChange(comparisonBase, head, options) {
       const before = readBlob(comparisonBase, setupPnpmAction);
       return before === readBlob(head, setupPnpmAction) ? before : undefined;
     };
-    return platformPrChangeDoesNotAffectDb(
-      readBlob(comparisonBase, platformPrWorkflow),
-      readBlob(head, platformPrWorkflow),
-      { readSetupAction },
-    );
+    return check(readBlob(comparisonBase, platformPrWorkflow), readBlob(head, platformPrWorkflow), { readSetupAction });
   } catch {
     return false;
   }
@@ -935,6 +948,26 @@ export function resolveChangeScope(base, head, options = {}) {
   }
   const input = { changedFiles, workspaces, baseDir };
   const scope = classifyChanges(input);
+  // Selected browser steps run in their own jobs. Let the remaining paths
+  // select cluster, Compose or neither, without changing any other gate.
+  if (
+    inventoryComplete &&
+    changedFiles.includes(platformPrWorkflow) &&
+    checkPlatformPrChange(comparisonBase, head, options, changedFiles, (before, after) =>
+      onlySelectedBrowserStepsChanged(before, after, scope),
+    )
+  ) {
+    const otherFiles = changedFiles.filter((file) => file !== platformPrWorkflow);
+    const other = classifyChanges({ ...input, changedFiles: otherFiles });
+    return {
+      scope: {
+        ...scope,
+        clusterPreviewRequired: other.clusterPreviewRequired,
+        composeSmokeRequired: other.composeSmokeRequired,
+      },
+      fallbackReason: null,
+    };
+  }
   const hasDbCapability = (name) =>
     workspaces.some(
       (workspace) =>
@@ -949,7 +982,7 @@ export function resolveChangeScope(base, head, options = {}) {
     inventoryComplete &&
     hasDbCapability("@chase-sets/discovery") &&
     hasDbCapability("@chase-sets/app-platform-api") &&
-    hasUnrelatedPlatformPrChange(comparisonBase, head, options)
+    checkPlatformPrChange(comparisonBase, head, options, changedFiles, platformPrChangeDoesNotAffectDb)
   ) {
     const withoutWorkflowDbTrigger = classifyChanges({ ...input, unrelatedPlatformPrChange: true });
     // Preserve the entire existing DB profile when any other input selects it.

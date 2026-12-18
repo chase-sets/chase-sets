@@ -1,13 +1,14 @@
+use crate::ui::card::{CardPanel, CardSize, CardSurface};
 use corten::prelude::*;
 
-/// A titled part of the page, its content on a tinted card (the design system's `PageSection`
-/// and `Card elevation="tinted"`).
+/// A titled part of the page with a quiet surface for its content.
+/// Register `platform::ui::card::Card` in each area that renders this panel.
 #[component(css)]
 pub fn Section<'a, C: Render>(title: &'a str, children: C) -> impl Render {
     html! {
         <section class={Part}>
             <h2 class={Title}>{title}</h2>
-            <div class={Card}>{children}</div>
+            <div class={(CardPanel { size: CardSize::Md, surface: CardSurface::Muted }, Body)}>{children}</div>
         </section>
     }
 }

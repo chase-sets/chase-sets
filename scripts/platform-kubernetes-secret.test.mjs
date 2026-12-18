@@ -101,16 +101,18 @@ describe("platform Kubernetes secret", () => {
         }
     }
     expect(sinks).toBe(5);
-    const reset = parseYaml(readFileSync(".github/workflows/platform-staging-reset.yml", "utf8"));
+    const resetSource = readFileSync(".github/workflows/platform-staging-reset.yml", "utf8");
+    const reset = parseYaml(resetSource);
     const runs = Object.values(reset.jobs)
       .flatMap((job) => job.steps ?? [])
       .map((step) => step.run ?? "")
       .join("\n");
-    expect(runs).toContain("gh workflow run platform-production.yml");
-    expect(runs).not.toContain("CHANNELS_CREDENTIAL_KEYRING_JSON");
-    expect(readFileSync(".github/workflows/platform-staging-reset.yml", "utf8")).not.toContain(
-      "CATALOG_OPERATOR_SESSION_KEYRING_JSON",
-    );
+    expect(reset.permissions.actions).toBe("read");
+    expect(runs).not.toContain("gh workflow run");
+    expect(runs).toContain("authorized staging-only recovery procedure with prior image receipts");
+    expect(runs).toContain("Verify runtime credential rotation and staging smoke");
+    expect(resetSource).not.toContain("CHANNELS_CREDENTIAL_KEYRING_JSON");
+    expect(resetSource).not.toContain("CATALOG_OPERATOR_SESSION_KEYRING_JSON");
   });
   it("reconciles a rotated keyring on the same values through stdin only", async () => {
     const values = buildPlatformHelmValues();
@@ -219,9 +221,8 @@ describe("platform Kubernetes secret", () => {
         ...(job.steps ?? []).filter((step) => Object.hasOwn(step.env ?? {}, key)).map((step) => [id, step.name]),
       ]);
       expect(uses).toEqual([["deploy-production", "Apply production Kubernetes runtime secrets"]]);
-      const step = workflow.jobs["deploy-production"].steps.find((candidate) =>
-        Object.hasOwn(candidate.env ?? {}, key),
-      );
+      const steps = workflow.jobs["deploy-production"].steps;
+      const step = steps.find((candidate) => Object.hasOwn(candidate.env ?? {}, key));
       expect(step.env[key]).toBe(`\${{ secrets.${key} }}`);
       expect(step.run).toContain("--deployment-environment production");
       const authority = JSON.parse(
@@ -231,7 +232,7 @@ describe("platform Kubernetes secret", () => {
         {
           file: ".github/workflows/platform-production.yml",
           jobId: "deploy-production",
-          stepAnchor: "name:Apply production Kubernetes runtime secrets#36",
+          stepAnchor: `name:${step.name}#${steps.indexOf(step) + 1}`,
           secretName: key,
           purpose: "application-runtime",
         },

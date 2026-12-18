@@ -29,7 +29,7 @@ describe("native projection transport", () => {
   const owner = "native-category-" + "a".repeat(32);
   const frame = `applied ${owner} 9007199254740993 9007199254740994 1\n`;
   const hostLine = "fingerprint v1 build=abc source=catalog\n";
-  function socket(projection: "category" | "search" = "category") {
+  function socket(projection: "category" | "search" = "category", path = "/private/fixture.sock") {
     const writes: string[] = [];
     const peer = new Duplex({
       allowHalfOpen: true,
@@ -41,11 +41,42 @@ describe("native projection transport", () => {
     });
     const connect = vi.spyOn(net, "createConnection").mockReturnValue(peer as net.Socket);
     const port =
-      projection === "category"
-        ? createCategoryProjectionSocket("/private/fixture.sock")
-        : createProjectionSocket("/private/fixture.sock", projection);
+      projection === "category" ? createCategoryProjectionSocket(path) : createProjectionSocket(path, projection);
     return { connect, peer, writes, port };
   }
+  it("keeps a named pipe open after its frame, since a pipe cannot half-close", async () => {
+    const { connect, peer, writes, port } = socket("search", "\\\\.\\pipe\\chase-sets-search-" + "0".repeat(32));
+    try {
+      const pass = port.run(hostLine, new AbortController().signal);
+      expect(writes).toEqual(["search.run " + hostLine]);
+      // Ending the write side would close the pipe before the receipt comes back.
+      expect(peer.writableEnded).toBe(false);
+      peer.push(frame.replace("native-category-", "native-search-"));
+      peer.push(null);
+      await expect(pass).resolves.toMatchObject({ kind: "applied", processed: 1 });
+    } finally {
+      connect.mockRestore();
+    }
+    // A port may name its endpoint at each connection.
+    const live = socket("category", "/private/first.sock");
+    try {
+      let current = "/private/first.sock";
+      const port = createCategoryProjectionSocket(() => current);
+      current = "/private/second.sock";
+      void port.probe("live", new AbortController().signal).catch(() => {});
+      expect(live.connect).toHaveBeenLastCalledWith({ path: "/private/second.sock", allowHalfOpen: true });
+    } finally {
+      live.connect.mockRestore();
+    }
+    // A Unix socket still sends its frame and EOF.
+    const unix = socket("search");
+    try {
+      void unix.port.probe("live", new AbortController().signal).catch(() => {});
+      expect(unix.peer.writableEnded).toBe(true);
+    } finally {
+      unix.connect.mockRestore();
+    }
+  });
   it("writes one frame and EOF; waits for fragmented receipt and peer EOF without rounding", async () => {
     const { connect, peer, writes, port } = socket();
     try {
@@ -386,6 +417,68 @@ describe("native projection transport", () => {
       }),
     ).toThrow("unavailable");
   });
+  it("names each projection's own source binding, and refuses one it was not configured with", () => {
+    const named = (name: string) => ({
+      database: name + "_db",
+      schema: name,
+      role: name + "_role",
+      server: "localhost:5433",
+    });
+    const binding = {
+      sourceContextName: "collections",
+      targetContextName: "discovery",
+      projectionName: "discovery-saved-list-picker-projection",
+      checkpointKey: "discovery-saved-list-picker-projection:collections:v1",
+      subscriptionName: "discovery.collections-saved-list-picker-projection",
+      subscriptionVersion: 1,
+      projectionRevision: 1,
+      order: 6,
+      eventTypes: ["collections.saved-list.line-added", "collections.saved-list.created"],
+    };
+    const databases = { discovery: named("discovery"), control: named("control") };
+    // The same line the native host attests for its picker socket (see its host tests).
+    expect(
+      categoryHostFingerprint({
+        build: "0123abc",
+        binding,
+        databases: { ...databases, collections: named("collections") },
+      }),
+    ).toBe(
+      "fingerprint v1 build=0123abc source=collections target=discovery " +
+        "subscription=discovery.collections-saved-list-picker-projection@1 " +
+        "projection=discovery-saved-list-picker-projection@1 " +
+        "checkpoint=discovery-saved-list-picker-projection:collections:v1 " +
+        "lease=projection-group:discovery.discovery-saved-list-picker-projection " +
+        "events=collections.saved-list.created,collections.saved-list.line-added " +
+        "collections=collections_db.collections.collections_role@localhost:5433 " +
+        "discovery=discovery_db.discovery.discovery_role@localhost:5433 " +
+        "control=control_db.control.control_role@localhost:5433\n",
+    );
+    // A Catalog binding does not stand in for Collections, and no other source is hosted.
+    expect(() =>
+      categoryHostFingerprint({ build: "0123abc", binding, databases: { ...databases, catalog: named("catalog") } }),
+    ).toThrow("unavailable");
+    expect(() =>
+      categoryHostFingerprint({
+        build: "0123abc",
+        binding: { ...binding, sourceContextName: "inventory" },
+        databases: { ...databases, collections: named("collections") },
+      }),
+    ).toThrow("unavailable"); // Never Discovery or control as a source, an inherited key, or a malformed name.
+    for (const sourceContextName of [
+      "discovery",
+      "control",
+      "toString",
+      "constructor",
+      "Collections",
+      "collections ",
+    ]) {
+      const all = { ...databases, collections: named("collections"), catalog: named("catalog") };
+      expect(() =>
+        categoryHostFingerprint({ build: "0123abc", binding: { ...binding, sourceContextName }, databases: all }),
+      ).toThrow("unavailable");
+    }
+  });
   it("attests the search host's alias setting where the native host puts it", () => {
     const binding = {
       sourceContextName: "catalog",
@@ -502,8 +595,9 @@ describe("native projection transport", () => {
     }
   });
   it("bounds each receipt's processed count by a page plus that projection's cascade budget", async () => {
-    expect(HOST_CASCADE_BUDGET).toEqual({ category: 0, search: 500 });
+    expect(HOST_CASCADE_BUDGET).toEqual({ category: 0, search: 500, picker: 0 });
     const search = "native-search-" + "b".repeat(32);
+    const picker = "native-picker-" + "c".repeat(32);
     for (const [projection, ownerId, receipt, accepted] of [
       ["category", owner, "200 100", true],
       ["category", owner, "200 101", false],
@@ -514,6 +608,11 @@ describe("native projection transport", () => {
       // A first chunk may commit before any checkpoint exists.
       ["search", search, "0 500", true],
       ["search", search, "0 501", false],
+      ["picker", picker, "200 100", true],
+      ["picker", picker, "3 4", false],
+      // Each socket's owner names its projection: another projection's receipt is refused.
+      ["picker", search, "200 100", false],
+      ["category", picker, "200 100", false],
     ] as const) {
       const { connect, peer } = socket();
       try {
@@ -763,7 +862,11 @@ describe("projection dispatch selection", () => {
     // started it, later calls continue it as a recovery, never resetting it twice,
     // and contention no longer counts against the acquire timeout: other workers
     // may be replaying it.
+    // The clock stands still until the rebuild starts, then jumps past the
+    // acquire timeout, so the early contention cannot time out on a slow runner
+    // and the later contention provably runs past the deadline.
     const requests: string[] = [];
+    let clock = Date.now();
     const rebuild = (replies: ("contended" | "started" | "done")[]): Rebuild =>
       vi.fn(async (dispatch, _signal, request, progress) => {
         expect(dispatch).toBe(native);
@@ -771,16 +874,17 @@ describe("projection dispatch selection", () => {
         const reply = replies.shift()!;
         if (reply === "started") {
           progress.started = true;
-          await new Promise((resolve) => setTimeout(resolve, 10));
+          clock += 60_000;
         }
         return reply === "done";
       });
+    const now = vi.spyOn(Date, "now").mockImplementation(() => clock);
     const done = await run(
       native,
       "rebuild-projection-group",
       rebuild(["contended", "started", "contended", "done"]),
       5,
-    );
+    ).finally(() => now.mockRestore());
     expect(done.error).toBeUndefined();
     expect(requests).toEqual(["rebuild", "rebuild", "recover", "recover"]);
     expect(done.completeProjectionOperation).toHaveBeenCalledTimes(1);

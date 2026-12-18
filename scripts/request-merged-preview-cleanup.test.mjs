@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { parse } from "yaml";
-import { requestMergedPreviewCleanup } from "./request-merged-preview-cleanup.mjs";
+import { requestMergedPreviewCleanup, requestPushPreviewCleanup } from "./request-merged-preview-cleanup.mjs";
 
 const repository = "example/project";
 const sha = "a".repeat(40);
@@ -108,13 +108,55 @@ it("does not dispatch on a failed GitHub read", () => {
   expect(calls).toEqual(["api"]);
 });
 
-it("supersedes only the release, not a prior merge's protected cleanup request", () => {
+const push = { ref: "refs/heads/main", repository: pr.base.repo, after: sha, commits: [{ id: head }, { id: sha }] };
+
+it("checks the tip first, then earlier merges even if a dispatch is uncertain, without retrying it", () => {
+  const writes = [];
+  const gh = (args) => {
+    if (args[0] === "workflow") {
+      writes.push(args.find((arg) => arg.startsWith("pr_number=")));
+      if (writes.length === 1) throw new Error("uncertain dispatch");
+      return;
+    }
+    if (args[3].includes("/commits/")) {
+      const prior = args[3].endsWith(`/commits/${head}/pulls`);
+      return JSON.stringify([prior ? { ...pr, number: 40, merge_commit_sha: head } : pr]);
+    }
+    return JSON.stringify(args[3].includes("/jobs?") ? { jobs: [job] } : { workflow_runs: [run] });
+  };
+  expect(() => requestPushPreviewCleanup(repository, sha, push, gh)).toThrow("could not be confirmed");
+  expect(writes).toEqual(["pr_number=41", "pr_number=40"]);
+});
+
+it.each([undefined, { ref: "refs/heads/next" }, { repository: {} }, { after: head }, { commits: [{ id: head }] }])(
+  "uses only the tip without a matching main push: %j",
+  (change) => {
+    const reads = [];
+    requestPushPreviewCleanup(repository, sha, change && { ...push, ...change }, (args) => {
+      reads.push(args[3]);
+      return "[]";
+    });
+    expect(reads).toEqual([`repos/${repository}/commits/${sha}/pulls`]);
+  },
+);
+
+it("bounds push lookups to the last five entries and ignores duplicate or invalid ids", () => {
+  const reads = [];
+  const commits = ["c".repeat(40), head, "../invalid", "0".repeat(40), head, sha].map((id) => ({ id }));
+  requestPushPreviewCleanup(repository, sha, { ...push, commits }, (args) => {
+    reads.push(args[3]);
+    return "[]";
+  });
+  expect(reads).toEqual([sha, head].map((id) => `repos/${repository}/commits/${id}/pulls`));
+});
+
+it("coalesces waiting releases independently of each merge's protected cleanup request", () => {
   const workflow = parse(
     readFileSync(new URL("../.github/workflows/platform-release-candidate.yml", import.meta.url), "utf8"),
   );
   expect(workflow.concurrency).toBeUndefined();
   const release = workflow.jobs["dispatch-release-candidate"];
-  expect(release.concurrency).toEqual({ group: "platform-release-candidate", "cancel-in-progress": true });
+  expect(release.concurrency).toEqual({ group: "platform-release-candidate", "cancel-in-progress": false });
   expect(release.steps.at(-1).name).toBe("Dispatch automatic release");
   expect(release.needs).toBeUndefined();
 

@@ -364,14 +364,15 @@ describe("cart readiness snapshots", () => {
     const checkoutLines = applyCartReadinessToLines([expensiveLockedLine], accepted);
 
     expect(proposed.optimization).toMatchObject({
-      available: true,
+      available: false,
       proposedLineId: "cli_optimized",
       proposedListingId: "lst_lower",
       currentListingId: "lst_expensive",
-      savingsAmount: "6.00",
+      savingsAmount: null,
       currency: "USD",
     });
-    expect(proposed.customerSafeFacts).toContain("Save USD 6.00 by changing fulfillment before checkout.");
+    expect(proposed.customerSafeFacts).toEqual(["Ready for checkout."]);
+    expect(createCartReadinessRead([expensiveLockedLine]).savings).toBeNull();
     expect(accepted.status).toBe("ready");
     expect(accepted.optimization.decision).toBe("accepted");
     expect(checkoutLines[0]).toMatchObject({
@@ -725,11 +726,11 @@ describe("cart readiness snapshots", () => {
       reason: "ready",
     });
     expect(snapshot.optimization).toMatchObject({
-      available: true,
+      available: false,
       proposedLineId: "cli_locked_cheaper",
       proposedListingId: "lst_cheaper",
       currentListingId: "lst_current",
-      savingsAmount: "8.00",
+      savingsAmount: null,
     });
   });
 

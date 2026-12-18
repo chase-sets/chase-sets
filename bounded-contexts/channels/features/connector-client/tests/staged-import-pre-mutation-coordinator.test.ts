@@ -8,6 +8,10 @@ import { floorFixture, hop, validationRejectedResult } from "./staged-import-flo
 const refuseCall = "await stagedImport.refuseBeforeMutation();";
 const finishInsteadOfRefuse = [refuseCall, "await stagedImport.finish();"] as const;
 const trustResult = [refuseCall, ";"] as const;
+const trustBoundRun = [
+  "if (boundRunId !== null && (runless || result.runSettlement?.runId !== boundRunId)) refuse();",
+  ";",
+] as const;
 
 /** Two members (one composed, one already satisfied) whose executor returns the run law's validation refusal. */
 async function refusal(sends: number, beforeReturn?: () => void) {
@@ -18,7 +22,11 @@ async function refusal(sends: number, beforeReturn?: () => void) {
     {
       ...f.executor,
       dispatchOnce: async (unit, _signal, _pull, stagedImport) => {
-        for (let index = 0; index < sends; index++) await stagedImport!.send(`synthetic-hop-${index}`, hop());
+        for (let index = 0; index < sends; index++) {
+          // The second hop is the planned mutation; the run binds before it.
+          if (index === 1) await stagedImport!.bind({ batchDigest: "d".repeat(64), csvHeader: [], members: [] });
+          await stagedImport!.send(`synthetic-hop-${index}`, hop());
+        }
         beforeReturn?.();
         return validationRejectedResult(unit, f.settlement, new Set(["operation-2"]));
       },
@@ -94,12 +102,18 @@ describe("staged-import-pre-mutation-coordinator (file-serial, synthetic, no pro
       expect(f.reports).toHaveLength(1);
     },
   );
-  it.each([false, true])(
-    "the same refusal after a mutation send is paused outcome-unknown; trust-result=%s",
-    async (bypass) => {
+  // The send handle's refusal and the bound run's settlement check each refuse on their own.
+  it.each([
+    ["none", [], false],
+    ["trust-result", [trustResult], false],
+    ["bound-run", [trustBoundRun], false],
+    ["trust-result+bound-run", [trustResult, trustBoundRun], true],
+  ] as const)(
+    "the same refusal after a mutation send is paused outcome-unknown; bypass=%s",
+    async (_name, edits, bypass) => {
       const f = await refusal(2);
-      const create = bypass
-        ? mutatedStagedImport({ coordinator: [trustResult] }).createConnectorOperationCoordinator
+      const create = edits.length
+        ? mutatedStagedImport({ coordinator: [...edits] }).createConnectorOperationCoordinator
         : createConnectorOperationCoordinator;
       const { result } = await phasesOf(() => create(f.ports).coordinate(f.input));
       const journal = await f.journal.read(f.input.connectionId);

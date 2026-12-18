@@ -116,6 +116,47 @@ describe("worktree sandbox", () => {
     ).toThrow("Missing or invalid pool maximum");
   }, 60_000);
 
+  it("counts each worker pool factory beside its registry, with that factory's provenance and cap", () => {
+    const readSource = (file) => readFileSync(path.join(repoRoot, file), "utf8");
+    const poolsPath = "deployables/platform-worker/src/database-pools.ts";
+    const factoryLine = (name) =>
+      `${poolsPath}:${
+        readSource(poolsPath)
+          .split(/\r?\n/)
+          .findIndex((line) => line.includes(`export function ${name}(`)) + 1
+      }`;
+    const baseline = browserE2ePostgresDemand();
+    const beside = baseline.inventory.filter((row) => row.process === "platform-worker" && / \(.+\)$/.test(row.pool));
+    expect(beside).toEqual([
+      expect.objectContaining({
+        pool: expect.stringMatching(/_settlement \(Settlement schema bootstrap\)$/),
+        max: 1,
+        source: factoryLine("createSettlementBootstrapPool"),
+      }),
+      expect.objectContaining({
+        pool: expect.stringMatching(/_control \(wake push dispatcher listener\)$/),
+        max: 1,
+        source: factoryLine("createWorkSignalListenerPool"),
+      }),
+    ]);
+    const withPools = (edit) => (file) => (file === poolsPath ? edit(readSource(file)) : readSource(file));
+    const larger = browserE2ePostgresDemand({
+      readSource: withPools((source) =>
+        source.replace("WORKER_WORK_SIGNAL_LISTENER_POOL_MAX = 1;", "WORKER_WORK_SIGNAL_LISTENER_POOL_MAX = 2;"),
+      ),
+    });
+    expect(larger.demand).toBe(baseline.demand + 1);
+    // A new exported pool factory the derivation does not invoke is refused, not omitted.
+    expect(() =>
+      browserE2ePostgresDemand({
+        readSource: withPools(
+          (source) =>
+            `${source}\nexport function createSyntheticPool(config: PlatformWorkerConfig) {\n  return createPgPool(config.controlDatabaseUrl, { max: 3 });\n}\n`,
+        ),
+      }),
+    ).toThrow("Re-inventory pool factories: deployables/platform-worker/src/database-pools.ts: createSyntheticPool");
+  }, 60_000);
+
   it("counts all three recovery pools and refuses unaccounted holdings", () => {
     const recoveryPath = "bounded-contexts/channels/support/seed-support/manual-sync-browser.ts";
     const readSource = (file) => readFileSync(path.join(repoRoot, file), "utf8");

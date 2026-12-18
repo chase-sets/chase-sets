@@ -9,7 +9,71 @@ import type {
   PostageProviderWebhookGateway,
   PostageProviderMode,
 } from "@chase-sets/postage-labels";
-import { PostageLabelProviderError, PostageLiveModeError, PostageRateChangedError } from "@chase-sets/postage-labels";
+import {
+  PostageLabelProviderError,
+  PostageLiveModeError,
+  PostageRateChangedError,
+  labelDocumentType,
+  maxLabelDocumentBytes,
+} from "@chase-sets/postage-labels";
+
+/** Where EasyPost keeps label files: its own S3 bucket, in any region, over HTTPS. */
+const easyPostFileHost = /^easypost-files\.s3(?:[.-][a-z0-9-]+)?\.amazonaws\.com$/;
+const easyPostTrackingHost = "track.easypost.com";
+
+/** EasyPost's tracker URL is provider data; never derive one from a tracking number. */
+export function easyPostTrackingPublicUrl(value: unknown): string | null {
+  if (typeof value !== "string" || !value.trim()) return null;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "https:" || url.username || url.password || url.port || url.hostname !== easyPostTrackingHost)
+      return null;
+    return url.href;
+  } catch {
+    return null;
+  }
+}
+
+/** A label document's address when it is one of EasyPost's files, else null. */
+/**
+ * A response's body, read no further than `limit` bytes: null, with the rest left unread, as soon
+ * as it would pass it. A missing length header never means the whole body is held first.
+ */
+async function readAtMost(response: Response, limit: number): Promise<Uint8Array | null> {
+  if (!response.body) return new Uint8Array();
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > limit) {
+      await reader.cancel().catch(() => {});
+      return null;
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(total);
+  let at = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, at);
+    at += chunk.byteLength;
+  }
+  return bytes;
+}
+
+export function easyPostLabelDocumentLocation(value: string) {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "https:" || url.username || url.password || url.port || !easyPostFileHost.test(url.hostname))
+    return null;
+  return url.href;
+}
 
 function normalizeText(value: string, fieldName: string) {
   const normalized = value.trim();
@@ -164,6 +228,7 @@ type EasyPostShipment = Readonly<{
     label_pdf_url?: string;
   }> | null;
   tracking_code?: string | null;
+  tracker?: Readonly<{ public_url?: string | null }> | null;
   refund_status?: string | null;
 }>;
 
@@ -249,6 +314,7 @@ function mapPurchasedShipment(
     labelReference: label?.id ?? shipment.id,
     labelDocumentUrl,
     trackingIdentifier: shipment.tracking_code,
+    publicTrackingUrl: easyPostTrackingPublicUrl(shipment.tracker?.public_url),
     postageAmountCents: moneyToCents(shipment.selected_rate?.rate ?? fallbackRate?.rate),
     postageCurrency: shipment.selected_rate?.currency ?? fallbackRate?.currency ?? "USD",
     purchasedAt: new Date().toISOString(),
@@ -267,6 +333,7 @@ function mapBoughtShipment(shipment: EasyPostShipment, providerMode: PostageProv
     serviceLevel: shipment.selected_rate?.service ?? "USPS",
     labelDocumentUrl: label?.label_pdf_url ?? label?.label_url ?? null,
     trackingIdentifier: shipment.tracking_code || null,
+    publicTrackingUrl: easyPostTrackingPublicUrl(shipment.tracker?.public_url),
     postageAmountCents: exactCents(shipment.selected_rate?.rate),
     postageCurrency: shipment.selected_rate?.currency ?? null,
     purchasedAt: new Date().toISOString(),
@@ -553,6 +620,32 @@ export function createEasyPostPostageLabelProvider(
         { method: "GET" },
       );
       return shipment.postage_label ? mapBoughtShipment(shipment, providerMode) : null;
+    },
+    async readLabelDocument(request) {
+      const refused = (message: string) =>
+        new PostageLabelProviderError({ kind: "provider", message, providerName: "easypost", providerMode });
+      const location = easyPostLabelDocumentLocation(request.labelDocumentUrl);
+      if (!location) throw refused("EasyPost does not keep label documents there.");
+      // A stored file: no API key is sent, nothing is bought, and a redirect elsewhere is refused.
+      const response = await fetchImpl(location, {
+        method: "GET",
+        redirect: "error",
+        signal: AbortSignal.timeout(15_000),
+      });
+      const limit = Math.min(request.maxBytes ?? maxLabelDocumentBytes, maxLabelDocumentBytes);
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => {});
+        throw refused("EasyPost did not return the label document.");
+      }
+      if (Number(response.headers.get("content-length") ?? 0) > limit) {
+        await response.body?.cancel().catch(() => {});
+        throw refused("The label document is too large.");
+      }
+      const bytes = await readAtMost(response, limit);
+      if (!bytes) throw refused("The label document is too large.");
+      const contentType = labelDocumentType(bytes);
+      if (!contentType) throw refused("The label document is not a PDF or an image.");
+      return { contentType, bytes };
     },
     async voidLabel(request) {
       const refunded = await easyPostRequest<EasyPostShipment>(`/shipments/${request.providerShipmentId}/refund`, {

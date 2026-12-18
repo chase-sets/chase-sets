@@ -108,7 +108,7 @@ const GENERIC_CLIENT_SHAPE = new RegExp(
 // sends, separately from the files that open and drive the connection.
 const nativeProof = {
   ownerManifest: "000f38ba93fac24d6516de3fed8935618f136bb51910a245089d24fc315df824",
-  owner: "b8acd949138babd21f3acb941807566fe885dc4794e2abf0f29cc7f93e4f07a7",
+  owner: "6737151813df3420e724480b428314bf5a7955e63963ebf03fb3d8ce10cd13b3",
   readers: [
     {
       manifest: "98f1caba62aaaf7f4c1b6ae7f3039aafaf1e9828fea19c5dcb22939d2a4162ec",
@@ -213,10 +213,12 @@ const nativeProof = {
 // projection. Each writer below must separately bind its handler and SQL.
 const projectionRunner = {
   dir: "infrastructure/bounded-context-runtime/native-projection-runner",
-  manifest: "95636b7496a24c923b0947efb739bf787d051ab36a7238f594bc2e3ef9ebb15a",
+  manifest: "34463eb261c1df1d7b4f926e7407f96a3e89048d49022b55501edb4b2e348e6e",
   statements: {
-    "src/recovery.rs": "e3d4965bb43ad7c737d7f43e374765867ceb268f6f828a54e1c5c91571b83df1",
-    "src/lib.rs": "968f1c52f413655480e1b46f6fcc09e0dc5fd49841325e31023b0362a0873126",
+    "src/recovery.rs": "fb670ff5d30a85ec06214a5a127c42873c5969af40b2f21313e1a1048f8fd784",
+    "src/lib.rs": "db903b5e2e609a4dfa94a777cf043563b91ecbdc1d74d414149480e18b510b9e",
+    // Decides stored realtime payload text and topic normalization.
+    "src/js.rs": "03e421a9d9a51e848af8d329aec57c824eab1fe12e2470c980087a1094126142",
     "../../event-core-postgres/native-read-model/Cargo.toml":
       "80cbb4f1dec404abddcc6a1ed1126f0b620b97ec42074f2330cd0662fe477b64",
     "../../event-core-postgres/native-read-model/src/lib.rs":
@@ -255,14 +257,18 @@ const projectionRunner = {
       "59ad24e552945f692ba38aad575d8851043b94449e282a4c2e8e768d33e749f2",
   },
   consumers: {
-    "src/postgres/recovery.rs": "688253e727756d6d589c3fd031cfef996655972ecdbf83c869812db2d909423b",
-    "src/postgres/retry.rs": "1b5d28e31c5c724589c3c034d558b5b5d70237bccc333cea44d31ff4c7aff5cb",
-    "src/pass.rs": "aa6ba871ecd768b0dc8e1cf33a0f37fa9b242de27bd0f16d9ad6f88d8637e4e4",
-    "src/postgres.rs": "8e5c3f996d21a717cd2ed7aacd105593cea58ccdb643eac93bfc1a9c54db4126",
-    "src/postgres/source.rs": "4d5d6e11eea89896c8791d3b6689660ce50c9172bc8fa952eb5c718319ce3cb8",
-    "src/postgres/target.rs": "b6ed0af059efe7eeb45eee0a89cf459044c1e8905f039417fe6e240527e26d9e",
-    "src/postgres/lease.rs": "aa5ab73bf3cc8016660244b19fdca4cf273cc0318667ee840014d95abb965f86",
-    "src/postgres/handler.rs": "86236506b2245ffa3f6372868dce62365569798341cabc6a98cb0ac774e131dd",
+    "src/postgres/recovery.rs": "865f560eb6f10032ea664e31f54028c90188c736170b28ac99dbfa7fbebaf6f8",
+    "src/postgres/retry.rs": "a26d8980b5084de19233be2978dbf274c027be6e4a444f0c400a0e32e3771424",
+    "src/pass.rs": "6447d309c740fa7b4c71fe02ca7b698b405611177fd630a7a9239a45f5fa4264",
+    "src/postgres.rs": "b22ebe834c5e40e93209cb71bf0474d8f9c6cdc0b2421d84d2f2d822b6494444",
+    "src/postgres/row.rs": "f69e4ffc24f9bd412e7b0ef05548bb7cf227fcfc4c393927f91dea8f6af00ea2",
+    "src/postgres/realtime.rs": "eedacda585da3e41ffaa5051819f3225c00dc4c6e974af73eb1a5172f366421a",
+    "src/postgres/source.rs": "f0ad5c365e2aed3af081c934e1e23d18ffe684129c56c9fb12ed7574aff91e16",
+    "src/postgres/target.rs": "f0cb51cd9a90d2f93d2cd31635a6fe77f9a05a901b63bf2d342c5102972a3eea",
+    "src/postgres/lease.rs": "ebfd52d90f2c2e5f13483f1354543d32e7cefa7cf8f1ef93439ff9c6757cdc34",
+    // Runs a group's member subscriptions under its one lease.
+    "src/postgres/group.rs": "f99c836f7efa5cf1f573cb76f6c4f036679ced04992b1a39850e77f52ff45f19",
+    "src/postgres/handler.rs": "b9a471c3e41b5149975f4d4f4365073b3c2193d2053c6a9a6acd6d03372d6e8a",
   },
 };
 const categoryWriter = {
@@ -291,11 +297,11 @@ const categoryWriter = {
 };
 const categoryHost = {
   dir: "deployables/platform-worker/native",
-  manifest: "7bb55b0d712115177d722722ab04997d50e2ca940694b591f27128ffd8b55929",
+  manifest: "64d6baf078456f66e724f9df354bd59dedbe134844714dfad7565a05378b04d6",
   consumers: {
-    "src/bin/discovery-projections.rs": "2ba276dbcfef62b55e36b8f83978098b04a855fcd31a0d58d13a7831f1ff8e24",
-    "src/projections/config.rs": "faf70cb469261e76f48f7b8bcca99d1b5d371896e10091970cda69e21b0562e6",
-    "src/projections/tests.rs": "d23c54c48ea04c71768fc994aafac9c7b85464bca89b943190b2cdf882bf30c9",
+    "src/bin/discovery-projections.rs": "180d00db448b09403d3f219ce837592727b73bd937b3ca938e1f95942285b70c",
+    "src/projections/config.rs": "99fff0f069fce59cf80e5aa22c6124001d0dd861a5517056682615bc0de84520",
+    "src/projections/tests.rs": "bc086c59380f49596c39c0df680bb32278fbed235bd771325773ef2aac616d48",
   },
 };
 const searchWriter = {
@@ -312,16 +318,16 @@ const searchWriter = {
     "../search-projection-backend/src/apply/rebuild.rs":
       "e81d0bbeb9a1598bb87823fedf9a688a12afccba15782c072ffd74a54e717648",
     "../search-projection-backend/src/apply/refresh.rs":
-      "8ab693729a28ae58ef799321aba49b98bf7cd25dee604661fe776405658f027a",
-    "../search-projection-backend/src/apply/sql.rs": "d27b8cfd192fa5ce6177edc6f91e1d43a0b85a1105fd5521b5b21b43aee34a48",
+      "ecbd6bb3fa5dce81060e421d48dcdb9a687ccb5549fc9ef77ca56f82d5852a52",
+    "../search-projection-backend/src/apply/sql.rs": "e2ffe4615777fce99c7a03ba064bcaae81ad7c0a7915fae9e4b110f2513b7933",
     "../search-projection-backend/src/contents.rs": "2f1595e75d04409cbcce9131acf156e112e2ede3cde873936aae18c77b89de0f",
     "../search-projection-backend/src/document.rs": "1b64590151acf9d9c92d4678339ed280613878c94c36ec6139e23956a149dcad",
     "../search-projection-backend/src/embedding.rs": "56e4088bbf3e115ed59ce7550fc1ea2bece1e4b6b3dbf72691e55965e80aeadb",
     "../search-projection-backend/src/envelope.rs": "6772c012e5785cb66d430de485c1d0d3d465fe8aa5f577d1e976c7849d8491df",
     "../search-projection-backend/src/fields.rs": "b8e94eab588e2dee1047ab6137b93ac05f64d7fc3a70fa275aff188b2936d8f9",
     "../search-projection-backend/src/items.rs": "8770e1a159863979f988095f8851bd952f116095eaf5fdf27b7ba20c921c4e89",
-    "../search-projection-backend/src/lib.rs": "f21f2e7bf960e25f9db5d316347f6ce283ca39a3a8e1f318676fe2229034ef9f",
-    "../search-projection-backend/src/localized.rs": "b3e7da0927b1860d73977ec38267173538ff44da18840b2bf92e5431cfc13520",
+    "../search-projection-backend/src/lib.rs": "ebbb4ce78e3990320e7736ec7378dd11e8fbb9b33ee6e15267c1007663cb34ea",
+    "../search-projection-backend/src/localized.rs": "ead30b96aa46d6f6fd5838df525a579133a857ceec2ee06d1ef46f3950dfaf42",
     "../search-projection-backend/src/references.rs":
       "61cff80423f6e6096ce21e7e9c09d1f9d9f9be9dadcc30a79f2d23957793ee84",
     "../search-projection-backend/src/search_text.rs":
@@ -334,11 +340,38 @@ const searchWriter = {
       "37f6b757c1cc962751f0ea54cfa59984f3a8ab70536da29ef6e37072aaf7cf19",
   },
   consumers: {
-    "examples/search_projection_runner_parity.rs": "828eb71f8fd6d79ce4f00c967132a24fc6b4cbe401534d94068187cb0e186531",
+    "examples/search_projection_runner_parity.rs": "a155fb3add8c8fc21680d5c8da81000c9b8b7aa9c9b7af90bd023e7fab9c8345",
     "src/envelope.rs": "e1c576012217592f6b1d4b5b6fda0d3c20ac311e3a3a1df5b3b62ab4e9dd179e",
     "src/lib.rs": "85894b104d1bf4da5b4dcea35c935c8b884307360b969d80df5e733d96988be8",
-    "src/postgres.rs": "2a9a37524e4718495b6854011c8b8d895cebb8f375a7791340c90a26f82883cd",
+    "src/postgres.rs": "3bdea092278596c2bfa86ebcadf51a4a368b3191aa3fa4795ac2afba4e29418f",
     "src/postgres/statements.rs": "bf4cf4d9d8f85d4a129203bdf6c22a230b44541dd19621473548dff351be0b19",
+  },
+};
+const allocationWriter = {
+  dir: "bounded-contexts/inventory/features/channel-allocations/read-model/channel-allocation-runner",
+  manifest: "3bcd7536afdeaffd5a41d1fb485b78e1f527815a1015e622e25935b28579a94a",
+  statements: {
+    "../channel-allocation-projection/Cargo.toml": "130b7e26a9ac5032941f732c234f79667bad29f5d1340755ab20e3b08e170f2a",
+    "../channel-allocation-projection/src/lib.rs": "c303310295b8ba15487a3f875c9cc9d01b931587b2db8fd038c2aab9faa7ae04",
+  },
+  consumers: {
+    // The read-only decode census plans facts and opens no session.
+    "examples/channel_allocation_decode_census.rs": "2ddc54847c6a701ed29c9252e16cc7303be49d6ebec54779e9d975f11e3e8603",
+    "examples/channel_allocation_runner_parity.rs": "2f7d76f29551000c2db1bd324a2c7ddea5fc6b589b5626d13f8b4df61c7dcb1d",
+    "src/lib.rs": "c6ff10b05779c33e558d06620f535f6afa342dff4399056c47c40533178705a1",
+    "src/postgres.rs": "82f508ddd05ec9de98198e3a7623fc31ac2b7e3b15ab0c14e620dfbec89907e3",
+  },
+};
+// The hold collision runner holds Inventory's upsert and truncating reset and reads the shared Fact.
+const holdCollisionWriter = {
+  dir: "bounded-contexts/inventory/features/hold-collisions/read-model/hold-collision-runner",
+  manifest: "a9bd21fef9c043567865b975f88e4f4abe67ec05694ed15088a0a83f4450a7a7",
+  statements: {},
+  consumers: {
+    "examples/hold_collision_runner_parity.rs": "ad1060c80c0196d9cc47bc90361ef161fbab6098e138f8da85e8041e2491f132",
+    "src/lib.rs": "f47ce13b652c2877a35d1a0094fa79c7a9e9d5544c81648cf435a4f4cc456e91",
+    "src/postgres.rs": "9e0797ed84e055d5117f4759b04ddb374607bcaf172710afcc2ddf0590544462",
+    "src/tests.rs": "6eb5ffb8276bd75ba27ce5cf8bff8910eeb2d802acfdb1fff8881088c6039b6f",
   },
 };
 const pickerWriter = {
@@ -367,9 +400,11 @@ const feedRowWriter = {
   },
   consumers: {
     "examples/feed_row_projection_runner_parity.rs": "22f0e0893737461d49596ed9464272d8bcf05a8a1191d539d656b9a92573fb0d",
-    "src/envelope.rs": "53b80a5bd20940f4cbbccb4108c2d73c4f8fc66486e9dcf624bf8125262200da",
-    "src/lib.rs": "5fb2bf43df3a9f3974a428dca09bb4064f2d2477c97c3b7a1fc7fcbd4a2fb5bc",
-    "src/postgres.rs": "9c6a04cedc2e77a726734ad8c1ee69d2378e72fe47ccf30c05c0dd8a10309a9e",
+    // The read-only decode census plans facts, builds rows and opens no session.
+    "examples/feed_row_decode_census.rs": "bfb0d6f4bd87a1af2644abdf655ee62416e37b6097dd054172454e0f51194b8b",
+    "src/envelope.rs": "4a71124ee82744dbb3f7727725d79dea7e304d8cee4cb5bab7bc4ec2da553dfd",
+    "src/lib.rs": "41be2d484101d1e1ffc4834e9bb31a1db92afbed35643c79f2ace45c5a71da31",
+    "src/postgres.rs": "a319443154bb3bfab8b2f8527d618ae0801e64a26f01af96927c1b185b46207d",
     "src/postgres/statements.rs": "67905bf95df65768f357269dbe45f0d35b43ec1a739bf3b7dbcd30e9f60b8d6c",
   },
 };
@@ -382,15 +417,191 @@ const policyWriter = {
   consumers: {
     "src/plan.rs": "4c14eebcdb70760eadbfe37d2774d8d035eee019fe65730abdfc609fdc0b0bff",
     "examples/policy_projection_runner_parity.rs": "3ef999e76b01b99c534997a8d2be6efcb65249ea091fdc915ab08bef7daf136e",
+    // The read-only decode census plans facts and opens no session.
+    "examples/policy_decode_census.rs": "a90c7dbf56a96eabde610e568deea63a6d188664b981cca39b37aae7bf7062f2",
     "src/lib.rs": "29d61fd36061546f2f7a2bca38558729e415a630d1b58f20207559fb19709ebd",
     "src/postgres.rs": "843e9860ca1dea2ee842522fdc6d85857652aedea983b8d69ebda8406bf823d8",
-    "src/tests.rs": "306d900832128ce1075a20abfb465c6518661b0d5059f6b01239c317e5a8d11b",
+    "src/tests.rs": "871c179e93d4412ced87467ec048da5e41189053ec979a68c355e15845546f31",
+  },
+};
+// The runner binds the incumbent's pure offer-standing statements to the shared handler.
+const standingWriter = {
+  dir: "bounded-contexts/discovery/support/market-support/offer-standing-runner",
+  manifest: "bd9b48515a86b05118b9092927a53fbed0166a4fe0b3e5801cda0026b9671ce6",
+  statements: {
+    "../offer-standing-native/Cargo.toml": "978b34a5daa2e27d4442fd514fc21843ced753db6d04cba9c03bf8adb0883757",
+    "../offer-standing-native/src/lib.rs": "c3e627086a1fd1f4592b069b7a64d37cbb01d9f9abf85ccd19016f5fab923b8b",
+  },
+  consumers: {
+    "examples/offer_standing_runner_parity.rs": "b390f305b47bc514026f82fe87573b8dde39990ccbfcb9dc2cd68edf1d084b5a",
+    // The read-only decode census runs the decoder against a stub and opens no session.
+    "examples/offer_standing_decode_census.rs": "915eb77aa0ccf77e68070f2909b6ed353d8a913c85f27db1cfcad06aecec1594",
+    "src/lib.rs": "dba85589465118842ed8081736aabbf7fe963410468d4ed001ffb27cb5eded0c",
+    "src/postgres.rs": "e965932346dba64d293d6ca7484b62355f6325ca3db824af23219cb82609adab",
+    "src/tests.rs": "a83eef5f375b1128169cc11963a73096b5b3fbe9e94f9e468283127cc8286323",
+  },
+};
+// The plan holds the product-alert page statements and reads the shared Fact.
+const alertPageWriter = {
+  dir: "bounded-contexts/discovery/features/product-alerts/read-model/alert-page-runner",
+  manifest: "4788e9dfab3f99410191deee1df3cc6d43a168dc4046b3c81338382392cd07c5",
+  statements: {},
+  consumers: {
+    "examples/alert_page_runner_parity.rs": "511fdd2b843b5dee089962b4232d7877d4d1cfdc9bf24fc88f888965372c79c9",
+    // The read-only decode census plans facts and opens no session.
+    "examples/alert_page_decode_census.rs": "fc1efd182edfcdd0066b1be58d24892588db072d68e4f3f112a280609c7126c1",
+    "src/lib.rs": "866ebec169280c4ff7bd0ba68bbc6922493028c8dfab814d564ba53495665a70",
+    "src/plan.rs": "014645f057e667980e934f559b0faa0323f4487aeea1b45932f4dd122af747c0",
+    "src/postgres.rs": "8cd21c8c2bc0f7d07e02f0e7cd812d4da3cce03fc99e73ff9715789498222511",
+    "src/tests.rs": "89c2865f0b2b3ae36de73a9d90b753684cc486510e7c83bcef3e7f6006e901e7",
+  },
+};
+// The plan holds the product-alert notification statements and reads the shared Fact.
+const notifyWriter = {
+  dir: "bounded-contexts/discovery/features/product-alerts/integrations/notifications/notification-runner",
+  manifest: "ece3a12304a3278a7fcc790dbb2cdc4b291548925abaa746a568a7a6a288fd39",
+  statements: {},
+  consumers: {
+    "examples/alert_notification_runner_parity.rs": "614222e4249a7264c1431f9431f2da2b955d5bee81cda51817f74deb8078f0f8",
+    // The read-only decode census plans facts and opens no session.
+    "examples/alert_notification_decode_census.rs": "d7306a3e54a30aff47f395e08921d9449c4cd8df92157a94d0f082c0d83f62f7",
+    "src/lib.rs": "23843d23e8d029872b07556e80a2f95dd523d7f7e11ae85aec128320aeba02f9",
+    "src/plan.rs": "9a58e666493284f67f1a0ec242ae324d523ecf1a8f6794812d326eca1667d08d",
+    "src/postgres.rs": "94f6f1c34caebea847d26666f2ab5a572d84bf288b61e750b6f20751f9f89742",
+    "src/tests.rs": "7f915ceb0b1412516100cda715ffa807cf4ac18a88ff392049cefc8aa3aff8b8",
+  },
+};
+// The plan holds the listing photo statements and reads the shared Fact.
+const photoWriter = {
+  dir: "bounded-contexts/discovery/support/market-support/listing-photo-runner",
+  manifest: "a1a81ca55d7a5f70365950615bbe00c3418ff291cab507774245f25b3fcadf00",
+  statements: {},
+  consumers: {
+    "examples/listing_photo_runner_parity.rs": "b5a3c2c333ae125e8bacb51af963f009bb0884f7bcce321b56a07c81e9f35033",
+    "src/lib.rs": "41a36474e2e679d64ceb9642abbba8568ea0462c27fdf885b621e83a382fdf2d",
+    "src/postgres.rs": "38f7e4adb0c518f6432edf666c1a48c84ce979b6f171ad8c0a6cca06fbb1f615",
+    "src/tests.rs": "e23b4ee87ab75f6930cf4afaa816757667e8a3bf41159595b3b54ba76ed39615",
+  },
+};
+// The storage location runner holds Inventory's statements and linked reset and reads the shared Fact.
+const storageLocationWriter = {
+  dir: "bounded-contexts/inventory/features/storage-locations/read-model/storage-location-runner",
+  manifest: "a3843a87e783ac2150495046efedd12b0b67507ca055f6491acc802a731b6c96",
+  statements: {},
+  consumers: {
+    "examples/storage_location_runner_parity.rs": "25cb6a3d8c86eeb1d440deb11e20f7fb42ff960660af7425ca2f33862107edc4",
+    "src/lib.rs": "87a02aa3079b7bfbd65d625caf4bf2ab1829fd26ef7fe5814f69eb408f11c0a8",
+    "src/postgres.rs": "aa2ff3d87efdfc4735ccbb71237c97586792f42e8d82b1ba98c2bf637d15bc37",
+    "src/tests.rs": "4d6089f63f3a1152382302b554779b7f6103d38b5952868e5fda7823fa875a62",
+  },
+};
+// The turnaround publication runner holds Inventory's Marketplace listing inserts and truncating reset and reads the shared Fact.
+const turnaroundPublicationWriter = {
+  dir: "bounded-contexts/inventory/features/turnaround/read-model/turnaround-publication-runner",
+  manifest: "deee7e3f27a7e787515f7102fd5f023a8d99141c8d97915a178725a6f02e83ef",
+  statements: {},
+  consumers: {
+    "examples/turnaround_publication_runner_parity.rs":
+      "40e5b148dd55df4d7d6031a4af4b164d2c9a7151753a76e74832411a90937c36",
+    "src/lib.rs": "311a8a3be10410f85f91510c49545baafd58307a07fe9b44e3a1db6956190b3a",
+    "src/postgres.rs": "dee6ba42bf9055bffb76c47f4ac58c15b1f13f7c3a90dfb854e0b73ae438bc45",
+    "src/tests.rs": "973ac6d49b0a4cdcc445094eb0e1ff01dee148140ce71e70fa9e4e6fa3e2b3e6",
+  },
+};
+// The reservation runner holds Inventory's statements and truncating reset and reads the shared Fact.
+const reservationWriter = {
+  dir: "bounded-contexts/inventory/features/reservations/read-model/reservation-runner",
+  manifest: "8cd32e722e2ef59b7ea2b0e3543c0ff577ac0dc746417405385ac33f2097449a",
+  statements: {},
+  consumers: {
+    "examples/reservation_runner_parity.rs": "1cfe7d6496a1695420715775dae745a0dec47fa25ab53ed45996aedc7411950c",
+    "src/lib.rs": "f2ea8aaba118ca5faf8b3e3e7b5bcaa36530240c86bc620e40bd7b2f35d68f10",
+    "src/postgres.rs": "cda84ff8966c3b74d189293bd3ff4477c547d0eb06ff2c1841781ca0295b34bf",
+    "src/tests.rs": "574895823d9e50f6a6d5aef26f560990f65894ff29dcfd108929b26605177641",
+  },
+};
+// The item-detail runner holds its statements and reads the shared Fact; it
+// reuses the search backend's localized text and the shared slug derivation.
+const itemDetailWriter = {
+  dir: "bounded-contexts/discovery/features/item-detail/read-model/item-detail-runner",
+  manifest: "c8af5f4b17ee01737ce58f7fc9eabf79c13bd50ad8023d3ae928d1e6d4f0c22d",
+  statements: {
+    "src/sql.rs": "5842583067dab4fe31a40ddbd79a6148862678bdf4e2378b26ea638f34827e18",
+    "../../../search/read-model/search-projection-backend/Cargo.toml":
+      "d42160738c6e7af46f1336dfe9bd18719c0dfd250b1e2ca177f5921c80649cc5",
+    "../../../search/read-model/search-projection-backend/src/lib.rs":
+      "ebbb4ce78e3990320e7736ec7378dd11e8fbb9b33ee6e15267c1007663cb34ea",
+    "../../../search/read-model/search-projection-backend/src/localized.rs":
+      "ead30b96aa46d6f6fd5838df525a579133a857ceec2ee06d1ef46f3950dfaf42",
+    "../../../search/read-model/search-projection-backend/src/envelope.rs":
+      "6772c012e5785cb66d430de485c1d0d3d465fe8aa5f577d1e976c7849d8491df",
+    "../../../../support/runtime-support/slug-backend/Cargo.toml":
+      "acde3879ec2ec03b201d4c3503e8104b671d829e1bb23eb24ae7f6c818cefd78",
+    "../../../../support/runtime-support/slug-backend/src/lib.rs":
+      "37f6b757c1cc962751f0ea54cfa59984f3a8ab70536da29ef6e37072aaf7cf19",
+  },
+  consumers: {
+    "examples/item_detail_runner_parity.rs": "829ef7a49874f6e6d342cb1e50c9dd46fb4ffb3151abbdd5f814263b525ba770",
+    // The read-only decode census plans facts and opens no session.
+    "examples/item_detail_decode_census.rs": "5ce403019d6d21dabd54b2d847fe1e827d7dafcc0d14515aed5fa660952dd543",
+    "src/lib.rs": "695ca6dcc5cac8e5a3d144a2be4571288d4a078ff0fe1a75a0d7eeb4e024d5c5",
+    "src/page.rs": "ebdc37b7709cf38ca0c48c4ddcf53c755634f8d229e4f43813ff0328da649dfe",
+    "src/plan.rs": "8059ad6ae9881801fc0caabc89ac7b7549235de055ca34ec8e2e7db9ac663042",
+    "src/postgres.rs": "b0c40a0ec3b6404bd392a0c0be6c0bb874b1205c2c7dd12e4e36f5dffcd25b8f",
+    "src/tests.rs": "df9286859e2eb3488206a452e24d6356b6891349a35fb005b77b87558f9165e1",
+  },
+};
+// Binds the support affected-line-amount group's two subscriptions to the shared group runner.
+const affectedLineWriter = {
+  dir: "bounded-contexts/platform-operations/features/support-requests/integrations/source/affected-line-amount-runner",
+  manifest: "94b8bf9107591434868d41d33df516ada434c73ba56a15e6af532f9e2ff97abf",
+  statements: {},
+  consumers: {
+    "examples/affected_line_amount_runner_parity.rs":
+      "6aec2f94eee131d7f3d62b8a18cb5be607ae80e0a06091036e400493143dd3f2",
+    // The read-only decode census plans facts and opens no session.
+    "examples/affected_line_decode_census.rs": "655b73f80122b20558c0b1261b6d0e288708fe57ff4f5dc5ee7aea155ff56b85",
+    "src/lib.rs": "4708cc1539f0f79b10b873456a60ac1d5c7b29352b3042971ff11cc555515b44",
+    "src/plan.rs": "4cc02ec085a7e6796cafa820c9c8811c3e1d30fd04b9512367de1d143394c3f9",
+    "src/postgres.rs": "d53cd0c42529a848851ee50ce1934d93243790f227243db9c03ceced78d1d5bb",
+    "src/tests.rs": "465bba803580b4ad383a552f75dbc247ec9953232d3dd105b78f73ea9dc02a84",
+  },
+};
+// Binds the Discovery market group's six subscriptions to the shared group
+// runner; its listings refresh feed rows through the bound feed row writer.
+const marketWriter = {
+  dir: "bounded-contexts/discovery/support/market-support/market-projection-runner",
+  manifest: "79ec8f67fdb104e93f0e38118942aadb501b9f4473d551c0105721536041e231",
+  statements: {
+    "src/postgres/marketplace/sql.rs": "6a2787616c9e45321c78422741397b214ca32882396e135014777964e54faa3b",
+    "../../runtime-support/slug-backend/Cargo.toml": "acde3879ec2ec03b201d4c3503e8104b671d829e1bb23eb24ae7f6c818cefd78",
+    "../../runtime-support/slug-backend/src/lib.rs": "37f6b757c1cc962751f0ea54cfa59984f3a8ab70536da29ef6e37072aaf7cf19",
+  },
+  consumers: {
+    "examples/market_projection_runner_parity.rs": "624812ab1fd0974cf71406ff129ae4dd5b5138c79337ce1e20c9ef13769f76fb",
+    // The read-only decode census plans facts and opens no session.
+    "examples/market_decode_census.rs": "421b275730a1bb4ab04ebc4ee1b9cb3cb0f19f6ceb451f48d577afdbf1ffd7f2",
+    "src/lib.rs": "3b56bbe66e1b9abb44b8627010faf1bde9cdaa3570ca55b4d7d8e4436a5dbe3a",
+    "src/decode.rs": "9e738ef80ba7c73751e8e40c2f61be7d3ea50ce9c3941504b01467fb91186726",
+    "src/listing_json.rs": "0c7ebcc8cdd585ed8593326e4267d27584b8fa6e2ed18400552070b26ddd1a1b",
+    "src/measures.rs": "6521c881b4b3b03d6458dae8ec7ca385e7d1aa9558202017b87e9aada1968755",
+    "src/scoring.rs": "c87ace787b262ca65d9a422f50aac2acc30589b1dba624c9be1df18b6f14b87c",
+    "src/tests.rs": "2af438668194bdb133961e68d4ee797bf16a8537ee4f947a6ce54b50d7bbc538",
+    "src/postgres.rs": "99d0a43b23a938cad371a556ac0c056ad37c60d1764553d03e9dfdad03bc7af6",
+    "src/postgres/bind.rs": "9af356d306141f98bc903fd0e6bec7825d74901d3dc20380f9b632329cf52d0e",
+    "src/postgres/catalog.rs": "e0f71190ed9c47dc63527e5f216a73739693861533bc7dc8942a0eac841079be",
+    "src/postgres/checkout.rs": "3ee903f080ac496f51d1d31558a3bc804bca60488f366630013db70e53e3b6f3",
+    "src/postgres/identity.rs": "2bff34edca6d032b844e29c117c7ebec03d2370d49dbcad5a54a47cdc768f012",
+    "src/postgres/inventory.rs": "911cd4ac2837b43356b8b6053dd03f8fc94f02a2961506a68fac648e35b92016",
+    "src/postgres/market.rs": "02cb9bfc57fa599676ccbf89d0d38092194c66470c168a4d1e0806fa3844def0",
+    "src/postgres/marketplace.rs": "983e26f68fa8daef81b7a3292466818fe8f579657134cdda943adc39941187e0",
+    "src/postgres/ordering.rs": "459410717dcdf280e413328c03df568b3a0fd475d7757c3f5025a934fdede133",
   },
 };
 const rustDriver =
-  /\b(?:tokio_postgres(?:_rustls)?|chase_sets_managed_postgres|chase_sets_projection_runner|chase_sets_discovery_category_runner|chase_sets_discovery_search_runner|chase_sets_discovery_saved_list_picker_runner|chase_sets_discovery_feed_row_runner|chase_sets_platform_policy_projection_runner|sqlx|diesel|NoTls|postgres_(?:native_tls|openssl))\b|\bpostgres\s*::\s*(?:Client|Config|NoTls|connect)\b|\bNative(?:Suggestion|ItemPage|Similar)Reader\s*::\s*open\b/u;
+  /\b(?:tokio_postgres(?:_rustls)?|chase_sets_managed_postgres|chase_sets_projection_runner|chase_sets_discovery_category_runner|chase_sets_discovery_search_runner|chase_sets_discovery_saved_list_picker_runner|chase_sets_discovery_feed_row_runner|chase_sets_platform_policy_projection_runner|chase_sets_discovery_offer_standing_runner|chase_sets_discovery_product_alert_page_runner|chase_sets_discovery_product_alert_notification_runner|chase_sets_discovery_item_detail_runner|chase_sets_discovery_listing_photo_runner|chase_sets_inventory_channel_allocation_runner|chase_sets_inventory_turnaround_publication_runner|chase_sets_inventory_reservation_runner|chase_sets_inventory_hold_collision_runner|chase_sets_inventory_storage_location_runner|chase_sets_support_affected_line_amount_runner|chase_sets_discovery_market_projection_runner|sqlx|diesel|NoTls|postgres_(?:native_tls|openssl))\b|\bpostgres\s*::\s*(?:Client|Config|NoTls|connect)\b|\bNative(?:Suggestion|ItemPage|Similar)Reader\s*::\s*open\b/u;
 const cargoDriver =
-  /(?<![\w-])(?:tokio-postgres|chase-sets-managed-postgres|chase-sets-projection-runner|chase-sets-discovery-category-runner|chase-sets-discovery-search-runner|chase-sets-discovery-saved-list-picker-runner|chase-sets-discovery-feed-row-runner|chase-sets-platform-policy-projection-runner|chase-sets-discovery-suggestions|postgres|sqlx|diesel)(?![\w-])/u;
+  /(?<![\w-])(?:tokio-postgres|chase-sets-managed-postgres|chase-sets-projection-runner|chase-sets-discovery-category-runner|chase-sets-discovery-search-runner|chase-sets-discovery-saved-list-picker-runner|chase-sets-discovery-feed-row-runner|chase-sets-platform-policy-projection-runner|chase-sets-discovery-offer-standing-runner|chase-sets-discovery-product-alert-page-runner|chase-sets-discovery-product-alert-notification-runner|chase-sets-discovery-item-detail-runner|chase-sets-discovery-listing-photo-runner|chase-sets-inventory-channel-allocation-runner|chase-sets-inventory-turnaround-publication-runner|chase-sets-inventory-reservation-runner|chase-sets-inventory-hold-collision-runner|chase-sets-inventory-storage-location-runner|chase-sets-support-affected-line-amount-runner|chase-sets-discovery-market-projection-runner|chase-sets-discovery-suggestions|postgres|sqlx|diesel)(?![\w-])/u;
 
 function rustDigest(file) {
   return file?.readable && createHash("sha256").update(file.text.replaceAll("\r\n", "\n")).digest("hex");
@@ -440,19 +651,74 @@ function markRustBindings(files) {
       projectionRunner.dir,
     ]);
     if (searchBound) writers.push(searchWriter);
-    if (boundWriter(pickerWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir]))
-      writers.push(pickerWriter);
+    if (boundWriter(allocationWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir]))
+      writers.push(allocationWriter);
+    if (
+      boundWriter(holdCollisionWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir])
+    )
+      writers.push(holdCollisionWriter);
+    const pickerBound = boundWriter(pickerWriter, [
+      /^chase-sets-projection-runner = \{ path = "([^"]+)"/mu,
+      projectionRunner.dir,
+    ]);
+    if (pickerBound) writers.push(pickerWriter);
     if (boundWriter(feedRowWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir]))
       writers.push(feedRowWriter);
+    // The market writer calls the feed row writer, so it binds only when that one is bound.
+    if (
+      writers.includes(feedRowWriter) &&
+      boundWriter(
+        marketWriter,
+        [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir],
+        [/^chase-sets-discovery-feed-row-runner = \{ path = "([^"]+)"/mu, feedRowWriter.dir],
+        [
+          /^chase-sets-discovery-projection-slugs = \{ path = "([^"]+)"/mu,
+          path.posix.join(marketWriter.dir, "../../runtime-support/slug-backend"),
+        ],
+      )
+    )
+      writers.push(marketWriter);
     if (boundWriter(policyWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir]))
       writers.push(policyWriter);
-    // The host runs both writers, so it binds only when each resolves exactly to its bound writer.
+    if (boundWriter(standingWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir]))
+      writers.push(standingWriter);
+    if (boundWriter(alertPageWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir]))
+      writers.push(alertPageWriter);
+    if (boundWriter(notifyWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir]))
+      writers.push(notifyWriter);
+    if (boundWriter(photoWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir]))
+      writers.push(photoWriter);
+    if (
+      boundWriter(storageLocationWriter, [
+        /^chase-sets-projection-runner = \{ path = "([^"]+)"/mu,
+        projectionRunner.dir,
+      ])
+    )
+      writers.push(storageLocationWriter);
+    if (
+      boundWriter(turnaroundPublicationWriter, [
+        /^chase-sets-projection-runner = \{ path = "([^"]+)"/mu,
+        projectionRunner.dir,
+      ])
+    )
+      writers.push(turnaroundPublicationWriter);
+    if (boundWriter(reservationWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir]))
+      writers.push(reservationWriter);
+    if (boundWriter(itemDetailWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir]))
+      writers.push(itemDetailWriter);
+    if (
+      boundWriter(affectedLineWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir])
+    )
+      writers.push(affectedLineWriter);
+    // The host runs every writer, so it binds only when each resolves exactly to its bound writer.
     if (
       searchBound &&
+      pickerBound &&
       boundWriter(
         categoryHost,
         [/^chase-sets-discovery-category-runner = \{ path = "([^"]+)"/mu, categoryWriter.dir],
         [/^chase-sets-discovery-search-runner = \{ path = "([^"]+)"/mu, searchWriter.dir],
+        [/^chase-sets-discovery-saved-list-picker-runner = \{ path = "([^"]+)"/mu, pickerWriter.dir],
         [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir],
       )
     )

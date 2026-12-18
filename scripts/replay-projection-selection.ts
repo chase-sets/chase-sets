@@ -13,6 +13,8 @@ export type ProjectionReplayTarget = Readonly<{
 type RebuildProjectionSelectionOptions<T extends ProjectionReplayRuntime> = Readonly<{
   rebuildAllContextProjectionGroups?: (runtime: T, contextName: string) => Promise<void>;
   rebuildContextProjectionGroup?: (runtime: T, contextName: string, projectionName: string) => Promise<void>;
+  /** Groups only a native projection host applies; this script cannot rebuild them. */
+  appliedOnlyByNativeHost?: (group: Readonly<{ targetContextName: string; projectionName: string }>) => boolean;
 }>;
 
 function formatValidValues(values: readonly string[]): string {
@@ -111,6 +113,15 @@ export function validateProjectionReplaySelection(
   }
 }
 
+/** The runtime without the groups only a native projection host applies. */
+export function withoutNativeHostReplayGroups<T extends ProjectionReplayRuntime>(
+  runtime: T,
+  appliedOnlyByNativeHost: (group: Readonly<{ targetContextName: string; projectionName: string }>) => boolean,
+): T {
+  const projectionGroups = runtime.projectionGroups.filter((group) => !appliedOnlyByNativeHost(group));
+  return projectionGroups.length === runtime.projectionGroups.length ? runtime : { ...runtime, projectionGroups };
+}
+
 export async function rebuildProjectionSelection<T extends ProjectionReplayRuntime>(
   runtime: T,
   contextName: string,
@@ -118,11 +129,21 @@ export async function rebuildProjectionSelection<T extends ProjectionReplayRunti
   options: RebuildProjectionSelectionOptions<T>,
 ): Promise<void> {
   validateProjectionReplaySelection(runtime, contextName, projectionName);
+  const appliedOnlyByNativeHost = options.appliedOnlyByNativeHost ?? (() => false);
 
   if (projectionName === "--all") {
-    await options.rebuildAllContextProjectionGroups?.(runtime, contextName);
+    const scoped = withoutNativeHostReplayGroups(runtime, appliedOnlyByNativeHost);
+    if (!scoped.projectionGroups.some((group) => group.targetContextName === contextName)) {
+      throw new Error(`Every projection of context "${contextName}" is applied only by its native host.`);
+    }
+    await options.rebuildAllContextProjectionGroups?.(scoped, contextName);
     return;
   }
 
+  if (appliedOnlyByNativeHost({ targetContextName: contextName, projectionName })) {
+    throw new Error(
+      `Projection "${projectionName}" for context "${contextName}" is applied only by its native host; rebuild it through a worker projection operation.`,
+    );
+  }
   await options.rebuildContextProjectionGroup?.(runtime, contextName, projectionName);
 }

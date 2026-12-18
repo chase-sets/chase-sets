@@ -16,6 +16,7 @@ import { module as collectionsModule } from "@chase-sets/collections";
 import { module as commercialTermsModule } from "@chase-sets/commercial-terms";
 import { createCommercialTermsResolver } from "@chase-sets/commercial-terms/server";
 import { module as discoveryModule } from "@chase-sets/discovery";
+import { nativeHostReferenceRunner } from "@chase-sets/discovery/test-support";
 import { module as fulfillmentModule } from "@chase-sets/fulfillment";
 import { module as identityModule } from "@chase-sets/identity";
 import { module as inventoryModule } from "@chase-sets/inventory";
@@ -160,88 +161,92 @@ export function createMarketplaceSeedRuntime(
     },
   };
 
-  return createMountedContextTestRuntime([
-    { contextName: "catalog", module: catalogModule, pool: pools.catalog, ports: options.catalogPorts },
-    {
-      contextName: "channels",
-      mountRole: "source-only",
-      module: channelsModule,
-      pool: pools.channels,
-      ports: {
-        channelSaleRecorder: async () => {
-          throw new Error("The marketplace seed cannot record a channel sale.");
+  return createMountedContextTestRuntime(
+    [
+      { contextName: "catalog", module: catalogModule, pool: pools.catalog, ports: options.catalogPorts },
+      {
+        contextName: "channels",
+        mountRole: "source-only",
+        module: channelsModule,
+        pool: pools.channels,
+        ports: {
+          channelSaleRecorder: async () => {
+            throw new Error("The marketplace seed cannot record a channel sale.");
+          },
         },
       },
-    },
-    {
-      contextName: "checkout",
-      module: checkoutModule,
-      pool: pools.checkout,
-      ports: undefined,
-    },
-    {
-      contextName: "collections",
-      mountRole: "source-only",
-      module: collectionsModule,
-      pool: pools.collections,
-      ports: undefined,
-    },
-    {
-      contextName: "commercial-terms",
-      module: commercialTermsModule,
-      pool: pools["commercial-terms"],
-      ports: undefined,
-    },
-    { contextName: "discovery", module: discoveryModule, pool: pools.discovery, ports: undefined },
-    {
-      contextName: "fulfillment",
-      module: fulfillmentModule,
-      pool: pools.fulfillment,
-      ports: undefined,
-    },
-    {
-      contextName: "identity",
-      module: identityModule,
-      pool: pools.identity,
-      ports: { capabilityAdministrationAuthority: { kind: "deny-all", diagnostic: "authority_absent" } },
-    },
-    { contextName: "inventory", module: inventoryModule, pool: pools.inventory, ports: undefined },
-    {
-      contextName: "marketplace",
-      module: marketplaceModule,
-      pool: pools.marketplace,
-      ports: { commercialTermsResolver, listingPhotoStorage },
-    },
-    {
-      contextName: "ordering",
-      module: orderingModule,
-      pool: pools.ordering,
-      ports: { commercialTermsResolver, inventoryCleanupAuthority: { kind: "not-mounted" } },
-    },
-    {
-      contextName: "payments",
-      module: paymentsModule,
-      pool: pools.payments,
-      ports: {
-        processorGateway: createFakePaymentProcessorGateway(),
+      {
+        contextName: "checkout",
+        module: checkoutModule,
+        pool: pools.checkout,
+        ports: undefined,
       },
-    },
-    { contextName: "pricing", module: pricingModule, pool: pools.pricing, ports: pricingHostPorts },
-    {
-      contextName: "settlement",
-      module: settlementModule,
-      pool: pools.settlement,
-      ports: {
-        moneyMovementGateway: createFakeMoneyMovementGateway(),
+      {
+        contextName: "collections",
+        mountRole: "source-only",
+        module: collectionsModule,
+        pool: pools.collections,
+        ports: undefined,
       },
-    },
-    {
-      contextName: "platform-operations",
-      module: platformOperationsModule,
-      pool: pools["platform-operations"],
-      ports: undefined,
-    },
-  ] as const);
+      {
+        contextName: "commercial-terms",
+        module: commercialTermsModule,
+        pool: pools["commercial-terms"],
+        ports: undefined,
+      },
+      { contextName: "discovery", module: discoveryModule, pool: pools.discovery, ports: undefined },
+      {
+        contextName: "fulfillment",
+        module: fulfillmentModule,
+        pool: pools.fulfillment,
+        ports: undefined,
+      },
+      {
+        contextName: "identity",
+        module: identityModule,
+        pool: pools.identity,
+        ports: { capabilityAdministrationAuthority: { kind: "deny-all", diagnostic: "authority_absent" } },
+      },
+      { contextName: "inventory", module: inventoryModule, pool: pools.inventory, ports: undefined },
+      {
+        contextName: "marketplace",
+        module: marketplaceModule,
+        pool: pools.marketplace,
+        ports: { commercialTermsResolver, listingPhotoStorage },
+      },
+      {
+        contextName: "ordering",
+        module: orderingModule,
+        pool: pools.ordering,
+        ports: { commercialTermsResolver, inventoryCleanupAuthority: { kind: "not-mounted" } },
+      },
+      {
+        contextName: "payments",
+        module: paymentsModule,
+        pool: pools.payments,
+        ports: {
+          processorGateway: createFakePaymentProcessorGateway(),
+        },
+      },
+      { contextName: "pricing", module: pricingModule, pool: pools.pricing, ports: pricingHostPorts },
+      {
+        contextName: "settlement",
+        module: settlementModule,
+        pool: pools.settlement,
+        ports: {
+          moneyMovementGateway: createFakeMoneyMovementGateway(),
+        },
+      },
+      {
+        contextName: "platform-operations",
+        module: platformOperationsModule,
+        pool: pools["platform-operations"],
+        ports: undefined,
+      },
+    ] as const,
+    // No native host runs here; Discovery's reference handlers stand in for it.
+    { nativeHostRunner: nativeHostReferenceRunner },
+  );
 }
 
 function createMarketplaceSeedListingPhotoStorage(): ListingPhotoStorage {

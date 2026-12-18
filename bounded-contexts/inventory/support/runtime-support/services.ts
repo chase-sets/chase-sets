@@ -27,6 +27,8 @@ import {
 import type { RecordExternalChannelSale } from "../../features/channel-sales/api/contracts";
 import {
   createInventoryImportBatchRuntime,
+  type InventoryConnectorLiveSnapshot,
+  type InventoryConnectorShadowReceipt,
   type InventoryDraftListingDelivery,
 } from "../../features/import-batches/api/runtime";
 import { createInventoryItemRuntime } from "../../features/inventory-items/api/runtime";
@@ -35,10 +37,12 @@ import { createInventoryStockAuthority } from "../../features/inventory-items/ap
 import type { RecordExternalChannelSaleCommand } from "../../features/channel-sales/api/contracts";
 import { createInventoryReservationRuntime } from "../../features/reservations/api/runtime";
 import { createRestockDecisionRuntime } from "../../features/restock-decisions/api/runtime";
+import { createTurnaroundRuntime, type TurnaroundServices } from "../../features/turnaround/api/runtime";
 import { createRecoveredItemRuntime } from "../../features/recovered-items/api/runtime";
 import { createStorageLocationRuntime } from "../../features/storage-locations/api/runtime";
 import { createInventoryMutationRuntime } from "./mutation-attempt";
 import type { InventoryCheckoutReservationAuthority } from "../../features/holds/api/checkout-reservation-authority";
+import { readCutoverOutboundHold } from "../../features/import-batches/read-model/cutover";
 import {
   recoverInventoryHolds,
   recoverInventoryItems,
@@ -70,6 +74,8 @@ export type InventoryServices = Readonly<{
   reservations: ReturnType<typeof createInventoryReservationRuntime>;
   restockDecisions: ReturnType<typeof createRestockDecisionRuntime>;
   recoveredItems: ReturnType<typeof createRecoveredItemRuntime>;
+  /** Seller proceeds turnaround from immutable sale, receipt and publication facts. */
+  turnaround: TurnaroundServices;
   appendToStreams: (inputs: readonly AppendToStreamInput[]) => Promise<readonly AppendToStreamsResult[]>;
   projectors: readonly ProjectionHandlerSet[];
   pool: PgTransactionalPool;
@@ -82,6 +88,15 @@ export type InventoryHostPorts = Readonly<{
   draftListingDelivery?: InventoryDraftListingDelivery;
   importProductRollout?: Readonly<{ normalizationEnabled: boolean; stockProgressionEnabled: boolean }>;
 }>;
+
+/** Typed cross-context read used by Channels' canonical outbound admission. */
+export type InventoryCutoverAuthority = Readonly<{
+  readOutboundHold(accountId: string): Promise<Readonly<{ held: boolean; reason: "cutover" | null }>>;
+}>;
+
+export function createInventoryCutoverAuthorityForPool(pool: PgTransactionalPool): InventoryCutoverAuthority {
+  return { readOutboundHold: (accountId) => readCutoverOutboundHold(pool, accountId) };
+}
 
 type SavedListImportBatchCreator = InventoryServices["importBatches"]["createSavedListImportBatch"];
 
@@ -102,6 +117,47 @@ export function createInventorySavedListImportBatchCreator(
     }
 
     throw new Error("Inventory Saved List import service is unavailable.");
+  };
+}
+
+/**
+ * The paired connector's SKU reads, bound lazily to the mounted Inventory services: Channels opens
+ * links from a listed export, hands due SKUs to the seller's connector and records what it read.
+ */
+export function createInventoryChannelSkuReadPort(getInventoryServices: () => unknown) {
+  function links(): InventoryChannelSkuLinkServices {
+    const services = getInventoryServices();
+    if (services && typeof services === "object" && "channelSkuLinks" in services && services.channelSkuLinks)
+      return services.channelSkuLinks as InventoryChannelSkuLinkServices;
+    throw new Error("Inventory channel SKU links are unavailable.");
+  }
+  return {
+    noteListed: (input: Parameters<InventoryChannelSkuLinkServices["noteListedSkus"]>[0]) =>
+      links().noteListedSkus(input),
+    pending: (accountId: string) => links().hasEnrichmentWork({ accountId }),
+    linked: (accountId: string) => links().hasLinks({ accountId }),
+    claim: (input: Parameters<InventoryChannelSkuLinkServices["claimProductReadWork"]>[0]) =>
+      links().claimProductReadWork(input),
+    record: (input: Parameters<InventoryChannelSkuLinkServices["recordEnrichment"]>[0]) =>
+      links().recordEnrichment(input),
+  };
+}
+
+/**
+ * Channels hands each admitted TCGplayer Live export here, bound lazily to the mounted Inventory
+ * services; Inventory checks it as an import batch that is never applied.
+ */
+export function createInventoryConnectorShadowImportPort(getInventoryServices: () => unknown) {
+  return (input: InventoryConnectorLiveSnapshot): Promise<InventoryConnectorShadowReceipt> => {
+    const services = getInventoryServices();
+    const importBatches =
+      services && typeof services === "object" && "importBatches" in services ? services.importBatches : undefined;
+    if (importBatches && typeof importBatches === "object" && "ingestConnectorLiveSnapshot" in importBatches) {
+      const ingest = importBatches.ingestConnectorLiveSnapshot;
+      if (typeof ingest === "function")
+        return (ingest as InventoryServices["importBatches"]["ingestConnectorLiveSnapshot"])(input);
+    }
+    return Promise.reject(new Error("Inventory import batches are unavailable."));
   };
 }
 
@@ -195,6 +251,7 @@ export function createInventoryServices(
   const channelSkuLinks = createInventoryChannelSkuLinkRuntime({ db: mutations.db, catalogItems });
   const restockDecisions = recoverRestockDecisions(createRestockDecisionRuntime(deps, pendingItems), mutations);
   const recoveredItems = createRecoveredItemRuntime(deps);
+  const turnaround = createTurnaroundRuntime({ db });
 
   return {
     mutations,
@@ -212,6 +269,7 @@ export function createInventoryServices(
     reservations,
     restockDecisions,
     recoveredItems,
+    turnaround,
     appendToStreams,
     projectors: [
       ...catalogItems.projectors,
@@ -223,6 +281,7 @@ export function createInventoryServices(
       ...reservations.projectors,
       ...restockDecisions.projectors,
       ...recoveredItems.projectors,
+      ...turnaround.projectors,
     ],
     pool,
     db,

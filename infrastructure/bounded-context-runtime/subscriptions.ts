@@ -49,6 +49,7 @@ import {
   createDbProjectionCascadeController,
   deleteSubscriptionCheckpoint,
   deriveSubscriptionReplayState,
+  hasProjectionAppliedEvent,
   isGlobalPositionGreater,
   loadProjectionBlockedStream,
   loadProjectionErrorSummary,
@@ -192,6 +193,8 @@ export type ContextSubscriptionRunner = Readonly<{
   eventTypes?: readonly string[];
   streamPrefixes?: readonly string[];
   order: number;
+  /** Applied only by the native projection host; runOnce, retryBlockedStream and reset refuse. */
+  nativeHost?: boolean;
   runOnce: (context?: ProjectionRunContext) => Promise<ProjectorRunResult>;
   getStatus: () => ContextSubscriptionStatus;
   refreshStatus: () => Promise<ContextSubscriptionStatus>;
@@ -347,6 +350,14 @@ class BatchEventApplyError extends Error {
 }
 
 class BatchCascadeNeedsOwnTransaction extends Error {}
+
+/** A TypeScript runner was asked to apply, retry or reset a group only the native host applies. */
+export class NativeHostSubscriptionError extends Error {
+  constructor(checkpointKey: string) {
+    super(`Subscription '${checkpointKey}' is applied only by the native projection host.`);
+    this.name = "NativeHostSubscriptionError";
+  }
+}
 
 function leaseFencingToken(context: ProjectionRunContext | undefined): string | null {
   return context?.fencingToken && /^\d+$/.test(context.fencingToken) ? context.fencingToken : null;
@@ -535,6 +546,19 @@ export function createSubscriptionRunner(
     checkpointBatchSize > 1 &&
     subscription.projectionCascadeChunkSize !== undefined;
   const subscriptionEventTypes = subscription.eventTypes ?? Object.keys(subscription.handlers).sort();
+  const nativeHost = subscription.nativeHost === true;
+  // A group the native host applies registers no handlers, and so cannot be applied here.
+  if (
+    nativeHost &&
+    (handlerKind !== "projection" ||
+      subscription.inlineApply === true ||
+      !subscription.eventTypes?.length ||
+      Object.keys(subscription.handlers).length > 0)
+  )
+    throw new Error(`Subscription '${checkpointKey}' for the native projection host must be a handlerless projection.`);
+  const refuseNativeHost = () => {
+    if (nativeHost) throw new NativeHostSubscriptionError(checkpointKey);
+  };
   const withProjectionTransaction: typeof runProjectionTransaction = (pool, context, work, telemetry, control) =>
     runProjectionTransaction(
       pool,
@@ -623,6 +647,36 @@ export function createSubscriptionRunner(
       return history
         .map(toTransportEvent)
         .filter((event) => matchesSubscriptionEvent(event, { ...subscription, eventTypes: subscriptionEventTypes }));
+    };
+  };
+  const sourceProjectionAppliedReader = (
+    trigger: TransportEvent,
+    client: PgQueryable,
+    context?: ProjectionRunContext,
+  ) => {
+    // Bound to the triggering event: a handler asks only about the event it is applying.
+    // When the source context shares the target's pool, a second checkout inside the open
+    // projection transaction would wait on the backend that transaction holds, which deadlocks a
+    // size-1 pool. The check runs on that transaction's client instead; under READ COMMITTED it
+    // still sees the source's latest commits.
+    const sourceDb: PgQueryable = sourcePool === targetPool ? client : sourcePool;
+    const bound = {
+      id: String(trigger.id),
+      streamId: trigger.streamId,
+      globalPosition: String(trigger.globalPosition),
+    };
+    return async (projectionKey: string): Promise<boolean> => {
+      context?.throwIfLeaseLost?.();
+      try {
+        return await hasProjectionAppliedEvent(sourceDb, projectionKey, bound);
+      } catch (error) {
+        if (isPgRetryableTransientError(error)) {
+          throw createTransientProjectionError(
+            `Source projection '${projectionKey}' unavailable for '${bound.id}': ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
+        throw error;
+      }
     };
   };
   const status: {
@@ -741,6 +795,7 @@ export function createSubscriptionRunner(
     eventTypes: subscriptionEventTypes,
     streamPrefixes: subscription.streamPrefixes,
     order: subscription.order ?? 0,
+    ...(nativeHost ? { nativeHost: true } : {}),
     readReceiptApplicationOutputs: (eventIds) =>
       readReceiptApplicationOutputs(
         sourcePool,
@@ -797,6 +852,7 @@ export function createSubscriptionRunner(
         }
       : {}),
     reset: async (context, options) => {
+      refuseNativeHost();
       await deleteSubscriptionCheckpoint(options?.db ?? targetPool, checkpointKey, context);
       status.initialized = false;
       status.recoveryRequired = false;
@@ -812,6 +868,7 @@ export function createSubscriptionRunner(
       status.updatedAt = new Date().toISOString();
     },
     retryBlockedStream: async (streamId, context) => {
+      refuseNativeHost();
       const projectionRunContext = projectionRunContextForSubscription(subscription, context);
       context?.throwIfLeaseLost?.();
       const blockedStream = await loadProjectionBlockedStream(targetPool, checkpointKey, streamId);
@@ -879,6 +936,7 @@ export function createSubscriptionRunner(
                     db: client,
                     throwIfLeaseLost: context?.throwIfLeaseLost,
                     readSourceStreamHistory: sourceHistoryReader(event, context),
+                    hasSourceProjectionApplied: sourceProjectionAppliedReader(event, client, context),
                   }),
                 );
                 context?.throwIfLeaseLost?.();
@@ -989,6 +1047,7 @@ export function createSubscriptionRunner(
       };
     },
     runOnce: async (context) => {
+      refuseNativeHost();
       const projectionRunContext = projectionRunContextForSubscription(subscription, context);
       context?.throwIfLeaseLost?.();
       status.state = "running";
@@ -1167,6 +1226,7 @@ export function createSubscriptionRunner(
                           db: client,
                           throwIfLeaseLost: context?.throwIfLeaseLost,
                           readSourceStreamHistory: sourceHistoryReader(event, context),
+                          hasSourceProjectionApplied: sourceProjectionAppliedReader(event, client, context),
                         }),
                       ),
                     );
@@ -1350,6 +1410,7 @@ export function createSubscriptionRunner(
                         db: client,
                         throwIfLeaseLost: context?.throwIfLeaseLost,
                         readSourceStreamHistory: sourceHistoryReader(event, context),
+                        hasSourceProjectionApplied: sourceProjectionAppliedReader(event, client, context),
                       }),
                     );
                   await (cascadeController

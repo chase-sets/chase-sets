@@ -1,8 +1,17 @@
 import { canonicalJson } from "../../outbound-sync/domain/validation";
-import { closedRecord, connectorValue } from "./extension-records";
+import { closedRecord, connectorValue, utcInstant } from "./extension-records";
 import { OperationProtocolError } from "./operation-codec";
 import type { OperationUnit } from "./operation-protocol";
 import type { OperationJournal } from "../integrations/connector-indexeddb";
+import {
+  isTcgplayerStagedImportExpectedState,
+  type TcgplayerStagedImportExpectedState,
+} from "./tcgplayer-staged-import-readback-verdict";
+import { isLiveExportAuthorityRequest } from "./live-export-authority";
+import {
+  isTcgplayerLiveMoveExpectedState,
+  type TcgplayerLiveMoveExpectedState,
+} from "./tcgplayer-live-move-readback-verdict";
 import { assertStagedImportFit, decodeStagedImportCapturePlan, stagedImportProtocolCost } from "./staged-import-fit";
 import {
   decodeStagedImportDispatchPolicyResponse,
@@ -23,10 +32,154 @@ export type StagedImportTiming = Readonly<{
   planDigest: string;
 }>;
 export type StagedImportPreparation = Readonly<{ plan: unknown; batchDigest: string; composedRows: number }>;
-export type StagedImportSend = Readonly<{ send(requestId: string, request: Request): Promise<Response> }>;
+export type StagedImportSend = Readonly<{
+  send(requestId: string, request: Request): Promise<Response>;
+  /**
+   * Binds the connector-composed Staged run on the server after the prior read; every write waits for it.
+   * Issue: https://github.com/chase-sets/chase-sets/issues/12623
+   */
+  bind(stagedRun: StagedImportRunBinding): Promise<void>;
+  /**
+   * Journals the bracket's expected Staged post-state after the bind and before the first write, so an
+   * ambiguous stop can later be proven by one read. Issue: https://github.com/chase-sets/chase-sets/issues/12624
+   */
+  remember(reconciliation: StagedImportReconciliation): Promise<void>;
+  /**
+   * Journals the move's expected Live post-state after a proven Staged bracket and before the move's
+   * admission, so an ambiguous move can later be proven by one Live read. Write-once.
+   * Issue: https://github.com/chase-sets/chase-sets/issues/12495
+   */
+  rememberMove?(reconciliation: StagedImportLiveMoveReconciliation): Promise<void>;
+  /**
+   * Asks the server to journal the bound run's one Move to Live, carrying the Staged proof. Resolves only
+   * on the report scope's exact acknowledgement; a refusal the server states before journaling throws
+   * `staged-import-move-refused`, and anything else stops the handle with the outcome unknown.
+   */
+  admitMove?(admission: StagedImportLiveMoveAdmission): Promise<void>;
+}>;
+
+/** The admission the server journals before the move: the bound run and its applied Staged verdict. */
+export type StagedImportLiveMoveAdmission = Readonly<{ runId: string; stagedReadback: unknown }>;
+
+/**
+ * What one Live reconciliation read needs to prove a move whose result was not observed: the bound
+ * run's batch and the digests of the expected Live post-state. Once journaled, the reservation can only
+ * be reconciled on Live, never on Staged, because the move may have been sent. `read` turns `spent` in
+ * the same journal write as the read's floor intent. Issue: https://github.com/chase-sets/chase-sets/issues/12495
+ */
+export type StagedImportLiveMoveReconciliation = Readonly<{
+  schemaVersion: 1;
+  batchDigest: string;
+  expected: TcgplayerLiveMoveExpectedState;
+  read: "pending" | "spent";
+}>;
+
+export function parseStagedImportLiveMoveReconciliation(input: unknown): StagedImportLiveMoveReconciliation {
+  let value: Record<string, unknown>;
+  try {
+    value = closedRecord(input, ["schemaVersion", "batchDigest", "expected", "read"]);
+  } catch {
+    throw new OperationProtocolError("incomplete-authority");
+  }
+  if (value.schemaVersion !== 1) throw new OperationProtocolError("upgrade-required");
+  if (
+    typeof value.batchDigest !== "string" ||
+    !/^[a-f0-9]{64}$/.test(value.batchDigest) ||
+    !isTcgplayerLiveMoveExpectedState(value.expected) ||
+    (value.read !== "pending" && value.read !== "spent")
+  )
+    throw new OperationProtocolError("incomplete-authority");
+  return structuredClone(value) as StagedImportLiveMoveReconciliation;
+}
+
+/** Write-once, like the Staged evidence: only `read` may change, and only from pending to spent. */
+export function assertStagedImportLiveMoveReconciliationTransition(
+  before: StagedImportLiveMoveReconciliation | undefined,
+  after: StagedImportLiveMoveReconciliation | undefined,
+): void {
+  if (!before) {
+    if (after && after.read !== "pending") throw new OperationProtocolError("stale-fence");
+    return;
+  }
+  if (!after) throw new OperationProtocolError("stale-fence");
+  if (canonicalJson(before) === canonicalJson(after)) return;
+  if (before.read !== "pending" || canonicalJson({ ...before, read: "spent" }) !== canonicalJson(after))
+    throw new OperationProtocolError("stale-fence");
+}
+
+/**
+ * What one reconciliation read needs to prove an ambiguous bracket: the bound run, the upload the
+ * bracket attempted and the digests of the expected post-state. `read` turns `spent` in the same
+ * journal write as the read's floor intent, so a restart never sends a second read.
+ */
+export type StagedImportReconciliation = Readonly<{
+  schemaVersion: 1;
+  batchDigest: string;
+  uploadAttemptedAt: string;
+  uploadFileName: string;
+  expected: TcgplayerStagedImportExpectedState;
+  read: "pending" | "spent";
+}>;
+
+export function parseStagedImportReconciliation(input: unknown): StagedImportReconciliation {
+  let value: Record<string, unknown>;
+  try {
+    value = closedRecord(input, [
+      "schemaVersion",
+      "batchDigest",
+      "uploadAttemptedAt",
+      "uploadFileName",
+      "expected",
+      "read",
+    ]);
+  } catch {
+    throw new OperationProtocolError("incomplete-authority");
+  }
+  if (value.schemaVersion !== 1) throw new OperationProtocolError("upgrade-required");
+  if (
+    typeof value.batchDigest !== "string" ||
+    !/^[a-f0-9]{64}$/.test(value.batchDigest) ||
+    !utcInstant(value.uploadAttemptedAt) ||
+    value.uploadFileName !== `chase-sets-staged-${value.batchDigest.slice(0, 16)}.csv` ||
+    !isTcgplayerStagedImportExpectedState(value.expected) ||
+    (value.read !== "pending" && value.read !== "spent")
+  )
+    throw new OperationProtocolError("incomplete-authority");
+  return structuredClone(value) as StagedImportReconciliation;
+}
+
+/** Write-once: only `read` may change, and only from pending to spent. */
+export function assertStagedImportReconciliationTransition(
+  before: StagedImportReconciliation | undefined,
+  after: StagedImportReconciliation | undefined,
+): void {
+  if (!before) {
+    if (after && after.read !== "pending") throw new OperationProtocolError("stale-fence");
+    return;
+  }
+  if (!after) throw new OperationProtocolError("stale-fence");
+  if (canonicalJson(before) === canonicalJson(after)) return;
+  if (before.read !== "pending" || canonicalJson({ ...before, read: "spent" }) !== canonicalJson(after))
+    throw new OperationProtocolError("stale-fence");
+}
+
+/** The composed run as the server binds it; the server recomputes the digest over exactly these members. */
+export type StagedImportRunBinding = Readonly<{
+  batchDigest: string;
+  csvHeader: readonly string[];
+  members: readonly unknown[];
+}>;
+
+/** Deterministic from the batch, so a replayed bind names the same run. Mirrors the server's run id. */
+export function stagedImportBoundRunId(batchDigest: string): string {
+  return `tcgplayer-staged-${batchDigest}`;
+}
 
 /** The only provider path a staged-import read hop may request; every other send can write. */
 export const stagedImportQualifiedReadPath = "/Admin/Pricing/DownloadStagedInventoryExportCSV";
+
+/** The only provider path a `live-mutation` hop may request, and one no staged `mutation` hop may. */
+export const stagedImportLiveMovePath = "/admin/pricing/movetolive";
 
 /**
  * The executor's declared provider origin, which every send must match. The executor binds the exact
@@ -57,11 +210,85 @@ function qualifiedRead(request: Request): boolean {
   );
 }
 
+/** Whether a request is a plain, bodiless GET of the Live export authority, judged before it is sent. */
+function liveExportRead(request: Request): boolean {
+  return request.method === "GET" && request.body === null && isLiveExportAuthorityRequest(request);
+}
+
+/**
+ * Whether a request could address the Move to Live path, whatever its method, query, case or
+ * spelling. A server may decode percent escapes (more than once), fold repeated or trailing
+ * slashes and ignore path parameters, so the path is compared after doing all of that. A path
+ * whose escapes cannot be decoded is treated as addressing the move.
+ */
+export function addressesLiveMove(request: Request): boolean {
+  let path = new URL(request.url).pathname;
+  for (let round = 0; round < 4 && path.includes("%"); round += 1) {
+    try {
+      path = decodeURIComponent(path);
+    } catch {
+      return true;
+    }
+  }
+  if (path.includes("%")) return true;
+  const canonical = path
+    .toLowerCase()
+    .replace(/\\/g, "/")
+    .replace(/;[^/]*/g, "")
+    .replace(/\/{2,}/g, "/")
+    .replace(/\/+$/, "");
+  return canonical === stagedImportLiveMovePath || canonical.startsWith(`${stagedImportLiveMovePath}.`);
+}
+
+/** A Move to Live: a POST of the exact path, with no query or fragment. */
+function liveMoveRequest(request: Request): boolean {
+  const url = new URL(request.url);
+  return (
+    request.method === "POST" &&
+    url.pathname === stagedImportLiveMovePath &&
+    !request.url.includes("?") &&
+    !request.url.includes("#")
+  );
+}
+
+/** A refusal the report scope states before journaling anything: invalid input or a stale fence. */
+function moveRefusedBeforeJournal(status: number, text: string): boolean {
+  try {
+    const value: unknown = JSON.parse(text);
+    return (
+      typeof value === "object" &&
+      value !== null &&
+      "code" in value &&
+      "reason" in value &&
+      value.code === "report-refused" &&
+      ((status === 400 && value.reason === "invalid-input") || (status === 409 && value.reason === "stale-fence"))
+    );
+  } catch {
+    return false;
+  }
+}
+
+function bindRefusedAsInvalid(text: string): boolean {
+  try {
+    const value: unknown = JSON.parse(text);
+    return (
+      typeof value === "object" &&
+      value !== null &&
+      "code" in value &&
+      "reason" in value &&
+      value.code === "report-refused" &&
+      value.reason === "invalid-input"
+    );
+  } catch {
+    return false;
+  }
+}
+
 /** A read that settled with an error before any write: nothing was written and the hop is complete. */
 class StagedImportReadSettledError extends Error {}
 
 /** Most bytes a provider hop's response may carry before the send stops reading it. */
-export const stagedImportResponseMaxBytes = Object.freeze({ read: 1_048_576, mutation: 65_536 });
+export const stagedImportResponseMaxBytes = Object.freeze({ read: 1_048_576, mutation: 65_536, liveRead: 33_554_432 });
 
 /** The body a send returns when the provider response exceeded its bound; reading it fails with this. */
 export class StagedImportResponseOverflowError extends Error {
@@ -85,23 +312,24 @@ export async function boundedResponseBody(
   }
   const reader = response.body?.getReader();
   if (!reader) return new Uint8Array(0);
-  const chunks: Uint8Array[] = [];
+  // A byte cap alone does not bound the number of chunk objects (even empty chunks are valid).
+  const body = new Uint8Array(maxBytes);
   let total = 0;
+  let complete = false;
   try {
     for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
-      total += chunk.value.byteLength;
-      chunks.push(chunk.value);
-      if (total > maxBytes) return null;
+      try {
+        if (total + chunk.value.byteLength > maxBytes) return null;
+        body.set(chunk.value, total);
+        total += chunk.value.byteLength;
+      } finally {
+        chunk.value.fill(0);
+      }
     }
-    const body = new Uint8Array(total);
-    let offset = 0;
-    for (const chunk of chunks) {
-      body.set(chunk, offset);
-      offset += chunk.byteLength;
-    }
-    return body;
+    complete = true;
+    return body.subarray(0, total);
   } finally {
-    for (const chunk of chunks) chunk.fill(0);
+    if (!complete) body.fill(0);
     await reader.cancel().catch(() => {});
   }
 }
@@ -170,9 +398,20 @@ export function assertStagedImportTimingTransition(
     after.requestIndex === 0
   )
     return;
+  // A later worker may start one reconciliation read after a completed timing an earlier worker left. Its
+  // clock is not comparable, so the runtime waits a full interval first, as for any uncredited start.
+  // Issue: https://github.com/chase-sets/chase-sets/issues/12624
+  const nextEpochIntent =
+    after !== undefined &&
+    before.epoch !== after.epoch &&
+    before.state === "completed" &&
+    after.state === "intent" &&
+    after.requestIndex === before.requestIndex &&
+    after.lastStart !== null &&
+    after.lastCompletion === null;
   if (
     !after ||
-    before.epoch !== after.epoch ||
+    (before.epoch !== after.epoch && !nextEpochIntent) ||
     before.owner !== after.owner ||
     before.planDigest !== after.planDigest ||
     before.intervalMs !== after.intervalMs ||
@@ -202,7 +441,7 @@ export function assertStagedImportTimingTransition(
     after.requestIndex === before.requestIndex &&
     after.lastStart === before.lastStart &&
     after.lastCompletion === before.lastCompletion;
-  if (!intent && !completion && !release) throw new OperationProtocolError("stale-fence");
+  if (!intent && !nextEpochIntent && !completion && !release) throw new OperationProtocolError("stale-fence");
 }
 
 async function digest(value: unknown): Promise<string> {
@@ -215,6 +454,62 @@ export function stagedImportMembershipDigest(unit: OperationUnit): Promise<strin
       .map((member) => [member.operationId, member.attemptId, member.claimGeneration, member.payloadDigest])
       .sort((a, b) => (String(a[0]) < String(b[0]) ? -1 : String(a[0]) > String(b[0]) ? 1 : 0)),
   );
+}
+
+/**
+ * One fresh read of the served dispatch policy for this reservation, bound to its nonce and, after the
+ * first read, to the revision the caller already holds. `onStart` receives the read's start time.
+ */
+async function readStagedImportDispatchPolicy(
+  ports: Readonly<{ platformOrigin: string; accessToken: string; request(request: Request): Promise<Response> }>,
+  plan: Readonly<{ reservationId: string; connectionId: string; pairingId: string; platformReadMs: number }>,
+  clock: () => number,
+  revision: string | undefined,
+  onStart: (started: number) => void,
+): Promise<StagedImportDispatchPolicyResponse> {
+  const requestNonce = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+  const policyStarted = clock();
+  onStart(policyStarted);
+  const signal = AbortSignal.timeout(plan.platformReadMs);
+  const response = await Promise.race([
+    ports
+      .request(
+        new Request(
+          `${ports.platformOrigin}/channel-connector/oauth/tcgplayer-staged-import-dispatch-policy?${new URLSearchParams({ reservationId: plan.reservationId, requestNonce })}`,
+          { redirect: "error", signal, headers: { Authorization: `Bearer ${ports.accessToken}` } },
+        ),
+      )
+      .then(async (response) => ({ ok: response.ok, text: await response.text() })),
+    new Promise<never>((_resolve, reject) =>
+      signal.addEventListener(
+        "abort",
+        () => reject(new StagedImportDispatchError("staged-import-policy-unavailable")),
+        { once: true },
+      ),
+    ),
+  ]);
+  if (!response.ok) throw new StagedImportDispatchError("staged-import-policy-unavailable");
+  const text = response.text;
+  if (text.length > 8192) throw new StagedImportDispatchError("staged-import-policy-unavailable");
+  let next: StagedImportDispatchPolicyResponse;
+  try {
+    next = decodeStagedImportDispatchPolicyResponse(JSON.parse(text));
+  } catch {
+    throw new StagedImportDispatchError("staged-import-policy-unavailable");
+  }
+  if (
+    next.connectionId !== plan.connectionId ||
+    next.pairingId !== plan.pairingId ||
+    next.reservationId !== plan.reservationId ||
+    next.requestNonce !== requestNonce ||
+    (revision && next.policy.revision !== revision) ||
+    clock() - policyStarted > plan.platformReadMs ||
+    clock() - policyStarted >= 60000
+  )
+    throw new StagedImportDispatchError("staged-import-policy-unavailable");
+  return next;
 }
 
 export async function prepareStagedImportDispatch(
@@ -239,6 +534,10 @@ export async function prepareStagedImportDispatch(
     current(): OperationJournal;
     fence(): Promise<boolean>;
     save(timing: StagedImportTiming): Promise<void>;
+    /** Journals the bracket's reconciliation evidence on the reservation. */
+    remember?(reconciliation: StagedImportReconciliation): Promise<void>;
+    /** Journals the move's Live reconciliation evidence on the reservation. */
+    rememberMove?(reconciliation: StagedImportLiveMoveReconciliation): Promise<void>;
   }>,
 ) {
   const plan = decodeStagedImportCapturePlan(ports.preparation?.plan);
@@ -265,6 +564,19 @@ export async function prepareStagedImportDispatch(
   let writes = 0;
   let busy = false;
   let stopped = false;
+  // Set only by a 2xx bind; no provider write may be sent before it.
+  let bound = false;
+  // A handle posts at most one bind: a refused, lost or accepted bind is never followed by another.
+  let bindPosted = false;
+  // Set once the reconciliation evidence is durable; it can only be journaled before the first write.
+  let remembered = false;
+  // The Move to Live, in order: Live evidence journaled, admission posted once, server admission, move sent.
+  // A refusal the server states before journaling skips both live hops. Issue: https://github.com/chase-sets/chase-sets/issues/12495
+  const liveHopIndex = plan.requests.findIndex((hop) => hop.kind === "live-mutation");
+  let moveRemembered = false;
+  let moveAdmissionPosted = false;
+  let moveAdmitted = false;
+  let moveRefused = false;
   let policyRevision: string | undefined;
   let policyStarted = started;
   let timing: StagedImportTiming;
@@ -276,50 +588,13 @@ export async function prepareStagedImportDispatch(
     return now;
   }
   async function freshPolicy() {
-    const requestNonce = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
-      byte.toString(16).padStart(2, "0"),
-    ).join("");
-    policyStarted = clock();
-    const signal = AbortSignal.timeout(plan.platformReadMs);
-    const response = await Promise.race([
-      ports
-        .request(
-          new Request(
-            `${ports.platformOrigin}/channel-connector/oauth/tcgplayer-staged-import-dispatch-policy?${new URLSearchParams({ reservationId: plan.reservationId, requestNonce })}`,
-            { redirect: "error", signal, headers: { Authorization: `Bearer ${ports.accessToken}` } },
-          ),
-        )
-        .then(async (response) => ({ ok: response.ok, text: await response.text() })),
-      new Promise<never>((_resolve, reject) =>
-        signal.addEventListener(
-          "abort",
-          () => reject(new StagedImportDispatchError("staged-import-policy-unavailable")),
-          { once: true },
-        ),
-      ),
-    ]);
-    if (!response.ok) throw new StagedImportDispatchError("staged-import-policy-unavailable");
-    const text = response.text;
-    if (text.length > 8192) throw new StagedImportDispatchError("staged-import-policy-unavailable");
-    let next: StagedImportDispatchPolicyResponse;
-    try {
-      next = decodeStagedImportDispatchPolicyResponse(JSON.parse(text));
-    } catch {
-      throw new StagedImportDispatchError("staged-import-policy-unavailable");
-    }
-    if (
-      next.connectionId !== plan.connectionId ||
-      next.pairingId !== plan.pairingId ||
-      next.reservationId !== plan.reservationId ||
-      next.requestNonce !== requestNonce ||
-      (policyRevision && next.policy.revision !== policyRevision) ||
-      clock() - policyStarted > plan.platformReadMs ||
-      clock() - policyStarted >= 60000
-    )
-      throw new StagedImportDispatchError("staged-import-policy-unavailable");
+    const next = await readStagedImportDispatchPolicy(ports, plan, clock, policyRevision, (at) => {
+      policyStarted = at;
+    });
     policyRevision = next.policy.revision;
     return next;
   }
+
   function fresh() {
     const elapsed = clock() - policyStarted;
     if (
@@ -420,10 +695,19 @@ export async function prepareStagedImportDispatch(
         new URL(request.url).origin !== providerOrigin ||
         request.redirect !== "error" ||
         // A planned read must actually be one; a mislabelled write is refused before it is sent.
-        (plan.requests[sent]!.kind === "read" && !qualifiedRead(request))
+        (plan.requests[sent]!.kind === "read" && !qualifiedRead(request)) ||
+        (plan.requests[sent]!.kind === "live-read" && (!liveExportRead(request) || !moveAdmitted)) ||
+        // The move only after its Live evidence is journaled and the server admitted it.
+        (plan.requests[sent]!.kind === "live-mutation" &&
+          (!liveMoveRequest(request) || !moveRemembered || !moveAdmitted)) ||
+        // A staged write never addresses the move.
+        (plan.requests[sent]!.kind === "mutation" && addressesLiveMove(request))
       )
         throw new StagedImportDispatchError("staged-import-authority-refused");
-      const write = !qualifiedRead(request) || plan.requests[sent]!.kind !== "read";
+      const kind = plan.requests[sent]!.kind;
+      const write = !((kind === "read" && qualifiedRead(request)) || (kind === "live-read" && liveExportRead(request)));
+      // The server holds a bound run before the first write, so every write has a run to settle against.
+      if (write && !bound) throw new StagedImportDispatchError("staged-import-authority-refused");
       let startedAt: number | undefined;
       busy = true;
       try {
@@ -464,16 +748,27 @@ export async function prepareStagedImportDispatch(
                 if (!write && !writes && !combined.aborted) throw new StagedImportReadSettledError();
                 throw error;
               }
-              const body = await boundedResponseBody(response, stagedImportResponseMaxBytes[hop.kind]);
+              const body = await boundedResponseBody(
+                response,
+                write
+                  ? stagedImportResponseMaxBytes.mutation
+                  : kind === "live-read"
+                    ? stagedImportResponseMaxBytes.liveRead
+                    : stagedImportResponseMaxBytes.read,
+              );
               const overflowed = () =>
                 new ReadableStream<Uint8Array>({
                   start: (controller) => controller.error(new StagedImportResponseOverflowError()),
                 });
-              return new Response(body === null ? overflowed() : body.byteLength ? body : null, {
-                status: response.status,
-                statusText: response.statusText,
-                headers: response.headers,
-              });
+              try {
+                return new Response(body === null ? overflowed() : body.byteLength ? body : null, {
+                  status: response.status,
+                  statusText: response.statusText,
+                  headers: response.headers,
+                });
+              } finally {
+                body?.fill(0);
+              }
             })(),
             new Promise<never>((_resolve, reject) =>
               combined.addEventListener(
@@ -520,8 +815,210 @@ export async function prepareStagedImportDispatch(
         busy = false;
       }
     },
+    /**
+     * Posts the composed run under the report scope, after the bracket's reads and before any write. A refusal the server states before binding is a pre-write refusal; anything else may have
+     * bound a run, so the handle stops and the reservation stays outcome-unknown.
+     */
+    async bind(stagedRun: StagedImportRunBinding, signal: AbortSignal): Promise<void> {
+      if (
+        busy ||
+        stopped ||
+        bound ||
+        bindPosted ||
+        signal.aborted ||
+        !plan.composedRows ||
+        stagedRun.batchDigest !== plan.batchDigest
+      )
+        throw new StagedImportDispatchError("staged-import-authority-refused");
+      busy = true;
+      try {
+        // The bind is one more platform round trip ahead of every remaining hop; it takes no credit for
+        // the platform read that follows the completed read.
+        try {
+          fit(plan.platformReadMs);
+        } catch {
+          throw new StagedImportDispatchError("staged-import-bind-unfit");
+        }
+        if (!(await ports.fence())) throw new StagedImportDispatchError("staged-import-authority-refused");
+        const timeout = AbortSignal.timeout(plan.platformReadMs);
+        let response: Response;
+        let text: string;
+        bindPosted = true;
+        try {
+          response = await ports.request(
+            new Request(
+              `${ports.platformOrigin}/channel-connector/oauth/connections/${encodeURIComponent(plan.connectionId)}/report`,
+              {
+                method: "POST",
+                redirect: "error",
+                headers: { "Content-Type": "application/json", Authorization: `Bearer ${ports.accessToken}` },
+                body: canonicalJson({ reservationId: plan.reservationId, stagedRun }),
+                signal: AbortSignal.any([signal, timeout]),
+              },
+            ),
+          );
+          const body = await boundedResponseBody(response, 8192);
+          if (body === null) throw new Error("bind-response-overflow");
+          text = new TextDecoder().decode(body);
+        } catch {
+          stopped = true;
+          throw new StagedImportDispatchError("staged-import-outcome-unknown");
+        }
+        // The report scope acknowledges a bind with exactly `{}`; any other success body may be a different contract.
+        if (response.ok && text === "{}" && !signal.aborted) {
+          bound = true;
+          return;
+        }
+        // Only the transport's own invalid-input refusal is decided before anything is bound.
+        if (response.status === 400 && bindRefusedAsInvalid(text))
+          throw new StagedImportDispatchError("staged-import-bind-invalid");
+        stopped = true;
+        throw new StagedImportDispatchError("staged-import-outcome-unknown");
+      } finally {
+        busy = false;
+      }
+    },
+    /**
+     * Journals what one later read needs to prove this bracket, after the bind and before any write. A
+     * failure stops the handle, so no write follows evidence that may not be durable.
+     */
+    async remember(reconciliation: StagedImportReconciliation, signal: AbortSignal): Promise<void> {
+      if (
+        busy ||
+        stopped ||
+        !bound ||
+        remembered ||
+        writes !== 0 ||
+        signal.aborted ||
+        !ports.remember ||
+        reconciliation.batchDigest !== plan.batchDigest ||
+        reconciliation.read !== "pending"
+      )
+        throw new StagedImportDispatchError("staged-import-authority-refused");
+      busy = true;
+      try {
+        const evidence = parseStagedImportReconciliation(reconciliation);
+        if (!(await ports.fence())) throw new StagedImportDispatchError("staged-import-authority-refused");
+        await ports.remember(evidence);
+        remembered = true;
+      } catch (error) {
+        stopped = true;
+        throw error;
+      } finally {
+        busy = false;
+      }
+    },
+    /**
+     * Journals what one later Live read needs to prove the move, after every staged hop and before the
+     * move's admission. A failure stops the handle, so no move follows evidence that may not be durable.
+     */
+    async rememberMove(reconciliation: StagedImportLiveMoveReconciliation, signal: AbortSignal): Promise<void> {
+      if (
+        busy ||
+        stopped ||
+        !bound ||
+        !remembered ||
+        moveRemembered ||
+        liveHopIndex === -1 ||
+        sent !== liveHopIndex ||
+        signal.aborted ||
+        !ports.rememberMove ||
+        reconciliation.batchDigest !== plan.batchDigest ||
+        reconciliation.read !== "pending"
+      )
+        throw new StagedImportDispatchError("staged-import-authority-refused");
+      busy = true;
+      try {
+        const evidence = parseStagedImportLiveMoveReconciliation(reconciliation);
+        if (!(await ports.fence())) throw new StagedImportDispatchError("staged-import-authority-refused");
+        await ports.rememberMove(evidence);
+        moveRemembered = true;
+      } catch (error) {
+        stopped = true;
+        throw error;
+      } finally {
+        busy = false;
+      }
+    },
+    /**
+     * Posts the run's one Move to Live admission under the report scope, at most once per handle. Only
+     * the exact acknowledgement admits the move. A refusal the server states before journaling, or a
+     * fit that fails before anything is posted, skips the move; anything else stops the handle unknown.
+     */
+    async admitMove(admission: StagedImportLiveMoveAdmission, signal: AbortSignal): Promise<void> {
+      if (
+        busy ||
+        stopped ||
+        !moveRemembered ||
+        moveAdmissionPosted ||
+        sent !== liveHopIndex ||
+        signal.aborted ||
+        admission.runId !== stagedImportBoundRunId(plan.batchDigest)
+      )
+        throw new StagedImportDispatchError("staged-import-authority-refused");
+      busy = true;
+      try {
+        // One more platform round trip ahead of both live hops; nothing is posted if it cannot fit.
+        const admissionMs = plan.platformReadMs;
+        try {
+          fit(admissionMs);
+        } catch {
+          moveRefused = true;
+          throw new StagedImportDispatchError("staged-import-move-refused");
+        }
+        if (!(await ports.fence())) throw new StagedImportDispatchError("staged-import-authority-refused");
+        const timeout = AbortSignal.timeout(plan.platformReadMs);
+        let answer: Response;
+        let answerText: string;
+        moveAdmissionPosted = true;
+        try {
+          answer = await ports.request(
+            new Request(
+              `${ports.platformOrigin}/channel-connector/oauth/connections/${encodeURIComponent(plan.connectionId)}/report`,
+              {
+                method: "POST",
+                redirect: "error",
+                headers: { "Content-Type": "application/json", Authorization: `Bearer ${ports.accessToken}` },
+                body: canonicalJson({ reservationId: plan.reservationId, liveMove: admission }),
+                signal: AbortSignal.any([signal, timeout]),
+              },
+            ),
+          );
+          const body = await boundedResponseBody(answer, 8192);
+          if (body === null) throw new Error("move-admission-response-overflow");
+          answerText = new TextDecoder().decode(body);
+        } catch {
+          // A lost answer may have journaled the move; the move itself was not sent.
+          throw new StagedImportDispatchError("staged-import-outcome-unknown");
+        }
+        // The report scope admits with exactly `{}`, and only while the caller still waits for it.
+        const exactAdmission = answer.ok && answerText === "{}";
+        if (exactAdmission && !signal.aborted) {
+          moveAdmitted = true;
+          return;
+        }
+        if (moveRefusedBeforeJournal(answer.status, answerText)) {
+          moveRefused = true;
+          throw new StagedImportDispatchError("staged-import-move-refused");
+        }
+        throw new StagedImportDispatchError("staged-import-outcome-unknown");
+      } catch (error) {
+        // Anything but a refusal stated before journaling stops the handle with the move unknown.
+        if (!(error instanceof StagedImportDispatchError) || error.code !== "staged-import-move-refused")
+          stopped = true;
+        throw error;
+      } finally {
+        busy = false;
+      }
+    },
+    /** The run a bracket must settle against, or null when nothing was bound. */
+    boundRunId(): string | null {
+      return bound ? stagedImportBoundRunId(plan.batchDigest) : null;
+    },
     async finish() {
-      if (stopped || busy || sent !== plan.requests.length || !(await ports.fence()))
+      // A refused move admission sent neither live hop; every other plan completes in full.
+      const complete = sent === plan.requests.length || (moveRefused && !moveAdmitted && sent === liveHopIndex);
+      if (stopped || busy || !complete || !(await ports.fence()))
         throw new StagedImportDispatchError("staged-import-outcome-unknown");
       const completed = clock();
       if (
@@ -539,6 +1036,8 @@ export async function prepareStagedImportDispatch(
       const readsOnly =
         !busy &&
         !stopped &&
+        // A bound run awaits a settlement; only a run-less refusal ends here.
+        !bound &&
         timing.state !== "intent" &&
         writes === 0 &&
         plan.requests.slice(0, sent).every((hop) => hop.kind === "read");
@@ -548,4 +1047,262 @@ export async function prepareStagedImportDispatch(
       await ports.save(timing);
     },
   };
+}
+
+/** The budgets the executor declares for its one reconciliation read. */
+export type StagedImportReconciliationHop = Readonly<{
+  maximumDurationMs: number;
+  platformReadMs: number;
+  parsingMs: number;
+  reportMs: number;
+}>;
+
+/** The read-only port a staged executor gets to reconcile an ambiguous bracket. */
+export type StagedImportReconciliationRead = Readonly<{
+  reconciliation: StagedImportReconciliation;
+  /**
+   * Present once a move was journaled: the reservation then reconciles only with one Live export read,
+   * never with a Staged read, because the move may have published the rows.
+   */
+  liveMove?: StagedImportLiveMoveReconciliation;
+  /**
+   * Sends the one reconciliation read through the floor and the shared provider budget. It refuses before
+   * sending anything that is not the bare qualified Staged read, a second call and a spent reconciliation.
+   */
+  read(request: Request, hop: StagedImportReconciliationHop): Promise<Response>;
+}>;
+
+/**
+ * The one read that may resolve an ambiguous bracket. It never initializes, uploads, finalizes or
+ * replays: only the bare qualified Staged read is sent, at most once per journaled reconciliation,
+ * paced by the served floor against every journaled timing and fenced like a bracket hop. The
+ * reconciliation turns spent in the same write as the read's intent, so no restart reads twice.
+ * Issue: https://github.com/chase-sets/chase-sets/issues/12624
+ */
+export function createStagedImportReconciliationRead(
+  ports: Readonly<{
+    unit: OperationUnit;
+    epoch: string;
+    platformOrigin: string;
+    providerOrigin?: string;
+    accessToken: string;
+    signal: AbortSignal;
+    request(request: Request): Promise<Response>;
+    provider(
+      signal: AbortSignal,
+      prepare: () => Promise<void>,
+      send: (request: (req: Request) => Promise<Response>) => Promise<Response>,
+    ): Promise<Response>;
+    monotonic(): number;
+    wait(ms: number, signal: AbortSignal): Promise<void>;
+    current(): OperationJournal;
+    fence(): Promise<boolean>;
+    save(
+      timing: StagedImportTiming,
+      reconciliation?: StagedImportReconciliation,
+      liveMove?: StagedImportLiveMoveReconciliation,
+    ): Promise<void>;
+  }>,
+): StagedImportReconciliationRead | null {
+  const reservation = ports.unit.reservation;
+  const journaled = reservation.stagedReconciliation;
+  let timing = reservation.stagedImport;
+  if (!journaled || !timing || timing.state !== "completed" || !reservation.pairingId) return null;
+  const reconciliation = parseStagedImportReconciliation(journaled);
+  const liveMove = reservation.liveMoveReconciliation
+    ? parseStagedImportLiveMoveReconciliation(reservation.liveMoveReconciliation)
+    : undefined;
+  const pairingId = reservation.pairingId;
+  const providerOrigin = stagedImportSendOrigin(ports.providerOrigin);
+  if (providerOrigin === new URL(ports.platformOrigin).origin)
+    throw new StagedImportDispatchError("staged-import-authority-refused");
+  let used = false;
+  return Object.freeze({
+    reconciliation,
+    ...(liveMove ? { liveMove } : {}),
+    async read(input: Request, hop: StagedImportReconciliationHop): Promise<Response> {
+      const refused = () => new StagedImportDispatchError("staged-import-authority-refused");
+      const request = new Request(input);
+      if (
+        used ||
+        ports.signal.aborted ||
+        (liveMove ? liveMove.read !== "pending" : reconciliation.read !== "pending") ||
+        new URL(request.url).origin !== providerOrigin ||
+        request.redirect !== "error" ||
+        // After a journaled move only the Live export may reconcile; before it, only the Staged export.
+        (liveMove ? !liveExportRead(request) : !qualifiedRead(request)) ||
+        !(["maximumDurationMs", "platformReadMs", "parsingMs", "reportMs"] as const).every(
+          (key) => Number.isSafeInteger(hop[key]) && hop[key] > 0 && hop[key] <= 600_000,
+        )
+      )
+        throw refused();
+      used = true;
+      const before = timing!;
+      const started = ports.monotonic();
+      let lastClock = started;
+      let sent = false;
+      // The read's own deadline: one full floor interval, the hop, and the platform work around it.
+      let deadlineMs = 600_000;
+      const clock = () => {
+        const now = ports.monotonic();
+        if (!Number.isFinite(now) || now < lastClock || now - started > deadlineMs)
+          throw new StagedImportDispatchError(sent ? "staged-import-outcome-unknown" : "staged-import-fit-refused");
+        lastClock = now;
+        return now;
+      };
+      const scope = {
+        reservationId: reservation.reservationId,
+        connectionId: reservation.connectionId,
+        pairingId,
+        platformReadMs: hop.platformReadMs,
+      };
+      let policyStarted = started;
+      const readPolicy = (revision?: string) =>
+        readStagedImportDispatchPolicy(ports, scope, clock, revision, (at) => {
+          policyStarted = at;
+        });
+      let policy = await readPolicy();
+      const intervalMs = policy.policy.value.minimumRequestStartIntervalSeconds * 1000;
+      deadlineMs = Math.min(
+        600_000,
+        intervalMs + hop.maximumDurationMs + 2 * hop.platformReadMs + hop.parsingMs + hop.reportMs,
+      );
+      const fit = (wait: number, policyRead: boolean) => {
+        const now = clock();
+        const elapsed = now - policyStarted;
+        const policyRemainingMs =
+          policy.policy.effectiveUntil === null
+            ? Infinity
+            : Date.parse(policy.policy.effectiveUntil) - Date.parse(policy.policy.resolvedAt) - elapsed;
+        if (elapsed >= 60000 || policyRemainingMs <= 0)
+          throw new StagedImportDispatchError("staged-import-policy-unavailable");
+        assertStagedImportFit({
+          costMs: stagedImportProtocolCost(
+            intervalMs,
+            [hop.maximumDurationMs],
+            wait,
+            (policyRead ? hop.platformReadMs : 0) + hop.parsingMs + hop.reportMs,
+          ),
+          remainingMs: started + deadlineMs - now,
+          dispatchDeadlineMs: deadlineMs,
+          now: Date.parse(policy.policy.resolvedAt) + elapsed,
+          leaseExpiresAt: Date.parse(reservation.leaseExpiresAt),
+          policyRemainingMs,
+        });
+      };
+      // The same floor as a bracket hop: credit only completed starts from this worker's clock, and wait a
+      // full interval from now after any start this worker cannot measure.
+      const timings = ports.current().reservations.flatMap((row) => (row.stagedImport ? [row.stagedImport] : []));
+      const measured = timings.filter(
+        (other) =>
+          other.epoch === ports.epoch &&
+          other.lastStart !== null &&
+          other.lastCompletion !== null &&
+          clock() >= other.lastCompletion &&
+          clock() - other.lastStart <= other.dispatchDeadlineMs,
+      );
+      const unmeasured = timings.some((other) => other.lastStart !== null && !measured.includes(other));
+      const eligible =
+        measured.length && !unmeasured
+          ? Math.max(
+              ...measured.map((other) =>
+                Math.max(other.lastStart! + Math.max(intervalMs, other.intervalMs), other.lastCompletion!),
+              ),
+            )
+          : clock() + intervalMs;
+      fit(Math.max(0, eligible - clock()), true);
+      const delay = Math.max(0, eligible - clock());
+      if (delay) await ports.wait(delay, ports.signal);
+      if (clock() < eligible) throw new StagedImportDispatchError("staged-import-fit-refused");
+      let actualStart!: number;
+      let combined!: AbortSignal;
+      const admitted = AbortSignal.any([ports.signal, request.signal]);
+      const prepare = async () => {
+        policy = await readPolicy(policy.policy.revision);
+        fit(0, false);
+        if (admitted.aborted || !(await ports.fence())) throw refused();
+        const intent: StagedImportTiming = {
+          ...before,
+          epoch: ports.epoch,
+          state: "intent",
+          lastStart: clock(),
+          lastCompletion: null,
+        };
+        assertStagedImportTimingTransition(before, intent);
+        // The read is spent in the same write as its intent: a restart can never send it again.
+        if (liveMove) await ports.save(intent, undefined, { ...liveMove, read: "spent" });
+        else await ports.save(intent, { ...reconciliation, read: "spent" });
+        timing = intent;
+        if (admitted.aborted || !(await ports.fence())) throw refused();
+        fit(0, false);
+        actualStart = clock();
+        sent = true;
+        combined = AbortSignal.any([admitted, AbortSignal.timeout(hop.maximumDurationMs)]);
+      };
+      const complete = async (completion: number) => {
+        timing = {
+          ...timing!,
+          state: "completed",
+          lastStart: actualStart,
+          lastCompletion: completion,
+          requestIndex: before.requestIndex + 1,
+        };
+        await ports.save(timing);
+      };
+      try {
+        const response = await ports.provider(admitted, prepare, (send) =>
+          Promise.race([
+            (async () => {
+              let response: Response;
+              try {
+                response = await send(new Request(request, { signal: combined }));
+              } catch (error) {
+                // A refused redirect or network failure settled the read; nothing can have been written.
+                if (!combined.aborted) throw new StagedImportReadSettledError();
+                throw error;
+              }
+              const body = await boundedResponseBody(
+                response,
+                liveMove ? stagedImportResponseMaxBytes.liveRead : stagedImportResponseMaxBytes.read,
+              );
+              try {
+                return new Response(
+                  body === null
+                    ? new ReadableStream<Uint8Array>({
+                        start: (controller) => controller.error(new StagedImportResponseOverflowError()),
+                      })
+                    : body.byteLength
+                      ? body
+                      : null,
+                  { status: response.status, statusText: response.statusText, headers: response.headers },
+                );
+              } finally {
+                body?.fill(0);
+              }
+            })(),
+            new Promise<never>((_resolve, reject) =>
+              combined.addEventListener(
+                "abort",
+                () => reject(new StagedImportDispatchError("staged-import-outcome-unknown")),
+                { once: true },
+              ),
+            ),
+          ]),
+        );
+        const completion = clock();
+        if (combined.aborted || completion - actualStart > hop.maximumDurationMs || !(await ports.fence()))
+          throw new StagedImportDispatchError("staged-import-outcome-unknown");
+        await complete(completion);
+        return response;
+      } catch (error) {
+        if (error instanceof StagedImportReadSettledError && sent && (await ports.fence())) {
+          await complete(clock());
+          throw new StagedImportDispatchError("staged-import-read-failed");
+        }
+        // An intent with no completion is never released; the reservation stays unknown.
+        if (sent || timing?.state === "intent") throw new StagedImportDispatchError("staged-import-outcome-unknown");
+        throw error;
+      }
+    },
+  });
 }

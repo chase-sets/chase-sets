@@ -2,15 +2,7 @@
 //! games, open offers, the fee comparison, the founders offer, the full form and the FAQ, in the
 //! public-presence shell (promo bar, nav, footer, sticky calls to action).
 //!
-//! The page is the same for everyone who asks with the same address, so it is `Public`: a browser
-//! keeps it a minute and a cache in front four, and either may serve it a minute stale while it
-//! reads it again, which stays inside the six minutes the /sales-fees article promises for a fee
-//! change to reach every page (public-web sends no `Cache-Control` and reads the policy at most
-//! every five minutes). What public-web reads per visitor, the page gets another way: the referrer
-//! is the browser's (`document.referrer`, written into the forms by the page's script, so a visitor
-//! without script sends none), and the promo bar and counter, which public-web's shell fetches from
-//! the browser after it renders, are read here and drawn with the page, so nothing moves in.
-//!
+//! The document follows the visitor's preference. Cache the inputs, not the HTML.
 //! Join sends the form's fields to the API as public-web's action does, with the visitor's address
 //! (see [`platform::client`]), and sends a signup to the welcome page; a refusal draws the
 //! page again with the API's message over both forms.
@@ -31,17 +23,9 @@ use crate::{
     views::{self, HomeLayout},
 };
 
-/// How long the browser keeps the page.
-const FRESH: Duration = Duration::from_secs(60);
-/// How long a shared cache keeps it while the fee terms are live.
-const SHARED: Duration = Duration::from_secs(240);
-/// How long after that either may serve it while it reads it again.
-const STALE: Duration = Duration::from_secs(60);
 /// How long the page waits for a read before it draws without it (`LANDING_FEE_READ_TIMEOUT_MS`).
 const READ_WAIT: Duration = Duration::from_secs(2);
-/// How long a read is kept for the next visitor, each a minute. public-web keeps the policy values
-/// five; the pilot keeps them one so that, with a shared cache's four minutes and one stale, a fee
-/// change shows within the six minutes the fees article promises (`propagationSeconds`).
+/// Reuse data for a minute, inside the six-minute fee propagation limit.
 pub const POLICY_LIFE: Duration = Duration::from_secs(60);
 pub const SHELL_LIFE: Duration = Duration::from_secs(60);
 
@@ -450,7 +434,6 @@ fn rate(t: HomeMsg, bps: u32) -> String {
 /// promo bar's titled messages and the counter.
 pub struct Reads {
     pub terms: Terms,
-    pub live: bool,
     pub promos: Vec<Promo>,
     pub count: Option<f64>,
 }
@@ -478,7 +461,6 @@ async fn read(config: &Shared) -> Reads {
             .map_err(|e| e.to_string())
     });
     let (terms, promos, count) = tokio::join!(terms, promos, count);
-    let live = terms.is_ok();
     let terms = terms.unwrap_or_else(|error| {
         tracing::warn!("live checkout processing terms are unavailable; the home page uses the compiled launch terms: {error}");
         COMPILED
@@ -488,7 +470,7 @@ async fn read(config: &Shared) -> Reads {
         tracing::warn!("the waitlist counter's read failed: {error}");
         None
     });
-    Reads { terms, live, promos, count }
+    Reads { terms, promos, count }
 }
 
 /// The promo bar's titled messages, kept for the next visitor and given up after two seconds: the
@@ -567,8 +549,8 @@ pub struct Screen {
     pub sent: Option<Sent>,
     /// public-web's origin, for its pages this app does not serve.
     pub web: String,
-    /// The hero picture: the full size, then 800 and 1200 pixels wide.
-    pub hero: [String; 3],
+    /// The marketplace is a separate Corten app, with its own origin.
+    pub marketplace: String,
 }
 
 impl Screen {
@@ -577,8 +559,32 @@ impl Screen {
     }
 }
 
+#[derive(Fields)]
+pub(crate) struct AppearanceForm {
+    pub choice: String,
+    pub return_to: String,
+}
+
+/// The public host has no account session. Never proxy a browser choice to Identity.
+pub(crate) async fn appearance(
+    req: Req,
+    State(config): State<Shared>,
+    corten::Form(form): corten::Form<AppearanceForm>,
+) -> HtmlResult {
+    let bad = || corten::Error::status(StatusCode::BAD_REQUEST);
+    let mode = platform::session::ColorMode::parse(&form.choice).ok_or_else(bad)?;
+    let back = corten::Local::parse(&form.return_to).filter(|target| req.serves(target)).ok_or_else(bad)?;
+    let response = match req.action() {
+        Some(action) => {
+            action.patch(views::AppearancePicker { t: req.t(), back: &form.return_to, current: mode, saved: true })?
+        }
+        None => req.redirect(&back)?,
+    };
+    Ok(response.with_cookie(mode.preference_cookie(config.proto())))
+}
+
 /// The home page, or a fee-calculator share link's move to the compare page.
-pub(crate) async fn page(req: Req, State(config): State<Shared>, uri: Uri) -> Public<HtmlResult> {
+pub(crate) async fn page(req: Req, State(config): State<Shared>, uri: Uri) -> HtmlResult {
     let landing = Landing::read(&uri);
     if legacy_share(&landing.params) {
         // The compare page's calculator, which owns the anchor, with the link's price and tags.
@@ -591,13 +597,41 @@ pub(crate) async fn page(req: Req, State(config): State<Shared>, uri: Uri) -> Pu
             utm_campaign: param("utm_campaign"),
         };
         let to = crate::app::url::compare::Compare { competitor: "tcgplayer", inputs };
-        return Public::new(FRESH, req.moved(&to.at(views::FeeCalculatorId)));
+        return req.moved(&to.at(views::FeeCalculatorId));
     }
-    let reads = read(&config).await;
-    let live = reads.live;
-    let page = render(&req, &config, landing, reads, None, StatusCode::OK);
-    let public = Public::new(FRESH, page).stale_while_revalidate(STALE);
-    if live { public.shared(SHARED) } else { public }
+    let (reads, prints) = tokio::join!(read(&config), showcase(&config));
+    render(&req, &config, landing, reads, &prints, None, StatusCode::OK)
+}
+
+/// Catalog art has its own refresh budget, independent of the waitlist and fee reads.
+pub struct Showcase {
+    prints: crate::kept::Kept<Vec<crate::api::showcase::Print>>,
+    loading: std::sync::Arc<tokio::sync::Mutex<()>>,
+}
+
+impl Default for Showcase {
+    fn default() -> Self {
+        Self { prints: crate::kept::Kept::new(SHELL_LIFE), loading: Default::default() }
+    }
+}
+
+/// Keep one anonymous refresh in flight. A slow read can fill the next visit's cache
+/// without holding this visitor's waitlist form for the full read budget.
+async fn showcase(config: &Shared) -> Vec<crate::api::showcase::Print> {
+    if let Some(prints) = config.showcase.prints.get() {
+        return prints;
+    }
+    let Ok(guard) = config.showcase.loading.clone().try_lock_owned() else {
+        return Vec::new();
+    };
+    let config = config.clone();
+    let refresh = tokio::spawn(async move {
+        let _guard = guard;
+        let api = config.api();
+        let fetch = config.showcase.prints.or_read(crate::api::showcase::prints(&api, &config.marketplace));
+        tokio::time::timeout(READ_WAIT, fetch).await.ok().and_then(Result::ok).unwrap_or_default()
+    });
+    tokio::time::timeout(Duration::from_millis(300), refresh).await.ok().and_then(Result::ok).unwrap_or_default()
 }
 
 /// The form's fields (`WaitlistSignupPanel`), named as the pilot names them.
@@ -717,21 +751,21 @@ pub(crate) async fn join(
             };
             let landing = Landing::read(&uri);
             let reads = read(&config).await;
-            render(&req, &config, landing, reads, Some(sent), status)
+            let prints = config.showcase.prints.get().unwrap_or_default();
+            render(&req, &config, landing, reads, &prints, Some(sent), status)
         }
     }
 }
 
-/// The page, for whoever the caller says it is for: everyone (the home page, `Public`) or the
-/// visitor who joined (`join`'s answer).
-fn render<For>(
+fn render(
     req: &Req,
     config: &Shared,
     landing: Landing,
     reads: Reads,
+    prints: &[crate::api::showcase::Print],
     sent: Option<Sent>,
     status: StatusCode,
-) -> corten::Result<corten::HtmlResponse<For>> {
+) -> HtmlResult {
     let t: HomeMsg = req.t();
     let p: Pilot = req.t();
     let role = sent.as_ref().map_or(landing.role, |s| s.role);
@@ -767,11 +801,7 @@ fn render<For>(
         discord: config.discord.clone(),
         sent,
         web: public_web().to_owned(),
-        hero: [
-            req.asset(crate::app::Static::HOME_CHASE_SETS_PRELAUNCH_HERO_WEBP).to_string(),
-            req.asset(crate::app::Static::HOME_CHASE_SETS_PRELAUNCH_HERO_800W_WEBP).to_string(),
-            req.asset(crate::app::Static::HOME_CHASE_SETS_PRELAUNCH_HERO_1200W_WEBP).to_string(),
-        ],
+        marketplace: config.marketplace.clone(),
     };
     let (og_title, description, page_url, image, brand) =
         (title.as_str(), description.as_str(), page_url.as_str(), image.as_str(), t.brand());
@@ -797,8 +827,8 @@ fn render<For>(
     req.page_with_status(
         status,
         html! {
-            <HomeLayout req={req} t={t} p={p} promos={&screen.promos} web={&screen.web} title={&title} head={head}>
-                <views::HomePage t={t} p={p} screen={screen} />
+            <HomeLayout req={req} t={t} p={p} promos={&[]} web={&screen.web} title={&title} head={head}>
+                <views::HomePage req={req} t={t} p={p} screen={screen} prints={prints} />
             </HomeLayout>
         },
     )

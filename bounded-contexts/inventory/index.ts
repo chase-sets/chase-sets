@@ -36,6 +36,7 @@ import {
 import { orderReservationHoldId } from "./features/reservations/api/order-reservation-workflow";
 import { buildInventoryCatalogItemProjectionHandlers } from "./features/inventory-items/integrations/catalog/projection";
 import { buildInventoryFulfillmentSourceProjectionHandlers } from "./features/restock-decisions/read-model/projection";
+import { buildInventoryTurnaroundPublicationHandlers } from "./features/turnaround/read-model/projection";
 import { InventoryDomainError } from "./support/runtime-support/common";
 import { createInventoryServices } from "./support/runtime-support/services";
 import { inventorySchemaMigrations, inventorySchemaSql } from "./support/runtime-support/schema";
@@ -95,6 +96,8 @@ const baseModule = defineBoundedContextModule<InventoryServices, PgTransactional
       manifest: inventoryContextManifest,
       handlers: {
         "catalog.inventory-catalog-item-projection": () => buildInventoryCatalogItemProjectionHandlers(services.db),
+        "marketplace.inventory-turnaround-publication-projection": () =>
+          buildInventoryTurnaroundPublicationHandlers(services.db),
         "ordering.inventory-order-reservation-workflow": () => ({
           "ordering.order.created": async (event: Parameters<BcEventSubscriptionHandler>[0]) => {
             const data = event.data as OrderingOrderCreatedPayload;

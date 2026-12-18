@@ -1,5 +1,6 @@
 use super::{
-    Applied, Endpoints, Error, Projection, Receipt, Session, source::Source, target::Target,
+    Applied, Endpoint, Endpoints, Error, Projection, Receipt, Session, source::Source,
+    target::Target,
 };
 use crate::{Replay, pass::pass};
 use chase_sets_platform_runtime::{
@@ -96,7 +97,7 @@ pub async fn run_fenced<P: Projection>(
         owner,
         async move |source, target, active, owner_id, token| {
             let mut target = match Target::new(target, active, projection).await {
-                Ok(t) => t,
+                Ok(t) => t.with_source(source),
                 Err(e) => return WorkerLeaseWork::Drained(Err(e)),
             };
             let r = tokio::time::timeout(
@@ -144,16 +145,52 @@ pub(super) async fn fenced<T>(
         i64,
     ) -> WorkerLeaseWork<Result<T, Error>>,
 ) -> Result<Option<T>, Error> {
+    fenced_sources(
+        config,
+        &[endpoints.source],
+        endpoints.target,
+        endpoints.control,
+        owner,
+        async move |sources: &[Source], session, active, owner_id, token| match sources {
+            [source] => work(source, session, active, owner_id, token).await,
+            _ => WorkerLeaseWork::Drained(Err(Error::Identity)),
+        },
+    )
+    .await
+}
+
+/// `fenced` over one source session per endpoint, in order: a group's
+/// subscriptions each read their own source context. Every source role must
+/// differ from the target and control roles.
+pub(super) async fn fenced_sources<T>(
+    config: Replay,
+    sources: &[Endpoint<'_>],
+    target: Endpoint<'_>,
+    control: Endpoint<'_>,
+    owner: &str,
+    work: impl AsyncFnOnce(
+        &[Source],
+        Session,
+        &dyn Fn() -> bool,
+        &str,
+        i64,
+    ) -> WorkerLeaseWork<Result<T, Error>>,
+) -> Result<Option<T>, Error> {
     if !config.valid()
-        || endpoints.source.role == endpoints.target.role
-        || endpoints.source.role == endpoints.control.role
-        || endpoints.target.role == endpoints.control.role
+        || sources.is_empty()
+        || sources
+            .iter()
+            .any(|s| s.role == target.role || s.role == control.role)
+        || target.role == control.role
     {
         return Err(Error::Identity);
     }
-    let source = Source(Session::open(endpoints.source).await?);
-    let target = Session::open(endpoints.target).await?;
-    let ctrl = Control(Session::open(endpoints.control).await?);
+    let mut source = Vec::with_capacity(sources.len());
+    for endpoint in sources {
+        source.push(Source(Session::open(*endpoint).await?));
+    }
+    let target = Session::open(target).await?;
+    let ctrl = Control(Session::open(control).await?);
     let start = Instant::now();
     let now = || start.elapsed().as_millis() as u64;
     // If a control operation stalls, drop all three sessions, without issuing
@@ -175,7 +212,7 @@ pub(super) async fn fenced<T>(
             async move |held| {
                 let active = || held.is_active(now());
                 work(
-                    &source,
+                    source.as_slice(),
                     target,
                     &active,
                     &held.receipt().owner_id,

@@ -225,6 +225,6 @@ describe("switching inventory tools", () => {
     expect(await over.json()).toMatchObject({ error: { reason: "file-limit" } });
     const refused = await post("a", ledgerHeader + "\n" + row.replace("4,2.50", "-2,2.50"));
     expect(await refused.json()).toMatchObject({ error: { row: 2, reason: "quantity" } });
-    expect(app.routes.filter((route) => route.method === "POST")).toHaveLength(1);
+    expect(app.routes.filter((route) => route.method === "POST")).toHaveLength(2);
   });
 });

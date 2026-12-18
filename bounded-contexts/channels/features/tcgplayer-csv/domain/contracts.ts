@@ -1,5 +1,7 @@
 import type { DomainEvent } from "@chase-sets/event-core";
 import type { ClaimedOperationClaimant } from "../../outbound-sync/domain/contracts";
+import type { TcgplayerStagedImportReadbackVerdict } from "../../connector-client/domain/tcgplayer-staged-import-readback-verdict";
+import type { TcgplayerLiveMoveReadbackVerdict } from "../../connector-client/domain/tcgplayer-live-move-readback-verdict";
 
 export const channelExportSurfaces = ["live", "staged"] as const;
 export type ChannelExportSurface = (typeof channelExportSurfaces)[number];
@@ -138,8 +140,9 @@ export type ChannelSyncRunComposedMember = ChannelSyncRunMemberCommon &
     memberKind: "composed";
     externalKey: string;
     conditionText: string | null;
-    basisSnapshotId: string;
-    basisSnapshotGeneration: number;
+    /** Null only in a connector-readback run, whose basis is the seller's own Staged read. */
+    basisSnapshotId: string | null;
+    basisSnapshotGeneration: number | null;
     basisTotalQuantity: number;
     basisPriceAmountMinor: number;
     targetQuantity: number;
@@ -155,8 +158,9 @@ export type ChannelSyncRunAlreadySatisfiedMember = ChannelSyncRunMemberCommon &
     memberKind: "already-satisfied";
     externalKey: string;
     conditionText: string | null;
-    basisSnapshotId: string;
-    basisSnapshotGeneration: number;
+    /** Null only in a connector-readback run, whose basis is the seller's own Staged read. */
+    basisSnapshotId: string | null;
+    basisSnapshotGeneration: number | null;
     basisTotalQuantity: number;
     basisPriceAmountMinor: number;
     targetQuantity: number;
@@ -190,16 +194,24 @@ export type ChannelSyncRunMember =
   | ChannelSyncRunAlreadySatisfiedMember
   | ChannelSyncRunRefusedMember;
 
+/**
+ * `staged-applied`: a connector-readback run whose Staged readback proved the upload, with no move sent;
+ * it is never a Live result. `awaiting-live-verification`: the server journaled the run's one Move to
+ * Live before the move was sent; only a Live readback settles it `applied`.
+ * Issue: https://github.com/chase-sets/chase-sets/issues/12495
+ */
 export const channelSyncRunStates = [
   "composed",
   "claimed",
   "awaiting-verification",
+  "awaiting-live-verification",
   "applied",
   "validation-rejected",
   "application-unknown",
   "superseded",
   "stale-basis",
   "abandoned",
+  "staged-applied",
 ] as const;
 export type ChannelSyncRunState = (typeof channelSyncRunStates)[number];
 
@@ -213,13 +225,22 @@ export const channelSyncRunTriggers = [
   "supersede",
   "observe-newer-basis",
   "reservation-lease-expired",
+  "verify-staged",
+  "admit-move",
+  "verify-live",
 ] as const;
 export type ChannelSyncRunTrigger = (typeof channelSyncRunTriggers)[number];
 
-export const channelSyncRunTerminalStates = channelSyncRunStates.slice(3) as readonly Exclude<
+export const channelSyncRunTerminalStates = channelSyncRunStates.slice(4) as readonly Exclude<
   ChannelSyncRunState,
-  "composed" | "claimed" | "awaiting-verification"
+  "composed" | "claimed" | "awaiting-verification" | "awaiting-live-verification"
 >[];
+
+/** The run's one journaled Live move and, once settled, the Live readback verdict that decided it. */
+export type ChannelSyncRunLiveMove = Readonly<{
+  moveAttemptedAt: string;
+  liveReadback: TcgplayerLiveMoveReadbackVerdict | null;
+}>;
 
 export type ManualClaimLeasePolicySnapshot = Readonly<{
   policyKey: "channels.tcgplayer-manual-claim-lease";
@@ -243,13 +264,23 @@ export type ChannelSyncRun = Readonly<{
   leaseExpiresAt: string;
   manualClaimLeasePolicySnapshot: ManualClaimLeasePolicySnapshot | null;
   state: ChannelSyncRunState;
-  basisSnapshotId: string;
-  basisSnapshotGeneration: number;
+  /**
+   * `snapshot`: composed on the server from an ingested Staged snapshot.
+   * `connector-readback`: composed by the seller's extension from its own Staged read and bound before
+   * its first write; it has no snapshot, and its basis is identified only by the batch digest.
+   */
+  basisKind: ChannelSyncRunBasisKind;
+  basisSnapshotId: string | null;
+  basisSnapshotGeneration: number | null;
+  basisDigest: string | null;
   verificationSnapshotId: string | null;
   verificationSnapshotGeneration: number | null;
   uploadAttemptedAt: string | null;
   uploadFileName: string | null;
   importSummary: TcgplayerImportSummary | null;
+  stagedReadback: TcgplayerStagedImportReadbackVerdict | null;
+  /** Present only once a Live move was admitted; never part of a composed or bound run. */
+  liveMove?: ChannelSyncRunLiveMove;
   createdAt: string;
   updatedAt: string;
   membershipCompleteness:
@@ -257,6 +288,9 @@ export type ChannelSyncRun = Readonly<{
     | Readonly<{ kind: "bounded-incomplete"; reason: "member-count-or-digest-mismatch" }>;
   members: readonly ChannelSyncRunMember[];
 }>;
+
+export const channelSyncRunBasisKinds = ["snapshot", "connector-readback"] as const;
+export type ChannelSyncRunBasisKind = (typeof channelSyncRunBasisKinds)[number];
 
 export type ChannelSyncRunComposedEvent = DomainEvent<
   "channels.tcgplayer-sync-run.composed",
@@ -276,10 +310,40 @@ export type ChannelSyncRunTransitionedEvent = DomainEvent<
     uploadAttemptedAt: string | null;
     uploadFileName: string | null;
     importSummary: TcgplayerImportSummary | null;
+    /** Absent from events recorded before connector-readback runs existed; decoded as null. */
+    stagedReadback: TcgplayerStagedImportReadbackVerdict | null;
+    /** Present only on the settlement of an admitted Live move. */
+    liveReadback?: TcgplayerLiveMoveReadbackVerdict;
   }>
 >;
 
-export type ChannelSyncRunEvent = ChannelSyncRunComposedEvent | ChannelSyncRunTransitionedEvent;
+/**
+ * The run's one Live move, journaled before the move is sent and never twice: it records the Staged
+ * readback that proved the upload and moves the run to `awaiting-live-verification`.
+ * Issue: https://github.com/chase-sets/chase-sets/issues/12495
+ */
+export type ChannelSyncRunMoveAdmittedEvent = DomainEvent<
+  "channels.tcgplayer-sync-run.move-admitted",
+  Readonly<{
+    runId: string;
+    reservationId: string;
+    expectedRevision: number;
+    stagedReadback: Extract<TcgplayerStagedImportReadbackVerdict, { kind: "applied" }>;
+    moveAttemptedAt: string;
+  }>
+>;
+
+/** A connector-readback run, bound in `awaiting-verification` with its upload attempt recorded before any write. */
+export type ChannelSyncRunConnectorBoundEvent = DomainEvent<
+  "channels.tcgplayer-sync-run.connector-bound",
+  Readonly<{ run: ChannelSyncRun; csvHeader: readonly string[] }>
+>;
+
+export type ChannelSyncRunEvent =
+  | ChannelSyncRunComposedEvent
+  | ChannelSyncRunTransitionedEvent
+  | ChannelSyncRunConnectorBoundEvent
+  | ChannelSyncRunMoveAdmittedEvent;
 
 export type TcgplayerImportSummary = Readonly<{
   fileName: string;

@@ -77,6 +77,39 @@ describe("projection replay target validation", () => {
     expect(rebuildOne).toHaveBeenCalledWith(runtime, "checkout", "sell-list");
   });
 
+  it("refuses a group only a native host applies and leaves it out of --all", async () => {
+    const rebuildOne = vi.fn();
+    const rebuildAll = vi.fn();
+    const appliedOnlyByNativeHost = (group) => group.projectionName === "checkout-ready";
+
+    await expect(
+      rebuildProjectionSelection(runtime, "checkout", "checkout-ready", {
+        rebuildAllContextProjectionGroups: rebuildAll,
+        rebuildContextProjectionGroup: rebuildOne,
+        appliedOnlyByNativeHost,
+      }),
+    ).rejects.toThrow("is applied only by its native host");
+    await rebuildProjectionSelection(runtime, "checkout", "--all", {
+      rebuildAllContextProjectionGroups: rebuildAll,
+      rebuildContextProjectionGroup: rebuildOne,
+      appliedOnlyByNativeHost,
+    });
+    await expect(
+      rebuildProjectionSelection(runtime, "checkout", "--all", {
+        rebuildAllContextProjectionGroups: rebuildAll,
+        rebuildContextProjectionGroup: rebuildOne,
+        appliedOnlyByNativeHost: (group) => group.targetContextName === "checkout",
+      }),
+    ).rejects.toThrow("Every projection of context");
+
+    expect(rebuildOne).not.toHaveBeenCalled();
+    expect(rebuildAll).toHaveBeenCalledTimes(1);
+    expect(rebuildAll.mock.calls[0][0].projectionGroups.map((group) => group.projectionName)).toEqual([
+      "source-observation-review",
+      "sell-list",
+    ]);
+  });
+
   it("accepts valid selections without throwing", () => {
     expect(() => validateProjectionReplaySelection(runtime, "catalog", "source-observation-review")).not.toThrow();
   });

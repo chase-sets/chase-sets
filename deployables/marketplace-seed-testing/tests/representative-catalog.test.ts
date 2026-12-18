@@ -15,10 +15,12 @@ import {
   type ObservationPackBundle,
 } from "@chase-sets/catalog/server";
 import { module as catalogModule } from "@chase-sets/catalog";
+import { catalogSeedIds } from "@chase-sets/catalog-seed";
 import { module as checkoutModule } from "@chase-sets/checkout";
 import { module as collectionsModule } from "@chase-sets/collections";
 import { createNoopCommercialTermsResolver } from "@chase-sets/commercial-terms/server";
 import { module as discoveryModule } from "@chase-sets/discovery";
+import { nativeHostReferenceRunner } from "@chase-sets/discovery/test-support";
 import { module as identityModule } from "@chase-sets/identity";
 import { module as inventoryModule } from "@chase-sets/inventory";
 import { module as marketplaceModule } from "@chase-sets/marketplace";
@@ -132,7 +134,11 @@ describe("representative catalog Observation Pack replay", () => {
   });
 
   it("synthetic source-03-shaped Lorcana pack publishes truthful identities and converges on repeated boots", async () => {
-    process.env.REPRESENTATIVE_CATALOG_PACK_SOURCE = await writeSyntheticLorcanaPack(["Amethyst"], "1");
+    // A synthetic set code no seed carries, so the pack provisions its own Set. Seeded codes resolve to the seed (#12666).
+    process.env.REPRESENTATIVE_CATALOG_PACK_SOURCE = await writeSyntheticLorcanaPack(
+      ["Amethyst"],
+      "synthetic-unseeded",
+    );
     const evidenceRoot = await mkdtemp(path.join(tmpdir(), "representative-catalog-synthetic-repeat-"));
     temporaryRoots.push(evidenceRoot);
     const receiptPath = path.join(evidenceRoot, "receipt.json");
@@ -141,7 +147,7 @@ describe("representative catalog Observation Pack replay", () => {
       throw new Error("synthetic Lorcana replay must never call provider transport");
     });
 
-    // Source 03's key "1" is provisioned by the pack, unlike the seeded "the-first-chapter" positive.
+    // The unseeded key is provisioned by the pack, unlike the seeded "the-first-chapter" positive.
     await seedRuntime.seed();
     const observations = await seedRuntime.pools.catalog.query<{
       status: string;
@@ -161,9 +167,11 @@ describe("representative catalog Observation Pack replay", () => {
     expect(observations.rows[0]).toMatchObject({ status: "promoted", item_status: "active", publication_count: 1 });
     const provisionedSet = await seedRuntime.pools.catalog.query<{ reference_record_id: string; key: string }>(
       "SELECT reference_record_id, key FROM catalog_reference_records WHERE reference_record_id = $1",
-      ["ref_lorcanajson_lorcana_set_1"],
+      ["ref_lorcanajson_lorcana_set_synthetic_unseeded"],
     );
-    expect(provisionedSet.rows).toEqual([{ reference_record_id: "ref_lorcanajson_lorcana_set_1", key: "1" }]);
+    expect(provisionedSet.rows).toEqual([
+      { reference_record_id: "ref_lorcanajson_lorcana_set_synthetic_unseeded", key: "synthetic-unseeded" },
+    ]);
     const firstReceipt = JSON.parse(await readFile(receiptPath, "utf8"));
     expect(firstReceipt).toMatchObject({
       schemaVersion: "representative-catalog-replay.receipt/v1",
@@ -209,12 +217,12 @@ describe("representative catalog Observation Pack replay", () => {
     expect(retainedObservations.rows).toEqual(observations.rows);
     const services = catalogModule.createServices(seedRuntime.pools.catalog, { catalogAssetStorage });
     await services.referenceData.referenceRecordCommandHandler({
-      streamId: "catalog.reference-record-ref_lorcanajson_lorcana_set_1",
+      streamId: "catalog.reference-record-ref_lorcanajson_lorcana_set_synthetic_unseeded",
       command: { type: "DeprecateReferenceRecord" },
       context: { tenantId: "tnt_system", audit: { performedByUserId: "usr_system", forAccountId: "acc_system" } },
     });
     await services.referenceData.referenceRecordCommandHandler({
-      streamId: "catalog.reference-record-ref_lorcanajson_lorcana_set_1",
+      streamId: "catalog.reference-record-ref_lorcanajson_lorcana_set_synthetic_unseeded",
       command: { type: "ArchiveReferenceRecord" },
       context: { tenantId: "tnt_system", audit: { performedByUserId: "usr_system", forAccountId: "acc_system" } },
     });
@@ -229,6 +237,30 @@ describe("representative catalog Observation Pack replay", () => {
     await expect(readFile(receiptPath, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
   });
 
+  it("synthetic LorcanaJSON set 1 pack resolves to the seeded The First Chapter without a provider Set (#12666)", async () => {
+    process.env.REPRESENTATIVE_CATALOG_PACK_SOURCE = await writeSyntheticLorcanaPack(["Amethyst"], "1");
+    vi.stubGlobal("fetch", async () => {
+      throw new Error("synthetic Lorcana replay must never call provider transport");
+    });
+
+    await seedRuntime.seed();
+    const providerSets = await seedRuntime.pools.catalog.query<{ reference_record_id: string }>(
+      "SELECT reference_record_id FROM catalog_reference_records WHERE reference_record_id LIKE 'ref_lorcanajson_lorcana_set_%'",
+    );
+    expect(providerSets.rows).toEqual([]);
+    const setReferences = await seedRuntime.pools.catalog.query<{ reference_id: string }>(
+      `SELECT value->'value'->>'referenceId' AS reference_id
+       FROM catalog_source_observations AS observation
+       JOIN catalog_items AS item ON item.catalog_item_id = observation.promoted_catalog_item_id
+       CROSS JOIN LATERAL jsonb_array_elements(item.field_values) AS value
+       JOIN catalog_fields AS field ON field.field_id = value->>'fieldId'
+       WHERE observation.provider_key = 'lorcanajson' AND field.key = 'set'`,
+    );
+    expect(setReferences.rows).toEqual([{ reference_id: catalogSeedIds.referenceRecords.sets.lorcanaTheFirstChapter }]);
+    const firstEventCount = await countRows(seedRuntime.pools.catalog, "event_store_events");
+    await seedRuntime.seed();
+    expect(await countRows(seedRuntime.pools.catalog, "event_store_events")).toBe(firstEventCount);
+  });
   it.each(["CreateCatalogItem", "SetCatalogItemProductAssetSets"])(
     "resumes a synthetic promotion interrupted after %s without reauthoring its stream",
     async (interruptedCommand) => {
@@ -631,62 +663,65 @@ function useRepresentativeCatalogRuntime() {
 
   async function seedWithOptions(options: Parameters<typeof seedMountedContextTestRuntimeIfEmpty>[2]) {
     const activePools = requirePools();
-    const runtime = createMountedContextTestRuntime([
-      {
-        contextName: "catalog",
-        module: catalogModule,
-        pool: activePools.catalog,
-        ports: { catalogAssetStorage },
-      },
-      {
-        contextName: "checkout",
-        mountRole: "source-only",
-        module: checkoutModule,
-        pool: activePools.checkout,
-        ports: { commercialTermsResolver: createNoopCommercialTermsResolver() },
-      },
-      {
-        contextName: "collections",
-        mountRole: "source-only",
-        module: collectionsModule,
-        pool: activePools.collections,
-        ports: undefined,
-      },
-      {
-        contextName: "identity",
-        mountRole: "source-only",
-        module: identityModule,
-        pool: activePools.identity,
-        ports: { capabilityAdministrationAuthority: { kind: "deny-all", diagnostic: "authority_absent" } },
-      },
-      {
-        contextName: "inventory",
-        mountRole: "source-only",
-        module: inventoryModule,
-        pool: activePools.inventory,
-        ports: undefined,
-      },
-      {
-        contextName: "marketplace",
-        mountRole: "source-only",
-        module: marketplaceModule,
-        pool: activePools.marketplace,
-        ports: { commercialTermsResolver: createNoopCommercialTermsResolver() },
-      },
-      {
-        contextName: "ordering",
-        mountRole: "source-only",
-        module: orderingModule,
-        pool: activePools.ordering,
-        ports: { inventoryCleanupAuthority: { kind: "not-mounted" } },
-      },
-      {
-        contextName: "discovery",
-        module: discoveryModule,
-        pool: activePools.discovery,
-        ports: undefined,
-      },
-    ]);
+    const runtime = createMountedContextTestRuntime(
+      [
+        {
+          contextName: "catalog",
+          module: catalogModule,
+          pool: activePools.catalog,
+          ports: { catalogAssetStorage },
+        },
+        {
+          contextName: "checkout",
+          mountRole: "source-only",
+          module: checkoutModule,
+          pool: activePools.checkout,
+          ports: { commercialTermsResolver: createNoopCommercialTermsResolver() },
+        },
+        {
+          contextName: "collections",
+          mountRole: "source-only",
+          module: collectionsModule,
+          pool: activePools.collections,
+          ports: undefined,
+        },
+        {
+          contextName: "identity",
+          mountRole: "source-only",
+          module: identityModule,
+          pool: activePools.identity,
+          ports: { capabilityAdministrationAuthority: { kind: "deny-all", diagnostic: "authority_absent" } },
+        },
+        {
+          contextName: "inventory",
+          mountRole: "source-only",
+          module: inventoryModule,
+          pool: activePools.inventory,
+          ports: undefined,
+        },
+        {
+          contextName: "marketplace",
+          mountRole: "source-only",
+          module: marketplaceModule,
+          pool: activePools.marketplace,
+          ports: { commercialTermsResolver: createNoopCommercialTermsResolver() },
+        },
+        {
+          contextName: "ordering",
+          mountRole: "source-only",
+          module: orderingModule,
+          pool: activePools.ordering,
+          ports: { inventoryCleanupAuthority: { kind: "not-mounted" } },
+        },
+        {
+          contextName: "discovery",
+          module: discoveryModule,
+          pool: activePools.discovery,
+          ports: undefined,
+        },
+      ],
+      { nativeHostRunner: nativeHostReferenceRunner },
+    );
     await seedMountedContextTestRuntimeIfEmpty(runtime, ["catalog", "discovery"], options);
     return runtime;
   }
@@ -830,7 +865,7 @@ async function writeSyntheticScrydexPack(conflictingCoordinate = false): Promise
   const envelope = {
     unitKey: "scrydex:one-piece:single-card:source-observation-import",
     providerKey: "scrydex",
-    externalKey: "card:op01-001",
+    externalKey: "card:op01-003",
     payload,
     provenance: { sourceUrl: payload.sourceUrl, sourceUpdatedAt: "2022-12-02", fetchedAt: "2026-06-23T00:00:00.000Z" },
   };
@@ -894,7 +929,7 @@ async function writeSyntheticLorcanaPack(
       "utf8",
     ),
   );
-  // Default to seeded-state ink coverage; the separately named #8475 control uses pack-provisioned key "1".
+  // Default to seeded-state ink coverage; the separately named #8475 control uses a pack-provisioned unseeded key.
   const envelopes = inkColors.map((inkColor, index) => {
     const cardId = `synthetic-ink-${index}`;
     const imageUrl = `https://images.example.invalid/synthetic/lorcana-${index}.png`;

@@ -54,6 +54,7 @@ const familyExpressions = [
     "reservations",
     "restockDecisions",
     "recoveredItems",
+    "turnaround",
     "appendToStreams",
   ].map((name) => [name, `services.${name}`, `NonNullable<InventoryServices["${name}"]>`]),
 ];
@@ -886,13 +887,13 @@ describe("issue-7169-type-resolved-census-matrix", () => {
         familyExpressions.map(([family]) => ({ family, m16: 16, p1: 23, rejected: 39 })),
       );
     });
-    expect(rejectedForms).toBe(702);
-    expect(totalDiagnostics).toBe(788);
+    expect(rejectedForms).toBe(741);
+    expect(totalDiagnostics).toBe(832);
     expect(Object.fromEntries(reasonCounts)).toEqual({
-      FAMILY_DYNAMIC_KEY: 540,
-      FAMILY_TYPE_ERASURE: 126,
-      UNNAMED_FAMILY_MEMBER: 50,
-      FAMILY_ENUMERATION: 72,
+      FAMILY_DYNAMIC_KEY: 570,
+      FAMILY_TYPE_ERASURE: 133,
+      UNNAMED_FAMILY_MEMBER: 53,
+      FAMILY_ENUMERATION: 76,
     });
   });
 
@@ -1007,8 +1008,9 @@ export type InventoryServices = Existing & { syntheticNew: Existing["holds"] };`
     // The Corten marketplace's header search reads its recent searches with localStorage.getItem (unrelated).
     // The unused Pricing request SKU gateway accounted for one retained reader before its removal.
     // Both platform hosts bind Fulfillment's account-scoped sale location reader.
+    // Inventory's connector Live export shadow reads one account-scoped storage location (retained reader).
     expect([partition.callers.length, retained.length, partition.callers.length - retained.length]).toEqual([
-      136, 117, 19,
+      137, 118, 19,
     ]);
     expect(built.diagnostics).toEqual(result.diagnostics);
     expect(built.scanned).toEqual(result.scanned);
@@ -1201,7 +1203,7 @@ describe("issue-7169-census-throw-erasure", () => {
         expect(diagnosticsIn(base, file), control.family).toEqual([]);
         expectOneErasurePerForm(diagnosticsIn(candidate, file), control, file);
       }
-      expect(candidate.diagnostics).toHaveLength(270);
+      expect(candidate.diagnostics).toHaveLength(285);
       expect(base.diagnostics).toEqual([]);
       emit(
         "throw-erasure-t1",

@@ -76,7 +76,29 @@ describe("preview Postgres connection demand (#10022)", () => {
     expect(lockPools).toEqual([expect.objectContaining({ phase: "runtime", max: 2 })]);
     expect(apiPools.has(lockPools[0].pool)).toBe(true);
     expect(lockPools[0].pool).toMatch(/_auth$/);
-    expect(rows("platform-worker", "settlement schema bootstrap beside the worker pools")).toHaveLength(1);
+    // Each pool beside the worker registry carries its own factory's provenance and cap.
+    const poolsPath = "deployables/platform-worker/src/database-pools.ts";
+    const factoryLine = (name) =>
+      `${poolsPath}:${
+        readSource(poolsPath)
+          .split(/\r?\n/)
+          .findIndex((line) => line.includes(`export function ${name}(`)) + 1
+      }`;
+    expect(rows("platform-worker", "settlement schema bootstrap beside the worker pools")).toEqual([
+      expect.objectContaining({
+        max: 1,
+        pool: "cs_preview_settlement@chase_sets_preview_settlement",
+        source: factoryLine("createSettlementBootstrapPool"),
+      }),
+    ]);
+    expect(rows("platform-worker", "wake push dispatcher listener")).toEqual([
+      expect.objectContaining({
+        phase: "runtime",
+        max: 1,
+        pool: "cs_preview_control@chase_sets_preview_control",
+        source: factoryLine("createWorkSignalListenerPool"),
+      }),
+    ]);
     expect(rows("platform-api", "default post-write token store")).toEqual([
       expect.objectContaining({ max: renderedMaximum("platform-api"), phase: "runtime" }),
     ]);
@@ -113,6 +135,15 @@ describe("preview Postgres connection demand (#10022)", () => {
     );
   });
 
+  it("refuses a native host that serves the picker until its Collections sessions are counted", () => {
+    const readSource = withRuntimeValues((values) => {
+      values.components["platform-worker"].env.push({ name: "WORKER_DISCOVERY_PICKER_HOST", value: "native" });
+    });
+    expect(() => previewPostgresDemand({ readSource })).toThrow(
+      "Preview native Discovery host serves the picker, whose Collections sessions are not counted.",
+    );
+  });
+
   it("raises demand for a distinct pool or a larger rendered maximum, not for an alias", () => {
     const baseline = previewPostgresDemand();
     const added = previewPostgresDemand({
@@ -124,6 +155,21 @@ describe("preview Postgres connection demand (#10022)", () => {
       ),
     });
     expect(added.demand).toBe(baseline.demand + 7);
+    const largerListener = previewPostgresDemand({
+      readSource: withSource("deployables/platform-worker/src/database-pools.ts", (source) =>
+        source.replace("WORKER_WORK_SIGNAL_LISTENER_POOL_MAX = 1;", "WORKER_WORK_SIGNAL_LISTENER_POOL_MAX = 2;"),
+      ),
+    });
+    expect(largerListener.demand).toBe(baseline.demand + 1);
+    expect(() =>
+      previewPostgresDemand({
+        readSource: withSource(
+          "deployables/platform-worker/src/database-pools.ts",
+          (source) =>
+            `${source}\nexport function createSyntheticPool(config: PlatformWorkerConfig) {\n  return createPgPool(config.controlDatabaseUrl, { max: 3 });\n}\n`,
+        ),
+      }),
+    ).toThrow("Re-inventory pool factories: deployables/platform-worker/src/database-pools.ts: createSyntheticPool");
     const larger = previewPostgresDemand({
       readSource: withRuntimeValues((values) => {
         const entry = envEntry(values, "platform-worker", "DATABASE_POOL_MAX");

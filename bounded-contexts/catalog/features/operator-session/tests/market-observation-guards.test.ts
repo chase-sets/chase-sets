@@ -31,7 +31,7 @@ it("keeps the two real-store files in the DB profile without shell-expanded excl
   ]) {
     const path = `features/operator-session/tests/${file}`;
     for (const script of ["test:unit", "test:fast"]) expect(pkg.scripts[script]).toContain(`--exclude ${path}`);
-    expect(pkg.scripts["test:db:market-observations"]).toContain(path);
+    expect(pkg.scripts["test:db:4"].split(" ")).toContain(path);
   }
 });
 

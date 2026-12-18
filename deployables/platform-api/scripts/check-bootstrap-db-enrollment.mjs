@@ -87,12 +87,12 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
       {
         name: "limits and reconciles every production-like seed context against current-code state",
         referenceDurationMs: 30029,
-        identity: "727db2f4716f86e3",
+        identity: "966f6698a81c2530",
       },
       {
         name: "upgrades legacy published Display Templates through the not-empty Catalog reconciliation path",
         referenceDurationMs: 32273,
-        identity: "fbdf7c6c33801817",
+        identity: "5e70303e4e6d3421",
       },
       {
         name: "proves the reviewed projection guard fails at User, then resumes a full retained Identity seed",
@@ -122,12 +122,12 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
       {
         name: "publishes the existing 85-Product bootstrap profile atomically through context and replaces all six consumer tables",
         referenceDurationMs: 118369,
-        identity: "fc9c67744e82c259",
+        identity: "386485c55a2d39db",
       },
       {
         name: "resumes the real representative commerce command after offer acceptance without duplicate creation events",
         referenceDurationMs: 58342,
-        identity: "f9e31ed90041d384",
+        identity: "e8d00848b4304bfc",
       },
     ],
   },
@@ -174,7 +174,7 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
       {
         name: "reconciles every inspecting scenario-seed context to its frozen identity corpus and active state",
         referenceDurationMs: 109119,
-        identity: "1b443164687508bd",
+        identity: "d1e474edc128ab82",
       },
       {
         name: "enumerates stream-sourced seed-state coverage from the runtime mount list",
@@ -296,7 +296,7 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
       {
         name: "completes representative commerce seeds, projections, fan-outs and post-state",
         referenceDurationMs: 27984,
-        identity: "82a36472c9bb9213",
+        identity: "119bb40d9a59a721",
       },
       {
         name: "completes admin-QA fixtures and retains their seeded identity post-state",
@@ -318,7 +318,7 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
       {
         name: "boots with context-owned pools and replays cross-context projections",
         referenceDurationMs: 95835,
-        identity: "a8d0c5cb21c9870d",
+        identity: "8083282efbefb7ef",
       },
       {
         name: "revokes agent-owned saved instruments through the composed OAuth route with a valid audit context",
@@ -340,7 +340,7 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
       {
         name: "reconciles all required aggregates for a clean scenario-seed-only module seed",
         referenceDurationMs: 11690,
-        identity: "c749fe673131aada",
+        identity: "171a60b463165ad5",
       },
       {
         name: "does not re-author unchanged Product Measures facts on scenario-seed repeat",
@@ -365,7 +365,7 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
       {
         name: "rebuilds lost Catalog Item projections from retained streams without appending item events",
         referenceDurationMs: 21267,
-        identity: "f7c024ac13659525",
+        identity: "d13e8aaa5d473b16",
       },
       {
         name: "NC-4 ignores populated containers when required aggregates have zero events",

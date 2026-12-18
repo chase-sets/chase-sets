@@ -27,8 +27,27 @@ type Calls = Arc<Mutex<Vec<(String, HeaderMap)>>>;
 /// `down` fails, anything else is not found.
 async fn pricing(State(calls): State<Calls>, uri: Uri, headers: HeaderMap, body: Bytes) -> Response {
     calls.lock().unwrap().push((uri.path().to_owned(), headers.clone()));
+    if uri.path() == "/api/marketplace/items" {
+        assert_eq!(uri.query(), Some("sort=newest&limit=24"));
+        if headers.get("x-forwarded-host").is_some_and(|host| host == "catalog.example.test") {
+            return Json(json!({"items":[{
+                "catalog_item_id":"cat_001","slug":"bulbasaur","title":"Bulbasaur","subtitle":"Base Set 44/102",
+                "blueprint_name":"Pokemon Card Single",
+                "product_asset_sets":[{"sourcePolicy":{"approval":"catalog-owned-rehost-approved"},
+                    "variants":[{"role":"search-card","width":160,"height":224,
+                    "publicUrl":"https://assets.chasesets.com/catalog/items/cat_001/product-image/front.webp"}]}]
+            }]}))
+            .into_response();
+        }
+        return Json(json!({"items":[]})).into_response();
+    }
     if uri.path().starts_with("/api/public-presence/") {
         return presence(uri.path(), &headers, &body);
+    }
+    if let Some(slug) = uri.path().strip_prefix("/api/marketplace/public/market-pages/sweep-") {
+        let name = format!("sweep-{slug}");
+        return ([(header::CACHE_CONTROL, "public, s-maxage=3600")], Json(json!({ "slug": name, "title": name })))
+            .into_response();
     }
     let point = |currency: &str, day: &str, median: Option<&str>, last: &str, low: &str, high: &str| json!({ "currencyCode": currency, "day": day, "firstPriceAmount": last, "lastPriceAmount": last, "minPriceAmount": low, "maxPriceAmount": high, "medianPriceAmount": median, "unitVolume": 1 });
     let aggregate = |currency: &str, last: &str, median: Option<&str>, trades: u64, rate: &str| json!({ "currencyCode": currency, "lastSoldAt": "2026-03-20T11:35:00.000Z", "lastSoldPriceAmount": last, "medianPrice30d": median, "volume30d": trades, "tradeCount30d": trades, "medianPrice90d": median, "volume90d": trades, "tradeCount90d": trades, "sellThroughRate": rate });
@@ -168,6 +187,24 @@ struct Site {
     calls: Calls,
 }
 
+#[tokio::test]
+#[ignore = "requires Playwright Chromium; run explicitly for public landing changes"]
+async fn collector_landing() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let (mut config, _calls) = Site::fixture(false, &origin, false).await;
+    config.discord = Some(format!("{origin}/community"));
+    let server = tokio::spawn(corten::serve_on(vec![listener], app(config)));
+    let status = tokio::task::spawn_blocking(move || {
+        std::process::Command::new("node").args(["../scripts/smoke-collector-home.mjs", &origin]).status()
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    server.abort();
+    assert!(status.success(), "collector landing smoke: {status}");
+}
+
 impl Site {
     async fn new(indexing: bool, origin: &str) -> Self {
         Site::with(indexing, origin, false).await
@@ -175,10 +212,19 @@ impl Site {
 
     /// A site whose developer portal is open or not.
     async fn with(indexing: bool, origin: &str, developers: bool) -> Self {
+        let (config, calls) = Self::fixture(indexing, origin, developers).await;
+        Site { router: app(config).router(), calls }
+    }
+
+    async fn fixture(indexing: bool, origin: &str, developers: bool) -> (Config, Calls) {
+        Self::fixture_with(indexing, origin, developers, Router::new()).await
+    }
+
+    async fn fixture_with(indexing: bool, origin: &str, developers: bool, routes: Router<Calls>) -> (Config, Calls) {
         let calls = Calls::default();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let api = format!("http://{}", listener.local_addr().unwrap());
-        let stand_in = Router::new().fallback(pricing).with_state(calls.clone());
+        let stand_in = routes.fallback(pricing).with_state(calls.clone());
         tokio::spawn(async move { axum::serve(listener, stand_in).await.unwrap() });
         let config = Config {
             platform: Platform::new(&api),
@@ -188,8 +234,10 @@ impl Site {
             discord: None,
             developers,
             home: Default::default(),
+            showcase: Default::default(),
+            prices: Default::default(),
         };
-        Site { router: app(config).router(), calls }
+        (config, calls)
     }
 
     /// A form post; `from` is the connection's address and the `X-Forwarded-For` it sends (a
@@ -231,13 +279,129 @@ fn cache(headers: &HeaderMap) -> &str {
     headers.get(header::CACHE_CONTROL).and_then(|v| v.to_str().ok()).unwrap_or("")
 }
 
+#[test]
+fn browser_colors_match_the_design_system_exports() {
+    for (source, color) in [
+        (include_str!("../../platform/tokens/base.tokens.json"), crate::site::LIGHT_BACKGROUND),
+        (include_str!("../../platform/tokens/dark.tokens.json"), crate::site::DARK_BACKGROUND),
+    ] {
+        let tokens: serde_json::Value = serde_json::from_str(source).unwrap();
+        assert_eq!(tokens["color"]["background"]["$value"]["hex"], color);
+    }
+}
+
 #[tokio::test]
-async fn a_market_page_draws_the_items_stats_and_links_and_any_cache_may_keep_it() {
+async fn a_second_market_sweep_reuses_public_prices_across_themes() {
+    let site = Site::new(true, "https://chasesets.com").await;
+    for choice in [None, Some("chase_sets_color_mode=light")] {
+        for i in 0..128 {
+            let (status, headers, page) = site.get(&format!("/market/sweep-{i}"), choice).await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(cache(&headers), "private, no-cache");
+            assert!(page.contains(&format!("sweep-{i}</h1>")));
+        }
+        assert_eq!(site.calls.lock().unwrap().len(), 128);
+    }
+}
+
+#[tokio::test]
+async fn simultaneous_market_visitors_share_a_cold_read_not_their_theme() {
+    let site = Site::new(true, "https://chasesets.com").await;
+    let site = &site;
+    let visit = |theme| async move {
+        let (status, headers, page) = site.get("/market/twilight", Some(&format!("chase_sets_color_mode={theme}"))).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(cache(&headers), "private, no-cache");
+        assert!(page.contains(&format!(r#"data-theme="{theme}""#)));
+    };
+    tokio::join!(visit("light"), visit("dark"), visit("light"), visit("dark"));
+    assert_eq!(site.calls.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn only_the_data_is_shared_between_themed_pages() {
+    for light_first in [true, false] {
+        let site = Site::with(true, "https://chasesets.com", true).await;
+        for path in [
+            "/",
+            "/help",
+            "/privacy",
+            "/compare/ebay",
+            "/developers",
+            "/market/twilight",
+            "/missing",
+            "/market/nope",
+            "/market/down",
+        ] {
+            let light = Some("chase_sets_color_mode=light");
+            let choices = if light_first { [light, None] } else { [None, light] };
+            for cookie in choices {
+                let (status, headers, page) = site.get(path, cookie).await;
+                let expected = match path {
+                    "/missing" | "/market/nope" => StatusCode::NOT_FOUND,
+                    "/market/down" => StatusCode::BAD_GATEWAY,
+                    _ => StatusCode::OK,
+                };
+                assert_eq!(status, expected, "{path}");
+                assert_eq!(cache(&headers), "private, no-cache", "{path}");
+                assert!(!headers.contains_key(header::SET_COOKIE));
+                let theme = if cookie.is_some() { "light" } else { "dark" };
+                let root = page.split_once("<html ").unwrap().1.split('>').next().unwrap();
+                assert!(root.contains(&format!(r#"data-theme="{theme}""#)), "{path}: {root}");
+            }
+        }
+        let calls = site.calls.lock().unwrap();
+        assert!(calls.iter().all(|(_, h)| !h.contains_key(header::COOKIE)));
+        assert_eq!(calls.iter().filter(|(p, _)| p.ends_with("/twilight")).count(), 1);
+        assert_eq!(calls.iter().filter(|(p, _)| p.ends_with("/nope")).count(), 1, "only the miss is shared");
+        assert_eq!(calls.iter().filter(|(p, _)| p.ends_with("/down")).count(), 2, "failures are not kept");
+    }
+}
+
+#[tokio::test]
+async fn appearance_posts_a_host_only_choice_and_redirects_only_to_local_pages() {
+    let site = Site::new(true, "https://chasesets.com").await;
+    for value in ["light", "dark", "system"] {
+        let (status, headers, _) = site.post("/appearance", &format!("choice={value}&return_to=%2F%3Fgame%3Dmagic"), None).await;
+        assert_eq!(status, StatusCode::SEE_OTHER);
+        assert_eq!(headers[header::LOCATION], "/?game=magic");
+        let cookie = headers[header::SET_COOKIE].to_str().unwrap();
+        assert!(cookie.starts_with(&format!("chase_sets_color_mode={value};")));
+        for attr in ["Path=/", "Secure", "HttpOnly", "SameSite=Lax", "Max-Age=34560000"] {
+            assert!(cookie.split("; ").any(|part| part == attr), "{attr}");
+        }
+        assert!(!cookie.to_ascii_lowercase().contains("domain="));
+    }
+    for body in [
+        "choice=blue&return_to=%2F",
+        "choice=light&return_to=%2F%2Fexample.test",
+        "choice=system&return_to=%2F%5Cexample.test",
+        "choice=dark&return_to=https%3A%2F%2Fexample.test",
+        "choice=light&return_to=%2Fnot-a-route",
+    ] {
+        let (status, headers, _) = site.post("/appearance", body, None).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert!(!headers.contains_key(header::SET_COOKIE));
+    }
+    let request = Request::post("/appearance")
+        .header(header::HOST, "localhost:7797")
+        .header(header::ORIGIN, "https://other.example")
+        .header("sec-fetch-site", "cross-site")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from("choice=dark&return_to=%2F"))
+        .unwrap();
+    let response = site.router.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert!(!response.headers().contains_key(header::SET_COOKIE));
+    assert!(site.calls.lock().unwrap().is_empty(), "a preference never calls the API");
+}
+
+#[tokio::test]
+async fn a_market_page_draws_the_items_stats_and_links_with_a_private_theme() {
     let site = Site::new(true, "https://chasesets.com").await;
     let (status, headers, page) = site.get("/market/twilight", None).await;
     assert_eq!(status, StatusCode::OK, "{page}");
-    // A browser keeps it a minute; a shared cache for the s-maxage Pricing's answer carries.
-    assert_eq!(cache(&headers), "public, max-age=60, s-maxage=3600, stale-while-revalidate=3600");
+    assert_eq!(cache(&headers), "private, no-cache");
     assert!(headers.get_all(header::VARY).iter().any(|v| v.to_str().unwrap().contains("cookie")), "{headers:?}");
     assert!(page.contains("<title>Twilight Masquerade Elite Trainer Box Price History | Chase Sets</title>"), "{page}");
     assert!(page.contains(r#"<link rel="canonical" href="https://chasesets.com/market/twilight""#), "{page}");
@@ -295,8 +459,7 @@ async fn a_visitor_with_a_cookie_gets_the_same_page_kept_by_their_browser_only()
 async fn each_currency_has_its_chart_and_stats_and_a_single_day_is_not_a_trend() {
     let site = Site::new(true, "https://chasesets.com").await;
     let (status, headers, page) = site.get("/market/charizard", None).await;
-    // Pricing set no s-maxage: a shared cache keeps the display policy's default day.
-    assert_eq!(cache(&headers), "public, max-age=60, s-maxage=86400, stale-while-revalidate=3600");
+    assert_eq!(cache(&headers), "private, no-cache");
     assert_eq!(status, StatusCode::OK, "{page}");
     for text in [
         "Price history (USD)",
@@ -320,7 +483,7 @@ async fn each_currency_has_its_chart_and_stats_and_a_single_day_is_not_a_trend()
     assert_eq!(page.matches("time-series__chart-band").count(), 1, "{page}");
     // CAD: one day.
     assert!(page.contains("Not enough data yet"), "{page}");
-    // The asks are shown once, under the first currency; there are none, and a listing has no price.
+    // The asks are shown once, beside the listings link; there are none, and a listing has no price.
     assert_eq!(page.matches("Price unavailable").count(), 1, "{page}");
     // No priced listing: no structured data.
     assert!(!page.contains("application/ld+json"), "{page}");
@@ -400,10 +563,7 @@ async fn both_layouts_have_one_toaster_after_main_that_says_a_submit_that_got_no
     for path in ["/", "/welcome?signup=wls_01"] {
         let (status, headers, page) = site.get(path, None).await;
         assert_eq!(status, StatusCode::OK, "{path}: {page}");
-        // The home page stays the same for everyone with the toaster; the welcome page is one signup's.
-        if path == "/" {
-            assert!(cache(&headers).starts_with("public"), "{path}: the toaster keeps the page the same for everyone");
-        }
+        assert_eq!(cache(&headers), "private, no-cache", "{path}");
         assert_eq!(page.matches(r#"id="ui-toast""#).count(), 1, "{path}: {page}");
         let after = page.split_once("</main>").map_or("", |(_, after)| after);
         assert!(
@@ -414,12 +574,66 @@ async fn both_layouts_have_one_toaster_after_main_that_says_a_submit_that_got_no
 }
 
 #[tokio::test]
-async fn the_home_page_draws_the_waitlists_landing_and_any_cache_may_keep_it() {
+async fn promoted_prints_link_to_the_actual_item_and_never_inherit_an_example_identity() {
+    let site = Site::new(false, "https://catalog.example.test").await;
+    for cookie in [None, Some("chase_sets_color_mode=light")] {
+        let (status, headers, page) = site.get("/", cookie).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(cache(&headers), "private, no-cache");
+        assert!(page.contains("data-catalog-prints") && !page.contains("data-checklist"));
+        assert!(page.contains("Base Set 44/102") && !page.contains("OP01-003"));
+        assert!(!page.contains("bulbasaur-166.webp"));
+        assert!(page.contains(r#"href="https://marketplace.chasesets.com/items/bulbasaur""#));
+        assert!(page.contains(r#"srcset="https://assets.chasesets.com/catalog/items/cat_001/product-image/front.webp 160w""#));
+    }
+    assert_eq!(site.calls.lock().unwrap().iter().filter(|(path, _)| path == "/api/marketplace/items").count(), 1);
+}
+
+#[tokio::test]
+async fn slow_catalog_refresh_keeps_the_waitlist_open_and_fills_the_next_visit() {
+    use std::time::Duration;
+    let release = Arc::new(tokio::sync::Notify::new());
+    let held = release.clone();
+    let routes = Router::new().route(
+        "/api/marketplace/items",
+        axum::routing::get(move |state: State<Calls>, uri: Uri, headers: HeaderMap| async move {
+            let response = pricing(state, uri, headers, Bytes::new()).await;
+            held.notified().await;
+            response
+        }),
+    );
+    let (config, calls) = Site::fixture_with(false, "https://catalog.example.test", false, routes).await;
+    let site = Site { router: app(config).router(), calls };
+    let reads = || site.calls.lock().unwrap().iter().filter(|(path, _)| path == "/api/marketplace/items").count();
+    for cookie in [None, Some("chase_sets_color_mode=light")] {
+        let (status, headers, page) = site.get("/", cookie).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(cache(&headers), "private, no-cache");
+        assert!(page.contains("data-checklist") && page.contains(r#"id="waitlist-form""#));
+    }
+    assert_eq!(reads(), 1);
+    release.notify_one();
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let (_, _, page) = site.get("/", None).await;
+            if page.contains("data-catalog-prints") {
+                assert!(page.contains(r#"href="https://marketplace.chasesets.com/items/bulbasaur""#));
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the original read should fill the showcase cache");
+    assert_eq!(reads(), 1);
+}
+
+#[tokio::test]
+async fn the_home_page_draws_the_waitlists_landing_with_a_private_theme() {
     let site = Site::new(true, "https://chasesets.com").await;
     let (status, headers, page) = site.get("/", None).await;
     assert_eq!(status, StatusCode::OK, "{page}");
-    // The fee terms are live: a browser keeps it a minute, a shared cache four.
-    assert_eq!(cache(&headers), "public, max-age=60, s-maxage=240, stale-while-revalidate=60");
+    assert_eq!(cache(&headers), "private, no-cache");
     assert!(page.contains("<title>Chase Sets Early Access | Trading Card Marketplace</title>"), "{page}");
     assert!(page.contains(r#"<link rel="canonical" href="https://chasesets.com/""#), "{page}");
     assert!(page.contains(r#"<meta name="twitter:card" content="summary_large_image""#), "{page}");
@@ -428,8 +642,25 @@ async fn the_home_page_draws_the_waitlists_landing_and_any_cache_may_keep_it() {
             && page.contains(r#"/home/chase-sets-og-default.png""#),
         "the social card is absolute: {page}"
     );
+    assert!(page.contains(r#"href="https://marketplace.chasesets.com/search""#));
+    assert!(page.contains(r#"href="https://marketplace.chasesets.com/account/sales""#));
+    assert!(page.contains("What’s coming at launch"));
+    for label in ["Trading card singles", "Graded cards", "Sealed products", "Booster boxes and collection boxes"] {
+        assert!(page.contains(label), "missing launch category: {label}");
+    }
+    assert!(!page.contains("Hoodies") && !page.contains("Plush"));
+    assert!(page.contains("Romance Dawn") && page.contains("OP01-003"));
+    assert!(page.contains("Scarlet &amp; Violet—151") && page.contains("166/165"));
+    assert!(page.contains("The First Chapter") && page.contains("137/204"));
+    for art in ["luffy-op01-003.webp", "bulbasaur-166.webp", "ariel-137.webp"] {
+        assert!(page.contains(&format!("/home/{art}")), "missing publisher artwork: {art}");
+    }
+    assert!(!page.contains("data-catalog-prints"));
+    assert!(!page.contains("sunwing.svg") && !page.contains("citadel.svg"));
+    assert!(!page.contains(r#"href="https://marketplace.chasesets.com/search?q="#));
+    assert!(page.contains(r#"data-theme="dark""#));
     // The seller's hero is shown and the buyer's is hidden; the foil word is one span.
-    assert!(page.contains(r#"The <span class="brand-foil-text__foil">marketplace</span> that works both ways."#), "{page}");
+    assert!(page.contains(r#"Finish a <span class="brand-foil-text__foil">set</span>. Stock a shop."#), "{page}");
     assert!(page.contains(r#"data-variant-copy="seller_first_v2" hidden"#), "{page}");
     // Both forms post to the address, with the hero's role as radios and the source fields.
     assert_eq!(page.matches(r#"<form class="home-page__form" method="post" action="/""#).count(), 2, "{page}");
@@ -457,6 +688,9 @@ async fn the_home_page_draws_the_waitlists_landing_and_any_cache_may_keep_it() {
     assert!(page.contains(r#"href="/order-protection""#), "{page}");
     // The roster keeps the address's query and lands on the hero's form.
     assert!(page.contains(r#"href="/?game=pokemon#waitlist-form""#), "{page}");
+    assert!(page.contains("Pokémon · English") && page.contains("Founders offer draft"));
+    assert!(page.contains(r#"<th scope="col">Chase Sets (Founders draft)</th>"#));
+    assert!(page.contains(r#"value="low-sales-fees" selected>Low seller fees</option>"#));
     // Nothing about the visitor reached the API.
     assert!(site.calls.lock().unwrap().iter().all(|(_, h)| h.get(header::COOKIE).is_none()));
 
@@ -464,7 +698,10 @@ async fn the_home_page_draws_the_waitlists_landing_and_any_cache_may_keep_it() {
     let (_, _, page) = site.get("/?utm_campaign=collectors&game=yu-gi-oh", None).await;
     assert!(page.contains(r#"data-variant-copy="seller_first_v1" hidden"#), "{page}");
     assert!(page.contains(r#"<input type="radio" name="role" value="buy" checked>"#), "{page}");
-    assert!(page.contains("Yu-Gi-Oh! Singles | Chase Sets Early Access"), "{page}");
+    assert!(page.contains(r#"<meta property="og:title" content="Yu-Gi-Oh! | Chase Sets Early Access""#), "{page}");
+    assert!(page.contains(r#"<meta name="twitter:description" content="Add Yu-Gi-Oh! to your early access request."#), "{page}");
+    assert!(page.contains("selection will vary by game."), "{page}");
+    assert!(!page.contains("full curated catalog"));
     assert!(page.contains("chase-sets-og-yu-gi-oh"), "{page}");
     assert!(page.contains(r#"<input type="hidden" name="games" value="yu-gi-oh">"#), "{page}");
     assert!(page.contains(r#"href="/?utm_campaign=collectors&amp;game=pokemon#waitlist-form""#), "{page}");
@@ -548,8 +785,7 @@ async fn a_policy_page_draws_its_document_and_says_counsel_review_is_pending() {
     let site = Site::new(true, "https://chasesets.com").await;
     let (status, headers, page) = site.get("/terms", None).await;
     assert_eq!(status, StatusCode::OK, "{page}");
-    // The promo bar was read: a cache in front keeps it as long as the home page.
-    assert_eq!(cache(&headers), "public, max-age=60, s-maxage=240, stale-while-revalidate=60");
+    assert_eq!(cache(&headers), "private, no-cache");
     assert!(page.contains("<title>Terms | Chase Sets</title>"), "{page}");
     assert!(page.contains(r#"<link rel="canonical" href="https://chasesets.com/terms""#), "{page}");
     // The terms stay indexable while counsel reviews them; their posture is in the metadata.
@@ -598,6 +834,9 @@ async fn a_policy_page_draws_its_document_and_says_counsel_review_is_pending() {
     let (_, _, page) = site.get("/founders", None).await;
     assert!(!page.contains("noindex"), "{page}");
     assert!(page.contains(r#"<meta property="og:url" content="https://chasesets.com/founders""#), "{page}");
+    assert!(page.contains(r#"<meta property="og:title" content="Founders Offer Draft | Chase Sets""#), "{page}");
+    assert!(page.contains(r#"<meta name="twitter:description" content="Read the proposed eligibility rules"#), "{page}");
+    assert!(page.contains("The Founders offer is still under review and is not yet in effect."), "{page}");
     assert!(
         page.contains(r#"<meta property="og:image" content="https://chasesets.com/assets/"#)
             && page.contains("chase-sets-og-founders"),
@@ -762,11 +1001,11 @@ async fn a_wave_answer_saves_one_field_with_a_script_and_every_answered_field_wi
 }
 
 #[tokio::test]
-async fn the_help_hub_lists_each_audiences_categories_and_any_cache_may_keep_it() {
+async fn the_help_hub_lists_each_audiences_categories_with_a_private_theme() {
     let site = Site::new(true, "https://chasesets.com").await;
     let (status, headers, page) = site.get("/help", None).await;
     assert_eq!(status, StatusCode::OK, "{page}");
-    assert!(cache(&headers).contains("s-maxage"), "{headers:?}");
+    assert_eq!(cache(&headers), "private, no-cache");
     assert!(page.contains("<title>Help Center | Chase Sets</title>"), "{page}");
     assert!(page.contains(r#"<link rel="canonical" href="https://chasesets.com/help""#), "{page}");
     assert!(page.contains(r#"<meta property="og:url" content="https://chasesets.com/help""#), "{page}");
@@ -814,7 +1053,7 @@ async fn an_article_cites_the_live_values_and_marks_one_it_cannot_show_so_only_t
         ),
         "{page}"
     );
-    assert!(cache(&headers).starts_with("public") && !cache(&headers).contains("s-maxage"), "{headers:?}");
+    assert_eq!(cache(&headers), "private, no-cache");
     // The trail, the contents beside the body, and the related articles.
     assert!(page.contains(r#"<li><a href="/help/selling">Selling</a></li>"#), "{page}");
     assert!(page.contains(">On this page</h2>") && page.contains(r##"href="#the-clearance-window""##), "{page}");
@@ -826,11 +1065,11 @@ async fn an_article_cites_the_live_values_and_marks_one_it_cannot_show_so_only_t
 }
 
 #[tokio::test]
-async fn the_fees_page_shows_the_schedule_and_its_coming_change_and_any_cache_may_keep_it() {
+async fn the_fees_page_shows_the_schedule_and_its_coming_change_with_a_private_theme() {
     let site = Site::new(true, "https://chasesets.com").await;
     let (status, headers, page) = site.get("/sales-fees", None).await;
     assert_eq!(status, StatusCode::OK, "{page}");
-    assert!(cache(&headers).contains("s-maxage"), "every value shown: {headers:?}");
+    assert_eq!(cache(&headers), "private, no-cache");
     assert!(page.contains("<title>Marketplace sales, payout, and checkout fees | Chase Sets</title>"), "{page}");
     assert!(page.contains("the same standard schedule: 8% of the item price plus $0.30, capped at $50.00 per item."), "{page}");
     assert!(page.contains("Changing on November 15, 2026"), "{page}");
@@ -892,7 +1131,7 @@ async fn a_compare_page_sets_the_live_schedule_beside_the_competitors_and_works_
     let site = Site::new(true, "https://chasesets.com").await;
     let (status, headers, page) = site.get("/compare/tcgplayer", None).await;
     assert_eq!(status, StatusCode::OK, "{page}");
-    assert!(cache(&headers).contains("s-maxage"), "{headers:?}");
+    assert_eq!(cache(&headers), "private, no-cache");
     assert!(page.contains("<title>TCGplayer Seller Fees vs Chase Sets | 2026 Comparison</title>"), "{page}");
     assert!(page.contains(r#"<meta property="og:url" content="https://chasesets.com/compare/tcgplayer""#), "{page}");
     assert!(page.contains(r#"<link rel="canonical" href="https://chasesets.com/compare/tcgplayer""#), "{page}");
@@ -936,7 +1175,7 @@ async fn a_share_link_opens_its_comparison_and_the_calculator_answers_a_script_w
     let site = Site::new(true, "https://chasesets.com").await;
     let (status, headers, page) = site.get("/compare/ebay?price=1000&cards=2&utm_source=fee-calculator", None).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(!cache(&headers).contains("s-maxage"), "one comparison is kept by the browser only: {headers:?}");
+    assert_eq!(cache(&headers), "private, no-cache");
     assert!(page.contains(r#"value="1000""#) && page.contains(r#"value="2""#), "{page}");
     assert!(page.contains("2 cards at $1,000.00 each — $2,000.00 total."), "{page}");
     // 8% of $1,000 + $0.30 is $80.30, over the $50 cap.
@@ -973,7 +1212,7 @@ async fn contact_says_where_to_write_and_the_shell_links_here() {
     let site = Site::new(true, "https://chasesets.com").await;
     let (status, headers, page) = site.get("/contact", None).await;
     assert_eq!(status, StatusCode::OK, "{page}");
-    assert!(cache(&headers).contains("s-maxage"), "{headers:?}");
+    assert_eq!(cache(&headers), "private, no-cache");
     assert!(page.contains("<title>Contact | Chase Sets</title>"), "{page}");
     assert!(page.contains(r#"<link rel="canonical" href="https://chasesets.com/contact""#), "{page}");
     assert!(page.contains(">Contact Chase Sets</h1>") && page.contains("Email support@chasesets.com"), "{page}");
@@ -1006,7 +1245,7 @@ async fn the_open_developer_portal_lists_its_guides_out_of_search() {
     let site = Site::with(true, "https://chasesets.com", true).await;
     let (status, headers, page) = site.get("/developers", None).await;
     assert_eq!(status, StatusCode::OK, "{page}");
-    assert_eq!(cache(&headers), "public, max-age=60, s-maxage=300, stale-while-revalidate=60");
+    assert_eq!(cache(&headers), "private, no-cache");
     assert_eq!(headers["x-robots-tag"], "noindex, nofollow");
     assert!(page.contains("<title>Developer Portal | Chase Sets</title>"), "{page}");
     assert!(page.contains(r#"<meta name="robots" content="noindex,nofollow""#), "{page}");

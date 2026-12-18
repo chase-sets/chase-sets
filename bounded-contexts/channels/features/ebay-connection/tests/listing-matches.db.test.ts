@@ -4,8 +4,14 @@ import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import { toTransportEvent } from "@chase-sets/event-core/transport";
 import { createEbaySellerSetupRuntime } from "../api/setup-runtime";
 import { createEbayListingMatches } from "../api/listing-matches";
+import { claimCheck, interruptCheck, saveProgress } from "../read-model/listing-checks";
 import { ebayPublicationScope, linkVersion } from "../read-model/listing-matches";
-import { deriveChannelListingId } from "../../listing-composition/domain/canonical";
+import {
+  deriveChannelListingId,
+  createChannelCompositionProfileRegistry,
+} from "../../listing-composition/domain/canonical";
+import { createChannelListingCompositionRuntime } from "../../listing-composition/api/runtime";
+import { buildChannelOwnedDesiredStateReactionHandlers } from "../../listing-composition/integrations/reactions";
 import { buildChannelListingStateProjectionHandlers } from "../../listing-composition/read-model/state-projection";
 import { fixture, context, owner } from "./db-support";
 import { choice, setupRead } from "./setup-fixtures";
@@ -60,7 +66,14 @@ describe("committed existing offer links", () => {
               ],
             },
     );
-    const matches = createEbayListingMatches({ eventStore: r.eventStore, ebayConnection: r.service, read });
+    const jobs = createEbayListingMatches({ db, eventStore: r.eventStore, ebayConnection: r.service, read });
+    const matches = async (...args: Parameters<typeof jobs.listingMatches>) => {
+      const response = await jobs.listingMatches(...args);
+      if (!args[1]) return response;
+      expect(response).toMatchObject({ state: "checking" });
+      expect(await jobs.processListingCheck()).toBe(1);
+      return jobs.listingMatches(args[0]);
+    };
     const command = { context: context(), value: { intent: "scan" } };
     await expect(matches(target, command)).rejects.toThrow();
     await setup.select(target, choice(0), context());
@@ -95,7 +108,36 @@ describe("committed existing offer links", () => {
     );
     const scope = (listingId: string) => ebayPublicationScope(db, owner, connectionId, listingId);
     expect(await scope("listing-b")).toBe("stale");
-    expect(await matches(target, command)).toMatchObject({ untouched: 1, linked: 0 });
+    const queued = await Promise.all([jobs.listingMatches(target, command), jobs.listingMatches(target, command)]);
+    expect(queued).toEqual(Array(2).fill({ state: "checking", checked: 0, total: null }));
+    expect(await jobs.listingMatches(target)).toEqual(queued[0]);
+    expect(read).not.toHaveBeenCalled();
+    const expired = (await claimCheck(db))!;
+    expect(await jobs.processListingCheck()).toBe(0);
+    await db.query("UPDATE channels_ebay_listing_checks SET due_at=now()+interval '20 seconds' WHERE lease_id=$1", [
+      expired.lease,
+    ]);
+    await saveProgress(db, expired, { census: "old", checked: 4, total: 5, offers: [] });
+    expect(await jobs.listingMatches(target, command)).toEqual({ state: "checking", checked: 4, total: 5 });
+    expect(
+      (
+        await db.query(
+          "SELECT 1 FROM channels_ebay_listing_checks WHERE lease_id=$1 AND due_at>now()+interval '30 seconds'",
+          [expired.lease],
+        )
+      ).rows,
+    ).toHaveLength(1);
+    await db.query("UPDATE channels_ebay_listing_checks SET due_at=now() WHERE lease_id=$1", [expired.lease]);
+    expect(await interruptCheck(db, expired, "generation-conflict")).toBe(false);
+    const reclaimed = (await claimCheck(db))!;
+    expect(await interruptCheck(db, expired, "generation-conflict")).toBe(false);
+    expect(await jobs.listingMatches(target)).toEqual({ state: "checking", checked: 4, total: 5 });
+    await db.query("UPDATE channels_ebay_listing_checks SET due_at=now() WHERE lease_id=$1", [reclaimed.lease]);
+    expect(await jobs.processListingCheck()).toBe(1);
+    await expect(saveProgress(db, expired, { census: "old", checked: 0, total: 0, offers: [] })).rejects.toThrow(
+      "generation-conflict",
+    );
+    expect(await jobs.listingMatches(target)).toMatchObject({ untouched: 1, linked: 0 });
     expect(await scope("listing-a")).toBe("stale");
     expect(await scope("listing-b")).toBe("current");
     expect(await ebayPublicationScope(db, owner, "other-connection", "listing-b")).toBe("stale");
@@ -111,10 +153,57 @@ describe("committed existing offer links", () => {
     expect(await scope("listing-a")).toBe("stale");
     expect(await readCompleteStream(r.eventStore, { streamId })).toHaveLength(0);
     const readCount = read.mock.calls.length;
-    expect(await matches(target)).toMatchObject({ summary: true, linked: 1 });
+    expect(await matches(target)).toEqual(first);
     expect(read.mock.calls.length).toBe(readCount);
     if (!("proof" in first)) throw new Error("expected preview");
-    await matches(target, { context: context(), value: { intent: "manage", proof: first.proof, choices: [] } });
+    const manage = { context: context(), value: { intent: "manage", proof: first.proof, choices: [] } };
+    const finished = async () =>
+      (
+        await db.query<{ stream_id: string }>(
+          "SELECT stream_id FROM event_store_events WHERE event_type='channels.ebay-listing-check.finished' AND payload->>'connectionId'=$1 ORDER BY global_position",
+          [connectionId],
+        )
+      ).rows;
+    await jobs.listingMatches(target, command);
+    await expect(jobs.listingMatches(target, manage)).rejects.toThrow("generation-conflict");
+    expect(await scope("listing-b")).toBe("stale");
+    await jobs.processListingCheck();
+    expect(await scope("listing-b")).toBe("current");
+    const completion = await finished();
+    expect(completion).toHaveLength(1);
+    const event = (await readCompleteStream(r.eventStore, { streamId: completion[0]!.stream_id }))[0]!;
+    const handlers = buildChannelOwnedDesiredStateReactionHandlers(
+      createChannelListingCompositionRuntime({
+        db,
+        eventStore: r.eventStore,
+        profiles: createChannelCompositionProfileRegistry(),
+      }),
+      { enqueueDesiredState: async () => null },
+    );
+    await handlers[event.eventType]!(toTransportEvent(event));
+    expect(
+      (
+        await db.query(
+          "SELECT payload FROM event_store_events WHERE event_type='channels.channel-listing-reconciliation.run-enqueued'",
+        )
+      ).rows,
+    ).toContainEqual({
+      payload: expect.objectContaining({ connectionId, scope: "connection", scopeKey: connectionId }),
+    });
+    await jobs.listingMatches(target, manage);
+    await db.query("UPDATE channels_inventory_item_facts SET item_stream_version=2 WHERE item_id='item-a'");
+    await jobs.processListingCheck();
+    expect(await jobs.listingMatches(target)).toMatchObject({
+      state: "failed",
+      confirmationFailed: true,
+      reason: "generation-conflict",
+    });
+    expect(await scope("listing-b")).toBe("current");
+    expect(await scope("listing-a")).toBe("stale");
+    expect(await finished()).toHaveLength(2);
+    expect(await readCompleteStream(r.eventStore, { streamId })).toHaveLength(0);
+    await db.query("UPDATE channels_inventory_item_facts SET item_stream_version=1 WHERE item_id='item-a'");
+    await matches(target, manage);
     await expect(linkVersion(db, streamId)).rejects.toThrow("generation-conflict");
     expect(await scope("listing-a")).toBe("current");
     const binding = (
@@ -148,6 +237,8 @@ describe("committed existing offer links", () => {
       expect(await scope("listing-a"), JSON.stringify(change)).toBe("stale");
     }
     await append({ unidentified: true });
+    expect(await jobs.listingMatches(target)).toMatchObject({ summary: true, held: true });
+    expect(await jobs.listingMatches(target)).not.toHaveProperty("proof");
     expect(await scope("listing-b")).toBe("stale");
     expect(await scope("listing-a")).toBe("current");
     await append({});
@@ -168,18 +259,32 @@ describe("committed existing offer links", () => {
         }),
     ]) {
       const moved = createEbayListingMatches({
+        db,
         eventStore: r.eventStore,
         ebayConnection: r.service,
-        read: async () => {
-          await move();
+        read: async (url) => {
+          if (url.includes("inventory_item")) await move();
           return { total: 0 };
         },
       });
-      await expect(moved(target, command)).rejects.toThrow("generation-conflict");
+      await moved.listingMatches(target, command);
+      expect(await moved.processListingCheck()).toBe(1);
+      expect(await scope("listing-a")).toBe("stale");
+      expect(
+        (
+          await db.query(
+            "SELECT result->>'reason' AS reason FROM channels_ebay_listing_checks WHERE connection_id=$1",
+            [connectionId],
+          )
+        ).rows[0],
+      ).toEqual({ reason: "generation-conflict" });
       expect(await readCompleteStream(r.eventStore, { streamId })).toHaveLength(1);
     }
-    const attempts = await Promise.allSettled([matches(target, command), matches(target, command)]);
-    expect(attempts.every((a) => a.status === "fulfilled")).toBe(true);
+    const attempts = await Promise.all([jobs.listingMatches(target, command), jobs.listingMatches(target, command)]);
+    expect(attempts[0]).toEqual(attempts[1]);
+    expect(await Promise.all([jobs.processListingCheck(), jobs.processListingCheck()]).then((a) => a.sort())).toEqual([
+      0, 1,
+    ]);
     const events = await readCompleteStream(r.eventStore, { streamId });
     expect(events).toHaveLength(1);
     expect(events[0]!.eventType).toBe("channels.channel-listing.existing-managed");
@@ -200,13 +305,39 @@ describe("committed existing offer links", () => {
       (await db.query("SELECT item_id,total_quantity FROM channels_inventory_item_facts WHERE account_id=$1", [owner]))
         .rows,
     ).toEqual([{ item_id: "item-a", total_quantity: 1 }]);
+    const drift = createEbayListingMatches({
+      db,
+      eventStore: r.eventStore,
+      ebayConnection: r.service,
+      read: async (url) => (url.includes("inventory_item") ? { total: 0 } : read(url)),
+    });
+    await drift.listingMatches(target, command);
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      expect(await drift.processListingCheck()).toBe(1);
+      expect(await scope("listing-a")).toBe("stale");
+      expect(await readCompleteStream(r.eventStore, { streamId })).toHaveLength(1);
+      await db.query("UPDATE channels_ebay_listing_checks SET due_at=now() WHERE connection_id=$1", [connectionId]);
+    }
+    expect(await drift.listingMatches(target)).toMatchObject({
+      state: "failed",
+      reason: "incomplete",
+      confirmationFailed: false,
+    });
+    await expect(
+      drift.listingMatches(target, {
+        context: context(),
+        value: { intent: "review", proof: original.proof, choices: [] },
+      }),
+    ).rejects.toThrow("generation-conflict");
     empty = true;
     expect(await matches(target, command)).toMatchObject({ linked: 0, held: false });
+    expect(read.mock.calls.at(-1)![0]).toMatch(/offer\?sku=test&limit=100&offset=0$/u);
     expect(await scope("listing-a")).toBe("current");
     const after = await readCompleteStream(r.eventStore, { streamId });
     expect(after[1]!.eventType).toBe("channels.channel-listing.existing-ended");
     expect(await linkVersion(db, streamId)).toBe(2);
     const duringRead = createEbayListingMatches({
+      db,
       eventStore: r.eventStore,
       ebayConnection: r.service,
       read: async () => {
@@ -216,7 +347,73 @@ describe("committed existing offer links", () => {
         return { total: 0 };
       },
     });
-    await expect(duringRead(target, command)).rejects.toThrow("generation-conflict");
+    await duringRead.listingMatches(target, command);
+    expect(await duringRead.processListingCheck()).toBe(1);
+    expect(await duringRead.listingMatches(target)).toMatchObject({ state: "failed", reason: "generation-conflict" });
     expect(await scope("listing-a")).toBe("stale");
+
+    await jobs.listingMatches(target, command);
+    const overdue = (await claimCheck(db))!;
+    expect(overdue.remainingMs).toBeGreaterThan(14 * 60_000);
+    expect(overdue.remainingMs).toBeLessThanOrEqual(15 * 60_000);
+    await db.query("UPDATE channels_ebay_listing_checks SET deadline_at=now(),due_at=now() WHERE lease_id=$1", [
+      overdue.lease,
+    ]);
+    read.mockClear();
+    await jobs.processListingCheck();
+    expect(read).not.toHaveBeenCalled();
+    expect(await jobs.listingMatches(target)).toMatchObject({ state: "failed", reason: "check-timeout" });
+
+    await jobs.listingMatches(target, command);
+    for (let pass = 0; pass < 3; pass++) {
+      const job = (await claimCheck(db))!;
+      const census = "changed-" + pass;
+      await saveProgress(db, job, { census, checked: 0, total: 5, offers: [] });
+      expect(
+        (
+          await db.query<{ restarts: number }>(
+            "SELECT restarts FROM channels_ebay_listing_checks WHERE binding_id=$1",
+            [job.bindingId],
+          )
+        ).rows[0]!.restarts,
+      ).toBe(pass);
+      await saveProgress(db, job, { census, checked: 4, total: 5, offers: [] });
+      expect(await interruptCheck(db, job, "incomplete")).toBe(false);
+      await db.query("UPDATE channels_ebay_listing_checks SET due_at=now() WHERE connection_id=$1", [connectionId]);
+    }
+    await jobs.processListingCheck();
+    expect(await jobs.listingMatches(target)).toMatchObject({ state: "failed", reason: "inventory-changing" });
+    expect(await jobs.processListingCheck()).toBe(0);
+
+    await db.query(
+      "UPDATE channels_ebay_seller_bindings SET capabilities=capabilities-'inventoryPublication' WHERE current_connection_id=$1",
+      [connectionId],
+    );
+    const beforeReadOnly = await finished();
+    expect(await matches(target, command)).toMatchObject({ needsAccess: true });
+    expect(await finished()).toHaveLength(beforeReadOnly.length + 1);
+
+    await db.query(
+      "UPDATE channels_ebay_seller_bindings SET capabilities=capabilities || '[\"inventoryPublication\"]'::jsonb WHERE current_connection_id=$1",
+      [connectionId],
+    );
+    await jobs.listingMatches(target, command);
+    const sameCensus = (await claimCheck(db))!;
+    await saveProgress(db, sameCensus, { census: "same", checked: 4, total: 5, offers: [] });
+    expect(await interruptCheck(db, sameCensus, "incomplete")).toBe(false);
+    await db.query("UPDATE channels_ebay_listing_checks SET due_at=now() WHERE binding_id=$1", [sameCensus.bindingId]);
+    const resumed = (await claimCheck(db))!;
+    expect(resumed.restarts).toBe(0);
+    await expect(
+      saveProgress(db, resumed, { census: "same", checked: 5, total: 5, offers: [] }),
+    ).resolves.toBeUndefined();
+    expect(await jobs.listingMatches(target)).toEqual({ state: "checking", checked: 5, total: 5 });
+    expect(
+      (
+        await db.query<{ restarts: number }>("SELECT restarts FROM channels_ebay_listing_checks WHERE binding_id=$1", [
+          resumed.bindingId,
+        ])
+      ).rows[0]!.restarts,
+    ).toBe(0);
   });
 });

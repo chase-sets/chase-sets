@@ -35,6 +35,13 @@ async fn probe(data: Value) -> Option<String> {
         return None;
     }
     let comment = format!("search-runner-parity:{marker}");
+    // The target may sit in public, where a deployed Discovery database keeps
+    // it beside the reader views a reset rebinds. No other schema is accepted.
+    let target = match data.get("target_schema") {
+        None => "search_native",
+        Some(Value::String(s)) if s == "public" => "public",
+        Some(_) => return None,
+    };
     let ep = Endpoints {
         catalog: endpoint(
             &data,
@@ -43,13 +50,7 @@ async fn probe(data: Value) -> Option<String> {
             "search_source_reader",
             &comment,
         )?,
-        discovery: endpoint(
-            &data,
-            "discovery",
-            "search_native",
-            "search_target_writer",
-            &comment,
-        )?,
+        discovery: endpoint(&data, "discovery", target, "search_target_writer", &comment)?,
         control: endpoint(
             &data,
             "control",

@@ -1075,11 +1075,19 @@ describe("Terraform state database URL export", () => {
       "checkout-order-readiness-trace.yml",
       "collections-anonymous-owner-redaction.yml",
       "collections-cutover-authority-capture.yml",
+      "discovery-alert-notification-decode-census.yml",
+      "discovery-alert-page-decode-census.yml",
       "discovery-category-decode-census.yml",
+      "discovery-feed-row-decode-census.yml",
+      "discovery-item-detail-decode-census.yml",
+      "discovery-market-decode-census.yml",
+      "discovery-offer-standing-decode-census.yml",
       "discovery-picker-decode-census.yml",
       "discovery-suggestion-staging-owner.yml",
+      "inventory-channel-allocation-decode-census.yml",
       "marketplace-provider-proof-status.yml",
       "platform-discovery-reader-preflight.yml",
+      "platform-policy-decode-census.yml",
       "platform-postgres-growth-evidence.yml",
       "platform-postgres-slow-query-digest.yml",
       "platform-production.yml",
@@ -1088,6 +1096,7 @@ describe("Terraform state database URL export", () => {
       "platform-staging-evidence-window.yml",
       "platform-staging-representative-commerce-state.yml",
       "platform-staging-wake-drills.yml",
+      "support-affected-line-decode-census.yml",
     ];
     const workflowDirectory = new URL("../.github/workflows/", import.meta.url);
     const workflowNames = (await readdir(workflowDirectory)).filter((name) => name.endsWith(".yml"));
@@ -1109,7 +1118,7 @@ describe("Terraform state database URL export", () => {
         count + (source.match(/uses: \.\/\.github\/actions\/export-managed-postgres-authority/g) ?? []).length,
       0,
     );
-    expect(invocationCount).toBe(23);
+    expect(invocationCount).toBe(32);
     const expectedAuthorityCalls = [
       [
         "catalog-completion-manifest.yml",
@@ -1160,9 +1169,57 @@ describe("Terraform state database URL export", () => {
         undefined,
       ],
       [
+        "discovery-alert-notification-decode-census.yml",
+        "census",
+        "Export marketplace database URL and TLS trust",
+        "url-export",
+        "direct",
+        undefined,
+      ],
+      [
         "discovery-category-decode-census.yml",
         "census",
         "Export catalog database URL and TLS trust",
+        "url-export",
+        "direct",
+        undefined,
+      ],
+      [
+        "discovery-alert-page-decode-census.yml",
+        "census",
+        "Export discovery database URL and TLS trust",
+        "url-export",
+        "direct",
+        undefined,
+      ],
+      [
+        "discovery-feed-row-decode-census.yml",
+        "census",
+        "Export catalog and discovery database URLs and TLS trust",
+        "url-export",
+        "direct",
+        undefined,
+      ],
+      [
+        "discovery-item-detail-decode-census.yml",
+        "census",
+        "Export catalog and discovery database URLs and TLS trust",
+        "url-export",
+        "direct",
+        undefined,
+      ],
+      [
+        "discovery-market-decode-census.yml",
+        "census",
+        "Export market source database URLs and TLS trust",
+        "url-export",
+        "direct",
+        undefined,
+      ],
+      [
+        "discovery-offer-standing-decode-census.yml",
+        "census",
+        "Export marketplace and discovery database URLs and TLS trust",
         "url-export",
         "direct",
         undefined,
@@ -1180,6 +1237,14 @@ describe("Terraform state database URL export", () => {
         "install-views",
         "Export only the direct Discovery staging owner",
         "staging-discovery-owner-file",
+        "direct",
+        undefined,
+      ],
+      [
+        "inventory-channel-allocation-decode-census.yml",
+        "census",
+        "Export inventory database URL and TLS trust",
+        "url-export",
         "direct",
         undefined,
       ],
@@ -1295,6 +1360,22 @@ describe("Terraform state database URL export", () => {
         "direct",
         undefined,
       ],
+      [
+        "support-affected-line-decode-census.yml",
+        "census",
+        "Export ordering and payments database URLs and TLS trust",
+        "url-export",
+        "direct",
+        undefined,
+      ],
+      [
+        "platform-policy-decode-census.yml",
+        "census",
+        "Export policy context database URLs and TLS trust",
+        "url-export",
+        "direct",
+        undefined,
+      ],
     ];
     const authorityCalls = consumers.flatMap(({ name, source }) => {
       const workflow = parseYaml(source);
@@ -1304,7 +1385,7 @@ describe("Terraform state database URL export", () => {
           .map((step) => ({ name, jobName, step, key: [name, jobName, step.name ?? step.id].join("|") })),
       );
     });
-    expect(authorityCalls).toHaveLength(23);
+    expect(authorityCalls).toHaveLength(32);
     expect(authorityCalls.map(({ key }) => key).sort()).toEqual(
       expectedAuthorityCalls.map(([name, jobName, stepName]) => [name, jobName, stepName].join("|")).sort(),
     );
@@ -1477,6 +1558,38 @@ describe("Terraform state database URL export", () => {
       ),
     ).rejects.toMatchObject({ classification: "managed-postgres-trust-only-input-invalid" });
     expect({ fetched, applied }).toEqual({ fetched: 0, applied: 0 });
+  });
+
+  it("can retain the runner CA for one explicitly chained consumer", async () => {
+    const removals = [];
+    const certificateBytes = Buffer.from(certificate, "utf8");
+    await reconcileManagedPostgresCaSecret(
+      {
+        mode: "trust-only-kubernetes-secret",
+        statePath: "state.json",
+        githubOutputPath: "github.output",
+        caPath,
+        retainCaPath: true,
+        digitalOceanToken: "synthetic-token",
+        environmentName: "staging",
+        namespace: "chase-sets-platform",
+        kubectlPath: "C:/synthetic/kubectl-double.exe",
+      },
+      {
+        readFile: async (path) => (path === "state.json" ? JSON.stringify(terraformState()) : certificateBytes),
+        writeCa: async () => undefined,
+        appendFile: async () => undefined,
+        applyManagedPostgresCaSecret: async () => undefined,
+        rm: async (path, options) => removals.push({ path, options }),
+        fetch: async () => ({
+          ok: true,
+          status: 200,
+          headers: { get: () => "application/json" },
+          text: async () => JSON.stringify({ ca: { certificate: certificateBytes.toString("base64") } }),
+        }),
+      },
+    );
+    expect(removals).toEqual([]);
   });
 
   it("fails closed when trust-only cleanup cannot remove its process-owned CA file", async () => {

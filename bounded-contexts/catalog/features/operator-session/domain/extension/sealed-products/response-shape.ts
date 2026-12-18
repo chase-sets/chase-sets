@@ -5,7 +5,12 @@ import type { z } from "zod";
 // those schemas (array positions become "[]"); anything else, including keys the
 // provider chose, becomes the fixed "unlisted" marker. Values are reduced to their
 // JSON kind, so no provider text, identifiers or prices leave the browser.
-export const sealedShapeStages = ["search", "detail"] as const;
+// "search" and "detail" are provider schema rejections. The other stages name the
+// later checks that refuse a schema-valid response: no search hit matched the
+// requested line and set exactly ("search-match"), a detail named another product,
+// line or set ("detail-identity"), or a reduced product failed the shared Catalog
+// post contract ("post").
+export const sealedShapeStages = ["search", "detail", "search-match", "detail-identity", "post"] as const;
 export const sealedShapeKinds = ["missing", "null", "string", "number", "boolean", "array", "object"] as const;
 export const sealedShapeIssueCodes = [
   "invalid_type",
@@ -88,9 +93,22 @@ const detailPaths = [
   "skus[].variant",
   "skus[].language",
 ] as const;
+const identityKeys = ["productLineId", "productLineName", "setId", "setName"] as const;
+export const sealedSearchIdentityKeys = identityKeys;
+export const sealedDetailIdentityKeys = ["productId", ...identityKeys] as const;
 export const sealedShapePaths: Readonly<Record<SealedShapeStage, readonly string[]>> = {
   search: searchPaths,
   detail: detailPaths,
+  "search-match": [summary, ...identityKeys.map((key) => `${summary}.${key}`)],
+  "detail-identity": sealedDetailIdentityKeys,
+  post: [
+    "$",
+    "contractVersion",
+    "observedAt",
+    "products",
+    "products[]",
+    ...detailPaths.filter((path) => path !== "$").map((path) => `products[].${path}`),
+  ],
 };
 
 export type SealedShapeStage = (typeof sealedShapeStages)[number];
@@ -123,6 +141,11 @@ function kindAt(body: unknown, path: readonly PropertyKey[]): SealedShapeIssue["
       return "missing";
     value = (value as Record<PropertyKey, unknown>)[segment];
   }
+  return sealedShapeKind(value);
+}
+
+// The JSON kind of a value, never the value itself.
+export function sealedShapeKind(value: unknown): SealedShapeIssue["received"] {
   if (value === undefined) return "missing";
   if (value === null) return "null";
   if (Array.isArray(value)) return "array";

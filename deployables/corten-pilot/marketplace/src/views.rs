@@ -8,6 +8,7 @@ use corten::{
 use corten_ui::{Toast, Toaster};
 use platform::{
     section::{PageHeader, Section},
+    surface::Surface,
     theme,
     ui::toasts::Toasts,
 };
@@ -43,6 +44,7 @@ mod imports_page;
 mod inventory_item_page;
 mod inventory_page;
 mod item_detail;
+mod listing_evidence;
 mod listing_new_page;
 mod listing_page;
 mod listing_recovery_notice;
@@ -87,6 +89,7 @@ mod submitted_offers_page;
 mod support_list_page;
 mod support_page;
 mod team_page;
+mod turnaround_page;
 
 pub use account_home_page::AccountHomePage;
 pub use account_page::{AccountPage, FeedbackId, ReviewId, account_live_parts};
@@ -96,12 +99,12 @@ pub use batch_documents_page::BatchDocumentsPage;
 pub use bulk_cart_sheet::BulkCartSheet;
 pub use bulk_reprice_page::{BulkRepricePage, bulk_reprice_part};
 pub use cart_item::{
-    AttemptBanner, CartHeading, CartIssue, CartItem, CartList, CartNotice, CartStack, CartTotals, CheckoutBar, CheckoutForm,
-    CheckoutLink, EmptyCart, Reputation,
+    AttemptBanner, CartHeading, CartIssue, CartItem, CartList, CartNotice, CartStack, ChangedSummary, CheckoutLink, EmptyCart,
+    OrderSummary,
 };
 pub use channels_page::{
-    ChannelConnectionPage, ChannelPublicationPage, ChannelPublicationsPage, ChannelsPage, ChannelsPending, EbayMatchesPage,
-    EbayPage,
+    ChannelConnectionPage, ChannelPublicationPage, ChannelPublicationsPage, ChannelsPage, ChannelsPending, EbayCheckPanel,
+    EbayMatchesPage, EbayPage,
 };
 pub use checkout_page::{BuyConfirmationPage, CheckoutPage, CheckoutRecovery};
 pub use checkout_start_page::CheckoutStartPage;
@@ -166,13 +169,18 @@ pub use submitted_offers_page::{SubmittedOfferPage, SubmittedOfferPreparing, Sub
 pub use support_list_page::SupportListPage;
 pub use support_page::SupportPage;
 pub use team_page::TeamPage;
+pub use turnaround_page::TurnaroundPage;
 
 /// Every component with a stylesheet or a script that pages in both areas render, tokens first.
 /// The kit's `Stack` is most screens' columns, so it is here rather than in each area's list.
 pub const COMPONENTS: &[Component] = &[
     theme::TOKENS,
     theme::PageCanvas,
+    platform::ui::motion::Motion,
+    platform::ui::appearance::AppearanceSheet,
+    platform::ui::appearance::handlers::COMPONENT,
     platform::numeric_value::NumericValue,
+    platform::ink_foil::FoilPanel,
     theme::BrandFoilText,
     platform::brand_mark::BrandMark,
     platform::ui::stack::Stack,
@@ -180,6 +188,7 @@ pub const COMPONENTS: &[Component] = &[
     platform::ui::input::Input,
     platform::ui::input_group::InputGroup,
     platform::search::SearchBox,
+    Surface,
     MarketNav,
     market_nav::header::COMPONENT,
     Section,
@@ -191,6 +200,7 @@ pub const COMPONENTS: &[Component] = &[
 /// The inventory list uses Create listing's catalog picker script, and corten-ui's handler that
 /// makes Record sale's dialog modal.
 pub const INVENTORY: &[Component] = &[
+    platform::ui::card::Card,
     PageActions,
     Recovery,
     handlers::COMPONENT,
@@ -198,9 +208,9 @@ pub const INVENTORY: &[Component] = &[
     DecisionCard,
     InventoryPage,
     InventoryItemPage,
-    platform::surface::Surface,
     ImportsPage,
     SkuReviewPage,
+    platform::ui::badge::Badge,
     crate::ledger::LedgerPage,
     platform::ui::button::Button,
     listing_new_page::handlers::COMPONENT,
@@ -228,6 +238,8 @@ pub const CHECKOUT_START: &[Component] = &[CheckoutStartPage];
 /// server draws it open, the analytics, and checkout start's page, which a guest's Buy now draws
 /// when it cannot start (`checkout_start::buy_as_guest`).
 pub const ITEM: &[Component] = &[
+    platform::ui::motion::gesture::COMPONENT,
+    listing_evidence::ListingEvidence,
     ItemDetail,
     item_detail::book_choices::COMPONENT,
     platform::chart::TimeSeries,
@@ -248,6 +260,7 @@ pub const ITEM: &[Component] = &[
 /// List's dialog empty, and a result's Add to List fills it with a patch from the item's handler
 /// (`POST /items/{slug}`).
 pub const SEARCH: &[Component] = &[
+    platform::ui::motion::gesture::COMPONENT,
     SearchPage,
     search_page::handlers::COMPONENT,
     item_detail::analytics::COMPONENT,
@@ -322,6 +335,9 @@ pub const SELL_CHECKOUT: &[Component] = &[SellCheckoutPage];
 
 /// The Seller Desk home (`/account/desk`).
 pub const DESK: &[Component] = &[DeskPage];
+
+/// Channel sale proceeds turnaround by currency (`/account/desk/turnaround`).
+pub const TURNAROUND: &[Component] = &[TurnaroundPage];
 
 /// The Seller Desk's money page (`/account/desk/money`). A payout's breakdown opens with
 /// `command="show-modal"`; a wallet adjustment's is drawn open (corten-ui's `dialog::modalClosedBy`).
@@ -411,7 +427,13 @@ pub const SALE_SHIPMENTS: &[Component] = &[
 
 /// A listing's public page (`/listings`), and checkout start's page, which a guest's Buy now draws
 /// when it cannot start (`checkout_start::buy_as_guest`).
-pub const LISTING: &[Component] = &[ListingPage, CheckoutStartPage];
+pub const LISTING: &[Component] = &[
+    ListingPage,
+    listing_evidence::ListingEvidence,
+    platform::ui::button::Button,
+    platform::ui::motion::gesture::COMPONENT,
+    CheckoutStartPage,
+];
 
 /// Signing in's pages (`/sign-in`, `/account/select`): the sign-in page's stylesheet and the
 /// passkey step's script.
@@ -520,6 +542,9 @@ pub fn SiteRobots(indexed: bool) -> impl Render {
 #[derive(Id)]
 pub struct MainContentId;
 
+#[derive(Id)]
+struct SellerTabsId;
+
 /// `Layout`'s document, with the shell (`shell`) or without it: for a page that cannot say who is
 /// asking, the offline page (the same for everyone; marketplace serves it outside its layout) and
 /// a session the API could not read, where a visitor's Sign in would be wrong.
@@ -537,10 +562,17 @@ pub fn Frame<'a, H: Render, C: Render>(
     children: C,
 ) -> impl Document + 'a {
     let p: Pilot = req.t();
-    let theme = viewer.and_then(|v| v.color_mode.theme());
+    // The service worker installs a single offline document for every visitor.
+    let account = viewer.filter(|v| !v.guest()).map(|v| v.presentation);
+    let choice = if req.is_current(&crate::app::url::offline::Offline, false) {
+        platform::session::ColorMode::VISITOR_DEFAULT
+    } else {
+        account.map_or_else(platform::session::ColorMode::current, |p| p.color_mode)
+    };
+    let theme = choice.theme();
     html! {
         <!DOCTYPE html>
-        <html lang={req.lang()} data-theme={theme}>
+        <html lang={req.lang()} data-theme={theme} data-color-mode={choice.as_str()}>
             <head>
                 <meta charset="utf-8">
                 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -559,7 +591,11 @@ pub fn Frame<'a, H: Render, C: Render>(
                 <Corten />
                 <script type="module" src={req.asset(crate::app::Static::APP_JS)}></script>
             </head>
-            <body class={theme::PageCanvas {}} data-shell={shell}>
+            <body
+                class={theme::PageCanvas {}}
+                data-shell={shell}
+                data-reduced-motion={account.and_then(|p| p.motion_override())}
+            >
                 if shell {
                     <MarketNav p={p} req={req} viewer={viewer} />
                 }
@@ -567,6 +603,11 @@ pub fn Frame<'a, H: Render, C: Render>(
                 if shell {
                     <MarketPhoneNav p={p} req={req} viewer={viewer} />
                 }
+                // Context changes with the page. The buyer's cart badge is a
+                // layout read and must survive outside the replaced content.
+                <div page id={SellerTabsId}>
+                    if shell { <market_nav::SellerShortcuts p={p} req={req} viewer={viewer} /> }
+                </div>
                 <Toasts>
                     <Toaster
                         close={p.shell_toast_close()}
@@ -585,7 +626,12 @@ pub fn Frame<'a, H: Render, C: Render>(
 /// `corten dev` it shows the error; Corten sends it with `X-Robots-Tag: noindex`. Corten starts the
 /// layout's reads for a failure the request is at fault for, a handler's `Refused` too, so the
 /// cart's count is drawn as on every other page.
-pub async fn error_page(failure: Failure, req: Req, session: Option<Caller<Session>>) -> HtmlResult {
+pub async fn error_page(
+    failure: Failure,
+    req: Req,
+    session: Option<Caller<Session>>,
+    headers: corten::http::HeaderMap,
+) -> HtmlResult {
     let p: Pilot = req.t();
     // Each case is named, so a case Corten adds stops this compiling.
     let (title, text) = match &failure {
@@ -629,14 +675,16 @@ pub async fn error_page(failure: Failure, req: Req, session: Option<Caller<Sessi
     }
     // Who is asking is unknown when the session could not be read: no shell, not a visitor's.
     let shell = !matches!(failure, Failure::Unidentified { .. });
-    req.page(html! {
-        <Frame req={&req} viewer={viewer} shell={shell} title={title} head="">
-            <h1>{title}</h1>
-            <p>{text}</p>
-            if let Some(detail) = &detail {
-                <pre>{detail}</pre>
-            }
-        </Frame>
+    platform::session::Appearance::error_page(&headers, || {
+        req.page(html! {
+            <Frame req={&req} viewer={viewer} shell={shell} title={title} head="">
+                <h1>{title}</h1>
+                <p>{text}</p>
+                if let Some(detail) = &detail {
+                    <pre>{detail}</pre>
+                }
+            </Frame>
+        })
     })
 }
 
@@ -829,13 +877,13 @@ pub fn cart_page<'a>(t: CartMsg, p: Pilot, screen: &'a CartScreen, notice: Optio
         Some(m) => cart_item::money(t, &m.amount, &m.currency),
         None => platform::numeric_value::MoneyDisplay::Fallback(t.page_priced_at_checkout().to_owned()),
     };
-    let total = money(readiness.and_then(|r| r.estimated_subtotal.as_ref()));
-    let known = readiness.is_some_and(|r| r.estimated_subtotal.is_some());
     let savings = money(readiness.and_then(|r| r.savings.as_ref()));
     let needs_review = readiness.is_some() && !screen.lines.is_empty() && !screen.ready();
     let blocked = readiness.map_or(0, |r| r.blocked_line_count);
     let offered = screen.offered();
-    let offered_seller = offered.and_then(|o| o.seller_display_name.as_deref().map(|name| crate::cart::Seller::of(name, o)));
+    let offered_seller = offered.and_then(|o| {
+        o.seller_display_name.as_deref().filter(|name| !name.trim().is_empty()).map(|name| crate::cart::Seller::of(name, o))
+    });
     let offer_title = match &offered_seller {
         Some(seller) => t
             .page_optimization_switch_to_seller_title(crate::text::cart_msg::PageOptimizationSwitchToSellerTitle {
@@ -845,18 +893,14 @@ pub fn cart_page<'a>(t: CartMsg, p: Pilot, screen: &'a CartScreen, notice: Optio
             .to_string(),
         None => t.page_optimization_available_title(savings.text()).to_string(),
     };
-    let context = if screen.ready() || readiness.is_none() {
-        t.page_taxes_and_shipping_calculated()
-    } else {
-        t.page_resolve_before_payment()
-    };
-    // Check out a ready cart as it is; a cart that is not ready continues to checkout to resolve it.
-    let check_out = readiness.map(|r| &r.declined).filter(|s| s.status == "ready");
     let lower_price = readiness.and_then(|r| r.accepted.as_ref()).filter(|_| screen.offer());
-    let (search, resolve) = (cart_item::link("/search"), url::CheckoutStart.href());
+    let search = cart_item::link("/search");
     html! {
-        <PageHeader eyebrow={t.page_buy_cart()} title={t.page_your_cart()} description={t.page_simple_cart_description()} />
-        <CartHeading title={t.page_items()} description={t.page_review_items_before_checkout()} />
+        if screen.pending || screen.lines.is_empty() {
+            <PageHeader eyebrow={t.page_buy_cart()} title={t.page_your_cart()} description={t.page_simple_cart_description()} />
+        } else {
+            <CartHeading t={t} search={&search} />
+        }
         match notice {
             Some(Said::Checkout(issue)) => { <CartIssue title={t.page_checkout_issue()} text={issue} /> }
             Some(Said::Attempt(attempt)) => { <AttemptBanner t={t} notice={attempt} /> }
@@ -875,46 +919,31 @@ pub fn cart_page<'a>(t: CartMsg, p: Pilot, screen: &'a CartScreen, notice: Optio
             <EmptyCart t={t} missing={screen.missing} />
         } else {
             <CartStack>
-                if needs_review {
-                    <CartNotice title={t.page_fulfillment_needs_review()} warning>
-                        if blocked == 1 {
-                            <p>{t.page_fulfillment_needs_review_description_one()}</p>
-                        } else {
-                            <p>{t.page_fulfillment_needs_review_description_many(blocked)}</p>
-                        }
-                    </CartNotice>
-                } else if screen.offer() {
-                    <CartNotice title={&offer_title} warning={false}>
-                        <p>{t.page_optimization_available_description()}</p>
-                        if let Some(seller) = &offered_seller {
-                            <Reputation t={t} seller={seller} />
-                        }
-                    </CartNotice>
-                }
-                <CartList>
-                    for line in &screen.lines {
-                        <CartItem t={t} p={p} line={line} paused={paused} />
+                <cart_item::CartReview>
+                    if needs_review {
+                        <CartNotice title={t.page_fulfillment_needs_review()} warning>
+                            if blocked == 1 {
+                                <p>{t.page_fulfillment_needs_review_description_one()}</p>
+                            } else {
+                                <p>{t.page_fulfillment_needs_review_description_many(blocked)}</p>
+                            }
+                        </CartNotice>
+                    } else if screen.offer() && matches!(screen.delivery, crate::cart::Delivery::Plain) {
+                        <cart_item::SavingsOffer
+                            title={&offer_title}
+                            description={t.page_optimization_available_description()}
+                            t={t}
+                            snapshot={lower_price}
+                            seller={offered_seller.as_ref()}
+                        />
                     }
-                </CartList>
-                <CartTotals t={t} items={screen.item_count()} total={&total} known={known} />
-                <CheckoutBar
-                    t={t}
-                    total={&total}
-                    context={context}
-                    primary={html! {
-                        if let Some(snapshot) = check_out {
-                            <CheckoutForm snapshot={snapshot} label={t.page_check_out()} primary />
-                        } else {
-                            <CheckoutLink href={&resolve} label={t.page_resolve_fulfillment()} primary />
+                    <CartList>
+                        for line in &screen.lines {
+                            <CartItem t={t} p={p} line={line} paused={paused} />
                         }
-                    }}
-                    secondary={html! {
-                        if let Some(snapshot) = lower_price {
-                            <CheckoutForm snapshot={snapshot} label={t.page_use_lower_fulfillment()} primary={false} />
-                        }
-                        <CheckoutLink href={&search} label={t.page_keep_shopping()} primary={false} />
-                    }}
-                />
+                    </CartList>
+                </cart_item::CartReview>
+                <OrderSummary t={t} screen={screen} document />
             </CartStack>
         }
     }

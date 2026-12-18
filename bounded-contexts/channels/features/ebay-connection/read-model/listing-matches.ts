@@ -118,6 +118,8 @@ export async function ebayPublicationScope(
        AND e.event_type='channels.ebay-listing-scan.completed' AND e.for_account_id=b.account_id
        AND e.payload->>'connectionId'=b.current_connection_id AND e.payload->>'bindingId'=b.binding_id
        AND e.payload->>'setupGeneration'=s.setup_generation::text
+       AND NOT EXISTS (SELECT 1 FROM channels_ebay_listing_checks c WHERE c.binding_id=b.binding_id
+         AND c.connection_id=b.current_connection_id AND c.account_id=b.account_id AND c.state<>'complete')
        AND NOT (e.payload->'heldItems' ? l.inventory_item_id)
        AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(e.payload->'assigned') a
          WHERE a->>'inventoryItemId'=l.inventory_item_id AND

@@ -7,9 +7,12 @@ import {
   pendingRegistrationLockAllowanceLedgerRow,
 } from "./staging-connection-envelope.mjs";
 
+// Retain the original trigger and exception boundary tests independently of the live tier.
+const fourGiB = () => ({ ...loadStagingConnectionEnvelopeInputs(), limit: 94, trigger: 75 });
+
 // The fleet before the native host: no host, and Kubernetes' default 30 s grace.
 const incumbent = () => ({
-  ...loadStagingConnectionEnvelopeInputs(),
+  ...fourGiB(),
   nativeCategoryHost: false,
   productionNativeCategoryHost: false,
   workerTerminationGraceSeconds: 30,
@@ -59,17 +62,17 @@ describe("staging aggregate direct backend envelope", () => {
       // its Job can start beside that worker's relays and admitted host pass.
       drains: { advisory: 10, bootstrap: 10 },
       productionDrains: { bootstrap: 10 },
-      trigger: 75,
-      limit: 94,
+      trigger: 315,
+      limit: 394,
       workerMaxConcurrentStarts: 4,
       productionWorkerMaxConcurrentStarts: 2,
-      allowance: "Auth pending-registration direct locks",
+      allowance: null,
       locks: { poolMax: 2, apiReplicas: 2, steady: 4, rolling: 8 },
       // One admitted holder: a host pass's three sessions, or one starting worker's.
       nonLockPhases: { steady: 58, rolling: 73, representative: 84, advisory: 80, bootstrap: 80 },
       phases: { steady: 62, rolling: 81, representative: 88, advisory: 84, bootstrap: 84 },
-      headroom: { steady: 32, rolling: 13, representative: 6, advisory: 10, bootstrap: 10 },
-      rollingTriggerHeadroom: 2,
+      headroom: { steady: 332, rolling: 313, representative: 306, advisory: 310, bootstrap: 310 },
+      rollingTriggerHeadroom: 234,
       productionLocks: { poolMax: 2, apiReplicas: 1, steady: 2, rolling: 4 },
       // Production's single admitted holder replaces its two starting workers' sessions.
       nonLockProductionPhases: { steady: 47, rolling: 58, bootstrap: 69 },
@@ -80,7 +83,7 @@ describe("staging aggregate direct backend envelope", () => {
     });
     // Base 573d1a15 had a per-URL bootstrap maximum of four; even with
     // phase exclusion, 40 pooled + 8 waiters + (21 * 4 + 1 lock) = 133.
-    expect(() => enforceStagingConnectionEnvelope({ ...input, bootstrapPoolMax: 4, scenarioPoolMax: 4 })).toThrow(
+    expect(() => enforceStagingConnectionEnvelope({ ...fourGiB(), bootstrapPoolMax: 4, scenarioPoolMax: 4 })).toThrow(
       "exceeds its tier trigger or hard budget",
     );
   });
@@ -111,7 +114,7 @@ describe("staging aggregate direct backend envelope", () => {
       categoryHost: 3,
       phases: { rolling: 81 },
     });
-    expect(() => enforceStagingConnectionEnvelope({ ...input, workerSettlementBootstrapPoolMax: 5 })).toThrow(
+    expect(() => enforceStagingConnectionEnvelope({ ...fourGiB(), workerSettlementBootstrapPoolMax: 5 })).toThrow(
       '"rolling":83',
     );
     // Starting workers wait for the same admission, so more of them add no direct sessions.

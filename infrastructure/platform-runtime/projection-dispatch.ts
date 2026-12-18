@@ -2,7 +2,7 @@ import { loadSubscriptionWriterReceipt, type ContextProjectionGroup } from "@cha
 import type { createProjectionReceiptPublisher } from "./control-plane";
 import {
   categoryHostFingerprint,
-  type CategoryHostDatabase,
+  type HostDatabases,
   type HostSetting,
   type ProjectionPort,
   type RecoveryReply,
@@ -127,11 +127,7 @@ export function createProjectionDispatch(
       allowUnversioned?: boolean;
       /** The setting the host attests for this projection, if it has one. */
       setting?: HostSetting;
-      databases: Readonly<{
-        catalog: CategoryHostDatabase;
-        discovery: CategoryHostDatabase;
-        control: CategoryHostDatabase;
-      }>;
+      databases: HostDatabases;
     }>;
   }>,
 ) {
@@ -188,10 +184,14 @@ export function createProjectionDispatch(
       subscription.inlineApply ||
       !binding.eventTypes.length ||
       !sameEvents(subscription.eventTypes) ||
-      !sameEvents(Object.keys(subscription.handlers ?? {})) ||
-      !binding.eventTypes.every(
-        (type, i) => typeof handlers[i] === "function" && subscription.handlers?.[type] === handlers[i],
-      )
+      // A group only the host applies carries no handlers; otherwise the incumbent's
+      // handlers must cover exactly the bound events and stay the ones bound.
+      (subscription.nativeHost === true
+        ? Object.keys(subscription.handlers ?? {}).length > 0
+        : !sameEvents(Object.keys(subscription.handlers ?? {})) ||
+          !binding.eventTypes.every(
+            (type, i) => typeof handlers[i] === "function" && subscription.handlers?.[type] === handlers[i],
+          ))
     )
       refuse();
   }

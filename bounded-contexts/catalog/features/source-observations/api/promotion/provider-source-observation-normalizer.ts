@@ -197,6 +197,8 @@ function validateNormalizedObservationContract(
       return;
     case "yugioh-card-print":
       requireNormalizedString(normalized, "name", diagnostics);
+      // The print code is the card's collector number and merge key; a blank one would merge a whole set.
+      requireNormalizedString(normalized, "cardNumber", diagnostics);
       requireNormalizedString(normalized, "setName", diagnostics);
       requireNormalizedLiteral(normalized, "tcg", "yugioh", diagnostics);
       requireNormalizedArray(normalized, "imageUrls", diagnostics, { allowEmpty: true });
@@ -317,6 +319,19 @@ function requiredFieldDiagnostic(fieldKey: string, expectation: string): Catalog
   };
 }
 
+/** A provider payload the mapping contract refuses to record, with the typed diagnostics that refused it. */
+export class CatalogProviderSourceObservationNormalizationError extends Error {
+  public readonly providerKey: string;
+  public readonly diagnostics: readonly CatalogProviderMappingInterpreterDiagnostic[];
+
+  public constructor(providerKey: string, diagnostics: readonly CatalogProviderMappingInterpreterDiagnostic[]) {
+    super(formatCatalogProviderNormalizationDiagnostics(providerKey, diagnostics));
+    this.name = "CatalogProviderSourceObservationNormalizationError";
+    this.providerKey = providerKey;
+    this.diagnostics = diagnostics;
+  }
+}
+
 export function requireCatalogProviderSourceObservation(input: {
   contract: CatalogProviderSourceObservationMappingContract;
   payload: JsonValue;
@@ -325,7 +340,7 @@ export function requireCatalogProviderSourceObservation(input: {
 }): CatalogProviderSourceObservationInput {
   const result = normalizeCatalogProviderSourceObservation(input);
   if (!result.observation) {
-    throw new Error(formatCatalogProviderNormalizationDiagnostics(input.contract.providerKey, result.diagnostics));
+    throw new CatalogProviderSourceObservationNormalizationError(input.contract.providerKey, result.diagnostics);
   }
 
   return result.observation;

@@ -17,7 +17,7 @@ Use the stable IDs below in PR #1028, #1020, #1023, #1025, and milestone comment
 
 ## Section Shell Rows
 
-The platform-admin-only Provider Connections route is `/platform/provider-connections`, gated by `provider-connections.view` and the platform-admin role. Its real-loader contract coverage is `deployables/admin-web/app/provider-connections.test.tsx`: Catalog provider actions resolve to the registered owner route; Channels rows are read-only. This is controlled local fixture coverage, not deployed smoke evidence.
+The platform-admin-only Provider Connections route is `/platform/provider-connections`, gated by `provider-connections.view` and the platform-admin role. Its contract coverage is `provider_connections_need_a_platform_admin_and_show_each_connections_freshness` in `deployables/corten-pilot/admin/src/tests.rs`. This is controlled local fixture coverage, not deployed smoke evidence.
 
 | ID | Section | Route | Actor | Required Evidence |
 | --- | --- | --- | --- | --- |
@@ -60,16 +60,16 @@ These rows are exercised by `pnpm run smoke:platform` when `PLATFORM_ADMIN_EMAIL
 
 ## Partial-Actor Local Evidence Rows
 
-These rows are exercised by `pnpm --filter @chase-sets/app-admin-web run test -- admin-section-loader.server host`. They do not replace deployed/browser evidence for final closure, but they are the stable local regression evidence for route-specific signed-out fallback permissions, section-root redirects, and shared-permission visibility.
+These rows are exercised by `cargo test --manifest-path deployables/corten-pilot/Cargo.toml -p corten-pilot-admin section`, the Corten admin's section-home and section-nav tests. They do not replace deployed/browser evidence for final closure, but they are the stable local regression evidence for route-specific signed-out fallback permissions, section-root redirects, and shared-permission visibility.
 
 | ID | Actor Row | Evidence Files |
 | --- | --- | --- |
-| EVIDENCE-AS-ACTOR-SECURITY-MANAGE | AS-ACTOR-SECURITY-MANAGE | `deployables/admin-web/app/admin-section-loader.server.test.ts`, `deployables/admin-web/app/host.test.ts` |
-| EVIDENCE-AS-ACTOR-PROJECTION-OPERATIONS-VIEW | AS-ACTOR-PROJECTION-OPERATIONS-VIEW | `deployables/admin-web/app/admin-section-loader.server.test.ts`, `deployables/admin-web/app/host.test.ts` |
-| EVIDENCE-AS-ACTOR-MEMBERSHIPS-VIEW | AS-ACTOR-MEMBERSHIPS-VIEW | `deployables/admin-web/app/admin-section-loader.server.test.ts`, `deployables/admin-web/app/host.test.ts` |
-| EVIDENCE-AS-ACTOR-PUBLIC-PRESENCE-VIEW | AS-ACTOR-PUBLIC-PRESENCE-VIEW | `deployables/admin-web/app/admin-section-loader.server.test.ts`, `deployables/admin-web/app/host.test.ts` |
-| EVIDENCE-AS-ACTOR-POSTAGE-POLICIES-VIEW | AS-ACTOR-POSTAGE-POLICIES-VIEW | `deployables/admin-web/app/admin-section-loader.server.test.ts`, `deployables/admin-web/app/host.test.ts` |
-| EVIDENCE-AS-ACTOR-PLATFORM-FEEDBACK-VIEW | AS-ACTOR-PLATFORM-FEEDBACK-VIEW | `deployables/admin-web/app/admin-section-loader.server.test.ts`, `deployables/admin-web/app/host.test.ts` |
+| EVIDENCE-AS-ACTOR-SECURITY-MANAGE | AS-ACTOR-SECURITY-MANAGE | `deployables/corten-pilot/admin/src/tests.rs` |
+| EVIDENCE-AS-ACTOR-PROJECTION-OPERATIONS-VIEW | AS-ACTOR-PROJECTION-OPERATIONS-VIEW | `deployables/corten-pilot/admin/src/tests.rs` |
+| EVIDENCE-AS-ACTOR-MEMBERSHIPS-VIEW | AS-ACTOR-MEMBERSHIPS-VIEW | `deployables/corten-pilot/admin/src/tests.rs` |
+| EVIDENCE-AS-ACTOR-PUBLIC-PRESENCE-VIEW | AS-ACTOR-PUBLIC-PRESENCE-VIEW | `deployables/corten-pilot/admin/src/tests.rs` |
+| EVIDENCE-AS-ACTOR-POSTAGE-POLICIES-VIEW | AS-ACTOR-POSTAGE-POLICIES-VIEW | `deployables/corten-pilot/admin/src/tests.rs` |
+| EVIDENCE-AS-ACTOR-PLATFORM-FEEDBACK-VIEW | AS-ACTOR-PLATFORM-FEEDBACK-VIEW | `deployables/corten-pilot/admin/src/tests.rs` |
 
 ## Link Rows
 

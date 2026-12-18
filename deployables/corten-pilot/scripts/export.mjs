@@ -424,7 +424,9 @@ const PAGE_ICONS = [
   "chevronDown",
   "chevronLeft",
   "chevronRight",
+  "filter",
   "grid",
+  "heart",
   "image",
   "info",
   "message",
@@ -478,6 +480,10 @@ const colors = {
   background: "background",
   "spotlight-a": "page-spotlight-a",
   "spotlight-b": "page-spotlight-b",
+  "spotlight-background": "spotlight-background",
+  "spotlight-card": "spotlight-card",
+  "spotlight-foreground": "spotlight-foreground",
+  "spotlight-border": "spotlight-border",
   surface: "card",
   "surface-elevated": "elevated",
   "surface-2": "surface-2",
@@ -543,6 +549,15 @@ function dtcgDimension(text) {
   const match = /^(-?[\d.]+)(px|rem)$/.exec(text);
   if (!match) throw new Error(`styles.css: ${text} is not a length in px or rem`);
   return { value: Number(match[1]), unit: match[2] };
+}
+function motionToken(text) {
+  const time = /^(\d+(?:\.\d+)?)(ms|s)$/.exec(text);
+  if (time) return { $type: "duration", $value: { value: Number(time[1]), unit: time[2] } };
+  const curve = /^cubic-bezier\(([^)]+)\)$/.exec(text);
+  const points = curve?.[1].split(",").map((n) => (n.trim() ? Number(n) : NaN));
+  if (points?.length !== 4 || !points.every(Number.isFinite))
+    throw new Error(`styles.css: invalid motion token ${text}`);
+  return { $type: "cubicBezier", $value: points };
 }
 function dtcgShadow(text) {
   const match = /^(\S+) (\S+) (\S+)(?: (\S+))? (rgba?\([^)]*\)|#[0-9a-f]{6})$/i.exec(text);
@@ -645,6 +660,12 @@ function tokens() {
   groups.radius = { ...groups.radius, $root: { $value: "{radius.md}" } };
   const base = {
     ...groups,
+    motion: Object.fromEntries(
+      ["press", "fast", "base", "slow", "settle", "ease", "exit"].map((key) => [
+        key,
+        motionToken(value(`motion-${key}`)),
+      ]),
+    ),
     $extensions: {
       "run.corten": {
         // Tailwind's names and widths, the design system's. The kit's phone layouts (NavBar, Stats,

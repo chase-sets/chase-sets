@@ -26,7 +26,8 @@ describe("coordinator provider authority", () => {
       retained = send;
     });
     await expect(retained(req)).rejects.toThrow("provider-slot-refused");
-    expect(transport).toHaveBeenCalledExactlyOnceWith(req);
+    // The budget asks beforeSend to learn when the request actually leaves.
+    expect(transport).toHaveBeenCalledExactlyOnceWith(req, { beforeSend: expect.any(Function) });
   });
   it.each([
     ["session", "sp-api"],

@@ -285,7 +285,7 @@ describe("portable route manifest contract", () => {
       }),
     );
     expect({ routeCount, portableCount, webResourceOnlyCount }).toEqual({
-      routeCount: 94,
+      routeCount: 95,
       portableCount: 3,
       webResourceOnlyCount: 5,
     });
@@ -308,19 +308,24 @@ describe("portable route manifest contract", () => {
     }
   });
 
-  it("still resolves admin-web's route modules and refuses a module-free record outside the metadata-only hosts", async () => {
-    expect(METADATA_ONLY_WEB_HOSTS).not.toContain("admin-web");
+  it("reads admin-web's records as metadata only and refuses a module-free record outside the metadata-only hosts", async () => {
+    expect(METADATA_ONLY_WEB_HOSTS).toContain("admin-web");
     const adminRoutes = await readHostRoutes("admin-web");
     expect(adminRoutes.length).toBeGreaterThan(0);
-    for (const entry of adminRoutes) expect(entry.source).toEqual(expect.any(String));
+    for (const entry of adminRoutes) {
+      expect(entry).not.toHaveProperty("source");
+      expect(entry.route.fileExport).toBeUndefined();
+    }
 
+    // Every real web host is metadata only now, so a host outside the list stands in for one that serves modules.
     const [{ contextName, contextDirectory, route }] = adminRoutes;
-    const { fileExport: _fileExport, ...moduleFree } = route;
-    await expect(
-      hostRouteEntry({ host: "admin-web", contextDirectory, contextName, route: moduleFree }),
-    ).rejects.toThrow("names no module");
-    await expect(
-      hostRouteEntry({ host: "marketplace-web", contextDirectory, contextName, route: moduleFree }),
-    ).resolves.toEqual({ contextName, contextDirectory, route: moduleFree });
+    await expect(hostRouteEntry({ host: "synthetic-web", contextDirectory, contextName, route })).rejects.toThrow(
+      "names no module",
+    );
+    await expect(hostRouteEntry({ host: "admin-web", contextDirectory, contextName, route })).resolves.toEqual({
+      contextName,
+      contextDirectory,
+      route,
+    });
   });
 });

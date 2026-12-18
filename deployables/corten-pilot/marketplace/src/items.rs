@@ -936,7 +936,7 @@ pub(crate) async fn page(
         }
         _ => (None, true),
     };
-    let item = match item {
+    let mut item = match item {
         Some(item) => item,
         None if !behind => return Err(corten::Error::status(StatusCode::NOT_FOUND)),
         None => match unwaited.item(&id).await {
@@ -963,12 +963,29 @@ pub(crate) async fn page(
         .or_else(|| saving::saved(|key| first(key).cloned(), &save).map(BuyNotice::Saved));
     let (terms, history) =
         tokio::join!(offer_terms(session, &caller, &item, &address), market_history(&unwaited, &item, &address));
+    if !behind {
+        selected_evidence(&unwaited, &mut item, &address).await;
+    }
     let (matches, setup, selected) = overlay_parts(&req, session, overlay, receipt.is_some());
     // The listing the address names was just published and the item's read is behind it.
     let listing_pending = address.listing.clone().filter(|_| behind && receipt.is_some());
     let behind = behind || setup == ListingSetup::Recovering;
     let reads = PageReads { terms, matches, selected, behind, setup, listing_pending, similar, history, save };
     render(&req, session, item, &address, notice.as_ref(), StatusCode::OK, reads)
+}
+
+/// Only a buyer's explicit selection may request seller photos. A best-match
+/// recommendation can change while the page is open and is not a copy choice.
+pub(crate) async fn selected_evidence(caller: &Caller<'_>, item: &mut Item, address: &Address) {
+    let (Market::Buy, Some(id)) = (address.market, address.listing.as_deref()) else { return };
+    let picks = initial_picks(item, address);
+    if let Some(listing) = item
+        .market_listings
+        .iter_mut()
+        .find(|l| l.listing_id == id && l.catalog_catalog_item_id == item.catalog_item_id && matches(&l.selected_options, &picks))
+    {
+        listing.load_evidence(caller).await;
+    }
 }
 
 /// The Sales tab's market history (`market-history-loader.ts`), when it is the tab shown: the
@@ -1251,6 +1268,34 @@ impl Viewing {
     }
 }
 
+/// Don't interrupt photo inspection on an identical replay. A batch cursor alone
+/// doesn't identify the content: another projection or a previously failed read
+/// may now supply a different result. Keep only a digest, not a page per stream.
+#[derive(Default)]
+pub(crate) struct MarketRedraw {
+    previous: Option<[u8; 32]>,
+}
+
+impl MarketRedraw {
+    pub(crate) fn parts(&mut self, sync: bool, (mut gallery, controls): (String, String)) -> String {
+        use sha2::{Digest, Sha256};
+        let key = Sha256::digest(gallery.as_bytes()).into();
+        if self.previous.replace(key) == Some(key) && !sync {
+            return controls;
+        }
+        gallery.push_str(&controls);
+        gallery
+    }
+
+    pub(crate) fn fragment(&mut self, cursor: Option<String>, sync: bool, parts: (String, String)) -> corten::Fragment {
+        let fragment = corten::Fragment::new(self.parts(sync || cursor.is_none(), parts));
+        match cursor {
+            Some(cursor) => fragment.cursor(cursor),
+            None => fragment,
+        }
+    }
+}
+
 /// The page's market parts for `<corten-live>` (marketplace's `useRealtimePatchedSnapshot` on
 /// the item's topics): on each change to the item (`item:{id}`, which its listings', offers' and
 /// Pricing's market stats' patches name), the item is read again, and its market summary, market
@@ -1273,21 +1318,16 @@ pub(crate) async fn live(
     let (t, viewing, address): (ItemMsg, _, _) = (req.t(), Viewing::of(session), Address::read(&raw));
     let topic = format!("item:{id}");
     let changes = config.platform.caller(&headers, config.proto, None).changes(&[&topic], since.0);
+    let mut redraw = MarketRedraw::default();
     let fragments = changes
         .take_while(|tick| std::future::ready(!matches!(tick, Tick::Refused(_))))
-        .filter_map(|tick| {
-            std::future::ready(match tick {
-                Tick::Changed(cursor, _) => Some(cursor),
-                // The page was drawn just now; a reconnect resumes from its last cursor.
-                Tick::Opened(_) | Tick::Refused(_) => None,
-            })
-        })
-        .then(move |cursor| {
+        .then(move |tick| {
             let (config, headers, id, address, viewing) =
                 (config.clone(), headers.clone(), id.clone(), address.clone(), viewing.clone());
             async move {
+                let Tick::Changed(cursor, change) = tick else { return None };
                 let caller = config.platform.caller(&headers, config.proto, None);
-                let item = match caller.item(&id).await {
+                let mut item = match caller.item(&id).await {
                     Ok(Some(item)) => item,
                     Ok(None) => return None,
                     Err(error) => {
@@ -1310,17 +1350,15 @@ pub(crate) async fn live(
                     }
                 };
                 let (history, (matches, selected)) = tokio::join!(market_history(&caller, &item, &address), overlay);
+                selected_evidence(&caller, &mut item, &address).await;
                 let slug = item.slug.clone().unwrap_or_else(|| item.catalog_item_id.clone());
                 let mut screen = viewing.screen(with_selected(item, selected), &address, &matches);
                 screen.history = history;
-                let html = views::item_live_parts(t, &screen, &address, &slug).to_html();
-                Some(match cursor {
-                    Some(cursor) => corten::Fragment::new(html).cursor(cursor),
-                    None => corten::Fragment::new(html),
-                })
+                Some((cursor, change.sync, views::item_live_parts(t, &screen, &address, &slug)))
             }
         })
-        .filter_map(std::future::ready);
+        .filter_map(std::future::ready)
+        .map(move |(cursor, sync, parts)| redraw.fragment(cursor, sync, parts));
     corten::live(fragments)
 }
 

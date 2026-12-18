@@ -6,10 +6,10 @@ publish = false
 
 [features]
 # Cargo unifies serde_json's features across the host: the search backend's
-# float_roundtrip (and both backends' preserve_order) also apply to the category
-# runner here. The lockfile keeps the versions each runner's own parity proved,
+# float_roundtrip (and the backends' preserve_order) also apply to the category
+# and picker runners here. The lockfile keeps the versions each runner's own parity proved,
 # and the category host cases run against this build.
-discovery-projections = ["dep:chase-sets-discovery-category-runner", "dep:chase-sets-discovery-search-runner", "dep:chase-sets-projection-runner", "dep:getrandom", "dep:libc", "dep:tokio", "dep:url"]
+discovery-projections = ["dep:chase-sets-discovery-category-runner", "dep:chase-sets-discovery-saved-list-picker-runner", "dep:chase-sets-discovery-search-runner", "dep:chase-sets-projection-runner", "dep:getrandom", "dep:libc", "dep:tokio", "dep:url", "dep:windows-sys"]
 
 [[bin]]
 name = "discovery-projections"
@@ -17,6 +17,7 @@ required-features = ["discovery-projections"]
 
 [dependencies]
 chase-sets-discovery-category-runner = { path = "../../../bounded-contexts/discovery/features/categories/read-model/category-projection-runner", features = ["native-postgres"], optional = true }
+chase-sets-discovery-saved-list-picker-runner = { path = "../../../bounded-contexts/discovery/features/saved-list-addition/read-model/saved-list-picker-runner", features = ["native-postgres"], optional = true }
 chase-sets-discovery-search-runner = { path = "../../../bounded-contexts/discovery/features/search/read-model/search-projection-runner", features = ["native-postgres"], optional = true }
 chase-sets-projection-runner = { path = "../../../infrastructure/bounded-context-runtime/native-projection-runner", optional = true }
 getrandom = { version = "0.4", optional = true }
@@ -27,6 +28,10 @@ chase-sets-bounded-context-runtime = { path = "../../../infrastructure/bounded-c
 chase-sets-identity-founders-cohort-worker = { path = "../../../bounded-contexts/identity/features/founders-cohort/read-model/founders-cohort-worker" }
 chase-sets-platform-runtime = { path = "../../../infrastructure/platform-runtime/native" }
 serde_json = "1"
+
+# A Windows development machine serves the host on owner-only named pipes.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", optional = true, features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Threading"] }
 
 [dev-dependencies]
 chase-sets-event-core-postgres-read-model = { path = "../../../infrastructure/event-core-postgres/native-read-model" }

@@ -6,7 +6,7 @@ import type { CommandHandler } from "@chase-sets/event-core/command-handler";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createId, type AccountId, type CheckoutSessionId } from "@chase-sets/primitives/typed-ids";
 import type { CheckoutCartServices } from "../../cart/api/runtime";
-import type { CheckoutCartLineRow } from "../../cart/read-model/queries";
+import { cartLineToSessionLine } from "../../cart/api/contracts";
 import {
   applyCartReadinessToLines,
   validateCartReadinessSnapshot,
@@ -47,24 +47,6 @@ type SessionEntryDeps = Readonly<{
   cart: CheckoutCartServices;
   commandHandler: CommandHandler<CheckoutSessionCommand, CheckoutSessionState, CheckoutSessionEvent>;
 }>;
-
-function cartLineToSessionLine(line: CheckoutCartLineRow): CheckoutSessionLine {
-  return {
-    listingId: line.locked_listing_id,
-    cartLineId: line.line_id,
-    catalogItemId: line.catalog_catalog_item_id,
-    productId: line.product_id,
-    itemTitle: line.item_title,
-    itemSubtitle: line.item_subtitle,
-    selectedOptions: [...line.selected_options],
-    productSummary: line.product_summary,
-    quantity: line.quantity,
-    fulfillmentMode: line.fulfillment_mode,
-    lockedListingId: line.locked_listing_id,
-    sellerPreferenceId: line.seller_preference_id,
-    availabilityState: line.availability_state,
-  };
-}
 
 export function commitMetadataFromStoredEvents(
   events: readonly { eventId: unknown; globalPosition: unknown; streamId: string }[],

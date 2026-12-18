@@ -1,0 +1,574 @@
+// Run via tests::seller_workbench. All accounts, catalog reads and writes are loopback fixtures.
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
+import { chromium, expect } from "@playwright/test";
+import { checkSectionPanel } from "./check-section-panel.mjs";
+
+const origin = process.argv[2];
+assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
+const browser = await chromium.launch();
+const errors = [];
+const evidence = createRequire(new URL("../../../infrastructure/playwright-evidence/package.json", import.meta.url));
+const axe = createRequire(evidence.resolve("@axe-core/playwright"))("axe-core");
+const violations = [];
+const imports = "/account/inventory/imports";
+const workspace = ["Shipping", "Inventory", "Listings", "Sales", "Browse"];
+const batch = imports + "/imb_1";
+const item = "/account/inventory/items/inv_1";
+
+async function capture(page, name, theme) {
+  await page.evaluate(() => document.fonts.ready);
+  const width = page.viewportSize().width;
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+  assert.ok(overflow <= 1, name + " overflows by " + overflow + "px at " + width);
+  const file = new URL(`../../../artifacts/corten-pilot/shop-${name}-${theme}-${width}.png`, import.meta.url);
+  await page.screenshot({ path: fileURLToPath(file), animations: "disabled" });
+}
+
+async function visit(page, path) {
+  const response = await page.goto(path, { waitUntil: "domcontentloaded" });
+  assert.equal(response?.status(), 200, path);
+  await page.evaluate(() => document.fonts.ready);
+}
+
+async function audit(page, region, theme) {
+  if (!(await page.evaluate(() => Boolean(window.axe)))) await page.evaluate(axe.source);
+  const findings = await region.evaluate(async (element) => {
+    const result = await window.axe.run(element, {
+      runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"] },
+    });
+    return {
+      violations: result.violations.map((v) => [v.id, v.nodes[0].target, v.nodes[0].failureSummary]),
+      incomplete: result.incomplete.map((v) => v.id),
+    };
+  });
+  console.log("Seller audit:", theme, page.viewportSize().width, JSON.stringify(findings));
+  violations.push(...findings.violations);
+}
+
+async function checkDock(page, labels, current) {
+  const dock = page.getByRole("navigation", { name: "Marketplace", exact: true });
+  const links = dock.getByRole("link");
+  await expect(links).toHaveText(labels);
+  const inImports = new URL(page.url()).pathname === imports;
+  await expect(dock.locator('a[aria-current="page"]')).toHaveCount(inImports ? 0 : 1);
+  await expect(dock.locator(inImports ? 'li[aria-current="location"]' : 'a[aria-current="page"]')).toHaveText(current);
+  await expect(links.locator("svg")).toHaveCount(labels.length);
+  const sizes = await links.evaluateAll((items) =>
+    items.map((item) => {
+      const { width, height } = item.getBoundingClientRect();
+      return { width, height, overflow: item.scrollWidth - item.clientWidth };
+    }),
+  );
+  assert(
+    sizes.every((item) => item.width >= 44 && item.height >= 44 && item.overflow <= 1),
+    JSON.stringify(sizes),
+  );
+}
+
+// Check before clicking: Playwright can otherwise scroll a covered action into view.
+async function checkStickyActions(page, names) {
+  await page.evaluate(() => scrollTo({ top: document.documentElement.scrollHeight / 2, behavior: "instant" }));
+  const dock = page.getByRole("navigation", { name: "Marketplace", exact: true });
+  await expect(dock).toBeVisible();
+  const top = await dock.evaluate((el) => el.getBoundingClientRect().top);
+  for (const name of names) {
+    const button = page.getByRole("button", { name, exact: true });
+    await expect(button).toBeEnabled();
+    const reachable = await button.evaluate((el, dockTop) => {
+      const box = el.getBoundingClientRect();
+      const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+      return box.top >= 0 && box.bottom <= dockTop && el.contains(hit);
+    }, top);
+    assert.ok(reachable, name + " must receive taps above the phone navigation");
+  }
+}
+
+async function reviewListings(page, account, width, theme, js) {
+  const path = "/account/inventory/tcgplayer-listings";
+  const main = page.getByRole("main");
+  const writes = [];
+  const record = (request) => {
+    if (request.method() === "POST" && new URL(request.url()).pathname === path) writes.push(request);
+  };
+  page.on("request", record);
+  await visit(page, path);
+  const question = main.getByRole("region", { name: "Are your TCGplayer listings raw cards?" });
+  const raw = question.getByRole("button", { name: "Yes, all raw cards" });
+  const mixed = question.getByRole("button", { name: "Some are graded slabs" });
+  await expect(raw).toHaveCount(1);
+  await expect(mixed).toBeVisible();
+  await expect(question).toContainText("Listings waiting on this answer: 40");
+  await expect(main.locator("dl dd")).toHaveText(["412", "42"]);
+  await capture(page, "review", theme);
+  if (width < 600) {
+    const dock = await page.getByRole("navigation", { name: "Marketplace", exact: true }).boundingBox();
+    for (const control of [raw, mixed]) {
+      const box = await control.boundingBox();
+      assert.ok(box.height >= 44 && box.y + box.height <= dock.y, "Both account choices must clear the phone dock");
+      assert.ok(
+        await control.evaluate((el) => {
+          const { x, y, width, height } = el.getBoundingClientRect();
+          return el.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+        }),
+        "The account question should accept a tap without scrolling",
+      );
+    }
+  } else if (width >= 1024) {
+    const prompt = await question.boundingBox();
+    const queue = await main.getByRole("region", { name: "Needs you" }).boundingBox();
+    assert.ok(prompt.x + prompt.width <= queue.x && Math.abs(prompt.y - queue.y) <= 1, "Review beside the question");
+  }
+  if (js && (width === 390 || width === 1280)) await audit(page, main, theme);
+  const umbreon = main.getByRole("listitem").filter({ hasText: "Umbreon ex" });
+  await expect(umbreon).toContainText("Pokemon");
+  await expect(umbreon).toContainText("Prismatic Evolutions");
+  await expect(umbreon).toContainText("161/131");
+  await expect(umbreon).toContainText("Near Mint");
+  await expect(umbreon.getByText("Near Mint", { exact: true })).toHaveCSS("border-top-style", "solid");
+  const choices = umbreon.getByRole("group", {
+    name: "Umbreon ex, Pokemon, Prismatic Evolutions, 161/131, Near Mint",
+    exact: true,
+  });
+  const printing = choices.getByRole("button", { name: "Reverse Holofoil" });
+  const target = await printing.boundingBox();
+  assert.ok(target.width >= 44 && target.height >= 44, "The printing choice needs a full tap target");
+  await printing.focus();
+  await expect(printing).toBeFocused();
+  await printing.click({ trial: true });
+  await main.getByRole("link", { name: "Show listings we can't link yet (3)" }).click();
+  await expect(main.getByText("Link this again")).toBeVisible();
+  const held = main.getByRole("region", { name: "Listings we can't link yet", exact: true });
+  await expectReviewHeading(held);
+  await capture(page, "held", theme);
+  assert.equal(writes.length, 0, "Inspecting exceptions must not link stock");
+  if (width === 390) {
+    const [response] = await Promise.all([
+      page.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname === path),
+      printing.press("Enter"),
+    ]);
+    assert.equal(response.status(), js ? 200 : 303);
+    await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
+    await expect(main.getByText("Link this again")).toBeVisible();
+    assert.equal(writes.length, 1);
+    const sent = new URLSearchParams(writes[0].postData());
+    assert.equal(sent.get("sku"), "7001001");
+    assert.equal(sent.get("option"), "opt_reverse");
+    assert.equal(sent.get("show"), "held");
+    if (!js) {
+      await page.reload();
+      await expect(page.getByText("Saved.", { exact: true })).toHaveCount(0);
+      assert.equal(writes.length, 1, "Reload must not repeat a listing choice");
+    }
+  }
+  await account("slab_seller");
+  await visit(page, path);
+  const slabs = main.getByRole("region", { name: "Mark your graded slabs" });
+  await expect(slabs.getByText("Charizard ex")).toBeVisible();
+  const finish = slabs.getByRole("button", { name: "The rest are raw cards" });
+  await expect(finish).toHaveCount(0);
+  await capture(page, "slabs", theme);
+  await slabs.getByRole("link", { name: "Show more" }).click();
+  await expect(slabs.getByText("Blastoise ex")).toBeVisible();
+  await expectReviewHeading(slabs);
+  await expect(finish).toBeVisible();
+  await finish.click({ trial: true });
+  await account("reader");
+  await visit(page, path);
+  await expect(main.getByText("Ask an account owner to answer these.")).toBeVisible();
+  await expect(main.locator("form[method=post]")).toHaveCount(0);
+  assert.equal(writes.length, width === 390 ? 1 : 0, "Reviewing slabs must not apply a choice");
+  page.off("request", record);
+  await account("seller");
+}
+
+// Check where navigation actually landed, before a click or focus can scroll the list into view.
+async function expectReviewHeading(region) {
+  const heading = region.getByRole("heading", { level: 2 });
+  await expect(heading).toBeInViewport({ ratio: 1 });
+  await expect
+    .poll(() =>
+      heading.evaluate((el) => {
+        const box = el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(box.left + box.width / 2, box.top + 1));
+      }),
+    )
+    .toBe(true);
+}
+
+async function seller(width, theme, js) {
+  const context = await browser.newContext({
+    baseURL: origin,
+    viewport: { width, height: width < 600 ? 844 : 920 },
+    hasTouch: width < 600,
+    isMobile: width < 600,
+    colorScheme: theme === "dark" ? "light" : "dark",
+    javaScriptEnabled: js,
+    reducedMotion: theme === "light" ? "reduce" : "no-preference",
+    serviceWorkers: "block",
+  });
+  await context.addCookies([{ name: "chase_sets_color_mode", value: theme, url: origin, httpOnly: true }]);
+  await context.route("**/*", (route) =>
+    new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
+  );
+  const account = (value) => context.addCookies([{ name: "chase_sets_session", value, url: origin }]);
+  await account("seller");
+  const page = await context.newPage();
+  page.setDefaultTimeout(8000);
+  page.on("pageerror", (err) => errors.push(err.message));
+  const commands = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && request.url().startsWith(origin + imports))
+      commands.push(new URL(request.url()).pathname);
+  });
+  await reviewListings(page, account, width, theme, js);
+  await visit(page, "/account/inventory/locations");
+  await checkSectionPanel(page, "Create Location");
+  await checkSectionPanel(page, "Current Locations");
+  if (js) await capture(page, "locations", theme);
+  await visit(page, "/account/inventory/restock-decisions");
+  await checkSectionPanel(page, "Pending decisions");
+  if (js) await capture(page, "restock", theme);
+  await visit(page, imports);
+  if (width < 600) await checkDock(page, ["Inventory", "Browse"], "Inventory");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+  await expect(page.locator("#import-file")).toBeVisible();
+  const art = page.locator('main img[src$="/sorter.svg"]');
+  await expect(art).toHaveAttribute("alt", "");
+  await expect.poll(() => art.evaluate((img) => img.naturalWidth)).toBeGreaterThan(0);
+  if (js) await capture(page, "intake", theme);
+  await page
+    .locator('a[href="' + batch + '"]')
+    .filter({ hasText: "Open" })
+    .click();
+  await expect(page.getByRole("heading", { name: "Batch summary" })).toBeVisible();
+  await expect(art).toHaveCount(0);
+  await expect(page.locator("#import-file")).toBeHidden();
+  await expect(page.getByRole("link", { name: "Resolve", exact: true })).toHaveCount(1);
+  const commit = page.getByRole("button", { name: "Commit accepted rows" });
+  await expect(commit).toBeVisible();
+  await expect(page.getByRole("link", { name: "Upload CSV" })).toHaveAttribute("href", imports);
+  await expect.poll(() => page.evaluate(() => scrollY)).toBe(0);
+  if (js) await capture(page, "batch", theme);
+  const resolve = page.getByRole("link", { name: "Resolve rows" });
+  if (width < 600) {
+    const box = await resolve.boundingBox();
+    const dock = await page.getByRole("navigation", { name: "Marketplace", exact: true }).boundingBox();
+    assert.ok(box.y >= 0 && box.y + box.height <= dock.y, "the next action should be above the phone dock");
+    await resolve.tap();
+  } else await resolve.click();
+  const drawer = page.getByRole("dialog");
+  await expect(drawer).toBeVisible();
+  await expect(drawer).toContainText("fp_row_2");
+  await expect(drawer.getByRole("button", { name: "Apply row fix" })).toBeDisabled();
+  if (js) await expect(page.locator("dialog:modal")).toBeVisible();
+  assert.ok(await drawer.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), "row picker overflow");
+  if (js) await capture(page, "resolve", theme);
+  await drawer.locator("input[name=q]").fill("twilight");
+  if (!js) await drawer.locator("button[data-find]").click();
+  await drawer.locator('button[name="choose"][value="cat_etb"]').click();
+  const location = drawer.locator('select[name="storageLocationId"]');
+  await location.selectOption("loc_main");
+  const apply = drawer.getByRole("button", { name: "Apply row fix" });
+  await expect(apply).toBeEnabled();
+  await apply.scrollIntoViewIfNeeded();
+  await apply.click({ trial: true });
+  assert.deepEqual(commands, [], "search, choosing and previewing must not change stock");
+  if (js) {
+    await page.keyboard.press("Escape");
+    await expect(drawer).toBeHidden();
+  } else {
+    await apply.click();
+    await expect(page).toHaveURL(/resolveRowId=row_4/);
+    assert.deepEqual(commands, [batch + "/rows/row_2/resolve"]);
+    await visit(page, batch);
+  }
+  await expect(page.getByText(/ready to commit\./)).toBeVisible();
+  await expect(commit).toBeEnabled();
+  if (!js) {
+    await commit.click();
+    await expect(page).toHaveURL(/jobId=job_commit/);
+    assert.deepEqual(commands, [batch + "/rows/row_2/resolve", batch + "/commit"]);
+  }
+  await visit(page, imports + "/imb_held");
+  await expect(page.locator('form[action$="/commit"]')).toHaveCount(0);
+  await expect(page.getByText("Ready to commit", { exact: true })).toHaveCount(0);
+  await visit(page, imports + "/imb_big");
+  await expect(page.locator("tbody tr")).toHaveCount(100);
+  await page.getByRole("link", { name: "Next 100 rows" }).click();
+  await expect(page.locator("tbody tr")).toHaveCount(50);
+  await expect(page.getByRole("link", { name: "Previous 100 rows" })).toBeVisible();
+  await visit(page, item);
+  await expect(page.getByRole("heading", { name: "Charizard" })).toBeVisible();
+  await expect(page.locator('form[action$="/release"]')).toHaveCount(1);
+  if (js) await capture(page, "stock", theme);
+  const adjust = page.locator("details").filter({ has: page.locator("input[name=quantityDelta]") });
+  await adjust.locator("summary").click();
+  await adjust.locator("input[name=quantityDelta]").fill("-9");
+  await adjust.locator("select[name=reasonCode]").selectOption("lost");
+  await adjust.locator("input[name=reason]").fill("Refused");
+  await adjust.getByRole("button", { name: "Apply adjustment" }).click();
+  await expect(adjust).toContainText("Adjustment would make on-hand stock negative.");
+  await expect(adjust.locator("input[name=quantityDelta]")).toBeVisible();
+  await expect(adjust.locator("input[name=quantityDelta]")).toHaveValue("-9");
+  await account("reader");
+  await visit(page, item);
+  await expect(page.locator("input[name=quantityDelta]")).toHaveCount(0);
+  await expect(page.locator('form[action$="/release"]')).toHaveCount(0);
+  await account("lister");
+  await visit(page, "/account/listings");
+  if (width < 600) await checkDock(page, ["Listings", "Browse"], "Listings");
+  const health = page.locator('[aria-labelledby="health-title"]');
+  await expect(health).toHaveCSS("flex-direction", "column");
+  await expect(health).toHaveCSS("display", "flex");
+  await expect(health.getByRole("link")).toHaveCount(4);
+  await expect(page.locator("summary").filter({ hasText: "Listings available" })).toBeVisible();
+  await expect(page.locator('[name="listingIds"]')).toHaveCount(2);
+  if (js) await capture(page, "listings", theme);
+  if (js && (width === 390 || width === 1280)) await audit(page, page.locator("main"), theme);
+  const search = page.getByRole("searchbox", { name: "Search by title" });
+  await expect(search).toBeInViewport({ ratio: 1 });
+  const first = page.locator('input[value="lst_active"]');
+  // A live patch can replace the row between finding the input and reading its box.
+  await expect(first).toBeInViewport({ ratio: 1 });
+  const dockTop =
+    width < 768
+      ? (await page.getByRole("navigation", { name: "Marketplace", exact: true }).boundingBox()).y
+      : page.viewportSize().height;
+  await expect
+    .poll(
+      () =>
+        first.evaluateAll((inputs, limit) => {
+          if (inputs.length !== 1) return false;
+          const box = inputs[0].getBoundingClientRect();
+          return box.width > 0 && box.height > 0 && box.top >= 0 && box.bottom <= limit;
+        }, dockTop),
+      { message: "one visible first checkbox above the bottom bar" },
+    )
+    .toBe(true);
+  if (width < 600) {
+    const clippedOptions = await page.locator("[data-listings-search] select").evaluate((select) => {
+      const style = getComputedStyle(select);
+      const ctx = new OffscreenCanvas(1, 1).getContext("2d");
+      ctx.font = style.font;
+      // Leave a native dropdown arrow's width after padding.
+      const room = select.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - 16;
+      return [...select.options].filter((o) => ctx.measureText(o.text).width > room).map((o) => o.text);
+    });
+    assert.deepEqual(clippedOptions, [], "status options should fit without clipping");
+    // Query and measure in one browser task: a live patch detaches the previous list.
+    const targets = await page.evaluate(() => {
+      const controls = [...document.querySelectorAll("main :is(input, select, button, summary, a)")].filter((el) =>
+        el.checkVisibility({ visibilityProperty: true }),
+      );
+      return {
+        picks: controls.filter((el) => el.name === "listingIds").length,
+        health: controls.filter((el) => el.matches('[aria-labelledby="health-title"] a')).length,
+        short: controls.flatMap((el) => {
+          const target = el.type === "checkbox" ? (el.closest("label") ?? el) : el;
+          const { width, height } = target.getBoundingClientRect();
+          return height < 40 ? [{ label: el.textContent.trim() || el.name || el.tagName, width, height }] : [];
+        }),
+      };
+    });
+    assert.deepEqual(targets, { picks: 2, health: 4, short: [] }, "phone controls on the current listings page");
+  }
+  const settings = page.locator("details:has(> summary #time-away-title)");
+  await settings.locator("summary").click();
+  await expect(page.getByLabel("Maximum open orders")).toBeVisible();
+  await settings.locator("summary").click();
+  const bulk = page.locator("form").filter({ has: page.locator('[value="bulk-pause-listings"]') });
+  await expect(bulk.locator("button")).toHaveCount(3);
+  await expect(bulk.getByRole("button")).toHaveCount(0);
+  await page.locator('input[value="lst_active"]').check();
+  await expect(bulk.getByRole("button")).toHaveCount(3);
+  const reset = page.getByRole("button", { name: "Clear selection" });
+  await expect(reset).toBeVisible();
+  if (width < 600) await checkStickyActions(page, ["Pause selected", "Withdraw selected", "Clear selection"]);
+  await reset.click();
+  await expect(page.locator('input[value="lst_active"]')).not.toBeChecked();
+  await expect(bulk.getByRole("button")).toHaveCount(0);
+  if (!js || width === 1280) {
+    await first.check();
+    await reset.press("Enter");
+    await expect(bulk.getByRole("button")).toHaveCount(0);
+    await page.keyboard.press("Shift+Tab");
+    await expect(bulk.getByRole("link", { name: "Next page" })).toBeFocused();
+  }
+  await visit(page, "/account/listings?search=Missing");
+  await expect(bulk.getByText("No listings match these filters")).toBeVisible();
+  await expect(bulk.getByText("No listings yet")).toHaveCount(0);
+  await expect(bulk.getByRole("checkbox")).toHaveCount(0);
+  await expect(bulk.getByRole("button")).toHaveCount(0);
+  const hint = bulk.getByText("Change or clear your filters.", { exact: true });
+  await expect(hint).toBeInViewport({ ratio: 1 });
+  const box = await hint.boundingBox();
+  assert.ok(box.y + box.height <= dockTop, "empty-list guidance above the navigation");
+  await capture(page, "listings-empty", theme);
+  await page.getByRole("link", { name: "Clear filters", exact: true }).click();
+  await expect(bulk.getByRole("checkbox")).toHaveCount(2);
+  await visit(page, "/account/listings?status=paused&search=Base%20Set&offset=300");
+  await bulk.getByRole("link", { name: "Back to first page" }).click();
+  await expect(page).toHaveURL(/\/account\/listings\?status=paused&search=Base%20Set$/);
+  await visit(page, "/account/listings?search=Base%20Set&offset=100");
+  await page.getByRole("link", { name: "Paused listings", exact: true }).click();
+  await expect(page).toHaveURL(/\/account\/listings\?status=paused&search=Base%20Set$/);
+  await expect(page.getByRole("link", { name: "Paused listings", exact: true })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  await page.goBack();
+  await expect(page).toHaveURL(/offset=100/);
+  await visit(page, "/account/listings?settingsAction=set-order-capacity&maxOpenOrders=9");
+  // An action parameter reopens settings. Without a receipt the server's cap still wins.
+  await expect(page.getByText("Current cap: 5 open orders")).toBeVisible();
+  await page.getByLabel("Maximum open orders").fill("12");
+  await page.getByRole("button", { name: "Set capacity" }).click();
+  await expect(page).toHaveURL(/settingsAction=set-order-capacity&maxOpenOrders=12/);
+  await expect(page.getByLabel("Maximum open orders")).toBeVisible();
+  if (width < 600) {
+    await account("shop_floor");
+    await visit(page, imports);
+    const dock = page.getByRole("navigation", { name: "Marketplace", exact: true });
+    await checkDock(page, workspace, "Inventory");
+    if (js && width === 390) await audit(page, dock, theme);
+    await expect(dock.getByRole("link", { name: "Shipping" })).toHaveAttribute("href", "/account/sales/shipments");
+    await expect(dock.getByRole("link", { name: "Sales", exact: true })).toHaveAttribute("href", "/account/sales");
+    await dock.getByRole("link", { name: "Shipping" }).tap();
+    await expect(page).toHaveURL(origin + "/account/sales/shipments");
+    await checkDock(page, workspace, "Shipping");
+    await expect(dock.locator('li[aria-current="location"]')).toHaveCount(0);
+    await dock.getByRole("link", { name: "Listings" }).tap();
+    await expect(page).toHaveURL(origin + "/account/listings");
+    await checkDock(page, workspace, "Listings");
+    await expect(search).toBeInViewport({ ratio: 1 });
+    await expect(page.locator('[data-shell-header-box="painted"] input[type="search"]')).toBeHidden();
+    await expect(page.locator("main a[rel=next]")).toBeVisible();
+    if (js) await capture(page, "floor", theme);
+    // Switching shells can start a document navigation after the URL changes.
+    if (js)
+      await page.waitForFunction(
+        () => window.__hydratedAt && !document.querySelector("main")?.hasAttribute("aria-busy"),
+      );
+    await dock.getByRole("link", { name: "Browse", exact: true }).tap();
+    await expect(page).toHaveURL(origin + "/search");
+    await expect(dock.getByRole("link", { name: /Buy Cart/ })).toBeVisible();
+    const cartBadge = dock.locator('[data-badge="checkout.cart-count"]');
+    await expect(cartBadge).toBeVisible();
+    await expect(cartBadge).toHaveText("2");
+    await expect(dock.getByRole("link", { name: "Inventory", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("combobox", { name: "Marketplace search" })).toBeVisible();
+    if (js) {
+      await page.waitForFunction(
+        () => window.__hydratedAt && !document.querySelector("main")?.hasAttribute("aria-busy"),
+      );
+      await page.evaluate(() => navigation.transition?.finished);
+    }
+    await page.goBack();
+    await expect(page).toHaveURL(origin + "/account/listings");
+    await expect(search).toBeVisible();
+    await checkDock(page, workspace, "Listings");
+  }
+  await account("shop_floor");
+  await largeCatalog(page, width, theme, js);
+  if (width < 600) {
+    await account("shipper");
+    await visit(page, "/account/sales/shipments/shp_full/packing");
+    await checkStickyActions(page, ["Finish packing"]);
+  }
+  await context.close();
+  console.log("Seller workbench:", width, theme, js ? "touch and keyboard" : "no script");
+}
+
+async function largeCatalog(page, width, theme, js) {
+  const health = page.locator('[aria-labelledby="health-title"]');
+  await visit(page, "/account/listings?limit=250&offset=199500");
+  if (width < 600) await checkDock(page, workspace, "Listings");
+  const selection = page.locator("main input[name=listingIds]");
+  await expect(selection).toHaveCount(250);
+  await expect(page.getByText("Page 799 of 800", { exact: true })).toBeVisible();
+  await expect(page.getByText("160000", { exact: true })).toBeVisible();
+  const figures = health.locator("dd:visible");
+  const clipped = await figures.evaluateAll((nodes) =>
+    nodes
+      .filter(
+        (el) =>
+          el.scrollWidth > el.clientWidth + 1 ||
+          (/^\d+$/.test(el.textContent) && el.clientHeight > 2 * parseFloat(getComputedStyle(el).fontSize)),
+      )
+      .map((el) => el.textContent),
+  );
+  assert.deepEqual(clipped, [], "large counts fit in full without wrapping");
+  if (js && width >= 768) await capture(page, "floor", theme);
+  const last = page.locator('main a[href="/account/listings/shop_199749"]');
+  await last.focus();
+  await expect(last).toBeFocused();
+  await last.click({ trial: true });
+  await expect(last).toBeInViewport({ ratio: 1 });
+  const next = page.locator("main a[rel=next]");
+  await expect(next).toHaveAttribute("href", /limit=250&offset=199750/);
+  await next.click();
+  await expect(page.getByText("Page 800 of 800", { exact: true })).toBeVisible();
+  if (width < 600) await checkDock(page, workspace, "Listings");
+  await expect(selection.first()).toHaveValue("shop_199750");
+  await expect(selection.last()).toHaveValue("shop_199999");
+  await expect(next).toHaveCount(0);
+  await expect(page.locator("main a[rel=prev]")).toHaveAttribute("href", /limit=250&offset=199500/);
+  console.log(
+    "250-row seller page:",
+    width,
+    theme,
+    js ? "script" : "no script",
+    await page.evaluate(() => {
+      const load = performance.getEntriesByType("navigation")[0];
+      return { encodedDocumentBytes: load.encodedBodySize, domReadyMs: Math.round(load.domContentLoadedEventEnd) };
+    }),
+  );
+}
+
+// Move the second listing into first place using the real server's next window of
+// fixture rows. A live patch must not transfer keyboard focus to a different offer.
+async function liveListingFocus() {
+  const page = await browser.newPage({ baseURL: origin, serviceWorkers: "block" });
+  const release = Promise.withResolvers();
+  await page.context().addCookies([{ name: "chase_sets_session", value: "shop_floor", url: origin }]);
+  await page.route("**/*", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin !== origin || route.request().method() !== "GET") return route.abort();
+    if (url.pathname !== "/account/listings/live") return route.continue();
+    await release.promise;
+    url.searchParams.set("offset", "101");
+    await route.continue({ url: url.href });
+  });
+  try {
+    await visit(page, "/account/listings?limit=25&offset=100");
+    const first = page.locator("main input[name=listingIds]").first();
+    const chosen = page.locator('main input[value="shop_101"]');
+    const open = page.locator('main a[href="/account/listings/shop_101"]');
+    await expect(first).toHaveValue("shop_100");
+    await chosen.check();
+    await open.focus();
+    await expect(open).toBeFocused();
+    release.resolve();
+    await expect(first).toHaveValue("shop_101");
+    await expect(chosen).toBeChecked();
+    await expect(page.locator("main input[name=listingIds]:checked")).toHaveCount(1);
+    await expect(open).toBeFocused();
+  } finally {
+    release.resolve();
+    await page.close();
+  }
+}
+
+try {
+  await liveListingFocus();
+  await seller(390, "dark", false);
+  for (const width of [390, 1280, 320, 768]) {
+    for (const theme of ["dark", "light"]) await seller(width, theme, true);
+  }
+  assert.deepEqual(errors, []);
+  assert.deepEqual(violations, []);
+} finally {
+  await browser.close();
+}

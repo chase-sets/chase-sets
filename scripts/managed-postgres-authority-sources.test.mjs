@@ -120,6 +120,102 @@ const discoveryCategoryDecodeCensusDelta = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES
     purpose: "managed-postgres-boundary",
   }),
 );
+// The read-only Discovery alert-page decode census exports only the Discovery database URL, behind its confirmation job.
+const discoveryAlertPageDecodeCensusDelta = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"].map(
+  (secretName) => ({
+    file: ".github/workflows/discovery-alert-page-decode-census.yml",
+    jobId: "census",
+    stepAnchor: "uses:./.github/actions/export-managed-postgres-authority",
+    secretName,
+    purpose: "managed-postgres-boundary",
+  }),
+);
+// The read-only Discovery feed-row decode census exports only the Catalog and Discovery database URLs, behind its confirmation job.
+const discoveryFeedRowDecodeCensusDelta = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"].map(
+  (secretName) => ({
+    file: ".github/workflows/discovery-feed-row-decode-census.yml",
+    jobId: "census",
+    stepAnchor: "uses:./.github/actions/export-managed-postgres-authority",
+    secretName,
+    purpose: "managed-postgres-boundary",
+  }),
+);
+// The read-only Discovery alert notification decode census exports only the Marketplace database URL, behind its confirmation job.
+const discoveryAlertNotificationDecodeCensusDelta = [
+  "DIGITALOCEAN_ACCESS_TOKEN",
+  "SPACES_ACCESS_ID",
+  "SPACES_SECRET_KEY",
+].map((secretName) => ({
+  file: ".github/workflows/discovery-alert-notification-decode-census.yml",
+  jobId: "census",
+  stepAnchor: "uses:./.github/actions/export-managed-postgres-authority",
+  secretName,
+  purpose: "managed-postgres-boundary",
+}));
+// The read-only support affected-line decode census exports only the Ordering and Payments database URLs, behind its confirmation job.
+const supportAffectedLineDecodeCensusDelta = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"].map(
+  (secretName) => ({
+    file: ".github/workflows/support-affected-line-decode-census.yml",
+    jobId: "census",
+    stepAnchor: "uses:./.github/actions/export-managed-postgres-authority",
+    secretName,
+    purpose: "managed-postgres-boundary",
+  }),
+);
+// The read-only platform policy decode census exports only the ten policy-adopting context database URLs, behind its confirmation job.
+const platformPolicyDecodeCensusDelta = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"].map(
+  (secretName) => ({
+    file: ".github/workflows/platform-policy-decode-census.yml",
+    jobId: "census",
+    stepAnchor: "uses:./.github/actions/export-managed-postgres-authority",
+    secretName,
+    purpose: "managed-postgres-boundary",
+  }),
+);
+// The read-only Discovery market decode census exports only the six market source context database URLs, behind its confirmation job.
+const discoveryMarketDecodeCensusDelta = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"].map(
+  (secretName) => ({
+    file: ".github/workflows/discovery-market-decode-census.yml",
+    jobId: "census",
+    stepAnchor: "uses:./.github/actions/export-managed-postgres-authority",
+    secretName,
+    purpose: "managed-postgres-boundary",
+  }),
+);
+// The read-only Discovery item-detail decode census exports only the Catalog and Discovery database URLs, behind its confirmation job.
+const discoveryItemDetailDecodeCensusDelta = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"].map(
+  (secretName) => ({
+    file: ".github/workflows/discovery-item-detail-decode-census.yml",
+    jobId: "census",
+    stepAnchor: "uses:./.github/actions/export-managed-postgres-authority",
+    secretName,
+    purpose: "managed-postgres-boundary",
+  }),
+);
+// The read-only Inventory channel allocation decode census exports only the Inventory database URL, behind its confirmation job.
+const inventoryChannelAllocationDecodeCensusDelta = [
+  "DIGITALOCEAN_ACCESS_TOKEN",
+  "SPACES_ACCESS_ID",
+  "SPACES_SECRET_KEY",
+].map((secretName) => ({
+  file: ".github/workflows/inventory-channel-allocation-decode-census.yml",
+  jobId: "census",
+  stepAnchor: "uses:./.github/actions/export-managed-postgres-authority",
+  secretName,
+  purpose: "managed-postgres-boundary",
+}));
+// The read-only Discovery offer-standing decode census exports only the Marketplace and Discovery database URLs, behind its confirmation job.
+const discoveryOfferStandingDecodeCensusDelta = [
+  "DIGITALOCEAN_ACCESS_TOKEN",
+  "SPACES_ACCESS_ID",
+  "SPACES_SECRET_KEY",
+].map((secretName) => ({
+  file: ".github/workflows/discovery-offer-standing-decode-census.yml",
+  jobId: "census",
+  stepAnchor: "uses:./.github/actions/export-managed-postgres-authority",
+  secretName,
+  purpose: "managed-postgres-boundary",
+}));
 // The read-only Discovery picker decode census exports only the Collections database URL, behind its confirmation job.
 const discoveryPickerDecodeCensusDelta = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"].map(
   (secretName) => ({
@@ -775,6 +871,10 @@ const reviewedStagingBrowserInstallRemovals = new Set([1026, 1027, 1028]);
 const reviewedCatalogIntegrationResetRemovals = new Set([1, 2, 3]);
 // The DOKS apply confirmation validates inputs only and no longer receives infrastructure credentials.
 const reviewedDoksApplyConfirmationRemovals = new Set([143, 144, 145, 146]);
+// The unused staging reset builder and retry occupied steps 18 and 19.
+const reviewedResetBuilderRemovals = new Set([1558, 1559, 1560, 1561, 1562, 1563]);
+// The reset handoff no longer dispatches a release or reads infrastructure credentials.
+const reviewedResetDispatchRemovals = new Set([1423, 1424, 1425]);
 // #9268 reviewed step insertions: positional `#N` anchors at or after each inserted step's final 1-based position
 // shift by one, applied in order. Reviewed record identity (file, job, step name, secret, purpose) never changes.
 // An inserted `uses` step also shifts that action's occurrence anchors at or after its occurrence; no suffix is #1.
@@ -844,7 +944,51 @@ const previewStateRetirementDelta = [
 }));
 
 function applyReviewedStepInsertions(record) {
+  if (record.file === ".github/workflows/platform-staging-reset.yml" && record.jobId === "reset-staging") {
+    // Check the retained cluster before DNS changes; the two removed builder steps preceded init.
+    const resetSteps = new Map([
+      ["name:Terraform apply staging environment DNS#17", "name:Terraform apply staging environment DNS#20"],
+      ["name:Terraform init#20", "name:Terraform init#17"],
+      ["name:Terraform format#21", "name:Terraform format#18"],
+      [
+        "name:Fail closed unless staging is absent for resume#22",
+        "name:Verify staging database identity before reset#19",
+      ],
+    ]);
+    if (resetSteps.has(record.stepAnchor)) return { ...record, stepAnchor: resetSteps.get(record.stepAnchor) };
+    const named = /^(name:.*#)(\d+)$/.exec(record.stepAnchor);
+    if (named && Number(named[2]) >= 20) return { ...record, stepAnchor: named[1] + (Number(named[2]) - 2) };
+  }
   return applyStepInsertions(record, reviewedStepInsertions);
+}
+
+// Only the image build jobs need a builder. The two removed setup attempts
+// preceded image verification (formerly step 21 in staging, 16 in production).
+function removeDeploymentBuilders(grants) {
+  const deployment = (record) =>
+    record.file === workflowPath && ["deploy-staging", "deploy-production"].includes(record.jobId);
+  const action = "uses:docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5";
+  const retired = (record) => deployment(record) && [action, action + "#2"].includes(record.stepAnchor);
+  const removals = ["deploy-staging", "deploy-production"].flatMap((jobId) =>
+    [action, action + "#2"].flatMap((stepAnchor) =>
+      ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"].map((secretName) => ({
+        file: workflowPath,
+        jobId,
+        stepAnchor,
+        secretName,
+        purpose: "terraform-infra",
+      })),
+    ),
+  );
+  expect(multiset(grants.filter(retired))).toEqual(multiset(removals));
+  return grants
+    .filter((record) => !retired(record))
+    .map((record) => {
+      if (!deployment(record)) return record;
+      const named = /^(name:.*#)(\d+)$/.exec(record.stepAnchor);
+      if (!named || Number(named[2]) < (record.jobId === "deploy-staging" ? 21 : 16)) return record;
+      return { ...record, stepAnchor: named[1] + (Number(named[2]) - 2) };
+    });
 }
 
 function movePreviewCleanupWorker(record) {
@@ -1324,6 +1468,8 @@ describe("managed Postgres authority source generator", () => {
       ...reviewedStagingBrowserInstallRemovals,
       ...reviewedCatalogIntegrationResetRemovals,
       ...reviewedDoksApplyConfirmationRemovals,
+      ...reviewedResetBuilderRemovals,
+      ...reviewedResetDispatchRemovals,
     ]);
     for (const index of reviewedRemovals) expect(original.grants[index]).toBeDefined();
     const retainedOriginalGrants = original.grants.filter((_, index) => !reviewedRemovals.has(index));
@@ -1403,12 +1549,21 @@ describe("managed Postgres authority source generator", () => {
         .map(applyKedaManagedPostgresCaStepInsertions)
         .concat(discoveryCategoryDecodeCensusDelta)
         .concat(discoveryPickerDecodeCensusDelta)
+        .concat(discoveryItemDetailDecodeCensusDelta)
+        .concat(inventoryChannelAllocationDecodeCensusDelta)
+        .concat(discoveryFeedRowDecodeCensusDelta)
+        .concat(discoveryAlertPageDecodeCensusDelta)
+        .concat(discoveryOfferStandingDecodeCensusDelta)
+        .concat(discoveryAlertNotificationDecodeCensusDelta)
+        .concat(supportAffectedLineDecodeCensusDelta)
+        .concat(platformPolicyDecodeCensusDelta)
+        .concat(discoveryMarketDecodeCensusDelta)
         .map(applyPreviewNativeHostStepInsertions),
     };
     expect(multiset(expected.grants.filter(isRetiredPreviewCleanupInitGrant))).toEqual(
       multiset(reviewedPreviewCleanupInitRemovals),
     );
-    expected.grants = expected.grants
+    expected.grants = removeDeploymentBuilders(expected.grants)
       .filter((record) => !isRetiredPreviewCleanupInitGrant(record))
       .map(moveReviewedPreviewCleanupAnchors);
     // Exact stable-record multiset parity below is the authority; a whole-corpus total would only re-conflict.

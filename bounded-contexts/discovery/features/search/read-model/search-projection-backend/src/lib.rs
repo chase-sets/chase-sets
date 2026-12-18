@@ -43,7 +43,7 @@ mod structures;
 pub use contents::ContentLine;
 pub use envelope::{CatalogTransportEvent, DecodeError};
 pub use items::ItemWrite;
-pub use localized::Text;
+pub use localized::{Text, js_string};
 pub use structures::{DimensionRule, OptionOrder, Reference};
 
 #[derive(Debug, PartialEq)]

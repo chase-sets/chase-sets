@@ -401,12 +401,8 @@ function isDurationScheduledInvocation(options) {
 
 function isShardableDurationScheduledInvocation(options) {
   return (
-    (options.scriptName === "test" &&
-      options.excludeTestProfile === "db" &&
-      options.includeTestProfile === undefined) ||
-    (options.scriptName === "test:unit" &&
-      options.includeTestProfile === "db" &&
-      options.excludeTestProfile === undefined)
+    isDurationScheduledInvocation(options) &&
+    (options.scriptName !== DB_TEST_SCRIPT_SELECTOR || options.dbWorkspaceGroup === "other")
   );
 }
 
@@ -673,7 +669,7 @@ export async function runWorkspaceScripts(options) {
   const parsed = parseRunWorkspacesArgs(argv);
 
   if (parsed.shard !== undefined && !isShardableDurationScheduledInvocation(parsed)) {
-    throw new Error("--shard is supported only for test --exclude-test-profile=db or test:unit --test-profile=db.");
+    throw new Error("--shard requires a scheduled unit suite or test:db* --db-workspace-group=other.");
   }
 
   if (parsed.scriptName.startsWith("test")) {

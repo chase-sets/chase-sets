@@ -98,9 +98,23 @@ export type ChannelSellerMarketEvidenceWithdrawnPayload = Readonly<{
   reason: "disconnected";
   withdrawnAt: string;
 }>;
+export type ChannelTrackingWriteBackReportedPayload = Readonly<{
+  operationId: string;
+  connectionId: string;
+  sellerAccountId: string;
+  packageId: string;
+  recordId: string;
+  externalOrderReference: string;
+  labelReference: string;
+  attemptKey: string;
+  state: "applied" | "rejected" | "unknown";
+  reason?: string;
+  occurredAt: string;
+}>;
 export type ChannelsEventPayloads = {
   "channels.order-fulfillment-observation.accepted": ChannelOrderFulfillmentAcceptedPayload;
   "channels.order-fulfillment-observation.status-changed": ChannelOrderFulfillmentStatusChangedPayload;
   "channels.seller-market-evidence.admitted": ChannelSellerMarketEvidenceAdmittedPayload;
   "channels.seller-market-evidence.withdrawn": ChannelSellerMarketEvidenceWithdrawnPayload;
+  "channels.tracking-writeback.reported": ChannelTrackingWriteBackReportedPayload;
 };

@@ -47,7 +47,7 @@ pub async fn retry_fenced<P: Projection>(
         owner,
         async move |source, session, active, owner_id, token| {
             let mut target = match open(session, active, projection).await {
-                Ok(t) => t,
+                Ok(t) => t.with_source(source),
                 Err(e) => return WorkerLeaseWork::Drained(Err(e)),
             };
             let started = Instant::now();
@@ -70,7 +70,10 @@ pub async fn retry_fenced<P: Projection>(
                     stream,
                     active,
                     async |from, limit| source.stream(stream, from, limit).await,
-                    |e: &Fact| config.event_types.contains(&e.kind.as_str()),
+                    |e: &Fact| {
+                        let kind = e.kind.as_str();
+                        config.event_types.contains(&kind) && !P::UNHANDLED.contains(&kind)
+                    },
                     |err| classify(&config, err),
                     // Stop between events at half the pass deadline, as recovery does.
                     || started.elapsed() < config.pass_timeout / 2,

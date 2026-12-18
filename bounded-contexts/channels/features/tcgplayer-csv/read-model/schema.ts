@@ -157,6 +157,199 @@ BEGIN
   END LOOP;
 END $migration$`;
 
+// Connector-readback runs: composed by the seller's extension from its own Staged read and bound before
+// the first write, so they name no snapshot. Issue: https://github.com/chase-sets/chase-sets/issues/12623
+const memberProofChecksSql = `SELECT check_constraint.conname AS constraint_name
+    FROM pg_constraint AS check_constraint
+    WHERE check_constraint.conrelid = 'channel_sync_run_rows'::regclass
+      AND check_constraint.contype = 'c'
+      AND check_constraint.conname <> 'channel_sync_run_rows_member_proof_check'
+      AND pg_get_constraintdef(check_constraint.oid) LIKE '%csv_row_json%'
+      AND pg_get_constraintdef(check_constraint.oid) LIKE '%refusal_reason%'
+      AND pg_get_constraintdef(check_constraint.oid) LIKE '%basis_snapshot_id%'`;
+
+const connectorReadbackRunChecks = [
+  "channel_sync_runs_basis_check",
+  "channel_sync_runs_staged_readback_check",
+  "channel_sync_run_rows_member_proof_check",
+] as const;
+
+// Each migration statement commits on its own. The column changes are metadata-only (a constant
+// default) under the schema bootstrap session's lock timeout. The checks are added NOT VALID under
+// their own lock timeout, then validated in a later transaction under SHARE UPDATE EXCLUSIVE, so
+// existing rows are scanned without blocking writes. Boot SQL runs as one implicit transaction ahead
+// of the migrations, so it never validates.
+const connectorReadbackRunColumnStatements = [
+  "ALTER TABLE channel_sync_runs ADD COLUMN IF NOT EXISTS basis_kind text NOT NULL DEFAULT 'snapshot'",
+  "ALTER TABLE channel_sync_runs ADD COLUMN IF NOT EXISTS basis_digest text NULL",
+  "ALTER TABLE channel_sync_runs ADD COLUMN IF NOT EXISTS staged_readback jsonb NULL",
+  "ALTER TABLE channel_sync_runs ALTER COLUMN basis_snapshot_id DROP NOT NULL, ALTER COLUMN basis_snapshot_generation DROP NOT NULL",
+] as const;
+
+const addConnectorReadbackRunChecksSql = `DO $migration$
+DECLARE target record;
+BEGIN
+  SET LOCAL lock_timeout = '5s';
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'channel_sync_runs_basis_check'
+      AND conrelid = 'channel_sync_runs'::regclass) THEN
+    ALTER TABLE channel_sync_runs ADD CONSTRAINT channel_sync_runs_basis_check CHECK (
+      (basis_kind = 'snapshot' AND basis_snapshot_id IS NOT NULL AND basis_snapshot_generation IS NOT NULL
+        AND basis_digest IS NULL)
+      OR
+      (basis_kind = 'connector-readback' AND basis_snapshot_id IS NULL AND basis_snapshot_generation IS NULL
+        AND basis_digest ~ '^[0-9a-f]{64}$' AND claimant_kind = 'connector' AND upload_attempted_at IS NOT NULL)
+    ) NOT VALID;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'channel_sync_runs_staged_readback_check'
+      AND conrelid = 'channel_sync_runs'::regclass) THEN
+    ALTER TABLE channel_sync_runs ADD CONSTRAINT channel_sync_runs_staged_readback_check CHECK (
+      staged_readback IS NULL OR (jsonb_typeof(staged_readback) = 'object' AND claimant_kind = 'connector'
+        AND upload_attempted_at IS NOT NULL AND state IN ('applied', 'application-unknown'))
+    ) NOT VALID;
+  END IF;
+  IF (SELECT count(*) FROM (${memberProofChecksSql}) AS checks) > 1 THEN
+    RAISE EXCEPTION 'channel_sync_run_rows member proof CHECK is not uniquely identifiable';
+  END IF;
+  FOR target IN ${memberProofChecksSql} LOOP
+    EXECUTE format('ALTER TABLE channel_sync_run_rows DROP CONSTRAINT %I', target.constraint_name);
+  END LOOP;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'channel_sync_run_rows_member_proof_check'
+      AND conrelid = 'channel_sync_run_rows'::regclass) THEN
+    ALTER TABLE channel_sync_run_rows ADD CONSTRAINT channel_sync_run_rows_member_proof_check CHECK (
+      (member_kind = 'composed' AND external_key IS NOT NULL
+        AND (basis_snapshot_id IS NULL) = (basis_snapshot_generation IS NULL)
+        AND basis_total_quantity IS NOT NULL AND basis_price_amount_minor IS NOT NULL AND target_quantity IS NOT NULL
+        AND target_price_amount_minor IS NOT NULL AND csv_row_json IS NOT NULL AND refusal_reason IS NULL
+        AND provider_action IS NULL)
+      OR
+      (member_kind = 'already-satisfied' AND external_key IS NOT NULL
+        AND (basis_snapshot_id IS NULL) = (basis_snapshot_generation IS NULL)
+        AND basis_total_quantity = target_quantity AND basis_price_amount_minor = target_price_amount_minor
+        AND csv_row_json IS NULL AND refusal_reason IS NULL AND provider_action = 'not-attempted-already-satisfied')
+      OR
+      (member_kind = 'refused' AND csv_row_json IS NULL AND refusal_reason IS NOT NULL AND provider_action IS NULL)
+    ) NOT VALID;
+  END IF;
+END $migration$`;
+
+const validateConnectorReadbackRunChecksSql = `DO $migration$
+DECLARE target record;
+BEGIN
+  FOR target IN SELECT relation.relname AS table_name, check_constraint.conname AS constraint_name
+      FROM pg_constraint AS check_constraint
+      JOIN pg_class AS relation ON relation.oid = check_constraint.conrelid
+      WHERE relation.oid IN ('channel_sync_runs'::regclass, 'channel_sync_run_rows'::regclass)
+        AND check_constraint.contype = 'c'
+        AND check_constraint.conname IN (${connectorReadbackRunChecks.map((name) => `'${name}'`).join(", ")})
+        AND NOT check_constraint.convalidated LOOP
+    EXECUTE format('ALTER TABLE %I VALIDATE CONSTRAINT %I', target.table_name, target.constraint_name);
+  END LOOP;
+END $migration$`;
+
+// Live move: a connector-readback run reaches Staged-applied or, after its one journaled move, waits for
+// a Live readback. The run state checks were written inline, so the upgrade finds them by definition and
+// replaces them with named checks; every new check is added NOT VALID and validated in a later statement.
+// Issue: https://github.com/chase-sets/chase-sets/issues/12495
+const channelSyncRunStateList =
+  "'composed','claimed','awaiting-verification','awaiting-live-verification','applied','validation-rejected'," +
+  "'application-unknown','superseded','stale-basis','abandoned','staged-applied'";
+
+const liveMoveColumnStatements = [
+  "ALTER TABLE channel_sync_runs ADD COLUMN IF NOT EXISTS move_attempted_at timestamptz NULL",
+  "ALTER TABLE channel_sync_runs ADD COLUMN IF NOT EXISTS live_readback jsonb NULL",
+] as const;
+
+const liveMoveRunChecks = [
+  "channel_sync_runs_run_state_check",
+  "channel_sync_runs_upload_state_check",
+  "channel_sync_runs_staged_readback_check",
+  "channel_sync_runs_live_move_check",
+] as const;
+
+const legacyRunStateChecksSql = `SELECT check_constraint.conname AS constraint_name
+    FROM pg_constraint AS check_constraint
+    WHERE check_constraint.conrelid = 'channel_sync_runs'::regclass
+      AND check_constraint.contype = 'c'
+      AND check_constraint.conname NOT IN (${liveMoveRunChecks.map((name) => `'${name}'`).join(", ")})
+      AND pg_get_constraintdef(check_constraint.oid) LIKE '%awaiting-verification%'
+      AND pg_get_constraintdef(check_constraint.oid) NOT LIKE '%awaiting-live-verification%'
+      AND pg_get_constraintdef(check_constraint.oid) NOT LIKE '%basis_kind%'
+      AND (pg_get_constraintdef(check_constraint.oid) LIKE '%stale-basis%'
+        OR pg_get_constraintdef(check_constraint.oid) LIKE '%upload_attempted_at IS NULL%')`;
+
+const addLiveMoveRunChecksSql = `DO $migration$
+DECLARE target record;
+BEGIN
+  SET LOCAL lock_timeout = '5s';
+  IF (SELECT count(*) FROM (${legacyRunStateChecksSql}) AS checks) NOT IN (0, 2) THEN
+    RAISE EXCEPTION 'channel_sync_runs state CHECK constraints are not uniquely identifiable';
+  END IF;
+  FOR target IN ${legacyRunStateChecksSql} LOOP
+    EXECUTE format('ALTER TABLE channel_sync_runs DROP CONSTRAINT %I', target.constraint_name);
+  END LOOP;
+  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'channel_sync_runs_staged_readback_check'
+      AND conrelid = 'channel_sync_runs'::regclass
+      AND pg_get_constraintdef(oid) NOT LIKE '%staged-applied%') THEN
+    ALTER TABLE channel_sync_runs DROP CONSTRAINT channel_sync_runs_staged_readback_check;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'channel_sync_runs_run_state_check'
+      AND conrelid = 'channel_sync_runs'::regclass) THEN
+    ALTER TABLE channel_sync_runs ADD CONSTRAINT channel_sync_runs_run_state_check
+      CHECK (state IN (${channelSyncRunStateList})) NOT VALID;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'channel_sync_runs_upload_state_check'
+      AND conrelid = 'channel_sync_runs'::regclass) THEN
+    ALTER TABLE channel_sync_runs ADD CONSTRAINT channel_sync_runs_upload_state_check CHECK (
+      state IN ('awaiting-verification','awaiting-live-verification','applied','application-unknown','staged-applied')
+      OR upload_attempted_at IS NULL
+    ) NOT VALID;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'channel_sync_runs_staged_readback_check'
+      AND conrelid = 'channel_sync_runs'::regclass) THEN
+    ALTER TABLE channel_sync_runs ADD CONSTRAINT channel_sync_runs_staged_readback_check CHECK (
+      staged_readback IS NULL OR (jsonb_typeof(staged_readback) = 'object' AND claimant_kind = 'connector'
+        AND upload_attempted_at IS NOT NULL
+        AND state IN ('applied', 'application-unknown', 'staged-applied', 'awaiting-live-verification'))
+    ) NOT VALID;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'channel_sync_runs_live_move_check'
+      AND conrelid = 'channel_sync_runs'::regclass) THEN
+    ALTER TABLE channel_sync_runs ADD CONSTRAINT channel_sync_runs_live_move_check CHECK (
+      (move_attempted_at IS NULL AND live_readback IS NULL
+        AND state <> 'awaiting-live-verification'
+        AND NOT (basis_kind = 'connector-readback' AND state = 'applied')
+        AND (state <> 'staged-applied'
+          OR (basis_kind = 'connector-readback' AND jsonb_typeof(staged_readback) = 'object')))
+      OR
+      (move_attempted_at IS NOT NULL AND basis_kind = 'connector-readback' AND claimant_kind = 'connector'
+        AND jsonb_typeof(staged_readback) = 'object' AND upload_attempted_at IS NOT NULL
+        AND move_attempted_at >= upload_attempted_at
+        AND ((state = 'awaiting-live-verification' AND live_readback IS NULL)
+          OR (state = 'applied' AND jsonb_typeof(live_readback) = 'object')
+          OR (state = 'application-unknown' AND (live_readback IS NULL OR jsonb_typeof(live_readback) = 'object'))))
+    ) NOT VALID;
+  END IF;
+END $migration$`;
+
+const validateLiveMoveRunChecksSql = `DO $migration$
+DECLARE target record;
+BEGIN
+  FOR target IN SELECT check_constraint.conname AS constraint_name
+      FROM pg_constraint AS check_constraint
+      WHERE check_constraint.conrelid = 'channel_sync_runs'::regclass
+        AND check_constraint.contype = 'c'
+        AND check_constraint.conname IN (${liveMoveRunChecks.map((name) => `'${name}'`).join(", ")})
+        AND NOT check_constraint.convalidated LOOP
+    EXECUTE format('ALTER TABLE channel_sync_runs VALIDATE CONSTRAINT %I', target.constraint_name);
+  END LOOP;
+END $migration$`;
+
+// One open run per connection, now including a run whose move awaits its Live readback: a seller's
+// extension never moves a second batch while one move is unresolved. The fresh-boot schema runs in one
+// implicit transaction, so it builds the same index without CONCURRENTLY.
+const openRunPerConnectionIndexSql =
+  "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS channel_sync_runs_one_open_run_per_connection_idx ON channel_sync_runs (connection_id) WHERE state IN ('composed','claimed','awaiting-verification','awaiting-live-verification')";
+
 const reconciliationIndexes = [
   "CREATE INDEX IF NOT EXISTS channel_sync_runs_applied_idx ON channel_sync_runs (connection_id,sequence DESC,run_id) WHERE state='applied'",
   "CREATE INDEX IF NOT EXISTS channel_sync_run_listing_idx ON channel_sync_run_rows (channel_listing_id,run_id) WHERE member_kind<>'refused'",
@@ -168,14 +361,15 @@ ${createChannelInventorySnapshotsSql};
 ${createChannelInventorySnapshotRowsSql};
 ${createChannelSyncRunsSql};
 ${createChannelSyncRunRowsSql};
+${connectorReadbackRunColumnStatements.join(";\n")};
+${addConnectorReadbackRunChecksSql};
+${liveMoveColumnStatements.join(";\n")};
+${addLiveMoveRunChecksSql};
 ${reconciliationIndexes.join(";\n")};
+${openRunPerConnectionIndexSql.replace(" CONCURRENTLY", "")};
 
 CREATE INDEX IF NOT EXISTS channel_inventory_snapshot_rows_latest_idx
   ON channel_inventory_snapshot_rows (connection_id, surface, snapshot_generation DESC, snapshot_id DESC);
-
-CREATE UNIQUE INDEX IF NOT EXISTS channel_sync_runs_one_non_terminal_per_connection_idx
-  ON channel_sync_runs (connection_id)
-  WHERE state IN ('composed','claimed','awaiting-verification');
 `;
 
 export const tcgplayerCsvSchemaMigrations: readonly BcSchemaMigration[] = [
@@ -201,5 +395,27 @@ export const tcgplayerCsvSchemaMigrations: readonly BcSchemaMigration[] = [
     migrationId: "20261012_channels_claimed_reconciliation_membership",
     description: "Bound applied listing membership reads for persisted reconciliation.",
     statements: reconciliationIndexes.map((sql) => sql.replace("CREATE INDEX ", "CREATE INDEX CONCURRENTLY ")),
+  },
+  {
+    migrationId: "20261215_channels_connector_readback_runs",
+    description:
+      "Admit connector-readback Channel Sync Runs bound before their first write, and persist their Staged readback verdict.",
+    statements: [
+      ...connectorReadbackRunColumnStatements,
+      addConnectorReadbackRunChecksSql,
+      validateConnectorReadbackRunChecksSql,
+    ],
+  },
+  {
+    migrationId: "20261217_channels_connector_readback_live_move",
+    description:
+      "Distinguish Staged-applied from Live-applied connector-readback runs and journal each run's one Live move.",
+    statements: [
+      ...liveMoveColumnStatements,
+      addLiveMoveRunChecksSql,
+      validateLiveMoveRunChecksSql,
+      openRunPerConnectionIndexSql,
+      "DROP INDEX CONCURRENTLY IF EXISTS channel_sync_runs_one_non_terminal_per_connection_idx",
+    ],
   },
 ];

@@ -15,6 +15,7 @@ import type {
 } from "./subscriptions";
 import {
   drainContextProcesses,
+  NativeHostSubscriptionError,
   resolveDeferredProjectionNames,
   resolveModuleSubscriptions,
   sortSubscriptionRunners,
@@ -1190,6 +1191,9 @@ export async function resetProjectionGroup(
   expectedToken?: ProjectionGroupRevisionSyncToken,
 ): Promise<ProjectionGroupRevisionSyncToken | null> {
   context?.throwIfLeaseLost?.();
+  // Only the native host resets a group it applies; refuse before touching anything.
+  const hosted = group.subscriptionRunners.find((runner) => runner.nativeHost === true);
+  if (hosted) throw new NativeHostSubscriptionError(hosted.checkpointKey);
   const resetContext = resetContextWithoutStatementTimeout(context);
   const reset = async (db?: PgQueryable): Promise<ProjectionGroupRevisionSyncToken | null> => {
     const resetGroups = db ? await resolveTruncateResetGroups(db, group) : [group];

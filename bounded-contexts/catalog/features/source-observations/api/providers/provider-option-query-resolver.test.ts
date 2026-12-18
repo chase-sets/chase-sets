@@ -442,8 +442,8 @@ describe("listCatalogProviderIntegrationOptionsFromProfiles", () => {
           setCode,
           setName: "The First Chapter",
           cardNumber: "41",
-          rarity: "Super Rare",
-          cardType: "Storyborn Hero Queen",
+          rarity: "Uncommon",
+          cardType: "Dreamborn Hero Queen Sorcerer",
           inkColor: "Amethyst",
           tcgplayerProductId: "1005010",
           imageUrl: "https://images.lorcanajson.org/cards/en/1/041.webp",
@@ -516,7 +516,7 @@ describe("listCatalogProviderIntegrationOptionsFromProfiles", () => {
           setCode,
           setName: "The First Chapter",
           cardNumber: "41",
-          rarity: "Super Rare",
+          rarity: "Uncommon",
           cardType: "Character",
           inkColor: "Amethyst",
           tcgplayerProductId: "1005010",
@@ -739,7 +739,7 @@ describe("listCatalogProviderIntegrationOptionsFromProfiles", () => {
       ],
       listScrydexOnePieceCards: async ({ setId }: { setId: string | null }) => {
         seenParents.push(setId);
-        return [{ cardId: "op01-001", name: "Monkey.D.Luffy", cardNumber: "OP01-001", variantCount: 2 }];
+        return [{ cardId: "op01-003", name: "Monkey.D.Luffy", cardNumber: "OP01-003", variantCount: 2 }];
       },
       listScrydexOnePieceSealedProducts: async ({ setId }: { setId: string | null }) => {
         seenParents.push(setId);
@@ -776,7 +776,7 @@ describe("listCatalogProviderIntegrationOptionsFromProfiles", () => {
       }),
     ).resolves.toEqual([
       expect.objectContaining({
-        value: "op01-001",
+        value: "op01-003",
         label: "Monkey.D.Luffy",
         parentValue: "op-01",
         metadata: expect.objectContaining({ setId: "op-01", variantCount: 2 }),

@@ -11,7 +11,10 @@ export class StagedImportDispatchError extends Error {
       | "staged-import-fit-refused"
       | "staged-import-authority-refused"
       | "staged-import-outcome-unknown"
-      | "staged-import-read-failed",
+      | "staged-import-read-failed"
+      | "staged-import-bind-unfit"
+      | "staged-import-bind-invalid"
+      | "staged-import-move-refused",
   ) {
     super(code);
   }

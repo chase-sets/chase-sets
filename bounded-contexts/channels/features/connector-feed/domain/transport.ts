@@ -32,6 +32,10 @@ export type ProviderWindow = Readonly<{
 }>;
 export type ConnectorClaim = Readonly<{
   history?: "required" | "granted";
+  /** Whether the connector may read TCGplayer product detail for SKU reads. */
+  skuReads?: "required" | "granted";
+  /** Whether the connector may read TCGplayer market prices for seller market evidence. */
+  marketEvidence?: "required" | "granted";
   capabilities?: readonly ConnectorClaimCapability[];
   readyToShipCanary?: true;
   providerWindow?: ProviderWindow;
@@ -110,8 +114,19 @@ export function assertConnectorClaim(value: unknown): asserts value is Connector
       invalid();
     return;
   }
-  assertClosedRecord(value, ["capabilities", "readyToShipCanary", "maxOperations", "history"], "connector claim");
+  assertClosedRecord(
+    value,
+    ["capabilities", "readyToShipCanary", "maxOperations", "history", "skuReads", "marketEvidence"],
+    "connector claim",
+  );
   if (Object.hasOwn(value, "history") && value.history !== "required" && value.history !== "granted") invalid();
+  if (Object.hasOwn(value, "skuReads") && value.skuReads !== "required" && value.skuReads !== "granted") invalid();
+  if (
+    Object.hasOwn(value, "marketEvidence") &&
+    value.marketEvidence !== "required" &&
+    value.marketEvidence !== "granted"
+  )
+    invalid();
   if (
     Object.hasOwn(value, "maxOperations") &&
     (typeof value.maxOperations !== "number" ||
@@ -130,6 +145,33 @@ export function assertConnectorClaim(value: unknown): asserts value is Connector
     capabilities.some((capability) => !connectorClaimCapabilities.includes(capability))
   )
     invalid();
+}
+
+/** A report that binds a connector-composed Staged run before any write; the run grammar is Channels' own. */
+export function isConnectorStagedRunBinding(
+  value: unknown,
+): value is Readonly<{ reservationId: string; stagedRun: unknown }> {
+  if (typeof value !== "object" || value === null || Array.isArray(value) || !Object.hasOwn(value, "stagedRun"))
+    return false;
+  assertClosedRecord(value, ["reservationId", "stagedRun"], "connector staged run binding");
+  text(value.reservationId);
+  return true;
+}
+
+/**
+ * A report that journals a bound run's one Move to Live before the extension sends it; the Staged
+ * verdict grammar is Channels' own. Issue: https://github.com/chase-sets/chase-sets/issues/12495
+ */
+export function isConnectorLiveMoveAdmission(
+  value: unknown,
+): value is Readonly<{ reservationId: string; liveMove: Readonly<{ runId: string; stagedReadback: unknown }> }> {
+  if (typeof value !== "object" || value === null || Array.isArray(value) || !Object.hasOwn(value, "liveMove"))
+    return false;
+  assertClosedRecord(value, ["reservationId", "liveMove"], "connector live move admission");
+  text(value.reservationId);
+  assertClosedRecord(value.liveMove, ["runId", "stagedReadback"], "connector live move");
+  text(value.liveMove.runId);
+  return true;
 }
 
 export function assertConnectorReport(value: unknown): asserts value is ConnectorReport {

@@ -29,22 +29,26 @@ export type ChannelRecordEntry = Readonly<{
   labeled: boolean;
 }>;
 
-async function readRecordEntry(store: Store, access: Access, authority: Authority): Promise<ChannelRecordEntry | null> {
+async function readRecordEntry(
+  store: Store,
+  access: Access,
+  authority: Authority,
+  includeDispatched = false,
+): Promise<ChannelRecordEntry | null> {
   const id = authority.channel_fulfillment_record_id;
   const history = await readCompleteStream(store, { streamId: `fulfillment.channel-fulfillment-record-${id}` });
   // The accepting worker's tenant is not the seller's login tenant. Bind both the stream and
   // the account to the committed authority and reject any state we cannot safely pick.
+  const allowedEventTypes = [
+    "fulfillment.channel-fulfillment-record.snapshot-part",
+    "fulfillment.channel-fulfillment-record.created",
+    "fulfillment.channel-fulfillment-record.label-attached",
+    ...(includeDispatched ? ["fulfillment.channel-fulfillment-record.dispatched"] : []),
+  ];
   if (
     !history.length ||
     history[0]?.tenantId !== authority.tenant_id ||
-    history.some(
-      (event) =>
-        ![
-          "fulfillment.channel-fulfillment-record.snapshot-part",
-          "fulfillment.channel-fulfillment-record.created",
-          "fulfillment.channel-fulfillment-record.label-attached",
-        ].includes(event.eventType),
-    )
+    history.some((event) => !allowedEventTypes.includes(event.eventType))
   )
     return null;
   const record = readChannelRecordSnapshot(history) as ChannelFulfillmentRecordSnapshot | undefined;
@@ -61,7 +65,12 @@ async function readRecordEntry(store: Store, access: Access, authority: Authorit
     record,
     tenantId: authority.tenant_id,
     version: history.at(-1)!.streamVersion,
-    labeled: history.some((event) => event.eventType === "fulfillment.channel-fulfillment-record.label-attached"),
+    labeled: history.some((event) =>
+      [
+        "fulfillment.channel-fulfillment-record.label-attached",
+        "fulfillment.channel-fulfillment-record.dispatched",
+      ].includes(event.eventType),
+    ),
   };
   // No split plan carries per-line allocations today. Never guess a package or return a partial order.
   const identities = new Set<string>();
@@ -154,7 +163,14 @@ export async function readChannelRecords(
   store: Store,
   access: Access,
   recordIds: readonly string[],
+  includeDispatched = false,
 ): Promise<ChannelRecordEntry[]> {
+  const allowedEventTypes = [
+    "fulfillment.channel-fulfillment-record.created",
+    "fulfillment.channel-fulfillment-record.snapshot-part",
+    "fulfillment.channel-fulfillment-record.label-attached",
+    ...(includeDispatched ? ["fulfillment.channel-fulfillment-record.dispatched"] : []),
+  ];
   const { rows } = await db.query<Authority>(
     `SELECT channel_fulfillment_record_id,tenant_id FROM fulfillment_channel_fulfillment_record_tenant_resolutions
      WHERE seller_account_id=$1 AND status='resolved' AND tenant_id IS NOT NULL
@@ -162,8 +178,7 @@ export async function readChannelRecords(
        AND NOT EXISTS (
          SELECT 1 FROM event_store_events e
           WHERE e.stream_id='fulfillment.channel-fulfillment-record-' || channel_fulfillment_record_id
-            AND (e.event_type NOT IN ('fulfillment.channel-fulfillment-record.created',
-              'fulfillment.channel-fulfillment-record.snapshot-part','fulfillment.channel-fulfillment-record.label-attached')
+            AND (e.event_type NOT IN (${allowedEventTypes.map((eventType) => `'${eventType}'`).join(",")})
               OR ($3::text[] IS NOT NULL AND EXISTS (
                 SELECT 1 FROM jsonb_array_elements(e.payload->'lines') line
                 WHERE NOT coalesce((line->>'storageLocationId')=ANY($3::text[]),false)))))
@@ -173,7 +188,7 @@ export async function readChannelRecords(
   const entries: ChannelRecordEntry[] = [];
   for (const row of rows) {
     // Recheck scope on the assembled record too: large snapshots are stored as parts.
-    const entry = await readRecordEntry(store, access, row);
+    const entry = await readRecordEntry(store, access, row, includeDispatched);
     if (entry) entries.push(entry);
   }
   return entries;
@@ -333,6 +348,7 @@ export function createChannelPickReader(db: PgQueryable, store: Store, ports: Po
   }
   return {
     listReady: (access: Access, cursor?: string) => readyQueue(db, ports, access, cursor),
+    records: (access: Access, recordIds: readonly string[]) => readChannelRecords(db, store, access, recordIds),
     async select(access: Access, input: PickSelection, saved: readonly PickCount[] = [], exact = false) {
       const resolved = await read(access, input.recordIds);
       if (!resolved) return null;

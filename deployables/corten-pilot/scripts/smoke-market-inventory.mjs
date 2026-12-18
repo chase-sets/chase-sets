@@ -124,6 +124,12 @@ async function landed(page, family, id, ok) {
 
 let firstId;
 let catalogTitle;
+async function openTool(page, field) {
+  const tool = page.locator("details").filter({ has: page.locator(field) });
+  if (!(await tool.evaluate((el) => el.open))) await tool.locator("summary").click();
+  return tool.locator("form");
+}
+
 let stockItem;
 const stepsOn = (ledger) => ledger.locator("ol > li:visible > p:first-child").allTextContents();
 
@@ -216,14 +222,14 @@ async function keptLedgerScroll(page, before) {
   );
 
   // Adjust Quantity: one more unit found.
-  const adjust = page.locator('section[aria-labelledby="item-adjust-title"] form');
+  const adjust = await openTool(page, 'input[name="quantityDelta"]');
   await adjust.locator('input[name="quantityDelta"]').fill("1");
   await adjust.locator('select[name="reasonCode"]').selectOption("found");
   await adjust.locator('input[name="reason"]').fill("Corten pilot smoke");
   await Promise.all([page.waitForURL(/family=item-adjust/), adjust.locator('button[type="submit"]').click()]);
   await landed(page, "item-adjust", created, (i) => i.total_quantity === 2);
   // Create Hold, then Release it.
-  const holdForm = page.locator('form[action$="/holds"]');
+  const holdForm = await openTool(page, 'form[action$="/holds"]');
   await holdForm.locator('input[name="quantity"]').fill("1");
   await holdForm.locator('input[name="reason"]').fill("Corten pilot smoke hold");
   await Promise.all([page.waitForURL(/family=hold-create/), holdForm.locator('button[type="submit"]').click()]);
@@ -270,6 +276,7 @@ async function keptLedgerScroll(page, before) {
   // refill the draft form or add a Back history entry.
   await page.goto(stockItem);
   await page.waitForFunction(() => /** @type {any} */ (window).__hydratedAt > 0);
+  await openTool(page, 'input[name="quantityDelta"]');
   const draft = adjust.locator('input[name="reason"]');
   await draft.fill("Unsubmitted adjustment draft");
   const before = await page.evaluate(() => history.length);
@@ -310,7 +317,7 @@ async function keptLedgerScroll(page, before) {
   check(page.url() === stockItem, "opening a filter in a new tab leaves this item view alone");
   await tab.close();
   // Record sale of one unit from the item page.
-  const pageSale = page.locator('form[action$="/sale"]');
+  const pageSale = await openTool(page, 'form[action$="/sale"]');
   await pageSale.locator('input[name="quantity"]').fill("1");
   await pageSale.locator('select[name="channel"]').selectOption("other");
   await Promise.all([page.waitForURL(/applied=/), pageSale.locator('button[type="submit"]').click()]);
@@ -412,7 +419,7 @@ async function keptLedgerScroll(page, before) {
   // The item page: its writes are plain forms, and a refused adjustment is the page again.
   const firstStockItem = `${base}/account/inventory/items/${encodeURIComponent(firstId)}`;
   await page.goto(firstStockItem);
-  const adjust = page.locator('section[aria-labelledby="item-adjust-title"] form');
+  const adjust = await openTool(page, 'input[name="quantityDelta"]');
   check((await adjust.count()) === 1, "the item page draws Adjust Quantity without a script");
   const attempt = await adjust.locator('input[name="inventoryMutationAttemptId"]').getAttribute("value");
   const adjusted = await page.request.post(firstStockItem, {
@@ -470,7 +477,10 @@ async function keptLedgerScroll(page, before) {
   );
   check(sideways === 0, `the item page does not scroll sideways at 390 px (${sideways})`);
   const summary = await page.locator('section[aria-labelledby="item-summary-title"]').boundingBox();
-  const writes = await page.locator('section[aria-labelledby="item-adjust-title"]').boundingBox();
+  const writes = await page
+    .locator("details")
+    .filter({ has: page.locator("input[name=quantityDelta]") })
+    .boundingBox();
   check(
     summary !== null && writes !== null && writes.y > summary.y && Math.abs(writes.x - summary.x) < 2,
     "the writes stack under the item on a phone",

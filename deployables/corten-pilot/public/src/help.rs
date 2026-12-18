@@ -10,10 +10,7 @@
 //! checks with `data-policy-value-state`, and the page says which values with
 //! `data-policy-values-state="degraded"`. A value changing within the callout window gets a banner.
 //!
-//! Every page is the same for everyone (`Public`): a browser keeps it a minute, a cache in front
-//! five, either a minute stale, as public-web's `headers()` say, which keeps a fee change within
-//! the six minutes the API promises (`propagationSeconds`). The values are not kept in the process
-//! for that reason. A page whose values or promo bar could not be read is kept by the browser only.
+//! Themed HTML is private. The live values follow the same six-minute freshness limit.
 //! public-web waits for the values without a limit; the pilot gives up after two seconds and shows
 //! the values as unavailable.
 use std::{
@@ -33,9 +30,6 @@ use crate::{
     views::{self, HomeLayout},
 };
 
-const FRESH: Duration = Duration::from_secs(60);
-const SHARED: Duration = Duration::from_secs(300);
-const STALE: Duration = Duration::from_secs(60);
 /// How long a page waits for the policy values.
 const READ_WAIT: Duration = Duration::from_secs(2);
 
@@ -486,34 +480,18 @@ async fn read_values(config: &Shared) -> Option<Value> {
     }
 }
 
-/// The shell's promo bar and whether it was read.
-async fn shell(config: &Shared) -> (Vec<crate::presence::Promo>, bool) {
-    match crate::home::promos(config).await {
-        Ok(promos) => (promos, true),
-        Err(()) => (Vec::new(), false),
-    }
-}
-
-type Page = corten::Result<corten::HtmlResponse<corten::ForAll>>;
-
-fn public(page: Page, whole: bool) -> Public<HtmlResult> {
-    let public = Public::new(FRESH, page).stale_while_revalidate(STALE);
-    if whole { public.shared(SHARED) } else { public }
-}
-
 /// Where a page is, for its canonical and social tags.
 fn absolute(config: &Shared, path: &str) -> String {
     format!("{}{path}", config.origin)
 }
 
 /// The hub: each audience's categories.
-pub(crate) async fn hub(req: Req, State(config): State<Shared>) -> Public<HtmlResult> {
-    let (promos, read) = shell(&config).await;
+pub(crate) async fn hub(req: Req, State(config): State<Shared>) -> HtmlResult {
+    let promos = crate::home::promos(&config).await.unwrap_or_default();
     let t: HelpMsg = req.t();
     let path = url::help::Help.href();
     let head = head(&req, &config, t.meta_title(), t.meta_description(), &path, true);
-    let page = layout(&req, &promos, t.meta_title(), head, html! { <views::HelpHub t={t} /> });
-    public(page, read)
+    layout(&req, &promos, t.meta_title(), head, html! { <views::HelpHub t={t} /> })
 }
 
 /// A category's articles; a category that is not one, or has none, is not found.
@@ -521,19 +499,18 @@ pub(crate) async fn category(
     req: Req,
     State(config): State<Shared>,
     Params(route): Params<crate::app::url::help::HelpCategory<'_>>,
-) -> Public<HtmlResult> {
+) -> HtmlResult {
     let slug = route.category;
     let Some(category) = Category::read(&slug).filter(|c| !in_category(*c).is_empty()) else {
-        return public(Err(corten::Error::status(StatusCode::NOT_FOUND)), false);
+        return Err(corten::Error::status(StatusCode::NOT_FOUND));
     };
-    let (promos, read) = shell(&config).await;
+    let promos = crate::home::promos(&config).await.unwrap_or_default();
     let t: HelpMsg = req.t();
     let title = t.category_meta_title(category.title(t)).to_string();
     let description = t.category_meta_description(category.title(t)).to_string();
     let path = url::help::HelpCategory { category: category.slug() }.href();
     let head = head(&req, &config, &title, &description, &path, false);
-    let page = layout(&req, &promos, &title, head, html! { <views::HelpCategoryPage t={t} category={category} /> });
-    public(page, read)
+    layout(&req, &promos, &title, head, html! { <views::HelpCategoryPage t={t} category={category} /> })
 }
 
 /// An article under `/help`, with its related articles and marketplace's account links.
@@ -541,12 +518,12 @@ pub(crate) async fn article(
     req: Req,
     State(config): State<Shared>,
     Params(route): Params<crate::app::url::help::HelpArticle<'_>>,
-) -> Public<HtmlResult> {
+) -> HtmlResult {
     let (category, slug) = (route.category, route.slug);
     let found =
         articles().find(|a| a.category.slug() == category && a.slug == slug && a.href == format!("/help/{category}/{slug}"));
     let Some(article) = found else {
-        return public(Err(corten::Error::status(StatusCode::NOT_FOUND)), false);
+        return Err(corten::Error::status(StatusCode::NOT_FOUND));
     };
     let t: HelpMsg = req.t();
     let title = t.article_meta_title(&article.title).to_string();
@@ -555,7 +532,7 @@ pub(crate) async fn article(
 }
 
 /// `/sales-fees`: the fees article, with no related articles, as public-web composes it.
-pub(crate) async fn sales_fees(req: Req, State(config): State<Shared>) -> Public<HtmlResult> {
+pub(crate) async fn sales_fees(req: Req, State(config): State<Shared>) -> HtmlResult {
     let article = at("/sales-fees").expect("the export writes the sales-fees article");
     let p: Pilot = req.t();
     let title = format!("{} | {}", article.title, p.shell_site());
@@ -563,7 +540,7 @@ pub(crate) async fn sales_fees(req: Req, State(config): State<Shared>) -> Public
 }
 
 /// `/press`: the creator and press fact sheet, with the default social card.
-pub(crate) async fn press(req: Req, State(config): State<Shared>) -> Public<HtmlResult> {
+pub(crate) async fn press(req: Req, State(config): State<Shared>) -> HtmlResult {
     let article = at("/press").expect("the export writes the press article");
     let p: Pilot = req.t();
     let title = format!("{} | {}", article.title, p.shell_site());
@@ -578,16 +555,15 @@ async fn show(
     marketplace: Option<String>,
     with_related: bool,
     social: bool,
-) -> Public<HtmlResult> {
+) -> HtmlResult {
     let answer = if article.policy_value_keys.is_empty() { None } else { read_values(&config).await };
-    let (promos, read) = shell(&config).await;
+    let promos = crate::home::promos(&config).await.unwrap_or_default();
     let home: HomeMsg = req.t();
     let values = resolve(home, article, answer.as_ref());
-    let whole = read && values.unavailable(article).is_empty();
     let t: HelpMsg = req.t();
     let related = if with_related { related(article) } else { Vec::new() };
     let head = head(&req, &config, &title, &article.description, &article.href, social);
-    let page = layout(
+    layout(
         &req,
         &promos,
         &title,
@@ -603,8 +579,7 @@ async fn show(
                 marketplace={marketplace.as_deref()}
             />
         },
-    );
-    public(page, whole)
+    )
 }
 
 /// The head tags: the description, the canonical, `noindex` off the indexed site, and for a page
@@ -641,7 +616,7 @@ fn head<'a>(
     }
 }
 
-fn layout<H: Render, C: Render>(req: &Req, promos: &[crate::presence::Promo], title: &str, head: H, children: C) -> Page {
+fn layout<H: Render, C: Render>(req: &Req, promos: &[crate::presence::Promo], title: &str, head: H, children: C) -> HtmlResult {
     let home: HomeMsg = req.t();
     let p: Pilot = req.t();
     req.page(html! {

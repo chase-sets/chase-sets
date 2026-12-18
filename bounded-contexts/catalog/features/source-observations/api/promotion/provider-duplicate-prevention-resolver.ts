@@ -14,6 +14,7 @@ import {
   sourceObservationLinkExternalKey,
 } from "../../domain/domain";
 import type {
+  CatalogProviderDeterministicOnePieceCatalogItemFieldMatchRule,
   CatalogProviderDuplicatePreventionIdentityRule,
   CatalogProviderDuplicatePreventionTagRule,
   CatalogProviderIntegrationProfile,
@@ -56,6 +57,18 @@ export type CatalogProviderDuplicatePreventionEvidenceSummary = Readonly<{
   candidateCatalogItemIds: readonly CatalogItemId[];
 }>;
 
+/**
+ * The hierarchy Reference Record a promotion already resolved for its reference field. Provider
+ * hierarchies key records by provider id (TCGdex expansion sv1a) while a rule's name key cannot
+ * represent every name (Japanese トリプレットビート normalizes to an empty key), so the resolved
+ * record is the authority whenever it is the rule's reference type.
+ * Issue: https://github.com/chase-sets/chase-sets/issues/12662
+ */
+export type CatalogProviderDuplicatePreventionResolvedReference = Readonly<{
+  typeKey: string;
+  referenceRecordId: ReferenceRecordId;
+}>;
+
 export async function resolveCatalogProviderDuplicatePrevention(input: {
   db: CatalogProviderDuplicatePreventionDb;
   profile: CatalogProviderIntegrationProfile;
@@ -63,6 +76,7 @@ export async function resolveCatalogProviderDuplicatePrevention(input: {
   externalKey: string;
   normalized: SourceObservationNormalized;
   catalog: CatalogProviderPromotionResolvedCatalogMapping;
+  resolvedReference?: CatalogProviderDuplicatePreventionResolvedReference;
 }): Promise<CatalogProviderDuplicatePreventionResult> {
   const normalizedInput = {
     ...input,
@@ -78,6 +92,16 @@ export async function resolveCatalogProviderDuplicatePrevention(input: {
 
     evidenceSummaries.push(ruleResult.evidenceSummary);
 
+    if (ruleResult.candidatePolicy === "blocked") {
+      return {
+        status: "blocked",
+        ruleKey: rule.ruleKey,
+        diagnosticText: ruleResult.diagnosticText,
+        candidateCatalogItemIds: ruleResult.candidateCatalogItemIds,
+        evidenceSummary: ruleResult.evidenceSummary,
+      };
+    }
+
     if (ruleResult.candidatePolicy === "review-only") {
       return {
         status: "review-only",
@@ -88,6 +112,31 @@ export async function resolveCatalogProviderDuplicatePrevention(input: {
     }
 
     if (ruleResult.candidateCatalogItemIds.length === 1) {
+      // Every selected candidate, not only a field match, must survive the print guard: an earlier
+      // rule (a source-observation link) can select an item whose other retained keys dispute it.
+      const printGuard = onePiecePrintIdentityGuard(normalizedInput.profile);
+      if (
+        printGuard &&
+        rule.matchKind !== "deterministic-one-piece-catalog-item-field-match" &&
+        normalizedInput.normalized.kind === "one-piece-card-print"
+      ) {
+        const contradiction = await onePiecePrintIdentityContradiction(normalizedInput.db, {
+          guard: printGuard,
+          providerKey: normalizedInput.providerKey,
+          externalKey: normalizedInput.externalKey,
+          normalized: normalizedInput.normalized,
+          candidateCatalogItemIds: ruleResult.candidateCatalogItemIds,
+        });
+        if (contradiction) {
+          return {
+            status: "blocked",
+            ruleKey: rule.ruleKey,
+            diagnosticText: contradiction,
+            candidateCatalogItemIds: ruleResult.candidateCatalogItemIds,
+            evidenceSummary: { ...ruleResult.evidenceSummary, evidenceText: contradiction },
+          };
+        }
+      }
       return {
         status: "matched",
         catalogItemId: ruleResult.candidateCatalogItemIds[0],
@@ -122,11 +171,33 @@ export async function resolveCatalogProviderDuplicatePrevention(input: {
   };
 }
 
-type DuplicatePreventionRuleEvaluation = Readonly<{
-  candidatePolicy: "reuse" | "review-only";
-  candidateCatalogItemIds: readonly CatalogItemId[];
-  evidenceSummary: CatalogProviderDuplicatePreventionEvidenceSummary;
-}>;
+type DuplicatePreventionRuleEvaluation =
+  | Readonly<{
+      candidatePolicy: "reuse" | "review-only";
+      candidateCatalogItemIds: readonly CatalogItemId[];
+      evidenceSummary: CatalogProviderDuplicatePreventionEvidenceSummary;
+    }>
+  | Readonly<{
+      candidatePolicy: "blocked";
+      diagnosticText: string;
+      candidateCatalogItemIds: readonly CatalogItemId[];
+      evidenceSummary: CatalogProviderDuplicatePreventionEvidenceSummary;
+    }>;
+
+/**
+ * The diagnostic when a result must stop promotion, or null when promotion may proceed. A review
+ * with concrete candidates stops like a block: treating it as "no target" would create a duplicate
+ * or bind a target the evidence disputes.
+ */
+export function duplicatePreventionStopDiagnostic(result: CatalogProviderDuplicatePreventionResult): string | null {
+  if (result.status === "blocked") {
+    return result.diagnosticText;
+  }
+  if (result.status === "review-only" && result.candidateCatalogItemIds.length > 0) {
+    return `Duplicate-prevention rule '${result.ruleKey}' needs review before promotion: candidate Catalog Items ${result.candidateCatalogItemIds.join(", ")}.`;
+  }
+  return null;
+}
 
 async function evaluateDuplicatePreventionRule(
   input: {
@@ -136,6 +207,7 @@ async function evaluateDuplicatePreventionRule(
     externalKey: string;
     normalized: SourceObservationNormalized;
     catalog: CatalogProviderPromotionResolvedCatalogMapping;
+    resolvedReference?: CatalogProviderDuplicatePreventionResolvedReference | undefined;
   },
   rule: CatalogProviderDuplicatePreventionIdentityRule,
 ): Promise<DuplicatePreventionRuleEvaluation | null> {
@@ -178,16 +250,7 @@ async function evaluateDuplicatePreventionRule(
       return null;
     }
 
-    const expansionName = stringAtPath(input.normalized, rule.referenceRecord.keyPath);
-    if (!expansionName) {
-      return null;
-    }
-
-    const expansionReferenceId = await findReferenceRecordByTypeAndKey(
-      input.db,
-      rule.referenceRecord.typeKey,
-      normalizeReferenceKey(expansionName),
-    );
+    const expansionReferenceId = await ruleReferenceRecordId(input, rule.referenceRecord);
     if (!expansionReferenceId) {
       return null;
     }
@@ -206,16 +269,7 @@ async function evaluateDuplicatePreventionRule(
       return null;
     }
 
-    const setName = stringAtPath(input.normalized, rule.referenceRecord.keyPath);
-    if (!setName) {
-      return null;
-    }
-
-    const setReferenceId = await findReferenceRecordByTypeAndKey(
-      input.db,
-      rule.referenceRecord.typeKey,
-      normalizeReferenceKey(setName),
-    );
+    const setReferenceId = await ruleReferenceRecordId(input, rule.referenceRecord);
     if (!setReferenceId) {
       return null;
     }
@@ -234,16 +288,7 @@ async function evaluateDuplicatePreventionRule(
       return null;
     }
 
-    const setName = stringAtPath(input.normalized, rule.referenceRecord.keyPath);
-    if (!setName) {
-      return null;
-    }
-
-    const setReferenceId = await findReferenceRecordByTypeAndKey(
-      input.db,
-      rule.referenceRecord.typeKey,
-      normalizeReferenceKey(setName),
-    );
+    const setReferenceId = await ruleReferenceRecordId(input, rule.referenceRecord);
     if (!setReferenceId) {
       return null;
     }
@@ -254,6 +299,29 @@ async function evaluateDuplicatePreventionRule(
       rule,
       setReferenceId,
     });
+    if (rule.printIdentity && input.normalized.kind === "one-piece-card-print" && candidateCatalogItemIds.length > 0) {
+      const contradiction = await onePiecePrintIdentityContradiction(input.db, {
+        guard: rule.printIdentity,
+        providerKey: input.providerKey,
+        externalKey: input.externalKey,
+        normalized: input.normalized,
+        candidateCatalogItemIds,
+      });
+      if (contradiction) {
+        // Fails closed whatever the candidate count: a contradiction is never downgraded to review.
+        return {
+          candidatePolicy: "blocked",
+          diagnosticText: contradiction,
+          candidateCatalogItemIds,
+          evidenceSummary: {
+            ruleKey: rule.ruleKey,
+            matchKind: rule.matchKind,
+            evidenceText: contradiction,
+            candidateCatalogItemIds,
+          },
+        };
+      }
+    }
     return reusableRuleEvaluation(rule, candidateCatalogItemIds, "deterministic One Piece catalog item identity");
   }
 
@@ -514,6 +582,112 @@ async function findCatalogItemIdsForDeterministicOnePieceCatalogItemFields(
   return uniqueCatalogItemIds(result.rows.map((row) => row.catalog_item_id));
 }
 
+/** The profile's One Piece print guard, which applies to whichever rule selects a candidate. */
+function onePiecePrintIdentityGuard(
+  profile: CatalogProviderIntegrationProfile,
+): CatalogProviderDeterministicOnePieceCatalogItemFieldMatchRule["printIdentity"] | undefined {
+  for (const rule of profile.duplicatePreventionMapping.rules) {
+    if (rule.matchKind === "deterministic-one-piece-catalog-item-field-match" && rule.printIdentity) {
+      return rule.printIdentity;
+    }
+  }
+  return undefined;
+}
+
+type OnePiecePrintIdentityRow = Readonly<{
+  catalog_item_id: string;
+  provider_item_keys?: readonly string[] | null;
+  provider_link_keys?: readonly string[] | null;
+  art_variant?: JsonValue;
+}>;
+
+/**
+ * A review diagnostic naming every field-matched candidate that may not be this provider print and
+ * why, or null when every candidate is confirmed by its own provider reference or carries no print
+ * evidence at all. See CatalogProviderOnePiecePrintIdentityGuard.
+ */
+async function onePiecePrintIdentityContradiction(
+  db: CatalogProviderDuplicatePreventionDb,
+  input: {
+    guard: NonNullable<CatalogProviderDeterministicOnePieceCatalogItemFieldMatchRule["printIdentity"]>;
+    providerKey: string;
+    externalKey: string;
+    normalized: SourceObservationOnePieceCardPrintNormalized;
+    candidateCatalogItemIds: readonly CatalogItemId[];
+  },
+): Promise<string | null> {
+  const observed = normalizeExternalReferenceKeys({ providerKey: input.providerKey, externalKey: input.externalKey });
+  const referencePrefix = input.guard.referenceKeyPrefix.trim().toLowerCase();
+  const linkKey = sourceObservationLinkExternalKey(input.normalized.languageCode, input.externalKey);
+  const linkPrefix = sourceObservationLinkExternalKey(input.normalized.languageCode, referencePrefix);
+  const result = await db.query<OnePiecePrintIdentityRow>(
+    `SELECT print_candidate.catalog_item_id,
+       ARRAY(
+         SELECT item_reference.external_key
+         FROM catalog_external_catalog_item_references AS item_reference
+         WHERE item_reference.catalog_item_id = print_candidate.catalog_item_id
+           AND item_reference.provider_key = $2
+           AND starts_with(item_reference.external_key, $3)
+         ORDER BY item_reference.external_key
+       ) AS provider_item_keys,
+       ARRAY(
+         SELECT link_reference.external_key
+         FROM catalog_external_product_references AS link_reference
+         WHERE link_reference.catalog_item_id = print_candidate.catalog_item_id
+           AND link_reference.provider_key = $2
+           AND starts_with(link_reference.external_key, $4)
+         ORDER BY link_reference.external_key
+       ) AS provider_link_keys,
+       (
+         SELECT entry -> 'value'
+         FROM jsonb_array_elements(print_candidate.field_values) AS entry
+         JOIN catalog_fields AS art_field
+           ON art_field.field_id = entry ->> 'fieldId'
+         WHERE art_field.key = $5
+         LIMIT 1
+       ) AS art_variant
+     FROM catalog_items AS print_candidate
+     WHERE print_candidate.catalog_item_id = ANY($1::text[])
+     ORDER BY print_candidate.catalog_item_id ASC`,
+    [
+      [...input.candidateCatalogItemIds],
+      observed.providerKey,
+      referencePrefix,
+      linkPrefix,
+      input.guard.artVariantFieldKey,
+    ],
+  );
+
+  const reasons: string[] = [];
+  for (const row of result.rows) {
+    const itemKeys = row.provider_item_keys ?? [];
+    const linkKeys = row.provider_link_keys ?? [];
+    // Every retained print key must be the observation's own; one matching key does not outvote another.
+    const conflicting = [
+      ...itemKeys.filter((key) => key !== observed.externalKey),
+      ...linkKeys.filter((key) => key !== linkKey),
+    ];
+    if (conflicting.length > 0) {
+      reasons.push(
+        `Catalog Item ${row.catalog_item_id} holds ${observed.providerKey} print ${conflicting.join(", ")}, not ${observed.externalKey}`,
+      );
+      continue;
+    }
+    if (itemKeys.length > 0 || linkKeys.length > 0) {
+      continue;
+    }
+    const artVariant = row.art_variant ?? null;
+    if (artVariant !== null) {
+      reasons.push(
+        `Catalog Item ${row.catalog_item_id} records ${input.guard.artVariantFieldKey} ${JSON.stringify(artVariant)} but holds no ${observed.providerKey} print reference, so the printed fields cannot show it is ${observed.externalKey}; link its ${observed.providerKey} card reference to reuse it`,
+      );
+    }
+  }
+  return reasons.length > 0
+    ? `Review before promoting ${observed.providerKey} ${observed.externalKey}: ${reasons.join("; ")}.`
+    : null;
+}
+
 async function findPartialDraftCatalogItemIdForPokemonCard(
   db: CatalogProviderDuplicatePreventionDb,
   input: {
@@ -550,6 +724,23 @@ async function findPartialDraftCatalogItemIdForPokemonCard(
   );
 
   return (result.rows[0]?.catalog_item_id as CatalogItemId | undefined) ?? null;
+}
+
+// The promotion's resolved hierarchy record when it is this rule's type, otherwise the name-keyed record.
+async function ruleReferenceRecordId(
+  input: Readonly<{
+    db: CatalogProviderDuplicatePreventionDb;
+    normalized: SourceObservationNormalized;
+    resolvedReference?: CatalogProviderDuplicatePreventionResolvedReference | undefined;
+  }>,
+  referenceRecord: Readonly<{ typeKey: string; keyPath: string }>,
+): Promise<ReferenceRecordId | null> {
+  if (input.resolvedReference?.typeKey === referenceRecord.typeKey) {
+    return input.resolvedReference.referenceRecordId;
+  }
+  const name = stringAtPath(input.normalized, referenceRecord.keyPath);
+  const key = name ? normalizeReferenceKey(name) : "";
+  return key ? findReferenceRecordByTypeAndKey(input.db, referenceRecord.typeKey, key) : null;
 }
 
 async function findReferenceRecordByTypeAndKey(

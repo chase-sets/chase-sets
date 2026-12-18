@@ -409,6 +409,52 @@ macro_rules! terms {
 pub(super) const TERMS: &str = terms!("discovery_search_item_identity_terms");
 pub(super) const SHADOW_TERMS: &str = terms!("discovery_search_item_identity_terms_rebuild");
 
+/// `lockSearchIndexMarketSignals`: the market and search projections both take
+/// it before writing a live item's market signals, the search projection before
+/// it writes the row.
+pub(super) const MARKET_LOCK: &str = "SELECT pg_advisory_xact_lock(hashtextextended('discovery-search-market-signals:' || $1::text, 0))";
+
+/// `refreshSearchIndexMarketSignals` on the live table: one item's lowest price
+/// and buyer-visible stock, after a live upsert wrote its row.
+pub(super) const MARKET: &str = "UPDATE discovery_search_items AS item
+     SET lowest_price_amount = market.lowest_price_amount,
+         lowest_price_currency_code = market.lowest_price_currency_code,
+         visible_quantity = market.visible_quantity
+     FROM (
+       SELECT
+         CASE WHEN COUNT(DISTINCT listing.price_currency_code) = 1
+           THEN MIN(listing.price_amount::numeric) ELSE NULL END AS lowest_price_amount,
+         CASE WHEN COUNT(DISTINCT listing.price_currency_code) = 1
+           THEN MIN(listing.price_currency_code) ELSE NULL END AS lowest_price_currency_code,
+         SUM(LEAST(
+           listing.quantity_cap,
+           GREATEST(
+             COALESCE(listing.supply_total_quantity, listing.quantity_cap) - COALESCE(listing.active_held_quantity, 0),
+             0
+           )
+         ))::integer AS visible_quantity
+       FROM discovery_market_listings AS listing
+       INNER JOIN discovery_market_accounts AS account
+         ON account.account_id = listing.account_id
+       WHERE listing.catalog_catalog_item_id = $1
+         AND listing.status = 'active'
+           AND account.status = 'active'
+           AND listing.price_currency_code IS NOT NULL
+           AND listing.listing_stream_version > 0
+           AND account.seller_listing_availability_status = 'available'
+           AND listing.product_measure_snapshot IS NOT NULL
+           AND LEAST(
+           listing.quantity_cap,
+           GREATEST(
+             COALESCE(listing.supply_total_quantity, listing.quantity_cap) - COALESCE(listing.active_held_quantity, 0),
+             0
+           )
+         ) > 0
+     ) AS market
+     WHERE item.catalog_item_id = $1
+       AND (item.lowest_price_amount, item.lowest_price_currency_code, item.visible_quantity)
+         IS DISTINCT FROM (market.lowest_price_amount, market.lowest_price_currency_code, market.visible_quantity)";
+
 pub(super) const ITEM_SLUG: &str =
     "SELECT slug FROM discovery_search_catalog_items WHERE catalog_item_id = $1";
 

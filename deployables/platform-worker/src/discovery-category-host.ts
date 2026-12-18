@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { rmSync } from "node:fs";
 import { mkdtemp, readFile, rm, stat, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -17,6 +18,7 @@ import {
   createProjectionSocket,
   createProjectionGroupRunnerName,
   type CategoryHostDatabase,
+  type HostProjection,
   type HostSetting,
   type ProjectionBinding,
   type ProjectionDispatch,
@@ -119,6 +121,32 @@ export const DISCOVERY_SEARCH_PROJECTION_BINDING: ProjectionBinding = Object.fre
   ]),
 });
 
+/**
+ * The Saved List picker group the same host serves on its third socket when
+ * selected. It reads Collections, so it brings a fourth binding.
+ */
+export const DISCOVERY_PICKER_PROJECTION_BINDING: ProjectionBinding = Object.freeze({
+  targetContextName: "discovery",
+  projectionName: "discovery-saved-list-picker-projection",
+  projectionRevision: 1,
+  subscriptionName: "discovery.collections-saved-list-picker-projection",
+  sourceContextName: "collections",
+  subscriptionVersion: 1,
+  checkpointKey: "discovery-saved-list-picker-projection:collections:v1",
+  order: 6,
+  eventTypes: Object.freeze([
+    "collections.saved-list.created",
+    "collections.saved-list.details-changed",
+    "collections.saved-list.archived",
+    "collections.saved-list.visibility-changed",
+    "collections.saved-list.cover-changed",
+    "collections.saved-list.line-added",
+    "collections.saved-list.line-changed",
+    "collections.saved-list.line-removed",
+    "collections.saved-list.line-reordered",
+  ]),
+});
+
 const DEPLOYED_BUILD = /^src-[0-9a-f]{40}$/u;
 // What the host's fingerprint admits for a database or role name. A DigitalOcean
 // transaction pool URL names its pool ("catalog-runtime"), never the database.
@@ -193,7 +221,13 @@ export function categoryHostTarget(url: string | undefined): HostTarget {
   };
 }
 
-export type DiscoveryCategoryHostUrls = Readonly<{ catalog?: string; discovery?: string; control?: string }>;
+export type DiscoveryCategoryHostUrls = Readonly<{
+  catalog?: string;
+  discovery?: string;
+  control?: string;
+  /** Read only when the picker projection is selected. */
+  collections?: string;
+}>;
 
 /**
  * A preview release's worker reaches its own in-cluster Postgres in plaintext,
@@ -218,25 +252,37 @@ export function previewHostUrl(url: string | undefined, inherited: Readonly<Reco
   return parsed.href;
 }
 
+/** The host's bindings; Collections only when it also serves the picker projection. */
 export function categoryHostTargets(
   urls: DiscoveryCategoryHostUrls,
+  picker = false,
   inherited: Readonly<Record<string, string | undefined>> = {},
 ) {
-  const targets = {
+  const targets: Readonly<{
+    catalog: HostTarget;
+    discovery: HostTarget;
+    control: HostTarget;
+    collections?: HostTarget;
+  }> = {
     catalog: categoryHostTarget(previewHostUrl(urls.catalog, inherited)),
     discovery: categoryHostTarget(previewHostUrl(urls.discovery, inherited)),
     control: categoryHostTarget(previewHostUrl(urls.control, inherited)),
+    ...(picker ? { collections: categoryHostTarget(previewHostUrl(urls.collections, inherited)) } : {}),
   };
   const all = Object.values(targets).map((target) => target.database);
   // The host refuses shared roles or a shared database schema; fail here first.
-  if (new Set(all.map((d) => d.role)).size !== 3 || new Set(all.map((d) => `${d.database}.${d.schema}`)).size !== 3)
+  if (
+    new Set(all.map((d) => d.role)).size !== all.length ||
+    new Set(all.map((d) => `${d.database}.${d.schema}`)).size !== all.length
+  )
     refused();
   return targets;
 }
 
 /**
  * The host's whole environment: its socket (and the search socket with its alias
- * setting, when selected), three bindings and the CA selectors, nothing else.
+ * setting, and the picker socket with its Collections binding, when selected),
+ * its bindings and the CA selectors, nothing else.
  */
 export function categoryHostEnvironment(
   socket: string,
@@ -244,12 +290,16 @@ export function categoryHostEnvironment(
   inherited: Readonly<Record<string, string | undefined>> = process.env,
   search?: Readonly<{ socket: string; aliases: boolean }>,
   local?: DiscoveryLocalHost,
+  picker?: Readonly<{ socket: string }>,
 ) {
   const env: Record<string, string> = { DISCOVERY_CATEGORY_SOCKET: socket };
   if (search) {
     env.DISCOVERY_SEARCH_SOCKET = search.socket;
     env.DISCOVERY_SEARCH_ALIASES = search.aliases ? "on" : "off";
   }
+  // The host serves the picker only with both its socket and its binding.
+  if ((picker === undefined) !== (targets.collections === undefined)) refused();
+  if (picker) env.DISCOVERY_PICKER_SOCKET = picker.socket;
   for (const name of TRUST_ENVIRONMENT) {
     const value = inherited[name];
     if (value !== undefined) env[name] = value;
@@ -263,6 +313,7 @@ export function categoryHostEnvironment(
     ["CATALOG", targets.catalog],
     ["DISCOVERY", targets.discovery],
     ["CONTROL", targets.control],
+    ...(targets.collections ? [["COLLECTIONS", targets.collections] as const] : []),
   ] as const) {
     env[`DISCOVERY_CATEGORY_${name}_URL`] = target.url;
     env[`DISCOVERY_CATEGORY_${name}_ROLE`] = target.database.role;
@@ -297,9 +348,55 @@ export type DiscoveryCategoryHostOptions = Readonly<{
   readyTimeoutMs?: number;
   /** Also serve the search-item projection, with this alias setting. */
   search?: Readonly<{ aliases: boolean }>;
+  /** Also serve the Saved List picker projection, binding Collections. */
+  picker?: boolean;
   /** A development stack's own host build and Postgres CA (see loadDiscoveryLocalHost). */
   local?: DiscoveryLocalHost;
+  /** The platform a development stack's host runs on; the worker's own unless a test substitutes it. */
+  platform?: NodeJS.Platform;
 }>;
+
+/** Fresh random pipe names: any local user can list pipes, so a name is never reused. */
+function pipeNames() {
+  const suffix = randomBytes(16).toString("hex");
+  return {
+    socket: `\\\\.\\pipe\\chase-sets-category-${suffix}`,
+    searchSocket: `\\\\.\\pipe\\chase-sets-search-${suffix}`,
+    pickerSocket: `\\\\.\\pipe\\chase-sets-picker-${suffix}`,
+  };
+}
+
+/**
+ * Where the host listens. A deployed host, and a development stack's on Linux or
+ * macOS, binds Unix sockets in a private directory. A development stack's on
+ * Windows binds owner-only named pipes under fresh random names, new for every
+ * launch so no other user can claim a name while a restarted host is down; it
+ * stops when its standard input closes, since Windows has no SIGTERM.
+ */
+async function hostEndpoints(options: DiscoveryCategoryHostOptions) {
+  if (options.local && (options.platform ?? process.platform) === "win32") {
+    return { directory: undefined, ...pipeNames(), pipes: true };
+  }
+  // mkdtemp creates the directory 0700 for this uid, which the host requires.
+  const directory = await mkdtemp(join(options.socketRoot ?? tmpdir(), "chase-sets-category-"));
+  return {
+    directory,
+    socket: join(directory, "host.sock"),
+    searchSocket: join(directory, "search.sock"),
+    pickerSocket: join(directory, "picker.sock"),
+    pipes: false,
+  };
+}
+
+/** Whether a named pipe answers a liveness probe; a pipe has no file to stat. */
+function pipeAnswers(path: string) {
+  return createProjectionSocket(path, "category")
+    .probe("live", AbortSignal.timeout(1_000))
+    .then(
+      () => true,
+      () => false,
+    );
+}
 
 /**
  * Runs the native category host as a supervised child on a private socket. An
@@ -307,19 +404,37 @@ export type DiscoveryCategoryHostOptions = Readonly<{
  * or duplicate host from overlapping a pass. stop() asks it to drain and exit.
  */
 export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostOptions) {
-  const targets = categoryHostTargets(options.urls, options.environment ?? process.env);
+  const picking = options.picker === true;
+  const targets = categoryHostTargets(options.urls, picking, options.environment ?? process.env);
   const build = options.local ? LOCAL_HOST_BUILD : await readDeployedCategoryHostBuild(options.buildFile);
   const binary = options.local?.binary ?? options.binary ?? DISCOVERY_CATEGORY_HOST_BINARY;
   const launch = options.spawnProcess ?? spawn;
-  // mkdtemp creates the directory 0700 for this uid, which the host requires.
-  const directory = await mkdtemp(join(options.socketRoot ?? tmpdir(), "chase-sets-category-"));
-  const socket = join(directory, "host.sock");
-  const search = options.search && { socket: join(directory, "search.sock"), aliases: options.search.aliases };
-  const env = categoryHostEnvironment(socket, targets, options.environment, search, options.local);
-  // The host binds both sockets or neither, so it is ready only once every one exists.
-  const sockets = search ? [socket, search.socket] : [socket];
+  const { directory, pipes, ...first } = await hostEndpoints(options);
+  // The endpoints the running host serves. A pipe host's names are retired when it exits.
+  let names = { socket: first.socket, searchSocket: first.searchSocket, pickerSocket: first.pickerSocket };
+  const removeDirectory = () => (directory ? rm(directory, { recursive: true, force: true }) : Promise.resolve());
+  const aliases = options.search?.aliases;
+  const searching = aliases !== undefined;
+  const environment = () =>
+    categoryHostEnvironment(
+      names.socket,
+      targets,
+      options.environment,
+      searching ? { socket: names.searchSocket, aliases } : undefined,
+      options.local,
+      picking ? { socket: names.pickerSocket } : undefined,
+    );
+  // Every socket this host binds, in its bind order.
+  const sockets = () => [
+    names.socket,
+    ...(searching ? [names.searchSocket] : []),
+    ...(picking ? [names.pickerSocket] : []),
+  ];
+  // The host binds all of its sockets or none, so it is ready only once every one exists.
   const bound = async () => {
-    for (const path of sockets) if (!(await stat(path).catch(() => undefined))?.isSocket()) return false;
+    for (const path of sockets()) {
+      if (pipes ? !(await pipeAnswers(path)) : !(await stat(path).catch(() => undefined))?.isSocket()) return false;
+    }
     return true;
   };
   let child: ChildProcess | undefined;
@@ -332,13 +447,20 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
   // do not leave the host running unsupervised or its directory behind.
   const onProcessExit = () => {
     child?.kill("SIGKILL");
-    rmSync(directory, { recursive: true, force: true });
+    if (directory) rmSync(directory, { recursive: true, force: true });
   };
   const processEvents = options.processEvents ?? process;
   processEvents.once("exit", onProcessExit);
 
   const run = () => {
-    const current = launch(binary, [], { env, stdio: "ignore" });
+    // A pipe host drains and exits once its standard input closes.
+    const current = launch(binary, [], {
+      env: environment(),
+      stdio: pipes ? ["pipe", "ignore", "ignore"] : "ignore",
+      windowsHide: true,
+    });
+    // A host that already exited closes its end; the write side then errors, not the worker.
+    current.stdin?.on("error", () => {});
     const startedAt = Date.now();
     child = current;
     exited = new Promise((resolve) => {
@@ -352,12 +474,15 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
     void exited.then(async (code) => {
       if (stopping || child !== current) return;
       child = undefined;
+      // Another local user may have seen the freed names; until the next host binds
+      // fresh ones, connections fail rather than reach whoever creates the old ones.
+      if (pipes) names = pipeNames();
       await options.admission?.exited();
       if (Date.now() - startedAt >= HEALTHY_RUN_MS) failures = 0;
       failures += 1;
       restarts += 1;
-      // Only this child could have bound here, and it has exited.
-      for (const path of sockets) await unlink(path).catch(() => {});
+      // Only this child could have bound here, and it has exited. A pipe left with it.
+      if (!pipes) for (const path of sockets()) await unlink(path).catch(() => {});
       const delay = restartDelay();
       options.logger.error("Discovery category host exited; restarting.", {
         type: "discovery-category-host.exited",
@@ -419,25 +544,41 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
   } catch {
     // A spawn that throws synchronously (its message can echo the environment).
     processEvents.removeListener("exit", onProcessExit);
-    await rm(directory, { recursive: true, force: true });
+    await removeDirectory();
     throw new Error("Discovery category host could not be spawned.");
   }
   options.logger.info("Discovery category host started.", { type: "discovery-category-host.started", build });
 
   return {
     build,
-    socket,
+    /** The running host's category socket; a pipe host's changes when it restarts. */
+    get socket() {
+      return names.socket;
+    },
     /** A development stack's own build (see loadDiscoveryLocalHost); never true for a deployed worker. */
     development: options.local !== undefined,
     /** The search socket and the setting its passes attest, when selected. */
-    search: search && {
-      socket: search.socket,
-      setting: (search.aliases ? "aliases=on" : "aliases=off") as HostSetting,
-    },
+    search: searching
+      ? {
+          get socket() {
+            return names.searchSocket;
+          },
+          setting: (aliases ? "aliases=on" : "aliases=off") as HostSetting,
+        }
+      : undefined,
+    /** The picker socket, when selected. */
+    picker: picking
+      ? {
+          get socket() {
+            return names.pickerSocket;
+          },
+        }
+      : undefined,
     databases: {
       catalog: targets.catalog.database,
       discovery: targets.discovery.database,
       control: targets.control.database,
+      ...(targets.collections ? { collections: targets.collections.database } : {}),
     },
     /** Resolves once the host has bound its sockets, or false at the deadline. */
     async waitForSocket(timeoutMs: number) {
@@ -463,7 +604,8 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
       let clean = false;
       if (current) {
         if (current.exitCode === null && current.signalCode === null) {
-          current.kill("SIGTERM");
+          if (pipes) current.stdin?.end();
+          else current.kill("SIGTERM");
           const timer = setTimeout(() => current.kill("SIGKILL"), STOP_GRACE_MS);
           timer.unref?.();
           clean = (await exited) === 0;
@@ -473,10 +615,12 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
         }
       }
       child = undefined;
+      // No pipe name outlives the host that bound it, even after a requested stop.
+      if (pipes) names = pipeNames();
       // The host has exited, so an unanswered pass no longer holds sessions.
       await options.admission?.exited();
       processEvents.removeListener("exit", onProcessExit);
-      await rm(directory, { recursive: true, force: true });
+      await removeDirectory();
       return clean;
     },
   };
@@ -494,7 +638,7 @@ type HostRun = Readonly<{ outcome: ProjectionReply["kind"] | "error"; runMs: num
  * pass latency on the deployed topology is visible without logging every pass.
  * The outcome is the host's reply, before the dispatcher verifies it.
  */
-export function hostPassTimingObserver(logger: HostLogger | undefined, projection: "category" | "search") {
+export function hostPassTimingObserver(logger: HostLogger | undefined, projection: HostProjection) {
   if (!logger) return undefined;
   return (run: HostRun) => {
     if (run.outcome !== "failed" && run.outcome !== "error" && run.runMs < SLOW_HOST_PASS_MS) return;
@@ -565,7 +709,13 @@ export function createDiscoveryCategoryDispatch(
   return createProjectionDispatch({
     projectionGroups: input.projectionGroups,
     binding: DISCOVERY_CATEGORY_PROJECTION_BINDING,
-    port: admittedHostPort(timedHostPort(createCategoryProjectionSocket(input.host.socket), observe), input.admission),
+    port: admittedHostPort(
+      timedHostPort(
+        createCategoryProjectionSocket(() => input.host.socket),
+        observe,
+      ),
+      input.admission,
+    ),
     publish: createProjectionReceiptPublisher(input.control),
     host: { build: input.host.build, databases: input.host.databases, ...developmentBuild(input.host) },
     leaseHeld: discoveryCategoryLeaseHeld(input.control),
@@ -593,7 +743,13 @@ export function createDiscoverySearchDispatch(
   return createProjectionDispatch({
     projectionGroups: input.projectionGroups,
     binding: DISCOVERY_SEARCH_PROJECTION_BINDING,
-    port: admittedHostPort(timedHostPort(createProjectionSocket(search.socket, "search"), observe), input.admission),
+    port: admittedHostPort(
+      timedHostPort(
+        createProjectionSocket(() => search.socket, "search"),
+        observe,
+      ),
+      input.admission,
+    ),
     publish: createProjectionReceiptPublisher(input.control),
     host: {
       build: input.host.build,
@@ -605,17 +761,54 @@ export function createDiscoverySearchDispatch(
   });
 }
 
+/**
+ * The dispatcher that hands the Saved List picker group to the same host's
+ * picker socket. It attests the Collections binding in place of Catalog, and
+ * shares the fleet-wide admission: a picker pass also opens three sessions.
+ */
+export function createDiscoveryPickerDispatch(
+  input: Readonly<{
+    projectionGroups: readonly ContextProjectionGroup[];
+    host: Pick<DiscoveryCategoryHost, "build" | "picker" | "databases"> &
+      Partial<Pick<DiscoveryCategoryHost, "development">>;
+    control: PgQueryable;
+    admission: Pick<HostAdmission, "pass">;
+    logger?: HostLogger;
+  }>,
+): ProjectionDispatch {
+  const picker = input.host.picker;
+  if (!picker || !input.host.databases.collections) throw new Error("Discovery picker host not configured.");
+  const observe = hostPassTimingObserver(input.logger, "picker");
+  return createProjectionDispatch({
+    projectionGroups: input.projectionGroups,
+    binding: DISCOVERY_PICKER_PROJECTION_BINDING,
+    port: admittedHostPort(
+      timedHostPort(
+        createProjectionSocket(() => picker.socket, "picker"),
+        observe,
+      ),
+      input.admission,
+    ),
+    publish: createProjectionReceiptPublisher(input.control),
+    host: { build: input.host.build, databases: input.host.databases, ...developmentBuild(input.host) },
+    leaseHeld: projectionLeaseHeld(input.control, DISCOVERY_PICKER_PROJECTION_BINDING),
+  });
+}
+
 export type DiscoveryCategoryNative =
   | Readonly<{ state: "off" }>
   | Readonly<{
       state: "native";
       host: DiscoveryCategoryHost;
       dispatch: ProjectionDispatch;
-      /** The search-item dispatcher: absent when not selected, or when it refused at boot. */
+      /** The search-item dispatcher: absent when search is not selected. */
       searchDispatch?: ProjectionDispatch;
-    }>
-  /** Selected, but the host or its dispatcher refused at boot; the TypeScript runner keeps the group. */
-  | Readonly<{ state: "fallback" }>;
+      /**
+       * The Saved List picker dispatcher: absent when not selected, or when it refused at boot,
+       * in which case its TypeScript runner keeps that group.
+       */
+      pickerDispatch?: ProjectionDispatch;
+    }>;
 
 /**
  * Admits one native category pass, and with it the host's three direct database
@@ -636,7 +829,7 @@ export const HOST_UNANSWERED_PASS_MS = 90_000;
 const HOST_ADMISSION_RENEW_MS = 10_000;
 const HOST_ADMISSION_RETRY_MS = 2_000;
 /**
- * The longest a pass waits for this worker's pass of the host's other projection.
+ * The longest a pass waits for this worker's pass of another of the host's projections.
  * That pass ends within the host's 75 s envelope; waiting no longer leaves the
  * waiter's own reads and pass (envelope plus I/O) inside the dispatcher's 165 s limit.
  */
@@ -689,7 +882,7 @@ export function createHostAdmission(
     renewIntervalMs?: number;
     unansweredMs?: number;
     retryMs?: number;
-    /** How long a pass waits for the host's other projection's pass to end. */
+    /** How long a pass waits for another of the host's projections' pass to end. */
     turnWaitMs?: number;
     /** Whether another owner's start is waiting; passes yield while it is. */
     startWaiting?: () => Promise<boolean>;
@@ -759,6 +952,8 @@ export function createHostAdmission(
         serial(async (): Promise<Attempt> => {
           if (signal.aborted) return false;
           // Another projection's pass in this worker: take the next turn once it ends.
+          // When two wait on it, the first to retry is admitted and the other
+          // reports contention; its dispatcher retries on its next pass.
           if (busy === "pass" && localPassEnded) return { after: localPassEnded.promise };
           if (busy !== "idle") return false;
           // A probe that cannot answer does not hold passes back.
@@ -1020,11 +1215,10 @@ export async function admitDiscoveryCategoryStartup(
 /**
  * Starts the native host and its dispatcher when selected. When the host cannot
  * start or verify its bindings, or the live projection groups refuse the
- * dispatcher, it stops the host and falls back to the TypeScript runner. No
- * native pass has run in this process. A mixed fleet is safe: the TypeScript
- * runner and the host share the group's lease and its monotonic fencing token,
- * checkpoint writes refuse a lower token, and a native dispatcher that sees
- * another writer advance the checkpoint refuses its pass.
+ * category or search dispatcher, it stops the host and fails the worker's
+ * startup: the TypeScript runners for these groups are retired in deployed
+ * workers, so a refused host restarts the pod (and stalls a rollout) instead of
+ * serving on TypeScript. No native pass has run in this process.
  */
 export async function startDiscoveryCategoryNative(
   input: Readonly<{
@@ -1039,10 +1233,18 @@ export async function startDiscoveryCategoryNative(
      * TypeScript projection would apply. Category must be native for this.
      */
     search?: Readonly<{ aliases: boolean }>;
+    /**
+     * Also hand the Saved List picker group to the host, binding Collections.
+     * Category must be native for this.
+     */
+    picker?: boolean;
     /** A development stack's own host and CA; absent for every deployed worker. */
     local?: DiscoveryLocalHost;
     /** Test seams only; deployed wiring uses the image paths. */
-    launch?: Pick<DiscoveryCategoryHostOptions, "buildFile" | "spawnProcess" | "socketRoot" | "environment"> &
+    launch?: Pick<
+      DiscoveryCategoryHostOptions,
+      "buildFile" | "spawnProcess" | "socketRoot" | "environment" | "platform"
+    > &
       Readonly<{ readyTimeoutMs?: number }>;
   }>,
 ): Promise<DiscoveryCategoryNative> {
@@ -1053,13 +1255,34 @@ export async function startDiscoveryCategoryNative(
     return { state: "off" };
   }
   const admission = startup.admission;
+  // A deployed worker whose Collections binding alone is refused keeps category
+  // and search native, without the picker; its group stays on TypeScript.
+  let picker = input.picker === true;
+  if (picker && !input.local) {
+    const accepted = (withPicker: boolean) => {
+      try {
+        categoryHostTargets(input.urls, withPicker);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    if (!accepted(true) && accepted(false)) {
+      picker = false;
+      input.logger.error("Discovery picker binding refused at boot; the TypeScript runner keeps the group.", {
+        type: "discovery-picker-host.boot_refused",
+        stage: "host",
+      });
+    }
+  }
   let host: DiscoveryCategoryHost | undefined;
   // Log the stage, never an error message: some can echo a configured URL.
-  let stage: "host" | "dispatcher" | "ready" | "search" = "host";
+  let stage: "host" | "dispatcher" | "ready" | "search" | "picker" = "host";
   try {
     const launch = {
       ...input.launch,
       ...(input.search ? { search: input.search } : {}),
+      ...(picker ? { picker: true } : {}),
       ...(input.local ? { local: input.local } : {}),
     };
     host = await startDiscoveryCategoryHost({ ...launch, urls: input.urls, logger: input.logger, admission });
@@ -1076,43 +1299,55 @@ export async function startDiscoveryCategoryNative(
     stage = "ready";
     if (!(await host.waitForSocket(input.launch?.readyTimeoutMs ?? READY_TIMEOUT_MS)))
       throw new Error("Discovery category host did not become ready.");
-    if (!input.search) return { state: "native", host, dispatch };
-    stage = "search";
-    try {
-      const searchDispatch = createDiscoverySearchDispatch({
+    let searchDispatch: ProjectionDispatch | undefined;
+    if (input.search) {
+      stage = "search";
+      searchDispatch = createDiscoverySearchDispatch({
         projectionGroups: input.projectionGroups,
         host,
         control: input.control,
         admission,
         logger: input.logger,
       });
-      return { state: "native", host, dispatch, searchDispatch };
-    } catch (error) {
-      // A development stack that asked for the native host fails instead (below).
-      if (input.local) throw error;
-      // The category group stays native; nothing ever reaches the search socket.
-      input.logger.error("Discovery search dispatcher refused at boot; the TypeScript runner keeps the group.", {
-        type: "discovery-search-host.boot_refused",
-        stage: "dispatcher",
-      });
-      return { state: "native", host, dispatch };
     }
+    // Only the picker's dispatcher may refuse on its own: its TypeScript runner still exists, so it
+    // keeps that group while the category and search groups stay native. A development stack that
+    // asked for the native picker fails instead (below).
+    let pickerDispatch: ProjectionDispatch | undefined;
+    if (picker) {
+      stage = "picker";
+      try {
+        pickerDispatch = createDiscoveryPickerDispatch({
+          projectionGroups: input.projectionGroups,
+          host,
+          control: input.control,
+          admission,
+          logger: input.logger,
+        });
+      } catch (error) {
+        if (input.local) throw error;
+        input.logger.error("Discovery picker dispatcher refused at boot; the TypeScript runner keeps the group.", {
+          type: "discovery-picker-host.boot_refused",
+          stage: "dispatcher",
+        });
+      }
+    }
+    return {
+      state: "native",
+      host,
+      dispatch,
+      ...(searchDispatch ? { searchDispatch } : {}),
+      ...(pickerDispatch ? { pickerDispatch } : {}),
+    };
   } catch {
     const clean = host ? await host.stop() : true;
-    input.logger.error(
-      input.local
-        ? "Discovery category host refused at boot; the development stack stops."
-        : "Discovery category host refused at boot; the TypeScript runner keeps the group.",
-      {
-        type: "discovery-category-host.boot_refused",
-        stage,
-        hostStoppedCleanly: clean,
-      },
-    );
-    // A development stack asked for its own native host, so a silent TypeScript run would hide the
-    // refusal its browser tests exist to catch. A deployed worker keeps serving on TypeScript.
-    if (input.local) throw new Error(`The development stack's native Discovery host refused at boot (${stage}).`);
-    return { state: "fallback" };
+    input.logger.error("Discovery category host refused at boot; the worker stops.", {
+      type: "discovery-category-host.boot_refused",
+      stage,
+      hostStoppedCleanly: clean,
+    });
+    // No TypeScript runner takes these groups over: the worker fails its startup and restarts.
+    throw new Error(`The native Discovery host refused at boot (${stage}).`);
   } finally {
     // The first verification is over, or the host is stopped.
     await startup.end();

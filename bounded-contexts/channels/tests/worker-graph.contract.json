@@ -2,6 +2,28 @@
   "contextName": "channels",
   "runners": [
     {
+      "subscriptionName": "channels.channel-tracking-writeback",
+      "handlerKind": "projection",
+      "projectionName": "channel-tracking-writeback",
+      "sourceContextName": "fulfillment",
+      "targetContextName": "channels",
+      "subscriptionVersion": 1,
+      "checkpointKey": "channel-tracking-writeback:fulfillment:v1",
+      "handlers": {
+        "fulfillment.channel-package.dispatched": "<function>",
+        "fulfillment.channel-package.write-back-retry-queued": "<function>"
+      },
+      "inlineApply": false,
+      "errorPolicy": "strict-per-stream",
+      "checkpointBatchSize": 100,
+      "projectionCascadeChunkSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "eventTypes": ["fulfillment.channel-package.dispatched", "fulfillment.channel-package.write-back-retry-queued"],
+      "streamPrefixes": "<undefined>",
+      "order": 55
+    },
+    {
       "subscriptionName": "channels.channel-catalog-publication-facts",
       "handlerKind": "projection",
       "projectionName": "channel-catalog-publication-facts",
@@ -276,6 +298,7 @@
         "channels.connection.paused": "<function>",
         "channels.connection.resumed": "<function>",
         "channels.connection.disconnected": "<function>",
+        "channels.ebay-listing-check.finished": "<function>",
         "channels.ebay-listing-scan.completed": "<function>",
         "channels.channel-publication-configuration.settings-replaced": "<function>",
         "channels.channel-publication-configuration.mapping-candidate-recorded": "<function>",
@@ -304,6 +327,7 @@
         "channels.channel-listing-reconciliation.run-enqueued",
         "channels.channel-listing-reconciliation.chunk-drained",
         "channels.channel-listing-reconciliation.run-settled",
+        "channels.ebay-listing-check.finished",
         "channels.ebay-listing-scan.completed"
       ],
       "streamPrefixes": "<undefined>",
@@ -556,6 +580,8 @@
       "checkpointKey": "tcgplayer-csv-projection:channels:v1",
       "handlers": {
         "channels.tcgplayer-sync-run.composed": "<function>",
+        "channels.tcgplayer-sync-run.connector-bound": "<function>",
+        "channels.tcgplayer-sync-run.move-admitted": "<function>",
         "channels.tcgplayer-sync-run.transitioned": "<function>"
       },
       "inlineApply": false,
@@ -564,7 +590,12 @@
       "projectionCascadeChunkSize": "<undefined>",
       "projectionTransactionTimeoutMs": "<undefined>",
       "projectionStatementTimeoutMs": "<undefined>",
-      "eventTypes": ["channels.tcgplayer-sync-run.composed", "channels.tcgplayer-sync-run.transitioned"],
+      "eventTypes": [
+        "channels.tcgplayer-sync-run.composed",
+        "channels.tcgplayer-sync-run.connector-bound",
+        "channels.tcgplayer-sync-run.move-admitted",
+        "channels.tcgplayer-sync-run.transitioned"
+      ],
       "streamPrefixes": ["channels.tcgplayer-sync-run-"],
       "order": 50
     },
@@ -591,6 +622,27 @@
     }
   ],
   "subscriptions": [
+    {
+      "subscriptionName": "channels.channel-tracking-writeback",
+      "handlerKind": "projection",
+      "sourceContextName": "fulfillment",
+      "projectionName": "channel-tracking-writeback",
+      "subscriptionVersion": 1,
+      "handlers": {
+        "fulfillment.channel-package.dispatched": "<function>",
+        "fulfillment.channel-package.write-back-retry-queued": "<function>"
+      },
+      "eventTypes": ["fulfillment.channel-package.dispatched", "fulfillment.channel-package.write-back-retry-queued"],
+      "streamPrefixes": "<undefined>",
+      "errorPolicy": "<undefined>",
+      "batchSize": "<undefined>",
+      "checkpointBatchSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "projectionTransactionBudgetEscalationMs": "<undefined>",
+      "projectionCascadeChunkSize": "<undefined>",
+      "order": 55
+    },
     {
       "subscriptionName": "channels.channel-catalog-publication-facts",
       "handlerKind": "projection",
@@ -751,6 +803,7 @@
       "subscriptionVersion": 1,
       "handlers": {
         "channels.connection.connected": "<function>",
+        "channels.ebay-listing-check.finished": "<function>",
         "channels.ebay-listing-scan.completed": "<function>",
         "channels.connection.activated": "<function>",
         "channels.connection.paused": "<function>",
@@ -777,6 +830,7 @@
         "channels.channel-listing-reconciliation.run-enqueued",
         "channels.channel-listing-reconciliation.chunk-drained",
         "channels.channel-listing-reconciliation.run-settled",
+        "channels.ebay-listing-check.finished",
         "channels.ebay-listing-scan.completed"
       ],
       "streamPrefixes": "<undefined>",
@@ -949,6 +1003,8 @@
       "subscriptionVersion": 1,
       "handlers": {
         "channels.tcgplayer-sync-run.composed": "<function>",
+        "channels.tcgplayer-sync-run.connector-bound": "<function>",
+        "channels.tcgplayer-sync-run.move-admitted": "<function>",
         "channels.tcgplayer-sync-run.transitioned": "<function>"
       },
       "eventTypes": "<undefined>",

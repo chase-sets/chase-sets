@@ -29,6 +29,12 @@ infrastructure/**/target
 !bounded-contexts/discovery/features/categories/read-model/category-projection-runner/**/*.rs
 !bounded-contexts/discovery/features/categories/read-model/category-projection-runner/**/Cargo.toml
 !bounded-contexts/discovery/features/categories/read-model/category-projection-runner/**/Cargo.lock
+!bounded-contexts/discovery/features/saved-list-addition/read-model/saved-list-picker-projection/**/*.rs
+!bounded-contexts/discovery/features/saved-list-addition/read-model/saved-list-picker-projection/**/Cargo.toml
+!bounded-contexts/discovery/features/saved-list-addition/read-model/saved-list-picker-projection/**/Cargo.lock
+!bounded-contexts/discovery/features/saved-list-addition/read-model/saved-list-picker-runner/**/*.rs
+!bounded-contexts/discovery/features/saved-list-addition/read-model/saved-list-picker-runner/**/Cargo.toml
+!bounded-contexts/discovery/features/saved-list-addition/read-model/saved-list-picker-runner/**/Cargo.lock
 !bounded-contexts/discovery/features/search/read-model/search-projection-backend/**/*.rs
 !bounded-contexts/discovery/features/search/read-model/search-projection-backend/**/Cargo.toml
 !bounded-contexts/discovery/features/search/read-model/search-projection-backend/**/Cargo.lock
@@ -58,6 +64,8 @@ infrastructure/**/target
 !infrastructure/platform-runtime/native/**/Cargo.lock
 bounded-contexts/discovery/features/categories/read-model/category-projection-backend/**/target
 bounded-contexts/discovery/features/categories/read-model/category-projection-runner/**/target
+bounded-contexts/discovery/features/saved-list-addition/read-model/saved-list-picker-projection/**/target
+bounded-contexts/discovery/features/saved-list-addition/read-model/saved-list-picker-runner/**/target
 bounded-contexts/discovery/features/search/read-model/search-projection-backend/**/target
 bounded-contexts/discovery/features/search/read-model/search-projection-runner/**/target
 bounded-contexts/discovery/support/runtime-support/slug-backend/**/target
@@ -73,12 +81,17 @@ deployables/platform-worker/native/**/target
 # files come back for it; the runtime stage deletes them again. A cited path this file excludes
 # fails scripts/docker-build-context-cited-evidence.test.mjs.
 deployables/corten-pilot
+!deployables/corten-pilot/admin/src/app.rs
+!deployables/corten-pilot/admin/src/site.rs
 !deployables/corten-pilot/marketplace/src/app.rs
 !deployables/corten-pilot/marketplace/src/views/checkout_page.js
 !deployables/corten-pilot/marketplace/src/views/connect_surface.js
 !deployables/corten-pilot/marketplace/src/views/payment_entry.js
 !deployables/corten-pilot/marketplace/src/views/payment_setup.js
 !deployables/corten-pilot/marketplace/src/views/stripe.js
+!deployables/corten-pilot/platform/src/session.rs
+!deployables/corten-pilot/platform/src/ui/appearance.rs
+!deployables/corten-pilot/public/src/home.rs
 .env
 .env.*
 !.env.example

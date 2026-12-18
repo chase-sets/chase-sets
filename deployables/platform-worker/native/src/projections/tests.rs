@@ -1,7 +1,70 @@
 use super::*;
 use std::cell::Cell;
+use std::path::PathBuf;
 use tokio::sync::Notify;
 
+/// A listener for one test, under a name unique to this process.
+#[cfg(unix)]
+fn bind_test(name: &str) -> (Listener, PathBuf) {
+    let path = std::env::temp_dir().join(format!("{name}-{}.sock", std::process::id()));
+    (UnixListener::bind(&path).unwrap(), path)
+}
+
+#[cfg(windows)]
+fn bind_test(name: &str) -> (Listener, PathBuf) {
+    let path = PathBuf::from(format!(
+        r"\\.\pipe\chase-sets-test-{name}-{}",
+        std::process::id()
+    ));
+    (bind_private(&path).unwrap().0, path)
+}
+
+#[cfg(unix)]
+async fn connect(path: &Path) -> UnixStream {
+    UnixStream::connect(path).await.unwrap()
+}
+
+/// Every instance may be taken for a moment; a busy pipe is retried.
+#[cfg(windows)]
+async fn connect(path: &Path) -> tokio::net::windows::named_pipe::NamedPipeClient {
+    const ERROR_PIPE_BUSY: i32 = 231;
+    loop {
+        match tokio::net::windows::named_pipe::ClientOptions::new().open(path) {
+            Ok(client) => return client,
+            Err(error) if error.raw_os_error() == Some(ERROR_PIPE_BUSY) => {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            Err(error) => panic!("{error}"),
+        }
+    }
+}
+
+#[cfg(unix)]
+fn unbind(path: &Path) {
+    fs::remove_file(path).unwrap();
+}
+
+/// A pipe goes away with its last handle.
+#[cfg(windows)]
+fn unbind(_: &Path) {}
+
+/// Two connected ends whose writer can signal EOF.
+#[cfg(unix)]
+fn pair() -> (UnixStream, UnixStream) {
+    UnixStream::pair().unwrap()
+}
+
+#[cfg(windows)]
+fn pair() -> (tokio::io::DuplexStream, tokio::io::DuplexStream) {
+    tokio::io::duplex(8192)
+}
+
+#[cfg(unix)]
+const CATEGORY_SOCKET: &str = "/private/test.sock";
+#[cfg(windows)]
+const CATEGORY_SOCKET: &str = r"\\.\pipe\chase-sets-test";
+
+#[cfg(unix)]
 #[test]
 fn require_three_distinct_complete_identities() {
     let input = |s: &str| {
@@ -9,6 +72,10 @@ fn require_three_distinct_complete_identities() {
             return Some("/private/test.sock".into());
         }
         let (group, key) = s.strip_prefix("DISCOVERY_CATEGORY_")?.split_once('_')?;
+        // No picker: Collections stays unset.
+        if group == "COLLECTIONS" {
+            return None;
+        }
         let name = group.to_ascii_lowercase();
         Some(match key {
             "URL" => format!("postgresql://{name}:fixture@localhost:5433/test"),
@@ -94,7 +161,7 @@ fn require_three_distinct_complete_identities() {
     assert!(with(Some("/private/search.sock"), Some("on"), true).is_none());
 }
 
-async fn send(mut stream: UnixStream, frame: &str) -> String {
+async fn send<S: AsyncRead + AsyncWrite + Unpin>(mut stream: S, frame: &str) -> String {
     stream.write_all(frame.as_bytes()).await.unwrap();
     stream.shutdown().await.unwrap();
     let mut response = String::new();
@@ -121,7 +188,7 @@ async fn probes_and_refusals_never_dispatch() {
         ("category.run fingerprint fixture\nX", "refused\n"),
         ("category.run  fingerprint fixture\n", "refused\n"),
     ] {
-        let (a, b) = UnixStream::pair().unwrap();
+        let (a, b) = pair();
         let (response, dispatch) = tokio::join!(
             send(a, frame),
             request(b, "category.run", None, Arc::from("fingerprint fixture\n"))
@@ -129,7 +196,7 @@ async fn probes_and_refusals_never_dispatch() {
         assert_eq!(response, expected);
         assert!(dispatch.is_none());
     }
-    let (mut a, b) = UnixStream::pair().unwrap();
+    let (mut a, b) = pair();
     a.write_all(b"category.run fingerprint fixture\n")
         .await
         .unwrap();
@@ -150,7 +217,7 @@ async fn probes_and_refusals_never_dispatch() {
         ),
         ("search.run", "category.run fingerprint fixture\n", Some("")),
     ] {
-        let (a, b) = UnixStream::pair().unwrap();
+        let (a, b) = pair();
         let (response, dispatch) = tokio::join!(
             async {
                 let mut a = a;
@@ -177,9 +244,13 @@ async fn probes_and_refusals_never_dispatch() {
 fn fingerprint_attests_build_replay_contract_and_bindings() {
     let input = |s: &str| {
         if s == "DISCOVERY_CATEGORY_SOCKET" {
-            return Some("/private/test.sock".into());
+            return Some(CATEGORY_SOCKET.into());
         }
         let (group, key) = s.strip_prefix("DISCOVERY_CATEGORY_")?.split_once('_')?;
+        // No picker: Collections stays unset.
+        if group == "COLLECTIONS" {
+            return None;
+        }
         let name = group.to_ascii_lowercase();
         Some(match key {
             "URL" => format!("postgresql://{name}_role:fixture@localhost:5433/{name}_db"),
@@ -244,6 +315,183 @@ fn fingerprint_attests_build_replay_contract_and_bindings() {
     let off = fingerprint("0123abc", search, search_setting(false), &binding).unwrap();
     assert_eq!(off, on.replace(" aliases=on ", " aliases=off "));
     assert!(off.len() <= FINGERPRINT_LIMIT);
+    // The picker attests its Collections source in place of Catalog.
+    let picker_binding = picker_config(&[], false).unwrap().picker_binding().unwrap();
+    let picker = fingerprint(
+        "0123abc",
+        &chase_sets_discovery_saved_list_picker_runner::REPLAY,
+        "",
+        &picker_binding,
+    )
+    .unwrap();
+    assert_eq!(
+        picker,
+        "fingerprint v1 build=0123abc source=collections target=discovery \
+         subscription=discovery.collections-saved-list-picker-projection@1 \
+         projection=discovery-saved-list-picker-projection@1 \
+         checkpoint=discovery-saved-list-picker-projection:collections:v1 \
+         lease=projection-group:discovery.discovery-saved-list-picker-projection \
+         events=collections.saved-list.archived,collections.saved-list.cover-changed,\
+         collections.saved-list.created,collections.saved-list.details-changed,\
+         collections.saved-list.line-added,collections.saved-list.line-changed,\
+         collections.saved-list.line-removed,collections.saved-list.line-reordered,\
+         collections.saved-list.visibility-changed \
+         collections=collections_db.collections.collections_role@localhost:5433 \
+         discovery=discovery_db.discovery.discovery_role@localhost:5433 \
+         control=control_db.control.control_role@localhost:5433\n"
+    );
+}
+
+#[cfg(unix)]
+const PICKER_SOCKET: &str = "/private/picker.sock";
+#[cfg(windows)]
+const PICKER_SOCKET: &str = r"\\.\pipe\chase-sets-test-picker";
+#[cfg(unix)]
+const SEARCH_SOCKET: &str = "/private/search.sock";
+#[cfg(windows)]
+const SEARCH_SOCKET: &str = r"\\.\pipe\chase-sets-test-search";
+
+/// A host with the picker on: four targets with distinct roles and schemas,
+/// with `edits` set or removed. The marker renames every database to the
+/// category fixture's.
+fn picker_config(edits: &[(&str, Option<&str>)], marker: bool) -> Option<config::Config> {
+    config::Config::load(|s| {
+        if let Some((_, value)) = edits.iter().find(|(key, _)| *key == s) {
+            return value.map(String::from);
+        }
+        if s == "DISCOVERY_CATEGORY_SOCKET" {
+            return Some(CATEGORY_SOCKET.into());
+        }
+        if s == "DISCOVERY_PICKER_SOCKET" {
+            return Some(PICKER_SOCKET.into());
+        }
+        if s == "DISCOVERY_CATEGORY_MARKER" {
+            return marker.then(|| "a".repeat(64));
+        }
+        let (group, key) = s.strip_prefix("DISCOVERY_CATEGORY_")?.split_once('_')?;
+        let name = group.to_ascii_lowercase();
+        let database = if marker {
+            "category_runner_parity".into()
+        } else {
+            format!("{name}_db")
+        };
+        Some(match key {
+            "URL" => format!("postgresql://{name}_role:fixture@localhost:5433/{database}"),
+            "ROLE" => format!("{name}_role"),
+            "DATABASE" => database,
+            "SCHEMA" => name,
+            _ => return None,
+        })
+    })
+}
+
+#[test]
+fn the_picker_socket_and_its_collections_binding_come_together() {
+    let on = picker_config(&[], false).unwrap();
+    assert_eq!(on.picker.as_ref().unwrap().socket, PICKER_SOCKET);
+    assert!(on.search.is_none());
+    // Collections is read, Discovery written and the lease held on control, each
+    // under its own role.
+    let endpoints = on.picker_endpoints().unwrap();
+    assert_eq!(
+        [
+            &endpoints.collections,
+            &endpoints.discovery,
+            &endpoints.control
+        ]
+        .map(|e| (e.role, e.database, e.schema, e.database_comment)),
+        [
+            ("collections_role", "collections_db", "collections", None),
+            ("discovery_role", "discovery_db", "discovery", None),
+            ("control_role", "control_db", "control", None),
+        ]
+    );
+    assert_eq!(
+        on.picker_binding().unwrap(),
+        "collections=collections_db.collections.collections_role@localhost:5433 \
+         discovery=discovery_db.discovery.discovery_role@localhost:5433 \
+         control=control_db.control.control_role@localhost:5433"
+    );
+    // The category binding is unchanged by the picker.
+    assert!(
+        on.binding()
+            .starts_with("catalog=catalog_db.catalog.catalog_role@")
+    );
+    const KEYS: [&str; 4] = [
+        "DISCOVERY_CATEGORY_COLLECTIONS_URL",
+        "DISCOVERY_CATEGORY_COLLECTIONS_ROLE",
+        "DISCOVERY_CATEGORY_COLLECTIONS_DATABASE",
+        "DISCOVERY_CATEGORY_COLLECTIONS_SCHEMA",
+    ];
+    // Neither is the category host alone.
+    let off = KEYS.map(|key| (key, None));
+    let mut neither = off.to_vec();
+    neither.push(("DISCOVERY_PICKER_SOCKET", None));
+    let alone = picker_config(&neither, false).unwrap();
+    assert!(alone.picker.is_none());
+    assert!(alone.picker_binding().is_none());
+    assert!(alone.picker_endpoints().is_none());
+    // One without the other, or a partial binding, is refused.
+    assert!(picker_config(&off, false).is_none());
+    for key in KEYS {
+        assert!(picker_config(&[(key, None)], false).is_none(), "{key}");
+        let mut partial: Vec<_> = KEYS
+            .iter()
+            .filter(|other| **other != key)
+            .map(|other| (*other, None))
+            .collect();
+        partial.push(("DISCOVERY_PICKER_SOCKET", None));
+        assert!(picker_config(&partial, false).is_none(), "{key}");
+    }
+    let search = [
+        ("DISCOVERY_SEARCH_SOCKET", Some(SEARCH_SOCKET)),
+        ("DISCOVERY_SEARCH_ALIASES", Some("on")),
+    ];
+    let both = picker_config(&search, false).unwrap();
+    assert_eq!(both.search.unwrap().socket, SEARCH_SOCKET);
+    assert_eq!(both.picker.unwrap().socket, PICKER_SOCKET);
+    for edits in [
+        // Collections shares a role, or a database and schema, with another target.
+        &[
+            (
+                "DISCOVERY_CATEGORY_COLLECTIONS_ROLE",
+                Some("discovery_role"),
+            ),
+            (
+                "DISCOVERY_CATEGORY_COLLECTIONS_URL",
+                Some("postgresql://discovery_role:fixture@localhost:5433/collections_db"),
+            ),
+        ][..],
+        &[
+            (
+                "DISCOVERY_CATEGORY_COLLECTIONS_DATABASE",
+                Some("catalog_db"),
+            ),
+            ("DISCOVERY_CATEGORY_COLLECTIONS_SCHEMA", Some("catalog")),
+            (
+                "DISCOVERY_CATEGORY_COLLECTIONS_URL",
+                Some("postgresql://collections_role:fixture@localhost:5433/catalog_db"),
+            ),
+        ],
+        // The URL disagrees with the role it must carry.
+        &[(
+            "DISCOVERY_CATEGORY_COLLECTIONS_URL",
+            Some("postgresql://catalog_role:fixture@localhost:5433/collections_db"),
+        )],
+        // The picker socket is another service's, or not a private endpoint.
+        &[("DISCOVERY_PICKER_SOCKET", Some(CATEGORY_SOCKET))],
+        &[
+            ("DISCOVERY_SEARCH_SOCKET", Some(SEARCH_SOCKET)),
+            ("DISCOVERY_SEARCH_ALIASES", Some("on")),
+            ("DISCOVERY_PICKER_SOCKET", Some(SEARCH_SOCKET)),
+        ],
+        &[("DISCOVERY_PICKER_SOCKET", Some("relative.sock"))],
+    ] {
+        assert!(picker_config(edits, false).is_none(), "{edits:?}");
+    }
+    // The parity marker binds the category fixture's database only.
+    assert!(picker_config(&neither, true).is_some());
+    assert!(picker_config(&[], true).is_none());
 }
 
 #[test]
@@ -251,6 +499,7 @@ fn contention_has_no_applied_receipt() {
     assert_eq!(reply(Ok(None)), "contended\n");
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn socket_requires_a_private_owned_directory_and_enforces_owner_only_mode() {
     use std::os::unix::fs::{DirBuilderExt, symlink};
@@ -282,8 +531,7 @@ enum Shutdown {
 }
 
 async fn overlapping(name: &str, count: usize, shutdown: Shutdown, error: Option<Error>) {
-    let path = std::env::temp_dir().join(format!("category-{name}-{}.sock", std::process::id()));
-    let listener = UnixListener::bind(&path).unwrap();
+    let (listener, path) = bind_test(&format!("category-{name}"));
     let starts = Cell::new(0);
     let admitted = Notify::new();
     let started = Notify::new();
@@ -332,14 +580,14 @@ async fn overlapping(name: &str, count: usize, shutdown: Shutdown, error: Option
     );
     let client = async {
         let first = tokio::spawn(send(
-            UnixStream::connect(&path).await.unwrap(),
+            connect(&path).await,
             "category.run fingerprint fixture\n",
         ));
         admitted.notified().await;
         started.notified().await;
         let mut queued = Vec::new();
         for _ in 0..count {
-            let stream = UnixStream::connect(&path).await.unwrap();
+            let stream = connect(&path).await;
             queued.push(tokio::spawn(send(
                 stream,
                 "category.run fingerprint fixture\n",
@@ -365,7 +613,7 @@ async fn overlapping(name: &str, count: usize, shutdown: Shutdown, error: Option
         tokio::join!(server, client)
     })
     .await;
-    std::fs::remove_file(path).unwrap();
+    unbind(&path);
     let (done, (before_release, first, replies)) = result.unwrap();
     assert_eq!(done.is_err(), error.is_some());
     assert_eq!(before_release, 1);
@@ -416,8 +664,7 @@ async fn uncertain_drain_or_lease_retires_the_owner_and_fails_the_queue() {
 #[tokio::test]
 async fn stop_drains_and_delivers_the_acquired_receipt() {
     let admitted = Notify::new();
-    let path = std::env::temp_dir().join(format!("category-test-{}.sock", std::process::id()));
-    let listener = UnixListener::bind(&path).unwrap();
+    let (listener, path) = bind_test("category-test");
     let started = Notify::new();
     let release = Notify::new();
     let stop = Notify::new();
@@ -444,19 +691,10 @@ async fn stop_drains_and_delivers_the_acquired_receipt() {
         || {},
         &admitted,
     );
-    let client = async {
-        send(
-            UnixStream::connect(&path).await.unwrap(),
-            "category.run fingerprint fixture\n",
-        )
-        .await
-    };
+    let client = async { send(connect(&path).await, "category.run fingerprint fixture\n").await };
     let terminate = async {
         started.notified().await;
-        assert_eq!(
-            send(UnixStream::connect(&path).await.unwrap(), "live\n").await,
-            "live\n"
-        );
+        assert_eq!(send(connect(&path).await, "live\n").await, "live\n");
         stop.notify_one();
         stopping.notified().await;
         release.notify_one();
@@ -465,7 +703,7 @@ async fn stop_drains_and_delivers_the_acquired_receipt() {
         tokio::join!(server, client, terminate)
     })
     .await;
-    std::fs::remove_file(path).unwrap();
+    unbind(&path);
     let (done, response, ()) = result.unwrap();
     assert_eq!(done, Ok(()));
     assert_eq!(
@@ -485,7 +723,7 @@ fn applied(owner: &str, token: i64) -> Outcome {
 
 /// Serves one socket under the pair's shared stop, as the host does.
 async fn pair_service<F: Future<Output = Outcome>>(
-    listener: UnixListener,
+    listener: Listener,
     verb: &'static str,
     run: impl Fn() -> F,
     stopping: watch::Receiver<bool>,
@@ -508,54 +746,60 @@ async fn pair_service<F: Future<Output = Outcome>>(
     .await
 }
 
+/// A test service, boxed as the host boxes its own.
+fn boxed<'a, F: Future<Output = Result<(), ()>> + 'a>(
+    service: impl FnOnce(watch::Receiver<bool>, Arc<watch::Sender<bool>>) -> F + 'a,
+) -> Service<'a> {
+    Box::new(move |stopping, stop| Box::pin(service(stopping, stop)))
+}
+
 #[tokio::test]
 async fn an_uncertain_search_drain_stops_category_after_its_pass_drains() {
-    let dir = std::env::temp_dir().join(format!("pair-drain-{}", std::process::id()));
-    fs::create_dir_all(&dir).unwrap();
-    let (category_path, search_path) = (dir.join("category.sock"), dir.join("search.sock"));
-    let category_listener = UnixListener::bind(&category_path).unwrap();
-    let search_listener = UnixListener::bind(&search_path).unwrap();
+    let (category_listener, category_path) = bind_test("pair-drain-category");
+    let (search_listener, search_path) = bind_test("pair-drain-search");
     let (started, release) = (Notify::new(), Notify::new());
     let (category_stopped, search_stopped) = (Notify::new(), Notify::new());
     let category_starts = Cell::new(0);
-    let served = serve_both(
+    let served = serve_all(
         std::future::pending(),
-        |stopping, stop| {
-            pair_service(
-                category_listener,
-                "category.run",
-                || {
-                    category_starts.set(category_starts.get() + 1);
-                    async {
-                        started.notify_one();
-                        release.notified().await;
-                        applied("category", 1)
-                    }
-                },
-                stopping,
-                stop,
-                &category_stopped,
-            )
-        },
-        Some(|stopping, stop| {
-            pair_service(
-                search_listener,
-                "search.run",
-                || async { Err(Error::Drain) },
-                stopping,
-                stop,
-                &search_stopped,
-            )
-        }),
+        vec![
+            boxed(|stopping, stop| {
+                pair_service(
+                    category_listener,
+                    "category.run",
+                    || {
+                        category_starts.set(category_starts.get() + 1);
+                        async {
+                            started.notify_one();
+                            release.notified().await;
+                            applied("category", 1)
+                        }
+                    },
+                    stopping,
+                    stop,
+                    &category_stopped,
+                )
+            }),
+            boxed(|stopping, stop| {
+                pair_service(
+                    search_listener,
+                    "search.run",
+                    || async { Err(Error::Drain) },
+                    stopping,
+                    stop,
+                    &search_stopped,
+                )
+            }),
+        ],
     );
     let client = async {
         let category = tokio::spawn(send(
-            UnixStream::connect(&category_path).await.unwrap(),
+            connect(&category_path).await,
             "category.run fingerprint fixture\n",
         ));
         started.notified().await;
         let search = send(
-            UnixStream::connect(&search_path).await.unwrap(),
+            connect(&search_path).await,
             "search.run fingerprint fixture\n",
         )
         .await;
@@ -569,56 +813,129 @@ async fn an_uncertain_search_drain_stops_category_after_its_pass_drains() {
         tokio::join!(served, client)
     })
     .await;
-    fs::remove_dir_all(&dir).unwrap();
-    let ((category, search), (search_reply, category_reply)) = result.unwrap();
-    assert_eq!((category, search), (Ok(()), Err(())));
+    unbind(&category_path);
+    unbind(&search_path);
+    let (served, (search_reply, category_reply)) = result.unwrap();
+    assert_eq!(served, vec![Ok(()), Err(())]);
     assert_eq!(search_reply, "failed\n");
     assert_eq!(category_reply, "applied category 1 10 1\n");
     assert_eq!(category_starts.get(), 1);
 }
 
 #[tokio::test]
-async fn termination_stops_both_services_and_category_alone_serves_without_search() {
-    let dir = std::env::temp_dir().join(format!("pair-term-{}", std::process::id()));
-    fs::create_dir_all(&dir).unwrap();
-    let category_listener = UnixListener::bind(dir.join("category.sock")).unwrap();
-    let search_listener = UnixListener::bind(dir.join("search.sock")).unwrap();
-    let (category_stopped, search_stopped) = (Notify::new(), Notify::new());
-    let both = serve_both(
+async fn an_uncertain_picker_drain_stops_category_and_search() {
+    let (category_listener, category_path) = bind_test("trio-drain-category");
+    let (search_listener, search_path) = bind_test("trio-drain-search");
+    let (picker_listener, picker_path) = bind_test("trio-drain-picker");
+    let stopped = [Notify::new(), Notify::new(), Notify::new()];
+    let served = serve_all(
+        std::future::pending(),
+        vec![
+            boxed(|stopping, stop| {
+                pair_service(
+                    category_listener,
+                    "category.run",
+                    || async { applied("category", 1) },
+                    stopping,
+                    stop,
+                    &stopped[0],
+                )
+            }),
+            boxed(|stopping, stop| {
+                pair_service(
+                    search_listener,
+                    "search.run",
+                    || async { applied("search", 1) },
+                    stopping,
+                    stop,
+                    &stopped[1],
+                )
+            }),
+            boxed(|stopping, stop| {
+                pair_service(
+                    picker_listener,
+                    "picker.run",
+                    || async { Err(Error::Drain) },
+                    stopping,
+                    stop,
+                    &stopped[2],
+                )
+            }),
+        ],
+    );
+    let client = async {
+        let reply = send(
+            connect(&picker_path).await,
+            "picker.run fingerprint fixture\n",
+        )
+        .await;
+        for service in &stopped {
+            service.notified().await;
+        }
+        reply
+    };
+    let result = timeout(Duration::from_secs(5), async {
+        tokio::join!(served, client)
+    })
+    .await;
+    for path in [category_path, search_path, picker_path] {
+        unbind(&path);
+    }
+    let (served, reply) = result.unwrap();
+    assert_eq!(served, vec![Ok(()), Ok(()), Err(())]);
+    assert_eq!(reply, "failed\n");
+}
+
+#[tokio::test]
+async fn termination_stops_every_service_and_category_alone_serves() {
+    let (category_listener, category_path) = bind_test("pair-term-category");
+    let (search_listener, search_path) = bind_test("pair-term-search");
+    let (picker_listener, picker_path) = bind_test("pair-term-picker");
+    let stopped = [Notify::new(), Notify::new(), Notify::new()];
+    let all = serve_all(
         async {},
-        |stopping, stop| {
-            pair_service(
-                category_listener,
-                "category.run",
-                || async { applied("category", 1) },
-                stopping,
-                stop,
-                &category_stopped,
-            )
-        },
-        Some(|stopping, stop| {
-            pair_service(
-                search_listener,
-                "search.run",
-                || async { applied("search", 1) },
-                stopping,
-                stop,
-                &search_stopped,
-            )
-        }),
+        vec![
+            boxed(|stopping, stop| {
+                pair_service(
+                    category_listener,
+                    "category.run",
+                    || async { applied("category", 1) },
+                    stopping,
+                    stop,
+                    &stopped[0],
+                )
+            }),
+            boxed(|stopping, stop| {
+                pair_service(
+                    search_listener,
+                    "search.run",
+                    || async { applied("search", 1) },
+                    stopping,
+                    stop,
+                    &stopped[1],
+                )
+            }),
+            boxed(|stopping, stop| {
+                pair_service(
+                    picker_listener,
+                    "picker.run",
+                    || async { applied("picker", 1) },
+                    stopping,
+                    stop,
+                    &stopped[2],
+                )
+            }),
+        ],
     );
     assert_eq!(
-        timeout(Duration::from_secs(5), both).await.unwrap(),
-        (Ok(()), Ok(()))
+        timeout(Duration::from_secs(5), all).await.unwrap(),
+        vec![Ok(()), Ok(()), Ok(())]
     );
-    let alone = UnixListener::bind(dir.join("alone.sock")).unwrap();
+    let (alone, alone_path) = bind_test("pair-term-alone");
     let alone_stopped = Notify::new();
-    let none = None::<
-        fn(watch::Receiver<bool>, Arc<watch::Sender<bool>>) -> std::future::Ready<Result<(), ()>>,
-    >;
-    let single = serve_both(
+    let single = serve_all(
         async {},
-        |stopping, stop| {
+        vec![boxed(|stopping, stop| {
             pair_service(
                 alone,
                 "category.run",
@@ -627,45 +944,55 @@ async fn termination_stops_both_services_and_category_alone_serves_without_searc
                 stop,
                 &alone_stopped,
             )
-        },
-        none,
+        })],
     );
     assert_eq!(
         timeout(Duration::from_secs(5), single).await.unwrap(),
-        (Ok(()), Ok(()))
+        vec![Ok(())]
     );
-    fs::remove_dir_all(&dir).unwrap();
+    for path in [category_path, search_path, picker_path, alone_path] {
+        unbind(&path);
+    }
 }
 
+#[cfg(unix)]
 #[tokio::test]
-async fn a_failed_search_bind_removes_the_category_socket() {
+async fn a_failed_bind_removes_the_sockets_bound_before_it() {
     use std::os::unix::fs::DirBuilderExt;
     let dir = std::env::temp_dir().join(format!("pair-bind-{}", std::process::id()));
     fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
-    let (category, search) = (dir.join("category.sock"), dir.join("search.sock"));
-    // Another process still holds the search name.
-    let (_held, held) = bind_private(&search).unwrap();
-    assert!(bind_both(&category, Some(&search)).is_err());
+    let (category, search, picker) = (
+        dir.join("category.sock"),
+        dir.join("search.sock"),
+        dir.join("picker.sock"),
+    );
+    let all = [category.as_path(), search.as_path(), picker.as_path()];
+    // Another process still holds the picker name.
+    let (_held, held) = bind_private(&picker).unwrap();
+    assert!(bind_all(&all).is_err());
     assert!(!category.exists());
-    assert!(search.exists());
-    remove_bound(&search, &held).unwrap();
-    let ((_listener, bound), Some((_search_listener, search_bound))) =
-        bind_both(&category, Some(&search)).unwrap()
-    else {
-        panic!("both sockets bind");
-    };
-    remove_bound(&category, &bound).unwrap();
-    remove_bound(&search, &search_bound).unwrap();
-    let ((_listener, bound), None) = bind_both(&category, None).unwrap() else {
-        panic!("category binds alone");
-    };
-    remove_bound(&category, &bound).unwrap();
+    assert!(!search.exists());
+    assert!(picker.exists());
+    remove_bound(&picker, &held).unwrap();
+    let bound = bind_all(&all).unwrap();
+    assert_eq!(bound.len(), 3);
+    for (path, (_listener, mark)) in all.iter().zip(bound) {
+        remove_bound(path, &mark).unwrap();
+    }
+    let mut alone = bind_all(&all[..1]).unwrap();
+    let (_listener, mark) = alone.pop().unwrap();
+    assert!(alone.is_empty());
+    remove_bound(&category, &mark).unwrap();
     fs::remove_dir(dir).unwrap();
 }
 
 #[tokio::test]
 async fn each_socket_admits_only_its_own_recovery_step_for_this_host() {
-    for (projection, other) in [("category", "search"), ("search", "category")] {
+    for (projection, other) in [
+        ("category", "search"),
+        ("search", "picker"),
+        ("picker", "category"),
+    ] {
         let run = format!("{projection}.run");
         let verb = format!("{projection}.recover");
         let rebuild = format!("{projection}.rebuild");
@@ -762,7 +1089,7 @@ async fn each_socket_admits_only_its_own_recovery_step_for_this_host() {
         ];
         let run: &'static str = Box::leak(run.into_boxed_str());
         for (frame, offered, expected) in frames {
-            let (a, b) = UnixStream::pair().unwrap();
+            let (a, b) = pair();
             let (response, dispatch) = tokio::join!(
                 async {
                     let mut a = a;
@@ -819,8 +1146,7 @@ fn recovery_replies_name_the_owner_fence_and_step() {
 
 #[tokio::test]
 async fn recovery_and_passes_never_share_a_flight_and_keep_arrival_order() {
-    let path = std::env::temp_dir().join(format!("category-mixed-{}.sock", std::process::id()));
-    let listener = UnixListener::bind(&path).unwrap();
+    let (listener, path) = bind_test("category-mixed");
     let admitted = Notify::new();
     let (started, release, stop) = (Notify::new(), Notify::new(), Notify::new());
     let order = std::cell::RefCell::new(Vec::new());
@@ -870,7 +1196,7 @@ async fn recovery_and_passes_never_share_a_flight_and_keep_arrival_order() {
     );
     let connect = |frame: &'static str| {
         let path = path.clone();
-        async move { send(UnixStream::connect(&path).await.unwrap(), frame).await }
+        async move { send(connect(&path).await, frame).await }
     };
     let client = async {
         let first = tokio::spawn(connect("category.run fingerprint fixture\n"));
@@ -899,7 +1225,7 @@ async fn recovery_and_passes_never_share_a_flight_and_keep_arrival_order() {
         tokio::join!(server, client)
     })
     .await;
-    std::fs::remove_file(path).unwrap();
+    unbind(&path);
     let (done, replies) = result.unwrap();
     assert_eq!(done, Ok(()));
     // Both recovery requests arrived during the first pass and share one step,
@@ -981,4 +1307,117 @@ fn retry_replies_name_the_owner_fence_counts_and_state() {
     }
     assert_eq!(step_reply(Ok(None)), "contended\n");
     assert_eq!(step_reply(Err(Error::Lease)), "failed\n");
+}
+
+#[cfg(windows)]
+#[test]
+fn a_pipe_endpoint_is_a_lowercase_local_pipe_name() {
+    fn input<'a>(
+        socket: Option<&'a str>,
+        search: Option<&'a str>,
+    ) -> impl Fn(&str) -> Option<String> + 'a {
+        move |s: &str| {
+            match s {
+                "DISCOVERY_CATEGORY_SOCKET" => return socket.map(String::from),
+                "DISCOVERY_SEARCH_SOCKET" => return search.map(String::from),
+                "DISCOVERY_SEARCH_ALIASES" => return search.map(|_| "on".into()),
+                _ => {}
+            }
+            let (group, key) = s.strip_prefix("DISCOVERY_CATEGORY_")?.split_once('_')?;
+            // No picker: Collections stays unset.
+            if group == "COLLECTIONS" {
+                return None;
+            }
+            let name = group.to_ascii_lowercase();
+            Some(match key {
+                "URL" => format!("postgresql://{name}:fixture@localhost:5433/test"),
+                "ROLE" | "SCHEMA" => name,
+                "DATABASE" => "test".into(),
+                _ => return None,
+            })
+        }
+    }
+    let category = r"\\.\pipe\chase-sets-category-0123abcd";
+    let search = r"\\.\pipe\chase-sets-search-0123abcd";
+    let loaded = config::Config::load(input(Some(category), Some(search))).unwrap();
+    assert_eq!(loaded.socket, category);
+    assert_eq!(loaded.search.unwrap().socket, search);
+    let long = format!(r"\\.\pipe\{}", "a".repeat(201));
+    for socket in [
+        r"\\.\pipe\",
+        r"\\.\pipe\Chase-Sets",
+        r"\\.\pipe\chase_sets",
+        r"\\.\pipe\chase.sets",
+        r"\\.\pipe\chase\sets",
+        r"\\.\pipe\chase/sets",
+        r"\\server\pipe\chase-sets",
+        r"\\?\pipe\chase-sets",
+        r"\\.\PIPE\chase-sets",
+        "C:\\chase-sets\\host.sock",
+        "/private/test.sock",
+        long.as_str(),
+    ] {
+        assert!(
+            config::Config::load(input(Some(socket), None)).is_none(),
+            "{socket}"
+        );
+        assert!(
+            config::Config::load(input(Some(category), Some(socket))).is_none(),
+            "{socket}"
+        );
+    }
+    // Never the category pipe again.
+    assert!(config::Config::load(input(Some(category), Some(category))).is_none());
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn a_pipe_admits_only_this_user_and_never_serves_beside_a_squatter() {
+    let (listener, path) = bind_test("pipe-owner");
+    let only = format!("D:P(A;;FA;;;{})", pipe::user_sid().unwrap());
+    assert_eq!(listener.dacl().unwrap(), only);
+    // A name some process created first is refused, even this host's own.
+    assert!(bind_private(&path).is_err());
+    let mut listener = listener;
+    let (_server, _client) = tokio::join!(listener.accept(), connect(&path));
+    // Each later instance carries the same DACL.
+    assert_eq!(listener.dacl().unwrap(), only);
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn a_failed_bind_releases_the_pipes_bound_before_it() {
+    let name = |kind: &str| {
+        PathBuf::from(format!(
+            r"\\.\pipe\chase-sets-test-bind-{kind}-{}",
+            std::process::id()
+        ))
+    };
+    let (category, search, picker) = (name("category"), name("search"), name("picker"));
+    let all = [category.as_path(), search.as_path(), picker.as_path()];
+    // Another process still holds the picker name.
+    let held = bind_private(&picker).unwrap();
+    assert!(bind_all(&all).is_err());
+    drop(held);
+    // The earlier pipes went away with the failed set, so all of them bind again.
+    assert_eq!(bind_all(&all).unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn a_newline_ends_a_frame_without_eof_where_pipes_cannot_half_close() {
+    let (mut a, mut b) = tokio::io::duplex(64);
+    a.write_all(b"live\n").await.unwrap();
+    let mut buf = Vec::new();
+    read_frame(&mut b, 16, true, &mut buf).await.unwrap();
+    assert_eq!(buf, b"live\n");
+    // Bytes that arrive with the line stay in the frame, so it is refused.
+    a.write_all(b"live\nX").await.unwrap();
+    buf.clear();
+    read_frame(&mut b, 16, true, &mut buf).await.unwrap();
+    assert_eq!(buf, b"live\nX");
+    // A frame that never ends stops one byte past its limit.
+    a.write_all(&[b'x'; 40]).await.unwrap();
+    buf.clear();
+    read_frame(&mut b, 16, true, &mut buf).await.unwrap();
+    assert_eq!(buf.len(), 17);
 }

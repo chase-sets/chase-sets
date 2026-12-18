@@ -36,12 +36,25 @@ import {
   liveExportOperationKind,
   type LiveExportPayload,
 } from "../../outbound-sync/domain/live-export-codec";
+import {
+  assertClaimedTrackingWriteBackOutcome,
+  assertTrackingWriteBackPayload,
+  isClaimedTrackingWriteBackOutcome,
+  trackingWriteBackOperationKind,
+} from "../../outbound-sync/domain/tracking-writeback-codec";
+import type { TrackingWriteBackPayload } from "../../outbound-sync/domain/tracking-writeback-codec";
 import { assertLiveExportHandoffOutcome, parseLiveExportHandoff, type LiveExportHandoff } from "./live-export-handoff";
 import type { LiveExportExecution } from "./live-export-execution";
+import type { TrackingWriteBackExecution } from "./tcgplayer-tracking-writeback-executor";
 import type { StagedBasisReader, StagedBasisRun } from "./staged-basis";
 import type { createConnectorRetentionStore } from "./connector-retention-store";
 import {
+  parseStagedImportLiveMoveReconciliation,
+  parseStagedImportReconciliation,
   parseStagedImportTiming,
+  type StagedImportLiveMoveReconciliation,
+  type StagedImportReconciliation,
+  type StagedImportReconciliationRead,
   type StagedImportTiming,
   type StagedImportPreparation,
   type StagedImportSend,
@@ -97,6 +110,10 @@ export type OperationAttempt = Readonly<{
         scheduleGeneration: number;
         handoff?: LiveExportHandoff;
       }>
+    | Readonly<{
+        operationKind: typeof trackingWriteBackOperationKind;
+        payload: TrackingWriteBackPayload;
+      }>
   );
 export type LiveExportAttempt = Extract<OperationAttempt, { operationKind: typeof liveExportOperationKind }>;
 export type OperationReservation = Readonly<{
@@ -107,6 +124,9 @@ export type OperationReservation = Readonly<{
   executorKey: string;
   pairingId?: string;
   stagedImport?: StagedImportTiming;
+  stagedReconciliation?: StagedImportReconciliation;
+  /** Present once a Move to Live was journaled; the reservation then reconciles only on Live. */
+  liveMoveReconciliation?: StagedImportLiveMoveReconciliation;
   reservedAt: string;
   leaseExpiresAt: string;
   memberOperationIds: readonly string[];
@@ -200,8 +220,13 @@ export type ConnectorExecutorPorts = Readonly<{
 export type ConnectorExecutor = Readonly<{
   key: string;
   accepts: readonly (readonly [
-    OutboundOperationKind | "tcgplayer-order-pull" | typeof liveExportOperationKind,
-    OutboundOperationPayload["kind"] | "order-pull" | "live-export",
+    (
+      | OutboundOperationKind
+      | "tcgplayer-order-pull"
+      | typeof liveExportOperationKind
+      | typeof trackingWriteBackOperationKind
+    ),
+    OutboundOperationPayload["kind"] | "order-pull" | "live-export" | "tracking-writeback",
   ])[];
   unit: "operation" | "reservation";
   dispatchDeadlineMs: number;
@@ -223,11 +248,13 @@ export type ConnectorExecutor = Readonly<{
     pull?: OrderPullExecution,
     stagedImport?: StagedImportSend,
     liveExport?: LiveExportExecution,
+    trackingWriteBack?: TrackingWriteBackExecution,
   ): Promise<ExecutorResult>;
   reconcileAmbiguous?(
     unit: OperationUnit,
     pull?: OrderPullExecution,
     liveExport?: LiveExportExecution,
+    stagedImport?: StagedImportReconciliationRead,
   ): Promise<ExecutorResult | null>;
 }>;
 
@@ -246,7 +273,7 @@ function state(value: unknown): void {
 function payload(
   value: unknown,
   kind: unknown,
-): asserts value is OutboundOperationPayload | OrderPullPayload | LiveExportPayload {
+): asserts value is OutboundOperationPayload | OrderPullPayload | LiveExportPayload | TrackingWriteBackPayload {
   if (kind === "tcgplayer-order-pull") {
     assertOrderPullPayloadStructure(value);
     return;
@@ -259,11 +286,15 @@ function payload(
     }
     return;
   }
+  if (kind === trackingWriteBackOperationKind) {
+    assertTrackingWriteBackPayload(value);
+    return;
+  }
   if (!outboundOperationKinds.some((candidate) => candidate === kind)) refuse();
   assertOutboundOperationPayload(value, kind as OutboundOperationKind, assertChannelListingDelistDirective);
 }
 export async function browserPayloadDigest(
-  value: OutboundOperationPayload | OrderPullPayload | LiveExportPayload,
+  value: OutboundOperationPayload | OrderPullPayload | LiveExportPayload | TrackingWriteBackPayload,
   crypto: Crypto = globalThis.crypto,
 ): Promise<string> {
   const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonicalJson(value)));
@@ -278,6 +309,12 @@ export function parseExecutorResult(value: unknown): ExecutorResult {
       if (outcome.operationKind === liveExportOperationKind) {
         try {
           assertClaimedLiveExportOutcome(outcome);
+        } catch {
+          refuse();
+        }
+      } else if (outcome.operationKind === trackingWriteBackOperationKind) {
+        try {
+          assertClaimedTrackingWriteBackOutcome(outcome);
         } catch {
           refuse();
         }
@@ -319,6 +356,13 @@ export function parseOperationAttempt(value: unknown): OperationAttempt {
   if (row.operationKind === "tcgplayer-order-pull" || row.operationKind === liveExportOperationKind) {
     if (Object.hasOwn(row, "desiredStateSequence")) refuse();
     positive(row.scheduleGeneration);
+  } else if (row.operationKind === trackingWriteBackOperationKind) {
+    if (
+      Object.hasOwn(row, "desiredStateSequence") ||
+      Object.hasOwn(row, "scheduleGeneration") ||
+      Object.hasOwn(row, "handoff")
+    )
+      refuse();
   } else {
     if (Object.hasOwn(row, "scheduleGeneration") || Object.hasOwn(row, "handoff")) refuse();
     positive(row.desiredStateSequence);
@@ -386,13 +430,33 @@ export function parseOperationReservation(value: unknown): OperationReservation 
       "memberOperationIds",
       "phase",
     ],
-    ["reportEnvelope", "reportedAt", "ackedAt", "serverAckedAt", "lastRefusal", "pairingId", "stagedImport"],
+    [
+      "reportEnvelope",
+      "reportedAt",
+      "ackedAt",
+      "serverAckedAt",
+      "lastRefusal",
+      "pairingId",
+      "stagedImport",
+      "stagedReconciliation",
+      "liveMoveReconciliation",
+    ],
   );
   if (row.schemaVersion !== 1) throw new OperationProtocolError("upgrade-required");
   if (!safeRevision(row.revision)) refuse();
   for (const key of ["connectionId", "reservationId", "executorKey"]) identifier(row[key]);
   if (Object.hasOwn(row, "pairingId")) identifier(row.pairingId);
   if (Object.hasOwn(row, "stagedImport")) parseStagedImportTiming(row.stagedImport);
+  // Reconciliation evidence exists only beside the floor timing it was journaled under.
+  if (Object.hasOwn(row, "stagedReconciliation")) {
+    if (!Object.hasOwn(row, "stagedImport")) refuse();
+    parseStagedImportReconciliation(row.stagedReconciliation);
+  }
+  // Live move evidence follows a journaled Staged bracket, never stands alone.
+  if (Object.hasOwn(row, "liveMoveReconciliation")) {
+    if (!Object.hasOwn(row, "stagedReconciliation")) refuse();
+    parseStagedImportLiveMoveReconciliation(row.liveMoveReconciliation);
+  }
   instant(row.reservedAt);
   instant(row.leaseExpiresAt);
   state(row.phase);
@@ -543,6 +607,44 @@ export async function parseOperationClaim(
         refuse();
       continue;
     }
+    if (member && typeof member === "object" && member.operationKind === trackingWriteBackOperationKind) {
+      const operation = record(member, [
+        "operationId",
+        "attemptId",
+        "claimGeneration",
+        "connectionId",
+        "providerIdentity",
+        "subject",
+        "operationKind",
+        "packageId",
+        "recordId",
+        "externalOrderReference",
+        "payload",
+        "payloadDigest",
+        "enqueuedAt",
+      ]);
+      if (
+        operation.connectionId !== connectionId ||
+        canonicalJson(operation.providerIdentity) !== canonicalJson(row.providerIdentity)
+      )
+        refuse();
+      for (const key of ["operationId", "attemptId", "packageId", "recordId", "externalOrderReference"])
+        identifier(operation[key]);
+      positive(operation.claimGeneration);
+      instant(operation.enqueuedAt);
+      const subject = record(operation.subject, ["kind", "connectionId"]);
+      if (subject.kind !== "connection" || subject.connectionId !== connectionId) refuse();
+      assertTrackingWriteBackPayload(operation.payload);
+      if (
+        operation.payload.connectionId !== connectionId ||
+        operation.payload.packageId !== operation.packageId ||
+        operation.payload.recordId !== operation.recordId ||
+        operation.payload.externalOrderReference !== operation.externalOrderReference ||
+        (await browserPayloadDigest(operation.payload)) !== operation.payloadDigest
+      )
+        refuse();
+      continue;
+    }
     const operation = record(member, [
       "operationId",
       "attemptId",
@@ -607,6 +709,13 @@ export function assertTotalResult(result: ExecutorResult, members: readonly Oper
       )
         refuse();
       assertLiveExportHandoffOutcome(outcome, member.payload, member.handoff);
+    } else if (member.operationKind === trackingWriteBackOperationKind) {
+      if (
+        !isClaimedTrackingWriteBackOutcome(outcome) ||
+        outcome.payloadDigest !== member.payloadDigest ||
+        outcome.recordId !== member.payload.recordId
+      )
+        refuse();
     } else if ("operationKind" in outcome || outcome.desiredStateSequence !== member.desiredStateSequence) refuse();
   }
 }

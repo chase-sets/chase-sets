@@ -728,92 +728,6 @@
     },
     {
       "kind": "claim",
-      "id": "ink-foil-admin-workbench-light",
-      "file": "deployables/admin-web/e2e/ink-foil-visual-identity.evidence.spec.ts",
-      "testTitle": "records populated admin workbench light @admin-platform",
-      "route": {
-        "name": "populated projection workbench",
-        "path": "/platform/projections/reference"
-      },
-      "fixture": {
-        "identity": "browser-e2e:projection-groups:v1"
-      },
-      "viewport": {
-        "width": 1280,
-        "height": 900
-      },
-      "target": {
-        "identity": "populated-admin-projection-workbench-light",
-        "selector": "main",
-        "populatedSelector": "tbody tr:has(a:has-text('Details'))"
-      },
-      "measurements": [
-        {
-          "identity": "workbench-width",
-          "scope": "target",
-          "selector": ":scope",
-          "property": "width",
-          "assertion": {
-            "minimum": 1
-          }
-        },
-        {
-          "identity": "workbench-cta-visible",
-          "scope": "target",
-          "selector": "button[type='submit'].bg-accent",
-          "property": "visible",
-          "assertion": {
-            "equals": true
-          }
-        }
-      ],
-      "artifact": "ink-foil-admin-workbench-light"
-    },
-    {
-      "kind": "claim",
-      "id": "ink-foil-admin-workbench-dark",
-      "file": "deployables/admin-web/e2e/ink-foil-visual-identity.evidence.spec.ts",
-      "testTitle": "records populated admin workbench dark @admin-platform",
-      "route": {
-        "name": "populated projection workbench",
-        "path": "/platform/projections/reference"
-      },
-      "fixture": {
-        "identity": "browser-e2e:projection-groups:v1"
-      },
-      "viewport": {
-        "width": 1280,
-        "height": 900
-      },
-      "target": {
-        "identity": "populated-admin-projection-workbench-dark",
-        "selector": "main",
-        "populatedSelector": "tbody tr:has(a:has-text('Details'))"
-      },
-      "measurements": [
-        {
-          "identity": "workbench-width",
-          "scope": "target",
-          "selector": ":scope",
-          "property": "width",
-          "assertion": {
-            "minimum": 1
-          }
-        },
-        {
-          "identity": "workbench-cta-visible",
-          "scope": "target",
-          "selector": "button[type='submit'].bg-accent",
-          "property": "visible",
-          "assertion": {
-            "equals": true
-          }
-        }
-      ],
-      "artifact": "ink-foil-admin-workbench-dark"
-    },
-    {
-      "kind": "claim",
       "id": "card-feedback-mobile-light",
       "file": "deployables/corten-pilot/e2e/admin/support-platform-feedback.spec.ts",
       "testTitle": "records seeded feedback furniture mobile @admin-support @browser-e2e-seed",
@@ -1545,15 +1459,15 @@
         "height": 844
       },
       "target": {
-        "identity": "marketplace-shell-search-row-slot",
-        "selector": "[data-search-row-slot]",
-        "populatedSelector": ":scope form[role='search']"
+        "identity": "marketplace-catalog-search-row",
+        "selector": "[data-catalog-search]:has(form#search-form) [data-catalog-mast]",
+        "populatedSelector": ":scope search:has(input[form='search-form'])"
       },
       "measurements": [
         {
           "identity": "search-control-visible",
-          "scope": "page",
-          "selector": "[data-search-row-slot] input[role='combobox']",
+          "scope": "target",
+          "selector": ":scope input[role='combobox'][form='search-form']",
           "property": "visible",
           "assertion": {
             "equals": true

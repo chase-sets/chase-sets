@@ -22,7 +22,6 @@ import {
 import { createAuthServicesFake } from "../auth-support/test-support";
 import type { AuthServices } from "../runtime-support/services";
 import { registerSocialLoginRoutes } from "./social-login-routes";
-import { createAdminGoogleWorkspaceSocialLoginHref } from "../route-support/admin-social-login";
 import { socialLoginErrorMessage } from "../route-support/social-login-errors";
 import type { AuthApiEnv } from "./support";
 import type {
@@ -808,7 +807,7 @@ describe("social login routes", () => {
     });
     const app = new Hono<AuthApiEnv>().route("/api/auth", buildApp(services));
 
-    const response = await app.request(createAdminGoogleWorkspaceSocialLoginHref("/access/accounts"));
+    const response = await app.request("/api/auth/admin/social/google/start?returnTo=%2Faccess%2Faccounts");
 
     expect(response.status).toBe(302);
     expect(response.headers.get("Location")).toBe("https://provider.test/auth?state=social_token");

@@ -1,0 +1,179 @@
+name: Platform Policy Decode Census
+
+# Read-only census for the platform-policy document group cutover. It
+# classifies each adopting context's stored policy created and revised facts
+# by the native plan its Rust runner uses. Each context is read in one
+# repeatable-read, read-only transaction through its own context URL; it never
+# writes and never calls a provider. The artifact carries counts by context,
+# event type and class only; payload values and stream, event, document,
+# policy and actor ids never leave the run.
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Deployed environment whose policy-adopting context event stores are read.
+        required: true
+        default: staging
+        type: choice
+        options:
+          - staging
+          - production
+      confirm:
+        description: Type "read policy events for the platform policy census" to confirm read-only inspection.
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: platform-policy-decode-census-${{ inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  refuse-unconfirmed:
+    name: Refuse An Unconfirmed Census
+    runs-on: ubuntu-latest
+    if: inputs.confirm != 'read policy events for the platform policy census'
+    steps:
+      - name: Refuse an unconfirmed census
+        run: |
+          echo "Confirmation text did not match exactly; expected \"read policy events for the platform policy census\"." >&2
+          exit 1
+
+  census:
+    name: Census Policy Document Events For The Native Policy Plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # A mistyped dispatch never reaches the environment or its secrets.
+    needs: refuse-unconfirmed
+    if: always() && needs.refuse-unconfirmed.result == 'skipped' && inputs.confirm == 'read policy events for the platform policy census'
+    environment: ${{ inputs.environment }}
+    permissions:
+      contents: read
+    env:
+      TARGET_ENVIRONMENT: ${{ inputs.environment }}
+      CENSUS_DIR: artifacts/platform-policy-census
+      TF_IN_AUTOMATION: "true"
+      TF_INPUT: "false"
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-pnpm-workspace
+        with:
+          install: true
+
+      # Built and tested before any database authority exists in the job.
+      - name: Build and test the census decoder
+        run: |
+          set -euo pipefail
+          crate=infrastructure/platform-policy/native-projection-runner
+          example=policy_decode_census
+          target="$RUNNER_TEMP/platform-policy-decode-census"
+          cargo test --locked --manifest-path "$crate/Cargo.toml" --target-dir "$target" --lib --example "$example"
+          cargo build --locked --release --manifest-path "$crate/Cargo.toml" --target-dir "$target" --example "$example"
+          decoder="$target/release/examples/$example"
+          [[ -x "$decoder" ]] || {
+            echo "The census decoder was not built." >&2
+            exit 1
+          }
+          echo "CENSUS_DECODER=$decoder" >> "$GITHUB_ENV"
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_wrapper: false
+        env:
+          NODE_OPTIONS: --no-deprecation
+
+      - name: Export policy context database URLs and TLS trust
+        uses: ./.github/actions/export-managed-postgres-authority
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
+          DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+        with:
+          environment: ${{ env.TARGET_ENVIRONMENT }}
+          contexts: channels,customer-feedback,discovery,identity,marketplace,ordering,payments,platform-operations,public-presence,settlement
+          connection-mode: direct
+
+      - name: Require policy context database authority
+        run: |
+          set -euo pipefail
+          for name in DATABASE_URL_CHANNELS DATABASE_URL_CUSTOMER_FEEDBACK DATABASE_URL_DISCOVERY DATABASE_URL_IDENTITY DATABASE_URL_MARKETPLACE DATABASE_URL_ORDERING DATABASE_URL_PAYMENTS DATABASE_URL_PLATFORM_OPERATIONS DATABASE_URL_PUBLIC_PRESENCE DATABASE_URL_SETTLEMENT; do
+            if [ -z "${!name:-}" ]; then
+              echo "policy-database-url-missing: $name was not exported." >&2
+              exit 1
+            fi
+          done
+          if [ -z "${PGSSLROOTCERT:-}" ] || [ ! -s "$PGSSLROOTCERT" ]; then
+            echo "managed-postgres-ca-missing: the managed Postgres CA was not exported." >&2
+            exit 1
+          fi
+
+      - name: Run the census
+        id: census
+        run: |
+          set -euo pipefail
+          mkdir -p "$CENSUS_DIR"
+          set +e
+          pnpm run ops platform:policy-decode-census -- \
+            --environment "$TARGET_ENVIRONMENT" \
+            --decoder "$CENSUS_DECODER" \
+            --out "$CENSUS_DIR/platform-policy-decode-census.json"
+          status=$?
+          set -e
+          if [ "$status" -eq 0 ]; then
+            echo "result=clean" >> "$GITHUB_OUTPUT"
+          elif [ "$status" -eq 2 ]; then
+            echo "result=refusals" >> "$GITHUB_OUTPUT"
+          else
+            echo "result=failure" >> "$GITHUB_OUTPUT"
+            exit "$status"
+          fi
+
+      - name: Remove managed Postgres CA
+        if: ${{ always() }}
+        run: |
+          set -euo pipefail
+          if [ -n "${PGSSLROOTCERT:-}" ]; then
+            rm -f -- "$PGSSLROOTCERT"
+          fi
+
+      - name: Summarize the census
+        if: ${{ always() && steps.census.outcome != 'skipped' }}
+        run: |
+          set -euo pipefail
+          record="$CENSUS_DIR/platform-policy-decode-census.json"
+          if [ ! -f "$record" ]; then
+            echo "No platform policy decode census was written." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          node - "$record" >> "$GITHUB_STEP_SUMMARY" <<'NODE'
+          const fs = require("node:fs");
+          const record = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+          console.log("## Platform Policy Decode Census");
+          console.log("");
+          console.log(`- Environment: ${record.environment}`);
+          console.log(`- Result: ${record.result}`);
+          for (const [name, source] of Object.entries(record.sources)) {
+            console.log(`- ${name}: ${source.events} events through position ${source.lastScannedPosition ?? "none"} of head ${source.snapshotHeadPosition ?? "unknown"}`);
+          }
+          const s = record.summary;
+          console.log(`- Events: ${s.events} in ${s.contexts} contexts (accepted ${s.accepted}, native stalls ${s.stalls})`);
+          console.log(`- Quarantined on both runners: refused writes ${s.refusedWrites}; later facts deferred in those streams ${s.deferred}`);
+          console.log(`- Native whole-pass stalls: unreadable payloads ${s.nativeStalls}`);
+          console.log(`- Refused by both page reads: non-object payloads ${s.incumbentStalls}, non-object metadata ${s.metadataNotObject}`);
+          for (const entry of record.classes.filter((c) => c.outcome !== "accepted")) {
+            console.log(`- ${entry.context} ${entry.eventType} ${entry.outcome}: ${entry.events} events in ${entry.streams} streams`);
+          }
+          NODE
+
+      - name: Upload the census
+        if: ${{ always() && steps.census.outcome != 'skipped' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: platform-policy-decode-census-${{ inputs.environment }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/platform-policy-census/platform-policy-decode-census.json
+          if-no-files-found: error
+          retention-days: 90

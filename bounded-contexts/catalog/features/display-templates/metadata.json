@@ -23,7 +23,6 @@
       "route": {
         "routeId": "display-templates",
         "routePath": "display-templates",
-        "fileExport": "./routes/admin/display-templates",
         "routeType": "route",
         "sourceContext": "catalog",
         "section": "catalog"
@@ -36,7 +35,6 @@
       "route": {
         "routeId": "display-templates-detail",
         "routePath": "display-templates/:id",
-        "fileExport": "./routes/admin/display-templates-detail",
         "routeType": "route",
         "sourceContext": "catalog",
         "section": "catalog"

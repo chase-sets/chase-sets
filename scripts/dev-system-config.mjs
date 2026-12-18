@@ -84,6 +84,21 @@ export function configuredSandboxPostgresSettings(composeSource) {
   return settings;
 }
 
+// The admin host's base definition. It names no workspace: admin is the Corten pilot's, and only the Corten
+// admin browser target runs it, through the pilot binary that applyDevTargetEnvOverrides puts in its place.
+export function createAdminWebDevProcessDefinition(sandbox, sandboxEnvironment) {
+  return {
+    name: "admin-web",
+    env: {
+      ...sandboxEnvironment,
+      PLATFORM_API_URL: sandbox.urls.platformApi,
+      VITE_PLATFORM_API_URL: sandbox.urls.platformApi,
+      PORT: String(sandbox.ports.adminWeb),
+    },
+    port: sandbox.ports.adminWeb,
+  };
+}
+
 /**
  * Reads the CA the sandbox Postgres entrypoint made, so a native client verifies this server as it
  * verifies a managed cluster. The certificate is public; the CA key never leaves the entrypoint.
@@ -108,11 +123,10 @@ export function readSandboxPostgresCa({ invocation, env, execute = spawnSync }) 
   return pem.endsWith("\n") ? pem : `${pem}\n`;
 }
 
-// The worker runs the native Discovery host (category and search projections) only when asked;
-// otherwise it keeps the TypeScript projections. The host serves Unix sockets, so it needs Linux or macOS.
-export const devDiscoveryHostModeEnv = "CHASE_SETS_DEV_DISCOVERY_HOST";
-
-export function discoveryHostBinaryPath(environment = process.env) {
+// The worker runs the native Discovery host (category and search projections), as every deployed
+// environment does; the TypeScript projections are retired. The host serves Unix sockets, or
+// owner-only named pipes on Windows.
+export function discoveryHostBinaryPath(environment = process.env, platform = process.platform) {
   const configured = environment.WORKER_DISCOVERY_HOST_BINARY?.trim();
   if (configured) return path.resolve(configured);
   const repositoryRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -123,21 +137,13 @@ export function discoveryHostBinaryPath(environment = process.env) {
     "native",
     "target",
     "debug",
-    "discovery-projections",
+    platform === "win32" ? "discovery-projections.exe" : "discovery-projections",
   );
 }
 
-/** The built host to run, or undefined for the TypeScript projections. */
+/** The built host the development worker runs. */
 export function resolveDevDiscoveryHost(environment = process.env, platform = process.platform) {
-  const mode = environment[devDiscoveryHostModeEnv]?.trim() || "typescript";
-  if (mode === "typescript") return undefined;
-  if (mode !== "native") throw new Error(`${devDiscoveryHostModeEnv} must be typescript or native.`);
-  if (platform === "win32") {
-    throw new Error(
-      `${devDiscoveryHostModeEnv}=native needs Linux or macOS: the native Discovery host serves Unix sockets.`,
-    );
-  }
-  return { binary: discoveryHostBinaryPath(environment) };
+  return { binary: discoveryHostBinaryPath(environment, platform) };
 }
 
 // Explicit development environment the child filter would otherwise read as a database selector:
@@ -145,18 +151,8 @@ export function resolveDevDiscoveryHost(environment = process.env, platform = pr
 const devPostgresCaName = "CHASE_SETS_DEV_POSTGRES_CA";
 
 /**
- * Keeps a worker on the TypeScript projections even when the developer's shell carries host settings
- * (for example a WORKER_DISCOVERY_HOST_BINARY kept for a native run), which it would otherwise inherit.
- */
-export const typescriptDevDiscoveryHostWorkerEnv = Object.freeze({
-  WORKER_DISCOVERY_CATEGORY_HOST: "off",
-  WORKER_DISCOVERY_SEARCH_HOST: "off",
-  WORKER_DISCOVERY_HOST_BINARY: "",
-});
-
-/**
  * Points the worker at the host it built and at the sandbox's own databases over verified TLS: the
- * Catalog, Discovery and control owners, each with its own role, as a deployed host binds them.
+ * Catalog, Collections, Discovery and control owners, each with its own role, as a deployed host binds them.
  */
 export function devDiscoveryHostWorkerEnv({ binary, ca, sandbox }) {
   if (!path.isAbsolute(binary) || !path.isAbsolute(ca))
@@ -170,14 +166,17 @@ export function devDiscoveryHostWorkerEnv({ binary, ca, sandbox }) {
     url.searchParams.set("uselibpqcompat", "true");
     return url.toString();
   };
-  const { catalog, discovery } = sandbox.contextDatabaseUrls;
-  if (!catalog || !discovery) throw new Error("The sandbox has no Catalog or Discovery database.");
+  const { catalog, collections, discovery } = sandbox.contextDatabaseUrls;
+  if (!catalog || !collections || !discovery)
+    throw new Error("The sandbox has no Catalog, Collections or Discovery database.");
   return {
     WORKER_DISCOVERY_CATEGORY_HOST: "native",
     WORKER_DISCOVERY_SEARCH_HOST: "native",
+    WORKER_DISCOVERY_PICKER_HOST: "native",
     WORKER_DISCOVERY_HOST_BINARY: binary,
     CHASE_SETS_DEV_POSTGRES_CA: ca,
     BOOTSTRAP_DATABASE_URL_CATALOG: verified(catalog),
+    BOOTSTRAP_DATABASE_URL_COLLECTIONS: verified(collections),
     BOOTSTRAP_DATABASE_URL_DISCOVERY: verified(discovery),
     BOOTSTRAP_PLATFORM_CONTROL_DATABASE_URL: verified(sandbox.controlDatabaseUrl),
   };
@@ -408,7 +407,6 @@ export const browserE2ePlatformWorkerCiCommand = Object.freeze(
   resolveBrowserE2ePlatformWorkerCiCommand(process.platform),
 );
 
-export const browserE2eProductionTarget = "browser-e2e-production";
 // The browser e2e sandbox with the marketplace served by the Corten pilot's marketplace binary, against
 // the same platform API and seed. As in production, an ingress on the marketplace port sends /api to the
 // platform API and everything else to the pilot, which listens on its own origin port. The binary is
@@ -460,43 +458,17 @@ export function cortenPublicBinaryPath(environment = process.env, platform = pro
   return path.join(repositoryRoot, "deployables", "corten-pilot", "target", "debug", name);
 }
 
-const browserE2eProductionWorkspaces = Object.freeze({
-  "platform-api": "@chase-sets/app-platform-api",
-  "platform-worker": "@chase-sets/app-platform-worker",
-  "admin-web": "@chase-sets/app-admin-web",
-});
-
-function resolveBrowserE2eProductionCommand(name, platform) {
-  const workspace = browserE2eProductionWorkspaces[name];
-  if (workspace === undefined) return undefined;
-  return platform === "win32"
-    ? { command: undefined, args: undefined, script: "start" }
-    : { command: "pnpm", args: Object.freeze(["--filter", workspace, "run", "start"]) };
-}
-
-export const browserE2eProductionBuilds = Object.freeze([
-  Object.freeze({ name: "admin-web", workspace: "@chase-sets/app-admin-web" }),
-]);
-
 const browserE2eProductionWebOriginPortOffset = 4;
-// The web hosts a browser e2e target serves behind an ingress on their public port: admin and the marketplace.
-const browserE2eIngressWebNames = new Set(["admin-web", "marketplace"]);
-// The web hosts an ingress may front: those, and public-web, which only the Corten public target serves
-// behind one.
-const browserE2eIngressHostNames = new Set([...browserE2eIngressWebNames, "public-web"]);
+// The web hosts a Corten browser e2e target serves behind an ingress on their public port.
+const browserE2eIngressHostNames = new Set(["admin-web", "marketplace", "public-web"]);
 
 export const browserE2eDirectCiCommands = Object.freeze({
   "platform-worker": browserE2ePlatformWorkerCiCommand,
 });
 
 export function resolveBrowserE2eSystemTarget(environment = process.env) {
-  const mode = environment.CHASE_SETS_BROWSER_E2E_SYSTEM ?? "development";
-  if (mode === "development") {
-    return "browser-e2e";
-  }
-  if (mode === "production") {
-    return browserE2eProductionTarget;
-  }
+  // Admin is the default: every browser target serves a Corten app, and the Corten admin hosts most kept specs.
+  const mode = environment.CHASE_SETS_BROWSER_E2E_SYSTEM ?? "corten-admin";
   if (mode === "corten-marketplace") {
     return browserE2eCortenMarketplaceTarget;
   }
@@ -507,14 +479,12 @@ export function resolveBrowserE2eSystemTarget(environment = process.env) {
     return browserE2eCortenPublicTarget;
   }
   throw new Error(
-    `CHASE_SETS_BROWSER_E2E_SYSTEM must be "development", "production", "corten-marketplace", "corten-admin" or "corten-public"; received "${mode}".`,
+    `CHASE_SETS_BROWSER_E2E_SYSTEM must be "corten-marketplace", "corten-admin" or "corten-public"; received "${mode}".`,
   );
 }
 
 export function isBrowserE2eTarget(targetName) {
-  return (
-    targetName === "browser-e2e" || targetName === browserE2eProductionTarget || browserE2eCortenTargets.has(targetName)
-  );
+  return browserE2eCortenTargets.has(targetName);
 }
 
 export function acquireDevSystemHeavySlot(mode, targetName, acquireSlot) {
@@ -554,11 +524,6 @@ export function applyDevTargetEnvOverrides(
   }
 
   return processDefinitions.map((definition) => {
-    const productionCommand =
-      targetName === browserE2eProductionTarget
-        ? resolveBrowserE2eProductionCommand(definition.name, platform)
-        : undefined;
-
     if (definition.name === "platform-api") {
       return {
         ...definition,
@@ -567,12 +532,10 @@ export function applyDevTargetEnvOverrides(
           ...browserE2eRateLimitEnv,
           ...browserE2ePlatformAdminEnv,
           ...browserE2eReadConsistencyEnv,
-          ...(targetName === browserE2eProductionTarget ? browserE2eProductionIngressEnv : {}),
-          ...(browserE2eCortenTargets.has(targetName)
-            ? { ...browserE2eProductionIngressEnv, PLATFORM_INTERNAL_AUTH_SECRET: browserE2eCortenInternalAuthSecret }
-            : {}),
+          ...browserE2eProductionIngressEnv,
+          PLATFORM_INTERNAL_AUTH_SECRET: browserE2eCortenInternalAuthSecret,
         },
-        ...(productionCommand ?? (ci ? browserE2eDirectCiCommands[definition.name] : {})),
+        ...(ci ? browserE2eDirectCiCommands[definition.name] : {}),
       };
     }
 
@@ -585,7 +548,7 @@ export function applyDevTargetEnvOverrides(
           ...browserE2ePlatformWorkerEnv,
           ...(logFilePath === undefined ? {} : { LOG_FILE_PATH: logFilePath }),
         },
-        ...(productionCommand ?? (ci ? resolveBrowserE2ePlatformWorkerCiCommand(platform) : {})),
+        ...(ci ? resolveBrowserE2ePlatformWorkerCiCommand(platform) : {}),
       };
     }
 
@@ -654,27 +617,6 @@ export function applyDevTargetEnvOverrides(
           PORT: String(originPort),
           CHASE_SETS_MARKETPLACE_INDEXING: "off",
         },
-        port: originPort,
-        publicPort: definition.port,
-      };
-    }
-
-    if (productionCommand) {
-      const isProductionWeb = browserE2eIngressWebNames.has(definition.name);
-      const originPort = isProductionWeb ? definition.port + browserE2eProductionWebOriginPortOffset : definition.port;
-      const internalApiOrigin = definition.env.PLATFORM_API_URL ?? definition.env.VITE_PLATFORM_API_URL;
-      if (isProductionWeb && !internalApiOrigin) {
-        throw new Error(`${definition.name} requires PLATFORM_API_URL for production browser e2e.`);
-      }
-      return {
-        ...definition,
-        env: {
-          ...definition.env,
-          ...browserE2eProductionIngressEnv,
-          CHASE_SETS_INTERNAL_API_ORIGIN: internalApiOrigin,
-          PORT: String(originPort),
-        },
-        ...productionCommand,
         port: originPort,
         publicPort: definition.port,
       };
