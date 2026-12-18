@@ -480,6 +480,7 @@ describe("managed Postgres Rust client recognition", () => {
     "src/lib.rs",
     "src/recovery.rs",
     "src/js.rs",
+    "src/measures.rs",
     "src/pass.rs",
     "src/postgres.rs",
     "src/postgres/source.rs",
@@ -490,6 +491,7 @@ describe("managed Postgres Rust client recognition", () => {
     "src/postgres/retry.rs",
     "src/postgres/row.rs",
     "src/postgres/realtime.rs",
+    "src/postgres/measures.rs",
     "src/postgres/group.rs",
   ];
   function writerFiles() {
@@ -540,8 +542,8 @@ describe("managed Postgres Rust client recognition", () => {
     expect(managedPostgresClientPolicyFailures(ok)).toEqual([]);
     expect(member(ok, writerDir + "/Cargo.toml")?.class).toBe("rust-bound-writer-manifest");
     expect(member(ok, runnerDir + "/Cargo.toml")?.class).toBe("rust-bound-writer-manifest");
-    // The manifest and the three statement files precede the consumers.
-    for (const target of runnerPaths.slice(4))
+    // The manifest and the four statement files precede the consumers.
+    for (const target of runnerPaths.slice(5))
       expect(member(ok, runnerDir + "/" + target)?.class).toBe("rust-validated-seam-writer");
     for (const target of ["src/postgres.rs", "examples/category_projection_runner_parity.rs"])
       expect(member(ok, writerDir + "/" + target)?.class).toBe("rust-validated-seam-writer");
@@ -1330,7 +1332,6 @@ describe("managed Postgres Rust client recognition", () => {
     "src/lib.rs",
     "src/decode.rs",
     "src/listing_json.rs",
-    "src/measures.rs",
     "src/scoring.rs",
     "src/tests.rs",
     "src/postgres.rs",
@@ -1375,7 +1376,11 @@ describe("managed Postgres Rust client recognition", () => {
     ],
     ["src/postgres/marketplace/sql.rs", "discovery_market_account_reviews", "discovery_market_accounts"],
     ["src/lib.rs", "pub const REVISION: u32 = 2;", "pub const REVISION: u32 = 3;"],
-    ["src/measures.rs", "|| !digest", "|| digest"],
+    [
+      "../../../../../infrastructure/bounded-context-runtime/native-projection-runner/src/measures.rs",
+      "|| !digest",
+      "|| digest",
+    ],
   ])("refuses the unchanged market group writer manifest after changing %s: %s", (target, before, after) => {
     const files = marketWriterFiles();
     const path = posix.join(marketWriterDir, target);
