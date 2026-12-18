@@ -40,7 +40,7 @@ export type PackageLabel = Readonly<{
 }>;
 
 export type PackageWriteBackKind = "tracking" | "shipped-no-tracking";
-export type PackageWriteBackState = "queued" | "applied" | "rejected" | "unknown";
+export type PackageWriteBackState = "queued" | "applied" | "rejected" | "not-sent" | "unknown";
 
 export type PackageWriteBackHistory = Readonly<{
   kind: PackageWriteBackKind;
@@ -81,7 +81,7 @@ export type PackageWriteBackIntent = Readonly<{
   trackingIdentifier: string;
   carrierName?: string;
   attemptKey: string;
-  state: "pending" | "rejected";
+  state: "pending" | "not-sent";
   reason?: string;
 }>;
 
@@ -283,9 +283,8 @@ export function dispatchChannelPackage(
             kind: "shipped-no-tracking" as const,
             labelReference: label.labelReference,
             attemptKey: `${attemptKey}:${member.recordId}`,
-            state: "rejected" as const,
+            state: "queued" as const,
             at,
-            reason: "tracking-not-required",
           },
         ],
       };
@@ -309,7 +308,7 @@ export function dispatchChannelPackage(
             kind: "tracking" as const,
             labelReference: label.labelReference,
             attemptKey: `${attemptKey}:${member.recordId}`,
-            state: "rejected" as const,
+            state: "not-sent" as const,
             at,
             reason,
           },
@@ -353,7 +352,7 @@ export function recordPackageWriteBack(
     labelReference: string;
     attemptKey: string;
     kind?: PackageWriteBackKind;
-    state: Exclude<PackageWriteBackState, "queued">;
+    state: "applied" | "rejected" | "unknown";
     at: string;
     reason?: string;
   }>,

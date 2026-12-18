@@ -112,8 +112,36 @@ describe("channel package shipping", () => {
     const dispatched = dispatchChannelPackage(labeled, "2026-12-17T12:02:00.000Z", "attempt_unsupported");
     expect(dispatched.intents).toEqual([]);
     expect(dispatched.package.members[0]?.writeBackHistory).toMatchObject([
-      { state: "rejected", reason: "connector-capability-unavailable" },
+      { state: "not-sent", reason: "connector-capability-unavailable" },
     ]);
+  });
+
+  it("does not retry a write-back that was never sent", () => {
+    const pkg = packChannelPackage(
+      createChannelPackage({
+        packageId: "pkg_not_sent",
+        sellerAccountId: "seller_1",
+        tenantId: "tenant_1",
+        members: [member("cfr_not_sent", "TCG-201", { providerKey: "other-channel" })],
+      }),
+      "2026-12-17T12:00:00.000Z",
+    );
+    const labeled = attachChannelPackageLabel(pkg, {
+      mode: "production",
+      labelReference: "lbl_not_sent",
+      labelDocumentUrl: null,
+      trackingIdentifier: "940012",
+      carrierName: "USPS",
+      labelOrder: 1,
+    });
+    const dispatched = dispatchChannelPackage(labeled, "2026-12-17T12:02:00.000Z", "attempt_not_sent");
+    expect(() =>
+      retryRejectedTrackingWriteBack(dispatched.package, {
+        recordId: "cfr_not_sent",
+        attemptKey: "retry_not_sent",
+        at: "2026-12-17T12:03:00.000Z",
+      }),
+    ).toThrow("Only a proven rejected tracking write-back can be retried.");
   });
 
   it("supports one-tap packing while refusing a known short line", () => {

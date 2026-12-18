@@ -193,7 +193,7 @@ export function createChannelFulfillmentRuntime(
                     kind: dispatched.kind,
                     labelReference: data.labelReference,
                     attemptKey: dispatched.attemptKey,
-                    state: dispatched.state === "pending" ? ("queued" as const) : ("rejected" as const),
+                    state: dispatched.state === "pending" ? ("queued" as const) : dispatched.state,
                     at: data.occurredAt,
                     ...(dispatched.reason ? { reason: dispatched.reason } : {}),
                   },

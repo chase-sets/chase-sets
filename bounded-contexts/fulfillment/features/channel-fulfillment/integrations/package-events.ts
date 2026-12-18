@@ -90,7 +90,7 @@ export function packageDispatchedEvent(
       providerKey: member.providerKey,
       kind: history.kind,
       attemptKey: history.attemptKey,
-      state: history.state === "queued" ? ("pending" as const) : ("rejected" as const),
+      state: history.state === "queued" ? ("pending" as const) : ("not-sent" as const),
       ...(history.reason ? { reason: history.reason } : {}),
       lines: member.lines?.map((line) => ({ lineId: line.lineId, packedQuantity: line.packedQuantity })) ?? [],
     };

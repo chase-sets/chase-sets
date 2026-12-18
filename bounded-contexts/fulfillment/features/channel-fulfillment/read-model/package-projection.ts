@@ -17,7 +17,7 @@ export type PackageMemberReadModel = Readonly<{
     kind: "tracking" | "shipped-no-tracking";
     labelReference: string;
     attemptKey: string;
-    state: "pending" | "applied" | "rejected" | "unknown";
+    state: "pending" | "applied" | "rejected" | "not-sent" | "unknown";
     at: string;
     reason?: string;
   }>[];
