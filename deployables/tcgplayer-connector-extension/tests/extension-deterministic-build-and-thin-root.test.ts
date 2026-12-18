@@ -26,7 +26,7 @@ function assertThinRoot(worker: string) {
   expect(worker).toContain(
     'const readAccess = optionalHosts(connectorHostRegistry, ["order-history", "sku-resolution", "market-evidence"], 4);',
   );
-  expect(worker).toContain("action: chromeAction(readAccess, messaging),");
+  expect(worker).toContain("action: chromeAction(readAccess, messaging, grant),");
   for (const adapter of ["Storage", "Identity", "Runtime"]) expect(worker).toContain(`: chrome${adapter}(),`);
   expect(worker.match(/\bawait\b/g)).toBeNull();
 }

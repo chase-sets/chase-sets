@@ -16,6 +16,30 @@ describe("extension-popup-less-contract", () => {
     await expect(optionalHosts(connectorHostRegistry, "buyer-messages", 1).access()).resolves.toBe("required");
   });
 
+  it("does not mark order history declined when only buyer messaging is refused", async () => {
+    const fixture = chromeFixture();
+    const storageSet = fixture.chrome.storage.session.set;
+    vi.stubGlobal("chrome", {
+      ...fixture.chrome,
+      permissions: { contains: vi.fn(async () => true), request: vi.fn(async () => false) },
+    });
+    const access = { access: async () => "granted" as const, request: async () => true };
+    const messaging = { access: async () => "required" as const, request: async () => false };
+    const grant = { access: async () => "required" as const, request: async () => false };
+    const action = chromeAction(access, messaging, grant);
+    action.onClicked(async () => {});
+    await fixture.chrome.storage.session.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" });
+    await action.setTitle({
+      state: "paired-idle",
+      connectionId: null,
+      pauseReason: null,
+      pollWindowSeconds: 60,
+      pollWindowClamped: false,
+    });
+    await fixture.click();
+    await vi.waitFor(() => expect(storageSet).not.toHaveBeenCalledWith({ orderHistoryDeclined: true }));
+  });
+
   it("does not disable an installed connector: TCGplayer read access is optional and requested once, on the paired seller's click", async () => {
     const manifest = buildConnectorManifest({
       platformOrigin: "https://platform.example",

@@ -24,6 +24,11 @@ export function composeConnectorBackground({
   const database = chromeIndexedDB();
   const orders = optionalHosts(connectorHostRegistry, "order-history", 2);
   const messaging = optionalHosts(connectorHostRegistry, "buyer-messages", 1);
+  const grant = optionalHosts(
+    connectorHostRegistry,
+    ["order-history", "sku-resolution", "market-evidence", "buyer-messages"],
+    5,
+  );
   const skuReads = optionalHosts(connectorHostRegistry, "sku-resolution", 1);
   // Market evidence also needs the seller endpoint, so its access covers every optional origin.
   const readAccess = optionalHosts(connectorHostRegistry, ["order-history", "sku-resolution", "market-evidence"], 4);
@@ -57,7 +62,7 @@ export function composeConnectorBackground({
     session,
     alarms,
     identity: chromeIdentity(),
-    action: chromeAction(readAccess, messaging),
+    action: chromeAction(readAccess, messaging, grant),
     runtime: chromeRuntime(),
     sweep: retentionStore,
     transport: {
