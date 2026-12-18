@@ -72,7 +72,16 @@ async fn probe(data: Value) -> Option<String> {
         &comment,
     )?;
     Some(
-        match run_group_fenced(catalog, marketplace, ordering, target, control, "options-native").await {
+        match run_group_fenced(
+            catalog,
+            marketplace,
+            ordering,
+            target,
+            control,
+            "options-native",
+        )
+        .await
+        {
             Ok(None) => "contended".into(),
             Ok(Some(GroupApplied { members, .. })) => {
                 let mut receipt = String::from("applied");

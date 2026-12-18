@@ -502,7 +502,11 @@ pub fn marketplace_plan(
                 Some(list @ Value::Array(_)) => js::stringify(list),
                 _ => "[]".to_owned(),
             };
-            write(PHOTOS_ADDED, vec![Some(listing()?), Some(photos), recorded], Then::Nothing)
+            write(
+                PHOTOS_ADDED,
+                vec![Some(listing()?), Some(photos), recorded],
+                Then::Nothing,
+            )
         }
         "marketplace.listing.photo-classified" => evidence(Edit::Classify {
             photo: photo("photoId"),
@@ -563,7 +567,9 @@ pub fn marketplace_plan(
             vec![Some(listing()?), recorded],
             Then::RecomputeReturned,
         ),
-        "marketplace.listing.paused" => write(PAUSED, vec![Some(listing()?), recorded], Then::Nothing),
+        "marketplace.listing.paused" => {
+            write(PAUSED, vec![Some(listing()?), recorded], Then::Nothing)
+        }
         "marketplace.listing.withdrawn" => {
             write(WITHDRAWN, vec![Some(listing()?), recorded], Then::Nothing)
         }

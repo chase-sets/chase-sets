@@ -151,7 +151,11 @@ async fn apply(handler: &Handler<'_>, plan: Result<Option<Plan>, Stop>) -> Resul
                 }
             }
         }
-        Some(Plan::Evidence { listing, at, edit: change }) => {
+        Some(Plan::Evidence {
+            listing,
+            at,
+            edit: change,
+        }) => {
             let read = Planned {
                 sql: READ_EVIDENCE,
                 values: vec![Some(listing.clone())],
@@ -226,7 +230,10 @@ mod tests {
         let mut out = BytesMut::new();
         let bind = TextBind(Some("[{\"a\":1}]"));
         assert!(matches!(bind.encode_format(&Type::JSONB), Format::Text));
-        assert!(matches!(bind.to_sql(&Type::JSONB, &mut out), Ok(IsNull::No)));
+        assert!(matches!(
+            bind.to_sql(&Type::JSONB, &mut out),
+            Ok(IsNull::No)
+        ));
         assert_eq!(&out[..], b"[{\"a\":1}]");
         assert!(matches!(
             TextBind(None).to_sql(&Type::INT4, &mut out),
@@ -239,7 +246,11 @@ mod tests {
     /// The Catalog member's types are exactly the shared staging's three.
     #[test]
     fn the_catalog_types_are_the_measure_facts() {
-        let mut shared = [measures::RESOLVED, measures::PART_RECORDED, measures::COMPLETED];
+        let mut shared = [
+            measures::RESOLVED,
+            measures::PART_RECORDED,
+            measures::COMPLETED,
+        ];
         let mut ours = crate::CATALOG_EVENT_TYPES;
         shared.sort_unstable();
         ours.sort_unstable();
