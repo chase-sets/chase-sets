@@ -160,7 +160,29 @@ describe("one Staged CSV, not independent provider pages", () => {
     expect(f.ports.storage.get.mock.calls.flatMap(([keys]) => keys).some((k) => k.includes("credential"))).toBe(false);
     expect(await measureStagedExportOnce({ ...f.ports })).toBeNull();
     expect(f.request).toHaveBeenCalledTimes(1);
-    expect(await readStagedExport(csv(text, {}, 4079), columns)).toEqual({
+    expect((await readStagedExport(csv(text, {}, 4079), columns)).rows).toHaveLength(600);
+  });
+
+  it("enforces the 16 MiB read cap from declared length and streamed chunks", async () => {
+    const cap = 16_777_216;
+    const small = new Response(new Uint8Array([1]), {
+      headers: { "content-type": "text/csv", "content-length": String(cap + 1) },
+    });
+    await expect(readStagedExport(small, columns)).resolves.toEqual({
+      rows: [],
+      completeness: { kind: "overflow" },
+    });
+    const bytes = new Uint8Array(cap + 1);
+    const streamed = new Response(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(bytes);
+          controller.close();
+        },
+      }),
+      { headers: { "content-type": "text/csv" } },
+    );
+    await expect(readStagedExport(streamed, columns)).resolves.toEqual({
       rows: [],
       completeness: { kind: "overflow" },
     });

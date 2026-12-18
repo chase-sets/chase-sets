@@ -288,7 +288,7 @@ function bindRefusedAsInvalid(text: string): boolean {
 class StagedImportReadSettledError extends Error {}
 
 /** Most bytes a provider hop's response may carry before the send stops reading it. */
-export const stagedImportResponseMaxBytes = Object.freeze({ read: 1_048_576, mutation: 65_536, liveRead: 33_554_432 });
+export const stagedImportResponseMaxBytes = Object.freeze({ read: 16_777_216, mutation: 65_536, liveRead: 33_554_432 });
 
 /** The body a send returns when the provider response exceeded its bound; reading it fails with this. */
 export class StagedImportResponseOverflowError extends Error {

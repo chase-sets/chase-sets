@@ -841,7 +841,7 @@ describe("bracketed staged import through the real coordinator", () => {
         ),
     );
     await expectHeld(f, await f.run(), "overflow");
-    expect(pulled).toBeLessThan(4 * 1_048_576);
+    expect(pulled).toBeLessThan(17 * 1_048_576);
   });
 
   type Executor = Fixture["executor"];
