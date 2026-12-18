@@ -239,7 +239,9 @@ pub fn plan(row: &Fact) -> Result<Option<Plan>, Outcome> {
         let mut values = Vec::with_capacity(SNAPSHOT_MEMBERS.len() + 1);
         for name in SNAPSHOT_MEMBERS {
             values.push(bind(
-                snapshot.and_then(Value::as_object).and_then(|s| s.get(name)),
+                snapshot
+                    .and_then(Value::as_object)
+                    .and_then(|s| s.get(name)),
                 name,
             )?);
         }
@@ -362,20 +364,14 @@ fn exact<'a>(value: Option<&'a Value>, prefix: &str) -> Option<&'a str> {
 fn js_space(c: char) -> bool {
     matches!(
         c,
-        '\t' | '\n'
-            | '\u{b}'
-            | '\u{c}'
-            | '\r'
-            | ' '
-            | '\u{a0}'
-            | '\u{1680}'
-            | '\u{2000}'..='\u{200a}'
-            | '\u{2028}'
-            | '\u{2029}'
-            | '\u{202f}'
-            | '\u{205f}'
-            | '\u{3000}'
-            | '\u{feff}'
+        '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'
+            ..='\u{200a}'
+                | '\u{2028}'
+                | '\u{2029}'
+                | '\u{202f}'
+                | '\u{205f}'
+                | '\u{3000}'
+                | '\u{feff}'
     )
 }
 

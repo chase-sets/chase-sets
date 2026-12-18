@@ -93,8 +93,7 @@ fn the_replay_matches_the_worker_graph_contract() {
 /// of its own; the subscription is the module's own, not a declared one.
 #[test]
 fn the_context_declares_the_reset_and_tables() {
-    let context: Value =
-        serde_json::from_str(include_str!("../../../../../context.json")).unwrap();
+    let context: Value = serde_json::from_str(include_str!("../../../../../context.json")).unwrap();
     assert!(
         !context["eventSubscriptions"]
             .as_array()
@@ -148,18 +147,25 @@ fn the_statements_are_the_incumbent_text() {
     assert_eq!(incumbent.matches(&block).count(), 2, "{block}");
     assert_eq!(
         incumbent
-            .matches(r#"data.fulfillmentMode === "locked-listing" ? "locked-listing" : "optimize","#)
+            .matches(
+                r#"data.fulfillmentMode === "locked-listing" ? "locked-listing" : "optimize","#
+            )
             .count(),
         2
     );
     assert!(incumbent.contains(r#"data.availabilityState ?? "available","#));
-    assert!(incumbent.contains("JSON.stringify(Array.isArray(data.selectedOptions) ? data.selectedOptions : []),"));
+    assert!(incumbent.contains(
+        "JSON.stringify(Array.isArray(data.selectedOptions) ? data.selectedOptions : []),"
+    ));
     assert!(incumbent.contains("$27, $28, $29, $29)"));
     let queries = include_str!("../../queries.ts");
     let claim = &queries[queries
         .find("export async function reconcileCheckoutCartClaim")
         .unwrap()..];
-    assert!(claim.find(&format!("`{CLAIM}`")).unwrap() < claim.find(&format!("`{CLAIM_READ}`")).unwrap());
+    assert!(
+        claim.find(&format!("`{CLAIM}`")).unwrap()
+            < claim.find(&format!("`{CLAIM_READ}`")).unwrap()
+    );
     assert!(claim.contains("if (storedClaim.account_id !== claim.accountId) {"));
     let domain = include_str!("../../../domain/domain.ts");
     assert!(domain.contains(r#"const ANONYMOUS_CART_OWNER_PREFIX = "anon_";"#));
@@ -261,7 +267,14 @@ fn a_snapshot_is_captured_when_truthy() {
         assert!(values[4..12].iter().all(Option::is_none), "{values:?}");
         values[12].clone()
     };
-    for truthy in [json!("x"), json!(1), json!(-0.5), json!(true), json!([]), json!({})] {
+    for truthy in [
+        json!("x"),
+        json!(1),
+        json!(-0.5),
+        json!(true),
+        json!([]),
+        json!({}),
+    ] {
         assert_eq!(captured(truthy), s(AT));
     }
     for falsy in [json!(""), json!(0), json!(false), Value::Null] {
@@ -289,7 +302,10 @@ fn stream_handlers_read_the_buyer_from_the_cart_stream() {
     );
     assert_eq!(fulfillment.sql, FULFILLMENT);
     assert_eq!(fulfillment.values.len(), 16);
-    assert_eq!(fulfillment.values[..4], [s("acc_1"), s("line_1"), s("optimize"), None]);
+    assert_eq!(
+        fulfillment.values[..4],
+        [s("acc_1"), s("line_1"), s("optimize"), None]
+    );
     // No availability default here: undefined binds NULL.
     assert_eq!(fulfillment.values[13..], [s("pref_1"), None, s(AT)]);
     assert_eq!(
@@ -297,7 +313,11 @@ fn stream_handlers_read_the_buyer_from_the_cart_stream() {
         vec![s(""), s("7")]
     );
     assert_eq!(
-        write(CHECKED_OUT, "checkout.other", json!({"buyerAccountId": "acc_1"})),
+        write(
+            CHECKED_OUT,
+            "checkout.other",
+            json!({"buyerAccountId": "acc_1"})
+        ),
         Statement {
             sql: CHECKOUT,
             values: vec![s("acc_1")],
@@ -306,7 +326,11 @@ fn stream_handlers_read_the_buyer_from_the_cart_stream() {
     for kind in [QUANTITY_SET, FULFILLMENT_SET, LINE_REMOVED] {
         // extractIdFromStreamId throws before any bind is read.
         assert_eq!(
-            plan(&fact(kind, "checkout.carts-acc_1", json!({"lineId": ["x"]}))),
+            plan(&fact(
+                kind,
+                "checkout.carts-acc_1",
+                json!({"lineId": ["x"]})
+            )),
             Err(Outcome::Throw)
         );
     }
@@ -334,8 +358,16 @@ fn a_claim_needs_exact_identities_matching_its_stream() {
         ("checkout.cart-anon_", json!("anon_"), json!("acc_1")),
         ("checkout.cart-anon_1", json!("anon_1"), json!("acc_")),
         ("checkout.cart-anon_1 ", json!("anon_1 "), json!("acc_1")),
-        ("checkout.cart-anon_1", json!("anon_1"), json!("acc_\u{feff}1")),
-        ("checkout.cart-anon_1", json!("anon_1"), json!("acc_\u{2009}1")),
+        (
+            "checkout.cart-anon_1",
+            json!("anon_1"),
+            json!("acc_\u{feff}1"),
+        ),
+        (
+            "checkout.cart-anon_1",
+            json!("anon_1"),
+            json!("acc_\u{2009}1"),
+        ),
         ("checkout.cart-acc_1", json!("acc_1"), json!("acc_1")),
         ("checkout.cart-anon_1", json!("anon_1"), json!(["acc_1"])),
         ("checkout.cart-anon_1", Value::Null, json!("acc_1")),
@@ -343,7 +375,14 @@ fn a_claim_needs_exact_identities_matching_its_stream() {
         assert_eq!(claim(stream, source, account), Err(Outcome::Throw));
     }
     // U+0085 and U+180E are not ECMAScript whitespace.
-    assert!(claim("checkout.cart-anon_1", json!("anon_1"), json!("acc_\u{85}\u{180e}")).is_ok());
+    assert!(
+        claim(
+            "checkout.cart-anon_1",
+            json!("anon_1"),
+            json!("acc_\u{85}\u{180e}")
+        )
+        .is_ok()
+    );
 }
 
 #[test]
@@ -363,7 +402,10 @@ fn members_bind_as_node_postgres_prepares_them() {
     );
     assert!(Outcome::ArrayBind("lineId").stalls() && !Outcome::Throw.stalls());
     let values = write(LINE_ADDED, "x", json!({"quantity": true, "itemTitle": 0.1})).values;
-    assert_eq!((values[14].clone(), values[5].clone()), (s("true"), s("0.1")));
+    assert_eq!(
+        (values[14].clone(), values[5].clone()),
+        (s("true"), s("0.1"))
+    );
 }
 
 #[test]
@@ -373,7 +415,11 @@ fn a_non_object_payload_stalls_and_other_types_write_nothing() {
         Err(Outcome::Data)
     );
     assert_eq!(
-        plan(&fact("checkout.cart.created", "checkout.cart-x", json!("text"))),
+        plan(&fact(
+            "checkout.cart.created",
+            "checkout.cart-x",
+            json!("text")
+        )),
         Ok(None)
     );
 }
@@ -381,7 +427,15 @@ fn a_non_object_payload_stalls_and_other_types_write_nothing() {
 #[test]
 fn stringify_takes_javascript_number_forms() {
     assert_eq!(
-        stringify(&json!([1.0, 0.1, 1e-7, 123456789012345678901234567890.0, "\"", null, true])),
+        stringify(&json!([
+            1.0,
+            0.1,
+            1e-7,
+            123456789012345678901234567890.0,
+            "\"",
+            null,
+            true
+        ])),
         r#"[1,0.1,1e-7,1.2345678901234568e+29,"\"",null,true]"#
     );
 }

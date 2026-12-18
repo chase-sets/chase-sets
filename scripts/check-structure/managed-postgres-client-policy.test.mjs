@@ -2013,7 +2013,7 @@ describe("managed Postgres Rust client recognition", () => {
       "ON CONFLICT (source_owner_key) DO UPDATE SET account_id = $2",
     ],
     ["src/lib.rs", "Some(value) => Some(value),", "Some(value) => value.is_object().then_some(value),"],
-    ["src/lib.rs", "            | '\\u{feff}'\n", ""],
+    ["src/lib.rs", "                | '\\u{feff}'\n", ""],
     ["src/postgres.rs", "Some(Ok(held)) if held == account => Ok(()),", "Some(Ok(_)) => Ok(()),"],
     ["src/postgres.rs", "Some(Reset::TruncateOwnedTables)", "Some(Reset::ReplayOnly)"],
   ])("refuses the unchanged Checkout cart writer manifest after changing %s: %s", (target, before, after) => {

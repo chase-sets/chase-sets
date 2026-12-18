@@ -1,5 +1,5 @@
 use crate::{
-    CLAIM, CLAIM_READ, OWNED_TABLES, Outcome, Plan, REPLAY, STREAM_PREFIXES, Statement, TRUNCATE,
+    CLAIM, CLAIM_READ, OWNED_TABLES, Plan, REPLAY, STREAM_PREFIXES, Statement, TRUNCATE,
     plan,
 };
 use bytes::BytesMut;
@@ -107,7 +107,10 @@ impl Projection for Cart {
                 .await?;
                 let read = prepared(handler, CLAIM_READ, 1).await?;
                 let rows = handler
-                    .query(&read, &[&TextBind(source.as_deref()) as &(dyn ToSql + Sync)])
+                    .query(
+                        &read,
+                        &[&TextBind(source.as_deref()) as &(dyn ToSql + Sync)],
+                    )
                     .await?;
                 // The incumbent throws when the alias was not stored or another
                 // account holds it; the fact rolls back with the throw.
@@ -153,7 +156,10 @@ mod tests {
         let mut out = BytesMut::new();
         let bind = TextBind(Some("[]"));
         assert!(matches!(bind.encode_format(&Type::JSONB), Format::Text));
-        assert!(matches!(bind.to_sql(&Type::JSONB, &mut out), Ok(IsNull::No)));
+        assert!(matches!(
+            bind.to_sql(&Type::JSONB, &mut out),
+            Ok(IsNull::No)
+        ));
         assert_eq!(&out[..], b"[]");
         assert!(matches!(
             TextBind(None).to_sql(&Type::TEXT, &mut out),
