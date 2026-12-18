@@ -75,9 +75,7 @@ impl ToSql for TextBind<'_> {
 /// without RETURNING).
 async fn run(handler: &mut Handler<'_>, planned: &Planned) -> Result<Vec<Row>, Error> {
     let stmt = handler.prepare(planned.sql).await?;
-    if stmt.params().len() != planned.values.len()
-        || !stmt.params().iter().all(TextBind::accepts)
-    {
+    if stmt.params().len() != planned.values.len() || !stmt.params().iter().all(TextBind::accepts) {
         return Err(Error::State);
     }
     let binds: Vec<TextBind<'_>> = planned

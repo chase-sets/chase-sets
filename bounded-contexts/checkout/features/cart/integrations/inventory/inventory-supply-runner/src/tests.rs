@@ -11,7 +11,10 @@ const AT: &str = "2026-12-01T00:00:00.000Z";
 fn the_replay_names_the_incumbent_group() {
     assert!(REPLAY.valid());
     assert_eq!(REPLAY.checkpoint, format!("{PROJECTION}:inventory:v1"));
-    assert_eq!(REPLAY.lease, format!("projection-group:checkout.{PROJECTION}"));
+    assert_eq!(
+        REPLAY.lease,
+        format!("projection-group:checkout.{PROJECTION}")
+    );
 }
 
 /// The replay is the incumbent subscription as Checkout's worker graph
@@ -108,11 +111,22 @@ fn a_location_binds_its_address_through_json_stringify() {
     assert_eq!(planned.first.sql, LOCATION_CREATED);
     assert_eq!(
         planned.first.values,
-        some(&["loc_1", "acc_1", "7", "true", r#"{"line1":"1 Main","zip":1}"#, AT])
+        some(&[
+            "loc_1",
+            "acc_1",
+            "7",
+            "true",
+            r#"{"line1":"1 Main","zip":1}"#,
+            AT
+        ])
     );
     assert_eq!(planned.then, Then::Nothing);
     // An absent or null address is {}; a string is its JSON text.
-    for (address, text) in [(None, "{}"), (Some(json!(null)), "{}"), (Some(json!("x")), "\"x\"")] {
+    for (address, text) in [
+        (None, "{}"),
+        (Some(json!(null)), "{}"),
+        (Some(json!("x")), "\"x\""),
+    ] {
         let mut data = json!({"storageLocationId": "loc_1", "name": "n", "shipFromCode": "c"});
         if let Some(address) = address {
             data["shipFromAddress"] = address;
@@ -134,7 +148,9 @@ fn a_created_item_binds_its_options_and_graded_card_then_recomputes() {
     let data = json!({"itemId": "itm_1", "catalogItemId": "cat_1", "productId": "prd_1",
         "selectedOptions": [{"dimensionId": "condition", "optionId": "nm"}],
         "gradedCard": {"grade": 9.5}, "storageLocationId": "loc_1", "totalQuantity": 3});
-    let planned = plan("inventory.item.created", &data, 2, AT).unwrap().unwrap();
+    let planned = plan("inventory.item.created", &data, 2, AT)
+        .unwrap()
+        .unwrap();
     assert_eq!(planned.first.sql, ITEM_CREATED);
     assert_eq!(
         planned.first.values,
@@ -160,7 +176,9 @@ fn a_created_item_binds_its_options_and_graded_card_then_recomputes() {
         (json!("x"), json!(7), "[]", None),
     ] {
         let data = json!({"itemId": 5, "selectedOptions": options, "gradedCard": card, "totalQuantity": 1.5});
-        let planned = plan("inventory.item.created", &data, 1, AT).unwrap().unwrap();
+        let planned = plan("inventory.item.created", &data, 1, AT)
+            .unwrap()
+            .unwrap();
         assert_eq!(planned.first.values[0].as_deref(), Some("5"));
         assert_eq!(planned.first.values[4].as_deref(), Some(want_options));
         assert_eq!(planned.first.values[5].as_deref(), want_card);
