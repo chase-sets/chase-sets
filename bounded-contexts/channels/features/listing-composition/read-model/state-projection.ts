@@ -30,6 +30,20 @@ export function buildChannelListingStateProjectionHandlers(db: PgQueryable): Pro
         ],
       );
     },
+    "channels.channel-publication-configuration.shipped-message-replaced": async (event) => {
+      const data = record(event.data);
+      const settings = record(data.shippedMessage);
+      await db.query(
+        `INSERT INTO channels_connection_shipped_message_settings
+           (connection_id,enabled,template,updated_at,last_stream_version)
+         VALUES ($1,$2,$3,$4,$5)
+         ON CONFLICT (connection_id) DO UPDATE SET enabled=EXCLUDED.enabled,
+           template=EXCLUDED.template,updated_at=EXCLUDED.updated_at,
+           last_stream_version=EXCLUDED.last_stream_version
+         WHERE channels_connection_shipped_message_settings.last_stream_version < EXCLUDED.last_stream_version`,
+        [data.connectionId, settings.enabled, settings.template, event.timing.recordedAt, event.streamVersion],
+      );
+    },
     "channels.channel-publication-configuration.mapping-candidate-recorded": async (event) => {
       const data = record(event.data);
       for (const candidateValue of array(data.candidates)) {

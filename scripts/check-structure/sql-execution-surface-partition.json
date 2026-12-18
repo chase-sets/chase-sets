@@ -168,6 +168,7 @@
     "bounded-contexts/channels/features/outbound-sync/api/store.ts",
     "bounded-contexts/channels/features/outbound-sync/api/tracking-writeback.ts",
     "bounded-contexts/channels/features/outbound-sync/integrations/listing-composition.ts",
+    "bounded-contexts/channels/features/outbound-sync/read-model/tracking-writeback-projection.ts",
     "bounded-contexts/channels/features/reconciliation/api/runtime.ts",
     "bounded-contexts/channels/features/reconciliation/api/sale-recorder.ts",
     "bounded-contexts/channels/features/reconciliation/read-model/detail.ts",

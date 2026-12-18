@@ -311,6 +311,7 @@
         "channels.connection.resumed",
         "channels.connection.disconnected",
         "channels.channel-publication-configuration.settings-replaced",
+        "channels.channel-publication-configuration.shipped-message-replaced",
         "channels.channel-publication-configuration.mapping-candidate-recorded",
         "channels.channel-publication-configuration.mapping-review-decided",
         "channels.channel-listing.desired-state-changed",
@@ -531,6 +532,7 @@
       "ownedTables": [
         "channels_connection_facts",
         "channels_connection_publication_settings",
+        "channels_connection_shipped_message_settings",
         "channels_channel_mappings",
         "channels_channel_listing_links",
         "channels_listing_reconciliation_runs",
@@ -604,6 +606,9 @@
           "dependencies": [
             {
               "readModelTable": "channels_connection_publication_settings"
+            },
+            {
+              "readModelTable": "channels_connection_shipped_message_settings"
             }
           ]
         }
@@ -895,7 +900,7 @@
         "routeId": "channels-publication-connection",
         "apiContextName": "channels",
         "apiRoutePath": "/publication/:connectionId",
-        "readModelTables": ["channels_connection_publication_settings"],
+        "readModelTables": ["channels_connection_publication_settings", "channels_connection_shipped_message_settings"],
         "helperUses": ["loadAfterWrite"],
         "transientRecovery": {
           "kinds": "refreshable-catching-up",
@@ -1165,6 +1170,7 @@
         "api-client:bounded-contexts/channels/features/listing-composition/api/request-client.ts:PUT H16a1fa6d9680#1",
         "api-route:bounded-contexts/channels/features/listing-composition/api/route.ts:POST /:connectionId/mappings/:dimension/:sourceKey/decision",
         "api-route:bounded-contexts/channels/features/listing-composition/api/route.ts:PUT /:connectionId/settings",
+        "api-route:bounded-contexts/channels/features/listing-composition/api/route.ts:PUT /:connectionId/shipped-message",
         "post-form:bounded-contexts/channels/features/listing-composition/ui/publication-pages.tsx:H8d7b1af0483d#1",
         "post-form:bounded-contexts/channels/features/listing-composition/ui/publication-pages.tsx:Hdedc9988f2e2#1"
       ],

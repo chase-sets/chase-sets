@@ -9,6 +9,7 @@ import {
 } from "./contracts";
 import type { ChannelPublicationConfigurationEvent } from "./configuration";
 import type { ChannelListingReconciliationEvent } from "./reconciliation";
+import { validateShippedMessageTemplate } from "./shipped-message";
 
 export const channelPublicationConfigurationEventCodec: DomainEventCodec<ChannelPublicationConfigurationEvent> = {
   encode: (event) => ({ eventType: event.type, payload: event.data }),
@@ -28,6 +29,12 @@ export const channelPublicationConfigurationEventCodec: DomainEventCodec<Channel
             lowStockWithholdUnits: settings.lowStockWithholdUnits ?? null,
           },
         });
+      }
+      case "channels.channel-publication-configuration.shipped-message-replaced": {
+        closed(data, ["connectionId", "shippedMessage"]);
+        text(data.connectionId, 128);
+        assertChannelShippedMessageSettingsPayload(data.shippedMessage);
+        return event(stored, data);
       }
       case "channels.channel-publication-configuration.mapping-candidate-recorded": {
         closed(data, ["connectionId", "provenance", "candidates"]);
@@ -266,6 +273,13 @@ export function assertChannelPublicationSettingsPayload(value: unknown): void {
     integer(data.lowStockWithholdUnits);
     if (Number(data.lowStockWithholdUnits) < 1 || Number(data.lowStockWithholdUnits) > 1_000) invalid();
   }
+}
+
+export function assertChannelShippedMessageSettingsPayload(value: unknown): void {
+  const data = record(value);
+  closed(data, ["enabled", "template"]);
+  if (typeof data.enabled !== "boolean" || typeof data.template !== "string") invalid();
+  validateShippedMessageTemplate(data.template);
 }
 
 export function assertChannelMappingCandidatesPayload(value: unknown): void {

@@ -21,8 +21,8 @@ export type TrackingWriteBackPayload = Readonly<{
   attemptKey: string;
   /** EasyPost's validated public tracking page, or null when the provider omitted it. */
   publicUrl: string | null;
-  /** Empty by default; message delivery is intentionally not enabled by this slice. */
-  shippedMessage: null;
+  /** Plain text rendered server-side, or null when disabled/unavailable. */
+  shippedMessage: string | null;
 }>;
 export type ShipWithoutTrackingPayload = Readonly<{
   kind: "ship-without-tracking";
@@ -122,7 +122,14 @@ export function assertTrackingWriteBackPayload(value: unknown): asserts value is
   if (
     !trackingCarriers.includes(row.carrier as TrackingCarrier) ||
     (row.publicUrl !== null && !publicTrackingUrl(row.publicUrl)) ||
-    row.shippedMessage !== null
+    (row.shippedMessage !== null &&
+      (typeof row.shippedMessage !== "string" ||
+        row.shippedMessage.length < 1 ||
+        row.shippedMessage.length > 512 ||
+        row.shippedMessage.includes("<") ||
+        row.shippedMessage.includes(">") ||
+        row.publicUrl === null ||
+        !row.shippedMessage.includes(row.publicUrl)))
   )
     invalid();
 }

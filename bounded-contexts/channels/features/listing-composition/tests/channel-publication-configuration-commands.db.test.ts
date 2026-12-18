@@ -20,6 +20,8 @@ import {
   buildChannelMarketplaceFactsProjectionHandlers,
 } from "../read-model/facts-projection";
 import { buildChannelListingStateProjectionHandlers } from "../read-model/state-projection";
+import { readChannelPublicationConnection } from "../read-model/queries";
+import { defaultShippedMessageTemplate } from "../domain/shipped-message";
 import type { ChannelListingDesiredStateChangedData } from "../domain/contracts";
 import { syntheticProfile } from "./test-support";
 
@@ -46,6 +48,72 @@ describeDb("channel-publication-configuration-commands real DB", () => {
        (connection_id,account_id,provider_key,environment,status,updated_at,connection_stream_version)
        VALUES ('connection-1','account-1','synthetic-provider','sandbox','active',now(),1)`,
     );
+  });
+
+  it("keeps message-only changes out of publication settings and allows the next settings save", async () => {
+    const services = createChannelListingCompositionRuntime({
+      db: pools.channels,
+      eventStore: createPostgresEventStore({ pool: pools.channels }),
+      profiles: createChannelCompositionProfileRegistry([syntheticProfile]),
+    });
+    const result = await services.replaceChannelConnectionShippedMessageSettings(
+      {
+        accountId: "account-1",
+        connectionId: "connection-1",
+        shippedMessage: { enabled: true, template: defaultShippedMessageTemplate },
+        expectedStreamVersion: 0,
+      },
+      testContext,
+    );
+    expect(result).toMatchObject({ kind: "applied", streamVersion: 1 });
+    const event = await pools.channels.query<{
+      event_type: string;
+      payload: Record<string, unknown>;
+      stream_id: string;
+      stream_version: string;
+      global_position: string;
+    }>(
+      "SELECT event_type,payload,stream_id,stream_version,global_position::text FROM event_store_events ORDER BY global_position DESC LIMIT 1",
+    );
+    const projection = buildChannelListingStateProjectionHandlers(pools.channels);
+    const row = event.rows[0]!;
+    await projection[row.event_type]?.(
+      buildTransportEvent(row.event_type, row.payload, {
+        streamId: row.stream_id,
+        streamVersion: Number(row.stream_version),
+        globalPosition: row.global_position,
+      }),
+    );
+    expect(
+      (
+        await pools.channels.query(
+          "SELECT 1 FROM channels_connection_publication_settings WHERE connection_id='connection-1'",
+        )
+      ).rows,
+    ).toHaveLength(0);
+    expect(
+      (await readChannelPublicationConnection(pools.channels, { accountId: "account-1", connectionId: "connection-1" }))
+        ?.settings,
+    ).toBeNull();
+    await expect(
+      services.replaceChannelConnectionPublicationSettings(
+        {
+          accountId: "account-1",
+          connectionId: "connection-1",
+          settings: {
+            titlePrefix: "",
+            titleSuffix: "",
+            descriptionFooter: "",
+            categoryAllowlist: [],
+            excludedListingIds: [],
+            publishQuantityCap: null,
+            lowStockWithholdUnits: null,
+          },
+          expectedStreamVersion: 1,
+        },
+        testContext,
+      ),
+    ).resolves.toMatchObject({ kind: "applied", streamVersion: 2 });
   });
   afterAll(async () => closeMultiContextTestPools(pools));
 
