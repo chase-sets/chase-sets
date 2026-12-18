@@ -142,7 +142,7 @@ const canonicalReserveZeroConsumerExports = [
   "WorkflowActionBar",
 ].map((symbol) => ({
   symbol,
-      reason: "reserve; no production consumer yet; review by 2027-03-31 and remove when adopted or retired",
+  reason: "reserve; no production consumer yet; review by 2027-03-31 and remove when adopted or retired",
 }));
 
 // admin-web's pages were these exports' only consumers; the Corten admin draws its own
