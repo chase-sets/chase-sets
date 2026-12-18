@@ -1,4 +1,6 @@
-use crate::{OWNED_TABLES, Plan, REPLAY, STREAM_PREFIXES, Statement, Stop, TRUNCATE, Then, lookup, plan};
+use crate::{
+    OWNED_TABLES, Plan, REPLAY, STREAM_PREFIXES, Statement, Stop, TRUNCATE, Then, lookup, plan,
+};
 use bytes::BytesMut;
 pub use chase_sets_projection_runner::postgres::{
     Applied, BlockedStreamRetried, BlockedStreamRetryState, Endpoint, Endpoints, Error, Receipt,
@@ -112,7 +114,8 @@ impl Projection for ApiKeys {
                     None => None,
                 };
                 if let Some(user) = user.filter(|u| !u.is_empty()) {
-                    let statement = lookup(key_prefix, &api_key_id, Some(user), "active", &recorded_at);
+                    let statement =
+                        lookup(key_prefix, &api_key_id, Some(user), "active", &recorded_at);
                     run(handler, &statement).await?;
                 }
             }
@@ -168,9 +171,19 @@ mod tests {
         assert!(matches!(bind.encode_format(&Type::TEXT), Format::Text));
         assert!(matches!(bind.to_sql(&Type::TEXT, &mut out), Ok(IsNull::No)));
         assert_eq!(&out[..], b"ck_live");
-        assert!(matches!(TextBind(None).to_sql(&Type::TEXT, &mut out), Ok(IsNull::Yes)));
+        assert!(matches!(
+            TextBind(None).to_sql(&Type::TEXT, &mut out),
+            Ok(IsNull::Yes)
+        ));
         assert!(TextBind::accepts(&Type::TIMESTAMPTZ));
-        for ty in [Type::BOOL, Type::INT4, Type::INT8, Type::JSONB, Type::TEXT_ARRAY, Type::TIMESTAMP] {
+        for ty in [
+            Type::BOOL,
+            Type::INT4,
+            Type::INT8,
+            Type::JSONB,
+            Type::TEXT_ARRAY,
+            Type::TIMESTAMP,
+        ] {
             assert!(!TextBind::accepts(&ty));
         }
     }

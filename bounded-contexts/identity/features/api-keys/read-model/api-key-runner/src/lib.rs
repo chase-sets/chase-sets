@@ -89,7 +89,8 @@ pub const ROTATED_SQL: &str = r#"UPDATE identity_api_keys
              updated_at = $3
          WHERE api_key_id = $1"#;
 /// The revoked handler's read of the key's prefix and user.
-pub const REVOKED_READ_SQL: &str = r#"SELECT key_prefix, user_id FROM identity_api_keys WHERE api_key_id = $1"#;
+pub const REVOKED_READ_SQL: &str =
+    r#"SELECT key_prefix, user_id FROM identity_api_keys WHERE api_key_id = $1"#;
 pub const REVOKED_SQL: &str = r#"UPDATE identity_api_keys
          SET status = 'revoked',
              updated_at = $2

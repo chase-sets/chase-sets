@@ -134,7 +134,9 @@ fn the_statements_are_the_incumbent_text() {
     assert_eq!(incumbent.matches("db.query").count(), 7);
     assert_eq!(incumbent.matches("upsertApiKeyLookup(db,").count(), 3);
     assert_eq!(
-        incumbent.matches(r#"const STREAM_PREFIX = "identity.api-key-";"#).count(),
+        incumbent
+            .matches(r#"const STREAM_PREFIX = "identity.api-key-";"#)
+            .count(),
         1
     );
     // Created and rotated make the same active lookup call.
@@ -182,7 +184,12 @@ fn a_created_key_upserts_the_key_and_an_active_lookup() {
     );
     // Absent and null members bind NULL; numbers and booleans bind as String.
     assert_eq!(
-        planned(CREATED, json!({"apiKeyId": 1e21, "name": false, "keyPrefix": null})).writes[0].values,
+        planned(
+            CREATED,
+            json!({"apiKeyId": 1e21, "name": false, "keyPrefix": null})
+        )
+        .writes[0]
+            .values,
         vec![s("1e+21"), None, s("false"), None, s(AT)]
     );
 }
@@ -283,5 +290,8 @@ fn a_non_object_payload_stalls_and_other_types_write_nothing() {
     for kind in EVENT_TYPES {
         assert_eq!(plan(&fact(kind, json!("text"))), Err(Stop::Data), "{kind}");
     }
-    assert_eq!(plan(&fact("identity.api-key.viewed", json!("text"))), Ok(None));
+    assert_eq!(
+        plan(&fact("identity.api-key.viewed", json!("text"))),
+        Ok(None)
+    );
 }
