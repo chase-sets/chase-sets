@@ -481,6 +481,8 @@ const itemDetailWriter = {
   },
   consumers: {
     "examples/item_detail_runner_parity.rs": "829ef7a49874f6e6d342cb1e50c9dd46fb4ffb3151abbdd5f814263b525ba770",
+    // The read-only decode census plans facts and opens no session.
+    "examples/item_detail_decode_census.rs": "5ce403019d6d21dabd54b2d847fe1e827d7dafcc0d14515aed5fa660952dd543",
     "src/lib.rs": "695ca6dcc5cac8e5a3d144a2be4571288d4a078ff0fe1a75a0d7eeb4e024d5c5",
     "src/page.rs": "ebdc37b7709cf38ca0c48c4ddcf53c755634f8d229e4f43813ff0328da649dfe",
     "src/plan.rs": "8059ad6ae9881801fc0caabc89ac7b7549235de055ca34ec8e2e7db9ac663042",
