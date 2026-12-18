@@ -53,6 +53,7 @@ export function parseTerraformStateDatabaseUrlArgs(argv, env = process.env) {
       0,
       MAX_CA_RETRY_BACKOFF_MS,
     ),
+    retainCaPath: readEnv("MANAGED_POSTGRES_CA_RETAIN", env) === "true",
     failureOutputPath: readOption(argv, "--failure-output") ?? readEnv("MANAGED_POSTGRES_CA_FAILURE_OUTPUT", env),
     inventoryOutputPath:
       readOption(argv, "--inventory-output") ?? readEnv("MANAGED_POSTGRES_CONTEXT_INVENTORY_OUTPUT", env),
@@ -116,13 +117,15 @@ export async function reconcileManagedPostgresCaSecret(options, dependencies = {
     if (!Number.isInteger(error?.attempts) && attemptsMade > 0) error.attempts = attemptsMade;
     throw error;
   } finally {
-    try {
-      await remove(options.caPath, { force: true });
-    } catch (cleanupError) {
-      if (!operationError) {
-        throw trustError("managed-postgres-ca-cleanup-failed", "Managed Postgres CA cleanup failed.", {
-          code: cleanupError?.code,
-        });
+    if (!options.retainCaPath) {
+      try {
+        await remove(options.caPath, { force: true });
+      } catch (cleanupError) {
+        if (!operationError) {
+          throw trustError("managed-postgres-ca-cleanup-failed", "Managed Postgres CA cleanup failed.", {
+            code: cleanupError?.code,
+          });
+        }
       }
     }
   }

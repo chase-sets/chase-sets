@@ -1225,6 +1225,7 @@ jobs:
           mode: trust-only-kubernetes-secret
           environment: staging
           namespace: ${{ env.CHASE_SETS_KUBERNETES_NAMESPACE }}
+          retain-runner-ca: "true"
 
       # KEDA opens the staging worker scaler's verify-full connection from its own operator pod,
       # so it gets a read-only copy of the rotated CA certificate (and nothing else).
@@ -2396,6 +2397,9 @@ jobs:
           PGSSLROOTCERT: ${{ runner.temp }}/digitalocean-managed-postgres-ca.pem
         run: |
           set -euo pipefail
+          ca_path="$RUNNER_TEMP/digitalocean-managed-postgres-ca.pem"
+          trap 'rm -f -- "$ca_path"' EXIT
+          test -s "$ca_path"
           node ./scripts/postgres-writable-preflight.mjs
           # The selected release's chart decides: only a chart whose staging scaler reads the KEDA-mounted CA
           # needs it (and only that release's checkout has this CLI mode).
