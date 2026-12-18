@@ -5,10 +5,9 @@ export function validateShippedMessageTemplate(template: string): void {
   const normalized = template.trim();
   if (normalized.length < 1 || normalized.length > shippedMessageMaxLength) invalid();
   if (normalized.includes("<") || normalized.includes(">")) invalid();
-  const placeholders = normalized.match(/\{[^}]+\}/g) ?? [];
-  if (placeholders.length !== 1 || placeholders[0] !== "{trackingLink}") invalid();
-  if (normalized.replace("{trackingLink}", "").includes("{") || normalized.replace("{trackingLink}", "").includes("}"))
-    invalid();
+  // Exactly one {trackingLink} and no other braces, checked by counting so no input can make it slow.
+  const rest = normalized.replace("{trackingLink}", "");
+  if (rest === normalized || rest.includes("{") || rest.includes("}")) invalid();
 }
 
 function invalid(): never {

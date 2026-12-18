@@ -42,6 +42,10 @@ describe("shipped-message rendering", () => {
     expect(() => validateShippedMessageTemplate(" ")).toThrow();
     expect(() => validateShippedMessageTemplate("{trackingLink}".repeat(513))).toThrow();
     expect(() => validateShippedMessageTemplate("{trackingLink}")).not.toThrow();
+    expect(() => validateShippedMessageTemplate("Track {trackingLink} {")).toThrow();
+    expect(() => validateShippedMessageTemplate("Track {trackingLink}}")).toThrow();
+    expect(() => validateShippedMessageTemplate("Track {trackingLin}")).toThrow();
+    expect(() => validateShippedMessageTemplate("{{".repeat(199))).toThrow();
   });
 
   it("fails closed for invalid stored templates and rendered overflow", async () => {
