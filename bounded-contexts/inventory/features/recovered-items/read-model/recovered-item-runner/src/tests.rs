@@ -192,7 +192,9 @@ fn a_creation_awaits_identification_on_a_null_reference_or_a_discrepancy() {
         match &reference {
             Some(r) => data["observedItemReference"] = r.clone(),
             None => {
-                data.as_object_mut().unwrap().remove("observedItemReference");
+                data.as_object_mut()
+                    .unwrap()
+                    .remove("observedItemReference");
             }
         }
         data["hasDiscrepancy"] = discrepancy.clone();

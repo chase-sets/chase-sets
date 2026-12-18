@@ -209,7 +209,14 @@ pub fn plan(row: &Fact) -> Result<Option<Plan>, Refusal> {
                 member("custodyLocationId")?,
                 member("custodyIdentifier")?,
                 json(data.get("evidenceReferences")),
-                Some(if awaiting { "awaiting-identification" } else { "quarantined" }.into()),
+                Some(
+                    if awaiting {
+                        "awaiting-identification"
+                    } else {
+                        "quarantined"
+                    }
+                    .into(),
+                ),
                 member("receivedAt")?,
                 at(),
                 version(),
@@ -244,7 +251,12 @@ pub fn plan(row: &Fact) -> Result<Option<Plan>, Refusal> {
         }
         AUTHORITY_V1 => {
             let item = from_stream();
-            let values = vec![item.clone(), Some(js::stringify(&row.payload)), at(), version()];
+            let values = vec![
+                item.clone(),
+                Some(js::stringify(&row.payload)),
+                at(),
+                version(),
+            ];
             (AUTHORITY, values, item)
         }
         DECIDED_V1 => {
@@ -266,7 +278,12 @@ pub fn plan(row: &Fact) -> Result<Option<Plan>, Refusal> {
                 _ => "disposed",
             };
             let item = member("recoveredItemId")?;
-            let values = vec![item.clone(), Some(status.into()), member("occurredAt")?, version()];
+            let values = vec![
+                item.clone(),
+                Some(status.into()),
+                member("occurredAt")?,
+                version(),
+            ];
             (DISPOSITION_STATUS, values, item)
         }
         VALUE_V1 => {
@@ -287,12 +304,22 @@ pub fn plan(row: &Fact) -> Result<Option<Plan>, Refusal> {
         }
         CORRECTED_V1 => {
             let item = from_stream();
-            let values = vec![item.clone(), member("correctedReturnShipmentId")?, at(), version()];
+            let values = vec![
+                item.clone(),
+                member("correctedReturnShipmentId")?,
+                at(),
+                version(),
+            ];
             (CORRECT, values, item)
         }
         MERGED_V1 => {
             let item = from_stream();
-            let values = vec![item.clone(), member("canonicalRecoveredItemId")?, at(), version()];
+            let values = vec![
+                item.clone(),
+                member("canonicalRecoveredItemId")?,
+                at(),
+                version(),
+            ];
             (MERGE, values, item)
         }
         _ => return Ok(None),
