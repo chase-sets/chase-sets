@@ -945,7 +945,9 @@ pub fn ChannelPublicationPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Publicat
                     </div>
                 }
                 Some(detail) => {
-                    <ShippedMessageForm t={t} screen={screen} detail={detail} />
+                    if detail.connection.provider_key == "tcgplayer" {
+                        <ShippedMessageForm t={t} screen={screen} detail={detail} />
+                    }
                     <PublicationSettingsForm t={t} screen={screen} detail={detail} />
                     <BlockedListings t={t} detail={detail} />
                     <MappingReview t={t} p={p} screen={screen} detail={detail} />
