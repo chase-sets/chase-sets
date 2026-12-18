@@ -1604,6 +1604,59 @@ describe("managed Postgres Rust client recognition", () => {
       expectUnrecognizedRust(bad, itemWriterDir + "/" + path);
   });
 
+  const recoveredItemWriterDir = "bounded-contexts/inventory/features/recovered-items/read-model/recovered-item-runner";
+  function recoveredItemWriterFiles() {
+    const files = writerFiles();
+    for (const target of [
+      "Cargo.toml",
+      "examples/recovered_item_runner_parity.rs",
+      "src/lib.rs",
+      "src/postgres.rs",
+      "src/tests.rs",
+    ]) {
+      const path = posix.join(recoveredItemWriterDir, target);
+      files[path] = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
+    }
+    return files;
+  }
+  it("binds the complete recovered item writer but not a sibling consumer of its session", () => {
+    const files = recoveredItemWriterFiles();
+    const report = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(report)).toEqual([]);
+    expect(member(report, recoveredItemWriterDir + "/Cargo.toml")?.class).toBe("rust-bound-writer-manifest");
+    for (const path of ["src/postgres.rs", "examples/recovered_item_runner_parity.rs"])
+      expect(member(report, recoveredItemWriterDir + "/" + path)?.class).toBe("rust-validated-seam-writer");
+    const sibling = recoveredItemWriterDir + "/examples/unbound.rs";
+    const bad = scanNativeFixture({
+      ...files,
+      [sibling]: "use chase_sets_inventory_recovered_item_runner::postgres::run_once;",
+    });
+    expectUnrecognizedRust(bad, sibling);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+  });
+  it.each([
+    ["src/lib.rs", "WHERE inventory_recovered_items.last_stream_version < EXCLUDED.last_stream_version", "WHERE true"],
+    ["src/lib.rs", 'STREAM_PREFIXES: &[&str] = &["inventory."]', 'STREAM_PREFIXES: &[&str] = &["inventory"]'],
+    ["src/lib.rs", "pub const ACTOR_BIND: usize = 3;", "pub const ACTOR_BIND: usize = 2;"],
+    ["src/postgres.rs", "return Err(Error::State);", "return Ok(());"],
+    ["src/postgres.rs", "Some(Reset::TruncateOwnedTables)", "Some(Reset::GenerationCutover)"],
+    [runnerRelative + "/src/recovery.rs", "WHERE contype = 'f'", "WHERE contype = 'c'"],
+    [
+      runnerRelative + "/src/postgres/source.rs",
+      "WHERE event_id = $1 AND global_position = $2::bigint",
+      "WHERE event_id = $1",
+    ],
+  ])("refuses the unchanged recovered item writer manifest after changing %s: %s", (target, before, after) => {
+    const files = recoveredItemWriterFiles();
+    const path = posix.join(recoveredItemWriterDir, target);
+    expect(files[path]).toContain(before);
+    files[path] = files[path].replace(before, after);
+    const bad = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+    for (const path of ["Cargo.toml", "src/postgres.rs", "examples/recovered_item_runner_parity.rs"])
+      expectUnrecognizedRust(bad, recoveredItemWriterDir + "/" + path);
+  });
+
   const holdCollisionWriterDir = "bounded-contexts/inventory/features/hold-collisions/read-model/hold-collision-runner";
   function holdCollisionWriterFiles() {
     const files = writerFiles();
