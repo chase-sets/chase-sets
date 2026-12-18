@@ -601,15 +601,15 @@ describe("Staging PostgreSQL capacity", () => {
     engine: "pg",
     region: "nyc3",
     node_count: 1,
-    size: "db-s-2vcpu-4gb",
-    storage_size_mib: "61440",
+    size: "db-s-4vcpu-8gb",
+    storage_size_mib: "143360",
     tags: ["staging"],
   };
-  const after = { ...before, size: "db-s-4vcpu-8gb", storage_size_mib: "143360" };
+  const after = { ...before, size: "db-s-6vcpu-16gb", storage_size_mib: "296960" };
   const resize = postgresChange({ actions: ["update"], before, after });
   const storageRepair = postgresChange({
     actions: ["update"],
-    before: { ...before, size: "db-s-4vcpu-8gb" },
+    before: { ...after, storage_size_mib: "143360" },
     after,
   });
   const filter = plan.match(/if ! jq -e '([^']+)' artifacts\/terraform-plans\/staging-tfplan.json/)?.[1];
@@ -649,14 +649,14 @@ describe("Staging PostgreSQL capacity", () => {
       savedPlan(
         postgresChange({
           actions: ["update"],
-          before: { ...before, size: "db-s-4vcpu-8gb" },
+          before: { ...before, size: "db-s-6vcpu-16gb" },
           after: { ...after, storage_size_mib: 61440 },
         }),
       ),
       savedPlan(
         postgresChange({
           actions: ["update"],
-          before: { ...before, size: "db-s-4vcpu-8gb", storage_size_mib: 200000 },
+          before: { ...before, size: "db-s-6vcpu-16gb", storage_size_mib: 300000 },
           after,
         }),
       ),
@@ -708,7 +708,7 @@ describe("Staging PostgreSQL capacity", () => {
                 ...after,
                 num_nodes: 1,
                 status: "online",
-                storage_size_mib: scenario === "stale" ? 61440 : 143360,
+                storage_size_mib: scenario === "stale" ? 143360 : 296960,
               };
         const result = spawnSync(bash, ["-c", stubs + apply], {
           cwd: dir,
@@ -749,7 +749,7 @@ describe("Staging PostgreSQL capacity", () => {
     expect(apply).toContain('doctl databases get "$cluster_id" --output json');
     expect(accepts(planRead, savedPlan(resize))).toBe(true);
     expect(accepts(planRead, savedPlan(postgresChange({ before: { ...before, id: "other" } })))).toBe(false);
-    const live = { ...after, num_nodes: 1, status: "online", storage_size_mib: 143360 };
+    const live = { ...after, num_nodes: 1, status: "online", storage_size_mib: 296960 };
     const classify = (data) => {
       const result = spawnSync("jq", ["-r", "--arg", "id", before.id, providerRead], {
         encoding: "utf8",
@@ -771,7 +771,7 @@ describe("Staging PostgreSQL capacity", () => {
         { version: "16" },
         { status: "resizing" },
         { storage_size_mib: 61440 },
-        { storage_size_mib: "143360" },
+        { storage_size_mib: "296960" },
       ].map((delta) => [{ ...live, ...delta }]),
     ]) {
       expect(classify(data)).not.toBe("ok");

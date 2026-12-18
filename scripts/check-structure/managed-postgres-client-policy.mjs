@@ -495,6 +495,31 @@ const storageLocationWriter = {
     "src/tests.rs": "4d6089f63f3a1152382302b554779b7f6103d38b5952868e5fda7823fa875a62",
   },
 };
+// The turnaround publication runner holds Inventory's Marketplace listing inserts and truncating reset and reads the shared Fact.
+const turnaroundPublicationWriter = {
+  dir: "bounded-contexts/inventory/features/turnaround/read-model/turnaround-publication-runner",
+  manifest: "deee7e3f27a7e787515f7102fd5f023a8d99141c8d97915a178725a6f02e83ef",
+  statements: {},
+  consumers: {
+    "examples/turnaround_publication_runner_parity.rs":
+      "40e5b148dd55df4d7d6031a4af4b164d2c9a7151753a76e74832411a90937c36",
+    "src/lib.rs": "311a8a3be10410f85f91510c49545baafd58307a07fe9b44e3a1db6956190b3a",
+    "src/postgres.rs": "dee6ba42bf9055bffb76c47f4ac58c15b1f13f7c3a90dfb854e0b73ae438bc45",
+    "src/tests.rs": "973ac6d49b0a4cdcc445094eb0e1ff01dee148140ce71e70fa9e4e6fa3e2b3e6",
+  },
+};
+// The reservation runner holds Inventory's statements and truncating reset and reads the shared Fact.
+const reservationWriter = {
+  dir: "bounded-contexts/inventory/features/reservations/read-model/reservation-runner",
+  manifest: "8cd32e722e2ef59b7ea2b0e3543c0ff577ac0dc746417405385ac33f2097449a",
+  statements: {},
+  consumers: {
+    "examples/reservation_runner_parity.rs": "1cfe7d6496a1695420715775dae745a0dec47fa25ab53ed45996aedc7411950c",
+    "src/lib.rs": "f2ea8aaba118ca5faf8b3e3e7b5bcaa36530240c86bc620e40bd7b2f35d68f10",
+    "src/postgres.rs": "cda84ff8966c3b74d189293bd3ff4477c547d0eb06ff2c1841781ca0295b34bf",
+    "src/tests.rs": "574895823d9e50f6a6d5aef26f560990f65894ff29dcfd108929b26605177641",
+  },
+};
 // The item-detail runner holds its statements and reads the shared Fact; it
 // reuses the search backend's localized text and the shared slug derivation.
 const itemDetailWriter = {
@@ -586,9 +611,9 @@ const marketWriter = {
   },
 };
 const rustDriver =
-  /\b(?:tokio_postgres(?:_rustls)?|chase_sets_managed_postgres|chase_sets_projection_runner|chase_sets_discovery_category_runner|chase_sets_discovery_search_runner|chase_sets_discovery_saved_list_picker_runner|chase_sets_discovery_feed_row_runner|chase_sets_platform_policy_projection_runner|chase_sets_discovery_offer_standing_runner|chase_sets_discovery_product_alert_page_runner|chase_sets_discovery_product_alert_notification_runner|chase_sets_discovery_item_detail_runner|chase_sets_discovery_listing_photo_runner|chase_sets_inventory_channel_allocation_runner|chase_sets_inventory_hold_collision_runner|chase_sets_inventory_turnaround_runner|chase_sets_inventory_storage_location_runner|chase_sets_support_affected_line_amount_runner|chase_sets_discovery_market_projection_runner|sqlx|diesel|NoTls|postgres_(?:native_tls|openssl))\b|\bpostgres\s*::\s*(?:Client|Config|NoTls|connect)\b|\bNative(?:Suggestion|ItemPage|Similar)Reader\s*::\s*open\b/u;
+  /\b(?:tokio_postgres(?:_rustls)?|chase_sets_managed_postgres|chase_sets_projection_runner|chase_sets_discovery_category_runner|chase_sets_discovery_search_runner|chase_sets_discovery_saved_list_picker_runner|chase_sets_discovery_feed_row_runner|chase_sets_platform_policy_projection_runner|chase_sets_discovery_offer_standing_runner|chase_sets_discovery_product_alert_page_runner|chase_sets_discovery_product_alert_notification_runner|chase_sets_discovery_item_detail_runner|chase_sets_discovery_listing_photo_runner|chase_sets_inventory_channel_allocation_runner|chase_sets_inventory_turnaround_publication_runner|chase_sets_inventory_reservation_runner|chase_sets_inventory_hold_collision_runner|chase_sets_inventory_turnaround_runner|chase_sets_inventory_storage_location_runner|chase_sets_support_affected_line_amount_runner|chase_sets_discovery_market_projection_runner|sqlx|diesel|NoTls|postgres_(?:native_tls|openssl))\b|\bpostgres\s*::\s*(?:Client|Config|NoTls|connect)\b|\bNative(?:Suggestion|ItemPage|Similar)Reader\s*::\s*open\b/u;
 const cargoDriver =
-  /(?<![\w-])(?:tokio-postgres|chase-sets-managed-postgres|chase-sets-projection-runner|chase-sets-discovery-category-runner|chase-sets-discovery-search-runner|chase-sets-discovery-saved-list-picker-runner|chase-sets-discovery-feed-row-runner|chase-sets-platform-policy-projection-runner|chase-sets-discovery-offer-standing-runner|chase-sets-discovery-product-alert-page-runner|chase-sets-discovery-product-alert-notification-runner|chase-sets-discovery-item-detail-runner|chase-sets-discovery-listing-photo-runner|chase-sets-inventory-channel-allocation-runner|chase-sets-inventory-hold-collision-runner|chase-sets-inventory-turnaround-runner|chase-sets-inventory-storage-location-runner|chase-sets-support-affected-line-amount-runner|chase-sets-discovery-market-projection-runner|chase-sets-discovery-suggestions|postgres|sqlx|diesel)(?![\w-])/u;
+  /(?<![\w-])(?:tokio-postgres|chase-sets-managed-postgres|chase-sets-projection-runner|chase-sets-discovery-category-runner|chase-sets-discovery-search-runner|chase-sets-discovery-saved-list-picker-runner|chase-sets-discovery-feed-row-runner|chase-sets-platform-policy-projection-runner|chase-sets-discovery-offer-standing-runner|chase-sets-discovery-product-alert-page-runner|chase-sets-discovery-product-alert-notification-runner|chase-sets-discovery-item-detail-runner|chase-sets-discovery-listing-photo-runner|chase-sets-inventory-channel-allocation-runner|chase-sets-inventory-turnaround-publication-runner|chase-sets-inventory-reservation-runner|chase-sets-inventory-hold-collision-runner|chase-sets-inventory-turnaround-runner|chase-sets-inventory-storage-location-runner|chase-sets-support-affected-line-amount-runner|chase-sets-discovery-market-projection-runner|chase-sets-discovery-suggestions|postgres|sqlx|diesel)(?![\w-])/u;
 
 function rustDigest(file) {
   return file?.readable && createHash("sha256").update(file.text.replaceAll("\r\n", "\n")).digest("hex");
@@ -684,6 +709,15 @@ function markRustBindings(files) {
       ])
     )
       writers.push(storageLocationWriter);
+    if (
+      boundWriter(turnaroundPublicationWriter, [
+        /^chase-sets-projection-runner = \{ path = "([^"]+)"/mu,
+        projectionRunner.dir,
+      ])
+    )
+      writers.push(turnaroundPublicationWriter);
+    if (boundWriter(reservationWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir]))
+      writers.push(reservationWriter);
     if (boundWriter(itemDetailWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir]))
       writers.push(itemDetailWriter);
     if (

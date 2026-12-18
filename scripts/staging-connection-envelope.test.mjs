@@ -62,8 +62,8 @@ describe("staging aggregate direct backend envelope", () => {
       // its Job can start beside that worker's relays and admitted host pass.
       drains: { advisory: 10, bootstrap: 10 },
       productionDrains: { bootstrap: 10 },
-      trigger: 155,
-      limit: 194,
+      trigger: 315,
+      limit: 394,
       workerMaxConcurrentStarts: 4,
       productionWorkerMaxConcurrentStarts: 2,
       allowance: null,
@@ -71,8 +71,8 @@ describe("staging aggregate direct backend envelope", () => {
       // One admitted holder: a host pass's three sessions, or one starting worker's.
       nonLockPhases: { steady: 58, rolling: 73, representative: 84, advisory: 80, bootstrap: 80 },
       phases: { steady: 62, rolling: 81, representative: 88, advisory: 84, bootstrap: 84 },
-      headroom: { steady: 132, rolling: 113, representative: 106, advisory: 110, bootstrap: 110 },
-      rollingTriggerHeadroom: 74,
+      headroom: { steady: 332, rolling: 313, representative: 306, advisory: 310, bootstrap: 310 },
+      rollingTriggerHeadroom: 234,
       productionLocks: { poolMax: 2, apiReplicas: 1, steady: 2, rolling: 4 },
       // Production's single admitted holder replaces its two starting workers' sessions.
       nonLockProductionPhases: { steady: 47, rolling: 58, bootstrap: 69 },
