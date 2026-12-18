@@ -319,7 +319,9 @@ export function createRepricingDryRunServices(
                   )
                     ? round.sellerMarketCurves?.has(evaluation.listingId)
                       ? "seller-tcgplayer"
-                      : "chase-sets-baseline"
+                      : round.demandCurve
+                        ? "chase-sets-baseline"
+                        : undefined
                     : undefined,
                 ),
               );
