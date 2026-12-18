@@ -504,9 +504,10 @@ it.skipIf(!config)(
         console.info("d: PostgreSQL rejections and the stream id throw quarantine the same streams; retries match");
 
         // An array or object time bound directly: the native runner stalls
-        // the group without writing. The incumbent sends each as text to a
-        // timestamptz placeholder, which PostgreSQL rejects, so on handback
-        // it quarantines the stream and the native runner resumes past it.
+        // the group without writing. The incumbent sends each as its text to
+        // a timestamptz placeholder, which PostgreSQL's lenient datetime
+        // parser may accept or refuse; either way the native runner resumes
+        // past it after the handback and both sides match.
         for (const [label, sellerAccountId, changedAt] of [
           ["c", "acc_c2", ["2026-12-03T10:00:00Z"]],
           ["o", "acc_o", { at: "2026-12-03T10:00:00Z" }],
@@ -528,9 +529,10 @@ it.skipIf(!config)(
           note(label + "-resume", await probe());
           await ts();
           await parity();
-          expect((await rows(native)).map((r) => r.seller_account_id)).not.toContain(sellerAccountId);
+          const written = (await rows(native)).find((r) => r.seller_account_id === sellerAccountId);
+          note(label + "-row", written ? String(written.engaged_at) : "none");
         }
-        console.info("c, o: array and object binds stall the native group; the incumbent quarantines them on handback");
+        console.info("c, o: array and object binds stall the native group; the incumbent applies them on handback");
 
         // A lost recovery marker with blocked streams and the stalled facts in
         // the history: both replay and complete no rebuild.

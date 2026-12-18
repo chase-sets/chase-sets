@@ -31,8 +31,10 @@ the version guard makes converge, and clears no table.
 - A payload that is not an object, or an array or object `changedAt` bound
   directly as text, stalls the group without writing rather than being
   applied. The incumbent's page read refuses the first itself. The second it
-  sends to a `timestamptz` placeholder, which PostgreSQL would normally
-  reject, but this port does not build it, so the group needs a handback.
+  sends as text to a `timestamptz` placeholder, where PostgreSQL's lenient
+  datetime parser can accept an array literal or `JSON.stringify` text that
+  holds a time. This port does not build that text, so the group needs a
+  handback to pass it.
 
 ## Evidence and cutover
 
@@ -40,7 +42,7 @@ the version guard makes converge, and clears no table.
 against the incumbent on separate schemas of one disposable database over the
 same stored facts. It compares the rows, the checkpoint, the ledger and
 quarantine through engagement and release in either order, a numeric
-`changedAt`, a stream outside the halt prefix, handback in both directions,
+`changedAt` (refused as a timestamp), a stream outside the halt prefix, handback in both directions,
 replay-only recovery and operator rebuild over kept rows, PostgreSQL
 rejections and retries, and the stalls. Before wiring, census the stored halt
 facts for the stalling shapes above: one such fact stalls the group until a
