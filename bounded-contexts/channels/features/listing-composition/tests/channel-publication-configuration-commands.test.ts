@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   decideChannelMappingReview,
+  decideReplaceChannelShippedMessageSettings,
   decideRecordChannelMappingCandidates,
   evolveChannelPublicationConfiguration,
   initialChannelPublicationConfigurationState,
@@ -8,6 +9,7 @@ import {
   type ChannelMappingCandidate,
 } from "../domain/configuration";
 import type { ChannelMappingReviewStatus } from "../domain/contracts";
+import { defaultShippedMessageTemplate } from "../domain/shipped-message";
 
 const candidate: ChannelMappingCandidate = {
   dimension: "category",
@@ -96,5 +98,21 @@ describe("channel-publication-configuration-commands", () => {
         targetKey: null,
       }),
     ).toEqual({ kind: "refused", code: "target-required" });
+  });
+
+  it("appends shipped-message settings once and then reports unchanged", () => {
+    const settings = { enabled: true, template: defaultShippedMessageTemplate };
+    const first = decideReplaceChannelShippedMessageSettings(
+      initialChannelPublicationConfigurationState,
+      "connection-synthetic",
+      settings,
+    );
+    expect(first.kind).toBe("append");
+    if (first.kind !== "append") throw new Error("Expected shipped-message event.");
+    const state = evolveChannelPublicationConfiguration(initialChannelPublicationConfigurationState, first.event);
+    expect(state.shippedMessage).toEqual(settings);
+    expect(decideReplaceChannelShippedMessageSettings(state, "connection-synthetic", settings)).toEqual({
+      kind: "unchanged",
+    });
   });
 });

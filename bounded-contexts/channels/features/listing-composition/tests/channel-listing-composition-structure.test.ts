@@ -44,7 +44,7 @@ describe("channel-subscription-order-fence", () => {
     );
     expect(
       subscriptions.map((entry) => ("eventTypes" in entry && entry.eventTypes ? entry.eventTypes.length : 0)),
-    ).toEqual([10, 6, 9, 16, 0, 2]);
+    ).toEqual([10, 6, 9, 17, 0, 2]);
     expect(reactions.map((entry) => entry.eventTypes.length)).toEqual([9, 6, 9, 14]);
     expect(subscriptions.map((entry) => entry.subscriptionVersion)).toEqual([
       1,
@@ -79,10 +79,16 @@ describe("channel-subscription-order-fence", () => {
       "channels.channel-listing.publication-blocked",
       "channels.channel-listing.publication-recorded",
     ];
+    // The buyer shipped-message preference never changes what a listing should look like.
+    const nonCompositionConfigurationEvents = ["channels.channel-publication-configuration.shipped-message-replaced"];
     const channelOwnedEventTypes = subscriptions[3]?.eventTypes;
     expect(channelOwnedEventTypes).toBeDefined();
+    expect(channelOwnedEventTypes).toEqual(expect.arrayContaining(nonCompositionConfigurationEvents));
     expect(reactions[3]!.eventTypes).toEqual([
-      ...(channelOwnedEventTypes ?? []).filter((eventType) => !channelListingOutcomeEvents.includes(eventType)),
+      ...(channelOwnedEventTypes ?? []).filter(
+        (eventType) =>
+          !channelListingOutcomeEvents.includes(eventType) && !nonCompositionConfigurationEvents.includes(eventType),
+      ),
       "channels.ebay-listing-check.finished",
       "channels.ebay-listing-scan.completed",
     ]);
@@ -92,7 +98,7 @@ describe("channel-subscription-order-fence", () => {
     expect(
       new Set(subscriptions.flatMap((entry) => ("eventTypes" in entry && entry.eventTypes ? entry.eventTypes : [])))
         .size,
-    ).toBe(43);
+    ).toBe(44);
   });
 });
 
