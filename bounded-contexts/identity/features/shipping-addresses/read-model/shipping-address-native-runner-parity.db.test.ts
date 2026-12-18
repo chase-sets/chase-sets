@@ -465,16 +465,15 @@ it.skipIf(!config)(
         // fact outside the prefix and another type.
         await added("acc_1", "addr_a", { isDefault: true });
         await added("acc_1", "addr_b", { isDefault: true });
-        await added("acc_1", "addr_c", {
-          address: {
-            ...fullAddress("addr_c"),
-            company: "Co",
-            line2: "Apt 2",
-            phone: 5125550100,
-            verification: { status: "verified", score: 1e21, at: ["2026"] },
-          },
-        });
-        await updated("acc_1", "addr_c", { isDefault: "yes" });
+        const richAddress = {
+          ...fullAddress("addr_c"),
+          company: "Co",
+          line2: "Apt 2",
+          phone: 5125550100,
+          verification: { status: "verified", score: 1e21, at: ["2026"] },
+        };
+        await added("acc_1", "addr_c", { address: richAddress });
+        await updated("acc_1", "addr_c", { isDefault: "yes", address: richAddress });
         await defaultSet("acc_1", "addr_a");
         await archived("acc_1", "addr_a", "addr_b");
         await archived("acc_1", "addr_c", null);
