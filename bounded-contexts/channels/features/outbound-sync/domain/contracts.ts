@@ -488,7 +488,7 @@ export type OutboundSyncRuntimeDependencies = Readonly<{
       providerIdentity: ChannelProviderIdentity;
     }>,
     db: PgQueryable,
-  ) => Promise<Readonly<{ held: boolean; sources: readonly ("health" | "operator-kill")[] }>>;
+  ) => Promise<Readonly<{ held: boolean; sources: readonly ("health" | "operator-kill" | "cutover")[] }>>;
 }>;
 
 export type OrderPullProducerDependencies = Readonly<{

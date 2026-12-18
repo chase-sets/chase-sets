@@ -158,7 +158,7 @@ export async function stageLedger(db: PgQueryable, account: string, attempt: str
   return receipt;
 }
 
-async function holdings(db: PgQueryable, account: string, portalSkus: string[] | null) {
+export async function holdings(db: PgQueryable, account: string, portalSkus: string[] | null) {
   // An ambiguous seller SKU cannot establish identity. Preserve distinct items
   // (even at the same location) so ambiguity never silently picks the last one.
   const { rows } = await db.query<Holding & { target: string }>(
@@ -215,8 +215,9 @@ export async function ledgerSummary(
   id: string | null,
   offset: number,
   groupOffset = 0,
+  options: Readonly<{ readOnly?: boolean }> = {},
 ) {
-  await db.query("SET TRANSACTION READ ONLY");
+  if (options.readOnly !== false) await db.query("SET TRANSACTION READ ONLY");
   const [run] = (
     await db.query<Run>(
       `SELECT * FROM inventory_switch_runs
@@ -240,9 +241,19 @@ export async function ledgerSummary(
     expected: run.expected,
     staged: run.staged,
   };
+  const cutoverRow = (
+    await db.query<{ status: "awaiting-shadow" | "active"; drift: unknown }>(
+      `SELECT status,drift FROM inventory_switch_cutover_baselines WHERE account_id=$1`,
+      [account],
+    )
+  ).rows[0];
+  const cutover = cutoverRow
+    ? { status: cutoverRow.status, drift: Array.isArray(cutoverRow.drift) ? cutoverRow.drift : null }
+    : null;
   if (run.parts !== run.received || run.staged !== run.expected)
     return {
       ...progress,
+      cutover,
       status: "partial",
       nextPart: run.received + 1,
       activation: { allowed: false, blockers: ["incomplete"] },
@@ -311,6 +322,7 @@ export async function ledgerSummary(
           : "matched",
     activation: { allowed: false, blockers },
     history,
+    cutover,
     excludedUnits: portal ? null : Number(excluded?.units ?? 0),
     comparison,
   };

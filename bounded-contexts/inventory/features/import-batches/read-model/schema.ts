@@ -4,6 +4,7 @@ import type { BcSchemaMigration } from "@chase-sets/bounded-context-module";
 import { contractInventoryImportSources } from "../api/source-migration";
 import { inventoryDraftListingOutboxSchemaSql } from "../api/draft-listing-delivery";
 import { connectorShadowIndex, connectorShadowIndexMigration, connectorShadowTable } from "./connector-shadows";
+import { cutoverBaselineIndex, cutoverBaselineIndexMigration, cutoverBaselineTable } from "./cutover-schema";
 
 export const inventoryImportSnapshotSchemaSql = `
 ALTER TABLE inventory_import_batch_job_inputs
@@ -62,6 +63,8 @@ CREATE TABLE IF NOT EXISTS inventory_switch_members (
 
 export const inventoryImportBatchSchemaSql = `
 ${switchSchema}
+${cutoverBaselineTable}
+${cutoverBaselineIndex}
 CREATE TABLE IF NOT EXISTS inventory_import_batches (
   batch_id text PRIMARY KEY,
   account_id text NOT NULL,
@@ -219,6 +222,11 @@ ${connectorShadowIndex};
 `;
 
 export const inventoryImportBatchSchemaMigrations: readonly BcSchemaMigration[] = [
+  {
+    migrationId: "20261217_inventory_switch_cutover_baseline",
+    description: "Record one seller cutover baseline and its post-stop Live shadow fence.",
+    statements: [cutoverBaselineTable, cutoverBaselineIndexMigration],
+  },
   {
     migrationId: "20261217_inventory_import_row_held_reason",
     description: "Record why an import row waits on the seller's TCGplayer listing review, as a closed code.",
