@@ -67,10 +67,18 @@ function runStep(jobId, checkout) {
   env[pathKey] = [checkout.bin, process.platform === "win32" ? path.dirname(bashLauncher) : "", env[pathKey]]
     .filter(Boolean)
     .join(path.delimiter);
+  if (jobId === "deploy-staging") {
+    writeFileSync(path.join(checkout.root, "digitalocean-managed-postgres-ca.pem"), "synthetic-ca");
+  }
   const result = spawnSync(bashLauncher, ["-c", step.run], {
     cwd: checkout.root,
     encoding: "utf8",
-    env: { ...env, MANAGED_POSTGRES_CA_SHA256: "a".repeat(64), CHASE_SETS_KUBERNETES_NAMESPACE: "chase-sets-platform" },
+    env: {
+      ...env,
+      RUNNER_TEMP: checkout.root,
+      MANAGED_POSTGRES_CA_SHA256: "a".repeat(64),
+      CHASE_SETS_KUBERNETES_NAMESPACE: "chase-sets-platform",
+    },
   });
   let calls = [];
   try {
