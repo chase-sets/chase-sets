@@ -542,6 +542,7 @@ it.skipIf(!config)(
         // (its JSON.stringify text) bound directly: the incumbent writes each as
         // text; the native runner stalls the group without writing, and the
         // incumbent applies each on handback.
+        const stalls: number[] = [];
         for (const [label, id, extra, stored] of [
           ["c", "pay_c2", { currencyCode: ["USD"] }, { currency_code: '{"USD"}' }],
           ["o", "pay_o", { amount: { value: "1" } }, { amount: '{"value":"1"}' }],
@@ -549,6 +550,7 @@ it.skipIf(!config)(
           const ledgerBefore = await ledger(native);
           const blockedBefore = (await quarantineDetail(native)).blocked;
           const at = await created(id, extra as JsonObject);
+          stalls.push(at);
           note(label + "-native", await probe());
           expect((await checkpoint(native)).pos).toBe(String(at - 1));
           const stalled = await ledger(native);
@@ -608,8 +610,21 @@ it.skipIf(!config)(
         expect(await summaries(native)).toEqual(
           (await summaries(inc)).filter((r) => !["pay_c2", "pay_o"].includes(String(r.payment_id))),
         );
-        // Each side took one operator retry above, so retry counts match too.
-        expect(await quarantineDetail(native)).toEqual(await quarantineDetail(inc));
+        // Before the native stall the quarantines match, retry counts included
+        // (each side took one operator retry above). The refund after it is
+        // blocked again by the incumbent's replay, while the native replay has
+        // not reached it, so its reset left it resolved.
+        const stall = Math.min(...stalls);
+        const before = (q: Awaited<ReturnType<typeof quarantineDetail>>) => ({
+          blocked: q.blocked.filter((b) => Number(b.first_blocked_global_position) < stall),
+          poison: q.poison.filter((p) => Number(p.global_position) < stall),
+        });
+        const nativeQuarantine = await quarantineDetail(native);
+        const incumbentQuarantine = await quarantineDetail(inc);
+        expect(before(nativeQuarantine)).toEqual(before(incumbentQuarantine));
+        const refund = (q: typeof nativeQuarantine) =>
+          q.blocked.filter((b) => b.stream_id === stream("pay_e")).map((b) => b.state);
+        expect([refund(nativeQuarantine), refund(incumbentQuarantine)]).toEqual([["resolved"], ["blocked"]]);
         console.info("e: truncate and replay with blocked streams stalls the rebuild on both");
       });
       console.info("receipts", JSON.stringify(receipts));
