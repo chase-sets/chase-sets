@@ -1299,6 +1299,16 @@ describe("DB duration collection", () => {
     expect(result.reasons).toContain(`DB execution timestamps contradict job: ${data.jobs[0].id}`);
   });
 
+  it("skips an incomplete merge-group run while its DB matrix is still materializing", async () => {
+    const data = source();
+    data.runs[0].status = "in_progress";
+    data.jobs = [];
+    const result = await collectDbDurationJobs({ ...options, fetchImpl: github(data) });
+    expect(result.status).toBe("complete");
+    expect(result.jobs).toEqual([]);
+    expect(result.excluded).toEqual([{ runId: data.runs[0].id, reason: "run-incomplete-db-job-inventory" }]);
+  });
+
   it("ignores removed workspaces but never uses summary eligibleCount as census", () => {
     const data = source();
     const result = classifyDbJob({
