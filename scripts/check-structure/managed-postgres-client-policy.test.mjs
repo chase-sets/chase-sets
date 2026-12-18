@@ -1120,6 +1120,56 @@ describe("managed Postgres Rust client recognition", () => {
       expectUnrecognizedRust(bad, photoWriterDir + "/" + path);
   });
 
+  const storageLocationWriterDir =
+    "bounded-contexts/inventory/features/storage-locations/read-model/storage-location-runner";
+  function storageLocationWriterFiles() {
+    const files = writerFiles();
+    for (const target of [
+      "Cargo.toml",
+      "examples/storage_location_runner_parity.rs",
+      "src/lib.rs",
+      "src/postgres.rs",
+      "src/tests.rs",
+    ]) {
+      const path = posix.join(storageLocationWriterDir, target);
+      files[path] = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
+    }
+    return files;
+  }
+  it("binds the complete storage location writer but not a sibling consumer of its session", () => {
+    const files = storageLocationWriterFiles();
+    const report = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(report)).toEqual([]);
+    expect(member(report, storageLocationWriterDir + "/Cargo.toml")?.class).toBe("rust-bound-writer-manifest");
+    for (const path of ["src/postgres.rs", "examples/storage_location_runner_parity.rs"])
+      expect(member(report, storageLocationWriterDir + "/" + path)?.class).toBe("rust-validated-seam-writer");
+    const sibling = storageLocationWriterDir + "/examples/unbound.rs";
+    const bad = scanNativeFixture({
+      ...files,
+      [sibling]: "use chase_sets_inventory_storage_location_runner::postgres::run_once;",
+    });
+    expectUnrecognizedRust(bad, sibling);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+  });
+  it.each([
+    ["src/lib.rs", "WHERE storage_location_id = $1", "WHERE true OR storage_location_id = $1"],
+    [
+      "src/lib.rs",
+      'pub const RESET_DELETE: &str = "DELETE FROM inventory_storage_locations";',
+      'pub const RESET_DELETE: &str = "TRUNCATE inventory_storage_locations CASCADE";',
+    ],
+    ["src/postgres.rs", "if !handler.query(&children, &[]).await?.is_empty() {", "if false {"],
+  ])("refuses the unchanged storage location writer manifest after changing %s: %s", (target, before, after) => {
+    const files = storageLocationWriterFiles();
+    const path = posix.join(storageLocationWriterDir, target);
+    expect(files[path]).toContain(before);
+    files[path] = files[path].replace(before, after);
+    const bad = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+    for (const path of ["Cargo.toml", "src/postgres.rs", "examples/storage_location_runner_parity.rs"])
+      expectUnrecognizedRust(bad, storageLocationWriterDir + "/" + path);
+  });
+
   const affectedLineWriterDir =
     "bounded-contexts/platform-operations/features/support-requests/integrations/source/affected-line-amount-runner";
   function affectedLineWriterFiles() {
