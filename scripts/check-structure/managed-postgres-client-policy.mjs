@@ -400,6 +400,21 @@ const checkoutSupplyWriter = {
     "src/tests.rs": "4585a41158c9479df9d92e4226ab49729219f63594d72acd311469b601eb30be",
   },
 };
+// The Checkout seller accounts runner holds Checkout's seller account, ship-from
+// address and seller review writes and the as-seller counter refresh, and reads the shared Fact.
+const checkoutSellerAccountsWriter = {
+  dir: "bounded-contexts/checkout/features/cart/integrations/identity/seller-accounts-runner",
+  manifest: "d8e6a5198386b6817583599490a544d3225974236e15c6808de734622af33c47",
+  statements: {},
+  consumers: {
+    "examples/seller_accounts_runner_parity.rs": "66960798928ff7ea7de272fe1c5322d3b2d81f064b95301ab3566170d08f22a5",
+    "src/lib.rs": "18ba0a9c186c74972b9f0534c070a644c2771152102266ca25ceb06ab4d3b975",
+    "src/postgres.rs": "42805965b7052583d03f433cfa8f8c7fac8c2542153a17207a1742688caca5ef",
+    "src/scoring.rs": "73e784992628d3a3bd356282195472605f354363100a9d4578e4b940b8a644aa",
+    "src/slug.rs": "b80c199529599fc03367fdd4f200ffaa89353ecc3d7caa05085154e2b2d91a22",
+    "src/tests.rs": "902c97a92c80b6156f6a45ed1951cce489984c50ae03c5a0812ad1bc77b5a074",
+  },
+};
 const pickerWriter = {
   dir: "bounded-contexts/discovery/features/saved-list-addition/read-model/saved-list-picker-runner",
   manifest: "f044819cb07f1b937971e12936aa664b3277265ba72d2244a3453b97cbe346bd",
@@ -736,6 +751,7 @@ const marketWriter = {
 const postgresCrates = [
   "chase-sets-checkout-catalog-item-runner",
   "chase-sets-checkout-inventory-supply-runner",
+  "chase-sets-checkout-seller-accounts-runner",
   "chase-sets-discovery-category-runner",
   "chase-sets-discovery-feed-row-runner",
   "chase-sets-discovery-item-detail-runner",
@@ -835,6 +851,13 @@ function markRustBindings(files) {
       boundWriter(checkoutSupplyWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir])
     )
       writers.push(checkoutSupplyWriter);
+    if (
+      boundWriter(checkoutSellerAccountsWriter, [
+        /^chase-sets-projection-runner = \{ path = "([^"]+)"/mu,
+        projectionRunner.dir,
+      ])
+    )
+      writers.push(checkoutSellerAccountsWriter);
     if (
       boundWriter(
         checkoutCatalogWriter,

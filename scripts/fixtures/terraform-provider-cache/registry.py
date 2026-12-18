@@ -18,6 +18,9 @@ import socket
 import subprocess
 import sys
 import threading
+import time
+from email.utils import parsedate_to_datetime
+from urllib.error import HTTPError
 import urllib.request
 import zipfile
 
@@ -50,9 +53,35 @@ def package_h1(data):
     return "h1:" + base64.b64encode(hashlib.sha256(lines.encode()).digest()).decode()
 
 
+FETCH_RETRIES = 3
+MAX_RETRY_DELAY_SECONDS = 30
+
+
+def retry_delay(error, attempt):
+    retry_after = error.headers.get("Retry-After")
+    if retry_after:
+        try:
+            return min(MAX_RETRY_DELAY_SECONDS, max(0, int(retry_after)))
+        except ValueError:
+            try:
+                retry_at = parsedate_to_datetime(retry_after).timestamp()
+                return min(MAX_RETRY_DELAY_SECONDS, max(0, retry_at - time.time()))
+            except (TypeError, ValueError, OverflowError):
+                pass
+    return min(MAX_RETRY_DELAY_SECONDS, 2 ** (attempt - 1))
+
+
 def fetch(url):
-    with urllib.request.urlopen(url, timeout=60) as response:
-        return response.read()
+    for attempt in range(1, FETCH_RETRIES + 2):
+        try:
+            with urllib.request.urlopen(url, timeout=60) as response:
+                return response.read()
+        except HTTPError as error:
+            if error.code != 429 or attempt > FETCH_RETRIES:
+                raise
+            delay = retry_delay(error, attempt)
+            print(f"REGISTRY_THROTTLE retry={attempt}/{FETCH_RETRIES} delay={delay:g}s", flush=True)
+            time.sleep(delay)
 
 
 def acquire(repo, material):
