@@ -823,6 +823,7 @@ describe("managed Postgres Rust client recognition", () => {
       "../feed-row-projection-backend/src/row.rs",
       "Cargo.toml",
       "examples/feed_row_projection_runner_parity.rs",
+      "examples/feed_row_decode_census.rs",
       "src/envelope.rs",
       "src/lib.rs",
       "src/postgres.rs",

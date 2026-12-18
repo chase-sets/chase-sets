@@ -120,6 +120,16 @@ const discoveryCategoryDecodeCensusDelta = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES
     purpose: "managed-postgres-boundary",
   }),
 );
+// The read-only Discovery feed-row decode census exports only the Catalog and Discovery database URLs, behind its confirmation job.
+const discoveryFeedRowDecodeCensusDelta = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"].map(
+  (secretName) => ({
+    file: ".github/workflows/discovery-feed-row-decode-census.yml",
+    jobId: "census",
+    stepAnchor: "uses:./.github/actions/export-managed-postgres-authority",
+    secretName,
+    purpose: "managed-postgres-boundary",
+  }),
+);
 // The read-only Discovery item-detail decode census exports only the Catalog and Discovery database URLs, behind its confirmation job.
 const discoveryItemDetailDecodeCensusDelta = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"].map(
   (secretName) => ({
@@ -1477,6 +1487,7 @@ describe("managed Postgres authority source generator", () => {
         .concat(discoveryPickerDecodeCensusDelta)
         .concat(discoveryItemDetailDecodeCensusDelta)
         .concat(inventoryChannelAllocationDecodeCensusDelta)
+        .concat(discoveryFeedRowDecodeCensusDelta)
         .map(applyPreviewNativeHostStepInsertions),
     };
     expect(multiset(expected.grants.filter(isRetiredPreviewCleanupInitGrant))).toEqual(
