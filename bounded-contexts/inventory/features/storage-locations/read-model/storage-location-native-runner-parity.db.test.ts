@@ -171,9 +171,9 @@ function incumbent(target: PgTransactionalPool, source: PgTransactionalPool) {
   expect(sets).toHaveLength(1);
   const set = sets[0]!;
   expect(Object.keys(set.handlers).sort()).toEqual(eventTypes);
-  // The worker's local subscription takes its types from the handlers and
+  // The handler set lists its handlers' types; the worker's local subscription
   // defaults the prefix to the context's own.
-  expect(set.eventTypes).toBeUndefined();
+  expect(set.eventTypes).toEqual(eventTypes);
   expect(set.streamPrefixes).toBeUndefined();
   const runner = createSubscriptionRunner("inventory", target, source, {
     subscriptionName: "inventory." + identity,
