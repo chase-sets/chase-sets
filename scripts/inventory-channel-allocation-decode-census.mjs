@@ -56,8 +56,12 @@ WHERE ${SUBSCRIBED}
 // runners bind the same values, so both quarantine the stream alike; the
 // decoder only plans binds and cannot see these. A member bound as a scalar
 // binds its JSON text, which is what ->> yields; an object member can never
-// satisfy the mode CHECK or read as a timestamp. pg_input_is_valid needs
-// PostgreSQL 16 or later; an older server fails the census closed.
+// satisfy the mode CHECK or read as a timestamp. An array member is left out on
+// purpose: the decoder already reports it as stalls:array-bind-<member>, a
+// divergence (the native runner stalls where the incumbent's array literal
+// fails and quarantines), so counting it here too would call it agreement.
+// pg_input_is_valid needs PostgreSQL 16 or later; an older server fails the
+// census closed.
 const absent = (member) => `coalesce(jsonb_typeof(payload -> '${member}'), 'null') = 'null'`;
 export const WRITE_REFUSAL_SQL = `SELECT count(*)::text AS events
 FROM event_store_events

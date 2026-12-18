@@ -119,6 +119,9 @@ describe("inventory channel allocation decode census", () => {
     const cursor = sql.find((text) => text.startsWith("DECLARE channel_allocation_census NO SCROLL CURSOR FOR"));
     const metadata = sql.find((text) => text.includes("jsonb_typeof(metadata) NOT IN ('object', 'null')"));
     const refusals = sql.find((text) => text === WRITE_REFUSAL_SQL);
+    // An array member is the decoder's native stall (a divergence), never counted as agreement here.
+    expect(WRITE_REFUSAL_SQL).not.toContain("'array'");
+    expect(WRITE_REFUSAL_SQL).toContain("pg_input_is_valid(payload ->> 'setAt', 'timestamptz')");
     expect(sql.indexOf(refusals)).toBeLessThan(sql.indexOf(cursor));
     for (const text of [cursor, metadata, refusals]) {
       expect(text).toContain(`event_type IN ('${SET}')`);
