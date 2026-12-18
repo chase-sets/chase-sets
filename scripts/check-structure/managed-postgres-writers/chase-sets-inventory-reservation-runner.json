@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/inventory/features/reservations/read-model/reservation-runner",
+  "holds": "The reservation runner holds Inventory's statements and truncating reset and reads the shared Fact.",
+  "manifest": "8cd32e722e2ef59b7ea2b0e3543c0ff577ac0dc746417405385ac33f2097449a",
+  "consumers": {
+    "examples/reservation_runner_parity.rs": "1cfe7d6496a1695420715775dae745a0dec47fa25ab53ed45996aedc7411950c",
+    "src/lib.rs": "f2ea8aaba118ca5faf8b3e3e7b5bcaa36530240c86bc620e40bd7b2f35d68f10",
+    "src/postgres.rs": "cda84ff8966c3b74d189293bd3ff4477c547d0eb06ff2c1841781ca0295b34bf",
+    "src/tests.rs": "574895823d9e50f6a6d5aef26f560990f65894ff29dcfd108929b26605177641"
+  }
+}

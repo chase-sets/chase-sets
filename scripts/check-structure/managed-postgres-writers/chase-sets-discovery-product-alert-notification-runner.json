@@ -1,0 +1,13 @@
+{
+  "dir": "bounded-contexts/discovery/features/product-alerts/integrations/notifications/notification-runner",
+  "holds": "The plan holds the product-alert notification statements and reads the shared Fact.",
+  "manifest": "ece3a12304a3278a7fcc790dbb2cdc4b291548925abaa746a568a7a6a288fd39",
+  "consumers": {
+    "examples/alert_notification_decode_census.rs": "d7306a3e54a30aff47f395e08921d9449c4cd8df92157a94d0f082c0d83f62f7",
+    "examples/alert_notification_runner_parity.rs": "614222e4249a7264c1431f9431f2da2b955d5bee81cda51817f74deb8078f0f8",
+    "src/lib.rs": "23843d23e8d029872b07556e80a2f95dd523d7f7e11ae85aec128320aeba02f9",
+    "src/plan.rs": "9a58e666493284f67f1a0ec242ae324d523ecf1a8f6794812d326eca1667d08d",
+    "src/postgres.rs": "94f6f1c34caebea847d26666f2ab5a572d84bf288b61e750b6f20751f9f89742",
+    "src/tests.rs": "7f915ceb0b1412516100cda715ffa807cf4ac18a88ff392049cefc8aa3aff8b8"
+  }
+}
