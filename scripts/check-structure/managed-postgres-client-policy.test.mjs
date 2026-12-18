@@ -1177,7 +1177,9 @@ describe("managed Postgres Rust client recognition", () => {
   const marketWriterTargets = [
     "Cargo.toml",
     "examples/market_projection_runner_parity.rs",
+    "examples/market_decode_census.rs",
     "src/lib.rs",
+    "src/decode.rs",
     "src/listing_json.rs",
     "src/measures.rs",
     "src/scoring.rs",

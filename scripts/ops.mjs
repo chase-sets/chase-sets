@@ -63,6 +63,11 @@ export const SUBCOMMANDS = {
     description:
       "Read-only census of stored policy document events in each adopting context that the native policy runner would stall on.",
   },
+  "discovery:market-decode-census": {
+    script: "discovery-market-decode-census.mjs",
+    description:
+      "Read-only census of stored market source events and Product Measure Publications that the native Discovery market runner would stall on.",
+  },
   "catalog:production-completion-report": {
     script: "run-catalog-production-completion-report.mjs",
     description:
