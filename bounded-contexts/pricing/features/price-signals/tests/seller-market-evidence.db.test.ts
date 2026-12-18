@@ -12,6 +12,7 @@ import type { ChannelSellerMarketEvidenceAdmittedPayload } from "@chase-sets/eve
 import { module as pricingModule } from "../../../index";
 import { buildPricingSellerMarketEvidenceProjectionHandlers } from "../integrations/channels/seller-market-evidence-projection";
 import { readSellerMarketEvidence } from "../read-model/seller-market-evidence-queries";
+import { buildSellerMarketCurve } from "../../repricing-engine/read-model/seller-market-curve";
 import { pricingSellerMarketEvidenceRetentionSweeps } from "../read-model/seller-market-evidence-retention-policy";
 import { listProviderSaleEvidence, latestProviderMarketCapture } from "../read-model/provider-observation-queries";
 import { buildPricingOwnSaleObservationProjectionHandlers } from "../../own-sale-observations/integrations/inventory/projection";
@@ -384,5 +385,41 @@ describeDb("seller-private market evidence", () => {
     // Sales and asks go with their capture.
     expect(await rows("acc_seller_a")).toEqual(none);
     expect(await rows("acc_seller_b")).toEqual(some);
+  });
+
+  it("builds a seller-only curve from sufficient fresh evidence and falls back after withdrawal or staleness", async () => {
+    const sales = [
+      { unit: "4.00", soldAt: "2026-10-06T10:00:00.000Z" },
+      { unit: "4.50", soldAt: "2026-10-06T11:00:00.000Z" },
+      { unit: "5.00", soldAt: "2026-10-06T12:00:00.000Z" },
+    ];
+    await project(admitted("acc_seller_a", "req_a", "2026-10-07T10:00:00.000Z", sales, ["5.50"]));
+    await project(
+      admitted(
+        "acc_seller_b",
+        "req_b",
+        "2026-10-07T10:00:00.000Z",
+        [{ unit: "4.00", soldAt: sales[0]!.soldAt }],
+        ["5.50"],
+      ),
+    );
+    const a = await readSellerMarketEvidence(pool, { ...window, sellerAccountId: "acc_seller_a" });
+    const b = await readSellerMarketEvidence(pool, { ...window, sellerAccountId: "acc_seller_b" });
+    const curveInput = (evidence: typeof a, asOf = window.asOf) => ({
+      evidence,
+      catalogItemId,
+      productId: "prod_seller_curve",
+      condition: "Near Mint",
+      variant: "Normal",
+      language: "English",
+      currencyCode: "USD",
+      asOf,
+    });
+    expect(buildSellerMarketCurve(curveInput(a))).not.toBeNull();
+    expect(buildSellerMarketCurve(curveInput(b))).toBeNull();
+    await withdraw("acc_seller_a");
+    const withdrawn = await readSellerMarketEvidence(pool, { ...window, sellerAccountId: "acc_seller_a" });
+    expect(buildSellerMarketCurve(curveInput(withdrawn))).toBeNull();
+    expect(buildSellerMarketCurve(curveInput(a, "2027-01-01T00:00:00.000Z"))).toBeNull();
   });
 });

@@ -20,7 +20,7 @@ import { readsDemandCurve, requiresGoalEconomics } from "../domain/round";
 import { readShippingEvidencePage } from "../../market-trades/read-model/shipping-evidence";
 import { DEMAND_CURVE_LAUNCH_POLICY_VALUE } from "../../market-estimates/domain/demand-curve-policy";
 import { readSellerMarketEvidence } from "../../price-signals/read-model/seller-market-evidence-queries";
-import { buildSellerMarketCurve, type SellerMarketSource } from "./seller-market-curve";
+import { buildSellerMarketCurve, type SellerMarketCurvePolicies, type SellerMarketSource } from "./seller-market-curve";
 
 /** A curve read that throws fails the round; an absent curve never does. */
 export class RepricingDemandCurveReadError extends Error {
@@ -48,6 +48,7 @@ export type RepricingRoundCapture = Readonly<{
   ownAuthority?: RepricingRoundListing;
   capturedAsks?: RepricingRoundInputs["competingAsks"];
   economicsScope?: EconomicsScope;
+  sellerMarketPolicies?: SellerMarketCurvePolicies;
 }>;
 
 export type RepricingRoundListing = Readonly<{
@@ -361,27 +362,61 @@ export async function loadRepricingRoundInputsPage(
         ]
       : []),
   ];
-  if (privateCandidates.length > 0) {
+  const curveCandidates = privateCandidates.filter((row) => {
+    const round = rounds.get(
+      repricingProductKey({ catalogItemId: row.catalog_catalog_item_id, productId: row.product_id }),
+    );
+    return (
+      round?.listings.some((listing) => listing.listingId === row.listing_id && readsDemandCurve(listing.rules)) ??
+      false
+    );
+  });
+  if (input.sellerMarketPolicies && curveCandidates.length > 0) {
     const evidenceCache = new Map<string, ReturnType<typeof readSellerMarketEvidence>>();
     const bindingCache = new Map<
       string,
       Promise<{ provider_condition: string; provider_variant: string; provider_language: string } | undefined>
     >();
     const privateCurves = await Promise.all(
-      privateCandidates.map(async (row) => {
+      curveCandidates.map(async (row) => {
         if (!row.price_currency_code) return null;
         const bindingKey = `${row.catalog_catalog_item_id}:${row.product_id}`;
         let bindingPromise = bindingCache.get(bindingKey);
         if (!bindingPromise) {
           bindingPromise = db
-            .query<{ provider_condition: string; provider_variant: string; provider_language: string }>(
+            .query<{
+              provider_condition: string;
+              provider_variant: string;
+              provider_language: string;
+              catalog_product_key: string;
+            }>(
               `SELECT provider_condition, provider_variant, provider_language
+                 , catalog_product_key
                  FROM pricing_external_weekly_sale_buckets
-                WHERE catalog_item_id = $1 AND catalog_product_key = $2
-                ORDER BY last_observed_at DESC LIMIT 1`,
-              [row.catalog_catalog_item_id, row.product_id],
+                WHERE provider_key = 'tcgplayer' AND catalog_item_id = $1
+                  AND week_start >= $2::timestamptz AND week_start <= $3::timestamptz
+                  AND last_observed_at <= $3::timestamptz`,
+              [
+                row.catalog_catalog_item_id,
+                new Date(
+                  Date.parse(input.capturedAt) -
+                    (input.sellerMarketPolicies?.demandCurve.historyDays ?? 90) * 86_400_000,
+                ).toISOString(),
+                input.capturedAt,
+              ],
             )
-            .then((result) => result.rows[0]);
+            .then((result) => {
+              const keys = new Set(result.rows.map((item) => item.catalog_product_key));
+              if (keys.size !== 1 || !keys.has(row.product_id)) return undefined;
+              const tuple = result.rows[0];
+              return tuple
+                ? {
+                    provider_condition: tuple.provider_condition,
+                    provider_variant: tuple.provider_variant,
+                    provider_language: tuple.provider_language,
+                  }
+                : undefined;
+            });
           bindingCache.set(bindingKey, bindingPromise);
         }
         const tuple = await bindingPromise;
@@ -410,6 +445,7 @@ export async function loadRepricingRoundInputsPage(
           language: tuple.provider_language,
           currencyCode: row.price_currency_code,
           asOf: input.capturedAt,
+          policies: input.sellerMarketPolicies,
         });
         return built ? { row, built } : null;
       }),

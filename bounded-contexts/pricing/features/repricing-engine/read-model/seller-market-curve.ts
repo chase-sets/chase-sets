@@ -1,15 +1,32 @@
 // Issue: https://github.com/chase-sets/chase-sets/issues/12496
 import { effectiveSaleAmountExact } from "../../price-signals/domain/effective-sale-price";
 import type { SellerMarketEvidence } from "../../price-signals/read-model/seller-market-evidence-queries";
-import { DEMAND_CURVE_LAUNCH_POLICY_VALUE } from "../../market-estimates/domain/demand-curve-policy";
-import { MARKET_ESTIMATE_LAUNCH_POLICY_VALUE } from "../../market-estimates/domain/estimate-policy";
-import { MARKET_STAT_HYGIENE_LAUNCH_POLICY_VALUE } from "../../market-trades/domain/stat-hygiene-policy";
+import {
+  DEMAND_CURVE_LAUNCH_POLICY_VALUE,
+  type DemandCurvePolicyValue,
+} from "../../market-estimates/domain/demand-curve-policy";
+import {
+  MARKET_ESTIMATE_LAUNCH_POLICY_VALUE,
+  type MarketEstimatePolicyValue,
+} from "../../market-estimates/domain/estimate-policy";
+import {
+  MARKET_STAT_HYGIENE_LAUNCH_POLICY_VALUE,
+  type MarketStatHygienePolicyValue,
+} from "../../market-trades/domain/stat-hygiene-policy";
+import {
+  PROVIDER_OBSERVATION_LAUNCH_POLICY_VALUE,
+  type ProviderObservationPolicyValue,
+} from "../../price-signals/domain/provider-observation-policy";
 import { calculateDemandCurve } from "../../market-estimates/domain/demand-curve/curve";
 import type { CurveSale } from "../../market-estimates/domain/demand-curve/curve-builder-registry";
 import type { DemandCurveWithPoints } from "../../market-estimates/read-model/demand-curve-queries";
 
-const SELLER_MARKET_FRESH_HOURS = DEMAND_CURVE_LAUNCH_POLICY_VALUE.freshForHours;
-const FREE_SHIPPING_THRESHOLD = 5;
+export type SellerMarketCurvePolicies = Readonly<{
+  demandCurve: DemandCurvePolicyValue;
+  marketEstimate: MarketEstimatePolicyValue;
+  statHygiene: MarketStatHygienePolicyValue;
+  providerObservation: ProviderObservationPolicyValue;
+}>;
 
 export type SellerMarketSource = Readonly<{
   kind: "seller-tcgplayer";
@@ -33,9 +50,16 @@ export function buildSellerMarketCurve(
     language: string;
     currencyCode: string;
     asOf: string;
+    policies?: SellerMarketCurvePolicies;
   }>,
 ): Readonly<{ curve: DemandCurveWithPoints; source: SellerMarketSource }> | null {
   const currencyCode = input.currencyCode.trim().toUpperCase();
+  const policies = input.policies ?? {
+    demandCurve: DEMAND_CURVE_LAUNCH_POLICY_VALUE,
+    marketEstimate: MARKET_ESTIMATE_LAUNCH_POLICY_VALUE,
+    statHygiene: MARKET_STAT_HYGIENE_LAUNCH_POLICY_VALUE,
+    providerObservation: PROVIDER_OBSERVATION_LAUNCH_POLICY_VALUE,
+  };
   if (!/^[A-Z]{3}$/.test(currencyCode)) return null;
   const asOfMs = Date.parse(input.asOf);
   const matching = input.evidence.sales.filter(
@@ -46,11 +70,15 @@ export function buildSellerMarketCurve(
       Number.isFinite(Date.parse(sale.soldAt)) &&
       Date.parse(sale.soldAt) <= asOfMs,
   );
-  if (matching.length < MARKET_STAT_HYGIENE_LAUNCH_POLICY_VALUE.minimumTradeSample) return null;
-  const sales: CurveSale[] = matching.map((sale) => ({
+  if (matching.length < policies.statHygiene.minimumTradeSample) return null;
+  const salesLimit = policies.demandCurve.salesLimit;
+  const selected = matching
+    .sort((left, right) => Date.parse(right.soldAt) - Date.parse(left.soldAt))
+    .slice(0, salesLimit);
+  const sales: CurveSale[] = selected.map((sale) => ({
     price: effectiveSaleAmountExact(
       { quantity: sale.quantity, unitPrice: Number(sale.unitPriceAmount), orderShipping: Number(sale.shippingAmount) },
-      FREE_SHIPPING_THRESHOLD,
+      Number(policies.providerObservation.freeShippingThreshold),
     ),
     currencyCode,
     soldAt: sale.soldAt,
@@ -60,22 +88,30 @@ export function buildSellerMarketCurve(
     source: "external-comp",
     coverage: "complete",
   }));
-  const siblingPrices = new Map<string, number>();
-  const siblingObservedAt = new Map<string, number>();
+  const siblingPrices = new Map<string, number[]>();
   for (const sale of input.evidence.sales) {
     if (sale.variant !== input.variant || sale.language !== input.language) continue;
     const price = effectiveSaleAmountExact(
       { quantity: sale.quantity, unitPrice: Number(sale.unitPriceAmount), orderShipping: Number(sale.shippingAmount) },
-      FREE_SHIPPING_THRESHOLD,
+      Number(policies.providerObservation.freeShippingThreshold),
     );
     const observedAt = Date.parse(sale.soldAt);
-    if (!siblingObservedAt.has(sale.condition) || observedAt > siblingObservedAt.get(sale.condition)!) {
-      siblingObservedAt.set(sale.condition, observedAt);
-      siblingPrices.set(sale.condition, price);
-    }
+    if (
+      Number.isFinite(observedAt) &&
+      observedAt <= asOfMs &&
+      observedAt >= asOfMs - policies.demandCurve.historyDays * 86_400_000
+    )
+      siblingPrices.set(sale.condition, [...(siblingPrices.get(sale.condition) ?? []), price]);
   }
+  const siblingMedians = new Map(
+    [...siblingPrices.entries()].map(([condition, values]) => {
+      const sorted = [...values].sort((a, b) => a - b);
+      const middle = Math.floor(sorted.length / 2);
+      return [condition, sorted.length % 2 ? sorted[middle]! : (sorted[middle - 1]! + sorted[middle]!) / 2] as const;
+    }),
+  );
   const capturedAt = input.evidence.supply?.capturedAt;
-  if (!capturedAt || Date.parse(capturedAt) < asOfMs - SELLER_MARKET_FRESH_HOURS * 3_600_000) return null;
+  if (!capturedAt || Date.parse(capturedAt) < asOfMs - policies.demandCurve.freshForHours * 3_600_000) return null;
   const supply = input.evidence.supply;
   const asks = supply.asks
     .filter((ask) => ask.variant === input.variant && ask.language === input.language)
@@ -86,7 +122,7 @@ export function buildSellerMarketCurve(
     }));
   const curve = calculateDemandCurve({
     sales,
-    siblingMarketPrices: siblingPrices,
+    siblingMarketPrices: siblingMedians,
     targetCondition: input.condition,
     asOf: input.asOf,
     supply: {
@@ -94,15 +130,15 @@ export function buildSellerMarketCurve(
       asks,
       ownSellerExclusionApplied: true,
     },
-    policy: DEMAND_CURVE_LAUNCH_POLICY_VALUE,
-    sourceWeights: MARKET_ESTIMATE_LAUNCH_POLICY_VALUE.sourceWeights,
-    minimumSample: MARKET_STAT_HYGIENE_LAUNCH_POLICY_VALUE.minimumTradeSample,
-    minimumEffectiveSampleSize: MARKET_ESTIMATE_LAUNCH_POLICY_VALUE.minimumEffectiveSampleSize,
-    maximumParticipantWeightShare: MARKET_ESTIMATE_LAUNCH_POLICY_VALUE.maximumParticipantWeightShare,
-    trimPercentile: MARKET_STAT_HYGIENE_LAUNCH_POLICY_VALUE.outlierTrimPercentile,
+    policy: policies.demandCurve,
+    sourceWeights: policies.marketEstimate.sourceWeights,
+    minimumSample: policies.statHygiene.minimumTradeSample,
+    minimumEffectiveSampleSize: policies.marketEstimate.minimumEffectiveSampleSize,
+    maximumParticipantWeightShare: policies.marketEstimate.maximumParticipantWeightShare,
+    trimPercentile: policies.statHygiene.outlierTrimPercentile,
   });
   if (!curve) return null;
-  const freshUntil = new Date(Date.parse(capturedAt) + SELLER_MARKET_FRESH_HOURS * 3_600_000).toISOString();
+  const freshUntil = new Date(Date.parse(capturedAt) + policies.demandCurve.freshForHours * 3_600_000).toISOString();
   return {
     curve: {
       catalogItemId: input.catalogItemId,

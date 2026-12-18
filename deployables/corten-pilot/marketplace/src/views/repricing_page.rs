@@ -207,6 +207,9 @@ fn result(t: RepricingMsg, trace: &RepricingTrace) -> String {
 /// The stratum a sample anchored to, in words that never name a competitor
 /// (`resolveRepricingAnchorWording`).
 fn anchor(t: RepricingMsg, trace: &RepricingTrace) -> String {
+    if trace.anchor.is_none() {
+        return t.editor_mode_none().to_owned();
+    }
     let wording = trace.anchor.as_ref().map_or_else(
         || t.editor_mode_none().to_owned(),
         |anchor| {

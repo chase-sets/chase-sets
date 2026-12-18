@@ -16,6 +16,12 @@ import {
   type RepricingProductKey,
 } from "../read-model/queries";
 import { decodeDemandCurvePolicyValue } from "../../market-estimates/domain/demand-curve-policy";
+import { demandCurvePolicy } from "../../market-estimates/domain/demand-curve-policy";
+import { marketEstimatePolicy } from "../../market-estimates/domain/estimate-policy";
+import { marketStatHygienePolicy } from "../../market-trades/domain/stat-hygiene-policy";
+import { providerObservationPolicy } from "../../price-signals/domain/provider-observation-policy";
+import { createPolicyResolver } from "@chase-sets/platform-policy/resolver";
+import type { SellerMarketCurvePolicies } from "../read-model/seller-market-curve";
 import {
   buildHealthContributions,
   summarizeHealth,
@@ -111,6 +117,7 @@ export function createRepricingDryRunServices(
   resolvePolicy: () => Promise<RepricingEnginePolicyValue>,
   economics: Pick<EconomicsServices, "resolve">,
 ) {
+  const sellerPolicyResolver = createPolicyResolver({ db });
   const store = createPostgresDurableJobStore<Payload, Progress, RepricingDryRunSummary>(db, tables);
   const getDryRun = async (sellerAccountId: string, dryRunId: string): Promise<RepricingDryRun | null> => {
     const row = (
@@ -266,6 +273,12 @@ export function createRepricingDryRunServices(
             policy,
             economics,
             includeHealth: true,
+            sellerMarketPolicies: {
+              demandCurve: (await sellerPolicyResolver.resolvePolicy(demandCurvePolicy)).value,
+              marketEstimate: (await sellerPolicyResolver.resolvePolicy(marketEstimatePolicy)).value,
+              statHygiene: (await sellerPolicyResolver.resolvePolicy(marketStatHygienePolicy)).value,
+              providerObservation: (await sellerPolicyResolver.resolvePolicy(providerObservationPolicy)).value,
+            } satisfies SellerMarketCurvePolicies,
           });
           const traces: RepricingPolicyListingTrace[] = [];
           const healthContributions: RepricingHealthContribution[] = [];
