@@ -229,10 +229,7 @@ fn a_sale_multiplies_exactly_beyond_the_safe_integers() {
     data["result"]["appliedQuantity"] = json!(9007199254740993_u64);
     // JSON.parse reads 2^53 + 1 as 2^53.
     let values = &plan(SALE_RECORDED, data.clone()).unwrap()[0].values;
-    assert_eq!(
-        values[4].as_deref(),
-        Some("9007199254731984800745259008")
-    );
+    assert_eq!(values[4].as_deref(), Some("9007199254731984800745259008"));
     assert_eq!(values[5].as_deref(), Some("9007199254740992"));
     data["result"]["appliedQuantity"] = json!(-2);
     data["unitPriceAmount"] = json!("0");
@@ -259,7 +256,11 @@ fn a_sale_throws_where_the_incumbent_throws() {
         ("result", json!(null), "result"),
         ("result", json!(5), "appliedQuantity"),
         ("result", json!({"appliedQuantity": 1.5}), "appliedQuantity"),
-        ("result", json!({"appliedQuantity": null}), "appliedQuantity"),
+        (
+            "result",
+            json!({"appliedQuantity": null}),
+            "appliedQuantity",
+        ),
     ];
     for (member, value, thrown) in cases {
         let mut data = sale_data();
@@ -289,7 +290,10 @@ fn a_sale_result_that_is_not_an_object_reads_undefined_members() {
     data.as_object_mut().unwrap().remove("unitPriceAmount");
     data["result"] = json!([3, 1]);
     let values = &plan(SALE_RECORDED, data).unwrap()[0].values;
-    assert_eq!((values[4].clone(), values[5].clone(), values[6].clone()), (None, None, None));
+    assert_eq!(
+        (values[4].clone(), values[5].clone(), values[6].clone()),
+        (None, None, None)
+    );
 }
 
 #[test]
@@ -305,7 +309,10 @@ fn a_sale_stalls_on_coercions_and_member_binds_it_does_not_build() {
     }
     let mut data = sale_data();
     data["soldAt"] = json!({"at": 1});
-    assert_eq!(plan(SALE_RECORDED, data), Err(Refusal::ObjectBind("soldAt")));
+    assert_eq!(
+        plan(SALE_RECORDED, data),
+        Err(Refusal::ObjectBind("soldAt"))
+    );
     let mut data = sale_data();
     data["currencyCode"] = json!(["USD"]);
     assert_eq!(
@@ -369,7 +376,12 @@ fn a_stock_event_without_a_positive_receipt_writes_no_entry() {
     assert_eq!(plan(ITEM_CREATED, item(None)).unwrap().len(), 1);
     for quantity in [json!(0), json!(-1), json!(null), json!(false)] {
         let receipt = json!({"quantity": quantity, "status": "actual"});
-        assert_eq!(plan(ITEM_CREATED, item(Some(receipt.clone()))).unwrap().len(), 1);
+        assert_eq!(
+            plan(ITEM_CREATED, item(Some(receipt.clone())))
+                .unwrap()
+                .len(),
+            1
+        );
         assert_eq!(plan(ITEM_ADJUSTED, item(Some(receipt))).unwrap(), vec![]);
     }
     assert_eq!(plan(ITEM_ADJUSTED, item(None)).unwrap(), vec![]);
@@ -394,7 +406,10 @@ fn a_receipt_the_incumbent_reads_loosely_binds_what_it_reads() {
     assert_eq!(values[5].as_deref(), Some("unknown"));
     assert_eq!((values[8].clone(), values[9].clone()), (None, None));
     let values = adjusted(json!("receipt"), json!("occurred"));
-    assert_eq!(values[3..10], some(&[Some("itm_1"), None, None, None, None, None, None]));
+    assert_eq!(
+        values[3..10],
+        some(&[Some("itm_1"), None, None, None, None, None, None])
+    );
     let values = adjusted(json!({"quantity": true}), json!(null));
     assert_eq!(values[4].as_deref(), Some("true"));
     assert_eq!(
@@ -406,7 +421,10 @@ fn a_receipt_the_incumbent_reads_loosely_binds_what_it_reads() {
         Err(Refusal::Coercion("quantity"))
     );
     assert_eq!(
-        plan(ITEM_ADJUSTED, json!({"receipt": {"quantity": 1, "totalCents": {"n": 1}}})),
+        plan(
+            ITEM_ADJUSTED,
+            json!({"receipt": {"quantity": 1, "totalCents": {"n": 1}}})
+        ),
         Err(Refusal::ObjectBind("totalCents"))
     );
 }

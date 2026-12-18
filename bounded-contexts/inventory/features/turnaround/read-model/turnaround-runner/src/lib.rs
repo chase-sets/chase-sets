@@ -54,7 +54,8 @@ pub const REPLAY: Replay = Replay {
     interrupted: "turnaround transaction interrupted",
 };
 
-pub const ITEM: &str = "INSERT INTO inventory_turnaround_items (item_id, account_id) VALUES ($1, $2)
+pub const ITEM: &str =
+    "INSERT INTO inventory_turnaround_items (item_id, account_id) VALUES ($1, $2)
          ON CONFLICT (item_id) DO NOTHING";
 
 pub const RECEIPT_ENTRY: &str = "INSERT INTO inventory_turnaround_receipt_entries (
@@ -198,9 +199,7 @@ fn gross(unit: u64, applied: Option<&Value>) -> Result<String, Refusal> {
 fn cents(amount: Option<&Value>, name: &'static str) -> Result<Option<u64>, Refusal> {
     match amount {
         None => Ok(None),
-        Some(Value::String(text)) => money_to_cents(text)
-            .map(Some)
-            .ok_or(Refusal::Throws(name)),
+        Some(Value::String(text)) => money_to_cents(text).map(Some).ok_or(Refusal::Throws(name)),
         Some(_) => Err(Refusal::Throws(name)),
     }
 }
