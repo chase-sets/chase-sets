@@ -18,7 +18,6 @@ import type { RepricingListingEconomics } from "../domain/evaluate";
 import { REPRICING_ENGINE_LAUNCH_POLICY_VALUE, type RepricingEnginePolicyValue } from "../domain/policy";
 import { readsDemandCurve, requiresGoalEconomics } from "../domain/round";
 import { readShippingEvidencePage } from "../../market-trades/read-model/shipping-evidence";
-import { DEMAND_CURVE_LAUNCH_POLICY_VALUE } from "../../market-estimates/domain/demand-curve-policy";
 import { readSellerMarketEvidence } from "../../price-signals/read-model/seller-market-evidence-queries";
 import { buildSellerMarketCurve, type SellerMarketCurvePolicies, type SellerMarketSource } from "./seller-market-curve";
 
@@ -371,7 +370,8 @@ export async function loadRepricingRoundInputsPage(
       false
     );
   });
-  if (input.sellerMarketPolicies && curveCandidates.length > 0) {
+  const sellerMarketPolicies = input.sellerMarketPolicies;
+  if (sellerMarketPolicies && curveCandidates.length > 0) {
     const evidenceCache = new Map<string, ReturnType<typeof readSellerMarketEvidence>>();
     const bindingCache = new Map<
       string,
@@ -384,39 +384,31 @@ export async function loadRepricingRoundInputsPage(
         let bindingPromise = bindingCache.get(bindingKey);
         if (!bindingPromise) {
           bindingPromise = db
-            .query<{
-              provider_condition: string;
-              provider_variant: string;
-              provider_language: string;
-              catalog_product_key: string;
-            }>(
-              `SELECT provider_condition, provider_variant, provider_language
-                 , catalog_product_key
-                 FROM pricing_external_weekly_sale_buckets
-                WHERE provider_key = 'tcgplayer' AND catalog_item_id = $1
-                  AND week_start >= $2::timestamptz AND week_start <= $3::timestamptz
-                  AND last_observed_at <= $3::timestamptz`,
+            .query<{ provider_condition: string; provider_variant: string; provider_language: string }>(
+              `WITH bindings AS (
+                 SELECT provider_condition, provider_variant, provider_language,
+                        MIN(catalog_product_key) AS product_id,
+                        COUNT(DISTINCT catalog_product_key) AS bound_keys,
+                        BOOL_OR(catalog_product_key IS NULL) AS has_unbound
+                   FROM pricing_external_weekly_sale_buckets
+                  WHERE provider_key = 'tcgplayer' AND catalog_item_id = $1
+                    AND week_start >= $2::date AND week_start <= $3::date
+                    AND last_observed_at <= $3::timestamptz
+                  GROUP BY provider_condition, provider_variant, provider_language
+               )
+               SELECT provider_condition, provider_variant, provider_language
+                 FROM bindings
+                WHERE product_id = $4 AND bound_keys = 1 AND NOT has_unbound`,
               [
                 row.catalog_catalog_item_id,
                 new Date(
-                  Date.parse(input.capturedAt) -
-                    (input.sellerMarketPolicies?.demandCurve.historyDays ?? 90) * 86_400_000,
+                  Date.parse(input.capturedAt) - sellerMarketPolicies.demandCurve.historyDays * 86_400_000,
                 ).toISOString(),
                 input.capturedAt,
+                row.product_id,
               ],
             )
-            .then((result) => {
-              const keys = new Set(result.rows.map((item) => item.catalog_product_key));
-              if (keys.size !== 1 || !keys.has(row.product_id)) return undefined;
-              const tuple = result.rows[0];
-              return tuple
-                ? {
-                    provider_condition: tuple.provider_condition,
-                    provider_variant: tuple.provider_variant,
-                    provider_language: tuple.provider_language,
-                  }
-                : undefined;
-            });
+            .then((result) => (result.rows.length === 1 ? result.rows[0] : undefined));
           bindingCache.set(bindingKey, bindingPromise);
         }
         const tuple = await bindingPromise;
@@ -429,7 +421,7 @@ export async function loadRepricingRoundInputsPage(
             catalogItemId: row.catalog_catalog_item_id,
             currencyCode: row.price_currency_code,
             since: new Date(
-              Date.parse(input.capturedAt) - DEMAND_CURVE_LAUNCH_POLICY_VALUE.historyDays * 86_400_000,
+              Date.parse(input.capturedAt) - sellerMarketPolicies.demandCurve.historyDays * 86_400_000,
             ).toISOString(),
             asOf: input.capturedAt,
           });
@@ -445,7 +437,7 @@ export async function loadRepricingRoundInputsPage(
           language: tuple.provider_language,
           currencyCode: row.price_currency_code,
           asOf: input.capturedAt,
-          policies: input.sellerMarketPolicies,
+          policies: sellerMarketPolicies,
         });
         return built ? { row, built } : null;
       }),

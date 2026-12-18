@@ -13,6 +13,15 @@ import { module as pricingModule } from "../../../index";
 import { buildPricingSellerMarketEvidenceProjectionHandlers } from "../integrations/channels/seller-market-evidence-projection";
 import { readSellerMarketEvidence } from "../read-model/seller-market-evidence-queries";
 import { buildSellerMarketCurve } from "../../repricing-engine/read-model/seller-market-curve";
+import { loadRepricingRoundInputs } from "../../repricing-engine/read-model/queries";
+import { economicsNeverResolved } from "../../repricing-engine/tests/round-capture-fixture";
+import { goalDirective } from "../../repricing-engine/tests/curve-objective-fixture";
+import { REPRICING_ENGINE_LAUNCH_POLICY_VALUE } from "../../repricing-engine/domain/policy";
+import { DEMAND_CURVE_LAUNCH_POLICY_VALUE } from "../../market-estimates/domain/demand-curve-policy";
+import { MARKET_ESTIMATE_LAUNCH_POLICY_VALUE } from "../../market-estimates/domain/estimate-policy";
+import { MARKET_STAT_HYGIENE_LAUNCH_POLICY_VALUE } from "../../market-trades/domain/stat-hygiene-policy";
+import { PROVIDER_OBSERVATION_LAUNCH_POLICY_VALUE } from "../domain/provider-observation-policy";
+import type { SellerMarketCurvePolicies } from "../../repricing-engine/read-model/seller-market-curve";
 import { pricingSellerMarketEvidenceRetentionSweeps } from "../read-model/seller-market-evidence-retention-policy";
 import { listProviderSaleEvidence, latestProviderMarketCapture } from "../read-model/provider-observation-queries";
 import { buildPricingOwnSaleObservationProjectionHandlers } from "../../own-sale-observations/integrations/inventory/projection";
@@ -41,6 +50,7 @@ function admitted(
   capturedAt: string,
   sales: readonly Readonly<{ unit: string; soldAt: string }>[],
   asks: readonly string[],
+  condition = "Near Mint",
 ): ChannelSellerMarketEvidenceAdmittedPayload {
   return {
     requestId,
@@ -57,7 +67,7 @@ function admitted(
           status: "observed",
           coverage: "complete",
           rows: sales.map((sale) => ({
-            condition: "Near Mint",
+            condition,
             variant: "Normal",
             language: "English",
             listingType: "ListingWithoutPhotos",
@@ -72,7 +82,7 @@ function admitted(
           coverage: "complete",
           rows: asks.map((deliveredAmount, index) => ({
             sellerOrdinal: index + 1,
-            condition: "Near Mint",
+            condition,
             printing: "Normal",
             language: "English",
             deliveredAmount,
@@ -385,6 +395,122 @@ describeDb("seller-private market evidence", () => {
     // Sales and asks go with their capture.
     expect(await rows("acc_seller_a")).toEqual(none);
     expect(await rows("acc_seller_b")).toEqual(some);
+  });
+
+  it("loads seller-private curves through a repricing round without crossing sellers", async () => {
+    const product = { catalogItemId, productId: "prod_round_near_mint" };
+    const lightlyPlayed = { catalogItemId, productId: "prod_round_lightly_played" };
+    const ambiguous = { catalogItemId, productId: "prod_round_ambiguous" };
+    const capturedAt = window.asOf;
+    const rules = JSON.stringify([{ conditions: [], directive: goalDirective() }]);
+    const sellerMarketPolicies: SellerMarketCurvePolicies = {
+      demandCurve: DEMAND_CURVE_LAUNCH_POLICY_VALUE,
+      marketEstimate: MARKET_ESTIMATE_LAUNCH_POLICY_VALUE,
+      statHygiene: MARKET_STAT_HYGIENE_LAUNCH_POLICY_VALUE,
+      providerObservation: PROVIDER_OBSERVATION_LAUNCH_POLICY_VALUE,
+    };
+
+    await pool.query(
+      `INSERT INTO pricing_catalog_item_inputs (catalog_item_id, title, status, updated_at)
+       VALUES ($1, 'Seller evidence round fixture', 'active', $2)`,
+      [catalogItemId, capturedAt],
+    );
+    await pool.query(
+      `INSERT INTO pricing_market_listing_inputs
+         (listing_id, seller_account_id, inventory_item_id, catalog_catalog_item_id, product_id,
+          price_amount, price_currency_code, quantity_cap, status, created_at, updated_at, last_stream_version)
+       VALUES
+         ('lst_round_a', 'acc_seller_a', NULL, $1, 'prod_round_near_mint', 10, 'USD', 1, 'active', $2, $2, 1),
+         ('lst_round_b', 'acc_seller_b', NULL, $1, 'prod_round_near_mint', 12, 'USD', 1, 'active', $2, $2, 1),
+         ('lst_round_lp', 'acc_seller_a', NULL, $1, 'prod_round_lightly_played', 9, 'USD', 1, 'active', $2, $2, 1),
+         ('lst_round_ambiguous', 'acc_seller_a', NULL, $1, 'prod_round_ambiguous', 8, 'USD', 1, 'active', $2, $2, 1)`,
+      [catalogItemId, capturedAt],
+    );
+    await pool.query(
+      `INSERT INTO pricing_repricing_policies
+         (policy_id, seller_account_id, name, status, scope_kind, rules, max_changes_per_day, created_at, updated_at)
+       VALUES
+         ('rpp_round_a', 'acc_seller_a', 'Round A', 'active', 'all-listings', $1::jsonb, 100, $2, $2),
+         ('rpp_round_b', 'acc_seller_b', 'Round B', 'active', 'all-listings', $1::jsonb, 100, $2, $2)`,
+      [rules, capturedAt],
+    );
+    await project(
+      admitted(
+        "acc_seller_a",
+        "req_round_near_mint",
+        "2026-10-07T10:00:00.000Z",
+        [
+          { unit: "4.00", soldAt: "2026-10-06T10:00:00.000Z" },
+          { unit: "4.50", soldAt: "2026-10-06T11:00:00.000Z" },
+          { unit: "5.00", soldAt: "2026-10-06T12:00:00.000Z" },
+        ],
+        ["5.50"],
+      ),
+    );
+    await project(
+      admitted(
+        "acc_seller_a",
+        "req_round_lightly_played",
+        "2026-10-07T11:00:00.000Z",
+        [
+          { unit: "3.00", soldAt: "2026-10-06T10:00:00.000Z" },
+          { unit: "3.50", soldAt: "2026-10-06T11:00:00.000Z" },
+          { unit: "4.00", soldAt: "2026-10-06T12:00:00.000Z" },
+        ],
+        ["4.50"],
+        "Lightly Played",
+      ),
+    );
+    await pool.query(
+      `INSERT INTO pricing_external_market_captures
+         (capture_id, provider_key, catalog_item_id, external_key, signal_pass_started_at,
+          signal_policy_revision_id, products_per_pass, capture_started_at, capture_completed_at,
+          authenticated_request, recorded_signal_count, unresolved_signal_count, outcome_kind, rejected_row_count)
+       VALUES ('capture_round', 'tcgplayer', $1, 'product:round', $2, 'round-policy', 1, $2, $2, true, 1, 0, 'recorded', 0)`,
+      [catalogItemId, capturedAt],
+    );
+    await pool.query(
+      `INSERT INTO pricing_external_weekly_sale_buckets
+         (provider_key, external_key, catalog_item_id, catalog_product_key, week_start,
+          provider_condition, provider_variant, provider_language, transaction_count, quantity_sold,
+          last_capture_id, last_observed_at, updated_at)
+       VALUES
+         ('tcgplayer', 'round-near-mint', $1, 'prod_round_near_mint', '2026-10-05', 'Near Mint', 'Normal', 'English', 1, 1, 'capture_round', $2, $2),
+         ('tcgplayer', 'round-lightly-played', $1, 'prod_round_lightly_played', '2026-10-05', 'Lightly Played', 'Normal', 'English', 1, 1, 'capture_round', $2, $2),
+         ('tcgplayer', 'round-ambiguous-a', $1, 'prod_round_ambiguous', '2026-10-05', 'Damaged', 'Normal', 'English', 1, 1, 'capture_round', $2, $2),
+         ('tcgplayer', 'round-ambiguous-null', $1, NULL, '2026-10-05', 'Damaged', 'Normal', 'English', 1, 1, 'capture_round', $2, $2)`,
+      [catalogItemId, capturedAt],
+    );
+    const capture = {
+      capturedAt,
+      policy: REPRICING_ENGINE_LAUNCH_POLICY_VALUE,
+      economics: economicsNeverResolved,
+      sellerMarketPolicies,
+    } as const;
+    const nearMintRound = await loadRepricingRoundInputs(pool, { product, ...capture });
+    expect(nearMintRound.sellerMarketSources?.get("lst_round_a")).toEqual(
+      expect.objectContaining({ kind: "seller-tcgplayer", saleCount: 3 }),
+    );
+    expect(nearMintRound.sellerMarketCurves?.has("lst_round_a")).toBe(true);
+    expect(nearMintRound.sellerMarketCurves?.has("lst_round_b")).toBe(false);
+
+    const lightlyPlayedRound = await loadRepricingRoundInputs(pool, { product: lightlyPlayed, ...capture });
+    expect(lightlyPlayedRound.sellerMarketSources?.get("lst_round_lp")).toEqual(
+      expect.objectContaining({ kind: "seller-tcgplayer" }),
+    );
+    const ambiguousRound = await loadRepricingRoundInputs(pool, { product: ambiguous, ...capture });
+    expect(ambiguousRound.sellerMarketCurves).toBeUndefined();
+
+    const baselineOnly = await loadRepricingRoundInputs(pool, {
+      product,
+      ...capture,
+      sellerMarketPolicies: undefined,
+    });
+    expect(baselineOnly.sellerMarketCurves).toBeUndefined();
+
+    await withdraw("acc_seller_a");
+    const withdrawn = await loadRepricingRoundInputs(pool, { product, ...capture });
+    expect(withdrawn.sellerMarketCurves).toBeUndefined();
   });
 
   it("builds a seller-only curve from sufficient fresh evidence and falls back after withdrawal or staleness", async () => {
