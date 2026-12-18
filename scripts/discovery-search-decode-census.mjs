@@ -92,7 +92,8 @@ WHERE event_type IN (${SEARCH_EVENT_TYPES.map((type) => {
   if (!LITERAL.test(type)) throw new Error("census event type invalid");
   return `'${type}'`;
 }).join(", ")})
-ORDER BY global_position`;
+-- The table's bigint column: the bare name sorts the text output column.
+ORDER BY event_store_events.global_position`;
 const HEAD_SQL = "SELECT COALESCE(max(global_position), 0)::text AS head FROM event_store_events";
 
 export function parseDiscoverySearchDecodeCensusArgs(argv, env = process.env) {

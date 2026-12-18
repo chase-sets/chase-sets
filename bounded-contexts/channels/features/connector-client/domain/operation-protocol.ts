@@ -36,8 +36,23 @@ import {
   liveExportOperationKind,
   type LiveExportPayload,
 } from "../../outbound-sync/domain/live-export-codec";
+import {
+  assertTrackingWriteBackPayload,
+  assertShipWithoutTrackingPayload,
+  isClaimedTrackingWriteBackOutcome,
+  trackingWriteBackOperationKind,
+  shipWithoutTrackingOperationKind,
+  assertClaimedWriteBackOutcome,
+  isClaimedShipWithoutTrackingOutcome,
+} from "../../outbound-sync/domain/tracking-writeback-codec";
+import type {
+  ShipWithoutTrackingPayload,
+  TrackingWriteBackPayload,
+  WriteBackPayload,
+} from "../../outbound-sync/domain/tracking-writeback-codec";
 import { assertLiveExportHandoffOutcome, parseLiveExportHandoff, type LiveExportHandoff } from "./live-export-handoff";
 import type { LiveExportExecution } from "./live-export-execution";
+import type { TrackingWriteBackExecution } from "./tcgplayer-tracking-writeback-executor";
 import type { StagedBasisReader, StagedBasisRun } from "./staged-basis";
 import type { createConnectorRetentionStore } from "./connector-retention-store";
 import {
@@ -101,6 +116,14 @@ export type OperationAttempt = Readonly<{
         payload: LiveExportPayload;
         scheduleGeneration: number;
         handoff?: LiveExportHandoff;
+      }>
+    | Readonly<{
+        operationKind: typeof trackingWriteBackOperationKind;
+        payload: TrackingWriteBackPayload;
+      }>
+    | Readonly<{
+        operationKind: typeof shipWithoutTrackingOperationKind;
+        payload: ShipWithoutTrackingPayload;
       }>
   );
 export type LiveExportAttempt = Extract<OperationAttempt, { operationKind: typeof liveExportOperationKind }>;
@@ -204,12 +227,19 @@ export function unstartedStagedAdmission(row: OperationReservation, members: rea
 export type ConnectorExecutorPorts = Readonly<{
   retentionStore: Pick<ReturnType<typeof createConnectorRetentionStore>, "write" | "read" | "accept">;
   clock: Readonly<{ now(): number }>;
+  messageAccess?: () => Promise<"granted" | "required" | undefined>;
 }>;
 export type ConnectorExecutor = Readonly<{
   key: string;
   accepts: readonly (readonly [
-    OutboundOperationKind | "tcgplayer-order-pull" | typeof liveExportOperationKind,
-    OutboundOperationPayload["kind"] | "order-pull" | "live-export",
+    (
+      | OutboundOperationKind
+      | "tcgplayer-order-pull"
+      | typeof liveExportOperationKind
+      | typeof trackingWriteBackOperationKind
+      | typeof shipWithoutTrackingOperationKind
+    ),
+    OutboundOperationPayload["kind"] | "order-pull" | "live-export" | "tracking-writeback" | "ship-without-tracking",
   ])[];
   unit: "operation" | "reservation";
   dispatchDeadlineMs: number;
@@ -231,6 +261,7 @@ export type ConnectorExecutor = Readonly<{
     pull?: OrderPullExecution,
     stagedImport?: StagedImportSend,
     liveExport?: LiveExportExecution,
+    trackingWriteBack?: TrackingWriteBackExecution,
   ): Promise<ExecutorResult>;
   reconcileAmbiguous?(
     unit: OperationUnit,
@@ -255,7 +286,7 @@ function state(value: unknown): void {
 function payload(
   value: unknown,
   kind: unknown,
-): asserts value is OutboundOperationPayload | OrderPullPayload | LiveExportPayload {
+): asserts value is OutboundOperationPayload | OrderPullPayload | LiveExportPayload | WriteBackPayload {
   if (kind === "tcgplayer-order-pull") {
     assertOrderPullPayloadStructure(value);
     return;
@@ -268,11 +299,19 @@ function payload(
     }
     return;
   }
+  if (kind === trackingWriteBackOperationKind) {
+    assertTrackingWriteBackPayload(value);
+    return;
+  }
+  if (kind === shipWithoutTrackingOperationKind) {
+    assertShipWithoutTrackingPayload(value);
+    return;
+  }
   if (!outboundOperationKinds.some((candidate) => candidate === kind)) refuse();
   assertOutboundOperationPayload(value, kind as OutboundOperationKind, assertChannelListingDelistDirective);
 }
 export async function browserPayloadDigest(
-  value: OutboundOperationPayload | OrderPullPayload | LiveExportPayload,
+  value: OutboundOperationPayload | OrderPullPayload | LiveExportPayload | WriteBackPayload,
   crypto: Crypto = globalThis.crypto,
 ): Promise<string> {
   const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonicalJson(value)));
@@ -287,6 +326,15 @@ export function parseExecutorResult(value: unknown): ExecutorResult {
       if (outcome.operationKind === liveExportOperationKind) {
         try {
           assertClaimedLiveExportOutcome(outcome);
+        } catch {
+          refuse();
+        }
+      } else if (
+        outcome.operationKind === trackingWriteBackOperationKind ||
+        outcome.operationKind === shipWithoutTrackingOperationKind
+      ) {
+        try {
+          assertClaimedWriteBackOutcome(outcome);
         } catch {
           refuse();
         }
@@ -328,6 +376,16 @@ export function parseOperationAttempt(value: unknown): OperationAttempt {
   if (row.operationKind === "tcgplayer-order-pull" || row.operationKind === liveExportOperationKind) {
     if (Object.hasOwn(row, "desiredStateSequence")) refuse();
     positive(row.scheduleGeneration);
+  } else if (
+    row.operationKind === trackingWriteBackOperationKind ||
+    row.operationKind === shipWithoutTrackingOperationKind
+  ) {
+    if (
+      Object.hasOwn(row, "desiredStateSequence") ||
+      Object.hasOwn(row, "scheduleGeneration") ||
+      Object.hasOwn(row, "handoff")
+    )
+      refuse();
   } else {
     if (Object.hasOwn(row, "scheduleGeneration") || Object.hasOwn(row, "handoff")) refuse();
     positive(row.desiredStateSequence);
@@ -572,6 +630,50 @@ export async function parseOperationClaim(
         refuse();
       continue;
     }
+    if (
+      member &&
+      typeof member === "object" &&
+      (member.operationKind === trackingWriteBackOperationKind ||
+        member.operationKind === shipWithoutTrackingOperationKind)
+    ) {
+      const operation = record(member, [
+        "operationId",
+        "attemptId",
+        "claimGeneration",
+        "connectionId",
+        "providerIdentity",
+        "subject",
+        "operationKind",
+        "packageId",
+        "recordId",
+        "externalOrderReference",
+        "payload",
+        "payloadDigest",
+        "enqueuedAt",
+      ]);
+      if (
+        operation.connectionId !== connectionId ||
+        canonicalJson(operation.providerIdentity) !== canonicalJson(row.providerIdentity)
+      )
+        refuse();
+      for (const key of ["operationId", "attemptId", "packageId", "recordId", "externalOrderReference"])
+        identifier(operation[key]);
+      positive(operation.claimGeneration);
+      instant(operation.enqueuedAt);
+      const subject = record(operation.subject, ["kind", "connectionId"]);
+      if (subject.kind !== "connection" || subject.connectionId !== connectionId) refuse();
+      if (operation.operationKind === trackingWriteBackOperationKind) assertTrackingWriteBackPayload(operation.payload);
+      else assertShipWithoutTrackingPayload(operation.payload);
+      if (
+        operation.payload.connectionId !== connectionId ||
+        operation.payload.packageId !== operation.packageId ||
+        operation.payload.recordId !== operation.recordId ||
+        operation.payload.externalOrderReference !== operation.externalOrderReference ||
+        (await browserPayloadDigest(operation.payload)) !== operation.payloadDigest
+      )
+        refuse();
+      continue;
+    }
     const operation = record(member, [
       "operationId",
       "attemptId",
@@ -636,7 +738,22 @@ export function assertTotalResult(result: ExecutorResult, members: readonly Oper
       )
         refuse();
       assertLiveExportHandoffOutcome(outcome, member.payload, member.handoff);
-    } else if ("operationKind" in outcome || outcome.desiredStateSequence !== member.desiredStateSequence) refuse();
+    } else if (
+      member.operationKind === trackingWriteBackOperationKind ||
+      member.operationKind === shipWithoutTrackingOperationKind
+    ) {
+      if (
+        (!isClaimedTrackingWriteBackOutcome(outcome) && !isClaimedShipWithoutTrackingOutcome(outcome)) ||
+        outcome.operationKind !== member.operationKind ||
+        outcome.payloadDigest !== member.payloadDigest ||
+        outcome.recordId !== member.payload.recordId
+      )
+        refuse();
+    } else if (
+      "operationKind" in outcome ||
+      outcome.desiredStateSequence !== ("desiredStateSequence" in member ? member.desiredStateSequence : 0)
+    )
+      refuse();
   }
 }
 export function nextRevision(revision: number): number {

@@ -58,6 +58,27 @@
       "order": 50
     },
     {
+      "subscriptionName": "fulfillment.channel-tracking-writeback-subscription",
+      "handlerKind": "projection",
+      "projectionName": "fulfillment-channel-tracking-writeback-subscription",
+      "sourceContextName": "channels",
+      "targetContextName": "fulfillment",
+      "subscriptionVersion": 1,
+      "checkpointKey": "fulfillment-channel-tracking-writeback-subscription:channels:v1",
+      "handlers": {
+        "channels.tracking-writeback.reported": "<function>"
+      },
+      "inlineApply": false,
+      "errorPolicy": "strict-per-stream",
+      "checkpointBatchSize": 100,
+      "projectionCascadeChunkSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "eventTypes": ["channels.tracking-writeback.reported"],
+      "streamPrefixes": "<undefined>",
+      "order": 51
+    },
+    {
       "subscriptionName": "fulfillment.fulfillment-channel-record-projection",
       "handlerKind": "projection",
       "projectionName": "fulfillment-channel-record-projection",
@@ -67,7 +88,11 @@
       "checkpointKey": "fulfillment-channel-record-projection:fulfillment:v1",
       "handlers": {
         "fulfillment.channel-fulfillment-record.created": "<function>",
-        "fulfillment.channel-fulfillment-record.quarantined": "<function>"
+        "fulfillment.channel-fulfillment-record.quarantined": "<function>",
+        "fulfillment.channel-package.packed": "<function>",
+        "fulfillment.channel-package.dispatched": "<function>",
+        "fulfillment.channel-package.write-back-retry-queued": "<function>",
+        "fulfillment.channel-package.write-back-recorded": "<function>"
       },
       "inlineApply": false,
       "errorPolicy": "strict-per-stream",
@@ -77,7 +102,11 @@
       "projectionStatementTimeoutMs": "<undefined>",
       "eventTypes": [
         "fulfillment.channel-fulfillment-record.created",
-        "fulfillment.channel-fulfillment-record.quarantined"
+        "fulfillment.channel-fulfillment-record.quarantined",
+        "fulfillment.channel-package.dispatched",
+        "fulfillment.channel-package.packed",
+        "fulfillment.channel-package.write-back-recorded",
+        "fulfillment.channel-package.write-back-retry-queued"
       ],
       "streamPrefixes": ["fulfillment."],
       "order": 3
@@ -353,8 +382,8 @@
       "errorPolicy": "<undefined>",
       "batchSize": "<undefined>",
       "checkpointBatchSize": "<undefined>",
-      "projectionTransactionTimeoutMs": "<undefined>",
       "projectionStatementTimeoutMs": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
       "projectionTransactionBudgetEscalationMs": "<undefined>",
       "projectionCascadeChunkSize": "<undefined>",
       "order": 10
@@ -377,11 +406,32 @@
       "errorPolicy": "<undefined>",
       "batchSize": "<undefined>",
       "checkpointBatchSize": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
       "projectionTransactionTimeoutMs": "<undefined>",
       "projectionStatementTimeoutMs": "<undefined>",
       "projectionTransactionBudgetEscalationMs": "<undefined>",
       "projectionCascadeChunkSize": "<undefined>",
       "order": 50
+    },
+    {
+      "subscriptionName": "fulfillment.channel-tracking-writeback-subscription",
+      "handlerKind": "projection",
+      "sourceContextName": "channels",
+      "projectionName": "fulfillment-channel-tracking-writeback-subscription",
+      "subscriptionVersion": 1,
+      "handlers": {
+        "channels.tracking-writeback.reported": "<function>"
+      },
+      "eventTypes": ["channels.tracking-writeback.reported"],
+      "streamPrefixes": "<undefined>",
+      "errorPolicy": "<undefined>",
+      "batchSize": "<undefined>",
+      "checkpointBatchSize": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionTransactionBudgetEscalationMs": "<undefined>",
+      "projectionCascadeChunkSize": "<undefined>",
+      "order": 51
     },
     {
       "subscriptionName": "fulfillment.order-group-admission-subscription",

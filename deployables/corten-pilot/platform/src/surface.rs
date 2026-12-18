@@ -2,6 +2,9 @@ use corten::prelude::*;
 
 /// Chase Sets surface paint, independent of an element's layout, spacing, and semantics.
 ///
+/// The role contract is documented in `packages/design-system/INK_FOIL_LANGUAGE.md`; keep this
+/// enum in lockstep with that cross-platform vocabulary.
+///
 /// Each role is emitted inside this component's stylesheet namespace. Keeping the role in that
 /// namespace lets screens use local names such as `spotlight` without inheriting the design
 /// system's campaign paint.

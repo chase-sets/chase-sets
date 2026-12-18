@@ -7,7 +7,7 @@ import { CHANNEL_STOCK_ALLOCATION_SUBSCRIPTION_VERSION } from "../integrations/r
 const contextRoot = path.resolve(import.meta.dirname, "../../..");
 
 describe("channel-subscription-order-fence", () => {
-  it("keeps five ordered projection subscriptions below all four reactions", () => {
+  it("keeps six ordered projection subscriptions below all four reactions", () => {
     const subscriptions = contextManifest.eventSubscriptions.filter(
       (entry) => entry.projectionName !== "channel-fulfillment-item-facts",
     );
@@ -20,13 +20,15 @@ describe("channel-subscription-order-fence", () => {
       "inventory",
       "channels",
       "channels",
+      "fulfillment",
     ]);
-    expect(new Set(subscriptions.map((entry) => entry.sourceContextName)).size).toBe(4);
-    expect(subscriptions.map((entry) => entry.order)).toEqual([10, 20, 30, 40, 50]);
+    expect(new Set(subscriptions.map((entry) => entry.sourceContextName)).size).toBe(5);
+    expect(subscriptions.map((entry) => entry.order)).toEqual([10, 20, 30, 40, 50, 55]);
     expect(subscriptions[4]).toMatchObject({
       projectionName: "tcgplayer-csv-projection",
       streamPrefixes: ["channels.tcgplayer-sync-run-"],
     });
+    expect(subscriptions[5]).toMatchObject({ projectionName: "channel-tracking-writeback" });
     expect(Math.max(...subscriptions.map((entry) => entry.order))).toBeLessThan(
       Math.min(...reactions.map((entry) => entry.order)),
     );
@@ -42,12 +44,13 @@ describe("channel-subscription-order-fence", () => {
     );
     expect(
       subscriptions.map((entry) => ("eventTypes" in entry && entry.eventTypes ? entry.eventTypes.length : 0)),
-    ).toEqual([10, 6, 9, 16, 0]);
+    ).toEqual([10, 6, 9, 17, 0, 2]);
     expect(reactions.map((entry) => entry.eventTypes.length)).toEqual([9, 6, 9, 14]);
     expect(subscriptions.map((entry) => entry.subscriptionVersion)).toEqual([
       1,
       1,
       CHANNEL_STOCK_ALLOCATION_SUBSCRIPTION_VERSION,
+      1,
       1,
       1,
     ]);
@@ -61,6 +64,7 @@ describe("channel-subscription-order-fence", () => {
       true,
     );
     expect(subscriptions[4]).not.toHaveProperty("filterToEventTypes");
+    expect(subscriptions[5]).toHaveProperty("filterToEventTypes", true);
     expect(reactions.every((entry) => entry.filterToEventTypes)).toBe(true);
     const certificationFact = "marketplace.listing.certification-number-set";
     const marketplaceFacts = subscriptions[0]?.eventTypes;
@@ -75,10 +79,16 @@ describe("channel-subscription-order-fence", () => {
       "channels.channel-listing.publication-blocked",
       "channels.channel-listing.publication-recorded",
     ];
+    // The buyer shipped-message preference never changes what a listing should look like.
+    const nonCompositionConfigurationEvents = ["channels.channel-publication-configuration.shipped-message-replaced"];
     const channelOwnedEventTypes = subscriptions[3]?.eventTypes;
     expect(channelOwnedEventTypes).toBeDefined();
+    expect(channelOwnedEventTypes).toEqual(expect.arrayContaining(nonCompositionConfigurationEvents));
     expect(reactions[3]!.eventTypes).toEqual([
-      ...(channelOwnedEventTypes ?? []).filter((eventType) => !channelListingOutcomeEvents.includes(eventType)),
+      ...(channelOwnedEventTypes ?? []).filter(
+        (eventType) =>
+          !channelListingOutcomeEvents.includes(eventType) && !nonCompositionConfigurationEvents.includes(eventType),
+      ),
       "channels.ebay-listing-check.finished",
       "channels.ebay-listing-scan.completed",
     ]);
@@ -88,7 +98,7 @@ describe("channel-subscription-order-fence", () => {
     expect(
       new Set(subscriptions.flatMap((entry) => ("eventTypes" in entry && entry.eventTypes ? entry.eventTypes : [])))
         .size,
-    ).toBe(41);
+    ).toBe(44);
   });
 });
 

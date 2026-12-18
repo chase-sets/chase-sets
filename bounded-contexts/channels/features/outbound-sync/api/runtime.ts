@@ -36,12 +36,24 @@ import { canaryReservationPrefix } from "../domain/ready-to-ship-canary";
 import { expireReadyToShipCanaries, settleReadyToShipCanary } from "./ready-to-ship-canary";
 import { isClaimedLiveExportOutcome } from "../domain/live-export-codec";
 import {
+  isClaimedTrackingWriteBackOutcome,
+  isClaimedShipWithoutTrackingOutcome,
+  trackingWriteBackOperationKind,
+  shipWithoutTrackingOperationKind,
+} from "../domain/tracking-writeback-codec";
+import {
   assertLiveExportReportFence,
   lockReservedLiveExports,
   recoverExpiredLiveExports,
   scheduleDueLiveExports,
   settleLiveExportMember,
 } from "./live-export";
+import {
+  assertTrackingWriteBackReportFence,
+  lockReservedTrackingWriteBacks,
+  recoverExpiredTrackingWriteBacks,
+  settleTrackingWriteBack,
+} from "./tracking-writeback";
 import { assertClaimedOperationClaimant, canonicalJson } from "../domain/validation";
 import { assertClaimedSubjectOutcome } from "../domain/subject-outcome-validation";
 import {
@@ -208,7 +220,13 @@ export function createOutboundSyncRuntime(
         );
         const pullMembers = await lockReservedOrderPulls(db, input.reservationId);
         const liveMembers = await lockReservedLiveExports(db, input.reservationId);
-        if (members.rows.length === 0 && pullMembers.length === 0 && liveMembers.length === 0) {
+        const trackingMembers = await lockReservedTrackingWriteBacks(db, input.reservationId);
+        if (
+          members.rows.length === 0 &&
+          pullMembers.length === 0 &&
+          liveMembers.length === 0 &&
+          trackingMembers.length === 0
+        ) {
           const concurrentlySettled = await db.query<{
             claimant: unknown;
             outcomes: unknown;
@@ -229,7 +247,10 @@ export function createOutboundSyncRuntime(
           }
           membershipMismatch();
         }
-        if (members.rows.length + pullMembers.length + liveMembers.length !== input.outcomes.length)
+        if (
+          members.rows.length + pullMembers.length + liveMembers.length + trackingMembers.length !==
+          input.outcomes.length
+        )
           membershipMismatch();
         if (input.runSettlement && (pullMembers.length > 0 || liveMembers.length > 0)) membershipMismatch();
         const reports = new Map(listingOutcomes.map((outcome) => [outcome.operationId, outcome]));
@@ -239,7 +260,15 @@ export function createOutboundSyncRuntime(
         const liveReports = new Map(
           input.outcomes.filter(isClaimedLiveExportOutcome).map((outcome) => [outcome.operationId, outcome]),
         );
-        if (reports.size + pullReports.size + liveReports.size !== input.outcomes.length) membershipMismatch();
+        const trackingReports = new Map(
+          input.outcomes
+            .filter(
+              (outcome) => isClaimedTrackingWriteBackOutcome(outcome) || isClaimedShipWithoutTrackingOutcome(outcome),
+            )
+            .map((outcome) => [outcome.operationId, outcome]),
+        );
+        if (reports.size + pullReports.size + liveReports.size + trackingReports.size !== input.outcomes.length)
+          membershipMismatch();
         const port = dependencies.claimedReservationRunSettlement;
         if (input.runSettlement && !port) {
           throw new OutboundSyncError(
@@ -265,6 +294,7 @@ export function createOutboundSyncRuntime(
           ...members.rows.map((row) => timestamp(row.claimed_until)!),
           ...pullMembers.map((member) => member.claimedUntil!),
           ...liveMembers.map((member) => member.claimedUntil!),
+          ...trackingMembers.map((member) => member.claimedUntil!),
         ].every((claimedUntil) => Date.parse(claimedUntil) <= Date.parse(currentInstant));
         const boundRun = port
           ? await port.lockBoundRun(db, {
@@ -326,6 +356,15 @@ export function createOutboundSyncRuntime(
           if (expired) throw new OutboundSyncError("reservation-expired");
           await settleLiveExportMember(db, member, report, currentInstant);
         }
+        for (const member of trackingMembers) {
+          const report = trackingReports.get(member.operationId);
+          if (!report) membershipMismatch();
+          assertTrackingWriteBackReportFence(member, report, input.claimant);
+          if (expired) throw new OutboundSyncError("reservation-expired");
+          const settled = await settleTrackingWriteBack(db, member, report, currentInstant);
+          if (settled === "terminal")
+            await dependencies.recordTrackingWriteBackOutcome?.(db, member, report, currentInstant);
+        }
         for (const row of members.rows) {
           await settleClaimedMember(
             dependencies,
@@ -364,6 +403,26 @@ export function createOutboundSyncRuntime(
       const recoveredExports = await withPgTransaction(dependencies.db, (db) =>
         recoverExpiredLiveExports(db, currentInstant),
       );
+      const expiredTracking = await withPgTransaction(dependencies.db, async (db) => {
+        const rows = await recoverExpiredTrackingWriteBacks(db, currentInstant);
+        for (const operation of rows) {
+          await dependencies.recordTrackingWriteBackOutcome?.(
+            db,
+            operation,
+            {
+              operationKind: operation.operationKind,
+              operationId: operation.operationId,
+              attemptId: operation.attemptId ?? `expired:${operation.operationId}`,
+              claimGeneration: operation.claimGeneration,
+              recordId: operation.recordId,
+              payloadDigest: operation.payloadDigest,
+              outcome: { kind: "outcome-unknown", reason: "lease-expired" },
+            },
+            currentInstant,
+          );
+        }
+        return rows.length;
+      });
       const expiredCanaries = await expireReadyToShipCanaries(dependencies.db, currentInstant);
       const recoveredInline = dependencies.recordOutcome
         ? await recoverExpiredInlineAttempts(dependencies, currentInstant)
@@ -375,6 +434,7 @@ export function createOutboundSyncRuntime(
         return (
           recoveredPulls +
           recoveredExports +
+          expiredTracking +
           expiredCanaries +
           recoveredInline +
           (await recoverExpiredReservationsWithBoundRuns(dependencies, currentInstant))
@@ -383,6 +443,7 @@ export function createOutboundSyncRuntime(
       return (
         recoveredPulls +
         recoveredExports +
+        expiredTracking +
         expiredCanaries +
         recoveredInline +
         (await withPgTransaction(dependencies.db, async (db) => {
@@ -1539,7 +1600,12 @@ function qualifiedOperationColumns(): string {
 }
 
 function isListingOutcome(outcome: ClaimedSubjectOutcome): outcome is ClaimedOperationOutcome {
-  return !isClaimedOrderPullOutcome(outcome) && !isClaimedLiveExportOutcome(outcome);
+  return (
+    !isClaimedOrderPullOutcome(outcome) &&
+    !isClaimedLiveExportOutcome(outcome) &&
+    !isClaimedTrackingWriteBackOutcome(outcome) &&
+    !isClaimedShipWithoutTrackingOutcome(outcome)
+  );
 }
 
 function membershipMismatch(): never {

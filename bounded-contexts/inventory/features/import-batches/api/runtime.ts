@@ -84,9 +84,11 @@ import {
 import { validateImportProduct } from "../domain/product-validation";
 import {
   CONNECTOR_SHADOW_STORED_STATUS,
+  holdsConnectorShadow,
   isConnectorShadowSql,
   removeSupersededConnectorShadows,
 } from "../read-model/connector-shadows";
+import { CutoverRefused, verifyCutoverShadow } from "../read-model/cutover";
 import { channelSkuHeldMessage } from "../../channel-sku-links/domain/seller-copy";
 import { importRowHeldReason, type InventoryImportRowHeldReason } from "../domain/row-held-reason";
 import {
@@ -3270,7 +3272,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
       parentResult: input.parentResult,
       resolveParentUpdate: async (queryable) => {
         await input.persist(queryable);
-        return importBatchCreateParentUpdateFromWorkUnits(
+        const parentUpdate = await importBatchCreateParentUpdateFromWorkUnits(
           queryable,
           {
             jobId: input.jobId,
@@ -3283,6 +3285,14 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
           },
           input.batchId,
         );
+        if (parentUpdate.completeJob && (await holdsConnectorShadow(queryable, input.batchId))) {
+          try {
+            await verifyCutoverShadow(queryable, { accountId: input.accountId, shadowBatchId: input.batchId });
+          } catch (error) {
+            if (!(error instanceof CutoverRefused)) throw error;
+          }
+        }
+        return parentUpdate;
       },
     });
     if (completed !== "recorded") {

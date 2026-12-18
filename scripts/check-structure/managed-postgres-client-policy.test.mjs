@@ -833,6 +833,7 @@ describe("managed Postgres Rust client recognition", () => {
       "../feed-row-projection-backend/src/row.rs",
       "Cargo.toml",
       "examples/feed_row_projection_runner_parity.rs",
+      "examples/feed_row_decode_census.rs",
       "src/envelope.rs",
       "src/lib.rs",
       "src/postgres.rs",
@@ -886,6 +887,7 @@ describe("managed Postgres Rust client recognition", () => {
     for (const target of [
       "Cargo.toml",
       "examples/policy_projection_runner_parity.rs",
+      "examples/policy_decode_census.rs",
       "src/lib.rs",
       "src/plan.rs",
       "src/postgres.rs",
@@ -933,6 +935,7 @@ describe("managed Postgres Rust client recognition", () => {
     for (const target of [
       "Cargo.toml",
       "examples/offer_standing_runner_parity.rs",
+      "examples/offer_standing_decode_census.rs",
       "src/lib.rs",
       "src/postgres.rs",
       "src/tests.rs",
@@ -990,6 +993,7 @@ describe("managed Postgres Rust client recognition", () => {
     for (const target of [
       "Cargo.toml",
       "examples/alert_page_runner_parity.rs",
+      "examples/alert_page_decode_census.rs",
       "src/lib.rs",
       "src/plan.rs",
       "src/postgres.rs",
@@ -1037,6 +1041,7 @@ describe("managed Postgres Rust client recognition", () => {
     for (const target of [
       "Cargo.toml",
       "examples/alert_notification_runner_parity.rs",
+      "examples/alert_notification_decode_census.rs",
       "src/lib.rs",
       "src/plan.rs",
       "src/postgres.rs",
@@ -1125,6 +1130,155 @@ describe("managed Postgres Rust client recognition", () => {
       expectUnrecognizedRust(bad, photoWriterDir + "/" + path);
   });
 
+  const storageLocationWriterDir =
+    "bounded-contexts/inventory/features/storage-locations/read-model/storage-location-runner";
+  function storageLocationWriterFiles() {
+    const files = writerFiles();
+    for (const target of [
+      "Cargo.toml",
+      "examples/storage_location_runner_parity.rs",
+      "src/lib.rs",
+      "src/postgres.rs",
+      "src/tests.rs",
+    ]) {
+      const path = posix.join(storageLocationWriterDir, target);
+      files[path] = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
+    }
+    return files;
+  }
+  it("binds the complete storage location writer but not a sibling consumer of its session", () => {
+    const files = storageLocationWriterFiles();
+    const report = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(report)).toEqual([]);
+    expect(member(report, storageLocationWriterDir + "/Cargo.toml")?.class).toBe("rust-bound-writer-manifest");
+    for (const path of ["src/postgres.rs", "examples/storage_location_runner_parity.rs"])
+      expect(member(report, storageLocationWriterDir + "/" + path)?.class).toBe("rust-validated-seam-writer");
+    const sibling = storageLocationWriterDir + "/examples/unbound.rs";
+    const bad = scanNativeFixture({
+      ...files,
+      [sibling]: "use chase_sets_inventory_storage_location_runner::postgres::run_once;",
+    });
+    expectUnrecognizedRust(bad, sibling);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+  });
+  it.each([
+    ["src/lib.rs", "WHERE storage_location_id = $1", "WHERE true OR storage_location_id = $1"],
+    [
+      "src/lib.rs",
+      'pub const RESET_DELETE: &str = "DELETE FROM inventory_storage_locations";',
+      'pub const RESET_DELETE: &str = "TRUNCATE inventory_storage_locations CASCADE";',
+    ],
+    ["src/postgres.rs", "if !handler.query(&children, &[]).await?.is_empty() {", "if false {"],
+  ])("refuses the unchanged storage location writer manifest after changing %s: %s", (target, before, after) => {
+    const files = storageLocationWriterFiles();
+    const path = posix.join(storageLocationWriterDir, target);
+    expect(files[path]).toContain(before);
+    files[path] = files[path].replace(before, after);
+    const bad = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+    for (const path of ["Cargo.toml", "src/postgres.rs", "examples/storage_location_runner_parity.rs"])
+      expectUnrecognizedRust(bad, storageLocationWriterDir + "/" + path);
+  });
+
+  const turnaroundPublicationWriterDir =
+    "bounded-contexts/inventory/features/turnaround/read-model/turnaround-publication-runner";
+  function turnaroundPublicationWriterFiles() {
+    const files = writerFiles();
+    for (const target of [
+      "Cargo.toml",
+      "examples/turnaround_publication_runner_parity.rs",
+      "src/lib.rs",
+      "src/postgres.rs",
+      "src/tests.rs",
+    ]) {
+      const path = posix.join(turnaroundPublicationWriterDir, target);
+      files[path] = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
+    }
+    return files;
+  }
+  it("binds the complete turnaround publication writer but not a sibling consumer of its session", () => {
+    const files = turnaroundPublicationWriterFiles();
+    const report = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(report)).toEqual([]);
+    expect(member(report, turnaroundPublicationWriterDir + "/Cargo.toml")?.class).toBe("rust-bound-writer-manifest");
+    for (const path of ["src/postgres.rs", "examples/turnaround_publication_runner_parity.rs"])
+      expect(member(report, turnaroundPublicationWriterDir + "/" + path)?.class).toBe("rust-validated-seam-writer");
+    const sibling = turnaroundPublicationWriterDir + "/examples/unbound.rs";
+    const bad = scanNativeFixture({
+      ...files,
+      [sibling]: "use chase_sets_inventory_turnaround_publication_runner::postgres::run_once;",
+    });
+    expectUnrecognizedRust(bad, sibling);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+  });
+  it.each([
+    ["src/lib.rs", "ON CONFLICT (event_id) DO NOTHING", "ON CONFLICT (event_id) DO UPDATE SET at = now()"],
+    [
+      "src/lib.rs",
+      'LISTING_STREAM_PREFIX: &str = "marketplace.listing-"',
+      'LISTING_STREAM_PREFIX: &str = "marketplace."',
+    ],
+    ["src/postgres.rs", "map_err(|_| Error::State)", "map_err(|_| Error::Handler)"],
+    ["src/postgres.rs", "Some(Reset::TruncateOwnedTables)", "Some(Reset::GenerationCutover)"],
+    [runnerRelative + "/src/recovery.rs", "WHERE contype = 'f'", "WHERE contype = 'c'"],
+  ])("refuses the unchanged turnaround publication writer manifest after changing %s: %s", (target, before, after) => {
+    const files = turnaroundPublicationWriterFiles();
+    const path = posix.join(turnaroundPublicationWriterDir, target);
+    expect(files[path]).toContain(before);
+    files[path] = files[path].replace(before, after);
+    const bad = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+    for (const path of ["Cargo.toml", "src/postgres.rs", "examples/turnaround_publication_runner_parity.rs"])
+      expectUnrecognizedRust(bad, turnaroundPublicationWriterDir + "/" + path);
+  });
+
+  const reservationWriterDir = "bounded-contexts/inventory/features/reservations/read-model/reservation-runner";
+  function reservationWriterFiles() {
+    const files = writerFiles();
+    for (const target of [
+      "Cargo.toml",
+      "examples/reservation_runner_parity.rs",
+      "src/lib.rs",
+      "src/postgres.rs",
+      "src/tests.rs",
+    ]) {
+      const path = posix.join(reservationWriterDir, target);
+      files[path] = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
+    }
+    return files;
+  }
+  it("binds the complete reservation writer but not a sibling consumer of its session", () => {
+    const files = reservationWriterFiles();
+    const report = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(report)).toEqual([]);
+    expect(member(report, reservationWriterDir + "/Cargo.toml")?.class).toBe("rust-bound-writer-manifest");
+    for (const path of ["src/postgres.rs", "examples/reservation_runner_parity.rs"])
+      expect(member(report, reservationWriterDir + "/" + path)?.class).toBe("rust-validated-seam-writer");
+    const sibling = reservationWriterDir + "/examples/unbound.rs";
+    const bad = scanNativeFixture({
+      ...files,
+      [sibling]: "use chase_sets_inventory_reservation_runner::postgres::run_once;",
+    });
+    expectUnrecognizedRust(bad, sibling);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+  });
+  it.each([
+    ["src/lib.rs", "WHERE reservation_request_id = $1", "WHERE true OR reservation_request_id = $1"],
+    ["src/lib.rs", 'STREAM_PREFIXES: &[&str] = &["inventory."]', "STREAM_PREFIXES: &[&str] = &[]"],
+    ["src/postgres.rs", "map_err(|_| Error::State)", "map_err(|_| Error::Handler)"],
+    ["src/postgres.rs", "Some(Reset::TruncateOwnedTables)", "Some(Reset::GenerationCutover)"],
+    [runnerRelative + "/src/recovery.rs", "WHERE contype = 'f'", "WHERE contype = 'c'"],
+  ])("refuses the unchanged reservation writer manifest after changing %s: %s", (target, before, after) => {
+    const files = reservationWriterFiles();
+    const path = posix.join(reservationWriterDir, target);
+    expect(files[path]).toContain(before);
+    files[path] = files[path].replace(before, after);
+    const bad = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+    for (const path of ["Cargo.toml", "src/postgres.rs", "examples/reservation_runner_parity.rs"])
+      expectUnrecognizedRust(bad, reservationWriterDir + "/" + path);
+  });
+
   const affectedLineWriterDir =
     "bounded-contexts/platform-operations/features/support-requests/integrations/source/affected-line-amount-runner";
   function affectedLineWriterFiles() {
@@ -1132,7 +1286,9 @@ describe("managed Postgres Rust client recognition", () => {
     for (const target of [
       "Cargo.toml",
       "examples/affected_line_amount_runner_parity.rs",
+      "examples/affected_line_decode_census.rs",
       "src/lib.rs",
+      "src/plan.rs",
       "src/postgres.rs",
       "src/tests.rs",
     ]) {
@@ -1180,7 +1336,9 @@ describe("managed Postgres Rust client recognition", () => {
   const marketWriterTargets = [
     "Cargo.toml",
     "examples/market_projection_runner_parity.rs",
+    "examples/market_decode_census.rs",
     "src/lib.rs",
+    "src/decode.rs",
     "src/listing_json.rs",
     "src/measures.rs",
     "src/scoring.rs",
@@ -1251,6 +1409,7 @@ describe("managed Postgres Rust client recognition", () => {
     for (const target of [
       "Cargo.toml",
       "examples/item_detail_runner_parity.rs",
+      "examples/item_detail_decode_census.rs",
       "src/lib.rs",
       "src/page.rs",
       "src/plan.rs",
@@ -1307,6 +1466,7 @@ describe("managed Postgres Rust client recognition", () => {
       "../channel-allocation-projection/src/lib.rs",
       "../channel-allocation-projection/src/tests.rs",
       "Cargo.toml",
+      "examples/channel_allocation_decode_census.rs",
       "examples/channel_allocation_runner_parity.rs",
       "src/lib.rs",
       "src/postgres.rs",
@@ -1351,6 +1511,424 @@ describe("managed Postgres Rust client recognition", () => {
     expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
     for (const path of ["Cargo.toml", "src/postgres.rs", "examples/channel_allocation_runner_parity.rs"])
       expectUnrecognizedRust(bad, allocationWriterDir + "/" + path);
+  });
+
+  const holdWriterDir = "bounded-contexts/inventory/features/holds/read-model/hold-runner";
+  function holdWriterFiles() {
+    const files = writerFiles();
+    for (const target of [
+      "Cargo.toml",
+      "examples/hold_runner_parity.rs",
+      "src/lib.rs",
+      "src/postgres.rs",
+      "src/tests.rs",
+    ]) {
+      const path = posix.join(holdWriterDir, target);
+      files[path] = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
+    }
+    return files;
+  }
+  it("binds the complete hold writer but not a sibling consumer of its session", () => {
+    const files = holdWriterFiles();
+    const report = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(report)).toEqual([]);
+    expect(member(report, holdWriterDir + "/Cargo.toml")?.class).toBe("rust-bound-writer-manifest");
+    for (const path of ["src/postgres.rs", "examples/hold_runner_parity.rs"])
+      expect(member(report, holdWriterDir + "/" + path)?.class).toBe("rust-validated-seam-writer");
+    const sibling = holdWriterDir + "/examples/unbound.rs";
+    const bad = scanNativeFixture({
+      ...files,
+      [sibling]: "use chase_sets_inventory_hold_runner::postgres::run_once;",
+    });
+    expectUnrecognizedRust(bad, sibling);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+  });
+  it.each([
+    ["src/lib.rs", "WHERE inventory_holds.last_stream_version < $11", "WHERE true"],
+    ["src/lib.rs", 'STREAM_PREFIXES: &[&str] = &["inventory."]', 'STREAM_PREFIXES: &[&str] = &["inventory"]'],
+    ["src/lib.rs", '("23503", "inventory_holds_item_id_fkey")', '("23514", "inventory_holds_item_id_fkey")'],
+    ["src/postgres.rs", "return Err(Error::State);", "return Ok(());"],
+    ["src/postgres.rs", "Some(Reset::TruncateOwnedTables)", "Some(Reset::GenerationCutover)"],
+    [runnerRelative + "/src/recovery.rs", "WHERE contype = 'f'", "WHERE contype = 'c'"],
+  ])("refuses the unchanged hold writer manifest after changing %s: %s", (target, before, after) => {
+    const files = holdWriterFiles();
+    const path = posix.join(holdWriterDir, target);
+    expect(files[path]).toContain(before);
+    files[path] = files[path].replace(before, after);
+    const bad = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+    for (const path of ["Cargo.toml", "src/postgres.rs", "examples/hold_runner_parity.rs"])
+      expectUnrecognizedRust(bad, holdWriterDir + "/" + path);
+  });
+
+  const restockDecisionWriterDir =
+    "bounded-contexts/inventory/features/restock-decisions/read-model/restock-decision-runner";
+  function restockDecisionWriterFiles() {
+    const files = writerFiles();
+    for (const target of [
+      "Cargo.toml",
+      "examples/restock_decision_runner_parity.rs",
+      "src/lib.rs",
+      "src/postgres.rs",
+      "src/tests.rs",
+    ]) {
+      const path = posix.join(restockDecisionWriterDir, target);
+      files[path] = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
+    }
+    return files;
+  }
+  it("binds the complete restock decision writer but not a sibling consumer of its session", () => {
+    const files = restockDecisionWriterFiles();
+    const report = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(report)).toEqual([]);
+    expect(member(report, restockDecisionWriterDir + "/Cargo.toml")?.class).toBe("rust-bound-writer-manifest");
+    for (const path of ["src/postgres.rs", "examples/restock_decision_runner_parity.rs"])
+      expect(member(report, restockDecisionWriterDir + "/" + path)?.class).toBe("rust-validated-seam-writer");
+    const sibling = restockDecisionWriterDir + "/examples/unbound.rs";
+    const bad = scanNativeFixture({
+      ...files,
+      [sibling]: "use chase_sets_inventory_restock_decision_runner::postgres::run_once;",
+    });
+    expectUnrecognizedRust(bad, sibling);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+  });
+  it.each([
+    ["src/lib.rs", "AND inventory_restock_decisions.status = 'pending'", "AND true"],
+    ["src/lib.rs", 'STREAM_PREFIXES: &[&str] = &["inventory."]', 'STREAM_PREFIXES: &[&str] = &["inventory"]'],
+    [
+      "src/lib.rs",
+      '("23503", "inventory_restock_decisions_item_id_fkey")',
+      '("23514", "inventory_restock_decisions_item_id_fkey")',
+    ],
+    ["src/postgres.rs", "return Err(Error::State);", "return Ok(());"],
+    ["src/postgres.rs", "Some(Reset::TruncateOwnedTables)", "Some(Reset::GenerationCutover)"],
+    [runnerRelative + "/src/recovery.rs", "WHERE contype = 'f'", "WHERE contype = 'c'"],
+  ])("refuses the unchanged restock decision writer manifest after changing %s: %s", (target, before, after) => {
+    const files = restockDecisionWriterFiles();
+    const path = posix.join(restockDecisionWriterDir, target);
+    expect(files[path]).toContain(before);
+    files[path] = files[path].replace(before, after);
+    const bad = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+    for (const path of ["Cargo.toml", "src/postgres.rs", "examples/restock_decision_runner_parity.rs"])
+      expectUnrecognizedRust(bad, restockDecisionWriterDir + "/" + path);
+  });
+
+  const itemWriterDir = "bounded-contexts/inventory/features/inventory-items/read-model/item-runner";
+  function itemWriterFiles() {
+    const files = writerFiles();
+    for (const target of [
+      "Cargo.toml",
+      "examples/item_runner_parity.rs",
+      "src/lib.rs",
+      "src/postgres.rs",
+      "src/tests.rs",
+    ]) {
+      const path = posix.join(itemWriterDir, target);
+      files[path] = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
+    }
+    return files;
+  }
+  it("binds the complete item writer but not a sibling consumer of its session", () => {
+    const files = itemWriterFiles();
+    const report = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(report)).toEqual([]);
+    expect(member(report, itemWriterDir + "/Cargo.toml")?.class).toBe("rust-bound-writer-manifest");
+    for (const path of ["src/postgres.rs", "examples/item_runner_parity.rs"])
+      expect(member(report, itemWriterDir + "/" + path)?.class).toBe("rust-validated-seam-writer");
+    const sibling = itemWriterDir + "/examples/unbound.rs";
+    const bad = scanNativeFixture({
+      ...files,
+      [sibling]: "use chase_sets_inventory_item_runner::postgres::run_once;",
+    });
+    expectUnrecognizedRust(bad, sibling);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+  });
+  it.each([
+    ["src/lib.rs", "WHERE inventory_items.last_stream_version < $9", "WHERE true"],
+    ["src/lib.rs", 'STREAM_PREFIXES: &[&str] = &["inventory."]', 'STREAM_PREFIXES: &[&str] = &["inventory"]'],
+    [
+      "src/lib.rs",
+      '("23503", "inventory_items_storage_location_id_fkey")',
+      '("23514", "inventory_items_storage_location_id_fkey")',
+    ],
+    ["src/postgres.rs", "return Err(Error::State);", "return Ok(());"],
+    ["src/postgres.rs", "Some(Reset::TruncateOwnedTables)", "Some(Reset::GenerationCutover)"],
+    [runnerRelative + "/src/recovery.rs", "WHERE contype = 'f'", "WHERE contype = 'c'"],
+  ])("refuses the unchanged item writer manifest after changing %s: %s", (target, before, after) => {
+    const files = itemWriterFiles();
+    const path = posix.join(itemWriterDir, target);
+    expect(files[path]).toContain(before);
+    files[path] = files[path].replace(before, after);
+    const bad = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+    for (const path of ["Cargo.toml", "src/postgres.rs", "examples/item_runner_parity.rs"])
+      expectUnrecognizedRust(bad, itemWriterDir + "/" + path);
+  });
+
+  const recoveredItemWriterDir = "bounded-contexts/inventory/features/recovered-items/read-model/recovered-item-runner";
+  function recoveredItemWriterFiles() {
+    const files = writerFiles();
+    for (const target of [
+      "Cargo.toml",
+      "examples/recovered_item_runner_parity.rs",
+      "src/lib.rs",
+      "src/postgres.rs",
+      "src/tests.rs",
+    ]) {
+      const path = posix.join(recoveredItemWriterDir, target);
+      files[path] = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
+    }
+    return files;
+  }
+  it("binds the complete recovered item writer but not a sibling consumer of its session", () => {
+    const files = recoveredItemWriterFiles();
+    const report = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(report)).toEqual([]);
+    expect(member(report, recoveredItemWriterDir + "/Cargo.toml")?.class).toBe("rust-bound-writer-manifest");
+    for (const path of ["src/postgres.rs", "examples/recovered_item_runner_parity.rs"])
+      expect(member(report, recoveredItemWriterDir + "/" + path)?.class).toBe("rust-validated-seam-writer");
+    const sibling = recoveredItemWriterDir + "/examples/unbound.rs";
+    const bad = scanNativeFixture({
+      ...files,
+      [sibling]: "use chase_sets_inventory_recovered_item_runner::postgres::run_once;",
+    });
+    expectUnrecognizedRust(bad, sibling);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+  });
+  it.each([
+    ["src/lib.rs", "WHERE inventory_recovered_items.last_stream_version < EXCLUDED.last_stream_version", "WHERE true"],
+    ["src/lib.rs", 'STREAM_PREFIXES: &[&str] = &["inventory."]', 'STREAM_PREFIXES: &[&str] = &["inventory"]'],
+    ["src/lib.rs", "pub const ACTOR_BIND: usize = 3;", "pub const ACTOR_BIND: usize = 2;"],
+    ["src/postgres.rs", "return Err(Error::State);", "return Ok(());"],
+    ["src/postgres.rs", "Some(Reset::TruncateOwnedTables)", "Some(Reset::GenerationCutover)"],
+    [runnerRelative + "/src/recovery.rs", "WHERE contype = 'f'", "WHERE contype = 'c'"],
+    [
+      runnerRelative + "/src/postgres/source.rs",
+      "WHERE event_id = $1 AND global_position = $2::bigint",
+      "WHERE event_id = $1",
+    ],
+  ])("refuses the unchanged recovered item writer manifest after changing %s: %s", (target, before, after) => {
+    const files = recoveredItemWriterFiles();
+    const path = posix.join(recoveredItemWriterDir, target);
+    expect(files[path]).toContain(before);
+    files[path] = files[path].replace(before, after);
+    const bad = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+    for (const path of ["Cargo.toml", "src/postgres.rs", "examples/recovered_item_runner_parity.rs"])
+      expectUnrecognizedRust(bad, recoveredItemWriterDir + "/" + path);
+  });
+
+  const turnaroundWriterDir = "bounded-contexts/inventory/features/turnaround/read-model/turnaround-runner";
+  function turnaroundWriterFiles() {
+    const files = writerFiles();
+    for (const target of [
+      "Cargo.toml",
+      "examples/turnaround_runner_parity.rs",
+      "src/lib.rs",
+      "src/postgres.rs",
+      "src/tests.rs",
+    ]) {
+      const path = posix.join(turnaroundWriterDir, target);
+      files[path] = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
+    }
+    return files;
+  }
+  it("binds the complete turnaround writer but not a sibling consumer of its session", () => {
+    const files = turnaroundWriterFiles();
+    const report = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(report)).toEqual([]);
+    expect(member(report, turnaroundWriterDir + "/Cargo.toml")?.class).toBe("rust-bound-writer-manifest");
+    for (const path of ["src/postgres.rs", "examples/turnaround_runner_parity.rs"])
+      expect(member(report, turnaroundWriterDir + "/" + path)?.class).toBe("rust-validated-seam-writer");
+    const sibling = turnaroundWriterDir + "/examples/unbound.rs";
+    const bad = scanNativeFixture({
+      ...files,
+      [sibling]: "use chase_sets_inventory_turnaround_runner::postgres::run_once;",
+    });
+    expectUnrecognizedRust(bad, sibling);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+  });
+  it.each([
+    ["src/lib.rs", "ON CONFLICT (event_id) DO NOTHING", "ON CONFLICT (event_id) DO UPDATE SET recorded_at = now()"],
+    ["src/lib.rs", 'STREAM_PREFIXES: &[&str] = &["inventory."]', 'STREAM_PREFIXES: &[&str] = &["inventory"]'],
+    ["src/postgres.rs", "Refusal::Throws(_) => Error::Handler", "Refusal::Throws(_) => Error::State"],
+    ["src/postgres.rs", "Some(Reset::TruncateOwnedTables)", "Some(Reset::GenerationCutover)"],
+    [runnerRelative + "/src/recovery.rs", "WHERE contype = 'f'", "WHERE contype = 'c'"],
+  ])("refuses the unchanged turnaround writer manifest after changing %s: %s", (target, before, after) => {
+    const files = turnaroundWriterFiles();
+    const path = posix.join(turnaroundWriterDir, target);
+    expect(files[path]).toContain(before);
+    files[path] = files[path].replace(before, after);
+    const bad = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+    for (const path of ["Cargo.toml", "src/postgres.rs", "examples/turnaround_runner_parity.rs"])
+      expectUnrecognizedRust(bad, turnaroundWriterDir + "/" + path);
+  });
+
+  const checkoutCatalogWriterDir = "bounded-contexts/checkout/features/cart/integrations/catalog/catalog-item-runner";
+  const catalogMirrorRelative = "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror";
+  function checkoutCatalogWriterFiles() {
+    const files = writerFiles();
+    for (const target of [
+      "Cargo.toml",
+      "examples/catalog_item_runner_parity.rs",
+      "src/lib.rs",
+      "src/postgres.rs",
+      "src/tests.rs",
+      ...["Cargo.toml", "src/lib.rs", "src/js.rs", "src/schema.rs", "src/sql.rs", "src/text.rs"].map((file) =>
+        posix.join(catalogMirrorRelative, file),
+      ),
+    ]) {
+      const path = posix.join(checkoutCatalogWriterDir, target);
+      files[path] = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
+    }
+    return files;
+  }
+  it("binds the complete Checkout catalog mirror writer but not a sibling consumer of its session", () => {
+    const files = checkoutCatalogWriterFiles();
+    const report = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(report)).toEqual([]);
+    expect(member(report, checkoutCatalogWriterDir + "/Cargo.toml")?.class).toBe("rust-bound-writer-manifest");
+    for (const path of ["src/postgres.rs", "src/tests.rs", "examples/catalog_item_runner_parity.rs"])
+      expect(member(report, checkoutCatalogWriterDir + "/" + path)?.class).toBe("rust-validated-seam-writer");
+    const sibling = checkoutCatalogWriterDir + "/examples/unbound.rs";
+    const bad = scanNativeFixture({
+      ...files,
+      [sibling]: "use chase_sets_checkout_catalog_item_runner::postgres::run_once;",
+    });
+    expectUnrecognizedRust(bad, sibling);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+  });
+  it.each([
+    [catalogMirrorRelative + "/src/sql.rs", "AND product_schema IS DISTINCT FROM $2::jsonb", "AND true"],
+    [
+      catalogMirrorRelative + "/src/lib.rs",
+      'ITEM_STREAM_PREFIX: &str = "catalog.item-"',
+      'ITEM_STREAM_PREFIX: &str = "catalog."',
+    ],
+    [catalogMirrorRelative + "/src/schema.rs", "Some(_) => return Err(Refusal::Schema),", "Some(_) => Vec::new(),"],
+    [catalogMirrorRelative + "/src/text.rs", 'eq_ignore_ascii_case("jp")', 'eq_ignore_ascii_case("xx")'],
+    [catalogMirrorRelative + "/Cargo.toml", 'ryu-js = "1"', 'ryu-js = "0.2"'],
+    ["src/lib.rs", 'retired: "archived",', 'retired: "retired",'],
+    ["src/postgres.rs", "Some(Reset::ReplayOnly)", "Some(Reset::GenerationCutover)"],
+    ["src/postgres.rs", "if params.len() != values.len()", "if false"],
+    ["../" + runnerRelative + "/src/recovery.rs", "WHERE contype = 'f'", "WHERE contype = 'c'"],
+  ])("refuses the unchanged Checkout catalog mirror writer manifest after changing %s: %s", (target, before, after) => {
+    const files = checkoutCatalogWriterFiles();
+    const path = posix.join(checkoutCatalogWriterDir, target);
+    expect(files[path]).toContain(before);
+    files[path] = files[path].replace(before, after);
+    const bad = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+    for (const path of ["Cargo.toml", "src/postgres.rs", "examples/catalog_item_runner_parity.rs"])
+      expectUnrecognizedRust(bad, checkoutCatalogWriterDir + "/" + path);
+  });
+
+  const catalogItemWriterDir =
+    "bounded-contexts/inventory/features/inventory-items/integrations/catalog/catalog-item-runner";
+  function catalogItemWriterFiles() {
+    const files = writerFiles();
+    for (const target of [
+      "Cargo.toml",
+      "examples/catalog_item_runner_parity.rs",
+      "src/lib.rs",
+      "src/postgres.rs",
+      "src/schema.rs",
+      "src/sql.rs",
+      "src/tests.rs",
+      "src/text.rs",
+    ]) {
+      const path = posix.join(catalogItemWriterDir, target);
+      files[path] = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
+    }
+    return files;
+  }
+  it("binds the complete catalog mirror writer but not a sibling consumer of its session", () => {
+    const files = catalogItemWriterFiles();
+    const report = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(report)).toEqual([]);
+    expect(member(report, catalogItemWriterDir + "/Cargo.toml")?.class).toBe("rust-bound-writer-manifest");
+    for (const path of ["src/postgres.rs", "examples/catalog_item_runner_parity.rs"])
+      expect(member(report, catalogItemWriterDir + "/" + path)?.class).toBe("rust-validated-seam-writer");
+    const sibling = catalogItemWriterDir + "/examples/unbound.rs";
+    const bad = scanNativeFixture({
+      ...files,
+      [sibling]: "use chase_sets_inventory_catalog_item_runner::postgres::run_once;",
+    });
+    expectUnrecognizedRust(bad, sibling);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+  });
+  it.each([
+    ["src/sql.rs", "FOR UPDATE OF fence", "FOR SHARE OF fence"],
+    ["src/sql.rs", "AND product_schema IS DISTINCT FROM $2::jsonb", "AND true"],
+    ["src/lib.rs", 'ITEM_STREAM_PREFIX: &str = "catalog.item-"', 'ITEM_STREAM_PREFIX: &str = "catalog."'],
+    ["src/postgres.rs", "Some(Reset::ReplayOnly)", "Some(Reset::GenerationCutover)"],
+    ["src/postgres.rs", "if params.len() != values.len()", "if false"],
+    ["src/schema.rs", "Some(_) => return Err(Refusal::Schema),", "Some(_) => Vec::new(),"],
+    ["src/text.rs", 'eq_ignore_ascii_case("jp")', 'eq_ignore_ascii_case("xx")'],
+    // One level deeper than the other writers.
+    ["../" + runnerRelative + "/src/recovery.rs", "WHERE contype = 'f'", "WHERE contype = 'c'"],
+  ])("refuses the unchanged catalog mirror writer manifest after changing %s: %s", (target, before, after) => {
+    const files = catalogItemWriterFiles();
+    const path = posix.join(catalogItemWriterDir, target);
+    expect(files[path]).toContain(before);
+    files[path] = files[path].replace(before, after);
+    const bad = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+    for (const path of ["Cargo.toml", "src/postgres.rs", "examples/catalog_item_runner_parity.rs"])
+      expectUnrecognizedRust(bad, catalogItemWriterDir + "/" + path);
+  });
+
+  const holdCollisionWriterDir = "bounded-contexts/inventory/features/hold-collisions/read-model/hold-collision-runner";
+  function holdCollisionWriterFiles() {
+    const files = writerFiles();
+    for (const target of [
+      "Cargo.toml",
+      "examples/hold_collision_runner_parity.rs",
+      "src/lib.rs",
+      "src/postgres.rs",
+      "src/tests.rs",
+    ]) {
+      const path = posix.join(holdCollisionWriterDir, target);
+      files[path] = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
+    }
+    return files;
+  }
+  it("binds the complete hold collision writer but not a sibling consumer of its session", () => {
+    const files = holdCollisionWriterFiles();
+    const report = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(report)).toEqual([]);
+    expect(member(report, holdCollisionWriterDir + "/Cargo.toml")?.class).toBe("rust-bound-writer-manifest");
+    for (const path of ["src/postgres.rs", "examples/hold_collision_runner_parity.rs"])
+      expect(member(report, holdCollisionWriterDir + "/" + path)?.class).toBe("rust-validated-seam-writer");
+    const sibling = holdCollisionWriterDir + "/examples/unbound.rs";
+    const bad = scanNativeFixture({
+      ...files,
+      [sibling]: "use chase_sets_inventory_hold_collision_runner::postgres::run_once;",
+    });
+    expectUnrecognizedRust(bad, sibling);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+  });
+  it.each([
+    [
+      "src/lib.rs",
+      "inventory_hold_collisions.last_stream_version < EXCLUDED.last_stream_version",
+      "inventory_hold_collisions.last_stream_version <= EXCLUDED.last_stream_version",
+    ],
+    ["src/lib.rs", 'STREAM_PREFIXES: &[&str] = &["inventory."]', "STREAM_PREFIXES: &[&str] = &[]"],
+    ["src/postgres.rs", "map_err(|_| Error::State)", "map_err(|_| Error::Handler)"],
+    ["src/postgres.rs", "Some(Reset::TruncateOwnedTables)", "Some(Reset::GenerationCutover)"],
+    [runnerRelative + "/src/recovery.rs", "WHERE contype = 'f'", "WHERE contype = 'c'"],
+  ])("refuses the unchanged hold collision writer manifest after changing %s: %s", (target, before, after) => {
+    const files = holdCollisionWriterFiles();
+    const path = posix.join(holdCollisionWriterDir, target);
+    expect(files[path]).toContain(before);
+    files[path] = files[path].replace(before, after);
+    const bad = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+    for (const path of ["Cargo.toml", "src/postgres.rs", "examples/hold_collision_runner_parity.rs"])
+      expectUnrecognizedRust(bad, holdCollisionWriterDir + "/" + path);
   });
 
   const itemPageDir = "bounded-contexts/discovery/features/item-detail/read-model/item-page-backend";

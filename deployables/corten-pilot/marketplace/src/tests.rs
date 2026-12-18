@@ -25341,6 +25341,9 @@ fn channel_publication_api(method: &Method, uri: &Uri, body: &str) -> Option<Res
                 "settings": { "titlePrefix": "[CS] ", "titleSuffix": "", "descriptionFooter": "Ships fast.",
                               "categoryAllowlist": ["cat_a", "cat_b"], "excludedListingIds": [],
                               "publishQuantityCap": 5, "lowStockWithholdUnits": null },
+                "shippedMessage": { "enabled": true,
+                                    "template": "Your order has shipped. Track it here: {trackingLink}",
+                                    "isDefault": true },
                 "mappingReview": {
                     "items": [mapping("Holo Rare", "proposed"), mapping("Promo", "revoked")],
                     "nextCursor": "m2",
@@ -25357,6 +25360,16 @@ fn channel_publication_api(method: &Method, uri: &Uri, body: &str) -> Option<Res
             refusal(StatusCode::BAD_REQUEST, "invalid_input", "invalid_input")
         }
         ("PUT", "settings") => applied(),
+        ("PUT", "shipped-message") => {
+            if sent["shippedMessage"]["template"].as_str().unwrap_or("").contains('<')
+                || (sent["shippedMessage"]["enabled"].as_bool().unwrap_or(false)
+                    && sent["shippedMessage"]["template"].as_str().unwrap_or("").is_empty())
+            {
+                refusal(StatusCode::BAD_REQUEST, "invalid_input", "invalid_input")
+            } else {
+                applied()
+            }
+        }
         ("POST", decision) if decision.starts_with("mappings/") && decision.ends_with("/decision") => {
             if sent["decision"] == "accept" && sent["targetKey"].is_null() {
                 Json(json!({ "kind": "refused", "code": "target-required" })).into_response()
@@ -25369,6 +25382,7 @@ fn channel_publication_api(method: &Method, uri: &Uri, body: &str) -> Option<Res
 }
 
 const PUBLICATION: &str = "/account/channels/publication/conn_active";
+const SHIPPED_MESSAGE: &str = "/account/channels/publication/conn_active/shipped-message";
 
 /// The settings form as a seller sends it: `fields` over the page's.
 fn publication_form(fields: &[(&str, &str)]) -> String {
@@ -25390,6 +25404,26 @@ fn publication_form(fields: &[(&str, &str)]) -> String {
         }
     }
     form.iter().map(|(k, v)| format!("{k}={}", crate::api::segment(v))).collect::<Vec<_>>().join("&")
+}
+
+fn shipped_message_form(fields: &[(&str, &str)]) -> String {
+    let mut form = vec![
+        ("expectedStreamVersion", "3"),
+        ("shippedMessageEnabled", "on"),
+        ("shippedMessageTemplate", "Your order has shipped. Track it here: {trackingLink}"),
+    ];
+    for (key, value) in fields {
+        match form.iter_mut().find(|(k, _)| k == key) {
+            Some(field) if !value.is_empty() => field.1 = value,
+            Some(field) => field.1 = "",
+            None => form.push((key, value)),
+        }
+    }
+    form.iter()
+        .filter(|(_, value)| !value.is_empty())
+        .map(|(k, v)| format!("{k}={}", crate::api::segment(v)))
+        .collect::<Vec<_>>()
+        .join("&")
 }
 
 /// Whether every publication form waits (its `<fieldset>` is disabled), and there is one.
@@ -25538,6 +25572,48 @@ async fn a_publication_write_waits_for_its_version_and_says_what_was_refused() {
     let (status, _, html) = pilot.send(post(PUBLICATION, "channeler", "intent=forget&expectedStreamVersion=3", false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(text(&html).contains("Unknown publication action."), "{html}");
+}
+
+#[tokio::test]
+async fn shipped_message_settings_have_defaults_and_support_disable_edit_and_reset() {
+    let pilot = Pilot::new().await;
+    let (_, _, html) = pilot.send(get(PUBLICATION, Some("channeler"))).await;
+    assert!(text(&html).contains("Message buyers when an order ships"), "{html}");
+    assert!(text(&html).contains("Your order has shipped. Track it here:"), "{html}");
+    assert!(html.contains("Use {trackingLink} for the buyer&#39;s tracking link."), "{html}");
+    assert!(html.contains(r#"name="shippedMessageTemplate""#), "{html}");
+
+    let form = shipped_message_form(&[]);
+    let (status, headers, _) = pilot.send(post(SHIPPED_MESSAGE, "channeler", &form, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert!(headers[header::LOCATION].to_str().unwrap().contains("version=4"));
+    let (_, sent) = publication_writes(&pilot).pop().unwrap();
+    assert_eq!(sent["shippedMessage"]["enabled"], true);
+
+    let form = shipped_message_form(&[("shippedMessageEnabled", "")]);
+    let (status, _, _) = pilot.send(post(SHIPPED_MESSAGE, "channeler", &form, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let (_, sent) = publication_writes(&pilot).pop().unwrap();
+    assert_eq!(sent["shippedMessage"]["enabled"], false);
+
+    let edited = shipped_message_form(&[("shippedMessageTemplate", "Track it: {trackingLink}")]);
+    let (status, _, _) = pilot.send(post(SHIPPED_MESSAGE, "channeler", &edited, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let (_, sent) = publication_writes(&pilot).pop().unwrap();
+    assert_eq!(sent["shippedMessage"]["template"], "Track it: {trackingLink}");
+
+    let invalid = shipped_message_form(&[("shippedMessageTemplate", "<b>{trackingLink}</b>")]);
+    let (status, _, html) = pilot.send(post(SHIPPED_MESSAGE, "channeler", &invalid, false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(text(&html).contains("invalid_input"), "{html}");
+    assert!(html.contains(r#"<details open><summary>Edit message"#), "the refused form stays open: {html}");
+
+    let reset = shipped_message_form(&[("reset", "default"), ("shippedMessageTemplate", "bad")]);
+    let (status, _, _) = pilot.send(post(SHIPPED_MESSAGE, "channeler", &reset, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let (_, sent) = publication_writes(&pilot).pop().unwrap();
+    assert_eq!(sent["shippedMessage"]["enabled"], true);
+    assert_eq!(sent["shippedMessage"]["template"], "Your order has shipped. Track it here: {trackingLink}");
 }
 
 #[tokio::test]
@@ -27864,6 +27940,17 @@ fn postage_api(action: &str, body: &str) -> Response {
     let records: Vec<String> =
         sent["recordIds"].as_array().map(|ids| ids.iter().map(|v| v.as_str().unwrap().to_owned()).collect()).unwrap_or_default();
     match action {
+        action if action.starts_with("packages/") => {
+            assert!(action.ends_with("/pack") || action.ends_with("/dispatch"), "unknown package action: {action}");
+            assert_eq!(sent["attempt"], "123e4567-e89b-42d3-a456-426614174000");
+            assert!(sent["expectedVersion"].is_number());
+            if action.ends_with("/dispatch") {
+                assert!(sent["idempotencyKey"].is_string());
+            } else {
+                assert_eq!(sent["mode"], "all");
+            }
+            Json(json!({"packageId":"pkg_1","version":1,"status":if action.ends_with("/pack") { "packed" } else { "dispatched" }})).into_response()
+        }
         "ready" => {
             let later = sent["cursor"].is_string();
             let order = |digit: char, reference: &str| json!({"recordId":id(digit),"externalOrderReference":reference,"quantity":1});
@@ -27924,7 +28011,7 @@ fn postage_api(action: &str, body: &str) -> Response {
                         {"externalOrderReference":"SHOP-51","lines":lines("Charizard ex")},
                         {"externalOrderReference":"SHOP-55","lines":lines("Pikachu")}
                     ]},
-                    {"number":2,"shipTo":to,"shipFrom":null,"state":"checking","orders":[
+                    {"number":2,"packageId":"pkg_2","packageVersion":0,"packingState":"awaiting-packing","shipTo":to,"shipFrom":null,"state":"bought","labelUrl":"https://labels.test/2.pdf","orders":[
                         {"externalOrderReference":"SHOP-52","lines":lines("Mew")}
                     ]}
                 ]
@@ -28153,13 +28240,24 @@ async fn printing_a_label_batch_lists_labels_in_package_order_and_one_slip_per_p
     assert_eq!(shown.matches("Test label, not valid for shipping").count(), 2, "{shown}");
     let first = shown.find("Package 1 of 2: Orders SHOP-51, SHOP-55").expect("the combined package is first");
     let second = shown.find("Package 2 of 2: Order SHOP-52").expect("then the next package");
-    assert!(first < second && shown.contains("No label yet"), "{shown}");
+    assert!(first < second, "{shown}");
     assert!(page.contains(r#"href="https://labels.test/1.pdf""#) && shown.contains("Open label"), "{page}");
     // One slip per package; the combined package's slip lists each order with its lines.
     assert_eq!(page.matches("<article").count(), 2, "{page}");
     assert!(shown.contains("Order SHOP-51") && shown.contains("Charizard ex") && shown.contains("Order SHOP-55"), "{shown}");
     assert!(shown.contains("Pikachu") && shown.contains("Pat Buyer") && shown.contains("Apt 2") && shown.contains("Card Shop"));
     assert!(page.contains(r#"data-format="thermal-4x6""#) && shown.contains("Print packing slips"), "{page}");
+    assert!(shown.contains("Pack package"), "the bought package has a one-tap pack action: {shown}");
+    assert!(!shown.contains("Mark shipped"), "an unpacked package cannot dispatch: {shown}");
+    let (status, _, packed) = pilot
+        .send(post(
+            "/account/sales/shipments/postage/documents/package/pkg_2/pack",
+            "shipper",
+            "batch=123e4567-e89b-42d3-a456-426614174000&expectedVersion=0&idempotencyKey=123e4567-e89b-42d3-a456-426614174000",
+            false,
+        ))
+        .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{packed}");
     assert!(!shown.contains('$') && shown.contains("No prices are shown on this slip."), "slips carry no prices: {shown}");
     let (_, _, letter) = pilot.send(get(uri, Some("shipper"))).await;
     assert!(letter.contains(r#"data-format="letter""#), "{letter}");
@@ -28502,7 +28600,7 @@ async fn a_connector_check_shows_what_it_would_change_and_offers_nothing_to_appl
     for expected in [
         "Your TCGplayer listings",
         "Checked ",
-        "Nothing was applied",
+        "Nothing was changed",
         "would change in your Chase Sets inventory",
         "Matched 2",
         "Held for review 1",
@@ -28535,7 +28633,7 @@ async fn a_replaced_connector_check_points_to_the_recent_imports_and_a_running_o
     let (status, _, html) = pilot.send(get(&format!("{IMPORTS_SCREEN}/imb_check_old"), Some("seller"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let shown = text(&html);
-    assert!(shown.contains("A newer check replaced this one.") && shown.contains("See recent imports"), "{shown}");
+    assert!(shown.contains("A newer Live check replaced this one.") && shown.contains("See recent imports"), "{shown}");
     assert!(!shown.contains("1 listing is held for review"), "a replaced check asks nothing: {shown}");
     assert!(!html.contains("/account/inventory/tcgplayer-listings"), "nor do its listings: {html}");
     assert!(!html.contains("data-review"), "{html}");
@@ -28543,7 +28641,7 @@ async fn a_replaced_connector_check_points_to_the_recent_imports_and_a_running_o
 
     let (status, _, html) = pilot.send(get(&format!("{IMPORTS_SCREEN}/imb_checking"), Some("seller"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(text(&html).contains("We’re still reading these listings."), "{}", text(&html));
+    assert!(text(&html).contains("We’re still checking these listings."), "{}", text(&html));
     assert!(!text(&html).contains("Matched 0"), "no counts before there are any: {}", text(&html));
     assert!(html.contains(r#"data-corten-read-again="2""#), "read again while it is checked: {html}");
     assert!(!html.contains("Show listings ("), "no listings yet: {html}");
@@ -28570,7 +28668,7 @@ async fn a_connector_check_that_did_not_finish_says_it_is_incomplete_and_counts_
         let (status, _, html) = pilot.send(get(&format!("{IMPORTS_SCREEN}/{batch}"), Some("seller"))).await;
         assert_eq!(status, StatusCode::OK, "{html}");
         let shown = text(&html);
-        assert!(shown.contains(title) && shown.contains("Nothing was applied"), "{batch}: {shown}");
+        assert!(shown.contains(title) && shown.contains("Nothing was changed"), "{batch}: {shown}");
         assert!(shown.contains("Your paired browser sends a new check"), "{batch}: {shown}");
         assert!(html.contains(r#"href="/account/inventory/imports">See recent imports"#), "{batch}: {html}");
         assert!(!shown.contains("Check again"), "nothing here asks for a new check: {shown}");
@@ -28615,7 +28713,7 @@ async fn a_commit_or_fix_to_a_connector_check_is_not_sent() {
         .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     assert!(text(&html).contains("Nothing in it can be applied."), "{}", text(&html));
-    assert!(text(&html).contains("Nothing was applied"), "the check again: {}", text(&html));
+    assert!(text(&html).contains("Nothing was changed"), "the check again: {}", text(&html));
 
     let body = format!(
         "catalogItemId=cat_card&option.dim_form=chc_raw&option.dim_condition=chc_lp&storageLocationId=loc_main&offset=0\

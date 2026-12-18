@@ -1,13 +1,13 @@
 //! Marketplace's listing, seller availability, offer, review, review scoring
 //! and review hold facts.
-use super::bind::{Bind, execute, field, first_text, part, query, stream_id, string};
+use super::bind::{Bind, execute, first_text, query};
 use super::market::{
     emit_account_market_patches, emit_listing_patch, emit_offer_patch, emit_seller_listing_patches,
     refresh_feed_row, refresh_seller_feed_rows, remember_slug_redirect,
 };
-use crate::listing_json::{listing_json_object, listing_json_object_parameter};
+use crate::decode::{self, LISTING_STREAM_PREFIX, ListingCreated, field, stream_id};
+use crate::listing_json::listing_json_object;
 use crate::{MARKETPLACE, MARKETPLACE_ORDER, scoring};
-use chase_sets_discovery_projection_slugs::create_marketplace_slug;
 use chase_sets_projection_runner::{
     Fact, Replay, js,
     postgres::{Error, Handler, Projection},
@@ -16,8 +16,6 @@ use serde_json::Value;
 
 mod sql;
 use sql::*;
-
-const LISTING_STREAM_PREFIX: &str = "marketplace.listing-";
 
 pub struct Marketplace {
     pub indexing: bool,
@@ -33,7 +31,7 @@ impl Projection for Marketplace {
         match row.kind.as_str() {
             "marketplace.listing.created" => self.listing_created(handler, row).await,
             "marketplace.listing.price-updated" => {
-                let listing = stream_id(row, LISTING_STREAM_PREFIX)?;
+                let listing = stream_id(&row.stream, LISTING_STREAM_PREFIX)?;
                 let binds = [
                     Bind::text(listing),
                     Bind::value(field(data, "priceAmount")?)?,
@@ -46,7 +44,7 @@ impl Projection for Marketplace {
                 self.refresh_listing(handler, row, listing, "price").await
             }
             "marketplace.listing.quantity-cap-updated" => {
-                let listing = stream_id(row, LISTING_STREAM_PREFIX)?;
+                let listing = stream_id(&row.stream, LISTING_STREAM_PREFIX)?;
                 let limits = field(data, "purchaseLimits")?;
                 let binds = [
                     Bind::text(listing),
@@ -64,12 +62,12 @@ impl Projection for Marketplace {
                     .await
             }
             "marketplace.listing.purchase-limits-updated" => {
-                let listing = stream_id(row, LISTING_STREAM_PREFIX)?;
-                let limits = field(data, "purchaseLimits")?;
+                let listing = stream_id(&row.stream, LISTING_STREAM_PREFIX)?;
+                let [per_order, per_day, per_account] = decode::purchase_limits(data)?;
                 let binds = [
-                    Bind::value(field_of(limits, "maxUnitsPerOrder")?)?,
-                    Bind::value(field_of(limits, "maxUnitsPerDay")?)?,
-                    Bind::value(field_of(limits, "maxUnitsPerCustomerAccount")?)?,
+                    Bind::value(per_order)?,
+                    Bind::value(per_day)?,
+                    Bind::value(per_account)?,
                     recorded(),
                     Bind::text(listing),
                 ];
@@ -78,12 +76,8 @@ impl Projection for Marketplace {
                     .await
             }
             "marketplace.listing.certification-number-set" => {
-                let listing = stream_id(row, LISTING_STREAM_PREFIX)?;
-                // A plain Error when it is not a non-empty string.
-                let number = match field(data, "certificationNumber")? {
-                    Some(Value::String(n)) if !n.is_empty() => n,
-                    _ => return Err(Error::Handler),
-                };
+                let listing = stream_id(&row.stream, LISTING_STREAM_PREFIX)?;
+                let number = decode::certification_number(data)?;
                 let binds = [Bind::text(listing), Bind::text(number), recorded()];
                 execute(handler, CERTIFICATION_NUMBER_SET, &binds).await?;
                 emit_listing_patch(handler, row, listing).await
@@ -268,21 +262,13 @@ fn optional<'v>(value: Option<&'v Value>, key: &str) -> Option<&'v Value> {
     value.and_then(Value::as_object).and_then(|o| o.get(key))
 }
 
-/// `value.key`: a TypeError on null or undefined.
-fn field_of<'v>(value: Option<&'v Value>, key: &str) -> Result<Option<&'v Value>, Error> {
-    match value {
-        None => Err(Error::Handler),
-        Some(value) => field(value, key),
-    }
-}
-
 /// `emitOfferPatch(db, event, data.offerId)`, keyed `offer:${offerId}`.
 async fn offer_patch(
     handler: &Handler<'_>,
     row: &Fact,
     offer: Option<&Value>,
 ) -> Result<(), Error> {
-    let offer = string(offer)?;
+    let offer = decode::offer_id(offer)?;
     emit_offer_patch(handler, row, offer, &format!("offer:{offer}")).await
 }
 
@@ -385,7 +371,7 @@ async fn review_submitted(handler: &Handler<'_>, row: &Fact) -> Result<(), Error
     ];
     execute(handler, REVIEW_SUBMITTED, &binds).await?;
     // The account patches key their topics by the subject.
-    let subject = string(subject)?;
+    let subject = decode::review_subject(subject)?;
     refresh_reputation(handler, subject, Bind::value(submitted_at)?).await?;
     emit_account_market_patches(handler, row, &Bind::text(subject)).await
 }
@@ -437,7 +423,7 @@ impl Marketplace {
         row: &Fact,
         status: &str,
     ) -> Result<(), Error> {
-        let listing = stream_id(row, LISTING_STREAM_PREFIX)?;
+        let listing = stream_id(&row.stream, LISTING_STREAM_PREFIX)?;
         let binds = [
             Bind::text(status),
             Bind::text(&row.recorded_at),
@@ -464,25 +450,19 @@ impl Marketplace {
 
     async fn listing_created(&self, handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
         let data = &row.payload;
-        let listing = field(data, "listingId")?;
         let product = field(data, "productId")?;
         let catalog = field(data, "catalogItemId")?;
         let item = field(data, "inventoryItemId")?;
-        // `createSlugBase` throws a TypeError on a non-string id.
-        let listing_id = listing.and_then(Value::as_str).ok_or(Error::Handler)?;
-        let product_id = product.and_then(Value::as_str).ok_or(Error::Handler)?;
-        let parts = [
-            part(field(data, "itemTitle")?)?,
-            part(field(data, "itemSubtitle")?)?,
-            part(field(data, "productSummary")?)?,
-        ];
-        let listing_slug = create_marketplace_slug(&parts, listing_id);
-        let product_slug = create_marketplace_slug(&parts, product_id);
+        let ListingCreated {
+            listing_id,
+            product_id,
+            listing_slug,
+            product_slug,
+            measures,
+        } = decode::listing_created(data)?;
         // `listingJsonObject(snapshot) ?? load(...)`, bound as
         // `listingJsonObjectParameter`: the object's JSON text, or SQL NULL.
-        let measures = match listing_json_object(field(data, "productMeasureSnapshot")?)
-            .map_err(|_| Error::State)?
-        {
+        let measures = match measures {
             Some(snapshot) => Some(snapshot),
             None => {
                 let binds = [Bind::value(catalog)?, Bind::value(product)?];
@@ -506,8 +486,7 @@ impl Marketplace {
             Some(options @ Value::Array(_)) => options.clone(),
             _ => Value::Array(vec![]),
         };
-        let graded =
-            listing_json_object_parameter(field(data, "gradedCard")?).map_err(|_| Error::State)?;
+        let graded = decode::graded_card(data)?;
         let limits = field(data, "purchaseLimits")?;
         let allowance = match field(data, "shippingAllowancePercentageBps")? {
             None | Some(Value::Null) => Bind::int(500),

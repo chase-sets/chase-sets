@@ -37,6 +37,10 @@ inputs:
     description: Fixed base backoff in milliseconds between transient CA request attempts.
     required: false
     default: "0"
+  retain-runner-ca:
+    description: Retain the runner-only CA file for one immediately following step; the caller must remove it.
+    required: false
+    default: "false"
   failure-output-path:
     description: Optional support-safe JSON path for a failed URL-export authority request.
     required: false
@@ -200,6 +204,7 @@ runs:
         AUTHORITY_ENVIRONMENT: ${{ inputs.environment }}
         AUTHORITY_NAMESPACE: ${{ inputs.namespace }}
         MANAGED_POSTGRES_CA_PATH: ${{ runner.temp }}/digitalocean-managed-postgres-ca.pem
+        MANAGED_POSTGRES_CA_RETAIN: ${{ inputs.retain-runner-ca }}
       run: |
         set -euo pipefail
         state_path="${RUNNER_TEMP}/platform-${AUTHORITY_ENVIRONMENT}.tfstate.json"

@@ -23,6 +23,7 @@ import { browserCheckpointDigest } from "./order-pull-handoff";
 import { createOrderPullExecution, RecoveryBudgetExpired } from "./order-pull-execution";
 import { canaryAuthority, canaryReservationPrefix } from "../../outbound-sync/domain/ready-to-ship-canary";
 import { createLiveExportExecution, liveExportOutcome } from "./live-export-execution";
+import type { TrackingWriteBackExecution } from "./tcgplayer-tracking-writeback-executor";
 import {
   assertStagedImportTimingTransition,
   createStagedImportReconciliationRead,
@@ -91,6 +92,7 @@ type Ports = Readonly<{
   historyAccess?(): Promise<"granted" | "required" | undefined>;
   skuAccess?(): Promise<"granted" | "required" | undefined>;
   marketEvidenceAccess?(): Promise<"granted" | "required" | undefined>;
+  buyerMessagesAccess?(): Promise<"granted" | "required" | undefined>;
   indexedDB: IDBFactory;
   keyRange: typeof IDBKeyRange;
   executors: readonly ConnectorExecutor[];
@@ -215,6 +217,12 @@ export function createConnectorOperationCoordinator(transport: Ports) {
           (pair[0] === "delist" && pair[1] === "delist") ||
           (pair[0] === "tcgplayer-order-pull" && pair[1] === "order-pull" && executor.unit === "operation") ||
           (pair[0] === "tcgplayer-live-export" && pair[1] === "live-export" && executor.unit === "operation") ||
+          (pair[0] === "tcgplayer-tracking-writeback" &&
+            pair[1] === "tracking-writeback" &&
+            executor.unit === "operation") ||
+          (pair[0] === "tcgplayer-ship-without-tracking" &&
+            pair[1] === "ship-without-tracking" &&
+            executor.unit === "operation") ||
           (["publish", "update"].includes(pair[0]) && pair[1] === "draft")
         )
       )
@@ -424,18 +432,38 @@ export function createConnectorOperationCoordinator(transport: Ports) {
                     ? { kind, reason: "claimant-cancelled" }
                     : { kind: "order-pull-unknown", reason: "admission-ambiguous" },
               }
-            : {
-                operationId: member.operationId,
-                attemptId: member.attemptId,
-                claimGeneration: member.claimGeneration,
-                desiredStateSequence: member.desiredStateSequence,
-                outcome:
-                  kind === "abandoned"
-                    ? { kind, reason: "claimant-cancelled" }
-                    : kind === "rejected"
-                      ? { kind, code: "validation" }
-                      : { kind },
-              },
+            : member.operationKind === "tcgplayer-tracking-writeback" ||
+                member.operationKind === "tcgplayer-ship-without-tracking"
+              ? {
+                  operationKind: member.operationKind,
+                  operationId: member.operationId,
+                  attemptId: member.attemptId,
+                  claimGeneration: member.claimGeneration,
+                  recordId: member.payload.recordId,
+                  payloadDigest: member.payloadDigest,
+                  outcome:
+                    kind === "rejected"
+                      ? {
+                          kind: "rejected",
+                          reason:
+                            member.operationKind === "tcgplayer-tracking-writeback"
+                              ? "invalid-tracking"
+                              : "provider-rejected",
+                        }
+                      : { kind: "outcome-unknown", reason: "unprovable-response" },
+                }
+              : {
+                  operationId: member.operationId,
+                  attemptId: member.attemptId,
+                  claimGeneration: member.claimGeneration,
+                  desiredStateSequence: "desiredStateSequence" in member ? member.desiredStateSequence : 0,
+                  outcome:
+                    kind === "abandoned"
+                      ? { kind, reason: "claimant-cancelled" }
+                      : kind === "rejected"
+                        ? { kind, code: "validation" }
+                        : { kind },
+                },
       ),
     };
   }
@@ -461,6 +489,12 @@ export function createConnectorOperationCoordinator(transport: Ports) {
   ) {
     const operations = claim.operations.map((operation) => {
       if (operation.operationKind === "tcgplayer-live-export" && !capabilities.includes("tcgplayer-live-export"))
+        refuse();
+      if (
+        (operation.operationKind === "tcgplayer-tracking-writeback" ||
+          operation.operationKind === "tcgplayer-ship-without-tracking") &&
+        !capabilities.includes(operation.operationKind)
+      )
         refuse();
       return operation;
     });
@@ -546,11 +580,15 @@ export function createConnectorOperationCoordinator(transport: Ports) {
                 // A same-operationId re-claim carries the retained handoff unchanged; only attempt identity rebinds.
                 ...(old?.operationKind === "tcgplayer-live-export" && old.handoff ? { handoff: old.handoff } : {}),
               }
-            : {
-                operationKind: operation.operationKind,
-                payload: operation.payload,
-                desiredStateSequence: operation.desiredStateSequence,
-              }),
+            : operation.operationKind === "tcgplayer-tracking-writeback"
+              ? { operationKind: operation.operationKind, payload: operation.payload }
+              : operation.operationKind === "tcgplayer-ship-without-tracking"
+                ? { operationKind: operation.operationKind, payload: operation.payload }
+                : {
+                    operationKind: operation.operationKind,
+                    payload: operation.payload,
+                    desiredStateSequence: "desiredStateSequence" in operation ? operation.desiredStateSequence : 0,
+                  }),
         payloadDigest: operation.payloadDigest,
         state: released.has(operation.operationId)
           ? "prepared"
@@ -785,6 +823,68 @@ export function createConnectorOperationCoordinator(transport: Ports) {
         },
         post: (body, postSignal) => request(input, "ingest", body, postSignal),
       });
+    };
+    const trackingExecution = (operationId: string, signal: AbortSignal): TrackingWriteBackExecution | undefined => {
+      const current = () => {
+        const member = state.members.find((row) => row.operationId === operationId);
+        if (
+          !member ||
+          (member.operationKind !== "tcgplayer-tracking-writeback" &&
+            member.operationKind !== "tcgplayer-ship-without-tracking")
+        )
+          refuse();
+        return member;
+      };
+      if (
+        !["tcgplayer-tracking-writeback", "tcgplayer-ship-without-tracking"].includes(
+          state.members.find((row) => row.operationId === operationId)?.operationKind ?? "",
+        )
+      )
+        return undefined;
+      const bound = current();
+      const fence = async () =>
+        (await authority(input)) === "paired-idle" &&
+        input.reason !== "unpair" &&
+        ports.clock.now() < Date.parse(reservation.leaseExpiresAt) &&
+        canonicalJson(await journal.read(input.connectionId)) === canonicalJson(state) &&
+        current().connectionId === input.connectionId &&
+        current().attemptId === bound.attemptId &&
+        current().claimGeneration === bound.claimGeneration &&
+        current().payloadDigest === bound.payloadDigest;
+      const run = (request: () => Request) =>
+        budget.run(
+          input.connectionId,
+          "orders",
+          "detail",
+          signal,
+          (send) => send(request()),
+          async () => {
+            if (!(await fence())) throw new OperationProtocolError("stale-fence");
+          },
+        );
+      const seller = (request: () => Request) =>
+        budget.run(
+          input.connectionId,
+          "orders",
+          "session",
+          signal,
+          (send) => send(request()),
+          async () => {
+            if (!(await fence())) throw new OperationProtocolError("stale-fence");
+          },
+        );
+      const message = (request: () => Request) =>
+        budget.run(
+          input.connectionId,
+          "orders",
+          "message",
+          signal,
+          (send) => send(request()),
+          async () => {
+            if (!(await fence())) throw new OperationProtocolError("stale-fence");
+          },
+        );
+      return { detail: run, write: run, seller, message };
     };
     const executor = executors.get(reservation.executorKey);
     if (
@@ -1086,12 +1186,30 @@ export function createConnectorOperationCoordinator(transport: Ports) {
         runlessStagedResult(result) === "hold";
       if (
         (!held &&
-          result.outcomes.some(
-            (outcome) =>
-              (outcome.outcome.kind !== "rejected" || outcome.outcome.code !== "validation") &&
-              outcome.outcome.kind !== "order-pull-unknown" &&
-              !(outcome.outcome.kind === "live-export-unknown" && outcome.outcome.reason === "authority-unavailable"),
-          )) ||
+          result.outcomes.some((outcome) => {
+            const ordinaryValidation =
+              !("operationKind" in outcome) &&
+              outcome.outcome.kind === "rejected" &&
+              "code" in outcome.outcome &&
+              outcome.outcome.code === "validation";
+            const pullUnknown =
+              "operationKind" in outcome &&
+              outcome.operationKind === "tcgplayer-order-pull" &&
+              outcome.outcome.kind === "order-pull-unknown";
+            const liveUnknown =
+              "operationKind" in outcome &&
+              outcome.operationKind === "tcgplayer-live-export" &&
+              outcome.outcome.kind === "live-export-unknown" &&
+              outcome.outcome.reason === "authority-unavailable";
+            const trackingDisposition =
+              "operationKind" in outcome &&
+              (outcome.operationKind === "tcgplayer-tracking-writeback" ||
+                outcome.operationKind === "tcgplayer-ship-without-tracking") &&
+              (outcome.outcome.kind === "rejected" ||
+                outcome.outcome.kind === "outcome-unknown" ||
+                outcome.outcome.kind === "not-attempted");
+            return !ordinaryValidation && !pullUnknown && !liveUnknown && !trackingDisposition;
+          })) ||
         (!held && executor.unit === "reservation" && !result.runSettlement)
       )
         refuse();
@@ -1189,6 +1307,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
                   }
                 : undefined,
               liveExecution(dispatched[0]!.operationId, signal),
+              trackingExecution(dispatched[0]!.operationId, signal),
             ),
             new Promise<never>((_resolve, reject) =>
               signal.addEventListener("abort", () => reject(new OperationProtocolError("incomplete-authority")), {
@@ -1364,6 +1483,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
           marketAccess === "granted" && !(await budget.ready(input.connectionId, ["session", "sales", "listings"]))
             ? undefined
             : marketAccess;
+        const buyerMessages = idle ? await ports.buyerMessagesAccess?.() : undefined;
         const claimStarted = mark();
         // Every ordinary work claim (never a provider-window claim) carries the latest observation.
         const response = await request(
@@ -1373,6 +1493,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
             ...(history ? { history } : {}),
             ...(skuReads ? { skuReads } : {}),
             ...(marketEvidence ? { marketEvidence } : {}),
+            ...(buyerMessages ? { buyerMessages } : {}),
             ...(available && capabilities.length ? { capabilities } : {}),
             ...(available && readyToShipCanary ? { readyToShipCanary: true } : {}),
             ...(available < journalLimit ? { maxOperations: available } : {}),
@@ -1395,12 +1516,13 @@ export function createConnectorOperationCoordinator(transport: Ports) {
         const received = mark();
         if (count === 0 && time) await sweepAcknowledged(input.connectionId, time, state);
         if (body.reservation === null) {
-          if (history || skuReads || marketEvidence)
+          if (history || skuReads || marketEvidence || buyerMessages)
             needsHistoryAccess =
               (history === "required" && response.headers.get("X-Channel-History-Access") === "required") ||
               (skuReads === "required" && response.headers.get("X-Channel-Sku-Reads-Access") === "required") ||
               (marketEvidence === "required" &&
-                response.headers.get("X-Channel-Market-Evidence-Access") === "required");
+                response.headers.get("X-Channel-Market-Evidence-Access") === "required") ||
+              (buyerMessages === "required" && response.headers.get("X-Channel-Buyer-Messages-Access") === "required");
           const workHeader = response.headers.get("X-Channel-History");
           const skuHeader = response.headers.get("X-Channel-Sku-Reads");
           const marketHeader = response.headers.get("X-Channel-Market-Evidence");

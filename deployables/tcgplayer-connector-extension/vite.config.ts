@@ -144,7 +144,7 @@ export function connectorViteConfig(mode: ConnectorBuildMode = "connector-local"
             const origins = [
               ...new Set(connectorHostRegistry.filter((host) => host.optional).map((host) => host.origin + "/*")),
             ];
-            if (origins.length !== 4) throw new Error("connector-order-origins-refused");
+            if (origins.length !== 5) throw new Error("connector-order-origins-refused");
             const source = (name: string) => readFileSync(resolve(import.meta.dirname, "src", name), "utf8");
             this.emitFile({
               type: "asset",

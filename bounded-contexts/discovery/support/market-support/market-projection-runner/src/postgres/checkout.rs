@@ -1,5 +1,6 @@
 //! Checkout's sell-list facts into `discovery_item_detail_sell_list_lines`.
-use super::bind::{Bind, execute, field};
+use super::bind::{Bind, execute};
+use crate::decode::{self, field};
 use crate::{CHECKOUT, CHECKOUT_ORDER};
 use chase_sets_projection_runner::{
     Fact, Replay, js,
@@ -140,19 +141,11 @@ impl Projection for Checkout {
                     let binds = [Bind::value(seller)?, Bind::value(Some(&lines))?];
                     execute(handler, COMPLETED, &binds).await?;
                 }
-                // `for (const entry of remainingLineQuantities)`: a string
-                // iterates its characters (not ported: stall); anything else
-                // but an array throws a TypeError.
-                let entries = match field(data, "remainingLineQuantities")? {
-                    Some(Value::Array(entries)) => entries,
-                    Some(Value::String(_)) => return Err(Error::State),
-                    _ => return Err(Error::Handler),
-                };
-                for entry in entries {
+                for (line, quantity) in decode::remaining_line_quantities(data)? {
                     let binds = [
                         Bind::value(seller)?,
-                        Bind::value(field(entry, "lineId")?)?,
-                        Bind::value(field(entry, "quantity")?)?,
+                        Bind::value(line)?,
+                        Bind::value(quantity)?,
                         recorded(),
                     ];
                     execute(handler, REMAINING, &binds).await?;

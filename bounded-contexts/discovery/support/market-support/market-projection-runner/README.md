@@ -91,6 +91,25 @@ to the absolute path of the `market_projection_runner_parity` example built
 with `native-postgres`. Destroy the cluster afterward. This does not prove
 managed authority or live cutover.
 
+## Decode census
+
+Every payload read that can stop a handler lives in `src/decode.rs`, and the
+handlers take their payload-derived values from it. The read-only
+[Discovery Market Decode Census](../../../../../.github/workflows/discovery-market-decode-census.yml)
+workflow (`pnpm run ops discovery:market-decode-census`) reads each source's
+subscribed facts in the group's member order, in one read-only snapshot per
+context, and plans them with `examples/market_decode_census.rs` through
+`decode::check`. It stages Product Measure Publication parts in memory and
+assembles each completion with the runner's own `measures::assemble`. Its
+artifact holds counts by event type and class only. `stalls:<field>` are the
+facts the native group would stop at where the incumbent applies them;
+`poisons:`, `refused:` and `deferred` are quarantines both runners share.
+An offer update with a non-string offer id is counted as a stall although it
+stalls only when its offer row exists. Stops that depend on stored target rows
+rather than payloads are not classified here; the feed row refresh's item
+pages are read by the
+[Discovery Feed Row Decode Census](../../../../../.github/workflows/discovery-feed-row-decode-census.yml).
+
 ## Before cutover
 
 - Census stored facts for every subscription for values the port stalls on,

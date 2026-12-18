@@ -28,19 +28,29 @@ export function connectorTransport(
               ((request.method === "GET" &&
                 url.pathname !== "/orders/search" &&
                 /^\/orders\/[a-zA-Z0-9](?:[a-zA-Z0-9._-]|%3A){0,127}$/.test(url.pathname)) ||
+                (request.method === "POST" &&
+                  /^\/orders\/[a-zA-Z0-9](?:[a-zA-Z0-9._-]|%3A){0,127}\/tracking$/.test(url.pathname) &&
+                  json) ||
                 (request.method === "POST" && url.pathname === "/orders/search" && json))
-            : candidate === "product-details"
-              ? request.method === "GET" && /^\/v2\/product\/[1-9]\d{0,15}\/details$/.test(url.pathname) && !url.search
-              : candidate === "latest-sales"
-                ? request.method === "POST" &&
-                  /^\/v2\/product\/[1-9]\d{0,9}\/latestsales$/.test(url.pathname) &&
-                  !url.search &&
-                  json
-                : candidate === "listings" &&
-                  request.method === "POST" &&
-                  /^\/v1\/product\/[1-9]\d{0,9}\/listings$/.test(url.pathname) &&
-                  !url.search &&
-                  json,
+            : candidate === "messages"
+              ? request.method === "POST" &&
+                url.pathname === "/messages/threads" &&
+                url.search === "?api-version=1.0" &&
+                json
+              : candidate === "product-details"
+                ? request.method === "GET" &&
+                  /^\/v2\/product\/[1-9]\d{0,15}\/details$/.test(url.pathname) &&
+                  !url.search
+                : candidate === "latest-sales"
+                  ? request.method === "POST" &&
+                    /^\/v2\/product\/[1-9]\d{0,9}\/latestsales$/.test(url.pathname) &&
+                    !url.search &&
+                    json
+                  : candidate === "listings" &&
+                    request.method === "POST" &&
+                    /^\/v1\/product\/[1-9]\d{0,9}\/listings$/.test(url.pathname) &&
+                    !url.search &&
+                    json,
       );
     // Product details, market prices and listings are public, so they are read without the seller's TCGplayer session.
     const credentials =

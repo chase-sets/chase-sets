@@ -17,6 +17,7 @@ const reviewedCheapNodeEntrypoints = new Set([
   "scripts/campaign-market-data-snippets.mjs",
   "scripts/check-buyer-seller-jargon.mjs",
   "scripts/check-design-system-color-utilities.mjs",
+  "scripts/check-corten-paint-drift.mjs",
   "scripts/check-design-system-export-coverage.mjs",
   "scripts/check-docs-index.mjs",
   "scripts/check-docs-path-claims.mjs",

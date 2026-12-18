@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { parse } from "yaml";
 import { repoRoot } from "./lib/repo.mjs";
 import {
   MERGE_QUALIFICATION_SETTLED_ENTRY_ARTIFACT_PREFIX,
@@ -59,8 +60,9 @@ describe("genuinely advisory workflow topology", () => {
   });
 
   it("keeps required and post-merge persistent paths independent", () => {
-    const required = job(platformPr, "pr-required");
-    expect(required).not.toContain("merge-qualification");
+    const required = parse(platformPr).jobs["pr-required"];
+    expect(required).toBeDefined();
+    expect(JSON.stringify(required)).not.toContain("qualification");
     expect(production).not.toContain("platform-merge-qualification.yml");
     expect(production.indexOf("Deploy Staging")).toBeLessThan(production.indexOf("Deploy Production"));
   });
@@ -247,7 +249,6 @@ describe("continuation acceptance boundaries", () => {
     expect(dispatch).toContain("GH_TOKEN: ${{ github.token }}");
     expect(dispatch).toContain('--ref "${{ github.event.repository.default_branch }}"');
     expect(dispatch).toContain("steps.candidate_record.outcome == 'success'");
-    expect(job(platformPr, "pr-required")).not.toContain("qualification");
   });
 });
 

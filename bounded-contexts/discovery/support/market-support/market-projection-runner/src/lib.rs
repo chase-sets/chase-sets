@@ -86,6 +86,7 @@ pub const CHECKOUT_ORDER: u32 = 23;
 pub const MARKETPLACE_ORDER: u32 = 30;
 pub const ORDERING_ORDER: u32 = 31;
 
+pub mod decode;
 pub mod listing_json;
 pub mod measures;
 #[cfg(feature = "native-postgres")]

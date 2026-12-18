@@ -227,8 +227,8 @@ pub mod url {
     pub use home::{FakeCdnAsset, Home, Sitemap, SitemapPage, SocialSignIn};
     pub use inventory::{
         Archive, ImportBatch, ImportCommit, ImportExport, ImportResolve, ImportTemplate, Imports, Inventory, Ledger,
-        LedgerTemplate, Location, Locations, OfflineSale, Restock, Restocked, SkuReview, StockHold, StockItem, StockRelease,
-        StockSale, WrittenOff,
+        LedgerActivate, LedgerTemplate, Location, Locations, OfflineSale, Restock, Restocked, SkuReview, StockHold, StockItem,
+        StockRelease, StockSale, WrittenOff,
     };
     pub use invite::Invite;
     pub use items::{Item, ItemBuy, ItemCart, ItemList, ItemLive, ItemOffer, ItemSellList, ItemShipFrom, ItemWatch};
@@ -251,8 +251,8 @@ pub mod url {
     pub use reviews::{ReceivedReviews, Review, Reviews, WrittenReviews};
     pub use sale_reviews::SaleReview;
     pub use sale_shipments::{
-        Pack, Packing, PackingLine, PackingScan, PackingSlips, PackingStart, PickList, Postage, PostageDocuments, PostageLabels,
-        SaleShipment, SaleShipments,
+        Pack, Packing, PackingLine, PackingScan, PackingSlips, PackingStart, PickList, Postage, PostageDocumentAction,
+        PostageDocuments, PostageLabels, SaleShipment, SaleShipments,
     };
     pub use sales::{OrderHistory, Sale, SaleCancel, Sales};
     pub use search::{Search, SearchCart, SearchLive, SearchSuggest};
@@ -696,6 +696,9 @@ pub mod url {
             #[route(query)]
             pub place: crate::ledger::Place,
         }
+
+        #[route("/account/inventory/switching/activate", post = crate::ledger::activate)]
+        pub struct LedgerActivate;
 
         #[route("/account/inventory/switching/template.csv", get = crate::ledger::template)]
         pub struct LedgerTemplate;
@@ -1403,6 +1406,14 @@ pub mod url {
             pub place: crate::channels::PublicationPlace,
         }
 
+        #[route(
+            "/account/channels/publication/{id}/shipped-message",
+            post = crate::channels::shipped_message_write
+        )]
+        pub struct ChannelShippedMessage<'a> {
+            pub id: &'a str,
+        }
+
         /// A connection, after the write whose receipt the address carries; its writes post to it,
         /// and an export's ingest (`multipart/form-data`) is its `ingest` post, whose answer is the
         /// connection with Channels' receipt.
@@ -1739,6 +1750,17 @@ pub mod url {
         pub struct PostageDocuments<'a> {
             pub batch: Option<&'a str>,
             pub format: Option<&'a str>,
+        }
+
+        /// Pack or dispatch one bought package from the documents page. The host forwards the
+        /// authenticated seller command to Fulfillment, then returns to the batch documents.
+        #[route(
+            "/account/sales/shipments/postage/documents/package/{package}/{action}",
+            post = crate::batch_documents::package_action
+        )]
+        pub struct PostageDocumentAction<'a> {
+            pub package: &'a str,
+            pub action: &'a str,
         }
 
         /// A label batch's bought labels of one `size` (`4x6` or `7x3`) as one PDF in package

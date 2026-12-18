@@ -108,6 +108,7 @@ import {
   type PgQueryable,
   type PgTransactionalPool,
 } from "@chase-sets/event-core-postgres";
+import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createEventStoreWakeNotificationConfigForSourceContext } from "@chase-sets/platform-runtime/source-context-wake-registry";
 import contextManifest from "./context.json" with { type: "json" };
 import { buildChannelsApi } from "./api";
@@ -181,6 +182,8 @@ import { createOutboundSyncRuntime } from "./features/outbound-sync/api/runtime"
 import { outboundOperationBudgetPolicy } from "./features/outbound-sync/domain/policy";
 import { createChannelListingPublicationOutcomeRecorder } from "./features/outbound-sync/integrations/listing-composition";
 import { outboundSyncSchemaMigrations, outboundSyncSchemaSql } from "./features/outbound-sync/read-model/schema";
+import { buildTrackingWriteBackProjectionHandlers } from "./features/outbound-sync/read-model/tracking-writeback-projection";
+import { outboundWriteBackRetentionExemptions } from "./features/outbound-sync/read-model/retention-policy";
 import { createTcgplayerCsvRuntime } from "./features/tcgplayer-csv/api/runtime";
 import { tcgplayerCompositionProfiles } from "./features/tcgplayer-csv/domain/profile";
 import { createTcgplayerClaimedReservationRunSettlementPort } from "./features/tcgplayer-csv/integrations/outbound-sync-settlement";
@@ -305,6 +308,8 @@ type ChannelsHostPorts = ChannelConnectionHostPorts &
     channelSkuReads?: ChannelSkuReadPort;
     /** Inventory's check of each automatic TCGplayer Live export; absent, exports persist as snapshots only. */
     liveExportShadowImports?: LiveExportShadowImportPort;
+    /** Inventory's account-scoped legacy cutover fence; absent for contexts without migration. */
+    readInventoryCutoverHold?: (accountId: string) => Promise<Readonly<{ held: boolean; reason: "cutover" | null }>>;
   }>;
 
 const contextModule = defineBoundedContextModule<ChannelsServices, PgTransactionalPool, ChannelsHostPorts>({
@@ -342,6 +347,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
     ...ebayConnectionRetentionSweeps,
   ],
   retentionExemptions: [
+    ...outboundWriteBackRetentionExemptions,
     ...ebayReceiptCustomRetention,
     ...manualSyncRetentionExemptions,
     ...connectorInboundRetentionExemptions,
@@ -447,6 +453,48 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
         db: pool,
         resolveBudgetPolicy: async () => (await policies.resolvePolicy(outboundOperationBudgetPolicy)).value,
         recordOutcome: createChannelListingPublicationOutcomeRecorder(listingComposition),
+        recordTrackingWriteBackOutcome: async (db, operation, report, at) => {
+          const outcome = report.outcome;
+          const state = outcome.kind === "applied" ? "applied" : outcome.kind === "rejected" ? "rejected" : "unknown";
+          const reason =
+            outcome.kind === "applied"
+              ? outcome.message
+              : outcome.kind === "rejected"
+                ? outcome.reason
+                : outcome.reason;
+          await eventStore.appendToStreamInTransaction(db, {
+            streamId: `channels.tracking-writeback-${operation.operationId}`,
+            expectedVersion: "no_stream",
+            wakeSourceContextName: "channels",
+            context: {
+              tenantId: operation.tenantId as EventStoreContext["tenantId"],
+              audit: {
+                performedByUserId: "usr_channels_worker",
+                forAccountId: operation.sellerAccountId as EventStoreContext["audit"]["forAccountId"],
+              },
+            },
+            events: [
+              {
+                eventType: "channels.tracking-writeback.reported",
+                payload: {
+                  operationId: operation.operationId,
+                  connectionId: operation.connectionId,
+                  sellerAccountId: operation.sellerAccountId,
+                  packageId: operation.packageId,
+                  recordId: operation.recordId,
+                  externalOrderReference: operation.externalOrderReference,
+                  labelReference: operation.payload.labelReference,
+                  attemptKey: operation.payload.attemptKey,
+                  kind:
+                    operation.operationKind === "tcgplayer-ship-without-tracking" ? "shipped-no-tracking" : "tracking",
+                  state,
+                  ...(reason ? { reason } : {}),
+                  occurredAt: at,
+                },
+              },
+            ],
+          });
+        },
         claimedReservationRunSettlement: createTcgplayerClaimedReservationRunSettlementPort(eventStore),
         orderPull: {
           resolveAuthority: ports.resolveTcgplayerOrderPullAuthority ?? (async () => null),
@@ -464,8 +512,14 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
           } catch {
             // A policy this process never loaded and cannot read fails closed as an operator hold.
           }
-          const sources: ("health" | "operator-kill")[] = [];
+          const sources: ("health" | "operator-kill" | "cutover")[] = [];
           if (await readChannelHealthHold(connectionId, db)) sources.push("health");
+          if (ports.readInventoryCutoverHold) {
+            const cutover = await ports.readInventoryCutoverHold(
+              (await readReconciliationConnection(db, connectionId))?.accountId ?? "",
+            );
+            if (cutover.held) sources.push("cutover");
+          }
           if (
             killSwitch === null ||
             killSwitch.heldConnectionIds.includes(connectionId) ||
@@ -645,6 +699,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
           ...buildChannelListingStateProjectionHandlers(services.db),
         }),
         "channels.tcgplayer-csv-projection": () => buildTcgplayerCsvProjectionHandlers(services.db),
+        "fulfillment.channel-tracking-writeback": () => buildTrackingWriteBackProjectionHandlers(services.db),
       },
     }),
     ...buildEventReactionsFromManifest({

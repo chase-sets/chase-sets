@@ -27,6 +27,7 @@ import {
   type ChannelStockAllocationBufferPolicyValue,
   type ChannelStockAllocationFacts,
 } from "../domain/allocation";
+import { defaultShippedMessageTemplate } from "../domain/shipped-message";
 
 export async function listChannelPublicationConnections(
   db: PgQueryable,
@@ -69,11 +70,19 @@ export async function readChannelPublicationConnection(
   const connection = summaries.find((item) => item.connectionId === input.connectionId);
   if (!connection) return null;
   const settings = await readSettings(db, input.connectionId);
+  const shippedResult = await db.query<{
+    enabled: boolean;
+    template: string;
+  }>(`SELECT enabled, template FROM channels_connection_shipped_message_settings WHERE connection_id=$1`, [
+    input.connectionId,
+  ]);
+  const shippedRow = shippedResult.rows[0];
   const mappingReview = await readChannelMappingReviewQueue(db, input);
   const blockedListings = await readChannelPublicationBlockedListings(db, input.connectionId);
   const version = await db.query<{ last_stream_version: string | number }>(
     `SELECT GREATEST(
        COALESCE((SELECT last_stream_version FROM channels_connection_publication_settings WHERE connection_id=$1),0),
+       COALESCE((SELECT last_stream_version FROM channels_connection_shipped_message_settings WHERE connection_id=$1),0),
        COALESCE((SELECT MAX(last_stream_version) FROM channels_channel_mappings WHERE connection_id=$1),0)
      ) AS last_stream_version`,
     [input.connectionId],
@@ -81,6 +90,11 @@ export async function readChannelPublicationConnection(
   return {
     connection,
     settings,
+    shippedMessage: {
+      enabled: shippedRow?.enabled ?? true,
+      template: shippedRow?.template ?? defaultShippedMessageTemplate,
+      isDefault: !shippedRow,
+    },
     mappingReview,
     blockedListings,
     configurationStreamVersion: Number(version.rows[0]?.last_stream_version ?? 0),

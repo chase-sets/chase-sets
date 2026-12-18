@@ -56,9 +56,9 @@ Retain the incident history that explains this shape: on May 17, 2026, a provide
 
 ## Staging PostgreSQL capacity
 
-Land the staging reset safeguard first. Keep other infrastructure changes out of the capacity release. The saved plan must update only the existing staging primary, either increasing its size from 4 GiB to 8 GiB or increasing storage to 143360 MiB on the already-resized 8 GiB primary. Terraform never shrinks storage. After apply the deployment checks the same primary ID, online status, tier and at least 143360 MiB before starting application rollout. Confirm the staging smoke as well before enabling more listeners.
+Land the staging reset safeguard first. Keep other infrastructure changes out of the capacity release. The saved plan must update only the existing staging primary, increasing it to the verified `db-s-6vcpu-16gb` tier with at least 296960 MiB of storage. Terraform never shrinks storage. After apply the deployment checks the same primary ID, online status, tier and at least 296960 MiB before starting application rollout. Confirm the staging smoke as well before enabling more listeners.
 
-If verification fails, stop. Check the apply result and any errored state before using read-only cluster metadata to distinguish an unfinished resize from a failed lookup. Do not manually replay the apply, recreate the cluster or roll back to a smaller plan. This is not a global deployment pause: subsequent automatic releases generate a fresh guarded plan and repeat the provider check. Keep dependent changes held until verification passes. If the primary settles at 8 GiB with a smaller disk, the reviewed storage-only correction must land and pass its guarded plan before resuming.
+If verification fails, stop. Check the apply result and any errored state before using read-only cluster metadata to distinguish an unfinished resize from a failed lookup. Do not manually replay the apply, recreate the cluster or roll back to a smaller plan. This is not a global deployment pause: subsequent automatic releases generate a fresh guarded plan and repeat the provider check. Keep dependent changes held until verification passes. If the primary settles at the 16 GiB tier with a smaller disk, the reviewed storage-only correction must land and pass its guarded plan before resuming.
 
 ## Runtime Profiles And Databases
 

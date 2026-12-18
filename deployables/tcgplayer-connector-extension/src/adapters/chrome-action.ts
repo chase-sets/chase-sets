@@ -2,7 +2,8 @@ import type { buildConnectorManifest, ConnectorBackgroundPorts, ConnectorStatus 
 import { chromeListener } from "./chrome-listener";
 
 type Hosts = Parameters<typeof buildConnectorManifest>[0]["hostRegistry"];
-const prompt = "Allow Chase Sets to read your TCGplayer orders, card details and market prices";
+const prompt =
+  "Allow Chase Sets to read your TCGplayer orders, card details and market prices, and send buyers their tracking";
 type Purpose = NonNullable<Hosts[number]["optional"]>;
 /** Several purposes share one grant, so the seller answers one browser prompt for all of them. */
 export function optionalHosts(hosts: Hosts, purpose: Purpose | readonly Purpose[], expectedCount: number) {
@@ -29,7 +30,11 @@ const badges = {
   "upgrade-required": "!",
 } satisfies Record<ConnectorStatus["state"], string>;
 
-export function chromeAction(orders = optionalHosts([], "order-history", 2)): ConnectorBackgroundPorts["action"] {
+export function chromeAction(
+  orders = optionalHosts([], "order-history", 2),
+  messaging = optionalHosts([], "buyer-messages", 1),
+  grant = orders,
+): ConnectorBackgroundPorts["action"] {
   let displayed: string | undefined;
   let useAccessPage = false;
   const showAccessPage = async () => {
@@ -48,15 +53,19 @@ export function chromeAction(orders = optionalHosts([], "order-history", 2)): Co
         chromeListener(async () => {
           if (displayed === prompt && !useAccessPage) {
             // Chrome requires the native request to precede every await.
-            if (await orders.request()) {
-              displayed = "paired-idle";
-              await chrome.storage.session.remove(["orderHistoryPrompt", "orderHistoryDeclined"]);
-              await chrome.action.setTitle({ title: displayed });
-            } else {
-              useAccessPage = true;
-              await chrome.storage.session.set({ orderHistoryDeclined: true });
-              await showAccessPage();
+            const requested = grant.request();
+            if (!(await requested)) {
+              const orderRequired = (await orders.access()) === "required";
+              if (orderRequired) {
+                useAccessPage = true;
+                await chrome.storage.session.set({ orderHistoryDeclined: true });
+                await showAccessPage();
+              }
+              return;
             }
+            displayed = "paired-idle";
+            await chrome.storage.session.remove(["orderHistoryPrompt", "orderHistoryDeclined"]);
+            await chrome.action.setTitle({ title: displayed });
             return;
           }
           // A cold worker cannot recover its last prompt synchronously. Give
@@ -75,7 +84,7 @@ export function chromeAction(orders = optionalHosts([], "order-history", 2)): Co
     setBadge: ({ state, stagedHold }) => chrome.action.setBadgeText({ text: stagedHold ? "!" : badges[state] }),
     setTitle: async ({ state, stagedHold, needsHistoryAccess }) => {
       const paired = state === "paired-idle" && !stagedHold;
-      const supported = paired && (await orders.access()) === "required";
+      const supported = paired && ((await orders.access()) === "required" || (await messaging.access()) === "required");
       const session = chrome.permissions
         ? await chrome.storage.session.get(["orderHistoryPrompt", "orderHistoryDeclined"])
         : {};
