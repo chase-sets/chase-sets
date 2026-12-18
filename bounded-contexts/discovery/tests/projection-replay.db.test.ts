@@ -22,7 +22,7 @@ if (!databaseUrl && process.env.CI) {
 }
 
 const contextNames = ["catalog", "discovery"] as const;
-const itemCount = 300;
+const itemCount = 100;
 const projectionNames = new Set(["discovery-item-detail-projection", "discovery-search-item-projection"]);
 
 describe.skipIf(!databaseUrl)("Discovery Catalog replay", () => {

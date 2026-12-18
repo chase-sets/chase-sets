@@ -27,6 +27,8 @@ Measure median and p95 queue wait, main-to-staging and main-to-production time, 
 
 Use GitHub native merge queue as the default queue implementation for `main`. Do not build custom `/shipit` tooling unless native merge queue cannot enforce the policy below.
 
+For PRs that require static checks, **Change Scope** verifies that the first parent of the PR merge commit is already in `origin/main` before starting downstream jobs. If a PR targets an unmerged branch, keep working locally. After the parent lands, integrate with current `main` and target the PR there. Retrying the same merge commit cannot fix an unlanded base.
+
 Queue admission requires:
 
 - pull request approval according to repository rules
@@ -193,7 +195,7 @@ For recovery, start with the root failure job/signature in the artifact. Use the
 
 Every deployable release attempt should produce a structured release-health record keyed by release commit and workflow run. Production releases write `production-release.json`; staging failures, cancellations, and stale automatic skips write `staging-release.json` before production starts.
 
-PRs get a lightweight Release Status summary after `PR Required` evaluates. The summary explains whether the change is deployable, whether preview was required, whether exposure posture changed, and whether GitHub merge queue is ready. This is informational only; GitHub native merge queue remains the admission and ordering mechanism.
+Open the latest Platform PR run and read **Release Status** in the `PR Required` job summary. It reports deployment, preview, exposure changes and check results for that run. Older PR comments no longer update. The summary is informational; GitHub's merge queue still controls admission and ordering.
 
 Minimum schema:
 
