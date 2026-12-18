@@ -1497,6 +1497,38 @@ describe("Terraform state database URL export", () => {
     expect({ fetched, applied }).toEqual({ fetched: 0, applied: 0 });
   });
 
+  it("can retain the runner CA for one explicitly chained consumer", async () => {
+    const removals = [];
+    const certificateBytes = Buffer.from(certificate, "utf8");
+    await reconcileManagedPostgresCaSecret(
+      {
+        mode: "trust-only-kubernetes-secret",
+        statePath: "state.json",
+        githubOutputPath: "github.output",
+        caPath,
+        retainCaPath: true,
+        digitalOceanToken: "synthetic-token",
+        environmentName: "staging",
+        namespace: "chase-sets-platform",
+        kubectlPath: "C:/synthetic/kubectl-double.exe",
+      },
+      {
+        readFile: async (path) => (path === "state.json" ? JSON.stringify(terraformState()) : certificateBytes),
+        writeCa: async () => undefined,
+        appendFile: async () => undefined,
+        applyManagedPostgresCaSecret: async () => undefined,
+        rm: async (path, options) => removals.push({ path, options }),
+        fetch: async () => ({
+          ok: true,
+          status: 200,
+          headers: { get: () => "application/json" },
+          text: async () => JSON.stringify({ ca: { certificate: certificateBytes.toString("base64") } }),
+        }),
+      },
+    );
+    expect(removals).toEqual([]);
+  });
+
   it("fails closed when trust-only cleanup cannot remove its process-owned CA file", async () => {
     const certificateBytes = Buffer.from(certificate, "utf8");
     await expect(
