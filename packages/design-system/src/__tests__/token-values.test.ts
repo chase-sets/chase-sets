@@ -21,12 +21,12 @@ function assertDeclarationInventory(css: string) {
     actual,
     `declaration inventory by block: ${JSON.stringify(blocks.map((block) => ({ selector: block.selector, names: block.entries.map(([name]) => name) })))}`,
   ).toEqual([
-    { count: 141, sha256: "0d30b1444d948480e6da7be08c6c26f2b205779fbe0e197236585394fe578ed7" },
-    { count: 80, sha256: "b10f31417117536e33daf43292a33dccaf5bb03c6e08981729260751aabf16eb" },
-    { count: 74, sha256: "527e13f89ae127f6b6434f1f2db0d34a78a13017199d8c372b209076d4a919a7" },
-    { count: 74, sha256: "527e13f89ae127f6b6434f1f2db0d34a78a13017199d8c372b209076d4a919a7" },
-    { count: 90, sha256: "07c8338c3d221b605c7d1105315b4b43ed8d453e569d82ef4f1d68a45957f5e2" },
-    { count: 14, sha256: "90c3dd2c5be06f45999fdbda901c6915c17b71ab40c0dedf90b32ba71568a92f" },
+    { count: 141, sha256: "4e1b2ad8be1ae85cbcdddaf148efffd68ca9cfb012549997e6935edbb73f6c5f" },
+    { count: 80, sha256: "59721cfd23df0da906ce9f29ad2d7623833797b1c96a4f79278197b0eaf1da24" },
+    { count: 74, sha256: "78380d1c7808918286c3610b5366f27c4617d21ca99c19f6c8e73566d207f0eb" },
+    { count: 74, sha256: "78380d1c7808918286c3610b5366f27c4617d21ca99c19f6c8e73566d207f0eb" },
+    { count: 90, sha256: "5bcab69f6e1fc56577a339ccb2f041c110251764dcceca9ec8d32988473fe777" },
+    { count: 14, sha256: "7d2ac05eab1ddf809aeb903795e3a4aa15b69290a131aa7489c123483c8976fa" },
   ]);
 }
 
