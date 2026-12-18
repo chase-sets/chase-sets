@@ -22,4 +22,13 @@ ALTER TABLE IF EXISTS fulfillment_channel_package_pages
   ADD COLUMN IF NOT EXISTS public_tracking_url text NULL;
 `;
 
-export const channelPackageSchemaMigrations: readonly BcSchemaMigration[] = [];
+export const channelPackageSchemaMigrations: readonly BcSchemaMigration[] = [
+  {
+    migrationId: "20261218_fulfillment_channel_package_public_tracking_url",
+    description: "Keep the carrier's public tracking page for each dispatched package so channels can share it.",
+    statements: [
+      `ALTER TABLE fulfillment_channel_package_pages
+         ADD COLUMN IF NOT EXISTS public_tracking_url text NULL`,
+    ],
+  },
+];
