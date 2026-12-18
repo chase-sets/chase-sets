@@ -162,6 +162,19 @@ it("signals market evidence access or hands over the issued request in a header,
   expect(await issued.json()).toEqual({ reservation: null, pollWindowSeconds: 60 });
 });
 
+it("signals buyer messaging access in a header without returning a claim-body value", async () => {
+  const route = http();
+  route.services.claim.mockResolvedValueOnce({
+    reservation: null,
+    pollWindowSeconds: 60,
+    buyerMessages: "permission",
+    connectionState: "active",
+  });
+  const response = await route.request("claim", { buyerMessages: "required" });
+  expect(response.headers.get("X-Channel-Buyer-Messages-Access")).toBe("required");
+  expect(await response.json()).toEqual({ reservation: null, pollWindowSeconds: 60 });
+});
+
 it("tells a heartbeat whether the server still holds the connection active", async () => {
   const route = http();
   route.services.claim.mockResolvedValueOnce({ reservation: null, pollWindowSeconds: 60, connectionState: "active" });

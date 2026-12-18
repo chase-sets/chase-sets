@@ -8,6 +8,7 @@ const origins = {
   session: "account",
   search: "orders",
   detail: "orders",
+  message: "messages",
   export: "store",
   publication: "store",
   product: "marketSearch",
@@ -19,6 +20,7 @@ type Origin = (typeof origins)[Endpoint];
 const providerOrigins: Record<Origin, string> = {
   account: "https://sp-api.tcgplayer.com",
   orders: "https://order-management-api.tcgplayer.com",
+  messages: "https://messages-api.tcgplayer.com",
   store: "https://store.tcgplayer.com",
   marketSearch: "https://mp-search-api.tcgplayer.com",
   marketSales: "https://mpapi.tcgplayer.com",

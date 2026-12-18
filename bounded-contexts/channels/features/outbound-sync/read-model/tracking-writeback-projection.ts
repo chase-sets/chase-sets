@@ -126,7 +126,12 @@ export function buildTrackingWriteBackProjectionHandlers(db: PgQueryable) {
         labelReference: data.labelReference,
         attemptKey: data.attemptKey,
         publicUrl: data.publicTrackingUrl ?? null,
-        shippedMessage: null,
+        shippedMessage: await renderTrackingWriteBackShippedMessage(
+          db,
+          data.connectionId,
+          data.externalOrderReference,
+          data.publicTrackingUrl ?? null,
+        ),
       };
       await enqueueTrackingWriteBack(db, {
         tenantId,

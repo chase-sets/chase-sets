@@ -146,6 +146,56 @@ describe("connector authority and producer boundary", () => {
       false,
     );
   });
+  it("asks for buyer messaging on an idle claim only when the active connection has the default-enabled setting", async () => {
+    const active = harness();
+    expect(
+      await active.services.claim(
+        active.input,
+        { capabilities: ["tcgplayer-live-export"], buyerMessages: "required" },
+        active.identify,
+        true,
+      ),
+    ).toMatchObject({ buyerMessages: "permission" });
+    expect(active.reserve).toHaveBeenCalledOnce();
+
+    // Work that is waiting is always handed over; the ask waits for an idle poll.
+    const busy = harness();
+    const reservation = { reservationId: "res_waiting" } as unknown as Awaited<ReturnType<typeof busy.reserve>>;
+    busy.reserve.mockResolvedValueOnce(reservation);
+    const handed = await busy.services.claim(
+      busy.input,
+      { capabilities: ["tcgplayer-live-export"], buyerMessages: "required" },
+      busy.identify,
+      true,
+    );
+    expect(handed).toMatchObject({ reservation });
+    expect(handed).not.toHaveProperty("buyerMessages");
+
+    const disabled = harness();
+    vi.mocked(disabled.db.query).mockImplementation(async (sql) =>
+      sql.includes("channels_connection_shipped_message_settings")
+        ? { rows: [{ enabled: false }] }
+        : { rows: [{ revision: 2, pairing_id: "pair_test" }] },
+    );
+    expect(
+      await disabled.services.claim(
+        disabled.input,
+        { capabilities: ["tcgplayer-live-export"], buyerMessages: "required" },
+        disabled.identify,
+        true,
+      ),
+    ).not.toHaveProperty("buyerMessages");
+
+    const granted = harness();
+    expect(
+      await granted.services.claim(
+        granted.input,
+        { capabilities: ["tcgplayer-live-export"], buyerMessages: "granted" },
+        granted.identify,
+        true,
+      ),
+    ).not.toHaveProperty("buyerMessages");
+  });
   it("keeps a legacy Live export build online without leasing any provider operation", async () => {
     const h = harness();
     const response = await h.services.claim(h.input, { capabilities: ["tcgplayer-live-export"] }, h.identify);
