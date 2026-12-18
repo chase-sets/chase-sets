@@ -235,7 +235,7 @@ export function buildSupportAffectedLineDecodeCensus({ environment, checkedAt, d
     interpretation: {
       accepted: "accepted facts bind and write what the incumbent writes",
       stalls:
-        "stalls:<field> is a value node-postgres binds as JSON text or an array literal, or line items or order ids stored as a string; the native member stalls at it until an operator hands the group back, where the incumbent applies it",
+        "stalls:<field> is a value node-postgres binds as JSON text or an array literal, or line items or order ids stored as a string; the native member stalls at it until an operator hands the group back, where the incumbent writes the text (or, for an amount, has the write refused and quarantines the stream)",
       poisons:
         "poisons:<field> is a read that throws in the incumbent (a property of null, a value that is not iterable, a currency that is not a string); both runners quarantine the stream",
       refusedWrites:
