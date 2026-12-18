@@ -10560,6 +10560,10 @@ pub struct ShippedMessageSettings {
     pub is_default: bool,
 }
 
+pub fn default_shipped_message_template() -> &'static str {
+    "Your order has shipped. Track it here: {trackingLink}"
+}
+
 /// A connection's publication settings (`ChannelPublicationSettings`), as Channels reads and
 /// replaces them.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]

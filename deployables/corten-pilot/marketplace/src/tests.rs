@@ -25341,6 +25341,9 @@ fn channel_publication_api(method: &Method, uri: &Uri, body: &str) -> Option<Res
                 "settings": { "titlePrefix": "[CS] ", "titleSuffix": "", "descriptionFooter": "Ships fast.",
                               "categoryAllowlist": ["cat_a", "cat_b"], "excludedListingIds": [],
                               "publishQuantityCap": 5, "lowStockWithholdUnits": null },
+                "shippedMessage": { "enabled": true,
+                                    "template": "Your order has shipped. Track it here: {trackingLink}",
+                                    "isDefault": true },
                 "mappingReview": {
                     "items": [mapping("Holo Rare", "proposed"), mapping("Promo", "revoked")],
                     "nextCursor": "m2",
@@ -25357,6 +25360,15 @@ fn channel_publication_api(method: &Method, uri: &Uri, body: &str) -> Option<Res
             refusal(StatusCode::BAD_REQUEST, "invalid_input", "invalid_input")
         }
         ("PUT", "settings") => applied(),
+        ("PUT", "shipped-message") => {
+            if sent["shippedMessage"]["enabled"].as_bool().unwrap_or(false)
+                && sent["shippedMessage"]["template"].as_str().unwrap_or("").is_empty()
+            {
+                refusal(StatusCode::BAD_REQUEST, "invalid_input", "invalid_input")
+            } else {
+                applied()
+            }
+        }
         ("POST", decision) if decision.starts_with("mappings/") && decision.ends_with("/decision") => {
             if sent["decision"] == "accept" && sent["targetKey"].is_null() {
                 Json(json!({ "kind": "refused", "code": "target-required" })).into_response()
@@ -25369,6 +25381,7 @@ fn channel_publication_api(method: &Method, uri: &Uri, body: &str) -> Option<Res
 }
 
 const PUBLICATION: &str = "/account/channels/publication/conn_active";
+const SHIPPED_MESSAGE: &str = "/account/channels/publication/conn_active/shipped-message";
 
 /// The settings form as a seller sends it: `fields` over the page's.
 fn publication_form(fields: &[(&str, &str)]) -> String {
@@ -25390,6 +25403,26 @@ fn publication_form(fields: &[(&str, &str)]) -> String {
         }
     }
     form.iter().map(|(k, v)| format!("{k}={}", crate::api::segment(v))).collect::<Vec<_>>().join("&")
+}
+
+fn shipped_message_form(fields: &[(&str, &str)]) -> String {
+    let mut form = vec![
+        ("expectedStreamVersion", "3"),
+        ("shippedMessageEnabled", "on"),
+        ("shippedMessageTemplate", "Your order has shipped. Track it here: {trackingLink}"),
+    ];
+    for (key, value) in fields {
+        match form.iter_mut().find(|(k, _)| k == key) {
+            Some(field) if !value.is_empty() => field.1 = value,
+            Some(field) => field.1 = "",
+            None => form.push((key, value)),
+        }
+    }
+    form.iter()
+        .filter(|(_, value)| !value.is_empty())
+        .map(|(k, v)| format!("{k}={}", crate::api::segment(v)))
+        .collect::<Vec<_>>()
+        .join("&")
 }
 
 /// Whether every publication form waits (its `<fieldset>` is disabled), and there is one.
@@ -25538,6 +25571,41 @@ async fn a_publication_write_waits_for_its_version_and_says_what_was_refused() {
     let (status, _, html) = pilot.send(post(PUBLICATION, "channeler", "intent=forget&expectedStreamVersion=3", false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(text(&html).contains("Unknown publication action."), "{html}");
+}
+
+#[tokio::test]
+async fn shipped_message_settings_have_defaults_and_support_disable_edit_and_reset() {
+    let pilot = Pilot::new().await;
+    let (_, _, html) = pilot.send(get(PUBLICATION, Some("channeler"))).await;
+    assert!(text(&html).contains("Message buyers when an order ships"), "{html}");
+    assert!(text(&html).contains("Your order has shipped. Track it here:"), "{html}");
+    assert!(html.contains(r#"name="shippedMessageTemplate""#), "{html}");
+
+    let form = shipped_message_form(&[]);
+    let (status, headers, _) = pilot.send(post(SHIPPED_MESSAGE, "channeler", &form, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert!(headers[header::LOCATION].to_str().unwrap().contains("version=4"));
+    let (_, sent) = publication_writes(&pilot).pop().unwrap();
+    assert_eq!(sent["shippedMessage"]["enabled"], true);
+
+    let form = shipped_message_form(&[("shippedMessageEnabled", "")]);
+    let (status, _, _) = pilot.send(post(SHIPPED_MESSAGE, "channeler", &form, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let (_, sent) = publication_writes(&pilot).pop().unwrap();
+    assert_eq!(sent["shippedMessage"]["enabled"], false);
+
+    let edited = shipped_message_form(&[("shippedMessageTemplate", "Track it: {trackingLink}")]);
+    let (status, _, _) = pilot.send(post(SHIPPED_MESSAGE, "channeler", &edited, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let (_, sent) = publication_writes(&pilot).pop().unwrap();
+    assert_eq!(sent["shippedMessage"]["template"], "Track it: {trackingLink}");
+
+    let reset = shipped_message_form(&[("reset", "default"), ("shippedMessageTemplate", "bad")]);
+    let (status, _, _) = pilot.send(post(SHIPPED_MESSAGE, "channeler", &reset, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let (_, sent) = publication_writes(&pilot).pop().unwrap();
+    assert_eq!(sent["shippedMessage"]["enabled"], true);
+    assert_eq!(sent["shippedMessage"]["template"], "Your order has shipped. Track it here: {trackingLink}");
 }
 
 #[tokio::test]

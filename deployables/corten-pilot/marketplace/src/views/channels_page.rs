@@ -976,6 +976,7 @@ fn ShippedMessageForm<'a>(t: ChannelsMsg, screen: &'a PublicationScreen, detail:
                         <textarea class={(Control, Area)} name={f.shipped_message_template} rows="3" maxlength="512">{&detail.shipped_message.template}</textarea>
                         <p class={Muted}>{t.publication_settings_shipped_message_preview("https://track.easypost.com/track/v1/example")}</p>
                     </details>
+                    <button type="submit" name={f.reset} value="default" class={(Button, Secondary)}>{t.publication_settings_shipped_message_reset()}</button>
                     <button type="submit" class={Button}>{t.publication_settings_save()}</button>
                 </fieldset>
             </form>

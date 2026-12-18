@@ -8,6 +8,7 @@ import type {
   ChannelShippedMessageSettings,
 } from "./contracts";
 import { canonicalJson } from "./canonical";
+import { validateShippedMessageTemplate } from "./shipped-message";
 
 export type ChannelMappingCandidate = Readonly<{
   dimension: ChannelMappingDimension;
@@ -97,6 +98,7 @@ export function decideReplaceChannelShippedMessageSettings(
   connectionId: string,
   shippedMessage: ChannelShippedMessageSettings,
 ): ConfigurationDecision {
+  validateShippedMessageTemplate(shippedMessage.template, shippedMessage.enabled);
   if (state.shippedMessage && canonicalJson(state.shippedMessage) === canonicalJson(shippedMessage))
     return { kind: "unchanged" };
   return {

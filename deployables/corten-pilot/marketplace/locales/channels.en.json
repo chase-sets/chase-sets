@@ -108,6 +108,7 @@
   "publication.settings.shipped.message.toggle": "Message buyers when an order ships",
   "publication.settings.shipped.message.edit": "Edit message",
   "publication.settings.shipped.message.preview": "Use {trackingLink} for the buyer's tracking link. Plain text only.",
+  "publication.settings.shipped.message.reset": "Use the default message",
   "publication.settings.category.allowlist": "Allowed category IDs, one per line",
   "publication.settings.excluded.listings": "Excluded listing IDs, one per line",
   "publication.settings.save": "Save publication settings",

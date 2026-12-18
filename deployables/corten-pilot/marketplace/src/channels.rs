@@ -725,6 +725,7 @@ pub struct ShippedMessageForm {
     pub expected_stream_version: String,
     pub shipped_message_enabled: Option<String>,
     pub shipped_message_template: String,
+    pub reset: Option<String>,
 }
 
 /// A text area's lines, trimmed, without empty ones or repeats, in order
@@ -936,16 +937,30 @@ pub(crate) async fn shipped_message_write(
     Params(route): Params<url::channels::ChannelShippedMessage<'_>>,
     Form(form): Form<ShippedMessageForm>,
 ) -> HtmlResult {
-    if !viewer.actor.can(CHANNELS_MANAGE) { return Err(corten::Error::status(StatusCode::FORBIDDEN)); }
-    let expected = form.expected_stream_version.trim().parse::<u64>().map_err(|_| corten::Error::status(StatusCode::UNPROCESSABLE_ENTITY))?;
+    if !viewer.actor.can(CHANNELS_MANAGE) {
+        return Err(corten::Error::status(StatusCode::FORBIDDEN));
+    }
+    let expected = form
+        .expected_stream_version
+        .trim()
+        .parse::<u64>()
+        .map_err(|_| corten::Error::status(StatusCode::UNPROCESSABLE_ENTITY))?;
+    let reset = form.reset.as_deref() == Some("default");
     let settings = crate::api::ShippedMessageSettings {
-        enabled: form.shipped_message_enabled.is_some(),
-        template: form.shipped_message_template.trim().to_owned(),
+        enabled: reset || form.shipped_message_enabled.is_some(),
+        template: if reset {
+            crate::api::default_shipped_message_template().to_owned()
+        } else {
+            form.shipped_message_template.trim().to_owned()
+        },
         is_default: false,
     };
     let caller = config.platform.caller(&headers, config.proto, None);
     match caller.replace_shipped_message_settings(&route.id, &settings, expected).await {
-        Ok(answer) if matches!(answer.kind.as_str(), "applied" | "unchanged") => req.redirect(&publication_url(&route.id, PublicationPlace::default().waiting(answer.stream_version.unwrap_or(expected)))),
+        Ok(answer) if matches!(answer.kind.as_str(), "applied" | "unchanged") => req.redirect(&publication_url(
+            &route.id,
+            PublicationPlace::default().waiting(answer.stream_version.unwrap_or(expected)),
+        )),
         Ok(_) => Err(corten::Error::status(StatusCode::UNPROCESSABLE_ENTITY)),
         Err(error) => Err(crate::app::api_refused(error)),
     }

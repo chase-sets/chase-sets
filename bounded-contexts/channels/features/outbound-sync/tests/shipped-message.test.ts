@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { defaultShippedMessageTemplate, renderShippedMessage, validateShippedMessageTemplate } from "../domain/shipped-message";
+import {
+  defaultShippedMessageTemplate,
+  renderShippedMessage,
+  validateShippedMessageTemplate,
+} from "../domain/shipped-message";
 
 describe("shipped-message rendering", () => {
   it("renders the exact public URL once", () => {
@@ -10,12 +14,21 @@ describe("shipped-message rendering", () => {
     });
   });
   it("fails closed when disabled or tracking is unavailable", () => {
-    expect(renderShippedMessage({ enabled: false, template: defaultShippedMessageTemplate }, "https://x")).toEqual({ message: null, reason: "disabled" });
-    expect(renderShippedMessage({ enabled: true, template: defaultShippedMessageTemplate }, null)).toEqual({ message: null, reason: "tracking-url-unavailable" });
+    expect(renderShippedMessage({ enabled: false, template: defaultShippedMessageTemplate }, "https://x")).toEqual({
+      message: null,
+      reason: "disabled",
+    });
+    expect(renderShippedMessage({ enabled: true, template: defaultShippedMessageTemplate }, null)).toEqual({
+      message: null,
+      reason: "tracking-url-unavailable",
+    });
   });
   it("rejects markup and unknown or repeated placeholders", () => {
     expect(() => validateShippedMessageTemplate("<b>{trackingLink}</b>")).toThrow();
     expect(() => validateShippedMessageTemplate("{orderNumber} {trackingLink}")).toThrow();
     expect(() => validateShippedMessageTemplate("{trackingLink} {trackingLink}")).toThrow();
+    expect(() => validateShippedMessageTemplate(" ")).toThrow();
+    expect(() => validateShippedMessageTemplate("{trackingLink}".repeat(513))).toThrow();
+    expect(() => validateShippedMessageTemplate("{trackingLink}", false)).not.toThrow();
   });
 });

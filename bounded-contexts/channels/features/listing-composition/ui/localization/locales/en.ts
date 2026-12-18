@@ -36,7 +36,9 @@ export const listingCompositionEnglishTranslations = {
   "channels.publication.settings.shipped.message.title": "Shipped-message preference",
   "channels.publication.settings.shipped.message.toggle": "Message buyers when an order ships",
   "channels.publication.settings.shipped.message.edit": "Edit message",
-  "channels.publication.settings.shipped.message.preview": "Use {trackingLink} for the buyer's tracking link. Plain text only.",
+  "channels.publication.settings.shipped.message.preview":
+    "Use {trackingLink} for the buyer's tracking link. Plain text only.",
+  "channels.publication.settings.shipped.message.reset": "Use the default message",
   "channels.publication.settings.category.allowlist": "Allowed category IDs, one per line",
   "channels.publication.settings.excluded.listings": "Excluded listing IDs, one per line",
   "channels.publication.settings.save": "Save publication settings",
