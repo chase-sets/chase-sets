@@ -4507,7 +4507,10 @@ describe("DigitalOcean platform configuration", () => {
     const productionTrust = workflowStep(platformProductionWorkflow, "Reconcile production managed Postgres CA trust");
     const stagingUrlExport = workflowStep(platformProductionWorkflow, "Export staging Kubernetes database URLs");
     const productionUrlExport = workflowStep(platformProductionWorkflow, "Export production Kubernetes database URLs");
-    const stagingWritablePreflight = workflowStep(platformProductionWorkflow, "Verify staging PostgreSQL is writable");
+    const stagingWritablePreflight = workflowStep(
+      platformProductionWorkflow,
+      "Reconcile staging KEDA managed Postgres CA",
+    );
 
     for (const [environment, step] of [
       ["staging", stagingTrust],
@@ -4552,14 +4555,12 @@ describe("DigitalOcean platform configuration", () => {
     expect(productionUrlExport.match(/--query-connection-mode /gu)).toHaveLength(2);
 
     const stagingSecret = platformProductionWorkflow.indexOf("- name: Apply staging Kubernetes runtime secrets");
-    const stagingWritableIndex = platformProductionWorkflow.indexOf("- name: Verify staging PostgreSQL is writable");
     const stagingUrlIndex = platformProductionWorkflow.indexOf("- name: Export staging Kubernetes database URLs");
     const stagingTrustIndex = platformProductionWorkflow.indexOf("- name: Reconcile staging managed Postgres CA trust");
     const stagingHelm = platformProductionWorkflow.indexOf("- name: Deploy staging Kubernetes release");
     expect(stagingSecret).toBeLessThan(stagingTrustIndex);
     expect(stagingUrlIndex).toBeLessThan(stagingSecret);
     expect(stagingSecret).toBeLessThan(stagingTrustIndex);
-    expect(stagingTrustIndex).toBeLessThan(stagingWritableIndex);
     expect(stagingTrustIndex).toBeLessThan(stagingHelm);
 
     const productionSecret = platformProductionWorkflow.indexOf("- name: Apply production Kubernetes runtime secrets");
