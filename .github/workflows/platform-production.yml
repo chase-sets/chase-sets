@@ -2387,6 +2387,7 @@ jobs:
           mode: trust-only-kubernetes-secret
           environment: staging
           namespace: ${{ env.CHASE_SETS_KUBERNETES_NAMESPACE }}
+          retain-runner-ca: "true"
 
       # KEDA opens the staging worker scaler's verify-full connection from its own operator pod,
       # so it gets a read-only copy of the reconciled CA certificate (and nothing else).
