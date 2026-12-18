@@ -278,7 +278,7 @@ function keptSpecGateInvocations() {
     const [gate] = matches;
     expect(gate.env?.CHASE_SETS_BROWSER_E2E_SYSTEM, name).toBe(system);
     expect(gate.run, name).toContain(`--project=${project}`);
-    const specs = [...gate.run.matchAll(/deployables\/\S+\.spec\.ts/g)].map(([path]) => path);
+    const specs = [...gate.run.matchAll(/^\s+(deployables\/\S+\.spec\.ts)(?:\s+\\)?$/gmu)].map(([, path]) => path);
     return [system, ...specs, `--project=${project}`, "--reporter=json"];
   });
 }
@@ -379,9 +379,14 @@ process.exit(failures.length ? 1 : 0);
     env[pathKey] = [bin, process.platform === "win32" ? "C:\\Program Files\\Git\\usr\\bin" : "", env[pathKey]]
       .filter(Boolean)
       .join(process.platform === "win32" ? ";" : ":");
+    const script = join(root, "advisory-kept-specs.sh");
+    writeFileSync(
+      script,
+      "set -euo pipefail\nadmin_domain=a.example marketplace_domain=m.example landing_domain=l.example\n" + run,
+    );
     const result = spawnSync(
       bash,
-      ["-c", "set -euo pipefail\nadmin_domain=a.example marketplace_domain=m.example landing_domain=l.example\n" + run],
+      [script],
       {
         cwd,
         encoding: "utf8",
