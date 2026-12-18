@@ -81,6 +81,8 @@ export type PackageWriteBackIntent = Readonly<{
   trackingIdentifier: string;
   carrierName?: string;
   attemptKey: string;
+  state: "pending" | "rejected";
+  reason?: string;
 }>;
 
 export type PackagePackingSlip = Readonly<{
@@ -281,14 +283,39 @@ export function dispatchChannelPackage(
             kind: "shipped-no-tracking" as const,
             labelReference: label.labelReference,
             attemptKey: `${attemptKey}:${member.recordId}`,
-            state: "queued" as const,
+            state: "rejected" as const,
             at,
+            reason: "tracking-not-required",
           },
         ],
       };
     }
     if (hasHistory(member, label.labelReference)) return member;
     if (!trackingIdentifier) fail("tracking-required", "Every tracked order needs the package tracking identifier.");
+    const reason =
+      !member.connectionId || member.providerKey !== "tcgplayer"
+        ? "connector-capability-unavailable"
+        : !label.carrierName
+          ? "carrier-unavailable"
+          : !["USPS", "UPS", "FedEx"].includes(label.carrierName)
+            ? "carrier-not-supported"
+            : undefined;
+    if (reason) {
+      return {
+        ...member,
+        writeBackHistory: [
+          ...(member.writeBackHistory ?? []),
+          {
+            kind: "tracking" as const,
+            labelReference: label.labelReference,
+            attemptKey: `${attemptKey}:${member.recordId}`,
+            state: "rejected" as const,
+            at,
+            reason,
+          },
+        ],
+      };
+    }
     intents.push({
       kind: "tracking",
       packageId: pkg.packageId,
@@ -299,6 +326,7 @@ export function dispatchChannelPackage(
       labelReference: label.labelReference,
       trackingIdentifier,
       attemptKey: `${attemptKey}:${member.recordId}`,
+      state: "pending",
     });
     return {
       ...member,
@@ -377,7 +405,13 @@ export function retryRejectedTrackingWriteBack(
     .find((entry) => entry.kind === "tracking" && entry.labelReference === pkg.label!.labelReference);
   if (!rejected || rejected.state !== "rejected")
     fail("write-back-retry-not-allowed", "Only a proven rejected tracking write-back can be retried.");
-  if (!pkg.label.trackingIdentifier?.trim() || !pkg.label.carrierName)
+  if (
+    !pkg.label.trackingIdentifier?.trim() ||
+    !pkg.label.carrierName ||
+    !["USPS", "UPS", "FedEx"].includes(pkg.label.carrierName) ||
+    !member.connectionId ||
+    member.providerKey !== "tcgplayer"
+  )
     fail("tracking-required", "A tracking retry needs the existing label identifier and carrier.");
   const nextHistory: PackageWriteBackHistory = {
     kind: "tracking",
@@ -407,6 +441,7 @@ export function retryRejectedTrackingWriteBack(
       trackingIdentifier: pkg.label.trackingIdentifier,
       ...(pkg.label.carrierName ? { carrierName: pkg.label.carrierName } : {}),
       attemptKey: input.attemptKey,
+      state: "pending",
     },
   };
 }

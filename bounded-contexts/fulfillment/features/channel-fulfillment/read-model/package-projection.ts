@@ -119,8 +119,9 @@ export function applyChannelPackageEvent(
                   kind: writeBack.kind,
                   labelReference: data.labelReference,
                   attemptKey: writeBack.attemptKey,
-                  state: "pending" as const,
+                  state: writeBack.state,
                   at: data.occurredAt,
+                  ...(writeBack.reason ? { reason: writeBack.reason } : {}),
                 },
               ],
             }

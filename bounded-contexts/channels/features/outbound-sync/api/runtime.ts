@@ -35,7 +35,7 @@ import { isClaimedOrderPullOutcome } from "../domain/order-pull";
 import { canaryReservationPrefix } from "../domain/ready-to-ship-canary";
 import { expireReadyToShipCanaries, settleReadyToShipCanary } from "./ready-to-ship-canary";
 import { isClaimedLiveExportOutcome } from "../domain/live-export-codec";
-import { isClaimedTrackingWriteBackOutcome } from "../domain/tracking-writeback-codec";
+import { isClaimedTrackingWriteBackOutcome, trackingWriteBackOperationKind } from "../domain/tracking-writeback-codec";
 import {
   assertLiveExportReportFence,
   lockReservedLiveExports,
@@ -393,9 +393,26 @@ export function createOutboundSyncRuntime(
       const recoveredExports = await withPgTransaction(dependencies.db, (db) =>
         recoverExpiredLiveExports(db, currentInstant),
       );
-      const recoveredTracking = await withPgTransaction(dependencies.db, (db) =>
-        recoverExpiredTrackingWriteBacks(db, currentInstant),
-      );
+      const expiredTracking = await withPgTransaction(dependencies.db, async (db) => {
+        const rows = await recoverExpiredTrackingWriteBacks(db, currentInstant);
+        for (const operation of rows) {
+          await dependencies.recordTrackingWriteBackOutcome?.(
+            db,
+            operation,
+            {
+              operationKind: trackingWriteBackOperationKind,
+              operationId: operation.operationId,
+              attemptId: operation.attemptId ?? `expired:${operation.operationId}`,
+              claimGeneration: operation.claimGeneration,
+              recordId: operation.recordId,
+              payloadDigest: operation.payloadDigest,
+              outcome: { kind: "outcome-unknown", reason: "lease-expired" },
+            },
+            currentInstant,
+          );
+        }
+        return rows.length;
+      });
       const expiredCanaries = await expireReadyToShipCanaries(dependencies.db, currentInstant);
       const recoveredInline = dependencies.recordOutcome
         ? await recoverExpiredInlineAttempts(dependencies, currentInstant)
@@ -407,7 +424,7 @@ export function createOutboundSyncRuntime(
         return (
           recoveredPulls +
           recoveredExports +
-          recoveredTracking +
+          expiredTracking +
           expiredCanaries +
           recoveredInline +
           (await recoverExpiredReservationsWithBoundRuns(dependencies, currentInstant))
@@ -416,7 +433,7 @@ export function createOutboundSyncRuntime(
       return (
         recoveredPulls +
         recoveredExports +
-        recoveredTracking +
+        expiredTracking +
         expiredCanaries +
         recoveredInline +
         (await withPgTransaction(dependencies.db, async (db) => {

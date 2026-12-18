@@ -469,7 +469,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
             context: {
               tenantId: operation.tenantId as EventStoreContext["tenantId"],
               audit: {
-                performedByUserId: "usr_channels_tracking_writeback" as never,
+                performedByUserId: "usr_channels_worker",
                 forAccountId: operation.sellerAccountId as EventStoreContext["audit"]["forAccountId"],
               },
             },

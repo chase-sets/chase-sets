@@ -94,9 +94,20 @@ export async function reserveTrackingWriteBack(
   }>,
 ): Promise<ClaimedTrackingWriteBackOperation | null> {
   if (input.claimant.claimantKind !== "connector" || input.providerIdentity.providerKey !== "tcgplayer") return null;
+  // Serialize claims for one connection so the in-flight-order backstop cannot
+  // turn two concurrent claims for the same external order into a constraint error.
+  await db.query("SELECT pg_advisory_xact_lock(hashtextextended('tracking-writeback:' || $1, 0))", [
+    input.connectionId,
+  ]);
   const pending = await db.query<TrackingRow>(
     `SELECT ${columns} FROM channel_tracking_writeback_operations
      WHERE connection_id=$1 AND status='pending'
+       AND NOT EXISTS (
+         SELECT 1 FROM channel_tracking_writeback_operations AS active
+          WHERE active.connection_id=channel_tracking_writeback_operations.connection_id
+            AND active.external_order_reference=channel_tracking_writeback_operations.external_order_reference
+            AND active.status='in-flight'
+       )
      ORDER BY enqueued_at,operation_id LIMIT 1 FOR UPDATE SKIP LOCKED`,
     [input.connectionId],
   );
@@ -191,17 +202,19 @@ export async function settleTrackingWriteBack(
 }
 
 export async function recoverExpiredTrackingWriteBacks(db: PgQueryable, at: string) {
-  const result = await db.query(
+  const result = await db.query<TrackingRow>(
     `UPDATE channel_tracking_writeback_operations AS operation
-       SET status='pending',revision=operation.revision+1,attempt_id=NULL,claimant_kind=NULL,
-           claim_owner_id=NULL,reservation_id=NULL,claimed_until=NULL
+       SET status='failed',revision=operation.revision+1,claimant_kind=NULL,
+           claim_owner_id=NULL,reservation_id=NULL,claimed_until=NULL,
+           outcome='{"kind":"outcome-unknown","reason":"lease-expired"}'::jsonb,terminal_at=$1
      FROM (SELECT operation_id,revision,claim_generation FROM channel_tracking_writeback_operations
             WHERE status='in-flight' AND claimed_until <= $1 ORDER BY claimed_until,operation_id LIMIT 100 FOR UPDATE SKIP LOCKED) expired
      WHERE operation.operation_id=expired.operation_id AND operation.status='in-flight'
-       AND operation.revision=expired.revision AND operation.claim_generation=expired.claim_generation`,
+       AND operation.revision=expired.revision AND operation.claim_generation=expired.claim_generation
+     RETURNING ${columns}`,
     [at],
   );
-  return Number(result.rowCount ?? 0);
+  return result.rows.map(mapTrackingRow);
 }
 
 type TrackingRow = Readonly<{

@@ -48,12 +48,22 @@ export function buildChannelTrackingWriteBackHandlers(
     });
     if (alreadyRecorded(history, data.operationId)) return;
     const dispatched = dispatchedEvent(history);
+    const retry = [...history]
+      .reverse()
+      .find(
+        (entry) =>
+          entry.eventType === "fulfillment.channel-package.write-back-retry-queued" &&
+          entry.payload.recordId === data.recordId &&
+          entry.payload.labelReference === data.labelReference &&
+          entry.payload.externalOrderReference === data.externalOrderReference &&
+          entry.payload.attemptKey === data.attemptKey,
+      );
     const member = dispatched?.payload.members.find((candidate) => candidate.recordId === data.recordId);
     if (
       !dispatched ||
       !member ||
       member.kind !== "tracking" ||
-      member.attemptKey !== data.attemptKey ||
+      (!retry && member.attemptKey !== data.attemptKey) ||
       member.externalOrderReference !== data.externalOrderReference ||
       dispatched.payload.labelReference !== data.labelReference
     ) {

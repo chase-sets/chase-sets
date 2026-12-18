@@ -78,33 +78,25 @@ export function packageDispatchedEvent(
 ): Readonly<{ event: EventRecordToStore; intents: readonly PackageWriteBackIntent[] }> {
   const dispatched = dispatchChannelPackage(pkg, input.at, input.attemptKey);
   if (!pkg.label) throw new Error("A package label is required before dispatch.");
-  const memberIntents = dispatched.intents.map((intent) => ({
-    recordId: intent.recordId,
-    externalOrderReference: intent.externalOrderReference,
-    connectionId: pkg.members.find((member) => member.recordId === intent.recordId)?.connectionId,
-    providerKey: pkg.members.find((member) => member.recordId === intent.recordId)?.providerKey,
-    kind: "tracking" as const,
-    attemptKey: intent.attemptKey,
-    state: "pending" as const,
-    lines:
-      pkg.members
-        .find((member) => member.recordId === intent.recordId)
-        ?.lines?.map((line) => ({ lineId: line.lineId, packedQuantity: line.packedQuantity })) ?? [],
-  }));
-  // These durable pending intents are the handoff for the tracking and shipped-message
-  // write-back queue and its connector-extension executor. This context never contacts a provider.
-  const untracked = pkg.members
-    .filter((member) => !member.trackingEligible)
-    .map((member) => ({
+  const members = dispatched.package.members.map((member) => {
+    const history = [...(member.writeBackHistory ?? [])]
+      .reverse()
+      .find((entry) => entry.labelReference === pkg.label!.labelReference);
+    if (!history) throw new Error("A dispatched package member needs write-back history.");
+    return {
       recordId: member.recordId,
       externalOrderReference: member.externalOrderReference,
       connectionId: member.connectionId,
       providerKey: member.providerKey,
-      kind: "shipped-no-tracking" as const,
-      attemptKey: `${input.attemptKey}:${member.recordId}`,
-      state: "pending" as const,
+      kind: history.kind,
+      attemptKey: history.attemptKey,
+      state: history.state === "queued" ? ("pending" as const) : ("rejected" as const),
+      ...(history.reason ? { reason: history.reason } : {}),
       lines: member.lines?.map((line) => ({ lineId: line.lineId, packedQuantity: line.packedQuantity })) ?? [],
-    }));
+    };
+  });
+  // These durable pending intents are the handoff for the tracking and shipped-message
+  // write-back queue and its connector-extension executor. This context never contacts a provider.
   return {
     event: {
       eventType: "fulfillment.channel-package.dispatched",
@@ -114,7 +106,7 @@ export function packageDispatchedEvent(
         trackingIdentifier: pkg.label.trackingIdentifier,
         carrierName: pkg.label.carrierName ?? null,
         providerMode: pkg.label.mode,
-        members: [...memberIntents, ...untracked],
+        members,
       } satisfies ChannelPackageDispatchedPayload,
     },
     intents: dispatched.intents,

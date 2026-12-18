@@ -26,11 +26,10 @@ export const trackingWriteBackSchemaStatements = [
     CHECK (status <> 'in-flight' OR (attempt_id IS NOT NULL AND claimant_kind IS NOT NULL AND claim_owner_id IS NOT NULL AND reservation_id IS NOT NULL AND claimed_until IS NOT NULL)),
     CHECK ((status IN ('succeeded','failed')) = (terminal_at IS NOT NULL AND outcome IS NOT NULL))
   )`,
-  `ALTER TABLE channel_tracking_writeback_operations
-     ADD COLUMN IF NOT EXISTS tenant_id text NOT NULL DEFAULT ''`,
-  `CREATE UNIQUE INDEX IF NOT EXISTS channel_tracking_writeback_one_live_order_uidx
+  `DROP INDEX IF EXISTS channel_tracking_writeback_one_live_order_uidx`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS channel_tracking_writeback_one_inflight_order_uidx
     ON channel_tracking_writeback_operations (connection_id, external_order_reference)
-    WHERE status IN ('pending','in-flight')`,
+    WHERE status = 'in-flight'`,
   `CREATE INDEX IF NOT EXISTS channel_tracking_writeback_claim_idx
     ON channel_tracking_writeback_operations (connection_id, enqueued_at, operation_id)
     WHERE status = 'pending'`,

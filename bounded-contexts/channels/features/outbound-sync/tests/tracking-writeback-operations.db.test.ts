@@ -9,7 +9,13 @@ import {
 } from "@chase-sets/bounded-context-runtime/test-support";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { module as channelsModule } from "../../../index";
-import { enqueueTrackingWriteBack, reserveTrackingWriteBack, settleTrackingWriteBack } from "../api/tracking-writeback";
+import {
+  enqueueTrackingWriteBack,
+  deriveTrackingWriteBackOperationId,
+  recoverExpiredTrackingWriteBacks,
+  reserveTrackingWriteBack,
+  settleTrackingWriteBack,
+} from "../api/tracking-writeback";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseBaseUrl && process.env.CI) throw new Error("TEST_DATABASE_URL is required for Channels DB tests in CI.");
@@ -105,5 +111,67 @@ describeDb("tracking write-back operation claim/report fences", () => {
         "2026-12-17T00:00:03.000Z",
       ),
     ).rejects.toThrow();
+  });
+
+  it("settles an expired lease as unknown and preserves ordered split-shipment work", async () => {
+    await enqueueTrackingWriteBack(pool, {
+      tenantId: "tnt_tracking" as never,
+      sellerAccountId: "acc_tracking" as never,
+      payload,
+      at: "2026-12-17T00:00:00.000Z",
+    });
+    await enqueueTrackingWriteBack(pool, {
+      tenantId: "tnt_tracking" as never,
+      sellerAccountId: "acc_tracking" as never,
+      payload: {
+        ...payload,
+        packageId: "pkg_tracking_2",
+        recordId: "record_tracking_2",
+        attemptKey: "attempt_tracking_2",
+      },
+      at: "2026-12-17T00:00:01.000Z",
+    });
+    const secondOperationId = deriveTrackingWriteBackOperationId({
+      connectionId: payload.connectionId,
+      attemptKey: "attempt_tracking_2",
+    });
+    const claim = await reserveTrackingWriteBack(pool, {
+      connectionId: payload.connectionId,
+      providerIdentity: { providerKey: "tcgplayer", environment: "production" },
+      claimant: { claimantKind: "connector", claimantId: "connector_tracking" },
+      reservationId: "reservation_expiring",
+      reservedAt: "2026-12-17T00:00:02.000Z",
+      leaseExpiresAt: "2026-12-17T00:01:01.000Z",
+      attemptId: "attempt_id_expiring",
+    });
+    expect(claim).not.toBeNull();
+    expect(
+      await reserveTrackingWriteBack(pool, {
+        connectionId: payload.connectionId,
+        providerIdentity: { providerKey: "tcgplayer", environment: "production" },
+        claimant: { claimantKind: "connector", claimantId: "connector_tracking" },
+        reservationId: "reservation_blocked",
+        reservedAt: "2026-12-17T00:00:03.000Z",
+        leaseExpiresAt: "2026-12-17T00:01:02.000Z",
+        attemptId: "attempt_id_blocked",
+      }),
+    ).toBeNull();
+    const expired = await recoverExpiredTrackingWriteBacks(pool, "2026-12-17T00:02:00.000Z");
+    expect(expired).toHaveLength(1);
+    expect(expired[0]).toMatchObject({
+      operationId: claim!.operationId,
+      status: "failed",
+      outcome: { kind: "outcome-unknown", reason: "lease-expired" },
+    });
+    const next = await reserveTrackingWriteBack(pool, {
+      connectionId: payload.connectionId,
+      providerIdentity: { providerKey: "tcgplayer", environment: "production" },
+      claimant: { claimantKind: "connector", claimantId: "connector_tracking" },
+      reservationId: "reservation_next",
+      reservedAt: "2026-12-17T00:02:01.000Z",
+      leaseExpiresAt: "2026-12-17T00:03:01.000Z",
+      attemptId: "attempt_id_next",
+    });
+    expect(next?.operationId).toBe(secondOperationId);
   });
 });

@@ -52,7 +52,7 @@ describe("outbound-bootstrap-and-manifest", () => {
       "staged_hold_at",
       "staged_hold_revision",
       "channel_tracking_writeback_operations",
-      "channel_tracking_writeback_one_live_order_uidx",
+      "channel_tracking_writeback_one_inflight_order_uidx",
     ]) {
       expect(outboundSyncSchemaSql).toContain(expected);
       expect(migrationSql).toContain(expected);

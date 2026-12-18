@@ -43,9 +43,19 @@ import {
   buildChannelPackageProjectionHandlers,
   readChannelPackagePages,
 } from "../read-model/package-projection";
-import { createChannelPackage, attachChannelPackageLabel, type ChannelPackage } from "../domain/package-shipping";
+import {
+  createChannelPackage,
+  attachChannelPackageLabel,
+  recordPackageWriteBack,
+  type ChannelPackage,
+} from "../domain/package-shipping";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
-import type { ChannelPackagePackedPayload } from "@chase-sets/event-core/public-event-payloads";
+import type {
+  ChannelPackagePackedPayload,
+  ChannelPackageDispatchedPayload,
+  ChannelPackageWriteBackPayload,
+  ChannelPackageWriteBackRetryQueuedPayload,
+} from "@chase-sets/event-core/public-event-payloads";
 import type { PickAccess } from "../read-model/pick-queue";
 
 function postgresPostageOperations(pool: PgTransactionalPool): PostageOperations {
@@ -167,8 +177,67 @@ export function createChannelFulfillmentRuntime(
         packedAt: data.occurredAt,
       };
     }
-    if (event.eventType === "fulfillment.channel-package.dispatched")
-      return { ...pkg, dispatchedAt: event.payload.occurredAt };
+    if (event.eventType === "fulfillment.channel-package.dispatched") {
+      const data = event.payload as ChannelPackageDispatchedPayload;
+      return {
+        ...pkg,
+        dispatchedAt: data.occurredAt,
+        members: pkg.members.map((member) => {
+          const dispatched = data.members.find((candidate) => candidate.recordId === member.recordId);
+          return dispatched
+            ? {
+                ...member,
+                writeBackHistory: [
+                  ...(member.writeBackHistory ?? []),
+                  {
+                    kind: dispatched.kind,
+                    labelReference: data.labelReference,
+                    attemptKey: dispatched.attemptKey,
+                    state: dispatched.state === "pending" ? ("queued" as const) : ("rejected" as const),
+                    at: data.occurredAt,
+                    ...(dispatched.reason ? { reason: dispatched.reason } : {}),
+                  },
+                ],
+              }
+            : member;
+        }),
+      };
+    }
+    if (event.eventType === "fulfillment.channel-package.write-back-retry-queued") {
+      const data = event.payload as ChannelPackageWriteBackRetryQueuedPayload;
+      return {
+        ...pkg,
+        members: pkg.members.map((member) =>
+          member.recordId !== data.recordId
+            ? member
+            : {
+                ...member,
+                writeBackHistory: [
+                  ...(member.writeBackHistory ?? []),
+                  {
+                    kind: data.kind,
+                    labelReference: data.labelReference,
+                    attemptKey: data.attemptKey,
+                    state: "queued" as const,
+                    at: data.occurredAt,
+                  },
+                ],
+              },
+        ),
+      };
+    }
+    if (event.eventType === "fulfillment.channel-package.write-back-recorded") {
+      const data = event.payload as ChannelPackageWriteBackPayload;
+      return recordPackageWriteBack(pkg, {
+        recordId: data.recordId,
+        labelReference: data.labelReference,
+        attemptKey: data.attemptKey,
+        kind: data.kind,
+        state: data.state,
+        at: data.occurredAt,
+        ...(data.reason ? { reason: data.reason } : {}),
+      });
+    }
     return pkg;
   }
 

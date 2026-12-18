@@ -73,6 +73,7 @@ describe("channel package shipping", () => {
       labelReference: "lbl_1",
       labelDocumentUrl: null,
       trackingIdentifier: "940011",
+      carrierName: "USPS",
       labelOrder: 1,
     });
     const first = dispatchChannelPackage(labeled, "2026-12-17T12:02:00.000Z", "attempt_1");
@@ -88,6 +89,31 @@ describe("channel package shipping", () => {
       at: "2026-12-17T12:04:00.000Z",
     });
     expect(applied.members[0]!.writeBackHistory![0]).toMatchObject({ state: "applied" });
+  });
+
+  it("records terminal reasons instead of pending work for unsupported tracking", () => {
+    const pkg = packChannelPackage(
+      createChannelPackage({
+        packageId: "pkg_unsupported",
+        sellerAccountId: "seller_1",
+        tenantId: "tenant_1",
+        members: [member("cfr_unsupported", "TCG-200", { providerKey: "other-channel" })],
+      }),
+      "2026-12-17T12:00:00.000Z",
+    );
+    const labeled = attachChannelPackageLabel(pkg, {
+      mode: "production",
+      labelReference: "lbl_unsupported",
+      labelDocumentUrl: null,
+      trackingIdentifier: "940011",
+      carrierName: "USPS",
+      labelOrder: 1,
+    });
+    const dispatched = dispatchChannelPackage(labeled, "2026-12-17T12:02:00.000Z", "attempt_unsupported");
+    expect(dispatched.intents).toEqual([]);
+    expect(dispatched.package.members[0]?.writeBackHistory).toMatchObject([
+      { state: "rejected", reason: "connector-capability-unavailable" },
+    ]);
   });
 
   it("supports one-tap packing while refusing a known short line", () => {

@@ -70,7 +70,8 @@ export type ChannelPackageDispatchedPayload = ChannelPackageLifecycleBase &
       providerKey?: string;
       kind: "tracking" | "shipped-no-tracking";
       attemptKey: string;
-      state: "pending";
+      state: "pending" | "rejected";
+      reason?: string;
       lines: readonly Readonly<{ lineId: string; packedQuantity: number }>[];
     }>[];
   }>;
