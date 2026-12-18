@@ -112,6 +112,15 @@ describe("tcgplayer tracking write-back executor", () => {
     expect(value.result.outcomes[0]?.outcome).toEqual({ kind: "rejected", reason: "provider-rejected" });
   });
 
+  it("releases a provider-throttled write because 429 cannot have applied it", async () => {
+    const value = await run(await unit(), {
+      before: empty(),
+      write: new Response(null, { status: 429 }),
+    });
+    expect(value.writes).toBe(1);
+    expect(value.result.outcomes[0]?.outcome).toEqual({ kind: "not-attempted", reason: "detail-unavailable" });
+  });
+
   it("does not retry when the write response is lost", async () => {
     const value = await run(await unit(), { before: empty() });
     expect(value.writes).toBe(1);
@@ -122,12 +131,21 @@ describe("tcgplayer tracking write-back executor", () => {
   it("keeps a session loss unknown and never sends the write", async () => {
     const value = await run(await unit(), { before: new Response(null, { status: 401 }) });
     expect(value.writes).toBe(0);
-    expect(value.result.outcomes[0]?.outcome).toEqual({ kind: "outcome-unknown", reason: "unprovable-response" });
+    expect(value.result.outcomes[0]?.outcome).toEqual({ kind: "not-attempted", reason: "session-unavailable" });
+  });
+
+  it("keeps an unavailable detail read retryable and never sends the write", async () => {
+    const value = await run(await unit(), { before: new Response("not-json", { status: 500 }) });
+    expect(value.writes).toBe(0);
+    expect(value.result.outcomes[0]?.outcome).toEqual({ kind: "not-attempted", reason: "detail-unavailable" });
   });
 
   it("refuses an unsupported carrier before any provider request", async () => {
     const current = await unit({ carrier: "DHL" as TrackingWriteBackPayload["carrier"] });
-    const executor = createTcgplayerTrackingWriteBackExecutor({ clock: { now: () => Date.now() } });
+    const executor = createTcgplayerTrackingWriteBackExecutor({
+      clock: { now: () => Date.now() },
+      providerOrigin: "https://order-management-api.tcgplayer.com",
+    });
     const prepared = await executor.prepare(current);
     expect(prepared.ready).toBe(false);
     if (prepared.ready) throw new Error("unsupported carrier unexpectedly admitted");

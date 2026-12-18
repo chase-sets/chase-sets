@@ -21,10 +21,9 @@ export type TrackingWriteBackExecution = Readonly<{
 type Attempt = Extract<OperationUnit["members"][number], { operationKind: typeof trackingWriteBackOperationKind }>;
 type Ports = Readonly<{
   clock: Readonly<{ now(): number }>;
-  providerOrigin?: string;
+  providerOrigin: string;
 }>;
 
-const providerOrigin = "https://order-management-api.tcgplayer.com";
 const dispatchDeadlineMs = 120_000;
 const leaseMarginMs = 30_000;
 
@@ -81,7 +80,7 @@ function trackingUrl(origin: string, orderReference: string) {
 }
 
 export function createTcgplayerTrackingWriteBackExecutor(ports: Ports): ConnectorExecutor {
-  const origin = ports.providerOrigin ?? providerOrigin;
+  const origin = ports.providerOrigin;
   const member = (unit: OperationUnit): Attempt => {
     const [attempt] = unit.members;
     if (unit.members.length !== 1 || attempt?.operationKind !== trackingWriteBackOperationKind) refuse();
@@ -102,13 +101,14 @@ export function createTcgplayerTrackingWriteBackExecutor(ports: Ports): Connecto
           signal,
         }),
     );
-    if (response.status === 401 || response.status === 403) throw new Error("session-lost");
-    if (response.status !== 200) return { kind: "unavailable" as const };
+    if (response.status === 401 || response.status === 403)
+      return { kind: "unavailable" as const, reason: "session-unavailable" as const };
+    if (response.status !== 200) return { kind: "unavailable" as const, reason: "detail-unavailable" as const };
     let body: unknown;
     try {
       body = await response.json();
     } catch {
-      return { kind: "unavailable" as const };
+      return { kind: "unavailable" as const, reason: "detail-unavailable" as const };
     }
     return { kind: "detail" as const, matches: detailMatches(body, payload) };
   };
@@ -136,7 +136,7 @@ export function createTcgplayerTrackingWriteBackExecutor(ports: Ports): Connecto
       } catch {
         return {
           ready: false,
-          result: outcome(attempt, attempt.payloadDigest, { kind: "outcome-unknown", reason: "lease-expired" }),
+          result: outcome(attempt, attempt.payloadDigest, { kind: "not-attempted", reason: "not-ready" }),
         };
       }
       return { ready: true };
@@ -150,12 +150,11 @@ export function createTcgplayerTrackingWriteBackExecutor(ports: Ports): Connecto
       try {
         before = await readDetail(execution, signal, payload);
       } catch {
-        return outcome(attempt, digest, { kind: "outcome-unknown", reason: "unprovable-response" });
+        return outcome(attempt, digest, { kind: "not-attempted", reason: "session-unavailable" });
       }
       if (before.kind === "detail" && before.matches)
         return outcome(attempt, digest, { kind: "applied", message: "tracking-url-unavailable" });
-      if (before.kind !== "detail")
-        return outcome(attempt, digest, { kind: "outcome-unknown", reason: "unprovable-response" });
+      if (before.kind !== "detail") return outcome(attempt, digest, { kind: "not-attempted", reason: before.reason });
 
       let response: Response;
       try {
@@ -186,6 +185,8 @@ export function createTcgplayerTrackingWriteBackExecutor(ports: Ports): Connecto
           return outcome(attempt, digest, { kind: "outcome-unknown", reason: "unprovable-response" });
         }
       }
+      if (response.status === 429)
+        return outcome(attempt, digest, { kind: "not-attempted", reason: "detail-unavailable" });
       if (response.status === 401 || response.status === 403 || response.status >= 500)
         return outcome(attempt, digest, { kind: "outcome-unknown", reason: "unprovable-response" });
       if (response.status === 400) {

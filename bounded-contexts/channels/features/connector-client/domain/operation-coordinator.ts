@@ -1164,7 +1164,9 @@ export function createConnectorOperationCoordinator(transport: Ports) {
             const trackingDisposition =
               "operationKind" in outcome &&
               outcome.operationKind === "tcgplayer-tracking-writeback" &&
-              (outcome.outcome.kind === "rejected" || outcome.outcome.kind === "outcome-unknown");
+              (outcome.outcome.kind === "rejected" ||
+                outcome.outcome.kind === "outcome-unknown" ||
+                outcome.outcome.kind === "not-attempted");
             return !ordinaryValidation && !pullUnknown && !liveUnknown && !trackingDisposition;
           })) ||
         (!held && executor.unit === "reservation" && !result.runSettlement)

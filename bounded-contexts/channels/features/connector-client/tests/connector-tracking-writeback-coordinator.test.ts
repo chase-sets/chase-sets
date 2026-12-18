@@ -1,0 +1,123 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { browserPayloadDigest } from "../domain/operation-protocol";
+import { createTcgplayerTrackingWriteBackExecutor } from "../domain/tcgplayer-tracking-writeback-executor";
+import type { ClaimedOperationReservation } from "../../outbound-sync/domain/contracts";
+import type { TrackingWriteBackPayload } from "../../outbound-sync/domain/tracking-writeback-codec";
+import { coordinatorFixture } from "./coordinator-test-support";
+
+const trackingPayload: TrackingWriteBackPayload = {
+  kind: "tracking-writeback",
+  version: 1,
+  connectionId: "connection-1",
+  packageId: "package-1",
+  recordId: "record-1",
+  externalOrderReference: "order-1",
+  providerKey: "tcgplayer",
+  carrier: "USPS",
+  trackingIdentifier: "9400111899223856928491",
+  labelReference: "label-1",
+  attemptKey: "attempt-key-1",
+  publicUrl: null,
+  shippedMessage: null,
+};
+
+async function trackingSetup() {
+  const fixture = await coordinatorFixture();
+  const at = fixture.now();
+  const operation = {
+    operationId: "tracking-operation-1",
+    attemptId: "tracking-attempt-1",
+    claimGeneration: 1,
+    connectionId: trackingPayload.connectionId,
+    providerIdentity: fixture.claim.providerIdentity,
+    subject: { kind: "connection" as const, connectionId: trackingPayload.connectionId },
+    operationKind: "tcgplayer-tracking-writeback" as const,
+    packageId: trackingPayload.packageId,
+    recordId: trackingPayload.recordId,
+    externalOrderReference: trackingPayload.externalOrderReference,
+    payload: trackingPayload,
+    payloadDigest: await browserPayloadDigest(trackingPayload),
+    enqueuedAt: new Date(at).toISOString(),
+  };
+  fixture.claims[0] = { ...fixture.claim, operations: [operation] } as ClaimedOperationReservation;
+  const executor = createTcgplayerTrackingWriteBackExecutor({
+    clock: { now: fixture.now },
+    providerOrigin: "https://order-management-api.tcgplayer.com",
+  });
+  fixture.ports.executors.splice(0, fixture.ports.executors.length, executor);
+  const platform = fixture.request.getMockImplementation()!;
+  const writes: Request[] = [];
+  let detailCount = 0;
+  fixture.request.mockImplementation(async (request) => {
+    if (new URL(request.url).origin === "https://order-management-api.tcgplayer.com") {
+      if (request.method === "POST") {
+        writes.push(request);
+        return new Response(null, { status: 200 });
+      }
+      detailCount++;
+      fixture.setNow(fixture.now() + 10_001);
+      return Response.json(
+        detailCount > 1
+          ? { trackingNumbers: [{ carrier: "USPS", trackingNumber: trackingPayload.trackingIdentifier }] }
+          : { trackingNumbers: [] },
+      );
+    }
+    return platform(request);
+  });
+  return { fixture, writes };
+}
+
+afterEach(() => vi.restoreAllMocks());
+
+describe("tracking write-back coordinator fences", () => {
+  it("does not resend after a lost write response across a worker restart", async () => {
+    const { fixture, writes } = await trackingSetup();
+    const original = fixture.request.getMockImplementation()!;
+    fixture.request.mockImplementation(async (request) => {
+      if (request.method === "POST" && new URL(request.url).origin === "https://order-management-api.tcgplayer.com") {
+        writes.push(request);
+        throw new Error("lost-provider-response");
+      }
+      return original(request);
+    });
+    const first = await fixture.coordinator().coordinate(fixture.input);
+    expect(first.outcome).toBe("ok");
+    expect(writes).toHaveLength(1);
+    const second = await fixture.coordinator().coordinate(fixture.input);
+    expect(second.outcome).toBe("ok");
+    expect(writes).toHaveLength(1);
+  });
+
+  it("blocks a write when authority pauses between detail and write", async () => {
+    const { fixture, writes } = await trackingSetup();
+    const original = fixture.request.getMockImplementation()!;
+    fixture.request.mockImplementation(async (request) => {
+      const result = await original(request);
+      if (new URL(request.url).origin === "https://order-management-api.tcgplayer.com" && request.method === "GET")
+        fixture.setAuthority("report-only");
+      return result;
+    });
+    await fixture.coordinator().coordinate(fixture.input);
+    expect(writes).toHaveLength(0);
+  });
+
+  it("refuses a tracking claim when no executor advertises the capability", async () => {
+    const fixture = await coordinatorFixture();
+    const operation = {
+      ...fixture.claim.operations[0],
+      operationId: "tracking-operation-missing",
+      operationKind: "tcgplayer-tracking-writeback" as const,
+      payload: trackingPayload,
+      payloadDigest: await browserPayloadDigest(trackingPayload),
+      subject: { kind: "connection" as const, connectionId: fixture.claim.connectionId },
+      packageId: trackingPayload.packageId,
+      recordId: trackingPayload.recordId,
+      externalOrderReference: trackingPayload.externalOrderReference,
+    };
+    const claim = { ...fixture.claim, operations: [operation] } as unknown as ClaimedOperationReservation;
+    fixture.claims[0] = claim;
+    const result = await fixture.coordinator().coordinate(fixture.input);
+    expect(result.outcome).toBe("protocol-violation");
+    expect(fixture.reports).toHaveLength(0);
+  });
+});
