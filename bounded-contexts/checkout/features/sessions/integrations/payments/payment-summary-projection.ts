@@ -58,9 +58,10 @@ async function updatePaymentRefundStatus(
     return;
   }
 
+  // amount is stored as text, so cast it: text = numeric has no operator, and "27.3" must equal "27.30".
   await db.query(
     `UPDATE checkout_payment_summary_pages
-        SET status = CASE WHEN amount = $2::numeric THEN 'refunded' ELSE 'partially-refunded' END,
+        SET status = CASE WHEN amount::numeric = $2::numeric THEN 'refunded' ELSE 'partially-refunded' END,
             updated_at = $3,
             last_stream_version = $4
       WHERE payment_id = $1

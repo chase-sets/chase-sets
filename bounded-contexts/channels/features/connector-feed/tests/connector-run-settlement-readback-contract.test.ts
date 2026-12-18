@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { assertConnectorReport } from "../domain/transport";
 import { parseExecutorResult } from "../../connector-client/domain/operation-protocol";
+import { tcgplayerStagedImportReadbackLimits } from "../../connector-client/domain/tcgplayer-staged-import-readback-verdict";
 import { createOutboundSyncRuntime } from "../../outbound-sync/api/runtime";
 import { deriveClaimedOperationOutcomes } from "../../tcgplayer-csv/domain/lifecycle";
 import { readbackRun, readbackSettlement } from "../../tcgplayer-csv/tests/readback-test-support";
@@ -37,7 +38,14 @@ const invalid = [
   { kind: "applied", counts: { ...counts, nested: { bytes: "READBACK_SENTINEL" } } },
   { kind: "applied", counts: { preRows: 1, postRows: 1 } },
   ...["preRows", "postRows", "members"].flatMap((key) =>
-    [-1, 0.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1, key === "members" ? 501 : 513].map((value) => ({
+    [
+      -1,
+      0.5,
+      NaN,
+      Infinity,
+      Number.MAX_SAFE_INTEGER + 1,
+      key === "members" ? 501 : tcgplayerStagedImportReadbackLimits.maxRows + 1,
+    ].map((value) => ({
       kind: "applied",
       counts: { ...counts, [key]: value },
     })),

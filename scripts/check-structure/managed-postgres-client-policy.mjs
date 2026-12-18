@@ -374,6 +374,19 @@ const holdCollisionWriter = {
     "src/tests.rs": "6eb5ffb8276bd75ba27ce5cf8bff8910eeb2d802acfdb1fff8881088c6039b6f",
   },
 };
+// The item ledger runner holds Inventory's ledger insert and truncating reset, reads the hold projection's
+// rows for lifecycle facts, and reads the shared Fact and each fact's stored audit through the shared handler.
+const itemLedgerWriter = {
+  dir: "bounded-contexts/inventory/features/inventory-items/read-model/item-ledger-runner",
+  manifest: "47e13245de28ebe892ba30e8feda8975d48b57bec198437ca1ca13fc6c95dbf0",
+  statements: {},
+  consumers: {
+    "examples/item_ledger_runner_parity.rs": "fd090192972d16ba59c1006fd475f0160ce0c1119d1471783784a365f65b83b3",
+    "src/lib.rs": "228af5847dca155613741f5f98f9582d28ee422e10f07d6c74c00c9dbb8fa162",
+    "src/postgres.rs": "80f93f29cc02a28885c5526a003a2233b8e143f87c1b6476b2c2f5c285d845de",
+    "src/tests.rs": "7c85c7bc04959b705b0f67a89f1c091d827edaf3a02473c258bbe55630a3cef2",
+  },
+};
 // The Checkout inventory supply runner holds Checkout's supply upserts, the
 // seller option counter recompute and the replay-only reset, and reads the shared Fact.
 const checkoutSupplyWriter = {
@@ -387,17 +400,19 @@ const checkoutSupplyWriter = {
     "src/tests.rs": "4585a41158c9479df9d92e4226ab49729219f63594d72acd311469b601eb30be",
   },
 };
-// The Checkout cart runner holds Checkout's cart line-page writes, the claim
-// alias insert and read-back and the truncating reset, and reads the shared Fact.
-const checkoutCartWriter = {
-  dir: "bounded-contexts/checkout/features/cart/read-model/cart-runner",
-  manifest: "485f9519953bdbd8c06025a22d0b458a13158a02c7272ac615a3144feedbe67a",
+// The Checkout seller accounts runner holds Checkout's seller account, ship-from
+// address and seller review writes and the as-seller counter refresh, and reads the shared Fact.
+const checkoutSellerAccountsWriter = {
+  dir: "bounded-contexts/checkout/features/cart/integrations/identity/seller-accounts-runner",
+  manifest: "d8e6a5198386b6817583599490a544d3225974236e15c6808de734622af33c47",
   statements: {},
   consumers: {
-    "examples/cart_runner_parity.rs": "b5049eb59c1d60e343d782f97888fca517275623facb4a290c842d6a002864e3",
-    "src/lib.rs": "e1c5a31bab4159c78a3510e01dd977316baf4f488b6a1f7c31c5a214b8281477",
-    "src/postgres.rs": "41ade03462050d33cea89cc861271beb601fc9524a2ce81e303acf8418e03023",
-    "src/tests.rs": "222a7569cc86247350b195a1e211cdba606f1b2b2a9c9058b478ce5833f5f64f",
+    "examples/seller_accounts_runner_parity.rs": "66960798928ff7ea7de272fe1c5322d3b2d81f064b95301ab3566170d08f22a5",
+    "src/lib.rs": "18ba0a9c186c74972b9f0534c070a644c2771152102266ca25ceb06ab4d3b975",
+    "src/postgres.rs": "42805965b7052583d03f433cfa8f8c7fac8c2542153a17207a1742688caca5ef",
+    "src/scoring.rs": "73e784992628d3a3bd356282195472605f354363100a9d4578e4b940b8a644aa",
+    "src/slug.rs": "b80c199529599fc03367fdd4f200ffaa89353ecc3d7caa05085154e2b2d91a22",
+    "src/tests.rs": "902c97a92c80b6156f6a45ed1951cce489984c50ae03c5a0812ad1bc77b5a074",
   },
 };
 const pickerWriter = {
@@ -730,10 +745,68 @@ const marketWriter = {
     "src/postgres/ordering.rs": "459410717dcdf280e413328c03df568b3a0fd475d7757c3f5025a934fdede133",
   },
 };
-const rustDriver =
-  /\b(?:tokio_postgres(?:_rustls)?|chase_sets_managed_postgres|chase_sets_projection_runner|chase_sets_discovery_category_runner|chase_sets_discovery_search_runner|chase_sets_discovery_saved_list_picker_runner|chase_sets_discovery_feed_row_runner|chase_sets_platform_policy_projection_runner|chase_sets_discovery_offer_standing_runner|chase_sets_discovery_product_alert_page_runner|chase_sets_discovery_product_alert_notification_runner|chase_sets_discovery_item_detail_runner|chase_sets_discovery_listing_photo_runner|chase_sets_inventory_channel_allocation_runner|chase_sets_inventory_turnaround_publication_runner|chase_sets_inventory_reservation_runner|chase_sets_inventory_hold_collision_runner|chase_sets_checkout_inventory_supply_runner|chase_sets_checkout_cart_runner|chase_sets_checkout_catalog_item_runner|chase_sets_inventory_recovered_item_runner|chase_sets_inventory_catalog_item_runner|chase_sets_inventory_item_runner|chase_sets_inventory_restock_decision_runner|chase_sets_inventory_hold_runner|chase_sets_inventory_turnaround_runner|chase_sets_inventory_storage_location_runner|chase_sets_support_affected_line_amount_runner|chase_sets_discovery_market_projection_runner|sqlx|diesel|NoTls|postgres_(?:native_tls|openssl))\b|\bpostgres\s*::\s*(?:Client|Config|NoTls|connect)\b|\bNative(?:Suggestion|ItemPage|Similar)Reader\s*::\s*open\b/u;
-const cargoDriver =
-  /(?<![\w-])(?:tokio-postgres|chase-sets-managed-postgres|chase-sets-projection-runner|chase-sets-discovery-category-runner|chase-sets-discovery-search-runner|chase-sets-discovery-saved-list-picker-runner|chase-sets-discovery-feed-row-runner|chase-sets-platform-policy-projection-runner|chase-sets-discovery-offer-standing-runner|chase-sets-discovery-product-alert-page-runner|chase-sets-discovery-product-alert-notification-runner|chase-sets-discovery-item-detail-runner|chase-sets-discovery-listing-photo-runner|chase-sets-inventory-channel-allocation-runner|chase-sets-inventory-turnaround-publication-runner|chase-sets-inventory-reservation-runner|chase-sets-inventory-hold-collision-runner|chase-sets-checkout-inventory-supply-runner|chase-sets-checkout-cart-runner|chase-sets-checkout-catalog-item-runner|chase-sets-inventory-recovered-item-runner|chase-sets-inventory-catalog-item-runner|chase-sets-inventory-item-runner|chase-sets-inventory-restock-decision-runner|chase-sets-inventory-hold-runner|chase-sets-inventory-turnaround-runner|chase-sets-inventory-storage-location-runner|chase-sets-support-affected-line-amount-runner|chase-sets-discovery-market-projection-runner|chase-sets-discovery-suggestions|postgres|sqlx|diesel)(?![\w-])/u;
+
+// The Checkout cart runner holds Checkout's cart line-page writes, the claim
+// alias insert and read-back and the truncating reset, and reads the shared Fact.
+const checkoutCartWriter = {
+  dir: "bounded-contexts/checkout/features/cart/read-model/cart-runner",
+  manifest: "485f9519953bdbd8c06025a22d0b458a13158a02c7272ac615a3144feedbe67a",
+  statements: {},
+  consumers: {
+    "examples/cart_runner_parity.rs": "b5049eb59c1d60e343d782f97888fca517275623facb4a290c842d6a002864e3",
+    "src/lib.rs": "e1c5a31bab4159c78a3510e01dd977316baf4f488b6a1f7c31c5a214b8281477",
+    "src/postgres.rs": "41ade03462050d33cea89cc861271beb601fc9524a2ce81e303acf8418e03023",
+    "src/tests.rs": "222a7569cc86247350b195a1e211cdba606f1b2b2a9c9058b478ce5833f5f64f",
+  },
+};
+// Every native crate that opens or wraps a PostgreSQL session, by its Cargo
+// name, one per line in lexical order so additions merge independently. Its
+// Rust path is the same name with underscores.
+const postgresCrates = [
+  "chase-sets-checkout-cart-runner",
+  "chase-sets-checkout-catalog-item-runner",
+  "chase-sets-checkout-inventory-supply-runner",
+  "chase-sets-checkout-seller-accounts-runner",
+  "chase-sets-discovery-category-runner",
+  "chase-sets-discovery-feed-row-runner",
+  "chase-sets-discovery-item-detail-runner",
+  "chase-sets-discovery-listing-photo-runner",
+  "chase-sets-discovery-market-projection-runner",
+  "chase-sets-discovery-offer-standing-runner",
+  "chase-sets-discovery-product-alert-notification-runner",
+  "chase-sets-discovery-product-alert-page-runner",
+  "chase-sets-discovery-saved-list-picker-runner",
+  "chase-sets-discovery-search-runner",
+  "chase-sets-inventory-catalog-item-runner",
+  "chase-sets-inventory-channel-allocation-runner",
+  "chase-sets-inventory-hold-collision-runner",
+  "chase-sets-inventory-hold-runner",
+  "chase-sets-inventory-item-ledger-runner",
+  "chase-sets-inventory-item-runner",
+  "chase-sets-inventory-recovered-item-runner",
+  "chase-sets-inventory-reservation-runner",
+  "chase-sets-inventory-restock-decision-runner",
+  "chase-sets-inventory-storage-location-runner",
+  "chase-sets-inventory-turnaround-publication-runner",
+  "chase-sets-inventory-turnaround-runner",
+  "chase-sets-platform-policy-projection-runner",
+  "chase-sets-support-affected-line-amount-runner",
+];
+for (const [i, name] of postgresCrates.entries())
+  if (!/^chase-sets(?:-[a-z0-9]+)+$/u.test(name) || (i > 0 && postgresCrates[i - 1] >= name))
+    throw new Error("postgresCrates must be unique crate names in lexical order: " + name);
+const rustDriver = new RegExp(
+  String.raw`\b(?:tokio_postgres(?:_rustls)?|chase_sets_managed_postgres|chase_sets_projection_runner|` +
+    postgresCrates.map((name) => name.replaceAll("-", "_")).join("|") +
+    String.raw`|sqlx|diesel|NoTls|postgres_(?:native_tls|openssl))\b|\bpostgres\s*::\s*(?:Client|Config|NoTls|connect)\b|\bNative(?:Suggestion|ItemPage|Similar)Reader\s*::\s*open\b`,
+  "u",
+);
+const cargoDriver = new RegExp(
+  String.raw`(?<![\w-])(?:tokio-postgres|chase-sets-managed-postgres|chase-sets-projection-runner|` +
+    postgresCrates.join("|") +
+    String.raw`|chase-sets-discovery-suggestions|postgres|sqlx|diesel)(?![\w-])`,
+  "u",
+);
 
 function rustDigest(file) {
   return file?.readable && createHash("sha256").update(file.text.replaceAll("\r\n", "\n")).digest("hex");
@@ -794,9 +867,12 @@ function markRustBindings(files) {
     )
       writers.push(checkoutSupplyWriter);
     if (
-      boundWriter(checkoutCartWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir])
+      boundWriter(checkoutSellerAccountsWriter, [
+        /^chase-sets-projection-runner = \{ path = "([^"]+)"/mu,
+        projectionRunner.dir,
+      ])
     )
-      writers.push(checkoutCartWriter);
+      writers.push(checkoutSellerAccountsWriter);
     if (
       boundWriter(
         checkoutCatalogWriter,
@@ -816,6 +892,8 @@ function markRustBindings(files) {
       writers.push(catalogItemWriter);
     if (boundWriter(itemWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir]))
       writers.push(itemWriter);
+    if (boundWriter(itemLedgerWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir]))
+      writers.push(itemLedgerWriter);
     if (
       boundWriter(restockDecisionWriter, [
         /^chase-sets-projection-runner = \{ path = "([^"]+)"/mu,
@@ -880,6 +958,10 @@ function markRustBindings(files) {
       boundWriter(affectedLineWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir])
     )
       writers.push(affectedLineWriter);
+    if (
+      boundWriter(checkoutCartWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir])
+    )
+      writers.push(checkoutCartWriter);
     // The host runs every writer, so it binds only when each resolves exactly to its bound writer.
     if (
       searchBound &&

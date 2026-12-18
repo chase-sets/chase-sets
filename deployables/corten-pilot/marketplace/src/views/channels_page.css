@@ -214,7 +214,7 @@
 .danger {
   border-color: var(--color-danger);
   background: var(--color-danger);
-  color: var(--color-danger-foreground, #fff);
+  color: var(--color-danger-contrast);
 }
 .area {
   min-height: 6rem;
