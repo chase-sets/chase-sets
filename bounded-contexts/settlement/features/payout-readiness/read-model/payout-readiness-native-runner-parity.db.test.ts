@@ -627,7 +627,34 @@ it.skipIf(!config)(
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each receipt is checkpoint and processed count; a refused page is a stall.
-      expect(receipts).toEqual([]);
+      expect(receipts).toEqual([
+        "empty=applied 0 0",
+        // The stream and type filters pass over two facts; the stale redelivery changes no row.
+        "a=applied 7 5",
+        "b-incumbent=1",
+        "b-native=applied 9 1",
+        "f-steps=reset,completed",
+        "f-incumbent=completed",
+        'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+        "f-current=current",
+        "f-after=applied 9 0",
+        "g-steps=reset,completed",
+        "g-after=applied 9 0",
+        "h-rebuild=recovery stalled",
+        "d=applied 15 6",
+        'd-blocked=[["settlement.payout-readiness-acc_q1",1],["settlement.payout-readiness-acc_q2",0],["settlement.payout-readiness-acc_q3",0],["settlement.payout-readiness-acc_q4",0]]',
+        "d-retry=still blocked",
+        "d-retry-none=already resolved",
+        "d-retry-incumbent=still-blocked",
+        "c-native=page refused",
+        "c-incumbent=1",
+        "c-resume=applied 16 0",
+        "o-native=page refused",
+        "o-incumbent=1",
+        "o-resume=applied 17 0",
+        "e-steps=reset,recovery database error",
+        "e-incumbent=Projection group 'settlement.settlement-payout-readiness-projection' cannot complete rebuild with blocked streams.",
+      ]);
     } finally {
       await closeMultiContextTestPools(pools);
     }
