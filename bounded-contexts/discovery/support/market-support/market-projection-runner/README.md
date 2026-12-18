@@ -17,7 +17,8 @@ ledger and quarantine. Each fact runs the incumbent's handler from
   rows;
 - the Catalog Product Measure Publication staging from
   `measure-publication-staging.ts` (parts staged under the subscription's
-  checkpoint key, then assembled, digest-checked and purged on completion),
+  checkpoint key, then assembled, digest-checked and purged on completion,
+  through the shared projection runner's `measures` feature),
   and the replacement of an item's measures and its listings' snapshots;
 - the Google Shopping feed row refresh (through the feed row runner, honouring
   `indexing`), the search index market signals and slug redirects;
@@ -64,8 +65,7 @@ are for Product to decide on, not for this port to change:
 
 ## Evidence boundary
 
-Unit tests pin the settings, the Product Measure Publication checks and digest
-(cross-checked with the contract under Node), review scoring normalization and
+Unit tests pin the settings, review scoring normalization and
 array binds against the incumbent's output. They do not establish database
 parity. The opt-in
 [`market-native-runner-parity.db.test.ts`](../market-native-runner-parity.db.test.ts)
@@ -100,7 +100,7 @@ workflow (`pnpm run ops discovery:market-decode-census`) reads each source's
 subscribed facts in the group's member order, in one read-only snapshot per
 context, and plans them with `examples/market_decode_census.rs` through
 `decode::check`. It stages Product Measure Publication parts in memory and
-assembles each completion with the runner's own `measures::assemble`. Its
+assembles each completion with the shared runner's `measures::assemble`. Its
 artifact holds counts by event type and class only. `stalls:<field>` are the
 facts the native group would stop at where the incumbent applies them;
 `poisons:`, `refused:` and `deferred` are quarantines both runners share.

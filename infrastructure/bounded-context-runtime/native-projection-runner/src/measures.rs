@@ -2,8 +2,9 @@
 //! (`contracts/product-measures/publication.ts`): the part and completion
 //! payload checks, the stream identity check and the assembly of staged
 //! parts, digest included. Every refusal is that module's
-//! `ProductMeasurePublicationError`, which quarantines the stream.
-use chase_sets_projection_runner::js;
+//! `ProductMeasurePublicationError`, which quarantines the stream. The
+//! staging around them is `postgres::measures`.
+use crate::js;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
