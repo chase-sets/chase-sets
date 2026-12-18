@@ -1370,10 +1370,11 @@ describe("managed Postgres Rust client recognition", () => {
   });
   it.each([
     [
-      "src/postgres/catalog.rs",
+      "../../../../../infrastructure/bounded-context-runtime/native-projection-runner/src/postgres/measures.rs",
       "WHERE checkpoint_key = $1 AND stream_id = $2 AND stream_version <= $3",
       "WHERE checkpoint_key = $1",
     ],
+    ["src/postgres/catalog.rs", "WHERE listing.catalog_catalog_item_id = $1", "WHERE true"],
     ["src/postgres/marketplace/sql.rs", "discovery_market_account_reviews", "discovery_market_accounts"],
     ["src/lib.rs", "pub const REVISION: u32 = 2;", "pub const REVISION: u32 = 3;"],
     [
