@@ -133,7 +133,7 @@ mod tests {
         for ty in [
             Type::BOOL,
             Type::INT4,
-            Type::INT8,
+            Type::TEXT_ARRAY,
             Type::JSON,
             Type::TIMESTAMP,
         ] {
