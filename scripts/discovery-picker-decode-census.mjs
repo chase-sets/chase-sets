@@ -50,7 +50,8 @@ WHERE event_type IN (${PICKER_EVENT_TYPES.map((type) => {
   if (!LITERAL.test(type)) throw new Error("census event type invalid");
   return `'${type}'`;
 }).join(", ")})
-ORDER BY global_position`;
+-- The table's bigint column: the bare name sorts the text output column.
+ORDER BY event_store_events.global_position`;
 const HEAD_SQL = "SELECT COALESCE(max(global_position), 0)::text AS head FROM event_store_events";
 // The incumbent's page read also refuses a metadata value that is not an
 // object (a JSON null reads as {}); the native runner never reads metadata.
