@@ -372,10 +372,18 @@ mod tests {
     #[test]
     fn retries_only_the_named_constraint_under_its_code() {
         let retry = ("23503", "inventory_holds_item_id_fkey");
-        assert!(retried("23503", Some("inventory_holds_item_id_fkey"), retry));
+        assert!(retried(
+            "23503",
+            Some("inventory_holds_item_id_fkey"),
+            retry
+        ));
         assert!(!retried("23503", Some("inventory_holds_other_fkey"), retry));
         assert!(!retried("23503", None, retry));
-        assert!(!retried("23505", Some("inventory_holds_item_id_fkey"), retry));
+        assert!(!retried(
+            "23505",
+            Some("inventory_holds_item_id_fkey"),
+            retry
+        ));
     }
     #[test]
     fn tracks_sites_and_pins_an_incomplete_chunk_without_overrunning_the_budget() {
