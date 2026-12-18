@@ -75,6 +75,7 @@ function runStep(jobId, checkout) {
     encoding: "utf8",
     env: {
       ...env,
+      GITHUB_WORKSPACE: checkout.root,
       RUNNER_TEMP: checkout.root,
       MANAGED_POSTGRES_CA_SHA256: "a".repeat(64),
       CHASE_SETS_KUBERNETES_NAMESPACE: "chase-sets-platform",
