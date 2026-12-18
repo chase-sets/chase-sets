@@ -35,6 +35,7 @@ import { labelSheet } from "../api/label-sheets";
 import { channelLabelPlan, combineKey, postageBatchId } from "../domain/postage";
 import { channelFulfillmentRecordId } from "../domain/record";
 import { buildChannelObservationHandlers, planChannelRecord } from "../integrations/observations";
+import { recordDispatchedEvent } from "../integrations/package-events";
 import { readChannelRecordSnapshot } from "../integrations/snapshot";
 import type { ChannelRecordEntry } from "../read-model/pick-orders";
 import { accepted as fixture, labelPdf, ports } from "./fixtures";
@@ -382,6 +383,14 @@ function setup(
     labelSheetBytes?: number;
     /** Plan shared packages, so orders to one address on one connection combine. */
     combine?: boolean;
+    packageState?: (
+      packageIds: readonly string[],
+    ) => Promise<
+      ReadonlyMap<
+        string,
+        { version: number; packing: "awaiting-packing" | "packing" | "packed"; dispatchedAt: string | null }
+      >
+    >;
   } = {},
 ) {
   const { eventStore: store } = createInMemoryEventStore();
@@ -418,11 +427,17 @@ function setup(
   /** Orders that can no longer be read at all, even for printing. */
   const gone = new Set<string>();
   const history = async (id: string) => (await store.readAll()).filter((event) => event.streamId === recordPrefix + id);
-  const read = async (ids: readonly string[], ready: boolean) => {
+  const read = async (ids: readonly string[], ready: boolean, includeDispatched = false) => {
     const entries: ChannelRecordEntry[] = [];
     for (const id of ids) {
       const events = await history(id);
-      if (!events.length || (ready && unavailable.has(id))) continue;
+      if (
+        !events.length ||
+        (ready && unavailable.has(id)) ||
+        (!includeDispatched &&
+          events.some((event) => event.eventType === "fulfillment.channel-fulfillment-record.dispatched"))
+      )
+        continue;
       const record = readChannelRecordSnapshot(events) as ChannelFulfillmentRecordSnapshot;
       entries.push({
         record: moved.has(id)
@@ -445,8 +460,12 @@ function setup(
     async (_access: unknown, ids: readonly string[]): Promise<ChannelRecordEntry[] | null> => read(ids, true),
   );
   /** Records for printing, in any state, within the caller's scope. */
-  const entries = async (access: { locationScope?: readonly string[] }, ids: readonly string[]) =>
-    (await read(ids, false)).filter(
+  const entries = async (
+    access: { locationScope?: readonly string[] },
+    ids: readonly string[],
+    includeDispatched = false,
+  ) =>
+    (await read(ids, false, includeDispatched)).filter(
       ({ record }) =>
         !gone.has(record.channelFulfillmentRecordId) &&
         (!access.locationScope || record.lines.every((line) => access.locationScope!.includes(line.storageLocationId))),
@@ -522,6 +541,7 @@ function setup(
     budgetMs: options.budgetMs,
     concurrency: options.concurrency,
     labelSheetBytes: options.labelSheetBytes,
+    packageState: options.packageState,
   });
   let orders = 0;
   /** A small order ships as a letter; a valuable one must ship as a parcel. */
@@ -1376,6 +1396,48 @@ describe("combined packages and batch documents", () => {
     expect(provider.buys).toHaveLength(buys);
     expect(await postage.documents({ ...actor, locationScope: ["loc_other"] }, context, preview.attempt)).toBeNull();
     expect(await postage.documents(actor, context, randomUUID())).toBeNull();
+  });
+
+  it("keeps dispatched orders out of postage selection while documents read them as shipped", async () => {
+    const dispatched = new Set<string>();
+    const test = setup({
+      packageState: async (packageIds) =>
+        new Map(
+          packageIds.map((packageId) => [
+            packageId,
+            {
+              version: dispatched.has(packageId) ? 2 : 0,
+              packing: "packed" as const,
+              dispatchedAt: dispatched.has(packageId) ? "2026-12-14T12:01:00.000Z" : null,
+            },
+          ]),
+        ),
+    });
+    const id = await test.accept("parcel");
+    const { batch, preview } = await test.buyAll([id]);
+    const streamId = recordPrefix + id;
+    const history = await test.store.readStream({ streamId });
+    await test.store.appendToStream({
+      streamId,
+      expectedVersion: history.at(-1)!.streamVersion,
+      context: { ...context, tenantId: tenant },
+      events: [
+        recordDispatchedEvent({
+          recordId: id,
+          sellerAccountId: seller,
+          packageId: batch.packages[0]!.recordId,
+          labelReference: "label-dispatched",
+          trackingIdentifier: "9400-dispatched",
+          dispatchedAt: "2026-12-14T12:01:00.000Z",
+        }),
+      ],
+    });
+    dispatched.add(batch.packages[0]!.recordId);
+    expect(await test.postage.preview(actor, [id])).toEqual({ error: "selection_unavailable" });
+    const documentsResult = await test.postage.documents(actor, context, preview.attempt);
+    expect(documentsResult).not.toBeNull();
+    const documents = documentsResult as PostageDocuments;
+    expect(documents.packages[0]).toMatchObject({ shipped: true, packageVersion: 2 });
   });
 
   it("says when labels are still missing and leaves out a slip whose order can no longer be read", async () => {

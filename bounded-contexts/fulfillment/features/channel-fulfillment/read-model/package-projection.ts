@@ -1,0 +1,232 @@
+import type {
+  ChannelPackageDispatchedPayload,
+  ChannelPackagePackedPayload,
+  ChannelPackageWriteBackPayload,
+} from "@chase-sets/event-core/public-event-payloads";
+import type { ChannelPackageEvent } from "../integrations/package-events";
+import { defineProjectorHandlers } from "@chase-sets/event-core/projector";
+import type { FulfillmentEventPayloads } from "@chase-sets/event-core/public-event-payloads";
+import type { PgQueryable } from "@chase-sets/event-core-postgres";
+
+export type PackageMemberReadModel = Readonly<{
+  recordId: string;
+  externalOrderReference: string;
+  packedQuantityByLine: Readonly<Record<string, number>>;
+  writeBacks: readonly Readonly<{
+    kind: "tracking" | "shipped-no-tracking";
+    labelReference: string;
+    attemptKey: string;
+    state: "pending" | "applied" | "rejected" | "unknown";
+  }>[];
+}>;
+
+export type ChannelPackageReadModel = Readonly<{
+  packageId: string;
+  batchId: string;
+  purchaseRecordId: string;
+  sellerAccountId: string;
+  version: number;
+  packing: "awaiting-packing" | "packing" | "packed";
+  labelReference: string | null;
+  dispatchedAt: string | null;
+  trackingIdentifier: string | null;
+  members: readonly PackageMemberReadModel[];
+}>;
+
+export async function readChannelPackagePages(db: PgQueryable, packageIds: readonly string[]) {
+  if (!packageIds.length)
+    return new Map<string, Pick<ChannelPackageReadModel, "version" | "packing" | "dispatchedAt">>();
+  const result = await db.query<{
+    package_id: string;
+    package_version: number;
+    packing: ChannelPackageReadModel["packing"];
+    dispatched_at: string | null;
+  }>(
+    `SELECT package_id, package_version, packing, dispatched_at
+       FROM fulfillment_channel_package_pages
+      WHERE package_id = ANY($1::text[])`,
+    [packageIds],
+  );
+  return new Map(
+    result.rows.map((row) => [
+      row.package_id,
+      { version: row.package_version, packing: row.packing, dispatchedAt: row.dispatched_at },
+    ]),
+  );
+}
+
+function membersFromPacked(data: ChannelPackagePackedPayload): PackageMemberReadModel[] {
+  return data.members.map((member) => ({
+    recordId: member.recordId,
+    externalOrderReference: member.externalOrderReference,
+    packedQuantityByLine: Object.fromEntries(member.lines.map((line) => [line.lineId, line.packedQuantity])),
+    writeBacks: [],
+  }));
+}
+
+export function applyChannelPackageEvent(
+  previous: ChannelPackageReadModel | null,
+  event: ChannelPackageEvent,
+): ChannelPackageReadModel {
+  if (event.eventType === "fulfillment.channel-package.packed") {
+    const data = event.payload as ChannelPackagePackedPayload;
+    const members = previous?.members ?? membersFromPacked(data);
+    return {
+      packageId: data.packageId,
+      batchId: data.batchId,
+      purchaseRecordId: data.purchaseRecordId,
+      sellerAccountId: data.sellerAccountId,
+      version: data.packageVersion,
+      packing:
+        data.mode === "all" ||
+        data.members.every((member) => member.lines.every((line) => line.packedQuantity === line.quantity))
+          ? "packed"
+          : "packing",
+      labelReference: previous?.labelReference ?? null,
+      dispatchedAt: previous?.dispatchedAt ?? null,
+      trackingIdentifier: previous?.trackingIdentifier ?? null,
+      members: members.map((member) => {
+        const update = data.members.find((candidate) => candidate.recordId === member.recordId);
+        if (!update) return member;
+        return {
+          ...member,
+          externalOrderReference: update.externalOrderReference,
+          packedQuantityByLine: Object.fromEntries(update.lines.map((line) => [line.lineId, line.packedQuantity])),
+        };
+      }),
+    };
+  }
+  if (!previous) throw new Error("A package lifecycle event requires its package state.");
+  if (event.eventType === "fulfillment.channel-package.dispatched") {
+    const data = event.payload as ChannelPackageDispatchedPayload;
+    return {
+      ...previous,
+      version: data.packageVersion,
+      dispatchedAt: data.occurredAt,
+      labelReference: data.labelReference,
+      trackingIdentifier: data.trackingIdentifier,
+      members: previous.members.map((member) => {
+        const writeBack = data.members.find((candidate) => candidate.recordId === member.recordId);
+        return writeBack
+          ? {
+              ...member,
+              writeBacks: [
+                ...member.writeBacks,
+                {
+                  kind: writeBack.kind,
+                  labelReference: data.labelReference,
+                  attemptKey: writeBack.attemptKey,
+                  state: "pending" as const,
+                },
+              ],
+            }
+          : member;
+      }),
+    };
+  }
+  const data = event.payload as ChannelPackageWriteBackPayload;
+  return {
+    ...previous,
+    version: data.packageVersion,
+    members: previous.members.map((member) =>
+      member.recordId !== data.recordId
+        ? member
+        : {
+            ...member,
+            writeBacks: member.writeBacks.map((writeBack) =>
+              writeBack.attemptKey === data.attemptKey ? { ...writeBack, state: data.state } : writeBack,
+            ),
+          },
+    ),
+  };
+}
+
+/** SQL projection for seller reads; the event stream remains the source of truth. */
+export function buildChannelPackageProjectionHandlers(db: PgQueryable) {
+  return defineProjectorHandlers<
+    Pick<
+      FulfillmentEventPayloads,
+      | "fulfillment.channel-package.packed"
+      | "fulfillment.channel-package.dispatched"
+      | "fulfillment.channel-package.write-back-recorded"
+    >
+  >({
+    "fulfillment.channel-package.packed": async ({
+      data,
+      tenantId,
+    }: {
+      data: ChannelPackagePackedPayload;
+      tenantId: string;
+    }) => {
+      const members = data.members.map((member) => ({
+        recordId: member.recordId,
+        externalOrderReference: member.externalOrderReference,
+        packedQuantityByLine: Object.fromEntries(member.lines.map((line) => [line.lineId, line.packedQuantity])),
+        writeBacks: [],
+      }));
+      await db.query(
+        `INSERT INTO fulfillment_channel_package_pages
+          (package_id,batch_id,purchase_record_id,tenant_id,seller_account_id,package_version,packing,members,updated_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9)
+         ON CONFLICT (package_id) DO UPDATE SET package_version=EXCLUDED.package_version,
+           packing=EXCLUDED.packing,members=EXCLUDED.members,updated_at=EXCLUDED.updated_at
+         WHERE fulfillment_channel_package_pages.package_version < EXCLUDED.package_version`,
+        [
+          data.packageId,
+          data.batchId,
+          data.purchaseRecordId,
+          tenantId,
+          data.sellerAccountId,
+          data.packageVersion,
+          data.mode === "all" ? "packed" : "packing",
+          JSON.stringify(members),
+          data.occurredAt,
+        ],
+      );
+    },
+    "fulfillment.channel-package.dispatched": async ({ data }: { data: ChannelPackageDispatchedPayload }) => {
+      await db.query(
+        `UPDATE fulfillment_channel_package_pages
+         SET package_version=$2,label_reference=$3,dispatched_at=$4,tracking_identifier=$5,updated_at=$4,
+             members=(SELECT COALESCE(jsonb_agg(
+               CASE WHEN dispatch.value IS NULL THEN stored.value
+               ELSE jsonb_set(stored.value,'{writeBacks}',
+                 COALESCE(stored.value->'writeBacks','[]'::jsonb) || jsonb_build_array(jsonb_build_object(
+                   'kind',dispatch.value->>'kind','labelReference',$3::text,
+                   'attemptKey',dispatch.value->>'attemptKey','state','pending')))
+               END ORDER BY stored.position),'[]'::jsonb)
+               FROM jsonb_array_elements(members) WITH ORDINALITY AS stored(value, position)
+               LEFT JOIN LATERAL (
+                 SELECT candidate AS value FROM jsonb_array_elements($6::jsonb) candidate
+                  WHERE candidate->>'recordId'=stored.value->>'recordId' LIMIT 1
+               ) dispatch ON true)
+         WHERE package_id=$1 AND package_version=$2-1`,
+        [
+          data.packageId,
+          data.packageVersion,
+          data.labelReference,
+          data.occurredAt,
+          data.trackingIdentifier,
+          JSON.stringify(data.members),
+        ],
+      );
+    },
+    "fulfillment.channel-package.write-back-recorded": async ({ data }: { data: ChannelPackageWriteBackPayload }) => {
+      await db.query(
+        `UPDATE fulfillment_channel_package_pages
+         SET package_version=$2,updated_at=$3,
+             members=(SELECT COALESCE(jsonb_agg(
+               CASE WHEN member->>'recordId'=$4 THEN
+                 jsonb_set(member,'{writeBacks}',COALESCE((SELECT jsonb_agg(
+                   CASE WHEN write_back->>'attemptKey'=$5
+                     THEN write_back || jsonb_build_object('state',$6)
+                     ELSE write_back END
+                 ) FROM jsonb_array_elements(COALESCE(member->'writeBacks','[]'::jsonb)) write_back),'[]'::jsonb))
+               ELSE member END
+             ),'[]'::jsonb) FROM jsonb_array_elements(members) member)
+         WHERE package_id=$1 AND package_version=$2-1`,
+        [data.packageId, data.packageVersion, data.occurredAt, data.recordId, data.attemptKey, data.state],
+      );
+    },
+  });
+}
