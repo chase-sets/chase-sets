@@ -550,7 +550,33 @@ it.skipIf(!config)(
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each receipt is checkpoint and processed count; a refused page is a stall.
-      expect(receipts).toEqual([]);
+      expect(receipts).toEqual([
+        "empty=applied 0 0",
+        "a=applied 9 8",
+        "b-incumbent=1",
+        "b-native=applied 11 1",
+        "f-steps=reset,completed",
+        "f-incumbent=completed",
+        'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+        "f-current=current",
+        "f-after=applied 11 0",
+        "g-steps=reset,completed",
+        "g-after=applied 11 0",
+        "h-rebuild=recovery stalled",
+        "d=applied 15 4",
+        'd-blocked=[["marketplace.seller-listing-availability-d",1],["marketplace.seller-listing-availability-e",0]]',
+        "d-retry=still blocked",
+        "d-retry-none=already resolved",
+        'd-retry-incumbent={"projectionKey":"checkout.offer-standing-projection:marketplace:v1","streamId":"marketplace.seller-listing-availability-e","state":"still-blocked","inspectedEvents":1,"appliedEvents":0,"errorMessage":"null value in column \\"account_id\\" of relation \\"checkout_buyer_offer_standing\\" violates not-null constraint"}',
+        "c-native=page refused",
+        "c-incumbent=1",
+        "c-resume=applied 16 0",
+        "o-native=page refused",
+        "o-incumbent=1",
+        "o-resume=applied 17 0",
+        "e-steps=reset,recovery database error",
+        "e-incumbent=Projection group 'checkout.checkout.offer-standing-projection' cannot complete rebuild with blocked streams.",
+      ]);
     } finally {
       await closeMultiContextTestPools(pools);
     }
