@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -23,6 +23,7 @@ describe("design-system semantic alias guard", () => {
         ledger: { files: { "packages/design-system/src/legacy.ts": 1 } },
       }),
     ).resolves.toMatchObject({ passed: true });
+    rmSync(root, { recursive: true, force: true });
   });
 
   it("rejects a new file without an explicit baseline", async () => {
@@ -31,5 +32,6 @@ describe("design-system semantic alias guard", () => {
     await expect(
       checkSemanticAliasUsage({ repoRoot: root, ledger: { files: {} } }),
     ).resolves.toMatchObject({ passed: false, violations: [expect.stringContaining("introduces legacy")] });
+    rmSync(root, { recursive: true, force: true });
   });
 });
