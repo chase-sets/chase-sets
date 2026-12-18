@@ -352,8 +352,9 @@ export function createOutboundSyncRuntime(
           if (!report) membershipMismatch();
           assertTrackingWriteBackReportFence(member, report, input.claimant);
           if (expired) throw new OutboundSyncError("reservation-expired");
-          await settleTrackingWriteBack(db, member, report, currentInstant);
-          await dependencies.recordTrackingWriteBackOutcome?.(db, member, report, currentInstant);
+          const settled = await settleTrackingWriteBack(db, member, report, currentInstant);
+          if (settled === "terminal")
+            await dependencies.recordTrackingWriteBackOutcome?.(db, member, report, currentInstant);
         }
         for (const row of members.rows) {
           await settleClaimedMember(
