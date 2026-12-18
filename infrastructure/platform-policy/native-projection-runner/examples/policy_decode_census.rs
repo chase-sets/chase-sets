@@ -1,7 +1,8 @@
 //! Read-only decode census for the platform-policy document group cutover.
 //!
 //! stdin carries one line per stored policy fact of one context, in global
-//! order. Each line is a JSON header `{"type","streamId","invalidTime"}`, a
+//! order, only from streams under the document prefix: both runners page
+//! no other stream, so a line outside it is refused as input. Each line is a JSON header `{"type","streamId","invalidTime"}`, a
 //! tab, then the stored jsonb text. `invalidTime` is the census script's SQL
 //! verdict: whether a string `effectiveFrom` or `effectiveUntil` does not
 //! parse as `timestamptz`. Each fact is planned by the runner's own `plan`.
@@ -13,8 +14,7 @@
 //! - `accepted`: the native runner writes what the incumbent writes.
 //! - `stalls:<field>`: a field the incumbent may coerce (a number or boolean
 //!   it binds as text, an object or array), `stalls:missingActor` for an
-//!   absent actor the incumbent takes from the event's audit actor, and
-//!   `stalls:streamPrefix` for a stream outside the document prefix. The
+//!   absent actor the incumbent takes from the event's audit actor. The
 //!   native group stalls at it until an operator hands the group back.
 //! - `refused:write`: a planned write the target refuses on both runners: a
 //!   NULL in a `NOT NULL` column of the history row (or of a created
@@ -25,7 +25,7 @@
 //! - `incumbent-stalls:payload-not-object`: both page reads stop at it before
 //!   any handler.
 use chase_sets_platform_policy_projection_runner::{
-    Bind, CREATED, EVENT_TYPES, Refusal, Statement, plan,
+    Bind, CREATED, EVENT_TYPES, Refusal, STREAM_PREFIX, Statement, plan,
 };
 use chase_sets_projection_runner::Fact;
 use serde_json::{Map, Value, json};
@@ -42,7 +42,7 @@ struct Header {
     invalid_time: bool,
 }
 
-/// Exactly `{"type": subscribed type, "streamId": string, "invalidTime": bool}`.
+/// Exactly `{"type": subscribed type, "streamId": document stream, "invalidTime": bool}`.
 fn parse_header(text: &str) -> Option<Header> {
     let Value::Object(map) = serde_json::from_str::<Value>(text).ok()? else {
         return None;
@@ -53,19 +53,24 @@ fn parse_header(text: &str) -> Option<Header> {
     let kind = map.get("type")?.as_str()?;
     Some(Header {
         event_type: EVENT_TYPES.iter().find(|t| **t == kind).copied()?,
-        stream_id: map.get("streamId")?.as_str()?.to_owned(),
+        stream_id: map
+            .get("streamId")?
+            .as_str()
+            .filter(|s| s.starts_with(STREAM_PREFIX))?
+            .to_owned(),
         invalid_time: map.get("invalidTime")?.as_bool()?,
     })
 }
 
-fn stall(refusal: Refusal) -> String {
-    match refusal {
-        Refusal::WrongStream => "stalls:streamPrefix".into(),
+fn stall(refusal: Refusal) -> Result<String, &'static str> {
+    Ok(match refusal {
+        // The header admits only document streams, which no runner refuses.
+        Refusal::WrongStream => return Err(REFUSED),
         // The census classifies a non-object payload before planning.
         Refusal::Payload => "incumbent-stalls:payload-not-object".into(),
         Refusal::Field(field) => format!("stalls:{field}"),
         Refusal::Actor => "stalls:missingActor".into(),
-    }
+    })
 }
 
 /// The bind positions of `NOT NULL` columns: every created document column
@@ -101,7 +106,7 @@ fn classify(header: &Header, payload: Value) -> Result<String, &'static str> {
         trace_id: None,
     };
     Ok(match plan(&fact) {
-        Err(refusal) => stall(refusal),
+        Err(refusal) => stall(refusal)?,
         // Only subscribed types are read; each plans its two statements.
         Ok(None) => return Err(REFUSED),
         Ok(Some(statements)) => {
@@ -232,7 +237,6 @@ mod tests {
                 false,
                 r#"{"documentId": "zq-d", "policyKey": "zq-k", "contextName": "zq-c", "status": "a", "value": null, "effectiveFrom": "zq", "actorUserId": "zq-u"}"#,
             ),
-            line(CREATED, "zq-secret-elsewhere", false, FULL),
             line(CREATED, "platform-policy.document-zq-secret-g", false, "[[[["),
             line(CREATED, "platform-policy.document-zq-secret-h", false, "\"zq-secret\""),
         ]
@@ -244,12 +248,11 @@ mod tests {
         );
         assert_eq!(
             report,
-            json!({"events": 11, "classes": [
+            json!({"events": 10, "classes": [
                 {"eventType": CREATED, "outcome": "accepted", "events": 1},
                 {"eventType": CREATED, "outcome": "incumbent-stalls:payload-not-object", "events": 1, "streams": 1},
                 {"eventType": CREATED, "outcome": "native-stalls:unreadable-payload", "events": 1, "streams": 1},
                 {"eventType": CREATED, "outcome": "refused:write", "events": 2, "streams": 2},
-                {"eventType": CREATED, "outcome": "stalls:streamPrefix", "events": 1, "streams": 1},
                 {"eventType": REVISED, "outcome": "accepted", "events": 1},
                 {"eventType": REVISED, "outcome": "deferred", "events": 1, "streams": 1},
                 {"eventType": REVISED, "outcome": "refused:write", "events": 1, "streams": 1},
@@ -281,6 +284,8 @@ mod tests {
             json!({"type": CREATED, "streamId": DOC, "invalidTime": "false"}),
             json!({"type": CREATED, "streamId": DOC, "invalidTime": false, "x": 1}),
             json!({"type": CREATED, "streamId": 1, "invalidTime": false}),
+            // Neither runner pages a stream outside the document prefix.
+            json!({"type": CREATED, "streamId": "identity.account-a", "invalidTime": false}),
         ] {
             assert_eq!(census(format!("{header}\t{{}}\n").as_bytes()), refused);
         }

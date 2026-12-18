@@ -6,6 +6,7 @@ import {
   POLICY_CONTEXTS,
   POLICY_CURSOR_SQL,
   POLICY_EVENT_TYPES,
+  POLICY_STREAM_PREFIX,
   buildPlatformPolicyDecodeCensus,
   parseDecoderReport,
   parsePlatformPolicyDecodeCensusArgs,
@@ -122,6 +123,7 @@ describe("platform-policy decode census", () => {
       [[[row(3, "{}", null)]], "census row invalid"],
       [[[row(3, "{}", false, "platform-policy.document.archived")]], "census row invalid"],
       [[[row(3, "{\n}")]], "census row invalid"],
+      [[[{ ...row(3), stream_id: "identity.account-a" }]], "census row invalid"],
     ]) {
       const bad = fakeClient(pages);
       await expect(readContextFacts(bad, { pageSize: 2, write: async () => {} })).rejects.toThrow(message);
@@ -132,10 +134,26 @@ describe("platform-policy decode census", () => {
     expect(failing.queries.at(-1).sql).toBe("ROLLBACK");
   });
 
-  it("orders by the bigint position and judges effective times against the target's own columns", () => {
+  it("reads only document streams, orders by the bigint position and judges times against the target's own columns", async () => {
     expect(POLICY_CURSOR_SQL).toMatch(/\nORDER BY event_store_events\.global_position$/u);
     expect(POLICY_CURSOR_SQL).not.toMatch(/\b(INSERT|UPDATE|DELETE|COMMIT)\b/u);
-    expect(POLICY_CURSOR_SQL).toContain(`WHERE event_type IN ('${CREATED}', '${REVISED}')`);
+    // Both runners page only document streams; no other stream reaches a handler.
+    const subscribed = `WHERE event_type IN ('${CREATED}', '${REVISED}')\n  AND stream_id LIKE 'platform-policy.document-%'`;
+    expect(POLICY_CURSOR_SQL).toContain(subscribed);
+    const client = fakeClient([[]]);
+    await readContextFacts(client, { pageSize: 2, write: async () => {} });
+    expect(client.queries.find((query) => query.sql.includes("jsonb_typeof(metadata)")).sql).toContain(subscribed);
+    expect(POLICY_STREAM_PREFIX).toMatch(/^[a-z.-]+$/u);
+    const lib = readFileSync(
+      new URL("../infrastructure/platform-policy/native-projection-runner/src/lib.rs", import.meta.url),
+      "utf8",
+    );
+    expect(lib).toContain(`pub const STREAM_PREFIX: &str = "${POLICY_STREAM_PREFIX}";`);
+    const stream = readFileSync(
+      new URL("../infrastructure/platform-policy/policy-document-stream.ts", import.meta.url),
+      "utf8",
+    );
+    expect(stream).toContain(`export const POLICY_DOCUMENT_STREAM_PREFIX = "${POLICY_STREAM_PREFIX}";`);
     expect(POLICY_CURSOR_SQL).toContain(`(${INVALID_TIME_SQL}) AS invalid_time`);
     for (const field of ["effectiveFrom", "effectiveUntil"]) {
       expect(INVALID_TIME_SQL).toContain(

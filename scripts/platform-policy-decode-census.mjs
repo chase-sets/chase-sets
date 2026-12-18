@@ -46,6 +46,12 @@ const OUTCOME = new RegExp(
   "u",
 );
 const TYPES = POLICY_EVENT_TYPES.map((type) => `'${type}'`).join(", ");
+// Both runners page only streams under the document prefix (the shared
+// runner's STREAM_PREFIXES and the incumbent's streamPrefixes); facts in any
+// other stream reach neither handler. The prefix holds no LIKE wildcard.
+export const POLICY_STREAM_PREFIX = "platform-policy.document-";
+const SUBSCRIBED = `event_type IN (${TYPES})
+  AND stream_id LIKE '${POLICY_STREAM_PREFIX}%'`;
 
 // Whether a string effective time does not parse as the target's timestamptz
 // (platform-policy/schema.ts). The write refuses it on both runners. Other
@@ -63,13 +69,13 @@ export const POLICY_CURSOR_SQL = `DECLARE platform_policy_census NO SCROLL CURSO
 SELECT global_position::text AS global_position, event_type, stream_id, payload::text AS payload,
   (${INVALID_TIME_SQL}) AS invalid_time
 FROM event_store_events
-WHERE event_type IN (${TYPES})
+WHERE ${SUBSCRIBED}
 ORDER BY event_store_events.global_position`;
 const HEAD_SQL = "SELECT COALESCE(max(global_position), 0)::text AS head FROM event_store_events";
 // Both page reads refuse a metadata value that is not an object or null.
 const METADATA_SQL = `SELECT count(*)::text AS events
 FROM event_store_events
-WHERE event_type IN (${TYPES})
+WHERE ${SUBSCRIBED}
   AND jsonb_typeof(metadata) NOT IN ('object', 'null')`;
 
 export function parsePlatformPolicyDecodeCensusArgs(argv, env = process.env) {
@@ -137,6 +143,7 @@ export async function readContextFacts(client, { pageSize, write }) {
       const { rows } = await client.query(`FETCH FORWARD ${pageSize} FROM platform_policy_census`);
       for (const row of rows) {
         if (!POLICY_EVENT_TYPES.includes(row.event_type)) throw invalidRow();
+        if (typeof row.stream_id !== "string" || !row.stream_id.startsWith(POLICY_STREAM_PREFIX)) throw invalidRow();
         // Global order is the decoder's premise; refuse anything else.
         if (events > 0 && !(BigInt(row.global_position) > BigInt(last))) {
           throw Object.assign(new Error("census row out of order"), { classification: "census-row-invalid" });
@@ -229,7 +236,7 @@ export function buildPlatformPolicyDecodeCensus({ environment, checkedAt, decode
     interpretation: {
       accepted: "accepted facts bind and write what the incumbent writes",
       stalls:
-        "stalls:<field> is a field the incumbent may coerce (a number or boolean it binds as text, an object or array), stalls:missingActor an absent actor the incumbent takes from the audit actor, stalls:streamPrefix a stream outside the document prefix; the native context group stalls at it until an operator hands the group back",
+        "stalls:<field> is a field the incumbent may coerce (a number or boolean it binds as text, an object or array), stalls:missingActor an absent actor the incumbent takes from the audit actor; the native context group stalls at it until an operator hands the group back",
       refusedWrites:
         "refused:write is a planned write the target refuses on both runners: a NULL in a NOT NULL column of the history row or a created document, or a string effective time that is not a timestamptz in the census session",
       deferred: "deferred is a later fact in a stream quarantined by a refused write; both runners defer it",
