@@ -166,7 +166,10 @@ mod tests {
     const ITEM: &str = "catalog.item-zq-secret-a";
 
     fn line(event_type: &str, stream: &str, data: &str) -> String {
-        format!("{}\t{data}\n", json!({"type": event_type, "streamId": stream}))
+        format!(
+            "{}\t{data}\n",
+            json!({"type": event_type, "streamId": stream})
+        )
     }
 
     #[test]
@@ -174,16 +177,43 @@ mod tests {
         let created = r#"{"itemId": "zq-secret-a", "title": "Secret Title", "description": "d"}"#;
         let input = [
             line("catalog.catalog-item.created", ITEM, created),
-            line("catalog.catalog-item.tags-set", ITEM, r#"{"tags": ["zq-secret-tag"]}"#),
-            line("catalog.category.published", "catalog.category-zq-secret-c", "{}"),
+            line(
+                "catalog.catalog-item.tags-set",
+                ITEM,
+                r#"{"tags": ["zq-secret-tag"]}"#,
+            ),
+            line(
+                "catalog.category.published",
+                "catalog.category-zq-secret-c",
+                "{}",
+            ),
             // A wrong stream quarantines it; its later facts defer.
-            line("catalog.catalog-item.tags-set", "catalog.other-zq-secret-b", r#"{"tags": []}"#),
-            line("catalog.catalog-item.tags-set", "catalog.other-zq-secret-b", r#"{"tags": []}"#),
+            line(
+                "catalog.catalog-item.tags-set",
+                "catalog.other-zq-secret-b",
+                r#"{"tags": []}"#,
+            ),
+            line(
+                "catalog.catalog-item.tags-set",
+                "catalog.other-zq-secret-b",
+                r#"{"tags": []}"#,
+            ),
             // An array where the incumbent binds a value stalls the group.
-            line("catalog.catalog-item.blueprint-assigned", "catalog.item-zq-secret-d",
-                 r#"{"blueprintId": ["zq-secret-bp"]}"#),
-            line("catalog.catalog-item.created", "catalog.item-zq-secret-e", "[[[["),
-            line("catalog.catalog-item.created", "catalog.item-zq-secret-f", "\"zq-secret\""),
+            line(
+                "catalog.catalog-item.blueprint-assigned",
+                "catalog.item-zq-secret-d",
+                r#"{"blueprintId": ["zq-secret-bp"]}"#,
+            ),
+            line(
+                "catalog.catalog-item.created",
+                "catalog.item-zq-secret-e",
+                "[[[[",
+            ),
+            line(
+                "catalog.catalog-item.created",
+                "catalog.item-zq-secret-f",
+                "\"zq-secret\"",
+            ),
         ]
         .concat();
         let report = census(input.as_bytes()).unwrap();
@@ -202,20 +232,28 @@ mod tests {
         assert_eq!(report["refusedStreams"], 1);
         assert_eq!(
             find("catalog.catalog-item.created", "accepted"),
-            Some(json!({"eventType": "catalog.catalog-item.created", "outcome": "accepted", "events": 1}))
+            Some(
+                json!({"eventType": "catalog.catalog-item.created", "outcome": "accepted", "events": 1})
+            )
         );
         assert!(find("catalog.catalog-item.tags-set", "accepted").is_some());
         assert_eq!(
             find("catalog.category.published", "unhandled"),
-            Some(json!({"eventType": "catalog.category.published", "outcome": "unhandled", "events": 1}))
+            Some(
+                json!({"eventType": "catalog.category.published", "outcome": "unhandled", "events": 1})
+            )
         );
         assert_eq!(
             find("catalog.catalog-item.tags-set", "refused:wrong-stream"),
-            Some(json!({"eventType": "catalog.catalog-item.tags-set", "outcome": "refused:wrong-stream", "events": 1, "streams": 1}))
+            Some(
+                json!({"eventType": "catalog.catalog-item.tags-set", "outcome": "refused:wrong-stream", "events": 1, "streams": 1})
+            )
         );
         assert_eq!(
             find("catalog.catalog-item.tags-set", "deferred"),
-            Some(json!({"eventType": "catalog.catalog-item.tags-set", "outcome": "deferred", "events": 1, "streams": 1}))
+            Some(
+                json!({"eventType": "catalog.catalog-item.tags-set", "outcome": "deferred", "events": 1, "streams": 1})
+            )
         );
         let stalled: Vec<&Value> = classes
             .iter()
@@ -223,10 +261,24 @@ mod tests {
             .collect();
         assert_eq!(
             stalled,
-            [&json!({"eventType": "catalog.catalog-item.blueprint-assigned", "outcome": "stalls:array-bind", "events": 1, "streams": 1})]
+            [
+                &json!({"eventType": "catalog.catalog-item.blueprint-assigned", "outcome": "stalls:array-bind", "events": 1, "streams": 1})
+            ]
         );
-        assert!(find("catalog.catalog-item.created", "native-stalls:unreadable-payload").is_some());
-        assert!(find("catalog.catalog-item.created", "incumbent-stalls:payload-not-object").is_some());
+        assert!(
+            find(
+                "catalog.catalog-item.created",
+                "native-stalls:unreadable-payload"
+            )
+            .is_some()
+        );
+        assert!(
+            find(
+                "catalog.catalog-item.created",
+                "incumbent-stalls:payload-not-object"
+            )
+            .is_some()
+        );
     }
 
     #[test]
@@ -234,8 +286,16 @@ mod tests {
         // Both page reads stop at the array before planning it, so the
         // stream's later fact is planned, not deferred.
         let input = [
-            line("catalog.catalog-item.tags-set", "catalog.other-zq-secret-b", "[1]"),
-            line("catalog.catalog-item.tags-set", "catalog.other-zq-secret-b", r#"{"tags": []}"#),
+            line(
+                "catalog.catalog-item.tags-set",
+                "catalog.other-zq-secret-b",
+                "[1]",
+            ),
+            line(
+                "catalog.catalog-item.tags-set",
+                "catalog.other-zq-secret-b",
+                r#"{"tags": []}"#,
+            ),
         ]
         .concat();
         assert_eq!(
@@ -257,7 +317,10 @@ mod tests {
     #[test]
     fn refuses_foreign_types_malformed_and_unterminated_input() {
         let refused = Err("census input refused");
-        assert_eq!(census(line("catalog.unrelated", ITEM, "{}").as_bytes()), refused);
+        assert_eq!(
+            census(line("catalog.unrelated", ITEM, "{}").as_bytes()),
+            refused
+        );
         let extra = format!(
             "{}\t{{}}\n",
             json!({"type": EVENT_TYPES[0], "streamId": ITEM, "eventId": "e"})
