@@ -46,7 +46,8 @@ pub const REPLAY: Replay = Replay {
 };
 
 /// The standing upsert. An older or repeated stream version leaves the row.
-pub const STANDING: &str = "INSERT INTO checkout_buyer_offer_standing (account_id, offers_away, away_stream_version)
+pub const STANDING: &str =
+    "INSERT INTO checkout_buyer_offer_standing (account_id, offers_away, away_stream_version)
        VALUES ($1, $2, $3)
        ON CONFLICT (account_id) DO UPDATE SET
          offers_away = EXCLUDED.offers_away, away_stream_version = EXCLUDED.away_stream_version

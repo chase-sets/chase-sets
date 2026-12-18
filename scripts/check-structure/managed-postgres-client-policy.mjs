@@ -395,7 +395,7 @@ const checkoutOfferStandingWriter = {
   statements: {},
   consumers: {
     "examples/offer_standing_runner_parity.rs": "ce9f05f1183ae58ca45c2f67fa3a26cd074fcd5b558757d104ecc054f78e0530",
-    "src/lib.rs": "58be6edd9166b524af7db09e88db9e220b81f680a9d38c262c407ff3813b87f7",
+    "src/lib.rs": "42f6a0a4352d86400f13e85614c8036c569247ff890e228350961c38a0c615fb",
     "src/postgres.rs": "8ff8eebf47019574f3b8a5a8b72c2bea89ae215e6ab107167ca11c549063aab6",
     "src/tests.rs": "d64234105340de071f7f5444d4727c3eb50059aa7181bc33d9d9ef51d06cf847",
   },
