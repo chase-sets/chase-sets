@@ -615,13 +615,13 @@ it.skipIf(!config)(
         // blocked again by the incumbent's replay, while the native replay has
         // not reached it, so its reset left it resolved.
         const stall = Math.min(...stalls);
-        const before = (q: Awaited<ReturnType<typeof quarantineDetail>>) => ({
+        const beforeStall = (q: Awaited<ReturnType<typeof quarantineDetail>>) => ({
           blocked: q.blocked.filter((b) => Number(b.first_blocked_global_position) < stall),
           poison: q.poison.filter((p) => Number(p.global_position) < stall),
         });
         const nativeQuarantine = await quarantineDetail(native);
         const incumbentQuarantine = await quarantineDetail(inc);
-        expect(before(nativeQuarantine)).toEqual(before(incumbentQuarantine));
+        expect(beforeStall(nativeQuarantine)).toEqual(beforeStall(incumbentQuarantine));
         const refund = (q: typeof nativeQuarantine) =>
           q.blocked.filter((b) => b.stream_id === stream("pay_e")).map((b) => b.state);
         expect([refund(nativeQuarantine), refund(incumbentQuarantine)]).toEqual([["resolved"], ["blocked"]]);
