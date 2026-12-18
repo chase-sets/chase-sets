@@ -9,6 +9,7 @@ import {
 } from "../integrations/package-events";
 import { applyChannelPackageEvent } from "../read-model/package-projection";
 import { attachChannelPackageLabel, createChannelPackage, packAllChannelPackage } from "../domain/package-shipping";
+import { buildChannelTrackingWriteBackHandlers } from "../integrations/tracking-writeback";
 
 const context: EventStoreContext = {
   tenantId: "tnt_1",
@@ -75,6 +76,7 @@ describe("channel package lifecycle events", () => {
       labelReference: "lbl_1",
       labelDocumentUrl: "https://labels.test/lbl_1.pdf",
       trackingIdentifier: "9400-1",
+      carrierName: "USPS",
       labelOrder: 1,
     });
     const result = packageDispatchedEvent(labeled, {
@@ -92,5 +94,82 @@ describe("channel package lifecycle events", () => {
         { recordId: "cfr_2", kind: "shipped-no-tracking" },
       ],
     });
+  });
+
+  it("accepts a settled report for a seller retry attempt", async () => {
+    const { eventStore: store } = createInMemoryEventStore();
+    const dispatched = {
+      eventType: "fulfillment.channel-package.dispatched" as const,
+      payload: {
+        packageId: "pkg_1",
+        batchId: "batch_1",
+        purchaseRecordId: "cfr_1",
+        sellerAccountId: "acc_1",
+        occurredAt: "2026-12-17T00:01:00.000Z",
+        packageVersion: 1,
+        labelReference: "lbl_1",
+        trackingIdentifier: "9400-1",
+        carrierName: "USPS" as const,
+        providerMode: "production" as const,
+        members: [
+          {
+            recordId: "cfr_1",
+            externalOrderReference: "order-1",
+            connectionId: "conn_1",
+            providerKey: "tcgplayer",
+            kind: "tracking" as const,
+            attemptKey: "dispatch:cfr_1",
+            state: "rejected" as const,
+            reason: "connector-capability-unavailable",
+            lines: [],
+          },
+        ],
+      },
+    };
+    const retry = {
+      eventType: "fulfillment.channel-package.write-back-retry-queued" as const,
+      payload: {
+        ...dispatched.payload,
+        recordId: "cfr_1",
+        externalOrderReference: "order-1",
+        labelReference: "lbl_1",
+        attemptKey: "retry:cfr_1",
+        kind: "tracking" as const,
+        connectionId: "conn_1",
+        providerKey: "tcgplayer",
+        carrierName: "USPS",
+        trackingIdentifier: "9400-1",
+      },
+    };
+    await store.appendToStream({
+      streamId: channelPackageStream("pkg_1"),
+      expectedVersion: "no_stream",
+      wakeSourceContextName: "fulfillment",
+      context,
+      events: [dispatched, retry],
+    });
+    const append = store.appendToStream.bind(store);
+    const handlers = buildChannelTrackingWriteBackHandlers(store, append);
+    await handlers["channels.tracking-writeback.reported"]!(
+      buildTransportEvent(
+        "channels.tracking-writeback.reported",
+        {
+          operationId: "op_retry",
+          connectionId: "conn_1",
+          sellerAccountId: "acc_1",
+          packageId: "pkg_1",
+          recordId: "cfr_1",
+          externalOrderReference: "order-1",
+          labelReference: "lbl_1",
+          attemptKey: "retry:cfr_1",
+          state: "applied",
+          occurredAt: "2026-12-17T00:02:00.000Z",
+        },
+        context,
+      ),
+    );
+    const events = await store.readStream({ streamId: channelPackageStream("pkg_1") });
+    expect(events.at(-1)?.eventType).toBe("fulfillment.channel-package.write-back-recorded");
+    expect(events.at(-1)?.payload).toMatchObject({ attemptKey: "retry:cfr_1", state: "applied" });
   });
 });

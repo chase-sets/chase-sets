@@ -24,6 +24,7 @@ import { assertEnqueueOutboundOperation, assertOutboundClaimLeaseMs } from "../d
 import { payloadDigest } from "./payload-digest";
 import { reserveOrderPull } from "./order-pull";
 import { reserveLiveExport } from "./live-export";
+import { reserveTrackingWriteBack } from "./tracking-writeback";
 import { reserveReadyToShipCanary } from "./ready-to-ship-canary";
 
 type OperationRow = Readonly<{
@@ -499,6 +500,10 @@ async function reserveClaimedOutboundOperations(
   if (capabilities && capabilities.includes("tcgplayer-live-export")) {
     const live = await reserveLiveExport(db, { ...reservation, attemptId: `coa_${randomUUID()}` });
     if (live) return { ...reservation, operations: [live] };
+  }
+  if (capabilities?.includes("tcgplayer-tracking-writeback")) {
+    const tracking = await reserveTrackingWriteBack(db, { ...reservation, attemptId: `coa_${randomUUID()}` });
+    if (tracking) return { ...reservation, operations: [tracking] };
   }
   const listingKinds = capabilities
     ? outboundOperationKinds.filter((kind) => capabilities.includes(kind))

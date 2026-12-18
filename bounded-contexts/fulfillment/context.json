@@ -131,6 +131,19 @@
       ]
     },
     {
+      "sourceContextName": "channels",
+      "projectionName": "fulfillment-channel-tracking-writeback-subscription",
+      "subscriptionVersion": 1,
+      "filterToEventTypes": true,
+      "eventTypes": [
+        "channels.tracking-writeback.reported"
+      ],
+      "order": 51,
+      "projectionHandlerSetNames": [
+        "fulfillment-channel-tracking-writeback-subscription"
+      ]
+    },
+    {
       "sourceContextName": "ordering",
       "projectionName": "fulfillment-order-group-admission-subscription",
       "subscriptionVersion": 1,
@@ -215,6 +228,16 @@
   "projectionGroups": [
     {
       "projectionName": "fulfillment-channel-observation-subscription",
+      "sourceContextNames": [
+        "channels"
+      ],
+      "ownedTables": [],
+      "sideEffectOnly": true,
+      "requiredDuringBootstrap": false,
+      "resetStrategy": "replay-only"
+    },
+    {
+      "projectionName": "fulfillment-channel-tracking-writeback-subscription",
       "sourceContextNames": [
         "channels"
       ],
@@ -699,6 +722,26 @@
         "tests": [
           "bounded-contexts/fulfillment/features/channel-fulfillment/tests/package-route.test.ts",
           "bounded-contexts/fulfillment/features/channel-fulfillment/tests/package-lifecycle.db.test.ts"
+        ]
+      }
+    },
+    {
+      "id": "fulfillment.channel-package-tracking-retry",
+      "owner": "fulfillment",
+      "risk": "important",
+      "strategy": "optimistic-with-correction",
+      "surfaces": [
+        "api-route:bounded-contexts/fulfillment/features/channel-fulfillment/api/package-route.ts:POST /:packageId/write-back/:recordId/retry"
+      ],
+      "visibleDestination": {
+        "description": "A seller can queue one new tracking attempt after a proven rejection; unknown outcomes remain blocked."
+      },
+      "proof": {
+        "correction": "The package read model consumes the published Channels outcome and replaces pending with the durable applied, rejected, or unknown timestamp and reason.",
+        "authoritativeResponse": "The retry appends a package fact and never retries a shipped message or an uncertain outcome; the Channels projection derives one new connection-subject operation from that fact.",
+        "tests": [
+          "bounded-contexts/fulfillment/features/channel-fulfillment/domain/package-shipping.test.ts",
+          "bounded-contexts/fulfillment/features/channel-fulfillment/tests/package-route.test.ts"
         ]
       }
     },

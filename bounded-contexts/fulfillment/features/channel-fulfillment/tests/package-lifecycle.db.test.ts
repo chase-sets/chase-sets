@@ -31,7 +31,7 @@ const context = {
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const describeDb = databaseUrl ? describe : describe.skip;
 
-function packageFixture(mode: "test" | "production" = "production") {
+function packageFixture(mode: "test" | "production" = "production", carrierName: string | null = "USPS") {
   const packageBase = createChannelPackage({
     packageId: "pkg_db_1",
     sellerAccountId: "acc_seller",
@@ -72,6 +72,7 @@ function packageFixture(mode: "test" | "production" = "production") {
     labelReference: "lbl_db_1",
     labelDocumentUrl: null,
     trackingIdentifier: "9400000000000000000001",
+    carrierName,
     labelOrder: 0,
   });
 }
@@ -143,10 +144,68 @@ describeDb("channel package lifecycle (hosted DB)", () => {
     expect(members[0]!.packedQuantityByLine).toEqual({ line_1: 1 });
     expect(members[1]!.packedQuantityByLine).toEqual({ line_2: 1 });
     expect(members.map((member) => member.writeBacks)).toEqual([
-      [{ kind: "tracking", labelReference: "lbl_db_1", attemptKey: "attempt_db_1:cfr_db_1", state: "pending" }],
-      [{ kind: "tracking", labelReference: "lbl_db_1", attemptKey: "attempt_db_1:cfr_db_2", state: "pending" }],
+      [
+        {
+          kind: "tracking",
+          labelReference: "lbl_db_1",
+          attemptKey: "attempt_db_1:cfr_db_1",
+          state: "pending",
+          at: "2026-12-17T00:01:00.000Z",
+        },
+      ],
+      [
+        {
+          kind: "tracking",
+          labelReference: "lbl_db_1",
+          attemptKey: "attempt_db_1:cfr_db_2",
+          state: "pending",
+          at: "2026-12-17T00:01:00.000Z",
+        },
+      ],
     ]);
     expect(channelPackageStream(packageValue.packageId)).toBe("fulfillment.channel-package-pkg_db_1");
+  });
+
+  it("projects a dispatch the connector cannot send as not-sent with its reason", async () => {
+    const store = createPostgresEventStore({ pool });
+    const projection = buildChannelPackageProjectionHandlers(pool);
+    const packageValue = packageFixture("production", null);
+    const packed = await appendChannelPackageEvent(store, {
+      packageId: packageValue.packageId,
+      expectedVersion: "no_stream",
+      context,
+      event: packagePackedEvent(packageValue, {
+        batchId: "batch_db_1",
+        at: "2026-12-17T00:00:00.000Z",
+        packageVersion: 1,
+        mode: "all",
+      }),
+    });
+    await projection[packed[0]!.eventType]!(toTransportEvent(packed[0]!));
+    const dispatched = packageDispatchedEvent(packAllChannelPackage(packageValue, "2026-12-17T00:00:00.000Z"), {
+      batchId: "batch_db_1",
+      at: "2026-12-17T00:01:00.000Z",
+      packageVersion: 2,
+      attemptKey: "attempt_db_2",
+    });
+    expect(dispatched.intents).toEqual([]);
+    const stored = await appendChannelPackageEvent(store, {
+      packageId: packageValue.packageId,
+      expectedVersion: 1,
+      context,
+      event: dispatched.event,
+    });
+    await projection[stored[0]!.eventType]!(toTransportEvent(stored[0]!));
+
+    const row = await pool.query<{ members: unknown }>(
+      "SELECT members FROM fulfillment_channel_package_pages WHERE package_id=$1",
+      [packageValue.packageId],
+    );
+    const members = row.rows[0]!.members as readonly { writeBacks: readonly Record<string, string>[] }[];
+    expect(members.map((member) => member.writeBacks.map((writeBack) => [writeBack.state, writeBack.reason]))).toEqual([
+      [["not-sent", "carrier-unavailable"]],
+      [["not-sent", "carrier-unavailable"]],
+    ]);
   });
 
   it("refuses a stale package expectedVersion at the event-store boundary", async () => {

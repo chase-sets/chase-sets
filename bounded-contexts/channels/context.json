@@ -332,6 +332,18 @@
       "streamPrefixes": ["channels.tcgplayer-sync-run-"],
       "order": 50,
       "projectionHandlerSetNames": ["tcgplayer-csv-projection"]
+    },
+    {
+      "sourceContextName": "fulfillment",
+      "projectionName": "channel-tracking-writeback",
+      "subscriptionVersion": 1,
+      "filterToEventTypes": true,
+      "eventTypes": [
+        "fulfillment.channel-package.dispatched",
+        "fulfillment.channel-package.write-back-retry-queued"
+      ],
+      "order": 55,
+      "projectionHandlerSetNames": ["channel-tracking-writeback"]
     }
   ],
   "eventReactions": [
@@ -553,6 +565,13 @@
         "channel_sync_runs",
         "channel_sync_run_rows"
       ],
+      "requiredDuringBootstrap": true,
+      "resetStrategy": "truncate-owned-tables"
+    },
+    {
+      "projectionName": "channel-tracking-writeback",
+      "sourceContextNames": ["fulfillment"],
+      "ownedTables": ["channel_tracking_writeback_operations"],
       "requiredDuringBootstrap": true,
       "resetStrategy": "truncate-owned-tables"
     }

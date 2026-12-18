@@ -424,18 +424,31 @@ export function createConnectorOperationCoordinator(transport: Ports) {
                     ? { kind, reason: "claimant-cancelled" }
                     : { kind: "order-pull-unknown", reason: "admission-ambiguous" },
               }
-            : {
-                operationId: member.operationId,
-                attemptId: member.attemptId,
-                claimGeneration: member.claimGeneration,
-                desiredStateSequence: member.desiredStateSequence,
-                outcome:
-                  kind === "abandoned"
-                    ? { kind, reason: "claimant-cancelled" }
-                    : kind === "rejected"
-                      ? { kind, code: "validation" }
-                      : { kind },
-              },
+            : member.operationKind === "tcgplayer-tracking-writeback"
+              ? {
+                  operationKind: member.operationKind,
+                  operationId: member.operationId,
+                  attemptId: member.attemptId,
+                  claimGeneration: member.claimGeneration,
+                  recordId: member.payload.recordId,
+                  payloadDigest: member.payloadDigest,
+                  outcome:
+                    kind === "rejected"
+                      ? { kind: "rejected", reason: "invalid-tracking" }
+                      : { kind: "outcome-unknown", reason: "unprovable-response" },
+                }
+              : {
+                  operationId: member.operationId,
+                  attemptId: member.attemptId,
+                  claimGeneration: member.claimGeneration,
+                  desiredStateSequence: member.desiredStateSequence,
+                  outcome:
+                    kind === "abandoned"
+                      ? { kind, reason: "claimant-cancelled" }
+                      : kind === "rejected"
+                        ? { kind, code: "validation" }
+                        : { kind },
+                },
       ),
     };
   }
@@ -461,6 +474,11 @@ export function createConnectorOperationCoordinator(transport: Ports) {
   ) {
     const operations = claim.operations.map((operation) => {
       if (operation.operationKind === "tcgplayer-live-export" && !capabilities.includes("tcgplayer-live-export"))
+        refuse();
+      if (
+        operation.operationKind === "tcgplayer-tracking-writeback" &&
+        !capabilities.includes("tcgplayer-tracking-writeback")
+      )
         refuse();
       return operation;
     });
@@ -546,11 +564,16 @@ export function createConnectorOperationCoordinator(transport: Ports) {
                 // A same-operationId re-claim carries the retained handoff unchanged; only attempt identity rebinds.
                 ...(old?.operationKind === "tcgplayer-live-export" && old.handoff ? { handoff: old.handoff } : {}),
               }
-            : {
-                operationKind: operation.operationKind,
-                payload: operation.payload,
-                desiredStateSequence: operation.desiredStateSequence,
-              }),
+            : operation.operationKind === "tcgplayer-tracking-writeback"
+              ? {
+                  operationKind: operation.operationKind,
+                  payload: operation.payload,
+                }
+              : {
+                  operationKind: operation.operationKind,
+                  payload: operation.payload,
+                  desiredStateSequence: operation.desiredStateSequence,
+                }),
         payloadDigest: operation.payloadDigest,
         state: released.has(operation.operationId)
           ? "prepared"
@@ -1086,12 +1109,27 @@ export function createConnectorOperationCoordinator(transport: Ports) {
         runlessStagedResult(result) === "hold";
       if (
         (!held &&
-          result.outcomes.some(
-            (outcome) =>
-              (outcome.outcome.kind !== "rejected" || outcome.outcome.code !== "validation") &&
-              outcome.outcome.kind !== "order-pull-unknown" &&
-              !(outcome.outcome.kind === "live-export-unknown" && outcome.outcome.reason === "authority-unavailable"),
-          )) ||
+          result.outcomes.some((outcome) => {
+            const ordinaryValidation =
+              !("operationKind" in outcome) &&
+              outcome.outcome.kind === "rejected" &&
+              "code" in outcome.outcome &&
+              outcome.outcome.code === "validation";
+            const pullUnknown =
+              "operationKind" in outcome &&
+              outcome.operationKind === "tcgplayer-order-pull" &&
+              outcome.outcome.kind === "order-pull-unknown";
+            const liveUnknown =
+              "operationKind" in outcome &&
+              outcome.operationKind === "tcgplayer-live-export" &&
+              outcome.outcome.kind === "live-export-unknown" &&
+              outcome.outcome.reason === "authority-unavailable";
+            const trackingDisposition =
+              "operationKind" in outcome &&
+              outcome.operationKind === "tcgplayer-tracking-writeback" &&
+              (outcome.outcome.kind === "rejected" || outcome.outcome.kind === "outcome-unknown");
+            return !ordinaryValidation && !pullUnknown && !liveUnknown && !trackingDisposition;
+          })) ||
         (!held && executor.unit === "reservation" && !result.runSettlement)
       )
         refuse();

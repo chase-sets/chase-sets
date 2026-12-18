@@ -108,6 +108,7 @@ import {
   type PgQueryable,
   type PgTransactionalPool,
 } from "@chase-sets/event-core-postgres";
+import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createEventStoreWakeNotificationConfigForSourceContext } from "@chase-sets/platform-runtime/source-context-wake-registry";
 import contextManifest from "./context.json" with { type: "json" };
 import { buildChannelsApi } from "./api";
@@ -181,6 +182,7 @@ import { createOutboundSyncRuntime } from "./features/outbound-sync/api/runtime"
 import { outboundOperationBudgetPolicy } from "./features/outbound-sync/domain/policy";
 import { createChannelListingPublicationOutcomeRecorder } from "./features/outbound-sync/integrations/listing-composition";
 import { outboundSyncSchemaMigrations, outboundSyncSchemaSql } from "./features/outbound-sync/read-model/schema";
+import { buildTrackingWriteBackProjectionHandlers } from "./features/outbound-sync/read-model/tracking-writeback-projection";
 import { createTcgplayerCsvRuntime } from "./features/tcgplayer-csv/api/runtime";
 import { tcgplayerCompositionProfiles } from "./features/tcgplayer-csv/domain/profile";
 import { createTcgplayerClaimedReservationRunSettlementPort } from "./features/tcgplayer-csv/integrations/outbound-sync-settlement";
@@ -449,6 +451,48 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
         db: pool,
         resolveBudgetPolicy: async () => (await policies.resolvePolicy(outboundOperationBudgetPolicy)).value,
         recordOutcome: createChannelListingPublicationOutcomeRecorder(listingComposition),
+        recordTrackingWriteBackOutcome: async (db, operation, report, at) => {
+          const outcome = report.outcome;
+          const state = outcome.kind === "applied" ? "applied" : outcome.kind === "rejected" ? "rejected" : "unknown";
+          const reason =
+            outcome.kind === "applied"
+              ? outcome.message === "tracking-url-unavailable"
+                ? outcome.message
+                : undefined
+              : outcome.kind === "rejected"
+                ? outcome.reason
+                : outcome.reason;
+          await eventStore.appendToStreamInTransaction(db, {
+            streamId: `channels.tracking-writeback-${operation.operationId}`,
+            expectedVersion: "no_stream",
+            wakeSourceContextName: "channels",
+            context: {
+              tenantId: operation.tenantId as EventStoreContext["tenantId"],
+              audit: {
+                performedByUserId: "usr_channels_worker",
+                forAccountId: operation.sellerAccountId as EventStoreContext["audit"]["forAccountId"],
+              },
+            },
+            events: [
+              {
+                eventType: "channels.tracking-writeback.reported",
+                payload: {
+                  operationId: operation.operationId,
+                  connectionId: operation.connectionId,
+                  sellerAccountId: operation.sellerAccountId,
+                  packageId: operation.packageId,
+                  recordId: operation.recordId,
+                  externalOrderReference: operation.externalOrderReference,
+                  labelReference: operation.payload.labelReference,
+                  attemptKey: operation.payload.attemptKey,
+                  state,
+                  ...(reason ? { reason } : {}),
+                  occurredAt: at,
+                },
+              },
+            ],
+          });
+        },
         claimedReservationRunSettlement: createTcgplayerClaimedReservationRunSettlementPort(eventStore),
         orderPull: {
           resolveAuthority: ports.resolveTcgplayerOrderPullAuthority ?? (async () => null),
@@ -653,6 +697,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
           ...buildChannelListingStateProjectionHandlers(services.db),
         }),
         "channels.tcgplayer-csv-projection": () => buildTcgplayerCsvProjectionHandlers(services.db),
+        "fulfillment.channel-tracking-writeback": () => buildTrackingWriteBackProjectionHandlers(services.db),
       },
     }),
     ...buildEventReactionsFromManifest({

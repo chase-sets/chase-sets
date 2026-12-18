@@ -60,13 +60,18 @@ export type ChannelPackageDispatchedPayload = ChannelPackageLifecycleBase &
   Readonly<{
     labelReference: string;
     trackingIdentifier: string | null;
+    carrierName: string | null;
     providerMode: "test" | "production";
     members: readonly Readonly<{
       recordId: string;
       externalOrderReference: string;
+      /** The paired Channels connection that owns this external order. */
+      connectionId?: string;
+      providerKey?: string;
       kind: "tracking" | "shipped-no-tracking";
       attemptKey: string;
-      state: "pending";
+      state: "pending" | "not-sent";
+      reason?: string;
       lines: readonly Readonly<{ lineId: string; packedQuantity: number }>[];
     }>[];
   }>;
@@ -79,6 +84,21 @@ export type ChannelPackageWriteBackPayload = ChannelPackageLifecycleBase &
     attemptKey: string;
     kind: "tracking" | "shipped-no-tracking";
     state: "applied" | "rejected" | "unknown";
+    reason?: string;
+    operationId?: string;
+  }>;
+
+export type ChannelPackageWriteBackRetryQueuedPayload = ChannelPackageLifecycleBase &
+  Readonly<{
+    recordId: string;
+    externalOrderReference: string;
+    labelReference: string;
+    attemptKey: string;
+    kind: "tracking";
+    connectionId: string;
+    providerKey: "tcgplayer";
+    carrierName: string;
+    trackingIdentifier: string;
   }>;
 
 export type FulfillmentShipmentLinePayload = Readonly<{
@@ -237,6 +257,7 @@ export type FulfillmentEventPayloads = Readonly<{
   "fulfillment.channel-package.packed": ChannelPackagePackedPayload;
   "fulfillment.channel-package.dispatched": ChannelPackageDispatchedPayload;
   "fulfillment.channel-package.write-back-recorded": ChannelPackageWriteBackPayload;
+  "fulfillment.channel-package.write-back-retry-queued": ChannelPackageWriteBackRetryQueuedPayload;
   "fulfillment.shipment-group.admission-reserved": OrderGroupEventPayloads["fulfillment.shipment-group.admission-reserved"];
   "fulfillment.shipment-group.admission-rejected": OrderGroupEventPayloads["fulfillment.shipment-group.admission-rejected"];
   "fulfillment.shipment-group.admission-committed": OrderGroupEventPayloads["fulfillment.shipment-group.admission-committed"];

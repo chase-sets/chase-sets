@@ -20,6 +20,17 @@ type Service = Readonly<{
     context: EventStoreContext,
     input: Readonly<{ packageId: string; attempt: string; expectedVersion: number; idempotencyKey: string }>,
   ) => Promise<unknown>;
+  retryTracking?: (
+    actor: ResolvedActor,
+    context: EventStoreContext,
+    input: Readonly<{
+      packageId: string;
+      recordId: string;
+      attempt: string;
+      expectedVersion: number;
+      attemptKey: string;
+    }>,
+  ) => Promise<unknown>;
 }>;
 
 function requestBody(value: unknown): value is Record<string, unknown> {
@@ -106,6 +117,36 @@ export function createChannelPackageRoutes(service: Service | undefined) {
       );
     } catch (error) {
       return c.json({ error: { code: error instanceof Error ? error.message : "package_dispatch_failed" } }, 409);
+    }
+  });
+
+  app.post("/:packageId/write-back/:recordId/retry", async (c) => {
+    const actor = c.get("actor")!;
+    if (!actor.permissions.includes("fulfillment.manage"))
+      return c.json({ error: { code: "authorization_forbidden" } }, 403);
+    const context = c.get("context");
+    if (!service?.retryTracking) return c.json({ error: { code: "package_shipping_unavailable" } }, 503);
+    const body = await c.req.json().catch(() => null);
+    if (
+      !context ||
+      !requestBody(body) ||
+      !attempt(body.attempt) ||
+      !expectedVersion(body.expectedVersion) ||
+      !idempotency(body.attemptKey)
+    )
+      return c.json({ error: { code: "validation_failed" } }, 400);
+    try {
+      return c.json(
+        await service!.retryTracking(actor, context, {
+          packageId: c.req.param("packageId"),
+          recordId: c.req.param("recordId"),
+          attempt: body.attempt,
+          expectedVersion: body.expectedVersion,
+          attemptKey: body.attemptKey,
+        }),
+      );
+    } catch (error) {
+      return c.json({ error: { code: error instanceof Error ? error.message : "tracking_retry_failed" } }, 409);
     }
   });
   return app;

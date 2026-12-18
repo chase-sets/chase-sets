@@ -1,6 +1,7 @@
 import type {
   ChannelPackageDispatchedPayload,
   ChannelPackagePackedPayload,
+  ChannelPackageWriteBackRetryQueuedPayload,
   ChannelPackageWriteBackPayload,
 } from "@chase-sets/event-core/public-event-payloads";
 import type { EventStore } from "@chase-sets/event-core/event-store";
@@ -13,6 +14,7 @@ import {
   packChannelPackage,
   packChannelPackageLines,
   recordPackageWriteBack,
+  retryRejectedTrackingWriteBack,
 } from "../domain/package-shipping";
 
 export const channelPackageStream = (packageId: string) => `fulfillment.channel-package-${packageId}`;
@@ -20,12 +22,14 @@ export const channelPackageStream = (packageId: string) => `fulfillment.channel-
 export type ChannelPackageEventType =
   | "fulfillment.channel-package.packed"
   | "fulfillment.channel-package.dispatched"
-  | "fulfillment.channel-package.write-back-recorded";
+  | "fulfillment.channel-package.write-back-recorded"
+  | "fulfillment.channel-package.write-back-retry-queued";
 
 type PackageEventPayload =
   | ChannelPackagePackedPayload
   | ChannelPackageDispatchedPayload
-  | ChannelPackageWriteBackPayload;
+  | ChannelPackageWriteBackPayload
+  | ChannelPackageWriteBackRetryQueuedPayload;
 
 function base(pkg: ChannelPackage, batchId: string, at: string, packageVersion: number) {
   return {
@@ -74,29 +78,25 @@ export function packageDispatchedEvent(
 ): Readonly<{ event: EventRecordToStore; intents: readonly PackageWriteBackIntent[] }> {
   const dispatched = dispatchChannelPackage(pkg, input.at, input.attemptKey);
   if (!pkg.label) throw new Error("A package label is required before dispatch.");
-  const memberIntents = dispatched.intents.map((intent) => ({
-    recordId: intent.recordId,
-    externalOrderReference: intent.externalOrderReference,
-    kind: "tracking" as const,
-    attemptKey: intent.attemptKey,
-    state: "pending" as const,
-    lines:
-      pkg.members
-        .find((member) => member.recordId === intent.recordId)
-        ?.lines?.map((line) => ({ lineId: line.lineId, packedQuantity: line.packedQuantity })) ?? [],
-  }));
-  // These durable pending intents are the handoff for the tracking and shipped-message
-  // write-back queue and its connector-extension executor. This context never contacts a provider.
-  const untracked = pkg.members
-    .filter((member) => !member.trackingEligible)
-    .map((member) => ({
+  const members = dispatched.package.members.map((member) => {
+    const history = [...(member.writeBackHistory ?? [])]
+      .reverse()
+      .find((entry) => entry.labelReference === pkg.label!.labelReference);
+    if (!history) throw new Error("A dispatched package member needs write-back history.");
+    return {
       recordId: member.recordId,
       externalOrderReference: member.externalOrderReference,
-      kind: "shipped-no-tracking" as const,
-      attemptKey: `${input.attemptKey}:${member.recordId}`,
-      state: "pending" as const,
+      connectionId: member.connectionId,
+      providerKey: member.providerKey,
+      kind: history.kind,
+      attemptKey: history.attemptKey,
+      state: history.state === "queued" ? ("pending" as const) : ("not-sent" as const),
+      ...(history.reason ? { reason: history.reason } : {}),
       lines: member.lines?.map((line) => ({ lineId: line.lineId, packedQuantity: line.packedQuantity })) ?? [],
-    }));
+    };
+  });
+  // These durable pending intents are the handoff for the tracking and shipped-message
+  // write-back queue and its connector-extension executor. This context never contacts a provider.
   return {
     event: {
       eventType: "fulfillment.channel-package.dispatched",
@@ -104,8 +104,9 @@ export function packageDispatchedEvent(
         ...base(pkg, input.batchId, input.at, input.packageVersion),
         labelReference: pkg.label.labelReference,
         trackingIdentifier: pkg.label.trackingIdentifier,
+        carrierName: pkg.label.carrierName ?? null,
         providerMode: pkg.label.mode,
-        members: [...memberIntents, ...untracked],
+        members,
       } satisfies ChannelPackageDispatchedPayload,
     },
     intents: dispatched.intents,
@@ -146,6 +147,8 @@ export function packageWriteBackRecordedEvent(
     attemptKey: string;
     kind: "tracking" | "shipped-no-tracking";
     state: "applied" | "rejected" | "unknown";
+    reason?: string;
+    operationId?: string;
   }>,
 ): EventRecordToStore {
   const next = recordPackageWriteBack(pkg, input);
@@ -160,7 +163,39 @@ export function packageWriteBackRecordedEvent(
       attemptKey: input.attemptKey,
       kind: input.kind,
       state: input.state,
+      ...(input.reason ? { reason: input.reason } : {}),
+      ...(input.operationId ? { operationId: input.operationId } : {}),
     } satisfies ChannelPackageWriteBackPayload,
+  };
+}
+
+export function packageWriteBackRetryQueuedEvent(
+  pkg: ChannelPackage,
+  input: Readonly<{ batchId: string; at: string; packageVersion: number; recordId: string; attemptKey: string }>,
+): Readonly<{ event: EventRecordToStore | null; intent: PackageWriteBackIntent | null }> {
+  const next = retryRejectedTrackingWriteBack(pkg, {
+    recordId: input.recordId,
+    attemptKey: input.attemptKey,
+    at: input.at,
+  });
+  if (!next.intent) return { event: null, intent: null };
+  return {
+    event: {
+      eventType: "fulfillment.channel-package.write-back-retry-queued",
+      payload: {
+        ...base(pkg, input.batchId, input.at, input.packageVersion),
+        recordId: input.recordId,
+        externalOrderReference: next.intent.externalOrderReference,
+        labelReference: next.intent.labelReference,
+        attemptKey: next.intent.attemptKey,
+        kind: "tracking",
+        connectionId: next.intent.connectionId,
+        providerKey: "tcgplayer",
+        carrierName: next.intent.carrierName ?? "",
+        trackingIdentifier: next.intent.trackingIdentifier,
+      } satisfies ChannelPackageWriteBackRetryQueuedPayload,
+    },
+    intent: next.intent,
   };
 }
 

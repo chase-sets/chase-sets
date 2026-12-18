@@ -1091,6 +1091,7 @@ export function createChannelPostage(deps: Deps) {
               ...(pkg.mailpiece === "parcel" && label.trackingIdentifier
                 ? { trackingIdentifier: label.trackingIdentifier }
                 : {}),
+              ...(label.carrierName ? { carrierName: label.carrierName } : {}),
               ...(label.labelDocumentUrl ? { labelUrl: label.labelDocumentUrl } : {}),
               ...(label.providerLabelId ? { labelReference: label.providerLabelId } : {}),
               providerMode: operation?.provider_mode === "production" ? "production" : "test",

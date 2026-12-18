@@ -35,11 +35,12 @@ export type PackageLabel = Readonly<{
   labelReference: string;
   labelDocumentUrl: string | null;
   trackingIdentifier: string | null;
+  carrierName?: string | null;
   labelOrder: number;
 }>;
 
 export type PackageWriteBackKind = "tracking" | "shipped-no-tracking";
-export type PackageWriteBackState = "queued" | "applied" | "rejected" | "unknown";
+export type PackageWriteBackState = "queued" | "applied" | "rejected" | "not-sent" | "unknown";
 
 export type PackageWriteBackHistory = Readonly<{
   kind: PackageWriteBackKind;
@@ -47,6 +48,7 @@ export type PackageWriteBackHistory = Readonly<{
   attemptKey: string;
   state: PackageWriteBackState;
   at: string;
+  reason?: string;
 }>;
 
 export type ChannelPackage = Readonly<{
@@ -77,7 +79,10 @@ export type PackageWriteBackIntent = Readonly<{
   providerKey: string;
   labelReference: string;
   trackingIdentifier: string;
+  carrierName?: string;
   attemptKey: string;
+  state: "pending" | "not-sent";
+  reason?: string;
 }>;
 
 export type PackagePackingSlip = Readonly<{
@@ -109,6 +114,7 @@ export type PackageShippingErrorCode =
   | "label-already-attached"
   | "invalid-label"
   | "tracking-required"
+  | "write-back-retry-not-allowed"
   | "test-label-not-dispatchable";
 
 function fail(code: PackageShippingErrorCode, message: string): never {
@@ -285,6 +291,30 @@ export function dispatchChannelPackage(
     }
     if (hasHistory(member, label.labelReference)) return member;
     if (!trackingIdentifier) fail("tracking-required", "Every tracked order needs the package tracking identifier.");
+    const reason =
+      !member.connectionId || member.providerKey !== "tcgplayer"
+        ? "connector-capability-unavailable"
+        : !label.carrierName
+          ? "carrier-unavailable"
+          : !["USPS", "UPS", "FedEx"].includes(label.carrierName)
+            ? "carrier-not-supported"
+            : undefined;
+    if (reason) {
+      return {
+        ...member,
+        writeBackHistory: [
+          ...(member.writeBackHistory ?? []),
+          {
+            kind: "tracking" as const,
+            labelReference: label.labelReference,
+            attemptKey: `${attemptKey}:${member.recordId}`,
+            state: "not-sent" as const,
+            at,
+            reason,
+          },
+        ],
+      };
+    }
     intents.push({
       kind: "tracking",
       packageId: pkg.packageId,
@@ -295,6 +325,7 @@ export function dispatchChannelPackage(
       labelReference: label.labelReference,
       trackingIdentifier,
       attemptKey: `${attemptKey}:${member.recordId}`,
+      state: "pending",
     });
     return {
       ...member,
@@ -321,8 +352,9 @@ export function recordPackageWriteBack(
     labelReference: string;
     attemptKey: string;
     kind?: PackageWriteBackKind;
-    state: Exclude<PackageWriteBackState, "queued">;
+    state: "applied" | "rejected" | "unknown";
     at: string;
+    reason?: string;
   }>,
 ): ChannelPackage {
   const member = pkg.members.find((candidate) => candidate.recordId === input.recordId);
@@ -343,11 +375,74 @@ export function recordPackageWriteBack(
       : {
           ...candidate,
           writeBackHistory: history.map((entry) =>
-            entry === existing ? { ...entry, state: input.state, at: input.at } : entry,
+            entry === existing
+              ? { ...entry, state: input.state, at: input.at, ...(input.reason ? { reason: input.reason } : {}) }
+              : entry,
           ),
         },
   );
   return { ...pkg, members };
+}
+
+/**
+ * Requeues only a proven rejected tracking write-back. Unknown outcomes are
+ * deliberately terminal until an operator can establish what the connector
+ * did; a retry must never create a shipped-message operation.
+ */
+export function retryRejectedTrackingWriteBack(
+  pkg: ChannelPackage,
+  input: Readonly<{ recordId: string; attemptKey: string; at: string }>,
+): Readonly<{ package: ChannelPackage; intent: PackageWriteBackIntent | null }> {
+  const member = pkg.members.find((candidate) => candidate.recordId === input.recordId);
+  if (!member || !pkg.label || !pkg.dispatchedAt)
+    fail("write-back-retry-not-allowed", "Tracking write-back retry is unavailable.");
+  const history = member.writeBackHistory ?? [];
+  if (history.some((entry) => entry.kind === "tracking" && entry.attemptKey === input.attemptKey))
+    return { package: pkg, intent: null };
+  const rejected = [...history]
+    .reverse()
+    .find((entry) => entry.kind === "tracking" && entry.labelReference === pkg.label!.labelReference);
+  if (!rejected || rejected.state !== "rejected")
+    fail("write-back-retry-not-allowed", "Only a proven rejected tracking write-back can be retried.");
+  if (
+    !pkg.label.trackingIdentifier?.trim() ||
+    !pkg.label.carrierName ||
+    !["USPS", "UPS", "FedEx"].includes(pkg.label.carrierName) ||
+    !member.connectionId ||
+    member.providerKey !== "tcgplayer"
+  )
+    fail("tracking-required", "A tracking retry needs the existing label identifier and carrier.");
+  const nextHistory: PackageWriteBackHistory = {
+    kind: "tracking",
+    labelReference: pkg.label.labelReference,
+    attemptKey: input.attemptKey,
+    state: "queued",
+    at: input.at,
+  };
+  const nextPackage = {
+    ...pkg,
+    members: pkg.members.map((candidate) =>
+      candidate.recordId === member.recordId
+        ? { ...candidate, writeBackHistory: [...history, nextHistory] }
+        : candidate,
+    ),
+  };
+  return {
+    package: nextPackage,
+    intent: {
+      kind: "tracking",
+      packageId: pkg.packageId,
+      recordId: member.recordId,
+      externalOrderReference: member.externalOrderReference,
+      connectionId: member.connectionId,
+      providerKey: member.providerKey,
+      labelReference: pkg.label.labelReference,
+      trackingIdentifier: pkg.label.trackingIdentifier,
+      ...(pkg.label.carrierName ? { carrierName: pkg.label.carrierName } : {}),
+      attemptKey: input.attemptKey,
+      state: "pending",
+    },
+  };
 }
 
 export function packagePackingSlip(pkg: ChannelPackage, packageNumber: number): PackagePackingSlip {
