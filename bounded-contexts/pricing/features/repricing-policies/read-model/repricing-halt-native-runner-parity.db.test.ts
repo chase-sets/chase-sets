@@ -385,6 +385,7 @@ it.skipIf(!config)(
       const receipts: string[] = [];
       const note = (label: string, receipt: string) => {
         receipts.push(label + "=" + receipt);
+        console.info("receipt", label, receipt);
         return receipt;
       };
       // Recovery steps until one settles or refuses, starting after `first`.
