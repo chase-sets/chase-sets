@@ -58,7 +58,7 @@
       "order": 50
     },
     {
-      "subscriptionName": "fulfillment.channel-record-projection",
+      "subscriptionName": "fulfillment.fulfillment-channel-record-projection",
       "handlerKind": "projection",
       "projectionName": "fulfillment-channel-record-projection",
       "sourceContextName": "fulfillment",
@@ -81,13 +81,12 @@
       "eventTypes": [
         "fulfillment.channel-fulfillment-record.created",
         "fulfillment.channel-fulfillment-record.quarantined",
-        "fulfillment.channel-package.packed",
         "fulfillment.channel-package.dispatched",
-        "fulfillment.channel-package.write-back-recorded",
-        "fulfillment.channel-fulfillment-record.dispatched"
+        "fulfillment.channel-package.packed",
+        "fulfillment.channel-package.write-back-recorded"
       ],
-      "streamPrefixes": "<undefined>",
-      "order": 60
+      "streamPrefixes": ["fulfillment."],
+      "order": 3
     },
     {
       "subscriptionName": "fulfillment.order-group-admission-subscription",
@@ -503,37 +502,6 @@
       "projectionTransactionBudgetEscalationMs": "<undefined>",
       "projectionCascadeChunkSize": "<undefined>",
       "order": 40
-    },
-    {
-      "subscriptionName": "fulfillment.channel-record-projection",
-      "handlerKind": "projection",
-      "sourceContextName": "fulfillment",
-      "projectionName": "fulfillment-channel-record-projection",
-      "subscriptionVersion": 1,
-      "handlers": {
-        "fulfillment.channel-fulfillment-record.created": "<function>",
-        "fulfillment.channel-fulfillment-record.quarantined": "<function>",
-        "fulfillment.channel-package.packed": "<function>",
-        "fulfillment.channel-package.dispatched": "<function>",
-        "fulfillment.channel-package.write-back-recorded": "<function>"
-      },
-      "eventTypes": [
-        "fulfillment.channel-fulfillment-record.created",
-        "fulfillment.channel-fulfillment-record.quarantined",
-        "fulfillment.channel-package.packed",
-        "fulfillment.channel-package.dispatched",
-        "fulfillment.channel-package.write-back-recorded",
-        "fulfillment.channel-fulfillment-record.dispatched"
-      ],
-      "streamPrefixes": "<undefined>",
-      "errorPolicy": "<undefined>",
-      "batchSize": "<undefined>",
-      "checkpointBatchSize": "<undefined>",
-      "projectionTransactionTimeoutMs": "<undefined>",
-      "projectionStatementTimeoutMs": "<undefined>",
-      "projectionTransactionBudgetEscalationMs": "<undefined>",
-      "projectionCascadeChunkSize": "<undefined>",
-      "order": 60
     }
   ]
 }

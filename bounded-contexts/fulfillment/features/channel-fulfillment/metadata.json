@@ -12,7 +12,7 @@
     {
       "projectionName": "fulfillment-channel-record-projection",
       "sourceContextNames": ["fulfillment"],
-      "ownedTables": ["fulfillment_channel_fulfillment_record_tenant_resolutions"],
+      "ownedTables": ["fulfillment_channel_fulfillment_record_tenant_resolutions", "fulfillment_channel_package_pages"],
       "requiredDuringBootstrap": false,
       "resetStrategy": "replay-only"
     }
@@ -61,22 +61,6 @@
       ],
       "order": 50,
       "projectionHandlerSetNames": ["fulfillment-channel-observation-subscription"]
-    },
-    {
-      "sourceContextName": "fulfillment",
-      "projectionName": "fulfillment-channel-record-projection",
-      "subscriptionVersion": 1,
-      "filterToEventTypes": true,
-      "eventTypes": [
-        "fulfillment.channel-fulfillment-record.created",
-        "fulfillment.channel-fulfillment-record.quarantined",
-        "fulfillment.channel-package.packed",
-        "fulfillment.channel-package.dispatched",
-        "fulfillment.channel-package.write-back-recorded",
-        "fulfillment.channel-fulfillment-record.dispatched"
-      ],
-      "order": 60,
-      "projectionHandlerSetNames": ["fulfillment-channel-record-projection"]
     }
   ],
   "mutationConsistencyInventory": [
