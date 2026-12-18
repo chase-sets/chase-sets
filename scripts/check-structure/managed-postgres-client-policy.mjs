@@ -745,6 +745,20 @@ const marketWriter = {
     "src/postgres/ordering.rs": "459410717dcdf280e413328c03df568b3a0fd475d7757c3f5025a934fdede133",
   },
 };
+
+// The Settlement payout readiness runner holds Settlement's payout readiness page
+// upserts and the truncating reset, and reads the shared Fact.
+const settlementPayoutReadinessWriter = {
+  dir: "bounded-contexts/settlement/features/payout-readiness/read-model/payout-readiness-runner",
+  manifest: "e397e33fc1e0d253a8c8144a1e9156c73144c79cc69e7f756bed4a574c047644",
+  statements: {},
+  consumers: {
+    "examples/payout_readiness_runner_parity.rs": "ea456ad905886ad531545c357aa2a4c312b2509bbb9ff2b73184432c17427c78",
+    "src/lib.rs": "fdbf0b410df25575e97653bae09800c2ccd640b3adc67971d24fe276cbc4f936",
+    "src/postgres.rs": "f1a83d6e869318c070dc565659ed3e12a0d04366e5b3be0466e9f914f249a8e9",
+    "src/tests.rs": "0b41acf799cc69350c0bb11f6c98e1880c661c420eefc26197042e1b2b2b69e9",
+  },
+};
 // Every native crate that opens or wraps a PostgreSQL session, by its Cargo
 // name, one per line in lexical order so additions merge independently. Its
 // Rust path is the same name with underscores.
@@ -775,6 +789,7 @@ const postgresCrates = [
   "chase-sets-inventory-turnaround-publication-runner",
   "chase-sets-inventory-turnaround-runner",
   "chase-sets-platform-policy-projection-runner",
+  "chase-sets-settlement-payout-readiness-runner",
   "chase-sets-support-affected-line-amount-runner",
 ];
 for (const [i, name] of postgresCrates.entries())
@@ -943,6 +958,13 @@ function markRustBindings(files) {
       boundWriter(affectedLineWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir])
     )
       writers.push(affectedLineWriter);
+    if (
+      boundWriter(settlementPayoutReadinessWriter, [
+        /^chase-sets-projection-runner = \{ path = "([^"]+)"/mu,
+        projectionRunner.dir,
+      ])
+    )
+      writers.push(settlementPayoutReadinessWriter);
     // The host runs every writer, so it binds only when each resolves exactly to its bound writer.
     if (
       searchBound &&

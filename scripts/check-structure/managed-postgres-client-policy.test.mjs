@@ -2091,6 +2091,61 @@ describe("managed Postgres Rust client recognition", () => {
     },
   );
 
+  const settlementPayoutReadinessWriterDir =
+    "bounded-contexts/settlement/features/payout-readiness/read-model/payout-readiness-runner";
+  function settlementPayoutReadinessWriterFiles() {
+    const files = writerFiles();
+    for (const target of [
+      "Cargo.toml",
+      "examples/payout_readiness_runner_parity.rs",
+      "src/lib.rs",
+      "src/postgres.rs",
+      "src/tests.rs",
+    ]) {
+      const path = posix.join(settlementPayoutReadinessWriterDir, target);
+      files[path] = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
+    }
+    return files;
+  }
+  it("binds the complete Settlement payout readiness writer but not a sibling consumer of its session", () => {
+    const files = settlementPayoutReadinessWriterFiles();
+    const report = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(report)).toEqual([]);
+    expect(member(report, settlementPayoutReadinessWriterDir + "/Cargo.toml")?.class).toBe(
+      "rust-bound-writer-manifest",
+    );
+    for (const path of ["src/postgres.rs", "examples/payout_readiness_runner_parity.rs"])
+      expect(member(report, settlementPayoutReadinessWriterDir + "/" + path)?.class).toBe("rust-validated-seam-writer");
+    const sibling = settlementPayoutReadinessWriterDir + "/examples/unbound.rs";
+    const bad = scanNativeFixture({
+      ...files,
+      [sibling]: "use chase_sets_settlement_payout_readiness_runner::postgres::run_once;",
+    });
+    expectUnrecognizedRust(bad, sibling);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+  });
+  it.each([
+    [
+      "src/lib.rs",
+      "WHERE settlement_payout_readiness_pages.last_stream_version < EXCLUDED.last_stream_version",
+      "WHERE settlement_payout_readiness_pages.last_stream_version <= EXCLUDED.last_stream_version",
+    ],
+    ["src/lib.rs", "Some(Value::Object(_)) => return Err(Stall::ObjectBind(name)),", "Some(Value::Object(_)) => None,"],
+    ["src/postgres.rs", "Some(Reset::TruncateOwnedTables)", "Some(Reset::ReplayOnly)"],
+  ])(
+    "refuses the unchanged Settlement payout readiness writer manifest after changing %s: %s",
+    (target, before, after) => {
+      const files = settlementPayoutReadinessWriterFiles();
+      const path = posix.join(settlementPayoutReadinessWriterDir, target);
+      expect(files[path]).toContain(before);
+      files[path] = files[path].replace(before, after);
+      const bad = scanNativeFixture(files);
+      expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+      for (const path of ["Cargo.toml", "src/postgres.rs", "examples/payout_readiness_runner_parity.rs"])
+        expectUnrecognizedRust(bad, settlementPayoutReadinessWriterDir + "/" + path);
+    },
+  );
+
   const itemPageDir = "bounded-contexts/discovery/features/item-detail/read-model/item-page-backend";
   const itemPageManifest = `${itemPageDir}/Cargo.toml`;
   const itemPageSource = `${itemPageDir}/src/postgres.rs`;
