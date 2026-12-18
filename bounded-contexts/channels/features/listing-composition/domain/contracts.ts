@@ -34,6 +34,8 @@ export type ChannelPublicationSettings = Readonly<{
   lowStockWithholdUnits: number | null;
 }>;
 
+export type ChannelShippedMessageSettings = Readonly<{ enabled: boolean; template: string }>;
+
 export type ChannelCompositionProfileDerivation = Readonly<{
   sourceKind: string;
   sourceRef: string;
@@ -359,6 +361,7 @@ export type ChannelPublicationBlockedListingPage = Readonly<{
 export type ChannelPublicationConnectionDetail = Readonly<{
   connection: ChannelPublicationConnectionSummary;
   settings: ChannelPublicationSettings | null;
+  shippedMessage: ChannelShippedMessageSettings & { isDefault: boolean };
   mappingReview: ChannelMappingReviewPage;
   blockedListings: ChannelPublicationBlockedListingPage;
   configurationStreamVersion: number;

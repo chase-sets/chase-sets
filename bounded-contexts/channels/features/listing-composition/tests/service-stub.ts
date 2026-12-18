@@ -6,6 +6,7 @@ export function createUnavailableListingCompositionServices(): ChannelListingCom
   };
   return {
     replaceChannelConnectionPublicationSettings: unavailable,
+    replaceChannelConnectionShippedMessageSettings: unavailable,
     recordChannelMappingCandidates: unavailable,
     decideChannelMappingReview: unavailable,
     recordChannelListingDesiredState: unavailable,
