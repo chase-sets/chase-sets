@@ -30,6 +30,8 @@ impl SubscriptionEvent for Fact {
 }
 
 pub mod js;
+#[cfg(feature = "measures")]
+pub mod measures;
 #[cfg(feature = "native-postgres")]
 mod pass;
 #[cfg(feature = "native-postgres")]
