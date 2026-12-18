@@ -103,7 +103,8 @@ const CURSOR_SQL = `DECLARE feed_row_fact_census NO SCROLL CURSOR FOR
 SELECT global_position::text AS global_position, event_type, stream_id, payload::text AS payload
 FROM event_store_events
 WHERE event_type IN (${TYPE_LIST})
-ORDER BY global_position`;
+-- The table's bigint column: the bare name sorts the text output column.
+ORDER BY event_store_events.global_position`;
 const HEAD_SQL = "SELECT COALESCE(max(global_position), 0)::text AS head FROM event_store_events";
 // The incumbent's page read also refuses a metadata value that is not an
 // object (a JSON null reads as {}); the native runner never reads metadata.

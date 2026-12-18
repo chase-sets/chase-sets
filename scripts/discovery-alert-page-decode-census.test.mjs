@@ -128,7 +128,7 @@ describe("discovery product-alert page decode census", () => {
     expect(sql[1]).toBe("SET LOCAL statement_timeout = '300s'");
     const cursor = sql.find((text) => text.startsWith("DECLARE alert_page_census NO SCROLL CURSOR FOR"));
     for (const type of ALERT_PAGE_EVENT_TYPES) expect(cursor).toContain(`'${type}'`);
-    expect(cursor).toMatch(/ORDER BY global_position$/u);
+    expect(cursor).toMatch(/\nORDER BY event_store_events\.global_position$/u);
     const metadata = sql.find((text) => text.includes("jsonb_typeof(metadata) NOT IN ('object', 'null')"));
     for (const type of ALERT_PAGE_EVENT_TYPES) expect(metadata).toContain(`'${type}'`);
     expect(sql.filter((text) => text.startsWith("FETCH"))).toEqual([

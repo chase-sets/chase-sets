@@ -127,7 +127,7 @@ describe("inventory channel allocation decode census", () => {
       expect(text).toContain(`event_type IN ('${SET}')`);
       expect(text).toContain("stream_context_name = 'inventory' AND stream_id LIKE 'inventory.%'");
     }
-    expect(cursor).toMatch(/ORDER BY global_position$/u);
+    expect(cursor).toMatch(/\nORDER BY event_store_events\.global_position$/u);
     expect(sql.indexOf(metadata)).toBeLessThan(sql.indexOf(cursor));
     expect(sql.filter((text) => text.startsWith("FETCH"))).toEqual([
       "FETCH FORWARD 2 FROM channel_allocation_census",
