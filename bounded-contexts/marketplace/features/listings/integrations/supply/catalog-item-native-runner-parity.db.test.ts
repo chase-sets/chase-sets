@@ -28,7 +28,7 @@ import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgr
 import type { JsonObject } from "@chase-sets/primitives/json";
 import { platformControlPlaneSchemaSql } from "@chase-sets/platform-runtime/control-plane";
 import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-sets/platform-runtime/worker-lease";
-import { digestProductMeasures } from "@chase-sets/product-measures";
+import { digestProductMeasures, type ProductMeasureSnapshot } from "@chase-sets/product-measures";
 import { module as marketplace } from "../../../../index";
 
 const name = "marketplace_catalog_runner_parity";
@@ -435,21 +435,26 @@ it.skipIf(!config)(
       const dimension = (id: string) => "catalog.dimension-" + id;
       const category = (id: string) => "catalog.category-" + id;
       const measures = (id: string) => "catalog.product-measures-" + id;
-      const measure = (catalogItemId: string, productId: string, extra: JsonObject = {}) => ({
-        catalogItemId,
-        productId,
-        measureVersion: "v1",
-        unitLengthInches: 3.5,
-        unitWidthInches: 2.5,
-        unitHeightInches: 0.012,
-        unitWeightOunces: 0.0625,
-        selectedOptions: [{ dimensionId: "condition", optionId: "near-mint" }],
-        physicalFlags: ["rigid"],
-        stackBehavior: "stackable-thickness",
-        source: "profile",
-        confidence: "measured",
-        ...extra,
-      });
+      const measure = (
+        catalogItemId: string,
+        productId: string,
+        extra: Omit<Partial<ProductMeasureSnapshot>, "physicalFlags"> & { physicalFlags?: readonly string[] } = {},
+      ) =>
+        ({
+          catalogItemId,
+          productId,
+          measureVersion: "v1",
+          unitLengthInches: 3.5,
+          unitWidthInches: 2.5,
+          unitHeightInches: 0.012,
+          unitWeightOunces: 0.0625,
+          selectedOptions: [{ dimensionId: "condition", optionId: "near-mint" }],
+          physicalFlags: ["rigid"],
+          stackBehavior: "stackable-thickness",
+          source: "profile",
+          confidence: "measured",
+          ...extra,
+        }) as ProductMeasureSnapshot;
       // Another subscription's staged part, which no reset here touches.
       for (const db of [native, inc])
         await db.query(
