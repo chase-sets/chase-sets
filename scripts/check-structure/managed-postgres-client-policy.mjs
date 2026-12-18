@@ -580,6 +580,19 @@ const restockDecisionWriter = {
     "src/tests.rs": "ac3b67eae2f32644d305f42ce03664fa92405ee1e7f52fceb6b7d694416a56ca",
   },
 };
+// The item runner holds Inventory's item upsert, adjustments, claims and linked reset and reads the
+// shared Fact; its creation retries the storage location foreign key through the shared handler.
+const itemWriter = {
+  dir: "bounded-contexts/inventory/features/inventory-items/read-model/item-runner",
+  manifest: "3f941f7a785d1a3fbc7f43fcb692dad546ebf7ff3571a4d98e7beafddeaace1f",
+  statements: {},
+  consumers: {
+    "examples/item_runner_parity.rs": "a7c1972af1c062eb273c49ddf8585f6c20ba51ad58f28dd6c3921f55f866f0d1",
+    "src/lib.rs": "d4454db18be817d6b37175d711d3cdd8c89c9ad7e646a59799946516b25ac531",
+    "src/postgres.rs": "0ff6d0dde546ceb1673b0b60a04f018b9b1d8cce9b7a8e1c0762efe61879faa0",
+    "src/tests.rs": "1bda424630ee3cfe2416df522471861967c1eb68ab0e6067054ceac0d8cde6a2",
+  },
+};
 // Binds the Discovery market group's six subscriptions to the shared group
 // runner; its listings refresh feed rows through the bound feed row writer.
 const marketWriter = {
@@ -612,9 +625,9 @@ const marketWriter = {
   },
 };
 const rustDriver =
-  /\b(?:tokio_postgres(?:_rustls)?|chase_sets_managed_postgres|chase_sets_projection_runner|chase_sets_discovery_category_runner|chase_sets_discovery_search_runner|chase_sets_discovery_saved_list_picker_runner|chase_sets_discovery_feed_row_runner|chase_sets_platform_policy_projection_runner|chase_sets_discovery_offer_standing_runner|chase_sets_discovery_product_alert_page_runner|chase_sets_discovery_product_alert_notification_runner|chase_sets_discovery_item_detail_runner|chase_sets_discovery_listing_photo_runner|chase_sets_inventory_channel_allocation_runner|chase_sets_inventory_reservation_runner|chase_sets_inventory_hold_collision_runner|chase_sets_inventory_restock_decision_runner|chase_sets_inventory_hold_runner|chase_sets_inventory_storage_location_runner|chase_sets_support_affected_line_amount_runner|chase_sets_discovery_market_projection_runner|sqlx|diesel|NoTls|postgres_(?:native_tls|openssl))\b|\bpostgres\s*::\s*(?:Client|Config|NoTls|connect)\b|\bNative(?:Suggestion|ItemPage|Similar)Reader\s*::\s*open\b/u;
+  /\b(?:tokio_postgres(?:_rustls)?|chase_sets_managed_postgres|chase_sets_projection_runner|chase_sets_discovery_category_runner|chase_sets_discovery_search_runner|chase_sets_discovery_saved_list_picker_runner|chase_sets_discovery_feed_row_runner|chase_sets_platform_policy_projection_runner|chase_sets_discovery_offer_standing_runner|chase_sets_discovery_product_alert_page_runner|chase_sets_discovery_product_alert_notification_runner|chase_sets_discovery_item_detail_runner|chase_sets_discovery_listing_photo_runner|chase_sets_inventory_channel_allocation_runner|chase_sets_inventory_reservation_runner|chase_sets_inventory_hold_collision_runner|chase_sets_inventory_item_runner|chase_sets_inventory_restock_decision_runner|chase_sets_inventory_hold_runner|chase_sets_inventory_storage_location_runner|chase_sets_support_affected_line_amount_runner|chase_sets_discovery_market_projection_runner|sqlx|diesel|NoTls|postgres_(?:native_tls|openssl))\b|\bpostgres\s*::\s*(?:Client|Config|NoTls|connect)\b|\bNative(?:Suggestion|ItemPage|Similar)Reader\s*::\s*open\b/u;
 const cargoDriver =
-  /(?<![\w-])(?:tokio-postgres|chase-sets-managed-postgres|chase-sets-projection-runner|chase-sets-discovery-category-runner|chase-sets-discovery-search-runner|chase-sets-discovery-saved-list-picker-runner|chase-sets-discovery-feed-row-runner|chase-sets-platform-policy-projection-runner|chase-sets-discovery-offer-standing-runner|chase-sets-discovery-product-alert-page-runner|chase-sets-discovery-product-alert-notification-runner|chase-sets-discovery-item-detail-runner|chase-sets-discovery-listing-photo-runner|chase-sets-inventory-channel-allocation-runner|chase-sets-inventory-reservation-runner|chase-sets-inventory-hold-collision-runner|chase-sets-inventory-restock-decision-runner|chase-sets-inventory-hold-runner|chase-sets-inventory-storage-location-runner|chase-sets-support-affected-line-amount-runner|chase-sets-discovery-market-projection-runner|chase-sets-discovery-suggestions|postgres|sqlx|diesel)(?![\w-])/u;
+  /(?<![\w-])(?:tokio-postgres|chase-sets-managed-postgres|chase-sets-projection-runner|chase-sets-discovery-category-runner|chase-sets-discovery-search-runner|chase-sets-discovery-saved-list-picker-runner|chase-sets-discovery-feed-row-runner|chase-sets-platform-policy-projection-runner|chase-sets-discovery-offer-standing-runner|chase-sets-discovery-product-alert-page-runner|chase-sets-discovery-product-alert-notification-runner|chase-sets-discovery-item-detail-runner|chase-sets-discovery-listing-photo-runner|chase-sets-inventory-channel-allocation-runner|chase-sets-inventory-reservation-runner|chase-sets-inventory-hold-collision-runner|chase-sets-inventory-item-runner|chase-sets-inventory-restock-decision-runner|chase-sets-inventory-hold-runner|chase-sets-inventory-storage-location-runner|chase-sets-support-affected-line-amount-runner|chase-sets-discovery-market-projection-runner|chase-sets-discovery-suggestions|postgres|sqlx|diesel)(?![\w-])/u;
 
 function rustDigest(file) {
   return file?.readable && createHash("sha256").update(file.text.replaceAll("\r\n", "\n")).digest("hex");
@@ -670,6 +683,8 @@ function markRustBindings(files) {
       boundWriter(holdCollisionWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir])
     )
       writers.push(holdCollisionWriter);
+    if (boundWriter(itemWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir]))
+      writers.push(itemWriter);
     if (
       boundWriter(restockDecisionWriter, [
         /^chase-sets-projection-runner = \{ path = "([^"]+)"/mu,

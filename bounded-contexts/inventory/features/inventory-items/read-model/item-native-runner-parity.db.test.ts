@@ -650,8 +650,43 @@ it.skipIf(!config)(
         expect(await quarantineDetail(native)).toEqual(await quarantineDetail(inc));
         console.info("e: reset and replay with blocked streams stalls the rebuild on both");
       });
-      console.info("receipts " + JSON.stringify(receipts));
-      expect(receipts).toEqual([]);
+      expect(receipts).toEqual([
+        "empty=applied 0 0",
+        "a=applied 11 9",
+        "b-incumbent=1",
+        "b-native=applied 13 1",
+        "m-native=page refused",
+        "m-incumbent=Inventory item 'i_wait' is missing storage location 'loc_late'; rebuild inventory-storage-location-projection first.",
+        "m-resume=applied 15 2",
+        "f-steps=reset,completed",
+        "f-incumbent=completed",
+        'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+        "f-current=current",
+        "f-after=applied 15 0",
+        "g-steps=reset,completed",
+        "g-after=applied 15 0",
+        "h-child-rebuild=recovery stalled",
+        "h-child-incumbent=Cannot reset Inventory items while holds or restock decisions exist; reset dependent holds and restock decisions first, then rebuild items and their dependents in order.",
+        "h-child-after=current",
+        "h-child-sync=completed",
+        "h-rebuild=recovery stalled",
+        "h-incumbent=Cannot reset Inventory items: missing storage location 'loc_ghost'; rebuild inventory-storage-location-projection first.",
+        "h-after=current",
+        "h-sync=completed",
+        "d=applied 22 7",
+        'd-blocked=[["inventory.item-i_cost",0],["inventory.item-i_cur",0],["inventory.item-i_neg",0],["inventory.item-i_noproduct",0],["inventory.item-i_shape",1]]',
+        "d-retry=still blocked",
+        "d-retry-none=already resolved",
+        expect.stringMatching(/^d-retry-incumbent=\{.*"state":"still-blocked","inspectedEvents":1,"appliedEvents":0,/u),
+        "c-native=page refused",
+        "c-incumbent=1",
+        "c-resume=applied 23 0",
+        "c2-native=page refused",
+        "c2-incumbent=1",
+        "c2-resume=applied 24 0",
+        "e-steps=reset,recovery database error",
+        "e-incumbent=Projection group 'inventory.inventory-item-projection' cannot complete rebuild with blocked streams.",
+      ]);
     } finally {
       await closeMultiContextTestPools(pools);
     }
