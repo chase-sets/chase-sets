@@ -1499,6 +1499,59 @@ describe("managed Postgres Rust client recognition", () => {
       expectUnrecognizedRust(bad, holdWriterDir + "/" + path);
   });
 
+  const restockDecisionWriterDir =
+    "bounded-contexts/inventory/features/restock-decisions/read-model/restock-decision-runner";
+  function restockDecisionWriterFiles() {
+    const files = writerFiles();
+    for (const target of [
+      "Cargo.toml",
+      "examples/restock_decision_runner_parity.rs",
+      "src/lib.rs",
+      "src/postgres.rs",
+      "src/tests.rs",
+    ]) {
+      const path = posix.join(restockDecisionWriterDir, target);
+      files[path] = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
+    }
+    return files;
+  }
+  it("binds the complete restock decision writer but not a sibling consumer of its session", () => {
+    const files = restockDecisionWriterFiles();
+    const report = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(report)).toEqual([]);
+    expect(member(report, restockDecisionWriterDir + "/Cargo.toml")?.class).toBe("rust-bound-writer-manifest");
+    for (const path of ["src/postgres.rs", "examples/restock_decision_runner_parity.rs"])
+      expect(member(report, restockDecisionWriterDir + "/" + path)?.class).toBe("rust-validated-seam-writer");
+    const sibling = restockDecisionWriterDir + "/examples/unbound.rs";
+    const bad = scanNativeFixture({
+      ...files,
+      [sibling]: "use chase_sets_inventory_restock_decision_runner::postgres::run_once;",
+    });
+    expectUnrecognizedRust(bad, sibling);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+  });
+  it.each([
+    ["src/lib.rs", "AND inventory_restock_decisions.status = 'pending'", "AND true"],
+    ["src/lib.rs", 'STREAM_PREFIXES: &[&str] = &["inventory."]', 'STREAM_PREFIXES: &[&str] = &["inventory"]'],
+    [
+      "src/lib.rs",
+      '("23503", "inventory_restock_decisions_item_id_fkey")',
+      '("23514", "inventory_restock_decisions_item_id_fkey")',
+    ],
+    ["src/postgres.rs", "return Err(Error::State);", "return Ok(());"],
+    ["src/postgres.rs", "Some(Reset::TruncateOwnedTables)", "Some(Reset::GenerationCutover)"],
+    [runnerRelative + "/src/recovery.rs", "WHERE contype = 'f'", "WHERE contype = 'c'"],
+  ])("refuses the unchanged restock decision writer manifest after changing %s: %s", (target, before, after) => {
+    const files = restockDecisionWriterFiles();
+    const path = posix.join(restockDecisionWriterDir, target);
+    expect(files[path]).toContain(before);
+    files[path] = files[path].replace(before, after);
+    const bad = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+    for (const path of ["Cargo.toml", "src/postgres.rs", "examples/restock_decision_runner_parity.rs"])
+      expectUnrecognizedRust(bad, restockDecisionWriterDir + "/" + path);
+  });
+
   const holdCollisionWriterDir = "bounded-contexts/inventory/features/hold-collisions/read-model/hold-collision-runner";
   function holdCollisionWriterFiles() {
     const files = writerFiles();
