@@ -2404,8 +2404,12 @@ jobs:
           preflight_diagnostic="${GITHUB_WORKSPACE}/artifacts/release-health/staging-postgres-writability.txt"
           mkdir -p "$(dirname "$preflight_diagnostic")"
           trap 'rm -f -- "$ca_path"' EXIT
-          test -s "$ca_path"
+          if [ ! -s "$ca_path" ]; then
+            echo "Staging PostgreSQL CA reconciliation did not produce a non-empty certificate." >&2
+            exit 1
+          fi
           if ! node ./scripts/postgres-writable-preflight.mjs 2>&1 | tee "$preflight_diagnostic"; then
+            echo "Staging PostgreSQL writability preflight failed; see staging-postgres-writability.txt." >&2
             exit 1
           fi
           # The selected release's chart decides: only a chart whose staging scaler reads the KEDA-mounted CA
