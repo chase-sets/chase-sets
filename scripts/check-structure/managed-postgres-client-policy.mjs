@@ -374,6 +374,19 @@ const holdCollisionWriter = {
     "src/tests.rs": "6eb5ffb8276bd75ba27ce5cf8bff8910eeb2d802acfdb1fff8881088c6039b6f",
   },
 };
+// The Checkout inventory supply runner holds Checkout's supply upserts, the
+// seller option counter recompute and the replay-only reset, and reads the shared Fact.
+const checkoutSupplyWriter = {
+  dir: "bounded-contexts/checkout/features/cart/integrations/inventory/inventory-supply-runner",
+  manifest: "b91869407d3e352d94d445ea055b1aaa195dbd830c6bcde7066bc85b9268eaaf",
+  statements: {},
+  consumers: {
+    "examples/inventory_supply_runner_parity.rs": "25ca17b40bd0af33ad2e4e0ee275d434ddb352361563eb1560147ad2e3fe4f8f",
+    "src/lib.rs": "db9471337cd2455b06de3b17eb7d4e2509ade840011c6717f620e21247ce6cb7",
+    "src/postgres.rs": "8f2b4bbee9eeff774afc5066b320fd6b69887a4b419f21966ac5063f023df7e1",
+    "src/tests.rs": "14229c397adfbf625aa62dfbd23ce3b7f224e98901b31d085b633f73cecf88da",
+  },
+};
 const pickerWriter = {
   dir: "bounded-contexts/discovery/features/saved-list-addition/read-model/saved-list-picker-runner",
   manifest: "f044819cb07f1b937971e12936aa664b3277265ba72d2244a3453b97cbe346bd",
@@ -708,6 +721,10 @@ function markRustBindings(files) {
       boundWriter(holdCollisionWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir])
     )
       writers.push(holdCollisionWriter);
+    if (
+      boundWriter(checkoutSupplyWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir])
+    )
+      writers.push(checkoutSupplyWriter);
     if (boundWriter(itemWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir]))
       writers.push(itemWriter);
     if (
