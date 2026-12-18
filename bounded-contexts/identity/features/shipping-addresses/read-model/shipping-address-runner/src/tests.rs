@@ -6,7 +6,7 @@ const AT: &str = "2026-12-01T00:00:00.000Z";
 fn fact(kind: &str, payload: Value) -> Fact {
     Fact {
         id: "evt_1".into(),
-        stream: "identity.shipping-address-addr_1".into(),
+        stream: "identity.shipping-address-book-acc_1".into(),
         version: 4,
         position: 9,
         kind: kind.into(),
@@ -147,13 +147,19 @@ fn the_statements_are_the_incumbent_text() {
         ),
         ("[accountId, exceptShippingAddressId],", 1),
         ("JSON.stringify(data.address.verification ?? null),", 2),
-        ("          data.isDefault,\n          data.addedAt,\n          data.addedAt,\n", 1),
+        (
+            "          data.isDefault,\n          data.addedAt,\n          data.addedAt,\n",
+            1,
+        ),
         (
             "          data.isDefault,\n          data.updatedAt,\n          data.accountId,\n",
             1,
         ),
         ("[data.accountId, data.shippingAddressId, data.setAt],", 1),
-        ("[data.shippingAddressId, data.archivedAt, data.accountId],", 1),
+        (
+            "[data.shippingAddressId, data.archivedAt, data.accountId],",
+            1,
+        ),
         (
             "[data.accountId, data.promotedDefaultShippingAddressId, data.archivedAt],",
             1,
@@ -261,7 +267,6 @@ fn the_default_test_is_javascript_truthiness() {
         (json!(true), true),
         (json!(1), true),
         (json!("no"), true),
-        (json!({}), true),
         (json!(false), false),
         (json!(0), false),
         (json!(-0.0), false),
@@ -274,6 +279,8 @@ fn the_default_test_is_javascript_truthiness() {
         );
         assert_eq!(writes[0].sql == CLEAR_DEFAULT_SQL, clears, "{value}");
     }
+    // An array or object is truthy, but its bind stalls the fact first.
+    assert!(truthy(Some(&json!({}))) && truthy(Some(&json!([]))));
     assert_eq!(
         planned(UPDATED, json!({"address": {}, "isDefault": 1}))[1].values[13],
         s("1")
@@ -340,7 +347,11 @@ fn a_missing_address_poisons_added_and_updated() {
             json!({"isDefault": true, "accountId": ["a"]}),
             json!({"address": null, "label": {"a": 1}}),
         ] {
-            assert_eq!(plan(&fact(kind, data)), Err(Stop::Poison("address")), "{kind}");
+            assert_eq!(
+                plan(&fact(kind, data)),
+                Err(Stop::Poison("address")),
+                "{kind}"
+            );
         }
         let writes = planned(kind, json!({"address": "x"}));
         let values = &writes[0].values;

@@ -265,7 +265,11 @@ pub fn plan_data(kind: &str, data: &Map<String, Value>) -> Result<Vec<Statement>
                 values
             };
             writes.push(Statement {
-                sql: if kind == ADDED { ADDED_SQL } else { UPDATED_SQL },
+                sql: if kind == ADDED {
+                    ADDED_SQL
+                } else {
+                    UPDATED_SQL
+                },
                 values,
             });
         }
