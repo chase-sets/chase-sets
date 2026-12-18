@@ -5,7 +5,6 @@
 //! `buildCatalogMirrorProjectionHandlers` with Checkout's options, planned by
 //! the shared `chase-sets-catalog-mirror` crate. See the README for what it
 //! does not cover.
-pub use chase_sets_catalog_mirror::{Op, Refusal, Spec, statements};
 use chase_sets_catalog_mirror::{
     BLUEPRINT_ASSIGNED_EVENT, BLUEPRINT_CREATED_EVENT, BLUEPRINT_PUBLISHED_EVENT,
     BLUEPRINT_REVISED_EVENT, DIMENSION_CREATED_EVENT, DIMENSION_REVISED_EVENT,
@@ -13,6 +12,7 @@ use chase_sets_catalog_mirror::{
     ITEM_RETIRED_EVENT, METADATA_REVISED_EVENT, OPTION_ADDED_EVENT, OPTION_REVISED_EVENT,
     RESOLUTION_RULES_SET_EVENT,
 };
+pub use chase_sets_catalog_mirror::{Op, Refusal, Spec, statements};
 use chase_sets_projection_runner::{Cascades, Fact, Replay};
 use serde_json::Value;
 use std::num::{NonZeroU32, NonZeroUsize};

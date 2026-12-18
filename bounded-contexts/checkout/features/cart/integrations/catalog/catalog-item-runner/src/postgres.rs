@@ -1,7 +1,7 @@
 use crate::{MIRROR, Op, REPLAY, plan};
+use bytes::BytesMut;
 use chase_sets_catalog_mirror::schema::{self, Choice};
 use chase_sets_catalog_mirror::sql::Statements;
-use bytes::BytesMut;
 pub use chase_sets_projection_runner::postgres::{
     Applied, BlockedStreamRetried, BlockedStreamRetryState, Endpoint, Endpoints, Error, Receipt,
     Recovered, Recovery, Request, Retried, STREAM_ID_LIMIT, StillBlocked,

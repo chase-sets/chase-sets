@@ -26,7 +26,10 @@ fn s(v: &str) -> Option<String> {
 fn the_replay_names_the_incumbent_group() {
     assert!(REPLAY.valid());
     assert_eq!(REPLAY.checkpoint, format!("{PROJECTION}:catalog:v1"));
-    assert_eq!(REPLAY.lease, format!("projection-group:checkout.{PROJECTION}"));
+    assert_eq!(
+        REPLAY.lease,
+        format!("projection-group:checkout.{PROJECTION}")
+    );
 }
 
 /// The replay is the incumbent subscription as Checkout's worker graph
@@ -169,8 +172,18 @@ fn the_options_and_statements_are_the_incumbent_ones() {
 /// The shared crate's JavaScript helpers are the shared runner's.
 #[test]
 fn the_mirror_helpers_agree_with_the_runner() {
-    for text in ["", " a ", "\u{feff}\u{a0}b\u{85}", "\u{3000}c\u{2029}", "\u{180e}d"] {
-        assert_eq!(chase_sets_catalog_mirror::js::trim(text), js::trim(text), "{text:?}");
+    for text in [
+        "",
+        " a ",
+        "\u{feff}\u{a0}b\u{85}",
+        "\u{3000}c\u{2029}",
+        "\u{180e}d",
+    ] {
+        assert_eq!(
+            chase_sets_catalog_mirror::js::trim(text),
+            js::trim(text),
+            "{text:?}"
+        );
     }
     for value in [
         json!(null),
