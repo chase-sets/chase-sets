@@ -1,0 +1,160 @@
+import { describe, expect, it } from "vitest";
+import {
+  attachChannelPackageLabel,
+  createChannelPackage,
+  dispatchChannelPackage,
+  packAllChannelPackage,
+  packChannelPackage,
+  packChannelPackageLines,
+  packPackagesInLabelOrder,
+  packagePackingSlip,
+  recordPackageWriteBack,
+} from "./package-shipping";
+
+const member = (recordId: string, externalOrderReference: string, overrides = {}) => ({
+  recordId,
+  externalOrderReference,
+  connectionId: "con_1",
+  providerKey: "tcgplayer",
+  trackingEligible: true,
+  lines: [{ lineId: `${recordId}:line`, quantity: 1, packedQuantity: 1 }],
+  ...overrides,
+});
+
+describe("channel package shipping", () => {
+  it("packs a combined package in one command and keeps each order reference on its slip", () => {
+    const pkg = createChannelPackage({
+      packageId: "pkg_1",
+      sellerAccountId: "seller_1",
+      tenantId: "tenant_1",
+      members: [member("cfr_a", "TCG-100"), member("cfr_b", "TCG-101")],
+    });
+    const packed = packChannelPackage(pkg, "2026-12-17T12:00:00.000Z");
+    expect(packed.packing).toBe("packed");
+    expect(packagePackingSlip(packed, 1)).toMatchObject({
+      orderReferences: ["TCG-100", "TCG-101"],
+      lines: [{ orderReference: "TCG-100" }, { orderReference: "TCG-101" }],
+    });
+  });
+
+  it("attaches one package label without touching the members", () => {
+    const pkg = createChannelPackage({
+      packageId: "pkg_1",
+      sellerAccountId: "seller_1",
+      tenantId: "tenant_1",
+      members: [member("cfr_a", "TCG-100")],
+    });
+    const labeled = attachChannelPackageLabel(pkg, {
+      mode: "production",
+      labelReference: "lbl_1",
+      labelDocumentUrl: "https://labels.invalid/lbl_1",
+      trackingIdentifier: "940011",
+      labelOrder: 1,
+    });
+    expect(labeled).toMatchObject({
+      label: expect.objectContaining({ labelReference: "lbl_1" }),
+      members: pkg.members,
+    });
+  });
+
+  it("dispatches one physical label and queues one shared tracking intent per eligible order", () => {
+    const pkg = packChannelPackage(
+      createChannelPackage({
+        packageId: "pkg_1",
+        sellerAccountId: "seller_1",
+        tenantId: "tenant_1",
+        members: [member("cfr_a", "TCG-100"), member("cfr_b", "TCG-101", { trackingEligible: false })],
+      }),
+      "2026-12-17T12:00:00.000Z",
+    );
+    const labeled = attachChannelPackageLabel(pkg, {
+      mode: "production",
+      labelReference: "lbl_1",
+      labelDocumentUrl: null,
+      trackingIdentifier: "940011",
+      labelOrder: 1,
+    });
+    const first = dispatchChannelPackage(labeled, "2026-12-17T12:02:00.000Z", "attempt_1");
+    expect(first.intents).toHaveLength(1);
+    expect(first.intents[0]).toMatchObject({ recordId: "cfr_a", trackingIdentifier: "940011" });
+    expect(first.package.members[0]!.writeBackHistory).toHaveLength(1);
+    expect(dispatchChannelPackage(first.package, "2026-12-17T12:03:00.000Z", "attempt_2").intents).toEqual([]);
+    const applied = recordPackageWriteBack(first.package, {
+      recordId: "cfr_a",
+      labelReference: "lbl_1",
+      attemptKey: "attempt_1:cfr_a",
+      state: "applied",
+      at: "2026-12-17T12:04:00.000Z",
+    });
+    expect(applied.members[0]!.writeBackHistory![0]).toMatchObject({ state: "applied" });
+  });
+
+  it("supports one-tap packing while refusing a known short line", () => {
+    const pkg = createChannelPackage({
+      packageId: "pkg_1",
+      sellerAccountId: "seller_1",
+      tenantId: "tenant_1",
+      members: [member("cfr_a", "TCG-100", { lines: [{ lineId: "line", quantity: 2, packedQuantity: 0 }] })],
+    });
+    expect(packAllChannelPackage(pkg, "2026-12-17T12:00:00.000Z").members[0]!.lines![0]!.packedQuantity).toBe(2);
+    expect(() =>
+      packAllChannelPackage(
+        { ...pkg, members: [{ ...pkg.members[0]!, lines: [{ lineId: "line", quantity: 2, packedQuantity: 1 }] }] },
+        "2026-12-17T12:00:00.000Z",
+      ),
+    ).toThrow("line is short");
+  });
+
+  it("keeps partial per-line packing possible without making the package shippable", () => {
+    const pkg = createChannelPackage({
+      packageId: "pkg_partial",
+      sellerAccountId: "seller_1",
+      tenantId: "tenant_1",
+      members: [member("cfr_a", "TCG-100", { lines: [{ lineId: "line", quantity: 2, packedQuantity: 0 }] })],
+    });
+    const partial = packChannelPackageLines(pkg, { line: 1 }, "2026-12-17T12:00:00.000Z");
+    expect(partial.packing).toBe("packing");
+    expect(partial.members[0]?.lines?.[0]?.packedQuantity).toBe(1);
+    expect(() => packChannelPackage(partial, "2026-12-17T12:00:01.000Z")).toThrowError(
+      expect.objectContaining({ code: "lines-not-packed" }),
+    );
+  });
+
+  it("never dispatches a test label", () => {
+    const pkg = packChannelPackage(
+      createChannelPackage({
+        packageId: "pkg_1",
+        sellerAccountId: "seller_1",
+        tenantId: "tenant_1",
+        members: [member("cfr_a", "TCG-100")],
+      }),
+      "2026-12-17T12:00:00.000Z",
+    );
+    const labeled = attachChannelPackageLabel(pkg, {
+      mode: "test",
+      labelReference: "test_lbl_1",
+      labelDocumentUrl: null,
+      trackingIdentifier: "940011",
+      labelOrder: 1,
+    });
+    expect(() => dispatchChannelPackage(labeled, "2026-12-17T12:02:00.000Z", "attempt_1")).toThrow(
+      "Test labels never mark an order shipped",
+    );
+  });
+
+  it("presents packages in label order with stable ties", () => {
+    const make = (id: string, order: number) =>
+      createChannelPackage({
+        packageId: id,
+        sellerAccountId: "seller_1",
+        tenantId: "tenant_1",
+        labelOrder: order,
+        members: [member(`cfr_${id}`, id)],
+      });
+    expect(packPackagesInLabelOrder([make("b", 2), make("a", 1), make("c", 2)]).map((pkg) => pkg.packageId)).toEqual([
+      "a",
+      "b",
+      "c",
+    ]);
+  });
+});
