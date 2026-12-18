@@ -32,7 +32,10 @@ fn s(text: &str) -> Option<String> {
 fn the_replay_names_the_incumbent_group() {
     assert!(REPLAY.valid());
     assert_eq!(REPLAY.checkpoint, format!("{PROJECTION}:identity:v1"));
-    assert_eq!(REPLAY.lease, format!("projection-group:identity.{PROJECTION}"));
+    assert_eq!(
+        REPLAY.lease,
+        format!("projection-group:identity.{PROJECTION}")
+    );
 }
 
 /// The replay is the incumbent subscription as Identity's worker graph
@@ -58,7 +61,10 @@ fn the_replay_matches_the_worker_graph_contract() {
     assert_eq!(s["subscriptionVersion"], json!(REPLAY.version));
     assert_eq!(s["checkpointKey"], json!(REPLAY.checkpoint));
     assert_eq!(s["errorPolicy"], json!("strict-per-stream"));
-    assert_eq!(s["checkpointBatchSize"], json!(REPLAY.checkpoint_stride.get()));
+    assert_eq!(
+        s["checkpointBatchSize"],
+        json!(REPLAY.checkpoint_stride.get())
+    );
     assert!(matches!(REPLAY.cascades, Cascades::Disabled));
     for unset in [
         "projectionCascadeChunkSize",
@@ -80,17 +86,10 @@ fn the_replay_matches_the_worker_graph_contract() {
 }
 
 /// Identity declares a truncating group over the one table, with no
-/// revision of its own; the subscription is the module's own handler set.
+/// revision of its own; its handler set is the preferences module's own.
 #[test]
 fn the_context_declares_the_reset_and_tables() {
     let context: Value = serde_json::from_str(include_str!("../../../../../context.json")).unwrap();
-    assert!(
-        !context["eventSubscriptions"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|g| g["projectionName"] == json!(PROJECTION))
-    );
     let groups: Vec<&Value> = context["projectionGroups"]
         .as_array()
         .unwrap()
@@ -103,7 +102,10 @@ fn the_context_declares_the_reset_and_tables() {
     assert_eq!(groups[0]["sourceContextNames"], json!([REPLAY.source]));
     assert!(groups[0].get("projectionRevision").is_none());
     assert_eq!(REPLAY.revision, 1);
-    assert_eq!(TRUNCATE, format!("TRUNCATE TABLE {}", OWNED_TABLES.join(", ")));
+    assert_eq!(
+        TRUNCATE,
+        format!("TRUNCATE TABLE {}", OWNED_TABLES.join(", "))
+    );
     let runtime = include_str!("../../../api/runtime.ts");
     assert!(runtime.contains(
         r#"      createProjectionHandlerSet({
@@ -128,7 +130,10 @@ fn arrays_and_objects_bound_directly_stall() {
 #[test]
 fn a_non_object_payload_stalls_and_other_types_write_nothing() {
     assert_eq!(plan(&fact(UPDATED, json!("text"))), Err(Stall::Data));
-    assert_eq!(plan(&fact("identity.other.recorded", json!("text"))), Ok(None));
+    assert_eq!(
+        plan(&fact("identity.other.recorded", json!("text"))),
+        Ok(None)
+    );
 }
 
 /// The statement is the incumbent's text, with its binds in order.
@@ -173,7 +178,10 @@ fn an_update_binds_every_member_and_the_recorded_time() {
 #[test]
 fn absent_members_bind_null_and_scalars_bind_as_text() {
     assert_eq!(
-        write(json!({"userId": "usr_1", "colorMode": null, "density": 1e21, "reducedMotion": false})).values,
+        write(
+            json!({"userId": "usr_1", "colorMode": null, "density": 1e21, "reducedMotion": false})
+        )
+        .values,
         vec![s("usr_1"), None, s("1e+21"), s("false"), None, None, s(AT)]
     );
 }

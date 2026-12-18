@@ -50,10 +50,7 @@ struct TextBind<'a>(Option<&'a str>);
 
 impl ToSql for TextBind<'_> {
     fn accepts(ty: &Type) -> bool {
-        matches!(
-            *ty,
-            Type::TEXT | Type::TIMESTAMPTZ
-        )
+        matches!(*ty, Type::TEXT | Type::TIMESTAMPTZ)
     }
     fn encode_format(&self, _: &Type) -> Format {
         Format::Text
@@ -120,9 +117,19 @@ mod tests {
         assert!(matches!(bind.encode_format(&Type::TEXT), Format::Text));
         assert!(matches!(bind.to_sql(&Type::TEXT, &mut out), Ok(IsNull::No)));
         assert_eq!(&out[..], b"dark");
-        assert!(matches!(TextBind(None).to_sql(&Type::TEXT, &mut out), Ok(IsNull::Yes)));
+        assert!(matches!(
+            TextBind(None).to_sql(&Type::TEXT, &mut out),
+            Ok(IsNull::Yes)
+        ));
         assert!(TextBind::accepts(&Type::TIMESTAMPTZ));
-        for ty in [Type::BOOL, Type::INT4, Type::INT8, Type::JSONB, Type::TEXT_ARRAY, Type::TIMESTAMP] {
+        for ty in [
+            Type::BOOL,
+            Type::INT4,
+            Type::INT8,
+            Type::JSONB,
+            Type::TEXT_ARRAY,
+            Type::TIMESTAMP,
+        ] {
             assert!(!TextBind::accepts(&ty));
         }
     }
