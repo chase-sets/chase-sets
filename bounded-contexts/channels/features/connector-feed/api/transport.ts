@@ -329,8 +329,44 @@ export function createConnectorTransport(
       // Only the server knows the active lease. Do not reserve work beyond the presented token's lifetime.
       const maxLeaseExpiresAtMs = admission.accessExpiresAtMs - 30_000;
       const insufficient = () => maxLeaseExpiresAtMs <= now().getTime() + resolved.leaseMs;
+      const buyerMessages =
+        !insufficient() &&
+        dispatchWindows &&
+        !admission.paused &&
+        value.buyerMessages === "required" &&
+        value.maxOperations !== 0 &&
+        value.capabilities?.length
+          ? await deps.authority.withAuthority(
+              { ...input, operation: "claim" },
+              async (authority, db) => {
+                if (
+                  !authority.pairingId ||
+                  !authority.grant ||
+                  !authority.claimReportAllowed ||
+                  authority.connectionState !== "active" ||
+                  authority.pairingId !== admission.pairingId
+                )
+                  throw new ConnectorPairingError("authorization-refused");
+                const connection = await db.query(
+                  "SELECT 1 FROM channel_connections WHERE connection_id=$1 AND account_id=$2 AND provider_key='tcgplayer' AND status='active'",
+                  [authority.connectionId, authority.accountId],
+                );
+                if (!connection.rows.length) return null;
+                const setting = await db.query<{ enabled: boolean }>(
+                  "SELECT enabled FROM channels_connection_shipped_message_settings WHERE connection_id=$1",
+                  [authority.connectionId],
+                );
+                return setting.rows[0]?.enabled === false ? null : ("permission" as const);
+              },
+              identify,
+            )
+          : null;
       const reservation =
-        !dispatchWindows || admission.paused || value.maxOperations === 0 || insufficient()
+        !dispatchWindows ||
+        admission.paused ||
+        value.maxOperations === 0 ||
+        insufficient() ||
+        buyerMessages === "permission"
           ? null
           : await deps.outboundSync.reserveConnectorClaimedOperations({
               connectionId: input.connectionId,
@@ -455,6 +491,7 @@ export function createConnectorTransport(
           history,
           skuReads,
           marketEvidence,
+          buyerMessages,
           connectionState,
         };
       }
@@ -464,6 +501,7 @@ export function createConnectorTransport(
         ...(history ? { history } : {}),
         ...(skuReads ? { skuReads } : {}),
         ...(marketEvidence ? { marketEvidence } : {}),
+        ...(buyerMessages ? { buyerMessages } : {}),
         connectionState,
       };
     },

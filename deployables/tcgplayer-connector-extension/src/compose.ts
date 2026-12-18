@@ -56,6 +56,7 @@ export function composeConnectorBackground({
     historyAccess: orders.access,
     skuAccess: skuReads.access,
     marketEvidenceAccess: readAccess.access,
+    buyerMessagesAccess: messaging.access,
   });
   const background = createConnectorBackground({
     storage: chromeStorage(),

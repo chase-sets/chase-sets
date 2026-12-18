@@ -40,6 +40,41 @@ describe("extension-popup-less-contract", () => {
     await vi.waitFor(() => expect(storageSet).not.toHaveBeenCalledWith({ orderHistoryDeclined: true }));
   });
 
+  it("requests the five-origin grant synchronously before awaiting access", async () => {
+    const fixture = chromeFixture();
+    const order: string[] = [];
+    const permissions = {
+      contains: vi.fn(async () => false),
+      request: vi.fn(() => {
+        order.push("request");
+        return Promise.resolve(true);
+      }),
+    };
+    vi.stubGlobal("chrome", { ...fixture.chrome, permissions });
+    const orders = optionalHosts(connectorHostRegistry, ["order-history", "sku-resolution", "market-evidence"], 4);
+    const messaging = optionalHosts(connectorHostRegistry, "buyer-messages", 1);
+    const grant = optionalHosts(
+      connectorHostRegistry,
+      ["order-history", "sku-resolution", "market-evidence", "buyer-messages"],
+      5,
+    );
+    const action = chromeAction(orders, messaging, grant);
+    action.onClicked(async () => {});
+    await fixture.chrome.storage.session.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" });
+    await action.setTitle({
+      state: "paired-idle",
+      connectionId: "synthetic",
+      pauseReason: null,
+      pollWindowSeconds: 60,
+      pollWindowClamped: false,
+      needsHistoryAccess: true,
+    });
+    const pending = fixture.click();
+    expect(permissions.request).toHaveBeenCalledTimes(1);
+    expect(order).toEqual(["request"]);
+    await pending;
+  });
+
   it("does not disable an installed connector: TCGplayer read access is optional and requested once, on the paired seller's click", async () => {
     const manifest = buildConnectorManifest({
       platformOrigin: "https://platform.example",
@@ -75,7 +110,13 @@ describe("extension-popup-less-contract", () => {
     await fixture.chrome.storage.session.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" });
     // Orders, card details and market prices share one grant, so the seller answers a single browser prompt.
     const orders = optionalHosts(connectorHostRegistry, ["order-history", "sku-resolution", "market-evidence"], 4);
-    const action = chromeAction(orders);
+    const messaging = optionalHosts(connectorHostRegistry, "buyer-messages", 1);
+    const grant = optionalHosts(
+      connectorHostRegistry,
+      ["order-history", "sku-resolution", "market-evidence", "buyer-messages"],
+      5,
+    );
+    const action = chromeAction(orders, messaging, grant);
     action.onClicked(original);
     const status = {
       state: "paired-idle" as const,
@@ -90,7 +131,9 @@ describe("extension-popup-less-contract", () => {
     await vi.waitFor(() => expect(original).toHaveBeenCalledOnce());
     original.mockClear();
     await action.setTitle({ ...status, needsHistoryAccess: true });
-    expect(title).toBe("Allow Chase Sets to read your TCGplayer orders, card details and market prices");
+    expect(title).toBe(
+      "Allow Chase Sets to read your TCGplayer orders, card details and market prices and message your buyers",
+    );
     const restarted = chromeAction(orders);
     restarted.onClicked(original);
     await fixture.chrome.action.onClicked.listeners[1]!();
@@ -99,7 +142,9 @@ describe("extension-popup-less-contract", () => {
     );
     fixture.chrome.tabs.create.mockClear();
     await chromeAction(orders).setTitle(status);
-    expect(title).toBe("Allow Chase Sets to read your TCGplayer orders, card details and market prices");
+    expect(title).toBe(
+      "Allow Chase Sets to read your TCGplayer orders, card details and market prices and message your buyers",
+    );
     expect(await orders.access()).toBe("required");
     expect(await optionalHosts([], "order-history", 2).access()).toBeUndefined();
     expect(await optionalHosts(connectorHostRegistry, "sku-resolution", 1).access()).toBe("required");
@@ -116,14 +161,19 @@ describe("extension-popup-less-contract", () => {
       ]),
     });
     expect(permissions.request.mock.calls[0]).toEqual([{ origins: expect.any(Array) }]);
-    expect((permissions.request.mock.calls[0] as unknown as [{ origins: string[] }])[0].origins).toHaveLength(4);
+    expect((permissions.request.mock.calls[0] as unknown as [{ origins: string[] }])[0].origins).toHaveLength(5);
+    expect((permissions.request.mock.calls[0] as unknown as [{ origins: string[] }])[0].origins).toContain(
+      "https://messages-api.tcgplayer.com/*",
+    );
     expect(original).not.toHaveBeenCalled();
     permissions.request.mockResolvedValue(false);
     await action.setTitle({ ...status, needsHistoryAccess: true });
     await fixture.click();
     await vi.waitFor(() => expect(fixture.chrome.tabs.create).toHaveBeenCalledOnce());
     await action.setTitle({ ...status, needsHistoryAccess: true });
-    expect(title).toBe("Allow Chase Sets to read your TCGplayer orders, card details and market prices");
+    expect(title).toBe(
+      "Allow Chase Sets to read your TCGplayer orders, card details and market prices and message your buyers",
+    );
     await fixture.click();
     await vi.waitFor(() => expect(fixture.chrome.tabs.create).toHaveBeenCalledTimes(2));
     expect(permissions.request).toHaveBeenCalledTimes(2);

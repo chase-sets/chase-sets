@@ -92,6 +92,7 @@ type Ports = Readonly<{
   historyAccess?(): Promise<"granted" | "required" | undefined>;
   skuAccess?(): Promise<"granted" | "required" | undefined>;
   marketEvidenceAccess?(): Promise<"granted" | "required" | undefined>;
+  buyerMessagesAccess?(): Promise<"granted" | "required" | undefined>;
   indexedDB: IDBFactory;
   keyRange: typeof IDBKeyRange;
   executors: readonly ConnectorExecutor[];
@@ -1482,6 +1483,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
           marketAccess === "granted" && !(await budget.ready(input.connectionId, ["session", "sales", "listings"]))
             ? undefined
             : marketAccess;
+        const buyerMessages = idle ? await ports.buyerMessagesAccess?.() : undefined;
         const claimStarted = mark();
         // Every ordinary work claim (never a provider-window claim) carries the latest observation.
         const response = await request(
@@ -1491,6 +1493,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
             ...(history ? { history } : {}),
             ...(skuReads ? { skuReads } : {}),
             ...(marketEvidence ? { marketEvidence } : {}),
+            ...(buyerMessages ? { buyerMessages } : {}),
             ...(available && capabilities.length ? { capabilities } : {}),
             ...(available && readyToShipCanary ? { readyToShipCanary: true } : {}),
             ...(available < journalLimit ? { maxOperations: available } : {}),
@@ -1513,12 +1516,13 @@ export function createConnectorOperationCoordinator(transport: Ports) {
         const received = mark();
         if (count === 0 && time) await sweepAcknowledged(input.connectionId, time, state);
         if (body.reservation === null) {
-          if (history || skuReads || marketEvidence)
+          if (history || skuReads || marketEvidence || buyerMessages)
             needsHistoryAccess =
               (history === "required" && response.headers.get("X-Channel-History-Access") === "required") ||
               (skuReads === "required" && response.headers.get("X-Channel-Sku-Reads-Access") === "required") ||
               (marketEvidence === "required" &&
-                response.headers.get("X-Channel-Market-Evidence-Access") === "required");
+                response.headers.get("X-Channel-Market-Evidence-Access") === "required") ||
+              (buyerMessages === "required" && response.headers.get("X-Channel-Buyer-Messages-Access") === "required");
           const workHeader = response.headers.get("X-Channel-History");
           const skuHeader = response.headers.get("X-Channel-Sku-Reads");
           const marketHeader = response.headers.get("X-Channel-Market-Evidence");

@@ -356,6 +356,35 @@ describe("seller market evidence claim", () => {
       expect(() => assertConnectorClaim({ marketEvidence, capabilities: ["publish"] })).not.toThrow();
     for (const marketEvidence of [true, "always", null])
       expect(() => assertConnectorClaim({ marketEvidence })).toThrow();
+    for (const buyerMessages of ["required", "granted"])
+      expect(() => assertConnectorClaim({ buyerMessages, capabilities: ["publish"] })).not.toThrow();
+    for (const buyerMessages of [true, "always", null]) expect(() => assertConnectorClaim({ buyerMessages })).toThrow();
+  });
+});
+
+describe("buyer messaging access claim", () => {
+  it("asks an already-paired seller for buyer messaging access on an idle poll", async () => {
+    const f = await coordinatorFixture();
+    const requests: Request[] = [];
+    const coordinator = createConnectorOperationCoordinator({
+      ...f.ports,
+      buyerMessagesAccess: async () => "required",
+      request: async (input) => {
+        requests.push(input);
+        return Response.json(
+          { reservation: null, pollWindowSeconds: 60 },
+          {
+            headers: {
+              "X-Channel-Server-Time": new Date(f.now()).toISOString(),
+              "X-Channel-Buyer-Messages-Access": "required",
+            },
+          },
+        );
+      },
+    });
+    await coordinator.coordinate({ ...f.input, reason: "boot" });
+    expect(await coordinator.coordinate({ ...f.input, reason: "work" })).toMatchObject({ needsHistoryAccess: true });
+    expect(await requests.at(-1)!.json()).toMatchObject({ buyerMessages: "required" });
   });
 });
 
