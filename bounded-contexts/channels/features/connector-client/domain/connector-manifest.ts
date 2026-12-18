@@ -6,7 +6,7 @@ export type ConnectorManifestInput = Readonly<{
   hostRegistry: readonly Readonly<{
     origin: string;
     capture: string;
-    optional?: "order-history" | "sku-resolution" | "market-evidence";
+    optional?: "order-history" | "buyer-messages" | "sku-resolution" | "market-evidence";
     endpoint?: "seller" | "orders" | "messages" | "product-details" | "latest-sales" | "listings";
   }>[];
   permissionRegistry: readonly string[];
@@ -28,7 +28,8 @@ function origin(value: string): string {
 
 /** Each optional host serves one purpose, through endpoints the connector transport allowlists. */
 const optionalEndpoints: Readonly<Record<string, readonly string[]>> = {
-  "order-history": ["seller", "orders", "messages"],
+  "order-history": ["seller", "orders"],
+  "buyer-messages": ["messages"],
   "sku-resolution": ["product-details"],
   "market-evidence": ["latest-sales", "listings"],
 };

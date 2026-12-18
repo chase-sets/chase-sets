@@ -29,7 +29,10 @@ const badges = {
   "upgrade-required": "!",
 } satisfies Record<ConnectorStatus["state"], string>;
 
-export function chromeAction(orders = optionalHosts([], "order-history", 2)): ConnectorBackgroundPorts["action"] {
+export function chromeAction(
+  orders = optionalHosts([], "order-history", 2),
+  messaging = optionalHosts([], "buyer-messages", 1),
+): ConnectorBackgroundPorts["action"] {
   let displayed: string | undefined;
   let useAccessPage = false;
   const showAccessPage = async () => {
@@ -48,14 +51,22 @@ export function chromeAction(orders = optionalHosts([], "order-history", 2)): Co
         chromeListener(async () => {
           if (displayed === prompt && !useAccessPage) {
             // Chrome requires the native request to precede every await.
-            if (await orders.request()) {
-              displayed = "paired-idle";
-              await chrome.storage.session.remove(["orderHistoryPrompt", "orderHistoryDeclined"]);
-              await chrome.action.setTitle({ title: displayed });
-            } else {
+            if ((await orders.access()) === "required" && !(await orders.request())) {
               useAccessPage = true;
               await chrome.storage.session.set({ orderHistoryDeclined: true });
               await showAccessPage();
+              return;
+            }
+            if ((await messaging.access()) === "required" && !(await messaging.request())) {
+              useAccessPage = true;
+              await chrome.storage.session.set({ orderHistoryDeclined: true });
+              await showAccessPage();
+              return;
+            }
+            {
+              displayed = "paired-idle";
+              await chrome.storage.session.remove(["orderHistoryPrompt", "orderHistoryDeclined"]);
+              await chrome.action.setTitle({ title: displayed });
             }
             return;
           }
@@ -75,7 +86,7 @@ export function chromeAction(orders = optionalHosts([], "order-history", 2)): Co
     setBadge: ({ state, stagedHold }) => chrome.action.setBadgeText({ text: stagedHold ? "!" : badges[state] }),
     setTitle: async ({ state, stagedHold, needsHistoryAccess }) => {
       const paired = state === "paired-idle" && !stagedHold;
-      const supported = paired && (await orders.access()) === "required";
+      const supported = paired && ((await orders.access()) === "required" || (await messaging.access()) === "required");
       const session = chrome.permissions
         ? await chrome.storage.session.get(["orderHistoryPrompt", "orderHistoryDeclined"])
         : {};

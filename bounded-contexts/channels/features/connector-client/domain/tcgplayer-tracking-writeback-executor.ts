@@ -26,6 +26,7 @@ type Ports = Readonly<{
   providerOrigin: string;
   sellerOrigin?: string;
   messageOrigin?: string;
+  messageAccess?: () => Promise<"granted" | "required" | undefined>;
 }>;
 
 const dispatchDeadlineMs = 120_000;
@@ -165,7 +166,7 @@ export function createTcgplayerTrackingWriteBackExecutor(ports: Ports): Connecto
         message: payload.publicUrl ? "disabled" : "tracking-url-unavailable",
       });
     }
-    if (!messageOrigin || !execution.message)
+    if (!messageOrigin || !execution.message || (ports.messageAccess && (await ports.messageAccess()) !== "granted"))
       return outcome(attempt, digest, { kind: "applied", message: "message-not-sent" });
     let sellerKey: string | null;
     try {

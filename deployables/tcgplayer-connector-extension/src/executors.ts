@@ -23,6 +23,7 @@ export const connectorExecutors = (
             providerOrigin: orders.origin,
             sellerOrigin: seller?.origin,
             messageOrigin: messages?.origin,
+            messageAccess: ports.messageAccess,
           }),
         ]
       : []),

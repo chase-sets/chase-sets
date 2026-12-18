@@ -9,10 +9,6 @@ export const connectorHostRegistry: Parameters<typeof buildConnectorManifest>[0]
     [
       { origin: "https://sp-api.tcgplayer.com", endpoint: "seller" },
       { origin: "https://order-management-api.tcgplayer.com", endpoint: "orders" },
-      {
-        origin: "https://messages-api.tcgplayer.com",
-        endpoint: "messages",
-      },
     ] as const
   ).map(({ origin, endpoint }) => ({
     origin,
@@ -20,6 +16,12 @@ export const connectorHostRegistry: Parameters<typeof buildConnectorManifest>[0]
     optional: "order-history" as const,
     capture: "https://github.com/chase-sets/chase-sets/issues/8607#issuecomment-5999031100",
   })),
+  {
+    origin: "https://messages-api.tcgplayer.com",
+    endpoint: "messages",
+    optional: "buyer-messages",
+    capture: "https://github.com/chase-sets/chase-sets/issues/7793#issuecomment-5974024796",
+  },
   {
     origin: "https://mp-search-api.tcgplayer.com",
     endpoint: "product-details",

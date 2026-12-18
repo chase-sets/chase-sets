@@ -75,10 +75,11 @@ async function run(
     message?: Response;
     messageThrows?: boolean;
   },
-  options: { messageOrigin?: string } = {},
+  options: { messageOrigin?: string; messageAccess?: () => Promise<"granted" | "required" | undefined> } = {},
 ) {
   let details = 0;
   let writes = 0;
+  let messages = 0;
   const executor = createTcgplayerTrackingWriteBackExecutor({
     providerOrigin: "https://order-management-api.tcgplayer.com",
     sellerOrigin: "https://sp-api.tcgplayer.com",
@@ -86,6 +87,7 @@ async function run(
       ? options.messageOrigin
       : "https://messages-api.tcgplayer.com",
     clock: { now: () => Date.now() },
+    messageAccess: options.messageAccess,
   });
   const result = await executor.dispatchOnce(current, AbortSignal.timeout(5_000), undefined, undefined, undefined, {
     detail: async () => {
@@ -99,11 +101,12 @@ async function run(
     },
     seller: async () => responses.seller ?? seller(),
     message: async () => {
+      messages++;
       if (responses.messageThrows) throw new Error("lost-message-response");
       return responses.message ?? new Response(null, { status: 200 });
     },
   });
-  return { result, details, writes, executor };
+  return { result, details, writes, messages, executor };
 }
 
 describe("tcgplayer tracking write-back executor", () => {
@@ -152,6 +155,17 @@ describe("tcgplayer tracking write-back executor", () => {
       { before: matching() },
       { messageOrigin: undefined },
     );
+    expect(value.result.outcomes[0]?.outcome).toEqual({ kind: "applied", message: "message-not-sent" });
+  });
+
+  it("does not send a message when its optional permission is refused", async () => {
+    const url = "https://track.easypost.com/track/v1/trk_1";
+    const value = await run(
+      await unit({ publicUrl: url, shippedMessage: `Track: ${url}` }),
+      { before: matching() },
+      { messageAccess: async () => "required" },
+    );
+    expect(value.messages).toBe(0);
     expect(value.result.outcomes[0]?.outcome).toEqual({ kind: "applied", message: "message-not-sent" });
   });
 

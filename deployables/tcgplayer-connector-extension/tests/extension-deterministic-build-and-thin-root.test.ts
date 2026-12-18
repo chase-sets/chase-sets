@@ -21,12 +21,12 @@ function assertThinRoot(worker: string) {
   expect(worker.replace(/\s+/g, " ")).toContain(
     'createConnectorOperationCoordinator({ ...database, executors, platformOrigin, storeStandIn: connectorHostRegistry.find(({ origin }) => origin.startsWith("http://127.0.0.1:"))?.origin, request, clock, historyAccess: orders.access, skuAccess: skuReads.access, marketEvidenceAccess: readAccess.access, })',
   );
-  expect(worker).toContain('const orders = optionalHosts(connectorHostRegistry, "order-history", 3);');
+  expect(worker).toContain('const orders = optionalHosts(connectorHostRegistry, "order-history", 2);');
   expect(worker).toContain('const skuReads = optionalHosts(connectorHostRegistry, "sku-resolution", 1);');
   expect(worker).toContain(
-    'const readAccess = optionalHosts(connectorHostRegistry, ["order-history", "sku-resolution", "market-evidence"], 5);',
+    'const readAccess = optionalHosts(connectorHostRegistry, ["order-history", "sku-resolution", "market-evidence"], 4);',
   );
-  expect(worker).toContain("action: chromeAction(readAccess),");
+  expect(worker).toContain("action: chromeAction(readAccess, messaging),");
   for (const adapter of ["Storage", "Identity", "Runtime"]) expect(worker).toContain(`: chrome${adapter}(),`);
   expect(worker.match(/\bawait\b/g)).toBeNull();
 }

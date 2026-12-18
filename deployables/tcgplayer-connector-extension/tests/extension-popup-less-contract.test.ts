@@ -8,6 +8,14 @@ import { chromeFixture } from "./chrome-test-support";
 
 afterEach(() => vi.unstubAllGlobals());
 describe("extension-popup-less-contract", () => {
+  it("keeps an existing two-origin order grant valid after buyer messaging is added", async () => {
+    vi.stubGlobal("chrome", {
+      permissions: { contains: vi.fn(async ({ origins }: { origins: string[] }) => origins.length === 2) },
+    });
+    await expect(optionalHosts(connectorHostRegistry, "order-history", 2).access()).resolves.toBe("granted");
+    await expect(optionalHosts(connectorHostRegistry, "buyer-messages", 1).access()).resolves.toBe("required");
+  });
+
   it("does not disable an installed connector: TCGplayer read access is optional and requested once, on the paired seller's click", async () => {
     const manifest = buildConnectorManifest({
       platformOrigin: "https://platform.example",
@@ -42,7 +50,7 @@ describe("extension-popup-less-contract", () => {
     const original = vi.fn(async () => {});
     await fixture.chrome.storage.session.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" });
     // Orders, card details and market prices share one grant, so the seller answers a single browser prompt.
-    const orders = optionalHosts(connectorHostRegistry, ["order-history", "sku-resolution", "market-evidence"], 5);
+    const orders = optionalHosts(connectorHostRegistry, ["order-history", "sku-resolution", "market-evidence"], 4);
     const action = chromeAction(orders);
     action.onClicked(original);
     const status = {
@@ -76,10 +84,15 @@ describe("extension-popup-less-contract", () => {
     await fixture.click();
     await vi.waitFor(() => expect(permissions.request).toHaveBeenCalledTimes(1));
     expect(permissions.request).toHaveBeenCalledExactlyOnceWith({
-      origins: expect.arrayContaining(manifest.optional_host_permissions!),
+      origins: expect.arrayContaining([
+        "https://mp-search-api.tcgplayer.com/*",
+        "https://mpapi.tcgplayer.com/*",
+        "https://order-management-api.tcgplayer.com/*",
+        "https://sp-api.tcgplayer.com/*",
+      ]),
     });
     expect(permissions.request.mock.calls[0]).toEqual([{ origins: expect.any(Array) }]);
-    expect((permissions.request.mock.calls[0] as unknown as [{ origins: string[] }])[0].origins).toHaveLength(5);
+    expect((permissions.request.mock.calls[0] as unknown as [{ origins: string[] }])[0].origins).toHaveLength(4);
     expect(original).not.toHaveBeenCalled();
     permissions.request.mockResolvedValue(false);
     await action.setTitle({ ...status, needsHistoryAccess: true });
