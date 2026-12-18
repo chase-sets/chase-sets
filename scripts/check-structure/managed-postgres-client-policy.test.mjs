@@ -2035,6 +2035,68 @@ describe("managed Postgres Rust client recognition", () => {
     },
   );
 
+  const checkoutSellerAccountsWriterDir =
+    "bounded-contexts/checkout/features/cart/integrations/identity/seller-accounts-runner";
+  function checkoutSellerAccountsWriterFiles() {
+    const files = writerFiles();
+    for (const target of [
+      "Cargo.toml",
+      "examples/seller_accounts_runner_parity.rs",
+      "src/lib.rs",
+      "src/postgres.rs",
+      "src/scoring.rs",
+      "src/slug.rs",
+      "src/tests.rs",
+    ]) {
+      const path = posix.join(checkoutSellerAccountsWriterDir, target);
+      files[path] = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
+    }
+    return files;
+  }
+  it("binds the complete Checkout seller accounts writer but not a sibling consumer of its session", () => {
+    const files = checkoutSellerAccountsWriterFiles();
+    const report = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(report)).toEqual([]);
+    expect(member(report, checkoutSellerAccountsWriterDir + "/Cargo.toml")?.class).toBe("rust-bound-writer-manifest");
+    for (const path of ["src/postgres.rs", "examples/seller_accounts_runner_parity.rs"])
+      expect(member(report, checkoutSellerAccountsWriterDir + "/" + path)?.class).toBe("rust-validated-seam-writer");
+    const sibling = checkoutSellerAccountsWriterDir + "/examples/unbound.rs";
+    const bad = scanNativeFixture({
+      ...files,
+      [sibling]: "use chase_sets_checkout_seller_accounts_runner::postgres::run_group_fenced;",
+    });
+    expectUnrecognizedRust(bad, sibling);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+  });
+  it.each([
+    [
+      "src/lib.rs",
+      "WHERE checkout_seller_accounts.status_stream_version < EXCLUDED.status_stream_version",
+      "WHERE checkout_seller_accounts.status_stream_version <= EXCLUDED.status_stream_version",
+    ],
+    ["src/lib.rs", "Some(Value::Object(_)) => return Err(Stop::ObjectBind(name)),", "Some(Value::Object(_)) => None,"],
+    ["src/postgres.rs", "returned.filter(|a| !a.is_empty())", "returned"],
+    [
+      "src/postgres.rs",
+      "Err(Stop::Poison(_)) => return Err(Error::Handler),",
+      "Err(Stop::Poison(_)) => return Ok(()),",
+    ],
+    ["src/scoring.rs", "fn ", "fn  "],
+    ["src/slug.rs", "fn ", "fn  "],
+  ])(
+    "refuses the unchanged Checkout seller accounts writer manifest after changing %s: %s",
+    (target, before, after) => {
+      const files = checkoutSellerAccountsWriterFiles();
+      const path = posix.join(checkoutSellerAccountsWriterDir, target);
+      expect(files[path]).toContain(before);
+      files[path] = files[path].replace(before, after);
+      const bad = scanNativeFixture(files);
+      expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+      for (const path of ["Cargo.toml", "src/postgres.rs", "examples/seller_accounts_runner_parity.rs"])
+        expectUnrecognizedRust(bad, checkoutSellerAccountsWriterDir + "/" + path);
+    },
+  );
+
   const checkoutListingOptionsWriterDir =
     "bounded-contexts/checkout/features/cart/integrations/marketplace/listing-options-runner";
   function checkoutListingOptionsWriterFiles() {
