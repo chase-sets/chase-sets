@@ -10,8 +10,14 @@ fn values(kind: &str, data: Value) -> Vec<Option<String>> {
 #[test]
 fn the_replay_names_the_incumbent_group() {
     assert!(REPLAY.valid());
-    assert_eq!(REPLAY.checkpoint, "inventory-storage-location-projection:inventory:v1");
-    assert_eq!(REPLAY.lease, format!("projection-group:inventory.{PROJECTION}"));
+    assert_eq!(
+        REPLAY.checkpoint,
+        "inventory-storage-location-projection:inventory:v1"
+    );
+    assert_eq!(
+        REPLAY.lease,
+        format!("projection-group:inventory.{PROJECTION}")
+    );
     assert_eq!(REPLAY.subscription, format!("inventory.{PROJECTION}"));
 }
 
@@ -19,8 +25,10 @@ fn the_replay_names_the_incumbent_group() {
 /// declares it, so a change there fails here.
 #[test]
 fn the_replay_matches_the_worker_graph_contract() {
-    let contract: Value =
-        serde_json::from_str(include_str!("../../../../../tests/worker-graph.contract.json")).unwrap();
+    let contract: Value = serde_json::from_str(include_str!(
+        "../../../../../tests/worker-graph.contract.json"
+    ))
+    .unwrap();
     let found: Vec<&Value> = contract["runners"]
         .as_array()
         .unwrap()
@@ -36,7 +44,10 @@ fn the_replay_matches_the_worker_graph_contract() {
     assert_eq!(s["subscriptionVersion"], json!(REPLAY.version));
     assert_eq!(s["checkpointKey"], json!(REPLAY.checkpoint));
     assert_eq!(s["errorPolicy"], json!("strict-per-stream"));
-    assert_eq!(s["checkpointBatchSize"], json!(REPLAY.checkpoint_stride.get()));
+    assert_eq!(
+        s["checkpointBatchSize"],
+        json!(REPLAY.checkpoint_stride.get())
+    );
     assert!(matches!(REPLAY.cascades, Cascades::Disabled));
     for unset in [
         "projectionCascadeChunkSize",
@@ -123,7 +134,9 @@ fn an_updated_fact_binds_without_the_account() {
 
 #[test]
 fn an_archived_fact_binds_the_id_and_time() {
-    let planned = plan(ARCHIVED, &json!({"storageLocationId": "loc_1"}), AT).unwrap().unwrap();
+    let planned = plan(ARCHIVED, &json!({"storageLocationId": "loc_1"}), AT)
+        .unwrap()
+        .unwrap();
     assert_eq!(planned.sql, ARCHIVE);
     assert_eq!(planned.values, vec![Some("loc_1".into()), Some(AT.into())]);
 }
@@ -142,7 +155,10 @@ fn the_address_is_json_text_as_the_incumbent_stringifies_it() {
     };
     assert_eq!(address(None), None);
     assert_eq!(address(Some(Value::Null)), Some("null".into()));
-    assert_eq!(address(Some(json!(["a", 1e21]))), Some(r#"["a",1e+21]"#.into()));
+    assert_eq!(
+        address(Some(json!(["a", 1e21]))),
+        Some(r#"["a",1e+21]"#.into())
+    );
     assert_eq!(address(Some(json!("x"))), Some(r#""x""#.into()));
     assert_eq!(
         address(Some(serde_json::from_str("12345678901234567890").unwrap())),
@@ -191,6 +207,9 @@ fn a_stored_fact_plans_with_its_recorded_time() {
     };
     assert_eq!(
         statement(&row).unwrap().unwrap().values,
-        vec![Some("loc_1".into()), Some("2026-12-02T03:04:05.678Z".into())]
+        vec![
+            Some("loc_1".into()),
+            Some("2026-12-02T03:04:05.678Z".into())
+        ]
     );
 }
