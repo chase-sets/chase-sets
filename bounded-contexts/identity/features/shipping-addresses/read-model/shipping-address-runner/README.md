@@ -60,6 +60,6 @@ of an unknown address and of another account's, handback in both directions,
 truncate and replay, operator rebuild, the null-address throw, PostgreSQL
 rejections and retries, and the stalls. Before wiring, census the stored
 shipping address facts for the stalling shapes above: one such fact stalls the
-group until a handback. Context bootstrap requires this group and checkout
-reads the addresses, so the cutover needs the runbook's readiness fingerprint
-and handback rehearsal like any other group.
+group until a handback. Context bootstrap requires this group and Identity's
+address book reads serve from it, so the cutover needs the runbook's
+readiness fingerprint and handback rehearsal like any other group.
