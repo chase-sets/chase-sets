@@ -230,7 +230,10 @@ fn array_and_object_binds_and_non_object_payloads_stall() {
     assert_eq!(plan(PENDING, data), Err(Refusal::ArrayBind("decisionId")));
     let mut data = pending();
     data["returnReason"] = json!({"why": "damaged"});
-    assert_eq!(plan(PENDING, data), Err(Refusal::ObjectBind("returnReason")));
+    assert_eq!(
+        plan(PENDING, data),
+        Err(Refusal::ObjectBind("returnReason"))
+    );
     assert_eq!(
         plan(
             RECORDED,
@@ -241,5 +244,8 @@ fn array_and_object_binds_and_non_object_payloads_stall() {
     for kind in EVENT_TYPES {
         assert_eq!(plan(kind, json!([])), Err(Refusal::Data));
     }
-    assert_eq!(plan("inventory.restock-decision.voided", json!([])), Ok(None));
+    assert_eq!(
+        plan("inventory.restock-decision.voided", json!([])),
+        Ok(None)
+    );
 }
