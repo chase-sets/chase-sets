@@ -615,7 +615,7 @@ it.skipIf(!config)(
           "d-blocked",
           JSON.stringify(
             (await quarantine(native)).blocked.map((b) => [
-              b.projection_key.split(":")[1],
+              String(b.projection_key).split(":")[1],
               b.stream_id,
               b.deferred_event_count,
             ]),
