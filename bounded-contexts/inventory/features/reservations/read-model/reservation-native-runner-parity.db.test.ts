@@ -577,7 +577,7 @@ it.skipIf(!config)(
         expect(await generation(native)).toEqual(stalledGeneration);
         expect(await generation(inc)).toEqual(stalledGeneration);
         expect(await reservations(native)).toEqual(
-          (await reservations(inc)).filter((r) => !["rsv_c2", "rsv_o"].includes(r.reservation_request_id)),
+          (await reservations(inc)).filter((r) => !["rsv_c2", "rsv_o"].includes(String(r.reservation_request_id))),
         );
         // Each side took one operator retry above, so retry counts match too.
         expect(await quarantineDetail(native)).toEqual(await quarantineDetail(inc));
