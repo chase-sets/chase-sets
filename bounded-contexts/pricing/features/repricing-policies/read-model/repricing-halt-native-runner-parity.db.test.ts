@@ -449,7 +449,7 @@ it.skipIf(!config)(
         for (const db of [native, inc]) {
           await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [key]);
           await db.query(
-            "INSERT INTO pricing_repricing_halts (seller_account_id,engaged,updated_at,last_stream_version) VALUES ('acc_stray',true,now(),1)",
+            "INSERT INTO pricing_repricing_halts (seller_account_id,engaged,updated_at,last_stream_version) VALUES ('acc_stray',true,'2026-12-01T00:00:00Z',1)",
           );
         }
         const kept = await rows(native);
