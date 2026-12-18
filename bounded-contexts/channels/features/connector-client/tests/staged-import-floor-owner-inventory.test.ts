@@ -22,7 +22,7 @@ describe("staged-import-floor-owner-inventory", () => {
   it("keeps product registration to live export, host-gated tracking write-back and sealed canary, transport in the thin root, and no raw staged-import send", () => {
     const registry = readFileSync(resolve(root, "deployables/tcgplayer-connector-extension/src/executors.ts"), "utf8");
     expect(registry).toContain(
-      "    createTcgplayerLiveExportExecutor(ports),\n    ...(orders ? [createTcgplayerTrackingWriteBackExecutor({ ...ports, providerOrigin: orders.origin })] : []),\n    createReadyToShipCanaryExecutor(),\n  ];",
+      "    createTcgplayerLiveExportExecutor(ports),\n    ...(orders ? [createTcgplayerTrackingWriteBackExecutor({ ...ports, providerOrigin: orders.origin })] : []),\n    ...(orders ? [createTcgplayerShipWithoutTrackingExecutor({ ...ports, providerOrigin: orders.origin })] : []),\n    createReadyToShipCanaryExecutor(),\n  ];",
     );
     expect(registry).not.toContain("staged-import");
     const coordinator = readFileSync(resolve(import.meta.dirname, "../domain/operation-coordinator.ts"), "utf8");

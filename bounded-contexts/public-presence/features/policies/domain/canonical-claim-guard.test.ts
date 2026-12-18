@@ -1149,7 +1149,8 @@ const reviewedCitationFenceDigests: Readonly<Record<string, string>> = {
   // Repinned when admin-web was deleted: its E2E root leaves the browser-profile surface and its app source prefix
   // leaves the localization surface, whose evidence range follows the check's shorter predicate. The C1-C7
   // normalization is unchanged.
-  [citationFencePaths.staticSurfaces]: "6b2f8ebb0a215f4a5971596134685511c4171e277877400bfb71f6ad7d495e51",
+  // Repinned for the Corten paint drift guard's verify:static surface entry. C1-C7 normalization is unchanged.
+  [citationFencePaths.staticSurfaces]: "d9d9d7e4e201e56a2700324458847659e54c658bd85c5ec911800ab47114cd17",
 };
 
 const citationFenceOccurrences: Readonly<Record<string, readonly RegExp[]>> = {

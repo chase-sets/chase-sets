@@ -7,7 +7,7 @@ export const trackingWriteBackSchemaStatements = [
     package_id text NOT NULL,
     record_id text NOT NULL,
     external_order_reference text NOT NULL,
-    operation_kind text NOT NULL CHECK (operation_kind = 'tcgplayer-tracking-writeback'),
+    operation_kind text NOT NULL CHECK (operation_kind IN ('tcgplayer-tracking-writeback','tcgplayer-ship-without-tracking')),
     payload jsonb NOT NULL,
     payload_digest text NOT NULL CHECK (payload_digest ~ '^[a-f0-9]{64}$'),
     status text NOT NULL CHECK (status IN ('pending','in-flight','succeeded','failed')),
@@ -26,6 +26,20 @@ export const trackingWriteBackSchemaStatements = [
     CHECK (status <> 'in-flight' OR (attempt_id IS NOT NULL AND claimant_kind IS NOT NULL AND claim_owner_id IS NOT NULL AND reservation_id IS NOT NULL AND claimed_until IS NOT NULL)),
     CHECK ((status IN ('succeeded','failed')) = (terminal_at IS NOT NULL AND outcome IS NOT NULL))
   )`,
+  // Widen a retained table's original single-kind check once; a no-op on fresh boots and later boots.
+  `DO $$ BEGIN
+     IF EXISTS (
+       SELECT 1 FROM pg_constraint
+        WHERE conrelid = to_regclass('channel_tracking_writeback_operations')
+          AND conname = 'channel_tracking_writeback_operations_operation_kind_check'
+          AND pg_get_constraintdef(oid) NOT LIKE '%tcgplayer-ship-without-tracking%'
+     ) THEN
+       ALTER TABLE channel_tracking_writeback_operations
+         DROP CONSTRAINT channel_tracking_writeback_operations_operation_kind_check,
+         ADD CONSTRAINT channel_tracking_writeback_operations_operation_kind_check
+           CHECK (operation_kind IN ('tcgplayer-tracking-writeback','tcgplayer-ship-without-tracking'));
+     END IF;
+   END $$`,
   `DROP INDEX IF EXISTS channel_tracking_writeback_one_live_order_uidx`,
   `CREATE UNIQUE INDEX IF NOT EXISTS channel_tracking_writeback_one_inflight_order_uidx
     ON channel_tracking_writeback_operations (connection_id, external_order_reference)

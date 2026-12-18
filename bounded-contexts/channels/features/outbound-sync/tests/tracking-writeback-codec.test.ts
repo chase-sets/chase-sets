@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   assertClaimedTrackingWriteBackOutcome,
+  assertClaimedWriteBackOutcome,
   assertTrackingWriteBackPayload,
+  assertShipWithoutTrackingPayload,
   type TrackingWriteBackPayload,
 } from "../domain/tracking-writeback-codec";
 
@@ -31,6 +33,19 @@ describe("tracking write-back codec", () => {
     ).not.toThrow();
   });
 
+  it("accepts a plain shipped message only when it carries the exact public URL", () => {
+    const url = "https://track.easypost.com/track/v1/trk_1";
+    expect(() =>
+      assertTrackingWriteBackPayload({ ...payload(), publicUrl: url, shippedMessage: `Track: ${url}` }),
+    ).not.toThrow();
+    expect(() =>
+      assertTrackingWriteBackPayload({ ...payload(), publicUrl: url, shippedMessage: "Track your order" }),
+    ).toThrow();
+    expect(() =>
+      assertTrackingWriteBackPayload({ ...payload(), publicUrl: null, shippedMessage: "Track: https://x" }),
+    ).toThrow();
+  });
+
   it("preserves tracking success while reporting an unavailable message URL", () => {
     expect(() =>
       assertClaimedTrackingWriteBackOutcome({
@@ -43,5 +58,52 @@ describe("tracking write-back codec", () => {
         outcome: { kind: "applied", message: "tracking-url-unavailable" },
       }),
     ).not.toThrow();
+  });
+
+  it("accepts ship-without-tracking without carrier or identifier fields", () => {
+    expect(() =>
+      assertShipWithoutTrackingPayload({
+        kind: "ship-without-tracking",
+        version: 1,
+        connectionId: "conn_1",
+        packageId: "pkg_1",
+        recordId: "record_1",
+        externalOrderReference: "order_1",
+        providerKey: "tcgplayer",
+        labelReference: "lbl_1",
+        attemptKey: "dispatch_1:record_1",
+        shippedMessage: null,
+      }),
+    ).not.toThrow();
+  });
+
+  it("accepts not-attempted for both write-back kinds and rejects cross-kind or unknown reasons", () => {
+    const report = (operationKind: string, outcome: Record<string, unknown>) => ({
+      operationKind,
+      operationId: "ctw_1",
+      attemptId: "attempt_1",
+      claimGeneration: 1,
+      recordId: "record_1",
+      payloadDigest: "a".repeat(64),
+      outcome,
+    });
+    for (const kind of ["tcgplayer-tracking-writeback", "tcgplayer-ship-without-tracking"]) {
+      for (const reason of ["session-unavailable", "detail-unavailable", "not-ready"])
+        expect(() => assertClaimedWriteBackOutcome(report(kind, { kind: "not-attempted", reason }))).not.toThrow();
+      expect(() =>
+        assertClaimedWriteBackOutcome(report(kind, { kind: "not-attempted", reason: "interrupted" })),
+      ).toThrow();
+      expect(() =>
+        assertClaimedWriteBackOutcome(report(kind, { kind: "not-attempted", reason: "not-ready", extra: true })),
+      ).toThrow();
+    }
+    expect(() =>
+      assertClaimedTrackingWriteBackOutcome(
+        report("tcgplayer-ship-without-tracking", { kind: "not-attempted", reason: "not-ready" }),
+      ),
+    ).toThrow();
+    expect(() =>
+      assertClaimedWriteBackOutcome(report("tcgplayer-live-export", { kind: "applied", message: "sent" })),
+    ).toThrow();
   });
 });

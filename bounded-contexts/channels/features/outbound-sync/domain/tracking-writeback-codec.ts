@@ -2,6 +2,8 @@ import { OutboundSyncError } from "./contracts";
 
 export const trackingWriteBackOperationKind = "tcgplayer-tracking-writeback" as const;
 export const trackingWriteBackCapability = trackingWriteBackOperationKind;
+export const shipWithoutTrackingOperationKind = "tcgplayer-ship-without-tracking" as const;
+export const shipWithoutTrackingCapability = shipWithoutTrackingOperationKind;
 export const trackingCarriers = ["USPS", "UPS", "FedEx"] as const;
 export type TrackingCarrier = (typeof trackingCarriers)[number];
 
@@ -19,9 +21,22 @@ export type TrackingWriteBackPayload = Readonly<{
   attemptKey: string;
   /** EasyPost's validated public tracking page, or null when the provider omitted it. */
   publicUrl: string | null;
-  /** Empty by default; message delivery is intentionally not enabled by this slice. */
+  /** Plain text rendered server-side, or null when disabled/unavailable. */
+  shippedMessage: string | null;
+}>;
+export type ShipWithoutTrackingPayload = Readonly<{
+  kind: "ship-without-tracking";
+  version: 1;
+  connectionId: string;
+  packageId: string;
+  recordId: string;
+  externalOrderReference: string;
+  providerKey: "tcgplayer";
+  labelReference: string;
+  attemptKey: string;
   shippedMessage: null;
 }>;
+export type WriteBackPayload = TrackingWriteBackPayload | ShipWithoutTrackingPayload;
 
 export type ClaimedTrackingWriteBackOutcome = Readonly<{
   operationKind: typeof trackingWriteBackOperationKind;
@@ -36,9 +51,42 @@ export type ClaimedTrackingWriteBackOutcome = Readonly<{
     | Readonly<{ kind: "not-attempted"; reason: "session-unavailable" | "detail-unavailable" | "not-ready" }>
     | Readonly<{ kind: "outcome-unknown"; reason: "interrupted" | "unprovable-response" | "lease-expired" }>;
 }>;
+export type ClaimedShipWithoutTrackingOutcome = Omit<ClaimedTrackingWriteBackOutcome, "operationKind"> &
+  Readonly<{ operationKind: typeof shipWithoutTrackingOperationKind }>;
+export type ClaimedWriteBackOutcome = ClaimedTrackingWriteBackOutcome | ClaimedShipWithoutTrackingOutcome;
 
 export function isClaimedTrackingWriteBackOutcome(value: object): value is ClaimedTrackingWriteBackOutcome {
   return "operationKind" in value && value.operationKind === trackingWriteBackOperationKind;
+}
+export function isClaimedShipWithoutTrackingOutcome(value: object): value is ClaimedShipWithoutTrackingOutcome {
+  return "operationKind" in value && value.operationKind === shipWithoutTrackingOperationKind;
+}
+
+export function assertShipWithoutTrackingPayload(value: unknown): asserts value is ShipWithoutTrackingPayload {
+  if (!value || typeof value !== "object" || Array.isArray(value)) invalid();
+  const row = value as Record<string, unknown>;
+  const keys = [
+    "kind",
+    "version",
+    "connectionId",
+    "packageId",
+    "recordId",
+    "externalOrderReference",
+    "providerKey",
+    "labelReference",
+    "attemptKey",
+    "shippedMessage",
+  ];
+  if (Object.keys(row).length !== keys.length || keys.some((key) => !Object.hasOwn(row, key))) invalid();
+  if (
+    row.kind !== "ship-without-tracking" ||
+    row.version !== 1 ||
+    row.providerKey !== "tcgplayer" ||
+    row.shippedMessage !== null
+  )
+    invalid();
+  for (const key of ["connectionId", "packageId", "recordId", "externalOrderReference", "labelReference", "attemptKey"])
+    text(row[key]);
 }
 
 export function assertTrackingWriteBackPayload(value: unknown): asserts value is TrackingWriteBackPayload {
@@ -74,7 +122,14 @@ export function assertTrackingWriteBackPayload(value: unknown): asserts value is
   if (
     !trackingCarriers.includes(row.carrier as TrackingCarrier) ||
     (row.publicUrl !== null && !publicTrackingUrl(row.publicUrl)) ||
-    row.shippedMessage !== null
+    (row.shippedMessage !== null &&
+      (typeof row.shippedMessage !== "string" ||
+        row.shippedMessage.length < 1 ||
+        row.shippedMessage.length > 512 ||
+        row.shippedMessage.includes("<") ||
+        row.shippedMessage.includes(">") ||
+        row.publicUrl === null ||
+        !row.shippedMessage.includes(row.publicUrl)))
   )
     invalid();
 }
@@ -82,38 +137,61 @@ export function assertTrackingWriteBackPayload(value: unknown): asserts value is
 export function assertClaimedTrackingWriteBackOutcome(
   value: unknown,
 ): asserts value is ClaimedTrackingWriteBackOutcome {
+  assertClaimedOutcome(value, trackingWriteBackOperationKind);
+}
+
+export function assertClaimedShipWithoutTrackingOutcome(
+  value: unknown,
+): asserts value is ClaimedShipWithoutTrackingOutcome {
+  assertClaimedOutcome(value, shipWithoutTrackingOperationKind);
+}
+
+export function assertClaimedWriteBackOutcome(value: unknown): asserts value is ClaimedWriteBackOutcome {
+  if (!value || typeof value !== "object" || Array.isArray(value)) invalid();
+  const kind = (value as Record<string, unknown>).operationKind;
+  if (kind === trackingWriteBackOperationKind) assertClaimedTrackingWriteBackOutcome(value);
+  else if (kind === shipWithoutTrackingOperationKind) assertClaimedShipWithoutTrackingOutcome(value);
+  else invalid();
+}
+
+function assertClaimedOutcome(value: unknown, operationKind: string): void {
   if (!value || typeof value !== "object" || Array.isArray(value)) invalid();
   const row = value as Record<string, unknown>;
   const keys = ["operationKind", "operationId", "attemptId", "claimGeneration", "recordId", "payloadDigest", "outcome"];
-  if (Object.keys(row).length !== keys.length || keys.some((key) => !Object.hasOwn(row, key))) invalid();
-  if (row.operationKind !== trackingWriteBackOperationKind) invalid();
+  if (
+    Object.keys(row).length !== keys.length ||
+    keys.some((key) => !Object.hasOwn(row, key)) ||
+    row.operationKind !== operationKind
+  )
+    invalid();
   for (const key of ["operationId", "attemptId", "recordId", "payloadDigest"]) text(row[key]);
   if (typeof row.claimGeneration !== "number" || !Number.isSafeInteger(row.claimGeneration) || row.claimGeneration < 1)
     invalid();
-  if (!row.outcome || typeof row.outcome !== "object" || Array.isArray(row.outcome)) invalid();
-  const outcome = row.outcome as Record<string, unknown>;
-  if (outcome.kind === "applied") {
+  const outcome = row.outcome;
+  if (!outcome || typeof outcome !== "object" || Array.isArray(outcome)) invalid();
+  const detail = outcome as Record<string, unknown>;
+  if (detail.kind === "applied") {
     if (
-      Object.keys(outcome).length !== 2 ||
-      !["disabled", "tracking-url-unavailable", "sent"].includes(String(outcome.message))
+      Object.keys(detail).length !== 2 ||
+      !["disabled", "tracking-url-unavailable", "sent"].includes(String(detail.message))
     )
       invalid();
-  } else if (outcome.kind === "rejected") {
+  } else if (detail.kind === "rejected") {
     if (
-      Object.keys(outcome).length !== 2 ||
-      !["tracking-url-unavailable", "provider-rejected", "invalid-tracking"].includes(String(outcome.reason))
+      Object.keys(detail).length !== 2 ||
+      !["tracking-url-unavailable", "provider-rejected", "invalid-tracking"].includes(String(detail.reason))
     )
       invalid();
-  } else if (outcome.kind === "outcome-unknown") {
+  } else if (detail.kind === "outcome-unknown") {
     if (
-      Object.keys(outcome).length !== 2 ||
-      !["interrupted", "unprovable-response", "lease-expired"].includes(String(outcome.reason))
+      Object.keys(detail).length !== 2 ||
+      !["interrupted", "unprovable-response", "lease-expired"].includes(String(detail.reason))
     )
       invalid();
-  } else if (outcome.kind === "not-attempted") {
+  } else if (detail.kind === "not-attempted") {
     if (
-      Object.keys(outcome).length !== 2 ||
-      !["session-unavailable", "detail-unavailable", "not-ready"].includes(String(outcome.reason))
+      Object.keys(detail).length !== 2 ||
+      !["session-unavailable", "detail-unavailable", "not-ready"].includes(String(detail.reason))
     )
       invalid();
   } else invalid();

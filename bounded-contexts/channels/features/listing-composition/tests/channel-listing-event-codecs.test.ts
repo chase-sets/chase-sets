@@ -9,6 +9,7 @@ import {
   channelListingReconciliationEventCodec,
   channelPublicationConfigurationEventCodec,
 } from "../domain/codecs";
+import { defaultShippedMessageTemplate } from "../domain/shipped-message";
 
 describe("channel-listing-closed-event-history", () => {
   const legacySettings = {
@@ -83,6 +84,25 @@ describe("channel-listing-closed-event-history", () => {
         payload: { connectionId: "connection-1", settings: { ...legacySettings, lowStockWithholdUnits } } as never,
       }),
     ).toThrow("Invalid closed Channels desired-state event.");
+  });
+
+  it("round-trips the dedicated shipped-message event and rejects invalid templates", () => {
+    const original = {
+      type: "channels.channel-publication-configuration.shipped-message-replaced" as const,
+      data: {
+        connectionId: "connection-1",
+        shippedMessage: { enabled: true, template: defaultShippedMessageTemplate },
+      },
+    };
+    expect(
+      channelPublicationConfigurationEventCodec.decode(channelPublicationConfigurationEventCodec.encode(original)),
+    ).toEqual(original);
+    expect(() =>
+      channelPublicationConfigurationEventCodec.decode({
+        eventType: original.type,
+        payload: { connectionId: "connection-1", shippedMessage: { enabled: true, template: "<b>{trackingLink}</b>" } },
+      }),
+    ).toThrow();
   });
 
   it("rejects unsupported event types in every retained aggregate", () => {

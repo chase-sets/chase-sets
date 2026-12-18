@@ -6,6 +6,7 @@ import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { defineProjectorHandlers } from "@chase-sets/event-core/projector";
 import type { FulfillmentEventPayloads } from "@chase-sets/event-core/public-event-payloads";
 import { enqueueTrackingWriteBack } from "../api/tracking-writeback";
+import { defaultShippedMessageTemplate, renderShippedMessage } from "../domain/shipped-message";
 
 /** Enqueues one connection-subject operation for each tracked order in a dispatched package. */
 export function buildTrackingWriteBackProjectionHandlers(db: PgQueryable) {
@@ -22,17 +23,34 @@ export function buildTrackingWriteBackProjectionHandlers(db: PgQueryable) {
       data: ChannelPackageDispatchedPayload;
       tenantId: string;
     }) => {
-      if (data.providerMode !== "production" || !data.trackingIdentifier || !data.carrierName) return;
-      if (!data.carrierName || !["USPS", "UPS", "FedEx"].includes(data.carrierName)) return;
-      const carrier = data.carrierName as "USPS" | "UPS" | "FedEx";
+      if (data.providerMode !== "production") return;
+      const carrier =
+        data.carrierName && ["USPS", "UPS", "FedEx"].includes(data.carrierName)
+          ? (data.carrierName as "USPS" | "UPS" | "FedEx")
+          : null;
       for (const member of data.members) {
-        if (
-          member.state !== "pending" ||
-          member.kind !== "tracking" ||
-          !member.connectionId ||
-          member.providerKey !== "tcgplayer"
-        )
+        if (member.state !== "pending" || !member.connectionId || member.providerKey !== "tcgplayer") continue;
+        if (member.kind === "shipped-no-tracking") {
+          await enqueueTrackingWriteBack(db, {
+            tenantId,
+            sellerAccountId: data.sellerAccountId,
+            payload: {
+              kind: "ship-without-tracking",
+              version: 1,
+              connectionId: member.connectionId,
+              packageId: data.packageId,
+              recordId: member.recordId,
+              externalOrderReference: member.externalOrderReference,
+              providerKey: "tcgplayer",
+              labelReference: data.labelReference,
+              attemptKey: member.attemptKey,
+              shippedMessage: null,
+            },
+            at: data.occurredAt,
+          });
           continue;
+        }
+        if (!carrier || !data.trackingIdentifier) continue;
         const payload = {
           kind: "tracking-writeback" as const,
           version: 1 as const,
@@ -46,7 +64,12 @@ export function buildTrackingWriteBackProjectionHandlers(db: PgQueryable) {
           labelReference: data.labelReference,
           attemptKey: member.attemptKey,
           publicUrl: data.publicTrackingUrl ?? null,
-          shippedMessage: null,
+          shippedMessage: await renderTrackingWriteBackShippedMessage(
+            db,
+            member.connectionId,
+            member.externalOrderReference,
+            data.publicTrackingUrl ?? null,
+          ),
         };
         await enqueueTrackingWriteBack(db, {
           tenantId,
@@ -63,9 +86,29 @@ export function buildTrackingWriteBackProjectionHandlers(db: PgQueryable) {
       data: ChannelPackageWriteBackRetryQueuedPayload;
       tenantId: string;
     }) => {
+      if (data.kind === "shipped-no-tracking") {
+        await enqueueTrackingWriteBack(db, {
+          tenantId,
+          sellerAccountId: data.sellerAccountId,
+          payload: {
+            kind: "ship-without-tracking",
+            version: 1,
+            connectionId: data.connectionId,
+            packageId: data.packageId,
+            recordId: data.recordId,
+            externalOrderReference: data.externalOrderReference,
+            providerKey: "tcgplayer",
+            labelReference: data.labelReference,
+            attemptKey: data.attemptKey,
+            shippedMessage: null,
+          },
+          at: data.occurredAt,
+        });
+        return;
+      }
       if (
-        data.kind !== "tracking" ||
         data.providerKey !== "tcgplayer" ||
+        !data.carrierName ||
         !["USPS", "UPS", "FedEx"].includes(data.carrierName) ||
         !data.trackingIdentifier
       )
@@ -93,4 +136,41 @@ export function buildTrackingWriteBackProjectionHandlers(db: PgQueryable) {
       });
     },
   });
+}
+
+export async function renderTrackingWriteBackShippedMessage(
+  db: PgQueryable,
+  connectionId: string,
+  externalOrderReference: string,
+  publicUrl: string | null,
+): Promise<string | null> {
+  await db.query(
+    "SELECT pg_advisory_xact_lock(hashtextextended('tracking-writeback-message:' || $1 || ':' || $2, 0))",
+    [connectionId, externalOrderReference],
+  );
+  const sent = await db.query(
+    `SELECT 1 FROM channel_tracking_writeback_operations
+      WHERE connection_id=$1 AND external_order_reference=$2
+        AND payload->>'shippedMessage' IS NOT NULL
+        AND NOT (status='failed' AND outcome->>'kind'='rejected')
+      LIMIT 1`,
+    [connectionId, externalOrderReference],
+  );
+  if (sent.rows[0]) return null;
+  const result = await db.query<{ enabled: boolean; template: string }>(
+    `SELECT enabled,template FROM channels_connection_shipped_message_settings WHERE connection_id=$1`,
+    [connectionId],
+  );
+  const row = result.rows[0];
+  try {
+    return renderShippedMessage(
+      {
+        enabled: row?.enabled ?? true,
+        template: row?.template ?? defaultShippedMessageTemplate,
+      },
+      publicUrl,
+    ).message;
+  } catch {
+    return null;
+  }
 }
