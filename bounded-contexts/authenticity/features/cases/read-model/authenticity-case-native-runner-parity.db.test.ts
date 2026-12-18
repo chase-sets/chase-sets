@@ -420,11 +420,10 @@ it.skipIf(!config)(
 
       await withProbe(config, fixture.passwords, async (probe) => {
         note("empty", await probe());
-        // A case through every transition, a returned case, an opening with a
-        // JSON null snapshot and a numeric seller, a transition for an
-        // unknown case, a transition whose stream version is behind the case
-        // it names, a re-opening on the same stream, a fact outside the prefix
-        // and another type.
+        // A case through every transition, a returned case, a transition for
+        // an unknown case, a transition whose stream version is behind the case
+        // it names, a re-opening on the same stream with a JSON null snapshot
+        // and a numeric seller, a fact outside the prefix and another type.
         await opened("case_a");
         await step("inbound-tracking-recorded", "case_a", { inboundTrackingIdentifier: "1Z999" });
         await step("received", "case_a", { receivedAt: "2026-12-02T00:00:00.000Z" });
@@ -439,10 +438,10 @@ it.skipIf(!config)(
         });
         await opened("case_b");
         await step("returned", "case_b", { returnedAt: "2026-12-06T00:00:00.000Z", returnReason: "buyer cancelled" });
-        await opened("case_c", { orderSnapshot: null, sellerAccountId: 42 });
+        await opened("case_c", { authenticityPlan: { tier: "express" } });
         await step("received", "case_x", { receivedAt: "2026-12-02T00:00:00.000Z" });
         await step("received", "case_a", { receivedAt: "2026-12-09T00:00:00.000Z" }, stream("case_c"));
-        await opened("case_c", { orderId: "ord_case_c2", authenticityPlan: { tier: "premium" } });
+        await opened("case_c", { orderId: "ord_case_c2", orderSnapshot: null, sellerAccountId: 42 });
         await opened("case_z", {}, "authenticitys.case-case_z");
         await appendTo(stream("case_a"), "authenticity.case.viewed", { caseId: "case_a" });
         note("a", await probe());
@@ -461,7 +460,7 @@ it.skipIf(!config)(
           outbound_tracking_identifier: null,
         });
         expect(JSON.parse(String(a[0]!.checklist_results))).toEqual([{ itemId: "c1", passed: true }]);
-        expect(a[2]).toMatchObject({ seller_account_id: "42" });
+        expect(a[2]).toMatchObject({ seller_account_id: "42", order_snapshot: "null" });
         console.info("a: transitions, JSON members, scalars, the version guard, re-opening and filters");
 
         // Hand the leased checkpoint to the incumbent on the native target and back.
