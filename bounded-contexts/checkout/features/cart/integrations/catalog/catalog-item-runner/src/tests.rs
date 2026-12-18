@@ -124,8 +124,8 @@ fn the_options_and_statements_are_the_incumbent_ones() {
         (MIRROR.published, MIRROR.retired, MIRROR.archived),
         ("active", "archived", "archived")
     );
-    assert!(!MIRROR.refresh_on_publish && MIRROR.draft_status);
-    assert!(MIRROR.metadata_revised && !MIRROR.display_identity);
+    const { assert!(!MIRROR.refresh_on_publish && MIRROR.draft_status) };
+    const { assert!(MIRROR.metadata_revised && !MIRROR.display_identity) };
     let mirror = include_str!(
         "../../../../../../../../infrastructure/event-core-postgres/catalog-mirror.ts"
     )
