@@ -567,7 +567,35 @@ it.skipIf(!config)(
         console.info("e: truncate and replay with blocked streams stalls the rebuild on both");
       });
       console.info("receipts", JSON.stringify(receipts));
-      expect(receipts).toEqual([]);
+      // Each receipt is checkpoint and processed count; a refused page is a stall.
+      expect(receipts).toEqual([
+        "empty=applied 0 0",
+        // The stream and type filters pass over two facts.
+        "a=applied 10 8",
+        "b-incumbent=1",
+        "b-native=applied 12 1",
+        "f-steps=reset,completed",
+        "f-incumbent=completed",
+        'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+        "f-current=current",
+        "f-after=applied 12 0",
+        "g-steps=reset,completed",
+        "g-after=applied 12 0",
+        "h-rebuild=recovery stalled",
+        "d=applied 17 5",
+        'd-blocked=[["catalog.attention-item-k_q1",1],["catalog.attention-item-k_q2",0],["catalog.attention-item-k_q3",0]]',
+        "d-retry=still blocked",
+        "d-retry-none=already resolved",
+        "d-retry-incumbent=still-blocked",
+        "c-native=page refused",
+        "c-incumbent=1",
+        "c-resume=applied 18 0",
+        "o-native=page refused",
+        "o-incumbent=1",
+        "o-resume=applied 19 0",
+        "e-steps=reset,recovery database error",
+        "e-incumbent=Projection group 'catalog.catalog-attention-dismissal-projection' cannot complete rebuild with blocked streams.",
+      ]);
     } finally {
       await closeMultiContextTestPools(pools);
     }
