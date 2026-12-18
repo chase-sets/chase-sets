@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/checkout/features/sell-list/integrations/marketplace/offer-standing-runner",
+  "holds": "The Checkout offer-standing runner holds Checkout's buyer offer-standing upsert and the truncating reset, and reads the shared Fact.",
+  "manifest": "5d5336daed532243f7631630278ee9204330b824d2d78c3e63982468795c318c",
+  "consumers": {
+    "examples/offer_standing_runner_parity.rs": "ce9f05f1183ae58ca45c2f67fa3a26cd074fcd5b558757d104ecc054f78e0530",
+    "src/lib.rs": "42f6a0a4352d86400f13e85614c8036c569247ff890e228350961c38a0c615fb",
+    "src/postgres.rs": "8ff8eebf47019574f3b8a5a8b72c2bea89ae215e6ab107167ca11c549063aab6",
+    "src/tests.rs": "d64234105340de071f7f5444d4727c3eb50059aa7181bc33d9d9ef51d06cf847"
+  }
+}
