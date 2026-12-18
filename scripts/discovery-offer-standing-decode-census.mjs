@@ -282,17 +282,20 @@ export function buildDiscoveryOfferStandingDecodeCensus({
   const incumbentStalls = sum(INCUMBENT_STALL);
   const metadataNotObject = read?.metadataNotObject ?? 0;
   const versionOutOfRange = read?.versionOutOfRange ?? 0;
+  // A column the renderer or patch builder cannot read stalls every row a
+  // standing change loads, and nothing while no submitted offer exists; the
+  // row counts overlap, so at most every loaded row stalls.
+  const columnDrift = (offers?.unsupportedColumns?.length ?? 0) + (offers?.shapeColumns?.length ?? 0);
+  const loaded = offers?.rows ?? 0;
   const rowStalls =
-    (offers?.timestampOutOfRange ?? 0) +
-    (offers?.missingCatalogItem ?? 0) +
-    (offers?.unsupportedColumns?.length ?? 0) +
-    (offers?.shapeColumns?.length ?? 0);
+    columnDrift > 0 ? loaded : Math.min(loaded, (offers?.timestampOutOfRange ?? 0) + (offers?.missingCatalogItem ?? 0));
   const events = read?.events ?? 0;
   let result = "clean";
   if (error) result = "failure";
-  else if (stalls + nativeStalls + incumbentStalls + metadataNotObject + versionOutOfRange + rowStalls > 0) {
-    result = "divergent";
-  }
+  else if (stalls + nativeStalls + versionOutOfRange + rowStalls > 0) result = "divergent";
+  // Both page reads refuse these the same way (the shared runner's source.rs
+  // readable and the incumbent's mapDbEventRow), so they block both passes.
+  else if (incumbentStalls + metadataNotObject > 0) result = "incumbent-also-refuses";
   return {
     schemaVersion: DISCOVERY_OFFER_STANDING_DECODE_CENSUS_VERSION,
     environment,
@@ -315,10 +318,13 @@ export function buildDiscoveryOfferStandingDecodeCensus({
       stalls:
         "stalls:accountId is a missing or non-string account id; the incumbent writes standing for it, and the native runner stops the whole group there until an operator hands it back",
       wholePass:
-        "native-stalls:unreadable-payload blocks the native pass; incumbent-stalls:payload-not-object and metadataNotObject block the incumbent's pass today",
-      versionOutOfRange: "a stream version past the integer range the runner binds stalls the native group",
+        "native-stalls:unreadable-payload blocks the native pass only; incumbent-stalls:payload-not-object and metadataNotObject are refused by both page reads alike and block both passes, so they report incumbent-also-refuses",
+      counts:
+        "metadataNotObject is counted in SQL and overlaps the decoder's classes, so those facts are also counted among them, including accepted",
+      versionOutOfRange:
+        "a stream version past the integer range the runner binds stalls the native group, where the incumbent's integer bind fails and quarantines the stream",
       offers:
-        "every count under offers stalls the native group when a standing change loads that row: unsupportedColumns and shapeColumns on every load, timestampOutOfRange and missingCatalogItem on those rows; the incumbent renders them",
+        "a standing change that loads one of these rows stalls the native group where the incumbent renders it: every loaded row while unsupportedColumns or shapeColumns is non-empty (offerColumnDrift, which stalls nothing until a submitted offer exists), otherwise the rows counted by timestampOutOfRange and missingCatalogItem",
     },
     redaction: {
       excludes: [
@@ -341,6 +347,7 @@ export function buildDiscoveryOfferStandingDecodeCensus({
       versionOutOfRange,
       offerRows: offers?.rows ?? 0,
       offerRowStalls: rowStalls,
+      offerColumnDrift: columnDrift,
     },
     offers: offers ?? null,
     classes,

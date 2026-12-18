@@ -296,7 +296,7 @@ describe("discovery offer-standing decode census", () => {
       expect(() => parseDecoderReport(text, 4), text).toThrow("census decoder report invalid");
   });
 
-  it("reports clean, divergent and failure results", () => {
+  it("reports clean, incumbent-also-refuses, divergent and failure results", () => {
     const base = { environment: "staging", checkedAt: "2026-12-18T00:00:00.000Z", decoderSha256: "ab" };
     const build = (text, { read = {}, offers = NO_OFFERS } = {}) => {
       const { events } = JSON.parse(text);
@@ -316,28 +316,35 @@ describe("discovery offer-standing decode census", () => {
       summary: { events: 4, accepted: 4, stalls: 0, offerRows: 3, offerRowStalls: 0 },
       result: "clean",
     });
-    for (const outcome of [
-      "stalls:accountId",
-      "native-stalls:unreadable-payload",
-      "incumbent-stalls:payload-not-object",
-    ]) {
-      expect(build(report([accepted(3), { eventType: ENABLED, outcome, events: 1, streams: 1 }])).result).toBe(
-        "divergent",
-      );
+    const fact = (outcome) => ({ eventType: ENABLED, outcome, events: 1, streams: 1 });
+    for (const outcome of ["stalls:accountId", "native-stalls:unreadable-payload"]) {
+      expect(build(report([accepted(3), fact(outcome)])).result).toBe("divergent");
     }
-    expect(build(report([accepted(4)]), { read: { metadataNotObject: 1 } }).result).toBe("divergent");
     expect(build(report([accepted(4)]), { read: { versionOutOfRange: 1 } }).result).toBe("divergent");
-    for (const offers of [
-      { ...NO_OFFERS, timestampOutOfRange: 1 },
-      { ...NO_OFFERS, missingCatalogItem: 1 },
-      { ...NO_OFFERS, unsupportedColumns: ["price_value"] },
-      { ...NO_OFFERS, shapeColumns: ["offer_stream_version"] },
+    // Both page reads refuse a non-object payload or metadata alike.
+    const nonObject = fact("incumbent-stalls:payload-not-object");
+    expect(build(report([accepted(3), nonObject])).result).toBe("incumbent-also-refuses");
+    expect(build(report([accepted(4)]), { read: { metadataNotObject: 1 } }).result).toBe("incumbent-also-refuses");
+    expect(build(report([nonObject, fact("stalls:accountId")]), { read: { metadataNotObject: 1 } }).result).toBe(
+      "divergent",
+    );
+    for (const [offers, offerRowStalls] of [
+      [{ ...NO_OFFERS, rows: 3, timestampOutOfRange: 1 }, 1],
+      [{ ...NO_OFFERS, rows: 3, missingCatalogItem: 1, timestampOutOfRange: 1 }, 2],
+      [{ ...NO_OFFERS, rows: 3, unsupportedColumns: ["price_value"] }, 3],
+      [{ ...NO_OFFERS, rows: 3, shapeColumns: ["offer_stream_version"], timestampOutOfRange: 1 }, 3],
     ]) {
       expect(build(report([accepted(4)]), { offers })).toMatchObject({
-        summary: { offerRowStalls: 1 },
+        summary: { offerRowStalls },
         result: "divergent",
       });
     }
+    // A column drift stalls nothing while no submitted offer can be loaded.
+    expect(
+      build(report([accepted(4)]), {
+        offers: { ...NO_OFFERS, unsupportedColumns: ["price_value"], shapeColumns: ["status"] },
+      }),
+    ).toMatchObject({ summary: { offerRowStalls: 0, offerColumnDrift: 2 }, result: "clean" });
     const failed = buildDiscoveryOfferStandingDecodeCensus({
       ...base,
       error: { classification: "postgres-query-failed" },

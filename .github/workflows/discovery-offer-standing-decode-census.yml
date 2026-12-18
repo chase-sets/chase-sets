@@ -161,8 +161,9 @@ jobs:
           console.log(`- Result: ${record.result}`);
           const s = record.summary;
           console.log(`- Events: ${s.events} (accepted ${s.accepted}, native stalls ${s.stalls})`);
-          console.log(`- Whole-pass stalls: native unreadable payloads ${s.nativeStalls}; incumbent non-object payloads ${s.incumbentStalls} and metadata ${s.metadataNotObject}; stream versions out of range ${s.versionOutOfRange}`);
-          console.log(`- Submitted offer rows a standing change can load: ${s.offerRows} (native stalls ${s.offerRowStalls})`);
+          console.log(`- Native whole-pass stalls: unreadable payloads ${s.nativeStalls}; stream versions out of range ${s.versionOutOfRange}`);
+          console.log(`- Refused by both page reads: non-object payloads ${s.incumbentStalls}, non-object metadata ${s.metadataNotObject}`);
+          console.log(`- Submitted offer rows a standing change can load: ${s.offerRows} (native stalls ${s.offerRowStalls}; columns the runner cannot read ${s.offerColumnDrift})`);
           const offers = record.offers;
           if (offers) {
             console.log(`- Offer rows with a timestamp outside the years 100 to 9999: ${offers.timestampOutOfRange}; without a catalog item: ${offers.missingCatalogItem}`);
