@@ -203,7 +203,8 @@ function incumbent(target: PgTransactionalPool, source: PgTransactionalPool) {
     errorPolicy: "strict-per-stream",
     checkpointBatchSize: 100,
   });
-  const groups = collections.buildProjectionGroups().filter((g) => g.projectionName === identity);
+  // Collections declares its groups in the manifest alone.
+  const groups = (collections.projectionGroups ?? []).filter((g) => g.projectionName === identity);
   expect(groups).toHaveLength(1);
   const [group] = resolveModuleProjectionGroups(
     [
@@ -215,7 +216,7 @@ function incumbent(target: PgTransactionalPool, source: PgTransactionalPool) {
         module: {
           ...collections,
           eventSubscriptions: collections.eventSubscriptions?.filter((s) => s.projectionName === identity),
-          buildProjectionGroups: () => groups,
+          projectionGroups: groups,
         },
       },
     ],
