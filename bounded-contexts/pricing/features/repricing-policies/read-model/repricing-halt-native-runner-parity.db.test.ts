@@ -553,7 +553,38 @@ it.skipIf(!config)(
         console.info("e: replay with blocked streams settles the same on both");
       });
       console.info("receipts", JSON.stringify(receipts));
-      expect(receipts).toEqual([]);
+      // Each receipt is checkpoint and processed count; a refused page is a stall.
+      expect(receipts).toEqual([
+        "empty=applied 0 0",
+        // The stream and type filters pass over two facts.
+        "a=applied 6 4",
+        "b-incumbent=1",
+        "b-native=applied 8 1",
+        "f-steps=reset,completed",
+        "f-incumbent=completed",
+        'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+        "f-current=current",
+        "f-after=applied 8 0",
+        "g-steps=reset,completed",
+        "g-after=applied 8 0",
+        "d=applied 14 6",
+        'd-blocked=[["pricing.repricing-halt-acc_q1",1],["pricing.repricing-halt-acc_q2",0],["pricing.repricing-halt-acc_q4",0],["pricing.repricing-halts-acc_q3",0]]',
+        "d-retry=still blocked",
+        "d-retry-none=already resolved",
+        "d-retry-incumbent=still-blocked",
+        "c-native=page refused",
+        "c-incumbent=1",
+        "c-resume=applied 15 0",
+        // PostgreSQL reads a time out of the array literal and the object text.
+        "c-row=2026-12-03 10:00:00+00",
+        "o-native=page refused",
+        "o-incumbent=1",
+        "o-resume=applied 16 0",
+        "o-row=2026-12-03 10:00:00+00",
+        "e-steps=reset,recovery database error",
+        "e-incumbent=Projection group 'pricing.pricing-repricing-halt-projection' cannot complete rebuild with blocked streams.",
+        'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',
+      ]);
     } finally {
       await closeMultiContextTestPools(pools);
     }
