@@ -1,6 +1,7 @@
 //! Ordering's seller-capacity facts into `discovery_market_accounts`.
-use super::bind::{Bind, execute, field};
+use super::bind::{Bind, execute};
 use super::market::emit_seller_listing_patches;
+use crate::decode::field;
 use crate::{ORDERING, ORDERING_ORDER};
 use chase_sets_projection_runner::{
     Fact, Replay,

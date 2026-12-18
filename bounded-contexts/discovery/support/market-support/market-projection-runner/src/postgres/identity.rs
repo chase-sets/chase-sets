@@ -1,18 +1,16 @@
 //! Identity's account facts into `discovery_market_accounts`.
-use super::bind::{Bind, execute, field, first_text, part, query, stream_id};
+use super::bind::{Bind, execute, first_text, query};
 use super::market::{
     account_remove_patch, account_upsert_patch, emit, emit_account_market_patches,
     remember_slug_redirect,
 };
+use crate::decode::{self, ACCOUNT_STREAM_PREFIX, Account, field, stream_id};
 use crate::{IDENTITY, IDENTITY_ORDER};
-use chase_sets_discovery_projection_slugs::create_marketplace_slug;
 use chase_sets_projection_runner::{
     Fact, Replay,
     postgres::{Error, Handler, Projection},
 };
 use serde_json::{Map, Value};
-
-const ACCOUNT_STREAM_PREFIX: &str = "identity.account-";
 
 /// `upsertRow` over `MARKET_ACCOUNT_CREATED_COLUMNS`, every column but the key
 /// and `created_at` updated, guarded by `status_stream_version`.
@@ -90,12 +88,6 @@ impl Projection for Identity {
     }
 }
 
-/// The id `createMarketplaceSlug` hashes: anything but a string throws in
-/// `createSlugBase` (a TypeError, which quarantines).
-fn slug_id(value: Option<&Value>) -> Result<&str, Error> {
-    value.and_then(Value::as_str).ok_or(Error::Handler)
-}
-
 /// The upsert patch's account value. An undefined display name is a key
 /// `JSON.stringify` drops.
 fn public_account(
@@ -116,17 +108,17 @@ fn public_account(
 }
 
 async fn created(handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
-    let data = &row.payload;
-    let account = field(data, "accountId")?;
-    let display_name = field(data, "displayName")?;
-    let account_id = slug_id(account)?;
-    let slug = create_marketplace_slug(&[part(display_name)?], account_id);
+    let Account {
+        id: account_id,
+        display_name,
+        slug,
+    } = decode::account_created(&row.payload)?;
     let recorded = Bind::text(&row.recorded_at);
     let projected = query(
         handler,
         CREATED,
         &[
-            Bind::value(account)?,
+            Bind::text(account_id),
             Bind::text(&slug),
             Bind::value(display_name)?,
             Bind::text("available"),
@@ -148,9 +140,11 @@ async fn created(handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
 }
 
 async fn profile_updated(handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
-    let account_id = stream_id(row, ACCOUNT_STREAM_PREFIX)?;
-    let display_name = field(&row.payload, "displayName")?;
-    let slug = create_marketplace_slug(&[part(display_name)?], account_id);
+    let Account {
+        id: account_id,
+        display_name,
+        slug,
+    } = decode::account_profile(&row.stream, &row.payload)?;
     let current = first_text(
         &query(handler, CURRENT_SLUG, &[Bind::text(account_id)]).await?,
         0,
@@ -188,7 +182,7 @@ async fn profile_updated(handler: &mut Handler<'_>, row: &Fact) -> Result<(), Er
 /// `projectDiscoveryAccountStatus`, then the account's market patches and its
 /// public account patch.
 async fn status(handler: &mut Handler<'_>, row: &Fact, status: &str) -> Result<(), Error> {
-    let account_id = stream_id(row, ACCOUNT_STREAM_PREFIX)?;
+    let account_id = stream_id(&row.stream, ACCOUNT_STREAM_PREFIX)?;
     let projected = query(
         handler,
         STATUS,
@@ -218,7 +212,7 @@ async fn status(handler: &mut Handler<'_>, row: &Fact, status: &str) -> Result<(
 
 /// `updateDiscoveryAccountBadges`; no realtime patch, as the incumbent.
 async fn badge(handler: &mut Handler<'_>, row: &Fact, assigned: bool) -> Result<(), Error> {
-    let account_id = stream_id(row, ACCOUNT_STREAM_PREFIX)?;
+    let account_id = stream_id(&row.stream, ACCOUNT_STREAM_PREFIX)?;
     let data = &row.payload;
     let badge = field(data, "badgeKey")?;
     // `founderNumber ?? null`; the removal passes none.

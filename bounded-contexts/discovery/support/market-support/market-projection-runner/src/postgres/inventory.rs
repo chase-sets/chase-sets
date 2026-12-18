@@ -1,7 +1,8 @@
 //! Inventory's storage location, item and hold facts into Discovery's market
 //! supply tables, and the listing supply they recompute.
-use super::bind::{Bind, execute, field, first_text, ids, query};
+use super::bind::{Bind, execute, first_text, ids, query};
 use super::market::{emit_listing_patch, refresh_feed_row};
+use crate::decode::field;
 use crate::{INVENTORY, INVENTORY_ORDER};
 use chase_sets_projection_runner::{
     Fact, Replay, js,

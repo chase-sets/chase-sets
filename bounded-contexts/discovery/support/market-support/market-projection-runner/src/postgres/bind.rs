@@ -3,7 +3,7 @@
 //! function the incumbent's binds reached.
 use bytes::BytesMut;
 use chase_sets_projection_runner::{
-    Fact, js,
+    js,
     postgres::{Error, Handler},
 };
 use serde_json::Value;
@@ -165,41 +165,6 @@ pub fn ids(rows: &[Row]) -> Result<Vec<String>, Error> {
                 .ok_or(Error::Handler)
         })
         .collect()
-}
-
-/// A property read on the payload: `undefined` when absent, and a TypeError
-/// (a rejection that quarantines, as the incumbent's does) on a null payload.
-pub fn field<'v>(data: &'v Value, key: &str) -> Result<Option<&'v Value>, Error> {
-    match data {
-        Value::Null => Err(Error::Handler),
-        Value::Object(fields) => Ok(fields.get(key)),
-        _ => Ok(None),
-    }
-}
-
-/// A payload value the incumbent uses as a string (slug parts, topic ids,
-/// patch ids). Anything else may be coerced there, which this port does not
-/// reproduce: the group stalls.
-pub fn string(value: Option<&Value>) -> Result<&str, Error> {
-    match value {
-        Some(Value::String(s)) => Ok(s),
-        _ => Err(Error::State),
-    }
-}
-
-/// A slug part: `parts.filter(Boolean)` keeps a non-empty string; null and
-/// undefined drop out. Other values are coerced there and stall here.
-pub fn part(value: Option<&Value>) -> Result<Option<&str>, Error> {
-    match value {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::String(s)) => Ok(Some(s)),
-        _ => Err(Error::State),
-    }
-}
-
-/// `extractIdFromStreamId`, which throws a plain Error on another prefix.
-pub fn stream_id<'f>(row: &'f Fact, prefix: &str) -> Result<&'f str, Error> {
-    row.stream.strip_prefix(prefix).ok_or(Error::Handler)
 }
 
 #[cfg(test)]
