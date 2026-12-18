@@ -29,8 +29,6 @@ import type { JsonObject } from "@chase-sets/primitives/json";
 import { platformControlPlaneSchemaSql } from "@chase-sets/platform-runtime/control-plane";
 import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-sets/platform-runtime/worker-lease";
 import { module as inventory } from "../../../../index";
-import { inventoryCatalogItemSchemaSql } from "../../../../support/catalog-item-support/schema";
-import { inventoryChannelSkuLinkSchemaSql } from "../../../channel-sku-links/read-model/schema";
 
 const name = "catalog_item_runner_parity";
 const identity = "inventory-catalog-item-projection";
@@ -188,12 +186,8 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
     PgTransactionalPool,
   ];
   await source.query(composeModuleSchemaSql({ schemaSql: "" }));
-  for (const target of [native, inc])
-    await target.query(
-      composeModuleSchemaSql({
-        schemaSql: [inventoryCatalogItemSchemaSql, inventoryChannelSkuLinkSchemaSql].join("\n"),
-      }),
-    );
+  // Inventory's full schema: the mirror and channel SKU link tables are among them.
+  for (const target of [native, inc]) await target.query(composeModuleSchemaSql(inventory));
   for (const c of [control, otherControl]) await c.query(platformControlPlaneSchemaSql);
   await source.query(
     "GRANT SELECT ON event_store_events, event_store_events_global_position_seq TO catalog_source_reader",
