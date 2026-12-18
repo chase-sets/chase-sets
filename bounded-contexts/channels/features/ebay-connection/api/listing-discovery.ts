@@ -5,7 +5,9 @@ import type { SetupRead } from "./setup-listing";
 
 const inventory = "https://api.sandbox.ebay.com/sell/inventory/v1";
 const pageSize = 100;
-const maximumOffers = 1000;
+// Total safety cap across all resumable provider passes. Each pass still uses
+// the existing 100-row pages and caller deadline.
+export const maximumScanCandidates = 5000;
 function incomplete(): never {
   throw new EbaySetupError("incomplete");
 }
@@ -29,32 +31,51 @@ async function pages(
   key: "offers" | "inventoryItems",
 ) {
   const rows: Record<string, unknown>[] = [];
+  const seen = new Set<string>();
+  let received = 0;
   let total: number | undefined;
   do {
     signal.throwIfAborted();
-    const url = inventory + path + (path.includes("?") ? "&" : "?") + "limit=100&offset=" + rows.length;
+    const url = inventory + path + (path.includes("?") ? "&" : "?") + "limit=100&offset=" + received;
     const body = record(await read(url, token, signal));
     const page = body[key] === undefined && body.total === 0 ? [] : body[key];
     if (
       !Array.isArray(page) ||
       !Number.isSafeInteger(body.total) ||
       Number(body.total) < 0 ||
-      Number(body.total) > maximumOffers ||
+      Number(body.total) > maximumScanCandidates ||
       (total !== undefined && body.total !== total) ||
-      (body.offset !== undefined && body.offset !== rows.length) ||
+      (body.offset !== undefined && body.offset !== received) ||
       (body.size !== undefined && body.size !== page.length) ||
       page.length > pageSize
     )
       incomplete();
     total = Number(body.total);
-    rows.push(...page.map(record));
+    const pageRows = page.map(record);
+    if (key === "offers") {
+      const pageSeen = new Set<string>();
+      for (const row of pageRows) {
+        const offerId = text(row.offerId);
+        const listingId = text(record(row.listing ?? {}).listingId);
+        const identity = offerId ?? (listingId ? `listing:${listingId}` : null);
+        if (identity && pageSeen.has(identity)) incomplete();
+        if (identity) {
+          pageSeen.add(identity);
+          if (seen.has(identity)) {
+            row.__duplicateAcrossPages = true;
+          } else seen.add(identity);
+        }
+      }
+    }
+    received += pageRows.length;
+    rows.push(...pageRows.filter((row) => row.__duplicateAcrossPages !== true));
     if (
-      rows.length > total ||
-      (rows.length === total && body.next) ||
-      (rows.length < total && (!body.next || page.length !== pageSize))
+      received > total ||
+      (received === total && body.next) ||
+      (received < total && (!body.next || page.length !== pageSize))
     )
       incomplete();
-  } while (rows.length < total);
+  } while (received < total);
   return rows;
 }
 
@@ -112,15 +133,18 @@ export async function discoverEbayOffers(
   const census = variation(JSON.stringify(items));
   const resume = progress?.resume?.census === census ? progress.resume : undefined;
   const result = resume?.offers.slice() ?? [];
-  const offerIds = new Set(result.map((o) => o.offerId));
+  const priorOffers = new Map(result.map((o) => [o.offerId, `${o.listingId}\u0000${o.variation}`]));
+  const listingKeys = new Set(result.map((o) => `${o.listingId}\u0000${o.variation}`));
   const skus = new Set<string>();
-  const inventoryItems = items.map((item) => {
+  const inventoryItems = items.reduce<{ sku: string; item: Record<string, unknown> }[]>((rows, item) => {
     const sku = text(item.sku, 50);
-    if (!sku || skus.has(sku)) incomplete();
+    if (!sku) incomplete();
+    if (skus.has(sku)) incomplete();
     skus.add(sku);
     if (progress) progress.skus[variation(sku)] = sku;
-    return { sku, item };
-  });
+    rows.push({ sku, item });
+    return rows;
+  }, []);
   if (progress && !resume) await progress.save({ census, checked: 0, total: items.length, offers: [] });
   for (let offset = resume?.checked ?? 0; offset < items.length; offset += 4) {
     const batch = inventoryItems.slice(offset, offset + 4);
@@ -137,8 +161,15 @@ export async function discoverEbayOffers(
           const listing = record(offer.listing);
           const listingId = text(listing.listingId);
           const offerId = text(offer.offerId);
-          if (!listingId || !offerId || offerIds.has(offerId)) incomplete();
-          offerIds.add(offerId);
+          if (!listingId || !offerId) incomplete();
+          const listingKey = `${listingId}\u0000${variation(sku)}`;
+          // Repeated observations across passes collapse to one candidate;
+          // conflicting reuse of an offer ID is still malformed provider data.
+          const priorIdentity = priorOffers.get(offerId);
+          if (priorIdentity && priorIdentity !== listingKey) incomplete();
+          if (priorIdentity || listingKeys.has(listingKey)) return [];
+          priorOffers.set(offerId, listingKey);
+          listingKeys.add(listingKey);
           const price = record(record(offer.pricingSummary ?? {}).price ?? {});
           const amount = text(price.value, 24);
           const quantity = Number.isSafeInteger(offer.availableQuantity) ? Number(offer.availableQuantity) : null;
@@ -173,7 +204,7 @@ export async function discoverEbayOffers(
       }),
     );
     result.push(...groups.flat());
-    if (result.length > maximumOffers) incomplete();
+    if (result.length > maximumScanCandidates) incomplete();
     await progress?.save({ census, checked: offset + batch.length, total: items.length, offers: result.slice() });
   }
   if (progress) await verifyMissingOffers(read, token, signal, progress, result);
