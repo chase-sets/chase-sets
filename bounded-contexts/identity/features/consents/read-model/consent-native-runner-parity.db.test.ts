@@ -656,7 +656,8 @@ it.skipIf(!config)(
         "d-retry=still blocked",
         "d-retry-none=already resolved",
         "d-retry-incumbent=still-blocked",
-        "e-steps=reset,recovery database error",
+        // Blocked streams remain after the replay, so neither side completes it.
+        "e-steps=reset,recovery stalled",
         "e-incumbent=Projection group 'identity." + group + "' cannot complete rebuild with blocked streams.",
       ];
       expect(receipts).toEqual({
