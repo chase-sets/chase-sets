@@ -131,10 +131,7 @@ fn the_statements_are_the_incumbent_text() {
     }
     // The one rejection the incumbent makes transient.
     assert!(source.contains(&format!("error.code === \"{}\"", MISSING_LOCATION.0)));
-    assert!(source.contains(&format!(
-        "error.constraint === \"{}\"",
-        MISSING_LOCATION.1
-    )));
+    assert!(source.contains(&format!("error.constraint === \"{}\"", MISSING_LOCATION.1)));
     let schema = include_str!("../../schema.ts");
     assert!(schema.contains(
         "  storage_location_id text NOT NULL REFERENCES inventory_storage_locations(storage_location_id),"
@@ -184,7 +181,11 @@ fn options_and_card_follow_the_incumbent_shape_checks() {
                 data.as_object_mut().unwrap().remove("selectedOptions");
             }
         }
-        assert_eq!(values(CREATED, data)[4].as_deref(), Some(stored), "{options:?}");
+        assert_eq!(
+            values(CREATED, data)[4].as_deref(),
+            Some(stored),
+            "{options:?}"
+        );
     }
     for (card, stored) in [
         (Some(json!(null)), None),
@@ -209,7 +210,9 @@ fn options_and_card_follow_the_incumbent_shape_checks() {
 #[test]
 fn absent_cost_binds_null_and_numbers_bind_through_string() {
     let mut data = created();
-    data.as_object_mut().unwrap().remove("acquisitionCostCurrencyCode");
+    data.as_object_mut()
+        .unwrap()
+        .remove("acquisitionCostCurrencyCode");
     data["acquisitionCostAmount"] = json!(12.5);
     data["totalQuantity"] = json!("4");
     let v = values(CREATED, data);

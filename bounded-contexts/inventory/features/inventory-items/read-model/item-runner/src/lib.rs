@@ -35,7 +35,8 @@ pub const STREAM_PREFIXES: &[&str] = &["inventory."];
 pub const RESET_LOCK: &str = "LOCK TABLE inventory_storage_locations, inventory_items,
           inventory_holds, inventory_restock_decisions IN SHARE ROW EXCLUSIVE MODE";
 pub const RESET_CHILDREN: &str = "SELECT item_id FROM inventory_holds UNION ALL SELECT item_id FROM inventory_restock_decisions LIMIT 1";
-pub const RESET_MISSING: &str = "SELECT event.payload->>'storageLocationId' AS parent_id FROM event_store_events event
+pub const RESET_MISSING: &str =
+    "SELECT event.payload->>'storageLocationId' AS parent_id FROM event_store_events event
      WHERE event.event_type = 'inventory.item.created'
        AND NOT EXISTS (SELECT 1 FROM inventory_storage_locations location
                        WHERE location.storage_location_id = event.payload->>'storageLocationId')
