@@ -43,6 +43,9 @@ const CLUSTER_CONNECTION_LIMITS = Object.freeze({
   "db-s-1vcpu-2gb": 44,
   "db-s-2vcpu-4gb": 94,
   "db-s-4vcpu-8gb": 194,
+  // DigitalOcean's 16 GiB standard tier exposes 397 connections; retain the
+  // same three-connection maintenance reserve used by the smaller tiers.
+  "db-s-6vcpu-16gb": 394,
 });
 const CONNECTION_BUDGET_UPGRADE_TRIGGER_PERCENT = 80;
 
