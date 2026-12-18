@@ -1640,7 +1640,8 @@ describe("managed Postgres Rust client recognition", () => {
     ["src/postgres.rs", "if params.len() != values.len()", "if false"],
     ["src/schema.rs", "Some(_) => return Err(Refusal::Schema),", "Some(_) => Vec::new(),"],
     ["src/text.rs", 'eq_ignore_ascii_case("jp")', 'eq_ignore_ascii_case("xx")'],
-    [runnerRelative + "/src/recovery.rs", "WHERE contype = 'f'", "WHERE contype = 'c'"],
+    // One level deeper than the other writers.
+    ["../" + runnerRelative + "/src/recovery.rs", "WHERE contype = 'f'", "WHERE contype = 'c'"],
   ])("refuses the unchanged catalog mirror writer manifest after changing %s: %s", (target, before, after) => {
     const files = catalogItemWriterFiles();
     const path = posix.join(catalogItemWriterDir, target);
