@@ -219,6 +219,9 @@ export function createConnectorOperationCoordinator(transport: Ports) {
           (pair[0] === "tcgplayer-tracking-writeback" &&
             pair[1] === "tracking-writeback" &&
             executor.unit === "operation") ||
+          (pair[0] === "tcgplayer-ship-without-tracking" &&
+            pair[1] === "ship-without-tracking" &&
+            executor.unit === "operation") ||
           (["publish", "update"].includes(pair[0]) && pair[1] === "draft")
         )
       )
@@ -428,7 +431,8 @@ export function createConnectorOperationCoordinator(transport: Ports) {
                     ? { kind, reason: "claimant-cancelled" }
                     : { kind: "order-pull-unknown", reason: "admission-ambiguous" },
               }
-            : member.operationKind === "tcgplayer-tracking-writeback"
+            : member.operationKind === "tcgplayer-tracking-writeback" ||
+                member.operationKind === "tcgplayer-ship-without-tracking"
               ? {
                   operationKind: member.operationKind,
                   operationId: member.operationId,
@@ -438,14 +442,20 @@ export function createConnectorOperationCoordinator(transport: Ports) {
                   payloadDigest: member.payloadDigest,
                   outcome:
                     kind === "rejected"
-                      ? { kind: "rejected", reason: "invalid-tracking" }
+                      ? {
+                          kind: "rejected",
+                          reason:
+                            member.operationKind === "tcgplayer-tracking-writeback"
+                              ? "invalid-tracking"
+                              : "provider-rejected",
+                        }
                       : { kind: "outcome-unknown", reason: "unprovable-response" },
                 }
               : {
                   operationId: member.operationId,
                   attemptId: member.attemptId,
                   claimGeneration: member.claimGeneration,
-                  desiredStateSequence: member.desiredStateSequence,
+                  desiredStateSequence: "desiredStateSequence" in member ? member.desiredStateSequence : 0,
                   outcome:
                     kind === "abandoned"
                       ? { kind, reason: "claimant-cancelled" }
@@ -480,8 +490,9 @@ export function createConnectorOperationCoordinator(transport: Ports) {
       if (operation.operationKind === "tcgplayer-live-export" && !capabilities.includes("tcgplayer-live-export"))
         refuse();
       if (
-        operation.operationKind === "tcgplayer-tracking-writeback" &&
-        !capabilities.includes("tcgplayer-tracking-writeback")
+        (operation.operationKind === "tcgplayer-tracking-writeback" ||
+          operation.operationKind === "tcgplayer-ship-without-tracking") &&
+        !capabilities.includes(operation.operationKind)
       )
         refuse();
       return operation;
@@ -569,15 +580,14 @@ export function createConnectorOperationCoordinator(transport: Ports) {
                 ...(old?.operationKind === "tcgplayer-live-export" && old.handoff ? { handoff: old.handoff } : {}),
               }
             : operation.operationKind === "tcgplayer-tracking-writeback"
-              ? {
-                  operationKind: operation.operationKind,
-                  payload: operation.payload,
-                }
-              : {
-                  operationKind: operation.operationKind,
-                  payload: operation.payload,
-                  desiredStateSequence: operation.desiredStateSequence,
-                }),
+              ? { operationKind: operation.operationKind, payload: operation.payload }
+              : operation.operationKind === "tcgplayer-ship-without-tracking"
+                ? { operationKind: operation.operationKind, payload: operation.payload }
+                : {
+                    operationKind: operation.operationKind,
+                    payload: operation.payload,
+                    desiredStateSequence: "desiredStateSequence" in operation ? operation.desiredStateSequence : 0,
+                  }),
         payloadDigest: operation.payloadDigest,
         state: released.has(operation.operationId)
           ? "prepared"
@@ -816,11 +826,18 @@ export function createConnectorOperationCoordinator(transport: Ports) {
     const trackingExecution = (operationId: string, signal: AbortSignal): TrackingWriteBackExecution | undefined => {
       const current = () => {
         const member = state.members.find((row) => row.operationId === operationId);
-        if (!member || member.operationKind !== "tcgplayer-tracking-writeback") refuse();
+        if (
+          !member ||
+          (member.operationKind !== "tcgplayer-tracking-writeback" &&
+            member.operationKind !== "tcgplayer-ship-without-tracking")
+        )
+          refuse();
         return member;
       };
       if (
-        state.members.find((row) => row.operationId === operationId)?.operationKind !== "tcgplayer-tracking-writeback"
+        !["tcgplayer-tracking-writeback", "tcgplayer-ship-without-tracking"].includes(
+          state.members.find((row) => row.operationId === operationId)?.operationKind ?? "",
+        )
       )
         return undefined;
       const bound = current();
@@ -1163,7 +1180,8 @@ export function createConnectorOperationCoordinator(transport: Ports) {
               outcome.outcome.reason === "authority-unavailable";
             const trackingDisposition =
               "operationKind" in outcome &&
-              outcome.operationKind === "tcgplayer-tracking-writeback" &&
+              (outcome.operationKind === "tcgplayer-tracking-writeback" ||
+                outcome.operationKind === "tcgplayer-ship-without-tracking") &&
               (outcome.outcome.kind === "rejected" ||
                 outcome.outcome.kind === "outcome-unknown" ||
                 outcome.outcome.kind === "not-attempted");

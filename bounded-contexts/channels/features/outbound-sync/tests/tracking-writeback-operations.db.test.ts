@@ -38,6 +38,18 @@ const payload = {
   publicUrl: null,
   shippedMessage: null,
 };
+const shipPayload = {
+  kind: "ship-without-tracking" as const,
+  version: 1 as const,
+  connectionId: "conn_tracking",
+  packageId: "pkg_letter",
+  recordId: "record_letter",
+  externalOrderReference: "TCG-LETTER",
+  providerKey: "tcgplayer" as const,
+  labelReference: "label_letter",
+  attemptKey: "attempt_letter",
+  shippedMessage: null,
+};
 
 describeDb("tracking write-back operation claim/report fences", () => {
   beforeAll(async () => {
@@ -239,5 +251,25 @@ describeDb("tracking write-back operation claim/report fences", () => {
       "SELECT count(*)::integer AS count FROM event_store_events WHERE event_type='channels.tracking-writeback.reported'",
     );
     expect(afterFact.rows[0]?.count).toBe(beforeFact.rows[0]?.count);
+  });
+
+  it("claims ship-without-tracking in enqueue order with tracking work", async () => {
+    await enqueueTrackingWriteBack(pool, {
+      tenantId: "tnt_tracking" as never,
+      sellerAccountId: "acc_tracking" as never,
+      payload: shipPayload,
+      at: "2026-12-17T00:00:00.000Z",
+    });
+    const claim = await reserveTrackingWriteBack(pool, {
+      connectionId: shipPayload.connectionId,
+      providerIdentity: { providerKey: "tcgplayer", environment: "production" },
+      claimant: { claimantKind: "connector", claimantId: "connector_tracking" },
+      reservationId: "reservation_letter",
+      reservedAt: "2026-12-17T00:00:01.000Z",
+      leaseExpiresAt: "2026-12-17T00:01:01.000Z",
+      attemptId: "attempt_id_letter",
+      operationKinds: ["tcgplayer-ship-without-tracking"],
+    });
+    expect(claim).toMatchObject({ operationKind: "tcgplayer-ship-without-tracking", payload: shipPayload });
   });
 });

@@ -1170,6 +1170,58 @@ describe("managed Postgres Rust client recognition", () => {
       expectUnrecognizedRust(bad, storageLocationWriterDir + "/" + path);
   });
 
+  const turnaroundPublicationWriterDir =
+    "bounded-contexts/inventory/features/turnaround/read-model/turnaround-publication-runner";
+  function turnaroundPublicationWriterFiles() {
+    const files = writerFiles();
+    for (const target of [
+      "Cargo.toml",
+      "examples/turnaround_publication_runner_parity.rs",
+      "src/lib.rs",
+      "src/postgres.rs",
+      "src/tests.rs",
+    ]) {
+      const path = posix.join(turnaroundPublicationWriterDir, target);
+      files[path] = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
+    }
+    return files;
+  }
+  it("binds the complete turnaround publication writer but not a sibling consumer of its session", () => {
+    const files = turnaroundPublicationWriterFiles();
+    const report = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(report)).toEqual([]);
+    expect(member(report, turnaroundPublicationWriterDir + "/Cargo.toml")?.class).toBe("rust-bound-writer-manifest");
+    for (const path of ["src/postgres.rs", "examples/turnaround_publication_runner_parity.rs"])
+      expect(member(report, turnaroundPublicationWriterDir + "/" + path)?.class).toBe("rust-validated-seam-writer");
+    const sibling = turnaroundPublicationWriterDir + "/examples/unbound.rs";
+    const bad = scanNativeFixture({
+      ...files,
+      [sibling]: "use chase_sets_inventory_turnaround_publication_runner::postgres::run_once;",
+    });
+    expectUnrecognizedRust(bad, sibling);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+  });
+  it.each([
+    ["src/lib.rs", "ON CONFLICT (event_id) DO NOTHING", "ON CONFLICT (event_id) DO UPDATE SET at = now()"],
+    [
+      "src/lib.rs",
+      'LISTING_STREAM_PREFIX: &str = "marketplace.listing-"',
+      'LISTING_STREAM_PREFIX: &str = "marketplace."',
+    ],
+    ["src/postgres.rs", "map_err(|_| Error::State)", "map_err(|_| Error::Handler)"],
+    ["src/postgres.rs", "Some(Reset::TruncateOwnedTables)", "Some(Reset::GenerationCutover)"],
+    [runnerRelative + "/src/recovery.rs", "WHERE contype = 'f'", "WHERE contype = 'c'"],
+  ])("refuses the unchanged turnaround publication writer manifest after changing %s: %s", (target, before, after) => {
+    const files = turnaroundPublicationWriterFiles();
+    const path = posix.join(turnaroundPublicationWriterDir, target);
+    expect(files[path]).toContain(before);
+    files[path] = files[path].replace(before, after);
+    const bad = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+    for (const path of ["Cargo.toml", "src/postgres.rs", "examples/turnaround_publication_runner_parity.rs"])
+      expectUnrecognizedRust(bad, turnaroundPublicationWriterDir + "/" + path);
+  });
+
   const reservationWriterDir = "bounded-contexts/inventory/features/reservations/read-model/reservation-runner";
   function reservationWriterFiles() {
     const files = writerFiles();
@@ -1602,6 +1654,53 @@ describe("managed Postgres Rust client recognition", () => {
     expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
     for (const path of ["Cargo.toml", "src/postgres.rs", "examples/item_runner_parity.rs"])
       expectUnrecognizedRust(bad, itemWriterDir + "/" + path);
+  });
+
+  const turnaroundWriterDir = "bounded-contexts/inventory/features/turnaround/read-model/turnaround-runner";
+  function turnaroundWriterFiles() {
+    const files = writerFiles();
+    for (const target of [
+      "Cargo.toml",
+      "examples/turnaround_runner_parity.rs",
+      "src/lib.rs",
+      "src/postgres.rs",
+      "src/tests.rs",
+    ]) {
+      const path = posix.join(turnaroundWriterDir, target);
+      files[path] = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
+    }
+    return files;
+  }
+  it("binds the complete turnaround writer but not a sibling consumer of its session", () => {
+    const files = turnaroundWriterFiles();
+    const report = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(report)).toEqual([]);
+    expect(member(report, turnaroundWriterDir + "/Cargo.toml")?.class).toBe("rust-bound-writer-manifest");
+    for (const path of ["src/postgres.rs", "examples/turnaround_runner_parity.rs"])
+      expect(member(report, turnaroundWriterDir + "/" + path)?.class).toBe("rust-validated-seam-writer");
+    const sibling = turnaroundWriterDir + "/examples/unbound.rs";
+    const bad = scanNativeFixture({
+      ...files,
+      [sibling]: "use chase_sets_inventory_turnaround_runner::postgres::run_once;",
+    });
+    expectUnrecognizedRust(bad, sibling);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+  });
+  it.each([
+    ["src/lib.rs", "ON CONFLICT (event_id) DO NOTHING", "ON CONFLICT (event_id) DO UPDATE SET recorded_at = now()"],
+    ["src/lib.rs", 'STREAM_PREFIXES: &[&str] = &["inventory."]', 'STREAM_PREFIXES: &[&str] = &["inventory"]'],
+    ["src/postgres.rs", "Refusal::Throws(_) => Error::Handler", "Refusal::Throws(_) => Error::State"],
+    ["src/postgres.rs", "Some(Reset::TruncateOwnedTables)", "Some(Reset::GenerationCutover)"],
+    [runnerRelative + "/src/recovery.rs", "WHERE contype = 'f'", "WHERE contype = 'c'"],
+  ])("refuses the unchanged turnaround writer manifest after changing %s: %s", (target, before, after) => {
+    const files = turnaroundWriterFiles();
+    const path = posix.join(turnaroundWriterDir, target);
+    expect(files[path]).toContain(before);
+    files[path] = files[path].replace(before, after);
+    const bad = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+    for (const path of ["Cargo.toml", "src/postgres.rs", "examples/turnaround_runner_parity.rs"])
+      expectUnrecognizedRust(bad, turnaroundWriterDir + "/" + path);
   });
 
   const holdCollisionWriterDir = "bounded-contexts/inventory/features/hold-collisions/read-model/hold-collision-runner";

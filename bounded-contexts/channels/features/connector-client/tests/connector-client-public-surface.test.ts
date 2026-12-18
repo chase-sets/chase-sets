@@ -69,6 +69,7 @@ describe("connector-client-public-surface", () => {
       "createTcgplayerLiveExportExecutor",
       "createReadyToShipCanaryExecutor",
       "createTcgplayerTrackingWriteBackExecutor",
+      "createTcgplayerShipWithoutTrackingExecutor",
       "isLiveExportAuthorityRequest",
       "tcgplayerLiveExportAuthority",
       "TcgplayerLiveExportAuthority",
