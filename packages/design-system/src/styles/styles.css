@@ -92,6 +92,13 @@
     --spotlight-card: var(--dark-card);
     --spotlight-foreground: var(--dark-foreground);
     --spotlight-border: rgba(242, 239, 250, 0.18);
+    /* Print documents keep paper and ink stable across app themes. */
+    --print-paper: #ffffff;
+    --print-ink: #0f172a;
+    --print-border: #cbd5e1;
+    --print-rule: #e2e8f0;
+    --print-muted: #475569;
+    --print-shadow: 0 1.5rem 3rem rgba(15, 23, 42, 0.12);
     --surface-line: rgba(255, 255, 255, 0.86);
     --surface-depth: rgba(33, 29, 51, 0.05);
     --shadow-sm: 0 1px 2px rgba(33, 29, 51, 0.07);
@@ -237,6 +244,12 @@
     --dark-spotlight-card: var(--dark-card);
     --dark-spotlight-foreground: var(--dark-foreground);
     --dark-spotlight-border: rgba(242, 239, 250, 0.18);
+    --dark-print-paper: #ffffff;
+    --dark-print-ink: #0f172a;
+    --dark-print-border: #cbd5e1;
+    --dark-print-rule: #e2e8f0;
+    --dark-print-muted: #475569;
+    --dark-print-shadow: 0 1.5rem 3rem rgba(15, 23, 42, 0.12);
     --dark-surface-line: rgba(242, 239, 250, 0.06);
     --dark-surface-depth: rgba(6, 5, 11, 0.28);
     --dark-shadow-sm: 0 1px 2px rgba(6, 5, 11, 0.32);
