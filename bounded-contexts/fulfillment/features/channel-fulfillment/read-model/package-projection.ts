@@ -230,7 +230,10 @@ export function buildChannelPackageProjectionHandlers(db: PgQueryable) {
                ELSE jsonb_set(stored.value,'{writeBacks}',
                  COALESCE(stored.value->'writeBacks','[]'::jsonb) || jsonb_build_array(jsonb_build_object(
                    'kind',dispatch.value->>'kind','labelReference',$3::text,
-                   'attemptKey',dispatch.value->>'attemptKey','state','pending')))
+                   'attemptKey',dispatch.value->>'attemptKey',
+                   'state',COALESCE(dispatch.value->>'state','pending'),'at',$7::text
+                 ) || CASE WHEN dispatch.value ? 'reason'
+                   THEN jsonb_build_object('reason',dispatch.value->>'reason') ELSE '{}'::jsonb END))
                END ORDER BY stored.position),'[]'::jsonb)
                FROM jsonb_array_elements(members) WITH ORDINALITY AS stored(value, position)
                LEFT JOIN LATERAL (
@@ -245,6 +248,7 @@ export function buildChannelPackageProjectionHandlers(db: PgQueryable) {
           data.occurredAt,
           data.trackingIdentifier,
           JSON.stringify(data.members),
+          data.occurredAt,
         ],
       );
     },
