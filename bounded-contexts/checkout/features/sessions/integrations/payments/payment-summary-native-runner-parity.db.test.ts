@@ -569,27 +569,20 @@ it.skipIf(!config)(
         }
         console.info("c, o: array and object binds stall the native group; the incumbent applies them on handback");
 
-        // An applicable refund: the incumbent's statement compares the text
-        // amount with a numeric bind, which PostgreSQL rejects, so it
-        // quarantines the payment's stream (#12899). The native runner fails
-        // to prepare the same text, which it cannot tell from a transient
-        // failure, so it stalls the group; the incumbent quarantines the
-        // stream on handback and the native runner then resumes.
-        {
-          const ledgerBefore = await ledger(native);
-          const at = await status("pay_e", "refunded", { refundedAt: "2026-12-12T00:00:00Z", refundedAmount: "1.00" });
-          note("r-native", await probe());
-          expect((await checkpoint(native)).pos).toBe(String(at - 1));
-          expect((await ledger(native)).slice(ledgerBefore.length)).toMatchObject([
-            { global_position: String(at), status: "transient" },
-          ]);
-          note("r-incumbent", String((await ts(native, control, "payment-summary-incumbent")).processed));
-          note("r-resume", await probe());
+        // Refunds compare the text amount numerically (#12899): a partial
+        // refund, then a cumulative full one bound from a number at another
+        // scale than the stored "21.00".
+        for (const [label, at, amount, expected] of [
+          ["r-partial", "2026-12-12T00:00:00Z", "1.00", "partially-refunded"],
+          ["r-full", "2026-12-13T00:00:00Z", 21, "refunded"],
+        ] as const) {
+          await status("pay_e", "refunded", { refundedAt: at, refundedAmount: amount });
+          note(label, await probe());
           await ts();
           await parity();
-          expect((await quarantineDetail(native)).blocked.map((b) => b.stream_id)).toContain(stream("pay_e"));
+          expect((await summaries(native)).find((r) => r.payment_id === "pay_e")).toMatchObject({ status: expected });
         }
-        console.info("r: a refund quarantines on the incumbent and stalls the native group until a handback");
+        console.info("r: a partial then a full refund at another scale apply on both");
 
         // A lost recovery marker with blocked streams and the stalled facts in
         // the history: both truncate and replay and complete no rebuild. The
@@ -607,24 +600,18 @@ it.skipIf(!config)(
         const stalledGeneration = { state: "rebuilding", rebuilding: true, projection_revision: 1 };
         expect(await generation(native)).toEqual(stalledGeneration);
         expect(await generation(inc)).toEqual(stalledGeneration);
-        expect(await summaries(native)).toEqual(
-          (await summaries(inc)).filter((r) => !["pay_c2", "pay_o"].includes(String(r.payment_id))),
-        );
-        // Before the native stall the quarantines match, retry counts included
-        // (each side took one operator retry above). The refund after it is
-        // blocked again by the incumbent's replay, while the native replay has
-        // not reached it, so its reset left it resolved.
-        const stall = Math.min(...stalls);
-        const beforeStall = (q: Awaited<ReturnType<typeof quarantineDetail>>) => ({
-          blocked: q.blocked.filter((b) => Number(b.first_blocked_global_position) < stall),
-          poison: q.poison.filter((p) => Number(p.global_position) < stall),
-        });
-        const nativeQuarantine = await quarantineDetail(native);
-        const incumbentQuarantine = await quarantineDetail(inc);
-        expect(beforeStall(nativeQuarantine)).toEqual(beforeStall(incumbentQuarantine));
-        const refund = (q: typeof nativeQuarantine) =>
-          q.blocked.filter((b) => b.stream_id === stream("pay_e")).map((b) => b.state);
-        expect([refund(nativeQuarantine), refund(incumbentQuarantine)]).toEqual([["resolved"], ["blocked"]]);
+        // The native replay stops at the first stalled fact, before the
+        // refunds the incumbent replays.
+        expect((await checkpoint(native)).pos).toBe(String(Math.min(...stalls) - 1));
+        const replayed = (rows: Awaited<ReturnType<typeof summaries>>) =>
+          rows.filter((r) => !["pay_c2", "pay_o", "pay_e"].includes(String(r.payment_id)));
+        expect(replayed(await summaries(native))).toEqual(replayed(await summaries(inc)));
+        const refunded = async (db: typeof native) =>
+          (await summaries(db)).find((r) => r.payment_id === "pay_e")?.status;
+        expect([await refunded(native), await refunded(inc)]).toEqual(["disputed", "refunded"]);
+        // The quarantines match, retry counts included (each side took one
+        // operator retry above): no stream blocks after the native stall.
+        expect(await quarantineDetail(native)).toEqual(await quarantineDetail(inc));
         console.info("e: truncate and replay with blocked streams stalls the rebuild on both");
       });
       console.info("receipts", JSON.stringify(receipts));
@@ -653,9 +640,8 @@ it.skipIf(!config)(
         "o-native=page refused",
         "o-incumbent=1",
         "o-resume=applied 28 0",
-        "r-native=page refused",
-        "r-incumbent=1",
-        "r-resume=applied 29 0",
+        "r-partial=applied 29 1",
+        "r-full=applied 30 1",
         "e-steps=reset,recovery database error",
         "e-incumbent=Projection group 'checkout.checkout.payment-summary-projection' cannot complete rebuild with blocked streams.",
       ]);

@@ -83,7 +83,7 @@ pub const STATUS: &str = "UPDATE checkout_payment_summary_pages
 
 /// `updatePaymentRefundStatus`.
 pub const REFUND: &str = "UPDATE checkout_payment_summary_pages
-        SET status = CASE WHEN amount = $2::numeric THEN 'refunded' ELSE 'partially-refunded' END,
+        SET status = CASE WHEN amount::numeric = $2::numeric THEN 'refunded' ELSE 'partially-refunded' END,
             updated_at = $3,
             last_stream_version = $4
       WHERE payment_id = $1

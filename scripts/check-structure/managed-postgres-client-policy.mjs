@@ -408,7 +408,7 @@ const checkoutPaymentSummaryWriter = {
   statements: {},
   consumers: {
     "examples/payment_summary_runner_parity.rs": "0622f6adb50a481ba60a502ef54acfce3542b4fc672015513117ebee7d708155",
-    "src/lib.rs": "e38de858ad4e7ecf90f196e35217d540593a3225b5a997abae0370dab92494e0",
+    "src/lib.rs": "0994f8a0f5e7d216db13b5b02cca345fe69dc457339d1602e30c78f64746a8c2",
     "src/postgres.rs": "333f06f86e61a1be4110b1427e4f5d3b83c248bcc868042df0c1d8722da487e2",
     "src/tests.rs": "3a4d823870cb82e6dd9bea762e4bd071264018e21d8733a60acf6bc0be72fc60",
   },
