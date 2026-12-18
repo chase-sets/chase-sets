@@ -64,7 +64,7 @@ export function buildTrackingWriteBackProjectionHandlers(db: PgQueryable) {
           labelReference: data.labelReference,
           attemptKey: member.attemptKey,
           publicUrl: data.publicTrackingUrl ?? null,
-          shippedMessage: await shippedMessage(
+          shippedMessage: await renderTrackingWriteBackShippedMessage(
             db,
             member.connectionId,
             member.externalOrderReference,
@@ -138,7 +138,7 @@ export function buildTrackingWriteBackProjectionHandlers(db: PgQueryable) {
   });
 }
 
-async function shippedMessage(
+export async function renderTrackingWriteBackShippedMessage(
   db: PgQueryable,
   connectionId: string,
   externalOrderReference: string,
@@ -151,20 +151,26 @@ async function shippedMessage(
   const sent = await db.query(
     `SELECT 1 FROM channel_tracking_writeback_operations
       WHERE connection_id=$1 AND external_order_reference=$2
-        AND payload->>'shippedMessage' IS NOT NULL LIMIT 1`,
+        AND payload->>'shippedMessage' IS NOT NULL
+        AND NOT (status='failed' AND outcome->>'kind'='rejected')
+      LIMIT 1`,
     [connectionId, externalOrderReference],
   );
   if (sent.rows[0]) return null;
-  const result = await db.query<{ shipped_message_enabled: boolean | null; shipped_message_template: string | null }>(
-    `SELECT shipped_message_enabled,shipped_message_template FROM channels_connection_publication_settings WHERE connection_id=$1`,
+  const result = await db.query<{ enabled: boolean; template: string }>(
+    `SELECT enabled,template FROM channels_connection_shipped_message_settings WHERE connection_id=$1`,
     [connectionId],
   );
   const row = result.rows[0];
-  return renderShippedMessage(
-    {
-      enabled: row?.shipped_message_enabled ?? true,
-      template: row?.shipped_message_template ?? defaultShippedMessageTemplate,
-    },
-    publicUrl,
-  ).message;
+  try {
+    return renderShippedMessage(
+      {
+        enabled: row?.enabled ?? true,
+        template: row?.template ?? defaultShippedMessageTemplate,
+      },
+      publicUrl,
+    ).message;
+  } catch {
+    return null;
+  }
 }

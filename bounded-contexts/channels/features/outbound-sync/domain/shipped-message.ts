@@ -11,7 +11,7 @@ export function renderShippedMessage(
   setting: ShippedMessageSetting,
   publicUrl: string | null,
 ): Readonly<{ message: string | null; reason: "sent" | "disabled" | "tracking-url-unavailable" }> {
-  validateShippedMessageTemplate(setting.template, setting.enabled);
+  validateShippedMessageTemplate(setting.template);
   if (!setting.enabled) return { message: null, reason: "disabled" };
   if (!publicUrl) return { message: null, reason: "tracking-url-unavailable" };
   const message = setting.template.replace("{trackingLink}", publicUrl);

@@ -1,9 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   defaultShippedMessageTemplate,
   renderShippedMessage,
   validateShippedMessageTemplate,
 } from "../domain/shipped-message";
+import { renderTrackingWriteBackShippedMessage } from "../read-model/tracking-writeback-projection";
 
 describe("shipped-message rendering", () => {
   it("renders the exact public URL once", () => {
@@ -22,6 +23,12 @@ describe("shipped-message rendering", () => {
       message: null,
       reason: "tracking-url-unavailable",
     });
+    expect(() =>
+      renderShippedMessage(
+        { enabled: true, template: "x".repeat(390) + "{trackingLink}" },
+        "https://track.easypost.com/track/v1/trk_1",
+      ),
+    ).toThrow();
   });
   it("rejects markup and unknown or repeated placeholders", () => {
     expect(() => validateShippedMessageTemplate("<b>{trackingLink}</b>")).toThrow();
@@ -29,6 +36,29 @@ describe("shipped-message rendering", () => {
     expect(() => validateShippedMessageTemplate("{trackingLink} {trackingLink}")).toThrow();
     expect(() => validateShippedMessageTemplate(" ")).toThrow();
     expect(() => validateShippedMessageTemplate("{trackingLink}".repeat(513))).toThrow();
-    expect(() => validateShippedMessageTemplate("{trackingLink}", false)).not.toThrow();
+    expect(() => validateShippedMessageTemplate("{trackingLink}")).not.toThrow();
+  });
+
+  it("fails closed for invalid stored templates and rendered overflow", async () => {
+    const db = {
+      query: vi
+        .fn()
+        .mockResolvedValueOnce({ rows: [] })
+        .mockResolvedValueOnce({ rows: [] })
+        .mockResolvedValueOnce({ rows: [{ enabled: true, template: "{trackingLink}" + "{" }] }),
+    };
+    await expect(
+      renderTrackingWriteBackShippedMessage(db, "conn_1", "order_1", "https://track.easypost.com/track/v1/trk_1"),
+    ).resolves.toBeNull();
+    const overflow = {
+      query: vi
+        .fn()
+        .mockResolvedValueOnce({ rows: [] })
+        .mockResolvedValueOnce({ rows: [] })
+        .mockResolvedValueOnce({ rows: [{ enabled: true, template: "x".repeat(390) + "{trackingLink}" }] }),
+    };
+    await expect(
+      renderTrackingWriteBackShippedMessage(overflow, "conn_1", "order_1", "https://track.easypost.com/track/v1/trk_1"),
+    ).resolves.toBeNull();
   });
 });

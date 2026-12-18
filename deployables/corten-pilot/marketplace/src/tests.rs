@@ -25580,7 +25580,7 @@ async fn shipped_message_settings_have_defaults_and_support_disable_edit_and_res
     let (_, _, html) = pilot.send(get(PUBLICATION, Some("channeler"))).await;
     assert!(text(&html).contains("Message buyers when an order ships"), "{html}");
     assert!(text(&html).contains("Your order has shipped. Track it here:"), "{html}");
-    assert!(text(&html).contains("Use {trackingLink} for the buyer's tracking link."), "{html}");
+    assert!(html.contains("Use {trackingLink} for the buyer&#39;s tracking link."), "{html}");
     assert!(html.contains(r#"name="shippedMessageTemplate""#), "{html}");
 
     let form = shipped_message_form(&[]);
