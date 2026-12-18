@@ -146,7 +146,7 @@ describe("connector authority and producer boundary", () => {
       false,
     );
   });
-  it("prompts for buyer messaging only when the active connection has the default-enabled setting", async () => {
+  it("asks for buyer messaging on an idle claim only when the active connection has the default-enabled setting", async () => {
     const active = harness();
     expect(
       await active.services.claim(
@@ -156,7 +156,20 @@ describe("connector authority and producer boundary", () => {
         true,
       ),
     ).toMatchObject({ buyerMessages: "permission" });
-    expect(active.reserve).not.toHaveBeenCalled();
+    expect(active.reserve).toHaveBeenCalledOnce();
+
+    // Work that is waiting is always handed over; the ask waits for an idle poll.
+    const busy = harness();
+    const reservation = { reservationId: "res_waiting" } as unknown as Awaited<ReturnType<typeof busy.reserve>>;
+    busy.reserve.mockResolvedValueOnce(reservation);
+    const handed = await busy.services.claim(
+      busy.input,
+      { capabilities: ["tcgplayer-live-export"], buyerMessages: "required" },
+      busy.identify,
+      true,
+    );
+    expect(handed).toMatchObject({ reservation });
+    expect(handed).not.toHaveProperty("buyerMessages");
 
     const disabled = harness();
     vi.mocked(disabled.db.query).mockImplementation(async (sql) =>

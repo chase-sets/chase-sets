@@ -329,8 +329,35 @@ export function createConnectorTransport(
       // Only the server knows the active lease. Do not reserve work beyond the presented token's lifetime.
       const maxLeaseExpiresAtMs = admission.accessExpiresAtMs - 30_000;
       const insufficient = () => maxLeaseExpiresAtMs <= now().getTime() + resolved.leaseMs;
+      const reservation =
+        !dispatchWindows || admission.paused || value.maxOperations === 0 || insufficient()
+          ? null
+          : await deps.outboundSync.reserveConnectorClaimedOperations({
+              connectionId: input.connectionId,
+              claimant: { claimantKind: "connector", claimantId: admission.pairingId },
+              registry: deps.registry,
+              maxOperations: Math.min(
+                value.maxOperations ?? connectorJournalMemberLimit,
+                connectorJournalMemberLimit,
+                resolved.maxOperationsPerClaim,
+              ),
+              leaseMs: resolved.leaseMs,
+              maxLeaseExpiresAtMs,
+              capabilities: value.capabilities ?? [],
+              ...(admission.canaryGrantId ? { canaryGrantId: admission.canaryGrantId } : {}),
+            });
+      // Lets a connector confirm, between provider reads, that the server still authorizes them.
+      const connectionState = admission.active ? ("active" as const) : ("inactive" as const);
+      if (!reservation && !admission.paused && insufficient())
+        return {
+          reservation: null,
+          pollWindowSeconds: resolved.pollWindowSeconds,
+          requiredLeaseMs: resolved.leaseMs,
+          connectionState,
+        };
+      // Ask for buyer messaging only when no work is waiting, so a seller who declines it still gets every other operation.
       const buyerMessages =
-        !insufficient() &&
+        !reservation &&
         dispatchWindows &&
         !admission.paused &&
         value.buyerMessages === "required" &&
@@ -361,36 +388,6 @@ export function createConnectorTransport(
               identify,
             )
           : null;
-      const reservation =
-        !dispatchWindows ||
-        admission.paused ||
-        value.maxOperations === 0 ||
-        insufficient() ||
-        buyerMessages === "permission"
-          ? null
-          : await deps.outboundSync.reserveConnectorClaimedOperations({
-              connectionId: input.connectionId,
-              claimant: { claimantKind: "connector", claimantId: admission.pairingId },
-              registry: deps.registry,
-              maxOperations: Math.min(
-                value.maxOperations ?? connectorJournalMemberLimit,
-                connectorJournalMemberLimit,
-                resolved.maxOperationsPerClaim,
-              ),
-              leaseMs: resolved.leaseMs,
-              maxLeaseExpiresAtMs,
-              capabilities: value.capabilities ?? [],
-              ...(admission.canaryGrantId ? { canaryGrantId: admission.canaryGrantId } : {}),
-            });
-      // Lets a connector confirm, between provider reads, that the server still authorizes them.
-      const connectionState = admission.active ? ("active" as const) : ("inactive" as const);
-      if (!reservation && !admission.paused && insufficient())
-        return {
-          reservation: null,
-          pollWindowSeconds: resolved.pollWindowSeconds,
-          requiredLeaseMs: resolved.leaseMs,
-          connectionState,
-        };
       const permission = value.history;
       const history =
         !reservation &&

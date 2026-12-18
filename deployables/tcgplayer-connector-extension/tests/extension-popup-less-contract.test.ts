@@ -132,7 +132,7 @@ describe("extension-popup-less-contract", () => {
     original.mockClear();
     await action.setTitle({ ...status, needsHistoryAccess: true });
     expect(title).toBe(
-      "Allow Chase Sets to read your TCGplayer orders, card details and market prices and message your buyers",
+      "Allow Chase Sets to read your TCGplayer orders, card details and market prices, and send buyers their tracking",
     );
     const restarted = chromeAction(orders);
     restarted.onClicked(original);
@@ -143,7 +143,7 @@ describe("extension-popup-less-contract", () => {
     fixture.chrome.tabs.create.mockClear();
     await chromeAction(orders).setTitle(status);
     expect(title).toBe(
-      "Allow Chase Sets to read your TCGplayer orders, card details and market prices and message your buyers",
+      "Allow Chase Sets to read your TCGplayer orders, card details and market prices, and send buyers their tracking",
     );
     expect(await orders.access()).toBe("required");
     expect(await optionalHosts([], "order-history", 2).access()).toBeUndefined();
@@ -172,7 +172,7 @@ describe("extension-popup-less-contract", () => {
     await vi.waitFor(() => expect(fixture.chrome.tabs.create).toHaveBeenCalledOnce());
     await action.setTitle({ ...status, needsHistoryAccess: true });
     expect(title).toBe(
-      "Allow Chase Sets to read your TCGplayer orders, card details and market prices and message your buyers",
+      "Allow Chase Sets to read your TCGplayer orders, card details and market prices, and send buyers their tracking",
     );
     await fixture.click();
     await vi.waitFor(() => expect(fixture.chrome.tabs.create).toHaveBeenCalledTimes(2));
