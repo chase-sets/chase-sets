@@ -103,7 +103,10 @@ fn the_context_declares_the_reset_and_tables() {
     assert_eq!(groups[0]["sourceContextNames"], json!([REPLAY.source]));
     assert!(groups[0].get("projectionRevision").is_none());
     assert_eq!(REPLAY.revision, 1);
-    assert_eq!(TRUNCATE, format!("TRUNCATE TABLE {}", OWNED_TABLES.join(", ")));
+    assert_eq!(
+        TRUNCATE,
+        format!("TRUNCATE TABLE {}", OWNED_TABLES.join(", "))
+    );
     let runtime = include_str!("../../../api/runtime.ts");
     assert!(runtime.contains(
         r#"    createProjectionHandlerSet({
@@ -132,7 +135,12 @@ fn the_statements_are_the_incumbent_text() {
         assert_eq!(incumbent.matches(binds).count(), 1, "{binds}");
     }
     assert_eq!(incumbent.matches("reason: data.reason,").count(), 2);
-    assert_eq!(incumbent.matches("updatedAt: event.timing.recordedAt,").count(), 2);
+    assert_eq!(
+        incumbent
+            .matches("updatedAt: event.timing.recordedAt,")
+            .count(),
+        2
+    );
 }
 
 #[test]
@@ -144,7 +152,15 @@ fn a_dismissal_parks_the_item_without_a_deferral_time() {
         ),
         Statement {
             sql: PARKED_SQL,
-            values: vec![s("k1"), s("job"), s("dismissed"), s("noise"), None, s("usr_1"), s(AT)],
+            values: vec![
+                s("k1"),
+                s("job"),
+                s("dismissed"),
+                s("noise"),
+                None,
+                s("usr_1"),
+                s(AT)
+            ],
         }
     );
 }
@@ -183,7 +199,10 @@ fn arrays_and_objects_bound_directly_stall() {
         Err(Stall::ObjectBind("itemKey"))
     );
     // A dismissal reads no deferral time, so an object there writes as usual.
-    assert!(matches!(plan(&fact(DISMISSED, json!({"deferredUntil": {"k": 1}}))), Ok(Some(_))));
+    assert!(matches!(
+        plan(&fact(DISMISSED, json!({"deferredUntil": {"k": 1}}))),
+        Ok(Some(_))
+    ));
 }
 
 #[test]
@@ -191,5 +210,8 @@ fn a_non_object_payload_stalls_and_other_types_write_nothing() {
     for kind in EVENT_TYPES {
         assert_eq!(plan(&fact(kind, json!("text"))), Err(Stall::Data), "{kind}");
     }
-    assert_eq!(plan(&fact("catalog.attention-item.viewed", json!("text"))), Ok(None));
+    assert_eq!(
+        plan(&fact("catalog.attention-item.viewed", json!("text"))),
+        Ok(None)
+    );
 }

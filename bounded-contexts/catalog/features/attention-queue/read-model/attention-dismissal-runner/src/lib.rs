@@ -114,7 +114,11 @@ pub fn bind(value: Option<&Value>, name: &'static str) -> Result<Option<String>,
 }
 
 /// The write for a payload object; `recorded_at` is `event.timing.recordedAt`.
-pub fn plan_data(kind: &str, data: &Map<String, Value>, recorded_at: &str) -> Result<Statement, Stall> {
+pub fn plan_data(
+    kind: &str,
+    data: &Map<String, Value>,
+    recorded_at: &str,
+) -> Result<Statement, Stall> {
     let member = |name: &'static str| bind(data.get(name), name);
     if kind == RESTORED {
         return Ok(Statement {
