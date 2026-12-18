@@ -88,7 +88,7 @@ pub const ORDERING_ORDER: u32 = 31;
 
 pub mod decode;
 pub mod listing_json;
-pub mod measures;
+pub use chase_sets_projection_runner::measures;
 #[cfg(feature = "native-postgres")]
 pub mod postgres;
 pub mod scoring;

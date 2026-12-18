@@ -6,7 +6,7 @@ import { createId, parseTypedId } from "@chase-sets/primitives/typed-ids";
 import { moneyToCents, normalizeMoneyAmount } from "@chase-sets/primitives/money";
 import type { EconomicsServices } from "../../economics/api/services";
 import { decideRepricingPolicy, initialRepricingPolicyState } from "../../repricing-policies/domain/domain";
-import { planRepricingRound, traceFromEvaluation } from "../domain/round";
+import { planRepricingRound, readsDemandCurve, traceFromEvaluation } from "../domain/round";
 import type { RepricingEnginePolicyValue } from "../domain/policy";
 import type { RepricingPolicyListingTrace } from "../domain/fact";
 import {
@@ -16,6 +16,12 @@ import {
   type RepricingProductKey,
 } from "../read-model/queries";
 import { decodeDemandCurvePolicyValue } from "../../market-estimates/domain/demand-curve-policy";
+import { demandCurvePolicy } from "../../market-estimates/domain/demand-curve-policy";
+import { marketEstimatePolicy } from "../../market-estimates/domain/estimate-policy";
+import { marketStatHygienePolicy } from "../../market-trades/domain/stat-hygiene-policy";
+import { providerObservationPolicy } from "../../price-signals/domain/provider-observation-policy";
+import { createPolicyResolver } from "@chase-sets/platform-policy/resolver";
+import type { SellerMarketCurvePolicies } from "../read-model/seller-market-curve";
 import {
   buildHealthContributions,
   summarizeHealth,
@@ -111,6 +117,7 @@ export function createRepricingDryRunServices(
   resolvePolicy: () => Promise<RepricingEnginePolicyValue>,
   economics: Pick<EconomicsServices, "resolve">,
 ) {
+  const sellerPolicyResolver = createPolicyResolver({ db });
   const store = createPostgresDurableJobStore<Payload, Progress, RepricingDryRunSummary>(db, tables);
   const getDryRun = async (sellerAccountId: string, dryRunId: string): Promise<RepricingDryRun | null> => {
     const row = (
@@ -255,6 +262,19 @@ export function createRepricingDryRunServices(
           { revisionId: string; value: ReturnType<typeof decodeDemandCurvePolicyValue> }
         >();
         const attemptedPolicyRevisions = new Set<string>();
+        // Resolved once per dry run, like capturedAt, so every page prices against the same market policies.
+        const [demandCurve, marketEstimate, statHygiene, providerObservation] = await Promise.all([
+          sellerPolicyResolver.resolvePolicy(demandCurvePolicy),
+          sellerPolicyResolver.resolvePolicy(marketEstimatePolicy),
+          sellerPolicyResolver.resolvePolicy(marketStatHygienePolicy),
+          sellerPolicyResolver.resolvePolicy(providerObservationPolicy),
+        ]);
+        const sellerMarketPolicies: SellerMarketCurvePolicies = {
+          demandCurve: demandCurve.value,
+          marketEstimate: marketEstimate.value,
+          statHygiene: statHygiene.value,
+          providerObservation: providerObservation.value,
+        };
         while (true) {
           checkLease();
           const products = await listCandidateRepricingProducts(db, candidate, run.cursor);
@@ -266,6 +286,7 @@ export function createRepricingDryRunServices(
             policy,
             economics,
             includeHealth: true,
+            sellerMarketPolicies,
           });
           const traces: RepricingPolicyListingTrace[] = [];
           const healthContributions: RepricingHealthContribution[] = [];
@@ -309,7 +330,22 @@ export function createRepricingDryRunServices(
                     : evaluation.action === "notify-only"
                       ? "notify-only"
                       : "skipped";
-              roundTraces.push(traceFromEvaluation(evaluation, outcome, evaluation.skipReason));
+              roundTraces.push(
+                traceFromEvaluation(
+                  evaluation,
+                  outcome,
+                  evaluation.skipReason,
+                  readsDemandCurve(
+                    round.listings.find((listing) => listing.listingId === evaluation.listingId)?.rules ?? [],
+                  )
+                    ? round.sellerMarketCurves?.has(evaluation.listingId)
+                      ? "seller-tcgplayer"
+                      : round.demandCurve
+                        ? "chase-sets-baseline"
+                        : undefined
+                    : undefined,
+                ),
+              );
             }
             traces.push(...roundTraces);
             const contributions = await buildHealthContributions(
