@@ -4,6 +4,7 @@ import type { BcSchemaMigration } from "@chase-sets/bounded-context-module";
 import { contractInventoryImportSources } from "../api/source-migration";
 import { inventoryDraftListingOutboxSchemaSql } from "../api/draft-listing-delivery";
 import { connectorShadowIndex, connectorShadowIndexMigration, connectorShadowTable } from "./connector-shadows";
+import { cutoverBaselineIndex, cutoverBaselineIndexMigration, cutoverBaselineTable } from "./cutover-schema";
 
 export const inventoryImportSnapshotSchemaSql = `
 ALTER TABLE inventory_import_batch_job_inputs
@@ -58,27 +59,12 @@ CREATE TABLE IF NOT EXISTS inventory_switch_members (
   FOREIGN KEY(account_id,run_id,part) REFERENCES inventory_switch_parts ON DELETE CASCADE,
   FOREIGN KEY(account_id,source,kind,record_id,revision) REFERENCES inventory_switch_revisions
 );
-CREATE TABLE IF NOT EXISTS inventory_switch_cutover_baselines (
-  account_id text PRIMARY KEY,
-  baseline_id uuid NOT NULL UNIQUE,
-  run_id uuid NOT NULL,
-  source text NOT NULL,
-  digest text NOT NULL CHECK (digest ~ '^[a-f0-9]{64}$'),
-  status text NOT NULL CHECK (status IN ('awaiting-shadow','active')),
-  old_writer_stopped_at timestamptz NOT NULL,
-  shadow_batch_id text NULL,
-  shadow_verified_at timestamptz NULL,
-  drift jsonb NULL,
-  activated_at timestamptz NOT NULL DEFAULT now(),
-  UNIQUE (account_id, run_id)
-);
-CREATE INDEX IF NOT EXISTS inventory_switch_cutover_shadow_idx
-  ON inventory_switch_cutover_baselines (account_id, shadow_batch_id)
-  WHERE shadow_batch_id IS NOT NULL;
 `;
 
 export const inventoryImportBatchSchemaSql = `
 ${switchSchema}
+${cutoverBaselineTable}
+${cutoverBaselineIndex}
 CREATE TABLE IF NOT EXISTS inventory_import_batches (
   batch_id text PRIMARY KEY,
   account_id text NOT NULL,
@@ -239,25 +225,7 @@ export const inventoryImportBatchSchemaMigrations: readonly BcSchemaMigration[] 
   {
     migrationId: "20261217_inventory_switch_cutover_baseline",
     description: "Record one seller cutover baseline and its post-stop Live shadow fence.",
-    statements: [
-      `CREATE TABLE IF NOT EXISTS inventory_switch_cutover_baselines (
-  account_id text PRIMARY KEY,
-  baseline_id uuid NOT NULL UNIQUE,
-  run_id uuid NOT NULL,
-  source text NOT NULL,
-  digest text NOT NULL CHECK (digest ~ '^[a-f0-9]{64}$'),
-  status text NOT NULL CHECK (status IN ('awaiting-shadow','active')),
-  old_writer_stopped_at timestamptz NOT NULL,
-  shadow_batch_id text NULL,
-  shadow_verified_at timestamptz NULL,
-  drift jsonb NULL,
-  activated_at timestamptz NOT NULL DEFAULT now(),
-  UNIQUE (account_id, run_id)
-);`,
-      `CREATE INDEX CONCURRENTLY IF NOT EXISTS inventory_switch_cutover_shadow_idx
-  ON inventory_switch_cutover_baselines (account_id, shadow_batch_id)
-  WHERE shadow_batch_id IS NOT NULL;`,
-    ],
+    statements: [cutoverBaselineTable, cutoverBaselineIndexMigration],
   },
   {
     migrationId: "20261217_inventory_import_row_held_reason",
