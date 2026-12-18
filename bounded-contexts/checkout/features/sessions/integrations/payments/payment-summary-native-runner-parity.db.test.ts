@@ -628,7 +628,37 @@ it.skipIf(!config)(
         console.info("e: truncate and replay with blocked streams stalls the rebuild on both");
       });
       console.info("receipts", JSON.stringify(receipts));
-      expect(receipts).toEqual([]);
+      // Each receipt is checkpoint and processed count; a refused page is a stall.
+      expect(receipts).toEqual([
+        "empty=applied 0 0",
+        "a=applied 18 17",
+        "b-incumbent=1",
+        "b-native=applied 20 1",
+        "f-steps=reset,completed",
+        "f-incumbent=completed",
+        'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+        "f-current=current",
+        "f-after=applied 20 0",
+        "g-steps=reset,completed",
+        "g-after=applied 20 0",
+        "h-rebuild=recovery stalled",
+        "d=applied 26 6",
+        'd-blocked=[["payments.payment-pay_c",0],["payments.payment-pay_f",1],["payments.payment-pay_g",0],["payments.payment-pay_h",0]]',
+        "d-retry=still blocked",
+        "d-retry-none=already resolved",
+        'd-retry-incumbent={"projectionKey":"checkout.payment-summary-projection:payments:v1","streamId":"payments.payment-pay_h","state":"still-blocked","inspectedEvents":1,"appliedEvents":0,"errorMessage":"invalid input syntax for type timestamp with time zone: \\"not a date\\""}',
+        "c-native=page refused",
+        "c-incumbent=1",
+        "c-resume=applied 27 0",
+        "o-native=page refused",
+        "o-incumbent=1",
+        "o-resume=applied 28 0",
+        "r-native=page refused",
+        "r-incumbent=1",
+        "r-resume=applied 29 0",
+        "e-steps=reset,recovery database error",
+        "e-incumbent=Projection group 'checkout.checkout.payment-summary-projection' cannot complete rebuild with blocked streams.",
+      ]);
     } finally {
       await closeMultiContextTestPools(pools);
     }
