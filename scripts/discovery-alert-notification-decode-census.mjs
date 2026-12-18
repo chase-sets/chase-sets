@@ -72,13 +72,14 @@ export const WRITE_REFUSED_SQL = `(jsonb_typeof(payload) = 'object' AND (
 
 // One ordered pass through a cursor in the read-only snapshot: the decoder
 // needs global order to know which activities an earlier fact created and
-// which streams a refused write quarantined.
+// which streams a refused write quarantined. The order names the table's
+// bigint column: the bare name would sort the text output column instead.
 const CURSOR_SQL = `DECLARE alert_notification_census NO SCROLL CURSOR FOR
 SELECT global_position::text AS global_position, event_type, stream_id, payload::text AS payload,
   COALESCE(${WRITE_REFUSED_SQL}, false) AS write_refused
 FROM event_store_events
 WHERE event_type IN (${TYPE_LIST})
-ORDER BY global_position`;
+ORDER BY event_store_events.global_position`;
 const HEAD_SQL = "SELECT COALESCE(max(global_position), 0)::text AS head FROM event_store_events";
 // Both page reads (the shared runner's source.rs and the incumbent's
 // mapDbEventRow) refuse a metadata value that is not an object or null.
@@ -158,6 +159,10 @@ export async function readNotificationFacts(client, { pageSize, write }) {
     for (;;) {
       const { rows } = await client.query(`FETCH FORWARD ${pageSize} FROM alert_notification_census`);
       for (const row of rows) {
+        // Global order is the decoder's premise; refuse anything else.
+        if (events > 0 && !(BigInt(row.global_position) > BigInt(last))) {
+          throw Object.assign(new Error("census row out of order"), { classification: "census-row-invalid" });
+        }
         await write(notificationCensusLine(row));
         events += 1;
         last = row.global_position;

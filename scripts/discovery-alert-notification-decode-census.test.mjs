@@ -125,7 +125,7 @@ describe("discovery product-alert notification decode census", () => {
     const cursor = sql.find((text) => text.startsWith("DECLARE alert_notification_census NO SCROLL CURSOR FOR"));
     expect(cursor).toContain(`COALESCE(${WRITE_REFUSED_SQL}, false) AS write_refused`);
     for (const type of ALERT_NOTIFICATION_EVENT_TYPES) expect(cursor).toContain(`'${type}'`);
-    expect(cursor).toMatch(/ORDER BY global_position$/u);
+    expect(cursor).toMatch(/\nORDER BY event_store_events\.global_position$/u);
     expect(sql.filter((text) => text.startsWith("FETCH"))).toEqual([
       "FETCH FORWARD 2 FROM alert_notification_census",
       "FETCH FORWARD 2 FROM alert_notification_census",
@@ -145,6 +145,11 @@ describe("discovery product-alert notification decode census", () => {
       "census count invalid",
     );
     expect(garbled.queries.at(-1).sql).toBe("ROLLBACK");
+    const disordered = fakeClient([[row(10), row(9)]]);
+    await expect(readNotificationFacts(disordered, { pageSize: 2, write: async () => {} })).rejects.toThrow(
+      "census row out of order",
+    );
+    expect(disordered.queries.at(-1).sql).toBe("ROLLBACK");
     const unjudged = fakeClient([[{ ...row(3), write_refused: null }]]);
     await expect(readNotificationFacts(unjudged, { pageSize: 2, write: async () => {} })).rejects.toThrow(
       "census row invalid",
