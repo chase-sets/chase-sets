@@ -1645,7 +1645,7 @@ describe("managed Postgres Rust client recognition", () => {
     ["src/lib.rs", 'retired: "archived",', 'retired: "retired",'],
     ["src/postgres.rs", "Some(Reset::ReplayOnly)", "Some(Reset::GenerationCutover)"],
     ["src/postgres.rs", "if params.len() != values.len()", "if false"],
-    [runnerRelative + "/src/recovery.rs", "WHERE contype = 'f'", "WHERE contype = 'c'"],
+    ["../" + runnerRelative + "/src/recovery.rs", "WHERE contype = 'f'", "WHERE contype = 'c'"],
   ])("refuses the unchanged Checkout catalog mirror writer manifest after changing %s: %s", (target, before, after) => {
     const files = checkoutCatalogWriterFiles();
     const path = posix.join(checkoutCatalogWriterDir, target);
