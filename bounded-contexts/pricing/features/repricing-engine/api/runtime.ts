@@ -773,7 +773,8 @@ async function executeAdmittedProductRound(
     const sourceFor = (listingId: string): RepricingPolicyListingTrace["marketSource"] => {
       const listing = plan.entries.find(({ listing }) => listing.listingId === listingId)?.listing;
       if (!listing || !readsDemandCurve(listing.rules)) return undefined;
-      return round.sellerMarketCurves?.has(listingId) ? "seller-tcgplayer" : "chase-sets-baseline";
+      if (round.sellerMarketCurves?.has(listingId)) return "seller-tcgplayer";
+      return round.demandCurve ? "chase-sets-baseline" : undefined;
     };
     const trace = (
       evaluation: RepricingListingEvaluation,
