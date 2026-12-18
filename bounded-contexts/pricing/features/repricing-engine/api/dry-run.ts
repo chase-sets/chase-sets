@@ -262,6 +262,19 @@ export function createRepricingDryRunServices(
           { revisionId: string; value: ReturnType<typeof decodeDemandCurvePolicyValue> }
         >();
         const attemptedPolicyRevisions = new Set<string>();
+        // Resolved once per dry run, like capturedAt, so every page prices against the same market policies.
+        const [demandCurve, marketEstimate, statHygiene, providerObservation] = await Promise.all([
+          sellerPolicyResolver.resolvePolicy(demandCurvePolicy),
+          sellerPolicyResolver.resolvePolicy(marketEstimatePolicy),
+          sellerPolicyResolver.resolvePolicy(marketStatHygienePolicy),
+          sellerPolicyResolver.resolvePolicy(providerObservationPolicy),
+        ]);
+        const sellerMarketPolicies: SellerMarketCurvePolicies = {
+          demandCurve: demandCurve.value,
+          marketEstimate: marketEstimate.value,
+          statHygiene: statHygiene.value,
+          providerObservation: providerObservation.value,
+        };
         while (true) {
           checkLease();
           const products = await listCandidateRepricingProducts(db, candidate, run.cursor);
@@ -273,12 +286,7 @@ export function createRepricingDryRunServices(
             policy,
             economics,
             includeHealth: true,
-            sellerMarketPolicies: {
-              demandCurve: (await sellerPolicyResolver.resolvePolicy(demandCurvePolicy)).value,
-              marketEstimate: (await sellerPolicyResolver.resolvePolicy(marketEstimatePolicy)).value,
-              statHygiene: (await sellerPolicyResolver.resolvePolicy(marketStatHygienePolicy)).value,
-              providerObservation: (await sellerPolicyResolver.resolvePolicy(providerObservationPolicy)).value,
-            } satisfies SellerMarketCurvePolicies,
+            sellerMarketPolicies,
           });
           const traces: RepricingPolicyListingTrace[] = [];
           const healthContributions: RepricingHealthContribution[] = [];
