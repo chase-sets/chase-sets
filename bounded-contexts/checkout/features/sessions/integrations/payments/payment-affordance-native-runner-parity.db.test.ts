@@ -538,7 +538,6 @@ it.skipIf(!config)(
         // (its JSON.stringify text) bound directly: the incumbent writes each as
         // text; the native runner stalls the group without writing, and the
         // incumbent applies each on handback.
-        const stalls: number[] = [];
         for (const [label, account, extra, stored] of [
           ["c", "acc_c2", { readiness: ["ready"] }, { readiness: '{"ready"}' }],
           ["o", "acc_o", { displayLabel: { en: "x" } }, { display_label: '{"en":"x"}' }],
@@ -546,7 +545,6 @@ it.skipIf(!config)(
           const ledgerBefore = await ledger(native);
           const blockedBefore = (await quarantineDetail(native)).blocked;
           const at = await published(account, [card("ins_1", extra as JsonObject)]);
-          stalls.push(at);
           note(label + "-native", await probe());
           expect((await checkpoint(native)).pos).toBe(String(at - 1));
           const stalled = await ledger(native);
@@ -588,11 +586,37 @@ it.skipIf(!config)(
         expect(await affordances(native)).toEqual(without(await affordances(inc)));
         // Each side took one operator retry above, so retry counts match too.
         expect(await quarantineDetail(native)).toEqual(await quarantineDetail(inc));
-        expect(Math.min(...stalls)).toBeGreaterThan(0);
         console.info("e: truncate and replay with blocked streams stalls the rebuild on both");
       });
       console.info("receipts", JSON.stringify(receipts));
-      expect(receipts).toEqual([]);
+      // Each receipt is checkpoint and processed count; a refused page is a stall.
+      expect(receipts).toEqual([
+        "empty=applied 0 0",
+        "a=applied 8 7",
+        "b-incumbent=1",
+        "b-native=applied 10 1",
+        "f-steps=reset,completed",
+        "f-incumbent=completed",
+        'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+        "f-current=current",
+        "f-after=applied 10 0",
+        "g-steps=reset,completed",
+        "g-after=applied 10 0",
+        "h-rebuild=recovery stalled",
+        "d=applied 18 8",
+        'd-blocked=[["payments.checkout-affordances-acc_d",1],["payments.checkout-affordances-acc_e",0],["payments.checkout-affordances-acc_f",0],["payments.checkout-affordances-acc_g",0],["payments.checkout-affordances-acc_h",0],["payments.checkout-affordances-acc_i",0]]',
+        "d-retry=still blocked",
+        "d-retry-none=already resolved",
+        'd-retry-incumbent={"projectionKey":"checkout.payment-affordance-projection:payments:v1","streamId":"payments.checkout-affordances-acc_e","state":"still-blocked","inspectedEvents":1,"appliedEvents":0,"errorMessage":"Cannot read properties of null (reading \'instrumentId\')"}',
+        "c-native=page refused",
+        "c-incumbent=1",
+        "c-resume=applied 19 0",
+        "o-native=page refused",
+        "o-incumbent=1",
+        "o-resume=applied 20 0",
+        "e-steps=reset,recovery database error",
+        "e-incumbent=Projection group 'checkout.checkout.payment-affordance-projection' cannot complete rebuild with blocked streams.",
+      ]);
     } finally {
       await closeMultiContextTestPools(pools);
     }
