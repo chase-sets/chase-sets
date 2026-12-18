@@ -12,6 +12,7 @@ import { module as channelsModule } from "../../../index";
 import {
   enqueueTrackingWriteBack,
   deriveTrackingWriteBackOperationId,
+  lockReservedTrackingWriteBacks,
   recoverExpiredTrackingWriteBacks,
   reserveTrackingWriteBack,
   settleTrackingWriteBack,
@@ -78,12 +79,11 @@ describeDb("tracking write-back operation claim/report fences", () => {
         attemptId: "other_attempt",
       }),
     ).toBeNull();
-    const member = await pool.query("SELECT * FROM channel_tracking_writeback_operations WHERE operation_id=$1", [
-      claim!.operationId,
-    ]);
+    const [member] = await lockReservedTrackingWriteBacks(pool, "reservation_tracking");
+    expect(member).toMatchObject({ operationId: claim!.operationId, status: "in-flight" });
     await settleTrackingWriteBack(
       pool,
-      member.rows[0] as never,
+      member!,
       {
         operationKind: "tcgplayer-tracking-writeback",
         operationId: claim!.operationId,
@@ -98,7 +98,7 @@ describeDb("tracking write-back operation claim/report fences", () => {
     await expect(
       settleTrackingWriteBack(
         pool,
-        member.rows[0] as never,
+        member!,
         {
           operationKind: "tcgplayer-tracking-writeback",
           operationId: claim!.operationId,
