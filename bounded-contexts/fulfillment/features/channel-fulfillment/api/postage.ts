@@ -1094,6 +1094,7 @@ export function createChannelPostage(deps: Deps) {
               ...(label.carrierName ? { carrierName: label.carrierName } : {}),
               ...(label.labelDocumentUrl ? { labelUrl: label.labelDocumentUrl } : {}),
               ...(label.providerLabelId ? { labelReference: label.providerLabelId } : {}),
+              ...(label.publicTrackingUrl !== undefined ? { publicTrackingUrl: label.publicTrackingUrl } : {}),
               providerMode: operation?.provider_mode === "production" ? "production" : "test",
               paidCents: label.postageAmountCents ?? pkg.amountCents,
             }

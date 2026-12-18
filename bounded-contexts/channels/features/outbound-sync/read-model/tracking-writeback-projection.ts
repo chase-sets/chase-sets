@@ -45,7 +45,7 @@ export function buildTrackingWriteBackProjectionHandlers(db: PgQueryable) {
           trackingIdentifier: data.trackingIdentifier,
           labelReference: data.labelReference,
           attemptKey: member.attemptKey,
-          publicUrl: null,
+          publicUrl: data.publicTrackingUrl ?? null,
           shippedMessage: null,
         };
         await enqueueTrackingWriteBack(db, {
@@ -82,7 +82,7 @@ export function buildTrackingWriteBackProjectionHandlers(db: PgQueryable) {
         trackingIdentifier: data.trackingIdentifier,
         labelReference: data.labelReference,
         attemptKey: data.attemptKey,
-        publicUrl: null,
+        publicUrl: data.publicTrackingUrl ?? null,
         shippedMessage: null,
       };
       await enqueueTrackingWriteBack(db, {

@@ -150,6 +150,7 @@ export function createChannelFulfillmentRuntime(
       labelReference: view.labelReference,
       labelDocumentUrl: view.labelUrl ?? null,
       trackingIdentifier: view.trackingIdentifier ?? null,
+      publicTrackingUrl: view.publicTrackingUrl ?? null,
       carrierName: view.carrierName ?? null,
       labelOrder: pkg.labelOrder,
     });

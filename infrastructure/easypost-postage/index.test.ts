@@ -5,6 +5,7 @@ import {
   createEasyPostPostageLabelProvider,
   createEasyPostPostageWebhookGateway,
   easyPostLabelDocumentLocation,
+  easyPostTrackingPublicUrl,
   verifyEasyPostWebhookSignature,
 } from ".";
 
@@ -38,6 +39,14 @@ const sampleRequest = {
 };
 
 describe("EasyPost postage adapter", () => {
+  it("accepts only EasyPost HTTPS tracker URLs", () => {
+    expect(easyPostTrackingPublicUrl("https://track.easypost.com/track/v1/trk_1")).toBe(
+      "https://track.easypost.com/track/v1/trk_1",
+    );
+    expect(easyPostTrackingPublicUrl("http://track.easypost.com/track/v1/1")).toBeNull();
+    expect(easyPostTrackingPublicUrl("https://evil.example/track/v1/1")).toBeNull();
+    expect(easyPostTrackingPublicUrl("https://track.easypost.com.evil.example/track/v1/1")).toBeNull();
+  });
   it("verifies deliverable addresses through EasyPost delivery verification", async () => {
     const fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body));
@@ -187,6 +196,7 @@ describe("EasyPost postage adapter", () => {
           label_pdf_url: "https://labels.easypost.test/pl_1.pdf",
         },
         tracking_code: "940000000000000000",
+        tracker: { public_url: "https://track.easypost.com/track/v1/trk_1" },
       });
     });
     const provider = createEasyPostPostageLabelProvider({
@@ -204,6 +214,7 @@ describe("EasyPost postage adapter", () => {
       providerRateId: "rate_1",
       carrierName: "USPS",
       trackingIdentifier: "940000000000000000",
+      publicTrackingUrl: "https://track.easypost.com/track/v1/trk_1",
       postageAmountCents: 499,
     });
   });
@@ -669,7 +680,14 @@ describe("EasyPost postage adapter", () => {
   });
 
   describe("shipments bought by id", () => {
-    type Shipment = { id: string; mode?: string; rates: unknown[]; postage_label?: unknown; tracking_code?: string };
+    type Shipment = {
+      id: string;
+      mode?: string;
+      rates: unknown[];
+      postage_label?: unknown;
+      tracking_code?: string;
+      tracker?: { public_url?: string };
+    };
     /** EasyPost as documented: a shipment is bought at most once, and buying it again is refused. */
     function easyPost(rate: { rate: string; currency: string }, mode: string | undefined = "test") {
       const shipments = new Map<string, Shipment>();
@@ -702,6 +720,7 @@ describe("EasyPost postage adapter", () => {
         charges++;
         shipment.postage_label = { id: `pl_${id}`, label_pdf_url: `https://labels.easypost.test/${id}.pdf` };
         if (tracking) shipment.tracking_code = "9400100000000000000000";
+        if (tracking) shipment.tracker = { public_url: `https://track.easypost.com/track/v1/${id}` };
         Object.assign(shipment, { selected_rate: shipment.rates[0] });
         return Response.json(shipment);
       });
@@ -774,6 +793,7 @@ describe("EasyPost postage adapter", () => {
         postageAmountCents: 100,
         postageCurrency: "USD",
         trackingIdentifier: "9400100000000000000000",
+        publicTrackingUrl: `https://track.easypost.com/track/v1/${providerShipmentId}`,
         labelDocumentUrl: `https://labels.easypost.test/${providerShipmentId}.pdf`,
       });
       // A shipment that already has a label is answered from it without another /buy.

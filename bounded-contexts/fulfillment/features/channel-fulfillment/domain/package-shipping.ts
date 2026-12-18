@@ -35,6 +35,7 @@ export type PackageLabel = Readonly<{
   labelReference: string;
   labelDocumentUrl: string | null;
   trackingIdentifier: string | null;
+  publicTrackingUrl?: string | null;
   carrierName?: string | null;
   labelOrder: number;
 }>;
@@ -79,6 +80,7 @@ export type PackageWriteBackIntent = Readonly<{
   providerKey: string;
   labelReference: string;
   trackingIdentifier: string;
+  publicTrackingUrl?: string | null;
   carrierName?: string;
   attemptKey: string;
   state: "pending" | "not-sent";
@@ -324,6 +326,7 @@ export function dispatchChannelPackage(
       providerKey: member.providerKey,
       labelReference: label.labelReference,
       trackingIdentifier,
+      ...(label.publicTrackingUrl !== undefined ? { publicTrackingUrl: label.publicTrackingUrl } : {}),
       attemptKey: `${attemptKey}:${member.recordId}`,
       state: "pending",
     });
@@ -438,6 +441,7 @@ export function retryRejectedTrackingWriteBack(
       providerKey: member.providerKey,
       labelReference: pkg.label.labelReference,
       trackingIdentifier: pkg.label.trackingIdentifier,
+      ...(pkg.label.publicTrackingUrl !== undefined ? { publicTrackingUrl: pkg.label.publicTrackingUrl } : {}),
       ...(pkg.label.carrierName ? { carrierName: pkg.label.carrierName } : {}),
       attemptKey: input.attemptKey,
       state: "pending",

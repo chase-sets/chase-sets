@@ -25,7 +25,10 @@ describe("tracking write-back codec", () => {
   it("accepts only the supported parcel carriers and disabled message fields", () => {
     expect(() => assertTrackingWriteBackPayload(payload())).not.toThrow();
     expect(() => assertTrackingWriteBackPayload({ ...payload(), carrier: "IMb" })).toThrow();
-    expect(() => assertTrackingWriteBackPayload({ ...payload(), publicUrl: "https://example.test" })).toThrow();
+    expect(() => assertTrackingWriteBackPayload({ ...payload(), publicUrl: "https://evil.example/track" })).toThrow();
+    expect(() =>
+      assertTrackingWriteBackPayload({ ...payload(), publicUrl: "https://track.easypost.com/track/v1/trk_1" }),
+    ).not.toThrow();
   });
 
   it("preserves tracking success while reporting an unavailable message URL", () => {
