@@ -27,7 +27,8 @@ pub const PURGE: &str = "DELETE FROM event_projection_measure_publication_parts
      WHERE checkpoint_key = $1 AND stream_id = $2 AND stream_version <= $3";
 
 /// `takeProductMeasurePublication`'s read.
-pub const TAKE: &str = "SELECT stream_version, payload FROM event_projection_measure_publication_parts
+pub const TAKE: &str =
+    "SELECT stream_version, payload FROM event_projection_measure_publication_parts
      WHERE checkpoint_key = $1 AND stream_id = $2 AND stream_version >= $3 AND stream_version < $4
      ORDER BY stream_version";
 
