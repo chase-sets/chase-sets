@@ -407,7 +407,7 @@ pub enum Stop {
     ObjectBind(&'static str),
 }
 
-fn data(row: &Fact, types: &[&str]) -> Result<Option<&Map<String, Value>>, Stop> {
+fn data<'a>(row: &'a Fact, types: &[&str]) -> Result<Option<&'a Map<String, Value>>, Stop> {
     if !types.contains(&row.kind.as_str()) {
         return Ok(None);
     }
