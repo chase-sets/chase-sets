@@ -179,7 +179,10 @@ fn a_placement_without_a_purpose_is_an_order_or_manual_hold() {
     manual["purpose"] = json!(0);
     manual["expiresAt"] = json!("2026-12-02T00:00:00.000Z");
     let v = values(PLACED, manual);
-    assert_eq!(v[5..9], some(&[Some("Show case"), Some("manual"), None, None]));
+    assert_eq!(
+        v[5..9],
+        some(&[Some("Show case"), Some("manual"), None, None])
+    );
     let mut manual = placed();
     manual["notes"] = json!(null);
     manual["reason"] = json!(7);
@@ -216,7 +219,13 @@ fn each_transition_binds_its_time_and_the_stream_version() {
             RELEASED,
             RELEASE,
             json!({"holdId": "hld_1", "releasedAt": "t1", "releaseReason": "cancelled"}),
-            some(&[Some("hld_1"), Some(AT), Some("t1"), Some("cancelled"), Some("3")]),
+            some(&[
+                Some("hld_1"),
+                Some(AT),
+                Some("t1"),
+                Some("cancelled"),
+                Some("3"),
+            ]),
         ),
         (
             RELEASED,
@@ -234,7 +243,14 @@ fn each_transition_binds_its_time_and_the_stream_version() {
             CONVERTED,
             CONVERT,
             json!({"holdId": "hld_1", "purpose": "order", "expiresAt": null}),
-            some(&[Some("hld_1"), Some("order"), None, None, Some(AT), Some("3")]),
+            some(&[
+                Some("hld_1"),
+                Some("order"),
+                None,
+                None,
+                Some(AT),
+                Some("3"),
+            ]),
         ),
         (
             EXPIRED,
@@ -266,7 +282,10 @@ fn array_and_object_binds_and_non_object_payloads_stall() {
     data["purpose"] = json!({"kind": "order"});
     assert_eq!(plan(PLACED, data), Err(Refusal::ObjectBind("purpose")));
     assert_eq!(
-        plan(RELEASED, json!({"holdId": "hld_1", "releasedAt": {"at": 1}})),
+        plan(
+            RELEASED,
+            json!({"holdId": "hld_1", "releasedAt": {"at": 1}})
+        ),
         Err(Refusal::ObjectBind("releasedAt"))
     );
     for kind in EVENT_TYPES {
