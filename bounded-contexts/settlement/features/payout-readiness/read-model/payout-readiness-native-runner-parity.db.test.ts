@@ -183,7 +183,9 @@ function incumbent(target: PgTransactionalPool, source: PgTransactionalPool) {
     checkpointBatchSize: 100,
   });
   expect(runner.checkpointKey).toBe(key);
-  const groups = settlement.buildProjectionGroups().filter((g) => g.projectionName === identity);
+  // Settlement declares its groups in context.json rather than building them.
+  expect("buildProjectionGroups" in settlement).toBe(false);
+  const groups = (settlement.projectionGroups ?? []).filter((g) => g.projectionName === identity);
   expect(groups).toHaveLength(1);
   const [group] = resolveModuleProjectionGroups(
     [
