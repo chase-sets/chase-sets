@@ -30,7 +30,12 @@
 //! - `refused:write`: a created or submitted fact, or an update to an activity
 //!   row that exists, whose write the activity table refuses. Both runners send
 //!   the same statement and binds, so the write fails on both, rolls back and
-//!   quarantines the stream; a refused create makes no activity row.
+//!   quarantines the stream; a refused create makes no activity row. A price
+//!   update binds an unconstrained numeric and coerces it to numeric(12, 2)
+//!   only when its version guard matches; the census assumes it does, which
+//!   holds for an update in the activity's own stream. An overflowing amount
+//!   on a cross-stream update to a newer row is over-reported as refused, never
+//!   hidden as a native divergence.
 //! - `deferred`: a later fact in a stream quarantined by a refused write; both
 //!   runners defer it.
 //! - `native-stalls:unreadable-payload`: the native page read cannot parse it.
