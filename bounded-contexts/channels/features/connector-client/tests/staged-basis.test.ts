@@ -311,6 +311,18 @@ describe("automatic Staged reservation preparation", () => {
     expect(f.dispatchOnce).toHaveBeenCalledOnce();
     expect(JSON.stringify([f.reports, await f.journal.read(f.input.connectionId)])).not.toContain("private-sentinel");
   });
+  it("composes the same basis and delta against a 5,000-row export", async () => {
+    const largeRows = [
+      ...records,
+      ...Array.from({ length: 4_998 }, (_, index) => `${index + 1000},Near Mint,unchanged,1,0,1.00`),
+    ];
+    const f = await fixture(largeRows);
+    expect(await f.run()).toMatchObject({ outcome: "ok" });
+    expect(f.proof.expectedRows).toBe(5_000);
+    expect(f.prepare.mock.calls[0]![1]!.composedRows).toHaveLength(1);
+    expect(f.dispatchOnce).toHaveBeenCalledOnce();
+    expect(calls).toEqual(["GET|/basis||"]);
+  });
   it.each(["changedAfterWait", "earlyWake", "oversizedAuthority"] as const)("never reads after %s", async (reason) => {
     const f = await fixture();
     f.settings[reason] = true;
@@ -391,13 +403,13 @@ describe("automatic Staged reservation preparation", () => {
     ["nonmember pending", [...records, "103,Near Mint,c,1,1,1.00"], "pending quantity changes"],
     [
       "oversize",
-      [records[0]!, "102,Near Mint," + "x".repeat(1_048_576) + ",1,0,1.00"],
-      "limit of 512 listings or a 1 MB",
+      [records[0]!, "102,Near Mint," + "x".repeat(16_777_216) + ",1,0,1.00"],
+      "limit of 100,000 listings or a 16 MiB",
     ],
     [
       "too many rows",
-      Array.from({ length: 513 }, (_, i) => i + 101 + ",Near Mint,b,1,0,1.00"),
-      "limit of 512 listings or a 1 MB",
+      Array.from({ length: 100_001 }, (_, i) => i + 101 + ",Near Mint,b,1,0,1.00"),
+      "limit of 100,000 listings or a 16 MiB",
     ],
     ["incomplete", records, "couldn't verify all"],
     ["schema", records, "couldn't verify all"],

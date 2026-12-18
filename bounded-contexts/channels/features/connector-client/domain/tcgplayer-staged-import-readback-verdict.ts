@@ -1,4 +1,9 @@
-export const tcgplayerStagedImportReadbackLimits = Object.freeze({ maxBytes: 1_048_576, maxRows: 512 });
+/**
+ * Automatic Staged readback is one streamed export, not a proven paged API. The 16 MiB / 100,000-row
+ * envelope matches the founder probe and manual-ingest precedent while remaining a hard cap; the CSV
+ * scanner still processes chunks linearly and never accepts an unbounded body.
+ */
+export const tcgplayerStagedImportReadbackLimits = Object.freeze({ maxBytes: 16_777_216, maxRows: 100_000 });
 
 export type TcgplayerStagedImportReadbackRow = Readonly<{
   id: string;

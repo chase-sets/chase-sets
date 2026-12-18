@@ -27,6 +27,7 @@ use crate::{
     payment::{Defaults, GuestForm, PaymentScreen, Watch, WatchRoute},
     text::PaymentMsg,
 };
+use platform::surface::{Elevation, Surface};
 
 // Stripe.js and the theme in Stripe's terms, which both secure steps' scripts import
 // (`payment_entry.js` here, `payment_setup.js` on the saved payment methods page).
@@ -176,7 +177,11 @@ pub fn PaymentContent<'a>(t: PaymentMsg, screen: &'a PaymentScreen) -> impl Patc
                     if screen.pending() {
                         <PaymentEntry t={t} screen={screen} total={&total} />
                     }
-                    <section class={Section} aria-labelledby="payment-status-title">
+                    <section
+                        class={(Section, Surface { elevation: Elevation::Process })}
+                        aria-labelledby="payment-status-title"
+                        data-surface-role="payment-status"
+                    >
                         <h2 id="payment-status-title" class={PartTitle}>{t.payment_status()}</h2>
                         <div class={Card}>
                             <p><span class={Badge} data-tone={tone}>{label}</span></p>
@@ -192,7 +197,11 @@ pub fn PaymentContent<'a>(t: PaymentMsg, screen: &'a PaymentScreen) -> impl Patc
                             </a>
                         </p>
                     }
-                    <section class={Section} aria-labelledby="payment-timeline-title">
+                    <section
+                        class={(Section, Surface { elevation: Elevation::Tinted })}
+                        aria-labelledby="payment-timeline-title"
+                        data-surface-role="payment-timeline"
+                    >
                         <h2 id="payment-timeline-title" class={PartTitle}>{t.event_timeline()}</h2>
                         <ol class={(Card, Timeline)}>
                             <li class={Step} data-tone="success">
@@ -215,7 +224,11 @@ pub fn PaymentContent<'a>(t: PaymentMsg, screen: &'a PaymentScreen) -> impl Patc
                         <SupportDetails t={t} payment={payment} />
                     }
                     if !screen.pending() && payment.processor_amount == "0.00" {
-                        <section class={Section} aria-labelledby="payment-wallet-title">
+                        <section
+                            class={(Section, Surface { elevation: Elevation::Tinted })}
+                            aria-labelledby="payment-wallet-title"
+                            data-surface-role="payment-wallet"
+                        >
                             <h2 id="payment-wallet-title" class={PartTitle}>{t.wallet_balance()}</h2>
                             <div class={Card}>
                                 <p><span class={Badge} data-tone="success">{t.paid_with_balance()}</span></p>
@@ -223,7 +236,11 @@ pub fn PaymentContent<'a>(t: PaymentMsg, screen: &'a PaymentScreen) -> impl Patc
                             </div>
                         </section>
                     }
-                    <section class={Section} aria-labelledby="payment-purchases-title">
+                    <section
+                        class={(Section, Surface { elevation: Elevation::Tinted })}
+                        aria-labelledby="payment-purchases-title"
+                        data-surface-role="payment-purchases"
+                    >
                         <h2 id="payment-purchases-title" class={PartTitle}>{t.purchases()}</h2>
                         <ul class={Rows}>
                             for order in &screen.orders {
@@ -251,7 +268,11 @@ fn Summary<'a>(t: PaymentMsg, payment: &'a AccountPayment) -> impl Render {
     let count = payment.order_ids.len();
     let purchases = if count == 1 { t.purchase_singular() } else { t.purchase_plural() };
     html! {
-        <section class={(Card, SummaryCard)} aria-label={t.payment_summary()}>
+        <section
+            class={(Card, SummaryCard, Surface { elevation: Elevation::Elevated })}
+            aria-label={t.payment_summary()}
+            data-surface-role="payment-summary"
+        >
             <dl class={Breakdown}>
                 <div>
                     <dt>{t.status()}</dt>
@@ -319,7 +340,12 @@ pub fn PaymentEntry<'a>(t: PaymentMsg, screen: &'a PaymentScreen, total: &'a str
     let status_action = screen.status_action();
     let w = Watch::FIELDS;
     html! {
-        <section class={Section} aria-labelledby="payment-entry-title" data-payment-entry>
+        <section
+            class={(Section, Surface { elevation: Elevation::Spotlight })}
+            aria-labelledby="payment-entry-title"
+            data-payment-entry
+            data-surface-role="payment-entry"
+        >
             <h2 id="payment-entry-title" class={PartTitle}>{t.secure_payment_2()}</h2>
             match stripe {
                 Some((secret, key)) => {
@@ -408,7 +434,11 @@ pub fn PaymentEntry<'a>(t: PaymentMsg, screen: &'a PaymentScreen, total: &'a str
 fn SupportDetails<'a>(t: PaymentMsg, payment: &'a AccountPayment) -> impl Render {
     let count = payment.provider_events.len().to_string();
     html! {
-        <section class={Section} aria-labelledby="payment-support-title">
+        <section
+            class={(Section, Surface { elevation: Elevation::Editorial })}
+            aria-labelledby="payment-support-title"
+            data-surface-role="payment-support"
+        >
             <h2 id="payment-support-title" class={PartTitle}>{t.support_details()}</h2>
             <details class={Fold} open={payment.failure_code.is_some()}>
                 <summary>

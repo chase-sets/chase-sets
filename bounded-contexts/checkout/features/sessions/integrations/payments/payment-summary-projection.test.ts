@@ -49,8 +49,8 @@ class PaymentSummaryProjectionDb implements PgQueryable {
       const streamVersion = Number(values[3]);
       const existing = this.summaries.get(paymentId);
       if (existing && existing.last_stream_version < streamVersion) {
-        const status = sql.includes("CASE WHEN amount = $2::numeric")
-          ? existing.amount === String(values[1])
+        const status = sql.includes("CASE WHEN amount::numeric = $2::numeric")
+          ? Number(existing.amount) === Number(values[1])
             ? "refunded"
             : "partially-refunded"
           : String(values[1]);
