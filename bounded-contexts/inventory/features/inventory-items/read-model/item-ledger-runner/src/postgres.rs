@@ -1,6 +1,6 @@
 use crate::{
-    Bind, HOLD, Hold, INSERT, LEDGER_HOLD, OWNED_TABLES, Plan, REPLAY, STREAM_PREFIXES, TRUNCATE, actor,
-    bind, fallback, plan,
+    Bind, HOLD, Hold, INSERT, LEDGER_HOLD, OWNED_TABLES, Plan, REPLAY, STREAM_PREFIXES, TRUNCATE,
+    actor, bind, fallback, plan,
 };
 use bytes::BytesMut;
 pub use chase_sets_projection_runner::postgres::{
@@ -140,7 +140,9 @@ async fn find_hold(handler: &Handler<'_>, row: &Fact, id: &str) -> Result<Option
     }
     if let Some(placed) = handler.query(&stmt, &[&row.stream]).await?.first() {
         let placed = node_row(placed)?;
-        let purposeful = placed.get("purpose").is_some_and(|p| matches!(p, Value::String(s) if !s.is_empty()));
+        let purposeful = placed
+            .get("purpose")
+            .is_some_and(|p| matches!(p, Value::String(s) if !s.is_empty()));
         if purposeful && placed.get("hold_quantity").is_some_and(|q| !q.is_null()) {
             return Ok(Some(Hold {
                 account_id: text(placed.get("account_id"))?,

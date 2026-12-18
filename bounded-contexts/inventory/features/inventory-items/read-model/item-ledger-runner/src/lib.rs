@@ -89,7 +89,8 @@ pub const INSERT: &str = "INSERT INTO inventory_item_ledger (
      ON CONFLICT (ledger_entry_id) DO NOTHING";
 
 /// `findHoldForLifecycleEvent`'s first read: the stream's latest placement.
-pub const LEDGER_HOLD: &str = "SELECT account_id, item_id, hold_quantity, reason, purpose, source_ref
+pub const LEDGER_HOLD: &str =
+    "SELECT account_id, item_id, hold_quantity, reason, purpose, source_ref
      FROM inventory_item_ledger
      WHERE stream_id = $1
        AND kind = 'hold-placed'
@@ -171,11 +172,11 @@ pub fn plan(row: &Fact, hold: Option<&Hold>) -> Result<Plan, Refusal> {
     let text = |s: &str| Bind::Text(Some(s.to_owned()));
     let null = || Bind::Text(None);
     let entry = |item: Bind,
-                     account: Bind,
-                     kind: &str,
-                     [delta, held, purpose, reason, code, note, price, channel]: [Bind; 8],
-                     source: Option<&Value>,
-                     actor: Bind| {
+                 account: Bind,
+                 kind: &str,
+                 [delta, held, purpose, reason, code, note, price, channel]: [Bind; 8],
+                 source: Option<&Value>,
+                 actor: Bind| {
         vec![
             text(&format!("{}:{}", row.stream, row.version)),
             item,
@@ -357,9 +358,11 @@ pub fn fallback(row: &Fact) -> Result<Option<Hold>, Refusal> {
     let Value::Object(data) = &row.payload else {
         return Err(Refusal::Data);
     };
-    let (Some(Value::String(account)), Some(Value::String(item)), Some(Value::Number(n))) =
-        (data.get("accountId"), data.get("itemId"), data.get("quantity"))
-    else {
+    let (Some(Value::String(account)), Some(Value::String(item)), Some(Value::Number(n))) = (
+        data.get("accountId"),
+        data.get("itemId"),
+        data.get("quantity"),
+    ) else {
         return Ok(None);
     };
     let Some(quantity) = n.as_f64().filter(|q| q.is_finite() && q.fract() == 0.0) else {
@@ -393,13 +396,18 @@ const PURPOSES: [&str; 6] = ["order", "manual", "checkout", "pos", "channel", "t
 /// `reasonFromData`: the first of the reason keys holding a string that is
 /// not blank after JavaScript's `trim`, untrimmed, else the fallback.
 fn reason_from(data: &Map<String, Value>, fallback: &str) -> String {
-    ["reason", "releaseReason", "consumptionReason", "expirationReason"]
-        .iter()
-        .find_map(|key| match data.get(*key) {
-            Some(Value::String(s)) if !js::trim(s).is_empty() => Some(s.clone()),
-            _ => None,
-        })
-        .unwrap_or_else(|| fallback.to_owned())
+    [
+        "reason",
+        "releaseReason",
+        "consumptionReason",
+        "expirationReason",
+    ]
+    .iter()
+    .find_map(|key| match data.get(*key) {
+        Some(Value::String(s)) if !js::trim(s).is_empty() => Some(s.clone()),
+        _ => None,
+    })
+    .unwrap_or_else(|| fallback.to_owned())
 }
 
 /// `isInventoryHoldSourceRef`: an object whose `orderId` and
@@ -440,7 +448,13 @@ fn js_string(value: &Value) -> String {
         // `Array.prototype.join`: null entries are empty.
         Value::Array(items) => items
             .iter()
-            .map(|v| if v.is_null() { String::new() } else { js_string(v) })
+            .map(|v| {
+                if v.is_null() {
+                    String::new()
+                } else {
+                    js_string(v)
+                }
+            })
             .collect::<Vec<_>>()
             .join(","),
         Value::Object(_) => "[object Object]".into(),

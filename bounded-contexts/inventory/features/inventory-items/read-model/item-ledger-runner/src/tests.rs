@@ -176,10 +176,18 @@ fn an_adjustment_binds_the_audit_account_and_a_truthy_source() {
         ]
     );
     for falsy in [json!(false), json!(0), json!(""), json!(null)] {
-        let values = insert(ITEM_ADJUSTED, json!({"itemId": "i", "sourceRef": falsy}), None);
+        let values = insert(
+            ITEM_ADJUSTED,
+            json!({"itemId": "i", "sourceRef": falsy}),
+            None,
+        );
         assert_eq!(values[13], null());
     }
-    let values = insert(ITEM_ADJUSTED, json!({"itemId": "i", "sourceRef": "s"}), None);
+    let values = insert(
+        ITEM_ADJUSTED,
+        json!({"itemId": "i", "sourceRef": "s"}),
+        None,
+    );
     assert_eq!(values[13], text("\"s\""));
 }
 
@@ -317,9 +325,11 @@ fn the_payload_fallback_needs_an_account_item_and_integer_quantity() {
     .unwrap();
     assert_eq!(hold.quantity.as_deref(), Some("2"));
     assert_eq!(hold.purpose.as_deref(), Some("pos"));
-    let hold = fallback(&row(json!({"accountId": "a", "itemId": "i", "quantity": 2, "purpose": "bogus"})))
-        .unwrap()
-        .unwrap();
+    let hold = fallback(&row(
+        json!({"accountId": "a", "itemId": "i", "quantity": 2, "purpose": "bogus"}),
+    ))
+    .unwrap()
+    .unwrap();
     assert_eq!(hold.purpose.as_deref(), Some("manual"));
     assert_eq!(hold.source_ref, Value::Null);
     for payload in [
@@ -330,23 +340,34 @@ fn the_payload_fallback_needs_an_account_item_and_integer_quantity() {
         assert_eq!(fallback(&row(payload)), Ok(None));
     }
     assert_eq!(
-        fallback(&row(json!({"accountId": "a", "itemId": "i", "quantity": 2, "purpose": ["order"]}))),
+        fallback(&row(
+            json!({"accountId": "a", "itemId": "i", "quantity": 2, "purpose": ["order"]})
+        )),
         Err(Refusal::ArrayBind("purpose"))
     );
 }
 
 #[test]
 fn refusals_stall_instead_of_writing() {
-    assert_eq!(plan(&fact(ITEM_CREATED, json!([1])), None), Err(Refusal::Data));
+    assert_eq!(
+        plan(&fact(ITEM_CREATED, json!([1])), None),
+        Err(Refusal::Data)
+    );
     assert_eq!(
         plan(&fact(ITEM_CREATED, json!({"itemId": ["i"]})), None),
         Err(Refusal::ArrayBind("itemId"))
     );
     assert_eq!(
-        plan(&fact(ITEM_ADJUSTED, json!({"itemId": "i", "note": {"a": 1}})), None),
+        plan(
+            &fact(ITEM_ADJUSTED, json!({"itemId": "i", "note": {"a": 1}})),
+            None
+        ),
         Err(Refusal::ObjectBind("note"))
     );
-    assert_eq!(plan(&fact("inventory.item.archived", json!([])), None), Ok(Plan::Skip));
+    assert_eq!(
+        plan(&fact("inventory.item.archived", json!([])), None),
+        Ok(Plan::Skip)
+    );
 }
 
 #[test]
