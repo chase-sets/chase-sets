@@ -399,16 +399,15 @@ it.skipIf(!config)(
         note("empty", await probe());
         // Creations with numbers and booleans bound through String, order ids
         // as JSON text of any shape, a null client secret; each status; a
-        // full and a partial refund; a status time taken from another
-        // member in `??` order; falsy times and a falsy refund amount that
-        // write nothing; a status for a payment never created; and a
+        // status time taken from another member in `??` order; falsy times and
+        // falsy refund amounts that write nothing (an applicable refund is
+        // scenario r); a status for a payment never created; and a
         // re-creation that resets the status at a later stream version.
         await created("pay_a", { buyerAccountId: 42, amount: 15.5, processorClientSecret: null });
         await status("pay_a", "captured", { capturedAt: "2026-12-02T00:00:00.123456+05:30" });
         await created("pay_b", { orderIds: { first: "ord_1", n: 1.0 } });
-        await status("pay_b", "refunded", { refundedAt: "2026-12-03T00:00:00Z", refundedAmount: "20.00" });
+        await status("pay_b", "refunded", { refundedAt: "2026-12-03T00:00:00Z", refundedAmount: 0 });
         await created("pay_c", { orderIds: "ord_9" });
-        await status("pay_c", "refunded", { refundedAt: "2026-12-03T00:00:00Z", refundedAmount: 5 });
         await status("pay_c", "disputed", { failedAt: null, refundedAt: "2026-12-04T00:00:00Z" });
         await created("pay_d", { orderIds: [] });
         await status("pay_d", "failed", { failedAt: "" });
@@ -433,7 +432,10 @@ it.skipIf(!config)(
         await parity();
         const rows = new Map((await summaries(native)).map((r) => [r.payment_id, r]));
         expect(rows.get("pay_a")).toMatchObject({ buyer_account_id: "42", amount: "15.5", status: "captured" });
-        expect(rows.get("pay_b")).toMatchObject({ order_ids: { first: "ord_1", n: 1 }, status: "refunded" });
+        expect(rows.get("pay_b")).toMatchObject({
+          order_ids: { first: "ord_1", n: 1 },
+          status: "pending-confirmation",
+        });
         expect(rows.get("pay_c")).toMatchObject({ order_ids: "ord_9", status: "disputed" });
         // `??` takes the false capturedAt over the later cancelledAt, so nothing is written.
         expect(rows.get("pay_d")).toMatchObject({ status: "pending-confirmation", last_stream_version: 1 });
@@ -448,7 +450,7 @@ it.skipIf(!config)(
         note("b-incumbent", String((await ts(native, control, "payment-summary-incumbent")).processed));
         expect(BigInt((await token(control))!)).toBeGreaterThan(BigInt(before!));
         expect(await checkpoint(native)).toMatchObject({ owner: "payment-summary-incumbent" });
-        await status("pay_e", "refunded", { refundedAt: "2026-12-09T00:00:00Z", refundedAmount: "1.00" });
+        await status("pay_e", "disputed", { disputedAt: "2026-12-09T00:00:00Z" });
         const handedBack = await token(control);
         note("b-native", await probe());
         expect(BigInt((await token(control))!)).toBeGreaterThan(BigInt(handedBack!));
@@ -502,8 +504,7 @@ it.skipIf(!config)(
         console.info("g, h: operator rebuild, and a foreign-key dependent refuses the truncate");
 
         // An absent amount and absent order ids (NOT NULL), an invalid
-        // creation time, a non-numeric refund amount and a truthy
-        // non-timestamp status time fail in PostgreSQL on both sides and
+        // creation time and a truthy non-timestamp status time fail in PostgreSQL on both sides and
         // quarantine their streams, deferring a stream's later facts, while
         // another stream keeps moving.
         await created("pay_f", { amount: null });
@@ -511,7 +512,6 @@ it.skipIf(!config)(
         const noOrders = { paymentId: "pay_g", amount: "1", currencyCode: "USD", createdAt: "2026-12-10T00:00:00Z" };
         await appendTo(stream("pay_g"), "payments.payment-created", noOrders);
         await created("pay_h", { createdAt: "not a date" });
-        await status("pay_b", "refunded", { refundedAt: "2026-12-10T00:00:00Z", refundedAmount: "ten" });
         await status("pay_c", "captured", { capturedAt: true });
         await status("pay_a", "disputed", { disputedAt: "2026-12-11T00:00:00Z" });
         note("d", await probe());
@@ -564,6 +564,29 @@ it.skipIf(!config)(
           expect((await summaries(native)).find((r) => r.payment_id === id)).toMatchObject(stored);
         }
         console.info("c, o: array and object binds stall the native group; the incumbent applies them on handback");
+
+        // An applicable refund: the incumbent's statement compares the text
+        // amount with a numeric bind, which PostgreSQL rejects, so it
+        // quarantines the payment's stream (#12899). The native runner fails
+        // to prepare the same text, which it cannot tell from a transient
+        // failure, so it stalls the group; the incumbent quarantines the
+        // stream on handback and the native runner then resumes.
+        {
+          const ledgerBefore = await ledger(native);
+          const at = await status("pay_e", "refunded", { refundedAt: "2026-12-12T00:00:00Z", refundedAmount: "1.00" });
+          note("r-native", await probe());
+          expect((await checkpoint(native)).pos).toBe(String(at - 1));
+          expect((await ledger(native)).slice(ledgerBefore.length)).toMatchObject([
+            { global_position: String(at), status: "transient" },
+          ]);
+          note("r-incumbent", String((await ts(native, control, "payment-summary-incumbent")).processed));
+          await status("pay_a", "captured", { capturedAt: "2026-12-13T00:00:00Z" });
+          note("r-resume", await probe());
+          await ts();
+          await parity();
+          expect((await quarantineDetail(native)).blocked.map((b) => b.stream_id)).toContain(stream("pay_e"));
+        }
+        console.info("r: a refund quarantines on the incumbent and stalls the native group until a handback");
 
         // A lost recovery marker with blocked streams and the stalled facts in
         // the history: both truncate and replay and complete no rebuild. The
