@@ -19,7 +19,8 @@ import * as canaryContract from "../domain/ready-to-ship-canary";
 import * as canary from "../api/ready-to-ship-canary";
 import * as store from "../api/store";
 import * as runSettlement from "../../connector-feed/domain/run-settlement";
-import * as trackingWriteBack from "../domain/tracking-writeback-codec";
+import * as trackingWriteBackCodec from "../domain/tracking-writeback-codec";
+import * as trackingWriteBack from "../api/tracking-writeback";
 
 export type SettlementMutant = "omission-guard" | "receipt-identity" | "transaction-split";
 
@@ -54,7 +55,7 @@ export function mutatedOutboundRuntime(
     "../domain/order-pull": orderPullContract,
     "../domain/validation": validation,
     "../domain/subject-outcome-validation": subjectOutcomeValidation,
-    "../domain/tracking-writeback-codec": trackingWriteBack,
+    "../domain/tracking-writeback-codec": trackingWriteBackCodec,
     "./order-pull": orderPull,
     "./live-export": liveExport,
     "./tracking-writeback": trackingWriteBack,
@@ -64,6 +65,7 @@ export function mutatedOutboundRuntime(
     "./store": store,
     "../../connector-feed/domain/run-settlement": runSettlement,
   };
+  assertNamedImportsBound(source, dependencies);
   const exports: Partial<typeof import("../api/runtime")> = {};
   runInNewContext(
     ts.transpileModule(source.replace(before, after), {
@@ -79,4 +81,23 @@ export function mutatedOutboundRuntime(
   );
   if (!exports.createOutboundSyncRuntime) throw new Error("settlement-mutant-export-missing");
   return exports.createOutboundSyncRuntime;
+}
+
+// A specifier bound to the wrong module transpiles fine and only fails when the
+// mutant reaches that call, so prove every runtime named import exists up front.
+function assertNamedImportsBound(source: string, dependencies: Record<string, unknown>): void {
+  const file = ts.createSourceFile("runtime.ts", source, ts.ScriptTarget.ES2022);
+  for (const statement of file.statements) {
+    if (!ts.isImportDeclaration(statement) || statement.importClause?.isTypeOnly) continue;
+    const bindings = statement.importClause?.namedBindings;
+    if (!bindings || !ts.isNamedImports(bindings)) continue;
+    const specifier = (statement.moduleSpecifier as ts.StringLiteral).text;
+    const bound = dependencies[specifier];
+    for (const element of bindings.elements) {
+      if (element.isTypeOnly) continue;
+      const name = (element.propertyName ?? element.name).text;
+      if (!bound || typeof bound !== "object" || !(name in bound))
+        throw new Error(`settlement-mutant-import-missing: ${specifier}#${name}`);
+    }
+  }
 }
