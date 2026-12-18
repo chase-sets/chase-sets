@@ -48,7 +48,7 @@ pub fn AttentionPage<'a>(t: Ops, queue: &'a Queue) -> impl Render {
     let live = url::AttentionLive.href();
     let page = url::Attention.href();
     html! {
-        <header class={Mast}>
+        <header class={(Mast, Surface { elevation: Elevation::Editorial })}>
             <p class={Eyebrow}>
                 <Icon glyph={glyphs::SHIELD} />
                 {t.attention_eyebrow()}

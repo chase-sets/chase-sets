@@ -9,19 +9,7 @@
   min-height: 9.75rem;
   align-content: center;
   padding-inline-end: clamp(9rem, 20vw, 17rem);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-xl);
-  background:
-    repeating-radial-gradient(
-      ellipse at 103% 170%,
-      transparent 0 6%,
-      color-mix(in srgb, var(--color-primary) 10%, transparent) 6.1% 6.25%
-    ),
-    linear-gradient(
-      115deg,
-      var(--color-surface) 30%,
-      color-mix(in srgb, var(--color-primary) 22%, var(--color-surface))
-    );
+  /* Surface::Editorial owns the material; this rule owns the mast layout. */
 }
 .mast h1 {
   margin: 0;
@@ -62,21 +50,31 @@
   width: clamp(4rem, 7vw, 6.25rem);
   aspect-ratio: 0.76;
   border-radius: var(--radius-lg);
-  border: 1px solid #ffffff80;
-  background: linear-gradient(135deg, #302662, #8166d0 50%, #37287c);
+  border: 1px solid color-mix(in srgb, var(--color-primary-foreground) 48%, transparent);
+  background: linear-gradient(
+    135deg,
+    var(--color-surface-2),
+    color-mix(in srgb, var(--color-primary) 60%, var(--color-surface-3)) 50%,
+    var(--color-surface-3)
+  );
   box-shadow:
-    -0.35rem 0.35rem #c4bbff,
-    -0.7rem 0.7rem #7562be,
+    -0.35rem 0.35rem color-mix(in srgb, var(--color-primary) 55%, var(--color-surface-3)),
+    -0.7rem 0.7rem color-mix(in srgb, var(--color-primary) 35%, var(--color-surface-2)),
     var(--shadow-lg);
-  color: #fff;
+  color: var(--color-primary-foreground);
 }
 .stack-art::before {
   content: "";
   position: absolute;
   inset: 7%;
   border-radius: var(--radius-md);
-  border: 1px solid #f8d58b;
-  background: linear-gradient(120deg, transparent 36%, #ffffff1c 37% 48%, transparent 49%);
+  border: 1px solid color-mix(in srgb, var(--color-primary-foreground) 65%, transparent);
+  background: linear-gradient(
+    120deg,
+    transparent 36%,
+    color-mix(in srgb, var(--color-primary-foreground) 12%, transparent) 37% 48%,
+    transparent 49%
+  );
 }
 .stack-art svg {
   width: 46%;
@@ -101,8 +99,8 @@
     translate: 0;
     border-radius: var(--radius-md);
     box-shadow:
-      -0.2rem 0.2rem #c4bbff,
-      -0.4rem 0.4rem #7562be;
+      -0.2rem 0.2rem color-mix(in srgb, var(--color-primary) 55%, var(--color-surface-3)),
+      -0.4rem 0.4rem color-mix(in srgb, var(--color-primary) 35%, var(--color-surface-2));
   }
 }
 .counts {
