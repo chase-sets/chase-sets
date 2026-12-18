@@ -103,6 +103,11 @@ function detail(items: readonly ChannelPublicationBlockedListing[], total: numbe
       publishQuantityCap: null,
       lowStockWithholdUnits: null,
     },
+    shippedMessage: {
+      enabled: true,
+      template: "Your order has shipped. Track it here: {trackingLink}",
+      isDefault: true,
+    },
     mappingReview: { items: [], nextCursor: null, completeness: { kind: "complete", total: 0 } },
     blockedListings: { items, total },
     configurationStreamVersion: 1,
