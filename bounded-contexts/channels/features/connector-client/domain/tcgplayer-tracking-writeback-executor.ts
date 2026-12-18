@@ -185,9 +185,8 @@ export function createTcgplayerTrackingWriteBackExecutor(ports: Ports): Connecto
           return outcome(attempt, digest, { kind: "outcome-unknown", reason: "unprovable-response" });
         }
       }
-      if (response.status === 429)
-        return outcome(attempt, digest, { kind: "not-attempted", reason: "detail-unavailable" });
-      if (response.status === 401 || response.status === 403 || response.status >= 500)
+      // The write was sent, so a throttle or session answer cannot prove it was not applied.
+      if (response.status === 401 || response.status === 403 || response.status === 429 || response.status >= 500)
         return outcome(attempt, digest, { kind: "outcome-unknown", reason: "unprovable-response" });
       if (response.status === 400) {
         try {

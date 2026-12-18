@@ -112,13 +112,13 @@ describe("tcgplayer tracking write-back executor", () => {
     expect(value.result.outcomes[0]?.outcome).toEqual({ kind: "rejected", reason: "provider-rejected" });
   });
 
-  it("releases a provider-throttled write because 429 cannot have applied it", async () => {
+  it("keeps a throttled write unknown because the request was already sent", async () => {
     const value = await run(await unit(), {
       before: empty(),
       write: new Response(null, { status: 429 }),
     });
     expect(value.writes).toBe(1);
-    expect(value.result.outcomes[0]?.outcome).toEqual({ kind: "not-attempted", reason: "detail-unavailable" });
+    expect(value.result.outcomes[0]?.outcome).toEqual({ kind: "outcome-unknown", reason: "unprovable-response" });
   });
 
   it("does not retry when the write response is lost", async () => {
