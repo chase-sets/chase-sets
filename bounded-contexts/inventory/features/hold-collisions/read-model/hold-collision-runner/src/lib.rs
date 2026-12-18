@@ -138,7 +138,10 @@ pub fn plan(kind: &str, data: &Value, stream_version: i64) -> Result<Option<Stat
     values.push(data.get("affectedOrders").map(stringify));
     values.push(bind(data.get("recordedAt"), "recordedAt")?);
     values.push(Some(stream_version.to_string()));
-    Ok(Some(Statement { sql: UPSERT, values }))
+    Ok(Some(Statement {
+        sql: UPSERT,
+        values,
+    }))
 }
 
 /// node-postgres's `prepareValue` for a payload member: undefined and null
