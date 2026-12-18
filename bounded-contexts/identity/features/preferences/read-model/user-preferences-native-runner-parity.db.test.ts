@@ -405,7 +405,12 @@ it.skipIf(!config)(
         // later fact from a second stream for the same user, which the
         // incumbent's unguarded upsert applies too; a fact outside the prefix
         // and another type.
-        await updated("usr_a", { colorMode: "light", density: "compact", locale: "fr-CA", timeZone: "America/Toronto" });
+        await updated("usr_a", {
+          colorMode: "light",
+          density: "compact",
+          locale: "fr-CA",
+          timeZone: "America/Toronto",
+        });
         await updated("usr_b");
         await updated("usr_c", { colorMode: 7, density: true, reducedMotion: 1e21, locale: 0.1, timeZone: false });
         await updated("usr_a", { colorMode: "system", reducedMotion: "reduce" });
@@ -559,7 +564,35 @@ it.skipIf(!config)(
         console.info("e: truncate and replay with blocked streams stalls the rebuild on both");
       });
       console.info("receipts", JSON.stringify(receipts));
-      expect(receipts).toEqual([]);
+      // Each receipt is checkpoint and processed count; a refused page is a stall.
+      expect(receipts).toEqual([
+        "empty=applied 0 0",
+        // The stream and type filters pass over two facts.
+        "a=applied 7 5",
+        "b-incumbent=1",
+        "b-native=applied 9 1",
+        "f-steps=reset,completed",
+        "f-incumbent=completed",
+        'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+        "f-current=current",
+        "f-after=applied 9 0",
+        "g-steps=reset,completed",
+        "g-after=applied 9 0",
+        "h-rebuild=recovery stalled",
+        "d=applied 14 5",
+        'd-blocked=[["identity.user-preferences-usr_q1",1],["identity.user-preferences-usr_q2",0],["identity.user-preferences-usr_q3",0]]',
+        "d-retry=still blocked",
+        "d-retry-none=already resolved",
+        "d-retry-incumbent=still-blocked",
+        "c-native=page refused",
+        "c-incumbent=1",
+        "c-resume=applied 15 0",
+        "o-native=page refused",
+        "o-incumbent=1",
+        "o-resume=applied 16 0",
+        "e-steps=reset,recovery database error",
+        "e-incumbent=Projection group 'identity.identity-user-preferences-projection' cannot complete rebuild with blocked streams.",
+      ]);
     } finally {
       await closeMultiContextTestPools(pools);
     }

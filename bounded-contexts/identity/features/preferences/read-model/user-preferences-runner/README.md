@@ -37,9 +37,10 @@ outside the group refuses it.
 ## Evidence and cutover
 
 `user-preferences-native-runner-parity.db.test.ts` runs the example binary
-against the incumbent on separate databases over the same stored facts. It
-compares the rows, the checkpoint, the ledger and quarantine through full and
-partial records, repeated updates, handback in both directions, truncate and
+against the incumbent on separate schemas of one disposable database over the
+same stored facts. It compares the rows, the checkpoint, the ledger and
+quarantine through full records, numbers and booleans bound as text, updates
+from two streams for one user, handback in both directions, truncate and
 replay, operator rebuild, PostgreSQL rejections and retries, and the stalls.
 Before wiring, census the stored preferences facts for the stalling shapes
 above: one such fact stalls the group until a handback.
