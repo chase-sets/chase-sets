@@ -328,7 +328,7 @@ function collectChannelsSurfaceViolations(candidate, relativeFiles) {
   ) {
     violations.push("allowedSupportDirectories");
   }
-  if (candidate.eventSubscriptions?.length !== 6) violations.push("eventSubscriptions");
+  if (candidate.eventSubscriptions?.length !== 7) violations.push("eventSubscriptions");
   if (candidate.eventReactions?.length !== 7) violations.push("eventReactions");
   if (candidate.deployableContributions?.[0]?.routes?.length !== 8) violations.push("deployableContributions");
   if (candidate.shellContributions?.[0]?.requiredPermissions?.[0] !== "channels.view")
@@ -526,7 +526,7 @@ describe("channels-context-foundation", () => {
         },
       ],
     });
-    expect(manifest.eventSubscriptions.map((entry) => entry.order)).toEqual([31, 10, 20, 30, 40, 50]);
+    expect(manifest.eventSubscriptions.map((entry) => entry.order)).toEqual([31, 10, 20, 30, 40, 50, 55]);
     expect(manifest.eventSubscriptions.map((entry) => entry.sourceContextName)).toEqual([
       "inventory",
       "marketplace",
@@ -534,6 +534,7 @@ describe("channels-context-foundation", () => {
       "inventory",
       "channels",
       "channels",
+      "fulfillment",
     ]);
     expect(manifest.eventReactions.map((entry) => entry.order)).toEqual([64, 65, 60, 61, 62, 63, 66]);
     expect(manifest.deployableContributions[0].routes.map((route) => route.authorization.requiredPermissions)).toEqual([
@@ -1731,6 +1732,7 @@ describe("channels-wake-registry-derivation", () => {
         "channels:platform-policy-document-projection",
         "channels:tcgplayer-csv-projection",
         "fulfillment:fulfillment-channel-observation-subscription",
+        "fulfillment:fulfillment-channel-tracking-writeback-subscription",
         "pricing:pricing-seller-market-evidence-projection",
       ],
       routeDependencyIds: [
@@ -1761,6 +1763,7 @@ describe("channels-wake-registry-derivation", () => {
       "channels:platform-policy-document-projection",
       "channels:tcgplayer-csv-projection",
       "fulfillment:fulfillment-channel-observation-subscription",
+      "fulfillment:fulfillment-channel-tracking-writeback-subscription",
       "neutral-consumer:connection-view",
       "pricing:pricing-seller-market-evidence-projection",
     ]);

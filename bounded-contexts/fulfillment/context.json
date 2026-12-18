@@ -729,7 +729,7 @@
       "id": "fulfillment.channel-package-tracking-retry",
       "owner": "fulfillment",
       "risk": "important",
-      "strategy": "event-chain",
+      "strategy": "optimistic-with-correction",
       "surfaces": [
         "api-route:bounded-contexts/fulfillment/features/channel-fulfillment/api/package-route.ts:POST /:packageId/write-back/:recordId/retry"
       ],
@@ -737,6 +737,7 @@
         "description": "A seller can queue one new tracking attempt after a proven rejection; unknown outcomes remain blocked."
       },
       "proof": {
+        "correction": "The package read model consumes the published Channels outcome and replaces pending with the durable applied, rejected, or unknown timestamp and reason.",
         "authoritativeResponse": "The retry appends a package fact and never retries a shipped message or an uncertain outcome; the Channels projection derives one new connection-subject operation from that fact.",
         "tests": [
           "bounded-contexts/fulfillment/features/channel-fulfillment/domain/package-shipping.test.ts",
