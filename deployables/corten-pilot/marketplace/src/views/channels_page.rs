@@ -987,13 +987,13 @@ fn PublicationSettingsForm<'a>(t: ChannelsMsg, screen: &'a PublicationScreen, de
                     <input type="hidden" name={f.intent} value="replace-settings">
                     <input type="hidden" name={f.expected_stream_version} value={detail.configuration_stream_version.to_string()}>
                     <label class={Field}>
-                        <span class={Strong}>{t.publication_shipped_message_title()}</span>
+                        <span class={Strong}>{t.publication_settings_shipped_message_title()}</span>
                         <label class={Row}>
                             <input type="checkbox" name={f.shipped_message_enabled} value="on" checked={shown.shipped_message_enabled.is_some()}>
-                            {t.publication_shipped_message_toggle()}
+                            {t.publication_settings_shipped_message_toggle()}
                         </label>
                         <textarea class={(Control, Area)} name={f.shipped_message_template} rows="3" maxlength="512">{&shown.shipped_message_template}</textarea>
-                        <small>{t.publication_shipped_message_preview()}</small>
+                        <small>{t.publication_settings_shipped_message_preview()}</small>
                     </label>
                     <label class={Field}>
                         <span class={Strong}>{t.publication_settings_title_prefix()}</span>
