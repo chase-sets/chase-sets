@@ -24,6 +24,7 @@ use platform::{
         icon::Icon,
         motion::{Effect, Motion},
     },
+    surface::{Elevation, Surface},
 };
 
 use super::listing_page::options;
@@ -241,7 +242,7 @@ pub fn SellerListingsPage<'a>(
                 </div>
             }
             <Health t={t} counts={&screen.page.status_counts} filters={filters} />
-            <section class={Section} aria-labelledby="current-title">
+            <section class={(Section, Surface { elevation: Elevation::Tinted })} data-surface-role="seller-listings" aria-labelledby="current-title">
                 <h2 id="current-title" class={PartTitle}>{t.list_current_listings()}</h2>
                 <FilterForm t={t} filters={filters} />
                 <BulkForm t={t} p={p} screen={screen} />
@@ -249,7 +250,7 @@ pub fn SellerListingsPage<'a>(
             if let Some(metrics) = &screen.metrics {
                 <Reliability t={t} metrics={metrics} />
             }
-            <section class={Section} aria-labelledby="fee-report-title">
+            <section class={(Section, Surface { elevation: Elevation::Tinted })} data-surface-role="seller-fee-report" aria-labelledby="fee-report-title">
                 <h2 id="fee-report-title" class={PartTitle}>{t.list_fee_lock_report()}</h2>
                 <FeeReport t={t} p={p} fees={&screen.fees} />
             </section>

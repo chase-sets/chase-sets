@@ -33,6 +33,7 @@ use crate::{
 use platform::{
     ink_foil::{AmountConclusion, AmountList},
     numeric_value::MoneyDisplay,
+    surface::{Elevation, Surface},
     ui::{
         motion::{Effect, Motion},
         steps::{Step, StepState, Steps as KitSteps, StepsLayout},
@@ -234,7 +235,7 @@ pub fn CheckoutPage<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Sc
                     <Summary t={t} screen={screen} in_disclosure={true} />
                 </details>
                 <div class={Flow}>
-                    <div class={Main}>
+                    <section class={(Main, Surface { elevation: Elevation::Tinted })} data-surface-role="checkout-workflow">
                         if screen.session.payment_id.is_none() {
                             <Stepper t={t} p={p} screen={screen} />
                         }
@@ -276,8 +277,8 @@ pub fn CheckoutPage<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Sc
                                 <CheckoutFormPart t={t} pm={pm} screen={screen} />
                             }
                         }
-                    </div>
-                    <aside class={Aside} aria-label={t.page_checkout_summary()}>
+                    </section>
+                    <aside class={(Aside, Surface { elevation: Elevation::Elevated })} data-surface-role="checkout-summary" aria-label={t.page_checkout_summary()}>
                         <Summary t={t} screen={screen} in_disclosure={false} />
                     </aside>
                 </div>
