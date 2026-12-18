@@ -130,6 +130,16 @@ const discoveryItemDetailDecodeCensusDelta = ["DIGITALOCEAN_ACCESS_TOKEN", "SPAC
     purpose: "managed-postgres-boundary",
   }),
 );
+// The read-only Inventory channel allocation decode census exports only the Inventory database URL, behind its confirmation job.
+const inventoryChannelAllocationDecodeCensusDelta = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"].map(
+  (secretName) => ({
+    file: ".github/workflows/inventory-channel-allocation-decode-census.yml",
+    jobId: "census",
+    stepAnchor: "uses:./.github/actions/export-managed-postgres-authority",
+    secretName,
+    purpose: "managed-postgres-boundary",
+  }),
+);
 // The read-only Discovery picker decode census exports only the Collections database URL, behind its confirmation job.
 const discoveryPickerDecodeCensusDelta = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"].map(
   (secretName) => ({
@@ -1464,6 +1474,7 @@ describe("managed Postgres authority source generator", () => {
         .concat(discoveryCategoryDecodeCensusDelta)
         .concat(discoveryPickerDecodeCensusDelta)
         .concat(discoveryItemDetailDecodeCensusDelta)
+        .concat(inventoryChannelAllocationDecodeCensusDelta)
         .map(applyPreviewNativeHostStepInsertions),
     };
     expect(multiset(expected.grants.filter(isRetiredPreviewCleanupInitGrant))).toEqual(

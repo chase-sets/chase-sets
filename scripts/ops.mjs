@@ -108,6 +108,11 @@ export const SUBCOMMANDS = {
     script: "guest-buy-now-freshness-probe.mjs",
     description: "Guest buy-now freshness probe against a deployed environment.",
   },
+  "inventory:channel-allocation-decode-census": {
+    script: "inventory-channel-allocation-decode-census.mjs",
+    description:
+      "Read-only census of stored Inventory channel allocation events the native allocation runner would stall on or apply differently.",
+  },
   "launch:go-no-go-gate": {
     script: "launch-go-no-go-gate.mjs",
     description: "Aggregate terminal launch-evidence go/no-go gate and recorded decision.",
