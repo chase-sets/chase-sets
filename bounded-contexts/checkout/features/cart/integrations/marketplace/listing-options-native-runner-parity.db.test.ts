@@ -434,6 +434,7 @@ it.skipIf(!config)(
       }
       const receipts: string[] = [];
       const note = (label: string, receipt: string) => {
+        console.info("receipt", label, receipt);
         receipts.push(label + "=" + receipt);
         return receipt;
       };
