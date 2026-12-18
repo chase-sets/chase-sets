@@ -64,10 +64,7 @@ describe("inventory channel allocation decode census", () => {
     const lib = readFileSync(new URL("src/lib.rs", runnerDir), "utf8");
     expect(lib).toContain('pub const STREAM_PREFIXES: &[&str] = &["inventory."];');
     expect(lib).toContain("pub const EVENT_TYPES: [&str; 1] = [EVENT_TYPE];");
-    const projection = readFileSync(
-      new URL("../channel-allocation-projection/src/lib.rs", runnerDir),
-      "utf8",
-    );
+    const projection = readFileSync(new URL("../channel-allocation-projection/src/lib.rs", runnerDir), "utf8");
     expect(projection).toContain(`pub const EVENT_TYPE: &str = "${SET}";`);
   });
 
@@ -201,9 +198,7 @@ describe("inventory channel allocation decode census", () => {
       result: "divergent",
     });
     for (const outcome of ["native-stalls:unreadable-payload", "incumbent-stalls:payload-not-object"]) {
-      expect(build(report([accepted(3), { eventType: SET, outcome, events: 1, streams: 1 }])).result).toBe(
-        "divergent",
-      );
+      expect(build(report([accepted(3), { eventType: SET, outcome, events: 1, streams: 1 }])).result).toBe("divergent");
     }
     expect(build(report([accepted(4)]), { metadataNotObject: 2 })).toMatchObject({
       summary: { metadataNotObject: 2 },
