@@ -528,7 +528,7 @@ describeDb("seller-private market evidence", () => {
     expect(withdrawn.sellerMarketCurves).toBeUndefined();
   });
 
-  it("builds a seller-only curve from sufficient fresh evidence and falls back after withdrawal or staleness", async () => {
+  it("builds a private curve from one account's sufficient fresh evidence and falls back after withdrawal or staleness", async () => {
     const sales = [
       { unit: "4.00", soldAt: "2026-10-06T10:00:00.000Z" },
       { unit: "4.50", soldAt: "2026-10-06T11:00:00.000Z" },
