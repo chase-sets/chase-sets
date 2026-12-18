@@ -8,6 +8,8 @@ import { buildTcgplayerStagedImportEnvelope } from "../domain/tcgplayer-staged-i
 import { createTcgplayerStagedImportReleaseGate } from "../domain/tcgplayer-staged-import-release-gate";
 import {
   decodeTcgplayerStagedImportReadback,
+  deriveTcgplayerStagedImportExpectedState,
+  deriveTcgplayerStagedImportReconciliationVerdict,
   deriveTcgplayerStagedImportReadbackVerdict,
   parseTcgplayerStagedImportReadback,
   preflightTcgplayerStagedImport,
@@ -592,12 +594,12 @@ describe("tcgplayer-staged-import-readback-verdict", () => {
     expect(() => parseTcgplayerStagedImportReadback(`${header}\n1001,Card,1`)).toThrow(
       "staged-import-readback-invalid-record",
     );
-    expect(parseTcgplayerStagedImportReadback("x".repeat(1_048_577)).completeness).toMatchObject({ kind: "overflow" });
+    expect(parseTcgplayerStagedImportReadback("x".repeat(16_777_217)).completeness).toMatchObject({ kind: "overflow" });
   });
 
   it("returns unknown rather than throwing at overflow and closes decoder keys", () => {
-    const many = Array.from({ length: 513 }, (_, index) => ({ id: String(1000 + index), sellerColumns: {} }));
-    const overflow = readback(many, { kind: "complete", expectedRows: 513 });
+    const many = Array.from({ length: 100_001 }, (_, index) => ({ id: String(1000000 + index), sellerColumns: {} }));
+    const overflow = readback(many, { kind: "complete", expectedRows: 100_001 });
     expect(preflightTcgplayerStagedImport(overflow, [member])).toMatchObject({
       kind: "outcome-unknown",
       reason: "overflow-readback",
@@ -609,6 +611,59 @@ describe("tcgplayer-staged-import-readback-verdict", () => {
         extraTop: 1,
       }),
     ).toThrow("invalid-record");
+  });
+
+  it("accepts exactly 100,000 rows and holds one row over the automatic bound", () => {
+    const exactRows = Array.from({ length: 100_000 }, (_, index) => ({
+      id: String(2000000 + index),
+      sellerColumns: {},
+    }));
+    expect(readback(exactRows).rows).toHaveLength(100_000);
+    const overRows = [...exactRows, { id: "9999999", sellerColumns: {} }];
+    expect(readback(overRows).completeness).toEqual({ kind: "overflow" });
+  });
+
+  it("composes and proves a 5,000-row bracketed readback", async () => {
+    const tail = Array.from({ length: 4_999 }, (_, index) => ({
+      id: String(3000000 + index),
+      sellerColumns: {
+        "TCGplayer Id": String(3000000 + index),
+        "Total Quantity": "1",
+        "Add to Quantity": "0",
+        "TCG Marketplace Price": "1.00",
+      },
+    }));
+    const pre = readback([
+      {
+        id: "1001",
+        sellerColumns: {
+          "TCGplayer Id": "1001",
+          "Total Quantity": "1",
+          "Add to Quantity": "0",
+          "TCG Marketplace Price": "1.00",
+        },
+      },
+      ...tail,
+    ]);
+    const post = readback([
+      {
+        id: "1001",
+        sellerColumns: {
+          "TCGplayer Id": "1001",
+          "Total Quantity": "3",
+          "Add to Quantity": "2",
+          "TCG Marketplace Price": "1.25",
+        },
+      },
+      ...tail,
+    ]);
+    const expected = await deriveTcgplayerStagedImportExpectedState(pre, [member]);
+    expect(expected).not.toBeNull();
+    expect(expected?.preRows).toBe(5_000);
+    expect(await deriveTcgplayerStagedImportReconciliationVerdict({ expected: expected!, post, authority })).toEqual({
+      kind: "applied",
+      counts: { preRows: 5_000, postRows: 5_000, members: 1 },
+    });
   });
 
   it("isolates sentinel values from verdicts after member comparison", () => {
