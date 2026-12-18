@@ -97,7 +97,7 @@ function parseSettingsRequest(value: unknown) {
   const settings = record(
     body.settings,
     ["titlePrefix", "titleSuffix", "descriptionFooter", "categoryAllowlist", "excludedListingIds"],
-    ["publishQuantityCap", "lowStockWithholdUnits"],
+    ["publishQuantityCap", "lowStockWithholdUnits", "shippedMessageEnabled", "shippedMessageTemplate"],
   );
   const parsed = {
     expectedStreamVersion: integer(body.expectedStreamVersion),
@@ -109,6 +109,8 @@ function parseSettingsRequest(value: unknown) {
       excludedListingIds: strings(settings.excludedListingIds),
       publishQuantityCap: settings.publishQuantityCap == null ? null : integer(settings.publishQuantityCap),
       lowStockWithholdUnits: settings.lowStockWithholdUnits == null ? null : integer(settings.lowStockWithholdUnits),
+      shippedMessageEnabled: settings.shippedMessageEnabled == null ? false : boolean(settings.shippedMessageEnabled),
+      shippedMessageTemplate: settings.shippedMessageTemplate == null ? "" : string(settings.shippedMessageTemplate),
     },
   };
   assertChannelPublicationSettingsPayload(parsed.settings);
@@ -163,6 +165,10 @@ function strings(value: unknown): string[] {
 function integer(value: unknown): number {
   if (!Number.isSafeInteger(value) || Number(value) < 0) throw new Error("invalid_input");
   return Number(value);
+}
+function boolean(value: unknown): boolean {
+  if (typeof value !== "boolean") throw new Error("invalid_input");
+  return value;
 }
 function invalidInput(c: Context<ChannelsApiEnv>) {
   return c.json({ error: { code: "invalid_input", message: "invalid_input" } }, 400);
