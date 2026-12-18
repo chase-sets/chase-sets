@@ -709,6 +709,8 @@ export const pricingEnglishTranslations = {
   "pricing.features.repricingPolicies.ui.activity.column.result": "Result",
   "pricing.features.repricingPolicies.ui.activity.column.anchor": "Anchor",
   "pricing.features.repricingPolicies.ui.activity.column.price": "Price",
+  "pricing.features.repricingPolicies.ui.activity.marketSource.sellerTcgplayer": "Your TCGplayer market reads",
+  "pricing.features.repricingPolicies.ui.activity.marketSource.chaseSets": "Chase Sets market baseline",
   "pricing.features.repricingPolicies.ui.activity.shipping_gain":
     "Estimated {gain} more {source}, just under your {threshold} threshold.",
   "pricing.features.repricingPolicies.ui.activity.shipping_small":

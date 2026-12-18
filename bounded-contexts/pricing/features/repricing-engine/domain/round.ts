@@ -224,7 +224,7 @@ function listingSnapshot(
         }
       : null,
     competingAsks: round.competingAsks,
-    demandCurve: round.demandCurve,
+    demandCurve: round.sellerMarketCurves?.get(listing.listingId) ?? round.demandCurve,
     economics: listing.economics,
     economicsRevision: listing.economicsRevision,
     shippingBaskets: listing.shippingBaskets,
@@ -267,6 +267,7 @@ export function traceFromEvaluation(
   evaluation: RepricingListingEvaluation,
   outcome: RepricingPolicyListingTrace["outcome"],
   skipReason: RepricingEvaluationSkipReason | null,
+  marketSource?: RepricingPolicyListingTrace["marketSource"],
 ): RepricingPolicyListingTrace {
   return {
     listingId: evaluation.listingId,
@@ -276,6 +277,7 @@ export function traceFromEvaluation(
     anchor: evaluation.anchor,
     exhaustedAnchors: evaluation.exhaustedAnchors,
     clamps: evaluation.clamps,
+    ...(marketSource ? { marketSource } : {}),
     ...(evaluation.shippingThresholdSnap ? { shippingThresholdSnap: evaluation.shippingThresholdSnap } : {}),
     flags: evaluation.flags,
     ...(evaluation.portfolioPlanId === undefined ? {} : { portfolioPlanId: evaluation.portfolioPlanId }),

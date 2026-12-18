@@ -4,6 +4,8 @@
 
 This index is generated from the root `@chase-sets/design-system` export surface and the production consumer inventory used by `scripts/check-design-system-dead-exports.mjs`. Every export has a source comment or a generated contract description; reserve exports remain explicitly classified by the dead-export audit.
 
+Export retention and removal rules live in [EXPORT_POLICY.md](EXPORT_POLICY.md). Zero-consumer entries are not silently approved: each one has a review condition in the audit allowlist.
+
 - Runtime exports indexed: 320
 - Source modules covered: 124
 - Example consumers scan: production files under `bounded-contexts/` and `deployables/`, excluding tests
