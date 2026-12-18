@@ -76,7 +76,7 @@ fn property<'v>(
 
 /// `for ... of` over a payload value: an array's items. A string iterates its
 /// characters, which this port does not do; anything else throws.
-fn iterate(value: Option<&Value>, field: &'static str) -> Result<&[Value], Stop> {
+fn iterate<'v>(value: Option<&'v Value>, field: &'static str) -> Result<&'v [Value], Stop> {
     match value {
         Some(Value::Array(items)) => Ok(items),
         Some(Value::String(_)) => Err(Stop::Stall(field)),
