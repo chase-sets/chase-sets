@@ -76,6 +76,14 @@ pub struct Slip {
     /// The label was bought in test mode and is not valid for shipping.
     #[serde(default)]
     pub test_label: bool,
+    #[serde(default)]
+    pub package_id: Option<String>,
+    #[serde(default)]
+    pub package_version: u64,
+    #[serde(default)]
+    pub packing_state: Option<String>,
+    #[serde(default)]
+    pub shipped: bool,
 }
 
 /// One label size's sheet: its bought labels, test labels included, as one PDF.
@@ -99,6 +107,14 @@ pub struct Documents {
     pub packages: Vec<Slip>,
     #[serde(default)]
     pub sheets: Vec<Sheet>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PackageActionInput {
+    pub batch: String,
+    pub expected_version: String,
+    pub idempotency_key: String,
 }
 
 pub(crate) async fn page(
@@ -128,6 +144,54 @@ pub(crate) async fn page(
         }
         Ok((status, _)) => {
             read_failed(&req, Some(&viewer), ApiError::Status { status, code: None, message: String::new() }, None)
+        }
+        Err(()) => refused(&req, &viewer, StatusCode::SERVICE_UNAVAILABLE, t.postage_unavailable()),
+    }
+}
+
+/// Forwards a seller's no-JavaScript package command to Fulfillment. The browser never calls the
+/// platform API directly: this keeps the existing session and permission boundary on the host,
+/// and the redirect makes a repeated form submission harmless to the page.
+pub(crate) async fn package_action(
+    req: Req,
+    Caller(Shipper(viewer)): Caller<Shipper>,
+    State(config): State<Shared>,
+    headers: HeaderMap,
+    Params(route): Params<url::PostageDocumentAction<'_>>,
+    Form(input): Form<PackageActionInput>,
+) -> HtmlResult {
+    let t: Pilot = req.t();
+    let valid_package = !route.package.is_empty() && !route.package.contains('/');
+    let valid_action = matches!(route.action.as_str(), "pack" | "dispatch");
+    let expected_version = input.expected_version.parse::<u64>().ok();
+    if !valid_package
+        || !valid_action
+        || !attempt_id(&input.batch)
+        || expected_version.is_none()
+        || !attempt_id(&input.idempotency_key)
+    {
+        return refused(&req, &viewer, StatusCode::BAD_REQUEST, t.postage_unavailable());
+    }
+    let expected_version = expected_version.expect("validated package version");
+    let body = if route.action == "pack" {
+        json!({ "attempt": input.batch, "expectedVersion": expected_version, "mode": "all" })
+    } else {
+        json!({
+            "attempt": input.batch,
+            "expectedVersion": expected_version,
+            "idempotencyKey": input.idempotency_key,
+        })
+    };
+    match call(&config, &headers, &format!("packages/{}/{route_action}", route.package, route_action = route.action), &body).await
+    {
+        Ok((status, _value)) if status.is_success() => {
+            req.redirect(&url::PostageDocuments { batch: Some(&input.batch), format: None })
+        }
+        Ok((status, value)) => {
+            let message = value["error"]["message"].as_str().unwrap_or_else(|| {
+                if status.as_u16() == 404 { "Package not found." } else { "The package could not be updated." }
+            });
+            refused(&req, &viewer, if status.as_u16() == 404 { StatusCode::NOT_FOUND } else { StatusCode::CONFLICT }, message)
         }
         Err(()) => refused(&req, &viewer, StatusCode::SERVICE_UNAVAILABLE, t.postage_unavailable()),
     }

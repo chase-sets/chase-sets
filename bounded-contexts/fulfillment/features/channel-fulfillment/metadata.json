@@ -12,7 +12,7 @@
     {
       "projectionName": "fulfillment-channel-record-projection",
       "sourceContextNames": ["fulfillment"],
-      "ownedTables": ["fulfillment_channel_fulfillment_record_tenant_resolutions"],
+      "ownedTables": ["fulfillment_channel_fulfillment_record_tenant_resolutions", "fulfillment_channel_package_pages"],
       "requiredDuringBootstrap": false,
       "resetStrategy": "replay-only"
     }
@@ -134,6 +134,26 @@
       "proof": {
         "authoritativeResponse": "The confirmation is stored once per reviewed attempt, with the weight each package is bought at, and refused when rates, orders or weights changed. Each package is bought under one durable purchase operation keyed by batch and order, with a single active label per order. A combined package also holds every other order's label target before anything is bought, so no other label is bought for any of its orders, and releases those holds when the package is not bought. A package whose order changed since review is not bought. The provider shipment is recorded on that operation before anything is bought, and every later attempt buys only that shipment, which the provider never buys twice. Only test-mode shipments at the reviewed price are bought. An unknown outcome stays checking until that shipment shows a label; time never closes it. A ledger write that fails stops the batch. The response is rebuilt from those committed operations.",
         "tests": ["bounded-contexts/fulfillment/features/channel-fulfillment/tests/postage.test.ts"]
+      }
+    },
+    {
+      "id": "fulfillment.channel-package-lifecycle",
+      "owner": "fulfillment",
+      "risk": "important",
+      "strategy": "snapshot-return",
+      "surfaces": [
+        "api-route:bounded-contexts/fulfillment/features/channel-fulfillment/api/package-route.ts:POST /:packageId/pack",
+        "api-route:bounded-contexts/fulfillment/features/channel-fulfillment/api/package-route.ts:POST /:packageId/dispatch"
+      ],
+      "visibleDestination": {
+        "description": "The seller receives the package's current packed and dispatched state, including each member order's write-back status."
+      },
+      "proof": {
+        "authoritativeResponse": "Pack and dispatch append the package facts with the named expected version and return the rebuilt package state. Dispatch refuses unpacked packages and records one durable connector write-back intent per eligible member order; retries with the same idempotency key return the existing result.",
+        "tests": [
+          "bounded-contexts/fulfillment/features/channel-fulfillment/tests/package-route.test.ts",
+          "bounded-contexts/fulfillment/features/channel-fulfillment/tests/package-lifecycle.db.test.ts"
+        ]
       }
     }
   ],

@@ -130,6 +130,9 @@ export type PostageBatchPackage = PostagePackageView &
     nextAction?: string;
     trackingIdentifier?: string;
     labelUrl?: string;
+    /** Durable provider label identity and mode; surfaced for package lifecycle commands. */
+    labelReference?: string;
+    providerMode?: "test" | "production";
     paidCents?: number;
   }>;
 
@@ -189,6 +192,11 @@ export type PackageSlip = Readonly<{
   /** The label was bought in test mode: it is not valid for shipping. */
   testLabel?: true;
   labelSize: LabelSheetSize;
+  /** The durable package identity and lifecycle version for seller packing actions. */
+  packageId?: string;
+  packageVersion?: number;
+  packingState?: "awaiting-packing" | "packing" | "packed";
+  shipped?: boolean;
 }>;
 
 /** One label size's printable sheet: how many bought labels it holds, test labels included. */

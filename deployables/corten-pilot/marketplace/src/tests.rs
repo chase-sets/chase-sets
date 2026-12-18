@@ -27864,6 +27864,17 @@ fn postage_api(action: &str, body: &str) -> Response {
     let records: Vec<String> =
         sent["recordIds"].as_array().map(|ids| ids.iter().map(|v| v.as_str().unwrap().to_owned()).collect()).unwrap_or_default();
     match action {
+        action if action.starts_with("packages/") => {
+            assert!(action.ends_with("/pack") || action.ends_with("/dispatch"), "unknown package action: {action}");
+            assert_eq!(sent["attempt"], "123e4567-e89b-42d3-a456-426614174000");
+            assert!(sent["expectedVersion"].is_number());
+            if action.ends_with("/dispatch") {
+                assert!(sent["idempotencyKey"].is_string());
+            } else {
+                assert_eq!(sent["mode"], "all");
+            }
+            Json(json!({"packageId":"pkg_1","version":1,"status":if action.ends_with("/pack") { "packed" } else { "dispatched" }})).into_response()
+        }
         "ready" => {
             let later = sent["cursor"].is_string();
             let order = |digit: char, reference: &str| json!({"recordId":id(digit),"externalOrderReference":reference,"quantity":1});
@@ -27924,7 +27935,7 @@ fn postage_api(action: &str, body: &str) -> Response {
                         {"externalOrderReference":"SHOP-51","lines":lines("Charizard ex")},
                         {"externalOrderReference":"SHOP-55","lines":lines("Pikachu")}
                     ]},
-                    {"number":2,"shipTo":to,"shipFrom":null,"state":"checking","orders":[
+                    {"number":2,"packageId":"pkg_2","packageVersion":0,"packingState":"awaiting-packing","shipTo":to,"shipFrom":null,"state":"bought","labelUrl":"https://labels.test/2.pdf","orders":[
                         {"externalOrderReference":"SHOP-52","lines":lines("Mew")}
                     ]}
                 ]
@@ -28153,13 +28164,24 @@ async fn printing_a_label_batch_lists_labels_in_package_order_and_one_slip_per_p
     assert_eq!(shown.matches("Test label, not valid for shipping").count(), 2, "{shown}");
     let first = shown.find("Package 1 of 2: Orders SHOP-51, SHOP-55").expect("the combined package is first");
     let second = shown.find("Package 2 of 2: Order SHOP-52").expect("then the next package");
-    assert!(first < second && shown.contains("No label yet"), "{shown}");
+    assert!(first < second, "{shown}");
     assert!(page.contains(r#"href="https://labels.test/1.pdf""#) && shown.contains("Open label"), "{page}");
     // One slip per package; the combined package's slip lists each order with its lines.
     assert_eq!(page.matches("<article").count(), 2, "{page}");
     assert!(shown.contains("Order SHOP-51") && shown.contains("Charizard ex") && shown.contains("Order SHOP-55"), "{shown}");
     assert!(shown.contains("Pikachu") && shown.contains("Pat Buyer") && shown.contains("Apt 2") && shown.contains("Card Shop"));
     assert!(page.contains(r#"data-format="thermal-4x6""#) && shown.contains("Print packing slips"), "{page}");
+    assert!(shown.contains("Pack package"), "the bought package has a one-tap pack action: {shown}");
+    assert!(!shown.contains("Mark shipped"), "an unpacked package cannot dispatch: {shown}");
+    let (status, _, packed) = pilot
+        .send(post(
+            "/account/sales/shipments/postage/documents/package/pkg_2/pack",
+            "shipper",
+            "batch=123e4567-e89b-42d3-a456-426614174000&expectedVersion=0&idempotencyKey=123e4567-e89b-42d3-a456-426614174000",
+            false,
+        ))
+        .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{packed}");
     assert!(!shown.contains('$') && shown.contains("No prices are shown on this slip."), "slips carry no prices: {shown}");
     let (_, _, letter) = pilot.send(get(uri, Some("shipper"))).await;
     assert!(letter.contains(r#"data-format="letter""#), "{letter}");

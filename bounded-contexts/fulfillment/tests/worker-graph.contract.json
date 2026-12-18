@@ -67,7 +67,10 @@
       "checkpointKey": "fulfillment-channel-record-projection:fulfillment:v1",
       "handlers": {
         "fulfillment.channel-fulfillment-record.created": "<function>",
-        "fulfillment.channel-fulfillment-record.quarantined": "<function>"
+        "fulfillment.channel-fulfillment-record.quarantined": "<function>",
+        "fulfillment.channel-package.packed": "<function>",
+        "fulfillment.channel-package.dispatched": "<function>",
+        "fulfillment.channel-package.write-back-recorded": "<function>"
       },
       "inlineApply": false,
       "errorPolicy": "strict-per-stream",
@@ -77,7 +80,10 @@
       "projectionStatementTimeoutMs": "<undefined>",
       "eventTypes": [
         "fulfillment.channel-fulfillment-record.created",
-        "fulfillment.channel-fulfillment-record.quarantined"
+        "fulfillment.channel-fulfillment-record.quarantined",
+        "fulfillment.channel-package.dispatched",
+        "fulfillment.channel-package.packed",
+        "fulfillment.channel-package.write-back-recorded"
       ],
       "streamPrefixes": ["fulfillment."],
       "order": 3
