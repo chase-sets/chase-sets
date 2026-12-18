@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/checkout/features/sessions/integrations/payments/payment-affordance-runner",
+  "holds": "The Checkout payment affordance runner holds Checkout's payment affordance snapshots, instrument clears and upserts and the truncating reset, and reads the shared Fact.",
+  "manifest": "666230489d7aeaac0f1348f9d1d67b37f84def6b11ab5bd23322baaae383e29a",
+  "consumers": {
+    "examples/payment_affordance_runner_parity.rs": "94cc1320b1f99ec3a68016e61ae7f3d0f11ab5e4ee756b8d30850147a488a91f",
+    "src/lib.rs": "30c0c1efba088267003a5f4c3c234c08570543b31211c21a301b2dea7c572ab6",
+    "src/postgres.rs": "a5a9ee0bdf6d1200fb0acc30764aa9c6d041df2bc24c2538da632aafe967420d",
+    "src/tests.rs": "26381171fe671372bcfc94bd48de827d3dc22b66b37406b0c392ab887aba9871"
+  }
+}
