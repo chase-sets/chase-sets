@@ -140,6 +140,18 @@ const discoveryFeedRowDecodeCensusDelta = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_
     purpose: "managed-postgres-boundary",
   }),
 );
+// The read-only Discovery alert notification decode census exports only the Marketplace database URL, behind its confirmation job.
+const discoveryAlertNotificationDecodeCensusDelta = [
+  "DIGITALOCEAN_ACCESS_TOKEN",
+  "SPACES_ACCESS_ID",
+  "SPACES_SECRET_KEY",
+].map((secretName) => ({
+  file: ".github/workflows/discovery-alert-notification-decode-census.yml",
+  jobId: "census",
+  stepAnchor: "uses:./.github/actions/export-managed-postgres-authority",
+  secretName,
+  purpose: "managed-postgres-boundary",
+}));
 // The read-only Discovery item-detail decode census exports only the Catalog and Discovery database URLs, behind its confirmation job.
 const discoveryItemDetailDecodeCensusDelta = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"].map(
   (secretName) => ({
@@ -1512,6 +1524,7 @@ describe("managed Postgres authority source generator", () => {
         .concat(discoveryFeedRowDecodeCensusDelta)
         .concat(discoveryAlertPageDecodeCensusDelta)
         .concat(discoveryOfferStandingDecodeCensusDelta)
+        .concat(discoveryAlertNotificationDecodeCensusDelta)
         .map(applyPreviewNativeHostStepInsertions),
     };
     expect(multiset(expected.grants.filter(isRetiredPreviewCleanupInitGrant))).toEqual(
