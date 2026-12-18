@@ -153,6 +153,12 @@ fn rejection(error: tokio_postgres::Error) -> Error {
     }
 }
 
+/// Whether a rejection is the one an incumbent handler rethrows through
+/// `createTransientProjectionError`: its SQLSTATE and constraint name match.
+fn retried(code: &str, constraint: Option<&str>, retry: (&str, &str)) -> bool {
+    code == retry.0 && constraint == Some(retry.1)
+}
+
 impl<'a> Handler<'a> {
     pub(super) fn new(
         db: &'a Client,
@@ -232,6 +238,28 @@ impl<'a> Handler<'a> {
             .execute(stmt, params)
             .await
             .map_err(rejection)
+    }
+
+    /// `execute`, except that a rejection with SQLSTATE `retry.0` naming
+    /// constraint `retry.1` is transient (`Error::Database`), as the
+    /// incumbent handler makes it by rethrowing it through
+    /// `createTransientProjectionError`: the group retries the fact rather
+    /// than quarantining its stream. Every other rejection is `execute`'s.
+    pub async fn execute_or_retry(
+        &self,
+        stmt: &Statement,
+        params: &[&(dyn ToSql + Sync)],
+        retry: (&str, &str),
+    ) -> Result<u64, Error> {
+        self.guard()?;
+        self.db
+            .client()?
+            .execute(stmt, params)
+            .await
+            .map_err(|error| match error.as_db_error() {
+                Some(db) if retried(db.code().code(), db.constraint(), retry) => Error::Database,
+                _ => rejection(error),
+            })
     }
 
     pub async fn query(
@@ -341,6 +369,22 @@ mod cursor_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn retries_only_the_named_constraint_under_its_code() {
+        let retry = ("23503", "inventory_holds_item_id_fkey");
+        assert!(retried(
+            "23503",
+            Some("inventory_holds_item_id_fkey"),
+            retry
+        ));
+        assert!(!retried("23503", Some("inventory_holds_other_fkey"), retry));
+        assert!(!retried("23503", None, retry));
+        assert!(!retried(
+            "23505",
+            Some("inventory_holds_item_id_fkey"),
+            retry
+        ));
+    }
     #[test]
     fn tracks_sites_and_pins_an_incomplete_chunk_without_overrunning_the_budget() {
         let mut p = Progress {
