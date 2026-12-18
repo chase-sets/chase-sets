@@ -204,7 +204,10 @@ fn auto_acceptance_and_absent_json_members() {
     data["reviewStatus"] = json!("auto-accepted");
     data["provenance"] = Value::Null;
     data.as_object_mut().unwrap().remove("evidence");
-    data["coordinates"].as_object_mut().unwrap().remove("language");
+    data["coordinates"]
+        .as_object_mut()
+        .unwrap()
+        .remove("language");
     let values = planned(PROPOSED, data).values;
     assert_eq!(values[16], s(AT));
     assert_eq!(values[8], None);
@@ -279,7 +282,10 @@ fn arrays_and_objects_bound_directly_stall() {
     assert_eq!(plan(&fact(PROPOSED, data)), Err(Stop::ArrayBind("unitKey")));
     let mut data = proposal();
     data["coordinates"]["setName"] = json!({"en": "x"});
-    assert_eq!(plan(&fact(PROPOSED, data)), Err(Stop::ObjectBind("setName")));
+    assert_eq!(
+        plan(&fact(PROPOSED, data)),
+        Err(Stop::ObjectBind("setName"))
+    );
     assert_eq!(
         plan(&fact(REVOKED, json!({"reason": {"k": 1}}))),
         Err(Stop::ObjectBind("reason"))
@@ -292,7 +298,10 @@ fn a_non_object_payload_stalls_and_other_types_write_nothing() {
         assert_eq!(plan(&fact(kind, json!("text"))), Err(Stop::Data), "{kind}");
     }
     assert_eq!(
-        plan(&fact("catalog.provider-scope-mapping.viewed", json!("text"))),
+        plan(&fact(
+            "catalog.provider-scope-mapping.viewed",
+            json!("text")
+        )),
         Ok(None)
     );
 }
