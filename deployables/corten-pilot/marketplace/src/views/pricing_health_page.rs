@@ -11,6 +11,7 @@ use corten::{
     i18n::{Currency, DateStyle, Decimal, TimeStyle, parse_timestamp},
     prelude::*,
 };
+use platform::surface::{Elevation, Surface};
 use platform::ui::visually_hidden::VisuallyHidden;
 
 use super::account_home_page::humanized;
@@ -245,7 +246,11 @@ fn Body<'a>(t: RepricingMsg, data: &'a PricingHealth) -> impl Render {
             match &data.target {
                 None => <div class={Banner} data-tone="info"><p class={Strong}>{t.health_select_policy()}</p></div>,
                 Some(target) => {
-                    <section class={Section} aria-labelledby="pricing-health-verdict">
+                    <section
+                        class={(Section, Surface { elevation: Elevation::Spotlight })}
+                        aria-labelledby="pricing-health-verdict"
+                        data-surface-role="pricing-verdict"
+                    >
                         <div class={SectionHead}>
                             <h2 id="pricing-health-verdict" class={PartTitle}>{&target.name}</h2>
                             if data.can_compute {
@@ -279,7 +284,11 @@ fn Body<'a>(t: RepricingMsg, data: &'a PricingHealth) -> impl Render {
                         }
                     </section>
                     <Goals t={t} goals={&data.goals} />
-                    <section class={Section} aria-labelledby="pricing-health-compare">
+                    <section
+                        class={(Section, Surface { elevation: Elevation::Tinted })}
+                        aria-labelledby="pricing-health-compare"
+                        data-surface-role="pricing-compare"
+                    >
                         <div class={SectionHead}>
                             <h2 id="pricing-health-compare" class={PartTitle}>{t.health_goals_comparison()}</h2>
                             if data.can_compute && data.branch.as_deref().unwrap_or("comparison") == "comparison" {
@@ -299,7 +308,11 @@ fn Body<'a>(t: RepricingMsg, data: &'a PricingHealth) -> impl Render {
                             hash={target.body_hash.as_deref()}
                         />
                     </section>
-                    <section class={Section} aria-labelledby="pricing-health-grades">
+                    <section
+                        class={(Section, Surface { elevation: Elevation::Tinted })}
+                        aria-labelledby="pricing-health-grades"
+                        data-surface-role="pricing-grades"
+                    >
                         <h2 id="pricing-health-grades" class={PartTitle}>{t.health_grades_title()}</h2>
                         <p class={Muted}>{t.health_grades_platform()}</p>
                         <Grades t={t} grades={&data.grades} />
@@ -522,7 +535,12 @@ fn CurrencyCard<'a>(t: RepricingMsg, currency: &'a str, summary: &'a HealthCurre
 #[component(css = PricingHealthPage)]
 fn Goals<'a>(t: RepricingMsg, goals: &'a [HealthGoal]) -> impl Render {
     html! {
-        <section class={Card} aria-labelledby="pricing-health-goals" data-pricing-health-goals>
+        <section
+            class={(Card, Surface { elevation: Elevation::Editorial })}
+            aria-labelledby="pricing-health-goals"
+            data-pricing-health-goals
+            data-surface-role="pricing-goals"
+        >
             <header class={Tight}>
                 <h2 id="pricing-health-goals" class={PartTitle}>{t.health_goals_title()}</h2>
                 <p class={Muted}>{t.health_goals_description()}</p>

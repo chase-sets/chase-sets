@@ -77,7 +77,7 @@ pub struct Patch<'a> {
 /// A text the server parses for a `jsonb` or `timestamptz` placeholder, as it
 /// parses node-postgres's string bind.
 #[derive(Debug)]
-struct Text<'a>(&'a str);
+pub(super) struct Text<'a>(pub(super) &'a str);
 
 impl ToSql for Text<'_> {
     fn accepts(ty: &Type) -> bool {
