@@ -25606,6 +25606,7 @@ async fn shipped_message_settings_have_defaults_and_support_disable_edit_and_res
     let (status, _, html) = pilot.send(post(SHIPPED_MESSAGE, "channeler", &invalid, false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(text(&html).contains("invalid_input"), "{html}");
+    assert!(html.contains(r#"<details open><summary>Edit message"#), "the refused form stays open: {html}");
 
     let reset = shipped_message_form(&[("reset", "default"), ("shippedMessageTemplate", "bad")]);
     let (status, _, _) = pilot.send(post(SHIPPED_MESSAGE, "channeler", &reset, false)).await;

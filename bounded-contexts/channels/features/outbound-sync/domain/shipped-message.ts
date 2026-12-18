@@ -4,6 +4,7 @@ import {
   validateShippedMessageTemplate,
 } from "../../listing-composition/domain/shipped-message";
 export { defaultShippedMessageTemplate, shippedMessageMaxLength, validateShippedMessageTemplate };
+export const renderedShippedMessageMaxLength = 512;
 
 export type ShippedMessageSetting = Readonly<{ enabled: boolean; template: string }>;
 
@@ -15,7 +16,7 @@ export function renderShippedMessage(
   if (!setting.enabled) return { message: null, reason: "disabled" };
   if (!publicUrl) return { message: null, reason: "tracking-url-unavailable" };
   const message = setting.template.replace("{trackingLink}", publicUrl);
-  if (!message.includes(publicUrl) || message.length > shippedMessageMaxLength)
+  if (!message.includes(publicUrl) || message.length > renderedShippedMessageMaxLength)
     throw new Error("Invalid shipped-message template.");
   return { message, reason: "sent" };
 }
