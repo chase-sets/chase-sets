@@ -6,6 +6,7 @@ import {
   CHANNEL_ALLOCATION_EVENT_TYPES,
   CHANNEL_ALLOCATION_STREAM_PREFIX,
   INVENTORY_CHANNEL_ALLOCATION_DECODE_CENSUS_VERSION,
+  WRITE_REFUSAL_SQL,
   buildInventoryChannelAllocationDecodeCensus,
   censusLine,
   parseDecoderReport,
@@ -28,7 +29,7 @@ const row = (position, payload = '{"mode": "shared-pool"}') => ({
   payload,
 });
 
-function fakeClient(pages, { failOn, metadataNotObject = "0" } = {}) {
+function fakeClient(pages, { failOn, metadataNotObject = "0", writeRefusals = "0" } = {}) {
   const queries = [];
   let page = 0;
   return {
@@ -39,6 +40,7 @@ function fakeClient(pages, { failOn, metadataNotObject = "0" } = {}) {
       if (failOn && sql.includes(failOn)) throw Object.assign(new Error("boom"), { code: "57014" });
       if (sql.includes("max(global_position)")) return { rows: [{ head: "900" }] };
       if (sql.includes("jsonb_typeof(metadata)")) return { rows: [{ events: metadataNotObject }] };
+      if (sql.includes("pg_input_is_valid")) return { rows: [{ events: writeRefusals }] };
       if (sql.startsWith("FETCH")) return { rows: pages[page++] ?? [] };
       return { rows: [] };
     },
@@ -109,14 +111,16 @@ describe("inventory channel allocation decode census", () => {
     const client = fakeClient([[row(5), row(7)], [row(9)]]);
     const lines = [];
     const read = await readInventoryFacts(client, { pageSize: 2, write: async (line) => lines.push(line) });
-    expect(read).toEqual({ head: "900", events: 3, lastPosition: "9", metadataNotObject: 0 });
+    expect(read).toEqual({ head: "900", events: 3, lastPosition: "9", metadataNotObject: 0, writeRefusals: 0 });
     expect(lines).toHaveLength(3);
     const sql = client.queries.map((query) => query.sql);
     expect(sql[0]).toBe("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
     expect(sql[1]).toBe("SET LOCAL statement_timeout = '300s'");
     const cursor = sql.find((text) => text.startsWith("DECLARE channel_allocation_census NO SCROLL CURSOR FOR"));
     const metadata = sql.find((text) => text.includes("jsonb_typeof(metadata) NOT IN ('object', 'null')"));
-    for (const text of [cursor, metadata]) {
+    const refusals = sql.find((text) => text === WRITE_REFUSAL_SQL);
+    expect(sql.indexOf(refusals)).toBeLessThan(sql.indexOf(cursor));
+    for (const text of [cursor, metadata, refusals]) {
       expect(text).toContain(`event_type IN ('${SET}')`);
       expect(text).toContain("stream_context_name = 'inventory' AND stream_id LIKE 'inventory.%'");
     }
@@ -137,6 +141,10 @@ describe("inventory channel allocation decode census", () => {
       "census count invalid",
     );
     expect(garbled.queries.at(-1).sql).toBe("ROLLBACK");
+    const badSetAt = fakeClient([], { writeRefusals: "-1" });
+    await expect(readInventoryFacts(badSetAt, { pageSize: 2, write: async () => {} })).rejects.toThrow(
+      "census count invalid",
+    );
   });
 
   it("accepts only a bounded decoder report", () => {
@@ -170,13 +178,13 @@ describe("inventory channel allocation decode census", () => {
       expect(() => parseDecoderReport(text, 4), text).toThrow("census decoder report invalid");
   });
 
-  it("reports clean, time-zone-dependent, divergent and failure results", () => {
+  it("reports clean, time-zone-dependent, incumbent-also-refuses, divergent and failure results", () => {
     const base = { environment: "staging", checkedAt: "2026-12-18T00:00:00.000Z", decoderSha256: "ab" };
-    const read = { head: "10", events: 4, lastPosition: "9", metadataNotObject: 0 };
-    const build = (text, { metadataNotObject = 0 } = {}) =>
+    const read = { head: "10", events: 4, lastPosition: "9", metadataNotObject: 0, writeRefusals: 0 };
+    const build = (text, { metadataNotObject = 0, writeRefusals = 0 } = {}) =>
       buildInventoryChannelAllocationDecodeCensus({
         ...base,
-        read: { ...read, metadataNotObject },
+        read: { ...read, metadataNotObject, writeRefusals },
         report: parseDecoderReport(text, 4),
       });
     const accepted = (events) => ({ eventType: SET, outcome: "accepted", events });
@@ -192,7 +200,12 @@ describe("inventory channel allocation decode census", () => {
       summary: { accepted: 3, zoneDependent: 1 },
       result: "time-zone-dependent",
     });
+    expect(build(report([accepted(3), zoneless]), { writeRefusals: 1 })).toMatchObject({
+      summary: { writeRefusals: 1, zoneDependent: 1 },
+      result: "incumbent-also-refuses",
+    });
     const stall = { eventType: SET, outcome: "stalls:array-bind-mode", events: 1, streams: 1 };
+    expect(build(report([accepted(4)]), { writeRefusals: 1, metadataNotObject: 1 }).result).toBe("divergent");
     expect(build(report([accepted(2), zoneless, stall]))).toMatchObject({
       summary: { accepted: 2, zoneDependent: 1, stalls: 1 },
       result: "divergent",

@@ -9,7 +9,10 @@
 //! by the decoder's own reason.
 //!
 //! Classes:
-//! - `accepted`: the native plan binds what the incumbent handler binds.
+//! - `accepted`: the native plan binds what the incumbent handler binds. A
+//!   value PostgreSQL then refuses (a timestamp it cannot read, a `mode`
+//!   outside the CHECK, a missing column) fails both runners' upsert alike; the
+//!   census script counts those in SQL, since planning binds cannot see them.
 //! - `zone-dependent:set-at`: accepted, but `setAt` is a string without a UTC
 //!   designator or offset, so PostgreSQL reads it in the session's `TimeZone`;
 //!   the two runtimes agree only while their roles share one.
@@ -65,7 +68,8 @@ fn reason(text: &str) -> String {
 /// Whether a timestamp string ends in a UTC designator or a numeric offset
 /// (`Z`, `+hh`, `+hhmm` or `+hh:mm`) after a time of day, which fixes its
 /// instant regardless of the session's `TimeZone`. A zone name such as `UTC`
-/// is reported as zone-dependent; that errs toward review.
+/// is reported as zone-dependent; that errs toward review. The check is
+/// lexical: whether PostgreSQL can read the value at all is counted in SQL.
 fn zoned(text: &str) -> bool {
     let text = text.trim_end();
     let has_time = |rest: &str| rest.contains(':');

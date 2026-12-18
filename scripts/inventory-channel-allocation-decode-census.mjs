@@ -51,6 +51,28 @@ const METADATA_SQL = `SELECT count(*)::text AS events
 FROM event_store_events
 WHERE ${SUBSCRIBED}
   AND jsonb_typeof(metadata) NOT IN ('object', 'null')`;
+// Facts whose upsert PostgreSQL itself refuses (inventory_channel_stock_
+// allocations' NOT NULL columns, the mode CHECK and set_at timestamptz). Both
+// runners bind the same values, so both quarantine the stream alike; the
+// decoder only plans binds and cannot see these. A member bound as a scalar
+// binds its JSON text, which is what ->> yields; an object member can never
+// satisfy the mode CHECK or read as a timestamp. pg_input_is_valid needs
+// PostgreSQL 16 or later; an older server fails the census closed.
+const absent = (member) => `coalesce(jsonb_typeof(payload -> '${member}'), 'null') = 'null'`;
+export const WRITE_REFUSAL_SQL = `SELECT count(*)::text AS events
+FROM event_store_events
+WHERE ${SUBSCRIBED}
+  AND jsonb_typeof(payload) = 'object'
+  AND (${absent("accountId")}
+    OR ${absent("inventoryItemId")}
+    OR NOT payload ? 'partitions'
+    OR ${absent("mode")}
+    OR jsonb_typeof(payload -> 'mode') = 'object'
+    OR (jsonb_typeof(payload -> 'mode') IN ('string', 'number', 'boolean')
+      AND payload ->> 'mode' NOT IN ('shared-pool', 'partitioned'))
+    OR ${absent("setAt")}
+    OR (jsonb_typeof(payload -> 'setAt') IN ('string', 'number', 'boolean', 'object')
+      AND NOT pg_input_is_valid(payload ->> 'setAt', 'timestamptz')))`;
 
 export function parseInventoryChannelAllocationDecodeCensusArgs(argv, env = process.env) {
   return {
@@ -117,6 +139,7 @@ export async function readInventoryFacts(client, { pageSize, write }) {
     await client.query("SET LOCAL statement_timeout = '300s'");
     const head = (await client.query(HEAD_SQL)).rows[0]?.head ?? "0";
     const metadataNotObject = count((await client.query(METADATA_SQL)).rows[0]?.events);
+    const writeRefusals = count((await client.query(WRITE_REFUSAL_SQL)).rows[0]?.events);
     await client.query(CURSOR_SQL);
     let last = "0";
     let events = 0;
@@ -129,7 +152,7 @@ export async function readInventoryFacts(client, { pageSize, write }) {
       }
       if (rows.length < pageSize) break;
     }
-    return { head, events, lastPosition: last, metadataNotObject };
+    return { head, events, lastPosition: last, metadataNotObject, writeRefusals };
   } finally {
     await client.query("ROLLBACK").catch(() => {});
   }
@@ -183,10 +206,12 @@ export function buildInventoryChannelAllocationDecodeCensus({
   const incumbentStalls = sum((entry) => entry.outcome === INCUMBENT_STALL);
   const zoneDependent = sum((entry) => entry.outcome === ZONE_DEPENDENT);
   const metadataNotObject = read?.metadataNotObject ?? 0;
+  const writeRefusals = read?.writeRefusals ?? 0;
   const events = read?.events ?? 0;
   let result = "clean";
   if (error) result = "failure";
   else if (stalls > 0 || nativeStalls > 0 || incumbentStalls > 0 || metadataNotObject > 0) result = "divergent";
+  else if (writeRefusals > 0) result = "incumbent-also-refuses";
   else if (zoneDependent > 0) result = "time-zone-dependent";
   return {
     schemaVersion: INVENTORY_CHANNEL_ALLOCATION_DECODE_CENSUS_VERSION,
@@ -209,6 +234,10 @@ export function buildInventoryChannelAllocationDecodeCensus({
         "zone-dependent:set-at is applied by both runners, but its setAt carries no UTC designator or offset, so both runtimes store the same instant only while their roles share one session TimeZone",
       wholePass:
         "native-stalls:unreadable-payload blocks the native pass; incumbent-stalls:payload-not-object blocks both passes; metadataNotObject blocks the incumbent's pass today",
+      writeRefusals:
+        "writeRefusals counts facts whose upsert PostgreSQL refuses (a missing id, partitions or setAt, a mode outside the CHECK, or a setAt that is not a timestamptz); both runners quarantine the stream alike",
+      counts:
+        "metadataNotObject and writeRefusals are counted in SQL and overlap the decoder classes, so those facts are also counted among the decoder's classes, including accepted",
     },
     redaction: {
       excludes: ["payload values", "stream ids", "event ids", "inventory item ids", "connection strings", "secrets"],
@@ -221,6 +250,7 @@ export function buildInventoryChannelAllocationDecodeCensus({
       nativeStalls,
       incumbentStalls,
       metadataNotObject,
+      writeRefusals,
     },
     classes,
     ...(error ? { error } : {}),

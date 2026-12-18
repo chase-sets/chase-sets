@@ -71,9 +71,13 @@ refers to this crate.
 The confirmed `Inventory Channel Allocation Decode Census` workflow runs
 `examples/channel_allocation_decode_census.rs` over the Inventory event store,
 read-only, and reports counts only: facts the native runner stalls on, payloads
-that stall either runner, metadata the incumbent refuses, and `setAt` values
-without a UTC designator or offset, whose stored instant depends on the
-session's `TimeZone`.
+that stall either runner, metadata the incumbent refuses, facts
+whose upsert PostgreSQL refuses (a missing id, `partitions` or `setAt`, a
+`mode` outside the CHECK, or a `setAt` that is not a `timestamptz`, which
+both runners quarantine alike), and `setAt` values without a UTC designator
+or offset, whose stored instant depends on the session's `TimeZone`. The zone
+check is lexical and only classifies; timestamp validity is PostgreSQL's own
+`pg_input_is_valid`.
 ## Not covered
 
 - Bootstrap, wake and readiness.

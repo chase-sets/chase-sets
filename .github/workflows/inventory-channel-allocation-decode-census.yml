@@ -157,6 +157,7 @@ jobs:
           const s = record.summary;
           console.log(`- Events: ${s.events} (accepted ${s.accepted}, setAt without a zone ${s.zoneDependent}, native stalls ${s.stalls})`);
           console.log(`- Whole-pass stalls: native unreadable payloads ${s.nativeStalls}; non-object payloads ${s.incumbentStalls}; incumbent metadata ${s.metadataNotObject}`);
+          console.log(`- Facts PostgreSQL refuses on both runners (quarantined alike): ${s.writeRefusals}`);
           for (const entry of record.classes.filter((c) => c.outcome !== "accepted")) {
             console.log(`- ${entry.eventType} ${entry.outcome}: ${entry.events} events in ${entry.streams} streams`);
           }
