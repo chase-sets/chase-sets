@@ -69,7 +69,9 @@ function configuration() {
   if ([url, marker, binary].every((v) => v === undefined)) return undefined;
   const u =
     url &&
-    /^postgresql:\/\/sell_list_runner_parity:[0-9a-f]{64}@127\.0\.0\.1:[1-9]\d{0,4}\/sell_list_runner_parity$/u.test(url)
+    /^postgresql:\/\/sell_list_runner_parity:[0-9a-f]{64}@127\.0\.0\.1:[1-9]\d{0,4}\/sell_list_runner_parity$/u.test(
+      url,
+    )
       ? URL.parse(url)
       : null;
   if (
@@ -279,7 +281,6 @@ async function quarantine(db: PgQueryable) {
   };
 }
 
-
 async function withProbe(
   config: NonNullable<ReturnType<typeof configuration>>,
   passwords: string[],
@@ -321,7 +322,9 @@ async function withProbe(
           proc.once("close", (code) => resolve(code === 0));
         });
         proc.stdin.on("error", () => proc.kill());
-        proc.stdin.end(JSON.stringify({ checkout: checkoutUrl, marketplace, settlement, target, control, marker: config.marker }));
+        proc.stdin.end(
+          JSON.stringify({ checkout: checkoutUrl, marketplace, settlement, target, control, marker: config.marker }),
+        );
         if (!(await done)) throw new Error("sell list runner exited without receipt");
         const receipt: unknown = JSON.parse(result);
         if (typeof receipt !== "string" || receipt.length > 64) throw new Error("invalid runner receipt");
@@ -485,7 +488,12 @@ it.skipIf(!config)(
         await added("acc_t", "ln_1");
         await list("acc_s", "line-quantity-set", { sellerAccountId: "acc_s", lineId: "ln_1", quantity: 4 });
         await list("acc_s", "line-quantity-set", { lineId: "ln_7", quantity: 5 });
-        await list("x", "line-quantity-set", { sellerAccountId: "  ", lineId: "ln_1", quantity: 6 }, "checkout.other-1");
+        await list(
+          "x",
+          "line-quantity-set",
+          { sellerAccountId: "  ", lineId: "ln_1", quantity: 6 },
+          "checkout.other-1",
+        );
         await list("", "line-quantity-set", { lineId: "ln_7", quantity: 7 });
         await list("acc_t", "line-removed", { sellerAccountId: "acc_t", lineId: "ln_1" }, "checkout.other-2");
         await list("acc_s", "line-removed", { lineId: "ln_8" });
@@ -502,7 +510,12 @@ it.skipIf(!config)(
           sellerEvidence: 1.5,
           handoffSummary: null,
         });
-        await payout("acc_s", { accountId: "acc_s", status: "ready", missingRequirements: [], recordedAt: "2026-12-01T09:00:00Z" });
+        await payout("acc_s", {
+          accountId: "acc_s",
+          status: "ready",
+          missingRequirements: [],
+          recordedAt: "2026-12-01T09:00:00Z",
+        });
         await payout("acc_s", { accountId: "acc_s", status: "blocked", missingRequirements: ["tax"] });
         await payout("acc_s-old", { accountId: "acc_s", status: "stale" });
         await payout("acc_t", { accountId: "acc_t", status: "pending", missingRequirements: "no" });
@@ -666,7 +679,26 @@ it.skipIf(!config)(
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each member's receipt is checkpoint:processed:blocked, Checkout, Marketplace then Settlement.
-      expect(receipts).toEqual([]);
+      expect(receipts).toEqual([
+        "empty=applied 0:0:0 0:0:0 0:0:0",
+        "a=applied 16:16:0 1012:12:0 2004:4:0",
+        "b=applied 19:3:0 1015:3:0 2005:1:0",
+        "c-incumbent=3",
+        "c-native=applied 21:1:0 1017:1:0 2007:1:0",
+        "d-object=page refused",
+        "d-object-incumbent=1",
+        "d-array=page refused",
+        "d-array-incumbent=1",
+        "d-completed=page refused",
+        "d-completed-incumbent=1",
+        "d-resume=applied 24:0:0 1018:0:0 2007:0:0",
+        "e=applied 24:0:0 1018:0:0 2010:3:1",
+        // A Marketplace quarantine halts Settlement, and a Checkout one both later members.
+        "f=applied 24:0:0 1022:4:2",
+        "g=applied 31:7:5",
+        "g-resume=applied 31:0:5",
+        'g-blocked=[["checkout","checkout.sell-list-acc_q1",1],["checkout","checkout.sell-list-acc_q2",0],["checkout","checkout.sell-list-acc_q3",0],["checkout","checkout.sell-list-acc_q4",0],["checkout","checkout.sell-list-acc_q5",0],["marketplace","marketplace.offer-off_bad",1],["marketplace","marketplace.offer-off_zero",0],["settlement","settlement.payout-readiness-acc_q",1]]',
+      ]);
     } finally {
       await closeMultiContextTestPools(pools);
     }
