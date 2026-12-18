@@ -1094,6 +1094,7 @@ describe("Terraform state database URL export", () => {
       "platform-staging-evidence-window.yml",
       "platform-staging-representative-commerce-state.yml",
       "platform-staging-wake-drills.yml",
+      "support-affected-line-decode-census.yml",
     ];
     const workflowDirectory = new URL("../.github/workflows/", import.meta.url);
     const workflowNames = (await readdir(workflowDirectory)).filter((name) => name.endsWith(".yml"));
@@ -1115,7 +1116,7 @@ describe("Terraform state database URL export", () => {
         count + (source.match(/uses: \.\/\.github\/actions\/export-managed-postgres-authority/g) ?? []).length,
       0,
     );
-    expect(invocationCount).toBe(29);
+    expect(invocationCount).toBe(30);
     const expectedAuthorityCalls = [
       [
         "catalog-completion-manifest.yml",
@@ -1349,6 +1350,14 @@ describe("Terraform state database URL export", () => {
         "direct",
         undefined,
       ],
+      [
+        "support-affected-line-decode-census.yml",
+        "census",
+        "Export ordering and payments database URLs and TLS trust",
+        "url-export",
+        "direct",
+        undefined,
+      ],
     ];
     const authorityCalls = consumers.flatMap(({ name, source }) => {
       const workflow = parseYaml(source);
@@ -1358,7 +1367,7 @@ describe("Terraform state database URL export", () => {
           .map((step) => ({ name, jobName, step, key: [name, jobName, step.name ?? step.id].join("|") })),
       );
     });
-    expect(authorityCalls).toHaveLength(29);
+    expect(authorityCalls).toHaveLength(30);
     expect(authorityCalls.map(({ key }) => key).sort()).toEqual(
       expectedAuthorityCalls.map(([name, jobName, stepName]) => [name, jobName, stepName].join("|")).sort(),
     );

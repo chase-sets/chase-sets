@@ -1,13 +1,11 @@
+use crate::plan::{self, Stop, Text};
 use crate::{ORDERING, ORDERING_ORDER, PAYMENTS, PAYMENTS_ORDER};
 use bytes::BytesMut;
-pub use chase_sets_projection_runner::postgres::{
-    Endpoint, Error, GroupApplied, MemberPass,
-};
+pub use chase_sets_projection_runner::postgres::{Endpoint, Error, GroupApplied, MemberPass};
 use chase_sets_projection_runner::{
-    Fact, Replay, js,
+    Fact, Replay,
     postgres::{self, Handler, Projection},
 };
-use serde_json::Value;
 use tokio_postgres::types::{Format, IsNull, ToSql, Type, to_sql_checked};
 
 /// The incumbent's statements, verbatim.
@@ -39,7 +37,8 @@ const INSERT_UNPRICED_LINE: &str = "INSERT INTO support_order_affected_line_amou
              FROM support_order_affected_line_amounts
              WHERE order_id = $1 AND line_id = $2
            )";
-const UPSERT_CURRENCY: &str = "INSERT INTO support_order_payment_currencies (order_id, currency_code, updated_at)
+const UPSERT_CURRENCY: &str =
+    "INSERT INTO support_order_payment_currencies (order_id, currency_code, updated_at)
            VALUES ($1, $2, now())
            ON CONFLICT (order_id) DO UPDATE
            SET currency_code = EXCLUDED.currency_code,
@@ -76,6 +75,21 @@ enum Bind {
     Null,
     Text(String),
 }
+
+impl From<&Text> for Bind {
+    fn from(value: &Text) -> Self {
+        value.clone().map_or(Self::Null, Self::Text)
+    }
+}
+
+/// A shape this port does not bind stalls the member; a read that throws in
+/// the incumbent poisons the stream on both sides.
+fn stopped(stop: Stop) -> Error {
+    match stop {
+        Stop::Stall(_) => Error::State,
+        Stop::Poison(_) => Error::Handler,
+    }
+}
 impl std::fmt::Debug for Bind {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("Bind")
@@ -104,50 +118,20 @@ impl ToSql for Bind {
     to_sql_checked!();
 }
 
-/// node-postgres's `prepareValue` for a value read from a JSON payload: a
-/// missing or null value is NULL, a string itself, and a number or boolean
-/// its JavaScript `toString`. Objects and arrays (JSON text and array
-/// literals) are not ported: the group stalls without writing.
-fn bind(value: Option<&Value>) -> Result<Bind, Error> {
-    Ok(match value {
-        None | Some(Value::Null) => Bind::Null,
-        Some(Value::String(s)) => Bind::Text(s.clone()),
-        Some(Value::Bool(b)) => Bind::Text(b.to_string()),
-        Some(n @ Value::Number(_)) => Bind::Text(js::stringify(n)),
-        Some(Value::Array(_) | Value::Object(_)) => return Err(Error::State),
-    })
-}
-
-/// A property read: `undefined` on any non-nullish value without it, and a
-/// TypeError (a rejection, as the incumbent's poisons the stream) on null or
-/// undefined.
-fn property<'v>(value: Option<&'v Value>, key: &str) -> Result<Option<&'v Value>, Error> {
-    match value {
-        None | Some(Value::Null) => Err(Error::Handler),
-        Some(Value::Object(fields)) => Ok(fields.get(key)),
-        Some(_) => Ok(None),
-    }
-}
-
-/// `for ... of` over a payload value: an array's items. A string iterates its
-/// characters, which this port does not do (the group stalls); anything else
-/// throws a TypeError, which poisons the stream as the incumbent's does.
-fn iterate(value: Option<&Value>) -> Result<&[Value], Error> {
-    match value {
-        Some(Value::Array(items)) => Ok(items),
-        Some(Value::String(_)) => Err(Error::State),
-        _ => Err(Error::Handler),
-    }
-}
-
 /// Runs one incumbent statement. Its placeholders must be the types PostgreSQL
 /// inferred when the incumbent bound the same values.
-async fn run(handler: &Handler<'_>, sql: &'static str, types: &[Type], binds: &[&Bind]) -> Result<(), Error> {
+async fn run(
+    handler: &Handler<'_>,
+    sql: &'static str,
+    types: &[Type],
+    binds: &[&Bind],
+) -> Result<(), Error> {
     let stmt = handler.prepare(sql).await?;
     if stmt.params() != types || types.len() != binds.len() {
         return Err(Error::State);
     }
-    let params: Vec<&(dyn ToSql + Sync)> = binds.iter().map(|b| *b as &(dyn ToSql + Sync)).collect();
+    let params: Vec<&(dyn ToSql + Sync)> =
+        binds.iter().map(|b| *b as &(dyn ToSql + Sync)).collect();
     handler.execute(&stmt, &params).await.map(drop)
 }
 
@@ -156,15 +140,14 @@ impl Projection for Lines {
     const REPLAY: Replay = ORDERING;
     const ORDER: u32 = ORDERING_ORDER;
     async fn apply(&self, handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
-        let data = Some(&row.payload);
-        let order = bind(property(data, "orderId")?)?;
+        let plan = plan::lines(&row.payload).map_err(stopped)?;
+        let order = Bind::from(&plan.order);
         run(handler, DELETE_LINES, &[Type::TEXT], &[&order]).await?;
         // In the incumbent's order: the delete, then each item read as it is
         // written. A throw rolls the fact's transaction back.
-        for item in iterate(property(data, "lineItems")?)? {
-            let item = Some(item);
-            let line = &bind(property(item, "lineId")?)?;
-            let amount = &bind(property(item, "amount")?)?;
+        for item in &plan.items {
+            let line = &Bind::from(&item.line);
+            let amount = &Bind::from(&item.amount);
             run(
                 handler,
                 UPSERT_PRICED_LINE,
@@ -180,7 +163,7 @@ impl Projection for Lines {
             )
             .await?;
         }
-        Ok(())
+        plan.stop.map_or(Ok(()), |stop| Err(stopped(stop)))
     }
 }
 
@@ -189,19 +172,27 @@ impl Projection for Currencies {
     const REPLAY: Replay = PAYMENTS;
     const ORDER: u32 = PAYMENTS_ORDER;
     async fn apply(&self, handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
-        let data = Some(&row.payload);
-        // `currencyCode.trim()` throws unless it is a string.
-        let currency = match property(data, "currencyCode")? {
-            Some(Value::String(code)) => Bind::Text(js::trim(code).to_lowercase()),
-            _ => return Err(Error::Handler),
-        };
+        let plan = plan::currencies(&row.payload).map_err(stopped)?;
+        let currency = Bind::Text(plan.currency);
         // Each order id binds at its own statements, so an earlier item's
         // refusal quarantines before a later unported shape is read.
-        for order in iterate(property(data, "orderIds")?)? {
-            let order = &bind(Some(order))?;
-            run(handler, UPSERT_CURRENCY, &[Type::TEXT, Type::TEXT], &[order, &currency]).await?;
-            run(handler, PRICE_LINES, &[Type::TEXT, Type::TEXT], &[order, &currency]).await?;
+        for order in &plan.orders {
+            let order = &Bind::from(order);
+            run(
+                handler,
+                UPSERT_CURRENCY,
+                &[Type::TEXT, Type::TEXT],
+                &[order, &currency],
+            )
+            .await?;
+            run(
+                handler,
+                PRICE_LINES,
+                &[Type::TEXT, Type::TEXT],
+                &[order, &currency],
+            )
+            .await?;
         }
-        Ok(())
+        plan.stop.map_or(Ok(()), |stop| Err(stopped(stop)))
     }
 }
