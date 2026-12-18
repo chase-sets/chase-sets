@@ -58,6 +58,22 @@ import type {
 } from "@chase-sets/event-core/public-event-payloads";
 import type { PickAccess } from "../read-model/pick-queue";
 
+function lineValueCents(record: {
+  currencyCode: string;
+  lines: readonly { unitPriceAmount: string; quantity: number }[];
+}): number | null {
+  if (record.currencyCode !== "USD" || record.lines.length === 0) return null;
+  let total = 0;
+  for (const line of record.lines) {
+    const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(line.unitPriceAmount);
+    if (!match || !Number.isSafeInteger(line.quantity) || line.quantity < 0) return null;
+    const cents = Number(match[1]) * 100 + Number((match[2] ?? "").padEnd(2, "0"));
+    if (!Number.isSafeInteger(cents) || !Number.isSafeInteger(total + cents * line.quantity)) return null;
+    total += cents * line.quantity;
+  }
+  return total;
+}
+
 function postgresPostageOperations(pool: PgTransactionalPool): PostageOperations {
   const subjectKind = "channel-fulfillment-record" as const;
   return {
@@ -128,6 +144,8 @@ export function createChannelFulfillmentRuntime(
         connectionId: entry.record.connectionId,
         providerKey: entry.record.providerKey,
         trackingEligible: view.mailpiece !== "letter",
+        mailpieceClass: view.mailpiece,
+        orderValueCents: lineValueCents(entry.record),
         lines: entry.record.lines.map((line) => ({
           lineId: line.saleKey.orderLineIdentity,
           quantity: line.quantity,

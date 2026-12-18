@@ -1,6 +1,7 @@
 import {
   createReadyToShipCanaryExecutor,
   createTcgplayerLiveExportExecutor,
+  createTcgplayerShipWithoutTrackingExecutor,
   createTcgplayerTrackingWriteBackExecutor,
   type ConnectorExecutor,
 } from "@chase-sets/channels/client";
@@ -14,6 +15,7 @@ export const connectorExecutors = (
   return [
     createTcgplayerLiveExportExecutor(ports),
     ...(orders ? [createTcgplayerTrackingWriteBackExecutor({ ...ports, providerOrigin: orders.origin })] : []),
+    ...(orders ? [createTcgplayerShipWithoutTrackingExecutor({ ...ports, providerOrigin: orders.origin })] : []),
     createReadyToShipCanaryExecutor(),
   ];
 };

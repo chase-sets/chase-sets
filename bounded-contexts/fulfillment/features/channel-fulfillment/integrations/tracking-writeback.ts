@@ -40,6 +40,7 @@ export function buildChannelTrackingWriteBackHandlers(
 ) {
   async function record(event: TypedTransportEvent<ChannelTrackingWriteBackReportedPayload>) {
     const { data, tenantId, audit } = event;
+    const kind = data.kind ?? "tracking";
     const streamId = channelPackageStream(data.packageId);
     const history = await readCompleteStream(store, { streamId }).catch((error: unknown) => {
       if (error instanceof Error && "code" in error && error.code === "infrastructure_failure")
@@ -62,7 +63,7 @@ export function buildChannelTrackingWriteBackHandlers(
     if (
       !dispatched ||
       !member ||
-      member.kind !== "tracking" ||
+      member.kind !== kind ||
       (!retry && member.attemptKey !== data.attemptKey) ||
       member.externalOrderReference !== data.externalOrderReference ||
       dispatched.payload.labelReference !== data.labelReference
@@ -81,7 +82,7 @@ export function buildChannelTrackingWriteBackHandlers(
       externalOrderReference: data.externalOrderReference,
       labelReference: data.labelReference,
       attemptKey: data.attemptKey,
-      kind: "tracking",
+      kind,
       state: data.state,
       operationId: data.operationId,
       ...(data.reason ? { reason: data.reason } : {}),

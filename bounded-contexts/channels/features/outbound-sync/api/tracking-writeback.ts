@@ -1,16 +1,15 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { ChannelProviderIdentity } from "../../publication-port/domain/contracts";
+import { OutboundSyncError, type ClaimedOperationClaimant, type ClaimedWriteBackOperation } from "../domain/contracts";
 import {
-  OutboundSyncError,
-  type ClaimedOperationClaimant,
-  type ClaimedTrackingWriteBackOperation,
-} from "../domain/contracts";
-import {
-  assertClaimedTrackingWriteBackOutcome,
+  assertClaimedWriteBackOutcome,
+  assertShipWithoutTrackingPayload,
   assertTrackingWriteBackPayload,
+  shipWithoutTrackingOperationKind,
   trackingWriteBackOperationKind,
-  type ClaimedTrackingWriteBackOutcome,
+  type ClaimedWriteBackOutcome,
+  type WriteBackPayload,
   type TrackingWriteBackPayload,
 } from "../domain/tracking-writeback-codec";
 import { payloadDigest } from "./payload-digest";
@@ -23,7 +22,8 @@ export type TrackingWriteBackOperationRecord = Readonly<{
   packageId: string;
   recordId: string;
   externalOrderReference: string;
-  payload: TrackingWriteBackPayload;
+  operationKind: typeof trackingWriteBackOperationKind | typeof shipWithoutTrackingOperationKind;
+  payload: WriteBackPayload;
   payloadDigest: string;
   status: "pending" | "in-flight" | "succeeded" | "failed";
   revision: number;
@@ -33,11 +33,11 @@ export type TrackingWriteBackOperationRecord = Readonly<{
   claimOwnerId: string | null;
   reservationId: string | null;
   claimedUntil: string | null;
-  outcome: ClaimedTrackingWriteBackOutcome["outcome"] | null;
+  outcome: ClaimedWriteBackOutcome["outcome"] | null;
   enqueuedAt: string;
 }>;
 
-const columns = `operation_id,connection_id,tenant_id,seller_account_id,package_id,record_id,external_order_reference,payload,payload_digest,status,
+const columns = `operation_id,connection_id,tenant_id,seller_account_id,package_id,record_id,external_order_reference,operation_kind,payload,payload_digest,status,
   revision,attempt_id,claim_generation,claimant_kind,claim_owner_id,reservation_id,claimed_until,outcome,enqueued_at`;
 
 function qualifiedColumns(alias: string): string {
@@ -48,10 +48,13 @@ function qualifiedColumns(alias: string): string {
 }
 
 export function deriveTrackingWriteBackOperationId(
-  input: Pick<TrackingWriteBackPayload, "connectionId" | "attemptKey">,
+  input: Readonly<{ kind?: WriteBackPayload["kind"]; connectionId: string; attemptKey: string }>,
 ) {
   return `ctw_${createHash("sha256")
-    .update(`${trackingWriteBackOperationKind}\0${input.connectionId}\0${input.attemptKey}`, "utf8")
+    .update(
+      `${input.kind === "ship-without-tracking" ? shipWithoutTrackingOperationKind : trackingWriteBackOperationKind}\0${input.connectionId}\0${input.attemptKey}`,
+      "utf8",
+    )
     .digest("hex")
     .slice(0, 40)}`;
 }
@@ -61,11 +64,12 @@ export async function enqueueTrackingWriteBack(
   input: Readonly<{
     tenantId: string;
     sellerAccountId: string;
-    payload: TrackingWriteBackPayload;
+    payload: WriteBackPayload;
     at: string;
   }>,
 ): Promise<void> {
-  assertTrackingWriteBackPayload(input.payload);
+  if (input.payload.kind === "tracking-writeback") assertTrackingWriteBackPayload(input.payload);
+  else assertShipWithoutTrackingPayload(input.payload);
   const operationId = deriveTrackingWriteBackOperationId(input.payload);
   await db.query(
     `INSERT INTO channel_tracking_writeback_operations
@@ -80,7 +84,9 @@ export async function enqueueTrackingWriteBack(
       input.payload.packageId,
       input.payload.recordId,
       input.payload.externalOrderReference,
-      trackingWriteBackOperationKind,
+      input.payload.kind === "ship-without-tracking"
+        ? shipWithoutTrackingOperationKind
+        : trackingWriteBackOperationKind,
       JSON.stringify(input.payload),
       payloadDigest(input.payload),
       input.at,
@@ -98,8 +104,9 @@ export async function reserveTrackingWriteBack(
     reservedAt: string;
     leaseExpiresAt: string;
     attemptId: string;
+    operationKinds?: readonly (typeof trackingWriteBackOperationKind | typeof shipWithoutTrackingOperationKind)[];
   }>,
-): Promise<ClaimedTrackingWriteBackOperation | null> {
+): Promise<ClaimedWriteBackOperation | null> {
   if (input.claimant.claimantKind !== "connector" || input.providerIdentity.providerKey !== "tcgplayer") return null;
   // Serialize claims for one connection so the in-flight-order backstop cannot
   // turn two concurrent claims for the same external order into a constraint error.
@@ -109,6 +116,7 @@ export async function reserveTrackingWriteBack(
   const pending = await db.query<TrackingRow>(
     `SELECT ${columns} FROM channel_tracking_writeback_operations
      WHERE connection_id=$1 AND status='pending'
+       AND operation_kind = ANY($2::text[])
        AND NOT EXISTS (
          SELECT 1 FROM channel_tracking_writeback_operations AS active
           WHERE active.connection_id=channel_tracking_writeback_operations.connection_id
@@ -116,7 +124,7 @@ export async function reserveTrackingWriteBack(
             AND active.status='in-flight'
        )
      ORDER BY enqueued_at,operation_id LIMIT 1 FOR UPDATE SKIP LOCKED`,
-    [input.connectionId],
+    [input.connectionId, input.operationKinds ?? [trackingWriteBackOperationKind, shipWithoutTrackingOperationKind]],
   );
   const row = pending.rows[0];
   if (!row) return null;
@@ -147,14 +155,14 @@ export async function reserveTrackingWriteBack(
     connectionId: result.connectionId,
     providerIdentity: input.providerIdentity,
     subject: { kind: "connection", connectionId: result.connectionId },
-    operationKind: trackingWriteBackOperationKind,
+    operationKind: result.operationKind,
     packageId: result.packageId,
     recordId: result.recordId,
     externalOrderReference: result.externalOrderReference,
     payload: result.payload,
     payloadDigest: result.payloadDigest,
     enqueuedAt: result.enqueuedAt,
-  };
+  } as ClaimedWriteBackOperation;
 }
 
 export async function lockReservedTrackingWriteBacks(db: PgQueryable, reservationId: string) {
@@ -168,7 +176,7 @@ export async function lockReservedTrackingWriteBacks(db: PgQueryable, reservatio
 
 export function assertTrackingWriteBackReportFence(
   member: TrackingWriteBackOperationRecord,
-  report: ClaimedTrackingWriteBackOutcome,
+  report: ClaimedWriteBackOutcome,
   claimant: ClaimedOperationClaimant,
 ) {
   if (
@@ -185,10 +193,10 @@ export function assertTrackingWriteBackReportFence(
 export async function settleTrackingWriteBack(
   db: PgQueryable,
   member: TrackingWriteBackOperationRecord,
-  report: ClaimedTrackingWriteBackOutcome,
+  report: ClaimedWriteBackOutcome,
   at: string,
 ) {
-  assertClaimedTrackingWriteBackOutcome(report);
+  assertClaimedWriteBackOutcome(report);
   if (report.outcome.kind === "not-attempted") {
     const released = await db.query(
       `UPDATE channel_tracking_writeback_operations
@@ -246,6 +254,7 @@ type TrackingRow = Readonly<{
   record_id: string;
   external_order_reference: string;
   payload: unknown;
+  operation_kind: string;
   payload_digest: string;
   status: TrackingWriteBackOperationRecord["status"];
   revision: string | number;
@@ -259,16 +268,19 @@ type TrackingRow = Readonly<{
   enqueued_at: Date | string;
 }>;
 function mapTrackingRow(row: TrackingRow): TrackingWriteBackOperationRecord {
-  assertTrackingWriteBackPayload(row.payload);
+  if (row.operation_kind === trackingWriteBackOperationKind) assertTrackingWriteBackPayload(row.payload);
+  else if (row.operation_kind === shipWithoutTrackingOperationKind) assertShipWithoutTrackingPayload(row.payload);
+  else throw new OutboundSyncError("invalid-input");
   if (
     payloadDigest(row.payload) !== row.payload_digest ||
+    (row.operation_kind === trackingWriteBackOperationKind) !== (row.payload.kind === "tracking-writeback") ||
     row.payload.connectionId !== row.connection_id ||
     row.payload.packageId !== row.package_id ||
     row.payload.recordId !== row.record_id ||
     row.payload.externalOrderReference !== row.external_order_reference
   )
     throw new OutboundSyncError("stale-fence");
-  const outcome = row.outcome === null ? null : (row.outcome as ClaimedTrackingWriteBackOutcome["outcome"]);
+  const outcome = row.outcome === null ? null : (row.outcome as ClaimedWriteBackOutcome["outcome"]);
   return {
     operationId: row.operation_id,
     connectionId: row.connection_id,
@@ -289,6 +301,9 @@ function mapTrackingRow(row: TrackingRow): TrackingWriteBackOperationRecord {
     claimedUntil: timestamp(row.claimed_until),
     outcome,
     enqueuedAt: timestamp(row.enqueued_at)!,
+    operationKind: row.operation_kind as
+      | typeof trackingWriteBackOperationKind
+      | typeof shipWithoutTrackingOperationKind,
   };
 }
 function timestamp(value: Date | string | null): string | null {

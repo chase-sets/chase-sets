@@ -20,6 +20,8 @@ export type PackageMember = Readonly<{
   providerKey: string;
   /** Letters and other untracked mailpieces set this false. */
   trackingEligible: boolean;
+  mailpieceClass?: "letter" | "parcel";
+  orderValueCents?: number | null;
   writeBackHistory?: readonly PackageWriteBackHistory[];
   lines?: readonly PackageLine[];
 }>;
@@ -72,14 +74,14 @@ export type ChannelPackage = Readonly<{
 }>;
 
 export type PackageWriteBackIntent = Readonly<{
-  kind: "tracking";
+  kind: PackageWriteBackKind;
   packageId: string;
   recordId: string;
   externalOrderReference: string;
   connectionId: string;
   providerKey: string;
   labelReference: string;
-  trackingIdentifier: string;
+  trackingIdentifier?: string;
   publicTrackingUrl?: string | null;
   carrierName?: string;
   attemptKey: string;
@@ -251,9 +253,7 @@ export function attachChannelPackageLabel(pkg: ChannelPackage, label: PackageLab
 }
 
 function hasHistory(member: PackageMember, labelReference: string): boolean {
-  return (member.writeBackHistory ?? []).some(
-    (history) => history.kind === "tracking" && history.labelReference === labelReference,
-  );
+  return (member.writeBackHistory ?? []).some((history) => history.labelReference === labelReference);
 }
 
 /**
@@ -277,6 +277,41 @@ export function dispatchChannelPackage(
   const members = pkg.members.map((member) => {
     if (!member.trackingEligible) {
       if (hasHistory(member, label.labelReference)) return member;
+      const reason =
+        member.mailpieceClass !== "letter"
+          ? "mailpiece-class-unavailable"
+          : member.orderValueCents === null || member.orderValueCents === undefined
+            ? "order-value-unavailable"
+            : member.orderValueCents >= 5000
+              ? "letter-value-limit"
+              : undefined;
+      if (reason) {
+        return {
+          ...member,
+          writeBackHistory: [
+            ...(member.writeBackHistory ?? []),
+            {
+              kind: "shipped-no-tracking" as const,
+              labelReference: label.labelReference,
+              attemptKey: `${attemptKey}:${member.recordId}`,
+              state: "not-sent" as const,
+              at,
+              reason,
+            },
+          ],
+        };
+      }
+      intents.push({
+        kind: "shipped-no-tracking",
+        packageId: pkg.packageId,
+        recordId: member.recordId,
+        externalOrderReference: member.externalOrderReference,
+        connectionId: member.connectionId,
+        providerKey: member.providerKey,
+        labelReference: label.labelReference,
+        attemptKey: `${attemptKey}:${member.recordId}`,
+        state: "pending",
+      });
       return {
         ...member,
         writeBackHistory: [
@@ -388,7 +423,7 @@ export function recordPackageWriteBack(
 }
 
 /**
- * Requeues only a proven rejected tracking write-back. Unknown outcomes are
+ * Requeues only a proven rejected write-back. Unknown outcomes are
  * deliberately terminal until an operator can establish what the connector
  * did; a retry must never create a shipped-message operation.
  */
@@ -400,23 +435,21 @@ export function retryRejectedTrackingWriteBack(
   if (!member || !pkg.label || !pkg.dispatchedAt)
     fail("write-back-retry-not-allowed", "Tracking write-back retry is unavailable.");
   const history = member.writeBackHistory ?? [];
-  if (history.some((entry) => entry.kind === "tracking" && entry.attemptKey === input.attemptKey))
-    return { package: pkg, intent: null };
-  const rejected = [...history]
-    .reverse()
-    .find((entry) => entry.kind === "tracking" && entry.labelReference === pkg.label!.labelReference);
+  if (history.some((entry) => entry.attemptKey === input.attemptKey)) return { package: pkg, intent: null };
+  const rejected = [...history].reverse().find((entry) => entry.labelReference === pkg.label!.labelReference);
   if (!rejected || rejected.state !== "rejected")
     fail("write-back-retry-not-allowed", "Only a proven rejected tracking write-back can be retried.");
   if (
-    !pkg.label.trackingIdentifier?.trim() ||
-    !pkg.label.carrierName ||
-    !["USPS", "UPS", "FedEx"].includes(pkg.label.carrierName) ||
-    !member.connectionId ||
-    member.providerKey !== "tcgplayer"
+    rejected.kind === "tracking" &&
+    (!pkg.label.trackingIdentifier?.trim() ||
+      !pkg.label.carrierName ||
+      !["USPS", "UPS", "FedEx"].includes(pkg.label.carrierName) ||
+      !member.connectionId ||
+      member.providerKey !== "tcgplayer")
   )
     fail("tracking-required", "A tracking retry needs the existing label identifier and carrier.");
   const nextHistory: PackageWriteBackHistory = {
-    kind: "tracking",
+    kind: rejected.kind,
     labelReference: pkg.label.labelReference,
     attemptKey: input.attemptKey,
     state: "queued",
@@ -433,16 +466,18 @@ export function retryRejectedTrackingWriteBack(
   return {
     package: nextPackage,
     intent: {
-      kind: "tracking",
+      kind: rejected.kind,
       packageId: pkg.packageId,
       recordId: member.recordId,
       externalOrderReference: member.externalOrderReference,
       connectionId: member.connectionId,
       providerKey: member.providerKey,
       labelReference: pkg.label.labelReference,
-      trackingIdentifier: pkg.label.trackingIdentifier,
-      ...(pkg.label.publicTrackingUrl !== undefined ? { publicTrackingUrl: pkg.label.publicTrackingUrl } : {}),
-      ...(pkg.label.carrierName ? { carrierName: pkg.label.carrierName } : {}),
+      ...(rejected.kind === "tracking" ? { trackingIdentifier: pkg.label.trackingIdentifier! } : {}),
+      ...(rejected.kind === "tracking" && pkg.label.publicTrackingUrl !== undefined
+        ? { publicTrackingUrl: pkg.label.publicTrackingUrl }
+        : {}),
+      ...(rejected.kind === "tracking" && pkg.label.carrierName ? { carrierName: pkg.label.carrierName } : {}),
       attemptKey: input.attemptKey,
       state: "pending",
     },
