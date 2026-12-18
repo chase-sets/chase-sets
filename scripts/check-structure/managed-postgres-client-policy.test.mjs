@@ -1657,6 +1657,59 @@ describe("managed Postgres Rust client recognition", () => {
       expectUnrecognizedRust(bad, recoveredItemWriterDir + "/" + path);
   });
 
+  const itemLedgerWriterDir = "bounded-contexts/inventory/features/inventory-items/read-model/item-ledger-runner";
+  function itemLedgerWriterFiles() {
+    const files = writerFiles();
+    for (const target of [
+      "Cargo.toml",
+      "examples/item_ledger_runner_parity.rs",
+      "src/lib.rs",
+      "src/postgres.rs",
+      "src/tests.rs",
+    ]) {
+      const path = posix.join(itemLedgerWriterDir, target);
+      files[path] = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
+    }
+    return files;
+  }
+  it("binds the complete item ledger writer but not a sibling consumer of its session", () => {
+    const files = itemLedgerWriterFiles();
+    const report = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(report)).toEqual([]);
+    expect(member(report, itemLedgerWriterDir + "/Cargo.toml")?.class).toBe("rust-bound-writer-manifest");
+    for (const path of ["src/postgres.rs", "examples/item_ledger_runner_parity.rs"])
+      expect(member(report, itemLedgerWriterDir + "/" + path)?.class).toBe("rust-validated-seam-writer");
+    const sibling = itemLedgerWriterDir + "/examples/unbound.rs";
+    const bad = scanNativeFixture({
+      ...files,
+      [sibling]: "use chase_sets_inventory_item_ledger_runner::postgres::run_once;",
+    });
+    expectUnrecognizedRust(bad, sibling);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+  });
+  it.each([
+    ["src/lib.rs", "ON CONFLICT (ledger_entry_id) DO NOTHING", "ON CONFLICT DO NOTHING"],
+    ["src/lib.rs", 'STREAM_PREFIXES: &[&str] = &["inventory."]', 'STREAM_PREFIXES: &[&str] = &["inventory"]'],
+    ["src/lib.rs", "AND kind = 'hold-placed'", "AND kind <> 'hold-placed'"],
+    ["src/postgres.rs", "return Err(Error::State);", "return Ok(());"],
+    ["src/postgres.rs", "Some(Reset::TruncateOwnedTables)", "Some(Reset::GenerationCutover)"],
+    [runnerRelative + "/src/recovery.rs", "WHERE contype = 'f'", "WHERE contype = 'c'"],
+    [
+      runnerRelative + "/src/postgres/source.rs",
+      "SELECT performed_by_user_id, for_account_id FROM",
+      "SELECT performed_by_user_id, tenant_id FROM",
+    ],
+  ])("refuses the unchanged item ledger writer manifest after changing %s: %s", (target, before, after) => {
+    const files = itemLedgerWriterFiles();
+    const path = posix.join(itemLedgerWriterDir, target);
+    expect(files[path]).toContain(before);
+    files[path] = files[path].replace(before, after);
+    const bad = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+    for (const path of ["Cargo.toml", "src/postgres.rs", "examples/item_ledger_runner_parity.rs"])
+      expectUnrecognizedRust(bad, itemLedgerWriterDir + "/" + path);
+  });
+
   const holdCollisionWriterDir = "bounded-contexts/inventory/features/hold-collisions/read-model/hold-collision-runner";
   function holdCollisionWriterFiles() {
     const files = writerFiles();
