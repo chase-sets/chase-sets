@@ -112,5 +112,6 @@ The read-only [Discovery Alert Notification Decode Census](../../../../../../../
 point: it plans each stored fact with this runner's `plan` and reports field
 stalls, non-USD currencies and unlinkable items that matter only when an alert
 matches (`alert-dependent`), and writes the activity table refuses on both
-runners. It does not read live alerts; an `alert-dependent` result needs that
+runners, which quarantine the stream and defer its later facts. It does not
+read live alerts; an `alert-dependent` result needs that
 check before cutover. Only counts leave the run.

@@ -2,13 +2,14 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   ALERT_NOTIFICATION_EVENT_TYPES,
-  DATABASE_REFUSAL_SQL,
   DISCOVERY_ALERT_NOTIFICATION_DECODE_CENSUS_VERSION,
+  WRITE_REFUSED_SQL,
   buildDiscoveryAlertNotificationDecodeCensus,
   parseDecoderReport,
   parseDiscoveryAlertNotificationDecodeCensusArgs,
   readNotificationFacts,
   runDiscoveryAlertNotificationDecodeCensus,
+  notificationCensusLine,
   validateDiscoveryAlertNotificationDecodeCensusOptions,
 } from "./discovery-alert-notification-decode-census.mjs";
 
@@ -16,14 +17,15 @@ const decoder = process.platform === "win32" ? "C:\\census\\decoder" : "/census/
 const CREATED = "marketplace.listing.created";
 const QUANTITY = "marketplace.listing.quantity-cap-updated";
 const STREAM = "marketplace.listing-a";
-const row = (position, payload = '{"listingId": "a"}', type = CREATED) => ({
+const row = (position, payload = '{"listingId": "a"}', type = CREATED, refused = false) => ({
   global_position: String(position),
   event_type: type,
   stream_id: STREAM,
   payload,
+  write_refused: refused,
 });
 
-function fakeClient(pages, { failOn, metadataNotObject = "0", versions = "0", refusals = ["0", "0"] } = {}) {
+function fakeClient(pages, { failOn, metadataNotObject = "0", versions = "0" } = {}) {
   const queries = [];
   let page = 0;
   return {
@@ -35,10 +37,6 @@ function fakeClient(pages, { failOn, metadataNotObject = "0", versions = "0", re
       if (sql.includes("max(global_position)")) return { rows: [{ head: "900" }] };
       if (sql.includes("jsonb_typeof(metadata)")) return { rows: [{ events: metadataNotObject }] };
       if (sql.includes("stream_version > 2147483647")) return { rows: [{ events: versions }] };
-      if (sql.includes("AS price_amount")) {
-        const [price_amount, quantity] = refusals;
-        return { rows: [{ price_amount, quantity }] };
-      }
       if (sql.startsWith("FETCH")) return { rows: pages[page++] ?? [] };
       return { rows: [] };
     },
@@ -49,7 +47,6 @@ function fakeClient(pages, { failOn, metadataNotObject = "0", versions = "0", re
 }
 
 const report = (classes) => JSON.stringify({ events: classes.reduce((sum, c) => sum + c.events, 0), classes });
-const NONE = { priceAmount: 0, quantity: 0 };
 
 describe("discovery product-alert notification decode census", () => {
   it("keeps its event types equal to the worker's subscription and the native runner", () => {
@@ -108,7 +105,7 @@ describe("discovery product-alert notification decode census", () => {
   });
 
   it("reads the subscribed facts through one ordered cursor in a read-only snapshot and always rolls back", async () => {
-    const client = fakeClient([[row(5), row(7)], [row(9, "{}", QUANTITY)]]);
+    const client = fakeClient([[row(5), row(7)], [row(9, "{}", QUANTITY, true)]]);
     const lines = [];
     const read = await readNotificationFacts(client, { pageSize: 2, write: async (line) => lines.push(line) });
     expect(read).toEqual({
@@ -117,14 +114,16 @@ describe("discovery product-alert notification decode census", () => {
       lastPosition: "9",
       metadataNotObject: 0,
       versionOutOfRange: 0,
-      databaseRefusals: NONE,
     });
-    expect(lines.at(-1)).toBe(`${JSON.stringify({ type: QUANTITY, streamId: STREAM })}\t{}\n`);
+    expect(lines[0]).toBe(
+      `${JSON.stringify({ type: CREATED, streamId: STREAM, writeRefused: false })}\t{"listingId": "a"}\n`,
+    );
+    expect(lines.at(-1)).toBe(`${JSON.stringify({ type: QUANTITY, streamId: STREAM, writeRefused: true })}\t{}\n`);
     const sql = client.queries.map((query) => query.sql);
     expect(sql[0]).toBe("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
     expect(sql[1]).toBe("SET LOCAL statement_timeout = '300s'");
-    expect(sql).toContain(DATABASE_REFUSAL_SQL);
     const cursor = sql.find((text) => text.startsWith("DECLARE alert_notification_census NO SCROLL CURSOR FOR"));
+    expect(cursor).toContain(`COALESCE(${WRITE_REFUSED_SQL}, false) AS write_refused`);
     for (const type of ALERT_NOTIFICATION_EVENT_TYPES) expect(cursor).toContain(`'${type}'`);
     expect(cursor).toMatch(/ORDER BY global_position$/u);
     expect(sql.filter((text) => text.startsWith("FETCH"))).toEqual([
@@ -133,23 +132,28 @@ describe("discovery product-alert notification decode census", () => {
     ]);
     expect(sql.at(-1)).toBe("ROLLBACK");
     expect(sql.every((text) => !/\b(INSERT|UPDATE|DELETE|COMMIT)\b/u.test(text))).toBe(true);
-    const counted = fakeClient([], { versions: "2", refusals: ["3", "4"] });
+    const counted = fakeClient([], { versions: "2" });
     expect(await readNotificationFacts(counted, { pageSize: 2, write: async () => {} })).toMatchObject({
       versionOutOfRange: 2,
-      databaseRefusals: { priceAmount: 3, quantity: 4 },
     });
 
     const failing = fakeClient([], { failOn: "FETCH" });
     await expect(readNotificationFacts(failing, { pageSize: 2, write: async () => {} })).rejects.toThrow("boom");
     expect(failing.queries.at(-1).sql).toBe("ROLLBACK");
-    const garbled = fakeClient([], { refusals: ["1", "-1"] });
+    const garbled = fakeClient([], { versions: "-1" });
     await expect(readNotificationFacts(garbled, { pageSize: 2, write: async () => {} })).rejects.toThrow(
       "census count invalid",
     );
     expect(garbled.queries.at(-1).sql).toBe("ROLLBACK");
+    const unjudged = fakeClient([[{ ...row(3), write_refused: null }]]);
+    await expect(readNotificationFacts(unjudged, { pageSize: 2, write: async () => {} })).rejects.toThrow(
+      "census row invalid",
+    );
+    expect(unjudged.queries.at(-1).sql).toBe("ROLLBACK");
+    expect(() => notificationCensusLine({ ...row(3), payload: "{\n}" })).toThrow("census row invalid");
   });
 
-  it("counts the created and submitted facts the activity table refuses, from the schema's own constraints", () => {
+  it("judges each fact's write against the activity table's own constraints", () => {
     const schema = readFileSync(
       new URL("../bounded-contexts/discovery/features/product-alerts/read-model/schema.ts", import.meta.url),
       "utf8",
@@ -158,14 +162,28 @@ describe("discovery product-alert notification decode census", () => {
       /CREATE TABLE IF NOT EXISTS discovery_product_alert_market_activity \(([^;]+?)\n\);/u.exec(schema)?.[1] ?? "";
     expect(table).toContain("price_amount numeric(12, 2) NOT NULL");
     expect(table).toContain("quantity integer NOT NULL CHECK (quantity >= 0)");
-    expect(DATABASE_REFUSAL_SQL).toContain("pg_input_is_valid(payload ->> 'priceAmount', 'numeric(12, 2)')");
-    expect(DATABASE_REFUSAL_SQL).toContain(
-      "(event_type = 'marketplace.listing.created' AND jsonb_typeof(payload -> 'quantityCap') = 'number'",
+    expect(WRITE_REFUSED_SQL).toContain(
+      "(event_type IN ('marketplace.listing.created', 'marketplace.listing.price-updated', 'marketplace.offer.submitted', 'marketplace.offer.price-updated') AND jsonb_typeof(payload -> 'priceAmount') = 'string' AND NOT pg_input_is_valid(payload ->> 'priceAmount', 'numeric(12, 2)'))",
     );
-    expect(DATABASE_REFUSAL_SQL).toContain(
-      "(event_type = 'marketplace.offer.submitted' AND jsonb_typeof(payload -> 'quantityRequested') = 'number'",
+    // notification-projector.ts binds String(data.priceAmount ?? "") for an offer price update.
+    expect(WRITE_REFUSED_SQL).toContain(
+      "(event_type = 'marketplace.offer.price-updated' AND COALESCE(jsonb_typeof(payload -> 'priceAmount'), 'null') = 'null')",
     );
-    expect(DATABASE_REFUSAL_SQL).not.toMatch(/\b(INSERT|UPDATE|DELETE|COMMIT)\b/u);
+    expect(WRITE_REFUSED_SQL).toContain(
+      "(event_type IN ('marketplace.listing.created', 'marketplace.listing.quantity-cap-updated') AND jsonb_typeof(payload -> 'quantityCap') = 'number' AND (payload ->> 'quantityCap')::numeric < 0)",
+    );
+    expect(WRITE_REFUSED_SQL).toContain(
+      "(event_type = 'marketplace.offer.submitted' AND jsonb_typeof(payload -> 'quantityRequested') = 'number' AND (payload ->> 'quantityRequested')::numeric < 0)",
+    );
+    expect(WRITE_REFUSED_SQL).not.toMatch(/\b(INSERT|UPDATE|DELETE|COMMIT)\b/u);
+    const projector = readFileSync(
+      new URL(
+        "../bounded-contexts/discovery/features/product-alerts/integrations/notifications/notification-projector.ts",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    expect(projector).toContain('String(data.priceAmount ?? ""),');
   });
 
   it("accepts only a bounded decoder report", () => {
@@ -174,7 +192,7 @@ describe("discovery product-alert notification decode census", () => {
     const untracked = { eventType: QUANTITY, outcome: "untracked:quantityCap", events: 1, streams: 1 };
     const valid = { events: 4, classes: [accepted, stall, untracked] };
     expect(parseDecoderReport(JSON.stringify(valid), 4)).toEqual({ classes: [accepted, stall, untracked] });
-    for (const outcome of ["stalls-if-alerted:currency", "refused-if-alerted:link"]) {
+    for (const outcome of ["stalls-if-alerted:currency", "refused-if-alerted:link", "refused:write", "deferred"]) {
       const entry = { eventType: CREATED, outcome, events: 2, streams: 1 };
       expect(parseDecoderReport(JSON.stringify({ events: 4, classes: [accepted, entry] }), 4).classes).toEqual([
         accepted,
@@ -190,7 +208,7 @@ describe("discovery product-alert notification decode census", () => {
       JSON.stringify({ ...valid, classes: [{ ...accepted, events: 4, streams: 1 }] }),
       JSON.stringify({ ...valid, classes: [{ ...accepted, eventType: "discovery.product-alert.created", events: 4 }] }),
       JSON.stringify({ ...valid, classes: [accepted, stall, { ...untracked, outcome: "stalls:Leaked Value" }] }),
-      JSON.stringify({ ...valid, classes: [accepted, stall, { ...untracked, outcome: "deferred" }] }),
+      JSON.stringify({ ...valid, classes: [accepted, stall, { ...untracked, outcome: "refused:other" }] }),
       JSON.stringify({ ...valid, classes: [accepted, stall, { ...untracked, streams: 2 }] }),
       JSON.stringify({ ...valid, classes: [{ ...accepted, events: 1 }, stall, untracked] }),
       JSON.stringify({ ...valid, classes: [accepted, accepted] }),
@@ -211,7 +229,6 @@ describe("discovery product-alert notification decode census", () => {
           lastPosition: "9",
           metadataNotObject: 0,
           versionOutOfRange: 0,
-          databaseRefusals: NONE,
           ...read,
         },
         report: parseDecoderReport(text, events),
@@ -238,10 +255,17 @@ describe("discovery product-alert notification decode census", () => {
       [[accepted(3), fact("incumbent-stalls:payload-not-object")], {}],
       [[accepted(3), fact("refused-if-alerted:link")], {}],
       [[accepted(4)], { metadataNotObject: 1 }],
-      [[accepted(4)], { databaseRefusals: { ...NONE, priceAmount: 1 } }],
+      [[accepted(3), fact("refused:write")], {}],
+      [[accepted(3), fact("deferred")], {}],
     ]) {
       expect(build(report(classes), read).result).toBe("incumbent-also-refuses");
     }
+    expect(build(report([accepted(2), fact("refused:write"), fact("deferred")])).summary).toMatchObject({
+      events: 4,
+      accepted: 2,
+      refusedWrites: 1,
+      deferred: 1,
+    });
     expect(build(report([accepted(2), fact("stalls-if-alerted:currency"), fact("stalls:quantityCap")])).result).toBe(
       "divergent",
     );

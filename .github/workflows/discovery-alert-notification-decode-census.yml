@@ -160,8 +160,7 @@ jobs:
           console.log(`- Alert-dependent: non-USD currencies ${s.alertDependentCurrency} (stall natively if an alert matches); unlinkable items ${s.alertDependentLink} (quarantine on both)`);
           console.log(`- Native whole-pass stalls: unreadable payloads ${s.nativeStalls}; stream versions out of range ${s.versionOutOfRange}`);
           console.log(`- Refused by both page reads: non-object payloads ${s.incumbentStalls}, non-object metadata ${s.metadataNotObject}`);
-          const refusals = record.databaseRefusals ?? {};
-          console.log(`- Created or submitted facts the activity table refuses on both runners: ${s.databaseRefusals} (price amount ${refusals.priceAmount ?? 0}, quantity ${refusals.quantity ?? 0})`);
+          console.log(`- Writes the activity table refuses on both runners: ${s.refusedWrites}; later facts deferred in those quarantined streams ${s.deferred}`);
           for (const entry of record.classes.filter((c) => c.outcome !== "accepted")) {
             console.log(`- ${entry.eventType} ${entry.outcome}: ${entry.events} events in ${entry.streams} streams`);
           }

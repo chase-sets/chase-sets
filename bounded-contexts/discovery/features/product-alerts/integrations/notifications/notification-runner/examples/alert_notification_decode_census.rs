@@ -1,8 +1,11 @@
 //! Read-only decode census for the Discovery product-alert notification cutover.
 //!
 //! stdin carries one line per stored Marketplace fact the projection
-//! subscribes to, in global order: a JSON header `{"type","streamId"}`, a tab,
-//! then the stored jsonb text. Each fact is planned by the runner's own `plan`.
+//! subscribes to, in global order: a JSON header
+//! `{"type","streamId","writeRefused"}`, a tab, then the stored jsonb text.
+//! `writeRefused` is the census script's SQL verdict, from the activity
+//! table's own constraints, on whether this fact's write would fail. Each fact
+//! is planned by the runner's own `plan`.
 //! stdout carries one JSON document of counts keyed by event type and outcome
 //! class. Payload values and stream, event, listing, offer and account
 //! identifiers never reach the output; a refusal is named only by the
@@ -24,6 +27,12 @@
 //! - `refused-if-alerted:link`: a created or submitted catalog item id the
 //!   link builder refuses; when an alert matches, both runners quarantine the
 //!   stream.
+//! - `refused:write`: a created or submitted fact, or an update to an activity
+//!   row that exists, whose write the activity table refuses. Both runners send
+//!   the same statement and binds, so the write fails on both, rolls back and
+//!   quarantines the stream; a refused create makes no activity row.
+//! - `deferred`: a later fact in a stream quarantined by a refused write; both
+//!   runners defer it.
 //! - `native-stalls:unreadable-payload`: the native page read cannot parse it.
 //! - `incumbent-stalls:payload-not-object`: both page reads stop at it before
 //!   any handler.
@@ -42,19 +51,21 @@ const REFUSED: &str = "census input refused";
 struct Header {
     event_type: String,
     stream_id: String,
+    write_refused: bool,
 }
 
-/// Exactly `{"type": string, "streamId": string}`.
+/// Exactly `{"type": string, "streamId": string, "writeRefused": bool}`.
 fn parse_header(text: &str) -> Option<Header> {
     let Value::Object(map) = serde_json::from_str::<Value>(text).ok()? else {
         return None;
     };
-    if map.len() != 2 {
+    if map.len() != 3 {
         return None;
     }
     Some(Header {
         event_type: map.get("type")?.as_str()?.to_owned(),
         stream_id: map.get("streamId")?.as_str()?.to_owned(),
+        write_refused: map.get("writeRefused")?.as_bool()?,
     })
 }
 
@@ -101,6 +112,7 @@ fn classify(
     kind: &str,
     stream: &str,
     data: Value,
+    write_refused: bool,
     tracked: &mut Tracked,
 ) -> Result<String, &'static str> {
     let fact = Fact {
@@ -137,17 +149,26 @@ fn classify(
         &mut tracked.listings
     };
     let known = ids.contains(&activity);
-    if creates {
-        ids.insert(activity);
-    }
     let change = match change {
         Ok(change) => change,
         Err(Refusal::Field(field)) if creates || known => {
+            // The incumbent converts the field and writes the row; the native
+            // runner stalls before either.
+            if creates {
+                ids.insert(activity);
+            }
             return Ok(format!("stalls:{}", reason(field)));
         }
         Err(Refusal::Field(field)) => return Ok(format!("untracked:{}", reason(field))),
         Err(_) => return Err(REFUSED),
     };
+    // Both runners return before writing an update whose row does not exist.
+    if (creates || known) && write_refused {
+        return Ok("refused:write".into());
+    }
+    if creates {
+        ids.insert(activity);
+    }
     Ok(match change {
         Change::ListingCreated(insert) | Change::OfferSubmitted(insert) => {
             if !linkable(&insert.catalog) {
@@ -173,6 +194,9 @@ fn classify(
 fn census(input: impl BufRead) -> Result<Value, &'static str> {
     let mut classes: BTreeMap<(&'static str, String), Class> = BTreeMap::new();
     let mut tracked = Tracked::default();
+    // Both runners quarantine a stream on a refused write and defer its later
+    // facts, so those are not planned here either.
+    let mut quarantined: HashSet<String> = HashSet::new();
     let mut events = 0u64;
     let mut reader = input.take(LINE_LIMIT + 1);
     let mut line = String::new();
@@ -198,9 +222,20 @@ fn census(input: impl BufRead) -> Result<Value, &'static str> {
         events += 1;
         let outcome = match serde_json::from_str::<Value>(payload) {
             Err(_) => "native-stalls:unreadable-payload".to_owned(),
+            // Both page reads refuse it before any handler, in any stream.
             Ok(data) if !data.is_object() => "incumbent-stalls:payload-not-object".to_owned(),
-            Ok(data) => classify(label, &header.stream_id, data, &mut tracked)?,
+            Ok(_) if quarantined.contains(&header.stream_id) => "deferred".to_owned(),
+            Ok(data) => classify(
+                label,
+                &header.stream_id,
+                data,
+                header.write_refused,
+                &mut tracked,
+            )?,
         };
+        if outcome == "refused:write" {
+            quarantined.insert(header.stream_id.clone());
+        }
         let counted = outcome != "accepted";
         let class = classes.entry((label, outcome)).or_default();
         class.events += 1;
@@ -248,7 +283,14 @@ mod tests {
     fn line(event_type: &str, stream: &str, data: &str) -> String {
         format!(
             "{}\t{data}\n",
-            json!({"type": event_type, "streamId": stream})
+            json!({"type": event_type, "streamId": stream, "writeRefused": false})
+        )
+    }
+
+    fn refused(event_type: &str, stream: &str, data: &str) -> String {
+        format!(
+            "{}\t{data}\n",
+            json!({"type": event_type, "streamId": stream, "writeRefused": true})
         )
     }
 
@@ -305,6 +347,63 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_create_quarantines_its_stream_and_tracks_no_activity() {
+        let input = [
+            // The activity table refuses the price, so neither runner makes the row.
+            refused(CREATED, LISTING, r#"{"priceAmount": "abc", "catalogItemId": "zq-secret-c"}"#),
+            // Both runners defer the stream's later facts, even a malformed one.
+            line(QUANTITY, LISTING, r#"{"quantityCap": "bad"}"#),
+            // The same activity id from another stream has no row: untracked.
+            line(
+                QUANTITY,
+                "marketplace.listing-zq-secret-b",
+                r#"{"listingId": "zq-secret-a", "quantityCap": "bad"}"#,
+            ),
+            // A refused update to an activity no fact created writes nothing.
+            refused(QUANTITY, "marketplace.listing-zq-secret-c", r#"{"quantityCap": -1}"#),
+        ]
+        .concat();
+        let report = census(input.as_bytes()).unwrap();
+        assert!(!report.to_string().contains("zq"), "an identifier or value leaked");
+        assert_eq!(
+            report,
+            json!({"events": 4, "classes": [
+                {"eventType": CREATED, "outcome": "refused:write", "events": 1, "streams": 1},
+                {"eventType": QUANTITY, "outcome": "accepted", "events": 1},
+                {"eventType": QUANTITY, "outcome": "deferred", "events": 1, "streams": 1},
+                {"eventType": QUANTITY, "outcome": "untracked:quantityCap", "events": 1, "streams": 1},
+            ]})
+        );
+    }
+
+    #[test]
+    fn a_refused_update_to_a_tracked_activity_quarantines_its_stream() {
+        let created = r#"{"catalogItemId": "zq-secret-c", "priceAmount": "1.00", "priceCurrencyCode": "USD"}"#;
+        let input = [
+            line(CREATED, LISTING, created),
+            refused(QUANTITY, LISTING, r#"{"quantityCap": -2}"#),
+            line(LISTING_PRICE, LISTING, r#"{"priceAmount": "2.00", "priceCurrencyCode": "EUR"}"#),
+            // On the tracked activity from another stream, a field stall comes
+            // before the write, so it is not a refused write.
+            refused(
+                QUANTITY,
+                "marketplace.listing-zq-secret-b",
+                r#"{"listingId": "zq-secret-a", "quantityCap": 1.5}"#,
+            ),
+        ]
+        .concat();
+        assert_eq!(
+            census(input.as_bytes()).unwrap(),
+            json!({"events": 4, "classes": [
+                {"eventType": CREATED, "outcome": "accepted", "events": 1},
+                {"eventType": LISTING_PRICE, "outcome": "deferred", "events": 1, "streams": 1},
+                {"eventType": QUANTITY, "outcome": "refused:write", "events": 1, "streams": 1},
+                {"eventType": QUANTITY, "outcome": "stalls:quantityCap", "events": 1, "streams": 1},
+            ]})
+        );
+    }
+
+    #[test]
     fn a_plan_level_refusal_stalls_even_on_an_untracked_activity() {
         let input = line(QUANTITY, LISTING, r#"{"listingId": 7}"#);
         assert_eq!(
@@ -330,9 +429,16 @@ mod tests {
         );
         let extra = format!(
             "{}\t{{}}\n",
-            json!({"type": CREATED, "streamId": LISTING, "eventId": "e"})
+            json!({"type": CREATED, "streamId": LISTING, "writeRefused": false, "eventId": "e"})
         );
         assert_eq!(census(extra.as_bytes()), refused);
+        let missing = format!("{}\t{{}}\n", json!({"type": CREATED, "streamId": LISTING}));
+        assert_eq!(census(missing.as_bytes()), refused);
+        let text = format!(
+            "{}\t{{}}\n",
+            json!({"type": CREATED, "streamId": LISTING, "writeRefused": "false"})
+        );
+        assert_eq!(census(text.as_bytes()), refused);
         assert_eq!(census(&b"{}\n"[..]), refused);
         let unterminated = line(CREATED, LISTING, "{}");
         assert_eq!(census(unterminated.trim_end().as_bytes()), refused);

@@ -41,8 +41,10 @@ const NATIVE_STALL = "native-stalls:unreadable-payload";
 const INCUMBENT_STALL = "incumbent-stalls:payload-not-object";
 const CURRENCY = "stalls-if-alerted:currency";
 const LINK = "refused-if-alerted:link";
+const REFUSED_WRITE = "refused:write";
+const DEFERRED = "deferred";
 const OUTCOME = new RegExp(
-  `^(?:accepted|${CURRENCY}|${LINK}|${NATIVE_STALL}|${INCUMBENT_STALL}|(?:stalls|untracked):[A-Za-z0-9-]{1,40})$`,
+  `^(?:accepted|${CURRENCY}|${LINK}|${REFUSED_WRITE}|${DEFERRED}|${NATIVE_STALL}|${INCUMBENT_STALL}|(?:stalls|untracked):[A-Za-z0-9-]{1,40})$`,
   "u",
 );
 const LITERAL = /^[a-z.-]+$/u;
@@ -51,10 +53,30 @@ const TYPE_LIST = ALERT_NOTIFICATION_EVENT_TYPES.map((type) => {
   return `'${type}'`;
 }).join(", ");
 
+// Facts whose write the activity table refuses (product-alerts/read-model/
+// schema.ts): a price amount numeric(12, 2) does not parse (an offer price
+// update binds a missing amount as ""), or a negative quantity. Both runners
+// send the incumbent's statement and text binds, so the write fails the same
+// way on both and quarantines the stream on both. The decoder applies it only
+// to a fact it plans, after any field stall, and only to a create or to an
+// update whose activity row exists. Non-string and non-integer fields are left
+// to the decoder, which stalls on them first.
+const amount = `jsonb_typeof(payload -> 'priceAmount') = 'string' AND NOT pg_input_is_valid(payload ->> 'priceAmount', 'numeric(12, 2)')`;
+const negative = (key) =>
+  `jsonb_typeof(payload -> '${key}') = 'number' AND (payload ->> '${key}')::numeric < 0`;
+export const WRITE_REFUSED_SQL = `(jsonb_typeof(payload) = 'object' AND (
+    (event_type IN ('marketplace.listing.created', 'marketplace.listing.price-updated', 'marketplace.offer.submitted', 'marketplace.offer.price-updated') AND ${amount})
+    OR (event_type = 'marketplace.offer.price-updated' AND COALESCE(jsonb_typeof(payload -> 'priceAmount'), 'null') = 'null')
+    OR (event_type IN ('marketplace.listing.created', 'marketplace.listing.quantity-cap-updated') AND ${negative("quantityCap")})
+    OR (event_type = 'marketplace.offer.submitted' AND ${negative("quantityRequested")})
+  ))`;
+
 // One ordered pass through a cursor in the read-only snapshot: the decoder
-// needs global order to know which activities an earlier fact created.
+// needs global order to know which activities an earlier fact created and
+// which streams a refused write quarantined.
 const CURSOR_SQL = `DECLARE alert_notification_census NO SCROLL CURSOR FOR
-SELECT global_position::text AS global_position, event_type, stream_id, payload::text AS payload
+SELECT global_position::text AS global_position, event_type, stream_id, payload::text AS payload,
+  COALESCE(${WRITE_REFUSED_SQL}, false) AS write_refused
 FROM event_store_events
 WHERE event_type IN (${TYPE_LIST})
 ORDER BY global_position`;
@@ -72,21 +94,6 @@ const VERSION_SQL = `SELECT count(*)::text AS events
 FROM event_store_events
 WHERE event_type IN (${TYPE_LIST})
   AND stream_version > 2147483647`;
-
-// Created and submitted facts the planner accepts but the activity table
-// refuses (product-alerts/read-model/schema.ts): a price amount numeric(12, 2)
-// does not parse, or a negative quantity. The runner sends the incumbent's
-// statement and text binds, so the write fails the same way on both runners
-// and quarantines the stream on both. Non-string or non-integer fields are
-// left to the decoder, which stalls on them first.
-const amount = `jsonb_typeof(payload -> 'priceAmount') = 'string' AND NOT pg_input_is_valid(payload ->> 'priceAmount', 'numeric(12, 2)')`;
-const negative = (key) =>
-  `(event_type = '${key === "quantityCap" ? "marketplace.listing.created" : "marketplace.offer.submitted"}' AND jsonb_typeof(payload -> '${key}') = 'number' AND (payload ->> '${key}')::numeric < 0)`;
-export const DATABASE_REFUSAL_SQL = `SELECT
-  count(*) FILTER (WHERE ${amount})::text AS price_amount,
-  count(*) FILTER (WHERE ${negative("quantityCap")} OR ${negative("quantityRequested")})::text AS quantity
-FROM event_store_events
-WHERE event_type IN ('marketplace.listing.created', 'marketplace.offer.submitted') AND jsonb_typeof(payload) = 'object'`;
 
 export function parseDiscoveryAlertNotificationDecodeCensusArgs(argv, env = process.env) {
   return {
@@ -117,6 +124,16 @@ export function validateDiscoveryAlertNotificationDecodeCensusOptions(options) {
   return errors;
 }
 
+/** The decoder's line: the shared census line plus the SQL write verdict. */
+export function notificationCensusLine(row) {
+  if (typeof row.write_refused !== "boolean") {
+    throw Object.assign(new Error("census row invalid"), { classification: "census-row-invalid" });
+  }
+  // Validates the row and frames the stored payload.
+  const payload = censusLine(row).split("\t").slice(1).join("\t");
+  return `${JSON.stringify({ type: row.event_type, streamId: row.stream_id, writeRefused: row.write_refused })}\t${payload}`;
+}
+
 const count = (value) => {
   const n = Number(value ?? Number.NaN);
   if (!Number.isSafeInteger(n) || n < 0) {
@@ -136,24 +153,19 @@ export async function readNotificationFacts(client, { pageSize, write }) {
     const head = (await client.query(HEAD_SQL)).rows[0]?.head ?? "0";
     const metadataNotObject = count((await client.query(METADATA_SQL)).rows[0]?.events);
     const versionOutOfRange = count((await client.query(VERSION_SQL)).rows[0]?.events);
-    const refusals = (await client.query(DATABASE_REFUSAL_SQL)).rows[0];
-    const databaseRefusals = {
-      priceAmount: count(refusals?.price_amount),
-      quantity: count(refusals?.quantity),
-    };
     await client.query(CURSOR_SQL);
     let last = "0";
     let events = 0;
     for (;;) {
       const { rows } = await client.query(`FETCH FORWARD ${pageSize} FROM alert_notification_census`);
       for (const row of rows) {
-        await write(censusLine(row));
+        await write(notificationCensusLine(row));
         events += 1;
         last = row.global_position;
       }
       if (rows.length < pageSize) break;
     }
-    return { head, events, lastPosition: last, metadataNotObject, versionOutOfRange, databaseRefusals };
+    return { head, events, lastPosition: last, metadataNotObject, versionOutOfRange };
   } finally {
     await client.query("ROLLBACK").catch(() => {});
   }
@@ -206,20 +218,23 @@ export function buildDiscoveryAlertNotificationDecodeCensus({
   const untracked = sum((entry) => entry.outcome.startsWith("untracked:"));
   const currency = sum((entry) => entry.outcome === CURRENCY);
   const link = sum((entry) => entry.outcome === LINK);
+  const refusedWrites = sum((entry) => entry.outcome === REFUSED_WRITE);
+  const deferred = sum((entry) => entry.outcome === DEFERRED);
   const nativeStalls = sum((entry) => entry.outcome === NATIVE_STALL);
   const incumbentStalls = sum((entry) => entry.outcome === INCUMBENT_STALL);
   const metadataNotObject = read?.metadataNotObject ?? 0;
   const versionOutOfRange = read?.versionOutOfRange ?? 0;
-  const databaseRefusals = read?.databaseRefusals ?? null;
-  const refusedWrites = Object.values(databaseRefusals ?? {}).reduce((total, n) => total + n, 0);
   const events = read?.events ?? 0;
   let result = "clean";
   if (error) result = "failure";
   else if (stalls + nativeStalls + versionOutOfRange > 0) result = "divergent";
   else if (currency > 0) result = "alert-dependent";
   // Both page reads refuse a non-object payload or metadata alike, and both
-  // runners quarantine a refused write or an unlinkable matched item.
-  else if (incumbentStalls + metadataNotObject + refusedWrites + link > 0) result = "incumbent-also-refuses";
+  // runners quarantine a refused write (deferring the stream's later facts)
+  // or an unlinkable matched item.
+  else if (incumbentStalls + metadataNotObject + refusedWrites + deferred + link > 0) {
+    result = "incumbent-also-refuses";
+  }
   return {
     schemaVersion: DISCOVERY_ALERT_NOTIFICATION_DECODE_CENSUS_VERSION,
     environment,
@@ -234,10 +249,10 @@ export function buildDiscoveryAlertNotificationDecodeCensus({
     },
     decoder: { sha256: decoderSha256 ?? null },
     interpretation: {
-      accepted:
-        "accepted facts plan the incumbent's exact statements and binds; databaseRefusals counts created and submitted facts the activity table refuses",
-      databaseRefusals:
-        "a price amount numeric(12, 2) does not parse or a negative quantity fails the same write on both runners and quarantines the stream on both",
+      accepted: "accepted facts plan the incumbent's exact statements and binds and the activity table accepts the write",
+      refusedWrites:
+        "refused:write is a created or submitted fact, or an update to an existing activity row, whose price amount numeric(12, 2) does not parse or whose quantity is negative; the same write fails on both runners and quarantines the stream on both, and a refused create makes no activity row",
+      deferred: "deferred is a later fact in a stream a refused write quarantined; both runners defer it",
       stalls:
         "stalls:<field> stops the native group at that fact until an operator hands it back, where the incumbent converts the value with String() or Number(); an update's fields count only when an earlier created or submitted fact made its activity row",
       untracked:
@@ -249,7 +264,7 @@ export function buildDiscoveryAlertNotificationDecodeCensus({
       wholePass:
         "native-stalls:unreadable-payload blocks the native pass only; incumbent-stalls:payload-not-object and metadataNotObject are refused by both page reads alike",
       counts:
-        "metadataNotObject, versionOutOfRange and databaseRefusals are counted in SQL and overlap the decoder's classes, including accepted",
+        "metadataNotObject and versionOutOfRange are counted in SQL and overlap the decoder's classes, including accepted",
     },
     redaction: {
       excludes: [
@@ -263,7 +278,7 @@ export function buildDiscoveryAlertNotificationDecodeCensus({
     },
     summary: {
       events,
-      accepted: events - stalls - untracked - currency - link - nativeStalls - incumbentStalls,
+      accepted: events - stalls - untracked - currency - link - refusedWrites - deferred - nativeStalls - incumbentStalls,
       stalls,
       untracked,
       alertDependentCurrency: currency,
@@ -272,9 +287,9 @@ export function buildDiscoveryAlertNotificationDecodeCensus({
       incumbentStalls,
       metadataNotObject,
       versionOutOfRange,
-      databaseRefusals: refusedWrites,
+      refusedWrites,
+      deferred,
     },
-    databaseRefusals,
     classes,
     ...(error ? { error } : {}),
     result,
