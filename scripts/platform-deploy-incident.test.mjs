@@ -177,6 +177,7 @@ describe("deployment root-cause taxonomy", () => {
       "doks-bootstrap-or-migration",
       "terraform-provider-or-state",
       "staging-dns",
+      "staging-database-writability",
       "staging-advisory-seed-or-e2e",
       "blocking-staging-verification",
       "production-verification",
@@ -362,6 +363,22 @@ describe("deployment root-cause taxonomy", () => {
         ],
       }),
     ).toMatchObject({ rootCauseCode: "staging-dns" });
+  });
+
+  it("classifies the bounded staging PostgreSQL writability diagnostic", () => {
+    expect(
+      classifyDeploymentRootCause({
+        phase: "staging-deploy",
+        diagnostics: [
+          "Staging PostgreSQL writability is not verified (reason=read-only-transaction); refusing application deployment.",
+        ],
+      }),
+    ).toMatchObject({
+      rootCauseCode: "staging-database-writability",
+      affectedComponent: "staging-postgres",
+      phase: "staging-database-writability",
+      providerReason: expect.stringContaining("read-only-transaction"),
+    });
   });
 
   it("uses normalized provider reasons to distinguish unknown-failure signatures", () => {
