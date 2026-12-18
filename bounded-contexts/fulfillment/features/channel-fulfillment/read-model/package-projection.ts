@@ -1,6 +1,7 @@
 import type {
   ChannelPackageDispatchedPayload,
   ChannelPackagePackedPayload,
+  ChannelPackageWriteBackRetryQueuedPayload,
   ChannelPackageWriteBackPayload,
 } from "@chase-sets/event-core/public-event-payloads";
 import type { ChannelPackageEvent } from "../integrations/package-events";
@@ -127,6 +128,30 @@ export function applyChannelPackageEvent(
       }),
     };
   }
+  if (event.eventType === "fulfillment.channel-package.write-back-retry-queued") {
+    const data = event.payload as ChannelPackageWriteBackRetryQueuedPayload;
+    return {
+      ...previous,
+      version: data.packageVersion,
+      members: previous.members.map((member) =>
+        member.recordId !== data.recordId
+          ? member
+          : {
+              ...member,
+              writeBacks: [
+                ...member.writeBacks,
+                {
+                  kind: data.kind,
+                  labelReference: data.labelReference,
+                  attemptKey: data.attemptKey,
+                  state: "pending" as const,
+                  at: data.occurredAt,
+                },
+              ],
+            },
+      ),
+    };
+  }
   const data = event.payload as ChannelPackageWriteBackPayload;
   return {
     ...previous,
@@ -158,6 +183,7 @@ export function buildChannelPackageProjectionHandlers(db: PgQueryable) {
       FulfillmentEventPayloads,
       | "fulfillment.channel-package.packed"
       | "fulfillment.channel-package.dispatched"
+      | "fulfillment.channel-package.write-back-retry-queued"
       | "fulfillment.channel-package.write-back-recorded"
     >
   >({
@@ -221,6 +247,33 @@ export function buildChannelPackageProjectionHandlers(db: PgQueryable) {
         ],
       );
     },
+    "fulfillment.channel-package.write-back-retry-queued": async ({
+      data,
+    }: {
+      data: ChannelPackageWriteBackRetryQueuedPayload;
+    }) => {
+      await db.query(
+        `UPDATE fulfillment_channel_package_pages
+         SET package_version=$2,updated_at=$3,
+             members=(SELECT COALESCE(jsonb_agg(
+               CASE WHEN member->>'recordId'=$4 THEN
+                 jsonb_set(member,'{writeBacks}',COALESCE(member->'writeBacks','[]'::jsonb) || jsonb_build_array(jsonb_build_object(
+                   'kind',$5,'labelReference',$6,'attemptKey',$7,'state','pending','at',$3
+                 )))
+               ELSE member END
+             ),'[]'::jsonb) FROM jsonb_array_elements(members) member)
+         WHERE package_id=$1 AND package_version=$2-1`,
+        [
+          data.packageId,
+          data.packageVersion,
+          data.occurredAt,
+          data.recordId,
+          data.kind,
+          data.labelReference,
+          data.attemptKey,
+        ],
+      );
+    },
     "fulfillment.channel-package.write-back-recorded": async ({ data }: { data: ChannelPackageWriteBackPayload }) => {
       await db.query(
         `UPDATE fulfillment_channel_package_pages
@@ -229,13 +282,25 @@ export function buildChannelPackageProjectionHandlers(db: PgQueryable) {
                CASE WHEN member->>'recordId'=$4 THEN
                  jsonb_set(member,'{writeBacks}',COALESCE((SELECT jsonb_agg(
                    CASE WHEN write_back->>'attemptKey'=$5
-                     THEN write_back || jsonb_build_object('state',$6)
+                     THEN write_back || jsonb_build_object('state',$6,'at',$7)
+                       || CASE WHEN $8::text IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('reason',$8) END
+                       || CASE WHEN $9::text IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('operationId',$9) END
                      ELSE write_back END
                  ) FROM jsonb_array_elements(COALESCE(member->'writeBacks','[]'::jsonb)) write_back),'[]'::jsonb))
                ELSE member END
              ),'[]'::jsonb) FROM jsonb_array_elements(members) member)
          WHERE package_id=$1 AND package_version=$2-1`,
-        [data.packageId, data.packageVersion, data.occurredAt, data.recordId, data.attemptKey, data.state],
+        [
+          data.packageId,
+          data.packageVersion,
+          data.occurredAt,
+          data.recordId,
+          data.attemptKey,
+          data.state,
+          data.occurredAt,
+          data.reason ?? null,
+          data.operationId ?? null,
+        ],
       );
     },
   });

@@ -507,6 +507,12 @@ export type OutboundSyncRuntimeDependencies = Readonly<{
       | Readonly<{ kind: "rejected"; code: ChannelPublicationRejectionCode }>
       | Readonly<{ kind: "outcome-unknown" }>,
   ) => Promise<"applied" | "link-write-refused">;
+  recordTrackingWriteBackOutcome?: (
+    db: PgQueryable,
+    operation: import("../api/tracking-writeback").TrackingWriteBackOperationRecord,
+    outcome: ClaimedTrackingWriteBackOutcome,
+    at: string,
+  ) => Promise<void>;
   claimedReservationRunSettlement?: ClaimedReservationRunSettlementPort;
   /** The connection-subject order-pull producer; omitted means no pull is ever scheduled. */
   orderPull?: OrderPullProducerDependencies;

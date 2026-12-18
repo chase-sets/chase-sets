@@ -353,6 +353,7 @@ export function createOutboundSyncRuntime(
           assertTrackingWriteBackReportFence(member, report, input.claimant);
           if (expired) throw new OutboundSyncError("reservation-expired");
           await settleTrackingWriteBack(db, member, report, currentInstant);
+          await dependencies.recordTrackingWriteBackOutcome?.(db, member, report, currentInstant);
         }
         for (const row of members.rows) {
           await settleClaimedMember(

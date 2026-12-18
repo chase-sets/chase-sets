@@ -56,6 +56,8 @@ const contextModule = defineBoundedContextModule<FulfillmentServices, PgTransact
       manifest: contextManifest,
       handlers: {
         "channels.fulfillment-channel-observation-subscription": () => services.channelFulfillment.observationHandlers,
+        "channels.fulfillment-channel-tracking-writeback-subscription": () =>
+          services.channelFulfillment.trackingWriteBackHandlers,
         "ordering.fulfillment-order-group-admission-subscription": () =>
           services.shipments.shipmentGroupAdmissionHandlers,
         "identity.fulfillment-account-projection": () => buildFulfillmentAccountProjectionHandlers(services.db),

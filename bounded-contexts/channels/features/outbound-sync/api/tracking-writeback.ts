@@ -18,6 +18,8 @@ import { payloadDigest } from "./payload-digest";
 export type TrackingWriteBackOperationRecord = Readonly<{
   operationId: string;
   connectionId: string;
+  tenantId: string;
+  sellerAccountId: string;
   packageId: string;
   recordId: string;
   externalOrderReference: string;
@@ -35,7 +37,7 @@ export type TrackingWriteBackOperationRecord = Readonly<{
   enqueuedAt: string;
 }>;
 
-const columns = `operation_id,connection_id,package_id,record_id,external_order_reference,payload,payload_digest,status,
+const columns = `operation_id,connection_id,tenant_id,seller_account_id,package_id,record_id,external_order_reference,payload,payload_digest,status,
   revision,attempt_id,claim_generation,claimant_kind,claim_owner_id,reservation_id,claimed_until,outcome,enqueued_at`;
 
 export function deriveTrackingWriteBackOperationId(
@@ -50,6 +52,7 @@ export function deriveTrackingWriteBackOperationId(
 export async function enqueueTrackingWriteBack(
   db: PgQueryable,
   input: Readonly<{
+    tenantId: string;
     sellerAccountId: string;
     payload: TrackingWriteBackPayload;
     at: string;
@@ -59,12 +62,13 @@ export async function enqueueTrackingWriteBack(
   const operationId = deriveTrackingWriteBackOperationId(input.payload);
   await db.query(
     `INSERT INTO channel_tracking_writeback_operations
-      (operation_id,connection_id,seller_account_id,package_id,record_id,external_order_reference,operation_kind,payload,payload_digest,status,revision,enqueued_at)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,'pending',1,$10)
+      (operation_id,connection_id,tenant_id,seller_account_id,package_id,record_id,external_order_reference,operation_kind,payload,payload_digest,status,revision,enqueued_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,'pending',1,$11)
      ON CONFLICT (operation_id) DO NOTHING`,
     [
       operationId,
       input.payload.connectionId,
+      input.tenantId,
       input.sellerAccountId,
       input.payload.packageId,
       input.payload.recordId,
@@ -203,6 +207,8 @@ export async function recoverExpiredTrackingWriteBacks(db: PgQueryable, at: stri
 type TrackingRow = Readonly<{
   operation_id: string;
   connection_id: string;
+  tenant_id: string;
+  seller_account_id: string;
   package_id: string;
   record_id: string;
   external_order_reference: string;
@@ -233,6 +239,8 @@ function mapTrackingRow(row: TrackingRow): TrackingWriteBackOperationRecord {
   return {
     operationId: row.operation_id,
     connectionId: row.connection_id,
+    tenantId: row.tenant_id,
+    sellerAccountId: row.seller_account_id,
     packageId: row.package_id,
     recordId: row.record_id,
     externalOrderReference: row.external_order_reference,

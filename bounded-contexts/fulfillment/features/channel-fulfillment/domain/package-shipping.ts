@@ -112,6 +112,7 @@ export type PackageShippingErrorCode =
   | "label-already-attached"
   | "invalid-label"
   | "tracking-required"
+  | "write-back-retry-not-allowed"
   | "test-label-not-dispatchable";
 
 function fail(code: PackageShippingErrorCode, message: string): never {
@@ -354,6 +355,60 @@ export function recordPackageWriteBack(
         },
   );
   return { ...pkg, members };
+}
+
+/**
+ * Requeues only a proven rejected tracking write-back. Unknown outcomes are
+ * deliberately terminal until an operator can establish what the connector
+ * did; a retry must never create a shipped-message operation.
+ */
+export function retryRejectedTrackingWriteBack(
+  pkg: ChannelPackage,
+  input: Readonly<{ recordId: string; attemptKey: string; at: string }>,
+): Readonly<{ package: ChannelPackage; intent: PackageWriteBackIntent | null }> {
+  const member = pkg.members.find((candidate) => candidate.recordId === input.recordId);
+  if (!member || !pkg.label || !pkg.dispatchedAt)
+    fail("write-back-retry-not-allowed", "Tracking write-back retry is unavailable.");
+  const history = member.writeBackHistory ?? [];
+  if (history.some((entry) => entry.kind === "tracking" && entry.attemptKey === input.attemptKey))
+    return { package: pkg, intent: null };
+  const rejected = [...history]
+    .reverse()
+    .find((entry) => entry.kind === "tracking" && entry.labelReference === pkg.label!.labelReference);
+  if (!rejected || rejected.state !== "rejected")
+    fail("write-back-retry-not-allowed", "Only a proven rejected tracking write-back can be retried.");
+  if (!pkg.label.trackingIdentifier?.trim() || !pkg.label.carrierName)
+    fail("tracking-required", "A tracking retry needs the existing label identifier and carrier.");
+  const nextHistory: PackageWriteBackHistory = {
+    kind: "tracking",
+    labelReference: pkg.label.labelReference,
+    attemptKey: input.attemptKey,
+    state: "queued",
+    at: input.at,
+  };
+  const nextPackage = {
+    ...pkg,
+    members: pkg.members.map((candidate) =>
+      candidate.recordId === member.recordId
+        ? { ...candidate, writeBackHistory: [...history, nextHistory] }
+        : candidate,
+    ),
+  };
+  return {
+    package: nextPackage,
+    intent: {
+      kind: "tracking",
+      packageId: pkg.packageId,
+      recordId: member.recordId,
+      externalOrderReference: member.externalOrderReference,
+      connectionId: member.connectionId,
+      providerKey: member.providerKey,
+      labelReference: pkg.label.labelReference,
+      trackingIdentifier: pkg.label.trackingIdentifier,
+      ...(pkg.label.carrierName ? { carrierName: pkg.label.carrierName } : {}),
+      attemptKey: input.attemptKey,
+    },
+  };
 }
 
 export function packagePackingSlip(pkg: ChannelPackage, packageNumber: number): PackagePackingSlip {

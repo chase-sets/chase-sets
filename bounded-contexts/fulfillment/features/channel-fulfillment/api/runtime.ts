@@ -1,8 +1,10 @@
 import { createProjectionHandlerSet } from "@chase-sets/event-core/projector";
 import { toTransportEvent } from "@chase-sets/event-core/transport";
+import type { EventStore } from "@chase-sets/event-core/event-store";
 import { withPgTransaction, type PgTransactionalPool, type PostgresEventStore } from "@chase-sets/event-core-postgres";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { buildChannelObservationHandlers, planChannelRecord } from "../integrations/observations";
+import { buildChannelTrackingWriteBackHandlers } from "../integrations/tracking-writeback";
 import { buildChannelRecordProjectionHandlers } from "../read-model/projection";
 import type { ChannelPackagePlanPorts } from "./package-plan-ports";
 import type { ChannelPickPorts } from "./pick-contract";
@@ -33,6 +35,7 @@ import {
   appendChannelPackageEvent,
   packageDispatchedEvent,
   packagePackedEvent,
+  packageWriteBackRetryQueuedEvent,
   recordDispatchedEvent,
 } from "../integrations/package-events";
 import {
@@ -66,18 +69,16 @@ export function createChannelFulfillmentRuntime(
   ports?: Partial<ChannelPackagePlanPorts & ChannelPickPorts> &
     Readonly<{ postageLabelProvider?: PostageLabelProvider; channelLabelFunding?: ChannelLabelFunding }>,
 ) {
-  const observationHandlers = buildChannelObservationHandlers(
-    store,
-    (input) =>
-      withPgTransaction(pool, async (db) => {
-        const stored = await store.appendToStreamInTransaction(db, input);
-        // The stream is the private record. Never duplicate its addresses in the authority projection.
-        const handlers = buildChannelRecordProjectionHandlers(db);
-        for (const event of stored) await handlers[event.eventType]?.(toTransportEvent(event));
-        return stored;
-      }),
-    ports,
-  );
+  const append = (input: Parameters<EventStore["appendToStream"]>[0]) =>
+    withPgTransaction(pool, async (db) => {
+      const stored = await store.appendToStreamInTransaction(db, input);
+      // The stream is the private record. Never duplicate its addresses in the authority projection.
+      const handlers = buildChannelRecordProjectionHandlers(db);
+      for (const event of stored) await handlers[event.eventType]?.(toTransportEvent(event));
+      return stored;
+    });
+  const observationHandlers = buildChannelObservationHandlers(store, append, ports);
+  const trackingWriteBackHandlers = buildChannelTrackingWriteBackHandlers(store, append);
   const provider = ports?.postageLabelProvider;
   const reader = createChannelPickReader(pool, store, ports ?? {});
   const postage = createChannelPostage({
@@ -268,6 +269,49 @@ export function createChannelFulfillmentRuntime(
         intents: next.intents,
       };
     },
+    async retryTracking(
+      actor: PickAccess,
+      context: EventStoreContext,
+      input: Readonly<{
+        packageId: string;
+        recordId: string;
+        attempt: string;
+        expectedVersion: number;
+        attemptKey: string;
+      }>,
+    ) {
+      const loaded = await loadPackage(actor, context, input.packageId, input.attempt);
+      if (!loaded) throw new Error("package_not_found");
+      if (loaded.version !== input.expectedVersion) throw new Error("stale_package");
+      const next = packageWriteBackRetryQueuedEvent(loaded.package, {
+        batchId: loaded.batchId,
+        at: new Date().toISOString(),
+        packageVersion: loaded.version + 1,
+        recordId: input.recordId,
+        attemptKey: input.attemptKey,
+      });
+      if (!next.event || !next.intent)
+        return {
+          packageId: input.packageId,
+          recordId: input.recordId,
+          version: loaded.version,
+          status: "tracking-retry-already-queued",
+          intent: null,
+        };
+      const stored = await appendChannelPackageEvent(store, {
+        packageId: input.packageId,
+        expectedVersion: loaded.version || "no_stream",
+        context,
+        event: next.event,
+      });
+      return {
+        packageId: input.packageId,
+        recordId: input.recordId,
+        version: stored.at(-1)?.streamVersion ?? loaded.version + 1,
+        status: "tracking-retry-queued",
+        intent: next.intent,
+      };
+    },
   };
 
   return {
@@ -275,6 +319,7 @@ export function createChannelFulfillmentRuntime(
     postage,
     packageShipping,
     observationHandlers,
+    trackingWriteBackHandlers,
     projector: createProjectionHandlerSet({
       projectionName: "fulfillment-channel-record-projection",
       handlers: {

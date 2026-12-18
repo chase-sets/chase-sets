@@ -10,7 +10,8 @@
       "subscriptionVersion": 1,
       "checkpointKey": "channel-tracking-writeback:fulfillment:v1",
       "handlers": {
-        "fulfillment.channel-package.dispatched": "<function>"
+        "fulfillment.channel-package.dispatched": "<function>",
+        "fulfillment.channel-package.write-back-retry-queued": "<function>"
       },
       "inlineApply": false,
       "errorPolicy": "strict-per-stream",
@@ -18,7 +19,7 @@
       "projectionCascadeChunkSize": "<undefined>",
       "projectionTransactionTimeoutMs": "<undefined>",
       "projectionStatementTimeoutMs": "<undefined>",
-      "eventTypes": ["fulfillment.channel-package.dispatched"],
+      "eventTypes": ["fulfillment.channel-package.dispatched", "fulfillment.channel-package.write-back-retry-queued"],
       "streamPrefixes": "<undefined>",
       "order": 55
     },
@@ -628,9 +629,10 @@
       "projectionName": "channel-tracking-writeback",
       "subscriptionVersion": 1,
       "handlers": {
-        "fulfillment.channel-package.dispatched": "<function>"
+        "fulfillment.channel-package.dispatched": "<function>",
+        "fulfillment.channel-package.write-back-retry-queued": "<function>"
       },
-      "eventTypes": ["fulfillment.channel-package.dispatched"],
+      "eventTypes": ["fulfillment.channel-package.dispatched", "fulfillment.channel-package.write-back-retry-queued"],
       "streamPrefixes": "<undefined>",
       "errorPolicy": "<undefined>",
       "batchSize": "<undefined>",

@@ -9,6 +9,7 @@ import {
   packPackagesInLabelOrder,
   packagePackingSlip,
   recordPackageWriteBack,
+  retryRejectedTrackingWriteBack,
 } from "./package-shipping";
 
 const member = (recordId: string, externalOrderReference: string, overrides = {}) => ({
@@ -103,6 +104,58 @@ describe("channel package shipping", () => {
         "2026-12-17T12:00:00.000Z",
       ),
     ).toThrow("line is short");
+  });
+
+  it("retries a rejected tracking write-back only, never an unknown outcome", () => {
+    const packed = packChannelPackage(
+      createChannelPackage({
+        packageId: "pkg_retry",
+        sellerAccountId: "seller_1",
+        tenantId: "tenant_1",
+        members: [member("cfr_retry", "TCG-200")],
+      }),
+      "2026-12-17T12:00:00.000Z",
+    );
+    const dispatched = dispatchChannelPackage(
+      attachChannelPackageLabel(packed, {
+        mode: "production",
+        labelReference: "lbl_retry",
+        labelDocumentUrl: null,
+        trackingIdentifier: "940099",
+        carrierName: "USPS",
+        labelOrder: 1,
+      }),
+      "2026-12-17T12:01:00.000Z",
+      "dispatch_retry",
+    );
+    const rejected = recordPackageWriteBack(dispatched.package, {
+      recordId: "cfr_retry",
+      labelReference: "lbl_retry",
+      attemptKey: "dispatch_retry:cfr_retry",
+      state: "rejected",
+      at: "2026-12-17T12:02:00.000Z",
+    });
+    const retry = retryRejectedTrackingWriteBack(rejected, {
+      recordId: "cfr_retry",
+      attemptKey: "retry_1",
+      at: "2026-12-17T12:03:00.000Z",
+    });
+    expect(retry.intent).toMatchObject({ kind: "tracking", attemptKey: "retry_1" });
+    expect(retry.package.members[0]?.writeBackHistory).toHaveLength(2);
+    const unknown = recordPackageWriteBack(dispatched.package, {
+      recordId: "cfr_retry",
+      labelReference: "lbl_retry",
+      attemptKey: "dispatch_retry:cfr_retry",
+      state: "unknown",
+      at: "2026-12-17T12:02:00.000Z",
+    });
+    expect(() =>
+      retryRejectedTrackingWriteBack(unknown, {
+        recordId: "cfr_retry",
+        attemptKey: "retry_2",
+        at: "2026-12-17T12:03:00.000Z",
+      }),
+    ).toThrowError(expect.objectContaining({ code: "write-back-retry-not-allowed" }));
   });
 
   it("keeps partial per-line packing possible without making the package shippable", () => {

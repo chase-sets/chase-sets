@@ -338,7 +338,10 @@
       "projectionName": "channel-tracking-writeback",
       "subscriptionVersion": 1,
       "filterToEventTypes": true,
-      "eventTypes": ["fulfillment.channel-package.dispatched"],
+      "eventTypes": [
+        "fulfillment.channel-package.dispatched",
+        "fulfillment.channel-package.write-back-retry-queued"
+      ],
       "order": 55,
       "projectionHandlerSetNames": ["channel-tracking-writeback"]
     }
