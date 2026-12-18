@@ -28,7 +28,7 @@ import type { JsonObject } from "@chase-sets/primitives/json";
 import { platformControlPlaneSchemaSql } from "@chase-sets/platform-runtime/control-plane";
 import { createProjectionGroupWorkerRunner } from "@chase-sets/platform-runtime/worker";
 import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-sets/platform-runtime/worker-lease";
-import { module as checkout } from "../../../../index";
+import { module as checkout } from "../../../index";
 
 const name = "sell_list_runner_parity";
 const projection = "checkout.sell-list-projection";
