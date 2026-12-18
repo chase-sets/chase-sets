@@ -546,16 +546,21 @@ export const contextManifest = {
       owner: "inventory",
       risk: "important",
       strategy: "snapshot-return",
-      surfaces: ["api-route:bounded-contexts/inventory/features/import-batches/api/ledger-route.ts:POST /"],
+      surfaces: [
+        "api-route:bounded-contexts/inventory/features/import-batches/api/ledger-route.ts:POST /",
+        "api-route:bounded-contexts/inventory/features/import-batches/api/ledger-route.ts:POST /activate",
+      ],
       visibleDestination: {
-        description: "The seller receives the staged run and part, then sees its progress or read-only comparison.",
+        description:
+          "The seller receives the staged run and part, then sees its progress or read-only comparison. Switching returns the saved baseline, or the refusal with each listing difference.",
       },
       proof: {
         authoritativeResponse:
-          "The receipt identifies the committed part and count. Retries return the same receipt and cannot change stock.",
+          "The receipt identifies the committed part and count. Retries return the same receipt and cannot change stock. Switching returns the committed baseline; repeating it for the same run returns the same baseline and never changes stock.",
         tests: [
           "bounded-contexts/inventory/features/import-batches/api/ledger-route.test.ts",
           "bounded-contexts/inventory/features/import-batches/api/runtime.db.test.ts",
+          "bounded-contexts/inventory/features/import-batches/read-model/cutover.db.test.ts",
         ],
       },
     },

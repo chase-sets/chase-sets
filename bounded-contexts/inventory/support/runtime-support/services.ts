@@ -42,6 +42,7 @@ import { createRecoveredItemRuntime } from "../../features/recovered-items/api/r
 import { createStorageLocationRuntime } from "../../features/storage-locations/api/runtime";
 import { createInventoryMutationRuntime } from "./mutation-attempt";
 import type { InventoryCheckoutReservationAuthority } from "../../features/holds/api/checkout-reservation-authority";
+import { readCutoverOutboundHold } from "../../features/import-batches/read-model/cutover";
 import {
   recoverInventoryHolds,
   recoverInventoryItems,
@@ -87,6 +88,15 @@ export type InventoryHostPorts = Readonly<{
   draftListingDelivery?: InventoryDraftListingDelivery;
   importProductRollout?: Readonly<{ normalizationEnabled: boolean; stockProgressionEnabled: boolean }>;
 }>;
+
+/** Typed cross-context read used by Channels' canonical outbound admission. */
+export type InventoryCutoverAuthority = Readonly<{
+  readOutboundHold(accountId: string): Promise<Readonly<{ held: boolean; reason: "cutover" | null }>>;
+}>;
+
+export function createInventoryCutoverAuthorityForPool(pool: PgTransactionalPool): InventoryCutoverAuthority {
+  return { readOutboundHold: (accountId) => readCutoverOutboundHold(pool, accountId) };
+}
 
 type SavedListImportBatchCreator = InventoryServices["importBatches"]["createSavedListImportBatch"];
 

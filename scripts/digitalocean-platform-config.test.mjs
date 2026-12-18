@@ -4507,6 +4507,10 @@ describe("DigitalOcean platform configuration", () => {
     const productionTrust = workflowStep(platformProductionWorkflow, "Reconcile production managed Postgres CA trust");
     const stagingUrlExport = workflowStep(platformProductionWorkflow, "Export staging Kubernetes database URLs");
     const productionUrlExport = workflowStep(platformProductionWorkflow, "Export production Kubernetes database URLs");
+    const stagingWritablePreflight = workflowStep(
+      platformProductionWorkflow,
+      "Reconcile staging KEDA managed Postgres CA",
+    );
 
     for (const [environment, step] of [
       ["staging", stagingTrust],
@@ -4527,6 +4531,9 @@ describe("DigitalOcean platform configuration", () => {
     // Runtime query URLs ride the managed transaction pools in both environments (#4775 staging, #12534 production);
     // bootstrap, waiter and listener URLs stay direct inside the exporter regardless of this mode.
     expect(stagingUrlExport).toContain("--database-environment staging");
+    expect(stagingWritablePreflight).toContain("node ./scripts/postgres-writable-preflight.mjs");
+    expect(stagingWritablePreflight).toContain("if: env.SHOULD_DEPLOY != 'false'");
+    expect(stagingWritablePreflight).not.toContain("DIGITALOCEAN_ACCESS_TOKEN");
     expect(stagingUrlExport).toContain("--query-connection-mode pooled");
     expect(productionUrlExport).toContain("--database-environment production");
     // Production pools every context only in the proof and public profiles; landing provisions pools for its
@@ -4548,8 +4555,11 @@ describe("DigitalOcean platform configuration", () => {
     expect(productionUrlExport.match(/--query-connection-mode /gu)).toHaveLength(2);
 
     const stagingSecret = platformProductionWorkflow.indexOf("- name: Apply staging Kubernetes runtime secrets");
+    const stagingUrlIndex = platformProductionWorkflow.indexOf("- name: Export staging Kubernetes database URLs");
     const stagingTrustIndex = platformProductionWorkflow.indexOf("- name: Reconcile staging managed Postgres CA trust");
     const stagingHelm = platformProductionWorkflow.indexOf("- name: Deploy staging Kubernetes release");
+    expect(stagingSecret).toBeLessThan(stagingTrustIndex);
+    expect(stagingUrlIndex).toBeLessThan(stagingSecret);
     expect(stagingSecret).toBeLessThan(stagingTrustIndex);
     expect(stagingTrustIndex).toBeLessThan(stagingHelm);
 

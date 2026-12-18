@@ -2393,8 +2393,10 @@ jobs:
         if: env.SHOULD_DEPLOY != 'false'
         env:
           MANAGED_POSTGRES_CA_SHA256: ${{ steps.staging_managed_postgres_ca.outputs.managed-postgres-ca-sha256 }}
+          PGSSLROOTCERT: ${{ runner.temp }}/digitalocean-managed-postgres-ca.pem
         run: |
           set -euo pipefail
+          node ./scripts/postgres-writable-preflight.mjs
           # The selected release's chart decides: only a chart whose staging scaler reads the KEDA-mounted CA
           # needs it (and only that release's checkout has this CLI mode).
           scaler_contract='connectionFromEnv: "PLATFORM_WORK_SIGNAL_SCALER_DATABASE_URL"'
