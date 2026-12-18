@@ -1,0 +1,136 @@
+import { describe, expect, it } from "vitest";
+import { createTcgplayerTrackingWriteBackExecutor } from "../domain/tcgplayer-tracking-writeback-executor";
+import { browserPayloadDigest, type OperationUnit } from "../domain/operation-protocol";
+import type { TrackingWriteBackPayload } from "../../outbound-sync/domain/tracking-writeback-codec";
+
+const payload: TrackingWriteBackPayload = {
+  kind: "tracking-writeback",
+  version: 1,
+  connectionId: "connection_synthetic",
+  packageId: "package_synthetic",
+  recordId: "record_synthetic",
+  externalOrderReference: "order_synthetic",
+  providerKey: "tcgplayer",
+  carrier: "USPS",
+  trackingIdentifier: "9400111899223856928491",
+  labelReference: "label_synthetic",
+  attemptKey: "attempt_synthetic",
+  publicUrl: null,
+  shippedMessage: null,
+};
+
+async function unit(overrides: Partial<TrackingWriteBackPayload> = {}): Promise<OperationUnit> {
+  const next = { ...payload, ...overrides };
+  const digest = await browserPayloadDigest(next);
+  const now = Date.now();
+  return {
+    reservation: {
+      schemaVersion: 1,
+      connectionId: next.connectionId,
+      revision: 0,
+      reservationId: "reservation_synthetic",
+      executorKey: "tcgplayer-tracking-writeback",
+      reservedAt: new Date(now).toISOString(),
+      leaseExpiresAt: new Date(now + 600_000).toISOString(),
+      memberOperationIds: ["operation_synthetic"],
+      phase: "dispatched",
+    },
+    members: [
+      {
+        schemaVersion: 1,
+        connectionId: next.connectionId,
+        revision: 0,
+        operationId: "operation_synthetic",
+        attemptId: "attempt_synthetic",
+        claimGeneration: 1,
+        reservationId: "reservation_synthetic",
+        leaseExpiresAt: new Date(now + 600_000).toISOString(),
+        payloadDigest: digest,
+        operationKind: "tcgplayer-tracking-writeback",
+        payload: next,
+        state: "dispatched",
+        preparedAt: new Date(now).toISOString(),
+        dispatchedAt: new Date(now).toISOString(),
+      },
+    ],
+  };
+}
+
+const detail = (rows: readonly object[]) =>
+  new Response(JSON.stringify({ trackingNumbers: rows }), {
+    status: 200,
+    headers: { "Content-Type": "application/json" },
+  });
+const empty = () => detail([]);
+const matching = () => detail([{ carrier: "USPS", trackingNumber: payload.trackingIdentifier, status: "Verifying" }]);
+
+async function run(current: OperationUnit, responses: { before: Response; write?: Response; after?: Response }) {
+  let details = 0;
+  let writes = 0;
+  const executor = createTcgplayerTrackingWriteBackExecutor({
+    providerOrigin: "https://order-management-api.tcgplayer.com",
+    clock: { now: () => Date.now() },
+  });
+  const result = await executor.dispatchOnce(current, AbortSignal.timeout(5_000), undefined, undefined, undefined, {
+    detail: async () => {
+      details++;
+      return details === 1 ? responses.before : (responses.after ?? responses.before);
+    },
+    write: async () => {
+      writes++;
+      if (!responses.write) throw new Error("lost-response");
+      return responses.write;
+    },
+  });
+  return { result, details, writes, executor };
+}
+
+describe("tcgplayer tracking write-back executor", () => {
+  it("treats an existing matching carrier and identifier as applied without writing", async () => {
+    const value = await run(await unit(), { before: matching() });
+    expect(value.writes).toBe(0);
+    expect(value.result.outcomes[0]?.outcome).toEqual({ kind: "applied", message: "tracking-url-unavailable" });
+  });
+
+  it("writes once and requires a fresh matching detail read", async () => {
+    const value = await run(await unit({ carrier: "FedEx" }), {
+      before: empty(),
+      write: new Response(null, { status: 200 }),
+      after: detail([{ carrier: "FEDEX", trackingNumber: payload.trackingIdentifier }]),
+    });
+    expect(value.writes).toBe(1);
+    expect(value.details).toBe(2);
+    expect(value.result.outcomes[0]?.outcome.kind).toBe("applied");
+  });
+
+  it("proves a provider rejection only after a 400 and a fresh mismatch", async () => {
+    const value = await run(await unit(), {
+      before: empty(),
+      write: new Response(null, { status: 400 }),
+      after: empty(),
+    });
+    expect(value.result.outcomes[0]?.outcome).toEqual({ kind: "rejected", reason: "provider-rejected" });
+  });
+
+  it("does not retry when the write response is lost", async () => {
+    const value = await run(await unit(), { before: empty() });
+    expect(value.writes).toBe(1);
+    expect(value.result.outcomes[0]?.outcome).toEqual({ kind: "outcome-unknown", reason: "unprovable-response" });
+    expect(value.executor.reconcileAmbiguous).toBeUndefined();
+  });
+
+  it("keeps a session loss unknown and never sends the write", async () => {
+    const value = await run(await unit(), { before: new Response(null, { status: 401 }) });
+    expect(value.writes).toBe(0);
+    expect(value.result.outcomes[0]?.outcome).toEqual({ kind: "outcome-unknown", reason: "unprovable-response" });
+  });
+
+  it("refuses an unsupported carrier before any provider request", async () => {
+    const current = await unit({ carrier: "DHL" as TrackingWriteBackPayload["carrier"] });
+    const executor = createTcgplayerTrackingWriteBackExecutor({ clock: { now: () => Date.now() } });
+    const prepared = await executor.prepare(current);
+    expect(prepared.ready).toBe(false);
+    if (prepared.ready) throw new Error("unsupported carrier unexpectedly admitted");
+    expect(prepared.result?.outcomes[0]?.outcome).toEqual({ kind: "rejected", reason: "invalid-tracking" });
+  });
+});

@@ -1,0 +1,206 @@
+import {
+  trackingCarriers,
+  trackingWriteBackOperationKind,
+  type ClaimedTrackingWriteBackOutcome,
+  type TrackingCarrier,
+} from "../../outbound-sync/domain/tracking-writeback-codec";
+import {
+  browserPayloadDigest,
+  refuse,
+  type ConnectorExecutor,
+  type ExecutorResult,
+  type OperationUnit,
+} from "./operation-protocol";
+import type { TrackingWriteBackPayload } from "../../outbound-sync/domain/tracking-writeback-codec";
+
+export type TrackingWriteBackExecution = Readonly<{
+  detail(read: () => Request): Promise<Response>;
+  write(request: () => Request): Promise<Response>;
+}>;
+
+type Attempt = Extract<OperationUnit["members"][number], { operationKind: typeof trackingWriteBackOperationKind }>;
+type Ports = Readonly<{
+  clock: Readonly<{ now(): number }>;
+  providerOrigin?: string;
+}>;
+
+const providerOrigin = "https://order-management-api.tcgplayer.com";
+const dispatchDeadlineMs = 120_000;
+const leaseMarginMs = 30_000;
+
+function carrierValue(carrier: TrackingCarrier): "USPS" | "UPS" | "FEDEX" {
+  return carrier === "FedEx" ? "FEDEX" : carrier;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function detailMatches(value: unknown, payload: TrackingWriteBackPayload): boolean {
+  if (!isRecord(value)) return false;
+  const rows = value.trackingNumbers;
+  if (!Array.isArray(rows)) return false;
+  return rows.some((row) => {
+    if (!isRecord(row)) return false;
+    const candidate = row;
+    return (
+      typeof candidate.trackingNumber === "string" &&
+      candidate.trackingNumber === payload.trackingIdentifier &&
+      typeof candidate.carrier === "string" &&
+      candidate.carrier.toUpperCase() === carrierValue(payload.carrier)
+    );
+  });
+}
+
+function outcome(
+  attempt: Attempt,
+  payloadDigest: string,
+  value: ClaimedTrackingWriteBackOutcome["outcome"],
+): ExecutorResult {
+  return {
+    outcomes: [
+      {
+        operationKind: trackingWriteBackOperationKind,
+        operationId: attempt.operationId,
+        attemptId: attempt.attemptId,
+        claimGeneration: attempt.claimGeneration,
+        recordId: attempt.payload.recordId,
+        payloadDigest,
+        outcome: value,
+      },
+    ],
+  };
+}
+
+function requestUrl(origin: string, orderReference: string) {
+  return `${origin}/orders/${encodeURIComponent(orderReference)}?api-version=2.0`;
+}
+
+function trackingUrl(origin: string, orderReference: string) {
+  return `${origin}/orders/${encodeURIComponent(orderReference)}/tracking?api-version=2.0`;
+}
+
+export function createTcgplayerTrackingWriteBackExecutor(ports: Ports): ConnectorExecutor {
+  const origin = ports.providerOrigin ?? providerOrigin;
+  const member = (unit: OperationUnit): Attempt => {
+    const [attempt] = unit.members;
+    if (unit.members.length !== 1 || attempt?.operationKind !== trackingWriteBackOperationKind) refuse();
+    return attempt;
+  };
+  const readDetail = async (
+    execution: TrackingWriteBackExecution,
+    signal: AbortSignal,
+    payload: TrackingWriteBackPayload,
+  ) => {
+    const response = await execution.detail(
+      () =>
+        new Request(requestUrl(origin, payload.externalOrderReference), {
+          method: "GET",
+          credentials: "include",
+          redirect: "error",
+          cache: "no-store",
+          signal,
+        }),
+    );
+    if (response.status === 401 || response.status === 403) throw new Error("session-lost");
+    if (response.status !== 200) return { kind: "unavailable" as const };
+    let body: unknown;
+    try {
+      body = await response.json();
+    } catch {
+      return { kind: "unavailable" as const };
+    }
+    return { kind: "detail" as const, matches: detailMatches(body, payload) };
+  };
+
+  return {
+    key: trackingWriteBackOperationKind,
+    accepts: [[trackingWriteBackOperationKind, "tracking-writeback"]],
+    unit: "operation",
+    dispatchDeadlineMs,
+    async prepare(unit) {
+      const attempt = member(unit);
+      const payload = attempt.payload;
+      try {
+        if (!trackingCarriers.includes(payload.carrier))
+          return {
+            ready: false,
+            result: outcome(attempt, attempt.payloadDigest, { kind: "rejected", reason: "invalid-tracking" }),
+          };
+        if (
+          payload.connectionId !== attempt.connectionId ||
+          (await browserPayloadDigest(payload)) !== attempt.payloadDigest ||
+          Date.parse(attempt.leaseExpiresAt) <= ports.clock.now() + dispatchDeadlineMs + leaseMarginMs
+        )
+          throw new Error("tracking-writeback-not-ready");
+      } catch {
+        return {
+          ready: false,
+          result: outcome(attempt, attempt.payloadDigest, { kind: "outcome-unknown", reason: "lease-expired" }),
+        };
+      }
+      return { ready: true };
+    },
+    async dispatchOnce(unit, signal, _pull, _staged, _live, execution) {
+      const attempt = member(unit);
+      if (!execution) refuse();
+      const payload = attempt.payload;
+      const digest = attempt.payloadDigest;
+      let before: Awaited<ReturnType<typeof readDetail>>;
+      try {
+        before = await readDetail(execution, signal, payload);
+      } catch {
+        return outcome(attempt, digest, { kind: "outcome-unknown", reason: "unprovable-response" });
+      }
+      if (before.kind === "detail" && before.matches)
+        return outcome(attempt, digest, { kind: "applied", message: "tracking-url-unavailable" });
+      if (before.kind !== "detail")
+        return outcome(attempt, digest, { kind: "outcome-unknown", reason: "unprovable-response" });
+
+      let response: Response;
+      try {
+        response = await execution.write(
+          () =>
+            new Request(trackingUrl(origin, payload.externalOrderReference), {
+              method: "POST",
+              credentials: "include",
+              redirect: "error",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                carrier: carrierValue(payload.carrier),
+                trackingNumber: payload.trackingIdentifier,
+              }),
+              signal,
+            }),
+        );
+      } catch {
+        return outcome(attempt, digest, { kind: "outcome-unknown", reason: "unprovable-response" });
+      }
+      if (response.status >= 200 && response.status < 300) {
+        try {
+          const after = await readDetail(execution, signal, payload);
+          return after.kind === "detail" && after.matches
+            ? outcome(attempt, digest, { kind: "applied", message: "tracking-url-unavailable" })
+            : outcome(attempt, digest, { kind: "outcome-unknown", reason: "unprovable-response" });
+        } catch {
+          return outcome(attempt, digest, { kind: "outcome-unknown", reason: "unprovable-response" });
+        }
+      }
+      if (response.status === 401 || response.status === 403 || response.status >= 500)
+        return outcome(attempt, digest, { kind: "outcome-unknown", reason: "unprovable-response" });
+      if (response.status === 400) {
+        try {
+          const after = await readDetail(execution, signal, payload);
+          if (after.kind === "detail" && after.matches)
+            return outcome(attempt, digest, { kind: "applied", message: "tracking-url-unavailable" });
+          if (after.kind === "detail")
+            return outcome(attempt, digest, { kind: "rejected", reason: "provider-rejected" });
+        } catch {
+          // A duplicate may have been accepted before the response was observed; do not guess.
+        }
+        return outcome(attempt, digest, { kind: "outcome-unknown", reason: "unprovable-response" });
+      }
+      return outcome(attempt, digest, { kind: "rejected", reason: "provider-rejected" });
+    },
+  };
+}
