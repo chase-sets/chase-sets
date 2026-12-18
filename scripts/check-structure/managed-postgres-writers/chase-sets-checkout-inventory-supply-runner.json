@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/checkout/features/cart/integrations/inventory/inventory-supply-runner",
+  "holds": "The Checkout inventory supply runner holds Checkout's supply upserts, the seller option counter recompute and the replay-only reset, and reads the shared Fact.",
+  "manifest": "b91869407d3e352d94d445ea055b1aaa195dbd830c6bcde7066bc85b9268eaaf",
+  "consumers": {
+    "examples/inventory_supply_runner_parity.rs": "25ca17b40bd0af33ad2e4e0ee275d434ddb352361563eb1560147ad2e3fe4f8f",
+    "src/lib.rs": "af51c0dbaa3c80ace21b5391c4ab7d663c691d56d4c00da877741ab5ad563206",
+    "src/postgres.rs": "8f2b4bbee9eeff774afc5066b320fd6b69887a4b419f21966ac5063f023df7e1",
+    "src/tests.rs": "4585a41158c9479df9d92e4226ab49729219f63594d72acd311469b601eb30be"
+  }
+}

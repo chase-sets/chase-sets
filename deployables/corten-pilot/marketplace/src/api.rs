@@ -7608,6 +7608,8 @@ pub struct RepricingTrace {
     #[serde(default)]
     pub flags: Vec<String>,
     #[serde(default)]
+    pub market_source: Option<String>,
+    #[serde(default)]
     pub clamps: RepricingClamps,
     pub target_price_amount: Option<String>,
     pub current_price_amount: String,
