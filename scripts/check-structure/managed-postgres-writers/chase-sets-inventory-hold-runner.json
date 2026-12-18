@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/inventory/features/holds/read-model/hold-runner",
+  "holds": "The hold runner holds Inventory's hold upsert, transitions and linked reset and reads the shared Fact; its placement retries the item foreign key through the shared handler.",
+  "manifest": "3fb79bdeb8a35326aadd0221fbf800f95b5c6e5927c3d3512db5c4afdfddd700",
+  "consumers": {
+    "examples/hold_runner_parity.rs": "b290939483cfb03d08ee15d8223390659d40f8edf6ba36950c4f2a7b3371f27b",
+    "src/lib.rs": "6c82f56ed5c19f469416d88d0db60a21944abc688d5826ab7734956edef77005",
+    "src/postgres.rs": "77d90ea11654be0e17171cf6507a3db4ca3cff93dda49f7c1cb3026c2dc4e62a",
+    "src/tests.rs": "3d8e3956d6fd66f548635fc35f779549162fd19d1dbf7863c5e39e98e9beb620"
+  }
+}
