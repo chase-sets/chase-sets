@@ -599,6 +599,15 @@ export const VERIFY_STATIC_SURFACES = {
     evidence: ["scripts/check-design-system-color-utilities.mjs:157-192"],
     include: prefix("packages/design-system/src"),
   },
+  "check:corten-paint-drift": {
+    classification: MAY_NARROW,
+    rule: "Corten pilot CSS paint literals or the reviewed paint budget and guard",
+    evidence: ["scripts/check-corten-paint-drift.mjs:1-18", "packages/design-system/CORTEN_PAINT_BUDGET.json:1"],
+    include: [
+      ...prefix("deployables/corten-pilot"),
+      ...exact("packages/design-system/CORTEN_PAINT_BUDGET.json", "scripts/check-corten-paint-drift.mjs"),
+    ],
+  },
   "check:readme-manifest-sections": {
     classification: MAY_NARROW,
     rule: "root README, context manifests/READMEs, or deployable package manifests",

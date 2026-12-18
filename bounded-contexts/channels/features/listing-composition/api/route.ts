@@ -1,7 +1,11 @@
 import { Hono, type Context } from "hono";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { ChannelsApiEnv } from "../../../api";
-import { assertChannelMappingDecisionCommandPayload, assertChannelPublicationSettingsPayload } from "../domain/codecs";
+import {
+  assertChannelMappingDecisionCommandPayload,
+  assertChannelPublicationSettingsPayload,
+  assertChannelShippedMessageSettingsPayload,
+} from "../domain/codecs";
 import type { ChannelListingCompositionServices } from "./runtime";
 
 export function channelListingCompositionRoutes(services: ChannelListingCompositionServices) {
@@ -44,6 +48,36 @@ export function channelListingCompositionRoutes(services: ChannelListingComposit
         connectionId,
         ...input,
       },
+      c.get("context") as EventStoreContext,
+    );
+    if (result.kind === "refused" && result.code === "unknown-link") return missing(c);
+    return c.json(result, result.kind === "refused" && result.code === "stream-version-conflict" ? 409 : 200);
+  });
+
+  app.put("/:connectionId/shipped-message", async (c) => {
+    let input: { expectedStreamVersion: number; shippedMessage: { enabled: boolean; template: string } };
+    try {
+      const body = record(await c.req.json(), ["expectedStreamVersion", "shippedMessage"]);
+      const shippedMessage = record(body.shippedMessage, ["enabled", "template"]);
+      input = {
+        expectedStreamVersion: integer(body.expectedStreamVersion),
+        shippedMessage: { enabled: boolean(shippedMessage.enabled), template: string(shippedMessage.template).trim() },
+      };
+      assertChannelShippedMessageSettingsPayload(input.shippedMessage);
+    } catch {
+      return invalidInput(c);
+    }
+    const actor = c.get("actor");
+    const connectionId = c.req.param("connectionId");
+    const owned = await services.readChannelPublicationConnection({
+      accountId: actor.accountId,
+      connectionId,
+      limit: 1,
+    });
+    if (!owned) return missing(c);
+    if (owned.connection.providerKey !== "tcgplayer") return missing(c);
+    const result = await services.replaceChannelConnectionShippedMessageSettings(
+      { accountId: actor.accountId, connectionId, ...input },
       c.get("context") as EventStoreContext,
     );
     if (result.kind === "refused" && result.code === "unknown-link") return missing(c);
@@ -163,6 +197,10 @@ function strings(value: unknown): string[] {
 function integer(value: unknown): number {
   if (!Number.isSafeInteger(value) || Number(value) < 0) throw new Error("invalid_input");
   return Number(value);
+}
+function boolean(value: unknown): boolean {
+  if (typeof value !== "boolean") throw new Error("invalid_input");
+  return value;
 }
 function invalidInput(c: Context<ChannelsApiEnv>) {
   return c.json({ error: { code: "invalid_input", message: "invalid_input" } }, 400);

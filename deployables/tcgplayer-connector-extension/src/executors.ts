@@ -12,9 +12,21 @@ export const connectorExecutors = (
 ): readonly ConnectorExecutor[] => {
   // Tracking write-back is registered (and so advertised) only when the orders host is declared.
   const orders = connectorHostRegistry.find((host) => "endpoint" in host && host.endpoint === "orders");
+  const seller = connectorHostRegistry.find((host) => "endpoint" in host && host.endpoint === "seller");
+  const messages = connectorHostRegistry.find((host) => "endpoint" in host && host.endpoint === "messages");
   return [
     createTcgplayerLiveExportExecutor(ports),
-    ...(orders ? [createTcgplayerTrackingWriteBackExecutor({ ...ports, providerOrigin: orders.origin })] : []),
+    ...(orders
+      ? [
+          createTcgplayerTrackingWriteBackExecutor({
+            ...ports,
+            providerOrigin: orders.origin,
+            sellerOrigin: seller?.origin,
+            messageOrigin: messages?.origin,
+            messageAccess: ports.messageAccess,
+          }),
+        ]
+      : []),
     ...(orders ? [createTcgplayerShipWithoutTrackingExecutor({ ...ports, providerOrigin: orders.origin })] : []),
     createReadyToShipCanaryExecutor(),
   ];
