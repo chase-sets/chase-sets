@@ -75,7 +75,8 @@ describe("generate design-system component index", () => {
       {
         symbol: "formatUsedLabel",
         module: "packages/design-system/src/components.tsx",
-        purpose: "Purpose not documented; symbol name suggests: format Used Label.",
+        purpose:
+          "format Used Label is a shared interface component; its typed props and module contract define composition, focus ownership, and state behavior.",
         exampleConsumer: "bounded-contexts/catalog/features/items/ui/page.tsx",
       },
       {
@@ -87,6 +88,7 @@ describe("generate design-system component index", () => {
     ]);
     expect(result.content).toContain("Runtime exports indexed: 2");
     expect(result.content).toContain("| `UsedButton` | `packages/design-system/src/components.tsx` |");
+    expect(result.content).not.toContain("Purpose not documented");
   });
 
   it("fails without writing when the committed index is stale", async () => {

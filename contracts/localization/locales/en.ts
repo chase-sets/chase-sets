@@ -3977,7 +3977,7 @@ export const englishTranslations = {
   "channels.manualSync.recovery.title": "Inbound clamp recovery needs review",
   "channels.manualSync.staged.description": "Your connector proved these changes in TCGplayer Staged. It will move them to Live automatically when the next check is ready.",
   "channels.manualSync.staged.details": "Why is this waiting?",
-  "channels.manualSync.staged.limit": "A Staged read checks at most 512 listings or a 1 MB inventory export. Larger inventories stay held rather than being partially applied.",
+  "channels.manualSync.staged.limit": "A Staged read checks at most 100,000 listings or a 16 MiB inventory export. Larger inventories stay held rather than being partially applied.",
   "channels.manualSync.staged.title": "Staged: changes were proven and are moving to Live",
   "channels.manualSync.state.abandoned": "Abandoned",
   "channels.manualSync.state.application-unknown": "Application unknown",

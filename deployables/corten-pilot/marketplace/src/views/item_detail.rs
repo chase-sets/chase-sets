@@ -10,6 +10,7 @@ use platform::ui::motion::{Effect, Motion, gesture};
 use platform::{
     chart::{self, Chart, TimeSeries},
     numeric_value::MoneyDisplay,
+    surface::{Elevation, Surface},
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
         segmented::{SegmentedLinks, SegmentedWidth},
@@ -411,7 +412,10 @@ pub fn ItemDetail<'a>(
                 <li aria-current="page">{&item.title}</li>
             </ol>
         </nav>
-        <div class={(Detail, Motion { effect: Effect::Controls })}>
+        <div
+            class={(Detail, Surface { elevation: Elevation::Tinted }, Motion { effect: Effect::Controls })}
+            data-surface-role="item-detail"
+        >
             <header class={Summary}>
                 <div class={Identity}>
                     if let Some(blueprint) = &item.blueprint {
