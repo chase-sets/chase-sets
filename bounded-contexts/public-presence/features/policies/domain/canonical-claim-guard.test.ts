@@ -1150,7 +1150,7 @@ const reviewedCitationFenceDigests: Readonly<Record<string, string>> = {
   // leaves the localization surface, whose evidence range follows the check's shorter predicate. The C1-C7
   // normalization is unchanged.
   // Repinned for the Corten paint drift guard's verify:static surface entry. C1-C7 normalization is unchanged.
-  [citationFencePaths.staticSurfaces]: "d9d9d7e4e201e56a2700324458847659e54c658bd85c5ec911800ab47114cd17",
+  [citationFencePaths.staticSurfaces]: "397bd05f3a6e7cad286014e4db77046dc686e7db819153769230eb6d39ce1716",
 };
 
 const citationFenceOccurrences: Readonly<Record<string, readonly RegExp[]>> = {

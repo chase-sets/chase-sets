@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/inventory/features/inventory-items/read-model/item-ledger-runner",
+  "holds": "The item ledger runner holds Inventory's ledger insert and truncating reset, reads the hold projection's rows for lifecycle facts, and reads the shared Fact and each fact's stored audit through the shared handler.",
+  "manifest": "47e13245de28ebe892ba30e8feda8975d48b57bec198437ca1ca13fc6c95dbf0",
+  "consumers": {
+    "examples/item_ledger_runner_parity.rs": "fd090192972d16ba59c1006fd475f0160ce0c1119d1471783784a365f65b83b3",
+    "src/lib.rs": "228af5847dca155613741f5f98f9582d28ee422e10f07d6c74c00c9dbb8fa162",
+    "src/postgres.rs": "80f93f29cc02a28885c5526a003a2233b8e143f87c1b6476b2c2f5c285d845de",
+    "src/tests.rs": "7c85c7bc04959b705b0f67a89f1c091d827edaf3a02473c258bbe55630a3cef2"
+  }
+}

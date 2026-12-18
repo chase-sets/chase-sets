@@ -89,13 +89,21 @@ pub fn InventoryPage<'a>(
         if let Some(outcome) = &screen.outcome {
             <SaleOutcome t={t} outcome={outcome} verified={screen.verified} />
         }
-        <section class={Section} aria-labelledby="create-item-title">
+        <section
+            class={(Section, Surface { elevation: Elevation::Process })}
+            aria-labelledby="create-item-title"
+            data-surface-role="inventory-create"
+        >
             <h2 id="create-item-title" class={PartTitle}>{t.list_create_inventory_item()}</h2>
             <div class={(Panel, Surface { elevation: Elevation::Tinted })} data-elevation-role="furniture">
                 <CreateItemForm t={t} p={p} m={m} viewer={viewer} screen={screen} create={create} />
             </div>
         </section>
-        <section class={Section} aria-labelledby="inventory-items-title">
+        <section
+            class={(Section, Surface { elevation: Elevation::Tinted })}
+            aria-labelledby="inventory-items-title"
+            data-surface-role="inventory-list"
+        >
             <h2 id="inventory-items-title" class={PartTitle}>{t.list_current_inventory_items()}</h2>
             <Items t={t} p={p} screen={screen} />
         </section>

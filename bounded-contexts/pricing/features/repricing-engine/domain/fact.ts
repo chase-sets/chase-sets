@@ -79,6 +79,8 @@ export type RepricingPolicyListingTrace = Readonly<{
   clamps: RepricingClampTrace;
   shippingThresholdSnap?: RepricingListingEvaluation["shippingThresholdSnap"];
   flags: readonly string[];
+  /** Which market input priced this listing, when known. */
+  marketSource?: "seller-tcgplayer" | "chase-sets-baseline";
   frozenUntil?: string;
   /** The listing's quantity when it was evaluated; absent from evaluations recorded before it was traced. */
   quantity?: number;
