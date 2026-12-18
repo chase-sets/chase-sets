@@ -582,7 +582,6 @@ it.skipIf(!config)(
             { global_position: String(at), status: "transient" },
           ]);
           note("r-incumbent", String((await ts(native, control, "payment-summary-incumbent")).processed));
-          await status("pay_a", "captured", { capturedAt: "2026-12-13T00:00:00Z" });
           note("r-resume", await probe());
           await ts();
           await parity();
