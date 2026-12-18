@@ -1,0 +1,185 @@
+name: Discovery Offer Standing Decode Census
+
+# Read-only census for the Discovery offer-standing cutover. It classifies the
+# stored Marketplace availability events the offer-standing projection consumes
+# by the native decoder its Rust runner uses, and counts the Discovery offer
+# rows a standing change loads that the native row renderer would refuse. Each
+# context is read in one repeatable-read, read-only transaction through its own
+# context URL; it never writes and never calls a provider. The artifact carries
+# counts and column names only; payload values and stream, event, account and
+# offer ids never leave the run.
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Deployed environment whose Marketplace event store and Discovery offers are read.
+        required: true
+        default: staging
+        type: choice
+        options:
+          - staging
+          - production
+      confirm:
+        description: Type "read Marketplace events for the offer-standing census" to confirm read-only inspection.
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: discovery-offer-standing-decode-census-${{ inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  refuse-unconfirmed:
+    name: Refuse An Unconfirmed Census
+    runs-on: ubuntu-latest
+    if: inputs.confirm != 'read Marketplace events for the offer-standing census'
+    steps:
+      - name: Refuse an unconfirmed census
+        run: |
+          echo "Confirmation text did not match exactly; expected \"read Marketplace events for the offer-standing census\"." >&2
+          exit 1
+
+  census:
+    name: Census Marketplace Events And Offers For The Native Offer Standing Runner
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # A mistyped dispatch never reaches the environment or its secrets.
+    needs: refuse-unconfirmed
+    if: always() && needs.refuse-unconfirmed.result == 'skipped' && inputs.confirm == 'read Marketplace events for the offer-standing census'
+    environment: ${{ inputs.environment }}
+    permissions:
+      contents: read
+    env:
+      TARGET_ENVIRONMENT: ${{ inputs.environment }}
+      CENSUS_DIR: artifacts/discovery-offer-standing-census
+      TF_IN_AUTOMATION: "true"
+      TF_INPUT: "false"
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-pnpm-workspace
+        with:
+          install: true
+
+      # Built and tested before any database authority exists in the job.
+      - name: Build and test the census decoder
+        run: |
+          set -euo pipefail
+          crate=bounded-contexts/discovery/support/market-support/offer-standing-runner
+          example=offer_standing_decode_census
+          target="$RUNNER_TEMP/offer-standing-decode-census"
+          cargo test --locked --manifest-path "$crate/Cargo.toml" --target-dir "$target" --example "$example"
+          cargo build --locked --release --manifest-path "$crate/Cargo.toml" --target-dir "$target" --example "$example"
+          decoder="$target/release/examples/$example"
+          [[ -x "$decoder" ]] || {
+            echo "The census decoder was not built." >&2
+            exit 1
+          }
+          echo "CENSUS_DECODER=$decoder" >> "$GITHUB_ENV"
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_wrapper: false
+        env:
+          NODE_OPTIONS: --no-deprecation
+
+      - name: Export marketplace and discovery database URLs and TLS trust
+        uses: ./.github/actions/export-managed-postgres-authority
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
+          DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+        with:
+          environment: ${{ env.TARGET_ENVIRONMENT }}
+          contexts: marketplace,discovery
+          connection-mode: direct
+
+      - name: Require marketplace and discovery database authority
+        run: |
+          set -euo pipefail
+          if [ -z "${DATABASE_URL_MARKETPLACE:-}" ]; then
+            echo "marketplace-database-url-missing: the Marketplace context URL was not exported." >&2
+            exit 1
+          fi
+          if [ -z "${DATABASE_URL_DISCOVERY:-}" ]; then
+            echo "discovery-database-url-missing: the Discovery context URL was not exported." >&2
+            exit 1
+          fi
+          if [ -z "${PGSSLROOTCERT:-}" ] || [ ! -s "$PGSSLROOTCERT" ]; then
+            echo "managed-postgres-ca-missing: the managed Postgres CA was not exported." >&2
+            exit 1
+          fi
+
+      - name: Run the census
+        id: census
+        run: |
+          set -euo pipefail
+          mkdir -p "$CENSUS_DIR"
+          set +e
+          pnpm run ops discovery:offer-standing-decode-census -- \
+            --environment "$TARGET_ENVIRONMENT" \
+            --decoder "$CENSUS_DECODER" \
+            --out "$CENSUS_DIR/discovery-offer-standing-decode-census.json"
+          status=$?
+          set -e
+          if [ "$status" -eq 0 ]; then
+            echo "result=clean" >> "$GITHUB_OUTPUT"
+          elif [ "$status" -eq 2 ]; then
+            echo "result=refusals" >> "$GITHUB_OUTPUT"
+          else
+            echo "result=failure" >> "$GITHUB_OUTPUT"
+            exit "$status"
+          fi
+
+      - name: Remove managed Postgres CA
+        if: ${{ always() }}
+        run: |
+          set -euo pipefail
+          if [ -n "${PGSSLROOTCERT:-}" ]; then
+            rm -f -- "$PGSSLROOTCERT"
+          fi
+
+      - name: Summarize the census
+        if: ${{ always() && steps.census.outcome != 'skipped' }}
+        run: |
+          set -euo pipefail
+          record="$CENSUS_DIR/discovery-offer-standing-decode-census.json"
+          if [ ! -f "$record" ]; then
+            echo "No Discovery offer-standing decode census was written." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          node - "$record" >> "$GITHUB_STEP_SUMMARY" <<'NODE'
+          const fs = require("node:fs");
+          const record = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+          console.log("## Discovery Offer Standing Decode Census");
+          console.log("");
+          console.log(`- Environment: ${record.environment}`);
+          console.log(`- Result: ${record.result}`);
+          const s = record.summary;
+          console.log(`- Events: ${s.events} (accepted ${s.accepted}, native stalls ${s.stalls})`);
+          console.log(`- Native whole-pass stalls: unreadable payloads ${s.nativeStalls}; stream versions out of range ${s.versionOutOfRange}`);
+          console.log(`- Refused by both page reads: non-object payloads ${s.incumbentStalls}, non-object metadata ${s.metadataNotObject}`);
+          console.log(`- Submitted offer rows a standing change can load: ${s.offerRows} (native stalls ${s.offerRowStalls}; columns the runner cannot read ${s.offerColumnDrift})`);
+          const offers = record.offers;
+          if (offers) {
+            console.log(`- Offer rows with a timestamp outside the years 100 to 9999: ${offers.timestampOutOfRange}; without a catalog item: ${offers.missingCatalogItem}`);
+            if (offers.unsupportedColumns.length > 0) console.log(`- Columns the native renderer cannot decode: ${offers.unsupportedColumns.join(", ")}`);
+            if (offers.shapeColumns.length > 0) console.log(`- Columns the native patch builder cannot read: ${offers.shapeColumns.join(", ")}`);
+          }
+          for (const entry of record.classes.filter((c) => c.outcome !== "accepted")) {
+            console.log(`- ${entry.eventType} ${entry.outcome}: ${entry.events} events in ${entry.streams} streams`);
+          }
+          NODE
+
+      - name: Upload the census
+        if: ${{ always() && steps.census.outcome != 'skipped' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: discovery-offer-standing-decode-census-${{ inputs.environment }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/discovery-offer-standing-census/discovery-offer-standing-decode-census.json
+          if-no-files-found: error
+          retention-days: 90

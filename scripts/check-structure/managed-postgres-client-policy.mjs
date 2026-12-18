@@ -420,6 +420,8 @@ const standingWriter = {
   },
   consumers: {
     "examples/offer_standing_runner_parity.rs": "b390f305b47bc514026f82fe87573b8dde39990ccbfcb9dc2cd68edf1d084b5a",
+    // The read-only decode census runs the decoder against a stub and opens no session.
+    "examples/offer_standing_decode_census.rs": "915eb77aa0ccf77e68070f2909b6ed353d8a913c85f27db1cfcad06aecec1594",
     "src/lib.rs": "dba85589465118842ed8081736aabbf7fe963410468d4ed001ffb27cb5eded0c",
     "src/postgres.rs": "e965932346dba64d293d6ca7484b62355f6325ca3db824af23219cb82609adab",
     "src/tests.rs": "a83eef5f375b1128169cc11963a73096b5b3fbe9e94f9e468283127cc8286323",
@@ -432,6 +434,8 @@ const alertPageWriter = {
   statements: {},
   consumers: {
     "examples/alert_page_runner_parity.rs": "511fdd2b843b5dee089962b4232d7877d4d1cfdc9bf24fc88f888965372c79c9",
+    // The read-only decode census plans facts and opens no session.
+    "examples/alert_page_decode_census.rs": "fc1efd182edfcdd0066b1be58d24892588db072d68e4f3f112a280609c7126c1",
     "src/lib.rs": "866ebec169280c4ff7bd0ba68bbc6922493028c8dfab814d564ba53495665a70",
     "src/plan.rs": "014645f057e667980e934f559b0faa0323f4487aeea1b45932f4dd122af747c0",
     "src/postgres.rs": "8cd21c8c2bc0f7d07e02f0e7cd812d4da3cce03fc99e73ff9715789498222511",

@@ -73,6 +73,11 @@ export const SUBCOMMANDS = {
     description:
       "Read-only census of stored Marketplace listing, offer and availability events the native product-alert notification runner would stall on.",
   },
+  "discovery:alert-page-decode-census": {
+    script: "discovery-alert-page-decode-census.mjs",
+    description:
+      "Read-only census of stored Discovery product-alert events the native alert-page runner would stall or quarantine.",
+  },
   "discovery:category-decode-census": {
     script: "discovery-category-decode-census.mjs",
     description:
@@ -87,6 +92,11 @@ export const SUBCOMMANDS = {
     script: "discovery-item-detail-decode-census.mjs",
     description:
       "Read-only census of stored Catalog events and Discovery item-detail mirror rows the native item-detail runner would refuse.",
+  },
+  "discovery:offer-standing-decode-census": {
+    script: "discovery-offer-standing-decode-census.mjs",
+    description:
+      "Read-only census of stored Marketplace availability events and Discovery offer rows the native offer-standing runner would stall on.",
   },
   "discovery:picker-decode-census": {
     script: "discovery-picker-decode-census.mjs",

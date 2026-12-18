@@ -120,6 +120,16 @@ const discoveryCategoryDecodeCensusDelta = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES
     purpose: "managed-postgres-boundary",
   }),
 );
+// The read-only Discovery alert-page decode census exports only the Discovery database URL, behind its confirmation job.
+const discoveryAlertPageDecodeCensusDelta = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"].map(
+  (secretName) => ({
+    file: ".github/workflows/discovery-alert-page-decode-census.yml",
+    jobId: "census",
+    stepAnchor: "uses:./.github/actions/export-managed-postgres-authority",
+    secretName,
+    purpose: "managed-postgres-boundary",
+  }),
+);
 // The read-only Discovery feed-row decode census exports only the Catalog and Discovery database URLs, behind its confirmation job.
 const discoveryFeedRowDecodeCensusDelta = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"].map(
   (secretName) => ({
@@ -159,6 +169,18 @@ const inventoryChannelAllocationDecodeCensusDelta = [
   "SPACES_SECRET_KEY",
 ].map((secretName) => ({
   file: ".github/workflows/inventory-channel-allocation-decode-census.yml",
+  jobId: "census",
+  stepAnchor: "uses:./.github/actions/export-managed-postgres-authority",
+  secretName,
+  purpose: "managed-postgres-boundary",
+}));
+// The read-only Discovery offer-standing decode census exports only the Marketplace and Discovery database URLs, behind its confirmation job.
+const discoveryOfferStandingDecodeCensusDelta = [
+  "DIGITALOCEAN_ACCESS_TOKEN",
+  "SPACES_ACCESS_ID",
+  "SPACES_SECRET_KEY",
+].map((secretName) => ({
+  file: ".github/workflows/discovery-offer-standing-decode-census.yml",
   jobId: "census",
   stepAnchor: "uses:./.github/actions/export-managed-postgres-authority",
   secretName,
@@ -1500,6 +1522,8 @@ describe("managed Postgres authority source generator", () => {
         .concat(discoveryItemDetailDecodeCensusDelta)
         .concat(inventoryChannelAllocationDecodeCensusDelta)
         .concat(discoveryFeedRowDecodeCensusDelta)
+        .concat(discoveryAlertPageDecodeCensusDelta)
+        .concat(discoveryOfferStandingDecodeCensusDelta)
         .concat(discoveryAlertNotificationDecodeCensusDelta)
         .map(applyPreviewNativeHostStepInsertions),
     };
