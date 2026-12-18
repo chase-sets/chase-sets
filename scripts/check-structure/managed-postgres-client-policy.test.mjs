@@ -1974,6 +1974,61 @@ describe("managed Postgres Rust client recognition", () => {
       expectUnrecognizedRust(bad, holdCollisionWriterDir + "/" + path);
   });
 
+  const checkoutSupplyWriterDir =
+    "bounded-contexts/checkout/features/cart/integrations/inventory/inventory-supply-runner";
+  function checkoutSupplyWriterFiles() {
+    const files = writerFiles();
+    for (const target of [
+      "Cargo.toml",
+      "examples/inventory_supply_runner_parity.rs",
+      "src/lib.rs",
+      "src/postgres.rs",
+      "src/tests.rs",
+    ]) {
+      const path = posix.join(checkoutSupplyWriterDir, target);
+      files[path] = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
+    }
+    return files;
+  }
+  it("binds the complete Checkout inventory supply writer but not a sibling consumer of its session", () => {
+    const files = checkoutSupplyWriterFiles();
+    const report = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(report)).toEqual([]);
+    expect(member(report, checkoutSupplyWriterDir + "/Cargo.toml")?.class).toBe("rust-bound-writer-manifest");
+    for (const path of ["src/postgres.rs", "examples/inventory_supply_runner_parity.rs"])
+      expect(member(report, checkoutSupplyWriterDir + "/" + path)?.class).toBe("rust-validated-seam-writer");
+    const sibling = checkoutSupplyWriterDir + "/examples/unbound.rs";
+    const bad = scanNativeFixture({
+      ...files,
+      [sibling]: "use chase_sets_checkout_inventory_supply_runner::postgres::run_once;",
+    });
+    expectUnrecognizedRust(bad, sibling);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+  });
+  it.each([
+    [
+      "src/lib.rs",
+      "checkout_supply_items.last_stream_version < EXCLUDED.last_stream_version",
+      "checkout_supply_items.last_stream_version <= EXCLUDED.last_stream_version",
+    ],
+    ["src/lib.rs", "AND o.inventory_item_id = supply.item_id", "AND o.listing_id IS NOT NULL"],
+    ["src/lib.rs", "return Err(Refusal::ObjectBind(name))", "Some(String::new())"],
+    ["src/postgres.rs", "if returned.is_empty()", "if returned.is_empty() && false"],
+    ["src/postgres.rs", "Some(Reset::ReplayOnly)", "Some(Reset::TruncateOwnedTables)"],
+  ])(
+    "refuses the unchanged Checkout inventory supply writer manifest after changing %s: %s",
+    (target, before, after) => {
+      const files = checkoutSupplyWriterFiles();
+      const path = posix.join(checkoutSupplyWriterDir, target);
+      expect(files[path]).toContain(before);
+      files[path] = files[path].replace(before, after);
+      const bad = scanNativeFixture(files);
+      expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+      for (const path of ["Cargo.toml", "src/postgres.rs", "examples/inventory_supply_runner_parity.rs"])
+        expectUnrecognizedRust(bad, checkoutSupplyWriterDir + "/" + path);
+    },
+  );
+
   const itemPageDir = "bounded-contexts/discovery/features/item-detail/read-model/item-page-backend";
   const itemPageManifest = `${itemPageDir}/Cargo.toml`;
   const itemPageSource = `${itemPageDir}/src/postgres.rs`;
