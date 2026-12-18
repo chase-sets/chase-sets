@@ -8,12 +8,14 @@ export function buildChannelListingStateProjectionHandlers(db: PgQueryable): Pro
       const settings = record(data.settings);
       await db.query(
         `INSERT INTO channels_connection_publication_settings
-           (connection_id,title_prefix,title_suffix,description_footer,category_allowlist,excluded_listing_ids,publish_quantity_cap,low_stock_withhold_units,updated_at,last_stream_version)
-         VALUES ($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7,$8,$9,$10)
+           (connection_id,title_prefix,title_suffix,description_footer,category_allowlist,excluded_listing_ids,publish_quantity_cap,low_stock_withhold_units,shipped_message_enabled,shipped_message_template,updated_at,last_stream_version)
+         VALUES ($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7,$8,$9,$10,$11,$12)
          ON CONFLICT (connection_id) DO UPDATE SET title_prefix=EXCLUDED.title_prefix,title_suffix=EXCLUDED.title_suffix,
            description_footer=EXCLUDED.description_footer,category_allowlist=EXCLUDED.category_allowlist,
            excluded_listing_ids=EXCLUDED.excluded_listing_ids,publish_quantity_cap=EXCLUDED.publish_quantity_cap,
            low_stock_withhold_units=EXCLUDED.low_stock_withhold_units,updated_at=EXCLUDED.updated_at,
+           shipped_message_enabled=COALESCE(EXCLUDED.shipped_message_enabled,channels_connection_publication_settings.shipped_message_enabled),
+           shipped_message_template=COALESCE(EXCLUDED.shipped_message_template,channels_connection_publication_settings.shipped_message_template),
            last_stream_version=EXCLUDED.last_stream_version
          WHERE channels_connection_publication_settings.last_stream_version < EXCLUDED.last_stream_version`,
         [
@@ -25,9 +27,25 @@ export function buildChannelListingStateProjectionHandlers(db: PgQueryable): Pro
           JSON.stringify(settings.excludedListingIds),
           settings.publishQuantityCap ?? null,
           settings.lowStockWithholdUnits ?? null,
+          settings.shippedMessageEnabled ?? null,
+          settings.shippedMessageTemplate ?? null,
           event.timing.recordedAt,
           event.streamVersion,
         ],
+      );
+    },
+    "channels.channel-publication-configuration.shipped-message-replaced": async (event) => {
+      const data = record(event.data);
+      const settings = record(data.shippedMessage);
+      await db.query(
+        `INSERT INTO channels_connection_publication_settings
+           (connection_id,title_prefix,title_suffix,description_footer,category_allowlist,excluded_listing_ids,shipped_message_enabled,shipped_message_template,updated_at,last_stream_version)
+         VALUES ($1,'','', '', '[]'::jsonb, '[]'::jsonb, $2, $3, $4, $5)
+         ON CONFLICT (connection_id) DO UPDATE SET shipped_message_enabled=EXCLUDED.shipped_message_enabled,
+           shipped_message_template=EXCLUDED.shipped_message_template,updated_at=EXCLUDED.updated_at,
+           last_stream_version=EXCLUDED.last_stream_version
+         WHERE channels_connection_publication_settings.last_stream_version < EXCLUDED.last_stream_version`,
+        [data.connectionId, settings.enabled, settings.template, event.timing.recordedAt, event.streamVersion],
       );
     },
     "channels.channel-publication-configuration.mapping-candidate-recorded": async (event) => {

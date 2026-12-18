@@ -29,6 +29,12 @@ export const channelPublicationConfigurationEventCodec: DomainEventCodec<Channel
           },
         });
       }
+      case "channels.channel-publication-configuration.shipped-message-replaced": {
+        closed(data, ["connectionId", "shippedMessage"]);
+        text(data.connectionId, 128);
+        assertChannelShippedMessageSettingsPayload(data.shippedMessage);
+        return event(stored, data);
+      }
       case "channels.channel-publication-configuration.mapping-candidate-recorded": {
         closed(data, ["connectionId", "provenance", "candidates"]);
         text(data.connectionId, 128);
@@ -251,7 +257,7 @@ export function assertChannelPublicationSettingsPayload(value: unknown): void {
   closedOptional(
     data,
     ["titlePrefix", "titleSuffix", "descriptionFooter", "categoryAllowlist", "excludedListingIds"],
-    ["publishQuantityCap", "lowStockWithholdUnits"],
+    ["publishQuantityCap", "lowStockWithholdUnits", "shippedMessageEnabled", "shippedMessageTemplate"],
   );
   text(data.titlePrefix, 1_000, true);
   text(data.titleSuffix, 1_000, true);
@@ -266,6 +272,32 @@ export function assertChannelPublicationSettingsPayload(value: unknown): void {
     integer(data.lowStockWithholdUnits);
     if (Number(data.lowStockWithholdUnits) < 1 || Number(data.lowStockWithholdUnits) > 1_000) invalid();
   }
+  if (Object.hasOwn(data, "shippedMessageEnabled") && typeof data.shippedMessageEnabled !== "boolean") invalid();
+  if (Object.hasOwn(data, "shippedMessageTemplate")) {
+    if (typeof data.shippedMessageTemplate !== "string" || data.shippedMessageTemplate.length > 512) invalid();
+    if (data.shippedMessageTemplate.includes("<") || data.shippedMessageTemplate.includes(">")) invalid();
+    const placeholders = data.shippedMessageTemplate.match(/\{[^}]+\}/g) ?? [];
+    if (
+      placeholders.some((placeholder) => placeholder !== "{trackingLink}") ||
+      placeholders.filter((p) => p === "{trackingLink}").length > 1
+    )
+      invalid();
+    if (data.shippedMessageTemplate.length > 0 && !data.shippedMessageTemplate.includes("{trackingLink}")) invalid();
+  }
+}
+
+export function assertChannelShippedMessageSettingsPayload(value: unknown): void {
+  const data = record(value);
+  closed(data, ["enabled", "template"]);
+  if (typeof data.enabled !== "boolean" || typeof data.template !== "string" || data.template.length > 512) invalid();
+  if (data.template.includes("<") || data.template.includes(">")) invalid();
+  const placeholders = data.template.match(/\{[^}]+\}/g) ?? [];
+  if (
+    placeholders.some((placeholder) => placeholder !== "{trackingLink}") ||
+    placeholders.filter((p) => p === "{trackingLink}").length > 1
+  )
+    invalid();
+  if (data.enabled && !data.template.includes("{trackingLink}")) invalid();
 }
 
 export function assertChannelMappingCandidatesPayload(value: unknown): void {

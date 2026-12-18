@@ -10563,6 +10563,8 @@ pub struct PublicationSettings {
     pub excluded_listing_ids: Vec<String>,
     pub publish_quantity_cap: Option<i64>,
     pub low_stock_withhold_units: Option<i64>,
+    pub shipped_message_enabled: bool,
+    pub shipped_message_template: String,
 }
 
 /// A page of mappings to review (`ChannelMappingReviewPage`).

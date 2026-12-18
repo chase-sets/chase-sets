@@ -966,6 +966,8 @@ fn PublicationSettingsForm<'a>(t: ChannelsMsg, screen: &'a PublicationScreen, de
         description_footer: read.description_footer.clone(),
         publish_quantity_cap: number(read.publish_quantity_cap),
         low_stock_withhold_units: number(read.low_stock_withhold_units),
+        shipped_message_enabled: read.shipped_message_enabled.then(|| "on".to_owned()),
+        shipped_message_template: read.shipped_message_template.clone(),
         category_allowlist: read.category_allowlist.join("\n"),
         excluded_listing_ids: read.excluded_listing_ids.join("\n"),
         ..PublicationForm::default()
@@ -984,6 +986,15 @@ fn PublicationSettingsForm<'a>(t: ChannelsMsg, screen: &'a PublicationScreen, de
                 <fieldset class={Choices} disabled={screen.disabled()}>
                     <input type="hidden" name={f.intent} value="replace-settings">
                     <input type="hidden" name={f.expected_stream_version} value={detail.configuration_stream_version.to_string()}>
+                    <label class={Field}>
+                        <span class={Strong}>{t.publication_shipped_message_title()}</span>
+                        <label class={Row}>
+                            <input type="checkbox" name={f.shipped_message_enabled} value="on" checked={shown.shipped_message_enabled.is_some()}>
+                            {t.publication_shipped_message_toggle()}
+                        </label>
+                        <textarea class={(Control, Area)} name={f.shipped_message_template} rows="3" maxlength="512">{&shown.shipped_message_template}</textarea>
+                        <small>{t.publication_shipped_message_preview()}</small>
+                    </label>
                     <label class={Field}>
                         <span class={Strong}>{t.publication_settings_title_prefix()}</span>
                         <input class={Control} type="text" name={f.title_prefix} value={&shown.title_prefix} maxlength="1000">

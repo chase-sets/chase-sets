@@ -5,6 +5,7 @@ import type {
   ChannelMappingDimension,
   ChannelMappingReviewStatus,
   ChannelPublicationSettings,
+  ChannelShippedMessageSettings,
 } from "./contracts";
 import { canonicalJson } from "./canonical";
 
@@ -29,18 +30,24 @@ export type ChannelConfigurationMapping = Readonly<{
 export type ChannelPublicationConfigurationState = Readonly<{
   connectionId: string | null;
   settings: ChannelPublicationSettings | null;
+  shippedMessage: ChannelShippedMessageSettings | null;
   mappings: Readonly<Record<string, ChannelConfigurationMapping>>;
 }>;
 
 export const initialChannelPublicationConfigurationState: ChannelPublicationConfigurationState = {
   connectionId: null,
   settings: null,
+  shippedMessage: null,
   mappings: {},
 };
 
 export type ChannelPublicationSettingsReplacedEvent = DomainEvent<
   "channels.channel-publication-configuration.settings-replaced",
   Readonly<{ connectionId: string; settings: ChannelPublicationSettings }>
+>;
+export type ChannelShippedMessageSettingsReplacedEvent = DomainEvent<
+  "channels.channel-publication-configuration.shipped-message-replaced",
+  Readonly<{ connectionId: string; shippedMessage: ChannelShippedMessageSettings }>
 >;
 export type ChannelMappingCandidateRecordedEvent = DomainEvent<
   "channels.channel-publication-configuration.mapping-candidate-recorded",
@@ -64,6 +71,7 @@ export type ChannelMappingReviewDecidedEvent = DomainEvent<
 >;
 export type ChannelPublicationConfigurationEvent =
   | ChannelPublicationSettingsReplacedEvent
+  | ChannelShippedMessageSettingsReplacedEvent
   | ChannelMappingCandidateRecordedEvent
   | ChannelMappingReviewDecidedEvent;
 
@@ -81,6 +89,22 @@ export function decideReplaceChannelPublicationSettings(
   return {
     kind: "append",
     event: { type: "channels.channel-publication-configuration.settings-replaced", data: { connectionId, settings } },
+  };
+}
+
+export function decideReplaceChannelShippedMessageSettings(
+  state: ChannelPublicationConfigurationState,
+  connectionId: string,
+  shippedMessage: ChannelShippedMessageSettings,
+): ConfigurationDecision {
+  if (state.shippedMessage && canonicalJson(state.shippedMessage) === canonicalJson(shippedMessage))
+    return { kind: "unchanged" };
+  return {
+    kind: "append",
+    event: {
+      type: "channels.channel-publication-configuration.shipped-message-replaced",
+      data: { connectionId, shippedMessage },
+    },
   };
 }
 
@@ -190,6 +214,8 @@ export const evolveChannelPublicationConfiguration: AggregateEvolver<
   switch (event.type) {
     case "channels.channel-publication-configuration.settings-replaced":
       return { ...state, connectionId: event.data.connectionId, settings: event.data.settings };
+    case "channels.channel-publication-configuration.shipped-message-replaced":
+      return { ...state, connectionId: event.data.connectionId, shippedMessage: event.data.shippedMessage };
     case "channels.channel-publication-configuration.mapping-candidate-recorded": {
       const mappings = { ...state.mappings };
       for (const candidate of event.data.candidates) {

@@ -6,6 +6,7 @@ import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { defineProjectorHandlers } from "@chase-sets/event-core/projector";
 import type { FulfillmentEventPayloads } from "@chase-sets/event-core/public-event-payloads";
 import { enqueueTrackingWriteBack } from "../api/tracking-writeback";
+import { defaultShippedMessageTemplate, renderShippedMessage } from "../domain/shipped-message";
 
 /** Enqueues one connection-subject operation for each tracked order in a dispatched package. */
 export function buildTrackingWriteBackProjectionHandlers(db: PgQueryable) {
@@ -63,7 +64,12 @@ export function buildTrackingWriteBackProjectionHandlers(db: PgQueryable) {
           labelReference: data.labelReference,
           attemptKey: member.attemptKey,
           publicUrl: data.publicTrackingUrl ?? null,
-          shippedMessage: null,
+          shippedMessage: await shippedMessage(
+            db,
+            member.connectionId,
+            member.externalOrderReference,
+            data.publicTrackingUrl ?? null,
+          ),
         };
         await enqueueTrackingWriteBack(db, {
           tenantId,
@@ -130,4 +136,31 @@ export function buildTrackingWriteBackProjectionHandlers(db: PgQueryable) {
       });
     },
   });
+}
+
+async function shippedMessage(
+  db: PgQueryable,
+  connectionId: string,
+  externalOrderReference: string,
+  publicUrl: string | null,
+): Promise<string | null> {
+  const sent = await db.query(
+    `SELECT 1 FROM channel_tracking_writeback_operations
+      WHERE connection_id=$1 AND external_order_reference=$2
+        AND status='succeeded' AND payload->>'shippedMessage' IS NOT NULL LIMIT 1`,
+    [connectionId, externalOrderReference],
+  );
+  if (sent.rows[0]) return null;
+  const result = await db.query<{ shipped_message_enabled: boolean | null; shipped_message_template: string | null }>(
+    `SELECT shipped_message_enabled,shipped_message_template FROM channels_connection_publication_settings WHERE connection_id=$1`,
+    [connectionId],
+  );
+  const row = result.rows[0];
+  return renderShippedMessage(
+    {
+      enabled: row?.shipped_message_enabled ?? true,
+      template: row?.shipped_message_template ?? defaultShippedMessageTemplate,
+    },
+    publicUrl,
+  ).message;
 }
