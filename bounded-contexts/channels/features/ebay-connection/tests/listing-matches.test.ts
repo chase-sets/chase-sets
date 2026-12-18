@@ -379,6 +379,7 @@ describe("Sandbox inventory and offer observations", () => {
     expect(result.map((o) => o.offerId)).toEqual(["0", "1", "2", "3", "4"]);
     expect(checkpoints.at(-1)?.checked).toBe(5);
     duplicate = true;
+    // A changed offer identity is malformed provider data, not a duplicate.
     await expect(discoverEbayOffers(read, "fake", AbortSignal.timeout(2000), retry)).rejects.toThrow("incomplete");
     duplicate = false;
     inventoryItems.reverse();
@@ -388,6 +389,94 @@ describe("Sandbox inventory and offer observations", () => {
     expect(read).toHaveBeenCalledTimes(6);
     expect(checkpoints.map((c) => c.checked)).toEqual([0, 4, 5]);
     expect(checkpoints[0]!.offers).toEqual([]);
+  });
+
+  it("accepts a 2,500-SKU resumable census while keeping the per-pass page bound", async () => {
+    const inventoryItems = Array.from({ length: 2500 }, (_, i) => ({ ...inventory, sku: `sku-${i}` }));
+    const read = vi.fn(async (url: string) => {
+      if (url.includes("inventory_item")) {
+        const offset = Number(new URL(url).searchParams.get("offset"));
+        return {
+          total: inventoryItems.length,
+          next: offset + 100 < inventoryItems.length ? "more" : undefined,
+          inventoryItems: inventoryItems.slice(offset, offset + 100),
+        };
+      }
+      return { total: 0, offers: [] };
+    });
+    const result = await discoverEbayOffers(read, "fake", AbortSignal.timeout(15_000));
+    expect(result).toEqual([]);
+    expect(read.mock.calls.filter(([url]) => url.includes("inventory_item")).length).toBe(25);
+    expect(read.mock.calls.every(([url]) => !url.includes("inventory_item") || url.includes("limit=100"))).toBe(true);
+  });
+
+  it("collapses an offer repeated on a later provider page", async () => {
+    const firstPage = Array.from({ length: 100 }, (_, i) => ({
+      ...published,
+      offerId: `offer-${i}`,
+      listing: { listingId: `listing-${i}`, listingStatus: "ACTIVE" },
+    }));
+    const read = vi.fn(async (url: string) => {
+      if (url.includes("inventory_item")) return { total: 1, inventoryItems: [inventory] };
+      const offset = Number(new URL(url).searchParams.get("offset"));
+      return offset === 0 ? { total: 101, next: "more", offers: firstPage } : { total: 101, offers: [firstPage[0]] };
+    });
+    const result = await discoverEbayOffers(read, "fake", AbortSignal.timeout(2000));
+    expect(result).toHaveLength(100);
+    expect(new Set(result.map((offer) => offer.offerId)).size).toBe(100);
+  });
+
+  it("rejects one listing reported under two offer IDs instead of dropping either", async () => {
+    const read = vi.fn(async (url: string) => {
+      if (url.includes("inventory_item")) return { total: 1, inventoryItems: [inventory] };
+      return {
+        total: 2,
+        offers: [
+          { ...published, offerId: "offer-a", listing: { listingId: "listing-1", listingStatus: "ACTIVE" } },
+          { ...published, offerId: "offer-b", listing: { listingId: "listing-1", listingStatus: "ACTIVE" } },
+        ],
+      };
+    });
+    await expect(discoverEbayOffers(read, "fake", AbortSignal.timeout(2000))).rejects.toThrow("incomplete");
+  });
+
+  it("keeps repeated certificates visible so matching flags duplicate physical slabs", async () => {
+    const graded = {
+      ...inventory,
+      conditionDescriptors: [
+        { name: "27501", values: ["PSA"] },
+        { name: "27502", values: ["10"] },
+        { name: "27503", additionalInfo: "#001234" },
+      ],
+    };
+    const read = vi.fn(async (url: string) => {
+      if (url.includes("inventory_item"))
+        return {
+          total: 2,
+          inventoryItems: [
+            { ...graded, sku: "graded-a" },
+            { ...graded, sku: "graded-b" },
+          ],
+        };
+      const sku = new URL(url).searchParams.get("sku");
+      return {
+        total: 1,
+        offers: [
+          {
+            ...published,
+            sku,
+            offerId: `offer-${sku}`,
+            listing: { listingId: `listing-${sku}`, listingStatus: "ACTIVE" },
+          },
+        ],
+      };
+    });
+    const result = await discoverEbayOffers(read, "fake", AbortSignal.timeout(2000));
+    expect(result).toHaveLength(2);
+    expect(matchEbayListings(scope, result, [], null, { intent: "scan" }).screen.rows).toEqual([
+      expect.objectContaining({ status: "duplicate" }),
+      expect.objectContaining({ status: "duplicate" }),
+    ]);
   });
   it("only accepts a missing link after a complete second lookup against its own SKU", async () => {
     const [seen] = await discover(items, offers);
