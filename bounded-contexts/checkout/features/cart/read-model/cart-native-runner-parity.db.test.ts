@@ -31,7 +31,7 @@ import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgr
 import type { JsonObject } from "@chase-sets/primitives/json";
 import { platformControlPlaneSchemaSql } from "@chase-sets/platform-runtime/control-plane";
 import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-sets/platform-runtime/worker-lease";
-import { module as checkout } from "../../../../index";
+import { module as checkout } from "../../../index";
 
 const name = "checkout_cart_runner_parity";
 const identity = "checkout.cart-projection";
