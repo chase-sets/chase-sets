@@ -18,13 +18,13 @@ use corten::{
 use platform::{
     glyphs,
     ink_foil::{Density, FoilPanel},
+    surface::{Elevation, Surface},
     theme::gap_3,
     ui::stack::{Gap, Stack as KitStack},
     ui::{
         icon::Icon,
         motion::{Effect, Motion},
     },
-    surface::{Elevation, Surface},
 };
 
 use super::listing_page::options;
