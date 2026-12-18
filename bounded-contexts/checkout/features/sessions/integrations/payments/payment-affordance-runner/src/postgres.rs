@@ -129,7 +129,6 @@ mod tests {
             TextBind(None).to_sql(&Type::TEXT, &mut out),
             Ok(IsNull::Yes)
         ));
-        assert!(!TextBind::accepts(&Type::BOOL));
         assert!(TextBind::accepts(&Type::BOOL));
         assert!(!TextBind::accepts(&Type::JSONB));
         assert!(!TextBind::accepts(&Type::INT8));

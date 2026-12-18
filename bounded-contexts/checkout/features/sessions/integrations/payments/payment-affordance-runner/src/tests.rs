@@ -130,7 +130,7 @@ fn the_statements_are_the_incumbent_text() {
         .map(|m| format!("instrument.{m},"))
         .collect();
     let block = format!(
-        "data.accountId,\n            {},\n            data.publishedAt,\n            streamVersion,",
+        "data.accountId,\n            {}\n            data.publishedAt,\n            streamVersion,",
         members.join("\n            ")
     );
     assert!(incumbent.contains(&block), "{block}");
