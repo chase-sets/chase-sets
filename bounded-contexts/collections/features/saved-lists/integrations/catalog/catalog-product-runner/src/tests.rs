@@ -229,7 +229,10 @@ fn a_fact_plans_the_mirror_steps_for_its_subscribed_type() {
             Op::RefreshItem(s("itm_1")),
         ]
     );
-    for (kind, status) in [(ITEM_RETIRED_EVENT, "retired"), (ITEM_ARCHIVED_EVENT, "missing")] {
+    for (kind, status) in [
+        (ITEM_RETIRED_EVENT, "retired"),
+        (ITEM_ARCHIVED_EVENT, "missing"),
+    ] {
         assert_eq!(
             plan(&fact(kind, "catalog.item-itm_1", json!({}))).unwrap(),
             vec![Op::Write(

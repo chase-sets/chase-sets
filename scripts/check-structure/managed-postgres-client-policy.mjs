@@ -655,7 +655,7 @@ const collectionsCatalogWriter = {
     "examples/catalog_product_runner_parity.rs": "23a9d8c0296c4efaf95e0e8aeb26f6f8f4b01c5c0892e34cc691773f1d26065c",
     "src/lib.rs": "5f8d137c86855d3df3eb0359610b0dfd358672a8a94224fcc28916d64d5d6bb5",
     "src/postgres.rs": "7bb7783e499863017cc4b83121d4ad286daa2b6420c419d0d3c42cd32a3f87d2",
-    "src/tests.rs": "a058db7b5198acd150b00fbde946a8f7c1fe7d2afa47390300c837b69fdd2304",
+    "src/tests.rs": "5eba5b02d4896986d39edba95016c745f65e40cbd470c1f95aa0314f02271535",
   },
 };
 // Binds the Discovery market group's six subscriptions to the shared group
