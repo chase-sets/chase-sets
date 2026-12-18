@@ -31,7 +31,7 @@ async function pages(
   key: "offers" | "inventoryItems",
 ) {
   const rows: Record<string, unknown>[] = [];
-  const seen = new Set<string>();
+  const seen = new Map<string, string>();
   let received = 0;
   let total: number | undefined;
   do {
@@ -58,12 +58,14 @@ async function pages(
         const offerId = text(row.offerId);
         const listingId = text(record(row.listing ?? {}).listingId);
         const identity = offerId ?? (listingId ? `listing:${listingId}` : null);
+        const shape = offerId && listingId ? `${offerId}\u0000${listingId}` : identity;
         if (identity && pageSeen.has(identity)) incomplete();
         if (identity) {
           pageSeen.add(identity);
+          if (seen.has(identity) && seen.get(identity) !== shape) incomplete();
           if (seen.has(identity)) {
             row.__duplicateAcrossPages = true;
-          } else seen.add(identity);
+          } else seen.set(identity, shape ?? identity);
         }
       }
     }
