@@ -1976,6 +1976,57 @@ describe("managed Postgres Rust client recognition", () => {
     },
   );
 
+  const checkoutOfferStandingWriterDir =
+    "bounded-contexts/checkout/features/sell-list/integrations/marketplace/offer-standing-runner";
+  function checkoutOfferStandingWriterFiles() {
+    const files = writerFiles();
+    for (const target of [
+      "Cargo.toml",
+      "examples/offer_standing_runner_parity.rs",
+      "src/lib.rs",
+      "src/postgres.rs",
+      "src/tests.rs",
+    ]) {
+      const path = posix.join(checkoutOfferStandingWriterDir, target);
+      files[path] = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
+    }
+    return files;
+  }
+  it("binds the complete Checkout offer-standing writer but not a sibling consumer of its session", () => {
+    const files = checkoutOfferStandingWriterFiles();
+    const report = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(report)).toEqual([]);
+    expect(member(report, checkoutOfferStandingWriterDir + "/Cargo.toml")?.class).toBe("rust-bound-writer-manifest");
+    for (const path of ["src/postgres.rs", "examples/offer_standing_runner_parity.rs"])
+      expect(member(report, checkoutOfferStandingWriterDir + "/" + path)?.class).toBe("rust-validated-seam-writer");
+    const sibling = checkoutOfferStandingWriterDir + "/examples/unbound.rs";
+    const bad = scanNativeFixture({
+      ...files,
+      [sibling]: "use chase_sets_checkout_offer_standing_runner::postgres::run_once;",
+    });
+    expectUnrecognizedRust(bad, sibling);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+  });
+  it.each([
+    [
+      "src/lib.rs",
+      "WHERE checkout_buyer_offer_standing.away_stream_version < EXCLUDED.away_stream_version",
+      "WHERE checkout_buyer_offer_standing.away_stream_version <= EXCLUDED.away_stream_version",
+    ],
+    ["src/lib.rs", "DISABLED => true,", "DISABLED => false,"],
+    ["src/lib.rs", "Some(Value::Object(_)) => return Err(Refusal::ObjectBind),", "Some(Value::Object(_)) => None,"],
+    ["src/postgres.rs", "Some(Reset::TruncateOwnedTables)", "Some(Reset::ReplayOnly)"],
+  ])("refuses the unchanged Checkout offer-standing writer manifest after changing %s: %s", (target, before, after) => {
+    const files = checkoutOfferStandingWriterFiles();
+    const path = posix.join(checkoutOfferStandingWriterDir, target);
+    expect(files[path]).toContain(before);
+    files[path] = files[path].replace(before, after);
+    const bad = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+    for (const path of ["Cargo.toml", "src/postgres.rs", "examples/offer_standing_runner_parity.rs"])
+      expectUnrecognizedRust(bad, checkoutOfferStandingWriterDir + "/" + path);
+  });
+
   const itemPageDir = "bounded-contexts/discovery/features/item-detail/read-model/item-page-backend";
   const itemPageManifest = `${itemPageDir}/Cargo.toml`;
   const itemPageSource = `${itemPageDir}/src/postgres.rs`;
