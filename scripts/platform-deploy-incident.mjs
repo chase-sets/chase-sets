@@ -17,6 +17,7 @@ export const DEPLOY_ROOT_CAUSE_CODES = Object.freeze([
   "doks-bootstrap-or-migration",
   "terraform-provider-or-state",
   "staging-dns",
+  "staging-database-writability",
   "staging-advisory-seed-or-e2e",
   "staging-browser-install",
   "blocking-staging-verification",
@@ -47,6 +48,13 @@ const ROOT_CAUSES = Object.freeze({
     remediation: "Correct the conflicting or invalid staging DNS record or attachment, then rerun the deploy.",
     phase: "staging-dns",
     affectedComponent: "staging-dns",
+  },
+  "staging-database-writability": {
+    summary: "Staging PostgreSQL did not prove it can accept writes.",
+    remediation:
+      "Inspect the redacted PostgreSQL writability reason and provider state, restore a writable staging database, then let the normal protected release run verify it before Helm or production.",
+    phase: "staging-database-writability",
+    affectedComponent: "staging-postgres",
   },
   "staging-advisory-seed-or-e2e": {
     summary: "A staging advisory seed or end-to-end check failed.",
@@ -378,6 +386,8 @@ export function classifyDeploymentRootCause(input = {}) {
   }
   const stagingDnsPattern =
     /DomainZoneInvalid|DomainCNAMEMismatch|domain (?:name )?.{0,40}(?:already exists|conflict|collision)|CNAME.{0,40}(?:mismatch|conflict)|staging-dns/i;
+  const stagingDatabaseWritabilityPattern =
+    /Staging PostgreSQL writability is not verified|read-only-transaction|database-recovery|database-create-privilege|database-not-ready/i;
   const terraformPattern =
     /Error acquiring the state lock|Failed to (?:load|save|persist) state|errored\.tfstate|terraform provider|Provider produced inconsistent|Backend initialization required/i;
   const doksBootstrapPattern =
@@ -414,6 +424,18 @@ export function classifyDeploymentRootCause(input = {}) {
       steps,
       text,
       providerOverridesForMatch(steps, text, stagingDnsPattern),
+    );
+  }
+  if (
+    /staging-database-writability/.test(phaseHint) ||
+    (/^staging(?:-|$)/.test(phaseHint) && stagingDatabaseWritabilityPattern.test(allText))
+  ) {
+    return rootCauseRecord(
+      "staging-database-writability",
+      input,
+      steps,
+      text,
+      providerOverridesForMatch(steps, text, stagingDatabaseWritabilityPattern),
     );
   }
   if (/terraform-provider-or-state/.test(phaseHint) || terraformPattern.test(allText)) {
