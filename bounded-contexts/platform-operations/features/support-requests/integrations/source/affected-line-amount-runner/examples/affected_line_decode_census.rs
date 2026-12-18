@@ -252,7 +252,10 @@ mod tests {
         ]
         .concat();
         let report = census(input.as_bytes()).unwrap();
-        assert!(!report.to_string().contains("zq"), "an identifier or value leaked");
+        assert!(
+            !report.to_string().contains("zq"),
+            "an identifier or value leaked"
+        );
         assert_eq!(
             report,
             json!({"events": 15, "classes": [
@@ -276,9 +279,15 @@ mod tests {
     #[test]
     fn refuses_foreign_types_malformed_headers_and_unterminated_input() {
         let refused = Err(REFUSED);
-        assert_eq!(census(line("ordering.unrelated", ORDER, None, "{}").as_bytes()), refused);
+        assert_eq!(
+            census(line("ordering.unrelated", ORDER, None, "{}").as_bytes()),
+            refused
+        );
         // The amount verdict belongs to Ordering facts only.
-        assert_eq!(census(line(PAYMENT, ORDER, Some(1), "{}").as_bytes()), refused);
+        assert_eq!(
+            census(line(PAYMENT, ORDER, Some(1), "{}").as_bytes()),
+            refused
+        );
         for header in [
             json!({"type": LINES, "streamId": ORDER}),
             json!({"type": LINES, "streamId": ORDER, "firstInvalidAmount": 0}),
@@ -290,12 +299,18 @@ mod tests {
         assert_eq!(census(&b"{}\n"[..]), refused);
         let unterminated = line(LINES, ORDER, None, "{}");
         assert_eq!(census(unterminated.trim_end().as_bytes()), refused);
-        assert_eq!(census(&b""[..]).unwrap(), json!({"events": 0, "classes": []}));
+        assert_eq!(
+            census(&b""[..]).unwrap(),
+            json!({"events": 0, "classes": []})
+        );
     }
 
     #[test]
     fn refuses_an_oversize_line_instead_of_truncating_it() {
         let big = format!(r#"{{"pad": "{}"}}"#, "x".repeat(LINE_LIMIT as usize));
-        assert_eq!(census(line(LINES, ORDER, None, &big).as_bytes()), Err(REFUSED));
+        assert_eq!(
+            census(line(LINES, ORDER, None, &big).as_bytes()),
+            Err(REFUSED)
+        );
     }
 }

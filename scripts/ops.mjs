@@ -53,6 +53,11 @@ export const SUBCOMMANDS = {
     description:
       "Verify or create canonical Stripe Payments webhook endpoints, or repoint the exact legacy staging endpoint.",
   },
+  "support:affected-line-decode-census": {
+    script: "support-affected-line-decode-census.mjs",
+    description:
+      "Read-only census of stored Ordering line-amount and Payments payment events the native affected-line runner would stall on.",
+  },
   "catalog:production-completion-report": {
     script: "run-catalog-production-completion-report.mjs",
     description:

@@ -1,9 +1,7 @@
 use crate::plan::{self, Stop, Text};
 use crate::{ORDERING, ORDERING_ORDER, PAYMENTS, PAYMENTS_ORDER};
 use bytes::BytesMut;
-pub use chase_sets_projection_runner::postgres::{
-    Endpoint, Error, GroupApplied, MemberPass,
-};
+pub use chase_sets_projection_runner::postgres::{Endpoint, Error, GroupApplied, MemberPass};
 use chase_sets_projection_runner::{
     Fact, Replay,
     postgres::{self, Handler, Projection},
@@ -39,7 +37,8 @@ const INSERT_UNPRICED_LINE: &str = "INSERT INTO support_order_affected_line_amou
              FROM support_order_affected_line_amounts
              WHERE order_id = $1 AND line_id = $2
            )";
-const UPSERT_CURRENCY: &str = "INSERT INTO support_order_payment_currencies (order_id, currency_code, updated_at)
+const UPSERT_CURRENCY: &str =
+    "INSERT INTO support_order_payment_currencies (order_id, currency_code, updated_at)
            VALUES ($1, $2, now())
            ON CONFLICT (order_id) DO UPDATE
            SET currency_code = EXCLUDED.currency_code,
@@ -121,12 +120,18 @@ impl ToSql for Bind {
 
 /// Runs one incumbent statement. Its placeholders must be the types PostgreSQL
 /// inferred when the incumbent bound the same values.
-async fn run(handler: &Handler<'_>, sql: &'static str, types: &[Type], binds: &[&Bind]) -> Result<(), Error> {
+async fn run(
+    handler: &Handler<'_>,
+    sql: &'static str,
+    types: &[Type],
+    binds: &[&Bind],
+) -> Result<(), Error> {
     let stmt = handler.prepare(sql).await?;
     if stmt.params() != types || types.len() != binds.len() {
         return Err(Error::State);
     }
-    let params: Vec<&(dyn ToSql + Sync)> = binds.iter().map(|b| *b as &(dyn ToSql + Sync)).collect();
+    let params: Vec<&(dyn ToSql + Sync)> =
+        binds.iter().map(|b| *b as &(dyn ToSql + Sync)).collect();
     handler.execute(&stmt, &params).await.map(drop)
 }
 
@@ -173,8 +178,20 @@ impl Projection for Currencies {
         // refusal quarantines before a later unported shape is read.
         for order in &plan.orders {
             let order = &Bind::from(order);
-            run(handler, UPSERT_CURRENCY, &[Type::TEXT, Type::TEXT], &[order, &currency]).await?;
-            run(handler, PRICE_LINES, &[Type::TEXT, Type::TEXT], &[order, &currency]).await?;
+            run(
+                handler,
+                UPSERT_CURRENCY,
+                &[Type::TEXT, Type::TEXT],
+                &[order, &currency],
+            )
+            .await?;
+            run(
+                handler,
+                PRICE_LINES,
+                &[Type::TEXT, Type::TEXT],
+                &[order, &currency],
+            )
+            .await?;
         }
         plan.stop.map_or(Ok(()), |stop| Err(stopped(stop)))
     }

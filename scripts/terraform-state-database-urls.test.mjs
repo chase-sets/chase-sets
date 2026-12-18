@@ -1094,6 +1094,7 @@ describe("Terraform state database URL export", () => {
       "platform-staging-evidence-window.yml",
       "platform-staging-representative-commerce-state.yml",
       "platform-staging-wake-drills.yml",
+      "support-affected-line-decode-census.yml",
     ];
     const workflowDirectory = new URL("../.github/workflows/", import.meta.url);
     const workflowNames = (await readdir(workflowDirectory)).filter((name) => name.endsWith(".yml"));
@@ -1115,7 +1116,7 @@ describe("Terraform state database URL export", () => {
         count + (source.match(/uses: \.\/\.github\/actions\/export-managed-postgres-authority/g) ?? []).length,
       0,
     );
-    expect(invocationCount).toBe(29);
+    expect(invocationCount).toBe(30);
     const expectedAuthorityCalls = [
       [
         "catalog-completion-manifest.yml",
@@ -1345,6 +1346,14 @@ describe("Terraform state database URL export", () => {
         "platform-staging-wake-drills.yml",
         "staging-wake-drill",
         "Export staging database URLs and TLS trust",
+        "url-export",
+        "direct",
+        undefined,
+      ],
+      [
+        "support-affected-line-decode-census.yml",
+        "census",
+        "Export ordering and payments database URLs and TLS trust",
         "url-export",
         "direct",
         undefined,
