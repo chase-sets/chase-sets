@@ -11,8 +11,10 @@ use serde_json::{Map, Value};
 pub const ACCOUNT_STREAM_PREFIX: &str = "identity.account-";
 pub const LISTING_STREAM_PREFIX: &str = "marketplace.listing-";
 
-pub const PUBLICATION_PART: &str = "catalog.catalog-item.product-measures-publication-part-recorded";
-pub const PUBLICATION_COMPLETED: &str = "catalog.catalog-item.product-measures-publication-completed";
+pub const PUBLICATION_PART: &str =
+    "catalog.catalog-item.product-measures-publication-part-recorded";
+pub const PUBLICATION_COMPLETED: &str =
+    "catalog.catalog-item.product-measures-publication-completed";
 pub const MEASURES_RESOLVED: &str = "catalog.catalog-item.product-measures-resolved";
 
 /// Where a payload read stops a member, named by the field it read.
@@ -395,12 +397,20 @@ mod tests {
     fn reads_accounts_from_the_payload_or_the_stream() {
         let data = json!({"accountId": "a1", "displayName": "Ann"});
         let created = account_created(&data).unwrap();
-        assert_eq!((created.id, created.display_name), ("a1", Some(&json!("Ann"))));
+        assert_eq!(
+            (created.id, created.display_name),
+            ("a1", Some(&json!("Ann")))
+        );
         let empty = json!({});
         let profile = account_profile("identity.account-a2", &empty).unwrap();
         assert_eq!((profile.id, profile.display_name), ("a2", None));
         assert_eq!(
-            check("identity.account.badge-removed", "identity.other-a3", 1, &json!({})),
+            check(
+                "identity.account.badge-removed",
+                "identity.other-a3",
+                1,
+                &json!({})
+            ),
             Plan::Stops(Stop::Poison("streamId"))
         );
     }
@@ -408,20 +418,44 @@ mod tests {
     #[test]
     fn keys_read_after_their_write_refuse_null_inserts_and_stall_otherwise() {
         let review = "marketplace.review.submitted";
-        assert_eq!(check(review, "", 1, &json!({"subjectAccountId": null})), Plan::Refused("subjectAccountId"));
-        assert_eq!(check(review, "", 1, &json!({"subjectAccountId": [1]})), Plan::Stops(Stop::Stall("subjectAccountId")));
-        assert_eq!(check(review, "", 1, &json!({"subjectAccountId": "s"})), Plan::Writes);
+        assert_eq!(
+            check(review, "", 1, &json!({"subjectAccountId": null})),
+            Plan::Refused("subjectAccountId")
+        );
+        assert_eq!(
+            check(review, "", 1, &json!({"subjectAccountId": [1]})),
+            Plan::Stops(Stop::Stall("subjectAccountId"))
+        );
+        assert_eq!(
+            check(review, "", 1, &json!({"subjectAccountId": "s"})),
+            Plan::Writes
+        );
         let resumed = "marketplace.offer.resumed";
-        assert_eq!(check(resumed, "", 2, &json!({"offerId": null})), Plan::Writes);
-        assert_eq!(check(resumed, "", 2, &json!({"offerId": true})), Plan::Stops(Stop::Stall("offerId")));
+        assert_eq!(
+            check(resumed, "", 2, &json!({"offerId": null})),
+            Plan::Writes
+        );
+        assert_eq!(
+            check(resumed, "", 2, &json!({"offerId": true})),
+            Plan::Stops(Stop::Stall("offerId"))
+        );
     }
 
     #[test]
     fn reads_purchase_limits_and_remaining_lines_as_the_incumbent() {
         let limits = json!({"purchaseLimits": {"maxUnitsPerDay": 3}});
-        assert_eq!(purchase_limits(&limits).unwrap(), [None, Some(&json!(3)), None]);
-        assert_eq!(purchase_limits(&json!({"purchaseLimits": 4})).unwrap(), [None, None, None]);
-        assert_eq!(purchase_limits(&json!({})), Err(Stop::Poison("purchaseLimits")));
+        assert_eq!(
+            purchase_limits(&limits).unwrap(),
+            [None, Some(&json!(3)), None]
+        );
+        assert_eq!(
+            purchase_limits(&json!({"purchaseLimits": 4})).unwrap(),
+            [None, None, None]
+        );
+        assert_eq!(
+            purchase_limits(&json!({})),
+            Err(Stop::Poison("purchaseLimits"))
+        );
         let lines = json!({"remainingLineQuantities": [{"lineId": "l", "quantity": 2}, 7]});
         assert_eq!(
             remaining_line_quantities(&lines).unwrap(),

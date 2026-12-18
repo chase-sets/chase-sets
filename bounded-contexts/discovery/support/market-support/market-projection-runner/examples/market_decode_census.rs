@@ -64,7 +64,10 @@ fn parse_header(text: &str) -> Option<Header> {
     if map.len() != 3 {
         return None;
     }
-    let version = map.get("version")?.as_i64().filter(|v| (1..=MAX_SAFE_INTEGER).contains(v))?;
+    let version = map
+        .get("version")?
+        .as_i64()
+        .filter(|v| (1..=MAX_SAFE_INTEGER).contains(v))?;
     Some(Header {
         event_type: map.get("type")?.as_str()?.to_owned(),
         stream_id: map.get("streamId")?.as_str()?.to_owned(),
@@ -296,8 +299,18 @@ mod tests {
     fn counts_every_class_without_values() {
         let digest = measures::digest(&[product("zq-p1"), product("zq-p2")]);
         let mut input = vec![
-            line(CREATED, "identity.account-zq-a", 1, r#"{"accountId": "zq-a", "displayName": "zq name"}"#),
-            line(CREATED, "identity.account-zq-b", 1, r#"{"accountId": "zq-b", "displayName": 5}"#),
+            line(
+                CREATED,
+                "identity.account-zq-a",
+                1,
+                r#"{"accountId": "zq-a", "displayName": "zq name"}"#,
+            ),
+            line(
+                CREATED,
+                "identity.account-zq-b",
+                1,
+                r#"{"accountId": "zq-b", "displayName": 5}"#,
+            ),
             line(CREATED, "identity.account-zq-c", 1, r#"{"accountId": 7}"#),
             line(PROFILE, "zq-elsewhere-d", 2, r#"{"displayName": "zq"}"#),
             line(PROFILE, "zq-elsewhere-d", 3, r#"{"displayName": "zq"}"#),
@@ -330,7 +343,10 @@ mod tests {
             line(PAUSED, "marketplace.offer-zq-o5", 2, "\"zq-secret\""),
         ]);
         let report = census(input.concat().as_bytes()).unwrap();
-        assert!(!report.to_string().contains("zq"), "an identifier or value leaked");
+        assert!(
+            !report.to_string().contains("zq"),
+            "an identifier or value leaked"
+        );
         let row = |t: &str, o: &str, events: u64| {
             if o == "accepted" {
                 json!({"eventType": t, "outcome": o, "events": events})
@@ -386,7 +402,10 @@ mod tests {
     #[test]
     fn refuses_foreign_types_malformed_headers_and_unterminated_input() {
         let refused = Err(REFUSED);
-        assert_eq!(census(line("identity.unrelated", "s", 1, "{}").as_bytes()), refused);
+        assert_eq!(
+            census(line("identity.unrelated", "s", 1, "{}").as_bytes()),
+            refused
+        );
         for header in [
             json!({"type": CREATED, "streamId": "s"}),
             json!({"type": CREATED, "streamId": "s", "version": 0}),
@@ -399,7 +418,10 @@ mod tests {
         assert_eq!(census(&b"{}\n"[..]), refused);
         let unterminated = line(CREATED, "s", 1, "{}");
         assert_eq!(census(unterminated.trim_end().as_bytes()), refused);
-        assert_eq!(census(&b""[..]).unwrap(), json!({"events": 0, "classes": []}));
+        assert_eq!(
+            census(&b""[..]).unwrap(),
+            json!({"events": 0, "classes": []})
+        );
     }
 
     #[test]
