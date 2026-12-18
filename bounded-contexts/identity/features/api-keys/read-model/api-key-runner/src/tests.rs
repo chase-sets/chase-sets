@@ -137,10 +137,16 @@ fn the_statements_are_the_incumbent_text() {
         incumbent.matches(r#"const STREAM_PREFIX = "identity.api-key-";"#).count(),
         1
     );
+    // Created and rotated make the same active lookup call.
+    assert_eq!(
+        incumbent
+            .matches(r#"await upsertApiKeyLookup(db, keyPrefix, apiKeyId, userId, "active", event.timing.recordedAt);"#)
+            .count(),
+        2
+    );
     for binds in [
         "[keyPrefix, apiKeyId, userId, status, updatedAt],",
         "[apiKeyId, userId, name, keyPrefix, event.timing.recordedAt],",
-        r#"await upsertApiKeyLookup(db, keyPrefix, apiKeyId, userId, "active", event.timing.recordedAt);"#,
         "[apiKeyId, keyPrefix, event.timing.recordedAt],",
         "[apiKeyId, event.timing.recordedAt],",
         r#"await upsertApiKeyLookup(db, row.key_prefix, apiKeyId, row.user_id, "revoked", event.timing.recordedAt);"#,
