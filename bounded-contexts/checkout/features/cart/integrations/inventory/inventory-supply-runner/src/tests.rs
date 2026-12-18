@@ -289,6 +289,40 @@ fn other_types_are_skipped_and_unbuildable_payloads_refused() {
     );
 }
 
+/// An object bound directly into a text column would take this port's
+/// lexical key order rather than the incumbent's jsonb order, so it stalls.
+#[test]
+fn a_directly_bound_object_is_refused() {
+    assert_eq!(
+        plan(
+            "inventory.storage-location.created",
+            &json!({"storageLocationId": {"bb": 1, "a": 2}}),
+            1,
+            AT
+        ),
+        Err(Refusal::ObjectBind("storageLocationId"))
+    );
+    assert_eq!(
+        plan(
+            "inventory.hold.placed",
+            &json!({"holdId": "h", "itemId": {"x": 1}}),
+            1,
+            AT
+        ),
+        Err(Refusal::ObjectBind("itemId"))
+    );
+    // The handler's own JSON conversions still take objects, into jsonb.
+    assert!(
+        plan(
+            "inventory.storage-location.updated",
+            &json!({"storageLocationId": "l", "shipFromAddress": {"bb": 1, "a": 2}}),
+            1,
+            AT
+        )
+        .is_ok()
+    );
+}
+
 #[test]
 fn numbers_take_javascript_string_forms() {
     assert_eq!(

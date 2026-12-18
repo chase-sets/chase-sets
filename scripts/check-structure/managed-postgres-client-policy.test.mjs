@@ -1847,6 +1847,7 @@ describe("managed Postgres Rust client recognition", () => {
       "checkout_supply_items.last_stream_version <= EXCLUDED.last_stream_version",
     ],
     ["src/lib.rs", "AND o.inventory_item_id = supply.item_id", "AND o.listing_id IS NOT NULL"],
+    ["src/lib.rs", "return Err(Refusal::ObjectBind(name))", "Some(String::new())"],
     ["src/postgres.rs", "if returned.is_empty()", "if returned.is_empty() && false"],
     ["src/postgres.rs", "Some(Reset::ReplayOnly)", "Some(Reset::TruncateOwnedTables)"],
   ])(

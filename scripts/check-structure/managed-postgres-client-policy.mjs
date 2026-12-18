@@ -382,9 +382,9 @@ const checkoutSupplyWriter = {
   statements: {},
   consumers: {
     "examples/inventory_supply_runner_parity.rs": "25ca17b40bd0af33ad2e4e0ee275d434ddb352361563eb1560147ad2e3fe4f8f",
-    "src/lib.rs": "db9471337cd2455b06de3b17eb7d4e2509ade840011c6717f620e21247ce6cb7",
+    "src/lib.rs": "af51c0dbaa3c80ace21b5391c4ab7d663c691d56d4c00da877741ab5ad563206",
     "src/postgres.rs": "8f2b4bbee9eeff774afc5066b320fd6b69887a4b419f21966ac5063f023df7e1",
-    "src/tests.rs": "14229c397adfbf625aa62dfbd23ce3b7f224e98901b31d085b633f73cecf88da",
+    "src/tests.rs": "4585a41158c9479df9d92e4226ab49729219f63594d72acd311469b601eb30be",
   },
 };
 const pickerWriter = {

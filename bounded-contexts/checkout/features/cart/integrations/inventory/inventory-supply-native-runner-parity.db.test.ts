@@ -604,7 +604,29 @@ it.skipIf(!config)(
             item_id: '{"itm_2"}',
           });
         }
-        console.info("c: an array bind stalls the native group; the incumbent applies it on handback");
+        // An object member bound into a text column: the incumbent writes its
+        // JSON.stringify in the jsonb key order, which the native runner does
+        // not reproduce, so it stalls without writing until a handback.
+        {
+          const at = await append(location("loc_4"), "inventory.storage-location.created", {
+            storageLocationId: "loc_4",
+            accountId: "acc_seller",
+            name: { ab: 1, b: 2 },
+            shipFromCode: "D",
+          });
+          note("c-object-native", await probe());
+          expect((await checkpoint(native)).pos).toBe(String(at - 1));
+          expect((await supply(native)).locations.map((r) => r.storage_location_id)).not.toContain("loc_4");
+          note("c-object-incumbent", String((await ts(native, control, "supply-incumbent")).processed));
+          note("c-object-resume", await probe());
+          await ts();
+          await parity();
+          expect((await supply(native)).locations.find((r) => r.storage_location_id === "loc_4")).toMatchObject({
+            // jsonb keeps shorter keys first; a lexical order would put "ab" first.
+            name: '{"b":2,"ab":1}',
+          });
+        }
+        console.info("c: array and object binds stall the native group; the incumbent applies them on handback");
 
         // A lost recovery marker with blocked streams and the array fact in
         // the history: both replay and complete no rebuild. The native replay
@@ -650,6 +672,9 @@ it.skipIf(!config)(
         "c-native=page refused",
         "c-incumbent=1",
         "c-resume=applied 30 0",
+        "c-object-native=page refused",
+        "c-object-incumbent=1",
+        "c-object-resume=applied 31 0",
         // The native replay stalls at the stored array fact (a refused page).
         "e-steps=reset,recovery database error",
         "e-incumbent=Projection group 'checkout.checkout-inventory-supply-projection' cannot complete rebuild with blocked streams.",

@@ -203,6 +203,12 @@ pub enum Refusal {
     /// PostgreSQL array literal. This port does not build those; the group
     /// stalls until an operator hands it back to the incumbent.
     ArrayBind(&'static str),
+    /// A payload object bound directly into a text column. The incumbent
+    /// sends `JSON.stringify` of the object in the key order its jsonb payload
+    /// parsed to; this port's map orders keys lexically, so it would write
+    /// different text. The group stalls until an operator hands it back to
+    /// the incumbent.
+    ObjectBind(&'static str),
 }
 
 /// The incumbent's writes for the stored fact, or `None` for any other type.
@@ -352,8 +358,9 @@ fn address(data: &Value) -> String {
 }
 
 /// node-postgres's `prepareValue` for a payload member: undefined and null
-/// bind NULL, a string as itself, a number or boolean through `String`, an
-/// object through `JSON.stringify`.
+/// bind NULL, a string as itself, a number or boolean through `String`. No
+/// member binds into a jsonb column, so an array or object is refused (see
+/// `Refusal`).
 fn bind(value: Option<&Value>, name: &'static str) -> Result<Option<String>, Refusal> {
     Ok(match value {
         None | Some(Value::Null) => None,
@@ -361,7 +368,7 @@ fn bind(value: Option<&Value>, name: &'static str) -> Result<Option<String>, Ref
         Some(Value::Bool(b)) => Some(b.to_string()),
         Some(Value::Number(n)) => Some(number(n.as_f64().unwrap_or(f64::NAN))),
         Some(Value::Array(_)) => return Err(Refusal::ArrayBind(name)),
-        Some(object @ Value::Object(_)) => Some(stringify(object)),
+        Some(Value::Object(_)) => return Err(Refusal::ObjectBind(name)),
     })
 }
 

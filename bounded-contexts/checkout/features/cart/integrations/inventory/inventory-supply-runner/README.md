@@ -14,8 +14,7 @@ and quarantine. Each of the ten subscribed Inventory facts, on any stream,
 becomes the statements of the incumbent
 `buildCheckoutInventorySupplyProjectionHandlers`, with the values
 node-postgres would bind, sent as text: a string as itself, a number or
-boolean through `String`, an object through `JSON.stringify`, undefined and
-null as NULL, and the fact's recorded time and stream version. The handler's
+boolean through `String`, undefined and null as NULL, and the fact's recorded time and stream version. The handler's
 own conversions are kept: the ship-from address through
 `JSON.stringify(address ?? {})`, selected options as their JSON when a list
 and `[]` otherwise, and a graded card as its JSON when it is an object or
@@ -36,8 +35,10 @@ recompute from the auxiliary tables, so a replay converges to the same rows.
 
 ## Differences from the incumbent
 
-- A payload that is not an object, or an array member bound directly (which
-  node-postgres sends as a PostgreSQL array literal), stalls the group without
-  writing rather than quarantining its stream. The incumbent's page read
-  refuses the first itself; it applies the second, so the group needs a
-  handback to pass it.
+- A payload that is not an object, an array member bound directly (which
+  node-postgres sends as a PostgreSQL array literal) or an object member bound
+  directly into a text column stalls the group without writing rather than
+  quarantining its stream. The incumbent's page read refuses the first itself.
+  It applies the others, the object as `JSON.stringify` in its jsonb key order,
+  which this port does not reproduce, so the group needs a handback to pass
+  them.
