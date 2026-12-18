@@ -360,7 +360,6 @@ it.skipIf(!config)(
         audit: { performedByUserId: "usr_audit", forAccountId: "acc_fixture" },
       } as EventStoreContext;
       const store = createPostgresEventStore({ pool: source });
-      let head = 0;
       async function appendTo(streamId: string, type: string, payload: JsonObject, on = store) {
         const [fact] = await on.appendToStream({
           streamId,
@@ -368,7 +367,6 @@ it.skipIf(!config)(
           context,
           events: [{ eventType: type, payload }],
         });
-        if (on === store) head = Number(fact!.globalPosition);
         return Number(fact!.globalPosition);
       }
       const stream = (id: string) => "inventory.hold-" + id;
@@ -663,9 +661,42 @@ it.skipIf(!config)(
         expect(await quarantineDetail(native)).toEqual(await quarantineDetail(inc));
         console.info("e: reset and replay with blocked streams stalls the rebuild on both");
       });
-      console.info("receipts " + JSON.stringify(receipts));
-      expect(head).toBeGreaterThan(0);
-      expect(receipts).toEqual([]);
+      expect(receipts).toEqual([
+        "empty=applied 0 0",
+        "a=applied 16 14",
+        "b-incumbent=1",
+        "b-native=applied 18 1",
+        // A missing item fails the pass on both sides without quarantine.
+        "m-native=page refused",
+        "m-incumbent=Inventory hold 'h_wait' is missing item 'itm_late'; rebuild inventory-item-projection first.",
+        "m-resume=applied 20 2",
+        "f-steps=reset,completed",
+        "f-incumbent=completed",
+        'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+        "f-current=current",
+        "f-after=applied 20 0",
+        "g-steps=reset,completed",
+        "g-after=applied 20 0",
+        // The native reset refuses without deleting; the incumbent's throws.
+        "h-rebuild=recovery stalled",
+        "h-incumbent=Cannot reset Inventory holds: missing item 'itm_ghost'; rebuild inventory-item-projection first.",
+        "h-after=current",
+        "d=applied 25 5",
+        'd-blocked=[["inventory.hold-h_noreason",0],["inventory.hold-h_text",0],["inventory.hold-h_zero",1]]',
+        "d-retry=still blocked",
+        "d-retry-none=already resolved",
+        expect.stringMatching(/^d-retry-incumbent=\{.*"state":"still-blocked","inspectedEvents":1,"appliedEvents":0,/u),
+        // A stalled fact fails the pass; nothing past it commits.
+        "c-native=page refused",
+        "c-incumbent=1",
+        "c-resume=applied 26 0",
+        "c2-native=page refused",
+        "c2-incumbent=1",
+        "c2-resume=applied 27 0",
+        // The native replay stalls at the stored array fact (a refused page).
+        "e-steps=reset,recovery database error",
+        "e-incumbent=Projection group 'inventory.inventory-hold-projection' cannot complete rebuild with blocked streams.",
+      ]);
     } finally {
       await closeMultiContextTestPools(pools);
     }
