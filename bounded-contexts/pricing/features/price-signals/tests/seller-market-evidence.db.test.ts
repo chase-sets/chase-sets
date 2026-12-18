@@ -461,6 +461,21 @@ describeDb("seller-private market evidence", () => {
         "Lightly Played",
       ),
     );
+    // Seller A has enough fresh Damaged evidence, so only the ambiguous binding below can explain a fallback.
+    await project(
+      admitted(
+        "acc_seller_a",
+        "req_round_damaged",
+        "2026-10-07T12:00:00.000Z",
+        [
+          { unit: "2.00", soldAt: "2026-10-06T10:00:00.000Z" },
+          { unit: "2.50", soldAt: "2026-10-06T11:00:00.000Z" },
+          { unit: "3.00", soldAt: "2026-10-06T12:00:00.000Z" },
+        ],
+        ["3.50"],
+        "Damaged",
+      ),
+    );
     await pool.query(
       `INSERT INTO pricing_external_market_captures
          (capture_id, provider_key, catalog_item_id, external_key, signal_pass_started_at,
