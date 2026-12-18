@@ -151,7 +151,11 @@ pub fn plan(kind: &str, data: &Value, recorded_at: &str) -> Result<Option<Statem
             member("sellerAccountId")?,
             member("inventoryItemId")?,
             member("quantity")?,
-            member(if kind == CONFIRMED { "holdId" } else { "reason" })?,
+            member(if kind == CONFIRMED {
+                "holdId"
+            } else {
+                "reason"
+            })?,
             Some(recorded_at.to_owned()),
         ],
     };

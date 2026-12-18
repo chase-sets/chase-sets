@@ -89,7 +89,10 @@ fn the_group_declares_its_reset_and_table() {
     assert_eq!(groups[0]["sourceContextNames"], json!([REPLAY.source]));
     assert!(groups[0].get("projectionRevision").is_none());
     assert_eq!(REPLAY.revision, 1);
-    assert_eq!(TRUNCATE, format!("TRUNCATE TABLE {}", OWNED_TABLES.join(", ")));
+    assert_eq!(
+        TRUNCATE,
+        format!("TRUNCATE TABLE {}", OWNED_TABLES.join(", "))
+    );
     let index = include_str!("../../../../../index.ts");
     let linked = index
         .split("const linkedReadModelResets")
