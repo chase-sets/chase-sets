@@ -7,6 +7,7 @@ import { runCatalogIntegrationDryRun } from "../../governance/catalog-integratio
 import type { CatalogIntegrationDryRunResult } from "../../governance/catalog-integration-engine";
 import { createCatalogProviderCredentialReadiness } from "../../governance/catalog-integration-credential-readiness";
 import { defineCatalogIntegrationUnitKey } from "../../governance/integration-unit";
+import { summarizeMtgjsonSet } from "../../../domain/mtgjson-set-summary";
 import type {
   ProviderAdapter,
   ProviderImportPlan,
@@ -38,14 +39,14 @@ export type MtgjsonProviderPayload =
   | Readonly<{
       kind: "single-card";
       meta: MtgjsonMeta;
-      set: MtgjsonSetData;
+      set: MtgjsonSetSummary;
       card: MtgjsonCardData;
       sourceUrl: string;
     }>
   | Readonly<{
       kind: "set-reference";
       meta: MtgjsonMeta;
-      set: MtgjsonSetData;
+      set: MtgjsonSetSummary;
       sourceUrl: string;
     }>;
 
@@ -89,6 +90,12 @@ type MtgjsonSetData = MtgjsonSetListEntry &
     baseSetSize?: number;
     cards?: readonly MtgjsonCardData[];
   }>;
+
+type MtgjsonSetSummary = Omit<MtgjsonSetData, "cards"> & Readonly<Record<string, unknown>>;
+
+function mtgjsonSetSummary(set: MtgjsonSetData): MtgjsonSetSummary {
+  return summarizeMtgjsonSet(set as Readonly<Record<string, unknown>>) as MtgjsonSetSummary;
+}
 
 type MtgjsonCardData = Readonly<{
   uuid?: string;
@@ -198,12 +205,13 @@ function createMtgjsonAdapter(options: MtgjsonProviderAdapterOptions = {}): Prov
       if (!set) {
         throw new Error(`MTGJSON set '${setCode}' response did not include data.`);
       }
+      const setSummary = mtgjsonSetSummary(set);
 
       if (plan.unitKey === MTGJSON_MTG_SET_REFERENCE_DATA_UNIT_KEY) {
         yield mtgjsonEnvelope({
           unitKey: plan.unitKey,
           externalKey: `set:${normalizeSetCode(set.code ?? setCode)}`,
-          payload: { kind: "set-reference", meta: response.meta ?? {}, set, sourceUrl },
+          payload: { kind: "set-reference", meta: response.meta ?? {}, set: setSummary, sourceUrl },
           sourceUrl,
           sourceUpdatedAt: response.meta?.date ?? set.releaseDate,
           fetchedAt,
@@ -224,7 +232,7 @@ function createMtgjsonAdapter(options: MtgjsonProviderAdapterOptions = {}): Prov
           yield mtgjsonEnvelope({
             unitKey: plan.unitKey,
             externalKey: `card:${card.uuid ?? `${normalizeSetCode(set.code ?? setCode)}:${card.number ?? card.name ?? "unknown"}`}`,
-            payload: { kind: "single-card", meta: response.meta ?? {}, set, card, sourceUrl },
+            payload: { kind: "single-card", meta: response.meta ?? {}, set: setSummary, card, sourceUrl },
             sourceUrl,
             sourceUpdatedAt: response.meta?.date ?? set.releaseDate,
             fetchedAt,
@@ -247,7 +255,7 @@ function createMtgjsonAdapter(options: MtgjsonProviderAdapterOptions = {}): Prov
       yield mtgjsonEnvelope({
         unitKey: plan.unitKey,
         externalKey: `card:${card.uuid ?? `${normalizeSetCode(set.code ?? setCode)}:${card.number ?? card.name ?? "unknown"}`}`,
-        payload: { kind: "single-card", meta: response.meta ?? {}, set, card, sourceUrl },
+        payload: { kind: "single-card", meta: response.meta ?? {}, set: setSummary, card, sourceUrl },
         sourceUrl,
         sourceUpdatedAt: response.meta?.date ?? set.releaseDate,
         fetchedAt,

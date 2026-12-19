@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
 import scrydexLorcanaCardResponse from "./__fixtures__/scrydex-lorcana-card-print/documented-card-response.json";
-import { EVENT_STORE_MAX_PAYLOAD_BYTES } from "@chase-sets/event-core-postgres";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import type { SourceObservationListRow } from "../read-model/queries";
 import type { ProviderScopeMappingRow } from "../../provider-scope-mapping/read-model/queries";
@@ -1781,7 +1780,7 @@ describe("source observation runtime: provider integration jobs", () => {
     },
   );
 
-  it("imports an MTGJSON set document larger than 64 KiB as bounded Source Observation events", async () => {
+  it("imports an MTGJSON set document larger than 64 KiB as one inline set-reference observation", async () => {
     const originalFetch = globalThis.fetch;
     globalThis.fetch = mtgjsonFetch({ oversizedSet: true }) as typeof globalThis.fetch;
     const harness = createIntegrationJobClaimHandoffHarness({
@@ -1805,24 +1804,22 @@ describe("source observation runtime: provider integration jobs", () => {
 
     expect(harness.job.status).toBe("completed");
     expect(harness.job.result).toMatchObject({ requested: 1, imported: 1, observed: 1, failed: 0 });
+    // The 1,500-card set file is far above the event ceiling, but the observation keeps
+    // only the set's identity, so it records inline with no payload chunk events.
+    expect(harness.appendedSourceEvents).toHaveLength(1);
     expect(harness.appendedSourceEvents[0]).toMatchObject({
       eventType: "catalog.source-observation.recorded",
       payload: expect.objectContaining({
         observationId: "mtgjson_set_en_TSP",
-        sourcePayloadEncoding: "json-utf8-base64-v1",
+        sourcePayload: expect.objectContaining({
+          kind: "set-reference",
+          set: { code: "TSP", name: "Time Spiral", releaseDate: "2006-10-06", totalSetSize: 301, type: "expansion" },
+        }),
       }),
     });
-    expect(
-      harness.appendedSourceEvents
-        .slice(1)
-        .every((event) => event.eventType === "catalog.source-observation.source-payload-chunk-recorded"),
-    ).toBe(true);
-    expect(harness.appendedSourceEvents.length).toBeGreaterThan(2);
-    expect(
-      harness.appendedSourceEvents.every(
-        (event) => Buffer.byteLength(JSON.stringify(event.payload), "utf8") <= EVENT_STORE_MAX_PAYLOAD_BYTES,
-      ),
-    ).toBe(true);
+    expect(Buffer.byteLength(JSON.stringify(harness.appendedSourceEvents[0]!.payload), "utf8")).toBeLessThanOrEqual(
+      SOURCE_OBSERVATION_INLINE_EVENT_TARGET_BYTES,
+    );
   });
 
   it("processes queued YGOJSON Beginner's Edition 2 imports through the durable integration worker with complete normalized evidence", async () => {

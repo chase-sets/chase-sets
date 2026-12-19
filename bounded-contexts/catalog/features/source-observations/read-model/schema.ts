@@ -11,6 +11,7 @@ import {
   rebuildSourceObservationIntegrationScopeSummaries,
 } from "./integration-scope-summary";
 import { repairLegacyYgojsonSetNormalizedObservation } from "./projection";
+import { MTGJSON_SET_SUMMARY_FIELDS } from "../domain/mtgjson-set-summary";
 
 const catalogSourceObservationIntegrationScopeSummaryBackfillSql = `INSERT INTO ${sourceObservationIntegrationScopeSummaryTable} (
   provider_key,
@@ -202,6 +203,31 @@ async function repairLegacyYgojsonSetRows(db: BcSchemaMigrationClient): Promise<
         AND coalesce(normalized->>'ygojsonId', '') <> ''`,
   );
   await rebuildSourceObservationIntegrationScopeSummaries(db, keys, new Date().toISOString());
+}
+
+// MTGJSON observations recorded before the adapter kept only the set's identity
+// carry the whole set file (about 2.7 MB per card for Time Spiral). Keep the same
+// allowlisted set fields the adapter and projection now keep. Scope summaries do
+// not read these fields, so they need no rebuild.
+async function trimLegacyMtgjsonSetPayloadRows(db: BcSchemaMigrationClient): Promise<void> {
+  await db.query(
+    `UPDATE catalog_source_observations AS observation
+        SET source_payload = jsonb_set(
+              observation.source_payload,
+              '{set}',
+              (SELECT coalesce(jsonb_object_agg(field.key, field.value), '{}'::jsonb)
+                 FROM jsonb_each(observation.source_payload->'set') AS field(key, value)
+                WHERE field.key = ANY($1::text[]))
+            )
+      WHERE observation.provider_key = 'mtgjson'
+        AND jsonb_typeof(observation.source_payload->'set') = 'object'
+        AND EXISTS (
+              SELECT 1
+                FROM jsonb_object_keys(observation.source_payload->'set') AS field(key)
+               WHERE NOT (field.key = ANY($1::text[]))
+            )`,
+    [[...MTGJSON_SET_SUMMARY_FIELDS]],
+  );
 }
 
 // The stream version the projection last applied to a candidate (`catalog.merge-candidate-<id>`):
@@ -833,5 +859,12 @@ END $$;`,
       catalogMergeCandidateStreamVersionColumnSql,
       catalogMergeCandidateStreamVersionBackfillSql,
     ],
+  },
+  {
+    migrationId: "20261219_catalog_trim_mtgjson_set_payloads",
+    description:
+      "Keep only the set's identity in MTGJSON Source Observation payloads recorded with the whole set file.",
+    dataStep: trimLegacyMtgjsonSetPayloadRows,
+    statements: [],
   },
 ];
