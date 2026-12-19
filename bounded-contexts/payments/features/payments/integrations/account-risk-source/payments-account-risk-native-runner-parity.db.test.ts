@@ -417,24 +417,16 @@ it.skipIf(!config)(
         await parity();
         console.info("b: handback to the incumbent and back on one fenced target");
 
-        // The hold normalizer's refusals throw and quarantine their Settlement
-        // streams, deferring a later valid hold; PostgreSQL's rejections (a time
-        // that is not a time, a missing account) quarantine Payments streams.
-        await hold("placed", "h4", "acc_8", { reason: "  " });
-        await hold("placed", "h4", "acc_8");
-        await hold("released", "h5", "acc_9", { sourceReference: 3 });
-        await hold("placed", "h6", "   ");
+        // PostgreSQL's rejections (a time that is not a time, a missing
+        // account) quarantine Payments streams on both; a later valid fact applies.
         await fraud("warning-received", "pay_8", { buyerAccountId: "acc_8", receivedAt: "not a time" });
         await fraud("review-opened", "pay_9", { buyerAccountId: null, openedAt: at(21) });
+        await fraud("review-closed", "pay_9", { buyerAccountId: "acc_9", outcome: "approved", closedAt: at(21) });
         await fraud("review-closed", "pay_10", { buyerAccountId: "acc_10", outcome: "approved", closedAt: at(22) });
         note("c", await probe());
         await ts();
         await parity();
-        note(
-          "c-blocked",
-          JSON.stringify((await quarantine(native)).blocked.map((b) => [b.stream_id, b.deferred_event_count])),
-        );
-        console.info("c: normalizer refusals and PostgreSQL rejections quarantine the same streams");
+        console.info("c: PostgreSQL's rejections quarantine the same Payments streams");
 
         // An account bound as an array stalls Payments after Settlement
         // committed its page; the lease is released and the incumbent applies it.
@@ -451,6 +443,23 @@ it.skipIf(!config)(
         await ts();
         await parity();
         console.info("d: a later member's stall keeps the earlier member's page and hands back");
+
+        // The hold normalizer's refusals throw and quarantine their Settlement
+        // streams on both, deferring a later valid hold, and the blocked
+        // Settlement streams halt the later Payments member on both.
+        await hold("placed", "h4", "acc_8", { reason: "  " });
+        await hold("placed", "h4", "acc_8");
+        await hold("released", "h5", "acc_12", { sourceReference: 3 });
+        await hold("placed", "h6", "   ");
+        await fraud("warning-received", "pay_12", { buyerAccountId: "acc_12", receivedAt: at(23) });
+        note("e", await probe());
+        await ts();
+        await parity();
+        note(
+          "e-blocked",
+          JSON.stringify((await quarantine(native)).blocked.map((b) => [b.stream_id, b.deferred_event_count])),
+        );
+        console.info("e: normalizer refusals quarantine Settlement streams and halt Payments on both");
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each member's receipt is checkpoint:processed:blocked, Settlement then Payments;
