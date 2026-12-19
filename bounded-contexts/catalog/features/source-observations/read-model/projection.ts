@@ -3,6 +3,7 @@ import { extractIdFromStreamId } from "@chase-sets/event-core";
 import type { ProjectorHandlerMap } from "@chase-sets/event-core/projector";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { SourceObservationNormalized, SourceObservationStatus } from "../domain/domain";
+import { trimLegacyMtgjsonSourcePayload } from "../domain/mtgjson-set-summary";
 import {
   decodeSourceObservationPayloadChunks,
   SOURCE_OBSERVATION_PAYLOAD_ENCODING,
@@ -565,6 +566,7 @@ async function projectMaterializedObservation(
     upsertObservation(db, {
       data: {
         ...data,
+        sourcePayload: trimLegacyMtgjsonSourcePayload(data.providerKey, data.sourcePayload),
         normalized: repairLegacyYgojsonSetNormalizedObservation(data.providerKey, data.normalized),
       },
       ...input,
