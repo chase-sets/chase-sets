@@ -5025,6 +5025,11 @@ jobs:
           base_url="https://marketplace.chasesets.com"
           evidence_path="artifacts/release-health/served-marketplace-smoke.json"
           mkdir -p "$(dirname "$evidence_path")"
+          jq -n \
+            --arg checkedAt "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" \
+            --arg baseUrl "$base_url" \
+            '{schemaVersion:"served-marketplace-smoke/v1",checkedAt:$checkedAt,baseUrl:$baseUrl,result:"incomplete",root:null,registration:null,malformedInvitation:null}' \
+            > "$evidence_path"
           root_body="$(mktemp)"
           registration_body="$(mktemp)"
           trap 'rm -f "$root_body" "$registration_body"' EXIT
