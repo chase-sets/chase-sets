@@ -754,7 +754,7 @@ describe("native Discovery host in a development stack", () => {
       WORKER_DISCOVERY_CATEGORY_HOST: "native",
       WORKER_DISCOVERY_SEARCH_HOST: "native",
       WORKER_DISCOVERY_PICKER_HOST: "native",
-      WORKER_INVENTORY_ALLOCATION_HOST: "native",
+      WORKER_NATIVE_PROJECTION_GROUPS: "allocation",
       WORKER_DISCOVERY_HOST_BINARY: binary,
       CHASE_SETS_DEV_POSTGRES_CA: ca,
     });

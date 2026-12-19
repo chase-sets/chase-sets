@@ -82,17 +82,26 @@ const SERVER = /^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?:[1-9]\d{0,4}$/u;
 const FINGERPRINT_LIMIT = 4096;
 const FINGERPRINT = /^fingerprint v1 [\x21-\x7e ]+\n$/u;
 
-/** The projections the native host serves, each on its own socket. */
-export type HostProjection = "category" | "search" | "picker" | "allocation";
+/**
+ * The projections the native host serves, each on its own socket: the dedicated
+ * Discovery services, and the shared groups registered with the host by name
+ * (lowercase letters and digits in hyphen-separated words).
+ */
+export type HostProjection = "category" | "search" | "picker" | (string & {});
+const PROJECTION_NAME = /^(?=.{1,40}$)[a-z0-9]+(?:-[a-z0-9]+)*$/u;
+
+/** Whether the host could serve a projection under this name. */
+export function hostProjectionName(name: string): name is HostProjection {
+  return PROJECTION_NAME.test(name);
+}
 /** A setting the host attests because it changes what a projection writes. */
 export type HostSetting = "aliases=on" | "aliases=off";
 
-/** The contexts the native host's projections read from; each is a binding of its own. */
-export type HostSource = "catalog" | "collections" | "inventory";
+/** A context a hosted projection reads or writes beyond Discovery; each is a binding of its own. */
+export type HostSource = string;
 /**
  * The databases the worker configured the host with: Discovery, the control
- * plane, and the source each hosted projection reads (Inventory is also the
- * allocation's target).
+ * plane, and each context a hosted projection reads or writes.
  */
 export type HostDatabases = Readonly<
   { discovery: CategoryHostDatabase; control: CategoryHostDatabase } & Partial<Record<HostSource, CategoryHostDatabase>>
@@ -118,11 +127,11 @@ export function categoryHostFingerprint(
   const { build, binding, databases, setting } = input;
   const source = binding.sourceContextName;
   const target = binding.targetContextName;
-  // A binding names only the source database it was configured with, never Discovery or control.
+  // A binding names only databases it was configured with, never the control plane;
+  // Discovery is never a source.
   if (!CONTEXT.test(source) || source === "discovery" || source === "control" || !Object.hasOwn(databases, source))
     throw unavailable();
-  // It writes Discovery, or the source context it reads (the allocation's Inventory).
-  if (target !== "discovery" && target !== source) throw unavailable();
+  if (!CONTEXT.test(target) || target === "control" || !Object.hasOwn(databases, target)) throw unavailable();
   const prefixes = binding.streamPrefixes ?? [];
   if (!prefixes.every((prefix) => STREAM_PREFIX.test(prefix))) throw unavailable();
   const configuredDatabases: Readonly<Record<string, CategoryHostDatabase | undefined>> = databases;
@@ -158,7 +167,7 @@ export function categoryHostFingerprint(
       ...(prefixes.length ? [`streams=${prefixes.join(",")}`] : []),
       ...(setting === undefined ? [] : [setting]),
       named(source),
-      ...(target === source ? [] : [discovery]),
+      ...(target === source ? [] : [target === "discovery" ? discovery : named(target)]),
       named("control"),
     ].join(" ") + "\n";
   if (line.length > FINGERPRINT_LIMIT || !FINGERPRINT.test(line)) throw unavailable();
@@ -169,32 +178,39 @@ export function categoryHostFingerprint(
  * The most cascade refreshes one pass of each projection may commit beyond its
  * events: the runner's chunk budget, which a dispatcher binding repeats.
  */
-export const HOST_CASCADE_BUDGET: Readonly<Record<HostProjection, number>> = Object.freeze({
+export const HOST_CASCADE_BUDGET: Readonly<Record<"category" | "search" | "picker", number>> = Object.freeze({
   category: 0,
   search: 500,
   picker: 0,
-  allocation: 0,
 });
+/** A projection's cascade budget; a shared group does not cascade. */
+export function hostCascadeBudget(projection: HostProjection) {
+  return Object.hasOwn(HOST_CASCADE_BUDGET, projection)
+    ? HOST_CASCADE_BUDGET[projection as keyof typeof HOST_CASCADE_BUDGET]
+    : 0;
+}
 // A pass reads at most one page of events.
 const PAGE_LIMIT = 100;
 
-const APPLIED = {
-  category: /^applied (native-category-[0-9a-f]{32}) ([1-9]\d{0,18}) (0|[1-9]\d{0,18}) (0|[1-9]\d{0,2})\n$/u,
-  search: /^applied (native-search-[0-9a-f]{32}) ([1-9]\d{0,18}) (0|[1-9]\d{0,18}) (0|[1-9]\d{0,2})\n$/u,
-  picker: /^applied (native-picker-[0-9a-f]{32}) ([1-9]\d{0,18}) (0|[1-9]\d{0,18}) (0|[1-9]\d{0,2})\n$/u,
-  allocation: /^applied (native-allocation-[0-9a-f]{32}) ([1-9]\d{0,18}) (0|[1-9]\d{0,18}) (0|[1-9]\d{0,2})\n$/u,
-} as const;
+// Each socket's owner names its projection; another projection's reply is refused.
+// A name is lowercase letters, digits and hyphens, so it needs no escaping.
+function ownerPattern(projection: HostProjection, rest: string) {
+  if (!hostProjectionName(projection)) throw unavailable();
+  return new RegExp(`^${rest.replace("OWNER", `(native-${projection}-[0-9a-f]{32})`)}\\n$`, "u");
+}
+const APPLIED = (projection: HostProjection) =>
+  ownerPattern(projection, String.raw`applied OWNER ([1-9]\d{0,18}) (0|[1-9]\d{0,18}) (0|[1-9]\d{0,2})`);
 
 function parseReply(frame: string, projection: HostProjection): ProjectionReply {
   if (frame === "contended\n") return { kind: "contended" };
   if (frame === "failed\n") return { kind: "failed" };
   // Each socket's owner names its projection; another projection's receipt is refused.
-  const match = APPLIED[projection].exec(frame);
+  const match = APPLIED(projection).exec(frame);
   if (!match) throw unavailable();
   const fencingToken = BigInt(match[2]!);
   const checkpoint = BigInt(match[3]!);
   const processed = Number(match[4]);
-  const budget = HOST_CASCADE_BUDGET[projection];
+  const budget = hostCascadeBudget(projection);
   if (
     fencingToken > MAX_I64 ||
     checkpoint > MAX_I64 ||
@@ -208,21 +224,16 @@ function parseReply(frame: string, projection: HostProjection): ProjectionReply 
 // Replay passes for up to half the host's 40 s pass deadline: at most a few
 // hundred pages, each of at most PAGE_LIMIT events. Each socket's owner names
 // its projection, as for a pass.
-const RECOVERY = {
-  category:
-    /^recovery (native-category-[0-9a-f]{32}) ([1-9]\d{0,18}) (current|reset|replayed (0|[1-9]\d{0,18}) (0|[1-9]\d{0,8})|completed (0|[1-9]\d{0,18}))\n$/u,
-  search:
-    /^recovery (native-search-[0-9a-f]{32}) ([1-9]\d{0,18}) (current|reset|replayed (0|[1-9]\d{0,18}) (0|[1-9]\d{0,8})|completed (0|[1-9]\d{0,18}))\n$/u,
-  picker:
-    /^recovery (native-picker-[0-9a-f]{32}) ([1-9]\d{0,18}) (current|reset|replayed (0|[1-9]\d{0,18}) (0|[1-9]\d{0,8})|completed (0|[1-9]\d{0,18}))\n$/u,
-  allocation:
-    /^recovery (native-allocation-[0-9a-f]{32}) ([1-9]\d{0,18}) (current|reset|replayed (0|[1-9]\d{0,18}) (0|[1-9]\d{0,8})|completed (0|[1-9]\d{0,18}))\n$/u,
-} as const;
+const RECOVERY = (projection: HostProjection) =>
+  ownerPattern(
+    projection,
+    String.raw`recovery OWNER ([1-9]\d{0,18}) (current|reset|replayed (0|[1-9]\d{0,18}) (0|[1-9]\d{0,8})|completed (0|[1-9]\d{0,18}))`,
+  );
 
 function parseRecovery(frame: string, projection: HostProjection): RecoveryReply {
   if (frame === "contended\n") return { kind: "contended" };
   if (frame === "failed\n") return { kind: "failed" };
-  const match = RECOVERY[projection].exec(frame);
+  const match = RECOVERY(projection).exec(frame);
   if (!match) throw unavailable();
   const fencingToken = BigInt(match[2]!);
   const checkpoint = match[4] ?? match[6];
@@ -254,23 +265,18 @@ function streamHex(streamId: string) {
   return bytes.toString("hex");
 }
 
-const RETRY = {
-  category:
-    /^retry (native-category-[0-9a-f]{32}) ([1-9]\d{0,18}) (0|[1-9]\d{0,15}) (0|[1-9]\d{0,15}) (resolved|already-resolved|transient|poison|deferred|cascade|deadline)\n$/u,
-  search:
-    /^retry (native-search-[0-9a-f]{32}) ([1-9]\d{0,18}) (0|[1-9]\d{0,15}) (0|[1-9]\d{0,15}) (resolved|already-resolved|transient|poison|deferred|cascade|deadline)\n$/u,
-  picker:
-    /^retry (native-picker-[0-9a-f]{32}) ([1-9]\d{0,18}) (0|[1-9]\d{0,15}) (0|[1-9]\d{0,15}) (resolved|already-resolved|transient|poison|deferred|cascade|deadline)\n$/u,
-  allocation:
-    /^retry (native-allocation-[0-9a-f]{32}) ([1-9]\d{0,18}) (0|[1-9]\d{0,15}) (0|[1-9]\d{0,15}) (resolved|already-resolved|transient|poison|deferred|cascade|deadline)\n$/u,
-} as const;
+const RETRY = (projection: HostProjection) =>
+  ownerPattern(
+    projection,
+    String.raw`retry OWNER ([1-9]\d{0,18}) (0|[1-9]\d{0,15}) (0|[1-9]\d{0,15}) (resolved|already-resolved|transient|poison|deferred|cascade|deadline)`,
+  );
 // "retry", owner, fence, two counts and the longest state, with separators.
 const RETRY_REPLY_LIMIT = 160;
 
 function parseRetry(frame: string, projection: HostProjection): RetryReply {
   if (frame === "contended\n") return { kind: "contended" };
   if (frame === "failed\n") return { kind: "failed" };
-  const match = RETRY[projection].exec(frame);
+  const match = RETRY(projection).exec(frame);
   if (!match) throw unavailable();
   const fencingToken = BigInt(match[2]!);
   const inspected = Number(match[3]);
@@ -302,6 +308,7 @@ export function createCategoryProjectionSocket(path: string | (() => string)): P
 /** A client for one projection's socket on the native host; it sends only that projection's run verb. */
 /** `path` may name the endpoint at each connection: a restarted Windows development host listens on new pipes. */
 export function createProjectionSocket(path: string | (() => string), projection: HostProjection): ProjectionPort {
+  if (!hostProjectionName(projection)) throw unavailable();
   const endpoint = typeof path === "function" ? path : () => path;
   const run = `${projection}.run` as const;
   const recover = `${projection}.recover` as const;

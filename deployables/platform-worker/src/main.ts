@@ -460,23 +460,29 @@ const discoveryCategory = await startDiscoveryCategoryNative({
   // group on a third socket, binding Collections. A dispatcher that refuses at
   // boot leaves the picker on TypeScript.
   ...(config.discoveryPickerHost === "native" ? { picker: true } : {}),
-  // Default off. When native, the same host also serves the Inventory channel
-  // allocation group on its own socket, binding Inventory. A dispatcher that
-  // refuses at boot leaves the allocation on TypeScript.
-  ...(config.inventoryAllocationHost === "native" ? { allocation: true } : {}),
+  // Default none. Each registered shared group listed (see
+  // native-shared-groups.ts) is served by the same host on its own socket,
+  // binding the contexts it reads and writes. A dispatcher that refuses at boot
+  // leaves that group on TypeScript.
+  ...(config.nativeProjectionGroups.length > 0 ? { shared: config.nativeProjectionGroups } : {}),
 });
 const discoveryCategoryDispatch = discoveryCategory.state === "native" ? discoveryCategory.dispatch : undefined;
 const discoverySearchDispatch = discoveryCategory.state === "native" ? discoveryCategory.searchDispatch : undefined;
 const discoveryPickerDispatch = discoveryCategory.state === "native" ? discoveryCategory.pickerDispatch : undefined;
-const inventoryAllocationDispatch =
-  discoveryCategory.state === "native" ? discoveryCategory.allocationDispatch : undefined;
+// Each shared group the host took over, by group, in the configured order.
+const sharedGroupDispatches = (discoveryCategory.state === "native" ? config.nativeProjectionGroups : []).flatMap(
+  (name) => {
+    const dispatch = discoveryCategory.state === "native" ? discoveryCategory.sharedDispatches[name] : undefined;
+    return dispatch ? [{ name, dispatch, host: `discovery-${name}-host` }] : [];
+  },
+);
 const discoveryCategoryHost = discoveryCategory.state === "native" ? discoveryCategory.host : undefined;
 // Each native dispatcher takes every TypeScript path to its own group.
 const nativeDispatches = [
   discoveryCategoryDispatch,
   discoverySearchDispatch,
   discoveryPickerDispatch,
-  inventoryAllocationDispatch,
+  ...sharedGroupDispatches.map((shared) => shared.dispatch),
 ].filter((dispatch): dispatch is NonNullable<typeof dispatch> => dispatch !== undefined);
 const projectionRunners = collectWorkerRunners(runtime, {
   dispatches: nativeDispatches,
@@ -617,7 +623,8 @@ function recoveryFailureReason(cause: unknown) {
 function nativeHostName(dispatch: ProjectionDispatch) {
   if (dispatch === discoverySearchDispatch) return "discovery-search-host";
   if (dispatch === discoveryPickerDispatch) return "discovery-picker-host";
-  if (dispatch === inventoryAllocationDispatch) return "discovery-allocation-host";
+  const shared = sharedGroupDispatches.find((candidate) => candidate.dispatch === dispatch);
+  if (shared) return shared.host;
   return "discovery-category-host";
 }
 // The host's own recovery of its group.
@@ -694,19 +701,19 @@ const discoveryPickerPump = discoveryPickerDispatch
       ...dispatchRecovery(discoveryPickerDispatch, "discovery-picker-host"),
     })
   : null;
-const inventoryAllocationPump = inventoryAllocationDispatch
-  ? startProjectionDispatchPump({
-      dispatch: inventoryAllocationDispatch,
-      pollIntervalMs: config.pollIntervalMs,
-      workSignalStore,
-      onFailure: () => {
-        logger.warn("Inventory allocation host pass was not confirmed.", {
-          type: "discovery-allocation-host.pass_unconfirmed",
-        });
-      },
-      ...dispatchRecovery(inventoryAllocationDispatch, "discovery-allocation-host"),
-    })
-  : null;
+const sharedGroupPumps = sharedGroupDispatches.map(({ name, dispatch, host }) => ({
+  name,
+  host,
+  pump: startProjectionDispatchPump({
+    dispatch,
+    pollIntervalMs: config.pollIntervalMs,
+    workSignalStore,
+    onFailure: () => {
+      logger.warn("Native group host pass was not confirmed.", { type: `${host}.pass_unconfirmed` });
+    },
+    ...dispatchRecovery(dispatch, host),
+  }),
+}));
 const runnerGroups = [
   createRunnerGroup("projections", projectionRunners, config.projectionMaxConcurrentRunners),
   createRunnerGroup("operations", projectionOperationRunners, config.projectionOperations.runnerCount),
@@ -1014,12 +1021,15 @@ const buildWorkerStatusPayload = async (): Promise<Record<string, unknown>> => {
     discoveryPickerHost: discoveryPickerDispatch
       ? { mode: "native" }
       : { mode: config.discoveryPickerHost, ...(config.discoveryPickerHost === "native" ? { fallback: true } : {}) },
-    inventoryAllocationHost: inventoryAllocationDispatch
-      ? { mode: "native" }
-      : {
-          mode: config.inventoryAllocationHost,
-          ...(config.inventoryAllocationHost === "native" ? { fallback: true } : {}),
-        },
+    // Each configured group: native, or on TypeScript as a fallback when its binding or dispatcher refused.
+    nativeProjectionGroups: Object.fromEntries(
+      config.nativeProjectionGroups.map((name) => [
+        name,
+        sharedGroupDispatches.some((shared) => shared.name === name)
+          ? { mode: "native" }
+          : { mode: "off", fallback: true },
+      ]),
+    ),
     projectionWakeControls: {
       schedulerEnabled: config.projectionWakeScheduler.enabled,
       pushDispatchEnabled: config.projectionWakeScheduler.pushDispatchEnabled,
@@ -1166,19 +1176,18 @@ startGracefulHttpServer({
             });
           }
         })(),
-        (async () => {
-          if (!inventoryAllocationPump) return;
+        ...sharedGroupPumps.map(async ({ name, host, pump }) => {
           const stopped = await runWithRuntimeLifecycleTimeout(
-            "platform-worker.inventory-allocation-dispatch-stop",
-            () => inventoryAllocationPump.stop(),
+            `platform-worker.native-${name}-dispatch-stop`,
+            () => pump.stop(),
             { logger },
           );
           if (stopped.value !== true) {
-            logger.warn("Inventory allocation dispatcher did not confirm a quiescent drain.", {
-              type: "discovery-allocation-host.drain_unconfirmed",
+            logger.warn("Native group dispatcher did not confirm a quiescent drain.", {
+              type: `${host}.drain_unconfirmed`,
             });
           }
-        })(),
+        }),
       ]);
       if (discoveryCategoryHost) {
         // Covers the host's own drain; the pod's termination grace must cover the whole drain sequence.

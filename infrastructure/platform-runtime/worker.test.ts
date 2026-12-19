@@ -13,6 +13,7 @@ import {
   createCategoryProjectionSocket,
   createProjectionSocket,
   HOST_CASCADE_BUDGET,
+  hostCascadeBudget,
   type ProjectionDispatch,
   createDurableJobLaneRunners,
   createWorkerRunnerLeaseName,
@@ -595,7 +596,9 @@ describe("native projection transport", () => {
     }
   });
   it("bounds each receipt's processed count by a page plus that projection's cascade budget", async () => {
-    expect(HOST_CASCADE_BUDGET).toEqual({ category: 0, search: 500, picker: 0, allocation: 0 });
+    expect(HOST_CASCADE_BUDGET).toEqual({ category: 0, search: 500, picker: 0 });
+    // A registered shared group never cascades.
+    expect(hostCascadeBudget("allocation")).toBe(0);
     const search = "native-search-" + "b".repeat(32);
     const picker = "native-picker-" + "c".repeat(32);
     const allocation = "native-allocation-" + "d".repeat(32);
