@@ -473,7 +473,12 @@ it.skipIf(!config)(
           disclosure: { showTrackedQuantities: false, showCurrentEstimatedValue: true },
           changedAt: at(15),
         });
-        await share("unlisted-access-rotated", "list_a", { keyId: "k1", verifier: "v1", generation: 1, rotatedAt: at(16) });
+        await share("unlisted-access-rotated", "list_a", {
+          keyId: "k1",
+          verifier: "v1",
+          generation: 1,
+          rotatedAt: at(16),
+        });
         await share("unlisted-access-revoked", "list_a", { generation: 2, revokedAt: at(17) });
         await created("list_b", { title: 42, description: "x" });
         await fact("archived", "list_b", { archivedAt: at(9) });
@@ -502,7 +507,11 @@ it.skipIf(!config)(
           show_current_estimated_value: true,
           policy_version: 4,
         });
-        expect(await page(native, "list_c")).toMatchObject({ title: "Again", ordered_line_ids: '["7"]', line_count: 1 });
+        expect(await page(native, "list_c")).toMatchObject({
+          title: "Again",
+          ordered_line_ids: '["7"]',
+          line_count: 1,
+        });
         expect((await rows(native)).policies.find((p) => p.list_id === "list_a")).toMatchObject({
           unlisted_verifier: null,
           unlisted_generation: 2,
@@ -684,7 +693,37 @@ it.skipIf(!config)(
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each receipt is checkpoint and processed count; a refused page is a stall.
-      expect(receipts).toEqual([]);
+      expect(receipts).toEqual([
+        "empty=applied 0 0",
+        // The type and stream filters pass over two facts.
+        "a=applied 29 27",
+        "b-incumbent=1",
+        "b-native=applied 31 1",
+        "f-steps=reset,completed",
+        "f-incumbent=completed",
+        'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+        "f-current=current",
+        "f-after=applied 31 0",
+        "g-steps=reset,completed",
+        "g-after=applied 31 0",
+        "h-rebuild=recovery stalled",
+        // Eight rejections and two throws, the creation q1 defers, the other
+        // lists' facts and list_a's line.
+        "d=applied 52 21",
+        'd-blocked=[["collections.saved-list-q1",1],["collections.saved-list-q10",0],["collections.saved-list-q2",0],["collections.saved-list-q3",0],["collections.saved-list-q4",0],["collections.saved-list-q8",0],["collections.saved-list-q9",0],["collections.saved-list-sharing-q5",0],["collections.saved-list-sharing-q6",0],["collections.saved-list-sharing-q7",0]]',
+        "d-retry=still blocked",
+        "d-retry-none=already resolved",
+        "d-retry-incumbent=still-blocked",
+        "c-native=page refused",
+        "c-incumbent=1",
+        "c-resume=applied 53 0",
+        "o-native=page refused",
+        "o-incumbent=1",
+        "o-resume=applied 54 0",
+        // The replay stops at the first stalled fact; the incumbent's at the blocked streams.
+        "e-steps=reset,recovery database error",
+        "e-incumbent=Projection group 'collections.collections.saved-list-shared-page-projection' cannot complete rebuild with blocked streams.",
+      ]);
     } finally {
       await closeMultiContextTestPools(pools);
     }

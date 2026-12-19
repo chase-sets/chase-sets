@@ -176,7 +176,13 @@ mod tests {
             TextBind(None).to_sql(&Type::BOOL, &mut out),
             Ok(IsNull::Yes)
         ));
-        for ty in [Type::TEXT, Type::TIMESTAMPTZ, Type::INT4, Type::JSONB, Type::BOOL] {
+        for ty in [
+            Type::TEXT,
+            Type::TIMESTAMPTZ,
+            Type::INT4,
+            Type::JSONB,
+            Type::BOOL,
+        ] {
             assert!(TextBind::accepts(&ty));
         }
         for ty in [Type::JSON, Type::INT8, Type::TEXT_ARRAY, Type::TIMESTAMP] {

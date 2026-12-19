@@ -178,32 +178,98 @@ fn the_statements_are_the_incumbent_text() {
     assert_eq!(source.matches('`').count(), 2 * templates.len());
     assert_eq!(source.matches(".query").count(), templates.len());
     for (pinned, count) in [
-        (r#"        [event.data.listId, event.data.title, event.data.description, event.data.createdAt, streamVersion(event)],"#, 1),
-        (r#"        [event.data.listId, event.data.ownerAccountId],"#, 1),
-        (r#"        [event.data.listId, event.data.title, event.data.description, event.data.changedAt, streamVersion(event)],"#, 1),
-        (r#"        [event.data.listId, event.data.archivedAt, streamVersion(event)],"#, 1),
-        (r#"        [event.data.listId, event.data.visibility, event.data.changedAt, streamVersion(event)],"#, 1),
-        (r#"        [event.data.listId, event.data.lineId, event.data.changedAt, streamVersion(event)],"#, 1),
-        (r#"        [event.data.listId, event.data.lineId, JSON.stringify(event.data.product), event.data.trackedQuantity],"#, 1),
-        (r#"        [event.data.listId, event.data.lineId, event.data.addedAt, streamVersion(event)],"#, 1),
-        (r#"        [event.data.listId, event.data.lineId, event.data.trackedQuantity],"#, 1),
-        (r#"        [event.data.listId, event.data.changedAt, streamVersion(event)],"#, 1),
+        (
+            r#"        [event.data.listId, event.data.title, event.data.description, event.data.createdAt, streamVersion(event)],"#,
+            1,
+        ),
+        (
+            r#"        [event.data.listId, event.data.ownerAccountId],"#,
+            1,
+        ),
+        (
+            r#"        [event.data.listId, event.data.title, event.data.description, event.data.changedAt, streamVersion(event)],"#,
+            1,
+        ),
+        (
+            r#"        [event.data.listId, event.data.archivedAt, streamVersion(event)],"#,
+            1,
+        ),
+        (
+            r#"        [event.data.listId, event.data.visibility, event.data.changedAt, streamVersion(event)],"#,
+            1,
+        ),
+        (
+            r#"        [event.data.listId, event.data.lineId, event.data.changedAt, streamVersion(event)],"#,
+            1,
+        ),
+        (
+            r#"        [event.data.listId, event.data.lineId, JSON.stringify(event.data.product), event.data.trackedQuantity],"#,
+            1,
+        ),
+        (
+            r#"        [event.data.listId, event.data.lineId, event.data.addedAt, streamVersion(event)],"#,
+            1,
+        ),
+        (
+            r#"        [event.data.listId, event.data.lineId, event.data.trackedQuantity],"#,
+            1,
+        ),
+        (
+            r#"        [event.data.listId, event.data.changedAt, streamVersion(event)],"#,
+            1,
+        ),
         (r#"        [event.data.listId, event.data.lineId],"#, 1),
-        (r#"        [event.data.listId, event.data.lineId, event.data.changedAt, streamVersion(event), removedLine],"#, 1),
+        (
+            r#"        [event.data.listId, event.data.lineId, event.data.changedAt, streamVersion(event), removedLine],"#,
+            1,
+        ),
         (r#"        [event.data.listId],"#, 1),
-        (r#"        [event.data.listId, JSON.stringify(reordered), event.data.changedAt, streamVersion(event)],"#, 1),
-        (r#"        [event.data.listId, event.data.ownerAccountId, streamVersion(event), event.data.configuredAt],"#, 1),
-        (r#"        [event.data.listId, event.data.verifier, event.data.generation, streamVersion(event), event.data.rotatedAt],"#, 1),
-        (r#"        [event.data.listId, event.data.generation, streamVersion(event), event.data.revokedAt],"#, 1),
-        (r#"    [listId, disclosure.showTrackedQuantities, disclosure.showCurrentEstimatedValue, policyVersion, changedAt],"#, 1),
+        (
+            r#"        [event.data.listId, JSON.stringify(reordered), event.data.changedAt, streamVersion(event)],"#,
+            1,
+        ),
+        (
+            r#"        [event.data.listId, event.data.ownerAccountId, streamVersion(event), event.data.configuredAt],"#,
+            1,
+        ),
+        (
+            r#"        [event.data.listId, event.data.verifier, event.data.generation, streamVersion(event), event.data.rotatedAt],"#,
+            1,
+        ),
+        (
+            r#"        [event.data.listId, event.data.generation, streamVersion(event), event.data.revokedAt],"#,
+            1,
+        ),
+        (
+            r#"    [listId, disclosure.showTrackedQuantities, disclosure.showCurrentEstimatedValue, policyVersion, changedAt],"#,
+            1,
+        ),
         (r#"    [listId, version, changedAt],"#, 2),
         (r#"      const removedLine = removed.rows.length > 0;"#, 1),
-        (r#"      const current = stringArray(result.rows[0]?.ordered_line_ids);"#, 1),
-        (r#"      const reordered = reorderLine(current, event.data.lineId, event.data.afterLineId);"#, 1),
-        (r#"      await updatePolicyVersion(target, event.data.listId, streamVersion(event), event.data.changedAt);"#, 1),
-        (r#"      await updateSharedPagePolicyVersion(target, event.data.listId, streamVersion(event), event.data.rotatedAt);"#, 1),
-        (r#"      await updateSharedPagePolicyVersion(target, event.data.listId, streamVersion(event), event.data.revokedAt);"#, 1),
-        (r#"function reorderLine(current: readonly string[], lineId: string, afterLineId: string | null): string[] {"#, 1),
+        (
+            r#"      const current = stringArray(result.rows[0]?.ordered_line_ids);"#,
+            1,
+        ),
+        (
+            r#"      const reordered = reorderLine(current, event.data.lineId, event.data.afterLineId);"#,
+            1,
+        ),
+        (
+            r#"      await updatePolicyVersion(target, event.data.listId, streamVersion(event), event.data.changedAt);"#,
+            1,
+        ),
+        (
+            r#"      await updateSharedPagePolicyVersion(target, event.data.listId, streamVersion(event), event.data.rotatedAt);"#,
+            1,
+        ),
+        (
+            r#"      await updateSharedPagePolicyVersion(target, event.data.listId, streamVersion(event), event.data.revokedAt);"#,
+            1,
+        ),
+        (
+            r#"function reorderLine(current: readonly string[], lineId: string, afterLineId: string | null): string[] {"#,
+            1,
+        ),
         (r#"        event.data.disclosure,"#, 2),
     ] {
         assert_eq!(source.matches(pinned).count(), count, "{pinned}");
@@ -308,7 +374,10 @@ fn lines_bind_the_product_as_json_text() {
     );
     // JSON.stringify(undefined) binds NULL; a string binds its JSON text.
     assert_eq!(
-        steps(LINE_ADDED, json!({ "listId": "list_1", "trackedQuantity": 1 }))[0],
+        steps(
+            LINE_ADDED,
+            json!({ "listId": "list_1", "trackedQuantity": 1 })
+        )[0],
         write(LINE_ADDED_SQL, vec![s("list_1"), None, None, s("1")])
     );
     assert_eq!(
@@ -357,12 +426,19 @@ fn a_removal_binds_whether_the_delete_returned_a_row() {
 fn a_reorder_follows_reorder_line() {
     let ids = |items: &[&str]| items.iter().map(|i| (*i).to_owned()).collect::<Vec<_>>();
     let current = ids(&["a", "b", "c", "b"]);
-    let order = |line: Value, after: Option<Value>| reorder_line(&current, Some(&line), after.as_ref());
+    let order =
+        |line: Value, after: Option<Value>| reorder_line(&current, Some(&line), after.as_ref());
     // Null moves the line, every copy of it, to the front.
-    assert_eq!(order(json!("c"), Some(json!(null))), ids(&["c", "a", "b", "b"]));
+    assert_eq!(
+        order(json!("c"), Some(json!(null))),
+        ids(&["c", "a", "b", "b"])
+    );
     assert_eq!(order(json!("b"), Some(json!(null))), ids(&["b", "a", "c"]));
     // After another line: just behind its first copy.
-    assert_eq!(order(json!("a"), Some(json!("c"))), ids(&["b", "c", "a", "b"]));
+    assert_eq!(
+        order(json!("a"), Some(json!("c"))),
+        ids(&["b", "c", "a", "b"])
+    );
     assert_eq!(order(json!("b"), Some(json!("a"))), ids(&["a", "b", "c"]));
     // A missing or non-string after, the line itself, an unknown after, a
     // non-string or unknown line: the order is unchanged.
@@ -393,7 +469,9 @@ fn a_reorder_follows_reorder_line() {
     );
     // The stored order's strings only; a missing page or non-array is empty.
     assert_eq!(
-        update.statement(Some(&json!(["a", 7, "b", null, "\u{e9}\""]))).values,
+        update
+            .statement(Some(&json!(["a", 7, "b", null, "\u{e9}\""])))
+            .values,
         vec![s("list_1"), s(r#"["b","a","é\""]"#), s(AT), s("4")]
     );
     for stored in [None, Some(json!({ "b": 1 }))] {
@@ -412,10 +490,7 @@ fn sharing_writes_the_policy_and_the_page_disclosure() {
             json!({ "listId": "list_1", "ownerAccountId": "acc_1", "disclosure": disclosure, "configuredAt": AT })
         ),
         vec![
-            write(
-                CONFIGURED_SQL,
-                vec![s("list_1"), s("acc_1"), s("4"), s(AT)]
-            ),
+            write(CONFIGURED_SQL, vec![s("list_1"), s("acc_1"), s("4"), s(AT)]),
             write(
                 DISCLOSURE_SQL,
                 vec![s("list_1"), s("true"), s("no"), s("4"), s(AT)]
@@ -524,7 +599,10 @@ fn array_and_object_binds_and_non_object_payloads_stall() {
     );
     // The reorder's line ids are compared, not bound.
     assert!(matches!(
-        plan(&fact(LINE_REORDERED, json!({ "lineId": ["a"], "afterLineId": {} }))),
+        plan(&fact(
+            LINE_REORDERED,
+            json!({ "lineId": ["a"], "afterLineId": {} })
+        )),
         Ok(Some(Plan::Reorder { .. }))
     ));
     for payload in [json!(null), json!([]), json!("x"), json!(1)] {

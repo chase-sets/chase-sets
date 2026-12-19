@@ -17,7 +17,8 @@ mod tests;
 pub const SUBSCRIPTION: &str = "collections.collections.saved-list-shared-page-projection";
 pub const PROJECTION: &str = "collections.saved-list-shared-page-projection";
 pub const CHECKPOINT: &str = "collections.saved-list-shared-page-projection:collections:v1";
-pub const LEASE: &str = "projection-group:collections.collections.saved-list-shared-page-projection";
+pub const LEASE: &str =
+    "projection-group:collections.collections.saved-list-shared-page-projection";
 pub const CONFIGURED: &str = "collections.saved-list-sharing.configured";
 pub const DISCLOSURE_CHANGED: &str = "collections.saved-list-sharing.disclosure-changed";
 pub const ACCESS_REVOKED: &str = "collections.saved-list-sharing.unlisted-access-revoked";
@@ -161,7 +162,8 @@ pub const LINE_REMOVED_SQL: &str = r#"UPDATE collections_saved_list_shared_pages
          WHERE list_id = $1"#;
 
 /// `collections.saved-list.line-reordered`: the read of the current order.
-pub const ORDER_READ_SQL: &str = r#"SELECT ordered_line_ids FROM collections_saved_list_shared_pages WHERE list_id = $1"#;
+pub const ORDER_READ_SQL: &str =
+    r#"SELECT ordered_line_ids FROM collections_saved_list_shared_pages WHERE list_id = $1"#;
 
 /// `collections.saved-list.line-reordered`: the new order.
 pub const REORDERED_SQL: &str = r#"UPDATE collections_saved_list_shared_pages
@@ -226,10 +228,16 @@ pub enum Plan {
     Steps(Vec<Step>),
     /// `line-removed`: the delete, then the page update bound with whether
     /// it deleted a line.
-    Removal { delete: Statement, update: Removal },
+    Removal {
+        delete: Statement,
+        update: Removal,
+    },
     /// `line-reordered`: the read of the page's order, then the update to
     /// the order `reorderLine` computes from it.
-    Reorder { read: Statement, update: Reorder },
+    Reorder {
+        read: Statement,
+        update: Reorder,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -347,7 +355,11 @@ fn string_array(value: Option<&Value>) -> Vec<String> {
 
 /// `reorderLine`. Only a string can equal a stored line id; `afterLineId`
 /// moves the line to the front only when it is null, not when it is missing.
-pub fn reorder_line(current: &[String], line: Option<&Value>, after: Option<&Value>) -> Vec<String> {
+pub fn reorder_line(
+    current: &[String],
+    line: Option<&Value>,
+    after: Option<&Value>,
+) -> Vec<String> {
     let Some(Value::String(line)) = line else {
         return current.to_vec();
     };
@@ -380,7 +392,10 @@ fn disclosure(
     let shown = match data.get("disclosure") {
         None | Some(Value::Null) => return Ok(Step::Throw),
         Some(Value::Object(members)) => (
-            bind(members.get("showTrackedQuantities"), "showTrackedQuantities")?,
+            bind(
+                members.get("showTrackedQuantities"),
+                "showTrackedQuantities",
+            )?,
             bind(
                 members.get("showCurrentEstimatedValue"),
                 "showCurrentEstimatedValue",
@@ -404,7 +419,8 @@ pub fn plan(row: &Fact) -> Result<Option<Plan>, Stop> {
     let member = |key: &'static str| bind(data.get(key), key);
     let list = member("listId")?;
     let version = Some(stream_version(row.version));
-    let write = |sql: &'static str, values: Vec<Option<String>>| Step::Write(Statement { sql, values });
+    let write =
+        |sql: &'static str, values: Vec<Option<String>>| Step::Write(Statement { sql, values });
     let steps = match kind {
         CREATED => {
             let created = member("createdAt")?;
