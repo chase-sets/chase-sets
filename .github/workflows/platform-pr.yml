@@ -2705,6 +2705,12 @@ jobs:
           require_job "Deploy Preview and Smoke" "${{ needs['preview-deploy-smoke'].result }}" "${{ needs['change-scope'].outputs.preview_deploy_smoke_required }}"
           require_job "Compose Boot Smoke" "${{ needs['compose-preview-smoke'].result }}" "${{ needs['change-scope'].outputs.compose_preview_smoke_required }}"
 
+      - name: Verify native crate tests
+        env:
+          NATIVE_CRATES_JSON: ${{ needs['change-scope'].outputs.native_crates_json }}
+          NATIVE_CRATE_TESTS_RESULT: ${{ needs['native-crate-tests'].result }}
+        run: node ./scripts/lib/native-crate-test-scope.mjs require-result
+
       - name: Verify canonical proof sets
         env:
           REQUIRED_PROOF_PATHS_JSON: ${{ needs['change-scope'].outputs.required_proof_paths_json }}
@@ -2712,12 +2718,6 @@ jobs:
           REQUIRED_PROOF_SELECTION_MODE: ${{ needs['change-scope'].outputs.required_proof_selection_mode }}
           CANONICAL_PROOF_RESULT: ${{ needs['canonical-proof-sets'].result }}
         run: node ./scripts/lib/context-proof-sets.mjs require-result
-
-      - name: Verify native crate tests
-        env:
-          NATIVE_CRATES_JSON: ${{ needs['change-scope'].outputs.native_crates_json }}
-          NATIVE_CRATE_TESTS_RESULT: ${{ needs['native-crate-tests'].result }}
-        run: node ./scripts/lib/native-crate-test-scope.mjs require-result
 
       - name: Summarize PR release status
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
