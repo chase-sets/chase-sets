@@ -771,7 +771,10 @@ fn each_multi_source_group_binds_its_runners_subscriptions_in_run_order() {
     use chase_sets_settlement_support_hold_runner as hold;
     assert_eq!(
         members("seller-accounts"),
-        expect(&[(&seller::IDENTITY, seller::ORDER), (&seller::MARKETPLACE, seller::ORDER)])
+        expect(&[
+            (&seller::IDENTITY, seller::ORDER),
+            (&seller::MARKETPLACE, seller::ORDER)
+        ])
     );
     assert_eq!(
         members("sell-list"),
@@ -810,8 +813,10 @@ fn each_multi_source_group_binds_its_runners_subscriptions_in_run_order() {
     // by manifest order, then by source.
     for group in shared::MULTI_GROUPS {
         assert!(
-            group.members.windows(2).all(|w| (w[0].order, w[0].replay.source)
-                < (w[1].order, w[1].replay.source)),
+            group
+                .members
+                .windows(2)
+                .all(|w| (w[0].order, w[0].replay.source) < (w[1].order, w[1].replay.source)),
             "{}",
             group.name
         );
