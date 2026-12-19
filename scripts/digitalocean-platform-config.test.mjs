@@ -6761,6 +6761,9 @@ cat "$GITHUB_OUTPUT"`,
     expect(classifyStep).toContain(
       '--diagnostics artifacts/release-health/production-rollback-target-failure.json',
     );
+    expect(workflowStep(productionJob, "Upload release health summary")).toContain(
+      "artifacts/release-health/production-rollback-target-failure.json",
+    );
 
     expect(stagingJob).not.toContain("--attempts-out");
     expect(stagingJob).not.toContain("--admission-retry-rollback-target");

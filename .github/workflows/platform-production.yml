@@ -5780,6 +5780,7 @@ jobs:
             artifacts/release-health/production-readiness-gate.json
             artifacts/release-health/production-rollback.json
             artifacts/release-health/production-rollback-target.json
+            artifacts/release-health/production-rollback-target-failure.json
             artifacts/release-health/production-rollback-readiness.json
             artifacts/release-health/production-kubernetes-deploy-diagnostics.json
             artifacts/release-health/production-kubernetes-deployment-transition.json
