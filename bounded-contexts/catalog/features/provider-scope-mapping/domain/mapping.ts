@@ -5,6 +5,7 @@ import { assert } from "../../../support/runtime-support/common";
 export type ProviderScopeMappingReviewStatus = "proposed" | "accepted" | "auto-accepted" | "rejected" | "revoked";
 
 export type ProviderScopeMappingConfidenceTier = "exact" | "high" | "candidate" | "generated" | "manual";
+export type ProviderScopeMappingDisposition = "no-equivalent";
 
 export type ProviderScopeMappingLanguageCoordinates = Readonly<{
   languageCode: string | null;
@@ -44,6 +45,8 @@ export type ProviderScopeMappingCandidate = Readonly<
     reviewStatus: ProviderScopeMappingReviewStatus;
     provenance: ProviderScopeMappingProvenance;
     evidence: JsonObject;
+    disposition: ProviderScopeMappingDisposition | null;
+    dispositionReason: string | null;
   }
 >;
 
@@ -68,6 +71,8 @@ export type BuildProviderScopeMappingCandidateInput = Readonly<{
     mappingFingerprint?: string | null;
   }>;
   evidence?: JsonObject;
+  disposition?: ProviderScopeMappingDisposition | null;
+  dispositionReason?: string | null;
 }>;
 
 const CONFIDENCE_TIERS: readonly ProviderScopeMappingConfidenceTier[] = [
@@ -112,7 +117,22 @@ export function buildProviderScopeMappingCandidate(
   assert(REVIEW_STATUSES.includes(reviewStatus), `Unknown Provider Scope Mapping review status '${reviewStatus}'.`);
 
   const coordinates = normalizeCoordinates(input.coordinates, identity.providerKey);
-  assert(hasProviderCoordinate(coordinates), "Provider Scope Mapping requires at least one provider coordinate.");
+  const disposition = input.disposition ?? null;
+  assert(
+    disposition === null || disposition === "no-equivalent",
+    `Unknown Provider Scope Mapping disposition '${disposition}'.`,
+  );
+  const dispositionReason = input.dispositionReason?.trim() || null;
+  if (disposition === "no-equivalent") {
+    assert(dispositionReason !== null, "A no-equivalent Provider Scope Mapping requires a reason.");
+    assert(
+      !hasProviderCoordinate(coordinates),
+      "A no-equivalent Provider Scope Mapping cannot have provider coordinates.",
+    );
+  } else {
+    assert(hasProviderCoordinate(coordinates), "Provider Scope Mapping requires at least one provider coordinate.");
+    assert(dispositionReason === null, "A Provider Scope Mapping disposition reason requires a disposition.");
+  }
 
   const source = input.provenance.source.trim();
   assert(source.length > 0, "Provider Scope Mapping requires provenance source.");
@@ -131,6 +151,8 @@ export function buildProviderScopeMappingCandidate(
       mappingFingerprint: normalizeOptional(input.provenance.mappingFingerprint),
     },
     evidence: input.evidence ?? {},
+    disposition,
+    dispositionReason,
   };
 }
 
