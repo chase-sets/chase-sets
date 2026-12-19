@@ -45,9 +45,9 @@ function fixture(options = {}) {
           rows: [
             {
               siblingDatabases: 2,
-              publicConnect: options.siblingPublicConnect ? 1 : 0,
+              publicConnect: options.siblingPublicConnect || options.siblingPublicCreate ? 1 : 0,
               publicConnectAndTemporary: 0,
-              publicConnectAndCreate: 0,
+              publicConnectAndCreate: options.siblingPublicCreate ? 1 : 0,
             },
           ],
         };
@@ -56,12 +56,6 @@ function fixture(options = {}) {
         if (sql.includes("pg_try_advisory_xact_lock")) {
           assert.deepEqual(params, ["discovery-suggestion-reader-view-lifecycle"]);
           return { rows: [{ ok: !options.busy }] };
-        }
-        if (sql.includes("pg_catalog.has_database_privilege")) {
-          assert.match(sql, /d\.datallowconn AND d\.datname <> current_database\(\)/u);
-          assert.match(sql, /has_database_privilege\(\$1::name, d\.oid, 'CONNECT'\)/u);
-          assert.deepEqual(params, [discoveryStagingReaderRole]);
-          return { rows: [{ ok: !options.readerSiblingConnect }] };
         }
         if (sql.includes("has_any_column_privilege")) {
           assert.deepEqual(params, [
@@ -119,14 +113,60 @@ function fixture(options = {}) {
         target: { ...target, credentialRevision: scope.credentialRevision, ...options.readerTarget },
         client: {
           async query(sql) {
+            if (sql.includes("array_agg")) {
+              trace.push("list-siblings");
+              assert.match(sql, /has_database_privilege\(session_user, d\.oid, 'CONNECT'\)/u);
+              if (options.siblingListLost) throw new Error("private catalog detail");
+              return { rows: [{ names: options.siblings ?? ["defaultdb", "postgres", "template1"] }] };
+            }
             trace.push("read-reader-session");
             assert.match(sql, /pg_stat_ssl/u);
             assert.match(sql, /session_user = 'cs_staging_discovery_suggestion_reader'/u);
-            assert.match(sql, /has_database_privilege\(session_user, d\.oid, 'CONNECT'\)/u);
-            return { rows: [{ ok: !options.readerDenied && !options.freshSiblingConnect }] };
+            assert.doesNotMatch(sql, /pg_database/u);
+            return { rows: [{ ok: !options.readerDenied }] };
           },
           async end() {
             trace.push("close-reader");
+          },
+        },
+      };
+    },
+    async openReaderSibling(observed, name) {
+      assert.deepEqual(observed, scope);
+      trace.push(`open-sibling:${name}`);
+      if (options.loseSibling === name) throw new Error("private connection detail");
+      return {
+        target: {
+          ...target,
+          database: name,
+          credentialRevision: scope.credentialRevision,
+          ...(options.siblingTarget?.[name] ?? {}),
+        },
+        client: {
+          async query(sql, params) {
+            if (sql.includes("pg_stat_ssl")) {
+              assert.deepEqual(params, [name]);
+              assert.match(sql, /transaction_read_only'\) = 'on'/u);
+              assert.match(sql, /session_user = 'cs_staging_discovery_suggestion_reader'/u);
+              trace.push(`sibling-session:${name}`);
+              return { rows: [{ ok: options.siblingSessionDenied !== name }] };
+            }
+            assert.equal(params, undefined);
+            for (const rule of [
+              /has_function_privilege\(session_user, p\.oid, 'EXECUTE'\)/u,
+              /pg_largeobject_metadata/u,
+              /has_server_privilege/u,
+              /pg_user_mappings/u,
+              /pg_auth_members/u,
+            ]) {
+              assert.match(sql, rule);
+            }
+            trace.push(`sibling-privileges:${name}`);
+            return { rows: [{ ok: options.siblingDenied !== name }] };
+          },
+          async end() {
+            trace.push(`close-sibling:${name}`);
+            if (options.loseSiblingClose === name) throw new Error("private close detail");
           },
         },
       };
@@ -161,8 +201,24 @@ test("a named role is created in the locked owner transaction before a separatel
     "close-owner",
     "open-reader",
     "read-reader-session",
+    "list-siblings",
+    ...["defaultdb", "postgres", "template1"].flatMap((name) => [
+      `open-sibling:${name}`,
+      `sibling-session:${name}`,
+      `sibling-privileges:${name}`,
+      `close-sibling:${name}`,
+    ]),
     "close-reader",
   ]);
+});
+
+test("PUBLIC CONNECT on a sibling is admitted and checked as the reader, not refused before creation", async () => {
+  const { run, trace } = fixture({ siblingPublicConnect: true });
+  assert.deepEqual(await run(), { outcome: "provisioned", reason: null });
+  assert.ok(trace.includes("create-reader") && trace.includes("sibling-privileges:postgres"));
+  const none = fixture({ siblings: [] });
+  assert.deepEqual(await none.run(), { outcome: "provisioned", reason: null });
+  assert.deepEqual(none.trace.slice(-3), ["read-reader-session", "list-siblings", "close-reader"]);
 });
 
 test("wrong input or authority opens no writer transaction", async () => {
@@ -189,7 +245,7 @@ test("busy scope, insufficient owner, PUBLIC TEMP and an existing login never at
     [{ before: { outcome: "blocked", baseline: { public_database_create: true } } }, "target-public-create"],
     [{ before: { outcome: "unknown", reasons: ["raw catalog detail"] } }, "acl-refused"],
     [{ before: installed }, "reader-already-exists"],
-    [{ siblingPublicConnect: true }, "sibling-public-connect"],
+    [{ siblingPublicCreate: true }, "sibling-public-create"],
     [{ siblingUnknown: true }, "sibling-acl-unknown"],
   ]) {
     const { run, trace } = fixture(options);
@@ -207,7 +263,6 @@ test("post-create scope drift, a changed shared ACL or a credential error rolls 
       "reader-acl-refused",
     ],
     [{ loseCreation: true }, "role-create-refused"],
-    [{ readerSiblingConnect: true }, "reader-sibling-connect-refused"],
     [{ installerDenied: true }, "reader-boundary-refused"],
   ]) {
     const { run, trace } = fixture(options);
@@ -227,11 +282,7 @@ test("an unacknowledged COMMIT or ROLLBACK never reports success or opens the re
 });
 
 test("an acknowledged commit is not replayable when fresh identity, credential revision or close is unverified", async () => {
-  for (const options of [
-    { readerDenied: true },
-    { freshSiblingConnect: true },
-    { readerTarget: { credentialRevision: "another" } },
-  ]) {
+  for (const options of [{ readerDenied: true }, { readerTarget: { credentialRevision: "another" } }]) {
     const { run, trace } = fixture(options);
     assert.deepEqual(await run(), { outcome: "committed-unverified", reason: "reader-login-unconfirmed" });
     assert.equal(trace.filter((entry) => entry === "COMMIT").length, 1);
@@ -241,4 +292,34 @@ test("an acknowledged commit is not replayable when fresh identity, credential r
   const close = fixture({ loseOwnerClose: true });
   assert.deepEqual(await close.run(), { outcome: "committed-unverified", reason: "owner-close-unconfirmed" });
   assert.deepEqual(close.trace.slice(-2), ["COMMIT", "close-owner"]);
+});
+
+test("a sibling granting more than admission, or one the reader cannot inspect, leaves the role committed-unverified", async () => {
+  for (const options of [
+    { siblingDenied: "postgres" },
+    { siblingSessionDenied: "template1" },
+    { loseSibling: "defaultdb" },
+    { loseSiblingClose: "postgres" },
+    { siblingListLost: true },
+    { siblings: ["Mixed-Case"] },
+    { siblings: ["chase_sets_staging_discovery"] },
+    { siblings: ["postgres", "postgres"] },
+    { siblings: "postgres" },
+    { siblingTarget: { postgres: { database: "template1" } } },
+    { siblingTarget: { template1: { environment: "production" } } },
+    { siblingTarget: { defaultdb: { credentialRevision: "another" } } },
+  ]) {
+    const { run, trace } = fixture(options);
+    assert.deepEqual(await run(), { outcome: "committed-unverified", reason: "reader-sibling-privilege-refused" });
+    assert.equal(trace.filter((entry) => entry === "COMMIT").length, 1);
+    assert.equal(trace.at(-1), "close-reader");
+    const opened = trace.filter((entry) => entry.startsWith("open-sibling:")).map((entry) => entry.slice(13));
+    const closed = trace.filter((entry) => entry.startsWith("close-sibling:")).map((entry) => entry.slice(14));
+    assert.deepEqual(
+      closed,
+      opened.filter((name) => name !== options.loseSibling),
+    );
+    // The first refusal stops the check; no sibling is opened twice and none after it.
+    assert.equal(new Set(opened).size, opened.length);
+  }
 });
