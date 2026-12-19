@@ -235,6 +235,123 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-inventory-hold-collision-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "ryu-js",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-inventory-hold-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "ryu-js",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-inventory-item-ledger-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "ryu-js",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-inventory-item-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "ryu-js",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-inventory-recovered-item-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "ryu-js",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-inventory-reservation-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "ryu-js",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-inventory-restock-decision-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "ryu-js",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-inventory-storage-location-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "ryu-js",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-inventory-turnaround-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "ryu-js",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-managed-postgres"
 version = "0.1.0"
 dependencies = [
@@ -264,6 +381,15 @@ dependencies = [
  "chase-sets-event-core-postgres-read-model",
  "chase-sets-identity-founders-cohort-worker",
  "chase-sets-inventory-channel-allocation-runner",
+ "chase-sets-inventory-hold-collision-runner",
+ "chase-sets-inventory-hold-runner",
+ "chase-sets-inventory-item-ledger-runner",
+ "chase-sets-inventory-item-runner",
+ "chase-sets-inventory-recovered-item-runner",
+ "chase-sets-inventory-reservation-runner",
+ "chase-sets-inventory-restock-decision-runner",
+ "chase-sets-inventory-storage-location-runner",
+ "chase-sets-inventory-turnaround-runner",
  "chase-sets-platform-runtime",
  "chase-sets-projection-runner",
  "getrandom 0.4.4",
