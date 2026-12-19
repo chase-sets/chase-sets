@@ -7,6 +7,7 @@ import { runCatalogIntegrationDryRun } from "../../governance/catalog-integratio
 import type { CatalogIntegrationDryRunResult } from "../../governance/catalog-integration-engine";
 import { createCatalogProviderCredentialReadiness } from "../../governance/catalog-integration-credential-readiness";
 import { defineCatalogIntegrationUnitKey } from "../../governance/integration-unit";
+import { summarizeMtgjsonSet } from "../../../domain/mtgjson-set-summary";
 import type {
   ProviderAdapter,
   ProviderImportPlan,
@@ -90,42 +91,10 @@ type MtgjsonSetData = MtgjsonSetListEntry &
     cards?: readonly MtgjsonCardData[];
   }>;
 
-// The set identity a Source Observation keeps. An MTGJSON set file also carries
-// every card, token, deck, booster sheet and sealed product (about 2.7 MB for
-// Time Spiral). Copying that into each card's payload recorded hundreds of
-// payload chunk events per card and stored the whole set once per card.
-const MTGJSON_SET_SUMMARY_FIELDS = [
-  "code",
-  "name",
-  "type",
-  "block",
-  "parentCode",
-  "releaseDate",
-  "baseSetSize",
-  "totalSetSize",
-  "keyruneCode",
-  "mtgoCode",
-  "tcgplayerGroupId",
-  "mcmId",
-  "mcmName",
-  "isFoilOnly",
-  "isNonFoilOnly",
-  "isOnlineOnly",
-  "isPartialPreview",
-  "languages",
-] as const;
-
 type MtgjsonSetSummary = Omit<MtgjsonSetData, "cards"> & Readonly<Record<string, unknown>>;
 
 function mtgjsonSetSummary(set: MtgjsonSetData): MtgjsonSetSummary {
-  const source = set as Readonly<Record<string, unknown>>;
-  const summary: Record<string, unknown> = {};
-  for (const field of MTGJSON_SET_SUMMARY_FIELDS) {
-    if (source[field] !== undefined) {
-      summary[field] = source[field];
-    }
-  }
-  return summary as MtgjsonSetSummary;
+  return summarizeMtgjsonSet(set as Readonly<Record<string, unknown>>) as MtgjsonSetSummary;
 }
 
 type MtgjsonCardData = Readonly<{
