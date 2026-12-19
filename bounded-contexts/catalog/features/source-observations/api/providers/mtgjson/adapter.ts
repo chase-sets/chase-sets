@@ -38,14 +38,14 @@ export type MtgjsonProviderPayload =
   | Readonly<{
       kind: "single-card";
       meta: MtgjsonMeta;
-      set: MtgjsonSetData;
+      set: MtgjsonSetSummary;
       card: MtgjsonCardData;
       sourceUrl: string;
     }>
   | Readonly<{
       kind: "set-reference";
       meta: MtgjsonMeta;
-      set: MtgjsonSetData;
+      set: MtgjsonSetSummary;
       sourceUrl: string;
     }>;
 
@@ -89,6 +89,44 @@ type MtgjsonSetData = MtgjsonSetListEntry &
     baseSetSize?: number;
     cards?: readonly MtgjsonCardData[];
   }>;
+
+// The set identity a Source Observation keeps. An MTGJSON set file also carries
+// every card, token, deck, booster sheet and sealed product (about 2.7 MB for
+// Time Spiral). Copying that into each card's payload recorded hundreds of
+// payload chunk events per card and stored the whole set once per card.
+const MTGJSON_SET_SUMMARY_FIELDS = [
+  "code",
+  "name",
+  "type",
+  "block",
+  "parentCode",
+  "releaseDate",
+  "baseSetSize",
+  "totalSetSize",
+  "keyruneCode",
+  "mtgoCode",
+  "tcgplayerGroupId",
+  "mcmId",
+  "mcmName",
+  "isFoilOnly",
+  "isNonFoilOnly",
+  "isOnlineOnly",
+  "isPartialPreview",
+  "languages",
+] as const;
+
+type MtgjsonSetSummary = Omit<MtgjsonSetData, "cards"> & Readonly<Record<string, unknown>>;
+
+function mtgjsonSetSummary(set: MtgjsonSetData): MtgjsonSetSummary {
+  const source = set as Readonly<Record<string, unknown>>;
+  const summary: Record<string, unknown> = {};
+  for (const field of MTGJSON_SET_SUMMARY_FIELDS) {
+    if (source[field] !== undefined) {
+      summary[field] = source[field];
+    }
+  }
+  return summary as MtgjsonSetSummary;
+}
 
 type MtgjsonCardData = Readonly<{
   uuid?: string;
@@ -198,12 +236,13 @@ function createMtgjsonAdapter(options: MtgjsonProviderAdapterOptions = {}): Prov
       if (!set) {
         throw new Error(`MTGJSON set '${setCode}' response did not include data.`);
       }
+      const setSummary = mtgjsonSetSummary(set);
 
       if (plan.unitKey === MTGJSON_MTG_SET_REFERENCE_DATA_UNIT_KEY) {
         yield mtgjsonEnvelope({
           unitKey: plan.unitKey,
           externalKey: `set:${normalizeSetCode(set.code ?? setCode)}`,
-          payload: { kind: "set-reference", meta: response.meta ?? {}, set, sourceUrl },
+          payload: { kind: "set-reference", meta: response.meta ?? {}, set: setSummary, sourceUrl },
           sourceUrl,
           sourceUpdatedAt: response.meta?.date ?? set.releaseDate,
           fetchedAt,
@@ -224,7 +263,7 @@ function createMtgjsonAdapter(options: MtgjsonProviderAdapterOptions = {}): Prov
           yield mtgjsonEnvelope({
             unitKey: plan.unitKey,
             externalKey: `card:${card.uuid ?? `${normalizeSetCode(set.code ?? setCode)}:${card.number ?? card.name ?? "unknown"}`}`,
-            payload: { kind: "single-card", meta: response.meta ?? {}, set, card, sourceUrl },
+            payload: { kind: "single-card", meta: response.meta ?? {}, set: setSummary, card, sourceUrl },
             sourceUrl,
             sourceUpdatedAt: response.meta?.date ?? set.releaseDate,
             fetchedAt,
@@ -247,7 +286,7 @@ function createMtgjsonAdapter(options: MtgjsonProviderAdapterOptions = {}): Prov
       yield mtgjsonEnvelope({
         unitKey: plan.unitKey,
         externalKey: `card:${card.uuid ?? `${normalizeSetCode(set.code ?? setCode)}:${card.number ?? card.name ?? "unknown"}`}`,
-        payload: { kind: "single-card", meta: response.meta ?? {}, set, card, sourceUrl },
+        payload: { kind: "single-card", meta: response.meta ?? {}, set: setSummary, card, sourceUrl },
         sourceUrl,
         sourceUpdatedAt: response.meta?.date ?? set.releaseDate,
         fetchedAt,
