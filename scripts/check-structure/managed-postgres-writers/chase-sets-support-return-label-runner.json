@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/platform-operations/features/support-requests/integrations/source/return-label-runner",
+  "holds": "Binds the support return-label source group's subscription to the shared group runner.",
+  "manifest": "d216bdfc8e86a17f319b2414c7a4627a2589fb444e1c1c89eafff9ce93ecc5fe",
+  "consumers": {
+    "examples/support_return_label_runner_parity.rs": "55d6862672c8d6b6e5fffa65e7d9c407f0c1993a81f3380e18ab8789a3336d28",
+    "src/lib.rs": "cdf43f01a93f06d810a117c9a88ad2124547c0287b0d9d5d44ed01fb92c4c441",
+    "src/postgres.rs": "8afb89174065ec21654e62c0d3239525ab41e037236fe482de538f7c082329f9",
+    "src/tests.rs": "baa2c6ca483cb817dea093f91b51962035ed2114ab8d5c169559f58dac23a2d3"
+  }
+}
