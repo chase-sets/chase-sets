@@ -505,9 +505,7 @@ fn a_resolution_keeps_the_hold_only_for_refunds() {
             values: vec![s("sup_1"), None, s("false"), None, s("3")],
         }])
     );
-    for missing in [json!(null)] {
-        assert_eq!(resolved(missing), Err(Stop::Throw("resolution")));
-    }
+    assert_eq!(resolved(json!(null)), Err(Stop::Throw("resolution")));
     assert_eq!(
         steps(RESOLVED, json!({ "supportRequestId": "sup_1" })),
         Err(Stop::Throw("resolution"))

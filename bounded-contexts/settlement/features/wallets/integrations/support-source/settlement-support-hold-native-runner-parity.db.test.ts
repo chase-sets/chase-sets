@@ -469,7 +469,7 @@ it.skipIf(!config)(
         await parity();
         const a = Object.fromEntries((await rows(native)).map((r) => [r.support_request_id, r]));
         expect(a.sup_1).toMatchObject({ status: "closed", active: true, resolution_type: "full-refund" });
-        expect(a.sup_2).toMatchObject({ status: "closed", active: false, release_reason: "support-resolved" });
+        expect(a.sup_2).toMatchObject({ status: "closed", active: false, release_reason: "support-closed" });
         expect(a.sup_sup_3).toMatchObject({ hold_id: "hold_sup_3", status: "cancelled", active: false });
         expect(a.sup_4).toMatchObject({ status: "opened", active: true });
         expect(a.fraud_issfr_1_ord_a_acc_s1).toMatchObject({ order_id: "ord a", flow_type: "stripe-early-fraud-warning" });
