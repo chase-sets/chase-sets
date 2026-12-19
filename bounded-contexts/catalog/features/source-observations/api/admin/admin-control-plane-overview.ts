@@ -14,6 +14,13 @@ import type {
 import type { CatalogProviderProfileVersionReview } from "../providers/provider-profile-review";
 import type { ProviderUsageSnapshot } from "../provider-adapters/provider-adapter";
 import { projectCountSpend, type CountSpend } from "../../../scope-sync-batches/domain/count-acquisition";
+import {
+  isSealedShapePath,
+  sealedShapeIssueCodes,
+  sealedShapeKinds,
+  sealedShapeLimits,
+  sealedShapeStages,
+} from "../../../operator-session/domain/extension/sealed-products/response-shape";
 
 export type CatalogIntegrationControlPlaneOverview = Readonly<{
   generatedAt: string;
@@ -68,6 +75,8 @@ export type CatalogIntegrationRecentJobResultSummary = Readonly<{
   failed: number;
   outcomeCount: number;
   redactedFailureReasons: readonly string[];
+  /** Value-free lines saying why an operator-extension child failed; present only when it recorded them. */
+  extensionDiagnostics?: readonly string[];
   usage: CatalogIntegrationRecentJobUsageSummary | null;
 }>;
 
@@ -593,9 +602,52 @@ function jobResultSummary(
     failed: result.failed,
     outcomeCount: result.outcomes.length,
     redactedFailureReasons: redactedJobFailureReasons(result),
+    ...extensionDiagnosticsFor(result),
     usage: jobUsageSummary(result),
   };
 }
+
+// The first failed operator-extension outcome's detail as short lines: the path
+// that closed it, the endpoint code, then each reported response-shape issue as
+// "<stage> <path> <issue> (<kind>)". Every token is re-checked against the
+// closed vocabularies, since the stored result is not re-validated on read; a
+// token outside them drops its line rather than reach the page.
+function extensionDiagnosticsFor(
+  result: SourceObservationIntegrationJobResult,
+): Readonly<{ extensionDiagnostics?: readonly string[] }> {
+  const detail = result.outcomes.find(
+    (outcome) => outcome.status === "failed" && outcome.extensionFailure,
+  )?.extensionFailure;
+  if (!detail) {
+    return {};
+  }
+  const lines: string[] = [];
+  if (extensionFailureOrigins.has(detail.origin)) {
+    lines.push(detail.origin);
+  }
+  if (detail.endpointCode && /^[a-z][a-z-]{0,39}$/.test(detail.endpointCode)) {
+    lines.push(`endpoint ${detail.endpointCode}`);
+  }
+  for (const issue of (detail.responseShape ?? []).slice(0, sealedShapeLimits.maxIssues)) {
+    const stage = sealedShapeStages.find((candidate) => candidate === issue.stage);
+    if (
+      stage &&
+      isSealedShapePath(stage, issue.path) &&
+      (sealedShapeIssueCodes as readonly string[]).includes(issue.issue) &&
+      (sealedShapeKinds as readonly string[]).includes(issue.received)
+    ) {
+      lines.push(`${stage} ${issue.path} ${issue.issue} (${issue.received})`);
+    }
+  }
+  return lines.length > 0 ? { extensionDiagnostics: lines } : {};
+}
+
+const extensionFailureOrigins: ReadonlySet<string> = new Set([
+  "recheck-refused",
+  "extension-reported",
+  "sealed-parts-abandoned",
+  "deadline-expired",
+]);
 
 function jobUsageSummary(
   result: SourceObservationIntegrationJobResult,

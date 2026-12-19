@@ -552,6 +552,65 @@ describe("Catalog primary workbench read model - import jobs", () => {
     expect(groups("job_text")?.some((key) => key.startsWith("extension-failure-"))).toBe(false);
   });
 
+  it("follows an extension child's failure code with the value-free detail it recorded", () => {
+    const baseOverview = controlPlaneOverview();
+    const job = integrationJobSummary({
+      jobId: "job_unqualified",
+      phase: "failed",
+      operatorStatus: "failed",
+      completed: 0,
+      total: 1,
+      result: {
+        requested: 1,
+        imported: 0,
+        observed: 0,
+        reapplied: 0,
+        skipped: 0,
+        failed: 1,
+        outcomeCount: 1,
+        usage: null,
+        redactedFailureReasons: ["provider-response-unqualified"],
+        extensionDiagnostics: [
+          "extension-reported",
+          "search-match results[].results[].productLineName invalid_value (string)",
+        ],
+      },
+    });
+    const readModel = buildCatalogPrimaryWorkbenchReadModel({
+      requestUrl:
+        "https://admin.example/catalog/integrations?providerKey=tcgdex&unitKey=tcgdex:pokemon:card:import&importScope=en:3:base:base1",
+      scopes: { items: [sourceObservationScope()], total: 1, count: 1 },
+      profileReviews: { items: [profileReview({ active: true, lifecycle: "active" })], total: 1, count: 1 },
+      controlPlaneOverview: controlPlaneOverview({
+        unitActivity: {
+          ...baseOverview.unitActivity,
+          units: [{ unitKey: "tcgdex:pokemon:card:import", recentJobs: [job] }],
+        },
+      }),
+      canManageCatalog: true,
+    });
+
+    expect(
+      readModel.importJobs.jobs
+        .find((row) => row.jobId === "job_unqualified")
+        ?.failureGroups.filter((group) => group.key.startsWith("extension-")),
+    ).toEqual([
+      {
+        key: "extension-failure-provider-response-unqualified",
+        label: "provider-response-unqualified",
+        count: 1,
+        severity: "error",
+      },
+      { key: "extension-diagnostic-0", label: "extension-reported", count: 1, severity: "error" },
+      {
+        key: "extension-diagnostic-1",
+        label: "search-match results[].results[].productLineName invalid_value (string)",
+        count: 1,
+        severity: "error",
+      },
+    ]);
+  });
+
   it("maps stale and cancelled provider import jobs to lifecycle recovery actions", () => {
     const baseOverview = controlPlaneOverview();
     const readModel = buildCatalogPrimaryWorkbenchReadModel({
