@@ -32,7 +32,9 @@ refers to this crate.
   the group and a handback applies the fact.
 - A payload member that is an array, which node-postgres would bind as a
   PostgreSQL array literal, stalls the group until an operator hands it back
-  to the incumbent.
+  to the incumbent. So does an object member with more than one member at any
+  depth bound to text, whose `JSON.stringify` member order this port does not
+  rebuild.
 - A `setAt` without a zone is parsed in the session's `TimeZone`. Neither
   client sets one, so the native and incumbent roles must share the server
   default for their rows to agree.

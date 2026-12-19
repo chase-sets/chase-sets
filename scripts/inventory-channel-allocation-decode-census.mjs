@@ -60,7 +60,10 @@ WHERE ${SUBSCRIBED}
 // satisfy the mode CHECK or read as a timestamp. An array member is left out on
 // purpose: the decoder already reports it as stalls:array-bind-<member>, a
 // divergence (the native runner stalls where the incumbent's array literal
-// fails and quarantines), so counting it here too would call it agreement.
+// fails and quarantines), so counting it here too would call it agreement. An
+// object member whose text depends on member order is also a decoder stall
+// (stalls:object-bind-<member>); it may still count here, but any stall makes
+// the result divergent first.
 // pg_input_is_valid needs PostgreSQL 16 or later; an older server fails the
 // census closed.
 const absent = (member) => `coalesce(jsonb_typeof(payload -> '${member}'), 'null') = 'null'`;
