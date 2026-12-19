@@ -331,7 +331,7 @@ test(operatorExtensionChromiumTestTitle, async () => {
       const requestId = "00000000-0000-4000-8000-000000000023";
       const detail = {
         productLineId: 1,
-        productLineName: "Magic",
+        productLineName: "Magic: The Gathering",
         setId: 321,
         setName: "Synthetic Set",
         setCode: "SYN",
