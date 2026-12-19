@@ -9490,11 +9490,10 @@ test.describe("catalog whole-game rehearsal journeys", () => {
 
   test("Corten admin: a product domain the form does not offer is refused before any POST", async ({ page }) => {
     const calls = await serveCortenStartFixture(page);
-    const startedAt = Date.now();
+    // Without the guard selectOption waits for the option until the test times out.
     await expect(
       wholeGameStart(page, parseWholeGameStartInput({ CATALOG_WHOLE_GAME_PRODUCT_DOMAIN: "mtg" }), fixtureRun),
     ).rejects.toMatchObject({ code: "product-domain-unavailable" });
-    expect(Date.now() - startedAt).toBeLessThan(30_000);
     expect(postIntents(calls)).toEqual([]);
   });
 
