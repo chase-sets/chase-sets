@@ -1,0 +1,19 @@
+[package]
+name = "chase-sets-channel-fulfillment-item-facts-runner"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+native-postgres = ["chase-sets-projection-runner/native-postgres", "dep:tokio-postgres", "dep:tokio", "dep:url"]
+
+[dependencies]
+chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
+serde_json = "1"
+tokio-postgres = { version = "0.7", optional = true }
+tokio = { version = "1", features = ["rt", "macros", "time"], optional = true }
+url = { version = "2", optional = true }
+
+[[example]]
+name = "channel_item_facts_runner_parity"
+required-features = ["native-postgres"]
