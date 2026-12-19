@@ -35,8 +35,8 @@ pub struct CountPeriodDecision {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct BillingPeriod {
     pub(crate) starts_at: String,
-    ends_at: String,
-    overage_credits_consumed: u64,
+    pub(crate) ends_at: String,
+    pub(crate) overage_credits_consumed: u64,
 }
 
 pub(crate) fn billing_period(raw: &RawValue) -> Option<BillingPeriod> {
