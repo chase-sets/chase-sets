@@ -4846,7 +4846,10 @@ async fn an_empty_cart_offers_to_keep_shopping() {
     let page = text(&html);
     assert!(page.contains("Your buy cart is empty"), "{page}");
     assert!(page.contains("Checkout protection stays visible"), "{page}");
-    assert!(html.contains(r#"class="cart-item__empty cart-item__cart-empty""#), "the empty cart keeps the focused empty-state treatment: {html}");
+    assert!(
+        html.contains(r#"class="cart-item__empty cart-item__cart-empty""#),
+        "the empty cart keeps the focused empty-state treatment: {html}"
+    );
     assert!(html.contains(r#"href="http://localhost:7753/search">Keep shopping<"#), "{html}");
     assert!(!page.contains("Estimated item subtotal"), "no subtotal or checkout bar: {page}");
 }
@@ -8050,7 +8053,10 @@ async fn the_mobile_dock_links_to_the_rail_on_each_side_or_to_the_options() {
     let (_, _, html) = pilot.send(get("/items/unlisted?dimension.dim_form=chc_raw&dimension.dim_condition=chc_nm", None)).await;
     let summary_start = html.find(r#"id="market-summary""#).expect("the complete market summary");
     let summary = &html[summary_start..summary_start + html[summary_start..].find("</section>").unwrap()];
-    assert!(summary.contains(r#"class="item-detail__empty item-detail__market-empty""#), "the unavailable market uses the deliberate empty state: {summary}");
+    assert!(
+        summary.contains(r#"class="item-detail__empty item-detail__market-empty""#),
+        "the unavailable market uses the deliberate empty state: {summary}"
+    );
     assert!(summary.contains("No active listings") && summary.contains("Sellers have not published inventory"), "{summary}");
 }
 
