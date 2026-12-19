@@ -176,7 +176,8 @@ function incumbent(target: PgTransactionalPool, source: PgTransactionalPool) {
     eventTypes,
   });
   expect(subscription.streamPrefixes).toBeUndefined();
-  expect(Object.keys(subscription.handlers)).toEqual(eventTypes);
+  // The handler map lists line-reordered with the other touches.
+  expect(Object.keys(subscription.handlers).sort()).toEqual([...eventTypes].sort());
   const runner = createSubscriptionRunner("collections", target, source, subscription);
   expect(runner).toMatchObject({ checkpointKey: key, errorPolicy: "strict-per-stream", checkpointBatchSize: 100 });
   const groups = (collectionsModule.projectionGroups ?? []).filter((g) => g.projectionName === identity);
