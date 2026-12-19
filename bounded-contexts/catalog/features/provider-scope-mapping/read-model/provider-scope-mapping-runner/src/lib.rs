@@ -68,13 +68,15 @@ pub const PROPOSED_SQL: &str = r#"INSERT INTO catalog_provider_scope_mappings (
        review_status,
        provenance,
        evidence,
+       disposition,
+       disposition_reason,
        last_actor,
        last_reason,
        policy_version,
        proposed_at,
        reviewed_at,
        updated_at
-     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NULL, $15, $16, $17, $16)
+     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, NULL, $17, $18, $19, $18)
      ON CONFLICT (mapping_id) DO UPDATE SET
        scope_record_id = EXCLUDED.scope_record_id,
        provider_key = EXCLUDED.provider_key,
@@ -88,6 +90,8 @@ pub const PROPOSED_SQL: &str = r#"INSERT INTO catalog_provider_scope_mappings (
        review_status = EXCLUDED.review_status,
        provenance = EXCLUDED.provenance,
        evidence = EXCLUDED.evidence,
+       disposition = EXCLUDED.disposition,
+       disposition_reason = EXCLUDED.disposition_reason,
        last_actor = EXCLUDED.last_actor,
        last_reason = EXCLUDED.last_reason,
        policy_version = EXCLUDED.policy_version,
@@ -218,6 +222,11 @@ pub fn plan_data(
             member("reviewStatus")?,
             json_bind(data.get("provenance")),
             json_bind(data.get("evidence")),
+            // `data.disposition ?? null` and `data.dispositionReason ?? null`:
+            // undefined and null bind NULL, anything else as node-postgres
+            // prepares it.
+            member("disposition")?,
+            member("dispositionReason")?,
             member("actor")?,
             member("policyVersion")?,
             recorded(),

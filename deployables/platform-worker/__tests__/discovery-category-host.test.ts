@@ -442,6 +442,32 @@ describe("Discovery category host configuration", () => {
     }
   });
 
+  it("registers the host's shared groups, each a projection its context's worker graph declares", () => {
+    const shared = readFileSync(new URL("../native/src/projections/shared.rs", import.meta.url), "utf8");
+    const invocation = shared.slice(shared.indexOf("\ngroups! {"));
+    const host = [...invocation.matchAll(/^ {4}"([a-z0-9-]+)" => ([a-z0-9_]+),$/gmu)].map((match) => match[1]);
+    expect(host).toEqual(Object.keys(NATIVE_SHARED_GROUPS));
+    for (const [name, group] of Object.entries(NATIVE_SHARED_GROUPS)) {
+      const graph = JSON.parse(
+        readFileSync(
+          new URL(
+            `../../../bounded-contexts/${group.targetContextName}/tests/worker-graph.contract.json`,
+            import.meta.url,
+          ),
+          "utf8",
+        ),
+      ) as { runners: Array<Record<string, unknown>> };
+      const runners = graph.runners.filter(
+        (runner) =>
+          runner.projectionName === group.projectionName && runner.targetContextName === group.targetContextName,
+      );
+      expect(runners, name).toHaveLength(1);
+      expect(runners[0]!.sourceContextName, name).toBe(group.sourceContextName);
+      // The contract renders an absent value this way: a shared group does not cascade.
+      expect(runners[0]!.projectionCascadeChunkSize, name).toBe("<undefined>");
+    }
+  });
+
   it("binds the allocation dispatcher to the allocation group the Inventory worker graph declares", () => {
     const graph = JSON.parse(
       readFileSync(
