@@ -1,3 +1,4 @@
+import { parseTcgplayerMoneyToMinorUnits } from "@chase-sets/tcgplayer-market-observations/live-export";
 import { StagedImportDispatchError } from "../../connector-feed/domain/staged-import-dispatch-policy";
 import type { ClaimedOperationOutcome, StagedHoldReason } from "../../outbound-sync/domain/contracts";
 import { tcgplayerExternalListingId } from "../../tcgplayer-csv/domain/composition";
@@ -307,11 +308,9 @@ function qualificationFor(origin: string, injected: unknown): TcgplayerStagedImp
   return decodeTcgplayerStagedImportQualification(recordedTcgplayerStagedImportQualification);
 }
 
+/** Exact cents; Staged exports write four decimal places ("0.2000"), and sub-cent digits refuse. */
 function priceMinor(value: string | undefined): number | null {
-  if (value === undefined || !/^\d+(?:\.\d{1,2})?$/.test(value)) return null;
-  const [whole, fraction = ""] = value.split(".");
-  const result = Number(whole) * 100 + Number(fraction.padEnd(2, "0"));
-  return Number.isSafeInteger(result) ? result : null;
+  return value === undefined ? null : parseTcgplayerMoneyToMinorUnits(value);
 }
 
 /**
