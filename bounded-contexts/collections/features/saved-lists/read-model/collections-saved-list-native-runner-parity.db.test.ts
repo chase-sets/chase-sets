@@ -418,7 +418,7 @@ it.skipIf(!config)(
       const order = async (db: PgQueryable, id: string) =>
         (await rows(db)).lines
           .filter((r) => r.list_id === id)
-          .sort((a, b) => a.position - b.position)
+          .sort((a, b) => Number(a.position) - Number(b.position))
           .map((r) => [r.line_id, r.position]);
       const receipts: string[] = [];
       const note = (label: string, receipt: string) => {
