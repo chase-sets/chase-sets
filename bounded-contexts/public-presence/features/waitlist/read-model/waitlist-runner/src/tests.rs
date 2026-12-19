@@ -313,7 +313,10 @@ fn binds_follow_node_postgres_and_refusals_follow_the_incumbent() {
     assert_eq!(&v[..3], &[s("1.5"), s("true"), s("1e+21")]);
     assert_eq!(
         plan(
-            &fact(RECORDED, signup(json!({"signupId": {"id": 1, "kind": "x"}}))),
+            &fact(
+                RECORDED,
+                signup(json!({"signupId": {"id": 1, "kind": "x"}}))
+            ),
             NOW
         ),
         Err(Stop::Bind("signupId"))
