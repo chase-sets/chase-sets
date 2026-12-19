@@ -447,10 +447,11 @@ it.skipIf(!config)(
 
         // A lost recovery marker makes the native step replay over the kept
         // rows (replay-only clears no table) and settle revision 1, as the
-        // incumbent's own sync does on its target.
+        // incumbent's own sync does on its target. The replay re-applies
+        // acc_c's founders window, which arrived before its creation and
+        // touched nothing then, onto the row that now exists.
         for (const db of [native, inc])
           await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [key]);
-        const kept = await rows(native);
         note("f-steps", await recoverUntilSettled(probe));
         let settled = "completed";
         await leased(otherControl, "terms-account-incumbent", (ctx) =>
@@ -460,16 +461,22 @@ it.skipIf(!config)(
         });
         note("f-incumbent", settled);
         await parity();
-        expect(await rows(native)).toEqual(kept);
+        const replayed = await rows(native);
+        expect(replayed.map((r) => [r.account_id, r.founders_window_started_at !== null])).toEqual([
+          ["acc_a", true],
+          ["acc_b", false],
+          ["acc_c", true],
+        ]);
         note("f-generation", JSON.stringify(await generation(native)));
         expect(await generation(native)).toEqual(await generation(inc));
         note("f-current", await probe({ step: "recover" }));
         note("f-after", await probe());
         console.info("f: replay in place settles revision 1 over the kept rows");
 
-        // An operator's rebuild replays even a current group over its rows.
+        // An operator's rebuild replays even a current group over its rows,
+        // which a second replay leaves as they are.
         note("g-steps", await recoverUntilSettled(probe, await probe({ step: "rebuild" })));
-        expect(await rows(native)).toEqual(kept);
+        expect(await rows(native)).toEqual(replayed);
         note("g-after", await probe());
         console.info("g: operator rebuild");
 

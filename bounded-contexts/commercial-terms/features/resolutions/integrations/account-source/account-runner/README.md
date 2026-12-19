@@ -32,8 +32,10 @@ PostgreSQL's rejections (a missing id, name, display name or account type, or
 a founders time it cannot parse) quarantine the stream on both sides. The plan
 is `plan` in `src/lib.rs`; the write runs in `src/postgres.rs`.
 
-The group's reset is replay-only, as `context.json` declares: a replay
-converges on the same rows.
+The group's reset is replay-only, as `context.json` declares. A replay
+re-applies every fact over the kept rows, so an update that arrived before its
+account's creation, and touched nothing then, lands on the row that now
+exists, exactly as it does in the incumbent's own replay.
 
 ## Differences from the incumbent
 
@@ -52,8 +54,8 @@ over the same stored Identity facts. It compares the table, the checkpoint,
 the ledger and quarantine through account creation, profile and founders
 updates (including ones before creation), status changes, streams outside the
 prefix, offset and microsecond founders times, number and boolean members,
-the type filter, handback in both directions, replay in place, operator
-rebuild, rejections with their retries, and a replay that stops on blocked
+the type filter, handback in both directions, replay in place (including
+an early founders window it now applies), operator rebuild, rejections with their retries, and a replay that stops on blocked
 streams. The group is required during bootstrap, so its cutover needs the
 runbook's readiness fingerprint, bootstrap ordering and handback rehearsal
 like any other group.
