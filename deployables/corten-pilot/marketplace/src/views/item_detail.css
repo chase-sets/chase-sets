@@ -558,6 +558,23 @@
   border: 1px dashed var(--color-border);
   border-radius: var(--radius-lg);
 }
+.market-empty {
+  gap: var(--space-3);
+  border-style: solid;
+  background: var(--color-surface-2);
+}
+.market-empty p:first-child {
+  font-size: 1.0625rem;
+  letter-spacing: -0.01em;
+}
+.market-empty a {
+  width: fit-content;
+  padding-inline: var(--space-3);
+  border: 1px solid var(--color-primary);
+  border-radius: var(--radius-full);
+  color: var(--color-primary);
+  font-weight: 650;
+}
 .empty p {
   margin: 0;
 }

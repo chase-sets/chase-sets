@@ -3404,6 +3404,9 @@ impl Pilot {
             stripe_publishable_key: Some("pk_stand_in_pilot".into()),
             indexing: true,
             claim_token_entry: false,
+            search_results_cache: Default::default(),
+            search_categories_cache: Default::default(),
+            search_category_cache: Default::default(),
         };
         (stand, config)
     }
@@ -3548,6 +3551,38 @@ async fn a_cold_navigation_keeps_the_same_authenticated_shell_as_a_personalized_
     assert!(html.contains(r#"data-theme="dark""#));
     let key = html.split_once(r#"name="corten-shell" content=""#).unwrap().1.split('"').next().unwrap();
     assert_eq!(headers["corten-shell"], key);
+}
+
+#[tokio::test]
+async fn anonymous_document_warms_public_search_reads_for_navigation_but_a_member_navigation_does_not() {
+    let pilot = Pilot::new().await;
+    let uri = "/categories/singles-x1?q=pika";
+
+    let (status, _, html) = pilot.send(get(uri, None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("Singles"), "{html}");
+    let initial_reads = exact_read_count(&pilot, "/api/marketplace/categories")
+        + exact_read_count(&pilot, "/api/marketplace/categories/singles-x1")
+        + prefix_read_count(&pilot, "/api/marketplace/items?");
+    assert_eq!(initial_reads, 3, "anonymous document should populate category and result reads");
+
+    let mut second = get(uri, None);
+    second.headers_mut().insert("corten", "nav".parse().unwrap());
+    let (status, _, _) = pilot.send(second).await;
+    assert_eq!(status, StatusCode::OK);
+    let cached_reads = exact_read_count(&pilot, "/api/marketplace/categories")
+        + exact_read_count(&pilot, "/api/marketplace/categories/singles-x1")
+        + prefix_read_count(&pilot, "/api/marketplace/items?");
+    assert_eq!(cached_reads, initial_reads, "the second anonymous navigation should use cached public reads");
+
+    let mut member = get(uri, Some("buyer"));
+    member.headers_mut().insert("corten", "nav".parse().unwrap());
+    let (status, _, _) = pilot.send(member).await;
+    assert_eq!(status, StatusCode::OK);
+    let fresh_reads = exact_read_count(&pilot, "/api/marketplace/categories")
+        + exact_read_count(&pilot, "/api/marketplace/categories/singles-x1")
+        + prefix_read_count(&pilot, "/api/marketplace/items?");
+    assert!(fresh_reads > cached_reads, "member navigation must not consume the anonymous cache");
 }
 
 #[tokio::test]
@@ -4811,6 +4846,10 @@ async fn an_empty_cart_offers_to_keep_shopping() {
     let page = text(&html);
     assert!(page.contains("Your buy cart is empty"), "{page}");
     assert!(page.contains("Checkout protection stays visible"), "{page}");
+    assert!(
+        html.contains(r#"class="cart-item__empty cart-item__cart-empty""#),
+        "the empty cart keeps the focused empty-state treatment: {html}"
+    );
     assert!(html.contains(r#"href="http://localhost:7753/search">Keep shopping<"#), "{html}");
     assert!(!page.contains("Estimated item subtotal"), "no subtotal or checkout bar: {page}");
 }
@@ -8008,6 +8047,17 @@ async fn the_mobile_dock_links_to_the_rail_on_each_side_or_to_the_options() {
     let bar = dock(&html);
     assert_eq!(hrefs(&bar, "Select options"), ["#select-options"], "{bar}");
     assert!(!bar.contains("#rail-title"), "{bar}");
+    let summary_start = html.find(r#"id="market-summary""#).expect("the market summary");
+    let summary = &html[summary_start..summary_start + html[summary_start..].find("</section>").unwrap()];
+    assert!(summary.contains("Choose options") && summary.contains(r##"href="#select-options""##), "{summary}");
+    let (_, _, html) = pilot.send(get("/items/unlisted?dimension.dim_form=chc_raw&dimension.dim_condition=chc_nm", None)).await;
+    let summary_start = html.find(r#"id="market-summary""#).expect("the complete market summary");
+    let summary = &html[summary_start..summary_start + html[summary_start..].find("</section>").unwrap()];
+    assert!(
+        summary.contains(r#"class="item-detail__empty item-detail__market-empty""#),
+        "the unavailable market uses the deliberate empty state: {summary}"
+    );
+    assert!(summary.contains("No active listings") && summary.contains("Sellers have not published inventory"), "{summary}");
 }
 
 #[tokio::test]
@@ -8251,10 +8301,7 @@ async fn search_sends_its_terms_and_draws_results_filters_and_load_more() {
     }
     assert!(!read.contains_key("priceMax"), "a price with a leading zero is no price: {read:?}");
     assert_eq!(html.matches(r#"<li id="result-"#).count(), 24);
-    assert_eq!(
-        html.matches(r#"class="search-page__no-image"><svg class="icon__icon" viewBox="0 0 24 24" aria-hidden="true""#).count(),
-        24
-    );
+    assert_eq!(html.matches(r#"class="search-page__no-image" role="img" aria-label="Default product image""#).count(), 24);
     assert!(html.contains("Showing 24 of 30 results in All Categories"), "{html}");
     // A result links to its item with the dimension filter, Buy first when it has listings.
     assert!(html.contains(r#"href="/items/card-1?dimension.dim_grade=chc_10""#), "{html}");
@@ -8572,10 +8619,7 @@ async fn the_home_page_shows_the_featured_categories_and_the_newest_items_until_
     assert!(html.contains(">New arrivals</h2>"), "{html}");
     assert!(html.contains(r#"href="/search?sort=newest">Browse all new arrivals</a>"#), "{html}");
     assert_eq!(html.matches(">View item</a>").count(), 3, "{html}");
-    assert_eq!(
-        html.matches(r#"class="search-page__no-image"><svg class="icon__icon" viewBox="0 0 24 24" aria-hidden="true""#).count(),
-        3
-    );
+    assert_eq!(html.matches("Default product image").count(), 6, "missing catalog art has an intentional label: {html}");
     assert!(html.contains(r#"href="/items/card-1">View item</a>"#), "{html}");
     // The shelf is in place of the results, and the address it stands for is the search's.
     assert!(!html.contains(r#"<li id="result-"#), "{html}");
@@ -14244,6 +14288,16 @@ const LISTINGS: &str = "/account/listings";
 fn list_calls(pilot: &Pilot, path: &str) -> Vec<String> {
     let calls = pilot.stand.calls.lock().unwrap();
     calls.iter().filter(|c| c.path.starts_with(path)).map(|c| format!("{} {} {}", c.method, c.path, c.body)).collect()
+}
+
+fn exact_read_count(pilot: &Pilot, path: &str) -> usize {
+    let calls = pilot.stand.calls.lock().unwrap();
+    calls.iter().filter(|call| call.method == Method::GET && call.path == path).count()
+}
+
+fn prefix_read_count(pilot: &Pilot, prefix: &str) -> usize {
+    let calls = pilot.stand.calls.lock().unwrap();
+    calls.iter().filter(|call| call.method == Method::GET && call.path.starts_with(prefix)).count()
 }
 
 /// The Listing changes the pilot asked Marketplace to prepare, as it sent them.

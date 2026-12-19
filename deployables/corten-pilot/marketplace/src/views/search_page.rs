@@ -551,7 +551,7 @@ fn Hero<'a>(req: &'a Req, t: SearchMsg, screen: &'a SearchScreen) -> impl Render
                 <img class={Sky} src={req.asset(crate::app::Static::NEBULA_SVG)} alt="" fetchpriority="high">
                 if let Some((href, title, image)) = &featured {
                     <a class={Spotlight} href={href} aria-label={&t.card_view_details_for(title).to_string()}>
-                        <CatalogArt image={Some(image)} priority={true} />
+                        <CatalogArt t={t} image={Some(image)} priority={true} />
                     </a>
                 }
                 <div class={Pitch}>
@@ -1003,7 +1003,7 @@ fn ItemCard<'a>(t: SearchMsg, item: &'a SearchItem, index: usize, action: &'a st
     html! {
         <li class={Card}>
             <a class={CardMedia} href={&href} tabindex="-1" aria-hidden="true">
-                <CatalogArt image={image.as_ref()} priority={priority} />
+                <CatalogArt t={t} image={image.as_ref()} priority={priority} />
             </a>
             <div class={CardBody}>
                 <h3 class={CardTitle}>
@@ -1163,7 +1163,7 @@ pub fn ResultCard<'a>(
     html! {
         <li id={ResultId(&number)} class={Card}>
             <a class={CardMedia} href={&href} tabindex="-1" aria-hidden="true" on:click={opened}>
-                <CatalogArt image={image.as_ref()} priority={priority} />
+                <CatalogArt t={t} image={image.as_ref()} priority={priority} />
             </a>
             <div class={CardBody}>
                 <h3 class={CardTitle}>
@@ -1193,7 +1193,7 @@ pub fn ResultCard<'a>(
 /// The same image stage for sets, arrivals and live results. A missing picture
 /// is visibly a placeholder, never a made-up product photo.
 #[component(css = SearchPage)]
-fn CatalogArt<'a>(image: Option<&'a super::item_detail::Image>, priority: bool) -> impl Render {
+fn CatalogArt<'a>(t: SearchMsg, image: Option<&'a super::item_detail::Image>, priority: bool) -> impl Render {
     html! {
         match image {
             Some(image) => {
@@ -1209,7 +1209,12 @@ fn CatalogArt<'a>(image: Option<&'a super::item_detail::Image>, priority: bool) 
                     alt=""
                 >
             }
-            None => { <span class={NoImage}><Icon glyph={platform::glyphs::IMAGE} /></span> }
+            None => {
+                <span class={NoImage} role="img" aria-label={t.page_default_product_image()}>
+                    <Icon glyph={platform::glyphs::IMAGE} />
+                    <span class={NoImageLabel}>{t.page_default_product_image()}</span>
+                </span>
+            }
         }
     }
 }

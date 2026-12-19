@@ -96,6 +96,9 @@ async fn marketplace_link_catalog_matches_registered_routes() {
             stripe_publishable_key: None,
             indexing: true,
             claim_token_entry: false,
+            search_results_cache: Default::default(),
+            search_categories_cache: Default::default(),
+            search_category_cache: Default::default(),
         },
         RecordMatch,
     )

@@ -36,7 +36,7 @@ use std::collections::BTreeMap;
 
 use corten::{
     LiveResponse,
-    http::{HeaderMap, StatusCode, Uri},
+    http::{HeaderMap, StatusCode, Uri, header},
     prelude::*,
     view::Append,
 };
@@ -46,12 +46,50 @@ use serde::Serialize;
 
 use crate::{
     api::{Interpretation, ListingCreate as _, Search, SearchCategory, SearchItem, SearchResults, segment},
-    app::{Shared, marketplace_origin, url},
+    app::{Config, Shared, marketplace_origin, url},
     auth::Session,
     items::Raw,
     text::{ItemMsg, Pilot, SearchMsg},
     views,
 };
+
+/// Anonymous requests may reuse only the short-lived public Discovery read models. The page still
+/// renders its own layout for every request; a session or authorization header may make the shell
+/// viewer-specific, so those requests never touch this cache. This also warms the cache on the
+/// first document load, making a later phone-tab navigation reuse the same public inputs.
+fn cacheable_public_read(session: Option<&corten::Caller<Session>>, headers: &HeaderMap) -> bool {
+    session.is_none() && !headers.contains_key(header::AUTHORIZATION)
+}
+
+async fn cached_search(config: &Config, query: &str) -> Result<SearchResults, crate::api::ApiError> {
+    let key = format!("items?{query}");
+    if let Some(results) = config.search_results_cache.get(&key) {
+        return Ok(results);
+    }
+    let results = config.anonymous().search(query).await?;
+    config.search_results_cache.insert(&key, results.clone());
+    Ok(results)
+}
+
+async fn cached_categories(config: &Config) -> Result<Vec<SearchCategory>, crate::api::ApiError> {
+    const KEY: &str = "categories";
+    if let Some(categories) = config.search_categories_cache.get(KEY) {
+        return Ok(categories);
+    }
+    let categories = config.anonymous().categories().await?;
+    config.search_categories_cache.insert(KEY, categories.clone());
+    Ok(categories)
+}
+
+async fn cached_category(config: &Config, slug: &str) -> Result<Option<SearchCategory>, crate::api::ApiError> {
+    let key = format!("category:{slug}");
+    if let Some(category) = config.search_category_cache.get(&key) {
+        return Ok(category);
+    }
+    let category = config.anonymous().category(slug).await?;
+    config.search_category_cache.insert(&key, category.clone());
+    Ok(category)
+}
 
 /// Results a page shows, and each Load more adds (`PAGE_SIZE`).
 pub const PAGE_SIZE: usize = 24;
@@ -789,6 +827,7 @@ async fn show(
     }
     let terms = Terms::read(&raw);
     let caller = config.platform.caller(&headers, config.proto, None);
+    let use_cache = cacheable_public_read(session.as_ref(), &headers);
     // Load more with JavaScript: only the next page, after the rows the page has. The form is on
     // a page whose category is already its slug's path, so nothing is resolved or moved.
     if let Some(script) = req.action()
@@ -810,12 +849,13 @@ async fn show(
             if asked.is_empty() {
                 return None;
             }
-            caller.category(&asked).await.unwrap_or_else(|error| {
+            let result = if use_cache { cached_category(&config, &asked).await } else { caller.category(&asked).await };
+            result.unwrap_or_else(|error| {
                 tracing::warn!("the category's read failed: {error}");
                 None
             })
         },
-        caller.categories()
+        async { if use_cache { cached_categories(&config).await } else { caller.categories().await } }
     );
     let categories = all.unwrap_or_else(|error| {
         tracing::warn!("the categories' read failed: {error}");
@@ -842,18 +882,22 @@ async fn show(
     let limit = PAGE_SIZE + terms.more.min(MOST_SHOWN - PAGE_SIZE);
     let query = terms.api_query(&category, limit);
     let newest = Terms { sort: "newest".to_owned(), ..Terms::default() }.api_query("", HOME_ARRIVALS);
-    let (results, arrivals) = tokio::join!(caller.search(&query), async {
-        if !landing {
-            return Vec::new();
-        }
-        match caller.search(&newest).await {
-            Ok(newest) => newest.items,
-            Err(error) => {
-                tracing::warn!("the new arrivals' read failed: {error}");
-                Vec::new()
+    let (results, arrivals) = tokio::join!(
+        async { if use_cache { cached_search(&config, &query).await } else { caller.search(&query).await } },
+        async {
+            if !landing {
+                return Vec::new();
             }
-        }
-    });
+            let result = if use_cache { cached_search(&config, &newest).await } else { caller.search(&newest).await };
+            match result {
+                Ok(newest) => newest.items,
+                Err(error) => {
+                    tracing::warn!("the new arrivals' read failed: {error}");
+                    Vec::new()
+                }
+            }
+        },
+    );
     let results = match results {
         Ok(results) => Some(results),
         Err(error) => {
