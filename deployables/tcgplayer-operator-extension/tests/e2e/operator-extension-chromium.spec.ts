@@ -355,7 +355,10 @@ test(operatorExtensionChromiumTestTitle, async () => {
           if (headers.has("Authorization")) throw new Error("Unexpected synthetic provider authorization");
           if (url.pathname === "/v1/search/request" && init.method === "POST" && scope.syntheticSealed.length === 0) {
             const body = JSON.parse(String(init.body));
-            if (body.filters.term.setName[0] !== detail.setName || body.filters.term.productLineName[0] !== detail.productLineName)
+            if (
+              body.filters.term.setName[0] !== detail.setName ||
+              body.filters.term.productLineName[0] !== detail.productLineName
+            )
               throw new Error("Unexpected synthetic search coordinates");
             scope.syntheticSealed.push("search");
             return Response.json({
