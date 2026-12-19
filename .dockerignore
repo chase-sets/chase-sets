@@ -239,6 +239,9 @@ infrastructure/**/target
 !infrastructure/event-core-postgres/native-read-model/**/*.rs
 !infrastructure/event-core-postgres/native-read-model/**/Cargo.toml
 !infrastructure/event-core-postgres/native-read-model/**/Cargo.lock
+!infrastructure/platform-policy/native-projection-runner/**/*.rs
+!infrastructure/platform-policy/native-projection-runner/**/Cargo.toml
+!infrastructure/platform-policy/native-projection-runner/**/Cargo.lock
 !infrastructure/platform-runtime/native/**/*.rs
 !infrastructure/platform-runtime/native/**/Cargo.toml
 !infrastructure/platform-runtime/native/**/Cargo.lock
@@ -314,6 +317,7 @@ infrastructure/bounded-context-runtime/native-projection-runner/**/target
 infrastructure/event-core-postgres/native/**/target
 infrastructure/event-core-postgres/native-catalog-mirror/**/target
 infrastructure/event-core-postgres/native-read-model/**/target
+infrastructure/platform-policy/native-projection-runner/**/target
 infrastructure/platform-runtime/native/**/target
 deployables/platform-worker/native/**/target
 # The Corten pilot is built into its own images (Dockerfile.corten-*), not this one. The Privacy

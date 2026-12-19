@@ -323,6 +323,7 @@ export const categoryHostImageCrates = Object.freeze([
   "infrastructure/event-core-postgres/native",
   "infrastructure/event-core-postgres/native-catalog-mirror",
   "infrastructure/event-core-postgres/native-read-model",
+  "infrastructure/platform-policy/native-projection-runner",
   "infrastructure/platform-runtime/native",
   "deployables/platform-worker/native",
 ]);
