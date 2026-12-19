@@ -7211,10 +7211,16 @@ cat "$GITHUB_OUTPUT"`,
     );
     expect(stagingCriticalFlowStep).toContain("CATALOG_ADMIN_E2E_EMAIL");
     expect(stagingCriticalFlowStep).toContain("CATALOG_ADMIN_E2E_PASSWORD");
-    expect(stagingCriticalFlowStep).toContain("vars.MARKETPLACE_E2E_EMAIL || ''");
-    expect(stagingCriticalFlowStep).toContain("secrets.MARKETPLACE_E2E_PASSWORD || ''");
-    expect(stagingCriticalFlowStep).toContain("vars.CATALOG_ADMIN_E2E_EMAIL || ''");
-    expect(stagingCriticalFlowStep).toContain("secrets.CATALOG_ADMIN_E2E_PASSWORD || ''");
+    // Staging registration is invitation-only, so without a dedicated login the browser checks sign in as the
+    // platform admin rather than skipping every signed-in case.
+    expect(stagingCriticalFlowStep).toContain("vars.MARKETPLACE_E2E_EMAIL || secrets.PLATFORM_ADMIN_EMAIL || ''");
+    expect(stagingCriticalFlowStep).toContain(
+      "secrets.MARKETPLACE_E2E_PASSWORD || secrets.PLATFORM_ADMIN_PASSWORD || ''",
+    );
+    expect(stagingCriticalFlowStep).toContain("vars.CATALOG_ADMIN_E2E_EMAIL || secrets.PLATFORM_ADMIN_EMAIL || ''");
+    expect(stagingCriticalFlowStep).toContain(
+      "secrets.CATALOG_ADMIN_E2E_PASSWORD || secrets.PLATFORM_ADMIN_PASSWORD || ''",
+    );
     expect(stagingCriticalFlowStep).toContain("AWS_ACCESS_KEY_ID");
     expect(stagingCriticalFlowStep).toContain("AWS_SECRET_ACCESS_KEY");
 
