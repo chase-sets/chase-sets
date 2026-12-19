@@ -270,7 +270,6 @@ describe("deployment root-cause taxonomy", () => {
       blocking: true,
     });
   });
-
   it("does not classify a generic production identity failure as marker drift", () => {
     expect(
       classifyDeploymentRootCause({

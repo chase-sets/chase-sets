@@ -1316,6 +1316,7 @@ describe("paid whole-game preview and confirm dispatches", () => {
       console: { log: (line) => diagnostics.push(line) },
       expect: () => ({ toHaveCount: async () => {}, toHaveValue: async () => {} }),
       pageReadyTimeoutMs: 1,
+      controlActionTimeoutMs: 1,
       syncTimeoutMs: 1,
       gotoWholeGamePage: async () => {},
       namedFormControl: async (form, name) => form.locator(`input[name="${name}"]`),

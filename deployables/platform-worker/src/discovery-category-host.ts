@@ -147,6 +147,24 @@ export const DISCOVERY_PICKER_PROJECTION_BINDING: ProjectionBinding = Object.fre
   ]),
 });
 
+/**
+ * The Inventory channel allocation group the same host serves on its own socket
+ * when selected. It reads and writes Inventory, and only Inventory's own streams,
+ * so it brings its own binding.
+ */
+export const INVENTORY_ALLOCATION_PROJECTION_BINDING: ProjectionBinding = Object.freeze({
+  targetContextName: "inventory",
+  projectionName: "inventory-channel-stock-allocation-projection",
+  projectionRevision: 1,
+  subscriptionName: "inventory.inventory-channel-stock-allocation-projection",
+  sourceContextName: "inventory",
+  subscriptionVersion: 1,
+  checkpointKey: "inventory-channel-stock-allocation-projection:inventory:v1",
+  order: 6,
+  eventTypes: Object.freeze(["inventory.channel-stock-allocation.set"]),
+  streamPrefixes: Object.freeze(["inventory."]),
+});
+
 const DEPLOYED_BUILD = /^src-[0-9a-f]{40}$/u;
 // What the host's fingerprint admits for a database or role name. A DigitalOcean
 // transaction pool URL names its pool ("catalog-runtime"), never the database.
@@ -227,6 +245,8 @@ export type DiscoveryCategoryHostUrls = Readonly<{
   control?: string;
   /** Read only when the picker projection is selected. */
   collections?: string;
+  /** Read and written only when the allocation projection is selected. */
+  inventory?: string;
 }>;
 
 /**
@@ -252,10 +272,14 @@ export function previewHostUrl(url: string | undefined, inherited: Readonly<Reco
   return parsed.href;
 }
 
-/** The host's bindings; Collections only when it also serves the picker projection. */
+/**
+ * The host's bindings; Collections only when it also serves the picker projection,
+ * Inventory only when it also serves the allocation projection.
+ */
 export function categoryHostTargets(
   urls: DiscoveryCategoryHostUrls,
   picker = false,
+  allocation = false,
   inherited: Readonly<Record<string, string | undefined>> = {},
 ) {
   const targets: Readonly<{
@@ -263,11 +287,13 @@ export function categoryHostTargets(
     discovery: HostTarget;
     control: HostTarget;
     collections?: HostTarget;
+    inventory?: HostTarget;
   }> = {
     catalog: categoryHostTarget(previewHostUrl(urls.catalog, inherited)),
     discovery: categoryHostTarget(previewHostUrl(urls.discovery, inherited)),
     control: categoryHostTarget(previewHostUrl(urls.control, inherited)),
     ...(picker ? { collections: categoryHostTarget(previewHostUrl(urls.collections, inherited)) } : {}),
+    ...(allocation ? { inventory: categoryHostTarget(previewHostUrl(urls.inventory, inherited)) } : {}),
   };
   const all = Object.values(targets).map((target) => target.database);
   // The host refuses shared roles or a shared database schema; fail here first.
@@ -281,8 +307,9 @@ export function categoryHostTargets(
 
 /**
  * The host's whole environment: its socket (and the search socket with its alias
- * setting, and the picker socket with its Collections binding, when selected),
- * its bindings and the CA selectors, nothing else.
+ * setting, the picker socket with its Collections binding and the allocation
+ * socket with its Inventory binding, when selected), its bindings and the CA
+ * selectors, nothing else.
  */
 export function categoryHostEnvironment(
   socket: string,
@@ -291,6 +318,7 @@ export function categoryHostEnvironment(
   search?: Readonly<{ socket: string; aliases: boolean }>,
   local?: DiscoveryLocalHost,
   picker?: Readonly<{ socket: string }>,
+  allocation?: Readonly<{ socket: string }>,
 ) {
   const env: Record<string, string> = { DISCOVERY_CATEGORY_SOCKET: socket };
   if (search) {
@@ -300,6 +328,9 @@ export function categoryHostEnvironment(
   // The host serves the picker only with both its socket and its binding.
   if ((picker === undefined) !== (targets.collections === undefined)) refused();
   if (picker) env.DISCOVERY_PICKER_SOCKET = picker.socket;
+  // The allocation likewise, with its Inventory binding.
+  if ((allocation === undefined) !== (targets.inventory === undefined)) refused();
+  if (allocation) env.INVENTORY_ALLOCATION_SOCKET = allocation.socket;
   for (const name of TRUST_ENVIRONMENT) {
     const value = inherited[name];
     if (value !== undefined) env[name] = value;
@@ -314,6 +345,7 @@ export function categoryHostEnvironment(
     ["DISCOVERY", targets.discovery],
     ["CONTROL", targets.control],
     ...(targets.collections ? [["COLLECTIONS", targets.collections] as const] : []),
+    ...(targets.inventory ? [["INVENTORY", targets.inventory] as const] : []),
   ] as const) {
     env[`DISCOVERY_CATEGORY_${name}_URL`] = target.url;
     env[`DISCOVERY_CATEGORY_${name}_ROLE`] = target.database.role;
@@ -350,6 +382,8 @@ export type DiscoveryCategoryHostOptions = Readonly<{
   search?: Readonly<{ aliases: boolean }>;
   /** Also serve the Saved List picker projection, binding Collections. */
   picker?: boolean;
+  /** Also serve the Inventory channel allocation projection, binding Inventory. */
+  allocation?: boolean;
   /** A development stack's own host build and Postgres CA (see loadDiscoveryLocalHost). */
   local?: DiscoveryLocalHost;
   /** The platform a development stack's host runs on; the worker's own unless a test substitutes it. */
@@ -363,6 +397,7 @@ function pipeNames() {
     socket: `\\\\.\\pipe\\chase-sets-category-${suffix}`,
     searchSocket: `\\\\.\\pipe\\chase-sets-search-${suffix}`,
     pickerSocket: `\\\\.\\pipe\\chase-sets-picker-${suffix}`,
+    allocationSocket: `\\\\.\\pipe\\chase-sets-allocation-${suffix}`,
   };
 }
 
@@ -384,6 +419,7 @@ async function hostEndpoints(options: DiscoveryCategoryHostOptions) {
     socket: join(directory, "host.sock"),
     searchSocket: join(directory, "search.sock"),
     pickerSocket: join(directory, "picker.sock"),
+    allocationSocket: join(directory, "allocation.sock"),
     pipes: false,
   };
 }
@@ -405,13 +441,19 @@ function pipeAnswers(path: string) {
  */
 export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostOptions) {
   const picking = options.picker === true;
-  const targets = categoryHostTargets(options.urls, picking, options.environment ?? process.env);
+  const allocating = options.allocation === true;
+  const targets = categoryHostTargets(options.urls, picking, allocating, options.environment ?? process.env);
   const build = options.local ? LOCAL_HOST_BUILD : await readDeployedCategoryHostBuild(options.buildFile);
   const binary = options.local?.binary ?? options.binary ?? DISCOVERY_CATEGORY_HOST_BINARY;
   const launch = options.spawnProcess ?? spawn;
   const { directory, pipes, ...first } = await hostEndpoints(options);
   // The endpoints the running host serves. A pipe host's names are retired when it exits.
-  let names = { socket: first.socket, searchSocket: first.searchSocket, pickerSocket: first.pickerSocket };
+  let names = {
+    socket: first.socket,
+    searchSocket: first.searchSocket,
+    pickerSocket: first.pickerSocket,
+    allocationSocket: first.allocationSocket,
+  };
   const removeDirectory = () => (directory ? rm(directory, { recursive: true, force: true }) : Promise.resolve());
   const aliases = options.search?.aliases;
   const searching = aliases !== undefined;
@@ -423,12 +465,14 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
       searching ? { socket: names.searchSocket, aliases } : undefined,
       options.local,
       picking ? { socket: names.pickerSocket } : undefined,
+      allocating ? { socket: names.allocationSocket } : undefined,
     );
   // Every socket this host binds, in its bind order.
   const sockets = () => [
     names.socket,
     ...(searching ? [names.searchSocket] : []),
     ...(picking ? [names.pickerSocket] : []),
+    ...(allocating ? [names.allocationSocket] : []),
   ];
   // The host binds all of its sockets or none, so it is ready only once every one exists.
   const bound = async () => {
@@ -574,11 +618,20 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
           },
         }
       : undefined,
+    /** The allocation socket, when selected. */
+    allocation: allocating
+      ? {
+          get socket() {
+            return names.allocationSocket;
+          },
+        }
+      : undefined,
     databases: {
       catalog: targets.catalog.database,
       discovery: targets.discovery.database,
       control: targets.control.database,
       ...(targets.collections ? { collections: targets.collections.database } : {}),
+      ...(targets.inventory ? { inventory: targets.inventory.database } : {}),
     },
     /** Resolves once the host has bound its sockets, or false at the deadline. */
     async waitForSocket(timeoutMs: number) {
@@ -795,6 +848,41 @@ export function createDiscoveryPickerDispatch(
   });
 }
 
+/**
+ * The dispatcher that hands the Inventory channel allocation group to the same
+ * host's allocation socket. It attests the Inventory binding, its source and
+ * target, and shares the fleet-wide admission: an allocation pass also opens
+ * three sessions.
+ */
+export function createInventoryAllocationDispatch(
+  input: Readonly<{
+    projectionGroups: readonly ContextProjectionGroup[];
+    host: Pick<DiscoveryCategoryHost, "build" | "allocation" | "databases"> &
+      Partial<Pick<DiscoveryCategoryHost, "development">>;
+    control: PgQueryable;
+    admission: Pick<HostAdmission, "pass">;
+    logger?: HostLogger;
+  }>,
+): ProjectionDispatch {
+  const allocation = input.host.allocation;
+  if (!allocation || !input.host.databases.inventory) throw new Error("Inventory allocation host not configured.");
+  const observe = hostPassTimingObserver(input.logger, "allocation");
+  return createProjectionDispatch({
+    projectionGroups: input.projectionGroups,
+    binding: INVENTORY_ALLOCATION_PROJECTION_BINDING,
+    port: admittedHostPort(
+      timedHostPort(
+        createProjectionSocket(() => allocation.socket, "allocation"),
+        observe,
+      ),
+      input.admission,
+    ),
+    publish: createProjectionReceiptPublisher(input.control),
+    host: { build: input.host.build, databases: input.host.databases, ...developmentBuild(input.host) },
+    leaseHeld: projectionLeaseHeld(input.control, INVENTORY_ALLOCATION_PROJECTION_BINDING),
+  });
+}
+
 export type DiscoveryCategoryNative =
   | Readonly<{ state: "off" }>
   | Readonly<{
@@ -808,6 +896,11 @@ export type DiscoveryCategoryNative =
        * in which case its TypeScript runner keeps that group.
        */
       pickerDispatch?: ProjectionDispatch;
+      /**
+       * The Inventory allocation dispatcher: absent when not selected, or when it refused at boot,
+       * in which case its TypeScript runner keeps that group.
+       */
+      allocationDispatch?: ProjectionDispatch;
     }>;
 
 /**
@@ -1238,6 +1331,11 @@ export async function startDiscoveryCategoryNative(
      * Category must be native for this.
      */
     picker?: boolean;
+    /**
+     * Also hand the Inventory channel allocation group to the host, binding
+     * Inventory. Category must be native for this.
+     */
+    allocation?: boolean;
     /** A development stack's own host and CA; absent for every deployed worker. */
     local?: DiscoveryLocalHost;
     /** Test seams only; deployed wiring uses the image paths. */
@@ -1255,34 +1353,45 @@ export async function startDiscoveryCategoryNative(
     return { state: "off" };
   }
   const admission = startup.admission;
-  // A deployed worker whose Collections binding alone is refused keeps category
-  // and search native, without the picker; its group stays on TypeScript.
+  // A deployed worker whose Collections or Inventory binding alone is refused
+  // keeps category and search native, without that group; it stays on TypeScript.
   let picker = input.picker === true;
-  if (picker && !input.local) {
-    const accepted = (withPicker: boolean) => {
+  let allocation = input.allocation === true;
+  if ((picker || allocation) && !input.local) {
+    const accepted = (withPicker: boolean, withAllocation: boolean) => {
       try {
-        categoryHostTargets(input.urls, withPicker);
+        categoryHostTargets(input.urls, withPicker, withAllocation);
         return true;
       } catch {
         return false;
       }
     };
-    if (!accepted(true) && accepted(false)) {
+    // The established picker is judged alone first, so a refused Inventory
+    // binding (even one colliding with Collections) drops only the allocation.
+    if (picker && !accepted(true, false) && accepted(false, false)) {
       picker = false;
       input.logger.error("Discovery picker binding refused at boot; the TypeScript runner keeps the group.", {
         type: "discovery-picker-host.boot_refused",
         stage: "host",
       });
     }
+    if (allocation && !accepted(picker, true) && accepted(picker, false)) {
+      allocation = false;
+      input.logger.error("Inventory allocation binding refused at boot; the TypeScript runner keeps the group.", {
+        type: "discovery-allocation-host.boot_refused",
+        stage: "host",
+      });
+    }
   }
   let host: DiscoveryCategoryHost | undefined;
   // Log the stage, never an error message: some can echo a configured URL.
-  let stage: "host" | "dispatcher" | "ready" | "search" | "picker" = "host";
+  let stage: "host" | "dispatcher" | "ready" | "search" | "picker" | "allocation" = "host";
   try {
     const launch = {
       ...input.launch,
       ...(input.search ? { search: input.search } : {}),
       ...(picker ? { picker: true } : {}),
+      ...(allocation ? { allocation: true } : {}),
       ...(input.local ? { local: input.local } : {}),
     };
     host = await startDiscoveryCategoryHost({ ...launch, urls: input.urls, logger: input.logger, admission });
@@ -1332,12 +1441,33 @@ export async function startDiscoveryCategoryNative(
         });
       }
     }
+    // The allocation group likewise keeps its TypeScript runner when its dispatcher refuses.
+    let allocationDispatch: ProjectionDispatch | undefined;
+    if (allocation) {
+      stage = "allocation";
+      try {
+        allocationDispatch = createInventoryAllocationDispatch({
+          projectionGroups: input.projectionGroups,
+          host,
+          control: input.control,
+          admission,
+          logger: input.logger,
+        });
+      } catch (error) {
+        if (input.local) throw error;
+        input.logger.error("Discovery allocation dispatcher refused at boot; the TypeScript runner keeps the group.", {
+          type: "discovery-allocation-host.boot_refused",
+          stage: "dispatcher",
+        });
+      }
+    }
     return {
       state: "native",
       host,
       dispatch,
       ...(searchDispatch ? { searchDispatch } : {}),
       ...(pickerDispatch ? { pickerDispatch } : {}),
+      ...(allocationDispatch ? { allocationDispatch } : {}),
     };
   } catch {
     const clean = host ? await host.stop() : true;

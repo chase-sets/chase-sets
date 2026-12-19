@@ -460,15 +460,24 @@ const discoveryCategory = await startDiscoveryCategoryNative({
   // group on a third socket, binding Collections. A dispatcher that refuses at
   // boot leaves the picker on TypeScript.
   ...(config.discoveryPickerHost === "native" ? { picker: true } : {}),
+  // Default off. When native, the same host also serves the Inventory channel
+  // allocation group on its own socket, binding Inventory. A dispatcher that
+  // refuses at boot leaves the allocation on TypeScript.
+  ...(config.inventoryAllocationHost === "native" ? { allocation: true } : {}),
 });
 const discoveryCategoryDispatch = discoveryCategory.state === "native" ? discoveryCategory.dispatch : undefined;
 const discoverySearchDispatch = discoveryCategory.state === "native" ? discoveryCategory.searchDispatch : undefined;
 const discoveryPickerDispatch = discoveryCategory.state === "native" ? discoveryCategory.pickerDispatch : undefined;
+const inventoryAllocationDispatch =
+  discoveryCategory.state === "native" ? discoveryCategory.allocationDispatch : undefined;
 const discoveryCategoryHost = discoveryCategory.state === "native" ? discoveryCategory.host : undefined;
 // Each native dispatcher takes every TypeScript path to its own group.
-const nativeDispatches = [discoveryCategoryDispatch, discoverySearchDispatch, discoveryPickerDispatch].filter(
-  (dispatch): dispatch is NonNullable<typeof dispatch> => dispatch !== undefined,
-);
+const nativeDispatches = [
+  discoveryCategoryDispatch,
+  discoverySearchDispatch,
+  discoveryPickerDispatch,
+  inventoryAllocationDispatch,
+].filter((dispatch): dispatch is NonNullable<typeof dispatch> => dispatch !== undefined);
 const projectionRunners = collectWorkerRunners(runtime, {
   dispatches: nativeDispatches,
   workSignalStore,
@@ -608,6 +617,7 @@ function recoveryFailureReason(cause: unknown) {
 function nativeHostName(dispatch: ProjectionDispatch) {
   if (dispatch === discoverySearchDispatch) return "discovery-search-host";
   if (dispatch === discoveryPickerDispatch) return "discovery-picker-host";
+  if (dispatch === inventoryAllocationDispatch) return "discovery-allocation-host";
   return "discovery-category-host";
 }
 // The host's own recovery of its group.
@@ -682,6 +692,19 @@ const discoveryPickerPump = discoveryPickerDispatch
         });
       },
       ...dispatchRecovery(discoveryPickerDispatch, "discovery-picker-host"),
+    })
+  : null;
+const inventoryAllocationPump = inventoryAllocationDispatch
+  ? startProjectionDispatchPump({
+      dispatch: inventoryAllocationDispatch,
+      pollIntervalMs: config.pollIntervalMs,
+      workSignalStore,
+      onFailure: () => {
+        logger.warn("Inventory allocation host pass was not confirmed.", {
+          type: "discovery-allocation-host.pass_unconfirmed",
+        });
+      },
+      ...dispatchRecovery(inventoryAllocationDispatch, "discovery-allocation-host"),
     })
   : null;
 const runnerGroups = [
@@ -991,6 +1014,12 @@ const buildWorkerStatusPayload = async (): Promise<Record<string, unknown>> => {
     discoveryPickerHost: discoveryPickerDispatch
       ? { mode: "native" }
       : { mode: config.discoveryPickerHost, ...(config.discoveryPickerHost === "native" ? { fallback: true } : {}) },
+    inventoryAllocationHost: inventoryAllocationDispatch
+      ? { mode: "native" }
+      : {
+          mode: config.inventoryAllocationHost,
+          ...(config.inventoryAllocationHost === "native" ? { fallback: true } : {}),
+        },
     projectionWakeControls: {
       schedulerEnabled: config.projectionWakeScheduler.enabled,
       pushDispatchEnabled: config.projectionWakeScheduler.pushDispatchEnabled,
@@ -1134,6 +1163,19 @@ startGracefulHttpServer({
           if (stopped.value !== true) {
             logger.warn("Discovery picker dispatcher did not confirm a quiescent drain.", {
               type: "discovery-picker-host.drain_unconfirmed",
+            });
+          }
+        })(),
+        (async () => {
+          if (!inventoryAllocationPump) return;
+          const stopped = await runWithRuntimeLifecycleTimeout(
+            "platform-worker.inventory-allocation-dispatch-stop",
+            () => inventoryAllocationPump.stop(),
+            { logger },
+          );
+          if (stopped.value !== true) {
+            logger.warn("Inventory allocation dispatcher did not confirm a quiescent drain.", {
+              type: "discovery-allocation-host.drain_unconfirmed",
             });
           }
         })(),

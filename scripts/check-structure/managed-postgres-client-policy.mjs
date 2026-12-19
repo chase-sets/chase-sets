@@ -269,7 +269,7 @@ const projectionRunner = {
     "src/postgres/realtime.rs": "e20f2fcd30aa43efcaa58638929930e81207b3f818ea3fb514c21a17625bd96e",
     "src/postgres/source.rs": "7f8cbf1cfa4fd69178b50a81c09fc1aa7102bcbd6b62456c768152d19ad7e104",
     "src/postgres/target.rs": "f0cb51cd9a90d2f93d2cd31635a6fe77f9a05a901b63bf2d342c5102972a3eea",
-    "src/postgres/lease.rs": "ebfd52d90f2c2e5f13483f1354543d32e7cefa7cf8f1ef93439ff9c6757cdc34",
+    "src/postgres/lease.rs": "9338c83089c035572886ad10399f561e0995d94c8ff3d310feea64e15aabe08a",
     // Runs a group's member subscriptions under its one lease.
     "src/postgres/group.rs": "f99c836f7efa5cf1f573cb76f6c4f036679ced04992b1a39850e77f52ff45f19",
     "src/postgres/handler.rs": "8723a6aa3e2c29a8c13ff3f0400688c59b2f238813dc9b36d638811012a87e23",
@@ -301,11 +301,11 @@ const categoryWriter = {
 };
 const categoryHost = {
   dir: "deployables/platform-worker/native",
-  manifest: "64d6baf078456f66e724f9df354bd59dedbe134844714dfad7565a05378b04d6",
+  manifest: "e9ee2e290408141662774ff59b88110d01d310fa673694895fe69512bfa88325",
   consumers: {
-    "src/bin/discovery-projections.rs": "180d00db448b09403d3f219ce837592727b73bd937b3ca938e1f95942285b70c",
-    "src/projections/config.rs": "99fff0f069fce59cf80e5aa22c6124001d0dd861a5517056682615bc0de84520",
-    "src/projections/tests.rs": "bc086c59380f49596c39c0df680bb32278fbed235bd771325773ef2aac616d48",
+    "src/bin/discovery-projections.rs": "e2c5add02acad82152b3b575693be7397a34ccfcf5c6f39318ca7c2f00a7daf4",
+    "src/projections/config.rs": "6fe15eafd784688fb5232bfe8b5895648ba056f53fec433e94928dafd3d64820",
+    "src/projections/tests.rs": "7cc1704f3391b082cb5601c352f27a7f23a4fda273b2c2dacc83de2e5df57fcc",
   },
 };
 const searchWriter = {
@@ -688,8 +688,11 @@ function markRustBindings(files) {
       projectionRunner.dir,
     ]);
     if (searchBound) writers.push(searchWriter);
-    if (boundWriter(allocationWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir]))
-      writers.push(allocationWriter);
+    const allocationBound = boundWriter(allocationWriter, [
+      /^chase-sets-projection-runner = \{ path = "([^"]+)"/mu,
+      projectionRunner.dir,
+    ]);
+    if (allocationBound) writers.push(allocationWriter);
     if (
       boundWriter(
         checkoutCatalogWriter,
@@ -758,11 +761,13 @@ function markRustBindings(files) {
     if (
       searchBound &&
       pickerBound &&
+      allocationBound &&
       boundWriter(
         categoryHost,
         [/^chase-sets-discovery-category-runner = \{ path = "([^"]+)"/mu, categoryWriter.dir],
         [/^chase-sets-discovery-search-runner = \{ path = "([^"]+)"/mu, searchWriter.dir],
         [/^chase-sets-discovery-saved-list-picker-runner = \{ path = "([^"]+)"/mu, pickerWriter.dir],
+        [/^chase-sets-inventory-channel-allocation-runner = \{ path = "([^"]+)"/mu, allocationWriter.dir],
         [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir],
       )
     )
