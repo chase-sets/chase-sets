@@ -49,6 +49,20 @@ if (
 )
   fail("evidence must require every visual dimension");
 if (
+  !contract.evidence?.routeCoverage ||
+  JSON.stringify(Object.keys(contract.evidence.routeCoverage).sort()) !==
+    JSON.stringify([...expectedRoutes.keys()].sort())
+)
+  fail("evidence must map every route to a capture script");
+for (const [route, scripts] of Object.entries(contract.evidence.routeCoverage ?? {})) {
+  if (
+    !Array.isArray(scripts) ||
+    scripts.length === 0 ||
+    scripts.some((script) => !expectedCaptureScripts.includes(script))
+  )
+    fail(`route ${route} needs a maintained capture script`);
+}
+if (
   JSON.stringify(contract.viewports.map(({ name, width, height }) => [name, width, height])) !==
   JSON.stringify(expectedViewports)
 ) {

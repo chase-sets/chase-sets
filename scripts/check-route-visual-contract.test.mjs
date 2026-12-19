@@ -20,5 +20,11 @@ describe("route visual contract", () => {
       "deployables/corten-pilot/scripts/smoke-seller-workbench.mjs",
       "deployables/corten-pilot/scripts/smoke-market-support.mjs",
     ]);
+    expect(contract.evidence.routeCoverage["seller-inventory"]).toEqual([
+      "deployables/corten-pilot/scripts/smoke-seller-workbench.mjs",
+    ]);
+    expect(contract.evidence.routeCoverage["seller-listings"]).toEqual([
+      "deployables/corten-pilot/scripts/smoke-seller-workbench.mjs",
+    ]);
   });
 });

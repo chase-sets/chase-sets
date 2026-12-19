@@ -17,6 +17,15 @@
       "deployables/corten-pilot/scripts/smoke-seller-workbench.mjs",
       "deployables/corten-pilot/scripts/smoke-market-support.mjs"
     ],
+    "routeCoverage": {
+      "landing": ["deployables/corten-pilot/scripts/smoke-mobile-buyer.mjs"],
+      "browse": ["deployables/corten-pilot/scripts/smoke-mobile-buyer.mjs"],
+      "buy-cart": ["deployables/corten-pilot/scripts/smoke-mobile-buyer.mjs"],
+      "item-detail": ["deployables/corten-pilot/scripts/smoke-mobile-buyer.mjs"],
+      "seller-inventory": ["deployables/corten-pilot/scripts/smoke-seller-workbench.mjs"],
+      "seller-listings": ["deployables/corten-pilot/scripts/smoke-seller-workbench.mjs"],
+      "checkout": ["deployables/corten-pilot/scripts/smoke-mobile-buyer.mjs"]
+    },
     "referenceDirectory": "artifacts/corten-pilot",
     "requiredDimensions": ["viewport", "theme", "motion", "forcedColors", "state"]
   },
