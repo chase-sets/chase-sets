@@ -918,6 +918,7 @@ dependencies = [
  "chase-sets-projection-runner",
  "chase-sets-public-presence-waitlist-runner",
  "chase-sets-settlement-payout-readiness-runner",
+ "chase-sets-support-affected-line-amount-runner",
  "chase-sets-support-order-source-runner",
  "chase-sets-support-return-label-runner",
  "getrandom 0.4.4",
@@ -1044,6 +1045,18 @@ dependencies = [
 
 [[package]]
 name = "chase-sets-settlement-payout-readiness-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-support-affected-line-amount-runner"
 version = "0.1.0"
 dependencies = [
  "bytes",

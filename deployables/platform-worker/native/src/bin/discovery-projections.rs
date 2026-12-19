@@ -168,7 +168,11 @@ impl Line for GroupStepped {
                         format!("replayed {}{}", members.len(), members_line(&members, true))
                     }
                     GroupRecovery::Completed { members } => {
-                        format!("completed {}{}", members.len(), members_line(&members, false))
+                        format!(
+                            "completed {}{}",
+                            members.len(),
+                            members_line(&members, false)
+                        )
                     }
                 };
                 format!("recovery {owner_id} {fencing_token} {step}\n")

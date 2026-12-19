@@ -885,9 +885,10 @@ fn the_affected_line_socket_and_its_three_bindings_come_together() {
     // Each member reads its own source, both write Platform Operations, and the
     // group's lease is held on control.
     let endpoints = on.multi_endpoints(group).unwrap();
-    let identity = |e: &chase_sets_projection_runner::postgres::Endpoint| {
+    type Identity<'a> = (&'a str, &'a str, &'a str, Option<&'a str>);
+    fn identity<'a>(e: &chase_sets_projection_runner::postgres::Endpoint<'a>) -> Identity<'a> {
         (e.role, e.database, e.schema, e.database_comment)
-    };
+    }
     assert_eq!(
         endpoints.sources.iter().map(identity).collect::<Vec<_>>(),
         [
@@ -978,17 +979,40 @@ fn a_multi_source_retry_frame_names_its_member_and_stream() {
     let fingerprint = "fingerprint fixture\n";
     let frame = |rest: &str| format!("affected-line.retry {rest} {fingerprint}");
     assert_eq!(
-        retry_member(frame("1 6f2d31").as_bytes(), "affected-line.retry", 2, fingerprint),
+        retry_member(
+            frame("1 6f2d31").as_bytes(),
+            "affected-line.retry",
+            2,
+            fingerprint
+        ),
         Some((1, "o-1".into()))
     );
     assert_eq!(
-        retry_member(frame("0 6f2d31").as_bytes(), "affected-line.retry", 2, fingerprint),
+        retry_member(
+            frame("0 6f2d31").as_bytes(),
+            "affected-line.retry",
+            2,
+            fingerprint
+        ),
         Some((0, "o-1".into()))
     );
     // A member past the group's, a missing or wide index, or a bad id is refused.
-    for rest in ["2 6f2d31", "6f2d31", "01 6f2d31", "a 6f2d31", "1 6F2D31", "1 ", "1  6f2d31"] {
+    for rest in [
+        "2 6f2d31",
+        "6f2d31",
+        "01 6f2d31",
+        "a 6f2d31",
+        "1 6F2D31",
+        "1 ",
+        "1  6f2d31",
+    ] {
         assert_eq!(
-            retry_member(frame(rest).as_bytes(), "affected-line.retry", 2, fingerprint),
+            retry_member(
+                frame(rest).as_bytes(),
+                "affected-line.retry",
+                2,
+                fingerprint
+            ),
             None,
             "{rest}"
         );

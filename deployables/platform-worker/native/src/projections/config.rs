@@ -105,7 +105,9 @@ fn registry_valid() -> bool {
             && !["category", "search", "picker"].contains(&group.name)
             && group.valid()
             && GROUPS.iter().all(|other| other.name != group.name)
-            && MULTI_GROUPS[..i].iter().all(|other| other.name != group.name)
+            && MULTI_GROUPS[..i]
+                .iter()
+                .all(|other| other.name != group.name)
     })
 }
 

@@ -270,9 +270,9 @@ impl MultiGroup {
                     && r.lease == first.replay.lease
                     && r.source != "control"
                     && r.target != "control"
-                    && self.members[..i].iter().all(|e| {
-                        e.replay.source != r.source && e.replay.checkpoint != r.checkpoint
-                    })
+                    && self.members[..i]
+                        .iter()
+                        .all(|e| e.replay.source != r.source && e.replay.checkpoint != r.checkpoint)
                     && self.members[..i].last().is_none_or(|e| e.order <= m.order)
             })
     }
