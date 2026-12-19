@@ -414,7 +414,7 @@ it.skipIf(!config)(
       const clocked = new Set(["sig_b"]);
       const comparable = async (db: PgQueryable) =>
         (await rows(db)).map((r) => {
-          if (!clocked.has(r.signup_id)) return r;
+          if (!clocked.has(String(r.signup_id))) return r;
           for (const column of ["submitted_at", "updated_at"]) {
             const at = Date.parse(String(r[column]).replace(" ", "T").replace(/\+00$/u, "Z"));
             expect(at).toBeGreaterThanOrEqual(started - 1000);
