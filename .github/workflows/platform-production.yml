@@ -4454,18 +4454,6 @@ jobs:
           spaces-access-id: ${{ secrets.SPACES_ACCESS_ID }}
           spaces-secret-key: ${{ secrets.SPACES_SECRET_KEY }}
 
-      - name: Initialize served marketplace smoke evidence
-        if: env.SHOULD_DEPLOY != 'false' && env.TF_VAR_production_marketplace_served == 'true' && env.TF_VAR_production_marketplace_public_enabled != 'true'
-        run: |
-          set -euo pipefail
-          evidence_path="artifacts/release-health/served-marketplace-smoke.json"
-          mkdir -p "$(dirname "$evidence_path")"
-          jq -n \
-            --arg checkedAt "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" \
-            --arg baseUrl "https://marketplace.chasesets.com" \
-            '{schemaVersion:"served-marketplace-smoke/v1",checkedAt:$checkedAt,baseUrl:$baseUrl,result:"incomplete",root:null,registration:null,malformedInvitation:null}' \
-            > "$evidence_path"
-
       - name: Install Argo Rollouts kubectl plugin for production
         env:
           TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
@@ -4492,6 +4480,15 @@ jobs:
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
         run: |
           set -euo pipefail
+          if [ "${TF_VAR_production_marketplace_served:-false}" = "true" ] && [ "${TF_VAR_production_marketplace_public_enabled:-false}" != "true" ]; then
+            evidence_path="artifacts/release-health/served-marketplace-smoke.json"
+            mkdir -p "$(dirname "$evidence_path")"
+            jq -n \
+              --arg checkedAt "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" \
+              --arg baseUrl "https://marketplace.chasesets.com" \
+              '{schemaVersion:"served-marketplace-smoke/v1",checkedAt:$checkedAt,baseUrl:$baseUrl,result:"incomplete",root:null,registration:null,malformedInvitation:null}' \
+              > "$evidence_path"
+          fi
           node ./scripts/doks-cluster-addons.mjs --environment production
 
           if [ "$ARGO_ROLLOUTS_ENABLED" = "true" ]; then
