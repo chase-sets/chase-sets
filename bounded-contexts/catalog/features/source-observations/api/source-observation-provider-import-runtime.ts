@@ -77,11 +77,13 @@ export async function linkReviewedCatalogItemReferences(input: {
   items: CatalogItemServices;
   refresh: ReviewedCatalogItemReferenceRefresh;
   context: EventStoreContext;
-  onDomainRefusal: () => void;
-}): Promise<void> {
+}): Promise<Readonly<{ linked: number; alreadyLinked: number; refused: number }>> {
+  let linked = 0;
+  let alreadyLinked = 0;
+  let refused = 0;
   for (const reference of input.refresh.references) {
     try {
-      await input.items.commandHandler({
+      const result = await input.items.commandHandler({
         streamId: `catalog.item-${input.refresh.catalogItemId}`,
         command: {
           type: "LinkExternalCatalogItemReference",
@@ -90,11 +92,14 @@ export async function linkReviewedCatalogItemReferences(input: {
         },
         context: input.context,
       });
+      if (result.newEvents.length > 0) linked += 1;
+      else alreadyLinked += 1;
     } catch (error) {
       if (!(error instanceof CatalogDomainError)) throw error;
-      input.onDomainRefusal();
+      refused += 1;
     }
   }
+  return { linked, alreadyLinked, refused };
 }
 
 /**
@@ -482,6 +487,7 @@ export function createSourceObservationProviderImportRuntime({
 
       let reviewedEvidenceChanged = 0;
       let reviewedCatalogItemReferencesRefreshed = 0;
+      let reviewedCatalogItemReferencesAlreadyLinked = 0;
       let reviewedCatalogItemReferencesPendingApplication = 0;
       let reviewedCatalogItemReferencesRefused = 0;
       if (input.syncRunId && recordedObservations.length > 0) {
@@ -493,23 +499,19 @@ export function createSourceObservationProviderImportRuntime({
               preserveTerminalProviderReplays: true,
               signal,
               onReviewedCatalogItemReferenceRefresh: async (refresh) => {
-                await linkReviewedCatalogItemReferences({
+                const result = await linkReviewedCatalogItemReferences({
                   items,
                   refresh,
                   context: input.context,
-                  onDomainRefusal: () => {
-                    reviewedCatalogItemReferencesRefused += 1;
-                  },
                 });
+                reviewedCatalogItemReferencesRefreshed += result.linked;
+                reviewedCatalogItemReferencesAlreadyLinked += result.alreadyLinked;
+                reviewedCatalogItemReferencesRefused += result.refused;
               },
             },
           );
         const reconciled = input.runImportSideEffect ? await input.runImportSideEffect(reconcile) : await reconcile();
         reviewedEvidenceChanged = reconciled.reviewedEvidenceChangedCandidateIds.length;
-        reviewedCatalogItemReferencesRefreshed = reconciled.reviewedCatalogItemReferenceRefreshes.reduce(
-          (count, refresh) => count + refresh.references.length,
-          0,
-        );
         reviewedCatalogItemReferencesPendingApplication =
           reconciled.reviewedCatalogItemReferenceRefreshesPendingApplication;
       }
@@ -528,6 +530,7 @@ export function createSourceObservationProviderImportRuntime({
               ? reviewedEvidenceChangedReason(
                   reviewedEvidenceChanged,
                   reviewedCatalogItemReferencesRefreshed,
+                  reviewedCatalogItemReferencesAlreadyLinked,
                   reviewedCatalogItemReferencesPendingApplication,
                   reviewedCatalogItemReferencesRefused,
                 )
@@ -585,6 +588,7 @@ export function createSourceObservationProviderImportRuntime({
   function reviewedEvidenceChangedReason(
     count: number,
     referencesRefreshed: number,
+    referencesAlreadyLinked: number,
     referencesPendingApplication: number,
     referencesRefused: number,
   ): string | null {
@@ -600,6 +604,13 @@ export function createSourceObservationProviderImportRuntime({
           referencesRefreshed === 1
             ? "1 additive external Catalog Item reference was linked to its promoted Catalog Item"
             : `${referencesRefreshed} additive external Catalog Item references were linked to promoted Catalog Items`,
+        );
+      }
+      if (referencesAlreadyLinked > 0) {
+        details.push(
+          referencesAlreadyLinked === 1
+            ? "1 external Catalog Item reference was already linked to its promoted Catalog Item"
+            : `${referencesAlreadyLinked} external Catalog Item references were already linked to promoted Catalog Items`,
         );
       }
       if (referencesPendingApplication > 0) {
