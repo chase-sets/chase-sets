@@ -888,18 +888,3 @@ export function loadDiscoveryPickerHostMode(
   }
   return mode;
 }
-
-/** The allocation projection rides the category host's process too, so it needs that host. */
-export function loadInventoryAllocationHostMode(
-  value: string | undefined,
-  categoryHost: "off" | "native",
-): "off" | "native" {
-  const mode = value?.trim() || "off";
-  if (mode !== "off" && mode !== "native") {
-    throw new Error("WORKER_INVENTORY_ALLOCATION_HOST must be off or native.");
-  }
-  if (mode === "native" && categoryHost !== "native") {
-    throw new Error("WORKER_INVENTORY_ALLOCATION_HOST=native requires WORKER_DISCOVERY_CATEGORY_HOST=native.");
-  }
-  return mode;
-}

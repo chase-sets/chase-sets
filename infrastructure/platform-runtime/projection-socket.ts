@@ -183,7 +183,6 @@ export const HOST_CASCADE_BUDGET: Readonly<Record<"category" | "search" | "picke
   category: 0,
   search: 500,
   picker: 0,
-  allocation: 0,
 });
 /** A projection's cascade budget; a shared group does not cascade. */
 export function hostCascadeBudget(projection: HostProjection) {

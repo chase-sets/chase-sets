@@ -50,14 +50,6 @@ pub struct Shared {
     pub socket: String,
 }
 
-/// The Inventory channel allocation projection's private socket. It reads and
-/// writes Inventory, so it brings its own binding; socket and binding are
-/// configured together.
-pub struct Allocation {
-    pub socket: String,
-    inventory: Target,
-}
-
 pub struct Config {
     pub socket: String,
     pub search: Option<Search>,
@@ -375,33 +367,6 @@ impl Config {
             collections: self.bound("collections")?.endpoint(self.comment.as_deref()),
             discovery,
             control,
-        })
-    }
-
-    /// The allocation's attested binding: Inventory, its source and target, and
-    /// the control plane that holds its lease.
-    pub fn allocation_binding(&self) -> Option<String> {
-        let [_, _, control] = &self.targets;
-        let allocation = self.allocation.as_ref()?;
-        Some(
-            [("inventory", &allocation.inventory), ("control", control)]
-                .map(|(name, t)| {
-                    format!("{name}={}.{}.{}@{}", t.database, t.schema, t.role, t.server)
-                })
-                .join(" "),
-        )
-    }
-
-    /// The allocation reads and writes Inventory under the Inventory role, with
-    /// its own lease on the control plane.
-    pub fn allocation_endpoints(&self) -> Option<AllocationEndpoints<'_>> {
-        let allocation = self.allocation.as_ref()?;
-        let [_, _, control] = &self.targets;
-        let comment = self.comment.as_deref();
-        Some(AllocationEndpoints {
-            source: allocation.inventory.endpoint(comment),
-            target: allocation.inventory.endpoint(comment),
-            control: control.endpoint(comment),
         })
     }
 
