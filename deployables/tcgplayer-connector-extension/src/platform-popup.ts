@@ -11,14 +11,14 @@ function trusted(event: MessageEvent<unknown>): boolean {
     typeof data === "object" &&
     data !== null &&
     "action" in data &&
-    data.action === "refresh"
+    (data.action === "refresh" || data.action === "start-pairing")
   );
 }
 
 async function load() {
   let seller: unknown;
   try {
-    seller = await chrome.runtime.sendMessage({ type: "status" });
+    seller = await chrome.runtime.sendMessage({ type: "connector-status" });
   } catch {
     seller = { ok: false };
   }
@@ -34,6 +34,14 @@ async function load() {
 }
 
 window.addEventListener("message", (event) => {
-  if (trusted(event)) void load();
+  if (!trusted(event)) return;
+  if (event.data.action === "start-pairing") void chrome.runtime.sendMessage({ type: "start-pairing" }).then(load);
+  else void load();
+});
+
+document.addEventListener("click", (event) => {
+  const target = event.target;
+  if (!(target instanceof HTMLElement) || target.dataset.action !== "start-pairing") return;
+  void chrome.runtime.sendMessage({ type: "start-pairing" }).then(load);
 });
 void load();

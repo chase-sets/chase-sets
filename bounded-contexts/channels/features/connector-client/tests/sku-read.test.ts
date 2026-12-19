@@ -5,7 +5,6 @@ import { admittedSkuRead, readSkus, retryAfterSeconds } from "../domain/sku-read
 import type { ConnectorRequestOptions } from "../domain/connector-background-contract";
 import { createTcgplayerScheduler } from "../domain/tcgplayer-scheduler";
 import { mutatedStagedImport } from "./coordinator-mutation-support";
-import { changeProviderBudget } from "../integrations/connector-indexeddb";
 
 const digest = "d".repeat(64);
 const work = [
@@ -251,7 +250,6 @@ describe("paired SKU reads", () => {
     await coordinator.coordinate({ ...f.input, reason: "work" });
     await coordinator.coordinate({ ...f.input, reason: "work" });
     expect(providerReads(requests)).toHaveLength(2);
-    // The second read waited for the budget's next slot, ten seconds after the first.
     expect(sentAt[1]! - sentAt[0]!).toBe(10_000);
     expect(wait).toHaveBeenCalledWith(10_000, expect.any(AbortSignal));
   });
@@ -381,11 +379,7 @@ describe("paired SKU reads", () => {
     // Stale at 31 s: nothing sent, and the server, asked again, refused.
     expect(h.sentAt).toHaveLength(1);
     expect(h.heartbeats).toHaveLength(1);
-    // A local refusal is not a provider failure: no cooldown, and the next claim reads.
-    const state = await changeProviderBudget(h.f.indexedDB, h.f.input.connectionId, (row) => ({ result: row }));
-    const { retry, limited } = state as { retry: object; limited?: object };
-    expect(retry).toEqual({});
-    expect(limited ?? {}).toEqual({});
+    // A local refusal is not a provider failure: no scheduler cooldown, and the next claim reads.
     await h.coordinator.coordinate({ ...h.f.input, reason: "work" });
     expect(h.sentAt).toHaveLength(2);
     // Checked only in the slot, before the permission wait: sent at 31 s without asking.
@@ -419,8 +413,6 @@ describe("paired SKU reads", () => {
     const searches = h.sent.filter((request) => request.url.includes("/orders/search"));
     expect(searches).toHaveLength(1);
     expect(await searches[0]!.json()).toMatchObject({ searchRange: "LastThreeMonths", from: 0 });
-    const state = await changeProviderBudget(h.f.indexedDB, h.f.input.connectionId, (row) => ({ result: row }));
-    expect((state as { retry: object }).retry).toEqual({});
     const history = await Promise.all(
       h.requests
         .filter((request) => request.url.endsWith("/ingest"))

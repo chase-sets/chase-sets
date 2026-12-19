@@ -121,6 +121,14 @@ export async function coordinatorFixture(
       now += ms;
     },
     request,
+    laneDefaults: {
+      "mp-search-api": { delay: 10_000, floor: 10_000, minDelay: 10_000 },
+      "sp-api": { delay: 10_000, floor: 10_000, minDelay: 10_000 },
+      "order-management-api": { delay: 10_000, floor: 10_000, minDelay: 10_000 },
+      "messages-api": { delay: 10_000, floor: 10_000, minDelay: 10_000 },
+      mpapi: { delay: 10_000, floor: 10_000, minDelay: 10_000 },
+      store: { delay: 10_000, floor: 10_000, minDelay: 10_000 },
+    },
   });
   const ports = {
     indexedDB,

@@ -46,6 +46,13 @@ export function composeConnectorBackground({
     hostRegistry: connectorHostRegistry,
     permissionRegistry: ["identity", "storage", "alarms"],
   });
+  let serverTime = clock.now();
+  const stampedRequest = async (requestInput: Request, options?: Parameters<typeof request>[1]) => {
+    const response = await request(requestInput, options);
+    const stamp = response.headers.get("X-Channel-Server-Time");
+    if (stamp && Number.isFinite(Date.parse(stamp))) serverTime = Date.parse(stamp);
+    return response;
+  };
   const retentionStore = createConnectorRetentionStore({
     ...database,
     session,
@@ -57,7 +64,8 @@ export function composeConnectorBackground({
     ...database,
     now: clock.now,
     storeStandIn: connectorHostRegistry.find(({ origin }) => origin.startsWith("http://127.0.0.1:"))?.origin,
-    request,
+    request: stampedRequest,
+    serverNow: () => serverTime,
     wait: (ms, signal) =>
       new Promise<void>((resolve, reject) => {
         if (signal.aborted) return reject(signal.reason);
@@ -77,7 +85,7 @@ export function composeConnectorBackground({
     executors,
     platformOrigin,
     storeStandIn: connectorHostRegistry.find(({ origin }) => origin.startsWith("http://127.0.0.1:"))?.origin,
-    request,
+    request: stampedRequest,
     clock,
     historyAccess: orders.access,
     skuAccess: skuReads.access,

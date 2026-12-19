@@ -686,5 +686,5 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
   });
   ports.alarms.onAlarm(alarm);
   ports.action.onClicked(actionClick);
-  return { boot, status };
+  return { boot, status, command };
 }

@@ -1429,6 +1429,12 @@ export function isAllowedDeployableBoundedContextImport(relativeFile, specifier,
   }
   if (
     normalizedFile.startsWith("deployables/tcgplayer-connector-extension/") &&
+    specifier === "@chase-sets/catalog/client"
+  ) {
+    return true;
+  }
+  if (
+    normalizedFile.startsWith("deployables/tcgplayer-connector-extension/") &&
     specifier === "@chase-sets/channels/client"
   ) {
     return true;

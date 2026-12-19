@@ -5,7 +5,8 @@ import { createWorkspaceSourceAliases } from "../../scripts/workspace-source-ali
 import { buildConnectorManifest } from "@chase-sets/channels";
 import { linkIntentOrigins } from "@chase-sets/platform-runtime/link-intents";
 import { connectorHostRegistry } from "./src/host-registry";
-import { operatorPublicKey } from "../tcgplayer-operator-extension/src/manifest-contract";
+const operatorPublicKey =
+  "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAvBMv5xfZFqsgLsDHVgJsQE4oH5c+GbIgS1sB9zcwCT06+rCErQCyAFCdYW/CWbvQrzbNfZ2pSxNVlbF4+jSvNNcA+jC7xfsv20xDdWqcmT+4FFcDhDchzYNemi/E++Ru5OTFmYBDWjeYFtMHslO5s5he3/eXgVO9oWbePLhFkL0kiplFQfZNgC3qe9R1BKFjIMUIn0AM9HPMTpHsdOVA9rRfede3CdIEEi2fH0cTUHtQ9F8uFkvupCznOn9t4TdR0VMikx/dbNDtaHD+vAgotG/chEAcQlx1joKG9VwsZ4XtjpQbHQYLnWJCsis31bqOUpAaxh92NJIaEi2BLbEeaQIDAQAB";
 import {
   assertHarnessOrigins,
   connectorHostRegistry as harnessHosts,
@@ -24,6 +25,8 @@ export type ConnectorBuildMode =
   | "connector-staging"
   | "connector-production"
   | "platform-local"
+  | "platform-staging"
+  | "platform-production"
   | "harness";
 
 function configuredClientId() {
@@ -54,8 +57,23 @@ function deployedPlatformOrigin(target: "staging" | "production") {
 
 export function connectorManifestInput(mode: ConnectorBuildMode = "connector-local") {
   const harness = mode === "harness";
-  const target = mode === "connector-staging" ? "staging" : mode === "connector-production" ? "production" : null;
-  if (!harness && !["connector-local", "connector-staging", "connector-production", "platform-local"].includes(mode))
+  const target =
+    mode === "connector-staging" || mode === "platform-staging"
+      ? "staging"
+      : mode === "connector-production" || mode === "platform-production"
+        ? "production"
+        : null;
+  if (
+    !harness &&
+    ![
+      "connector-local",
+      "connector-staging",
+      "connector-production",
+      "platform-local",
+      "platform-staging",
+      "platform-production",
+    ].includes(mode)
+  )
     throw new Error("connector-build-mode-refused");
   return harness
     ? {
@@ -72,8 +90,18 @@ export function connectorManifestInput(mode: ConnectorBuildMode = "connector-loc
 
 export function connectorViteConfig(mode: ConnectorBuildMode = "connector-local"): UserConfig {
   const harness = mode === "harness";
-  const platform = mode === "platform-local";
-  if (!harness && !["connector-local", "connector-staging", "connector-production", "platform-local"].includes(mode))
+  const platform = mode.startsWith("platform-");
+  if (
+    !harness &&
+    ![
+      "connector-local",
+      "connector-staging",
+      "connector-production",
+      "platform-local",
+      "platform-staging",
+      "platform-production",
+    ].includes(mode)
+  )
     throw new Error("connector-build-mode-refused");
   const input = connectorManifestInput(mode);
   if (harness) {
@@ -112,7 +140,7 @@ export function connectorViteConfig(mode: ConnectorBuildMode = "connector-local"
         : {}),
     },
     build: {
-      outDir: harness ? "dist-harness" : platform ? "dist-platform" : "dist",
+      outDir: harness ? "dist-harness" : platform ? `dist-${mode}` : "dist",
       emptyOutDir: true,
       rolldownOptions: {
         preserveEntrySignatures: "strict",
@@ -173,10 +201,11 @@ export function connectorViteConfig(mode: ConnectorBuildMode = "connector-local"
                   ...baseManifest.host_permissions,
                   "https://admin.staging.chasesets.com/*",
                   "https://admin.chasesets.com/*",
-                  "https://infinite-api.tcgplayer.com/*",
-                  "https://mpgateway.tcgplayer.com/*",
+                  "https://mpapi.tcgplayer.com/*",
+                  "https://mp-search-api.tcgplayer.com/*",
                 ].sort(),
                 action: { default_title: "platform", default_popup: "popup.html" },
+                incognito: "not_allowed",
                 sandbox: { pages: ["sandbox.html"] },
                 content_security_policy: {
                   extension_pages: "script-src 'self'; object-src 'none'",

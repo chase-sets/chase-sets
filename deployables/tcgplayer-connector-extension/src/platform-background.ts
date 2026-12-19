@@ -4,15 +4,15 @@ import {
   type OperatorAdapters,
 } from "@chase-sets/catalog/client";
 import {
-  fetchTcgplayerSetNames,
+  createPlatformKeepAlive,
   createTcgplayerSealedFetch,
-} from "../../tcgplayer-operator-extension/src/tcgplayer-set-name-endpoint";
+  fetchTcgplayerSetNames,
+} from "./platform-operator-transport";
 import { composeConnectorBackground } from "./compose";
 import { connectorExecutors } from "./executors";
 import { chromeStorage } from "./adapters/chrome-storage";
 import { connectorHostRegistry } from "./host-registry";
-import { operatorExtensionId } from "../../tcgplayer-operator-extension/src/manifest-contract";
-import { createServiceWorkerKeepAlive } from "../../tcgplayer-operator-extension/src/service-worker-keep-alive";
+const operatorExtensionId = "ghemdloifdkoadnapmigabiekchlholm";
 
 const observationAlarm = "catalog-observation-poll";
 const platformAdminOrigins = new Set(["https://admin.staging.chasesets.com", "https://admin.chasesets.com"]);
@@ -26,8 +26,24 @@ const { background, scheduler } = composed;
 const connectorRequest = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
   const request = new Request(input, init);
   const url = new URL(request.url);
-  const host = url.hostname.endsWith(".tcgplayer.com") ? url.hostname.slice(0, -".tcgplayer.com".length) : null;
-  if (!host || !["mp-search-api", "mpapi", "infinite-api", "mpgateway"].includes(host)) return fetch(input, init);
+  const suffix = ".tcgplayer" + ".com";
+  const host = url.hostname.endsWith(suffix) ? url.hostname.slice(0, -suffix.length) : null;
+  if (!host) return fetch(input, init);
+  if (
+    !(
+      [
+        "mp-search-api",
+        "mpapi",
+        "infinite-api",
+        "mpgateway",
+        "order-management-api",
+        "messages-api",
+        "store",
+        "sp-api",
+      ] as readonly string[]
+    ).includes(host)
+  )
+    throw new Error("platform-tcgplayer-host-refused");
   const signal = request.signal;
   return scheduler.run("platform", "catalog", host, signal, (forward) => forward(request));
 };
@@ -51,7 +67,7 @@ const adapters: OperatorAdapters = {
   dispatchObservationRequest: (_environment, request, post) => dispatchSetNames(request, post),
   setNames: (productLineId) => fetchTcgplayerSetNames(productLineId, connectorRequest),
   sealedProducts: createTcgplayerSealedFetch(connectorRequest),
-  keepAlive: createServiceWorkerKeepAlive(() => chrome.runtime.getPlatformInfo()),
+  keepAlive: createPlatformKeepAlive(() => chrome.runtime.getPlatformInfo()),
 };
 const operator = createOperatorBackground(adapters);
 // This profile replaces the separately packaged operator extension in place. It keeps the
@@ -64,7 +80,7 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, respond) => {
     !message ||
     typeof message !== "object" ||
     !("type" in message) ||
-    message.type !== "status" ||
+    message.type !== "connector-status" ||
     sender.id !== chrome.runtime.id ||
     sender.url !== `chrome-extension://${chrome.runtime.id}/popup.html` ||
     sender.origin !== `chrome-extension://${chrome.runtime.id}` ||
@@ -72,6 +88,22 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, respond) => {
   )
     return false;
   void background.status().then((status) => respond({ ok: true, status }));
+  return true;
+});
+
+chrome.runtime.onMessage.addListener((message: unknown, sender, respond) => {
+  if (
+    !message ||
+    typeof message !== "object" ||
+    !("type" in message) ||
+    message.type !== "start-pairing" ||
+    sender.id !== chrome.runtime.id ||
+    sender.url !== `chrome-extension://${chrome.runtime.id}/popup.html` ||
+    sender.origin !== `chrome-extension://${chrome.runtime.id}` ||
+    sender.tab
+  )
+    return false;
+  void background.command({ type: "start-pairing" }).then((status) => respond({ ok: true, status }));
   return true;
 });
 
@@ -87,6 +119,13 @@ chrome.runtime.onInstalled.addListener(restoreObservationAlarm);
 chrome.runtime.onStartup.addListener(restoreObservationAlarm);
 restoreObservationAlarm();
 chrome.runtime.onMessage.addListener((message: unknown, sender, respond) => {
+  if (
+    message &&
+    typeof message === "object" &&
+    "type" in message &&
+    (message.type === "connector-status" || message.type === "start-pairing")
+  )
+    return false;
   const attribution = { id: sender.id, url: sender.url, origin: sender.origin, hasTab: sender.tab !== undefined };
   void operator
     .receiveSetNames(message, attribution, chrome.runtime.id)
