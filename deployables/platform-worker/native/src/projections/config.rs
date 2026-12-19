@@ -52,10 +52,12 @@ pub struct Shared {
 
 /// A registered multi-source group the worker configured, and its private
 /// socket. The host then holds the bindings of every member's source and of
-/// the group's target.
+/// the group's target. A group that reads the marketplace indexing decision
+/// comes with it; any other is `false` and attests none.
 pub struct Multi {
     pub group: &'static MultiGroup,
     pub socket: String,
+    pub indexing: bool,
 }
 
 pub struct Config {
@@ -212,12 +214,31 @@ impl Config {
                 get(&shared::socket_variable(group.name)).map(|socket| Shared { group, socket })
             })
             .collect();
-        let multi: Vec<Multi> = MULTI_GROUPS
-            .iter()
-            .filter_map(|group| {
-                get(&shared::socket_variable(group.name)).map(|socket| Multi { group, socket })
-            })
-            .collect();
+        // A group's indexing decision comes only with its socket, and only to a
+        // group that reads it; one without the other is refused.
+        let mut multi: Vec<Multi> = Vec::new();
+        for group in MULTI_GROUPS {
+            let socket = get(&shared::socket_variable(group.name));
+            let indexing = get(&shared::indexing_variable(group.name));
+            match (socket, indexing, group.indexing) {
+                (None, None, _) => {}
+                (Some(socket), None, false) => multi.push(Multi {
+                    group,
+                    socket,
+                    indexing: false,
+                }),
+                (Some(socket), Some(indexing), true) => multi.push(Multi {
+                    group,
+                    socket,
+                    indexing: match indexing.as_str() {
+                        "on" => true,
+                        "off" => false,
+                        _ => return None,
+                    },
+                }),
+                _ => return None,
+            }
+        }
         // Every further socket is a private endpoint of its own.
         let sockets: Vec<&str> = search
             .iter()

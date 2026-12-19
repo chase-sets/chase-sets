@@ -7,6 +7,15 @@ import {
 } from "../../../domain/extension/sealed-products/collector";
 import { page, response, selection, detail } from "./fixture";
 describe("sealed product collector", () => {
+  it("names each bound product line as the provider reports it", () => {
+    // Observed on the live search and product detail endpoints on 2026-12-19.
+    expect(Object.fromEntries(sealedProductLines().map((line) => [line.id, line.name]))).toEqual({
+      1: "Magic: The Gathering",
+      3: "Pokemon",
+      71: "Disney Lorcana",
+    });
+  });
+
   it("retains the endpoint's fixed failure code without copying a response body", async () => {
     const request = vi.fn<SealedFetch>(async () =>
       response(
