@@ -7,11 +7,24 @@ import process from "node:process";
 
 export const RELEASE_LAG_VERSION = "release-lag/v1";
 
-export function buildReleaseLag({ checkedAt, mainSha, productionSha, mainEpoch, productionEpoch, driftCommits, isAncestor }) {
+export function buildReleaseLag({
+  checkedAt,
+  mainSha,
+  productionSha,
+  mainEpoch,
+  productionEpoch,
+  driftCommits,
+  isAncestor,
+}) {
   if (!/^\b[0-9a-f]{40}\b$/.test(mainSha) || !/^\b[0-9a-f]{40}\b$/.test(productionSha)) {
     throw new Error("release-lag-sha-invalid");
   }
-  if (!Number.isSafeInteger(mainEpoch) || !Number.isSafeInteger(productionEpoch) || mainEpoch < 0 || productionEpoch < 0) {
+  if (
+    !Number.isSafeInteger(mainEpoch) ||
+    !Number.isSafeInteger(productionEpoch) ||
+    mainEpoch < 0 ||
+    productionEpoch < 0
+  ) {
     throw new Error("release-lag-time-invalid");
   }
   if (!Number.isSafeInteger(driftCommits) || driftCommits < 0) throw new Error("release-lag-commit-count-invalid");
@@ -55,7 +68,15 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
     else throw error;
   }
   const driftCommits = isAncestor ? Number(git("rev-list", "--count", `${productionSha}..${mainSha}`)) : 0;
-  const record = buildReleaseLag({ checkedAt, mainSha, productionSha, mainEpoch, productionEpoch, driftCommits, isAncestor });
+  const record = buildReleaseLag({
+    checkedAt,
+    mainSha,
+    productionSha,
+    mainEpoch,
+    productionEpoch,
+    driftCommits,
+    isAncestor,
+  });
   await mkdir(dirname(outPath), { recursive: true });
   let output = record;
   try {

@@ -15,7 +15,12 @@ describe("release-lag/v1", () => {
       driftCommits: 0,
       isAncestor: true,
     });
-    expect(record).toMatchObject({ schemaVersion: RELEASE_LAG_VERSION, status: "current", driftCommits: 0, driftSeconds: 0 });
+    expect(record).toMatchObject({
+      schemaVersion: RELEASE_LAG_VERSION,
+      status: "current",
+      driftCommits: 0,
+      driftSeconds: 0,
+    });
   });
 
   it("reports an ancestor production marker with measured lag", () => {
@@ -45,13 +50,43 @@ describe("release-lag/v1", () => {
   });
 
   it("rejects malformed identity and counts", () => {
-    expect(() => buildReleaseLag({ mainSha: "bad", productionSha: sha("a"), mainEpoch: 1, productionEpoch: 1, driftCommits: 0, isAncestor: true })).toThrow("release-lag-sha-invalid");
-    expect(() => buildReleaseLag({ mainSha: sha("a"), productionSha: sha("b"), mainEpoch: 1, productionEpoch: 1, driftCommits: -1, isAncestor: true })).toThrow("release-lag-commit-count-invalid");
-    expect(() => buildReleaseLag({ mainSha: sha("a"), productionSha: sha("b"), mainEpoch: 1, productionEpoch: 1, driftCommits: 0, isAncestor: null })).toThrow("release-lag-ancestry-invalid");
+    expect(() =>
+      buildReleaseLag({
+        mainSha: "bad",
+        productionSha: sha("a"),
+        mainEpoch: 1,
+        productionEpoch: 1,
+        driftCommits: 0,
+        isAncestor: true,
+      }),
+    ).toThrow("release-lag-sha-invalid");
+    expect(() =>
+      buildReleaseLag({
+        mainSha: sha("a"),
+        productionSha: sha("b"),
+        mainEpoch: 1,
+        productionEpoch: 1,
+        driftCommits: -1,
+        isAncestor: true,
+      }),
+    ).toThrow("release-lag-commit-count-invalid");
+    expect(() =>
+      buildReleaseLag({
+        mainSha: sha("a"),
+        productionSha: sha("b"),
+        mainEpoch: 1,
+        productionEpoch: 1,
+        driftCommits: 0,
+        isAncestor: null,
+      }),
+    ).toThrow("release-lag-ancestry-invalid");
   });
 
   it("is wired into the canonical delivery-health artifact", async () => {
-    const workflow = await readFile(new URL("../.github/workflows/platform-delivery-health.yml", import.meta.url), "utf8");
+    const workflow = await readFile(
+      new URL("../.github/workflows/platform-delivery-health.yml", import.meta.url),
+      "utf8",
+    );
     expect(workflow).toContain("git fetch --no-tags --prune origin main production");
     expect(workflow).toContain("node scripts/release-lag-receipt.mjs");
     expect(workflow).toContain("--out artifacts/release-health/delivery-health/delivery-health.json");
