@@ -221,7 +221,7 @@ Recommended first flows:
 
 ## Implementation Roadmap
 
-1. Adopt marketplace tokens and `ThemeToggle` across marketplace-facing routes.
+1. Adopt marketplace tokens and `ThemePreferenceControl` across marketplace-facing routes.
 2. Replace listing grids with listing cards that follow the contract above, `SearchFilterPanel`, and mobile-card table behavior.
 3. Replace listing detail pages with media, price, account attribution, protection, policy, review, specification, comparison, and sticky CTA modules.
 4. Replace public seller-profile language with account profiles that use `AccountReputationSummary`, account listings, `ReviewCard`, and trust-building empty states; add contextual seller labels only inside listing, sale, or transaction modules.
