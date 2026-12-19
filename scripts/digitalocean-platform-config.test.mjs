@@ -4021,6 +4021,7 @@ describe("DigitalOcean platform configuration", () => {
   });
 
   it("captures served-not-public route and invitation-gate smoke evidence", () => {
+    const evidenceInit = workflowStep(platformProductionWorkflow, "Initialize served marketplace smoke evidence");
     const smoke = workflowStep(platformProductionWorkflow, "Smoke served marketplace invitation gate");
     const productionDeploy = workflowJob(platformProductionWorkflow, "deploy-production");
     const smokeUpload = workflowStep(productionDeploy, "Upload served marketplace smoke evidence");
@@ -4029,8 +4030,8 @@ describe("DigitalOcean platform configuration", () => {
       "if: always() && env.SHOULD_DEPLOY != 'false' && env.TF_VAR_production_marketplace_served == 'true' && env.TF_VAR_production_marketplace_public_enabled != 'true'";
     const evidencePath = "artifacts/release-health/served-marketplace-smoke.json";
     expect(smoke).toContain('base_url="https://marketplace.chasesets.com"');
-    expect(smoke).toContain('result:"incomplete"');
-    expect(smoke).toContain('> "$evidence_path"');
+    expect(evidenceInit).toContain('result:"incomplete"');
+    expect(evidenceInit).toContain('> "$evidence_path"');
     expect(smoke).toContain('root_status="$(curl');
     expect(smoke).toContain('name="robots"');
     expect(smoke).toContain("noindex,nofollow");
