@@ -1976,6 +1976,23 @@ jobs:
         working-directory: infrastructure/digitalocean/platform
         run: terraform fmt -check -recursive
 
+      # Prepare before Terraform refreshes provider state. Credential rotation
+      # happens before this plan, so the current pods must be queried while
+      # their existing credentials still work.
+      - name: Prepare staging Agent Grant revocation before Terraform refresh
+        id: staging_revocation_prepare
+        if: env.SHOULD_DEPLOY != 'false'
+        env:
+          RELEASE_COMMIT: ${{ needs.resolve-release.outputs.release_commit }}
+          RELEASE_IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          node ./scripts/agent-grant-revocation-release.mjs prepare \
+            --environment staging \
+            --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" \
+            --release-commit "$RELEASE_COMMIT" --image-digest "$RELEASE_IMAGE_DIGEST" \
+            --status-out artifacts/agent-grant-revocation/staging/prepare-status.json
+
       - name: Terraform plan
         if: env.SHOULD_DEPLOY != 'false'
         id: terraform_plan
@@ -2303,26 +2320,6 @@ jobs:
           kubectl wait --for condition=Established --timeout=120s \
             crd/scaledobjects.keda.sh crd/scaledjobs.keda.sh crd/triggerauthentications.keda.sh
           kubectl -n keda rollout status deployment/keda-operator --timeout=300s
-
-      # Prepare the revocation floor before refreshing the runtime Secret. A
-      # credential rotation invalidates connections held by the current pods;
-      # querying Identity after that Secret change would make the safety gate
-      # fail for the wrong reason. The floor is installed before any Secret
-      # mutation and remains in force until the Helm rollout proves the new
-      # pods are serving.
-      - name: Prepare staging Agent Grant revocation before Secret refresh
-        id: staging_revocation_prepare
-        if: env.SHOULD_DEPLOY != 'false'
-        env:
-          RELEASE_COMMIT: ${{ needs.resolve-release.outputs.release_commit }}
-          RELEASE_IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
-        run: |
-          set -euo pipefail
-          node ./scripts/agent-grant-revocation-release.mjs prepare \
-            --environment staging \
-            --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" \
-            --release-commit "$RELEASE_COMMIT" --image-digest "$RELEASE_IMAGE_DIGEST" \
-            --status-out artifacts/agent-grant-revocation/staging/prepare-status.json
 
       - name: Export staging Kubernetes database URLs
         if: env.SHOULD_DEPLOY != 'false'
@@ -4335,6 +4332,20 @@ jobs:
         working-directory: infrastructure/digitalocean/platform
         run: terraform fmt -check -recursive
 
+      - name: Prepare production Agent Grant revocation before Terraform refresh
+        id: production_revocation_prepare
+        if: env.SHOULD_DEPLOY != 'false'
+        env:
+          RELEASE_COMMIT: ${{ needs.resolve-release.outputs.release_commit }}
+          RELEASE_IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          node ./scripts/agent-grant-revocation-release.mjs prepare \
+            --environment production \
+            --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" \
+            --release-commit "$RELEASE_COMMIT" --image-digest "$RELEASE_IMAGE_DIGEST" \
+            --status-out artifacts/agent-grant-revocation/production/prepare-status.json
+
       - name: Terraform plan
         if: env.SHOULD_DEPLOY != 'false'
         id: terraform_plan
@@ -4667,20 +4678,6 @@ jobs:
           path: infrastructure/digitalocean/platform/artifacts/terraform-errored-state/production-errored.tfstate
           if-no-files-found: error
           retention-days: 1
-
-      - name: Prepare production Agent Grant revocation before Secret refresh
-        id: production_revocation_prepare
-        if: env.SHOULD_DEPLOY != 'false'
-        env:
-          RELEASE_COMMIT: ${{ needs.resolve-release.outputs.release_commit }}
-          RELEASE_IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
-        run: |
-          set -euo pipefail
-          node ./scripts/agent-grant-revocation-release.mjs prepare \
-            --environment production \
-            --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" \
-            --release-commit "$RELEASE_COMMIT" --image-digest "$RELEASE_IMAGE_DIGEST" \
-            --status-out artifacts/agent-grant-revocation/production/prepare-status.json
 
       - name: Export production Kubernetes database URLs
         if: env.SHOULD_DEPLOY != 'false'

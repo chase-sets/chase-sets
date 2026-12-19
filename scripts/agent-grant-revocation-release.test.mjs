@@ -1338,13 +1338,13 @@ const production = "Activate Agent Grant revocation in production";
 const expectedInventory = {
   [workflowFile]: {
     "deploy-staging": {
-      prepare: ["Prepare staging Agent Grant revocation before Secret refresh"],
+      prepare: ["Prepare staging Agent Grant revocation before Terraform refresh"],
       atomic: ["Deploy staging Kubernetes release"],
       abort: ["Abort staging Argo Rollouts"],
       activate: [staging, staging],
     },
     "deploy-production": {
-      prepare: ["Prepare production Agent Grant revocation before Secret refresh"],
+      prepare: ["Prepare production Agent Grant revocation before Terraform refresh"],
       "check-rollback": [
         "Deploy production Kubernetes release",
         "Abort production Argo Rollouts",
@@ -1719,7 +1719,7 @@ describe("revocation-caller-partition workflow caller", () => {
           const deploy = stepNamed(
             mutant,
             "deploy-staging",
-            "Prepare staging Agent Grant revocation before Secret refresh",
+            "Prepare staging Agent Grant revocation before Terraform refresh",
           );
           deploy.run = deploy.run.replace(`${releaseCli} prepare`, "omitted-staging-prepare");
           return mutant;
@@ -1805,7 +1805,7 @@ describe("revocation-caller-partition workflow caller", () => {
     ]) {
       const steps = productionWorkflow.jobs[jobId].steps;
       const prepareStep = steps.find(
-        (step) => step.name === `Prepare ${environment} Agent Grant revocation before Secret refresh`,
+        (step) => step.name === `Prepare ${environment} Agent Grant revocation before Terraform refresh`,
       );
       const deployStep = stepNamed(productionWorkflow, jobId, `Deploy ${environment} Kubernetes release`);
       const { status, stderr, trace } = executeStep(deployStep);
@@ -1820,14 +1820,14 @@ describe("revocation-caller-partition workflow caller", () => {
     }
   });
 
-  it("prepares before either runtime Secret refresh", () => {
+  it("prepares before either Terraform refresh", () => {
     for (const [jobId, environment] of [
       ["deploy-staging", "staging"],
       ["deploy-production", "production"],
     ]) {
       const steps = productionWorkflow.jobs[jobId].steps;
       const prepare = steps.findIndex(
-        (step) => step.name === `Prepare ${environment} Agent Grant revocation before Secret refresh`,
+        (step) => step.name === `Prepare ${environment} Agent Grant revocation before Terraform refresh`,
       );
       const secret = steps.findIndex((step) => step.name === `Apply ${environment} Kubernetes runtime secrets`);
       expect(prepare).toBeGreaterThanOrEqual(0);
