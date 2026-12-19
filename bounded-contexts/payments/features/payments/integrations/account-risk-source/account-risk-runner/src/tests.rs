@@ -110,7 +110,7 @@ fn replays_both_incumbent_subscriptions_in_manifest_order() {
         expected.sort_unstable();
         assert_eq!(handlers, expected);
     }
-    assert!(SETTLEMENT_ORDER < PAYMENTS_ORDER);
+    const { assert!(SETTLEMENT_ORDER < PAYMENTS_ORDER) };
 }
 
 /// Payments declares a replay-only group over the one table, not required

@@ -464,7 +464,23 @@ it.skipIf(!config)(
       console.info("receipts", JSON.stringify(receipts));
       // Each member's receipt is checkpoint:processed:blocked, Settlement then Payments;
       // Payments positions start at 1001, so each checkpoint shows the source its member read.
-      expect(receipts).toEqual([]);
+      expect(receipts).toEqual([
+        "empty=applied 0:0:0 0:0:0",
+        "a=applied 3:3:0 1008:8:0",
+        "b-incumbent=2",
+        "b-native=applied 5:1:0 1010:1:0",
+        // The missing account quarantines pay_9 and defers its later review.
+        "c=applied 5:0:0 1014:4:2",
+        // Payments' refused page rolls back only its own member; Settlement's page stands.
+        "d-stall=page refused",
+        "d-incumbent=1",
+        "d-resume=applied 7:1:0 1015:0:2",
+        // The blocked Settlement streams stop the group before Payments reads pay_12.
+        "e=applied 11:4:3",
+        'e-blocked=[["payments.payment-pay_8",0],["payments.payment-pay_9",1],' +
+          '["settlement.payout-review-hold-h4",1],["settlement.payout-review-hold-h5",0],' +
+          '["settlement.payout-review-hold-h6",0]]',
+      ]);
     } finally {
       await closeMultiContextTestPools(pools);
     }
