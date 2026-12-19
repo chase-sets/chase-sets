@@ -388,7 +388,9 @@ it.skipIf(!config)(
         [inc, otherControl],
         [native, control],
       ] as const)
-        await leased(c, "support-order-source-setup", (ctx) => rebuildProjectionGroup(incumbent(db, source).group, ctx));
+        await leased(c, "support-order-source-setup", (ctx) =>
+          rebuildProjectionGroup(incumbent(db, source).group, ctx),
+        );
       async function parity() {
         expect(await rows(native)).toEqual(await rows(inc));
         expect(await ledger(native)).toEqual(await ledger(inc));
@@ -472,7 +474,9 @@ it.skipIf(!config)(
           },
           { lineId: "", listingId: "", itemTitle: "Item", productSummary: 0, quantity: null, gradedCard: null },
         ]);
-        console.info("a: upserts, re-creation, statuses, early updates, rounding, coercions, a foreign stream and filters");
+        console.info(
+          "a: upserts, re-creation, statuses, early updates, rounding, coercions, a foreign stream and filters",
+        );
 
         // Hand the leased checkpoint to the incumbent on the native target and back.
         await ready("ord_e", "2026-12-04T00:00:00Z");
