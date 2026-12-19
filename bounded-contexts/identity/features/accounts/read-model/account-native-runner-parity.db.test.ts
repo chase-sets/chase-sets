@@ -354,7 +354,6 @@ async function withProbe(
   }
 }
 
-
 const config = configuration();
 it.skipIf(!config)(
   "replays stored account facts natively with the incumbent's accounts, badges, enforcement, ledger, quarantine, truncate and handback",
@@ -393,8 +392,10 @@ it.skipIf(!config)(
           accountType: "personal",
           ...payload,
         } as JsonObject);
-      const on = (type: string) => (accountId: string, payload: unknown, streamId = stream(accountId)) =>
-        appendTo(streamId, "identity.account." + type, payload as JsonObject);
+      const on =
+        (type: string) =>
+        (accountId: string, payload: unknown, streamId = stream(accountId)) =>
+          appendTo(streamId, "identity.account." + type, payload as JsonObject);
       const profileUpdated = on("profile-updated");
       const suspended = on("suspended");
       const reactivated = on("reactivated");
@@ -567,7 +568,9 @@ it.skipIf(!config)(
 
         // A foreign key from a table outside the group refuses the native
         // truncate, and the refusal leaves the rows and generation untouched.
-        await native.query("CREATE TABLE account_dependent (account_id text REFERENCES identity_accounts (account_id))");
+        await native.query(
+          "CREATE TABLE account_dependent (account_id text REFERENCES identity_accounts (account_id))",
+        );
         const serving = await generation(native);
         note("h-rebuild", await probe({ step: "rebuild" }));
         expect(await rows(native)).toEqual(kept);
@@ -636,7 +639,9 @@ it.skipIf(!config)(
           await parity();
           expect(await account(accountId)).toMatchObject(stored);
         }
-        console.info("c, o, k: array and object binds and an unknown badge stall the native group; the incumbent applies them on handback");
+        console.info(
+          "c, o, k: array and object binds and an unknown badge stall the native group; the incumbent applies them on handback",
+        );
 
         // A lost recovery marker with blocked streams and the stalled facts in
         // the history: both truncate and replay and complete no rebuild.
