@@ -10,6 +10,7 @@ import {
   createSubscriptionRunner,
   rebuildProjectionGroup,
   resolveModuleProjectionGroups,
+  syncProjectionGroup,
 } from "@chase-sets/bounded-context-runtime";
 import {
   closeMultiContextTestPools,
@@ -133,8 +134,10 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   await source.query(
     "GRANT SELECT ON event_store_events, event_store_events_global_position_seq TO standing_source_reader",
   );
-  // The writer reads offers and accounts, writes standing and the realtime outbox.
-  await native.query(`GRANT SELECT,INSERT,UPDATE ON discovery_buyer_offer_standing,realtime_projection_outbox TO standing_target_writer;
+  // The writer reads offers and accounts, writes standing and the realtime
+  // outbox; the reset truncates standing and clears the ledger and marker.
+  await native.query(`GRANT SELECT,INSERT,UPDATE,DELETE,TRUNCATE ON discovery_buyer_offer_standing TO standing_target_writer;
+        GRANT SELECT,INSERT,UPDATE ON realtime_projection_outbox TO standing_target_writer;
         GRANT SELECT ON discovery_offer_demand_matches,discovery_market_accounts TO standing_target_writer;
         GRANT SELECT,INSERT,UPDATE,DELETE ON realtime_projection_outbox_topics,realtime_projection_topic_heads TO standing_target_writer;
         GRANT USAGE ON SEQUENCE realtime_projection_outbox_outbox_id_seq TO standing_target_writer;
@@ -259,7 +262,15 @@ async function quarantineDetail(db: PgQueryable) {
     ).rows,
   };
 }
-type ProbeInput = { retry?: string };
+async function generation(db: PgQueryable) {
+  return (
+    await db.query(
+      "SELECT g.state,g.rebuilding_generation IS NOT NULL AS rebuilding,r.projection_revision FROM event_projection_group_generations g LEFT JOIN event_projection_group_revisions r USING(target_context_name,projection_name) WHERE projection_name=$1",
+      [identity],
+    )
+  ).rows[0];
+}
+type ProbeInput = { step?: "recover" | "rebuild"; retry?: string };
 
 async function withProbe(
   config: NonNullable<ReturnType<typeof configuration>>,
@@ -438,6 +449,14 @@ it.skipIf(!config)(
         receipts.push(label + "=" + receipt);
         return receipt;
       };
+      // Recovery steps until one settles or refuses, starting after `first`.
+      const recoverUntilSettled = async (probe: (input: ProbeInput) => Promise<string>, first?: string) => {
+        const steps = first ? [first] : [];
+        const settled = ["completed", "current", "recovery refused", "recovery database error", "recovery stalled"];
+        for (let i = 0; i < 6 && !settled.includes(steps.at(-1) ?? ""); i++)
+          steps.push(await probe({ step: "recover" }));
+        return steps.join(",");
+      };
       await withProbe(config, fixture.passwords, async (probe) => {
         note("empty", await probe({}));
         await drainWakes();
@@ -491,6 +510,66 @@ it.skipIf(!config)(
         await parity();
         console.info("b: handback to the incumbent and back on one fenced target");
 
+        // A lost recovery marker makes the native step truncate and replay to
+        // the incumbent's rows, then settle revision 1, as the incumbent's own
+        // sync does on its target. The replay records its offer patches again
+        // on both. A stray row on each side shows the truncate ran.
+        for (const db of [native, inc]) {
+          await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [key]);
+          await db.query(
+            "INSERT INTO discovery_buyer_offer_standing (account_id,offers_away,away_stream_version) VALUES ('acc_stray',true,1)",
+          );
+        }
+        const outboxBefore = (await outbox(native)).length;
+        note("f-steps", await recoverUntilSettled(probe));
+        const fNative = await drainWakes();
+        let settled = "completed";
+        await leased(otherControl, "standing-incumbent", (ctx) => syncProjectionGroup(incumbent(inc, source).group, ctx)).catch(
+          (error: unknown) => {
+            settled = error instanceof Error ? error.message : "rejected";
+          },
+        );
+        note("f-incumbent", settled);
+        expect(await drainWakes()).toEqual(fNative);
+        note("f-wakes", String(fNative.length));
+        await parity();
+        note("f-replayed-patches", String((await outbox(native)).length - outboxBefore));
+        expect((await standing(native)).map((s) => s.account_id)).not.toContain("acc_stray");
+        note("f-generation", JSON.stringify(await generation(native)));
+        expect(await generation(native)).toEqual(await generation(inc));
+        note("f-current", await probe({ step: "recover" }));
+        note("f-after", await probe({}));
+        expect(await drainWakes()).toEqual([]);
+        console.info("f: truncate and replay settles revision 1 with the incumbent's rows and patches");
+
+        // An operator's rebuild truncates even a current group and replays it,
+        // as the incumbent's rebuild does.
+        const kept = await standing(native);
+        note("g-steps", await recoverUntilSettled(probe, await probe({ step: "rebuild" })));
+        const gNative = await drainWakes();
+        await leased(otherControl, "standing-incumbent", (ctx) => rebuildProjectionGroup(incumbent(inc, source).group, ctx));
+        expect(await drainWakes()).toEqual(gNative);
+        expect(await standing(native)).toEqual(kept);
+        await parity();
+        expect(await generation(native)).toEqual(await generation(inc));
+        note("g-after", await probe({}));
+
+        // A foreign key from a table outside the group refuses the native
+        // truncate (the incumbent would reset that table's group with it), and
+        // the refusal leaves the rows, patches and generation untouched.
+        await native.query(
+          "CREATE TABLE discovery_standing_dependent (account text REFERENCES discovery_buyer_offer_standing (account_id))",
+        );
+        const serving = await generation(native);
+        const patchesKept = await outbox(native);
+        note("h-rebuild", await probe({ step: "rebuild" }));
+        expect(await standing(native)).toEqual(kept);
+        expect(await outbox(native)).toEqual(patchesKept);
+        expect(await generation(native)).toEqual(serving);
+        expect(await drainWakes()).toEqual([]);
+        await native.query("DROP TABLE discovery_standing_dependent");
+        console.info("g, h: operator rebuild, and a foreign-key dependent refuses the truncate");
+
         // A fact without an account: the incumbent projects the account
         // "undefined"; the native runner stalls without writing until it does.
         const at = await append("acc_missing", "disabled", {});
@@ -541,6 +620,16 @@ it.skipIf(!config)(
         "a-patches=301",
         "b-incumbent=1",
         "b-native=applied 9 1",
+        "f-steps=reset,completed",
+        "f-incumbent=completed",
+        "f-wakes=?",
+        "f-replayed-patches=?",
+        'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+        "f-current=current",
+        "f-after=applied 9 0",
+        "g-steps=reset,completed",
+        "g-after=applied 9 0",
+        "h-rebuild=recovery stalled",
         "c-native=page refused",
         "c-incumbent=1",
         "c-resume=applied 10 0",
