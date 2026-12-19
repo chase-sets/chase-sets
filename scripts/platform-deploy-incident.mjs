@@ -25,6 +25,7 @@ export const DEPLOY_ROOT_CAUSE_CODES = Object.freeze([
   "superseded-pre-mutation",
   "registry-gc-read-only",
   "agent-grant-revocation-activation-refused",
+  "production-marker-identity-mismatch",
   "doks-admission-webhook-unreachable",
   "unknown",
 ]);
@@ -104,6 +105,13 @@ const ROOT_CAUSES = Object.freeze({
       "The deploy restores the last-known-good release and retries once; when that retry is refused or fails, confirm the admission webhook answers a server dry-run, then rerun the failed Platform Deploy run.",
     phase: "production-deploy",
     affectedComponent: "doks-control-plane",
+  },
+  "production-marker-identity-mismatch": {
+    summary: "The production Helm identity does not match the captured rollback target.",
+    remediation:
+      "Do not retry blindly or mutate the production marker. Inspect the captured rollback and Helm identity receipts, then use the authorized production marker recovery procedure after confirming the served release.",
+    phase: "production-marker",
+    affectedComponent: "production-marker",
   },
   "registry-gc-read-only": {
     summary: "DigitalOcean Container Registry garbage collection is active and the registry is read-only.",
@@ -398,6 +406,8 @@ export function classifyDeploymentRootCause(input = {}) {
     /staging-browser-install|Playwright Chromium install failed|provider-browser-install-(?:refused|authority)|provider-boundary-setup-refused/i;
   const stagingVerificationPattern =
     /projection.{0,80}(?:convergence|checkpoint|freshness).{0,80}(?:timed out|timeout|failed)|blocking verification/i;
+  const productionMarkerIdentityPattern =
+    /Helm revision.{0,120}does not match captured rollback identity|production marker.{0,120}(?:mismatch|does not match)|rollback identity.{0,120}(?:mismatch|does not match)/i;
 
   if (input.superseded === true || /superseded-pre-mutation/.test(phaseHint)) {
     return rootCauseRecord("superseded-pre-mutation", input, steps, text);
@@ -481,6 +491,16 @@ export function classifyDeploymentRootCause(input = {}) {
       steps,
       text,
       providerOverridesForMatch(steps, text, stagingVerificationPattern),
+    );
+  }
+  const productionMarkerPhase = /^(?:production-deploy|production-verification|production-marker)$/.test(phaseHint);
+  if (productionMarkerPhase && productionMarkerIdentityPattern.test(allText)) {
+    return rootCauseRecord(
+      "production-marker-identity-mismatch",
+      input,
+      steps,
+      text,
+      providerOverridesForMatch(steps, text, productionMarkerIdentityPattern),
     );
   }
   if (/production-verification/.test(phaseHint)) {
