@@ -59,6 +59,22 @@ const operator = createOperatorBackground(adapters);
 // unsupported records remain Update required through the existing fail-closed reader.
 void background.boot();
 
+chrome.runtime.onMessage.addListener((message: unknown, sender, respond) => {
+  if (
+    !message ||
+    typeof message !== "object" ||
+    !("type" in message) ||
+    message.type !== "status" ||
+    sender.id !== chrome.runtime.id ||
+    sender.url !== `chrome-extension://${chrome.runtime.id}/popup.html` ||
+    sender.origin !== `chrome-extension://${chrome.runtime.id}` ||
+    sender.tab
+  )
+    return false;
+  void background.status().then((status) => respond({ ok: true, status }));
+  return true;
+});
+
 async function ensureObservationAlarm() {
   if (!(await chrome.alarms.get(observationAlarm)))
     await chrome.alarms.create(observationAlarm, { periodInMinutes: 5 });

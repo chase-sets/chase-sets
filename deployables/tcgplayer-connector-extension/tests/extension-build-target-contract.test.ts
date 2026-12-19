@@ -93,5 +93,6 @@ describe("extension-build-target-contract", () => {
     const source = readFileSync(resolve(import.meta.dirname, "../src/platform-background.ts"), "utf8");
     expect(source).toContain("createOperatorBackground(adapters)");
     expect(source).toContain("operatorExtensionId");
+    expect(source).toContain("background.status()");
   });
 });
