@@ -41,11 +41,7 @@ const eventTypes = [
   "ordering.postage-policy.retired",
   "ordering.postage-policy.revised",
 ];
-const roles = [
-  "postage_policy_source_reader",
-  "postage_policy_target_writer",
-  "postage_policy_lease_writer",
-] as const;
+const roles = ["postage_policy_source_reader", "postage_policy_target_writer", "postage_policy_lease_writer"] as const;
 const schemas = [
   "postage_policy_events",
   "postage_policy_native",
@@ -461,7 +457,7 @@ it.skipIf(!config)(
             tiny: 0.1 + 0.2,
             huge: 1e21,
             negativeZero: -0,
-            text: "é\u2028\"",
+            text: 'é\u2028"',
             list: [1.5, null, true],
           }),
           effectiveFrom: "2026-12-01T10:00:00.123456+02:00",
@@ -475,7 +471,7 @@ it.skipIf(!config)(
         await retired("pol_b");
         await created("pol_c", { label: 42, status: true });
         await activated("pol_c", { activationReason: null });
-        await created("pol_c", { label: { name: "Policy pol_c", rank: 1.50 }, payload: policy(7) });
+        await created("pol_c", { label: { name: "Policy pol_c", rank: 1.5 }, payload: policy(7) });
         await activated("pol_x");
         await retired("pol_y");
         await revised("pol_z");
@@ -491,9 +487,7 @@ it.skipIf(!config)(
           // The second creation's upsert resets the status but keeps activated_at.
           ["pol_c", "draft", "7", null],
         ]);
-        expect(
-          history.map((r) => [r.policy_id, r.event_type, r.status, r.policy_version, r.effective_from]),
-        ).toEqual([
+        expect(history.map((r) => [r.policy_id, r.event_type, r.status, r.policy_version, r.effective_from])).toEqual([
           ["pol_a", "created", "draft", "pol_a-v1", "2026-12-01 08:00:00.123456+00"],
           ["pol_b", "created", "draft", "pol_b-v1", "2026-12-01 15:30:00.2919+00"],
           ["pol_a", "revised", "draft", "pol_a-v2", "2026-12-02 10:00:00.000999+00"],
@@ -612,7 +606,33 @@ it.skipIf(!config)(
         console.info("e: replay with blocked streams settles the same on both");
       });
       console.info("receipts", JSON.stringify(receipts));
-      expect(receipts).toEqual(["pin"]);
+      // Each receipt is checkpoint and processed count.
+      expect(receipts).toEqual([
+        "empty=applied 0 0",
+        // The prefix and type filters pass over two facts.
+        "a=applied 13 11",
+        "b-incumbent=1",
+        "b-native=applied 15 1",
+        "f-steps=reset,completed",
+        "f-incumbent=completed",
+        // Replay-only recovery appends every history row again, as the incumbent does.
+        "f-history=11->22",
+        'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+        "f-current=current",
+        "f-after=applied 15 0",
+        "g-steps=reset,completed",
+        "g-after=applied 15 0",
+        // Six throws and rejections, a deferred fact, and the valid revision of pol_a.
+        "d=applied 24 9",
+        'd-blocked=[["ordering.postage-policy-pol_q1",1],["ordering.postage-policy-pol_q2",0],["ordering.postage-policy-pol_q3",0],["ordering.postage-policy-pol_q4",0],["ordering.postage-policy-pol_q5",0],["ordering.postage-policy-pol_q6",0]]',
+        "d-retry=still blocked",
+        "d-retry-none=already resolved",
+        "d-retry-incumbent=still-blocked",
+        // Replay stops at the first blocked stream on each side.
+        "e-steps=reset,recovery stalled",
+        "e-incumbent=Projection group 'ordering.ordering-postage-policy-projection' cannot complete rebuild with blocked streams.",
+        'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',
+      ]);
     } finally {
       await closeMultiContextTestPools(pools);
     }
