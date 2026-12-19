@@ -9,8 +9,12 @@ import {
   type CatalogItemEvent,
 } from "../../../catalog-items/domain/domain";
 import { createPromotionTargetExclusion } from "./promotion-target-exclusion";
-import { promotionTargetBindingStream, type PromotionReferenceKey } from "./promotion-target-identity";
-import { foldPromotionTargetBinding } from "./promotion-target-discovery";
+import {
+  promotionTargetBindingStream,
+  retainedPromotionTargetBindingStream,
+  type PromotionReferenceKey,
+} from "./promotion-target-identity";
+import { discoverPromotionTargets, foldPromotionTargetBinding } from "./promotion-target-discovery";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 
 const context = {
@@ -147,5 +151,51 @@ describe("promotion target detachment", () => {
       createBoundary(eventStore).detach({ itemId: "cat_owner_a", references: [key], context }),
     ).rejects.toThrow("promotion-target-detach-execution-incomplete");
     expect(await eventStore.readAll()).toEqual(before);
+  });
+
+  it("does not resurrect a retained legacy binding after a canonical release", async () => {
+    const { eventStore } = createInMemoryEventStore();
+    const raw = { level: "item" as const, providerKey: " Synthetic ", externalKey: " Product:Legacy " };
+    const canonical = { level: "item" as const, providerKey: "synthetic", externalKey: "product:legacy" };
+    await eventStore.appendToStream({
+      streamId: promotionTargetBindingStream(canonical),
+      expectedVersion: 0,
+      context,
+      events: [
+        {
+          eventType: "catalog.promotion-target.bound",
+          payload: { version: 2, key: canonical, targetId: "cat_legacy", operationId: "bind", generation: 1 },
+        },
+        {
+          eventType: "catalog.promotion-target.released",
+          payload: {
+            version: 2,
+            key: canonical,
+            previousTargetId: "cat_legacy",
+            operationId: "release",
+            generation: 2,
+            reason: "operator-detach-promotion-target-reference",
+          },
+        },
+      ],
+    });
+    await eventStore.appendToStream({
+      streamId: retainedPromotionTargetBindingStream(raw),
+      expectedVersion: 0,
+      context,
+      events: [
+        {
+          eventType: "catalog.promotion-target.bound",
+          payload: { version: 1, key: raw, targetId: "cat_legacy", operationId: "legacy", generation: 1 },
+        },
+      ],
+    });
+    const evidence = await discoverPromotionTargets({
+      eventStore,
+      keys: [raw],
+      additionalTargetIds: ["cat_candidate"],
+      locate: async () => [],
+    });
+    expect(evidence.bindings.get(JSON.stringify(["item", "synthetic", "product:legacy"]))).toBeNull();
   });
 });

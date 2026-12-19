@@ -10,6 +10,7 @@ import {
 import type { CatalogServices } from "../../../support/authoring-support/services";
 import { seedContext as context } from "../../../support/seed-support/context";
 import { promotionTargetBindingStream } from "../api/promotion/promotion-target-identity";
+import { sourceObservationLinkExternalKey } from "../domain/domain";
 import { usePromotionTargetExclusionFixture } from "./promotion-target-exclusion-fixture";
 
 const baseUrl = process.env.TEST_DATABASE_URL;
@@ -20,7 +21,7 @@ const describeDb = baseUrl ? describe : describe.skip;
 describeDb("promotion target detachment", () => {
   let services: CatalogServices;
   let pool: PgTransactionalPool;
-  const { boundary } = usePromotionTargetExclusionFixture(
+  const { boundary, record } = usePromotionTargetExclusionFixture(
     async () => {
       const urls = createMultiContextTestDatabaseUrls(baseUrl!, ["catalog"], "promotion_target_detachment");
       await ensureMultiContextTestDatabases(baseUrl!, urls);
@@ -129,5 +130,65 @@ describeDb("promotion target detachment", () => {
     await expect(boundary().detach({ itemId: "cat_detach_execution", references: [key], context })).rejects.toThrow(
       "promotion-target-detach-execution-incomplete",
     );
+  });
+
+  it("excludes a detached Source Observation only when every locating key is released", async () => {
+    const key = { level: "item" as const, providerKey: "tcgplayer", externalKey: "product:detach-source" };
+    const member = { level: "member" as const, observationId: "detach-candidate" };
+    await record("detach-source", key.externalKey, { languageCode: "zh-TW" });
+    const promoted = await services.sourceObservations.promoteObservation({
+      observationId: "detach-source",
+      context,
+    });
+    await record("detach-candidate", "product:detach-candidate", { languageCode: "en" });
+
+    await expect(
+      boundary().acquire({
+        keys: [key, member],
+        additionalTargetIds: ["cat_detach_after_no_release"],
+        context,
+        validateAuthority: async () => undefined,
+        selectTarget: async () => "cat_detach_after_no_release",
+      }),
+    ).rejects.toThrow("promotion-target-bound-elsewhere");
+
+    await boundary().detach({ itemId: promoted.catalogItemId, references: [key], context });
+    await expect(
+      boundary().acquire({
+        keys: [key, member],
+        additionalTargetIds: ["cat_detach_after_release"],
+        context,
+        validateAuthority: async () => undefined,
+        selectTarget: async () => "cat_detach_after_release",
+      }),
+    ).resolves.toMatchObject({ targetId: "cat_detach_after_release" });
+
+    const partialKey = {
+      level: "item" as const,
+      providerKey: "tcgplayer",
+      externalKey: "product:detach-partial",
+    };
+    const partialProductKey = {
+      level: "product" as const,
+      providerKey: "tcgdex",
+      externalKey: sourceObservationLinkExternalKey("zh-TW", "detach-partial"),
+    };
+    await record("detach-partial", partialKey.externalKey, { languageCode: "zh-TW" });
+    const partial = await services.sourceObservations.promoteObservation({
+      observationId: "detach-partial",
+      context,
+    });
+    await boundary().detach({ itemId: partial.catalogItemId, references: [partialKey], context });
+    await record("detach-partial-candidate", "product:detach-partial-candidate", { languageCode: "en" });
+
+    await expect(
+      boundary().acquire({
+        keys: [partialKey, partialProductKey, { level: "member", observationId: "detach-partial-candidate" }],
+        additionalTargetIds: ["cat_detach_partial_candidate"],
+        context,
+        validateAuthority: async () => undefined,
+        selectTarget: async () => "cat_detach_partial_candidate",
+      }),
+    ).rejects.toThrow("promotion-target-bound-elsewhere");
   });
 });

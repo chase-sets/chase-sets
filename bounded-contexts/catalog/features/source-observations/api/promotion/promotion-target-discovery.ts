@@ -79,6 +79,20 @@ export type PromotionTargetDiscovery = Readonly<{
   bindings: ReadonlyMap<string, PromotionTargetBinding | null>;
 }>;
 
+function isLatestReleaseForTargets(
+  key: PromotionTargetKey,
+  targetIds: ReadonlySet<string>,
+  histories: ReadonlyMap<string, readonly StoredEvent[]>,
+): boolean {
+  const latest = histories.get(promotionTargetBindingStream(key))?.at(-1);
+  if (!latest || latest.eventType !== "catalog.promotion-target.released") return false;
+  const release = promotionTargetReleaseSchema.parse(latest.payload);
+  return (
+    promotionTargetKeyIdentity(release.key) === promotionTargetKeyIdentity(key) &&
+    targetIds.has(release.previousTargetId)
+  );
+}
+
 function validatePromotionTargetEvent(
   event: StoredEvent,
   streamId: string,
@@ -166,6 +180,13 @@ export async function discoverPromotionTargets(input: {
   const retainedBindings: PromotionTargetBinding[] = [];
   const candidateTargets = new Set(input.additionalTargetIds);
   const expandedItems = new Set<string>();
+  const sourceLocatedBy = new Map<string, Set<string>>();
+  const recordSourceLocator = (streamId: string, key: PromotionTargetKey) => {
+    if (!streamId.startsWith("catalog.source-observation-")) return;
+    const locatedBy = sourceLocatedBy.get(streamId) ?? new Set<string>();
+    locatedBy.add(promotionTargetKeyIdentity(key));
+    sourceLocatedBy.set(streamId, locatedBy);
+  };
   const pendingStreams = new Set(input.additionalTargetIds.map((id) => `catalog.item-${id}`));
   const addKey = (key: PromotionTargetKey) => {
     const retainedStream = retainedPromotionTargetBindingStream(key);
@@ -189,8 +210,16 @@ export async function discoverPromotionTargets(input: {
         candidateTargets.add(binding.targetId);
         pendingStreams.add(`catalog.item-${binding.targetId}`);
       }
-      if (key.level === "member") pendingStreams.add(`catalog.source-observation-${key.observationId}`);
-      else for (const located of await input.locate(key)) pendingStreams.add(located);
+      if (key.level === "member") {
+        const sourceStream = `catalog.source-observation-${key.observationId}`;
+        pendingStreams.add(sourceStream);
+        recordSourceLocator(sourceStream, key);
+      } else {
+        for (const located of await input.locate(key)) {
+          pendingStreams.add(located);
+          recordSourceLocator(located, key);
+        }
+      }
     }
     for (const streamId of pendingStreams) {
       if (histories.has(streamId)) continue;
@@ -212,6 +241,21 @@ export async function discoverPromotionTargets(input: {
         if (history.length === 0) throw new Error(`promotion-target-missing-source:${streamId}`);
         const id = streamId.slice("catalog.source-observation-".length);
         const source = foldPromotionTargetSource(id, history);
+        const targets = new Set<string>([sourceObservationTargetId(id)]);
+        for (const revision of source.revisions) {
+          if (revision.promotedCatalogItemId) targets.add(revision.promotedCatalogItemId);
+        }
+        const locatedBy = sourceLocatedBy.get(streamId) ?? new Set<string>();
+        // A source remains guarded evidence, but a source reached only through
+        // references released from all of its known targets is no longer an
+        // ownership candidate for a later acquisition.
+        const excluded =
+          locatedBy.size > 0 &&
+          [...locatedBy].every((identity) => {
+            const key = keys.get(identity);
+            return key !== undefined && isLatestReleaseForTargets(key, targets, histories);
+          });
+        if (excluded) continue;
         sources.set(id, source);
         candidateTargets.add(sourceObservationTargetId(id));
         pendingStreams.add(`catalog.item-${sourceObservationTargetId(id)}`);
@@ -274,6 +318,9 @@ export async function discoverPromotionTargets(input: {
     const current = bindings.get(identity);
     if (current && current.targetId !== binding.targetId) throw new Error("promotion-target-conflicting-binding");
     if (!current) {
+      // A canonical release supersedes an old raw-key stream. Do not let the
+      // retained v1 history resurrect ownership after an operator detach.
+      if (isLatestReleaseForTargets(binding.key, new Set([binding.targetId]), histories)) continue;
       bindings.set(identity, binding);
       continue;
     }
