@@ -794,7 +794,9 @@ const discoveryStagingReaderProvisionDelta = discoveryStagingTempPreserveDelta.m
 // #10224 reviewed delta: the staging evidence window job's and its cleanup observer's grants. Both share the
 // staging boundary and Kubernetes-context grants; only the window's three read-only Stripe steps take the key.
 // The marketplace critical-flows step falls back to the platform admin login when no dedicated
-// buyer login is configured, so it reads each platform-admin secret a second time.
+// buyer login is configured, so it reads each platform-admin secret a second time. The admin
+// list in the same step falls back the same way when no dedicated admin login is configured,
+// a third read of each.
 const advisoryMarketplaceAdminFallbackDelta = ["PLATFORM_ADMIN_EMAIL", "PLATFORM_ADMIN_PASSWORD"].map((secretName) => ({
   file: ".github/workflows/platform-staging-advisory-evidence.yml",
   jobId: "staging-advisory-evidence",
@@ -1568,6 +1570,7 @@ describe("managed Postgres authority source generator", () => {
         .concat(supportAffectedLineDecodeCensusDelta)
         .concat(platformPolicyDecodeCensusDelta)
         .concat(discoveryMarketDecodeCensusDelta)
+        .concat(advisoryMarketplaceAdminFallbackDelta)
         .concat(advisoryMarketplaceAdminFallbackDelta)
         .map(applyPreviewNativeHostStepInsertions),
     };
