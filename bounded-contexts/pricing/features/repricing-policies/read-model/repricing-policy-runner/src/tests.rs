@@ -116,7 +116,13 @@ fn the_context_declares_the_reset_and_tables() {
 #[test]
 fn the_statements_are_the_incumbent_text() {
     let incumbent = include_str!("../../projection.ts");
-    for sql in [CREATED_SQL, REVISED_SQL, PAUSED_SQL, RESUMED_SQL, DELETED_SQL] {
+    for sql in [
+        CREATED_SQL,
+        REVISED_SQL,
+        PAUSED_SQL,
+        RESUMED_SQL,
+        DELETED_SQL,
+    ] {
         assert_eq!(incumbent.matches(&format!("`{sql}`")).count(), 1, "{sql}");
     }
     assert_eq!(incumbent.matches(".query(").count(), 5);
@@ -136,7 +142,9 @@ fn the_statements_are_the_incumbent_text() {
     }
     assert_eq!(
         incumbent
-            .matches("const { scopeKind, scopeCategoryIds, scopeListingIds } = scopeColumns(data.scope);")
+            .matches(
+                "const { scopeKind, scopeCategoryIds, scopeListingIds } = scopeColumns(data.scope);"
+            )
             .count(),
         2
     );
@@ -182,9 +190,15 @@ fn a_creation_binds_scope_arrays_rules_and_intent() {
 
 #[test]
 fn scopes_choose_their_columns() {
-    let all = write(CREATED, json!({"scope": {"kind": "all-listings", "categoryIds": ["x"]}}));
+    let all = write(
+        CREATED,
+        json!({"scope": {"kind": "all-listings", "categoryIds": ["x"]}}),
+    );
     assert_eq!(all.values[3..6], [s("all-listings"), None, None]);
-    let set = write(CREATED, json!({"scope": {"kind": "listing-set", "listingIds": ["l1"]}}));
+    let set = write(
+        CREATED,
+        json!({"scope": {"kind": "listing-set", "listingIds": ["l1"]}}),
+    );
     assert_eq!(set.values[3..6], [s("listing-set"), None, s(r#"{"l1"}"#)]);
     // An absent member binds NULL; JSON.stringify of undefined rules is
     // undefined, so NULL too.
@@ -192,13 +206,22 @@ fn scopes_choose_their_columns() {
     assert_eq!(bare.values[5], None);
     assert_eq!(bare.values[7], None);
     // JSON null rules are the text null.
-    let null_rules = write(CREATED, json!({"scope": {"kind": "all-listings"}, "rules": null}));
+    let null_rules = write(
+        CREATED,
+        json!({"scope": {"kind": "all-listings"}, "rules": null}),
+    );
     assert_eq!(null_rules.values[7], s("null"));
 }
 
 #[test]
 fn an_unrecognized_or_missing_scope_poisons() {
-    for scope in [json!(null), json!("all-listings"), json!(["x"]), json!({}), json!({"kind": "ALL-LISTINGS"})] {
+    for scope in [
+        json!(null),
+        json!("all-listings"),
+        json!(["x"]),
+        json!({}),
+        json!({"kind": "ALL-LISTINGS"}),
+    ] {
         assert_eq!(
             plan(&fact(CREATED, json!({"scope": scope}))),
             Err(Stop::Poison("scope")),
@@ -211,11 +234,22 @@ fn an_unrecognized_or_missing_scope_poisons() {
 #[test]
 fn only_a_truthy_intent_is_bound() {
     for intent in [json!(null), json!(false), json!(0), json!(""), json!(-0.0)] {
-        let statement = write(CREATED, json!({"scope": {"kind": "all-listings"}, "authoringIntent": intent}));
+        let statement = write(
+            CREATED,
+            json!({"scope": {"kind": "all-listings"}, "authoringIntent": intent}),
+        );
         assert_eq!(statement.values[10], None, "{intent}");
     }
-    for (intent, text) in [(json!(true), "true"), (json!(2), "2"), (json!("x"), r#""x""#), (json!([]), "[]")] {
-        let statement = write(CREATED, json!({"scope": {"kind": "all-listings"}, "authoringIntent": intent}));
+    for (intent, text) in [
+        (json!(true), "true"),
+        (json!(2), "2"),
+        (json!("x"), r#""x""#),
+        (json!([]), "[]"),
+    ] {
+        let statement = write(
+            CREATED,
+            json!({"scope": {"kind": "all-listings"}, "authoringIntent": intent}),
+        );
         assert_eq!(statement.values[10], s(text));
     }
 }
@@ -258,7 +292,10 @@ fn a_revision_and_the_status_changes_bind_the_stream_policy() {
     ] {
         assert_eq!(
             write(kind, json!({ at: AT, "revisedAt": "other" })),
-            Statement { sql, values: vec![s("pol_1"), s(AT)] }
+            Statement {
+                sql,
+                values: vec![s("pol_1"), s(AT)]
+            }
         );
     }
 }
@@ -268,7 +305,10 @@ fn a_revision_and_the_status_changes_bind_the_stream_policy() {
 #[test]
 fn another_stream_poisons_after_the_scope_and_before_any_bind() {
     for kind in [REVISED, PAUSED, RESUMED, DELETED] {
-        let mut row = fact(kind, json!({"scope": {"kind": "all-listings"}, "name": {"o": 1}}));
+        let mut row = fact(
+            kind,
+            json!({"scope": {"kind": "all-listings"}, "name": {"o": 1}}),
+        );
         row.stream = "pricing.repricing-policies-pol_1".into();
         assert_eq!(plan(&row), Err(Stop::Poison("streamId")), "{kind}");
     }
@@ -284,11 +324,17 @@ fn another_stream_poisons_after_the_scope_and_before_any_bind() {
 #[test]
 fn objects_bound_as_text_stall() {
     assert_eq!(
-        plan(&fact(CREATED, json!({"scope": {"kind": "all-listings"}, "name": {"k": 1}}))),
+        plan(&fact(
+            CREATED,
+            json!({"scope": {"kind": "all-listings"}, "name": {"k": 1}})
+        )),
         Err(Stop::ObjectBind("name"))
     );
     assert_eq!(
-        plan(&fact(CREATED, json!({"scope": {"kind": "all-listings"}, "excludedListingIds": [{"k": 1}]}))),
+        plan(&fact(
+            CREATED,
+            json!({"scope": {"kind": "all-listings"}, "excludedListingIds": [{"k": 1}]})
+        )),
         Err(Stop::ObjectBind("excludedListingIds"))
     );
     assert_eq!(
