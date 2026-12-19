@@ -411,9 +411,7 @@ it.skipIf(!config)(
       // A signup without its own time records each side's apply time, so
       // those two columns are compared as times within the run, read from
       // the server's clock.
-      const started = String(
-        (await source.query<{ at: string }>("SELECT clock_timestamp()::text AS at")).rows[0]!.at,
-      );
+      const started = String((await source.query<{ at: string }>("SELECT clock_timestamp()::text AS at")).rows[0]!.at);
       const clocked = new Set(["sig_b"]);
       const comparable = async (db: PgQueryable) =>
         Promise.all(
