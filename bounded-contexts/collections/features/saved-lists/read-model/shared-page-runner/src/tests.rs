@@ -356,10 +356,12 @@ fn page_updates_bind_in_the_incumbent_order() {
 
 #[test]
 fn lines_bind_the_product_as_json_text() {
+    // The product's keys are in lexical order, so the text is the same whether
+    // or not serde_json preserves member order; the jsonb cast orders them anyway.
     assert_eq!(
         steps(
             LINE_ADDED,
-            json!({ "listId": "list_1", "lineId": "ln_1", "product": { "b": 1.50, "a": "x" }, "trackedQuantity": 3, "addedAt": AT })
+            json!({ "listId": "list_1", "lineId": "ln_1", "product": { "a": "x", "b": 1.50 }, "trackedQuantity": 3, "addedAt": AT })
         ),
         vec![
             write(

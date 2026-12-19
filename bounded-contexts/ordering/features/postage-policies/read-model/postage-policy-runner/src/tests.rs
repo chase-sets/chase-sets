@@ -26,7 +26,7 @@ fn created(over: Value) -> Value {
         "policyId": "pol_1",
         "label": "Standard",
         "status": "draft",
-        "payload": {"policyVersion": "2026-12", "parcelOunces": 1.0, "flags": ["fragile"]},
+        "payload": {"flags": ["fragile"], "parcelOunces": 1.0, "policyVersion": "2026-12"},
         "effectiveFrom": "2026-12-01T00:00:00Z",
         "effectiveUntil": null,
         "createdByUserId": "usr_1",
@@ -161,7 +161,8 @@ fn a_creation_upserts_the_page_then_appends_draft_history() {
     else {
         panic!("write");
     };
-    // Keys in serde_json's order; the jsonb cast orders them either way.
+    // Keys in lexical order, so the text is the same whether or not
+    // serde_json preserves member order; the jsonb cast orders them either way.
     let payload = s(r#"{"flags":["fragile"],"parcelOunces":1,"policyVersion":"2026-12"}"#);
     assert_eq!(page.sql, UPSERT_SQL);
     assert_eq!(
