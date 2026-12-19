@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/auth/support/auth-support/identity-invitation-runner",
+  "holds": "The Auth identity invitation runner holds Auth's identity invitation projection writes and reads the shared Fact and audit.",
+  "manifest": "e9f9de7ae4d13568312934dbcc30ec2c192a31f151065423326605fb027557d6",
+  "consumers": {
+    "examples/auth_invitation_runner_parity.rs": "1f1ea7a12fa443356aa896a1666f8010bab533f9d00eff2bc1e7dbd13080a716",
+    "src/lib.rs": "7b77fefe24f067eb9c8add099348a48361a13a7e4362123094a89878f49a721e",
+    "src/postgres.rs": "3f205a85ca13da01a60de1d717b87fa3b2b58f428ed71a85b03b7b00562eb7e1",
+    "src/tests.rs": "15c40a3287a3eca3972dae69e5f317e9f9827e18b4be8a4dc82ff3fe4508164a"
+  }
+}
