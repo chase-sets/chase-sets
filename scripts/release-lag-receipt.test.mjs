@@ -145,6 +145,8 @@ describe("release-lag/v1", () => {
       "utf8",
     );
     expect(workflow).toContain("git fetch --no-tags --prune origin main production");
+    expect(workflow).toContain('workflows: ["Platform Deploy"]');
+    expect(workflow).toContain("types: [completed]");
     expect(workflow).toContain("node scripts/release-lag-receipt.mjs");
     expect(workflow).toContain("--out artifacts/release-health/delivery-health/delivery-health.json");
     expect(workflow).toContain("Enforce main-to-production lag SLO");

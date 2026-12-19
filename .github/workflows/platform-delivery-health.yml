@@ -1,6 +1,9 @@
 name: Platform Delivery Health
 
 on:
+  workflow_run:
+    workflows: ["Platform Deploy"]
+    types: [completed]
   schedule:
     # Hourly operational posture plus one distinct daily trend publication.
     - cron: "17 * * * *"
