@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readFile } from "node:fs/promises";
-import { buildReleaseLag, RELEASE_LAG_VERSION } from "./release-lag-receipt.mjs";
+import { buildReleaseLag, RELEASE_LAG_SLO_SECONDS, RELEASE_LAG_VERSION } from "./release-lag-receipt.mjs";
 
 const sha = (char) => char.repeat(40);
 
@@ -20,6 +20,7 @@ describe("release-lag/v1", () => {
       status: "current",
       driftCommits: 0,
       driftSeconds: 0,
+      breach: false,
     });
   });
 
@@ -33,7 +34,26 @@ describe("release-lag/v1", () => {
       driftCommits: 3,
       isAncestor: true,
     });
-    expect(record).toMatchObject({ status: "lagging", driftCommits: 3, driftSeconds: 120, isAncestor: true });
+    expect(record).toMatchObject({
+      status: "lagging",
+      driftCommits: 3,
+      driftSeconds: 120,
+      isAncestor: true,
+      breach: false,
+    });
+  });
+
+  it("marks a lag SLO breach without changing the measured receipt", () => {
+    const record = buildReleaseLag({
+      checkedAt: "2026-12-18T12:00:00Z",
+      mainSha: sha("b"),
+      productionSha: sha("a"),
+      mainEpoch: 100 + RELEASE_LAG_SLO_SECONDS + 1,
+      productionEpoch: 100,
+      driftCommits: 4,
+      isAncestor: true,
+    });
+    expect(record).toMatchObject({ status: "lagging", driftSeconds: RELEASE_LAG_SLO_SECONDS + 1, breach: true });
   });
 
   it("fails closed on a divergent marker", () => {
@@ -46,7 +66,13 @@ describe("release-lag/v1", () => {
       driftCommits: 0,
       isAncestor: false,
     });
-    expect(record).toMatchObject({ status: "diverged", driftCommits: 0, driftSeconds: 0, isAncestor: false });
+    expect(record).toMatchObject({
+      status: "diverged",
+      driftCommits: 0,
+      driftSeconds: 0,
+      isAncestor: false,
+      breach: true,
+    });
   });
 
   it("rejects malformed identity and counts", () => {
@@ -90,5 +116,7 @@ describe("release-lag/v1", () => {
     expect(workflow).toContain("git fetch --no-tags --prune origin main production");
     expect(workflow).toContain("node scripts/release-lag-receipt.mjs");
     expect(workflow).toContain("--out artifacts/release-health/delivery-health/delivery-health.json");
+    expect(workflow).toContain("Enforce main-to-production lag SLO");
+    expect(workflow).toContain(".releaseLag.breach");
   });
 });

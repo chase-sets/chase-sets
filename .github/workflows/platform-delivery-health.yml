@@ -62,6 +62,15 @@ jobs:
             --out artifacts/release-health/delivery-health/delivery-health.json \
             --summary "$GITHUB_STEP_SUMMARY"
 
+      - name: Enforce main-to-production lag SLO
+        if: steps.collect.outcome == 'success'
+        run: |
+          set -euo pipefail
+          if jq -e '.releaseLag.breach == true' artifacts/release-health/delivery-health/delivery-health.json >/dev/null; then
+            echo "Main-to-production delivery lag exceeded the 30-minute bound or diverged; see the release-lag receipt." >&2
+            exit 1
+          fi
+
       - name: Upload delivery-health record
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
