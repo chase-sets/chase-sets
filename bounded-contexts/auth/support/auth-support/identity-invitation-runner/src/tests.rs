@@ -142,7 +142,9 @@ fn the_statements_are_the_incumbent_helpers_rendering() {
     assert_eq!(keys, EVENT_TYPES);
     let stream = "      const invitationId = extractIdFromStreamId(event.streamId, \"identity.invitation-\");\n";
     let status = |s: &str| {
-        format!("{stream}      await transitionStatus(db, {{\n        table: \"auth_identity_invitations\",\n        idColumn: \"invitation_id\",\n        id: invitationId,\n        status: \"{s}\",\n        updatedAt: event.timing.recordedAt,\n      }});")
+        format!(
+            "{stream}      await transitionStatus(db, {{\n        table: \"auth_identity_invitations\",\n        idColumn: \"invitation_id\",\n        id: invitationId,\n        status: \"{s}\",\n        updatedAt: event.timing.recordedAt,\n      }});"
+        )
     };
     for (pinned, count) in [
         (
@@ -183,7 +185,7 @@ fn the_statements_are_the_incumbent_helpers_rendering() {
         "    `INSERT INTO ${table} (${insertColumns.join(\", \")}) VALUES (${placeholders.join(\", \")}) ON CONFLICT (${conflict}) ${conflictAction}${returning}`,",
         "      : `DO UPDATE SET ${updateColumns.map((column) => `${column} = EXCLUDED.${column}`).join(\", \")}${",
         "    `UPDATE ${table} SET ${setAssignments.join(\", \")} WHERE ${where}${returning}`,\n    [...setValues, ...whereValues],",
-        "  return cast ? `${index}::${cast}` : `${index}`;",
+        "  return cast ? `$${index}::${cast}` : `$${index}`;",
         "  return cast === \"jsonb\" ? JSON.stringify(value) : value;",
         "    setColumns: [statusColumn, updatedAtColumn],\n    values: {\n      [statusColumn]: input.status,\n      [updatedAtColumn]: input.updatedAt,\n    },\n    where: {\n      columns: [input.idColumn],\n      values: { [input.idColumn]: input.id },\n    },",
     ] {
@@ -276,7 +278,10 @@ fn a_non_string_email_throws_before_any_bind() {
 fn an_email_lowercases_ascii_and_keeps_characters_that_are_already_lowercase() {
     for (email, normalized) in [
         ("A@B.C", "a@b.c"),
-        ("  caf\u{e9}@b\u{fc}cher.test ", "caf\u{e9}@b\u{fc}cher.test"),
+        (
+            "  caf\u{e9}@b\u{fc}cher.test ",
+            "caf\u{e9}@b\u{fc}cher.test",
+        ),
         ("\u{3000}\u{2028}x@Y\u{a0}", "x@y"),
         ("\u{3c3}\u{3c2}@\u{43f}.test", "\u{3c3}\u{3c2}@\u{43f}.test"),
         ("\u{1f600}@\u{2170}x", "\u{1f600}@\u{2170}x"),
@@ -423,7 +428,11 @@ fn an_array_or_object_bind_stalls() {
 fn a_stream_outside_the_invitation_prefix_poisons_it() {
     // The stream is read before any member is bound; a creation reads none.
     for (kind, stream, data) in [
-        (RESENT, "identity.invitations-a", json!({ "expiresAt": ["A"] })),
+        (
+            RESENT,
+            "identity.invitations-a",
+            json!({ "expiresAt": ["A"] }),
+        ),
         (ACCEPTED, "Identity.invitation-a", json!({ "userId": {} })),
         (CANCELLED, "identity.invitation", json!({})),
         (DECLINED, "other.identity.invitation-a", json!({})),

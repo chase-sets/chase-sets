@@ -59,8 +59,7 @@ pub const CREATED_SQL: &str = "INSERT INTO auth_identity_invitations (invitation
 pub const INVITED_BY: usize = 7;
 
 /// `identity.invitation.resent`, as `updateRow` renders it: an existing row only.
-pub const RESENT_SQL: &str =
-    "UPDATE auth_identity_invitations SET expires_at = $1, updated_at = $2 WHERE invitation_id = $3";
+pub const RESENT_SQL: &str = "UPDATE auth_identity_invitations SET expires_at = $1, updated_at = $2 WHERE invitation_id = $3";
 
 /// `identity.invitation.accepted`, as `updateRow` renders it: an existing row only.
 pub const ACCEPTED_SQL: &str = "UPDATE auth_identity_invitations SET status = $1, accepted_by_user_id = $2, updated_at = $3 WHERE invitation_id = $4";
