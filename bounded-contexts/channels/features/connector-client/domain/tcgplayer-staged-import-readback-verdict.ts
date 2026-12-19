@@ -1,3 +1,5 @@
+import { parseTcgplayerMoneyToMinorUnits } from "@chase-sets/tcgplayer-market-observations/live-export";
+
 /**
  * Automatic Staged readback is one streamed export, not a proven paged API. The 16 MiB / 100,000-row
  * envelope matches the founder probe and manual-ingest precedent while remaining a hard cap; the CSV
@@ -467,11 +469,19 @@ function complete(readback: TcgplayerStagedImportReadback): "ok" | "missing" | "
   return readback.completeness.expectedRows === readback.rows.length && readback.rows.length > 0 ? "ok" : "incomplete";
 }
 
-function minor(value: string): number | null {
-  if (!/^\d+(?:\.\d{1,2})?$/.test(value)) return null;
-  const [whole, fraction = ""] = value.split(".");
-  const result = Number(whole) * 100 + Number(fraction.padEnd(2, "0"));
-  return Number.isSafeInteger(result) ? result : null;
+/**
+ * Staged exports write prices at four decimal places ("0.2000") while composed uploads use two.
+ * Both name the same exact cents, so comparisons and digests use the canonical two-place text. A
+ * price with sub-cent digits stays as written and therefore never equals a composed price.
+ */
+function canonicalPrice(value: string): string {
+  const cents = parseTcgplayerMoneyToMinorUnits(value);
+  return cents === null ? value : `${Math.floor(cents / 100)}.${String(cents % 100).padStart(2, "0")}`;
+}
+
+function canonicalSellerColumns(columns: Readonly<Record<string, string>>): Readonly<Record<string, string>> {
+  const price = columns["TCG Marketplace Price"];
+  return price === undefined ? columns : { ...columns, "TCG Marketplace Price": canonicalPrice(price) };
 }
 
 function basisMatches(row: TcgplayerStagedImportReadbackRow, member: TcgplayerStagedImportReadbackMember): boolean {
@@ -479,7 +489,7 @@ function basisMatches(row: TcgplayerStagedImportReadbackRow, member: TcgplayerSt
     row.sellerColumns["Total Quantity"] === String(member.basisTotalQuantity) &&
     row.sellerColumns["Add to Quantity"] ===
       (member.basisPendingAddToQuantity === undefined ? "0" : String(member.basisPendingAddToQuantity)) &&
-    minor(row.sellerColumns["TCG Marketplace Price"] ?? "") === member.basisPriceAmountMinor
+    parseTcgplayerMoneyToMinorUnits(row.sellerColumns["TCG Marketplace Price"] ?? "") === member.basisPriceAmountMinor
   );
 }
 
@@ -503,6 +513,8 @@ export function preflightTcgplayerStagedImport(
 }
 
 function sellerEqual(a: Readonly<Record<string, string>>, b: Readonly<Record<string, string>>): boolean {
+  a = canonicalSellerColumns(a);
+  b = canonicalSellerColumns(b);
   const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
   for (const key of keys) if (a[key] !== b[key]) return false;
   return true;
@@ -597,7 +609,9 @@ async function sha256(text: string): Promise<string> {
 const memberKey = (id: string) => sha256(`tcgplayer-staged-member:${id}`);
 
 function stateDigest(rows: readonly (readonly [string, Readonly<Record<string, string>>])[]): Promise<string> {
-  const sorted = [...rows].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  const sorted = rows
+    .map(([id, columns]) => [id, canonicalSellerColumns(columns)] as const)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   return sha256(JSON.stringify(sorted.map(([id, columns]) => [id, Object.entries(columns).sort(byKey)])));
 }
 

@@ -2,7 +2,7 @@
 slug: creators-and-press
 path: /press
 title: Creator and press fact sheet
-description: "One page for creators and press: what Chase Sets is, the launch timeline, the founders offer, live marketplace fees, and Order Protection."
+description: "One page for creators and press: what Chase Sets is, how access works, the draft Founders offer, live marketplace fees, and Order Protection."
 audience: buyer
 category: getting-started
 reviewedAt: "2026-07-12"
@@ -13,8 +13,8 @@ promiseTable:
   - claim: Published fee figures resolve from the current ratified policy documents.
     issues: ["#4353"]
     tests: ["bounded-contexts/public-presence/features/help/api/public-policy-values.test.ts", "bounded-contexts/public-presence/features/help/domain/resolve-article-policy-values.test.ts"]
-  - claim: Access follows the waitlist, numbered beta invite waves, then open signup, with no promised dates.
-    issues: ["#8371"]
+  - claim: "Access is by invitation: the waitlist feeds numbered beta invite waves, with no promised dates and no guaranteed invitation."
+    issues: ["#8371", "#12783"]
     tests: ["bounded-contexts/public-presence/features/waitlist/domain/wave-policy.test.ts", "bounded-contexts/auth/support/api-support/register-routes.test.ts"]
   - claim: Every order includes a 1% Order Protection reserve contribution without a separate buyer fee line.
     issues: ["#4098"]
@@ -26,17 +26,17 @@ Chase Sets is a trading card marketplace where one account can buy and sell. The
 
 The first five games are Pokémon (English and Japanese), Magic: The Gathering, Yu-Gi-Oh!, Disney Lorcana, and One Piece Card Game. Product selection will vary by game. Early access is by invitation, and the waitlist is open.
 
-## Launch timeline
+## How access works
 
-- Join the waitlist first.
-- Numbered beta invite waves come next.
-- Open signup for everyone follows beta.
+- Access is by invitation.
+- Anyone can join the waitlist to request early access.
+- Invitations go out in numbered beta waves.
 
-Invite waves are gated on operational readiness between waves. Chase Sets does not promise a launch date or per-wave dates.
+Invite waves are gated on operational readiness between waves. Chase Sets does not promise a launch date, per-wave dates, or an invitation for everyone on the waitlist.
 
-## The founders offer
+## The Founders offer is a draft
 
-The first 500 accounts to list or make an offer claim a numbered founder badge, publicly displayed. Beta access also opens a 60-day 0% seller-fee window: every listing created in that window locks 0% seller fees until it sells. The complete plain-language terms, including exactly how the fee lock behaves, are published at [Founders offer terms](/founders).
+The Founders offer is a draft under review and is not in effect. Please do not describe it as a current discount, badge, or benefit. The draft proposes a 60-day 0% seller-fee window that would start with beta access, and up to 500 numbered founder badges. The complete draft terms are published at [Founders offer terms](/founders).
 
 ## Marketplace fees
 

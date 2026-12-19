@@ -1,6 +1,6 @@
 //! A label batch's labels and packing slips. First what is ready (`All 42 labels are ready` or
-//! `40 of 42 labels are ready`), then one Print button per label size that opens every bought
-//! label of that size as one PDF in package order (`Print 40 4x6 labels`), with each package's
+//! `40 of 42 labels are ready`), then one Print button per label size and provider mode that opens every bought
+//! label of that group as one PDF in package order (`Print 40 4x6 test labels`), with each package's
 //! own label folded under it, then the slip size and Print, then one slip per package: its number,
 //! where it goes and where from, and every order it holds with that order's lines and no prices.
 //! A test label never counts as ready: it says `Test label, not valid for shipping` beside its
@@ -42,6 +42,10 @@ fn orders(t: Pilot, orders: &[SlipOrder]) -> String {
     }
 }
 
+fn known_sheet_mode(mode: &Option<String>) -> Option<&str> {
+    mode.as_deref().filter(|mode| matches!(*mode, "test" | "production"))
+}
+
 /// The page.
 #[component(css)]
 pub fn BatchDocumentsPage<'a>(t: Pilot, documents: &'a Documents, format: Format) -> impl Render {
@@ -69,14 +73,24 @@ pub fn BatchDocumentsPage<'a>(t: Pilot, documents: &'a Documents, format: Format
                     if !documents.sheets.is_empty() {
                         <div class={Actions}>
                             for sheet in &documents.sheets {
-                                <a
-                                    class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}}
-                                    href={url::PostageLabels{batch:Some(&documents.attempt),size:Some(&sheet.size)}}
-                                    target="_blank"
-                                    rel="noopener"
-                                >
-                                    {t.postage_docs_sheet(pilot::PostageDocsSheet{count:sheet.count,size:&sheet.size})}
-                                </a>
+                                if let Some(mode) = known_sheet_mode(&sheet.mode) {
+                                    <a
+                                        class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}}
+                                        href={url::PostageLabels{batch:Some(&documents.attempt),size:Some(&sheet.size),mode:Some(mode)}}
+                                        target="_blank"
+                                        rel="noopener"
+                                    >
+                                        if mode == "test" {
+                                            {t.postage_docs_sheet_test(pilot::PostageDocsSheetTest { count: sheet.count, size: &sheet.size })}
+                                        } else {
+                                            {t.postage_docs_sheet_production(pilot::PostageDocsSheetProduction { count: sheet.count, size: &sheet.size })}
+                                        }
+                                    </a>
+                                } else {
+                                    <span>
+                                        {t.postage_docs_sheet(pilot::PostageDocsSheet { count: sheet.count, size: &sheet.size })}
+                                    </span>
+                                }
                             }
                         </div>
                     }

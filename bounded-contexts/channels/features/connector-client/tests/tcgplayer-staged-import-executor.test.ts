@@ -569,6 +569,27 @@ describe("bracketed staged import through the real coordinator", () => {
     await expectHeld(f, await f.run(), hold);
   });
 
+  it("stages and proves a batch when the portal writes every price at four decimal places", async () => {
+    // The seller portal's Staged export writes "1.1500", not "1.15"; the final read writes the
+    // composed "1.00" back the same way.
+    for (const item of provider.state.rows) item["TCG Marketplace Price"] = `${item["TCG Marketplace Price"]}00`;
+    provider.state.beforeRead.set(3, (rows) => {
+      for (const item of rows) item["TCG Marketplace Price"] = Number(item["TCG Marketplace Price"]).toFixed(4);
+    });
+    const f = await executorFixture(origin, provider);
+    const result = await f.run();
+    expect(result.outcome).toBe("ok");
+    expect(provider.state.log).toEqual(bracket);
+    expect(provider.state.uploads[0]!.get("data[0][MyPrice]")).toBe("1.00");
+    expect(provider.state.rows[0]).toMatchObject({ "Total Quantity": "1", "TCG Marketplace Price": "1.0000" });
+    expect(f.decisions).toEqual([
+      expect.objectContaining({
+        kind: "staged",
+        readback: { kind: "applied", counts: { preRows: 2, postRows: 2, members: 1 } },
+      }),
+    ]);
+  });
+
   it("releases an already-satisfied batch unchanged, without a write, a publication result or a run", async () => {
     provider.state.rows[0]!["Total Quantity"] = "1";
     provider.state.rows[0]!["TCG Marketplace Price"] = "1.00";

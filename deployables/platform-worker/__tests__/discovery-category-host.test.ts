@@ -5,7 +5,13 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import ts from "@chase-sets/typescript-compiler-api";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { categoryHostFingerprint, HOST_CASCADE_BUDGET, hostCascadeBudget } from "@chase-sets/platform-runtime/worker";
+import {
+  categoryHostFingerprint,
+  HOST_CASCADE_BUDGET,
+  groupHostFingerprint,
+  hostCascadeBudget,
+  type ProjectionBinding,
+} from "@chase-sets/platform-runtime/worker";
 import {
   discoveryNativeHostRequired,
   loadDiscoveryCategoryHostMode,
@@ -31,6 +37,7 @@ import {
   DISCOVERY_SEARCH_PROJECTION_BINDING,
   DISCOVERY_PICKER_PROJECTION_BINDING,
   sharedGroupBinding,
+  sharedGroupMultiBinding,
   HOST_TURN_WAIT_MS,
   hostPassTimingObserver,
   SLOW_HOST_PASS_MS,
@@ -42,7 +49,16 @@ import {
   startDiscoveryCategoryNative,
 } from "../src/discovery-category-host";
 import { loadDiscoveryPickerHostMode, loadDiscoverySearchHostMode } from "../src/config";
-import { loadNativeProjectionGroups, NATIVE_HOST_CONTEXTS, NATIVE_SHARED_GROUPS } from "../src/native-shared-groups";
+import {
+  isMultiSourceGroup,
+  loadNativeProjectionGroups,
+  NATIVE_HOST_CONTEXTS,
+  NATIVE_SHARED_GROUPS,
+  sharedGroupIndexingVariable,
+  sharedGroupReadsIndexing,
+  sharedGroupSources,
+  type NativeSharedGroupName,
+} from "../src/native-shared-groups";
 
 const url = (role: string, db: string, host = "private-db.example.ondigitalocean.com:25060") =>
   `postgresql://${role}:s3cret-value@${host}/${db}?sslmode=verify-full&sslrootcert=/var/run/ca.crt`;
@@ -419,9 +435,21 @@ describe("Discovery category host configuration", () => {
 
   it("registers the host's shared groups, each a projection its context's worker graph declares", () => {
     const shared = readFileSync(new URL("../native/src/projections/shared.rs", import.meta.url), "utf8");
-    const invocation = shared.slice(shared.indexOf("\ngroups! {"));
-    const host = [...invocation.matchAll(/^ {4}"([a-z0-9-]+)" => ([a-z0-9_]+),$/gmu)].map((match) => match[1]);
-    expect(host).toEqual(Object.keys(NATIVE_SHARED_GROUPS));
+    const singles = shared.slice(shared.indexOf("\ngroups! {"), shared.indexOf("\nmulti_groups! {"));
+    const multis = shared.slice(shared.indexOf("\nmulti_groups! {"));
+    const entry = /^ {4}"([a-z0-9-]+)" => ([a-z0-9_]+),$/gmu;
+    const single = [...singles.matchAll(entry)].map((match) => match[1]!);
+    // Each multi-source entry names its sources in binding order.
+    const multi = [...multis.matchAll(/^ {4}"([a-z0-9-]+)" => [a-z0-9_]+,\n {8}sources: \[([a-z_, ]+)\],$/gmu)].map(
+      (match) => [match[1]!, match[2]!.split(", ").map((source) => source.replaceAll("_", "-"))] as const,
+    );
+    expect(multi.length).toBeGreaterThan(0);
+    expect([...single, ...multi.map(([name]) => name)]).toEqual(Object.keys(NATIVE_SHARED_GROUPS));
+    for (const name of single) expect(isMultiSourceGroup(name as NativeSharedGroupName), name).toBe(false);
+    for (const [name, sources] of multi) {
+      expect(isMultiSourceGroup(name as NativeSharedGroupName), name).toBe(true);
+      expect(sharedGroupSources(name as NativeSharedGroupName), name).toEqual(sources);
+    }
     for (const [name, group] of Object.entries(NATIVE_SHARED_GROUPS)) {
       const graph = JSON.parse(
         readFileSync(
@@ -432,15 +460,209 @@ describe("Discovery category host configuration", () => {
           "utf8",
         ),
       ) as { runners: Array<Record<string, unknown>> };
-      const runners = graph.runners.filter(
-        (runner) =>
-          runner.projectionName === group.projectionName && runner.targetContextName === group.targetContextName,
-      );
-      expect(runners, name).toHaveLength(1);
-      expect(runners[0]!.sourceContextName, name).toBe(group.sourceContextName);
+      // The contract lists runners by checkpoint; a group runs them as sortSubscriptionRunners
+      // orders them, by order and then source.
+      const runners = graph.runners
+        .filter(
+          (runner) =>
+            runner.projectionName === group.projectionName && runner.targetContextName === group.targetContextName,
+        )
+        .sort(
+          (a, b) =>
+            (a.order as number) - (b.order as number) ||
+            (a.sourceContextName as string).localeCompare(b.sourceContextName as string),
+        );
+      // One runner per source, in the host's binding order, which is the group's run order.
+      const sources = sharedGroupSources(name as NativeSharedGroupName);
+      expect(
+        runners.map((runner) => runner.sourceContextName),
+        name,
+      ).toEqual(sources);
       // The contract renders an absent value this way: a shared group does not cascade.
-      expect(runners[0]!.projectionCascadeChunkSize, name).toBe("<undefined>");
+      for (const runner of runners) expect(runner.projectionCascadeChunkSize, name).toBe("<undefined>");
     }
+  });
+
+  it("binds a multi-source group's members to its worker graph's subscriptions, in order", () => {
+    const graph = JSON.parse(
+      readFileSync(
+        new URL("../../../bounded-contexts/platform-operations/tests/worker-graph.contract.json", import.meta.url),
+        "utf8",
+      ),
+    ) as { runners: Array<Record<string, unknown> & { projectionName?: string; eventTypes: string[] }> };
+    const runners = graph.runners.filter((r) => r.projectionName === "support-affected-line-amount-projection");
+    expect(runners).toHaveLength(2);
+    const member = (runner: (typeof runners)[number]): ProjectionBinding => ({
+      targetContextName: "platform-operations",
+      projectionName: "support-affected-line-amount-projection",
+      projectionRevision: 1,
+      subscriptionName: runner.subscriptionName as string,
+      sourceContextName: runner.sourceContextName as string,
+      subscriptionVersion: runner.subscriptionVersion as number,
+      checkpointKey: runner.checkpointKey as string,
+      order: runner.order as number,
+      eventTypes: runner.eventTypes,
+    });
+    const members = runners.map(member);
+    type Group = Record<string, unknown> & { subscriptionRunners: unknown[] };
+    const group = (bindings: readonly ProjectionBinding[]) =>
+      ({
+        ...(projectionGroup(bindings[0]!) as Group),
+        sourceContextNames: bindings.map((b) => b.sourceContextName),
+        subscriptionRunners: bindings.map((b) => (projectionGroup(b) as Group).subscriptionRunners[0]),
+      }) as never;
+    const binding = sharedGroupMultiBinding([categoryGroup(), group(members)], "affected-line");
+    expect(binding).toEqual({
+      targetContextName: "platform-operations",
+      projectionName: "support-affected-line-amount-projection",
+      projectionRevision: 1,
+      members,
+    });
+    // The worker's line for this binding is byte for byte the one the host's own
+    // test pins (native/src/projections/tests.rs), with the same databases.
+    const rust = readFileSync(new URL("../native/src/projections/tests.rs", import.meta.url), "utf8");
+    const literal = (start: string) => {
+      const found = new RegExp(`"(${start}[^"]*)"`, "u").exec(rust);
+      expect(found, start).not.toBeNull();
+      return found![1]!.replace(/\\\n\s*/gu, "");
+    };
+    const bindings = literal("ordering=ordering_db");
+    const expected = literal("fingerprint v1 build=build-1 target=platform-operations").replace(
+      "{binding}\\n",
+      `${bindings}\n`,
+    );
+    const database = (context: string) => {
+      const name = context.replaceAll("-", "_");
+      return { database: `${name}_db`, schema: name, role: `${name}_role`, server: "localhost:5433" };
+    };
+    expect(
+      groupHostFingerprint({
+        build: "build-1",
+        binding,
+        databases: {
+          discovery: database("discovery"),
+          control: database("control"),
+          ordering: database("ordering"),
+          payments: database("payments"),
+          "platform-operations": database("platform-operations"),
+        },
+      }),
+    ).toBe(expected);
+    // A single-source binding refuses it, and it refuses a single-source group.
+    expect(() => sharedGroupBinding([group(members)], "affected-line")).toThrow("binding refused");
+    expect(() => sharedGroupMultiBinding([projectionGroup(ALLOCATION_BINDING)], "allocation")).toThrow(
+      "binding refused",
+    );
+    // Members out of the registered order, missing, cascading or duplicated are refused.
+    for (const groups of [
+      [group([...members].reverse())],
+      [group([members[0]!])],
+      [group([members[0]!, { ...members[1]!, cascadeBudget: 10 }])],
+      [group(members), group(members)],
+      [group([members[0]!, { ...members[1]!, sourceContextName: "checkout" }])],
+    ])
+      expect(() => sharedGroupMultiBinding(groups, "affected-line")).toThrow("binding refused");
+  });
+
+  it("gives the market group's host the worker's indexing decision, which its line attests as the host's test pins", () => {
+    const graph = JSON.parse(
+      readFileSync(
+        new URL("../../../bounded-contexts/discovery/tests/worker-graph.contract.json", import.meta.url),
+        "utf8",
+      ),
+    ) as { runners: Array<Record<string, unknown> & { projectionName?: string; eventTypes: string[] }> };
+    const members = graph.runners
+      .filter((r) => r.projectionName === "discovery-market-projection")
+      .sort((a, b) => (a.order as number) - (b.order as number))
+      .map(
+        (runner): ProjectionBinding => ({
+          targetContextName: "discovery",
+          projectionName: "discovery-market-projection",
+          projectionRevision: 2,
+          subscriptionName: runner.subscriptionName as string,
+          sourceContextName: runner.sourceContextName as string,
+          subscriptionVersion: runner.subscriptionVersion as number,
+          checkpointKey: runner.checkpointKey as string,
+          order: runner.order as number,
+          eventTypes: runner.eventTypes,
+        }),
+      );
+    expect(members.map((m) => m.sourceContextName)).toEqual(sharedGroupSources("market"));
+    type Group = Record<string, unknown> & { subscriptionRunners: unknown[] };
+    const group = {
+      ...(projectionGroup(members[0]!) as Group),
+      sourceContextNames: members.map((m) => m.sourceContextName),
+      subscriptionRunners: members.map((m) => (projectionGroup(m) as Group).subscriptionRunners[0]),
+    } as never;
+    const binding = sharedGroupMultiBinding([categoryGroup(), group], "market");
+    expect(binding.members).toEqual(members);
+    // The same databases and line as native/src/projections/tests.rs pins: the
+    // decision after the members, then each source, Discovery and control.
+    const order = ["identity", "catalog", "inventory", "checkout", "marketplace", "ordering", "discovery", "control"];
+    const databases = Object.fromEntries(
+      order.map((name) => [
+        name,
+        { database: `${name}_db`, schema: name, role: `${name}_role`, server: "localhost:5433" },
+      ]),
+    ) as Parameters<typeof groupHostFingerprint>[0]["databases"];
+    const bindings = order.map((name) => `${name}=${name}_db.${name}.${name}_role@localhost:5433`).join(" ");
+    const line = groupHostFingerprint({ build: "build-1", binding, databases, setting: "indexing=on" });
+    expect(
+      line.startsWith(
+        "fingerprint v1 build=build-1 target=discovery projection=discovery-market-projection@2 " +
+          "lease=projection-group:discovery.discovery-market-projection source=identity ",
+      ),
+    ).toBe(true);
+    expect(line.endsWith(` indexing=on ${bindings}\n`)).toBe(true);
+    expect(groupHostFingerprint({ build: "build-1", binding, databases, setting: "indexing=off" })).toBe(
+      line.replace(" indexing=on ", " indexing=off "),
+    );
+    expect(groupHostFingerprint({ build: "build-1", binding, databases })).toBe(line.replace(" indexing=on ", " "));
+
+    // Only the market group reads the decision; its host is given it with its socket.
+    expect(
+      Object.keys(NATIVE_SHARED_GROUPS).filter((name) => sharedGroupReadsIndexing(name as NativeSharedGroupName)),
+    ).toEqual(["market"]);
+    expect(sharedGroupIndexingVariable("market")).toBe("NATIVE_HOST_MARKET_INDEXING");
+    const reads = Object.fromEntries(
+      ["identity", "inventory", "checkout", "marketplace", "ordering"].map((context) => [
+        context,
+        url(`cs_production_${context}`, `chase_sets_production_${context}`),
+      ]),
+    );
+    const targets = categoryHostTargets({ ...urls, ...reads }, false, ["market"]);
+    const environment = (indexing?: boolean) =>
+      categoryHostEnvironment(
+        "/tmp/x/host.sock",
+        targets,
+        {},
+        undefined,
+        undefined,
+        undefined,
+        {
+          market: "/tmp/x/group-0.sock",
+        },
+        indexing,
+      );
+    expect(environment(true)).toMatchObject({
+      NATIVE_HOST_MARKET_SOCKET: "/tmp/x/group-0.sock",
+      NATIVE_HOST_MARKET_INDEXING: "on",
+      DISCOVERY_CATEGORY_MARKETPLACE_ROLE: "cs_production_marketplace",
+    });
+    expect(environment(false).NATIVE_HOST_MARKET_INDEXING).toBe("off");
+    expect(() => environment()).toThrow("refused");
+    // A group that does not read it is never given it.
+    const allocation = categoryHostEnvironment(
+      "/tmp/x/host.sock",
+      categoryHostTargets({ ...urls, inventory }, false, ["allocation"]),
+      {},
+      undefined,
+      undefined,
+      undefined,
+      { allocation: "/tmp/x/group-0.sock" },
+      true,
+    );
+    expect(Object.keys(allocation).filter((name) => name.endsWith("_INDEXING"))).toEqual([]);
   });
 
   it("binds the allocation dispatcher to the allocation group the Inventory worker graph declares", () => {
@@ -2406,6 +2628,91 @@ describe("Discovery category host supervisor", () => {
     await expect(stopped).resolves.toBe(true);
   });
 
+  it("serves the market group only with the worker's indexing decision, which its socket attests", async () => {
+    const root = await socketRoot();
+    const reads = Object.fromEntries(
+      ["identity", "inventory", "checkout", "marketplace", "ordering"].map((context) => [
+        context,
+        url(`cs_production_${context}`, `chase_sets_production_${context}`),
+      ]),
+    );
+    for (const indexing of [true, false]) {
+      const { children, spawnProcess } = fakeSpawn();
+      const host = await startDiscoveryCategoryHost({
+        urls: { ...urls, ...reads },
+        logger,
+        spawnProcess,
+        socketRoot: root,
+        buildFile: await buildFile(root),
+        shared: ["market"],
+        indexing,
+      });
+      expect(host.shared.market).toMatchObject({ setting: indexing ? "indexing=on" : "indexing=off" });
+      expect(children[0]!.env).toMatchObject({
+        NATIVE_HOST_MARKET_SOCKET: host.shared.market!.socket,
+        NATIVE_HOST_MARKET_INDEXING: indexing ? "on" : "off",
+      });
+      const stopping = host.stop();
+      children[0]!.exit(0);
+      await expect(stopping).resolves.toBe(true);
+    }
+    // Without a decision the host is never started for the group.
+    const { children, spawnProcess } = fakeSpawn();
+    await expect(
+      startDiscoveryCategoryHost({
+        urls: { ...urls, ...reads },
+        logger,
+        spawnProcess,
+        socketRoot: root,
+        buildFile: await buildFile(root),
+        shared: ["market"],
+      }),
+    ).rejects.toThrow("refused");
+    expect(children).toEqual([]);
+  });
+
+  it("keeps category native without the market group when the worker gives no indexing decision", async () => {
+    if (process.platform === "win32") return;
+    const root = await socketRoot();
+    const { children, spawnProcess } = fakeSpawn();
+    const errors: unknown[][] = [];
+    const recording = { ...logger, error: (...args: unknown[]) => void errors.push(args) };
+    const { createServer } = await import("node:net");
+    const { startup } = await nativeStartup();
+    const reads = Object.fromEntries(
+      ["identity", "inventory", "checkout", "marketplace", "ordering"].map((context) => [
+        context,
+        url(`cs_production_${context}`, `chase_sets_production_${context}`),
+      ]),
+    );
+    const starting = startDiscoveryCategoryNative({
+      startup,
+      projectionGroups: [categoryGroup()],
+      urls: { ...urls, ...reads },
+      control: { query: async () => ({ rows: [] }) } as never,
+      logger: recording,
+      shared: ["market"],
+      launch: { spawnProcess, socketRoot: root, buildFile: await buildFile(root), readyTimeoutMs: 5_000 },
+    });
+    await waitFor(() => children.length === 1, 5_000);
+    expect(Object.keys(children[0]!.env).filter((name) => /MARKET|IDENTITY|ORDERING/u.test(name))).toEqual([]);
+    const server = createServer();
+    await new Promise<void>((resolve) => server.listen(children[0]!.env.DISCOVERY_CATEGORY_SOCKET, resolve));
+    const native = await starting;
+    if (native.state !== "native") throw new Error("expected native");
+    expect(Object.keys(native.sharedDispatches)).toEqual([]);
+    expect(errors).toEqual([
+      [
+        expect.stringContaining("TypeScript runner keeps the group"),
+        expect.objectContaining({ type: "discovery-market-host.boot_refused", stage: "host" }),
+      ],
+    ]);
+    await new Promise((resolve) => server.close(resolve));
+    const stopping = native.host.stop();
+    children[0]!.exit(0);
+    await expect(stopping).resolves.toBe(true);
+  });
+
   it("keeps category and the picker native without the allocation when only its Inventory binding is refused", async () => {
     if (process.platform === "win32") return;
     const root = await socketRoot();
@@ -2753,7 +3060,7 @@ describe("platform-worker category host wiring", () => {
       "port: admittedHostPort( timedHostPort( createProjectionSocket(() => served.socket, name), observe, ), input.admission, ),",
     );
     expect(host).toContain(
-      "const launch = { ...input.launch, ...(input.search ? { search: input.search } : {}), ...(picker ? { picker: true } : {}), ...(shared.length > 0 ? { shared } : {}), ...(input.local ? { local: input.local } : {}), };",
+      "const launch = { ...input.launch, ...(input.search ? { search: input.search } : {}), ...(picker ? { picker: true } : {}), ...(shared.length > 0 ? { shared } : {}), ...(input.indexing === undefined ? {} : { indexing: input.indexing }), ...(input.local ? { local: input.local } : {}), };",
     );
     expect(host).toContain(
       "startDiscoveryCategoryHost({ ...launch, urls: input.urls, logger: input.logger, admission });",
