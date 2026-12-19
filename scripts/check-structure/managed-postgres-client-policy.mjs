@@ -358,11 +358,11 @@ const allocationWriter = {
   manifest: "3bcd7536afdeaffd5a41d1fb485b78e1f527815a1015e622e25935b28579a94a",
   statements: {
     "../channel-allocation-projection/Cargo.toml": "130b7e26a9ac5032941f732c234f79667bad29f5d1340755ab20e3b08e170f2a",
-    "../channel-allocation-projection/src/lib.rs": "c303310295b8ba15487a3f875c9cc9d01b931587b2db8fd038c2aab9faa7ae04",
+    "../channel-allocation-projection/src/lib.rs": "bca306ba8c4f3373f93db6f64dbfcb6136170e9a65e91538541b0a74ef3d7c72",
   },
   consumers: {
     // The read-only decode census plans facts and opens no session.
-    "examples/channel_allocation_decode_census.rs": "2ddc54847c6a701ed29c9252e16cc7303be49d6ebec54779e9d975f11e3e8603",
+    "examples/channel_allocation_decode_census.rs": "0a4015a425903609ebd4658c6915598fd832d8dd2a7dafe6b9b2a62bd8ab99a4",
     "examples/channel_allocation_runner_parity.rs": "2f7d76f29551000c2db1bd324a2c7ddea5fc6b589b5626d13f8b4df61c7dcb1d",
     "src/lib.rs": "c6ff10b05779c33e558d06620f535f6afa342dff4399056c47c40533178705a1",
     "src/postgres.rs": "82f508ddd05ec9de98198e3a7623fc31ac2b7e3b15ab0c14e620dfbec89907e3",
