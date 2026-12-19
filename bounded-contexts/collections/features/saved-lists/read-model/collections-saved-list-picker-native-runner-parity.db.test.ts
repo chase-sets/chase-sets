@@ -551,7 +551,31 @@ it.skipIf(!config)(
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each receipt is checkpoint and processed count.
-      expect(receipts).toEqual([]);
+      expect(receipts).toEqual([
+        "empty=applied 0 0",
+        // The type filter passes over two facts.
+        "a=applied 21 19",
+        "b-incumbent=1",
+        "b-native=applied 23 1",
+        "f-steps=reset,completed",
+        "f-incumbent=completed",
+        'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+        "f-current=current",
+        "f-after=applied 23 0",
+        "g-steps=reset,completed",
+        "g-after=applied 23 0",
+        // Six rejections and two throws, the creation q1 defers, the other
+        // lists' creations and list_a's line.
+        "d=applied 37 14",
+        'd-blocked=[["collections.saved-list-q1",1],["collections.saved-list-q2",0],["collections.saved-list-q3",0],["collections.saved-list-q4",0],["collections.saved-list-q5",0],["collections.saved-list-q6",0],["collections.saved-lists-q7",0],["other.saved-list-q8",0]]',
+        "d-retry=still blocked",
+        "d-retry-none=already resolved",
+        "d-retry-incumbent=still-blocked",
+        // Replay stops at the first blocked stream on each side.
+        "e-steps=reset,recovery stalled",
+        "e-incumbent=Projection group 'collections.collections-saved-list-picker-projection' cannot complete rebuild with blocked streams.",
+        'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',
+      ]);
     } finally {
       await closeMultiContextTestPools(pools);
     }
