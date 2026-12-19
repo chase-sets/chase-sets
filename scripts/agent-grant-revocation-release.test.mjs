@@ -1338,13 +1338,13 @@ const production = "Activate Agent Grant revocation in production";
 const expectedInventory = {
   [workflowFile]: {
     "deploy-staging": {
-      prepare: ["Deploy staging Kubernetes release"],
+      prepare: ["Prepare staging Agent Grant revocation before Secret refresh"],
       atomic: ["Deploy staging Kubernetes release"],
       abort: ["Abort staging Argo Rollouts"],
       activate: [staging, staging],
     },
     "deploy-production": {
-      prepare: ["Deploy production Kubernetes release"],
+      prepare: ["Prepare production Agent Grant revocation before Secret refresh"],
       "check-rollback": [
         "Deploy production Kubernetes release",
         "Abort production Argo Rollouts",
@@ -1716,7 +1716,11 @@ describe("revocation-caller-partition workflow caller", () => {
       revocationCallerInventory({
         [workflowFile]: (() => {
           const mutant = clone(productionWorkflow);
-          const deploy = stepNamed(mutant, "deploy-staging", "Deploy staging Kubernetes release");
+          const deploy = stepNamed(
+            mutant,
+            "deploy-staging",
+            "Prepare staging Agent Grant revocation before Secret refresh",
+          );
           deploy.run = deploy.run.replace(`${releaseCli} prepare`, "omitted-staging-prepare");
           return mutant;
         })(),
@@ -1799,17 +1803,37 @@ describe("revocation-caller-partition workflow caller", () => {
       ["deploy-staging", "staging"],
       ["deploy-production", "production"],
     ]) {
-      const step = stepNamed(productionWorkflow, jobId, `Deploy ${environment} Kubernetes release`);
-      const { status, stderr, trace } = executeStep(step);
+      const steps = productionWorkflow.jobs[jobId].steps;
+      const prepareStep = steps.find(
+        (step) => step.name === `Prepare ${environment} Agent Grant revocation before Secret refresh`,
+      );
+      const deployStep = stepNamed(productionWorkflow, jobId, `Deploy ${environment} Kubernetes release`);
+      const { status, stderr, trace } = executeStep(deployStep);
       expect(status, `${environment}: ${stderr}`).toBe(0);
-      const prepare = trace.findIndex((line) => line.includes(`${releaseCli} prepare`));
-      const deploy = trace.findIndex((line) => line.includes("platform:kubernetes-deployment -- deploy"));
-      expect(prepare).toBeGreaterThanOrEqual(0);
-      expect(prepare).toBeLessThan(deploy);
-      expect(trace[prepare]).toContain(`--environment ${environment}`);
-      expect(trace[prepare]).toContain(
+      expect(prepareStep?.run).toContain(`${releaseCli} prepare`);
+      expect(prepareStep?.run).toContain(`--environment ${environment}`);
+      expect(prepareStep?.run).toContain(
         `--status-out artifacts/agent-grant-revocation/${environment}/prepare-status.json`,
       );
+      expect(steps.indexOf(prepareStep)).toBeLessThan(steps.indexOf(deployStep));
+      expect(trace).not.toContain(`${releaseCli} prepare`);
+    }
+  });
+
+  it("prepares before either runtime Secret refresh", () => {
+    for (const [jobId, environment] of [
+      ["deploy-staging", "staging"],
+      ["deploy-production", "production"],
+    ]) {
+      const steps = productionWorkflow.jobs[jobId].steps;
+      const prepare = steps.findIndex(
+        (step) => step.name === `Prepare ${environment} Agent Grant revocation before Secret refresh`,
+      );
+      const secret = steps.findIndex((step) => step.name === `Apply ${environment} Kubernetes runtime secrets`);
+      expect(prepare).toBeGreaterThanOrEqual(0);
+      expect(secret).toBeGreaterThan(prepare);
+      expect(steps[prepare].run).toContain(`${releaseCli} prepare`);
+      expect(steps[prepare].run).toContain(`--environment ${environment}`);
     }
   });
 

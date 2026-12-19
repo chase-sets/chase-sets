@@ -2304,6 +2304,25 @@ jobs:
             crd/scaledobjects.keda.sh crd/scaledjobs.keda.sh crd/triggerauthentications.keda.sh
           kubectl -n keda rollout status deployment/keda-operator --timeout=300s
 
+      # Prepare the revocation floor before refreshing the runtime Secret. A
+      # credential rotation invalidates connections held by the current pods;
+      # querying Identity after that Secret change would make the safety gate
+      # fail for the wrong reason. The floor is installed before any Secret
+      # mutation and remains in force until the Helm rollout proves the new
+      # pods are serving.
+      - name: Prepare staging Agent Grant revocation before Secret refresh
+        if: env.SHOULD_DEPLOY != 'false'
+        env:
+          RELEASE_COMMIT: ${{ needs.resolve-release.outputs.release_commit }}
+          RELEASE_IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          node ./scripts/agent-grant-revocation-release.mjs prepare \
+            --environment staging \
+            --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" \
+            --release-commit "$RELEASE_COMMIT" --image-digest "$RELEASE_IMAGE_DIGEST" \
+            --status-out artifacts/agent-grant-revocation/staging/prepare-status.json
+
       - name: Export staging Kubernetes database URLs
         if: env.SHOULD_DEPLOY != 'false'
         env:
@@ -2446,12 +2465,6 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
         run: |
           set -euo pipefail
-          node ./scripts/agent-grant-revocation-release.mjs prepare \
-            --environment staging \
-            --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" \
-            --release-commit "$RELEASE_COMMIT" --image-digest "$RELEASE_IMAGE_DIGEST" \
-            --status-out artifacts/agent-grant-revocation/staging/prepare-status.json
-
           catalog_asset_public_base_url="$(terraform -chdir=infrastructure/digitalocean/platform output -raw catalog_asset_public_base_url)"
           catalog_asset_s3_bucket="$(terraform -chdir=infrastructure/digitalocean/platform output -raw catalog_asset_s3_bucket)"
           catalog_asset_s3_endpoint="$(terraform -chdir=infrastructure/digitalocean/platform output -raw catalog_asset_s3_endpoint)"
@@ -4654,6 +4667,19 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+      - name: Prepare production Agent Grant revocation before Secret refresh
+        if: env.SHOULD_DEPLOY != 'false'
+        env:
+          RELEASE_COMMIT: ${{ needs.resolve-release.outputs.release_commit }}
+          RELEASE_IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          node ./scripts/agent-grant-revocation-release.mjs prepare \
+            --environment production \
+            --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" \
+            --release-commit "$RELEASE_COMMIT" --image-digest "$RELEASE_IMAGE_DIGEST" \
+            --status-out artifacts/agent-grant-revocation/production/prepare-status.json
+
       - name: Export production Kubernetes database URLs
         if: env.SHOULD_DEPLOY != 'false'
         env:
@@ -4789,12 +4815,6 @@ jobs:
           ADMISSION_RETRY_ROLLBACK_COMMIT: ${{ steps.rollback_target.outputs.last_known_good_commit }}
         run: |
           set -euo pipefail
-          node ./scripts/agent-grant-revocation-release.mjs prepare \
-            --environment production \
-            --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" \
-            --release-commit "$RELEASE_COMMIT" --image-digest "$RELEASE_IMAGE_DIGEST" \
-            --status-out artifacts/agent-grant-revocation/production/prepare-status.json
-
           # A transient DOKS admission-webhook loss (#9662) is retried once after an exact
           # restore of the captured source, so it is offered only under the workflow
           # rollback's own eligibility; otherwise the deploy fails exactly as before.
