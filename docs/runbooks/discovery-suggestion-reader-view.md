@@ -139,26 +139,38 @@ Accepted residuals, shared with every context login on the cluster:
    schema-qualified reader SQL is not subject to temporary-name shadowing.
 
 The sibling rule needs a session in each sibling, because a Discovery session
-cannot read another database's catalog. The provisioner's current
-`sibling-public-connect` refusal stays in force until a reviewed change
-replaces it with this per-sibling privilege check, run as the new reader in its
-own read-only sessions after COMMIT and before the Secret is handed to the view
-installer. A failed or incomplete sibling check leaves the role without views and
-is reconciled read-only, like any other uncertain provisioning outcome.
+cannot read another database's catalog. The provisioner no longer refuses
+sibling admission before creating the role; it still refuses an unreadable
+sibling ACL or PUBLIC CREATE on an admitted sibling. After COMMIT, and before
+it reports `provisioned`, it logs in as the new reader to Discovery, lists the
+databases that reader may CONNECT to, and opens one read-only verify-full
+session per sibling with the same credential to run the rule above as the
+reader (`suggestion-reader-sibling-boundary.ts`). Any refused, unlisted or
+unreachable sibling, or more than 32 of them, gives `committed-unverified`
+with reason `reader-sibling-privilege-refused`: the role exists without views
+and is reconciled read-only, like any other uncertain provisioning outcome.
+Sibling sessions exist only while the reader's Discovery session is open. The
+session in `template1` is brief, but it can make a concurrent `CREATE
+DATABASE` from that template wait or fail, so do not provision while a
+context database is being created.
 
-The bounded local proof extends the existing native suggestion parity fixture
-on one disposable PostgreSQL 18 instance: a sibling with default PUBLIC
-CONNECT, a table, a sequence, a large object, a PUBLIC user mapping on a
-foreign server and two SECURITY DEFINER functions, one with PUBLIC EXECUTE
-revoked and one without, plus sessions in `postgres` and `template1`. The
-reader's verify-full login to Discovery and both views must succeed; its
-session in each sibling may open but every read, write, sequence use,
-large-object read and the revoked function must fail; the check must refuse
-while the PUBLIC-executable SECURITY DEFINER function, the large-object grant,
-the user mapping or a predefined-role membership exists, and pass after each is
-removed. TEMP creation and LISTEN on a sibling channel are recorded as observed
-residuals, not failures. Rebuild, rollback and stale-read behaviour reuse the
-fixture's existing cases. No staging resource or grant changes for the proof.
+The bounded local proof is
+`suggestion-reader-sibling-boundary.db.test.ts` on disposable PostgreSQL 18:
+a fresh NOINHERIT login, a sibling with default PUBLIC CONNECT holding a
+table, a sequence, a large object, a foreign server and a SECURITY DEFINER
+function with PUBLIC EXECUTE revoked, plus a second template database standing
+in for `template1` (a test session in the real one would block other tests'
+`CREATE DATABASE`) and a session in `postgres`. The reader's sibling session
+opens, but every read, write, sequence use, large-object read, schema
+`CREATE` and the revoked function fail. The check refuses while each of these
+exists and passes after it is removed: a PUBLIC-executable SECURITY DEFINER
+function, restored PUBLIC EXECUTE, a PUBLIC user mapping, foreign server or
+wrapper USAGE, a table, column or sequence grant, schema or database
+`CREATE`, a large-object grant, `lo_compat_privileges`, and a
+predefined-role membership. TEMP creation and LISTEN on a sibling channel are
+recorded as observed residuals, not failures. The provisioner's ordering and
+fail-closed outcomes are covered by its unit tests. No staging resource or
+grant changes for the proof.
 
 Revoking PUBLIC CONNECT across the staging context databases would narrow every
 context login, not only this one. That is a separate platform change with its
@@ -475,8 +487,10 @@ Secret name, UID and resource version, never the credential. If Secret creation
 was attempted but the result is not `provisioned`, do not run again or use a new
 Secret name to retry. Reconcile the reserved Secret's metadata and the exact
 role/ACL state read-only; a SQL rollback does not remove a Secret. A sibling
-PUBLIC CONNECT refusal (`sibling-public-connect`) has no provisioning side
-effects and is not permission to change sibling ACLs. Treat `sibling-acl-unknown`
+PUBLIC CREATE refusal (`sibling-public-create`) has no provisioning side
+effects and is not permission to change sibling ACLs. A committed
+`reader-sibling-privilege-refused` leaves the role without views: reconcile
+it read-only and do not change sibling grants or provision again. Treat `sibling-acl-unknown`
 as missing evidence, not a measured grant. A target PUBLIC CREATE or TEMP grant
 reports `target-public-create` or `target-public-temp`, respectively.
 
