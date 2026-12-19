@@ -409,19 +409,27 @@ it.skipIf(!config)(
       ] as const)
         await leased(c, "waitlist-setup", (ctx) => rebuildProjectionGroup(incumbent(db, source).group, ctx));
       // A signup without its own time records each side's apply time, so
-      // those two columns are compared as times within the run.
-      const started = Date.now();
+      // those two columns are compared as times within the run, read from
+      // the server's clock.
+      const started = String(
+        (await source.query<{ at: string }>("SELECT clock_timestamp()::text AS at")).rows[0]!.at,
+      );
       const clocked = new Set(["sig_b"]);
       const comparable = async (db: PgQueryable) =>
-        (await rows(db)).map((r) => {
-          if (!clocked.has(String(r.signup_id))) return r;
-          for (const column of ["submitted_at", "updated_at"]) {
-            const at = Date.parse(String(r[column]).replace(" ", "T").replace(/\+00$/u, "Z"));
-            expect(at).toBeGreaterThanOrEqual(started - 1000);
-            expect(at).toBeLessThanOrEqual(Date.now() + 1000);
-          }
-          return { ...r, submitted_at: "<apply time>", updated_at: "<apply time>" };
-        });
+        Promise.all(
+          (await rows(db)).map(async (r) => {
+            if (!clocked.has(String(r.signup_id))) return r;
+            for (const column of ["submitted_at", "updated_at"]) {
+              const { rows: within } = await db.query(
+                "SELECT $1::timestamptz BETWEEN $2::timestamptz - interval '1 second' AND clock_timestamp() + interval '1 second' AS ok",
+                [r[column], started],
+              );
+              expect(within).toEqual([{ ok: true }]);
+            }
+            return { ...r, submitted_at: "<apply time>", updated_at: "<apply time>" };
+          }),
+        );
+
       async function parity() {
         expect(await comparable(native)).toEqual(await comparable(inc));
         expect(await ledger(native)).toEqual(await ledger(inc));
