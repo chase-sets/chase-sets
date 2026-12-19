@@ -56,6 +56,17 @@ export const promotionTargetBindingSchema = z
   })
   .strict();
 export type PromotionTargetBinding = z.infer<typeof promotionTargetBindingSchema>;
+export const promotionTargetReleaseSchema = z
+  .object({
+    version: z.union([z.literal(1), z.literal(2)]),
+    key: promotionTargetKeySchema,
+    previousTargetId: z.string().min(1).max(2048),
+    operationId: z.string().min(1).max(2048),
+    generation: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+    reason: z.string().min(1).max(512),
+  })
+  .strict();
+export type PromotionTargetRelease = z.infer<typeof promotionTargetReleaseSchema>;
 export type PromotionTargetSource = Readonly<{
   state: SourceObservationState;
   revisions: readonly SourceObservationState[];
@@ -67,6 +78,69 @@ export type PromotionTargetDiscovery = Readonly<{
   items: ReadonlyMap<string, CatalogItemState>;
   bindings: ReadonlyMap<string, PromotionTargetBinding | null>;
 }>;
+
+function isLatestReleaseForTargets(
+  key: PromotionTargetKey,
+  targetIds: ReadonlySet<string>,
+  histories: ReadonlyMap<string, readonly StoredEvent[]>,
+): boolean {
+  const latest = histories.get(promotionTargetBindingStream(key))?.at(-1);
+  if (!latest || latest.eventType !== "catalog.promotion-target.released") return false;
+  const release = promotionTargetReleaseSchema.parse(latest.payload);
+  return (
+    promotionTargetKeyIdentity(release.key) === promotionTargetKeyIdentity(key) &&
+    targetIds.has(release.previousTargetId)
+  );
+}
+
+function validatePromotionTargetEvent(
+  event: StoredEvent,
+  streamId: string,
+  current: PromotionTargetBinding | null,
+  previousGeneration: number,
+): PromotionTargetBinding | null {
+  if (event.eventType === "catalog.promotion-target.bound") {
+    const next = promotionTargetBindingSchema.parse(event.payload);
+    if (
+      (next.version === 1 ? retainedPromotionTargetBindingStream(next.key) : promotionTargetBindingStream(next.key)) !==
+        streamId ||
+      (next.version === 2 && !isDeepStrictEqual(next.key, canonicalPromotionTargetKey(next.key))) ||
+      next.generation !== previousGeneration + 1 ||
+      (current && next.targetId !== current.targetId)
+    ) {
+      throw new Error("promotion-target-conflicting-binding");
+    }
+    return next;
+  }
+  if (event.eventType === "catalog.promotion-target.released") {
+    const next = promotionTargetReleaseSchema.parse(event.payload);
+    if (
+      (next.version === 1 ? retainedPromotionTargetBindingStream(next.key) : promotionTargetBindingStream(next.key)) !==
+        streamId ||
+      (next.version === 2 && !isDeepStrictEqual(next.key, canonicalPromotionTargetKey(next.key))) ||
+      !current ||
+      current.targetId !== next.previousTargetId ||
+      next.generation !== previousGeneration + 1
+    ) {
+      throw new Error("promotion-target-conflicting-binding");
+    }
+    return null;
+  }
+  throw new Error("promotion-target-invalid-binding");
+}
+
+export function foldPromotionTargetBinding(
+  streamId: string,
+  history: readonly StoredEvent[],
+): PromotionTargetBinding | null {
+  let binding: PromotionTargetBinding | null = null;
+  let generation = 0;
+  for (const event of history) {
+    binding = validatePromotionTargetEvent(event, streamId, binding, generation);
+    generation = (event.payload as { generation: number }).generation;
+  }
+  return binding;
+}
 
 export function locatedPromotionSourceTargets(
   evidence: PromotionTargetDiscovery,
@@ -104,8 +178,32 @@ export async function discoverPromotionTargets(input: {
   const items = new Map<string, CatalogItemState>();
   const bindings = new Map<string, PromotionTargetBinding | null>();
   const retainedBindings: PromotionTargetBinding[] = [];
+  const excludedSources = new Map<
+    string,
+    { id: string; source: PromotionTargetSource; targets: ReadonlySet<string> }
+  >();
   const candidateTargets = new Set(input.additionalTargetIds);
   const expandedItems = new Set<string>();
+  const sourceLocatedBy = new Map<string, Set<string>>();
+  const recordSourceLocator = (streamId: string, key: PromotionTargetKey) => {
+    if (!streamId.startsWith("catalog.source-observation-")) return;
+    const locatedBy = sourceLocatedBy.get(streamId) ?? new Set<string>();
+    locatedBy.add(promotionTargetKeyIdentity(key));
+    sourceLocatedBy.set(streamId, locatedBy);
+  };
+  const admitSource = (streamId: string, id: string, source: PromotionTargetSource) => {
+    sources.set(id, source);
+    candidateTargets.add(sourceObservationTargetId(id));
+    pendingStreams.add(`catalog.item-${sourceObservationTargetId(id)}`);
+    for (const revision of source.revisions) {
+      sourceObservationTargetKeys(revision).forEach(addKey);
+      if (revision.promotedCatalogItemId) {
+        candidateTargets.add(revision.promotedCatalogItemId);
+        pendingStreams.add(`catalog.item-${revision.promotedCatalogItemId}`);
+      }
+    }
+    excludedSources.delete(streamId);
+  };
   const pendingStreams = new Set(input.additionalTargetIds.map((id) => `catalog.item-${id}`));
   const addKey = (key: PromotionTargetKey) => {
     const retainedStream = retainedPromotionTargetBindingStream(key);
@@ -123,30 +221,22 @@ export async function discoverPromotionTargets(input: {
       const stream = promotionTargetBindingStream(key);
       const history = await readCompleteStream(input.eventStore, { streamId: stream, maxEvents: 100000 });
       histories.set(stream, history);
-      let binding: PromotionTargetBinding | null = null;
-      for (const event of history) {
-        if (event.eventType !== "catalog.promotion-target.bound") throw new Error("promotion-target-invalid-binding");
-        const next = promotionTargetBindingSchema.parse(event.payload);
-        if (
-          promotionTargetKeyIdentity(next.key) !== identity ||
-          (next.version === 1
-            ? retainedPromotionTargetBindingStream(next.key)
-            : promotionTargetBindingStream(next.key)) !== stream ||
-          (next.version === 2 && !isDeepStrictEqual(next.key, canonicalPromotionTargetKey(next.key))) ||
-          next.generation !== (binding?.generation ?? 0) + 1 ||
-          (binding && next.targetId !== binding.targetId)
-        ) {
-          throw new Error("promotion-target-conflicting-binding");
-        }
-        binding = next;
-      }
+      const binding = foldPromotionTargetBinding(stream, history);
       bindings.set(identity, binding);
       if (binding) {
         candidateTargets.add(binding.targetId);
         pendingStreams.add(`catalog.item-${binding.targetId}`);
       }
-      if (key.level === "member") pendingStreams.add(`catalog.source-observation-${key.observationId}`);
-      else for (const located of await input.locate(key)) pendingStreams.add(located);
+      if (key.level === "member") {
+        const sourceStream = `catalog.source-observation-${key.observationId}`;
+        pendingStreams.add(sourceStream);
+        recordSourceLocator(sourceStream, key);
+      } else {
+        for (const located of await input.locate(key)) {
+          pendingStreams.add(located);
+          recordSourceLocator(located, key);
+        }
+      }
     }
     for (const streamId of pendingStreams) {
       if (histories.has(streamId)) continue;
@@ -155,23 +245,8 @@ export async function discoverPromotionTargets(input: {
       histories.set(streamId, history);
       if (streamId.startsWith("catalog.promotion-target-")) {
         if (history.length === 0) continue;
-        let previous: PromotionTargetBinding | null = null;
-        for (const event of history) {
-          if (event.eventType !== "catalog.promotion-target.bound") throw new Error("promotion-target-invalid-binding");
-          const next = promotionTargetBindingSchema.parse(event.payload);
-          if (
-            (next.version === 1
-              ? retainedPromotionTargetBindingStream(next.key)
-              : promotionTargetBindingStream(next.key)) !== streamId ||
-            next.generation !== (previous?.generation ?? 0) + 1 ||
-            (previous &&
-              (next.targetId !== previous.targetId ||
-                promotionTargetKeyIdentity(next.key) !== promotionTargetKeyIdentity(previous.key)))
-          )
-            throw new Error("promotion-target-conflicting-binding");
-          previous = next;
-        }
-        const binding = previous!;
+        const binding = foldPromotionTargetBinding(streamId, history);
+        if (!binding) continue;
         addKey(binding.key);
         const identity = promotionTargetKeyIdentity(binding.key);
         const current = bindings.get(identity);
@@ -183,16 +258,25 @@ export async function discoverPromotionTargets(input: {
         if (history.length === 0) throw new Error(`promotion-target-missing-source:${streamId}`);
         const id = streamId.slice("catalog.source-observation-".length);
         const source = foldPromotionTargetSource(id, history);
-        sources.set(id, source);
-        candidateTargets.add(sourceObservationTargetId(id));
-        pendingStreams.add(`catalog.item-${sourceObservationTargetId(id)}`);
+        const targets = new Set<string>([sourceObservationTargetId(id)]);
         for (const revision of source.revisions) {
-          sourceObservationTargetKeys(revision).forEach(addKey);
-          if (revision.promotedCatalogItemId) {
-            candidateTargets.add(revision.promotedCatalogItemId);
-            pendingStreams.add(`catalog.item-${revision.promotedCatalogItemId}`);
-          }
+          if (revision.promotedCatalogItemId) targets.add(revision.promotedCatalogItemId);
         }
+        const locatedBy = sourceLocatedBy.get(streamId) ?? new Set<string>();
+        // A source remains guarded evidence, but a source reached only through
+        // references released from all of its known targets is no longer an
+        // ownership candidate for a later acquisition.
+        const excluded =
+          locatedBy.size > 0 &&
+          [...locatedBy].every((identity) => {
+            const key = keys.get(identity);
+            return key !== undefined && isLatestReleaseForTargets(key, targets, histories);
+          });
+        if (excluded) {
+          excludedSources.set(streamId, { id, source, targets });
+          continue;
+        }
+        admitSource(streamId, id, source);
       } else if (streamId.startsWith("catalog.item-")) {
         const id = streamId.slice("catalog.item-".length);
         const state = foldPromotionTargetItem(id, history);
@@ -234,7 +318,22 @@ export async function discoverPromotionTargets(input: {
         }
       }
     }
+    let reAdmittedSource = false;
+    for (const [streamId, excluded] of excludedSources) {
+      const locatedBy = sourceLocatedBy.get(streamId) ?? new Set<string>();
+      const stillExcluded =
+        locatedBy.size > 0 &&
+        [...locatedBy].every((identity) => {
+          const key = keys.get(identity);
+          return key !== undefined && isLatestReleaseForTargets(key, excluded.targets, histories);
+        });
+      if (!stillExcluded) {
+        admitSource(streamId, excluded.id, excluded.source);
+        reAdmittedSource = true;
+      }
+    }
     if (
+      !reAdmittedSource &&
       [...keys.keys()].every((key) => bindings.has(key)) &&
       [...pendingStreams].every((stream) => histories.has(stream))
     )
@@ -245,6 +344,9 @@ export async function discoverPromotionTargets(input: {
     const current = bindings.get(identity);
     if (current && current.targetId !== binding.targetId) throw new Error("promotion-target-conflicting-binding");
     if (!current) {
+      // A canonical release supersedes an old raw-key stream. Do not let the
+      // retained v1 history resurrect ownership after an operator detach.
+      if (isLatestReleaseForTargets(binding.key, new Set([binding.targetId]), histories)) continue;
       bindings.set(identity, binding);
       continue;
     }

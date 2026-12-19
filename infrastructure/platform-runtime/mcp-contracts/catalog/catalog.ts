@@ -177,6 +177,17 @@ const itemReference = {
   providerKey: stringProperty("External provider key."),
   externalKey: stringProperty("External reference key."),
 };
+const promotionTargetReference = {
+  ...objectSchema(
+    {
+      level: stringProperty("Promotion target reference level.", ["item", "product"]),
+      providerKey: stringProperty("External provider key."),
+      externalKey: stringProperty("External reference key."),
+    },
+    ["level", "providerKey", "externalKey"],
+  ),
+  description: "Marketplace reference to detach from the Catalog Item and release from promotion ownership.",
+};
 const selectedOptions = arrayProperty("Dimension and Option selections.", {
   ...objectSchema(
     { dimensionId: stringProperty("Dimension identifier."), optionId: stringProperty("Option identifier.") },
@@ -296,6 +307,13 @@ const itemTools: readonly McpToolDescriptor[] = [
     "Unlink External Product Reference",
     itemReference,
     ["providerKey", "externalKey"],
+    "destructive",
+  ),
+  itemCommand(
+    "detach-promotion-target-reference",
+    "Detach Promotion Target Reference",
+    { references: arrayProperty("References to detach; at most 50.", promotionTargetReference) },
+    ["references"],
     "destructive",
   ),
   itemCommand("publish-item", "Publish Catalog Item", {

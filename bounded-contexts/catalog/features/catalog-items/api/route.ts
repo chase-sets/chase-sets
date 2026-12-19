@@ -18,6 +18,7 @@ import {
   normalizeBulkSelection,
   toOptionalString as optionalStringFromBulk,
 } from "../../../support/runtime-support/bulk-lifecycle";
+import { promotionTargetKeySchema } from "../../source-observations/api/promotion/promotion-target-identity";
 
 export function catalogItemRoutes(services: CatalogItemServices, authoringBulkJobs: CatalogAuthoringBulkJobServices) {
   const app = new Hono<CatalogAuthoringEnv>();
@@ -419,6 +420,24 @@ export function catalogItemRoutes(services: CatalogItemServices, authoringBulkJo
     });
 
     return c.json(commandSnapshotResponse(itemId, result));
+  });
+
+  app.post("/:id/detach-promotion-target-references", async (c) => {
+    const itemId = parseTypedIdBoundary(c.req.param("id"), "cat", "itemId");
+    const body = await c.req.json().catch(() => ({}));
+    if (!body || !Array.isArray(body.references) || body.references.length > 50)
+      throw new Error("promotion-target-detach-reference-limit");
+    const references = body.references.map((reference: unknown) => {
+      const parsed = promotionTargetKeySchema.parse(reference);
+      if (parsed.level === "member") throw new Error("promotion-target-detach-invalid-level");
+      return parsed;
+    });
+    const result = await services.detachPromotionTargetReferences({
+      itemId,
+      references,
+      context: c.get("context"),
+    });
+    return c.json(result);
   });
 
   app.put("/:id/gtins/:gtin", async (c) => {
