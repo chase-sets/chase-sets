@@ -25,8 +25,16 @@ const ENDPOINT_CODES: [&str; 9] = [
     "refused",
     "invalid-product-line-id",
 ];
-const STAGES: [&str; 5] = ["search", "detail", "search-match", "detail-identity", "post"];
-const KINDS: [&str; 7] = ["missing", "null", "string", "number", "boolean", "array", "object"];
+const STAGES: [&str; 5] = [
+    "search",
+    "detail",
+    "search-match",
+    "detail-identity",
+    "post",
+];
+const KINDS: [&str; 7] = [
+    "missing", "null", "string", "number", "boolean", "array", "object",
+];
 const ISSUE_CODES: [&str; 11] = [
     "invalid_type",
     "too_big",
@@ -107,7 +115,13 @@ const DETAIL_PATHS: [&str; 33] = [
     "skus[].language",
 ];
 const IDENTITY_KEYS: [&str; 4] = ["productLineId", "productLineName", "setId", "setName"];
-const POST_HEAD: [&str; 5] = ["$", "contractVersion", "observedAt", "products", "products[]"];
+const POST_HEAD: [&str; 5] = [
+    "$",
+    "contractVersion",
+    "observedAt",
+    "products",
+    "products[]",
+];
 
 /// `isSealedShapePath`: the fixed marker or one of the stage's listed paths.
 fn listed(stage: &str, path: &str) -> bool {
@@ -217,8 +231,21 @@ mod tests {
     fn literals(source: &str, anchor: &str) -> Vec<String> {
         let start = source.find(anchor).expect(anchor) + anchor.len();
         let body = &source[start..];
-        let end = body.find(']').expect("array end");
-        body[..end]
+        // The array closes at the first bracket outside quotes that is not nested.
+        let (mut depth, mut quoted, mut end) = (0usize, false, None);
+        for (index, character) in body.char_indices() {
+            match character {
+                '"' => quoted = !quoted,
+                '[' if !quoted => depth += 1,
+                ']' if !quoted && depth == 0 => {
+                    end = Some(index);
+                    break;
+                }
+                ']' if !quoted => depth -= 1,
+                _ => {}
+            }
+        }
+        body[..end.expect("array end")]
             .split('"')
             .skip(1)
             .step_by(2)
@@ -229,9 +256,15 @@ mod tests {
     #[test]
     fn vocabularies_match_the_incumbent() {
         let shape = SHAPE.replace("\r\n", "\n");
-        assert_eq!(literals(&shape, "export const sealedShapeStages = ["), STAGES);
+        assert_eq!(
+            literals(&shape, "export const sealedShapeStages = ["),
+            STAGES
+        );
         assert_eq!(literals(&shape, "export const sealedShapeKinds = ["), KINDS);
-        assert_eq!(literals(&shape, "export const sealedShapeIssueCodes = ["), ISSUE_CODES);
+        assert_eq!(
+            literals(&shape, "export const sealedShapeIssueCodes = ["),
+            ISSUE_CODES
+        );
         assert!(shape.contains("export const sealedShapeLimits = { maxIssues: 8 } as const;"));
         assert!(shape.contains("export const sealedShapeUnlistedPath = \"unlisted\";"));
         assert!(shape.contains("const summary = \"results[].results[]\";"));
@@ -239,9 +272,14 @@ mod tests {
         assert_eq!(literals(&shape, "const identityKeys = ["), IDENTITY_KEYS);
         // The search list is its head, the summary, the summary's keys and its tail.
         let search = literals(&shape, "const searchPaths = [");
-        assert_eq!(search, [&SEARCH_HEAD[..], &SUMMARY_KEYS[..], &SEARCH_TAIL[..]].concat());
+        assert_eq!(
+            search,
+            [&SEARCH_HEAD[..], &SUMMARY_KEYS[..], &SEARCH_TAIL[..]].concat()
+        );
         assert!(shape.contains("  \"results[].results\",\n  summary,\n  ...[\n"));
-        assert!(shape.contains("].map((key) => `${summary}.${key}`),\n  \"results[].totalResults\","));
+        assert!(
+            shape.contains("].map((key) => `${summary}.${key}`),\n  \"results[].totalResults\",")
+        );
         assert!(shape.contains(
             "\"search-match\": [summary, ...identityKeys.map((key) => `${summary}.${key}`)],"
         ));
@@ -260,7 +298,10 @@ mod tests {
         );
         let overview = OVERVIEW.replace("\r\n", "\n");
         assert_eq!(
-            literals(&overview, "const extensionFailureOrigins: ReadonlySet<string> = new Set(["),
+            literals(
+                &overview,
+                "const extensionFailureOrigins: ReadonlySet<string> = new Set(["
+            ),
             ORIGINS
         );
     }
@@ -315,7 +356,10 @@ mod tests {
         // later detail is not consulted.
         assert_eq!(lines(outcomes).unwrap(), None);
         let text = json!("deadline-expired");
-        assert_eq!(lines([("failed", Some(&text)), ("failed", Some(&known))]).unwrap(), None);
+        assert_eq!(
+            lines([("failed", Some(&text)), ("failed", Some(&known))]).unwrap(),
+            None
+        );
         assert_eq!(
             lines([("failed", Some(&known))]).unwrap(),
             Some(vec!["deadline-expired".to_owned()])
