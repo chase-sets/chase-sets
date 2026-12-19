@@ -1,7 +1,7 @@
 import { IDBFactory } from "fake-indexeddb";
 import { describe, expect, it, vi } from "vitest";
 import { changeProviderBudget } from "../integrations/connector-indexeddb";
-import { createTcgplayerScheduler, retryAfterSeconds } from "../domain/tcgplayer-scheduler";
+import { createTcgplayerScheduler, retryAfterSeconds, tcgplayerHosts } from "../domain/tcgplayer-scheduler";
 
 const signal = new AbortController().signal;
 
@@ -72,6 +72,15 @@ describe("extension-wide TCGplayer scheduler", () => {
     expect(new Set(f.starts)).toEqual(
       new Set(["mpapi.tcgplayer.com", "mp-search-api.tcgplayer.com", "order-management-api.tcgplayer.com"]),
     );
+  });
+
+  it("enforces the exact provider-origin matrix for every host lane", async () => {
+    const f = fixture();
+    const scheduler = f.scheduler();
+    for (const host of tcgplayerHosts)
+      await scheduler.run("seller", "orders", host, signal, (forward) => forward(requestFor(host)));
+    expect(f.starts).toHaveLength(tcgplayerHosts.length);
+    expect(new Set(f.starts)).toEqual(new Set(tcgplayerHosts.map((host) => `${host}.tcgplayer.com`)));
   });
 
   it("does not let a delayed seller portal lane block an API host", async () => {
@@ -248,6 +257,27 @@ describe("extension-wide TCGplayer scheduler", () => {
       }),
     ).rejects.toThrow("provider-slot-refused");
     expect(f.starts).toEqual(["mp-search-api.tcgplayer.com"]);
+  });
+
+  it("releases a reserved slot when the caller aborts before send", async () => {
+    const f = fixture();
+    let release!: () => void;
+    const prepared = new Promise<void>((resolve) => (release = resolve));
+    const abort = new AbortController();
+    const scheduler = f.scheduler();
+    const pending = scheduler.run(
+      "seller",
+      "orders",
+      "mpapi",
+      abort.signal,
+      (forward) => forward(request("mpapi")),
+      () => prepared,
+    );
+    await vi.waitFor(() => expect(release).toBeTypeOf("function"));
+    abort.abort(new Error("caller cancelled"));
+    release();
+    await expect(pending).rejects.toThrow("caller cancelled");
+    expect(f.starts).toEqual([]);
   });
 
   it("applies server-clock Retry-After and doubles the adaptive floor", async () => {
