@@ -10197,6 +10197,20 @@
       "file": ".github/workflows/platform-staging-advisory-evidence.yml",
       "jobId": "staging-advisory-evidence",
       "stepAnchor": "name:Staging marketplace critical flows#14",
+      "secretName": "PLATFORM_ADMIN_EMAIL",
+      "purpose": "spaces-evidence"
+    },
+    {
+      "file": ".github/workflows/platform-staging-advisory-evidence.yml",
+      "jobId": "staging-advisory-evidence",
+      "stepAnchor": "name:Staging marketplace critical flows#14",
+      "secretName": "PLATFORM_ADMIN_PASSWORD",
+      "purpose": "spaces-evidence"
+    },
+    {
+      "file": ".github/workflows/platform-staging-advisory-evidence.yml",
+      "jobId": "staging-advisory-evidence",
+      "stepAnchor": "name:Staging marketplace critical flows#14",
       "secretName": "PLATFORM_ADMIN_PASSWORD",
       "purpose": "spaces-evidence"
     },
