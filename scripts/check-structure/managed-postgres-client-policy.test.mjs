@@ -623,13 +623,13 @@ describe("managed Postgres Rust client recognition", () => {
   const hostConfig = hostDir + "/src/projections/config.rs";
   const hostTests = hostDir + "/src/projections/tests.rs";
   function hostFiles() {
-    const files = { ...searchWriterFiles(), ...pickerWriterFiles() };
+    const files = { ...searchWriterFiles(), ...pickerWriterFiles(), ...allocationWriterFiles() };
     for (const path of [hostManifest, hostMain, hostConfig, hostTests])
       files[path] = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
     return files;
   }
 
-  it("binds the exact worker host through every Discovery writer, not another executable", () => {
+  it("binds the exact worker host through every writer it runs, not another executable", () => {
     const files = hostFiles();
     const ok = scanNativeFixture(files);
     expect(managedPostgresClientPolicyFailures(ok)).toEqual([]);
@@ -652,6 +652,9 @@ describe("managed Postgres Rust client recognition", () => {
     "wrong search Cargo path",
     "wrong picker Cargo path",
     "missing picker writer",
+    "allocation writer SQL",
+    "wrong allocation Cargo path",
+    "missing allocation writer",
     "wrong runner Cargo path",
     "main",
     "config",
@@ -678,6 +681,13 @@ describe("managed Postgres Rust client recognition", () => {
       files[hostManifest] = files[hostManifest].replace('/saved-list-picker-runner"', '/other-runner"');
     } else if (change === "missing picker writer") {
       delete files[posix.join(pickerWriterDir, "src/postgres.rs")];
+    } else if (change === "allocation writer SQL") {
+      const sql = posix.join(allocationWriterDir, "../channel-allocation-projection/src/lib.rs");
+      files[sql] = files[sql].replace("$4::jsonb", "$4::json");
+    } else if (change === "wrong allocation Cargo path") {
+      files[hostManifest] = files[hostManifest].replace('/channel-allocation-runner"', '/other-runner"');
+    } else if (change === "missing allocation writer") {
+      delete files[posix.join(allocationWriterDir, "src/postgres.rs")];
     } else if (change === "wrong Cargo path") {
       files[hostManifest] = files[hostManifest].replace('/category-projection-runner"', '/other-runner"');
     } else if (change === "wrong search Cargo path") {

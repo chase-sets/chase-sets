@@ -27,6 +27,11 @@ export type ProjectionBinding = Readonly<{
    * cascade.
    */
   cascadeBudget?: number;
+  /**
+   * The stream prefixes the group's subscription reads, exactly; absent for one
+   * that reads every stream of its source. The host attests them.
+   */
+  streamPrefixes?: readonly string[];
 }>;
 
 function refuse(): never {
@@ -159,6 +164,9 @@ export function createProjectionDispatch(
     actual?.length === binding.eventTypes.length &&
     new Set(actual).size === actual.length &&
     binding.eventTypes.every((type) => actual.includes(type));
+  const samePrefixes = (actual: readonly string[] | undefined) =>
+    (actual ?? []).length === (binding.streamPrefixes ?? []).length &&
+    (actual ?? []).every((prefix, i) => prefix === binding.streamPrefixes?.[i]);
   function assertBound(groups: readonly ContextProjectionGroup[]) {
     const found = groups.filter(matches);
     if (
@@ -180,7 +188,7 @@ export function createProjectionDispatch(
       subscription.checkpointKey !== binding.checkpointKey ||
       subscription.order !== binding.order ||
       subscription.projectionCascadeChunkSize !== binding.cascadeBudget ||
-      subscription.streamPrefixes?.length ||
+      !samePrefixes(subscription.streamPrefixes) ||
       subscription.inlineApply ||
       !binding.eventTypes.length ||
       !sameEvents(subscription.eventTypes) ||

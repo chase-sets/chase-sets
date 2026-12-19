@@ -1,9 +1,10 @@
 //! Private Unix sockets (owner-only named pipes on a Windows development
 //! machine), one per hosted projection: the category projection always, and the
-//! search and Saved List picker projections each only when the worker configures
-//! its socket. One exact ASCII line followed by EOF per connection; a named pipe
-//! cannot half-close, so there the line ends at its newline. Each socket takes
-//! its run verb (`category.run`, `search.run`, `picker.run`), its recovery
+//! search, Saved List picker and Inventory channel allocation projections each
+//! only when the worker configures its socket. One exact ASCII line followed by
+//! EOF per connection; a named pipe cannot half-close, so there the line ends at
+//! its newline. Each socket takes its run verb (`category.run`, `search.run`,
+//! `picker.run`, `allocation.run`), its recovery
 //! verb (`*.recover`), one leased step of its group's reset and replay, its
 //! rebuild verb (`*.rebuild`), an operator's rebuild: the same step, resetting
 //! even a current group, and its retry verb (`*.retry`), an operator's retry of
@@ -15,6 +16,7 @@ use chase_sets_discovery_category_runner::postgres::{
 };
 use chase_sets_discovery_saved_list_picker_runner as picker;
 use chase_sets_discovery_search_runner::postgres as search;
+use chase_sets_inventory_channel_allocation_runner as allocation;
 use chase_sets_projection_runner::Replay;
 #[cfg(unix)]
 use std::{
@@ -298,6 +300,19 @@ fn search_setting(aliases: bool) -> &'static str {
     } else {
         "aliases=off "
     }
+}
+
+/// The stream prefixes a runner reads, which the host attests as a setting since
+/// they change which facts a pass applies: `streams=<prefix>,... `, or nothing
+/// for a runner that reads every stream of its source.
+fn streams_setting(prefixes: &[&str]) -> Option<String> {
+    if prefixes.is_empty() {
+        return Some(String::new());
+    }
+    prefixes
+        .iter()
+        .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_graphic() && b != b','))
+        .then(|| format!("streams={} ", prefixes.join(",")))
 }
 
 /// The stream a retry frame names: `<verb> <stream id as lowercase hex> <fingerprint>`.
@@ -758,6 +773,13 @@ struct PickerHost<'a> {
     owner: String,
 }
 
+/// The allocation service's socket, attested fingerprint and owner.
+struct AllocationHost<'a> {
+    path: &'a Path,
+    attested: Arc<str>,
+    owner: String,
+}
+
 /// SIGTERM asks the host to drain and exit.
 #[cfg(unix)]
 struct Termination(tokio::signal::unix::Signal);
@@ -848,6 +870,26 @@ async fn host() -> Result<(), ()> {
         }
         (Some(_), None) => return Err(()),
     };
+    let allocation_host = match (&config.allocation, config.allocation_binding()) {
+        (None, _) => None,
+        (Some(a), Some(allocation_binding)) => {
+            let path = Path::new(&a.socket);
+            private_endpoint(path)?;
+            Some(AllocationHost {
+                path,
+                attested: fingerprint(
+                    BUILD,
+                    &allocation::REPLAY,
+                    &streams_setting(allocation::STREAM_PREFIXES).ok_or(())?,
+                    &allocation_binding,
+                )
+                .ok_or(())?
+                .into(),
+                owner: owner_id("allocation")?,
+            })
+        }
+        (Some(_), None) => return Err(()),
+    };
     tokio::select! {
         biased;
         _ = term.recv() => return Ok(()),
@@ -857,6 +899,7 @@ async fn host() -> Result<(), ()> {
     let mut paths = vec![path];
     paths.extend(search_host.as_ref().map(|host| host.path));
     paths.extend(picker_host.as_ref().map(|host| host.path));
+    paths.extend(allocation_host.as_ref().map(|host| host.path));
     let bound = bind_all(&paths)?;
     let (listeners, marks): (Vec<_>, Vec<_>) = bound.into_iter().unzip();
     let remove_all = || {
@@ -866,7 +909,8 @@ async fn host() -> Result<(), ()> {
             .map(|(path, mark)| remove_bound(path, mark))
             .fold(Ok(()), Result::and)
     };
-    let (owner, search_host, picker_host) = (&owner, &search_host, &picker_host);
+    let (owner, search_host, picker_host, allocation_host) =
+        (&owner, &search_host, &picker_host, &allocation_host);
     // One listener per configured service, in bind order. Should that ever not
     // hold, the bound sockets are removed rather than left behind.
     let services = (move || -> Option<Vec<Service<'_>>> {
@@ -979,6 +1023,55 @@ async fn host() -> Result<(), ()> {
                             move |stream| async move {
                                 picker::postgres::retry_fenced(endpoints()?, &host.owner, &stream)
                                     .await
+                            },
+                        )
+                    },
+                ),
+            ));
+        }
+        if let Some(host) = &allocation_host {
+            let endpoints = || config.allocation_endpoints().ok_or(Error::State);
+            services.push(service(
+                listeners.next()?,
+                "allocation.run",
+                host.attested.clone(),
+                move || async move {
+                    let Ok(endpoints) = endpoints() else {
+                        return Err(Error::State);
+                    };
+                    timeout(
+                        PASS_LIMIT,
+                        allocation::postgres::run_fenced(endpoints, &host.owner),
+                    )
+                    .await
+                    .unwrap_or(Err(Error::Drain))
+                },
+                // A truncating reset: one leased step clears the owned table and
+                // replays, serialized with the group's passes.
+                (
+                    Verbs {
+                        recover: "allocation.recover",
+                        rebuild: "allocation.rebuild",
+                        retry: "allocation.retry",
+                    },
+                    move |request: Step| {
+                        step(
+                            request,
+                            move |request| async move {
+                                allocation::postgres::recover_fenced(
+                                    endpoints()?,
+                                    &host.owner,
+                                    request,
+                                )
+                                .await
+                            },
+                            move |stream| async move {
+                                allocation::postgres::retry_fenced(
+                                    endpoints()?,
+                                    &host.owner,
+                                    &stream,
+                                )
+                                .await
                             },
                         )
                     },

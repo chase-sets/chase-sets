@@ -1,6 +1,7 @@
 use chase_sets_discovery_category_runner::postgres::{Endpoint, Endpoints, Error};
 use chase_sets_discovery_saved_list_picker_runner::postgres::Endpoints as PickerEndpoints;
 use chase_sets_discovery_search_runner::postgres::Endpoints as SearchEndpoints;
+use chase_sets_inventory_channel_allocation_runner::postgres::Endpoints as AllocationEndpoints;
 #[cfg(unix)]
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
@@ -42,10 +43,19 @@ pub struct Picker {
     collections: Target,
 }
 
+/// The Inventory channel allocation projection's private socket. It reads and
+/// writes Inventory, so it brings its own binding; socket and binding are
+/// configured together.
+pub struct Allocation {
+    pub socket: String,
+    inventory: Target,
+}
+
 pub struct Config {
     pub socket: String,
     pub search: Option<Search>,
     pub picker: Option<Picker>,
+    pub allocation: Option<Allocation>,
     targets: [Target; 3],
     comment: Option<String>,
 }
@@ -160,9 +170,30 @@ impl Config {
             }
             _ => return None,
         };
+        let allocation = match get("INVENTORY_ALLOCATION_SOCKET") {
+            None if ["URL", "ROLE", "DATABASE", "SCHEMA"]
+                .iter()
+                .all(|key| get(&format!("DISCOVERY_CATEGORY_INVENTORY_{key}")).is_none()) =>
+            {
+                None
+            }
+            Some(path)
+                if socket_path(&path)
+                    && path != socket
+                    && search.as_ref().is_none_or(|s| s.socket != path)
+                    && picker.as_ref().is_none_or(|p| p.socket != path) =>
+            {
+                Some(Allocation {
+                    socket: path,
+                    inventory: target("INVENTORY")?,
+                })
+            }
+            _ => return None,
+        };
         let all = targets
             .iter()
-            .chain(picker.as_ref().map(|p| &p.collections));
+            .chain(picker.as_ref().map(|p| &p.collections))
+            .chain(allocation.as_ref().map(|a| &a.inventory));
         for (i, a) in all.clone().enumerate() {
             if all
                 .clone()
@@ -173,13 +204,14 @@ impl Config {
             }
         }
         // The parity marker selects the category fixture's database only.
-        if comment.is_some() && (search.is_some() || picker.is_some()) {
+        if comment.is_some() && (search.is_some() || picker.is_some() || allocation.is_some()) {
             return None;
         }
         Some(Self {
             socket,
             search,
             picker,
+            allocation,
             targets,
             comment,
         })
@@ -252,6 +284,33 @@ impl Config {
         })
     }
 
+    /// The allocation's attested binding: Inventory, its source and target, and
+    /// the control plane that holds its lease.
+    pub fn allocation_binding(&self) -> Option<String> {
+        let [_, _, control] = &self.targets;
+        let allocation = self.allocation.as_ref()?;
+        Some(
+            [("inventory", &allocation.inventory), ("control", control)]
+                .map(|(name, t)| {
+                    format!("{name}={}.{}.{}@{}", t.database, t.schema, t.role, t.server)
+                })
+                .join(" "),
+        )
+    }
+
+    /// The allocation reads and writes Inventory under the Inventory role, with
+    /// its own lease on the control plane.
+    pub fn allocation_endpoints(&self) -> Option<AllocationEndpoints<'_>> {
+        let allocation = self.allocation.as_ref()?;
+        let [_, _, control] = &self.targets;
+        let comment = self.comment.as_deref();
+        Some(AllocationEndpoints {
+            source: allocation.inventory.endpoint(comment),
+            target: allocation.inventory.endpoint(comment),
+            control: control.endpoint(comment),
+        })
+    }
+
     pub async fn verify(&self) -> Result<(), ()> {
         for delay in [0, 200, 800] {
             sleep(Duration::from_millis(delay)).await;
@@ -260,6 +319,7 @@ impl Config {
                     .targets
                     .iter()
                     .chain(self.picker.as_ref().map(|p| &p.collections))
+                    .chain(self.allocation.as_ref().map(|a| &a.inventory))
                 {
                     target.endpoint(self.comment.as_deref()).verify().await?;
                 }

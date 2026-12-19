@@ -259,6 +259,8 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/discovery/features/search/read-model/search-projection-runner",
   "bounded-contexts/discovery/support/runtime-support/slug-backend",
   "bounded-contexts/identity/features/founders-cohort/read-model/founders-cohort-worker",
+  "bounded-contexts/inventory/features/channel-allocations/read-model/channel-allocation-projection",
+  "bounded-contexts/inventory/features/channel-allocations/read-model/channel-allocation-runner",
   "infrastructure/bounded-context-runtime/native",
   "infrastructure/bounded-context-runtime/native-projection-runner",
   "infrastructure/event-core-postgres/native",
