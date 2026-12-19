@@ -455,9 +455,11 @@ const checkoutCatalogWriter = {
   manifest: "cc39dbcc4d7a5e8b50223e3b1edca6c63c8d16c8c588f0517de7b9090f9cd196",
   statements: {
     "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/Cargo.toml":
-      "d3a9115dabca273560c250aee00a5b1e157057ea0a3edf8afb1f4d4c89ac79e4",
+      "81ca15c30d210a7cdd0acc1b11d081696040b7bad1011f26d6988a3b9901818c",
     "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/lib.rs":
-      "bc2c47ab3fcec2bd5b4a75362673271632066d27fa4e1d7df60cc8bb79aa23e0",
+      "d65c4359bce29c32ff0fecf47f282d98b0bd3fc72bd884e539c8cc47a06f90db",
+    "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/measures.rs":
+      "cd75d943cd837d0884ddc6c74d97999349cc0420727076375ede2683cd35d49b",
     "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/js.rs":
       "c2f327be3dbd54b46e22561d29311c2c498412da342a04f6534bd24d70f8b3ce",
     "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/schema.rs":
@@ -482,11 +484,13 @@ const collectionsCatalogWriter = {
   manifest: "bb0d2e0b9ce3fd8e0d9feaadb8bcadc059e05bdb734a394c36ff24f289feaae8",
   statements: {
     "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/Cargo.toml":
-      "d3a9115dabca273560c250aee00a5b1e157057ea0a3edf8afb1f4d4c89ac79e4",
+      "81ca15c30d210a7cdd0acc1b11d081696040b7bad1011f26d6988a3b9901818c",
     "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/lib.rs":
-      "bc2c47ab3fcec2bd5b4a75362673271632066d27fa4e1d7df60cc8bb79aa23e0",
+      "d65c4359bce29c32ff0fecf47f282d98b0bd3fc72bd884e539c8cc47a06f90db",
     "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/js.rs":
       "c2f327be3dbd54b46e22561d29311c2c498412da342a04f6534bd24d70f8b3ce",
+    "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/measures.rs":
+      "cd75d943cd837d0884ddc6c74d97999349cc0420727076375ede2683cd35d49b",
     "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/schema.rs":
       "c98c25f2910034357eb3965379f1025e685e4a9d0d3f3161fe79efdd6c0d7f5d",
     "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/sql.rs":
@@ -499,6 +503,36 @@ const collectionsCatalogWriter = {
     "src/lib.rs": "5f8d137c86855d3df3eb0359610b0dfd358672a8a94224fcc28916d64d5d6bb5",
     "src/postgres.rs": "7bb7783e499863017cc4b83121d4ad286daa2b6420c419d0d3c42cd32a3f87d2",
     "src/tests.rs": "5eba5b02d4896986d39edba95016c745f65e40cbd470c1f95aa0314f02271535",
+  },
+};
+// The Marketplace catalog mirror runner holds Marketplace's Catalog mirror, category and measure writes, stages
+// measure publication parts and reads the mirror back to rebuild product schemas. Its statements and plan come from the pure shared catalog
+// mirror crate, pinned here.
+const marketplaceCatalogWriter = {
+  dir: "bounded-contexts/marketplace/features/listings/integrations/supply/catalog-item-runner",
+  manifest: "4dc8695bbe457b2a573ad24b039033095bdc45172b70be008b2962cc9bcb7943",
+  statements: {
+    "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/Cargo.toml":
+      "81ca15c30d210a7cdd0acc1b11d081696040b7bad1011f26d6988a3b9901818c",
+    "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/lib.rs":
+      "d65c4359bce29c32ff0fecf47f282d98b0bd3fc72bd884e539c8cc47a06f90db",
+    "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/js.rs":
+      "c2f327be3dbd54b46e22561d29311c2c498412da342a04f6534bd24d70f8b3ce",
+    "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/measures.rs":
+      "cd75d943cd837d0884ddc6c74d97999349cc0420727076375ede2683cd35d49b",
+    "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/schema.rs":
+      "c98c25f2910034357eb3965379f1025e685e4a9d0d3f3161fe79efdd6c0d7f5d",
+    "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/sql.rs":
+      "b53dadf0810327b2bc8b80da7a5488dbb44096fea583491eee9df889f6eb5d41",
+    "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/text.rs":
+      "48aa107a47fbaa8189915ecbfdc5d4b9123213303b905d9c43cc704c2d05c4a4",
+  },
+  consumers: {
+    "examples/catalog_item_runner_parity.rs": "9535d7743b75d8f40604a2a5279818f199ed59a91adc74f2c148a288dd14f8e0",
+    "src/lib.rs": "086a5c5854d7c1f4956e37e759a311490cffc838db01e6847db5e48d55360d98",
+    "src/postgres.rs": "acae37612e9e5ff25502e803d99cf8de2acd823410599d114ae5c4e5b6078d28",
+    "src/sql.rs": "9c9fe5e055608cc05785483f645f2eeabd2a47b28cf75dc0e16e63fd9172e26e",
+    "src/tests.rs": "41978a31486a73294cfbf8a408798510592a6c09cfac946826fa1dad04f896cb",
   },
 };
 // Binds the Discovery market group's six subscriptions to the shared group
@@ -585,6 +619,7 @@ const postgresCrates = [
   "chase-sets-discovery-saved-list-picker-runner",
   "chase-sets-discovery-search-runner",
   "chase-sets-inventory-channel-allocation-runner",
+  "chase-sets-marketplace-catalog-item-runner",
 ];
 for (const [i, name] of postgresCrates.entries())
   if (!/^chase-sets(?:-[a-z0-9]+)+$/u.test(name) || (i > 0 && postgresCrates[i - 1] >= name))
@@ -677,6 +712,17 @@ function markRustBindings(files) {
       )
     )
       writers.push(collectionsCatalogWriter);
+    if (
+      boundWriter(
+        marketplaceCatalogWriter,
+        [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir],
+        [
+          /^chase-sets-catalog-mirror = \{ path = "([^"]+)"/mu,
+          "infrastructure/event-core-postgres/native-catalog-mirror",
+        ],
+      )
+    )
+      writers.push(marketplaceCatalogWriter);
     const pickerBound = boundWriter(pickerWriter, [
       /^chase-sets-projection-runner = \{ path = "([^"]+)"/mu,
       projectionRunner.dir,

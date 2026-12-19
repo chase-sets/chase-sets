@@ -1826,8 +1826,8 @@ describe("managed Postgres Rust client recognition", () => {
       "src/lib.rs",
       "src/postgres.rs",
       "src/tests.rs",
-      ...["Cargo.toml", "src/lib.rs", "src/js.rs", "src/schema.rs", "src/sql.rs", "src/text.rs"].map((file) =>
-        posix.join(catalogMirrorRelative, file),
+      ...["Cargo.toml", "src/lib.rs", "src/js.rs", "src/measures.rs", "src/schema.rs", "src/sql.rs", "src/text.rs"].map(
+        (file) => posix.join(catalogMirrorRelative, file),
       ),
     ]) {
       const path = posix.join(checkoutCatalogWriterDir, target);
@@ -1985,6 +1985,70 @@ describe("managed Postgres Rust client recognition", () => {
     for (const path of ["Cargo.toml", "src/postgres.rs", "examples/catalog_item_runner_parity.rs"])
       expectUnrecognizedRust(bad, catalogItemWriterDir + "/" + path);
   });
+
+  const marketplaceCatalogWriterDir =
+    "bounded-contexts/marketplace/features/listings/integrations/supply/catalog-item-runner";
+  function marketplaceCatalogWriterFiles() {
+    const files = writerFiles();
+    for (const target of [
+      "Cargo.toml",
+      "examples/catalog_item_runner_parity.rs",
+      "src/lib.rs",
+      "src/postgres.rs",
+      "src/sql.rs",
+      "src/tests.rs",
+      ...["Cargo.toml", "src/lib.rs", "src/js.rs", "src/measures.rs", "src/schema.rs", "src/sql.rs", "src/text.rs"].map(
+        (file) => posix.join(catalogMirrorRelative, file),
+      ),
+    ]) {
+      const path = posix.join(marketplaceCatalogWriterDir, target);
+      files[path] = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
+    }
+    return files;
+  }
+  it("binds the complete Marketplace catalog mirror writer but not a sibling consumer of its session", () => {
+    const files = marketplaceCatalogWriterFiles();
+    const report = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(report)).toEqual([]);
+    expect(member(report, marketplaceCatalogWriterDir + "/Cargo.toml")?.class).toBe("rust-bound-writer-manifest");
+    for (const path of ["src/postgres.rs", "src/tests.rs", "examples/catalog_item_runner_parity.rs"])
+      expect(member(report, marketplaceCatalogWriterDir + "/" + path)?.class).toBe("rust-validated-seam-writer");
+    const sibling = marketplaceCatalogWriterDir + "/examples/unbound.rs";
+    const bad = scanNativeFixture({
+      ...files,
+      [sibling]: "use chase_sets_marketplace_catalog_item_runner::postgres::run_once;",
+    });
+    expectUnrecognizedRust(bad, sibling);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+  });
+  it.each([
+    [catalogMirrorRelative + "/src/sql.rs", "AND product_schema IS DISTINCT FROM $2::jsonb", "AND true"],
+    [catalogMirrorRelative + "/src/lib.rs", "Some(_) => return Err(Refusal::Subtitle),", "Some(_) => None,"],
+    [catalogMirrorRelative + "/src/measures.rs", '"stackable-height", "non-stackable"', '"stackable-height", "loose"'],
+    ["src/sql.rs", "WHERE value <> $2", "WHERE value = $2"],
+    ["src/lib.rs", 'retired: "retired",', 'retired: "archived",'],
+    [
+      "src/lib.rs",
+      'CATEGORY_STREAM_PREFIX: &str = "catalog.category-"',
+      'CATEGORY_STREAM_PREFIX: &str = "catalog.category"',
+    ],
+    ["src/postgres.rs", "Some(Reset::ReplayOnly)", "Some(Reset::GenerationCutover)"],
+    ["src/postgres.rs", "sql::RESET_PARTS", "sql::PURGE"],
+    ["src/postgres.rs", "if params.len() != values.len()", "if false"],
+    ["../" + runnerRelative + "/src/recovery.rs", "WHERE contype = 'f'", "WHERE contype = 'c'"],
+  ])(
+    "refuses the unchanged Marketplace catalog mirror writer manifest after changing %s: %s",
+    (target, before, after) => {
+      const files = marketplaceCatalogWriterFiles();
+      const path = posix.join(marketplaceCatalogWriterDir, target);
+      expect(files[path]).toContain(before);
+      files[path] = files[path].replace(before, after);
+      const bad = scanNativeFixture(files);
+      expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+      for (const path of ["Cargo.toml", "src/postgres.rs", "examples/catalog_item_runner_parity.rs"])
+        expectUnrecognizedRust(bad, marketplaceCatalogWriterDir + "/" + path);
+    },
+  );
 
   const holdCollisionWriterDir = "bounded-contexts/inventory/features/hold-collisions/read-model/hold-collision-runner";
   function holdCollisionWriterFiles() {
