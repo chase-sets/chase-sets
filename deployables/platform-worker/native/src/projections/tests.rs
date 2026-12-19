@@ -72,8 +72,8 @@ fn require_three_distinct_complete_identities() {
             return Some("/private/test.sock".into());
         }
         let (group, key) = s.strip_prefix("DISCOVERY_CATEGORY_")?.split_once('_')?;
-        // No picker or allocation: Collections and Inventory stay unset.
-        if group == "COLLECTIONS" || group == "INVENTORY" {
+        // No picker or shared group: only Catalog, Discovery and control are bound.
+        if !["CATALOG", "DISCOVERY", "CONTROL"].contains(&group) {
             return None;
         }
         let name = group.to_ascii_lowercase();
@@ -247,8 +247,8 @@ fn fingerprint_attests_build_replay_contract_and_bindings() {
             return Some(CATEGORY_SOCKET.into());
         }
         let (group, key) = s.strip_prefix("DISCOVERY_CATEGORY_")?.split_once('_')?;
-        // No picker or allocation: Collections and Inventory stay unset.
-        if group == "COLLECTIONS" || group == "INVENTORY" {
+        // No picker or shared group: only Catalog, Discovery and control are bound.
+        if !["CATALOG", "DISCOVERY", "CONTROL"].contains(&group) {
             return None;
         }
         let name = group.to_ascii_lowercase();
@@ -400,8 +400,8 @@ fn picker_config(edits: &[(&str, Option<&str>)], marker: bool) -> Option<config:
             return marker.then(|| "a".repeat(64));
         }
         let (group, key) = s.strip_prefix("DISCOVERY_CATEGORY_")?.split_once('_')?;
-        // No allocation: Inventory stays unset.
-        if group == "INVENTORY" {
+        // No shared group: only the picker's Collections joins Catalog, Discovery and control.
+        if !["CATALOG", "DISCOVERY", "CONTROL", "COLLECTIONS"].contains(&group) {
             return None;
         }
         let name = group.to_ascii_lowercase();
@@ -597,8 +597,8 @@ fn allocation_config(edits: &[(&str, Option<&str>)], marker: bool) -> Option<con
             return marker.then(|| "a".repeat(64));
         }
         let (group, key) = s.strip_prefix("DISCOVERY_CATEGORY_")?.split_once('_')?;
-        // No picker: Collections stays unset.
-        if group == "COLLECTIONS" {
+        // No picker or other group: only the allocation's Inventory joins Catalog, Discovery and control.
+        if !["CATALOG", "DISCOVERY", "CONTROL", "INVENTORY"].contains(&group) {
             return None;
         }
         let name = group.to_ascii_lowercase();
@@ -1572,8 +1572,8 @@ fn a_pipe_endpoint_is_a_lowercase_local_pipe_name() {
                 _ => {}
             }
             let (group, key) = s.strip_prefix("DISCOVERY_CATEGORY_")?.split_once('_')?;
-            // No picker or allocation: Collections and Inventory stay unset.
-            if group == "COLLECTIONS" || group == "INVENTORY" {
+            // No picker or shared group: only Catalog, Discovery and control are bound.
+            if !["CATALOG", "DISCOVERY", "CONTROL"].contains(&group) {
                 return None;
             }
             let name = group.to_ascii_lowercase();

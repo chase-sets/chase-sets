@@ -132,7 +132,9 @@ fn a_created_fact_binds_every_member_and_the_stream_version() {
         &json!({
             "paymentId": "pay_1",
             "buyerAccountId": "acc_1",
-            "orderIds": ["ord_1", {"n": 1.0, "big": 12345678901234567890u64}],
+            // Keys in lexical order: the text is the same with or without serde_json's
+            // preserve_order, and order_ids is jsonb.
+            "orderIds": ["ord_1", {"big": 12345678901234567890u64, "n": 1.0}],
             "amount": "12.50",
             "currencyCode": "USD",
             "processorClientSecret": null,
