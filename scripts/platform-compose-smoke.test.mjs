@@ -177,9 +177,9 @@ describe("platform-compose-smoke", () => {
         discovery: envValue(worker, "BOOTSTRAP_DATABASE_URL_DISCOVERY"),
         control: envValue(worker, "BOOTSTRAP_PLATFORM_CONTROL_DATABASE_URL"),
       },
-      // The compose smoke worker leaves the Saved List picker and the Inventory allocation on TypeScript.
+      // The compose smoke worker leaves the Saved List picker and every shared group on TypeScript.
       false,
-      false,
+      [],
       inherited,
     );
     for (const target of Object.values(targets)) {
