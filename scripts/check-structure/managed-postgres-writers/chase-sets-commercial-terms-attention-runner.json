@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/platform-operations/features/commercial-terms-attention/read-model/attention-runner",
+  "holds": "The Commercial Terms attention runner holds Platform Operations' Commercial Terms attention page projection writes and reads the shared Fact.",
+  "manifest": "2c7dcd1cd69ba07364cd2c71be4082c49e7038e261a7a9ac1945e4a9bc2b34e1",
+  "consumers": {
+    "examples/commercial_terms_attention_runner_parity.rs": "66b278b3b1649803e569e2542836aad683d14f06ac02193b4ff003311777eccd",
+    "src/lib.rs": "6de2f8b1f9af7704000d672596be7c38b019fdc3d997e19e5976e2e067be2fa0",
+    "src/postgres.rs": "38509088f2d790fd50ddc105c8d7ab479f1ae84bb3764a51a7fd5e903a41691c",
+    "src/tests.rs": "f469f14d869c83d2fd60d239ea918618ebb88a312e78f163a0561a6298c98a8c"
+  }
+}

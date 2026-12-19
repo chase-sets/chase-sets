@@ -107,7 +107,8 @@
     { "name": "catalog.set-image-urls", "ownerSlice": "catalog-items" },
     { "name": "catalog.set-tags", "ownerSlice": "catalog-items" },
     { "name": "catalog.unlink-external-catalog-item-reference", "ownerSlice": "catalog-items" },
-    { "name": "catalog.unlink-external-product-reference", "ownerSlice": "catalog-items" }
+    { "name": "catalog.unlink-external-product-reference", "ownerSlice": "catalog-items" },
+    { "name": "catalog.detach-promotion-target-reference", "ownerSlice": "catalog-items" }
   ],
   "adminRoutes": [
     {
@@ -167,6 +168,7 @@
           "catalog.link-external-catalog-item-reference",
           "catalog.unlink-external-product-reference",
           "catalog.unlink-external-catalog-item-reference",
+          "catalog.detach-promotion-target-reference",
           "catalog.replace-product-contents"
         ]
       }
@@ -305,6 +307,24 @@
       "proof": {
         "authoritativeResponse": "Catalog Item command routes respond from the command handler's evolved aggregate state via commandSnapshotResponse. Bulk preview routes respond from the computed preview result, and bulk confirm routes respond from the authoring job enqueue snapshot. Tests prove stale item detail reads are not consulted after command snapshots and preview/confirm responses carry the snapshot needed for operator UI.",
         "tests": ["bounded-contexts/catalog/tests/catalog-item-mutation-consistency.test.ts"]
+      }
+    },
+    {
+      "id": "catalog.promotion-target-detachment",
+      "owner": "catalog",
+      "risk": "important",
+      "strategy": "snapshot-return",
+      "surfaces": [
+        "api-route:bounded-contexts/catalog/features/catalog-items/api/route.ts:POST /:id/detach-promotion-target-references"
+      ],
+      "visibleDestination": {
+        "description": "The detach route returns the committed item and binding release summary directly; it does not read a projection-backed Catalog Item page."
+      },
+      "proof": {
+        "authoritativeResponse": "The detach service returns the exact references unlinked from the Item and released from promotion binding streams after one fenced append; refusal paths write nothing.",
+        "tests": [
+          "bounded-contexts/catalog/features/source-observations/api/promotion/promotion-target-detachment.test.ts"
+        ]
       }
     }
   ]

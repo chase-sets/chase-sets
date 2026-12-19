@@ -64,6 +64,7 @@ const detailTools = [
   "link-external-catalog-item-reference",
   "unlink-external-product-reference",
   "unlink-external-catalog-item-reference",
+  "detach-promotion-target-reference",
   "replace-product-contents",
 ];
 const writes = [
@@ -297,12 +298,18 @@ describe("Catalog Item MCP", () => {
       expect(descriptors, name).toHaveLength(1);
       const writeCase = writes.find(([tool]) => tool === name);
       const isConfirm = name.startsWith("confirm-") || name === "replace-product-contents";
-      const permission = writeCase || isConfirm || name.startsWith("preview-") ? "catalog.manage" : "catalog.view";
+      const operatorWrite = name === "detach-promotion-target-reference";
+      const permission =
+        writeCase || isConfirm || operatorWrite || name.startsWith("preview-") ? "catalog.manage" : "catalog.view";
       expect(descriptors[0]).toMatchObject({
         availability: "available",
         risk:
           writeCase?.[4] ??
-          (name === "confirm-bulk-catalog-item-lifecycle" ? "destructive" : isConfirm ? "sensitive" : "read"),
+          (name === "detach-promotion-target-reference" || name === "confirm-bulk-catalog-item-lifecycle"
+            ? "destructive"
+            : isConfirm
+              ? "sensitive"
+              : "read"),
         permissionBoundary: {
           scope: "operator",
           requiredScopes: [],
@@ -310,8 +317,8 @@ describe("Catalog Item MCP", () => {
           accountScoped: false,
         },
         guardrails: {
-          confirmation: { required: Boolean(writeCase || isConfirm) },
-          idempotencyKey: writeCase || isConfirm ? "required" : "not-applicable",
+          confirmation: { required: Boolean(writeCase || isConfirm || operatorWrite) },
+          idempotencyKey: writeCase || isConfirm || operatorWrite ? "required" : "not-applicable",
         },
       });
       expect(h.toolHandlers[fullName(name)], name).toBeTypeOf("function");

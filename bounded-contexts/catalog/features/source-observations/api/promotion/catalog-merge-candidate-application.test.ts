@@ -1107,6 +1107,9 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
       readAll: vi.fn(),
     };
     const promotionTargetExclusion: PromotionTargetExclusion = {
+      detach: async () => {
+        throw new Error("Synthetic promotion target exclusion does not detach references");
+      },
       async acquire({ selectTarget }) {
         const evidence: PromotionTargetDiscovery = {
           items: new Map([[targetId, item]]),
