@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { repoRoot } from "./lib/repo.mjs";
 
@@ -18,6 +18,7 @@ const expectedRoutes = new Map([
   ["seller-inventory", "/account/inventory"],
   ["seller-listings", "/account/listings"],
   ["checkout", "/account/checkout"],
+  ["support", "/account/support/:id"],
 ]);
 
 function fail(message) {
@@ -61,6 +62,9 @@ for (const [route, scripts] of Object.entries(contract.evidence.routeCoverage ??
     scripts.some((script) => !expectedCaptureScripts.includes(script))
   )
     fail(`route ${route} needs a maintained capture script`);
+  for (const script of scripts) {
+    if (!existsSync(path.join(repoRoot, script))) fail(`capture script ${script} does not exist`);
+  }
 }
 if (
   JSON.stringify(contract.viewports.map(({ name, width, height }) => [name, width, height])) !==

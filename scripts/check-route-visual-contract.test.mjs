@@ -7,7 +7,7 @@ describe("route visual contract", () => {
   it("accepts the maintained route and state matrix", () => {
     const script = path.resolve("scripts/check-route-visual-contract.mjs");
     expect(execFileSync(process.execPath, [script], { encoding: "utf8" })).toMatch(
-      /7 routes, 4 viewports, 2 themes, 2 motion modes, 2 forced-color modes, 4 states/,
+      /8 routes, 4 viewports, 2 themes, 2 motion modes, 2 forced-color modes, 4 states/,
     );
   });
 
@@ -25,6 +25,9 @@ describe("route visual contract", () => {
     ]);
     expect(contract.evidence.routeCoverage["seller-listings"]).toEqual([
       "deployables/corten-pilot/scripts/smoke-seller-workbench.mjs",
+    ]);
+    expect(contract.evidence.routeCoverage.support).toEqual([
+      "deployables/corten-pilot/scripts/smoke-market-support.mjs",
     ]);
   });
 });
