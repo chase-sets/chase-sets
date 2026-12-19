@@ -982,6 +982,15 @@ function applyRevocationPrepareStepInsertions(record) {
     { file: workflowPath, jobId: "deploy-production", position: 21 },
   ]);
 }
+const revocationPrepareStagingContextDelta = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"].map(
+  (secretName) => ({
+    file: workflowPath,
+    jobId: "deploy-staging",
+    stepAnchor: "name:Configure staging Kubernetes context for revocation prepare#22",
+    secretName,
+    purpose: "terraform-infra",
+  }),
+);
 
 // Only the image build jobs need a builder. The two removed setup attempts
 // preceded image verification (formerly step 21 in staging, 16 in production).
@@ -1581,6 +1590,7 @@ describe("managed Postgres authority source generator", () => {
         .concat(discoveryMarketDecodeCensusDelta)
         .concat(advisoryMarketplaceAdminFallbackDelta)
         .concat(advisoryMarketplaceAdminFallbackDelta)
+        .concat(revocationPrepareStagingContextDelta)
         .map(applyPreviewNativeHostStepInsertions),
     };
     expect(multiset(expected.grants.filter(isRetiredPreviewCleanupInitGrant))).toEqual(
