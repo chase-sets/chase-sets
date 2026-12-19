@@ -258,7 +258,11 @@ describe("extension-wide TCGplayer scheduler", () => {
     }));
     const originalPut = IDBObjectStore.prototype.put;
     let fail = true;
-    const put = vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(function (value, key) {
+    const put = vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(function (
+      this: IDBObjectStore,
+      value,
+      key,
+    ) {
       if (fail && this.name === "scheduler-state") {
         fail = false;
         throw new Error("injected-scheduler-write-failure");
