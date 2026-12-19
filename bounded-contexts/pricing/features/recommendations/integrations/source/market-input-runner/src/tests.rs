@@ -116,7 +116,10 @@ fn the_context_declares_the_subscription_reset_and_tables() {
     // No explicit name: the worker derives it from the target and projection.
     assert!(subscriptions[0].get("subscriptionName").is_none());
     assert_eq!(subscriptions[0]["sourceContextName"], json!(REPLAY.source));
-    assert_eq!(subscriptions[0]["subscriptionVersion"], json!(REPLAY.version));
+    assert_eq!(
+        subscriptions[0]["subscriptionVersion"],
+        json!(REPLAY.version)
+    );
     assert_eq!(subscriptions[0]["eventTypes"], json!(EVENT_TYPES));
     assert!(subscriptions[0].get("streamPrefixes").is_none());
     assert!(subscriptions[0].get("filterToEventTypes").is_none());
@@ -261,10 +264,24 @@ fn grading_follows_javascript_truthiness() {
         }
         planned(LISTING_CREATED, LISTING, data).values[8].clone()
     };
-    for raw in [None, Some(json!(null)), Some(json!(false)), Some(json!(0)), Some(json!(-0.0)), Some(json!(""))] {
+    for raw in [
+        None,
+        Some(json!(null)),
+        Some(json!(false)),
+        Some(json!(0)),
+        Some(json!(-0.0)),
+        Some(json!("")),
+    ] {
         assert_eq!(grading(raw.clone()), s("raw"), "{raw:?}");
     }
-    for graded in [json!(true), json!(1), json!(0.5), json!("x"), json!([]), json!({})] {
+    for graded in [
+        json!(true),
+        json!(1),
+        json!(0.5),
+        json!("x"),
+        json!([]),
+        json!({}),
+    ] {
         assert_eq!(grading(Some(graded.clone())), s("graded"), "{graded}");
     }
 }
@@ -272,7 +289,11 @@ fn grading_follows_javascript_truthiness() {
 #[test]
 fn listing_updates_bind_the_stream_listing_first() {
     assert_eq!(
-        planned(LISTING_PRICE_UPDATED, LISTING, json!({ "priceAmount": 9.5, "priceCurrencyCode": "USD" })),
+        planned(
+            LISTING_PRICE_UPDATED,
+            LISTING,
+            json!({ "priceAmount": 9.5, "priceCurrencyCode": "USD" })
+        ),
         Statement {
             sql: LISTING_PRICE_SQL,
             values: vec![s("lst_1"), s("9.5"), s("USD"), s(AT), s("3")],
@@ -393,13 +414,22 @@ fn a_foreign_stream_throws_where_the_incumbent_reads_it() {
         (OFFER_PRICE_UPDATED, LISTING),
     ] {
         assert_eq!(
-            plan(&fact(kind, stream, json!({ "priceAmount": [1], "reason": [1] }))),
+            plan(&fact(
+                kind,
+                stream,
+                json!({ "priceAmount": [1], "reason": [1] })
+            )),
             Err(Stop::Poison("streamId")),
             "{kind}"
         );
     }
     // The other handlers read no stream id.
-    for kind in [LISTING_CREATED, OFFER_SUBMITTED, OFFER_ACCEPTED, OFFER_PAUSED] {
+    for kind in [
+        LISTING_CREATED,
+        OFFER_SUBMITTED,
+        OFFER_ACCEPTED,
+        OFFER_PAUSED,
+    ] {
         assert!(plan(&fact(kind, "", json!({}))).is_ok(), "{kind}");
     }
 }
@@ -407,7 +437,11 @@ fn a_foreign_stream_throws_where_the_incumbent_reads_it() {
 #[test]
 fn array_and_object_binds_and_non_object_payloads_stall() {
     assert_eq!(
-        plan(&fact(LISTING_CREATED, LISTING, json!({ "priceAmount": ["1"] }))),
+        plan(&fact(
+            LISTING_CREATED,
+            LISTING,
+            json!({ "priceAmount": ["1"] })
+        )),
         Err(Stop::Bind("priceAmount"))
     );
     assert_eq!(
@@ -419,7 +453,10 @@ fn array_and_object_binds_and_non_object_payloads_stall() {
         Err(Stop::Bind("offerId"))
     );
     for payload in [json!(null), json!([]), json!("x"), json!(1)] {
-        assert_eq!(plan(&fact(LISTING_CREATED, LISTING, payload)), Err(Stop::Data));
+        assert_eq!(
+            plan(&fact(LISTING_CREATED, LISTING, payload)),
+            Err(Stop::Data)
+        );
     }
 }
 

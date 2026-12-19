@@ -46,7 +46,10 @@ pub const EVENT_TYPES: [&str; 12] = [
     OFFER_ACCEPTED,
 ];
 /// The group's `ownedTables`. Its reset is replay-only.
-pub const OWNED_TABLES: &[&str] = &["pricing_market_listing_inputs", "pricing_buyer_offer_inputs"];
+pub const OWNED_TABLES: &[&str] = &[
+    "pricing_market_listing_inputs",
+    "pricing_buyer_offer_inputs",
+];
 /// The stream prefixes the incumbent's `extractIdFromStreamId` calls require.
 pub const LISTING_STREAM_PREFIX: &str = "marketplace.listing-";
 pub const OFFER_STREAM_PREFIX: &str = "marketplace.offer-";
@@ -294,7 +297,14 @@ pub fn plan(row: &Fact) -> Result<Option<Statement>, Stop> {
                 bind(data, "priceCurrencyCode")?,
                 bind(data, "quantityCap")?,
                 // `data.gradedCard ? "graded" : "raw"`.
-                Some(if truthy(data.get("gradedCard")) { "graded" } else { "raw" }.into()),
+                Some(
+                    if truthy(data.get("gradedCard")) {
+                        "graded"
+                    } else {
+                        "raw"
+                    }
+                    .into(),
+                ),
                 recorded(),
                 version(),
             ],
