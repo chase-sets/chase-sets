@@ -144,7 +144,12 @@ fn the_statement_and_binds_are_the_incumbent_text() {
     let incumbent = include_str!("../../projection.ts");
     assert_eq!(incumbent.matches(&format!("`{ESTIMATE_SQL}`")).count(), 1);
     assert_eq!(incumbent.matches(".query(").count(), 1);
-    assert_eq!(incumbent.matches("[marketPriceEstimatedEventType]: async").count(), 1);
+    assert_eq!(
+        incumbent
+            .matches("[marketPriceEstimatedEventType]: async")
+            .count(),
+        1
+    );
     assert!(incumbent.contains(
         "        [\n          data.catalogItemId,\n          data.productId,\n          Number(data.estimateVersion),\n          data.window.startedAt,\n          data.window.endedAt,\n          data.amount,\n          data.currencyCode,\n          data.band?.lowAmount ?? null,\n          data.band?.highAmount ?? null,\n          data.confidence,\n          data.inputs.platformVerifiedTradeCount,\n          data.inputs.platformTradeCount,\n          data.inputs.externalCompCount,\n          data.previousAmount,\n          data.estimatedAt,\n          data.freshUntil,\n          data.disclosure,\n        ],"
     ));
@@ -181,7 +186,10 @@ fn an_estimate_binds_its_members_in_order() {
     );
     let statement = plan(&fact(ESTIMATED, payload())).unwrap().unwrap();
     assert_eq!(statement.sql, ESTIMATE_SQL);
-    assert_eq!(plan(&fact("pricing.market-price.viewed", payload())), Ok(None));
+    assert_eq!(
+        plan(&fact("pricing.market-price.viewed", payload())),
+        Ok(None)
+    );
 }
 
 /// `Number(data.estimateVersion)` through `String`, as JavaScript converts.
@@ -219,7 +227,13 @@ fn the_version_is_javascript_number_text() {
 /// a band that is not an object has neither member.
 #[test]
 fn an_absent_band_binds_null() {
-    for band in [Some(json!(null)), None, Some(json!({})), Some(json!("band")), Some(json!(3))] {
+    for band in [
+        Some(json!(null)),
+        None,
+        Some(json!({})),
+        Some(json!("band")),
+        Some(json!(3)),
+    ] {
         let v = match &band {
             Some(b) => values(with("band", b.clone())),
             None => values(without("band")),
@@ -262,7 +276,10 @@ fn members_bind_as_node_postgres_sends_them() {
         Err(Stop::Bind("productId"))
     );
     assert_eq!(
-        values(with("window", json!({"startedAt": {"at": 1}, "endedAt": AT}))),
+        values(with(
+            "window",
+            json!({"startedAt": {"at": 1}, "endedAt": AT})
+        )),
         Err(Stop::Bind("window.startedAt"))
     );
     assert_eq!(

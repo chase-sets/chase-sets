@@ -129,7 +129,10 @@ pub fn plan(row: &Fact) -> Result<Option<Statement>, Stop> {
                 of(inputs, "platformVerifiedTradeCount"),
                 "inputs.platformVerifiedTradeCount",
             )?,
-            bind(of(inputs, "platformTradeCount"), "inputs.platformTradeCount")?,
+            bind(
+                of(inputs, "platformTradeCount"),
+                "inputs.platformTradeCount",
+            )?,
             bind(of(inputs, "externalCompCount"), "inputs.externalCompCount")?,
             member("previousAmount")?,
             member("estimatedAt")?,
