@@ -216,8 +216,9 @@ describe("native crate test scope", () => {
     const test = job.steps.find((step) => step.name === "Test the selected native crates");
     expect(test.env.NATIVE_CRATES_JSON).toBe("${{ needs['change-scope'].outputs.native_crates_json }}");
     expect(test.run).toContain(
-      'cargo test --locked --manifest-path "$crate/Cargo.toml" --target-dir "$target" --all-targets --all-features',
+      'cargo test "${locked[@]}" --manifest-path "$crate/Cargo.toml" --target-dir "$target" --all-targets --all-features',
     );
+    expect(test.run).toContain("locked=(--locked)");
     const required = workflow.jobs["pr-required"];
     expect(required.needs).toContain("native-crate-tests");
     expect(required.steps.filter((step) => step.name === "Verify native crate tests")).toEqual([
