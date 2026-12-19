@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import ts from "@chase-sets/typescript-compiler-api";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { categoryHostFingerprint, HOST_CASCADE_BUDGET } from "@chase-sets/platform-runtime/worker";
+import { categoryHostFingerprint, HOST_CASCADE_BUDGET, hostCascadeBudget } from "@chase-sets/platform-runtime/worker";
 import {
   discoveryNativeHostRequired,
   loadDiscoveryCategoryHostMode,
@@ -27,8 +27,10 @@ import {
   createDiscoveryCategoryDispatch,
   createDiscoverySearchDispatch,
   createDiscoveryPickerDispatch,
+  createSharedGroupDispatch,
   DISCOVERY_SEARCH_PROJECTION_BINDING,
   DISCOVERY_PICKER_PROJECTION_BINDING,
+  sharedGroupBinding,
   HOST_TURN_WAIT_MS,
   hostPassTimingObserver,
   SLOW_HOST_PASS_MS,
@@ -40,6 +42,7 @@ import {
   startDiscoveryCategoryNative,
 } from "../src/discovery-category-host";
 import { loadDiscoveryPickerHostMode, loadDiscoverySearchHostMode } from "../src/config";
+import { loadNativeProjectionGroups, NATIVE_HOST_CONTEXTS, NATIVE_SHARED_GROUPS } from "../src/native-shared-groups";
 
 const url = (role: string, db: string, host = "private-db.example.ondigitalocean.com:25060") =>
   `postgresql://${role}:s3cret-value@${host}/${db}?sslmode=verify-full&sslrootcert=/var/run/ca.crt`;
@@ -49,6 +52,23 @@ const urls = {
   control: url("cs_production_control", "chase_sets_production_control"),
 };
 const collections = url("cs_production_collections", "chase_sets_production_collections");
+const inventory = url("cs_production_inventory", "chase_sets_production_inventory");
+/**
+ * The Inventory channel allocation group's replay contract, as the Inventory
+ * worker graph declares it and the native runner attests it (both checked below).
+ */
+const ALLOCATION_BINDING = Object.freeze({
+  targetContextName: "inventory",
+  projectionName: "inventory-channel-stock-allocation-projection",
+  projectionRevision: 1,
+  subscriptionName: "inventory.inventory-channel-stock-allocation-projection",
+  sourceContextName: "inventory",
+  subscriptionVersion: 1,
+  checkpointKey: "inventory-channel-stock-allocation-projection:inventory:v1",
+  order: 6,
+  eventTypes: Object.freeze(["inventory.channel-stock-allocation.set"]),
+  streamPrefixes: Object.freeze(["inventory."]),
+});
 const build = "src-" + "a".repeat(40);
 const logger = { info: () => {}, warn: () => {}, error: () => {} };
 const temporary: string[] = [];
@@ -306,6 +326,240 @@ describe("Discovery category host configuration", () => {
     );
   });
 
+  it("binds Inventory, distinct from every other binding, only when the allocation is selected", () => {
+    // Without the allocation an Inventory URL is never read or passed on.
+    const off = categoryHostTargets({ ...urls, inventory });
+    expect(off).not.toHaveProperty("inventory");
+    const on = categoryHostTargets({ ...urls, inventory }, false, ["allocation"]);
+    expect(on).not.toHaveProperty("collections");
+    expect(on.inventory?.database).toEqual({
+      database: "chase_sets_production_inventory",
+      schema: "public",
+      role: "cs_production_inventory",
+      server: "private-db.example.ondigitalocean.com:25060",
+    });
+    expect(() => categoryHostTargets(urls, false, ["allocation"])).toThrow("refused");
+    expect(() => categoryHostTargets({ ...urls, inventory: urls.control }, false, ["allocation"])).toThrow("refused");
+    expect(() => categoryHostTargets({ ...urls, collections, inventory: collections }, true, ["allocation"])).toThrow(
+      "refused",
+    );
+    // Only registered groups, each once.
+    for (const groups of [["unregistered"], ["allocation", "allocation"], ["Allocation"]])
+      expect(() => categoryHostTargets({ ...urls, inventory }, false, groups as never), String(groups)).toThrow(
+        "refused",
+      );
+    const both = categoryHostTargets({ ...urls, collections, inventory }, true, ["allocation"]);
+    expect([both.collections?.database.role, both.inventory?.database.role]).toEqual([
+      "cs_production_collections",
+      "cs_production_inventory",
+    ]);
+    // The allocation socket and the Inventory binding reach the host together, or not at all.
+    const env = categoryHostEnvironment("/tmp/x/host.sock", on, {}, undefined, undefined, undefined, {
+      allocation: "/tmp/x/group-0.sock",
+    });
+    expect(env).toEqual({
+      ...categoryHostEnvironment("/tmp/x/host.sock", categoryHostTargets(urls), {}),
+      NATIVE_HOST_ALLOCATION_SOCKET: "/tmp/x/group-0.sock",
+      DISCOVERY_CATEGORY_INVENTORY_URL: inventory,
+      DISCOVERY_CATEGORY_INVENTORY_ROLE: "cs_production_inventory",
+      DISCOVERY_CATEGORY_INVENTORY_DATABASE: "chase_sets_production_inventory",
+      DISCOVERY_CATEGORY_INVENTORY_SCHEMA: "public",
+    });
+    expect(() => categoryHostEnvironment("/tmp/x/host.sock", on, {})).toThrow("refused");
+    expect(() =>
+      categoryHostEnvironment("/tmp/x/host.sock", off, {}, undefined, undefined, undefined, {
+        allocation: "/tmp/x/group-0.sock",
+      }),
+    ).toThrow("refused");
+    // Every context a registered group binds has its own bootstrap URL setting.
+    expect(NATIVE_HOST_CONTEXTS).toEqual(["collections", "inventory"]);
+    expect(loadDiscoveryCategoryHostUrls({ BOOTSTRAP_DATABASE_URL_INVENTORY: ` ${inventory} ` }).inventory).toBe(
+      inventory,
+    );
+  });
+
+  it("registers the host's shared groups, each a projection its context's worker graph declares", () => {
+    const shared = readFileSync(new URL("../native/src/projections/shared.rs", import.meta.url), "utf8");
+    const invocation = shared.slice(shared.indexOf("\ngroups! {"));
+    const host = [...invocation.matchAll(/^ {4}"([a-z0-9-]+)" => ([a-z0-9_]+),$/gmu)].map((match) => match[1]);
+    expect(host).toEqual(Object.keys(NATIVE_SHARED_GROUPS));
+    for (const [name, group] of Object.entries(NATIVE_SHARED_GROUPS)) {
+      const graph = JSON.parse(
+        readFileSync(
+          new URL(
+            `../../../bounded-contexts/${group.targetContextName}/tests/worker-graph.contract.json`,
+            import.meta.url,
+          ),
+          "utf8",
+        ),
+      ) as { runners: Array<Record<string, unknown>> };
+      const runners = graph.runners.filter(
+        (runner) =>
+          runner.projectionName === group.projectionName && runner.targetContextName === group.targetContextName,
+      );
+      expect(runners, name).toHaveLength(1);
+      expect(runners[0]!.sourceContextName, name).toBe(group.sourceContextName);
+      // The contract renders an absent value this way: a shared group does not cascade.
+      expect(runners[0]!.projectionCascadeChunkSize, name).toBe("<undefined>");
+    }
+  });
+
+  it("binds the allocation dispatcher to the allocation group the Inventory worker graph declares", () => {
+    const graph = JSON.parse(
+      readFileSync(
+        new URL("../../../bounded-contexts/inventory/tests/worker-graph.contract.json", import.meta.url),
+        "utf8",
+      ),
+    ) as { runners: Array<Record<string, unknown> & { projectionName?: string; eventTypes: string[] }> };
+    const b = ALLOCATION_BINDING;
+    const runners = graph.runners.filter((r) => r.projectionName === b.projectionName);
+    expect(runners).toHaveLength(1);
+    const runner = runners[0]!;
+    expect({
+      subscriptionName: runner.subscriptionName,
+      subscriptionVersion: runner.subscriptionVersion,
+      sourceContextName: runner.sourceContextName,
+      targetContextName: runner.targetContextName,
+      checkpointKey: runner.checkpointKey,
+      order: runner.order,
+      eventTypes: [...runner.eventTypes].sort(),
+      streamPrefixes: runner.streamPrefixes,
+      cascade: runner.projectionCascadeChunkSize,
+    }).toEqual({
+      subscriptionName: b.subscriptionName,
+      subscriptionVersion: b.subscriptionVersion,
+      sourceContextName: b.sourceContextName,
+      targetContextName: b.targetContextName,
+      checkpointKey: b.checkpointKey,
+      order: b.order,
+      eventTypes: [...b.eventTypes].sort(),
+      streamPrefixes: b.streamPrefixes,
+      // The contract renders an absent value this way.
+      cascade: "<undefined>",
+    });
+    expect(hostCascadeBudget("allocation")).toBe(0);
+    // The binding is the worker's own group's, exactly.
+    expect(sharedGroupBinding([categoryGroup(), projectionGroup(b)], "allocation")).toEqual(b);
+    // A group the shared runner could not replay is refused: absent, duplicated,
+    // cascading, with another source or more than one subscription.
+    const refusedGroups = [
+      [categoryGroup()],
+      [projectionGroup(b), projectionGroup(b)],
+      [projectionGroup({ ...b, cascadeBudget: 10 })],
+      [projectionGroup({ ...b, sourceContextName: "catalog" })],
+      [
+        (() => {
+          const group = projectionGroup(b) as { subscriptionRunners: unknown[] };
+          group.subscriptionRunners = [group.subscriptionRunners[0], group.subscriptionRunners[0]];
+          return group as never;
+        })(),
+      ],
+    ];
+    for (const groups of refusedGroups)
+      expect(() => sharedGroupBinding(groups, "allocation")).toThrow("binding refused");
+    const targets = categoryHostTargets({ ...urls, inventory }, false, ["allocation"]);
+    const databases = {
+      catalog: targets.catalog.database,
+      discovery: targets.discovery.database,
+      control: targets.control.database,
+    };
+    const admission = { pass: async () => ({ admitted: false as const }) };
+    const control = { query: async () => ({ rows: [] }) } as never;
+    const allocation = { socket: "/tmp/x/group-0.sock" };
+    // Neither the socket nor the Inventory binding alone configures the allocation.
+    for (const host of [
+      { build, shared: {}, databases: { ...databases, inventory: targets.inventory!.database } },
+      { build, shared: { allocation }, databases },
+    ])
+      expect(() =>
+        createSharedGroupDispatch("allocation", { projectionGroups: [projectionGroup(b)], host, control, admission }),
+      ).toThrow("not configured");
+    const host = { build, shared: { allocation }, databases: { ...databases, inventory: targets.inventory!.database } };
+    const dispatch = createSharedGroupDispatch("allocation", {
+      projectionGroups: [categoryGroup(), projectionGroup(b)],
+      host,
+      control,
+      admission,
+    });
+    expect(dispatch.group.projectionName).toBe(b.projectionName);
+    // Inventory is both source and target, so it is named once, with the prefix it reads.
+    expect(dispatch.fingerprint).toContain(" source=inventory target=inventory ");
+    expect(dispatch.fingerprint).toContain(
+      " events=inventory.channel-stock-allocation.set streams=inventory. inventory=chase_sets_production_inventory.public.cs_production_inventory@private-db.example.ondigitalocean.com:25060 control=",
+    );
+    expect(dispatch.fingerprint).not.toMatch(/ (catalog|discovery|collections)=/u);
+    // A group that reads other streams, or every stream, is not the one the host
+    // replays: its line differs from the host's, so the boot check refuses it.
+    for (const streamPrefixes of [undefined, ["inventory.", "catalog."], ["catalog."]]) {
+      const group = projectionGroup(b) as { subscriptionRunners: Array<{ streamPrefixes?: string[] }> };
+      if (streamPrefixes) group.subscriptionRunners[0]!.streamPrefixes = streamPrefixes;
+      else delete group.subscriptionRunners[0]!.streamPrefixes;
+      const drifted = createSharedGroupDispatch("allocation", {
+        projectionGroups: [group as never],
+        host,
+        control,
+        admission,
+      });
+      expect(drifted.fingerprint).not.toBe(dispatch.fingerprint);
+    }
+    // Byte for byte the line the native host attests for these bindings (its allocation fingerprint test).
+    const named = (name: string) => ({
+      database: name + "_db",
+      schema: name,
+      role: name + "_role",
+      server: "localhost:5433",
+    });
+    expect(
+      categoryHostFingerprint({
+        build: "0123abc",
+        binding: b,
+        databases: { inventory: named("inventory"), discovery: named("discovery"), control: named("control") },
+      }),
+    ).toBe(
+      "fingerprint v1 build=0123abc source=inventory target=inventory " +
+        "subscription=inventory.inventory-channel-stock-allocation-projection@1 " +
+        "projection=inventory-channel-stock-allocation-projection@1 " +
+        "checkpoint=inventory-channel-stock-allocation-projection:inventory:v1 " +
+        "lease=projection-group:inventory.inventory-channel-stock-allocation-projection " +
+        "events=inventory.channel-stock-allocation.set streams=inventory. " +
+        "inventory=inventory_db.inventory.inventory_role@localhost:5433 " +
+        "control=control_db.control.control_role@localhost:5433\n",
+    );
+    // A prefix the line could not carry unambiguously is refused.
+    for (const prefix of ["", "a b", "a,b"])
+      expect(() =>
+        categoryHostFingerprint({
+          build: "0123abc",
+          binding: { ...b, streamPrefixes: [prefix] },
+          databases: { inventory: named("inventory"), discovery: named("discovery"), control: named("control") },
+        }),
+      ).toThrow();
+    // A projection that writes another context names it after its source, as the
+    // host does; it never writes the control plane or a context it was not given.
+    const writes = (targetContextName: string) =>
+      categoryHostFingerprint({
+        build: "0123abc",
+        binding: { ...b, targetContextName },
+        databases: { inventory: named("inventory"), discovery: named("discovery"), control: named("control") },
+      });
+    expect(() => writes("control")).toThrow();
+    expect(() => writes("catalog")).toThrow();
+    expect(
+      categoryHostFingerprint({
+        build: "0123abc",
+        binding: { ...b, targetContextName: "catalog" },
+        databases: {
+          inventory: named("inventory"),
+          catalog: named("catalog"),
+          discovery: named("discovery"),
+          control: named("control"),
+        },
+      }),
+    ).toContain(
+      " inventory=inventory_db.inventory.inventory_role@localhost:5433 catalog=catalog_db.catalog.catalog_role@localhost:5433 control=",
+    );
+  });
+
   it("binds the search dispatcher to the search group the Discovery manifest declares", async () => {
     const manifest = JSON.parse(
       readFileSync(new URL("../../../bounded-contexts/discovery/context.json", import.meta.url), "utf8"),
@@ -414,7 +668,7 @@ describe("Discovery category host configuration", () => {
       control: plain("control_user", "control"),
     };
     const inherited = { DEPLOYMENT_ENVIRONMENT: "preview", CHASE_SETS_PREVIEW_POSTGRES_HOST: host };
-    const targets = categoryHostTargets(preview, false, inherited);
+    const targets = categoryHostTargets(preview, false, [], inherited);
     const verified = new URL(targets.catalog.url);
     expect(verified.hostname).toBe(host);
     expect([...verified.searchParams]).toEqual([
@@ -443,12 +697,24 @@ describe("Discovery category host configuration", () => {
     ] as const) {
       expect(previewHostUrl(url, env)).toBe(url);
     }
-    // A host that also serves the picker reaches the release's Collections database the same way.
+    // A host that also serves the picker and the allocation reaches the release's
+    // Collections and Inventory databases the same way.
     const picking = categoryHostTargets(
-      { ...preview, collections: plain("collections_user", "collections") },
+      {
+        ...preview,
+        collections: plain("collections_user", "collections"),
+        inventory: plain("inventory_user", "inventory"),
+      },
       true,
+      ["allocation"],
       inherited,
     );
+    expect([...new URL(picking.inventory!.url).searchParams]).toEqual([
+      ["sslmode", "verify-full"],
+      ["sslrootcert", PREVIEW_POSTGRES_CA],
+      ["uselibpqcompat", "true"],
+    ]);
+    expect(picking.inventory!.database.role).toBe("inventory_user");
     expect([...new URL(picking.collections!.url).searchParams]).toEqual([
       ["sslmode", "verify-full"],
       ["sslrootcert", PREVIEW_POSTGRES_CA],
@@ -2040,6 +2306,186 @@ describe("Discovery category host supervisor", () => {
     await expect(stopping).resolves.toBe(true);
   });
 
+  it("serves the allocation socket beside the picker: its binding, readiness on every socket and cleanup", async () => {
+    const root = await socketRoot();
+    const { children, spawnProcess } = fakeSpawn();
+    const host = await startDiscoveryCategoryHost({
+      urls: { ...urls, collections, inventory },
+      logger,
+      spawnProcess,
+      socketRoot: root,
+      buildFile: await buildFile(root),
+      picker: true,
+      shared: ["allocation"],
+    });
+    const pickerSocket = host.socket.replace(/host\.sock$/u, "picker.sock");
+    const allocationSocket = host.socket.replace(/host\.sock$/u, "group-0.sock");
+    expect(host.shared.allocation?.socket).toBe(allocationSocket);
+    expect(host.databases.inventory?.role).toBe("cs_production_inventory");
+    expect(children[0]!.env).toMatchObject({
+      DISCOVERY_CATEGORY_SOCKET: host.socket,
+      DISCOVERY_PICKER_SOCKET: pickerSocket,
+      NATIVE_HOST_ALLOCATION_SOCKET: allocationSocket,
+      DISCOVERY_CATEGORY_INVENTORY_URL: inventory,
+    });
+    if (process.platform !== "win32") {
+      const { createServer } = await import("node:net");
+      const listen = async (path: string) => {
+        const server = createServer();
+        await new Promise<void>((resolve) => server.listen(path, resolve));
+        return server;
+      };
+      const servers = [await listen(host.socket), await listen(pickerSocket)];
+      // Without the allocation socket the host is not ready.
+      await expect(host.waitForSocket(300)).resolves.toBe(false);
+      servers.push(await listen(allocationSocket));
+      await expect(host.waitForSocket(1_000)).resolves.toBe(true);
+      // An exited host's sockets are all removed before it restarts.
+      children[0]!.exit(1);
+      await waitFor(() => children.length === 2, 5_000);
+      for (const path of [host.socket, pickerSocket, allocationSocket])
+        await expect(promisify(stat)(path)).rejects.toMatchObject({ code: "ENOENT" });
+      for (const server of servers) await new Promise((resolve) => server.close(resolve));
+    }
+    const stopping = host.stop();
+    children.at(-1)!.exit(0);
+    await expect(stopping).resolves.toBe(true);
+    // A host without the allocation never reads an Inventory URL.
+    const plain = fakeSpawn();
+    const without = await startDiscoveryCategoryHost({
+      urls: { ...urls, inventory },
+      logger,
+      spawnProcess: plain.spawnProcess,
+      socketRoot: root,
+      buildFile: await buildFile(root),
+    });
+    expect(without.shared).toEqual({});
+    expect(without.databases).not.toHaveProperty("inventory");
+    expect(Object.keys(plain.children[0]!.env).filter((name) => /ALLOCATION|INVENTORY/u.test(name))).toEqual([]);
+    const stopped = without.stop();
+    plain.children[0]!.exit(0);
+    await expect(stopped).resolves.toBe(true);
+  });
+
+  it("keeps category and the picker native without the allocation when only its Inventory binding is refused", async () => {
+    if (process.platform === "win32") return;
+    const root = await socketRoot();
+    const { children, spawnProcess } = fakeSpawn();
+    const errors: unknown[][] = [];
+    const recording = { ...logger, error: (...args: unknown[]) => void errors.push(args) };
+    const { createServer } = await import("node:net");
+    const servers: import("node:net").Server[] = [];
+    const { startup } = await nativeStartup();
+    const starting = startDiscoveryCategoryNative({
+      startup,
+      projectionGroups: [
+        categoryGroup(),
+        projectionGroup(DISCOVERY_PICKER_PROJECTION_BINDING),
+        projectionGroup(ALLOCATION_BINDING),
+      ],
+      // Inventory shares the Collections role, which the host would refuse.
+      urls: { ...urls, collections, inventory: collections },
+      control: { query: async () => ({ rows: [] }) } as never,
+      logger: recording,
+      picker: true,
+      shared: ["allocation"],
+      launch: { spawnProcess, socketRoot: root, buildFile: await buildFile(root), readyTimeoutMs: 5_000 },
+    });
+    await waitFor(() => children.length === 1, 5_000);
+    expect(Object.keys(children[0]!.env).filter((name) => /ALLOCATION|INVENTORY/u.test(name))).toEqual([]);
+    for (const name of ["DISCOVERY_CATEGORY_SOCKET", "DISCOVERY_PICKER_SOCKET"]) {
+      const server = createServer();
+      await new Promise<void>((resolve) => server.listen(children[0]!.env[name], resolve));
+      servers.push(server);
+    }
+    const native = await starting;
+    expect(native).toMatchObject({ state: "native", sharedDispatches: {} });
+    expect(native).toHaveProperty("pickerDispatch");
+    if (native.state === "native") expect(Object.keys(native.sharedDispatches)).toEqual([]);
+    expect(errors).toEqual([
+      [
+        expect.stringContaining("TypeScript runner keeps the group"),
+        expect.objectContaining({ type: "discovery-allocation-host.boot_refused", stage: "host" }),
+      ],
+    ]);
+    expect(JSON.stringify(errors)).not.toContain("s3cret");
+    for (const server of servers) await new Promise((resolve) => server.close(resolve));
+    if (native.state !== "native") throw new Error("expected native");
+    const stopping = native.host.stop();
+    children[0]!.exit(0);
+    await expect(stopping).resolves.toBe(true);
+  });
+
+  // The line the allocation socket attests for these bindings, or another build's.
+  const allocationLine = (hostBuild = build) =>
+    categoryHostFingerprint({
+      build: hostBuild,
+      binding: ALLOCATION_BINDING,
+      databases: {
+        inventory: categoryHostTarget(inventory).database,
+        discovery: categoryHostTarget(urls.discovery).database,
+        control: categoryHostTarget(urls.control).database,
+      },
+    });
+
+  for (const [attests, native] of [
+    ["the same replay contract", true],
+    ["another contract", false],
+  ] as const)
+    it(`dispatches the allocation group natively beside category only when its socket attests ${attests}`, async () => {
+      if (process.platform === "win32") return;
+      const root = await socketRoot();
+      const { children, spawnProcess } = fakeSpawn();
+      const errors: unknown[][] = [];
+      const recording = { ...logger, error: (...args: unknown[]) => void errors.push(args) };
+      const { createServer } = await import("node:net");
+      const servers: import("node:net").Server[] = [];
+      const { startup } = await nativeStartup();
+      const starting = startDiscoveryCategoryNative({
+        startup,
+        projectionGroups: [categoryGroup(), projectionGroup(ALLOCATION_BINDING)],
+        urls: { ...urls, inventory },
+        control: { query: async () => ({ rows: [] }) } as never,
+        logger: recording,
+        shared: ["allocation"],
+        launch: { spawnProcess, socketRoot: root, buildFile: await buildFile(root), readyTimeoutMs: 5_000 },
+      });
+      await waitFor(() => children.length === 1, 5_000);
+      const line = native ? allocationLine() : allocationLine("src-" + "b".repeat(40));
+      for (const [name, reply] of [
+        ["DISCOVERY_CATEGORY_SOCKET", undefined],
+        ["NATIVE_HOST_ALLOCATION_SOCKET", line],
+      ] as const) {
+        // The allocation socket answers its fingerprint request; the category socket is only listened on.
+        const server = createServer({ allowHalfOpen: true }, (socket) => {
+          socket.on("data", () => {});
+          socket.once("end", () => socket.end(reply ?? ""));
+        });
+        await new Promise<void>((resolve) => server.listen(children[0]!.env[name], resolve));
+        servers.push(server);
+      }
+      const started = await starting;
+      if (started.state !== "native") throw new Error("expected native");
+      expect(started).not.toHaveProperty("pickerDispatch");
+      if (native) {
+        expect(started.sharedDispatches.allocation?.group.projectionName).toBe(ALLOCATION_BINDING.projectionName);
+        expect(errors).toEqual([]);
+      } else {
+        // Another contract keeps the group on its TypeScript runner; category stays native.
+        expect(started.sharedDispatches).toEqual({});
+        expect(errors).toEqual([
+          [
+            expect.stringContaining("TypeScript runner keeps the group"),
+            expect.objectContaining({ type: "discovery-allocation-host.boot_refused", stage: "dispatcher" }),
+          ],
+        ]);
+      }
+      for (const server of servers) await new Promise((resolve) => server.close(resolve));
+      const stopping = started.host.stop();
+      children[0]!.exit(0);
+      await expect(stopping).resolves.toBe(true);
+    });
+
   it("refuses to start without a deployed build or with unusable bindings", async () => {
     const root = await socketRoot();
     const { children, spawnProcess } = fakeSpawn();
@@ -2078,6 +2524,7 @@ function projectionGroup(b: typeof DISCOVERY_CATEGORY_PROJECTION_BINDING) {
     order: b.order,
     eventTypes: [...b.eventTypes],
     ...(b.cascadeBudget === undefined ? {} : { projectionCascadeChunkSize: b.cascadeBudget }),
+    ...(b.streamPrefixes === undefined ? {} : { streamPrefixes: [...b.streamPrefixes] }),
     handlers: Object.fromEntries(b.eventTypes.map((type) => [type, async () => {}])),
   };
   return {
@@ -2130,7 +2577,7 @@ describe("platform-worker category host wiring", () => {
 
   it("hands every native dispatcher to polling, operations and wakes", () => {
     expect(mainSource.replace(/\s+/gu, "")).toContain(
-      "constnativeDispatches=[discoveryCategoryDispatch,discoverySearchDispatch,discoveryPickerDispatch].filter(",
+      "constnativeDispatches=[discoveryCategoryDispatch,discoverySearchDispatch,discoveryPickerDispatch,...sharedGroupDispatches.map((shared)=>shared.dispatch),].filter(",
     );
     for (const name of ["collectWorkerRunners", "collectProjectionOperationRunners"]) {
       expect(calls.get(name)?.length, name).toBe(1);
@@ -2150,11 +2597,24 @@ describe("platform-worker category host wiring", () => {
     const pumped = pumps.map((call) => {
       const options = call.arguments[0] as ts.ObjectLiteralExpression;
       const dispatch = options.properties.find(
-        (property) => ts.isPropertyAssignment(property) && property.name.getText(source) === "dispatch",
-      ) as ts.PropertyAssignment;
-      return dispatch.initializer.getText(source);
+        (property) =>
+          (ts.isPropertyAssignment(property) || ts.isShorthandPropertyAssignment(property)) &&
+          property.name.getText(source) === "dispatch",
+      )!;
+      return ts.isPropertyAssignment(dispatch)
+        ? dispatch.initializer.getText(source)
+        : (dispatch as ts.ShorthandPropertyAssignment).name.getText(source);
     });
-    expect(pumped.sort()).toEqual(["discoveryCategoryDispatch", "discoveryPickerDispatch", "discoverySearchDispatch"]);
+    // Each shared group's own dispatcher, one pump per group.
+    expect(pumped.sort()).toEqual([
+      "discoveryCategoryDispatch",
+      "discoveryPickerDispatch",
+      "discoverySearchDispatch",
+      "dispatch",
+    ]);
+    expect(mainSource.replace(/\s+/gu, "")).toContain(
+      "constsharedGroupPumps=sharedGroupDispatches.map(({name,dispatch,host})=>({name,host,pump:startProjectionDispatchPump({dispatch,",
+    );
   });
 
   it("stops every dispatcher after the runner loops and before the host", () => {
@@ -2194,6 +2654,27 @@ describe("platform-worker category host wiring", () => {
     );
   });
 
+  it("selects registered shared groups only beside a native category host", () => {
+    expect(loadNativeProjectionGroups(undefined, "native")).toEqual([]);
+    expect(loadNativeProjectionGroups(" ", "off")).toEqual([]);
+    expect(loadNativeProjectionGroups(" allocation ", "native")).toEqual(["allocation"]);
+    expect(() => loadNativeProjectionGroups("allocation", "off")).toThrow(
+      "requires WORKER_DISCOVERY_CATEGORY_HOST=native",
+    );
+    for (const value of ["native", "allocation,allocation", "allocation,picker", "Allocation"])
+      expect(() => loadNativeProjectionGroups(value, "native"), value).toThrow("registered native groups, each once");
+    const flat = mainSource.replace(/\s+/gu, "");
+    expect(flat).toContain("...(config.nativeProjectionGroups.length>0?{shared:config.nativeProjectionGroups}:{}),");
+    // Each group's recovery, retry and pass events name its own host.
+    expect(flat).toContain(
+      "constshared=sharedGroupDispatches.find((candidate)=>candidate.dispatch===dispatch);if(shared)returnshared.host;",
+    );
+    expect(flat).toContain("returndispatch?[{name,dispatch,host:`discovery-${name}-host`}]:[];");
+    // Its pump drains before the host stops.
+    expect(flat.indexOf("()=>pump.stop()")).toBeGreaterThan(0);
+    expect(flat.indexOf("()=>pump.stop()")).toBeLessThan(flat.indexOf("()=>discoveryCategoryHost.stop()"));
+  });
+
   it("holds the startup admission from before the Settlement bootstrap pool until the host is ready", () => {
     const flat = mainSource.replace(/\s+/gu, " ");
     const admitted = flat.indexOf("await admitDiscoveryCategoryStartup(");
@@ -2230,13 +2711,16 @@ describe("platform-worker category host wiring", () => {
       'port: admittedHostPort( timedHostPort( createProjectionSocket(() => picker.socket, "picker"), observe, ), input.admission, ),',
     );
     expect(host).toContain(
-      "const launch = { ...input.launch, ...(input.search ? { search: input.search } : {}), ...(picker ? { picker: true } : {}), ...(input.local ? { local: input.local } : {}), };",
+      "port: admittedHostPort( timedHostPort( createProjectionSocket(() => served.socket, name), observe, ), input.admission, ),",
+    );
+    expect(host).toContain(
+      "const launch = { ...input.launch, ...(input.search ? { search: input.search } : {}), ...(picker ? { picker: true } : {}), ...(shared.length > 0 ? { shared } : {}), ...(input.local ? { local: input.local } : {}), };",
     );
     expect(host).toContain(
       "startDiscoveryCategoryHost({ ...launch, urls: input.urls, logger: input.logger, admission });",
     );
-    // Every dispatcher takes the startup admission, so category, search and picker passes share it.
-    expect(host.split("control: input.control, admission, logger: input.logger, }")).toHaveLength(4);
+    // Every dispatcher takes the startup admission, so category, search, picker and shared group passes share it.
+    expect(host.split("control: input.control, admission, logger: input.logger, }")).toHaveLength(5);
   });
 
   it("never accepts an unversioned host in deployed wiring", () => {

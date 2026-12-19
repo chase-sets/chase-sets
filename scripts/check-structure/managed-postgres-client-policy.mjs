@@ -269,7 +269,7 @@ const projectionRunner = {
     "src/postgres/realtime.rs": "e20f2fcd30aa43efcaa58638929930e81207b3f818ea3fb514c21a17625bd96e",
     "src/postgres/source.rs": "7f8cbf1cfa4fd69178b50a81c09fc1aa7102bcbd6b62456c768152d19ad7e104",
     "src/postgres/target.rs": "f0cb51cd9a90d2f93d2cd31635a6fe77f9a05a901b63bf2d342c5102972a3eea",
-    "src/postgres/lease.rs": "ebfd52d90f2c2e5f13483f1354543d32e7cefa7cf8f1ef93439ff9c6757cdc34",
+    "src/postgres/lease.rs": "9338c83089c035572886ad10399f561e0995d94c8ff3d310feea64e15aabe08a",
     // Runs a group's member subscriptions under its one lease.
     "src/postgres/group.rs": "f99c836f7efa5cf1f573cb76f6c4f036679ced04992b1a39850e77f52ff45f19",
     "src/postgres/handler.rs": "8723a6aa3e2c29a8c13ff3f0400688c59b2f238813dc9b36d638811012a87e23",
@@ -301,11 +301,13 @@ const categoryWriter = {
 };
 const categoryHost = {
   dir: "deployables/platform-worker/native",
-  manifest: "64d6baf078456f66e724f9df354bd59dedbe134844714dfad7565a05378b04d6",
+  manifest: "9a7191612b95145af1d8014972b361a5f40bb9d8104e4a90fe0c0d339a643022",
   consumers: {
-    "src/bin/discovery-projections.rs": "180d00db448b09403d3f219ce837592727b73bd937b3ca938e1f95942285b70c",
-    "src/projections/config.rs": "99fff0f069fce59cf80e5aa22c6124001d0dd861a5517056682615bc0de84520",
-    "src/projections/tests.rs": "bc086c59380f49596c39c0df680bb32278fbed235bd771325773ef2aac616d48",
+    "src/bin/discovery-projections.rs": "b91a8db940ea06dfba0731e04662778077663c23a080b9d7863d420392c0be71",
+    "src/projections/config.rs": "d3c8dcbceba2adc119944162999c914dba15000788d7278e8fe74dcdc6f15cf3",
+    // The registry of groups served through the shared runner's endpoints.
+    "src/projections/shared.rs": "cefc32c0c7fbe2061f7aeeaeb7052cd952099fdf2ea56b97fd547362b489df23",
+    "src/projections/tests.rs": "535fe782640b45eb83fbe1ab22875a4cc879f1090bcd891363e68a09734b6995",
   },
 };
 const searchWriter = {
@@ -356,11 +358,11 @@ const allocationWriter = {
   manifest: "3bcd7536afdeaffd5a41d1fb485b78e1f527815a1015e622e25935b28579a94a",
   statements: {
     "../channel-allocation-projection/Cargo.toml": "130b7e26a9ac5032941f732c234f79667bad29f5d1340755ab20e3b08e170f2a",
-    "../channel-allocation-projection/src/lib.rs": "c303310295b8ba15487a3f875c9cc9d01b931587b2db8fd038c2aab9faa7ae04",
+    "../channel-allocation-projection/src/lib.rs": "bca306ba8c4f3373f93db6f64dbfcb6136170e9a65e91538541b0a74ef3d7c72",
   },
   consumers: {
     // The read-only decode census plans facts and opens no session.
-    "examples/channel_allocation_decode_census.rs": "2ddc54847c6a701ed29c9252e16cc7303be49d6ebec54779e9d975f11e3e8603",
+    "examples/channel_allocation_decode_census.rs": "0a4015a425903609ebd4658c6915598fd832d8dd2a7dafe6b9b2a62bd8ab99a4",
     "examples/channel_allocation_runner_parity.rs": "2f7d76f29551000c2db1bd324a2c7ddea5fc6b589b5626d13f8b4df61c7dcb1d",
     "src/lib.rs": "c6ff10b05779c33e558d06620f535f6afa342dff4399056c47c40533178705a1",
     "src/postgres.rs": "82f508ddd05ec9de98198e3a7623fc31ac2b7e3b15ab0c14e620dfbec89907e3",
@@ -688,8 +690,11 @@ function markRustBindings(files) {
       projectionRunner.dir,
     ]);
     if (searchBound) writers.push(searchWriter);
-    if (boundWriter(allocationWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir]))
-      writers.push(allocationWriter);
+    const allocationBound = boundWriter(allocationWriter, [
+      /^chase-sets-projection-runner = \{ path = "([^"]+)"/mu,
+      projectionRunner.dir,
+    ]);
+    if (allocationBound) writers.push(allocationWriter);
     if (
       boundWriter(
         checkoutCatalogWriter,
@@ -754,16 +759,29 @@ function markRustBindings(files) {
         new RegExp(String.raw`^name = "${writer.crate}"$`, "mu").test(files.get(writer.dir + "/Cargo.toml").text)
       )
         writers.push(writer);
+    // The registered writers the host serves through its shared group registry:
+    // each must be bound itself and resolve exactly to its registered directory.
+    const hostManifestText = files.get(categoryHost.dir + "/Cargo.toml")?.text ?? "";
+    const hostRegistered = registeredWriters
+      .filter(({ crate }) => new RegExp(String.raw`^${crate} = `, "mu").test(hostManifestText))
+      .map((writer) => ({
+        bound: writers.includes(writer),
+        dependency: [new RegExp(String.raw`^${writer.crate} = \{ path = "([^"]+)"`, "mu"), writer.dir],
+      }));
     // The host runs every writer, so it binds only when each resolves exactly to its bound writer.
     if (
       searchBound &&
       pickerBound &&
+      allocationBound &&
+      hostRegistered.every(({ bound }) => bound) &&
       boundWriter(
         categoryHost,
         [/^chase-sets-discovery-category-runner = \{ path = "([^"]+)"/mu, categoryWriter.dir],
         [/^chase-sets-discovery-search-runner = \{ path = "([^"]+)"/mu, searchWriter.dir],
         [/^chase-sets-discovery-saved-list-picker-runner = \{ path = "([^"]+)"/mu, pickerWriter.dir],
+        [/^chase-sets-inventory-channel-allocation-runner = \{ path = "([^"]+)"/mu, allocationWriter.dir],
         [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir],
+        ...hostRegistered.map(({ dependency }) => dependency),
       )
     )
       writers.push(categoryHost);

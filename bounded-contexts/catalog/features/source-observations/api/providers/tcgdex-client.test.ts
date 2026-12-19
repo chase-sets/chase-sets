@@ -473,6 +473,129 @@ describe("TCGdex client", () => {
     expect(observations.map((observation) => observation.normalized.externalCatalogItemReferences)).toEqual([[]]);
   });
 
+  it("reads each print's marketplace product ids from its TCGdex variant thirdParty record", async () => {
+    // Shape of TCGdex ja sv8-132: the variant names its TCGplayer product
+    // while TCGdex has no TCGplayer prices for it.
+    const card = (languageCode: string) => ({
+      id: "sv8-132",
+      localId: "132",
+      name: languageCode === "ja" ? "Japanese name" : "Traditional Chinese name",
+      category: "Pokemon",
+      set: { id: "sv8", name: "Super Electric Breaker" },
+      variants: { holo: true },
+      variants_detailed: [
+        {
+          type: "holo",
+          thirdParty: { cardmarket: 793597, tcgplayer: 587699 },
+          pricing: { cardmarket: { idProduct: 793597 }, tcgplayer: null },
+        },
+      ],
+    });
+    const responses = new Map<string, unknown>();
+    for (const languageCode of ["ja", "zh-tw"]) {
+      responses.set(`https://api.tcgdex.net/v2/${languageCode}/sets/sv8`, {
+        id: "sv8",
+        name: "Super Electric Breaker",
+        cards: [{ id: "sv8-132", localId: "132", name: card(languageCode).name }],
+      });
+      responses.set(`https://api.tcgdex.net/v2/${languageCode}/cards/sv8-132`, card(languageCode));
+    }
+    const fetcher: typeof globalThis.fetch = async (input) => {
+      const response = responses.get(String(input));
+      return response ? new Response(JSON.stringify(response), { status: 200 }) : new Response(null, { status: 404 });
+    };
+    const referencesFor = async (languageCode: string) =>
+      normalizeTcgdexObservationPayloads(
+        await fetchTcgdexSetObservationPayloads({
+          profile: tcgdexPokemonTcgProviderProfile,
+          languageCode,
+          setId: "sv8",
+          fetch: fetcher,
+        }),
+      ).map((observation) => observation.normalized.externalCatalogItemReferences);
+
+    expect(await referencesFor("ja")).toEqual([
+      [
+        { providerKey: "tcgplayer", externalKey: "product:587699" },
+        { providerKey: "cardmarket", externalKey: "product:793597" },
+      ],
+    ]);
+    expect(await referencesFor("zh-tw")).toEqual([[]]);
+  });
+
+  it("keeps each variant's own thirdParty product ids and skips ids repeated across variants", async () => {
+    const responses = new Map<string, unknown>([
+      [
+        "https://api.tcgdex.net/v2/en/sets/sv1",
+        {
+          id: "sv1",
+          name: "Scarlet & Violet",
+          cards: [
+            { id: "sv1-001", localId: "001", name: "Sprigatito" },
+            { id: "sv1-002", localId: "002", name: "Floragato" },
+          ],
+        },
+      ],
+      [
+        "https://api.tcgdex.net/v2/en/cards/sv1-001",
+        {
+          id: "sv1-001",
+          localId: "001",
+          name: "Sprigatito",
+          category: "Pokemon",
+          set: { id: "sv1", name: "Scarlet & Violet" },
+          variants: { normal: true, reverse: true },
+          variants_detailed: [
+            { type: "normal", thirdParty: { tcgplayer: 490001, cardmarket: 880001 } },
+            { type: "reverse", thirdParty: { tcgplayer: 490002, cardmarket: 880002 } },
+          ],
+        },
+      ],
+      [
+        "https://api.tcgdex.net/v2/en/cards/sv1-002",
+        {
+          id: "sv1-002",
+          localId: "002",
+          name: "Floragato",
+          category: "Pokemon",
+          set: { id: "sv1", name: "Scarlet & Violet" },
+          variants: { normal: true, reverse: true },
+          // TCGdex gives both prints one TCGplayer and one Cardmarket product.
+          variants_detailed: [
+            { type: "normal", thirdParty: { tcgplayer: 490003, cardmarket: 880003 } },
+            { type: "reverse", thirdParty: { tcgplayer: 490003, cardmarket: 880003 } },
+          ],
+        },
+      ],
+    ]);
+    const fetcher: typeof globalThis.fetch = async (input) => {
+      const response = responses.get(String(input));
+      return response ? new Response(JSON.stringify(response), { status: 200 }) : new Response(null, { status: 404 });
+    };
+
+    const observations = normalizeTcgdexObservationPayloads(
+      await fetchTcgdexSetObservationPayloads({
+        profile: tcgdexPokemonTcgProviderProfile,
+        languageCode: "en",
+        setId: "sv1",
+        fetch: fetcher,
+      }),
+    );
+
+    expect(observations.map((observation) => observation.normalized.externalCatalogItemReferences)).toEqual([
+      [
+        { providerKey: "tcgplayer", externalKey: "product:490001" },
+        { providerKey: "cardmarket", externalKey: "product:880001" },
+      ],
+      [
+        { providerKey: "tcgplayer", externalKey: "product:490002" },
+        { providerKey: "cardmarket", externalKey: "product:880002" },
+      ],
+      [],
+      [],
+    ]);
+  });
+
   it("skips marketplace product ids that TCGdex repeats across variants", async () => {
     const responses = new Map<string, unknown>([
       [

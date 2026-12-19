@@ -32,6 +32,12 @@ import {
 import { isAbsolute } from "node:path";
 import { workerContextRegistry } from "./context-registry";
 import {
+  contextEnvironmentToken,
+  loadNativeProjectionGroups,
+  NATIVE_HOST_CONTEXTS,
+  type NativeSharedGroupName,
+} from "./native-shared-groups";
+import {
   parseChannelCredentialKeyring,
   type ChannelCredentialKeyring,
   parseEbayOAuthConfiguration,
@@ -123,11 +129,18 @@ export type PlatformWorkerConfig = Readonly<{
    */
   discoveryPickerHost: "off" | "native";
   /**
-   * Direct (session) URLs for the app roles the native host binds. The query
-   * URLs go through transaction pools, which the host cannot verify or use.
-   * Collections is bound only when the picker projection is native.
+   * The registered shared groups (see native-shared-groups.ts) handed to the
+   * same Rust host, which must be native, each binding the contexts it reads and
+   * writes. Empty by default: their TypeScript runners keep them.
    */
-  discoveryCategoryHostUrls: Readonly<{ catalog?: string; discovery?: string; control?: string; collections?: string }>;
+  nativeProjectionGroups: readonly NativeSharedGroupName[];
+  /**
+   * Direct (session) URLs for the app roles the native host binds, by context.
+   * The query URLs go through transaction pools, which the host cannot verify
+   * or use. Collections is bound only when the picker projection is native, and
+   * each other context only when a selected shared group reads or writes it.
+   */
+  discoveryCategoryHostUrls: Readonly<Record<string, string | undefined>>;
   /** A locally built host and the development stack's Postgres CA; never set for a deployed worker. */
   discoveryLocalHost?: DiscoveryLocalHost;
   paymentReconciliationIntervalMs: number | null;
@@ -519,6 +532,10 @@ export function loadConfig(): PlatformWorkerConfig {
       discoveryHostRequired,
     ),
     discoveryPickerHost: loadDiscoveryPickerHostMode(process.env.WORKER_DISCOVERY_PICKER_HOST, discoveryCategoryHost),
+    nativeProjectionGroups: loadNativeProjectionGroups(
+      process.env.WORKER_NATIVE_PROJECTION_GROUPS,
+      discoveryCategoryHost,
+    ),
     discoveryCategoryHostUrls: loadDiscoveryCategoryHostUrls(process.env),
     ...optionalDiscoveryLocalHost(loadDiscoveryLocalHost(process.env, deploymentEnvironment)),
     paymentReconciliationIntervalMs: getOptionalPositiveNumberEnv("PAYMENT_RECONCILIATION_INTERVAL_MS", 300_000),
@@ -767,12 +784,19 @@ function getUserIdListEnv(name: string): readonly string[] {
 }
 import { loadCatalogProviderSendWindowEnabled } from "@chase-sets/platform-runtime/config-schema";
 
-export function loadDiscoveryCategoryHostUrls(env: Readonly<Record<string, string | undefined>>) {
+export function loadDiscoveryCategoryHostUrls(
+  env: Readonly<Record<string, string | undefined>>,
+): Readonly<Record<string, string | undefined>> {
   return {
     catalog: env.BOOTSTRAP_DATABASE_URL_CATALOG?.trim() || undefined,
     discovery: env.BOOTSTRAP_DATABASE_URL_DISCOVERY?.trim() || undefined,
     control: env.BOOTSTRAP_PLATFORM_CONTROL_DATABASE_URL?.trim() || undefined,
-    collections: env.BOOTSTRAP_DATABASE_URL_COLLECTIONS?.trim() || undefined,
+    ...Object.fromEntries(
+      NATIVE_HOST_CONTEXTS.map((context) => [
+        context,
+        env[`BOOTSTRAP_DATABASE_URL_${contextEnvironmentToken(context)}`]?.trim() || undefined,
+      ]),
+    ),
   };
 }
 

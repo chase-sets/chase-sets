@@ -311,7 +311,10 @@ export const tcgdexPokemonTcgProviderProfile = {
         providerKey: "tcgplayer",
         target: "catalog-item-reference",
         externalKeyPrefix: "product:",
-        containerKeys: ["ids", "marketplaceIds", "marketplaces", "markets", "pricing", "prices"],
+        // TCGdex names each print's marketplace products in its variant
+        // detail's thirdParty record, including prints it has no TCGplayer
+        // prices for yet.
+        containerKeys: ["ids", "marketplaceIds", "marketplaces", "markets", "pricing", "prices", "thirdParty"],
         valueKeys: [
           "tcgplayer",
           "tcgPlayer",
@@ -345,7 +348,7 @@ export const tcgdexPokemonTcgProviderProfile = {
         providerKey: "cardmarket",
         target: "catalog-item-reference",
         externalKeyPrefix: "product:",
-        containerKeys: ["ids", "marketplaceIds", "marketplaces", "markets", "pricing", "prices"],
+        containerKeys: ["ids", "marketplaceIds", "marketplaces", "markets", "pricing", "prices", "thirdParty"],
         valueKeys: [
           "cardmarket",
           "cardMarket",

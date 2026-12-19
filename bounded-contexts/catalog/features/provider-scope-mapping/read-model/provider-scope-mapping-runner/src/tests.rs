@@ -135,7 +135,7 @@ fn the_statements_are_the_incumbent_text() {
         "const reviewedAt = data.reviewStatus === \"auto-accepted\" ? recordedAt : null;",
         "const mappingId = extractIdFromStreamId(streamId, CATALOG_PROVIDER_SCOPE_MAPPING_STREAM_PREFIX);",
         "[mappingId, data.reviewStatus, data.actor, data.reason, data.policyVersion, recordedAt],",
-        "      data.mappingId,\n      data.scopeRecordId,\n      data.providerKey,\n      data.unitKey,\n      data.coordinates.productLineId,\n      data.coordinates.seriesId,\n      data.coordinates.setId,\n      data.coordinates.setName,\n      JSON.stringify(data.coordinates.language),\n      data.confidence,\n      data.reviewStatus,\n      JSON.stringify(data.provenance),\n      JSON.stringify(data.evidence),\n      data.actor,\n      data.policyVersion,\n      recordedAt,\n      reviewedAt,\n",
+        "      data.mappingId,\n      data.scopeRecordId,\n      data.providerKey,\n      data.unitKey,\n      data.coordinates.productLineId,\n      data.coordinates.seriesId,\n      data.coordinates.setId,\n      data.coordinates.setName,\n      JSON.stringify(data.coordinates.language),\n      data.confidence,\n      data.reviewStatus,\n      JSON.stringify(data.provenance),\n      JSON.stringify(data.evidence),\n      data.disposition ?? null,\n      data.dispositionReason ?? null,\n      data.actor,\n      data.policyVersion,\n      recordedAt,\n      reviewedAt,\n",
     ] {
         assert_eq!(incumbent.matches(call).count(), 1, "{call}");
     }
@@ -187,6 +187,8 @@ fn a_proposal_upserts_the_mapping() {
                 s("proposed"),
                 s(r#"{"source":"fixture"}"#),
                 s(r#"{"score":1e+21}"#),
+                None,
+                None,
                 s("usr_1"),
                 s("v1"),
                 s(AT),
@@ -209,15 +211,40 @@ fn auto_acceptance_and_absent_json_members() {
         .unwrap()
         .remove("language");
     let values = planned(PROPOSED, data).values;
-    assert_eq!(values[16], s(AT));
+    assert_eq!(values[18], s(AT));
     assert_eq!(values[8], None);
     assert_eq!(values[11], s("null"));
     assert_eq!(values[12], None);
     for other in [json!("Auto-accepted"), json!(true), Value::Null] {
         let mut data = proposal();
         data["reviewStatus"] = other.clone();
-        assert_eq!(planned(PROPOSED, data).values[16], None, "{other}");
+        assert_eq!(planned(PROPOSED, data).values[18], None, "{other}");
     }
+}
+
+/// `data.disposition ?? null` and `data.dispositionReason ?? null` bind
+/// as node-postgres prepares them; arrays and objects stall like any member.
+#[test]
+fn a_no_equivalent_proposal_binds_its_disposition_and_reason() {
+    let mut data = proposal();
+    data["disposition"] = json!("no-equivalent");
+    data["dispositionReason"] = json!("No such set");
+    let values = planned(PROPOSED, data).values;
+    assert_eq!(
+        values[13..15].to_vec(),
+        vec![s("no-equivalent"), s("No such set")]
+    );
+    let mut data = proposal();
+    data["disposition"] = Value::Null;
+    data["dispositionReason"] = json!(7.0);
+    let values = planned(PROPOSED, data).values;
+    assert_eq!(values[13..15].to_vec(), vec![None, s("7")]);
+    let mut data = proposal();
+    data["dispositionReason"] = json!(["x"]);
+    assert_eq!(
+        plan(&fact(PROPOSED, data)),
+        Err(Stop::ArrayBind("dispositionReason"))
+    );
 }
 
 #[test]

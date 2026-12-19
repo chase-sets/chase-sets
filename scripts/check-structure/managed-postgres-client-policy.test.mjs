@@ -622,19 +622,28 @@ describe("managed Postgres Rust client recognition", () => {
   const hostMain = hostDir + "/src/bin/discovery-projections.rs";
   const hostConfig = hostDir + "/src/projections/config.rs";
   const hostTests = hostDir + "/src/projections/tests.rs";
+  const hostShared = hostDir + "/src/projections/shared.rs";
+  // The registered writers the host serves through its shared group registry.
+  const hostRegistered = () => {
+    const manifest = readFileSync(new URL("../../" + hostManifest, import.meta.url), "utf8");
+    return registered.filter(({ crate }) => new RegExp(String.raw`^${crate} = `, "mu").test(manifest));
+  };
   function hostFiles() {
-    const files = { ...searchWriterFiles(), ...pickerWriterFiles() };
-    for (const path of [hostManifest, hostMain, hostConfig, hostTests])
+    const files = { ...searchWriterFiles(), ...pickerWriterFiles(), ...allocationWriterFiles() };
+    for (const writer of hostRegistered()) Object.assign(files, registeredFiles(writer));
+    for (const path of [hostManifest, hostMain, hostConfig, hostTests, hostShared])
       files[path] = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
     return files;
   }
 
-  it("binds the exact worker host through every Discovery writer, not another executable", () => {
+  it("binds the exact worker host through every writer it runs, not another executable", () => {
+    // It serves registered writers too, each bound on its own.
+    expect(hostRegistered().length).toBeGreaterThan(0);
     const files = hostFiles();
     const ok = scanNativeFixture(files);
     expect(managedPostgresClientPolicyFailures(ok)).toEqual([]);
     expect(member(ok, hostManifest)?.class).toBe("rust-bound-writer-manifest");
-    for (const path of [hostMain, hostConfig, hostTests])
+    for (const path of [hostMain, hostConfig, hostTests, hostShared])
       expect(member(ok, path)?.class).toBe("rust-validated-seam-writer");
     const other = hostDir + "/src/bin/other.rs";
     const extra = scanNativeFixture({ ...files, [other]: files[hostMain] });
@@ -652,10 +661,17 @@ describe("managed Postgres Rust client recognition", () => {
     "wrong search Cargo path",
     "wrong picker Cargo path",
     "missing picker writer",
+    "allocation writer SQL",
+    "wrong allocation Cargo path",
+    "missing allocation writer",
     "wrong runner Cargo path",
+    "registered writer SQL",
+    "wrong registered Cargo path",
+    "missing registered writer",
     "main",
     "config",
     "tests",
+    "shared",
   ])("denies the worker host with %s drift", (change) => {
     const files = hostFiles();
     if (change === "relocated connector" || change === "second connector") {
@@ -678,18 +694,33 @@ describe("managed Postgres Rust client recognition", () => {
       files[hostManifest] = files[hostManifest].replace('/saved-list-picker-runner"', '/other-runner"');
     } else if (change === "missing picker writer") {
       delete files[posix.join(pickerWriterDir, "src/postgres.rs")];
+    } else if (change === "allocation writer SQL") {
+      const sql = posix.join(allocationWriterDir, "../channel-allocation-projection/src/lib.rs");
+      files[sql] = files[sql].replace("$4::jsonb", "$4::json");
+    } else if (change === "wrong allocation Cargo path") {
+      files[hostManifest] = files[hostManifest].replace('/channel-allocation-runner"', '/other-runner"');
+    } else if (change === "missing allocation writer") {
+      delete files[posix.join(allocationWriterDir, "src/postgres.rs")];
     } else if (change === "wrong Cargo path") {
       files[hostManifest] = files[hostManifest].replace('/category-projection-runner"', '/other-runner"');
     } else if (change === "wrong search Cargo path") {
       files[hostManifest] = files[hostManifest].replace('/search-projection-runner"', '/other-runner"');
     } else if (change === "wrong runner Cargo path") {
       files[hostManifest] = files[hostManifest].replace('/native-projection-runner"', '/other-runner"');
+    } else if (change === "registered writer SQL") {
+      const writer = hostRegistered()[0];
+      files[posix.join(writer.dir, "src/postgres.rs")] += "\n// drift";
+    } else if (change === "wrong registered Cargo path") {
+      const writer = hostRegistered()[0];
+      files[hostManifest] = files[hostManifest].replace(`/${posix.basename(writer.dir)}"`, '/other-runner"');
+    } else if (change === "missing registered writer") {
+      delete files[posix.join(hostRegistered()[0].dir, "src/postgres.rs")];
     } else {
-      files[{ main: hostMain, config: hostConfig, tests: hostTests }[change]] += "\n// drift";
+      files[{ main: hostMain, config: hostConfig, tests: hostTests, shared: hostShared }[change]] += "\n// drift";
     }
     const bad = scanNativeFixture(files);
     expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
-    for (const path of [hostManifest, hostMain, hostConfig, hostTests]) expectUnrecognizedRust(bad, path);
+    for (const path of [hostManifest, hostMain, hostConfig, hostTests, hostShared]) expectUnrecognizedRust(bad, path);
   });
 
   const searchWriterDir = "bounded-contexts/discovery/features/search/read-model/search-projection-runner";

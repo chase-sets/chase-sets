@@ -72,8 +72,8 @@ fn require_three_distinct_complete_identities() {
             return Some("/private/test.sock".into());
         }
         let (group, key) = s.strip_prefix("DISCOVERY_CATEGORY_")?.split_once('_')?;
-        // No picker: Collections stays unset.
-        if group == "COLLECTIONS" {
+        // No picker or allocation: Collections and Inventory stay unset.
+        if group == "COLLECTIONS" || group == "INVENTORY" {
             return None;
         }
         let name = group.to_ascii_lowercase();
@@ -247,8 +247,8 @@ fn fingerprint_attests_build_replay_contract_and_bindings() {
             return Some(CATEGORY_SOCKET.into());
         }
         let (group, key) = s.strip_prefix("DISCOVERY_CATEGORY_")?.split_once('_')?;
-        // No picker: Collections stays unset.
-        if group == "COLLECTIONS" {
+        // No picker or allocation: Collections and Inventory stay unset.
+        if group == "COLLECTIONS" || group == "INVENTORY" {
             return None;
         }
         let name = group.to_ascii_lowercase();
@@ -340,6 +340,37 @@ fn fingerprint_attests_build_replay_contract_and_bindings() {
          discovery=discovery_db.discovery.discovery_role@localhost:5433 \
          control=control_db.control.control_role@localhost:5433\n"
     );
+    // The allocation attests Inventory, its source and target, and control.
+    let group = allocation_group();
+    let allocation_binding = allocation_config(&[], false)
+        .unwrap()
+        .shared_binding(group)
+        .unwrap();
+    let allocation = fingerprint(
+        "0123abc",
+        group.replay,
+        &streams_setting(group.streams).unwrap(),
+        &allocation_binding,
+    )
+    .unwrap();
+    // It reads only Inventory's own streams, and attests that prefix.
+    assert_eq!(
+        allocation,
+        "fingerprint v1 build=0123abc source=inventory target=inventory \
+         subscription=inventory.inventory-channel-stock-allocation-projection@1 \
+         projection=inventory-channel-stock-allocation-projection@1 \
+         checkpoint=inventory-channel-stock-allocation-projection:inventory:v1 \
+         lease=projection-group:inventory.inventory-channel-stock-allocation-projection \
+         events=inventory.channel-stock-allocation.set streams=inventory. \
+         inventory=inventory_db.inventory.inventory_role@localhost:5433 \
+         control=control_db.control.control_role@localhost:5433\n"
+    );
+    assert_eq!(streams_setting(&[]).unwrap(), "");
+    assert_eq!(streams_setting(&["a.", "b."]).unwrap(), "streams=a.,b. ");
+    for bad in [&[""][..], &["a b"], &["a,b"], &["a\n"]] {
+        assert!(streams_setting(bad).is_none(), "{bad:?}");
+    }
+    assert!(allocation.len() <= FINGERPRINT_LIMIT);
 }
 
 #[cfg(unix)]
@@ -369,6 +400,10 @@ fn picker_config(edits: &[(&str, Option<&str>)], marker: bool) -> Option<config:
             return marker.then(|| "a".repeat(64));
         }
         let (group, key) = s.strip_prefix("DISCOVERY_CATEGORY_")?.split_once('_')?;
+        // No allocation: Inventory stays unset.
+        if group == "INVENTORY" {
+            return None;
+        }
         let name = group.to_ascii_lowercase();
         let database = if marker {
             "category_runner_parity".into()
@@ -492,6 +527,219 @@ fn the_picker_socket_and_its_collections_binding_come_together() {
     // The parity marker binds the category fixture's database only.
     assert!(picker_config(&neither, true).is_some());
     assert!(picker_config(&[], true).is_none());
+}
+
+/// The registered Inventory channel allocation group.
+fn allocation_group() -> &'static shared::Group {
+    shared::GROUPS
+        .iter()
+        .find(|group| group.name == "allocation")
+        .unwrap()
+}
+
+#[test]
+fn registered_groups_are_well_formed_and_name_their_own_runner() {
+    let names: Vec<_> = shared::GROUPS.iter().map(|group| group.name).collect();
+    for (i, group) in shared::GROUPS.iter().enumerate() {
+        assert!(shared::valid_name(group.name), "{}", group.name);
+        assert!(!["category", "search", "picker"].contains(&group.name));
+        assert!(!names[..i].contains(&group.name), "{}", group.name);
+        assert!(group.replay.valid(), "{}", group.name);
+        assert!(![group.replay.source, group.replay.target].contains(&"control"));
+        assert!(streams_setting(group.streams).is_some(), "{}", group.name);
+        assert_eq!(
+            group.verbs.map(String::from),
+            ["run", "recover", "rebuild", "retry"].map(|verb| format!("{}.{verb}", group.name))
+        );
+    }
+    let allocation = allocation_group();
+    assert_eq!(
+        allocation.replay.subscription,
+        chase_sets_inventory_channel_allocation_runner::REPLAY.subscription
+    );
+    assert_eq!(
+        allocation.streams,
+        chase_sets_inventory_channel_allocation_runner::STREAM_PREFIXES
+    );
+    assert_eq!(
+        shared::socket_variable("allocation"),
+        "NATIVE_HOST_ALLOCATION_SOCKET"
+    );
+    assert_eq!(
+        shared::socket_variable("payment-summary"),
+        "NATIVE_HOST_PAYMENT_SUMMARY_SOCKET"
+    );
+    for bad in ["", "-a", "a-", "a--b", "A", "a_b", "a.b", &"a".repeat(17)] {
+        assert!(!shared::valid_name(bad), "{bad}");
+    }
+}
+
+#[cfg(unix)]
+const ALLOCATION_SOCKET: &str = "/private/allocation.sock";
+#[cfg(windows)]
+const ALLOCATION_SOCKET: &str = r"\\.\pipe\chase-sets-test-allocation";
+
+/// A host with the allocation on and the picker off: four targets with
+/// distinct roles and schemas, with `edits` set or removed. The marker renames
+/// every database to the category fixture's.
+fn allocation_config(edits: &[(&str, Option<&str>)], marker: bool) -> Option<config::Config> {
+    config::Config::load(|s| {
+        if let Some((_, value)) = edits.iter().find(|(key, _)| *key == s) {
+            return value.map(String::from);
+        }
+        if s == "DISCOVERY_CATEGORY_SOCKET" {
+            return Some(CATEGORY_SOCKET.into());
+        }
+        if s == "NATIVE_HOST_ALLOCATION_SOCKET" {
+            return Some(ALLOCATION_SOCKET.into());
+        }
+        if s == "DISCOVERY_CATEGORY_MARKER" {
+            return marker.then(|| "a".repeat(64));
+        }
+        let (group, key) = s.strip_prefix("DISCOVERY_CATEGORY_")?.split_once('_')?;
+        // No picker: Collections stays unset.
+        if group == "COLLECTIONS" {
+            return None;
+        }
+        let name = group.to_ascii_lowercase();
+        let database = if marker {
+            "category_runner_parity".into()
+        } else {
+            format!("{name}_db")
+        };
+        Some(match key {
+            "URL" => format!("postgresql://{name}_role:fixture@localhost:5433/{database}"),
+            "ROLE" => format!("{name}_role"),
+            "DATABASE" => database,
+            "SCHEMA" => name,
+            _ => return None,
+        })
+    })
+}
+
+#[test]
+fn the_allocation_socket_and_its_inventory_binding_come_together() {
+    let on = allocation_config(&[], false).unwrap();
+    let group = allocation_group();
+    assert_eq!(on.shared_socket("allocation"), Some(ALLOCATION_SOCKET));
+    assert!(on.picker.is_none() && on.search.is_none());
+    // Inventory is read and written under the Inventory role and the lease held
+    // on control under its own.
+    let endpoints = on.shared_endpoints(group).unwrap();
+    assert_eq!(
+        [&endpoints.source, &endpoints.target, &endpoints.control].map(|e| (
+            e.role,
+            e.database,
+            e.schema,
+            e.database_comment
+        )),
+        [
+            ("inventory_role", "inventory_db", "inventory", None),
+            ("inventory_role", "inventory_db", "inventory", None),
+            ("control_role", "control_db", "control", None),
+        ]
+    );
+    assert_eq!(
+        on.shared_binding(group).unwrap(),
+        "inventory=inventory_db.inventory.inventory_role@localhost:5433 \
+         control=control_db.control.control_role@localhost:5433"
+    );
+    // The category binding is unchanged by the allocation.
+    assert!(
+        on.binding()
+            .starts_with("catalog=catalog_db.catalog.catalog_role@")
+    );
+    const KEYS: [&str; 4] = [
+        "DISCOVERY_CATEGORY_INVENTORY_URL",
+        "DISCOVERY_CATEGORY_INVENTORY_ROLE",
+        "DISCOVERY_CATEGORY_INVENTORY_DATABASE",
+        "DISCOVERY_CATEGORY_INVENTORY_SCHEMA",
+    ];
+    // Neither is the category host alone.
+    let off = KEYS.map(|key| (key, None));
+    let mut neither = off.to_vec();
+    neither.push(("NATIVE_HOST_ALLOCATION_SOCKET", None));
+    let alone = allocation_config(&neither, false).unwrap();
+    assert!(alone.shared.is_empty());
+    assert!(alone.shared_binding(group).is_none());
+    assert!(alone.shared_endpoints(group).is_none());
+    // One without the other, or a partial binding, is refused.
+    assert!(allocation_config(&off, false).is_none());
+    for key in KEYS {
+        assert!(allocation_config(&[(key, None)], false).is_none(), "{key}");
+        let mut partial: Vec<_> = KEYS
+            .iter()
+            .filter(|other| **other != key)
+            .map(|other| (*other, None))
+            .collect();
+        partial.push(("NATIVE_HOST_ALLOCATION_SOCKET", None));
+        assert!(allocation_config(&partial, false).is_none(), "{key}");
+    }
+    // Beside search and the picker, each on its own socket and binding.
+    let others = [
+        ("DISCOVERY_SEARCH_SOCKET", Some(SEARCH_SOCKET)),
+        ("DISCOVERY_SEARCH_ALIASES", Some("on")),
+        ("DISCOVERY_PICKER_SOCKET", Some(PICKER_SOCKET)),
+        (
+            "DISCOVERY_CATEGORY_COLLECTIONS_URL",
+            Some("postgresql://collections_role:fixture@localhost:5433/collections_db"),
+        ),
+        (
+            "DISCOVERY_CATEGORY_COLLECTIONS_ROLE",
+            Some("collections_role"),
+        ),
+        (
+            "DISCOVERY_CATEGORY_COLLECTIONS_DATABASE",
+            Some("collections_db"),
+        ),
+        ("DISCOVERY_CATEGORY_COLLECTIONS_SCHEMA", Some("collections")),
+    ];
+    let all = allocation_config(&others, false).unwrap();
+    assert_eq!(all.search.as_ref().unwrap().socket, SEARCH_SOCKET);
+    assert_eq!(all.picker.as_ref().unwrap().socket, PICKER_SOCKET);
+    assert_eq!(all.shared_socket("allocation"), Some(ALLOCATION_SOCKET));
+    for edits in [
+        // Inventory shares a role, or a database and schema, with another target.
+        &[
+            ("DISCOVERY_CATEGORY_INVENTORY_ROLE", Some("control_role")),
+            (
+                "DISCOVERY_CATEGORY_INVENTORY_URL",
+                Some("postgresql://control_role:fixture@localhost:5433/inventory_db"),
+            ),
+        ][..],
+        &[
+            (
+                "DISCOVERY_CATEGORY_INVENTORY_DATABASE",
+                Some("discovery_db"),
+            ),
+            ("DISCOVERY_CATEGORY_INVENTORY_SCHEMA", Some("discovery")),
+            (
+                "DISCOVERY_CATEGORY_INVENTORY_URL",
+                Some("postgresql://inventory_role:fixture@localhost:5433/discovery_db"),
+            ),
+        ],
+        // The URL disagrees with the role it must carry.
+        &[(
+            "DISCOVERY_CATEGORY_INVENTORY_URL",
+            Some("postgresql://catalog_role:fixture@localhost:5433/inventory_db"),
+        )],
+        // The allocation socket is another service's, or not a private endpoint.
+        &[("NATIVE_HOST_ALLOCATION_SOCKET", Some(CATEGORY_SOCKET))],
+        &[
+            ("DISCOVERY_SEARCH_SOCKET", Some(SEARCH_SOCKET)),
+            ("DISCOVERY_SEARCH_ALIASES", Some("on")),
+            ("NATIVE_HOST_ALLOCATION_SOCKET", Some(SEARCH_SOCKET)),
+        ],
+        &[("NATIVE_HOST_ALLOCATION_SOCKET", Some("relative.sock"))],
+    ] {
+        assert!(allocation_config(edits, false).is_none(), "{edits:?}");
+    }
+    let mut on_picker_socket = others.to_vec();
+    on_picker_socket.push(("NATIVE_HOST_ALLOCATION_SOCKET", Some(PICKER_SOCKET)));
+    assert!(allocation_config(&on_picker_socket, false).is_none());
+    // The parity marker binds the category fixture's database only.
+    assert!(allocation_config(&neither, true).is_some());
+    assert!(allocation_config(&[], true).is_none());
 }
 
 #[test]
@@ -1324,8 +1572,8 @@ fn a_pipe_endpoint_is_a_lowercase_local_pipe_name() {
                 _ => {}
             }
             let (group, key) = s.strip_prefix("DISCOVERY_CATEGORY_")?.split_once('_')?;
-            // No picker: Collections stays unset.
-            if group == "COLLECTIONS" {
+            // No picker or allocation: Collections and Inventory stay unset.
+            if group == "COLLECTIONS" || group == "INVENTORY" {
                 return None;
             }
             let name = group.to_ascii_lowercase();

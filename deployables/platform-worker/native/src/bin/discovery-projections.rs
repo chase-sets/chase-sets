@@ -1,10 +1,11 @@
 //! Private Unix sockets (owner-only named pipes on a Windows development
 //! machine), one per hosted projection: the category projection always, and the
-//! search and Saved List picker projections each only when the worker configures
-//! its socket. One exact ASCII line followed by EOF per connection; a named pipe
-//! cannot half-close, so there the line ends at its newline. Each socket takes
-//! its run verb (`category.run`, `search.run`, `picker.run`), its recovery
-//! verb (`*.recover`), one leased step of its group's reset and replay, its
+//! search and Saved List picker projections and each registered shared group
+//! (see projections/shared.rs) only when the worker configures its socket. One
+//! exact ASCII line followed by EOF per connection; a named pipe cannot
+//! half-close, so there the line ends at its newline. Each socket takes its run
+//! verb (`category.run`, `search.run`, `picker.run`, `<group>.run`), its
+//! recovery verb (`*.recover`), one leased step of its group's reset and replay, its
 //! rebuild verb (`*.rebuild`), an operator's rebuild: the same step, resetting
 //! even a current group, and its retry verb (`*.retry`), an operator's retry of
 //! one blocked stream. Readiness is local admission after
@@ -38,6 +39,8 @@ mod config;
 #[cfg(windows)]
 #[path = "../projections/pipe.rs"]
 mod pipe;
+#[path = "../projections/shared.rs"]
+mod shared;
 #[cfg(test)]
 #[path = "../projections/tests.rs"]
 mod tests;
@@ -298,6 +301,19 @@ fn search_setting(aliases: bool) -> &'static str {
     } else {
         "aliases=off "
     }
+}
+
+/// The stream prefixes a runner reads, which the host attests as a setting since
+/// they change which facts a pass applies: `streams=<prefix>,... `, or nothing
+/// for a runner that reads every stream of its source.
+fn streams_setting(prefixes: &[&str]) -> Option<String> {
+    if prefixes.is_empty() {
+        return Some(String::new());
+    }
+    prefixes
+        .iter()
+        .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_graphic() && b != b','))
+        .then(|| format!("streams={} ", prefixes.join(",")))
 }
 
 /// The stream a retry frame names: `<verb> <stream id as lowercase hex> <fingerprint>`.
@@ -758,6 +774,14 @@ struct PickerHost<'a> {
     owner: String,
 }
 
+/// A shared group's service: its group, socket, attested fingerprint and owner.
+struct SharedHost<'a> {
+    group: &'static shared::Group,
+    path: &'a Path,
+    attested: Arc<str>,
+    owner: String,
+}
+
 /// SIGTERM asks the host to drain and exit.
 #[cfg(unix)]
 struct Termination(tokio::signal::unix::Signal);
@@ -848,6 +872,27 @@ async fn host() -> Result<(), ()> {
         }
         (Some(_), None) => return Err(()),
     };
+    let shared_hosts = config
+        .shared
+        .iter()
+        .map(|s| {
+            let path = Path::new(&s.socket);
+            private_endpoint(path)?;
+            Ok(SharedHost {
+                group: s.group,
+                path,
+                attested: fingerprint(
+                    BUILD,
+                    s.group.replay,
+                    &streams_setting(s.group.streams).ok_or(())?,
+                    &config.shared_binding(s.group).ok_or(())?,
+                )
+                .ok_or(())?
+                .into(),
+                owner: owner_id(s.group.name)?,
+            })
+        })
+        .collect::<Result<Vec<_>, ()>>()?;
     tokio::select! {
         biased;
         _ = term.recv() => return Ok(()),
@@ -857,6 +902,7 @@ async fn host() -> Result<(), ()> {
     let mut paths = vec![path];
     paths.extend(search_host.as_ref().map(|host| host.path));
     paths.extend(picker_host.as_ref().map(|host| host.path));
+    paths.extend(shared_hosts.iter().map(|host| host.path));
     let bound = bind_all(&paths)?;
     let (listeners, marks): (Vec<_>, Vec<_>) = bound.into_iter().unzip();
     let remove_all = || {
@@ -866,7 +912,8 @@ async fn host() -> Result<(), ()> {
             .map(|(path, mark)| remove_bound(path, mark))
             .fold(Ok(()), Result::and)
     };
-    let (owner, search_host, picker_host) = (&owner, &search_host, &picker_host);
+    let (owner, search_host, picker_host, shared_hosts) =
+        (&owner, &search_host, &picker_host, &shared_hosts);
     // One listener per configured service, in bind order. Should that ever not
     // hold, the bound sockets are removed rather than left behind.
     let services = (move || -> Option<Vec<Service<'_>>> {
@@ -979,6 +1026,43 @@ async fn host() -> Result<(), ()> {
                             move |stream| async move {
                                 picker::postgres::retry_fenced(endpoints()?, &host.owner, &stream)
                                     .await
+                            },
+                        )
+                    },
+                ),
+            ));
+        }
+        for host in shared_hosts {
+            let group = host.group;
+            let endpoints = move || config.shared_endpoints(group).ok_or(Error::State);
+            services.push(service(
+                listeners.next()?,
+                group.verbs[0],
+                host.attested.clone(),
+                move || async move {
+                    let Ok(endpoints) = endpoints() else {
+                        return Err(Error::State);
+                    };
+                    timeout(PASS_LIMIT, (group.run)(endpoints, &host.owner))
+                        .await
+                        .unwrap_or(Err(Error::Drain))
+                },
+                // The group's own reset: one leased step resets and replays,
+                // serialized with its passes.
+                (
+                    Verbs {
+                        recover: group.verbs[1],
+                        rebuild: group.verbs[2],
+                        retry: group.verbs[3],
+                    },
+                    move |request: Step| {
+                        step(
+                            request,
+                            move |request| async move {
+                                (group.recover)(endpoints()?, &host.owner, request).await
+                            },
+                            move |stream| async move {
+                                (group.retry)(endpoints()?, &host.owner, &stream).await
                             },
                         )
                     },

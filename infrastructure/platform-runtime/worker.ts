@@ -51,6 +51,8 @@ export {
   createCategoryProjectionSocket,
   createProjectionSocket,
   HOST_CASCADE_BUDGET,
+  hostCascadeBudget,
+  hostProjectionName,
   type CategoryHostDatabase,
   type HostDatabases,
   type HostProjection,

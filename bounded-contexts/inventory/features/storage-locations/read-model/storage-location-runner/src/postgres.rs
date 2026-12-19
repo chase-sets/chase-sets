@@ -90,7 +90,8 @@ impl Projection for StorageLocations {
     async fn apply(&self, handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
         // Each refusal is a row the incumbent either stalls on itself (a
         // non-object payload) or applies in a form this port does not build
-        // (an array bind): stall the group rather than quarantine its stream.
+        // (an array bind, or an object bind whose text depends on member order):
+        // stall the group rather than quarantine its stream.
         let Some(planned) = statement(row).map_err(|_| Error::State)? else {
             return Ok(());
         };
