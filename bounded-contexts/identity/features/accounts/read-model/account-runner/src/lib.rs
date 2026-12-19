@@ -159,9 +159,11 @@ pub const FOUNDERS_WINDOW_SQL: &str = r#"UPDATE identity_accounts
              updated_at = $4
          WHERE account_id = $1"#;
 /// The founding-account assignment's founder number.
-pub const FOUNDER_NUMBER_SQL: &str = r#"UPDATE identity_accounts SET founder_number = $2 WHERE account_id = $1"#;
+pub const FOUNDER_NUMBER_SQL: &str =
+    r#"UPDATE identity_accounts SET founder_number = $2 WHERE account_id = $1"#;
 /// The founding-account removal's cleared founder number.
-pub const FOUNDER_NUMBER_CLEAR_SQL: &str = r#"UPDATE identity_accounts SET founder_number = NULL WHERE account_id = $1"#;
+pub const FOUNDER_NUMBER_CLEAR_SQL: &str =
+    r#"UPDATE identity_accounts SET founder_number = NULL WHERE account_id = $1"#;
 
 /// One statement and its binds: `None` is SQL NULL, otherwise the text
 /// node-postgres sends for the incumbent's value.
@@ -272,7 +274,10 @@ pub fn enforcement(
     if data.len() != 1 {
         return Err(REFUSED);
     }
-    let value = data.get("enforcement").and_then(Value::as_object).ok_or(REFUSED)?;
+    let value = data
+        .get("enforcement")
+        .and_then(Value::as_object)
+        .ok_or(REFUSED)?;
     // assertPlainObjectWithKeys: exactly these members.
     let keys = ["version", "enforcementActionId", "reason", "reference"];
     if value.len() != keys.len() || !keys.iter().all(|k| value.contains_key(*k)) {
@@ -402,7 +407,12 @@ pub fn plan_data(
             let id = account()?;
             vec![write(
                 PROFILE_SQL,
-                vec![Some(id), member("name")?, member("displayName")?, recorded()],
+                vec![
+                    Some(id),
+                    member("name")?,
+                    member("displayName")?,
+                    recorded(),
+                ],
             )]
         }
         SUSPENDED | REACTIVATED | CLOSED => {

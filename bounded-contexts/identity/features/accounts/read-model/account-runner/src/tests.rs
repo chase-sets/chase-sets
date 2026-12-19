@@ -158,7 +158,10 @@ fn the_statements_are_the_incumbent_text() {
         assert_eq!(incumbent.matches(&format!("`{sql}`")).count(), 1, "{sql}");
     }
     assert_eq!(incumbent.matches("db.query").count(), 10);
-    assert_eq!(incumbent.matches("await updateAccountBadges(db, {").count(), 2);
+    assert_eq!(
+        incumbent.matches("await updateAccountBadges(db, {").count(),
+        2
+    );
     assert_eq!(
         incumbent
             .matches(r#"const STREAM_PREFIX = "identity.account-";"#)
@@ -215,10 +218,14 @@ fn the_badges_and_reasons_are_the_domain_lists() {
     let mut sorted = BADGE_KEYS;
     sorted.sort_unstable();
     assert_eq!(sorted, BADGE_KEYS);
-    let payloads = include_str!("../../../../../../../contracts/event-core/public-event-payloads/identity.ts");
+    let payloads =
+        include_str!("../../../../../../../contracts/event-core/public-event-payloads/identity.ts");
     for (name, codes) in [
         ("accountEnforcementReasonCodes", &REASONS[..]),
-        ("accountEnforcementReversalReasonCodes", &REVERSAL_REASONS[..]),
+        (
+            "accountEnforcementReversalReasonCodes",
+            &REVERSAL_REASONS[..],
+        ),
     ] {
         let list = codes
             .iter()
@@ -242,7 +249,10 @@ fn a_created_account_upserts_from_the_payload() {
         )]
     );
     // Absent and null members bind NULL; numbers and booleans bind as String.
-    let mut row = fact(CREATED, json!({"accountId": 1e21, "name": false, "displayName": null}));
+    let mut row = fact(
+        CREATED,
+        json!({"accountId": 1e21, "name": false, "displayName": null}),
+    );
     row.stream = "identity.other-1".into();
     assert_eq!(
         plan(&row),
@@ -354,16 +364,37 @@ fn an_enforcement_the_parser_refuses_poisons() {
     for (member, value) in [
         ("version", json!(2)),
         ("version", json!("1")),
-        ("enforcementActionId", json!("enf_01j0000000000000000000000a")),
-        ("enforcementActionId", json!("enf_8ZZZZZZZZZZZZZZZZZZZZZZZZZ")),
-        ("enforcementActionId", json!("enf_01J000000000000000000000I")),
-        ("enforcementActionId", json!("evt_01J0000000000000000000000A")),
+        (
+            "enforcementActionId",
+            json!("enf_01j0000000000000000000000a"),
+        ),
+        (
+            "enforcementActionId",
+            json!("enf_8ZZZZZZZZZZZZZZZZZZZZZZZZZ"),
+        ),
+        (
+            "enforcementActionId",
+            json!("enf_01J000000000000000000000I"),
+        ),
+        (
+            "enforcementActionId",
+            json!("evt_01J0000000000000000000000A"),
+        ),
         ("enforcementActionId", json!(7)),
         ("reason", json!("appeal-upheld")),
         ("reference", json!({"kind": "support-request"})),
-        ("reference", json!({"kind": "ticket", "supportRequestId": SUP})),
-        ("reference", json!({"kind": "support-request", "supportRequestId": "sup_1", "x": 1})),
-        ("reference", json!({"kind": "support-request", "supportRequestId": "sup_1"})),
+        (
+            "reference",
+            json!({"kind": "ticket", "supportRequestId": SUP}),
+        ),
+        (
+            "reference",
+            json!({"kind": "support-request", "supportRequestId": "sup_1", "x": 1}),
+        ),
+        (
+            "reference",
+            json!({"kind": "support-request", "supportRequestId": "sup_1"}),
+        ),
         ("reference", json!("support-request")),
     ] {
         let mut data = base.clone();
@@ -441,7 +472,14 @@ fn badges_are_read_then_written_with_the_founder_number() {
 /// `readAccountBadgeKeys`, then `addAccountBadge` or the removal filter.
 #[test]
 fn the_badge_set_follows_the_incumbent() {
-    let stored = json!(["trusted-seller", 3, "gold", "trusted-seller", null, "founding-account"]);
+    let stored = json!([
+        "trusted-seller",
+        3,
+        "gold",
+        "trusted-seller",
+        null,
+        "founding-account"
+    ]);
     let after = |stored: Option<&Value>, change| badges_after(stored, &change);
     assert_eq!(
         after(Some(&stored), Badge::Assign("manual-payout-review")),
@@ -461,7 +499,10 @@ fn the_badge_set_follows_the_incumbent() {
         r#"["trusted-seller","trusted-seller","founding-account"]"#
     );
     // No row, or a stored value that is not an array, reads as empty.
-    assert_eq!(after(None, Badge::Assign("trusted-seller")), r#"["trusted-seller"]"#);
+    assert_eq!(
+        after(None, Badge::Assign("trusted-seller")),
+        r#"["trusted-seller"]"#
+    );
     assert_eq!(after(Some(&json!({"a": 1})), Badge::Remove(None)), "[]");
 }
 
@@ -507,10 +548,7 @@ fn arrays_objects_and_unknown_badges_stall() {
             Err(Stop::BadgeKey)
         );
     }
-    assert_eq!(
-        plan(&fact(BADGE_ASSIGNED, json!({}))),
-        Err(Stop::BadgeKey)
-    );
+    assert_eq!(plan(&fact(BADGE_ASSIGNED, json!({}))), Err(Stop::BadgeKey));
 }
 
 #[test]
