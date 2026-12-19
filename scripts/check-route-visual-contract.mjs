@@ -32,6 +32,36 @@ if (JSON.stringify(contract.motion) !== JSON.stringify(["normal", "reduced"]))
   fail("motion must cover normal and reduced");
 if (JSON.stringify(contract.forcedColors) !== JSON.stringify(["none", "active"]))
   fail("forced colors must cover none and active");
+if (JSON.stringify(contract.states) !== JSON.stringify(["loading", "ready", "empty", "error"]))
+  fail("states must cover loading, ready, empty and error");
+const expectedCaptureScripts = [
+  "deployables/corten-pilot/scripts/smoke-mobile-buyer.mjs",
+  "deployables/corten-pilot/scripts/smoke-seller-workbench.mjs",
+  "deployables/corten-pilot/scripts/smoke-market-support.mjs",
+];
+if (JSON.stringify(contract.evidence?.captureScripts) !== JSON.stringify(expectedCaptureScripts))
+  fail("evidence must name the maintained buyer, seller and support capture scripts");
+if (contract.evidence?.referenceDirectory !== "artifacts/corten-pilot")
+  fail("evidence must name the maintained reference directory");
+if (
+  JSON.stringify(contract.evidence?.requiredDimensions) !==
+  JSON.stringify(["viewport", "theme", "motion", "forcedColors", "state"])
+)
+  fail("evidence must require every visual dimension");
+if (
+  !contract.evidence?.routeCoverage ||
+  JSON.stringify(Object.keys(contract.evidence.routeCoverage).sort()) !==
+    JSON.stringify([...expectedRoutes.keys()].sort())
+)
+  fail("evidence must map every route to a capture script");
+for (const [route, scripts] of Object.entries(contract.evidence.routeCoverage ?? {})) {
+  if (
+    !Array.isArray(scripts) ||
+    scripts.length === 0 ||
+    scripts.some((script) => !expectedCaptureScripts.includes(script))
+  )
+    fail(`route ${route} needs a maintained capture script`);
+}
 if (
   JSON.stringify(contract.viewports.map(({ name, width, height }) => [name, width, height])) !==
   JSON.stringify(expectedViewports)
@@ -44,5 +74,5 @@ for (const route of contract.routes) {
   if (!/^[a-z0-9-]+$/.test(route.surfaceRole)) fail(`route ${route.name} needs a semantic surface role`);
 }
 console.log(
-  `Route visual contract passed: ${contract.routes.length} routes, ${contract.viewports.length} viewports, ${contract.themes.length} themes, ${contract.motion.length} motion modes, ${contract.forcedColors.length} forced-color modes.`,
+  `Route visual contract passed: ${contract.routes.length} routes, ${contract.viewports.length} viewports, ${contract.themes.length} themes, ${contract.motion.length} motion modes, ${contract.forcedColors.length} forced-color modes, ${contract.states.length} states.`,
 );
