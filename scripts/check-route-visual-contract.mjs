@@ -34,8 +34,13 @@ if (JSON.stringify(contract.forcedColors) !== JSON.stringify(["none", "active"])
   fail("forced colors must cover none and active");
 if (JSON.stringify(contract.states) !== JSON.stringify(["loading", "ready", "empty", "error"]))
   fail("states must cover loading, ready, empty and error");
-if (contract.evidence?.captureScript !== "deployables/corten-pilot/scripts/smoke-mobile-buyer.mjs")
-  fail("evidence must name the maintained marketplace capture script");
+const expectedCaptureScripts = [
+  "deployables/corten-pilot/scripts/smoke-mobile-buyer.mjs",
+  "deployables/corten-pilot/scripts/smoke-seller-workbench.mjs",
+  "deployables/corten-pilot/scripts/smoke-market-support.mjs",
+];
+if (JSON.stringify(contract.evidence?.captureScripts) !== JSON.stringify(expectedCaptureScripts))
+  fail("evidence must name the maintained buyer, seller and support capture scripts");
 if (contract.evidence?.referenceDirectory !== "artifacts/corten-pilot")
   fail("evidence must name the maintained reference directory");
 if (

@@ -12,7 +12,11 @@
   "forcedColors": ["none", "active"],
   "states": ["loading", "ready", "empty", "error"],
   "evidence": {
-    "captureScript": "deployables/corten-pilot/scripts/smoke-mobile-buyer.mjs",
+    "captureScripts": [
+      "deployables/corten-pilot/scripts/smoke-mobile-buyer.mjs",
+      "deployables/corten-pilot/scripts/smoke-seller-workbench.mjs",
+      "deployables/corten-pilot/scripts/smoke-market-support.mjs"
+    ],
     "referenceDirectory": "artifacts/corten-pilot",
     "requiredDimensions": ["viewport", "theme", "motion", "forcedColors", "state"]
   },
