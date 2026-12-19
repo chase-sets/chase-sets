@@ -16,6 +16,7 @@ use chase_sets_discovery_category_runner::postgres::{
 };
 use chase_sets_discovery_saved_list_picker_runner as picker;
 use chase_sets_discovery_search_runner::postgres as search;
+use chase_sets_inventory_channel_allocation_runner as allocation;
 use chase_sets_projection_runner::Replay;
 #[cfg(unix)]
 use std::{
