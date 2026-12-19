@@ -8,6 +8,7 @@ import type { CatalogItemId } from "../../../ids";
 import { commandSnapshotResponse } from "../../../support/authoring-support/api-command-response";
 import type { CatalogAuthoringBulkJobServices } from "../../../support/authoring-support/bulk-authoring-jobs";
 import type { CatalogItemCommand } from "../domain/domain";
+import type { DetachPromotionTargetReference } from "../../source-observations/api/promotion/promotion-target-exclusion";
 import { catalogItemListQueryFromRecord, toExpectedVersion, toImageFallback } from "./route";
 import {
   CatalogItemPublicationError,
@@ -62,6 +63,11 @@ const metadata = itemWrite.extend({
   description: localizedText.optional(),
 });
 const externalReference = itemWrite.extend({ providerKey: z.string(), externalKey: z.string() });
+const promotionTargetReference = z.strictObject({
+  level: z.enum(["item", "product"]),
+  providerKey: z.string().min(1),
+  externalKey: z.string().min(1),
+}) satisfies z.ZodType<DetachPromotionTargetReference>;
 const publish = itemWrite.extend({
   expectedVersion: z
     .union([z.number(), z.enum(["any", "no_stream"])])
@@ -227,6 +233,15 @@ export function createCatalogItemMcpHandlers(
         providerKey,
         externalKey,
       })),
+      "catalog.detach-promotion-target-reference": async ({ actor, arguments: args }) => {
+        const scoped = operator(actor, "catalog.manage");
+        const input = itemWrite.extend({ references: z.array(promotionTargetReference).max(50) }).parse(args);
+        return services.detachPromotionTargetReferences({
+          itemId: input.catalogItemId,
+          references: input.references,
+          context: createActorEventStoreContext(scoped),
+        });
+      },
       // Publication hints from the frozen contract are not authority; the owning service resolves readiness.
       "catalog.publish-item": command(publish, () => ({ type: "PublishCatalogItem" })),
       "catalog.archive-item": command(itemWrite, () => ({ type: "ArchiveCatalogItem" })),
