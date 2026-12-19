@@ -453,7 +453,10 @@ pub fn plan(row: &Fact) -> Result<Option<Plan>, Stop> {
                     version,
                 ],
             };
-            Ok(Some(Plan::Writes(vec![update, membership(list, None, changed_at, row)])))
+            Ok(Some(Plan::Writes(vec![
+                update,
+                membership(list, None, changed_at, row),
+            ])))
         }
         LINE_REMOVED => {
             let list = member("listId")?;

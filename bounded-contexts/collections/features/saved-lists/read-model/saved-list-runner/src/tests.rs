@@ -215,10 +215,19 @@ fn the_statements_are_the_incumbent_text() {
             "        [data.listId, data.lineId, data.afterLineId, event.streamVersion],",
             1,
         ),
-        ("        listId: data.listId,\n        changedAt: data.addedAt,\n", 1),
-        ("        listId: data.listId,\n        changedAt: data.changedAt,\n", 3),
+        (
+            "        listId: data.listId,\n        changedAt: data.addedAt,\n",
+            1,
+        ),
+        (
+            "        listId: data.listId,\n        changedAt: data.changedAt,\n",
+            3,
+        ),
         ("        removedLineId: data.lineId,\n", 1),
-        ("        streamVersion: event.streamVersion,\n        globalPosition: event.globalPosition,\n", 4),
+        (
+            "        streamVersion: event.streamVersion,\n        globalPosition: event.globalPosition,\n",
+            4,
+        ),
     ] {
         assert_eq!(source.matches(pinned).count(), count, "{pinned}");
     }
@@ -242,11 +251,23 @@ fn list_facts_bind_their_members_position_and_version() {
         ),
         vec![statement(
             CREATED_SQL,
-            vec![s("list_1"), s("acc_1"), s("7"), None, s("private"), s(AT), s("9"), s("4")],
+            vec![
+                s("list_1"),
+                s("acc_1"),
+                s("7"),
+                None,
+                s("private"),
+                s(AT),
+                s("9"),
+                s("4")
+            ],
         )]
     );
     assert_eq!(
-        writes(DETAILS_CHANGED, json!({ "listId": "list_1", "title": "T", "changedAt": AT })),
+        writes(
+            DETAILS_CHANGED,
+            json!({ "listId": "list_1", "title": "T", "changedAt": AT })
+        ),
         vec![statement(
             DETAILS_SQL,
             vec![s("list_1"), s("T"), None, s(AT), s("9"), s("4")],
@@ -254,18 +275,30 @@ fn list_facts_bind_their_members_position_and_version() {
     );
     assert_eq!(
         writes(ARCHIVED, json!({ "listId": "list_1", "archivedAt": AT })),
-        vec![statement(ARCHIVED_SQL, vec![s("list_1"), s(AT), s("9"), s("4")])]
+        vec![statement(
+            ARCHIVED_SQL,
+            vec![s("list_1"), s(AT), s("9"), s("4")]
+        )]
     );
     assert_eq!(
-        writes(VISIBILITY_CHANGED, json!({ "listId": "list_1", "visibility": "unlisted", "changedAt": AT })),
+        writes(
+            VISIBILITY_CHANGED,
+            json!({ "listId": "list_1", "visibility": "unlisted", "changedAt": AT })
+        ),
         vec![statement(
             VISIBILITY_SQL,
             vec![s("list_1"), s("unlisted"), s(AT), s("9"), s("4")],
         )]
     );
     assert_eq!(
-        writes(COVER_CHANGED, json!({ "listId": "list_1", "lineId": null, "changedAt": AT })),
-        vec![statement(COVER_SQL, vec![s("list_1"), None, s(AT), s("9"), s("4")])]
+        writes(
+            COVER_CHANGED,
+            json!({ "listId": "list_1", "lineId": null, "changedAt": AT })
+        ),
+        vec![statement(
+            COVER_SQL,
+            vec![s("list_1"), None, s(AT), s("9"), s("4")]
+        )]
     );
 }
 
@@ -304,13 +337,24 @@ fn line_facts_write_then_refresh_the_membership() {
         vec![
             statement(
                 LINE_CHANGED_SQL,
-                vec![s("list_1"), s("ln_1"), s("2.5"), s("n"), None, s(AT), s("4")],
+                vec![
+                    s("list_1"),
+                    s("ln_1"),
+                    s("2.5"),
+                    s("n"),
+                    None,
+                    s(AT),
+                    s("4")
+                ],
             ),
             refresh(None, s(AT)),
         ]
     );
     assert_eq!(
-        writes(LINE_REMOVED, json!({ "listId": "list_1", "lineId": "ln_1", "changedAt": AT })),
+        writes(
+            LINE_REMOVED,
+            json!({ "listId": "list_1", "lineId": "ln_1", "changedAt": AT })
+        ),
         vec![
             statement(LINE_REMOVED_SQL, vec![s("list_1"), s("ln_1"), s("4")]),
             refresh(s("ln_1"), s(AT)),
@@ -322,7 +366,10 @@ fn line_facts_write_then_refresh_the_membership() {
             json!({ "listId": "list_1", "lineId": "ln_2", "afterLineId": null, "changedAt": AT }),
         ),
         vec![
-            statement(LINE_REORDERED_SQL, vec![s("list_1"), s("ln_2"), None, s("4")]),
+            statement(
+                LINE_REORDERED_SQL,
+                vec![s("list_1"), s("ln_2"), None, s("4")]
+            ),
             refresh(None, s(AT)),
         ]
     );
