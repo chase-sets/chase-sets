@@ -161,7 +161,10 @@ mod tests {
         let mut out = BytesMut::new();
         let bind = TextBind(Some("[\"a\"]"));
         assert!(matches!(bind.encode_format(&Type::JSONB), Format::Text));
-        assert!(matches!(bind.to_sql(&Type::JSONB, &mut out), Ok(IsNull::No)));
+        assert!(matches!(
+            bind.to_sql(&Type::JSONB, &mut out),
+            Ok(IsNull::No)
+        ));
         assert_eq!(&out[..], b"[\"a\"]");
         assert!(matches!(
             TextBind(None).to_sql(&Type::TEXT, &mut out),
@@ -170,7 +173,13 @@ mod tests {
         for ty in [Type::TEXT, Type::TIMESTAMPTZ, Type::JSONB] {
             assert!(TextBind::accepts(&ty));
         }
-        for ty in [Type::BOOL, Type::INT4, Type::INT8, Type::JSON, Type::TEXT_ARRAY] {
+        for ty in [
+            Type::BOOL,
+            Type::INT4,
+            Type::INT8,
+            Type::JSON,
+            Type::TEXT_ARRAY,
+        ] {
             assert!(!TextBind::accepts(&ty));
         }
     }

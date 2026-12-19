@@ -147,7 +147,10 @@ fn the_statements_are_the_incumbent_text() {
         );
     }
     assert_eq!(incumbent.matches("db.query").count(), 8);
-    assert_eq!(incumbent.matches("await upsertMembershipMirror(").count(), 4);
+    assert_eq!(
+        incumbent.matches("await upsertMembershipMirror(").count(),
+        4
+    );
     assert_eq!(incumbent.matches("if (row) {").count(), 3);
     assert_eq!(
         incumbent
@@ -293,7 +296,13 @@ fn plan_of(row: &Fact) -> Plan {
 /// including an inherited method, stringifies to undefined and binds NULL.
 #[test]
 fn an_unknown_role_binds_null_permissions() {
-    for role in [None, s("owner2"), s("constructor"), s("toString"), s("true")] {
+    for role in [
+        None,
+        s("owner2"),
+        s("constructor"),
+        s("toString"),
+        s("true"),
+    ] {
         assert_eq!(role_permissions(role.as_deref()), Ok(None), "{role:?}");
     }
     assert_eq!(
@@ -358,7 +367,14 @@ fn revocation_and_reinstatement_mirror_the_stored_role() {
         mirror("mem_1", s("usr_1"), None, s("owner"), s("revoked"), AT),
         Statement {
             sql: MIRROR_SQL,
-            values: vec![s("mem_1"), s("usr_1"), None, s("owner"), s("revoked"), s(AT)],
+            values: vec![
+                s("mem_1"),
+                s("usr_1"),
+                None,
+                s("owner"),
+                s("revoked"),
+                s(AT)
+            ],
         }
     );
 }
