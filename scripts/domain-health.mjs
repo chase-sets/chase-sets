@@ -91,6 +91,12 @@ function probeHttp(host, { timeoutMs }) {
   });
 }
 
+export function outputPathFromArgs(args = process.argv) {
+  const index = args.indexOf("--out");
+  const value = index >= 0 && index + 1 < args.length ? args[index + 1] : undefined;
+  return value && !value.startsWith("--") ? value : undefined;
+}
+
 export async function collectDomainHealth({
   registry,
   probe = probeHost,
@@ -115,9 +121,8 @@ export async function collectDomainHealth({
 }
 
 async function main() {
-  const outIndex = process.argv.indexOf("--out");
-  const outPath = outIndex >= 0 && outIndex + 1 < process.argv.length ? process.argv[outIndex + 1] : undefined;
-  if (!outPath || outPath.startsWith("--")) throw new Error("--out is required");
+  const outPath = outputPathFromArgs();
+  if (!outPath) throw new Error("--out is required");
   const registry = JSON.parse(await readFile(new URL("./environment-hosts.json", import.meta.url), "utf8"));
   const record = await collectDomainHealth({ registry });
   await mkdir(dirname(outPath), { recursive: true });

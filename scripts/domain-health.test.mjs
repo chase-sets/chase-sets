@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { collectDomainHealth, currentHosts, probeHost } from "./domain-health.mjs";
+import { collectDomainHealth, currentHosts, outputPathFromArgs, probeHost } from "./domain-health.mjs";
 
 const registry = {
   hosts: [
@@ -13,10 +13,10 @@ const tls = { subject: "www.example.test", issuer: "Test CA", expiresAt: "2027-0
 
 describe("domain-health/v1", () => {
   it("rejects missing output arguments without selecting the Node executable", () => {
-    const args = ["node", "domain-health.mjs"];
-    const index = args.indexOf("--out");
-    const outPath = index >= 0 && index + 1 < args.length ? args[index + 1] : undefined;
-    expect(outPath).toBeUndefined();
+    expect(outputPathFromArgs(["node", "domain-health.mjs"])).toBeUndefined();
+    expect(outputPathFromArgs(["node", "domain-health.mjs", "--out"])).toBeUndefined();
+    expect(outputPathFromArgs(["node", "domain-health.mjs", "--out", "--summary"])).toBeUndefined();
+    expect(outputPathFromArgs(["node", "domain-health.mjs", "--out", "work/health.json"])).toBe("work/health.json");
   });
 
   it("selects only current concrete hosts", () => {
