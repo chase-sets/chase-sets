@@ -58,7 +58,9 @@ export function createGroupProjectionDispatch(
 ) {
   const { port, publish } = input;
   const members: readonly ProjectionBinding[] = Object.freeze(
-    input.binding.members.map((member) => Object.freeze({ ...member, eventTypes: Object.freeze([...member.eventTypes]) })),
+    input.binding.members.map((member) =>
+      Object.freeze({ ...member, eventTypes: Object.freeze([...member.eventTypes]) }),
+    ),
   );
   const binding: GroupBinding = Object.freeze({ ...input.binding, members });
   if (input.host.build === "unversioned" && input.host.allowUnversioned !== true) refuse();
@@ -282,7 +284,9 @@ export function createGroupProjectionDispatch(
     // did not run has not moved.
     if (
       reply.fencingToken <= lastToken ||
-      before.members.some((member) => member.writer.token !== null && reply.fencingToken <= BigInt(member.writer.token)) ||
+      before.members.some(
+        (member) => member.writer.token !== null && reply.fencingToken <= BigInt(member.writer.token),
+      ) ||
       reply.members.length < 1 ||
       reply.members.length > members.length
     )

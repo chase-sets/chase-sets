@@ -993,7 +993,10 @@ export function createSharedGroupDispatch(
       projectionGroups: input.projectionGroups,
       binding,
       port: admittedGroupPort(
-        timedGroupPort(createGroupProjectionSocket(() => served.socket, name, binding.members.length), observe),
+        timedGroupPort(
+          createGroupProjectionSocket(() => served.socket, name, binding.members.length),
+          observe,
+        ),
         input.admission,
       ),
       publish: createProjectionReceiptPublisher(input.control),

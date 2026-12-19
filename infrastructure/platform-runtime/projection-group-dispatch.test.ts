@@ -37,7 +37,13 @@ describe("multi-source group socket", () => {
       const result = call(port);
       peer.push(reply);
       peer.push(null);
-      return { writes, result: await result.then((value) => ({ value }), (error: Error) => ({ error })) };
+      return {
+        writes,
+        result: await result.then(
+          (value) => ({ value }),
+          (error: Error) => ({ error }),
+        ),
+      };
     } finally {
       connect.mockRestore();
     }
@@ -74,7 +80,9 @@ describe("multi-source group socket", () => {
       `applied ${OWNER} 7 40 3\n`,
     ]) {
       const { result } = await answer(bad, (port) => port.run(HOST_LINE, signal()));
-      expect(result, bad).toMatchObject({ error: expect.objectContaining({ message: expect.stringMatching("unavailable") }) });
+      expect(result, bad).toMatchObject({
+        error: expect.objectContaining({ message: expect.stringMatching("unavailable") }),
+      });
     }
   });
 
@@ -92,7 +100,10 @@ describe("multi-source group socket", () => {
           ],
         },
       ],
-      [`recovery ${OWNER} 9 completed 2 40 12\n`, { step: "completed", members: [{ checkpoint: 40n }, { checkpoint: 12n }] }],
+      [
+        `recovery ${OWNER} 9 completed 2 40 12\n`,
+        { step: "completed", members: [{ checkpoint: 40n }, { checkpoint: 12n }] },
+      ],
     ] as const) {
       const { writes, result } = await answer(reply, (port) => port.recover(HOST_LINE, signal(), "rebuild"));
       expect(writes).toEqual(["affected-line.rebuild " + HOST_LINE]);
@@ -112,7 +123,8 @@ describe("multi-source group socket", () => {
       connect.mockRestore();
     }
     // A group has two to eight members.
-    for (const members of [1, 9]) expect(() => createGroupProjectionSocket("/p.sock", "affected-line", members)).toThrow();
+    for (const members of [1, 9])
+      expect(() => createGroupProjectionSocket("/p.sock", "affected-line", members)).toThrow();
   });
 });
 
@@ -136,7 +148,12 @@ describe("multi-source group dispatch", () => {
     projectionRevision: 1,
     members,
   };
-  const database = (name: string) => ({ database: name.replace("-", "_"), schema: "public", role: "r", server: "db:5432" });
+  const database = (name: string) => ({
+    database: name.replace("-", "_"),
+    schema: "public",
+    role: "r",
+    server: "db:5432",
+  });
   const host = {
     build: "test",
     databases: {
@@ -181,7 +198,9 @@ describe("multi-source group dispatch", () => {
           const i = members.findIndex((m) => m.checkpointKey === params[0]);
           const s = state[i]!;
           return {
-            rows: [{ position: String(s.position), marker: String(s.position), owner: s.owner, token: String(s.token) }],
+            rows: [
+              { position: String(s.position), marker: String(s.position), owner: s.owner, token: String(s.token) },
+            ],
           };
         },
       },
@@ -299,9 +318,9 @@ describe("multi-source group dispatch", () => {
 
   it("retries a blocked stream on the member whose checkpoint names it, only while exclusive", async () => {
     const f = fixture();
-    await expect(f.dispatch.retryStep(new AbortController().signal, "order-1", members[1]!.checkpointKey)).rejects.toBeInstanceOf(
-      ProjectionDispatchBusyError,
-    );
+    await expect(
+      f.dispatch.retryStep(new AbortController().signal, "order-1", members[1]!.checkpointKey),
+    ).rejects.toBeInstanceOf(ProjectionDispatchBusyError);
     f.port.retry.mockResolvedValueOnce({
       kind: "retry",
       ownerId: OWNER,

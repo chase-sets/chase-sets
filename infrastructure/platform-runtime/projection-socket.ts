@@ -242,7 +242,9 @@ export function groupHostFingerprint(
       member.cascadeBudget !== undefined ||
       !member.eventTypes.length ||
       !(member.streamPrefixes ?? []).every((prefix) => STREAM_PREFIX.test(prefix)) ||
-      members.slice(0, i).some((other) => other.sourceContextName === source || other.checkpointKey === member.checkpointKey) ||
+      members
+        .slice(0, i)
+        .some((other) => other.sourceContextName === source || other.checkpointKey === member.checkpointKey) ||
       (i > 0 && members[i - 1]!.order > member.order)
     )
       throw unavailable();
@@ -413,7 +415,10 @@ function parseRetry(frame: string, projection: HostProjection): RetryReply {
 // A multi-source group's pass names how many members ran (at most eight, the
 // runner's limit), then each one's checkpoint and events applied.
 const GROUP_APPLIED = (projection: HostProjection) =>
-  ownerPattern(projection, String.raw`applied OWNER ([1-9]\d{0,18}) ([1-8])((?: (?:0|[1-9]\d{0,18}) (?:0|[1-9]\d{0,2}))+)`);
+  ownerPattern(
+    projection,
+    String.raw`applied OWNER ([1-9]\d{0,18}) ([1-8])((?: (?:0|[1-9]\d{0,18}) (?:0|[1-9]\d{0,2}))+)`,
+  );
 const GROUP_RECOVERY = (projection: HostProjection) =>
   ownerPattern(
     projection,
