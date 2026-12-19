@@ -374,7 +374,11 @@ fn release(
     let prefix = fraud_source_id(&format!("fraud_{}__", text(source, "sourceId")?));
     Ok(vec![run(
         sql,
-        vec![Some(format!("{prefix}%")), bind(at, "releasedAt")?, Some(version.to_owned())],
+        vec![
+            Some(format!("{prefix}%")),
+            bind(at, "releasedAt")?,
+            Some(version.to_owned()),
+        ],
     )])
 }
 
@@ -399,9 +403,13 @@ fn lifecycle(
 /// runs in order, or None for a type the group does not handle.
 pub fn plan(fact: &Fact) -> Option<Result<Vec<Statement>, Stop>> {
     let kind = fact.kind.as_str();
-    if ![&PAYMENTS_EVENT_TYPES[..], &SETTLEMENT_EVENT_TYPES[..], &SUPPORT_EVENT_TYPES[..]]
-        .iter()
-        .any(|types| types.contains(&kind))
+    if ![
+        &PAYMENTS_EVENT_TYPES[..],
+        &SETTLEMENT_EVENT_TYPES[..],
+        &SUPPORT_EVENT_TYPES[..],
+    ]
+    .iter()
+    .any(|types| types.contains(&kind))
     {
         return None;
     }
@@ -446,9 +454,18 @@ pub fn plan(fact: &Fact) -> Option<Result<Vec<Statement>, Stop>> {
             if nullish(source) {
                 source = data.get("paymentId");
             }
-            let source = if nullish(source) { Some(&event_id) } else { source };
+            let source = if nullish(source) {
+                Some(&event_id)
+            } else {
+                source
+            };
             if data.get("disputeLifecycleState").and_then(Value::as_str) == Some("won") {
-                release(RELEASE_CHARGEBACK_SQL, source, data.get("disputedAt"), &version)
+                release(
+                    RELEASE_CHARGEBACK_SQL,
+                    source,
+                    data.get("disputedAt"),
+                    &version,
+                )
             } else {
                 fraud_holds(
                     data,
@@ -492,7 +509,12 @@ fn opened(data: &Map<String, Value>, version: &str) -> Result<Vec<Statement>, St
 }
 
 /// The refund resolutions that keep the hold.
-const REFUND_RESOLUTIONS: [&str; 4] = ["full-refund", "partial-refund", "return-for-refund", "cancel-order"];
+const REFUND_RESOLUTIONS: [&str; 4] = [
+    "full-refund",
+    "partial-refund",
+    "return-for-refund",
+    "cancel-order",
+];
 
 fn resolved(data: &Map<String, Value>, version: &str) -> Result<Vec<Statement>, Stop> {
     let resolution = data.get("resolution");

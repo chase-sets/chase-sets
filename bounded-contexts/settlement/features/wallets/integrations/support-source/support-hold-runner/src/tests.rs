@@ -27,7 +27,15 @@ fn steps(kind: &str, data: Value) -> Result<Vec<Statement>, Stop> {
     plan(&fact(kind, data)).unwrap()
 }
 
-fn hold(id: &str, order: &str, buyer: &str, seller: &str, flow: &str, status: &str, at: &str) -> Statement {
+fn hold(
+    id: &str,
+    order: &str,
+    buyer: &str,
+    seller: &str,
+    flow: &str,
+    status: &str,
+    at: &str,
+) -> Statement {
     Statement {
         sql: FRAUD_INSERT_SQL,
         values: vec![
@@ -72,8 +80,14 @@ fn replays_all_three_incumbent_subscriptions_in_manifest_order() {
     ] {
         let s = runner(&contract, &replay);
         assert!(replay.valid());
-        assert_eq!(replay.lease, format!("projection-group:settlement.{PROJECTION}"));
-        assert_eq!(replay.checkpoint, format!("{PROJECTION}:{}:v1", replay.source));
+        assert_eq!(
+            replay.lease,
+            format!("projection-group:settlement.{PROJECTION}")
+        );
+        assert_eq!(
+            replay.checkpoint,
+            format!("{PROJECTION}:{}:v1", replay.source)
+        );
         assert_eq!(s["subscriptionName"], json!(replay.subscription));
         assert_eq!(s["handlerKind"], json!("projection"));
         assert_eq!(s["targetContextName"], json!(replay.target));
@@ -165,7 +179,8 @@ fn the_handlers_are_the_incumbent_text() {
     let source = include_str!("../../support-source-projection.ts");
     assert_eq!(
         source.trim_end_matches('\n'),
-        format!(r#"import type {{ ProjectorHandlerMap }} from "@chase-sets/event-core/projector";
+        format!(
+            r#"import type {{ ProjectorHandlerMap }} from "@chase-sets/event-core/projector";
 import type {{ PgQueryable }} from "@chase-sets/event-core-postgres";
 
 const refundResolutionTypes = new Set(["full-refund", "partial-refund", "return-for-refund", "cancel-order"]);
@@ -421,7 +436,8 @@ export function buildSettlementSupportHoldProjectionHandlers(db: PgQueryable): P
       }});
     }},
   }};
-}}"#)
+}}"#
+        )
     );
 }
 
@@ -459,11 +475,17 @@ fn support_requests_open_and_move_their_hold() {
     ] {
         assert_eq!(
             steps(kind, json!({ "supportRequestId": 7, at: AT })),
-            Ok(vec![Statement { sql, values: vec![s("7"), s(AT), s("3")] }])
+            Ok(vec![Statement {
+                sql,
+                values: vec![s("7"), s(AT), s("3")]
+            }])
         );
         assert_eq!(
             steps(kind, json!({})),
-            Ok(vec![Statement { sql, values: vec![None, None, s("3")] }])
+            Ok(vec![Statement {
+                sql,
+                values: vec![None, None, s("3")]
+            }])
         );
     }
 }
@@ -476,12 +498,20 @@ fn an_opened_request_without_a_string_id_throws() {
             Err(Stop::Throw("supportRequestId"))
         );
     }
-    assert_eq!(steps(OPENED, json!({})), Err(Stop::Throw("supportRequestId")));
+    assert_eq!(
+        steps(OPENED, json!({})),
+        Err(Stop::Throw("supportRequestId"))
+    );
 }
 
 #[test]
 fn a_resolution_keeps_the_hold_only_for_refunds() {
-    let resolved = |resolution: Value| steps(RESOLVED, json!({ "supportRequestId": "sup_1", "resolution": resolution }));
+    let resolved = |resolution: Value| {
+        steps(
+            RESOLVED,
+            json!({ "supportRequestId": "sup_1", "resolution": resolution }),
+        )
+    };
     for (kind, keep) in [
         ("full-refund", "true"),
         ("partial-refund", "true"),
@@ -537,16 +567,44 @@ fn fraud_facts_hold_each_matching_payout_in_order() {
     assert_eq!(
         steps(FRAUD_WARNING, data.clone()),
         Ok(vec![
-            hold("fraud__issfr_9_x___ord_3_acc_s_3", "ord_3", "acc_b", "acc-s.3", "stripe-early-fraud-warning", "opened", AT),
-            hold("fraud__issfr_9_x___2_acc_2", "2", "acc_b", "acc_2", "stripe-early-fraud-warning", "opened", AT),
-            hold("fraud__issfr_9_x___ord_1_acc_1", "ord 1", "acc_b", "acc_1", "stripe-early-fraud-warning", "opened", AT),
+            hold(
+                "fraud__issfr_9_x___ord_3_acc_s_3",
+                "ord_3",
+                "acc_b",
+                "acc-s.3",
+                "stripe-early-fraud-warning",
+                "opened",
+                AT
+            ),
+            hold(
+                "fraud__issfr_9_x___2_acc_2",
+                "2",
+                "acc_b",
+                "acc_2",
+                "stripe-early-fraud-warning",
+                "opened",
+                AT
+            ),
+            hold(
+                "fraud__issfr_9_x___ord_1_acc_1",
+                "ord 1",
+                "acc_b",
+                "acc_1",
+                "stripe-early-fraud-warning",
+                "opened",
+                AT
+            ),
         ])
     );
     assert_eq!(
         steps(REVIEW_OPENED, data)
             .unwrap()
             .into_iter()
-            .map(|h| (h.values[0].clone(), h.values[5].clone(), h.values[7].clone()))
+            .map(|h| (
+                h.values[0].clone(),
+                h.values[5].clone(),
+                h.values[7].clone()
+            ))
             .collect::<Vec<_>>(),
         ["ord_3_acc_s_3", "2_acc_2", "ord_1_acc_1"]
             .map(|tail| (
@@ -560,59 +618,131 @@ fn fraud_facts_hold_each_matching_payout_in_order() {
 
 #[test]
 fn fraud_reads_throw_or_stall_as_the_incumbent_reads_them() {
-    let base = |orders: Value, payouts: Value| {
-        json!({ "orderIds": orders, "sellerPayouts": payouts, "earlyFraudWarningId": "w", "buyerAccountId": "b", "receivedAt": AT })
-    };
-    assert_eq!(steps(FRAUD_WARNING, base(json!(null), json!([]))), Err(Stop::Throw("orderIds")));
-    assert_eq!(steps(FRAUD_WARNING, base(json!({}), json!([]))), Err(Stop::Throw("orderIds")));
-    assert_eq!(steps(FRAUD_WARNING, base(json!("ab"), json!([]))), Err(Stop::Stall("orderIds")));
-    assert_eq!(steps(FRAUD_WARNING, base(json!([]), json!("x"))), Err(Stop::Throw("sellerPayouts")));
-    assert_eq!(steps(FRAUD_WARNING, base(json!([]), json!(null))), Err(Stop::Throw("sellerPayouts")));
+    let base = |orders: Value, payouts: Value| json!({ "orderIds": orders, "sellerPayouts": payouts, "earlyFraudWarningId": "w", "buyerAccountId": "b", "receivedAt": AT });
     assert_eq!(
-        steps(FRAUD_WARNING, base(json!(["o"]), json!([{ "orderId": "x" }, null]))),
+        steps(FRAUD_WARNING, base(json!(null), json!([]))),
+        Err(Stop::Throw("orderIds"))
+    );
+    assert_eq!(
+        steps(FRAUD_WARNING, base(json!({}), json!([]))),
+        Err(Stop::Throw("orderIds"))
+    );
+    assert_eq!(
+        steps(FRAUD_WARNING, base(json!("ab"), json!([]))),
+        Err(Stop::Stall("orderIds"))
+    );
+    assert_eq!(
+        steps(FRAUD_WARNING, base(json!([]), json!("x"))),
         Err(Stop::Throw("sellerPayouts"))
     );
-    assert_eq!(steps(FRAUD_WARNING, base(json!(["o"]), json!([{ "orderId": "x" }]))), Ok(vec![]));
     assert_eq!(
-        steps(FRAUD_WARNING, base(json!([null]), json!([{ "orderId": null }])))
-            .unwrap()
-            .into_iter()
-            .map(|h| (h.values[0].clone(), h.values[2].clone(), h.values[4].clone()))
-            .collect::<Vec<_>>(),
+        steps(FRAUD_WARNING, base(json!([]), json!(null))),
+        Err(Stop::Throw("sellerPayouts"))
+    );
+    assert_eq!(
+        steps(
+            FRAUD_WARNING,
+            base(json!(["o"]), json!([{ "orderId": "x" }, null]))
+        ),
+        Err(Stop::Throw("sellerPayouts"))
+    );
+    assert_eq!(
+        steps(
+            FRAUD_WARNING,
+            base(json!(["o"]), json!([{ "orderId": "x" }]))
+        ),
+        Ok(vec![])
+    );
+    assert_eq!(
+        steps(
+            FRAUD_WARNING,
+            base(json!([null]), json!([{ "orderId": null }]))
+        )
+        .unwrap()
+        .into_iter()
+        .map(|h| (
+            h.values[0].clone(),
+            h.values[2].clone(),
+            h.values[4].clone()
+        ))
+        .collect::<Vec<_>>(),
         vec![(s("fraud_w_null_undefined"), None, None)]
     );
     assert_eq!(
-        steps(FRAUD_WARNING, base(json!([[1]]), json!([{ "orderId": [1] }]))),
+        steps(
+            FRAUD_WARNING,
+            base(json!([[1]]), json!([{ "orderId": [1] }]))
+        ),
         Ok(vec![])
     );
-    let mut nested = base(json!(["o"]), json!([{ "orderId": "o", "sellerAccountId": { "id": 1 } }]));
-    assert_eq!(steps(FRAUD_WARNING, nested.clone()), Err(Stop::Stall("sellerAccountId")));
+    let mut nested = base(
+        json!(["o"]),
+        json!([{ "orderId": "o", "sellerAccountId": { "id": 1 } }]),
+    );
+    assert_eq!(
+        steps(FRAUD_WARNING, nested.clone()),
+        Err(Stop::Stall("sellerAccountId"))
+    );
     nested["sellerPayouts"][0]["sellerAccountId"] = json!("s");
     nested["earlyFraudWarningId"] = json!(["w"]);
-    assert_eq!(steps(FRAUD_WARNING, nested.clone()), Err(Stop::Stall("sourceId")));
+    assert_eq!(
+        steps(FRAUD_WARNING, nested.clone()),
+        Err(Stop::Stall("sourceId"))
+    );
     nested["earlyFraudWarningId"] = json!("w");
     nested["buyerAccountId"] = json!(["b"]);
-    assert_eq!(steps(FRAUD_WARNING, nested), Err(Stop::Stall("buyerAccountId")));
+    assert_eq!(
+        steps(FRAUD_WARNING, nested),
+        Err(Stop::Stall("buyerAccountId"))
+    );
 }
 
 #[test]
 fn approvals_and_won_disputes_release_by_source_prefix() {
     assert_eq!(
-        steps(REVIEW_CLOSED, json!({ "providerReviewId": "prv 1", "outcome": "approved", "closedAt": AT })),
-        Ok(vec![Statement { sql: RELEASE_REVIEW_SQL, values: vec![s("fraud_prv_1%"), s(AT), s("3")] }])
+        steps(
+            REVIEW_CLOSED,
+            json!({ "providerReviewId": "prv 1", "outcome": "approved", "closedAt": AT })
+        ),
+        Ok(vec![Statement {
+            sql: RELEASE_REVIEW_SQL,
+            values: vec![s("fraud_prv_1%"), s(AT), s("3")]
+        }])
     );
     for outcome in [json!("declined"), json!(null), json!("Approved")] {
         assert_eq!(
-            steps(REVIEW_CLOSED, json!({ "providerReviewId": "prv_1", "outcome": outcome })),
+            steps(
+                REVIEW_CLOSED,
+                json!({ "providerReviewId": "prv_1", "outcome": outcome })
+            ),
             Ok(vec![])
         );
     }
     let won = |data: Value| steps(DISPUTED, data).unwrap()[0].values[0].clone();
-    assert_eq!(won(json!({ "providerDisputeId": "dp_1", "paymentId": "pay_1", "disputeLifecycleState": "won" })), s("fraud_dp_1%"));
-    assert_eq!(won(json!({ "providerDisputeId": null, "paymentId": "pay_1", "disputeLifecycleState": "won" })), s("fraud_pay_1%"));
-    assert_eq!(won(json!({ "disputeLifecycleState": "won" })), s("fraud_evt_1%"));
-    assert_eq!(won(json!({ "providerDisputeId": "", "disputeLifecycleState": "won" })), s("fraud%"));
-    assert_eq!(won(json!({ "providerDisputeId": 12, "disputeLifecycleState": "won", "disputedAt": AT })), s("fraud_12%"));
+    assert_eq!(
+        won(
+            json!({ "providerDisputeId": "dp_1", "paymentId": "pay_1", "disputeLifecycleState": "won" })
+        ),
+        s("fraud_dp_1%")
+    );
+    assert_eq!(
+        won(
+            json!({ "providerDisputeId": null, "paymentId": "pay_1", "disputeLifecycleState": "won" })
+        ),
+        s("fraud_pay_1%")
+    );
+    assert_eq!(
+        won(json!({ "disputeLifecycleState": "won" })),
+        s("fraud_evt_1%")
+    );
+    assert_eq!(
+        won(json!({ "providerDisputeId": "", "disputeLifecycleState": "won" })),
+        s("fraud%")
+    );
+    assert_eq!(
+        won(json!({ "providerDisputeId": 12, "disputeLifecycleState": "won", "disputedAt": AT })),
+        s("fraud_12%")
+    );
     assert_eq!(
         steps(
             DISPUTED,
@@ -621,7 +751,15 @@ fn approvals_and_won_disputes_release_by_source_prefix() {
                 "orderIds": ["o"], "buyerAccountId": "b", "sellerPayouts": [{ "orderId": "o", "sellerAccountId": "s" }],
             })
         ),
-        Ok(vec![hold("fraud_pay_1_o_s", "o", "b", "s", "stripe-chargeback", "needs_response", AT)])
+        Ok(vec![hold(
+            "fraud_pay_1_o_s",
+            "o",
+            "b",
+            "s",
+            "stripe-chargeback",
+            "needs_response",
+            AT
+        )])
     );
 }
 

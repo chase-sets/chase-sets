@@ -1,7 +1,7 @@
 use crate::{
-    CANCELLED_SQL, CLOSED_SQL, COVERAGE_SQL, ESCALATED_SQL, FRAUD_INSERT_SQL, OPENED_SQL,
-    PAYMENTS, PAYMENTS_ORDER, RELEASE_CHARGEBACK_SQL, RELEASE_REVIEW_SQL, RESOLVED_SQL,
-    SETTLEMENT, SETTLEMENT_ORDER, SUPPORT, SUPPORT_ORDER, Stop, plan,
+    CANCELLED_SQL, CLOSED_SQL, COVERAGE_SQL, ESCALATED_SQL, FRAUD_INSERT_SQL, OPENED_SQL, PAYMENTS,
+    PAYMENTS_ORDER, RELEASE_CHARGEBACK_SQL, RELEASE_REVIEW_SQL, RESOLVED_SQL, SETTLEMENT,
+    SETTLEMENT_ORDER, SUPPORT, SUPPORT_ORDER, Stop, plan,
 };
 use bytes::BytesMut;
 pub use chase_sets_projection_runner::postgres::{Endpoint, Error, GroupApplied, MemberPass};
@@ -45,7 +45,10 @@ impl std::fmt::Debug for TextBind<'_> {
 }
 impl ToSql for TextBind<'_> {
     fn accepts(ty: &Type) -> bool {
-        matches!(*ty, Type::TEXT | Type::BOOL | Type::TIMESTAMPTZ | Type::INT4)
+        matches!(
+            *ty,
+            Type::TEXT | Type::BOOL | Type::TIMESTAMPTZ | Type::INT4
+        )
     }
     fn encode_format(&self, _: &Type) -> Format {
         Format::Text
@@ -89,8 +92,12 @@ fn types(sql: &str) -> Option<&'static [Type]> {
     ];
     match sql {
         FRAUD_INSERT_SQL | OPENED_SQL => Some(HOLD),
-        RELEASE_REVIEW_SQL | RELEASE_CHARGEBACK_SQL | ESCALATED_SQL | CLOSED_SQL
-        | CANCELLED_SQL | COVERAGE_SQL => Some(KEY_TIME_VERSION),
+        RELEASE_REVIEW_SQL
+        | RELEASE_CHARGEBACK_SQL
+        | ESCALATED_SQL
+        | CLOSED_SQL
+        | CANCELLED_SQL
+        | COVERAGE_SQL => Some(KEY_TIME_VERSION),
         RESOLVED_SQL => Some(RESOLUTION),
         _ => None,
     }
@@ -112,8 +119,13 @@ async fn apply(handler: &Handler<'_>, row: &Fact) -> Result<(), Error> {
         if stmt.params() != types || types.len() != statement.values.len() {
             return Err(Error::State);
         }
-        let binds: Vec<TextBind<'_>> = statement.values.iter().map(|v| TextBind(v.as_deref())).collect();
-        let params: Vec<&(dyn ToSql + Sync)> = binds.iter().map(|b| b as &(dyn ToSql + Sync)).collect();
+        let binds: Vec<TextBind<'_>> = statement
+            .values
+            .iter()
+            .map(|v| TextBind(v.as_deref()))
+            .collect();
+        let params: Vec<&(dyn ToSql + Sync)> =
+            binds.iter().map(|b| b as &(dyn ToSql + Sync)).collect();
         handler.execute(&stmt, &params).await?;
     }
     Ok(())

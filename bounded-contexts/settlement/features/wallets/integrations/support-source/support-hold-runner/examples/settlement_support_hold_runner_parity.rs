@@ -36,13 +36,52 @@ async fn probe(data: Value) -> Option<String> {
     }
     let comment = format!("settlement-support-hold-runner-parity:{marker}");
     // Each member reads its own source schema through its own role.
-    let payments = endpoint(&data, "payments", "support_hold_payments_events", "support_hold_payments_reader", &comment)?;
-    let settlement = endpoint(&data, "settlement", "support_hold_settlement_events", "support_hold_settlement_reader", &comment)?;
-    let support = endpoint(&data, "support", "support_hold_support_events", "support_hold_support_reader", &comment)?;
-    let target = endpoint(&data, "target", "support_hold_native", "support_hold_target_writer", &comment)?;
-    let control = endpoint(&data, "control", "support_hold_control", "support_hold_lease_writer", &comment)?;
+    let payments = endpoint(
+        &data,
+        "payments",
+        "support_hold_payments_events",
+        "support_hold_payments_reader",
+        &comment,
+    )?;
+    let settlement = endpoint(
+        &data,
+        "settlement",
+        "support_hold_settlement_events",
+        "support_hold_settlement_reader",
+        &comment,
+    )?;
+    let support = endpoint(
+        &data,
+        "support",
+        "support_hold_support_events",
+        "support_hold_support_reader",
+        &comment,
+    )?;
+    let target = endpoint(
+        &data,
+        "target",
+        "support_hold_native",
+        "support_hold_target_writer",
+        &comment,
+    )?;
+    let control = endpoint(
+        &data,
+        "control",
+        "support_hold_control",
+        "support_hold_lease_writer",
+        &comment,
+    )?;
     Some(
-        match run_group_fenced(payments, settlement, support, target, control, "support-hold-native").await {
+        match run_group_fenced(
+            payments,
+            settlement,
+            support,
+            target,
+            control,
+            "support-hold-native",
+        )
+        .await
+        {
             Ok(None) => "contended".into(),
             Ok(Some(GroupApplied { members, .. })) => {
                 let mut receipt = String::from("applied");
