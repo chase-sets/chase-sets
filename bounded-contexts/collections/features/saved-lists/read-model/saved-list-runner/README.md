@@ -46,7 +46,8 @@ The group's reset truncates both owned tables, as `context.json` declares,
 and a foreign key from outside the group refuses it without touching the rows
 or generation. Collections also registers the incumbent handlers as a
 projection handler set; the manifest subscription names that set rather than
-an inline or second write path, and no other code writes either table.
+an inline or second write path, and no other production path writes either
+table (only test fixtures and seed helpers write rows directly).
 
 ## Differences from the incumbent
 
