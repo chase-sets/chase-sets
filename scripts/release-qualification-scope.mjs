@@ -307,6 +307,7 @@ export const releaseQualificationScopeRegistry = Object.freeze({
     "platform-db-duration-drift.yml": "ci",
     "platform-dependency-audit.yml": "ci",
     "platform-delivery-health.yml": "ci",
+    "platform-domain-health.yml": "ci",
     "platform-production-marker-recovery-receipt.yml": "ci",
     "platform-credential-health.yml": "ci",
     "platform-digitalocean-drift-digest.yml": "ci",
