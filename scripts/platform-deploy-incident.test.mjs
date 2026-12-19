@@ -251,6 +251,26 @@ describe("deployment root-cause taxonomy", () => {
     expect(result.providerReason).toContain("does not match captured rollback identity");
   });
 
+  it("classifies the bounded rollback-target failure receipt without needing raw logs", () => {
+    const result = classifyDeploymentRootCause({
+      phase: "production-deploy",
+      diagnostics: [
+        {
+          schemaVersion: "platform-deploy-step-failure/v1",
+          phase: "production-marker",
+          message: "rollback identity mismatch",
+        },
+      ],
+    });
+
+    expect(result).toMatchObject({
+      rootCauseCode: "production-marker-identity-mismatch",
+      affectedComponent: "production-marker",
+      phase: "production-marker",
+      blocking: true,
+    });
+  });
+
   it("does not classify a generic production identity failure as marker drift", () => {
     expect(
       classifyDeploymentRootCause({
