@@ -155,6 +155,27 @@ export const doksStagingWorkerEnvOverrides = {
   WORKER_PROJECTION_WAKE_RELAY_ENABLED: "true",
 };
 
+// Staging emits event-store wake notifications for the Checkout source only, from
+// every write-side component (platform-api, platform-worker, platform-bootstrap).
+// The base chart keeps emission off for previews, and without this overlay no
+// staging Checkout commit sends a wake notification: the relay, which only
+// catches up on startup, reconnect or an incoming notification, never hears of
+// new Checkout events, so signed-in Buy Now waits on the projection loop's
+// polling rotation instead of a hot-lane wake.
+//
+// PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS narrows both emission and relay
+// sources, as production does for public-presence. Emission itself is a
+// notification sent on the committing client and opens no connection. Narrowing the
+// relay to Checkout cuts its direct LISTEN connections from seven to one and stops
+// startup and reconnect catch-up wakes for the other sources, which fall back to
+// polling. Checkout wake intents still count toward the worker KEDA trigger, which
+// can already reach four workers from relay catch-up alone, and each added worker
+// opens its own direct wake-dispatcher LISTEN.
+export const doksStagingGlobalEnvOverrides = {
+  PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED: "true",
+  PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS: "checkout",
+};
+
 export const platformWorkerWakeDepthQuery =
   "SELECT COUNT(*)::integer FROM platform_projection_wake_intents WHERE state IN ('queued', 'failed') AND next_eligible_at <= now() AND expires_at > now()";
 
@@ -527,6 +548,7 @@ export function buildPlatformHelmStagingValues(options = {}) {
   });
   return {
     generatedBy,
+    global: { envOverrides: doksStagingGlobalEnvOverrides },
     doksIngress: buildDoksIngressValues({ env: options.env }),
     components: {
       ...readPlatformRuntimeValues(path.resolve(options.repoRoot ?? repoRoot)).stagingComponents,
