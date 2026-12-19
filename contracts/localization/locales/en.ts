@@ -11539,8 +11539,6 @@ export const englishTranslations = {
   "publicPresence.info.sellerFees.buyerVisibility.title": "Buyer-side cost visibility",
   "publicPresence.info.sellerFees.description": "Chase Sets publishes one standard seller fee schedule for every account, with fee terms confirmed before inventory goes live.",
   "publicPresence.info.sellerFees.eyebrow": "Economics",
-  "publicPresence.info.sellerFees.founders.body": "The first 500 accounts to list or make an offer claim a numbered founder badge, publicly displayed. Those accounts lock 0% seller fees on every listing created in their first 60 days of beta access. Full mechanics stay on /founders.",
-  "publicPresence.info.sellerFees.founders.title": "Founders offer: cap, badge, and window",
   "publicPresence.info.sellerFees.lowValue.body": "The fixed seller fee is {fixedAmount}. There is no per-item fixed charge, preserving margin on budget cards and bulk inventory.",
   "publicPresence.info.sellerFees.lowValue.title": "No seller-side fixed fee",
   "publicPresence.info.sellerFees.predictable.body": "The standard seller fee is {percentage} of the item price plus {fixedAmount}, never more than {capAmount} per item. Chase Sets does not add a separate seller payment-processing fee.",

@@ -103,7 +103,7 @@ fn presence(path: &str, headers: &HeaderMap, body: &[u8]) -> Response {
         "/api/public-presence/promo-bar-messages" => Json(json!({ "items": [
             { "id": "a", "title": "Earn 5% toward shipping on all orders.", "description": "Shipping credit stays visible.", "href": "/order-protection", "link_label": "Order protection", "tone": "success" },
             { "id": "b", "title": "", "tone": "info" },
-            { "id": "c", "title": "0% seller fees on beta listings.", "description": null, "href": null, "link_label": null, "tone": "danger" },
+            { "id": "c", "title": "See your sales fee before you confirm a listing.", "description": null, "href": null, "link_label": null, "tone": "danger" },
         ] }))
         .into_response(),
         "/api/public-presence/waitlist/count" => Json(json!({ "displayCount": 1200 })).into_response(),
@@ -681,7 +681,8 @@ async fn the_home_page_draws_the_waitlists_landing_with_a_private_theme() {
     );
     assert!(page.contains("Join 1200+ collectors and sellers already on the list"), "{page}");
     assert!(
-        page.contains("Earn 5% toward shipping on all orders.") && page.contains("0% seller fees on beta listings."),
+        page.contains("Earn 5% toward shipping on all orders.")
+            && page.contains("See your sales fee before you confirm a listing."),
         "{page}"
     );
     assert_eq!(page.matches("data-promo=").count(), 2, "the untitled message is left out: {page}");
@@ -962,6 +963,7 @@ async fn the_pages_after_signup_call_the_founders_offer_a_draft_and_access_by_in
         "lock 0% seller fees",
         "0% window",
         "founders get",
+        "0% seller fees on beta",
     ];
     let mut pages = Vec::new();
     for path in ["/welcome?signup=wls_01&role=sell", "/compare/tcgplayer", "/compare/ebay", faq, "/sales-fees", "/press"] {
