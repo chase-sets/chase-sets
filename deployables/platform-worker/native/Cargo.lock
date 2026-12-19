@@ -408,6 +408,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-discovery-offer-standing"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "chase-sets-discovery-offer-standing-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-discovery-offer-standing",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-discovery-product-alert-notification-runner"
 version = "0.1.0"
 dependencies = [
@@ -876,6 +896,7 @@ dependencies = [
  "chase-sets-commercial-terms-attention-runner",
  "chase-sets-discovery-category-runner",
  "chase-sets-discovery-listing-photo-runner",
+ "chase-sets-discovery-offer-standing-runner",
  "chase-sets-discovery-product-alert-notification-runner",
  "chase-sets-discovery-product-alert-page-runner",
  "chase-sets-discovery-saved-list-picker-runner",
