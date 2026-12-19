@@ -639,7 +639,30 @@ it.skipIf(!config)(
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each receipt is checkpoint and processed count.
-      expect(receipts).toEqual([]);
+      expect(receipts).toEqual([
+        "empty=applied 0 0",
+        // The prefix and type filters pass over two facts.
+        "a=applied 12 10",
+        "b-incumbent=1",
+        "b-native=applied 14 1",
+        "f-steps=reset,completed",
+        "f-incumbent=completed",
+        'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+        "f-current=current",
+        "f-after=applied 14 0",
+        "g-steps=reset,completed",
+        "g-after=applied 14 0",
+        // Fifteen throws and rejections, and the valid fact on acc_a.
+        "d=applied 30 16",
+        'd-blocked=[["pricing.economics-overrides-q1",1],["pricing.economics-overrides-q10",0],["pricing.economics-overrides-q11",0],["pricing.economics-overrides-q12",0],["pricing.economics-overrides-q13",0],["pricing.economics-overrides-q14",0],["pricing.economics-overrides-q2",0],["pricing.economics-overrides-q3",0],["pricing.economics-overrides-q4",0],["pricing.economics-overrides-q5",0],["pricing.economics-overrides-q6",0],["pricing.economics-overrides-q7",0],["pricing.economics-overrides-q8",0],["pricing.economics-overrides-q9",0]]',
+        "d-retry=still blocked",
+        "d-retry-none=already resolved",
+        "d-retry-incumbent=still-blocked",
+        // Replay stops at the first blocked stream on each side.
+        "e-steps=reset,recovery stalled",
+        "e-incumbent=Projection group 'pricing.pricing-economics-overrides-projection' cannot complete rebuild with blocked streams.",
+        'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',
+      ]);
     } finally {
       await closeMultiContextTestPools(pools);
     }
