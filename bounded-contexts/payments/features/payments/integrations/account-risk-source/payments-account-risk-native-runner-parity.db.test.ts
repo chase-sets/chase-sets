@@ -402,6 +402,9 @@ it.skipIf(!config)(
         await hold("placed", "h3", "acc_3");
         await fraud("warning-received", "pay_6", { buyerAccountId: "acc_3", receivedAt: at(19) });
         note("b-incumbent", String((await ts(native, control, "account-risk-incumbent")).processed));
+        // The incumbent target takes the same batch, so both apply the two
+        // sources' facts in the same interleaving.
+        await ts();
         expect((await checkpoints(native)).map((c) => c.owner)).toEqual([
           "account-risk-incumbent",
           "account-risk-incumbent",
