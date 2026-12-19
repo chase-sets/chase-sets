@@ -7,9 +7,11 @@ publish = false
 [features]
 # Cargo unifies serde_json's features across the host: the search backend's
 # float_roundtrip (and the backends' preserve_order) also apply to the category,
-# picker and shared group runners here; each shared runner's own tests also pass
-# with preserve_order. The lockfile keeps the versions each runner's own parity proved,
-# and the category host cases run against this build.
+# picker and shared group runners here. preserve_order only changes the member
+# order of JSON text the shared runners bind to jsonb columns, which Postgres
+# stores in its own key order; their tests pass with and without it. The lockfile
+# keeps the versions each runner's own parity proved, and the category host cases
+# run against this build.
 discovery-projections = ["dep:chase-sets-discovery-category-runner", "dep:chase-sets-discovery-saved-list-picker-runner", "dep:chase-sets-discovery-search-runner", "dep:chase-sets-inventory-channel-allocation-runner", "dep:chase-sets-inventory-hold-runner", "dep:chase-sets-inventory-hold-collision-runner", "dep:chase-sets-inventory-item-runner", "dep:chase-sets-inventory-item-ledger-runner", "dep:chase-sets-inventory-recovered-item-runner", "dep:chase-sets-inventory-reservation-runner", "dep:chase-sets-inventory-restock-decision-runner", "dep:chase-sets-inventory-storage-location-runner", "dep:chase-sets-inventory-turnaround-runner", "dep:chase-sets-projection-runner", "dep:getrandom", "dep:libc", "dep:tokio", "dep:url", "dep:windows-sys"]
 
 [[bin]]

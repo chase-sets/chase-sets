@@ -92,7 +92,7 @@ fn a_created_fact_binds_every_member_and_the_recorded_time() {
             "name": "Shelf",
             "description": null,
             "shipFromCode": "US-TX",
-            "shipFromAddress": {"line1": "1 Main", "zip": 75001.0, "nested": [true, null]},
+            "shipFromAddress": {"line1": "1 Main", "nested": [true, null], "zip": 75001.0},
         }),
         AT,
     )
