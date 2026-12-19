@@ -1,0 +1,93 @@
+#!/usr/bin/env node
+import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { execFileSync } from "node:child_process";
+import process from "node:process";
+
+export const RELEASE_LAG_VERSION = "release-lag/v1";
+
+export function buildReleaseLag({
+  checkedAt,
+  mainSha,
+  productionSha,
+  mainEpoch,
+  productionEpoch,
+  driftCommits,
+  isAncestor,
+}) {
+  if (!/^\b[0-9a-f]{40}\b$/.test(mainSha) || !/^\b[0-9a-f]{40}\b$/.test(productionSha)) {
+    throw new Error("release-lag-sha-invalid");
+  }
+  if (
+    !Number.isSafeInteger(mainEpoch) ||
+    !Number.isSafeInteger(productionEpoch) ||
+    mainEpoch < 0 ||
+    productionEpoch < 0
+  ) {
+    throw new Error("release-lag-time-invalid");
+  }
+  if (!Number.isSafeInteger(driftCommits) || driftCommits < 0) throw new Error("release-lag-commit-count-invalid");
+  if (typeof isAncestor !== "boolean") throw new Error("release-lag-ancestry-invalid");
+  const driftSeconds = Math.max(0, mainEpoch - productionEpoch);
+  return {
+    schemaVersion: RELEASE_LAG_VERSION,
+    checkedAt,
+    mainSha,
+    productionSha,
+    isAncestor,
+    driftCommits,
+    driftSeconds,
+    status: mainSha === productionSha ? "current" : isAncestor ? "lagging" : "diverged",
+  };
+}
+
+function option(name) {
+  const index = process.argv.indexOf(name);
+  return index === -1 ? undefined : process.argv[index + 1];
+}
+
+function git(...args) {
+  return execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
+  const outPath = option("--out");
+  if (!outPath) throw new Error("--out is required");
+  const summaryPath = option("--summary");
+  const checkedAt = option("--checked-at") ?? new Date().toISOString();
+  const mainSha = git("rev-parse", "refs/remotes/origin/main");
+  const productionSha = git("rev-parse", "refs/remotes/origin/production");
+  const mainEpoch = Number(git("show", "-s", "--format=%ct", mainSha));
+  const productionEpoch = Number(git("show", "-s", "--format=%ct", productionSha));
+  let isAncestor = true;
+  try {
+    git("merge-base", "--is-ancestor", productionSha, mainSha);
+  } catch (error) {
+    if (error.status === 1) isAncestor = false;
+    else throw error;
+  }
+  const driftCommits = isAncestor ? Number(git("rev-list", "--count", `${productionSha}..${mainSha}`)) : 0;
+  const record = buildReleaseLag({
+    checkedAt,
+    mainSha,
+    productionSha,
+    mainEpoch,
+    productionEpoch,
+    driftCommits,
+    isAncestor,
+  });
+  await mkdir(dirname(outPath), { recursive: true });
+  let output = record;
+  try {
+    const existing = JSON.parse(await readFile(outPath, "utf8"));
+    output = { ...existing, releaseLag: record };
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+  await writeFile(outPath, `${JSON.stringify(output, null, 2)}\n`);
+  if (summaryPath) {
+    const line = `### Main to production\n\n- Status: **${record.status}**\n- Main: \`${record.mainSha}\`\n- Production: \`${record.productionSha}\`\n- Commit lag: **${record.driftCommits}**\n- Age lag: **${record.driftSeconds}s**\n`;
+    await appendFile(summaryPath, `\n${line}`);
+  }
+}

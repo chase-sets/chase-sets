@@ -25,6 +25,13 @@ import {
   listUnmappedScopeInboxRows,
 } from "../read-model/scope-coverage-queries";
 import {
+  catalogSyncDefaultRequiredProviderUnits,
+  catalogSyncProviderProfileUnits,
+  catalogSyncProviderUnitMatchesScope,
+  type CatalogSyncScope,
+} from "../../source-observations/api/providers/catalog-sync-scope-planner";
+import type { CatalogProviderIntegrationProfileVersionStore } from "../../source-observations/api/providers/provider-integration-profile-store";
+import {
   buildScopeCoverageMatrix,
   buildUnmappedScopeInboxReadModel,
   type ScopeCoverageMatrix,
@@ -50,7 +57,9 @@ export type ProviderScopeMappingServices = Readonly<{
   projectors: readonly ProjectionHandlerSet[];
 }>;
 
-export function createProviderScopeMappingRuntime(deps: CatalogRuntimeDeps): ProviderScopeMappingServices {
+export function createProviderScopeMappingRuntime(
+  deps: CatalogRuntimeDeps & { providerIntegrationProfiles?: CatalogProviderIntegrationProfileVersionStore },
+): ProviderScopeMappingServices {
   const { commandHandler } = createAggregateCommandHandler({
     eventStore: deps.eventStore,
     codec: createPassthroughDomainEventCodec<ProviderScopeMappingEvent>(),
@@ -78,10 +87,14 @@ export function createProviderScopeMappingRuntime(deps: CatalogRuntimeDeps): Pro
         return null;
       }
       const mappingRows = await listProviderScopeMappingsByScopeRecord(deps.db, scopeRecordId);
+      const requiredProviderUnits = deps.providerIntegrationProfiles
+        ? await coverageRequiredProviderUnits(deps.providerIntegrationProfiles, scope, mappingRows)
+        : [];
       return buildScopeCoverageMatrix({
         generatedAt: new Date().toISOString(),
         scope,
         mappingRows,
+        requiredProviderUnits,
         loadSyncStatus: (row) =>
           getScopeObservationSyncStatus(deps.db, {
             providerKey: row.provider_key,
@@ -98,4 +111,38 @@ export function createProviderScopeMappingRuntime(deps: CatalogRuntimeDeps): Pro
       },
     ] satisfies readonly ProjectionHandlerSet[],
   };
+}
+
+async function coverageRequiredProviderUnits(
+  profiles: CatalogProviderIntegrationProfileVersionStore,
+  scope: Parameters<typeof buildScopeCoverageMatrix>[0]["scope"],
+  mappingRows: readonly { provider_key: string; unit_key: string; disposition?: "no-equivalent" | null }[],
+) {
+  const catalogScope: CatalogSyncScope = {
+    scopeVersion: "catalog-sync-scope-v2",
+    productDomain: scope.product_domain,
+    productForm: null,
+    languageCode: "en",
+    reference: { kind: scope.scope_kind, scopeRecordId: scope.scope_record_id },
+  };
+  const versions = await profiles.listProfileVersions();
+  const candidates = catalogSyncProviderProfileUnits(versions).filter(({ version, unitKey }) =>
+    catalogSyncProviderUnitMatchesScope(version, unitKey, catalogScope),
+  );
+  const noEquivalentMappings = mappingRows
+    .filter((row) => row.disposition === "no-equivalent")
+    .map((row) => ({
+      providerKey: row.provider_key,
+      unitKey: row.unit_key,
+      disposition: "no-equivalent" as const,
+      scopeRecordId: scope.scope_record_id,
+      mappingId: "coverage",
+      mappingVersion: "coverage",
+      reviewStatus: "accepted",
+    }));
+  const required = catalogSyncDefaultRequiredProviderUnits(candidates, new Set(), noEquivalentMappings);
+  return required.map((unitKey) => ({
+    providerKey: candidates.find((candidate) => candidate.unitKey === unitKey)!.version.providerKey,
+    unitKey,
+  }));
 }

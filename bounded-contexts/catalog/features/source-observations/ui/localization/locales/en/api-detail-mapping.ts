@@ -70,6 +70,8 @@ export const catalogSourceObservationsApiDetailMappingEnglishTranslations = {
     "{unitKey} does not support {referenceKind} source-scope planning.",
   "catalog.features.sourceObservations.api.catalogSyncScopePlanner.providerScopeMappingMissing":
     "{unitKey} has no accepted provider scope mapping supplying its {coordinate} coordinate for this Catalog scope.",
+  "catalog.features.sourceObservations.api.catalogSyncScopePlanner.providerScopeMappingNoEquivalent":
+    "This provider unit has no equivalent for this Catalog scope: {reason}",
   "catalog.features.sourceObservations.api.catalogMergeCandidateMatcher.conflict.multipleExistingCatalogItems":
     "Matched Source Observations point at more than one existing Catalog Item.",
   "catalog.features.sourceObservations.api.catalogMergeCandidateMatcher.conflict.fieldMismatch":

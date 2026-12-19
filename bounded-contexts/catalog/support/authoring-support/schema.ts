@@ -32,7 +32,10 @@ import {
   catalogProviderScopeDiscoverySchemaMigrations,
   catalogProviderScopeDiscoverySchemaSql,
 } from "../../features/provider-scope-discovery/read-model/schema";
-import { catalogProviderScopeMappingSchemaSql } from "../../features/provider-scope-mapping/read-model/schema";
+import {
+  catalogProviderScopeMappingSchemaMigrations,
+  catalogProviderScopeMappingSchemaSql,
+} from "../../features/provider-scope-mapping/read-model/schema";
 import { catalogReferenceDataSchemaSql } from "../../features/reference-data/read-model/schema";
 import { catalogScopeRegistrySchemaSql } from "../../features/scope-registry/read-model/schema";
 import {
@@ -115,6 +118,7 @@ export const catalogAuthoringSchemaMigrations = [
   ...catalogCatalogItemSchemaMigrations,
   ...catalogProductMeasureSchemaMigrations,
   ...catalogProviderScopeDiscoverySchemaMigrations,
+  ...catalogProviderScopeMappingSchemaMigrations,
   ...catalogScopeSyncStateSchemaMigrations,
   ...catalogPromotionReferenceAccessPathMigrations,
   ...catalogDimensionSchemaMigrations,

@@ -46,6 +46,8 @@ export type ProviderScopeMappingWithScopeRow = Readonly<{
   review_status: ProviderScopeMappingReviewStatus;
   provenance: unknown;
   evidence: unknown;
+  disposition?: "no-equivalent" | null;
+  disposition_reason?: string | null;
   last_actor: string | null;
   last_reason: string | null;
   policy_version: string;
@@ -90,6 +92,8 @@ export async function listUnmappedScopeInboxRows(
        m.review_status,
        m.provenance,
        m.evidence,
+       m.disposition,
+       m.disposition_reason,
        m.last_actor,
        m.last_reason,
        m.policy_version,
