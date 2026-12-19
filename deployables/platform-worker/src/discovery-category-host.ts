@@ -467,8 +467,9 @@ async function hostEndpoints(options: DiscoveryCategoryHostOptions, shared: read
     socket: join(directory, "host.sock"),
     searchSocket: join(directory, "search.sock"),
     pickerSocket: join(directory, "picker.sock"),
-    // Prefixed, so no group's socket can take a dedicated service's name.
-    shared: Object.fromEntries(shared.map((name) => [name, join(directory, `group-${name}.sock`)])),
+    // By position, not name: a group name can be 40 characters, and a socket path is
+    // limited to about 104 bytes. Prefixed, so none takes a dedicated service's name.
+    shared: Object.fromEntries(shared.map((name, i) => [name, join(directory, `group-${i}.sock`)])),
   };
   return { directory, names, pipes: false };
 }

@@ -355,11 +355,11 @@ describe("Discovery category host configuration", () => {
     ]);
     // The allocation socket and the Inventory binding reach the host together, or not at all.
     const env = categoryHostEnvironment("/tmp/x/host.sock", on, {}, undefined, undefined, undefined, {
-      allocation: "/tmp/x/group-allocation.sock",
+      allocation: "/tmp/x/group-0.sock",
     });
     expect(env).toEqual({
       ...categoryHostEnvironment("/tmp/x/host.sock", categoryHostTargets(urls), {}),
-      NATIVE_HOST_ALLOCATION_SOCKET: "/tmp/x/group-allocation.sock",
+      NATIVE_HOST_ALLOCATION_SOCKET: "/tmp/x/group-0.sock",
       DISCOVERY_CATEGORY_INVENTORY_URL: inventory,
       DISCOVERY_CATEGORY_INVENTORY_ROLE: "cs_production_inventory",
       DISCOVERY_CATEGORY_INVENTORY_DATABASE: "chase_sets_production_inventory",
@@ -368,7 +368,7 @@ describe("Discovery category host configuration", () => {
     expect(() => categoryHostEnvironment("/tmp/x/host.sock", on, {})).toThrow("refused");
     expect(() =>
       categoryHostEnvironment("/tmp/x/host.sock", off, {}, undefined, undefined, undefined, {
-        allocation: "/tmp/x/group-allocation.sock",
+        allocation: "/tmp/x/group-0.sock",
       }),
     ).toThrow("refused");
     // Every context a registered group binds has its own bootstrap URL setting.
@@ -439,7 +439,7 @@ describe("Discovery category host configuration", () => {
     };
     const admission = { pass: async () => ({ admitted: false as const }) };
     const control = { query: async () => ({ rows: [] }) } as never;
-    const allocation = { socket: "/tmp/x/group-allocation.sock" };
+    const allocation = { socket: "/tmp/x/group-0.sock" };
     // Neither the socket nor the Inventory binding alone configures the allocation.
     for (const host of [
       { build, shared: {}, databases: { ...databases, inventory: targets.inventory!.database } },
@@ -2293,7 +2293,7 @@ describe("Discovery category host supervisor", () => {
       shared: ["allocation"],
     });
     const pickerSocket = host.socket.replace(/host\.sock$/u, "picker.sock");
-    const allocationSocket = host.socket.replace(/host\.sock$/u, "group-allocation.sock");
+    const allocationSocket = host.socket.replace(/host\.sock$/u, "group-0.sock");
     expect(host.shared.allocation?.socket).toBe(allocationSocket);
     expect(host.databases.inventory?.role).toBe("cs_production_inventory");
     expect(children[0]!.env).toMatchObject({
