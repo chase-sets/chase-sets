@@ -828,6 +828,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-platform-policy-projection-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-bounded-context-runtime",
+ "chase-sets-projection-runner",
+ "ryu-js",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-platform-runtime"
 version = "0.1.0"
 dependencies = [
@@ -892,6 +906,7 @@ dependencies = [
  "chase-sets-ordering-postage-policy-runner",
  "chase-sets-payments-dispute-evidence-runner",
  "chase-sets-payments-order-input-runner",
+ "chase-sets-platform-policy-projection-runner",
  "chase-sets-platform-runtime",
  "chase-sets-pricing-economics-override-runner",
  "chase-sets-pricing-fulfillment-input-runner",
