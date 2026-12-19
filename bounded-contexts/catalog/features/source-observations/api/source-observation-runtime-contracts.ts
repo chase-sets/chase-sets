@@ -668,6 +668,8 @@ export type CatalogSyncRunSelectedUnitSnapshot = Readonly<{
   role: CatalogSyncProviderParticipationPreview["units"][number]["role"];
   requirement: CatalogSyncProviderParticipationPreview["units"][number]["requirement"];
   childExecutionScope: SourceObservationIntegrationJobScope;
+  // Absent on runs enqueued before the digest existed.
+  profileContentDigest?: string;
 }>;
 
 export type CatalogSyncRunChildJobLink = Readonly<{

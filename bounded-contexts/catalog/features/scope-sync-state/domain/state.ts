@@ -63,17 +63,27 @@ export function deriveCatalogScopeSyncUnitState(status: CatalogScopeSyncUnitObse
   }
 }
 
+// The durable row records a digest of the provider profile content the unit
+// settled under beside its child execution scope, so a profile corrected in
+// place (same profileVersion) still invalidates the fast-forward.
+export const CATALOG_SCOPE_SYNC_PROFILE_CONTENT_DIGEST_KEY = "profileContentDigest";
+
 // A unit is safe to fast-forward ("Re-running Sync scope on a settled scope
 // is a fast no-op") only when its last known attempt settled AND the child
 // execution scope the planner would use today still matches the one that
-// settled. A mapping change, a language/product-form edit, or a provider
-// re-pointing its child scope invalidates the fast-forward automatically
-// because the stored childExecutionScope no longer deep-equals the current
-// one — no separate staleness signal is required for that case.
+// settled. A mapping change, a profile content correction, a language/product-form
+// edit, or a provider re-pointing its child scope invalidates the fast-forward
+// automatically because the stored childExecutionScope no longer deep-equals the
+// current one — no separate staleness signal is required for that case.
+//
+// Rows recorded before the digest existed say nothing about the content they
+// settled under. They re-import once, except where `legacyRowFastForwards`
+// says re-importing would spend provider credits without a budget.
 export function catalogScopeSyncUnitIsFastForwardable(input: {
   state: CatalogScopeSyncUnitState;
   storedChildExecutionScope: Readonly<Record<string, string>> | null;
   currentChildExecutionScope: Readonly<Record<string, string>> | null;
+  legacyRowFastForwards?: boolean;
 }): boolean {
   if (input.state !== "settled") {
     return false;
@@ -82,7 +92,16 @@ export function catalogScopeSyncUnitIsFastForwardable(input: {
     return false;
   }
 
-  return stableJsonStringify(input.storedChildExecutionScope) === stableJsonStringify(input.currentChildExecutionScope);
+  const digestKey = CATALOG_SCOPE_SYNC_PROFILE_CONTENT_DIGEST_KEY;
+  let current = input.currentChildExecutionScope;
+  if (!(digestKey in input.storedChildExecutionScope) && digestKey in current) {
+    if (!input.legacyRowFastForwards) {
+      return false;
+    }
+    current = Object.fromEntries(Object.entries(current).filter(([key]) => key !== digestKey));
+  }
+
+  return stableJsonStringify(input.storedChildExecutionScope) === stableJsonStringify(current);
 }
 
 // Deterministic key for a CatalogSyncScope v2 descriptor. Identity is the

@@ -26,6 +26,7 @@ import { type CatalogIntegrationRolloutControlPolicy } from "./governance/catalo
 import {
   catalogSyncAcceptedScopeMappingFromRow,
   normalizeCatalogSyncScope,
+  catalogSyncProviderConsumesCredits,
   previewCatalogSyncProviderParticipation,
   type CatalogSyncAcceptedScopeMapping,
   type CatalogSyncProviderParticipationPreview,
@@ -60,7 +61,7 @@ import {
   catalogSyncRunIdempotencyKey,
   catalogSyncRunFanoutProgress,
   catalogScopeSyncStateDescriptor,
-  compactStringRecord,
+  catalogScopeSyncStateChildScope,
   recordFromUnknownStringRecord,
   catalogScopeSyncObservedStatusFromChildLink,
   childExecutionScopesMatch,
@@ -215,17 +216,23 @@ export function createCatalogScopeSyncStateRuntime({
   }
 
   // A unit fast-forwards only when its durable state is "settled" for the
-  // CURRENT child execution scope (a mapping change, language edit, or
-  // provider re-point invalidates it automatically because the stored child
-  // execution scope no longer matches) and the referenced job record still
-  // exists and completed — defensive against retention pruning removing the
-  // job the durable row still points at.
+  // CURRENT child execution scope and profile content (a mapping change, an
+  // in-place profile correction, language edit, or provider re-point
+  // invalidates it automatically because the stored child execution scope no
+  // longer matches) and the referenced job record still exists and completed —
+  // defensive against retention pruning removing the job the durable row
+  // still points at. Rows settled before the content digest was recorded
+  // re-import once, except credit-consuming units: they fast-forward and adopt
+  // the current digest, so only later content corrections re-import them.
   async function resolveCatalogScopeSyncFastForwardJobId(
     scopeKey: string,
     unit: CatalogSyncRunSelectedUnitSnapshot,
   ): Promise<string | null> {
     if (unit.childExecutionScope.execution === "extension-set-names") return null;
-    const currentChildExecutionScope = compactStringRecord(unit.childExecutionScope);
+    const currentChildExecutionScope = catalogScopeSyncStateChildScope(
+      unit.childExecutionScope,
+      unit.profileContentDigest,
+    );
     const state = await readCatalogScopeSyncUnitState(deps.db, {
       scopeKey,
       providerKey: unit.providerKey,
@@ -238,6 +245,7 @@ export function createCatalogScopeSyncStateRuntime({
       state: state.state as CatalogScopeSyncUnitState,
       storedChildExecutionScope: recordFromUnknownStringRecord(state.child_execution_scope),
       currentChildExecutionScope,
+      legacyRowFastForwards: catalogSyncProviderConsumesCredits(unit.providerKey),
     });
     if (!fastForwardable) {
       return null;
@@ -268,7 +276,10 @@ export function createCatalogScopeSyncStateRuntime({
           displayName: child.displayName,
           role: selectedUnit?.role ?? "supplemental-marketplace-reference",
           requirement: selectedUnit?.requirement ?? "optional",
-          childExecutionScope: compactStringRecord(child.childExecutionScope),
+          childExecutionScope: catalogScopeSyncStateChildScope(
+            child.childExecutionScope,
+            selectedUnit?.profileContentDigest,
+          ),
           status: catalogScopeSyncObservedStatusFromChildLink(child, child.job),
           syncRunId: run.syncRunId,
           jobId: child.childJobId,
@@ -343,7 +354,7 @@ export function createCatalogScopeSyncStateRuntime({
       displayName: unit.displayName,
       role: unit.role,
       requirement: unit.requirement,
-      childExecutionScope: compactStringRecord(unit.childExecutionScope),
+      childExecutionScope: catalogScopeSyncStateChildScope(unit.childExecutionScope, unit.profileContentDigest),
       status: input.status,
       syncRunId: input.job.syncRunId,
       jobId: input.job.jobId,

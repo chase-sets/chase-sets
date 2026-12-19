@@ -80,6 +80,62 @@ describe("catalogScopeSyncUnitIsFastForwardable", () => {
     ).toBe(false);
   });
 
+  it("is not fast-forwardable when the profile content digest changed", () => {
+    expect(
+      catalogScopeSyncUnitIsFastForwardable({
+        state: "settled",
+        storedChildExecutionScope: { ...childScope, profileContentDigest: "before" },
+        currentChildExecutionScope: { ...childScope, profileContentDigest: "after" },
+        legacyRowFastForwards: true,
+      }),
+    ).toBe(false);
+    expect(
+      catalogScopeSyncUnitIsFastForwardable({
+        state: "settled",
+        storedChildExecutionScope: { ...childScope, profileContentDigest: "same" },
+        currentChildExecutionScope: { ...childScope, profileContentDigest: "same" },
+      }),
+    ).toBe(true);
+  });
+
+  it("re-imports a row recorded before the digest unless the legacy row may fast-forward", () => {
+    const current = { ...childScope, profileContentDigest: "current" };
+    expect(
+      catalogScopeSyncUnitIsFastForwardable({
+        state: "settled",
+        storedChildExecutionScope: childScope,
+        currentChildExecutionScope: current,
+      }),
+    ).toBe(false);
+    expect(
+      catalogScopeSyncUnitIsFastForwardable({
+        state: "settled",
+        storedChildExecutionScope: childScope,
+        currentChildExecutionScope: current,
+        legacyRowFastForwards: true,
+      }),
+    ).toBe(true);
+    expect(
+      catalogScopeSyncUnitIsFastForwardable({
+        state: "settled",
+        storedChildExecutionScope: childScope,
+        currentChildExecutionScope: { ...current, setId: "sv4-6" },
+        legacyRowFastForwards: true,
+      }),
+    ).toBe(false);
+  });
+
+  it("does not treat a digest missing from the current plan as a match for a recorded one", () => {
+    expect(
+      catalogScopeSyncUnitIsFastForwardable({
+        state: "settled",
+        storedChildExecutionScope: { ...childScope, profileContentDigest: "recorded" },
+        currentChildExecutionScope: childScope,
+        legacyRowFastForwards: true,
+      }),
+    ).toBe(false);
+  });
+
   it("is not fast-forwardable when either scope is unknown", () => {
     expect(
       catalogScopeSyncUnitIsFastForwardable({
