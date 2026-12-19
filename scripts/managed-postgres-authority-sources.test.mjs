@@ -972,6 +972,15 @@ function applyReviewedStepInsertions(record) {
   return applyStepInsertions(record, reviewedStepInsertions);
 }
 
+// #13072: these steps were inserted after the deployment-builder retirement, so apply their
+// final positions after that historical normalization rather than letting the retirement shift cancel them.
+function applyRevocationPrepareStepInsertions(record) {
+  return applyStepInsertions(record, [
+    { file: workflowPath, jobId: "deploy-staging", position: 22 },
+    { file: workflowPath, jobId: "deploy-production", position: 21 },
+  ]);
+}
+
 // Only the image build jobs need a builder. The two removed setup attempts
 // preceded image verification (formerly step 21 in staging, 16 in production).
 function removeDeploymentBuilders(grants) {
@@ -1576,7 +1585,8 @@ describe("managed Postgres authority source generator", () => {
     );
     expected.grants = removeDeploymentBuilders(expected.grants)
       .filter((record) => !isRetiredPreviewCleanupInitGrant(record))
-      .map(moveReviewedPreviewCleanupAnchors);
+      .map(moveReviewedPreviewCleanupAnchors)
+      .map(applyRevocationPrepareStepInsertions);
     // Exact stable-record multiset parity below is the authority; a whole-corpus total would only re-conflict.
     const isCatalogKeyring = ({ secretName }) => secretName === "CATALOG_OPERATOR_SESSION_KEYRING_JSON";
     expect(generated.grants.filter(isCatalogKeyring)).toEqual([]);
