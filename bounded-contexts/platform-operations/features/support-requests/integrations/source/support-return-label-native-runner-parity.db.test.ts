@@ -472,7 +472,9 @@ it.skipIf(!config)(
           ["sr_c", "rsh_c", "expired", "pending", "5", null, null, null, null],
           ["sr_e", "rsh_e", "requested", "pending", "seller", null, null, null, null],
         ]);
-        console.info("a: requests in both versions, labels, milestones, re-request, an early update, a foreign stream and filters");
+        console.info(
+          "a: requests in both versions, labels, milestones, re-request, an early update, a foreign stream and filters",
+        );
 
         // Hand the leased checkpoint to the incumbent on the native target and back.
         await event("rsh_e", "label-ready.v1", { trackingIdentifier: "9E", readyAt: "2026-12-03T00:00:00Z" });

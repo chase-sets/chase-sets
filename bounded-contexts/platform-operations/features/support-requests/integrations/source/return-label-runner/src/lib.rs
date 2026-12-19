@@ -17,7 +17,8 @@ mod tests;
 pub const SUBSCRIPTION: &str = "support.return-label-source-projection";
 pub const PROJECTION: &str = "support-return-label-source-projection";
 pub const CHECKPOINT: &str = "support-return-label-source-projection:fulfillment:v1";
-pub const LEASE: &str = "projection-group:platform-operations.support-return-label-source-projection";
+pub const LEASE: &str =
+    "projection-group:platform-operations.support-return-label-source-projection";
 pub const REQUESTED_V1: &str = "fulfillment.return-shipment.requested.v1";
 pub const REQUESTED_V2: &str = "fulfillment.return-shipment.requested.v2";
 pub const LABEL_READY: &str = "fulfillment.return-shipment.label-ready.v1";
@@ -158,12 +159,16 @@ pub fn plan(row: &Fact) -> Result<Option<Step>, NotAnObject> {
         _ => advance("expired", "expiredAt"),
     };
     Ok(Some(
-        evaluate(data, &binds).map_or_else(Step::Stall, |values| Step::Run(Statement { sql, values })),
+        evaluate(data, &binds)
+            .map_or_else(Step::Stall, |values| Step::Run(Statement { sql, values })),
     ))
 }
 
 /// The binds in order, or the first member this port does not render.
-fn evaluate(data: &Map<String, Value>, binds: &[Bind]) -> Result<Vec<Option<String>>, &'static str> {
+fn evaluate(
+    data: &Map<String, Value>,
+    binds: &[Bind],
+) -> Result<Vec<Option<String>>, &'static str> {
     binds
         .iter()
         .map(|b| match *b {

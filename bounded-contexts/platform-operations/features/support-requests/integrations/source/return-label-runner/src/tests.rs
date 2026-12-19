@@ -118,7 +118,10 @@ fn the_context_declares_the_subscription_reset_and_table() {
     assert_eq!(subscriptions.len(), 1);
     assert_eq!(subscriptions[0]["subscriptionName"], json!(SUBSCRIPTION));
     assert_eq!(subscriptions[0]["sourceContextName"], json!(REPLAY.source));
-    assert_eq!(subscriptions[0]["subscriptionVersion"], json!(REPLAY.version));
+    assert_eq!(
+        subscriptions[0]["subscriptionVersion"],
+        json!(REPLAY.version)
+    );
     assert_eq!(subscriptions[0]["eventTypes"], json!(EVENT_TYPES));
     assert!(subscriptions[0].get("streamPrefixes").is_none());
     assert!(subscriptions[0].get("filterToEventTypes").is_none());
@@ -168,8 +171,14 @@ fn both_request_versions_upsert_the_label_source() {
     assert_eq!(step(REQUESTED_V1, data.clone()), expected);
     assert_eq!(step(REQUESTED_V2, data), expected);
     assert_eq!(
-        step(REQUESTED_V2, json!({ "supportRequestId": 7, "costPayer": false })),
-        run(REQUESTED_SQL, vec![s("7"), None, s("false"), None, None, None])
+        step(
+            REQUESTED_V2,
+            json!({ "supportRequestId": 7, "costPayer": false })
+        ),
+        run(
+            REQUESTED_SQL,
+            vec![s("7"), None, s("false"), None, None, None]
+        )
     );
 }
 
@@ -183,19 +192,38 @@ fn label_facts_bind_their_members() {
         ),
         run(
             LABEL_READY_SQL,
-            vec![s("rsh_1"), s("1Z"), s("https://l"), s("812"), s("USD"), s(AT)]
+            vec![
+                s("rsh_1"),
+                s("1Z"),
+                s("https://l"),
+                s("812"),
+                s("USD"),
+                s(AT)
+            ]
         )
     );
     assert_eq!(
-        step(LABEL_READY, json!({ "returnShipmentId": "rsh_1", "postageAmountCents": 8.5 })),
-        run(LABEL_READY_SQL, vec![s("rsh_1"), None, None, s("8.5"), None, None])
+        step(
+            LABEL_READY,
+            json!({ "returnShipmentId": "rsh_1", "postageAmountCents": 8.5 })
+        ),
+        run(
+            LABEL_READY_SQL,
+            vec![s("rsh_1"), None, None, s("8.5"), None, None]
+        )
     );
     assert_eq!(
-        step(LABEL_FAILED, json!({ "returnShipmentId": "rsh_1", "failureReason": "declined", "failedAt": AT })),
+        step(
+            LABEL_FAILED,
+            json!({ "returnShipmentId": "rsh_1", "failureReason": "declined", "failedAt": AT })
+        ),
         run(LABEL_FAILED_SQL, vec![s("rsh_1"), s("declined"), s(AT)])
     );
     assert_eq!(
-        step(LABEL_VOIDED, json!({ "returnShipmentId": "rsh_1", "voidedAt": AT })),
+        step(
+            LABEL_VOIDED,
+            json!({ "returnShipmentId": "rsh_1", "voidedAt": AT })
+        ),
         run(LABEL_VOIDED_SQL, vec![s("rsh_1"), s(AT)])
     );
 }
@@ -219,7 +247,10 @@ fn milestones_advance_the_status_with_their_time() {
     }
     // Only the handler's own time member is read.
     assert_eq!(
-        step(DELIVERED, json!({ "returnShipmentId": "rsh_1", "occurredAt": AT })),
+        step(
+            DELIVERED,
+            json!({ "returnShipmentId": "rsh_1", "occurredAt": AT })
+        ),
         run(ADVANCE_SQL, vec![s("rsh_1"), s("delivered"), None])
     );
 }
