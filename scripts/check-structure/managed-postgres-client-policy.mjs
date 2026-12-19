@@ -301,12 +301,12 @@ const categoryWriter = {
 };
 const categoryHost = {
   dir: "deployables/platform-worker/native",
-  manifest: "5b025e1e04acc3b42c39f0c7c4b553c7962a63460a759eba3cb9cd1ebe83241f",
+  manifest: "a839290f572e57d6c7ad30396c13159832e44e5ae0dcbb0951a75e0a3327ce4b",
   consumers: {
     "src/bin/discovery-projections.rs": "b91a8db940ea06dfba0731e04662778077663c23a080b9d7863d420392c0be71",
     "src/projections/config.rs": "d3c8dcbceba2adc119944162999c914dba15000788d7278e8fe74dcdc6f15cf3",
     // The registry of groups served through the shared runner's endpoints.
-    "src/projections/shared.rs": "de4fa611e45a202a2fdd645a0ec3ffa3984b939ede6e064bc2649d7b81111352",
+    "src/projections/shared.rs": "9cf37d7cc89f252de8f47a43ef30386e9ba29417851fbdb4e68b65ce78c8a165",
     "src/projections/tests.rs": "2f51447c39de992a7ababe1924f7e2d37c81a0537cbc20675a521e793450eb13",
   },
 };
