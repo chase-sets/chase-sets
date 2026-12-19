@@ -305,12 +305,19 @@ fn binds_follow_node_postgres_and_refusals_follow_the_incumbent() {
         values(RECORDED, signup(json!({"interests": null})))[3],
         s("null")
     );
-    // Numbers, booleans and objects bind as their text; arrays are refused.
+    // Numbers and booleans bind as their text; arrays and objects are refused.
     let v = values(
         RECORDED,
-        signup(json!({"role": 1e21, "email": true, "signupId": {"id": 1.50}})),
+        signup(json!({"role": 1e21, "email": true, "signupId": 1.50})),
     );
-    assert_eq!(&v[..3], &[s(r#"{"id":1.5}"#), s("true"), s("1e+21")]);
+    assert_eq!(&v[..3], &[s("1.5"), s("true"), s("1e+21")]);
+    assert_eq!(
+        plan(
+            &fact(RECORDED, signup(json!({"signupId": {"id": 1, "kind": "x"}}))),
+            NOW
+        ),
+        Err(Stop::Bind("signupId"))
+    );
     assert_eq!(
         plan(&fact(RECORDED, signup(json!({"role": ["a"]}))), NOW),
         Err(Stop::Bind("role"))

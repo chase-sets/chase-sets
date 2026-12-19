@@ -24,7 +24,7 @@ and quarantine. Each fact becomes the one statement of the incumbent
   same one, and keeps `updated_at` monotonic.
 
 Every bind is what node-postgres sends: SQL NULL for null or undefined, a
-string as itself, a number, boolean or object as its `JSON.stringify` text,
+string as itself, a number or boolean as its `JSON.stringify` text,
 and `JSON.stringify` text into the two jsonb columns. Reading a member of an
 absent or null `source` or `cohortQuality` throws and quarantines the
 stream, as do PostgreSQL's rejections (a taken email, a NULL required column,
@@ -39,9 +39,10 @@ own time, which each replay records again on both sides.
 
 - A payload that is not an object stalls the group without writing, as the
   incumbent's page read refuses it itself.
-- A member bound as an array (node-postgres sends a PostgreSQL array
-  literal) stalls the group rather than send a different text. No producer
-  writes one.
+- A member bound as an array or object stalls the group rather than send a
+  different text: node-postgres sends a PostgreSQL array literal, or the
+  object's `JSON.stringify` text in its jsonb key order. No producer writes
+  one.
 
 ## Evidence and cutover
 
