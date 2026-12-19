@@ -1,0 +1,388 @@
+// Selects the native (Rust) crates under bounded-contexts/ and infrastructure/ whose cargo tests a
+// change can affect. Most of them pin a TypeScript incumbent in their own unit tests (include_str! of
+// the incumbent's projection.ts, contracts and fixtures), so a change to that incumbent must run the
+// crate's tests even though no Rust changed.
+//
+// A crate's tests read its own files and every file its Rust sources include (include_str!,
+// include_bytes!, include! and #[path]). They also compile the library code of every crate in its
+// Cargo path-dependency closure, with what that code includes; a dependency's tests, examples,
+// benches and Markdown do not reach them. Paths built with concat! from a macro argument become a
+// wildcard, so the selection stays conservative. When the changed files are unknown, every crate is
+// selected; when only the workflow that runs the tests changed, one small crate exercises it.
+import { spawn } from "node:child_process";
+import { readdirSync, readFileSync, realpathSync } from "node:fs";
+import path from "node:path";
+import process from "node:process";
+import { fileURLToPath } from "node:url";
+
+const rootDir = fileURLToPath(new URL("../../", import.meta.url));
+
+const crateRoots = ["bounded-contexts", "infrastructure"];
+const skippedDirectories = new Set(["node_modules", "target", "dist", "coverage"]);
+
+export const nativeCrateScopeSelector = "scripts/lib/native-crate-test-scope.mjs";
+export const nativeCrateTestsWorkflow = ".github/workflows/platform-pr.yml";
+
+function toPosix(file) {
+  return file.split(path.sep).join("/");
+}
+
+function findManifests(root) {
+  const found = [];
+  const walk = (relative) => {
+    for (const entry of readdirSync(path.join(root, ...relative.split("/")), { withFileTypes: true })) {
+      if (entry.name.startsWith(".") || skippedDirectories.has(entry.name)) continue;
+      const child = relative + "/" + entry.name;
+      if (entry.isDirectory()) walk(child);
+      else if (entry.isFile() && entry.name === "Cargo.toml") found.push(child);
+    }
+  };
+  for (const crateRoot of crateRoots) walk(crateRoot);
+  return found.sort();
+}
+
+function cargoMetadata(cargo, manifestPath) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(
+      cargo,
+      ["metadata", "--no-deps", "--offline", "--format-version", "1", "--manifest-path", manifestPath],
+      { stdio: ["ignore", "pipe", "pipe"] },
+    );
+    const stdout = [];
+    const stderr = [];
+    child.stdout.on("data", (chunk) => stdout.push(chunk));
+    child.stderr.on("data", (chunk) => stderr.push(chunk));
+    child.on("error", reject);
+    child.on("close", (status) => {
+      if (status !== 0) {
+        reject(new Error("cargo metadata failed for " + manifestPath + ": " + Buffer.concat(stderr).toString().trim()));
+        return;
+      }
+      resolve(JSON.parse(Buffer.concat(stdout).toString()));
+    });
+  });
+}
+
+async function mapLimited(items, limit, fn) {
+  const results = new Array(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const index = next++;
+      results[index] = await fn(items[index]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
+}
+
+function relativeInside(root, absolute, what) {
+  const relative = path.relative(root, absolute);
+  if (relative === "" || relative === ".." || relative.startsWith(".." + path.sep) || path.isAbsolute(relative)) {
+    throw new Error(what + " resolves outside the repository (" + absolute + ").");
+  }
+  return toPosix(relative);
+}
+
+// Reads one Rust string literal (plain or raw) at index; returns its value and the index after it.
+function readStringLiteral(source, index) {
+  const raw = /^r(#*)"/.exec(source.slice(index, index + 16));
+  if (raw) {
+    const close = '"' + raw[1];
+    const start = index + raw[0].length;
+    const end = source.indexOf(close, start);
+    if (end < 0) return undefined;
+    return { value: source.slice(start, end), end: end + close.length };
+  }
+  if (source[index] !== '"') return undefined;
+  let value = "";
+  for (let i = index + 1; i < source.length; i++) {
+    const char = source[i];
+    if (char === "\\") {
+      value += source[i + 1];
+      i++;
+    } else if (char === '"') {
+      return { value, end: i + 1 };
+    } else {
+      value += char;
+    }
+  }
+  return undefined;
+}
+
+function skipSpace(source, index) {
+  while (index < source.length && /\s/.test(source[index])) index++;
+  return index;
+}
+
+// Skips one balanced token tree, stopping before a top-level comma or closing delimiter.
+function skipArgument(source, index) {
+  let depth = 0;
+  while (index < source.length) {
+    const literal = readStringLiteral(source, index);
+    if (literal) {
+      index = literal.end;
+      continue;
+    }
+    const char = source[index];
+    if ("([{".includes(char)) depth++;
+    else if (")]}".includes(char)) {
+      if (depth === 0) return index;
+      depth--;
+    } else if (char === "," && depth === 0) return index;
+    index++;
+  }
+  return index;
+}
+
+// The path a macro argument names, with "*" for any part that is not a literal.
+function readPathArgument(source, index) {
+  index = skipSpace(source, index);
+  const literal = readStringLiteral(source, index);
+  if (literal) return literal.value;
+  const concat = /^concat!\s*\(/.exec(source.slice(index));
+  if (!concat) return "*";
+  index += concat[0].length;
+  let pattern = "";
+  for (;;) {
+    index = skipSpace(source, index);
+    if (index >= source.length || source[index] === ")") return pattern;
+    const part = readStringLiteral(source, index);
+    let end;
+    if (part && [",", ")"].includes(source[skipSpace(source, part.end)])) {
+      pattern += part.value;
+      end = skipSpace(source, part.end);
+    } else {
+      pattern += "*";
+      end = skipArgument(source, index);
+    }
+    if (end >= source.length) return pattern;
+    index = source[end] === "," ? end + 1 : end;
+  }
+}
+
+// Every file path (relative to the source file, "*" for a non-literal part) a Rust source reads at compile time.
+export function rustSourceInputs(source) {
+  const paths = [];
+  const macro = /\binclude(?:_str|_bytes)?!\s*\(/g;
+  for (let match = macro.exec(source); match; match = macro.exec(source)) {
+    paths.push(readPathArgument(source, match.index + match[0].length));
+  }
+  const attribute = /#\[\s*path\s*=\s*/g;
+  for (let match = attribute.exec(source); match; match = attribute.exec(source)) {
+    const literal = readStringLiteral(source, match.index + match[0].length);
+    if (literal) paths.push(literal.value);
+  }
+  return paths;
+}
+
+// Files a crate's own tests read but its dependents never compile, relative to the crate directory.
+export function testOnlyCrateFile(relative) {
+  const name = path.posix.basename(relative);
+  return (
+    /^(?:tests|examples|benches)\//.test(relative) ||
+    name === "tests.rs" ||
+    /_tests?\.rs$/.test(name) ||
+    name.endsWith(".md")
+  );
+}
+
+// The crate's own files, leaving out nested crates, which own theirs.
+function crateFiles(root, directory, crateDirectories) {
+  const found = [];
+  const walk = (relative) => {
+    for (const entry of readdirSync(path.join(root, ...relative.split("/")), { withFileTypes: true })) {
+      if (entry.name.startsWith(".") || skippedDirectories.has(entry.name)) continue;
+      const child = relative + "/" + entry.name;
+      if (entry.isDirectory()) {
+        if (!crateDirectories.has(child)) walk(child);
+      } else if (entry.isFile() && entry.name.endsWith(".rs")) found.push(child);
+    }
+  };
+  walk(directory);
+  return found;
+}
+
+function patternMatcher(pattern) {
+  if (!pattern.includes("*")) return (file) => file === pattern;
+  const expression = new RegExp(
+    "^" +
+      pattern
+        .split("*")
+        .map((part) => part.replace(/[.+?^$()|[\]{}\\]/g, "\\$&"))
+        .join(".*") +
+      "$",
+  );
+  return (file) => expression.test(file);
+}
+
+// Resolves a source-relative input against the repository; a pattern that is not anchored in the
+// repository (a wildcard before any directory) matches every file.
+function resolveInput(sourceFile, input) {
+  if (input.startsWith("*")) return "*";
+  const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(sourceFile), input));
+  if (resolved.startsWith("../") || resolved === ".." || path.posix.isAbsolute(resolved)) {
+    throw new Error(sourceFile + " includes " + input + ", which resolves outside the repository.");
+  }
+  return resolved;
+}
+
+function sorted(values) {
+  return [...values].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+// Every native crate with what its tests read: its own directory and includes (all of them), and its
+// path-dependency closure's directories and library includes.
+export async function nativeCrateInputs(root = rootDir, { cargo = "cargo", concurrency = 8 } = {}) {
+  const repository = realpathSync(root);
+  const manifests = findManifests(repository);
+  const crateDirectories = new Set(manifests.map((manifest) => path.posix.dirname(manifest)));
+  const metadata = await mapLimited(manifests, concurrency, (manifest) =>
+    cargoMetadata(cargo, path.join(repository, ...manifest.split("/"))),
+  );
+  const crates = new Map();
+  manifests.forEach((manifest, index) => {
+    const dir = path.posix.dirname(manifest);
+    const canonical = realpathSync(path.join(repository, ...manifest.split("/")));
+    const owner = metadata[index].packages.filter((candidate) => realpathSync(candidate.manifest_path) === canonical);
+    if (owner.length !== 1) throw new Error("cargo metadata did not describe exactly " + dir + ".");
+    const pkg = owner[0];
+    for (const target of pkg.targets) {
+      const source = relativeInside(repository, realpathSync(target.src_path), dir + "'s target " + target.name);
+      if (!source.startsWith(dir + "/")) {
+        throw new Error(dir + "'s target " + target.name + " is outside its crate directory (" + source + ").");
+      }
+    }
+    const dependencies = pkg.dependencies
+      .filter((dependency) => dependency.path !== undefined)
+      .map((dependency) =>
+        relativeInside(repository, realpathSync(dependency.path), dir + "'s path dependency " + dependency.name),
+      );
+    const inputs = new Set();
+    const libraryInputs = new Set();
+    for (const file of crateFiles(repository, dir, crateDirectories)) {
+      const text = readFileSync(path.join(repository, ...file.split("/")), "utf8");
+      const testOnly = testOnlyCrateFile(file.slice(dir.length + 1));
+      for (const input of rustSourceInputs(text)) {
+        const resolved = resolveInput(file, input);
+        inputs.add(resolved);
+        // A file inside the crate reaches dependents through the crate's own directory, test files aside.
+        if (!testOnly && !resolved.startsWith(dir + "/")) libraryInputs.add(resolved);
+      }
+    }
+    crates.set(dir, { dependencies, inputs, libraryInputs });
+  });
+
+  return sorted(crates.keys()).map((dir) => {
+    const closure = new Set();
+    const pending = [...crates.get(dir).dependencies];
+    while (pending.length > 0) {
+      const next = pending.pop();
+      if (next === dir || closure.has(next)) continue;
+      const member = crates.get(next);
+      if (!member) {
+        throw new Error(dir + " depends on " + next + ", which is not a crate under " + crateRoots.join(" or ") + ".");
+      }
+      closure.add(next);
+      pending.push(...member.dependencies);
+    }
+    const libraryInputs = new Set();
+    for (const member of closure) for (const input of crates.get(member).libraryInputs) libraryInputs.add(input);
+    return {
+      crate: dir,
+      inputs: sorted(crates.get(dir).inputs),
+      dependencies: sorted(closure),
+      dependencyInputs: sorted(libraryInputs),
+    };
+  });
+}
+
+// The innermost crate directory holding a file, or undefined.
+function owningCrate(crateDirectories, file) {
+  let owner;
+  for (const directory of crateDirectories) {
+    if (file.startsWith(directory + "/") && (owner === undefined || directory.length > owner.length)) owner = directory;
+  }
+  return owner;
+}
+
+// The crates (sorted) whose tests a change can affect; every crate when the list is unknown.
+export function selectNativeCrates(crateInputs, changedFiles) {
+  const all = crateInputs.map((entry) => entry.crate);
+  if (
+    !Array.isArray(changedFiles) ||
+    changedFiles.length === 0 ||
+    changedFiles.some((file) => typeof file !== "string" || !file) ||
+    changedFiles.includes(nativeCrateScopeSelector)
+  ) {
+    return all;
+  }
+  const owners = changedFiles.map((file) => {
+    const crate = owningCrate(all, file);
+    return { file, crate, testOnly: crate !== undefined && testOnlyCrateFile(file.slice(crate.length + 1)) };
+  });
+  const selected = crateInputs
+    .filter(({ crate, inputs, dependencies, dependencyInputs }) => {
+      const own = inputs.map(patternMatcher);
+      const library = dependencyInputs.map(patternMatcher);
+      return owners.some(
+        (change) =>
+          (change.crate === crate && !change.file.endsWith(".md")) ||
+          (!change.testOnly && dependencies.includes(change.crate)) ||
+          own.some((matches) => matches(change.file)) ||
+          library.some((matches) => matches(change.file)),
+      );
+    })
+    .map((entry) => entry.crate);
+  // A workflow change runs the job's command on one crate without paying for all of them.
+  if (selected.length === 0 && changedFiles.includes(nativeCrateTestsWorkflow) && all.length > 0) return [all[0]];
+  return selected;
+}
+
+function parseJson(json) {
+  try {
+    return JSON.parse(json ?? "");
+  } catch {
+    return undefined;
+  }
+}
+
+// PR Required's check: Native Crate Tests must succeed when it had crates to test, and may only be
+// skipped when the selection was empty.
+export function nativeCrateTestsResultProblem(cratesJson, result) {
+  const crates = parseJson(cratesJson);
+  if (!Array.isArray(crates) || crates.some((crate) => typeof crate !== "string" || !crate)) {
+    return "Native Crate Tests has an unknown or missing crate selection.";
+  }
+  if (crates.length > 0 && result !== "success") {
+    return (
+      "Native Crate Tests was required for " + crates.length + " crate(s) but finished with result '" + result + "'."
+    );
+  }
+  if (crates.length === 0 && result !== "skipped" && result !== "success") {
+    return "Native Crate Tests was not required but finished with unexpected result '" + result + "'.";
+  }
+  return undefined;
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const [mode, ...rest] = process.argv.slice(2);
+  if (rest.length > 0 || !["select", "require-result"].includes(mode)) {
+    throw new Error(
+      "Expected select (CHANGED_FILES_JSON) or require-result (NATIVE_CRATES_JSON, NATIVE_CRATE_TESTS_RESULT).",
+    );
+  }
+  if (mode === "select") {
+    const crateInputs = await nativeCrateInputs();
+    console.log(JSON.stringify(selectNativeCrates(crateInputs, parseJson(process.env.CHANGED_FILES_JSON))));
+  } else {
+    const problem = nativeCrateTestsResultProblem(
+      process.env.NATIVE_CRATES_JSON,
+      process.env.NATIVE_CRATE_TESTS_RESULT,
+    );
+    if (problem) {
+      console.error(problem);
+      process.exitCode = 1;
+    }
+  }
+}

@@ -82,6 +82,7 @@ jobs:
       unit_tests_required: ${{ steps.gate-plan.outputs.unit_tests_required }}
       db_tests_required: ${{ steps.gate-plan.outputs.db_tests_required }}
       discovery_parity: ${{ steps.discovery-parity.outputs.selected }}
+      native_crates_json: ${{ steps.native-crates.outputs.crates_json }}
       e2e_tests_required: ${{ steps.gate-plan.outputs.e2e_tests_required }}
       catalog_uat_synthetic_required: ${{ steps.gate-plan.outputs.catalog_uat_synthetic_required }}
       corten_marketplace_browser_required: ${{ steps.gate-plan.outputs.corten_marketplace_browser_required }}
@@ -150,6 +151,15 @@ jobs:
           set -euo pipefail
           selected="$(node ./scripts/lib/discovery-suggestion-parity-scope.mjs)"
           echo "selected=$selected" >> "$GITHUB_OUTPUT"
+
+      - name: Select native crates to test
+        id: native-crates
+        env:
+          CHANGED_FILES_JSON: ${{ steps.scope.outputs.changed_files_json }}
+        run: |
+          set -euo pipefail
+          crates="$(node ./scripts/lib/native-crate-test-scope.mjs select)"
+          echo "crates_json=$crates" >> "$GITHUB_OUTPUT"
 
       - name: Resolve shared gate plan
         id: gate-plan
@@ -334,6 +344,63 @@ jobs:
           CHANGED_FILES_JSON: ${{ needs['change-scope'].outputs.changed_files_json }}
           REQUIRED_PROOF_SELECTION_MODE: ${{ needs['change-scope'].outputs.required_proof_selection_mode }}
         run: node ./scripts/lib/context-proof-sets.mjs run
+
+  # Most native crates pin a TypeScript incumbent's statements and contracts in their own unit tests.
+  # Run the tests of every crate whose sources, includes or path dependencies changed.
+  native-crate-tests:
+    name: Native Crate Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    needs: change-scope
+    if: needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.native_crates_json != '[]'
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: native-crates-v1-${{ runner.os }}-${{ hashFiles('bounded-contexts/**/Cargo.lock', 'infrastructure/**/Cargo.lock') }}
+          restore-keys: native-crates-v1-${{ runner.os }}-
+
+      - name: Test the selected native crates
+        timeout-minutes: 40
+        env:
+          NATIVE_CRATES_JSON: ${{ needs['change-scope'].outputs.native_crates_json }}
+          # Keep a transient registry outage from consuming the merge-group budget.
+          CARGO_HTTP_TIMEOUT: "30"
+          CARGO_NET_RETRY: "2"
+          # One shared target serves every crate; without debug info or incremental state it stays
+          # within the runner's disk when every crate is selected.
+          CARGO_PROFILE_DEV_DEBUG: "0"
+          CARGO_INCREMENTAL: "0"
+        run: |
+          set -euo pipefail
+          target="$RUNNER_TEMP/native-crate-tests"
+          mapfile -t crates < <(jq -r '.[]' <<<"$NATIVE_CRATES_JSON")
+          if [ "${#crates[@]}" -eq 0 ]; then
+            echo "Native Crate Tests started without a crate to test." >&2
+            exit 1
+          fi
+          failed=()
+          for crate in "${crates[@]}"; do
+            echo "::group::$crate"
+            if ! cargo test --locked --manifest-path "$crate/Cargo.toml" --target-dir "$target" --all-targets --all-features; then
+              failed+=("$crate")
+            fi
+            echo "::endgroup::"
+          done
+          if [ "${#failed[@]}" -gt 0 ]; then
+            printf 'Native crate tests failed in %s\n' "${failed[@]}" >&2
+            exit 1
+          fi
+          echo "Tested ${#crates[@]} native crate(s)."
 
   db-tests:
     name: DB Profile Tests (${{ matrix.db-workspace-group }})
@@ -2545,6 +2612,7 @@ jobs:
       - typecheck
       - unit-tests
       - canonical-proof-sets
+      - native-crate-tests
       - db-tests
       - e2e-tests
       - catalog-uat-synthetic
@@ -2639,6 +2707,12 @@ jobs:
           REQUIRED_PROOF_SELECTION_MODE: ${{ needs['change-scope'].outputs.required_proof_selection_mode }}
           CANONICAL_PROOF_RESULT: ${{ needs['canonical-proof-sets'].result }}
         run: node ./scripts/lib/context-proof-sets.mjs require-result
+
+      - name: Verify native crate tests
+        env:
+          NATIVE_CRATES_JSON: ${{ needs['change-scope'].outputs.native_crates_json }}
+          NATIVE_CRATE_TESTS_RESULT: ${{ needs['native-crate-tests'].result }}
+        run: node ./scripts/lib/native-crate-test-scope.mjs require-result
 
       - name: Summarize PR release status
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
