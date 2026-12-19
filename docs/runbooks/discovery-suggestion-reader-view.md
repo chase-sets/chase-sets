@@ -81,6 +81,64 @@ views or grants exist or that a rebuild has run in staging. Before installing
 either view, the host must recheck the then-active writer revision and any
 separately dispatched rebuild job or operator runner.
 
+### Staging isolation boundary
+
+Decision for
+[#12317 Choose an enforceable staging isolation boundary for the Discovery suggestion reader](https://github.com/chase-sets/chase-sets/issues/12317):
+keep the reader on the existing managed staging cluster and the authoritative
+Discovery database, and enforce its boundary with privileges, not with the
+database name it may request. No dedicated host, copy, pool or spend.
+
+This changes the accepted direct-reader contract, so it is stated here rather
+than substituted. The managed service admits any login to a sibling database
+whose ACL grants PUBLIC CONNECT, and one such sibling is superuser-owned outside
+the context prefix, so no grant we control can refuse the session. The
+incumbent TypeScript Discovery API, which this reader replaces, already holds
+a login with the same admission and with owner rights in Discovery. A reader
+whose only privileges are Discovery CONNECT, public schema USAGE and SELECT on
+the serving views is narrower than the path it replaces. A dedicated,
+operator-run PostgreSQL instance would make the reader stricter than the writer
+on the same data while adding a host, backups, a restore owner and a second
+recovery contract; it is not worth that cost for this boundary.
+
+The boundary the reader must meet, and the proof that replaces a refused
+sibling connection:
+
+1. In Discovery: CONNECT, public schema USAGE and SELECT on the two serving
+   views only. No base or shadow table, column, sequence, function, TEMP or
+   CREATE privilege, and no role membership. The existing provisioning
+   transaction and view installer checks already enforce this.
+2. In every sibling the managed service admits it to: nothing beyond what
+   PUBLIC holds, and PUBLIC must hold no privilege on a user relation or
+   sequence and no EXECUTE on a user-defined SECURITY DEFINER function. Admission
+   to a sibling is accepted; reading or changing anything in it is not. A
+   sibling the check cannot inspect counts as a refusal, not as clean.
+3. Transport stays verify-full TLS with SCRAM to the direct endpoint. The
+   credential lives only in its dedicated Secret and is attached only to the
+   native reader.
+
+The sibling rule needs a session in each sibling, because a Discovery session
+cannot read another database's catalog. The provisioner's current
+`sibling-public-connect` refusal stays in force until a reviewed change
+replaces it with this per-sibling privilege check, run as the new reader in its
+own read-only sessions after COMMIT and before the Secret is handed to the view
+installer. A failed or incomplete sibling check leaves the role without views and
+is reconciled read-only, like any other uncertain provisioning outcome.
+
+The bounded local proof extends the existing native suggestion parity fixture
+on one disposable PostgreSQL 18 instance: a sibling with default PUBLIC
+CONNECT, a table, a sequence and two SECURITY DEFINER functions, one with
+PUBLIC EXECUTE revoked and one without. The reader's verify-full login to
+Discovery and both views must succeed; its session in the sibling may open but
+every read, write, sequence use and the revoked function must fail; the check
+must refuse while the PUBLIC-executable SECURITY DEFINER function exists and
+pass after it is revoked. Rebuild, rollback and stale-read behaviour reuse the
+fixture's existing cases. No staging resource or grant changes for the proof.
+
+Revoking PUBLIC CONNECT across the staging context databases would narrow every
+context login, not only this one. That is a separate platform change with its
+own preservation evidence, not a precondition for this reader.
+
 ### Measure the staging reader ACL baseline
 
 Before any role change, the Platform host dispatches
@@ -363,7 +421,9 @@ drift or uncertainty. The policy module supplies no rollback command.
 
 Use `Provision the staging Discovery suggestion reader` only after the protected
 read-only preflight reports `clean_absent_reader` and zero sibling databases
-with PUBLIC CONNECT. Reserve the single staging attempt. The workflow fixes the
+with PUBLIC CONNECT. The zero-sibling condition is the provisioner's current
+refusal; the [staging isolation boundary](#staging-isolation-boundary) replaces it
+with a per-sibling privilege check once that change is reviewed and released. Reserve the single staging attempt. The workflow fixes the
 immutable Secret name to `discovery-suggestion-reader-0000000000000001`; a
 dispatcher cannot select another reservation. From
 protected `main`, supply the exact applied writer head, run and attempt, the
