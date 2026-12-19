@@ -259,19 +259,21 @@ const projectionRunner = {
       "59ad24e552945f692ba38aad575d8851043b94449e282a4c2e8e768d33e749f2",
   },
   consumers: {
-    "src/postgres/recovery.rs": "865f560eb6f10032ea664e31f54028c90188c736170b28ac99dbfa7fbebaf6f8",
-    "src/postgres/retry.rs": "a26d8980b5084de19233be2978dbf274c027be6e4a444f0c400a0e32e3771424",
+    "src/postgres/recovery.rs": "a771a2fcf04a7fc967302b84dffef77a53225c781b2ad09d1f3c67b1f5fd8568",
+    "src/postgres/retry.rs": "195965d9a0af458a458f4ea68d3c4beb87b7ee7932175c85adf839ef9bdf8d63",
     "src/pass.rs": "6447d309c740fa7b4c71fe02ca7b698b405611177fd630a7a9239a45f5fa4264",
-    "src/postgres.rs": "24b2b5de920cdc0f9ec753ba4e66c8b3e01269b8f51f3706f202be6df6aded8d",
+    "src/postgres.rs": "5910c63c4579d9d14bab65198f3c7f3233b7638d1f54ff0f59d91187449f5ac8",
     "src/postgres/row.rs": "f69e4ffc24f9bd412e7b0ef05548bb7cf227fcfc4c393927f91dea8f6af00ea2",
     // Stages and assembles Product Measure Publications for a consumer.
     "src/postgres/measures.rs": "cfbb4870c477e639bc22452a2042080c614ff66208d30d24a5331c2eebe28d13",
     "src/postgres/realtime.rs": "e20f2fcd30aa43efcaa58638929930e81207b3f818ea3fb514c21a17625bd96e",
     "src/postgres/source.rs": "7f8cbf1cfa4fd69178b50a81c09fc1aa7102bcbd6b62456c768152d19ad7e104",
-    "src/postgres/target.rs": "f0cb51cd9a90d2f93d2cd31635a6fe77f9a05a901b63bf2d342c5102972a3eea",
+    "src/postgres/target.rs": "6fd4093a97098f4c0959f6e9ce18ea66504900923f0fc50c6db3f3611e5c3aef",
     "src/postgres/lease.rs": "9338c83089c035572886ad10399f561e0995d94c8ff3d310feea64e15aabe08a",
     // Runs a group's member subscriptions under its one lease.
-    "src/postgres/group.rs": "f99c836f7efa5cf1f573cb76f6c4f036679ced04992b1a39850e77f52ff45f19",
+    "src/postgres/group.rs": "5f1a65d3471a4f6be750c0fd54bac2715c034dbdf58a41fa417ab8d28df6f035",
+    // Recovers and retries a group's member subscriptions under its one lease.
+    "src/postgres/group_recovery.rs": "38e245506faaf28deb7625a1e344334e89305a039ad86da8141f509941acb9e8",
     "src/postgres/handler.rs": "8723a6aa3e2c29a8c13ff3f0400688c59b2f238813dc9b36d638811012a87e23",
   },
 };

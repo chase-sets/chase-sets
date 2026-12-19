@@ -3,10 +3,10 @@
 //! member's pass in manifest order, stopping before a later order once an
 //! order leaves any of its streams blocked.
 use super::{
-    Endpoint, Error, Projection, Receipt, Session, lease::fenced_sources, source::Source,
-    target::Target,
+    Endpoint, Error, Handler, Projection, Receipt, Retried, Session, lease::fenced_sources,
+    retry::retry_on, source::Source, target::Target,
 };
-use crate::{Replay, pass::pass};
+use crate::{Replay, pass::pass, recovery::Reset};
 use chase_sets_platform_runtime::WorkerLeaseWork;
 use std::time::{Duration, Instant};
 
@@ -16,7 +16,7 @@ mod tests;
 
 /// One member's pass: its confirmed checkpoint, the events it applied and
 /// its blocked or retrying streams afterward.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MemberPass {
     pub checkpoint_key: &'static str,
     pub checkpoint: i64,
@@ -42,6 +42,37 @@ pub struct GroupPass<'a> {
     token: i64,
 }
 
+/// The sessions, lease and rebuild of one group recovery round, opaque outside
+/// this runner.
+pub struct GroupRebuild<'a> {
+    pub(super) sources: &'a [Source],
+    pub(super) session: Session,
+    pub(super) active: &'a dyn Fn() -> bool,
+    pub(super) owner: &'a str,
+    pub(super) token: i64,
+    pub(super) generation: i64,
+    pub(super) started_at: &'a str,
+}
+
+/// One recovery round: each member's replay pass in manifest order, and
+/// whether every one of them found its subscription caught up.
+pub struct GroupRound {
+    pub(super) session: Session,
+    pub(super) members: Vec<MemberPass>,
+    pub(super) idle: bool,
+}
+
+/// The sessions and lease of one member's blocked-stream retry, opaque outside
+/// this runner.
+pub struct GroupRetry<'a> {
+    pub(super) sources: &'a [Source],
+    pub(super) session: Session,
+    pub(super) active: &'a dyn Fn() -> bool,
+    pub(super) owner: &'a str,
+    pub(super) token: i64,
+    pub(super) stream: &'a str,
+}
+
 mod sealed {
     pub trait Sealed {}
 }
@@ -51,11 +82,31 @@ mod sealed {
 pub trait Members: sealed::Sealed {
     const REPLAYS: &'static [Replay];
     const ORDERS: &'static [u32];
+    /// Each member's `Projection::RESET`; a group recovers only when all agree.
+    const RESETS: &'static [Option<Reset>];
     #[doc(hidden)]
     fn run(
         self,
         pass: GroupPass<'_>,
     ) -> impl Future<Output = (Result<Vec<MemberPass>, Error>, bool)>;
+    /// The group's own reset, once: the first member's `Projection::reset`.
+    #[doc(hidden)]
+    fn reset_group(&self, handler: &mut Handler<'_>) -> impl Future<Output = Result<(), Error>>;
+    #[doc(hidden)]
+    fn replay_round(
+        &self,
+        rebuild: GroupRebuild<'_>,
+    ) -> impl Future<Output = (Result<GroupRound, Error>, bool)>;
+    /// Completes the rebuild through the first member's target, checking every
+    /// member's checkpoint. `false` means the drain is unconfirmed.
+    #[doc(hidden)]
+    fn settle(&self, rebuild: GroupRebuild<'_>) -> impl Future<Output = (Result<(), Error>, bool)>;
+    #[doc(hidden)]
+    fn retry_member(
+        &self,
+        index: usize,
+        retry: GroupRetry<'_>,
+    ) -> impl Future<Output = chase_sets_platform_runtime::WorkerLeaseWork<Result<Retried, Error>>>;
 }
 
 /// The members share one group: the lease, projection, target, revision and
@@ -181,6 +232,69 @@ async fn step<P: Projection>(
     }
 }
 
+/// One member's replay pass into the rebuilding generation on the shared
+/// target session: its pass, whether it found the subscription caught up, and
+/// the session back. `false` means the drain is unconfirmed.
+#[allow(clippy::too_many_arguments)]
+async fn rebuild_step<P: Projection>(
+    source: &Source,
+    session: Session,
+    active: &dyn Fn() -> bool,
+    projection: P,
+    owner: &str,
+    token: i64,
+    generation: i64,
+    started_at: &str,
+) -> (Result<(MemberPass, bool, Session), Error>, bool) {
+    let mut target = match Target::rebuilding(
+        session,
+        active,
+        projection,
+        generation,
+        started_at.to_owned(),
+    )
+    .await
+    {
+        Ok(t) => t.with_source(source),
+        Err(e) => return (Err(e), true),
+    };
+    let r = pass(source, &mut target, owner, token, active).await;
+    if !target.drained() {
+        return (Err(Error::Drain), false);
+    }
+    let (checkpoint, processed, idle) = match r {
+        Ok((
+            Receipt::Applied {
+                checkpoint,
+                processed,
+            },
+            idle,
+        )) => (checkpoint, processed, idle),
+        Ok((Receipt::Contended, _)) => return (Err(Error::State), true),
+        Err(e) => return (Err(e), true),
+    };
+    let blocked = match target.blocked().await {
+        Ok(n) => n,
+        Err(e) => return (Err(e), true),
+    };
+    match target.into_session() {
+        Ok(session) => (
+            Ok((
+                MemberPass {
+                    checkpoint_key: P::REPLAY.checkpoint,
+                    checkpoint,
+                    processed,
+                    blocked,
+                },
+                idle,
+                session,
+            )),
+            true,
+        ),
+        Err(e) => (Err(e), false),
+    }
+}
+
 /// The order after which no later order runs: the first order whose members
 /// left any stream blocked. Members of that order all run, as the incumbent
 /// awaits a whole order before it checks.
@@ -205,6 +319,58 @@ macro_rules! members {
         impl<$($member: Projection),+> Members for ($($member,)+) {
             const REPLAYS: &'static [Replay] = &[$($member::REPLAY),+];
             const ORDERS: &'static [u32] = &[$($member::ORDER),+];
+            const RESETS: &'static [Option<Reset>] = &[$($member::RESET),+];
+            async fn reset_group(&self, handler: &mut Handler<'_>) -> Result<(), Error> {
+                self.0.reset(handler).await
+            }
+            async fn replay_round(&self, rebuild: GroupRebuild<'_>) -> (Result<GroupRound, Error>, bool) {
+                let GroupRebuild { sources, session, active, owner, token, generation, started_at } = rebuild;
+                let mut session = Some(session);
+                let mut members: Vec<MemberPass> = Vec::new();
+                let mut idle = true;
+                $(
+                    let Some(open) = session.take() else {
+                        return (Err(Error::State), true);
+                    };
+                    match rebuild_step(&sources[$index], open, active, &self.$index, owner, token, generation, started_at).await {
+                        (Ok((done, caught_up, next)), _) => {
+                            idle &= caught_up;
+                            members.push(done);
+                            session = Some(next);
+                        }
+                        (Err(e), drained) => return (Err(e), drained),
+                    }
+                )+
+                match session {
+                    Some(session) => (Ok(GroupRound { session, members, idle }), true),
+                    None => (Err(Error::State), true),
+                }
+            }
+            async fn settle(&self, rebuild: GroupRebuild<'_>) -> (Result<(), Error>, bool) {
+                let GroupRebuild { session, active, generation, started_at, .. } = rebuild;
+                let mut target =
+                    match Target::rebuilding(session, active, &self.0, generation, started_at.to_owned()).await {
+                        Ok(t) => t,
+                        Err(e) => return (Err(e), true),
+                    };
+                let keys: Vec<&str> = Self::REPLAYS.iter().map(|r| r.checkpoint).collect();
+                let r = target.settle_rebuild(&keys).await;
+                (r, target.drained())
+            }
+            async fn retry_member(
+                &self,
+                index: usize,
+                retry: GroupRetry<'_>,
+            ) -> chase_sets_platform_runtime::WorkerLeaseWork<Result<Retried, Error>> {
+                let GroupRetry { sources, session, active, owner, token, stream } = retry;
+                $(
+                    if index == $index {
+                        return retry_on(&self.$index, &sources[$index], session, active, owner, token, stream).await;
+                    }
+                )+
+                drop(session);
+                chase_sets_platform_runtime::WorkerLeaseWork::Drained(Err(Error::Identity))
+            }
             async fn run(self, pass: GroupPass<'_>) -> (Result<Vec<MemberPass>, Error>, bool) {
                 let GroupPass { sources, session, active, owner, token } = pass;
                 let timeout = Self::REPLAYS[0].pass_timeout;

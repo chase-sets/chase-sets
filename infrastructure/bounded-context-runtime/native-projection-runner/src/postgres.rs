@@ -38,6 +38,26 @@ pub trait Projection {
     }
 }
 
+/// A borrowed projection is the same projection, so a group's recovery can run
+/// one member pass after another.
+impl<P: Projection> Projection for &P {
+    const REPLAY: Replay = P::REPLAY;
+    const RESET: Option<crate::recovery::Reset> = P::RESET;
+    const STREAM_PREFIXES: &'static [&'static str] = P::STREAM_PREFIXES;
+    const UNHANDLED: &'static [&'static str] = P::UNHANDLED;
+    const ORDER: u32 = P::ORDER;
+    fn apply(
+        &self,
+        handler: &mut Handler<'_>,
+        event: &Fact,
+    ) -> impl Future<Output = Result<(), Error>> {
+        (**self).apply(handler, event)
+    }
+    fn reset(&self, handler: &mut Handler<'_>) -> impl Future<Output = Result<(), Error>> {
+        (**self).reset(handler)
+    }
+}
+
 /// The incumbent's default `truncate-owned-tables` reset, for a group's
 /// `Projection::reset`: `truncate` must be exactly `TRUNCATE TABLE` over
 /// `owned`, comma separated, each a plain lowercase identifier. A table outside
@@ -75,6 +95,7 @@ pub async fn truncate_owned_tables(
 }
 
 mod group;
+mod group_recovery;
 mod lease;
 #[cfg(feature = "measures")]
 pub mod measures;
@@ -84,7 +105,11 @@ mod retry;
 pub mod row;
 pub(crate) mod source;
 pub(crate) mod target;
-pub use group::{GroupApplied, GroupPass, MemberPass, Members, run_group_fenced};
+pub use group::{
+    GroupApplied, GroupPass, GroupRebuild, GroupRetry, GroupRound, MemberPass, Members,
+    run_group_fenced,
+};
+pub use group_recovery::{GroupRecovered, GroupRecovery, recover_group_fenced, retry_group_fenced};
 pub use lease::{run_fenced, run_once};
 pub use recovery::{Recovered, Recovery, Request, recover_fenced};
 pub use retry::{
