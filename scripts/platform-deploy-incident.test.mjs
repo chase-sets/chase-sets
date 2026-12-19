@@ -274,11 +274,13 @@ describe("deployment root-cause taxonomy", () => {
   it("classifies a missing production marker release tag", () => {
     const result = classifyDeploymentRootCause({
       phase: "production-deploy",
-      diagnostics: [{
-        schemaVersion: "platform-deploy-step-failure/v1",
-        phase: "production-marker",
-        message: "production marker has no release tag",
-      }],
+      diagnostics: [
+        {
+          schemaVersion: "platform-deploy-step-failure/v1",
+          phase: "production-marker",
+          message: "production marker has no release tag",
+        },
+      ],
     });
 
     expect(result).toMatchObject({
