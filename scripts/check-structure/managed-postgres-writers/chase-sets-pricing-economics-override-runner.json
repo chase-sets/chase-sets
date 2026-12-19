@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/pricing/features/economics/read-model/economics-override-runner",
+  "holds": "The Pricing economics overrides runner holds Pricing's economics override upsert and reads the shared Fact.",
+  "manifest": "302b1538d215e91dcb4bae217edf902366390db99f52fddd648de13b30a523e5",
+  "consumers": {
+    "examples/economics_override_runner_parity.rs": "1abd4c47403ce95bb7ea6a9924f8ad19f798d1679d46e3c8017d04c5fa55cb23",
+    "src/lib.rs": "2abe176818b6ecde1fb6b17d634e422bdda77229eda150c3ec06992b6b75e265",
+    "src/postgres.rs": "4abc1b7b342f93d89b6a04b2845165e43fc5e953ecbf245e44e572b0cb117da4",
+    "src/tests.rs": "88184a79b5c1888d40ada0821d0d4df1f88e8e4441aeb1c6f2708eb63f5b8111"
+  }
+}
