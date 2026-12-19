@@ -1,16 +1,20 @@
 use crate::{
-    CATALOG, CATALOG_ORDER, MARKETPLACE, MARKETPLACE_ORDER, ORDERING, ORDERING_ORDER, Plan,
-    READ_EVIDENCE, RECOMPUTE, Statement as Planned, Stop, Then, WRITE_EVIDENCE, catalog, edit,
-    marketplace, ordering, replacement, resolved,
+    CATALOG, CATALOG_ORDER, MARKETPLACE, MARKETPLACE_ORDER, ORDERING, ORDERING_ORDER, OWNED_TABLES,
+    Plan, READ_EVIDENCE, RECOMPUTE, Statement as Planned, Stop, TRUNCATE, Then, WRITE_EVIDENCE,
+    catalog, edit, marketplace, ordering, replacement, resolved,
 };
 use bytes::BytesMut;
-pub use chase_sets_projection_runner::postgres::{Endpoint, Error, GroupApplied, MemberPass};
+pub use chase_sets_projection_runner::postgres::{
+    BlockedStreamRetried, BlockedStreamRetryState, Endpoint, Error, GroupApplied, GroupRecovered,
+    GroupRecovery, MemberPass, Request, Retried, STREAM_ID_LIMIT, StillBlocked,
+};
 use chase_sets_projection_runner::{
     Fact, Replay,
     postgres::{
         self, Handler, Projection,
         measures::{self, Publication},
     },
+    recovery::Reset,
 };
 use serde_json::Value;
 use tokio_postgres::Row;
@@ -33,6 +37,53 @@ pub async fn run_group_fenced(
         target,
         control,
         owner,
+    )
+    .await
+}
+
+/// One leased step of the group's truncating reset and replay over all three
+/// subscriptions (see the shared runner's `recover_group_fenced`).
+pub async fn recover_group_fenced(
+    catalog: Endpoint<'_>,
+    marketplace: Endpoint<'_>,
+    ordering: Endpoint<'_>,
+    target: Endpoint<'_>,
+    control: Endpoint<'_>,
+    owner: &str,
+    request: Request,
+) -> Result<Option<GroupRecovered>, Error> {
+    postgres::recover_group_fenced(
+        (Measures, Listings, Capacity),
+        &[catalog, marketplace, ordering],
+        target,
+        control,
+        owner,
+        request,
+    )
+    .await
+}
+
+/// An operator's retry of one blocked stream of the member whose checkpoint is
+/// `checkpoint` (see the shared runner's `retry_group_fenced`).
+#[allow(clippy::too_many_arguments)]
+pub async fn retry_group_fenced(
+    catalog: Endpoint<'_>,
+    marketplace: Endpoint<'_>,
+    ordering: Endpoint<'_>,
+    target: Endpoint<'_>,
+    control: Endpoint<'_>,
+    owner: &str,
+    checkpoint: &str,
+    stream: &str,
+) -> Result<Option<Retried>, Error> {
+    postgres::retry_group_fenced(
+        (Measures, Listings, Capacity),
+        &[catalog, marketplace, ordering],
+        target,
+        control,
+        owner,
+        checkpoint,
+        stream,
     )
     .await
 }
@@ -181,6 +232,14 @@ struct Measures;
 impl Projection for Measures {
     const REPLAY: Replay = CATALOG;
     const ORDER: u32 = CATALOG_ORDER;
+    // context.json: the group resets by truncating its owned tables, which the
+    // first member runs for the group after clearing its staged measure parts,
+    // as withCheckoutProductMeasurePublicationReset does.
+    const RESET: Option<Reset> = Some(Reset::TruncateOwnedTables);
+    async fn reset(&self, handler: &mut Handler<'_>) -> Result<(), Error> {
+        measures::reset(handler, CATALOG.checkpoint).await?;
+        postgres::truncate_owned_tables(handler, TRUNCATE, OWNED_TABLES).await
+    }
     async fn apply(&self, handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
         if !catalog(row).map_err(stopped)? {
             return Ok(());
@@ -207,6 +266,7 @@ struct Listings;
 impl Projection for Listings {
     const REPLAY: Replay = MARKETPLACE;
     const ORDER: u32 = MARKETPLACE_ORDER;
+    const RESET: Option<Reset> = Some(Reset::TruncateOwnedTables);
     async fn apply(&self, handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
         apply(handler, marketplace(row)).await
     }
@@ -216,6 +276,7 @@ struct Capacity;
 impl Projection for Capacity {
     const REPLAY: Replay = ORDERING;
     const ORDER: u32 = ORDERING_ORDER;
+    const RESET: Option<Reset> = Some(Reset::TruncateOwnedTables);
     async fn apply(&self, handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
         apply(handler, ordering(row)).await
     }
