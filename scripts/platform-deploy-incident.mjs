@@ -493,7 +493,8 @@ export function classifyDeploymentRootCause(input = {}) {
       providerOverridesForMatch(steps, text, stagingVerificationPattern),
     );
   }
-  if (productionMarkerIdentityPattern.test(allText)) {
+  const productionMarkerPhase = /^(?:production-deploy|production-verification|production-marker)$/.test(phaseHint);
+  if (productionMarkerPhase && productionMarkerIdentityPattern.test(allText)) {
     return rootCauseRecord(
       "production-marker-identity-mismatch",
       input,

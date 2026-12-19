@@ -260,6 +260,15 @@ describe("deployment root-cause taxonomy", () => {
     ).toMatchObject({ rootCauseCode: "unknown" });
   });
 
+  it("does not classify marker wording from a staging diagnostic as production drift", () => {
+    expect(
+      classifyDeploymentRootCause({
+        phase: "staging-deploy",
+        diagnostics: ["rollback identity does not match captured identity"],
+      }),
+    ).toMatchObject({ rootCauseCode: "unknown" });
+  });
+
   it("maps bounded Playwright install diagnostics to staging-browser-install", () => {
     expect(
       classifyDeploymentRootCause({
