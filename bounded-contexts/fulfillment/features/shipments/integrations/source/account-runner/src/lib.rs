@@ -133,7 +133,11 @@ pub fn plan(row: &Fact) -> Result<Option<Statement>, Stop> {
     Ok(Some(match kind {
         CREATED => Statement {
             sql: CREATED_SQL,
-            values: vec![bind(data, "accountId")?, bind(data, "displayName")?, recorded],
+            values: vec![
+                bind(data, "accountId")?,
+                bind(data, "displayName")?,
+                recorded,
+            ],
         },
         // The stream's account id is read before the name is bound.
         PROFILE_UPDATED => {

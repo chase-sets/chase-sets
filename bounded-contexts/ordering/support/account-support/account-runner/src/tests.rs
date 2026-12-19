@@ -29,17 +29,18 @@ fn planned(kind: &str, stream: &str, data: Value) -> Statement {
 fn the_replay_names_the_incumbent_group() {
     assert!(REPLAY.valid());
     assert_eq!(REPLAY.checkpoint, format!("{PROJECTION}:identity:v1"));
-    assert_eq!(REPLAY.lease, format!("projection-group:ordering.{PROJECTION}"));
+    assert_eq!(
+        REPLAY.lease,
+        format!("projection-group:ordering.{PROJECTION}")
+    );
 }
 
 /// The replay is the incumbent subscription as Ordering's worker graph
 /// declares it, so a change there fails here.
 #[test]
 fn the_replay_matches_the_worker_graph_contract() {
-    let contract: Value = serde_json::from_str(include_str!(
-        "../../../../tests/worker-graph.contract.json"
-    ))
-    .unwrap();
+    let contract: Value =
+        serde_json::from_str(include_str!("../../../../tests/worker-graph.contract.json")).unwrap();
     let found: Vec<&Value> = contract["runners"]
         .as_array()
         .unwrap()
@@ -86,8 +87,7 @@ fn the_replay_matches_the_worker_graph_contract() {
 /// revision of its own, and registers the projection's own handlers.
 #[test]
 fn the_context_declares_the_subscription_reset_and_table() {
-    let context: Value =
-        serde_json::from_str(include_str!("../../../../context.json")).unwrap();
+    let context: Value = serde_json::from_str(include_str!("../../../../context.json")).unwrap();
     let groups: Vec<&Value> = context["projectionGroups"]
         .as_array()
         .unwrap()
@@ -149,15 +149,35 @@ fn the_statements_and_binds_are_the_incumbent_text() {
     }
     assert_eq!(keys, EVENT_TYPES);
     for (pinned, count) in [
-        ("      const { accountId, displayName } = event.data as {", 1),
-        ("        [accountId, displayName, event.timing.recordedAt],", 1),
-        ("      const { displayName } = event.data as { displayName: string };\n      await db.query(", 1),
-        ("        [extractIdFromStreamId(event.streamId, ACCOUNT_STREAM_PREFIX), displayName, event.timing.recordedAt],", 1),
-        ("        [extractIdFromStreamId(event.streamId, ACCOUNT_STREAM_PREFIX), event.timing.recordedAt],", 3),
+        (
+            "      const { accountId, displayName } = event.data as {",
+            1,
+        ),
+        (
+            "        [accountId, displayName, event.timing.recordedAt],",
+            1,
+        ),
+        (
+            "      const { displayName } = event.data as { displayName: string };\n      await db.query(",
+            1,
+        ),
+        (
+            "        [extractIdFromStreamId(event.streamId, ACCOUNT_STREAM_PREFIX), displayName, event.timing.recordedAt],",
+            1,
+        ),
+        (
+            "        [extractIdFromStreamId(event.streamId, ACCOUNT_STREAM_PREFIX), event.timing.recordedAt],",
+            3,
+        ),
     ] {
         assert_eq!(handlers.matches(pinned).count(), count, "{pinned}");
     }
-    assert_eq!(source.matches("const ACCOUNT_STREAM_PREFIX = \"identity.account-\";").count(), 1);
+    assert_eq!(
+        source
+            .matches("const ACCOUNT_STREAM_PREFIX = \"identity.account-\";")
+            .count(),
+        1
+    );
 }
 
 #[test]
@@ -246,8 +266,16 @@ fn a_non_object_payload_stalls() {
 #[test]
 fn an_array_or_object_bind_stalls() {
     let cases = [
-        (CREATED, json!({ "accountId": ["a"], "displayName": "A" }), "accountId"),
-        (CREATED, json!({ "accountId": "a", "displayName": { "b": 1, "a": 2 } }), "displayName"),
+        (
+            CREATED,
+            json!({ "accountId": ["a"], "displayName": "A" }),
+            "accountId",
+        ),
+        (
+            CREATED,
+            json!({ "accountId": "a", "displayName": { "b": 1, "a": 2 } }),
+            "displayName",
+        ),
         (PROFILE_UPDATED, json!({ "displayName": [] }), "displayName"),
     ];
     for (kind, data, member) in cases {
@@ -263,7 +291,11 @@ fn an_array_or_object_bind_stalls() {
 fn a_stream_outside_the_account_prefix_poisons_it() {
     // The stream is read before the name is bound.
     for (kind, stream, data) in [
-        (PROFILE_UPDATED, "identity.accounts-a", json!({ "displayName": ["A"] })),
+        (
+            PROFILE_UPDATED,
+            "identity.accounts-a",
+            json!({ "displayName": ["A"] }),
+        ),
         (SUSPENDED, "Identity.account-a", json!({})),
         (REACTIVATED, "identity.account", json!({})),
         (CLOSED, "marketplace.account-a", json!({})),
