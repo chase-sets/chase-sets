@@ -8293,10 +8293,7 @@ async fn search_sends_its_terms_and_draws_results_filters_and_load_more() {
     }
     assert!(!read.contains_key("priceMax"), "a price with a leading zero is no price: {read:?}");
     assert_eq!(html.matches(r#"<li id="result-"#).count(), 24);
-    assert_eq!(
-        html.matches(r#"class="search-page__no-image"><svg class="icon__icon" viewBox="0 0 24 24" aria-hidden="true""#).count(),
-        24
-    );
+    assert_eq!(html.matches(r#"class="search-page__no-image" role="img" aria-label="Default product image""#).count(), 24);
     assert!(html.contains("Showing 24 of 30 results in All Categories"), "{html}");
     // A result links to its item with the dimension filter, Buy first when it has listings.
     assert!(html.contains(r#"href="/items/card-1?dimension.dim_grade=chc_10""#), "{html}");
