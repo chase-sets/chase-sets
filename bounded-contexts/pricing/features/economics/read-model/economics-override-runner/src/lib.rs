@@ -140,7 +140,11 @@ pub fn plan(row: &Fact) -> Result<Option<Statement>, Stop> {
     let set = row.kind == SET;
     let payload = parse_payload(data, set)?;
     let value = if set {
-        Some(fact_value(payload.fact_name, data.get("value"), payload.currency)?)
+        Some(fact_value(
+            payload.fact_name,
+            data.get("value"),
+            payload.currency,
+        )?)
     } else {
         None
     };
@@ -318,7 +322,8 @@ pub fn canonical_money(amount: &str, signed: bool) -> bool {
     if whole.len() > 1 && whole.starts_with('0') || whole.len() > 10 {
         return false;
     }
-    let total = whole.parse::<u128>().unwrap_or(u128::MAX) * 100 + cents.parse::<u128>().unwrap_or(0);
+    let total =
+        whole.parse::<u128>().unwrap_or(u128::MAX) * 100 + cents.parse::<u128>().unwrap_or(0);
     total <= MAX_CENTS && !(negative && total == 0)
 }
 
@@ -328,7 +333,10 @@ pub fn canonical_money(amount: &str, signed: bool) -> bool {
 /// midnight), minutes and seconds 00-59, and an offset of at most 23:59.
 pub fn rfc3339_instant(text: &str) -> bool {
     let b = text.as_bytes();
-    let d = |i: usize, n: usize| b.get(i..i + n).is_some_and(|s| s.iter().all(u8::is_ascii_digit));
+    let d = |i: usize, n: usize| {
+        b.get(i..i + n)
+            .is_some_and(|s| s.iter().all(u8::is_ascii_digit))
+    };
     let at = |i: usize, c: u8| b.get(i) == Some(&c);
     if !(d(0, 4) && at(4, b'-') && d(5, 2) && at(7, b'-') && d(8, 2) && at(10, b'T'))
         || !(d(11, 2) && at(13, b':') && d(14, 2) && at(16, b':') && d(17, 2))

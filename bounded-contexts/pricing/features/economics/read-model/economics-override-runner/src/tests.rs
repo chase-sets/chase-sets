@@ -187,7 +187,10 @@ fn a_set_and_a_clear_bind_the_state_value_times_and_source() {
     let cleared = plan(&fact(CLEARED, payload("turnaroundDays", Value::Null)))
         .unwrap()
         .unwrap();
-    assert_eq!(cleared.values[4..8], [s("cleared"), None, None, s("2026-12-01T10:00:00Z")]);
+    assert_eq!(
+        cleared.values[4..8],
+        [s("cleared"), None, None, s("2026-12-01T10:00:00Z")]
+    );
     assert_eq!(
         plan(&fact(CLEARED, payload("turnaroundDays", json!(3)))),
         Err(Stop::Poison("value"))
@@ -198,16 +201,32 @@ fn a_set_and_a_clear_bind_the_state_value_times_and_source() {
 fn fact_values_follow_parse_fact_value() {
     assert_eq!(value("shippingAllowanceBps", json!(10_000)), Ok(s("10000")));
     assert_eq!(value("costBasisCoverageBps", json!(0)), Ok(s("0")));
-    for bad in [json!(10_001), json!(-1), json!(1.5), json!("5"), json!(null)] {
-        assert_eq!(value("platformFeeRelativeBps", bad.clone()), Err(Stop::Poison("value")), "{bad}");
+    for bad in [
+        json!(10_001),
+        json!(-1),
+        json!(1.5),
+        json!("5"),
+        json!(null),
+    ] {
+        assert_eq!(
+            value("platformFeeRelativeBps", bad.clone()),
+            Err(Stop::Poison("value")),
+            "{bad}"
+        );
     }
     let usd = json!({"amount": "1.50", "currency": "usd"});
     assert_eq!(
         value("platformFeeFixedPerUnitAmount", usd.clone()),
         Ok(s(r#"{"amount":"1.50","currency":"usd"}"#))
     );
-    assert_eq!(value("sellerHandlingCapPerUnitAmount", Value::Null), Ok(s("null")));
-    assert_eq!(value("sellerHandlingCapPerUnitAmount", usd.clone()), value("platformFeeFixedPerUnitAmount", usd));
+    assert_eq!(
+        value("sellerHandlingCapPerUnitAmount", Value::Null),
+        Ok(s("null"))
+    );
+    assert_eq!(
+        value("sellerHandlingCapPerUnitAmount", usd.clone()),
+        value("platformFeeFixedPerUnitAmount", usd)
+    );
     for bad in [
         Value::Null,
         json!({"amount": "1.50", "currency": "eur"}),
@@ -218,23 +237,39 @@ fn fact_values_follow_parse_fact_value() {
         json!({"amount": "1.50"}),
         json!(["1.50", "usd"]),
     ] {
-        assert_eq!(value("platformFeeFixedPerUnitAmount", bad.clone()), Err(Stop::Poison("value")), "{bad}");
+        assert_eq!(
+            value("platformFeeFixedPerUnitAmount", bad.clone()),
+            Err(Stop::Poison("value")),
+            "{bad}"
+        );
     }
     assert_eq!(
-        value("costBasisDiscountPerUnitAmount", json!({"amount": "-0.25", "currency": "usd"})),
+        value(
+            "costBasisDiscountPerUnitAmount",
+            json!({"amount": "-0.25", "currency": "usd"})
+        ),
         Ok(s(r#"{"amount":"-0.25","currency":"usd"}"#))
     );
     for bad in ["-0.00", "+1.00", "01.00", " 1.00"] {
         assert_eq!(
-            value("costBasisDiscountPerUnitAmount", json!({"amount": bad, "currency": "usd"})),
+            value(
+                "costBasisDiscountPerUnitAmount",
+                json!({"amount": bad, "currency": "usd"})
+            ),
             Err(Stop::Poison("value")),
             "{bad}"
         );
     }
     assert_eq!(value("turnaroundDays", json!(2.5)), Ok(s("2.5")));
-    assert_eq!(value("turnaroundDays", json!(-0.5)), Err(Stop::Poison("value")));
+    assert_eq!(
+        value("turnaroundDays", json!(-0.5)),
+        Err(Stop::Poison("value"))
+    );
     assert_eq!(value("dailyReturnHurdle", json!(-1e21)), Ok(s("-1e+21")));
-    assert_eq!(value("dailyReturnHurdle", json!(true)), Err(Stop::Poison("value")));
+    assert_eq!(
+        value("dailyReturnHurdle", json!(true)),
+        Err(Stop::Poison("value"))
+    );
 }
 
 #[test]
@@ -243,7 +278,20 @@ fn canonical_money_matches_format_cents() {
         assert!(canonical_money(ok, false), "{ok}");
         assert!(canonical_money(ok, true), "{ok}");
     }
-    for bad in ["", "1", "1.", ".50", "1.5", "1.500", "00.00", "01.00", "10000000000.00", "1e2", "1,00", "-1.00"] {
+    for bad in [
+        "",
+        "1",
+        "1.",
+        ".50",
+        "1.5",
+        "1.500",
+        "00.00",
+        "01.00",
+        "10000000000.00",
+        "1e2",
+        "1,00",
+        "-1.00",
+    ] {
         assert!(!canonical_money(bad, false), "{bad}");
     }
     assert!(canonical_money("-9999999999.99", true));
@@ -314,7 +362,10 @@ fn the_payload_shape_and_members_poison() {
     }
     let mut channel = payload("turnaroundDays", json!(1));
     channel["scopeKey"] = json!("channel-connection:conn_1");
-    assert_eq!(plan(&fact(SET, channel)).unwrap().unwrap().values[1], s("channel-connection:conn_1"));
+    assert_eq!(
+        plan(&fact(SET, channel)).unwrap().unwrap().values[1],
+        s("channel-connection:conn_1")
+    );
 }
 
 #[test]
@@ -330,7 +381,10 @@ fn a_non_object_payload_stalls_and_other_types_write_nothing() {
         assert_eq!(plan(&fact(kind, json!("text"))), Err(Stop::Data), "{kind}");
     }
     assert_eq!(
-        plan(&fact("pricing.economics-fact-override-viewed", json!("text"))),
+        plan(&fact(
+            "pricing.economics-fact-override-viewed",
+            json!("text")
+        )),
         Ok(None)
     );
 }
