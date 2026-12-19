@@ -169,6 +169,22 @@ fn members_bind_as_the_incumbent_prepares_them() {
         plan(EVENT_TYPE, &collision(json!({"itemId": ["itm_1"]})), 1),
         Err(Refusal::ArrayBind("itemId"))
     );
+    // An object whose text depends on member order stalls; affectedOrders
+    // binds to jsonb, which keeps no order, so it still writes.
+    for reason in [
+        json!({"code": "x", "at": 1}),
+        json!({"code": {"a": 1, "b": 2}}),
+        json!({"code": [{"a": 1, "b": 2}]}),
+    ] {
+        assert_eq!(
+            plan(EVENT_TYPE, &collision(json!({"reason": reason})), 1),
+            Err(Refusal::ObjectBind("reason"))
+        );
+    }
+    assert_eq!(
+        values(json!({"affectedOrders": {"a": 1, "b": 2}}))[12].as_deref(),
+        Some(r#"{"a":1,"b":2}"#)
+    );
 }
 
 #[test]

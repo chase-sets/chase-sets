@@ -112,6 +112,7 @@ fn classify(kind: &str, stream: &str, data: Value) -> String {
         Ok(None) => "stalls:unplanned".into(),
         Err(Refusal::Data) => "incumbent-stalls:payload-not-object".into(),
         Err(Refusal::ArrayBind(member)) => format!("stalls:array-bind-{}", reason(member)),
+        Err(Refusal::ObjectBind(member)) => format!("stalls:object-bind-{}", reason(member)),
     }
 }
 
@@ -220,6 +221,12 @@ mod tests {
                 "inventory.zq-secret-c",
                 r#"{"accountId": ["zq-secret-acct"], "mode": "shared-pool"}"#,
             ),
+            // So does an object whose text depends on member order.
+            line(
+                SET,
+                "inventory.zq-secret-f",
+                r#"{"inventoryItemId": {"zq-a": "zq-secret-1", "zq-b": 2}, "mode": "shared-pool"}"#,
+            ),
             line(SET, "inventory.zq-secret-d", "[[[["),
             line(SET, "inventory.zq-secret-e", "\"zq-secret\""),
             line(SET, "inventory.zq-secret-e", "[1]"),
@@ -229,11 +236,12 @@ mod tests {
         assert!(!report.to_string().contains("zq-secret"), "a value leaked");
         assert_eq!(
             report,
-            json!({"events": 8, "classes": [
+            json!({"events": 9, "classes": [
                 {"eventType": SET, "outcome": "accepted", "events": 3},
                 {"eventType": SET, "outcome": "incumbent-stalls:payload-not-object", "events": 2, "streams": 1},
                 {"eventType": SET, "outcome": "native-stalls:unreadable-payload", "events": 1, "streams": 1},
                 {"eventType": SET, "outcome": "stalls:array-bind-accountId", "events": 1, "streams": 1},
+                {"eventType": SET, "outcome": "stalls:object-bind-inventoryItemId", "events": 1, "streams": 1},
                 {"eventType": SET, "outcome": "zone-dependent:set-at", "events": 1, "streams": 1},
             ]})
         );

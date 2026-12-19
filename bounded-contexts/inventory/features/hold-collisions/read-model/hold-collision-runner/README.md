@@ -30,10 +30,12 @@ the owned table.
 
 ## Differences from the incumbent
 
-- A payload that is not an object, or an array member bound directly (which
-  node-postgres sends as a PostgreSQL array literal), stalls the group without
+- A payload that is not an object, an array member bound directly (which
+  node-postgres sends as a PostgreSQL array literal), or an object member with
+  more than one member at any depth bound directly to text (whose
+  `JSON.stringify` member order this port does not rebuild) stalls the group without
   writing rather than quarantining its stream. The incumbent's page read
-  refuses the first itself; it applies the second, so the group needs a
+  refuses the first itself; it applies the others, so the group needs a
   handback to pass it.
 - A truncate refused by a foreign-key dependent stalls the recovery
   (`Error::State`) without truncating. The incumbent would reset the
