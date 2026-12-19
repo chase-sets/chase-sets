@@ -1131,7 +1131,10 @@ const reviewedCitationFenceDigests: Readonly<Record<string, string>> = {
   // records what the Corten marketplace no longer sets. No operative text changed; C1-C7 normalization is unchanged.
   // Repinned when admin-web was deleted: the N9 open question names the Corten admin's service worker in place of
   // the retired chase-sets-admin-pwa-v1 cache. No operative text changed; C1-C7 normalization is unchanged.
-  [citationFencePaths.privacyPolicy]: "26b82e6b92ff917fe864bc1b114e8c700feeea80b9ac09f667816589957ea74a",
+  // Repinned for #12097: the cookies section names the Corten marketplace's own storage keys and the Corten
+  // runtime's notice and time-zone values, and drops the deleted TypeScript modules' keys and citations. C1-C7
+  // normalization is unchanged.
+  [citationFencePaths.privacyPolicy]: "3418c031ff10f33191b9f2cd1824e26caf26968b5979be68327acadd8288b5a4",
   // Repinned for #11849: the quote function ref follows the same move to 79-105.
   // Repinned after the fee band category lists were deleted: the policy definition ref moved to 138-145 and
   // the quote function ref to 70-94.

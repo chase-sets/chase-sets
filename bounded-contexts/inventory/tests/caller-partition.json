@@ -365,13 +365,5 @@
     "read": "seller-scoped Inventory ship-from snapshot including archived locations",
     "consumer": "fulfillment",
     "status": "retained-reader"
-  },
-  "packages/design-system/src/theme/theme-toggle.tsx": {
-    "families": ["item-read"],
-    "authority": "not Inventory: browser storage",
-    "attempt": "not applicable",
-    "read": "browser storage.getItem",
-    "consumer": "not Inventory",
-    "status": "unrelated"
   }
 }
