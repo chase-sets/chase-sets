@@ -356,7 +356,7 @@ const allocationWriter = {
   manifest: "3bcd7536afdeaffd5a41d1fb485b78e1f527815a1015e622e25935b28579a94a",
   statements: {
     "../channel-allocation-projection/Cargo.toml": "130b7e26a9ac5032941f732c234f79667bad29f5d1340755ab20e3b08e170f2a",
-    "../channel-allocation-projection/src/lib.rs": "c303310295b8ba15487a3f875c9cc9d01b931587b2db8fd038c2aab9faa7ae04",
+    "../channel-allocation-projection/src/lib.rs": "bca306ba8c4f3373f93db6f64dbfcb6136170e9a65e91538541b0a74ef3d7c72",
   },
   consumers: {
     // The read-only decode census plans facts and opens no session.

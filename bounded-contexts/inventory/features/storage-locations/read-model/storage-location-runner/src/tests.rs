@@ -183,6 +183,13 @@ fn members_bind_as_node_postgres_prepares_them() {
         plan(CREATED, &json!({"name": ["a"]}), AT),
         Err(Refusal::ArrayBind("name"))
     );
+    // An object whose text depends on member order stalls.
+    for name in [json!({"en": "x", "fr": "y"}), json!({"en": {"a": 1, "b": 2}}), json!({"en": [{"a": 1, "b": 2}]})] {
+        assert_eq!(
+            plan(CREATED, &json!({"name": name}), AT),
+            Err(Refusal::ObjectBind("name"))
+        );
+    }
 }
 
 #[test]
