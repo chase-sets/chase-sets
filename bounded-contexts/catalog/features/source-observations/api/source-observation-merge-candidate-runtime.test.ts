@@ -16,6 +16,13 @@ import {
   evolveCatalogMergeCandidate,
   initialCatalogMergeCandidateState,
 } from "../domain/catalog-merge-candidate";
+import {
+  decideCatalogItem,
+  evolveCatalogItem,
+  initialCatalogItemState,
+  type CatalogItemEvent,
+  type CatalogItemState,
+} from "../../catalog-items/domain/domain";
 import type {
   CatalogMergeCandidateEvent,
   CatalogMergeCandidateReviewSnapshot,
@@ -1319,14 +1326,107 @@ describe("source observation merge candidate repeat-import re-keying (#12660)", 
     });
 
     expect(result.candidates.map((candidate) => candidate.candidateId)).toEqual([candidateId]);
+    expect(result.reviewedEvidenceChangedCandidateIds).toEqual([]);
     expect(harness.streams.get(streamId)).toEqual(promotedHistory);
     expect(candidateStreamIds(harness)).toEqual([streamId]);
 
-    // Newly changed facts on a terminal candidate keep refusing.
+    // Newer facts for the same member keep the reviewed decision and are reported for reapply (#12756).
     const changed = { ...replayed, normalized: { ...pokemonFacts(replayed), name: "Charizard ex (reprint)" } };
     harness.rows.splice(0, harness.rows.length, changed);
+    const kept = await runtime.persistCatalogMergeCandidatesFromObservations([changed], context, {
+      preserveTerminalProviderReplays: true,
+    });
+    expect(kept.reviewedEvidenceChangedCandidateIds).toEqual([candidateId]);
+    expect(kept.candidates.map((candidate) => candidate.snapshot)).toEqual([harness.states()[0]!.snapshot]);
+    expect(harness.streams.get(streamId)).toEqual(promotedHistory);
+
+    // Outside a provider import the terminal guard still refuses.
+    await expect(runtime.persistCatalogMergeCandidatesFromObservations([changed], context)).rejects.toThrow(
+      "Terminal Catalog Merge Candidates cannot be changed.",
+    );
+    expect(harness.streams.get(streamId)).toEqual(promotedHistory);
+  });
+
+  it("refreshes the rest of a scope when a promoted candidate's provider evidence changed (#12756)", async () => {
+    const sibling = {
+      ...observationRow("tcgdex_ja_sv9_002", "sv9-002"),
+      normalized: normalizedObservation({ ...pokemonFacts(primary), cardNumber: "55" }),
+    };
+    const harness = createPersistenceHarness([primary, sibling]);
+    const runtime = createSourceObservationMergeCandidateRuntime({
+      deps: harness.deps,
+      profileVersions: staticCatalogProviderIntegrationProfileVersions,
+    });
+    await recordSourceObservation(harness, primary);
+    await recordSourceObservation(harness, sibling);
+    const created = await runtime.persistCatalogMergeCandidatesFromObservations([primary, sibling], context);
+    expect(created.candidates).toHaveLength(2);
+    harness.project();
+    const promotedId = oracleCandidates([primary])[0]!.candidateId;
+    const siblingId = oracleCandidates([sibling])[0]!.candidateId;
+    const promotedStream = catalogMergeCandidateStreamId(promotedId);
+    const siblingStream = catalogMergeCandidateStreamId(siblingId);
+    await appendCandidateDecision(harness, promotedStream, {
+      type: "PromoteCatalogMergeCandidate",
+      reason: "Reviewed provider facts.",
+      actor: { userId: "usr_reviewer", accountId: "acc_catalog" },
+      promotedAt: "2026-12-16T00:00:00.000Z",
+    });
+    harness.project();
+    const promotedHistory = [...harness.streams.get(promotedStream)!];
+    const siblingVersion = harness.streams.get(siblingStream)!.length;
+
+    // A corrected provider profile changes both cards' evidence in one scope import.
+    const corrected = [primary, sibling].map((row) => ({
+      ...row,
+      sync_run_id: "job_sync_2",
+      source_record_hash: `${row.observation_id}-corrected-hash`,
+      normalized: { ...pokemonFacts(row), name: "Charizard ex (corrected)" },
+    }));
+    harness.rows.splice(0, harness.rows.length, ...corrected);
+    const result = await runtime.persistCatalogMergeCandidatesFromObservations(corrected, context, {
+      preserveTerminalProviderReplays: true,
+    });
+
+    expect(result.reviewedEvidenceChangedCandidateIds).toEqual([promotedId]);
+    expect(harness.streams.get(promotedStream)).toEqual(promotedHistory);
+    const siblingHistory = harness.streams.get(siblingStream)!;
+    expect(siblingHistory).toHaveLength(siblingVersion + 1);
+    expect(siblingHistory.at(-1)).toMatchObject({ eventType: "catalog.merge-candidate.refreshed" });
+    harness.project();
+    expect(harness.states().find((state) => state.id === siblingId)!.snapshot!.proposedCatalogItemFacts).toMatchObject({
+      name: "Charizard ex (corrected)",
+    });
+    expect(candidateStreamIds(harness)).toEqual([promotedStream, siblingStream].sort());
+  });
+
+  it("refuses a provider replay that drops a reviewed member from the same provider (#12756)", async () => {
+    const second = observationRow("tcgdex_ja_sv9_001_alt", "sv9-001-alt");
+    const harness = createPersistenceHarness([primary, second]);
+    const runtime = createSourceObservationMergeCandidateRuntime({
+      deps: harness.deps,
+      profileVersions: staticCatalogProviderIntegrationProfileVersions,
+    });
+    await recordSourceObservation(harness, primary);
+    await recordSourceObservation(harness, second);
+    const created = await runtime.persistCatalogMergeCandidatesFromObservations([primary, second], context);
+    expect(created.candidates).toHaveLength(1);
+    expect(created.candidates[0]!.snapshot.membership).toHaveLength(2);
+    const streamId = catalogMergeCandidateStreamId(created.candidates[0]!.candidateId);
+    harness.project();
+    await appendCandidateDecision(harness, streamId, {
+      type: "PromoteCatalogMergeCandidate",
+      reason: "Reviewed provider facts.",
+      actor: { userId: "usr_reviewer", accountId: "acc_catalog" },
+      promotedAt: "2026-12-16T00:00:00.000Z",
+    });
+    harness.project();
+    const promotedHistory = [...harness.streams.get(streamId)!];
+
+    // The same provider no longer places the second member in this candidate.
+    harness.rows.splice(0, harness.rows.length, primary);
     await expect(
-      runtime.persistCatalogMergeCandidatesFromObservations([changed], context, {
+      runtime.persistCatalogMergeCandidatesFromObservations([primary], context, {
         preserveTerminalProviderReplays: true,
       }),
     ).rejects.toThrow("Terminal Catalog Merge Candidates cannot be changed.");
@@ -1754,6 +1854,186 @@ describe("YGOPRODeck per-print re-key against reviewed whole-set candidates (#12
     }
     expect(harness.streams.get(streamId)).toEqual(promotedHistory);
     expect(candidateStreamIds(harness)).toEqual([streamId]);
+  });
+
+  it("returns additive external references for an already-promoted Catalog Item", async () => {
+    const [base] = ygoprodeckRows(["Victorious Card"], { perPrint: false });
+    const old = {
+      ...base!,
+      promoted_catalog_item_id: "cat_reviewed_victorious",
+      normalized: {
+        ...base!.normalized,
+        externalCatalogItemReferences: [{ providerKey: "tcgplayer", externalKey: "product:107009" }],
+      },
+    } as SourceObservationListRow;
+    const next = {
+      ...old,
+      sync_run_id: "job_ygoprodeck_sync_2",
+      observed_at: "2026-12-17T00:00:00.000Z",
+      updated_at: "2026-12-17T00:00:00.000Z",
+      normalized: {
+        ...old.normalized,
+        externalCatalogItemReferences: [
+          { providerKey: "tcgplayer", externalKey: "product:107009" },
+          { providerKey: "cardmarket", externalKey: "product:660213" },
+        ],
+      },
+    } as SourceObservationListRow;
+    const harness = createPersistenceHarness([old], [ygoprodeckScopeMapping()]);
+    const runtime = createSourceObservationMergeCandidateRuntime({
+      deps: harness.deps,
+      profileVersions: staticCatalogProviderIntegrationProfileVersions,
+    });
+    await recordSourceObservation(harness, old);
+    const created = await runtime.persistCatalogMergeCandidatesFromObservations([old], context);
+    const candidateId = created.candidates[0]!.candidateId;
+    await appendCandidateDecision(harness, catalogMergeCandidateStreamId(candidateId), {
+      type: "PromoteCatalogMergeCandidate",
+      reason: "Reviewed card.",
+      actor: { userId: "usr_reviewer", accountId: "acc_catalog" },
+      promotedAt: "2026-12-16T00:00:00.000Z",
+    });
+    const candidateState = harness.states().find((state) => state.id === candidateId)!;
+    const planFingerprint = `sha256:${"a".repeat(64)}`;
+    await appendCandidateDecision(harness, catalogMergeCandidateStreamId(candidateId), {
+      type: "PlanCatalogMergeCandidatePromotion",
+      plan: {
+        approvalVersion: 1,
+        jobId: "job_reviewed_victorious",
+        unitId: "unit_reviewed_victorious",
+        catalogItemId: "cat_reviewed_victorious",
+        mode: "refresh",
+        targetBaseline: { streamVersion: 1, status: "active" },
+        identityFingerprint: candidateState.snapshot!.identityFingerprint,
+        membership: candidateState.snapshot!.membership,
+        profiles: [
+          { providerKey: "ygoprodeck", profileKey: "yugioh-card-reference-data", profileVersion: "2026.06.19" },
+        ],
+        catalogMapping: {},
+        referenceRecordIds: {},
+        assetPlan: null,
+        commands: [{ type: "LinkExternalCatalogItemReference" }],
+        planFingerprint,
+      },
+      plannedAt: "2026-12-16T00:00:01.000Z",
+    });
+    await appendCandidateDecision(harness, catalogMergeCandidateStreamId(candidateId), {
+      type: "RecordCatalogMergeCandidatePromotionApplied",
+      application: {
+        approvalVersion: 1,
+        catalogItemId: "cat_reviewed_victorious",
+        appliedMode: "refresh",
+        planFingerprint,
+        jobId: "job_reviewed_victorious",
+        unitId: "unit_reviewed_victorious",
+      },
+      appliedAt: "2026-12-16T00:00:02.000Z",
+    });
+    harness.rows.splice(0, harness.rows.length, next);
+    await recordSourceObservation(harness, next);
+
+    const linked: CatalogItemEvent[] = [];
+    let itemState: CatalogItemState = { ...initialCatalogItemState, id: "cat_reviewed_victorious" };
+    const result = await runtime.persistCatalogMergeCandidatesFromObservations([next], context, {
+      preserveTerminalProviderReplays: true,
+      onReviewedCatalogItemReferenceRefresh: async (refresh) => {
+        for (const reference of refresh.references) {
+          const events = decideCatalogItem(itemState, {
+            type: "LinkExternalCatalogItemReference",
+            providerKey: reference.providerKey,
+            externalKey: reference.externalKey,
+          });
+          linked.push(...events);
+          itemState = events.reduce(evolveCatalogItem, itemState);
+        }
+      },
+    });
+
+    expect(result.reviewedCatalogItemReferenceRefreshes).toEqual([
+      {
+        candidateId,
+        catalogItemId: "cat_reviewed_victorious",
+        references: [{ providerKey: "cardmarket", externalKey: "product:660213" }],
+      },
+    ]);
+    expect(linked).toHaveLength(1);
+    expect(
+      harness.states().find((state) => state.id === candidateId)!.snapshot!.proposedExternalCatalogItemReferences,
+    ).toEqual([{ providerKey: "tcgplayer", externalKey: "product:107009" }]);
+
+    await recordSourceObservation(harness, next);
+    await runtime.persistCatalogMergeCandidatesFromObservations([next], context, {
+      preserveTerminalProviderReplays: true,
+      onReviewedCatalogItemReferenceRefresh: async (refresh) => {
+        for (const reference of refresh.references) {
+          const events = decideCatalogItem(itemState, {
+            type: "LinkExternalCatalogItemReference",
+            providerKey: reference.providerKey,
+            externalKey: reference.externalKey,
+          });
+          linked.push(...events);
+          itemState = events.reduce(evolveCatalogItem, itemState);
+        }
+      },
+    });
+    expect(linked).toHaveLength(1);
+  });
+
+  it("waits to link additive references until a candidate promotion is applied", async () => {
+    const [base] = ygoprodeckRows(["Victorious Card"], { perPrint: false });
+    const old = {
+      ...base!,
+      promoted_catalog_item_id: "cat_not_applied",
+      normalized: {
+        ...base!.normalized,
+        externalCatalogItemReferences: [{ providerKey: "tcgplayer", externalKey: "product:107009" }],
+      },
+    } as SourceObservationListRow;
+    const next = {
+      ...old,
+      sync_run_id: "job_ygoprodeck_sync_2",
+      observed_at: "2026-12-17T00:00:00.000Z",
+      updated_at: "2026-12-17T00:00:00.000Z",
+      normalized: {
+        ...old.normalized,
+        externalCatalogItemReferences: [
+          { providerKey: "tcgplayer", externalKey: "product:107009" },
+          { providerKey: "cardmarket", externalKey: "product:660213" },
+        ],
+      },
+    } as SourceObservationListRow;
+    const harness = createPersistenceHarness([old], [ygoprodeckScopeMapping()]);
+    const runtime = createSourceObservationMergeCandidateRuntime({
+      deps: harness.deps,
+      profileVersions: staticCatalogProviderIntegrationProfileVersions,
+    });
+    await recordSourceObservation(harness, old);
+    const created = await runtime.persistCatalogMergeCandidatesFromObservations([old], context);
+    const candidateId = created.candidates[0]!.candidateId;
+    const reviewedSnapshot = harness.states().find((state) => state.id === candidateId)!.snapshot!;
+    await appendCandidateDecision(harness, catalogMergeCandidateStreamId(candidateId), {
+      type: "UpdateCatalogMergeCandidate",
+      snapshot: { ...reviewedSnapshot, proposedExternalCatalogItemReferences: [] },
+      reason: "Reviewer intentionally dropped the provider reference.",
+      actor: { userId: "usr_reviewer", accountId: "acc_catalog" },
+      updatedAt: "2026-12-16T00:00:00.000Z",
+    });
+    await appendCandidateDecision(harness, catalogMergeCandidateStreamId(candidateId), {
+      type: "PromoteCatalogMergeCandidate",
+      reason: "Reviewed card, awaiting application.",
+      actor: { userId: "usr_reviewer", accountId: "acc_catalog" },
+      promotedAt: "2026-12-16T00:00:00.000Z",
+    });
+    harness.rows.splice(0, harness.rows.length, next);
+    await recordSourceObservation(harness, next);
+
+    const result = await runtime.persistCatalogMergeCandidatesFromObservations([next], context, {
+      preserveTerminalProviderReplays: true,
+    });
+
+    expect(result.reviewedCatalogItemReferenceRefreshes).toEqual([]);
+    expect(result.reviewedCatalogItemReferenceRefreshesPendingApplication).toBe(1);
+    expect(result.reviewedEvidenceChangedCandidateIds).toEqual([candidateId]);
   });
 
   it("refuses to keep a promoted single print whose mapped evidence changed under the same source hash", async () => {

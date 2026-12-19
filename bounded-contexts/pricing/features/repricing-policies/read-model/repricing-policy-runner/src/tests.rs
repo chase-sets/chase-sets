@@ -160,7 +160,7 @@ fn a_creation_binds_scope_arrays_rules_and_intent() {
             "name": "Floor",
             "scope": {"kind": "catalog-filter", "categoryIds": ["cat \"a\"", "b\\c", null, 7, true, ["n"]]},
             "excludedListingIds": [],
-            "rules": [{"kind": "floor", "amount": 1.50}],
+            "rules": [{"amount": 1.50, "kind": "floor"}],
             "maxChangesPerDay": 3,
             "createdAt": AT,
             "authoringIntent": {"goal": "x"},
@@ -178,7 +178,8 @@ fn a_creation_binds_scope_arrays_rules_and_intent() {
                 s(r#"{"cat \"a\"","b\\c",NULL,"7","true",{"n"}}"#),
                 None,
                 s("{}"),
-                // jsonb normalizes member order, so the text's order is immaterial.
+                // jsonb normalizes member order, so the text's order is immaterial;
+                // the input's keys are in lexical order so either serde_json build agrees.
                 s(r#"[{"amount":1.5,"kind":"floor"}]"#),
                 s("3"),
                 s(AT),

@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/commercial-terms/features/resolutions/integrations/account-source/account-runner",
+  "holds": "The Commercial Terms account runner holds Commercial Terms' account page writes and reads the shared Fact.",
+  "manifest": "7dca0de7a492d88e7928b348653b4d905307446463c360a902d22f5b53ce6cd0",
+  "consumers": {
+    "examples/commercial_terms_account_runner_parity.rs": "3e4aacb290561d4b3c7ac915e00d4300593b551fdea0fe7d1f07f0ea69574289",
+    "src/lib.rs": "1f0421619568d864eb3e456e226ef955f8f9b4c6f8d8f1b9cf57731489b3b99c",
+    "src/postgres.rs": "23a63ebe150816636230b38b21e06eb6e5d693a0b58db2bb75b1c1e0c38f52a2",
+    "src/tests.rs": "7a2eac8a40e31dd37d181dffe88ad504e1801fa3b11e02b040acb82f6492944f"
+  }
+}

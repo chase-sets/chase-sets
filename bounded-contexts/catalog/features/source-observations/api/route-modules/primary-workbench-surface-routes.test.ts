@@ -3,9 +3,13 @@ import type { SourceObservationRouteServices } from "../route";
 import { buildApp, context, mutableProfileStore, viewOnlyActor } from "./route-test-harness";
 import {
   buildDailyMergeCandidateQuery,
+  catalogSyncScopeFromReadModel,
   MAX_SOURCE_OPTION_CONTINUATION_PAGES,
 } from "../admin/primary-workbench-surface-read";
-import type { CatalogPrimaryWorkbenchRouteContext } from "../primary-workbench-admin-contracts";
+import type {
+  CatalogPrimaryWorkbenchReadModel,
+  CatalogPrimaryWorkbenchRouteContext,
+} from "../primary-workbench-admin-contracts";
 import { buildCatalogPrimaryWorkbenchReadModelForSurface } from "../../ui/primary-workbench-read-model";
 import {
   catalogPrimaryWorkbenchHref,
@@ -1750,5 +1754,65 @@ describe("buildDailyMergeCandidateQuery", () => {
     expect(params.get("scopeRecordId")).toBe("scope_expansion_paldean_fates");
     expect(params.has("setId")).toBe(false);
     expect(params.has("syncRunId")).toBe(false);
+  });
+});
+
+type CatalogSync = CatalogPrimaryWorkbenchReadModel["catalogSync"];
+type CatalogSyncUnit = CatalogSync["preview"]["units"][number];
+
+const SCOPE_TCGDEX = "tcgdex:pokemon:single-card:source-observation-import";
+const SCOPE_TCGPLAYER = "tcgplayer:pokemon:single-card:source-observation-import";
+const SCOPE_SEALED = "tcgplayer:pokemon:sealed-product:source-observation-import";
+
+function syncUnit(unitKey: string, eligibility: CatalogSyncUnit["eligibility"], selected: boolean): CatalogSyncUnit {
+  return { unitKey, eligibility, selected } as CatalogSyncUnit;
+}
+
+// A Scope Detail read: the record names its hierarchy, not a provider import
+// scope, so the read model's own units all read blocked before the planner
+// resolves the record's accepted Provider Scope Mappings.
+function scopeDetailCatalogSync(units: readonly CatalogSyncUnit[]): CatalogSync {
+  return {
+    scope: {
+      scopeVersion: "catalog-sync-scope-v2",
+      productDomain: "pokemon",
+      productForm: "single-card",
+      languageCode: "en",
+      reference: { kind: "expansion", scopeRecordId: "ref_seed_expansion_base_set" },
+      label: "Base Set",
+      hasConcreteScope: true,
+    },
+    preview: { units },
+  } as unknown as CatalogSync;
+}
+
+describe("catalogSyncScopeFromReadModel", () => {
+  it("leaves blocked units to the planner rather than excluding every unit", () => {
+    const scope = catalogSyncScopeFromReadModel(
+      scopeDetailCatalogSync([
+        syncUnit(SCOPE_TCGDEX, "blocked", false),
+        syncUnit(SCOPE_SEALED, "blocked", false),
+        syncUnit(SCOPE_TCGPLAYER, "blocked", false),
+      ]),
+    );
+
+    expect(scope?.reference).toEqual({ kind: "expansion", scopeRecordId: "ref_seed_expansion_base_set" });
+    expect(scope?.providerParticipation).toEqual({ requiredUnitKeys: [], selectedUnitKeys: [], excludedUnitKeys: [] });
+  });
+
+  it("excludes only an eligible unit the read left unselected", () => {
+    const scope = catalogSyncScopeFromReadModel(
+      scopeDetailCatalogSync([
+        syncUnit(SCOPE_TCGDEX, "eligible", true),
+        syncUnit(SCOPE_TCGPLAYER, "eligible", false),
+        syncUnit(SCOPE_SEALED, "blocked", false),
+      ]),
+    );
+
+    expect(scope?.providerParticipation).toEqual({
+      requiredUnitKeys: [],
+      selectedUnitKeys: [SCOPE_TCGDEX],
+      excludedUnitKeys: [SCOPE_TCGPLAYER],
+    });
   });
 });

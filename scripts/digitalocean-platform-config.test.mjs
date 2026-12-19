@@ -4021,6 +4021,10 @@ describe("DigitalOcean platform configuration", () => {
   });
 
   it("captures served-not-public route and invitation-gate smoke evidence", () => {
+    const evidenceInit = workflowStep(
+      platformProductionWorkflow,
+      "Install production DOKS ingress and certificate add-ons",
+    );
     const smoke = workflowStep(platformProductionWorkflow, "Smoke served marketplace invitation gate");
     const productionDeploy = workflowJob(platformProductionWorkflow, "deploy-production");
     const smokeUpload = workflowStep(productionDeploy, "Upload served marketplace smoke evidence");
@@ -4029,6 +4033,8 @@ describe("DigitalOcean platform configuration", () => {
       "if: always() && env.SHOULD_DEPLOY != 'false' && env.TF_VAR_production_marketplace_served == 'true' && env.TF_VAR_production_marketplace_public_enabled != 'true'";
     const evidencePath = "artifacts/release-health/served-marketplace-smoke.json";
     expect(smoke).toContain('base_url="https://marketplace.chasesets.com"');
+    expect(evidenceInit).toContain('result:"incomplete"');
+    expect(evidenceInit).toContain('> "$evidence_path"');
     expect(smoke).toContain('root_status="$(curl');
     expect(smoke).toContain('name="robots"');
     expect(smoke).toContain("noindex,nofollow");
@@ -5308,6 +5314,7 @@ cat "$GITHUB_OUTPUT"`,
     const parity = job.steps.filter((step) => step.name === "Test Discovery's Rust suggestion parity");
     expect(parity).toHaveLength(1);
     expect(parity[0].if).toBe("matrix.db-workspace-group == 'discovery-parity'");
+    expect(parity[0]["timeout-minutes"]).toBe(20);
     expect(parity[0]["continue-on-error"]).toBeUndefined();
     expect(parity[0].env.CHANGED_FILES_JSON).toBe("${{ needs['change-scope'].outputs.changed_files_json }}");
     expect(parity[0].env.CARGO_HTTP_TIMEOUT).toBe("30");
@@ -7204,10 +7211,18 @@ cat "$GITHUB_OUTPUT"`,
     );
     expect(stagingCriticalFlowStep).toContain("CATALOG_ADMIN_E2E_EMAIL");
     expect(stagingCriticalFlowStep).toContain("CATALOG_ADMIN_E2E_PASSWORD");
-    expect(stagingCriticalFlowStep).toContain("vars.MARKETPLACE_E2E_EMAIL || ''");
-    expect(stagingCriticalFlowStep).toContain("secrets.MARKETPLACE_E2E_PASSWORD || ''");
+    // Staging registration is invitation-only, so without a dedicated buyer login the marketplace checks sign in
+    // as the platform admin (email and password as one pair) rather than skipping every signed-in case. The
+    // admin list mutates shared staging state, so it still needs its own dedicated login.
+    expect(stagingCriticalFlowStep).toContain("vars.MARKETPLACE_E2E_EMAIL || secrets.PLATFORM_ADMIN_EMAIL || ''");
+    expect(stagingCriticalFlowStep).toContain(
+      "vars.MARKETPLACE_E2E_EMAIL && secrets.MARKETPLACE_E2E_PASSWORD || !vars.MARKETPLACE_E2E_EMAIL && secrets.PLATFORM_ADMIN_PASSWORD || ''",
+    );
     expect(stagingCriticalFlowStep).toContain("vars.CATALOG_ADMIN_E2E_EMAIL || ''");
     expect(stagingCriticalFlowStep).toContain("secrets.CATALOG_ADMIN_E2E_PASSWORD || ''");
+    expect(stagingCriticalFlowStep).not.toContain(
+      "CATALOG_ADMIN_E2E_EMAIL: ${{ vars.CATALOG_ADMIN_E2E_EMAIL || secrets",
+    );
     expect(stagingCriticalFlowStep).toContain("AWS_ACCESS_KEY_ID");
     expect(stagingCriticalFlowStep).toContain("AWS_SECRET_ACCESS_KEY");
 

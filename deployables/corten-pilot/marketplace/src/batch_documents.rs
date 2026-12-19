@@ -6,7 +6,7 @@
 //! | Route | Answers |
 //! |---|---|
 //! | `GET /account/sales/shipments/postage/documents?batch=..&format=..` | the documents, or 404 for a batch the seller cannot see |
-//! | `GET /account/sales/shipments/postage/labels?batch=..&size=..` | the batch's bought labels of that size as one PDF, or a page saying why not |
+//! | `GET /account/sales/shipments/postage/labels?batch=..&size=..&mode=..` | the batch's bought labels of that size and provider mode as one PDF, or a page saying why not |
 use corten::{
     PageOr, Relay,
     http::{Body, HeaderMap, HeaderValue, StatusCode, header},
@@ -86,11 +86,12 @@ pub struct Slip {
     pub shipped: bool,
 }
 
-/// One label size's sheet: its bought labels, test labels included, as one PDF.
+/// One size and provider mode's sheet as one PDF.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Sheet {
     pub size: String,
+    pub mode: Option<String>,
     pub count: u64,
 }
 
@@ -200,8 +201,9 @@ pub(crate) async fn package_action(
 /// The label sizes a sheet can be.
 const SIZES: [&str; 2] = ["4x6", "7x3"];
 
-/// The batch's bought labels of one size as one PDF, passed on as the API composed it. Printing
-/// reads the labels again and never buys; a sheet that cannot be made says why on a page.
+/// The batch's bought labels of one size and provider mode as one PDF, passed on as the API
+/// composed it. Printing reads the labels again and never buys; a sheet that cannot be made says
+/// why on a page.
 pub(crate) async fn labels(
     req: Req,
     Caller(Shipper(viewer)): Caller<Shipper>,
@@ -212,16 +214,13 @@ pub(crate) async fn labels(
     let t: Pilot = req.t();
     let attempt = route.batch.filter(|attempt| attempt_id(attempt));
     let size = route.size.and_then(|size| SIZES.into_iter().find(|known| *known == size));
-    let (Some(attempt), Some(size)) = (attempt, size) else {
+    let mode = route.mode.and_then(|mode| ["test", "production"].into_iter().find(|known| *known == mode));
+    let (Some(attempt), Some(size), Some(mode)) = (attempt, size, mode) else {
         return Ok(refused(&req, &viewer, StatusCode::NOT_FOUND, t.postage_batch_missing())?.into());
     };
+    let body = json!({ "attempt": attempt, "size": size, "mode": mode });
     let caller = config.platform.caller(&headers, config.proto, None);
-    let sent = caller
-        .request(Method::POST, &format!("{ROOT}/labels"), "fulfillment")
-        .timeout(WAIT)
-        .json(&json!({ "attempt": attempt, "size": size }))
-        .send()
-        .await;
+    let sent = caller.request(Method::POST, &format!("{ROOT}/labels"), "fulfillment").timeout(WAIT).json(&body).send().await;
     let Ok(response) = sent else {
         return Ok(refused(&req, &viewer, StatusCode::SERVICE_UNAVAILABLE, t.postage_unavailable())?.into());
     };
@@ -231,7 +230,7 @@ pub(crate) async fn labels(
         let bytes = response.bytes().await.map_err(|error| corten::Error::new(error).with_status(StatusCode::BAD_GATEWAY))?;
         let mut kept = HeaderMap::new();
         kept.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/pdf"));
-        let disposition = format!("inline; filename=\"labels-{size}.pdf\"");
+        let disposition = format!("inline; filename=\"labels-{size}-{mode}.pdf\"");
         kept.insert(header::CONTENT_DISPOSITION, HeaderValue::from_str(&disposition).expect("ASCII"));
         kept.insert(header::CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
         return Ok(Relay::new(StatusCode::OK, kept, Body::from(bytes)).into());

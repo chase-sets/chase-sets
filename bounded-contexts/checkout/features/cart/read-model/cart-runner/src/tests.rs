@@ -187,7 +187,9 @@ fn a_line_binds_every_column_and_its_snapshot() {
             "productId": "prd_1",
             "itemTitle": "Pikachu",
             "itemSubtitle": null,
-            "selectedOptions": [{"name": "Finish", "weight": 1.0, "n": 1e21}],
+            // Keys in lexical order: the text is the same with or without
+            // serde_json's preserve_order, and selected_options is jsonb.
+            "selectedOptions": [{"n": 1e21, "name": "Finish", "weight": 1.0}],
             "productSummary": "Holo",
             "quantity": 2,
             "fulfillmentMode": "locked-listing",

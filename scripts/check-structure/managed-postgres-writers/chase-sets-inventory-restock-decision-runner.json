@@ -6,6 +6,6 @@
     "examples/restock_decision_runner_parity.rs": "3944656819f2f2cae39ba2da6e91e484c038f603e6558a5f07db6da74067d211",
     "src/lib.rs": "b70f6c00b95253040350d553f8ffb63c7dcb18660f5924d3624aca47771e47d1",
     "src/postgres.rs": "d264ebcdb0034aaf932b9ce666676dfdcc45f45f8a40d5cef2635a611a1514a7",
-    "src/tests.rs": "ac3b67eae2f32644d305f42ce03664fa92405ee1e7f52fceb6b7d694416a56ca"
+    "src/tests.rs": "fe8373631d2d3eedc57a720d33fb7cb2146098ffb2d60d4ef44cb22e95bf725e"
   }
 }

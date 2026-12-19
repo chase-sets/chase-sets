@@ -1,6 +1,7 @@
 # Checkout seller accounts projection runner
 
-The opt-in `native-postgres` feature runs one leased pass of
+The opt-in `native-postgres` feature runs one leased pass, one leased recovery
+step or an operator's blocked-stream retry of
 `checkout-seller-accounts-projection`: its Identity subscription
 (checkpoint `checkout-seller-accounts-projection:identity:v2`) and its
 Marketplace subscription (`checkout-seller-accounts-projection:marketplace:v2`),
@@ -8,9 +9,7 @@ both version 2, revision 2, under the group's one lease and in the incumbent's
 order, Identity then Marketplace. Its settings are checked against Checkout's
 worker-graph contract and the group in `context.json`, and its statements
 against the incumbent's text. This crate has no worker selection, grant,
-readiness, wake, recovery, blocked-stream retry or serving change. The group's
-`replay-only` reset and the operator's retry stay with the incumbent, on
-handback.
+readiness, wake or serving change.
 
 The shared runner owns the sessions, lease, transaction, application ledger
 and quarantine. Each subscribed fact becomes the statements of the incumbent
@@ -34,6 +33,16 @@ a later change.
 
 ## Differences from the incumbent
 
+- Recovery is the incumbent's `replay-only` `rebuildProjectionGroup` over both
+  subscriptions (the shared runner's `recover_group_fenced`): a lost marker on
+  either member, a stale revision or an operator's rebuild starts one
+  rebuilding generation and clears both checkpoints, ledgers and markers;
+  replay rounds run Identity then Marketplace until a round finds both caught
+  up; that round settles the generation once neither member has a blocked
+  stream. A blocked stream, or a stalling bind the incumbent applied on
+  handback, leaves the rebuild unfinished.
+- An operator's retry names the member by its checkpoint and retries one of
+  its blocked streams, as the incumbent's retry on that subscription does.
 - A payload that is not an object, an array member bound directly (outside
   `heldDirections`) or an object member bound directly stalls the group
   without writing rather than quarantining its stream. The incumbent's page
@@ -52,7 +61,13 @@ a later change.
 against the incumbent on separate databases over the same stored facts. It
 compares rows, both checkpoints, the application ledger and quarantine; it
 covers the handback in both directions, the stalls with the incumbent applying
-them on handback, and quarantines with the later member still running. Before
+them on handback, and quarantines with the later member still running. It also
+compares recovery: one member's lost marker resetting and replaying both
+members against the incumbent's `syncProjectionGroup` (rows, checkpoints,
+ledger, quarantine and generation), an operator rebuild against
+`rebuildProjectionGroup`, member retries (still blocked on each member, nothing
+blocked, a checkpoint outside the group) against the incumbent's retry, and a
+reset with blocked streams that leaves both rebuilds unfinished. Before
 wiring, census the stored Identity and Marketplace payloads for the stalling
 shapes above: one such fact stalls the whole group, both subscriptions, until
 a handback.

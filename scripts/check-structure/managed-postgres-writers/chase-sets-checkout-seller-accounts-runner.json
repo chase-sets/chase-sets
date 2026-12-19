@@ -3,9 +3,9 @@
   "holds": "The Checkout seller accounts runner holds Checkout's seller account, ship-from address and seller review writes and the as-seller counter refresh, and reads the shared Fact.",
   "manifest": "d8e6a5198386b6817583599490a544d3225974236e15c6808de734622af33c47",
   "consumers": {
-    "examples/seller_accounts_runner_parity.rs": "66960798928ff7ea7de272fe1c5322d3b2d81f064b95301ab3566170d08f22a5",
-    "src/lib.rs": "18ba0a9c186c74972b9f0534c070a644c2771152102266ca25ceb06ab4d3b975",
-    "src/postgres.rs": "42805965b7052583d03f433cfa8f8c7fac8c2542153a17207a1742688caca5ef",
+    "examples/seller_accounts_runner_parity.rs": "89fc7fd7b695889cae2047c8efd007342a770a5953e07017ea86d5b3ac88dbf5",
+    "src/lib.rs": "27607dcafaf5ef2bae03fcb592af4371d778d3678e91fe70fcfc79a2f2ce3783",
+    "src/postgres.rs": "0e3e7a3f9a9e5a5241d5dd6d364fbba7106498422cf9dc4ca7a793a6f90d2710",
     "src/scoring.rs": "73e784992628d3a3bd356282195472605f354363100a9d4578e4b940b8a644aa",
     "src/slug.rs": "b80c199529599fc03367fdd4f200ffaa89353ecc3d7caa05085154e2b2d91a22",
     "src/tests.rs": "902c97a92c80b6156f6a45ed1951cce489984c50ae03c5a0812ad1bc77b5a074"

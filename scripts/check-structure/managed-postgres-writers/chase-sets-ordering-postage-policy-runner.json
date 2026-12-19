@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/ordering/features/postage-policies/read-model/postage-policy-runner",
+  "holds": "The Ordering postage policy runner holds Ordering's postage policy page and history writes and reads the shared Fact.",
+  "manifest": "bebbfac10a99c2cbce25412b5bada7667210f48731147d097466b71031446cc7",
+  "consumers": {
+    "examples/postage_policy_runner_parity.rs": "75cc91849f6e7881925a920505fa4ed16a4d85b2a78187eaebd7edb9babbf347",
+    "src/lib.rs": "5d781077f44e54466cd46b072dc64774dee05ef22e35af02839f8b96c731a29d",
+    "src/postgres.rs": "7fce8860eeb3ca67c19690b634a3d9df5df10b83d89a923f7f736fc3db19d3b8",
+    "src/tests.rs": "a8f1eebd12d6a522f9653ddcd71b124109240d6910fc36d66d4254cfcb39ff1e"
+  }
+}

@@ -1771,12 +1771,13 @@ pub mod url {
             pub action: &'a str,
         }
 
-        /// A label batch's bought labels of one `size` (`4x6` or `7x3`) as one PDF in package
-        /// order, to print (`batch` names it).
+        /// A label batch's bought labels of one `size` (`4x6` or `7x3`) and `mode` (`test` or
+        /// `production`) as one PDF in package order, to print (`batch` names it).
         #[route("/account/sales/shipments/postage/labels", get = crate::batch_documents::labels)]
         pub struct PostageLabels<'a> {
             pub batch: Option<&'a str>,
             pub size: Option<&'a str>,
+            pub mode: Option<&'a str>,
         }
 
         /// The command center (see `command_center`); its actions post to it.

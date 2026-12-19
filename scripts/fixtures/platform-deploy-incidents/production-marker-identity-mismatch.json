@@ -1,0 +1,15 @@
+{
+  "name": "production marker and captured Helm rollback identity diverged",
+  "input": {
+    "phase": "production-deploy",
+    "diagnostics": [
+      "Helm revision 1576 tag \"served-image\" does not match captured rollback identity \"captured-image\"."
+    ]
+  },
+  "expected": {
+    "rootCauseCode": "production-marker-identity-mismatch",
+    "affectedComponent": "production-marker",
+    "phase": "production-marker",
+    "blocking": true
+  }
+}

@@ -13,6 +13,8 @@ import {
   createCategoryProjectionSocket,
   createProjectionSocket,
   HOST_CASCADE_BUDGET,
+  hostCascadeBudget,
+  hostProjectionName,
   type ProjectionDispatch,
   createDurableJobLaneRunners,
   createWorkerRunnerLeaseName,
@@ -29,7 +31,7 @@ describe("native projection transport", () => {
   const owner = "native-category-" + "a".repeat(32);
   const frame = `applied ${owner} 9007199254740993 9007199254740994 1\n`;
   const hostLine = "fingerprint v1 build=abc source=catalog\n";
-  function socket(projection: "category" | "search" = "category", path = "/private/fixture.sock") {
+  function socket(projection: "category" | "search" | "allocation" = "category", path = "/private/fixture.sock") {
     const writes: string[] = [];
     const peer = new Duplex({
       allowHalfOpen: true,
@@ -118,7 +120,7 @@ describe("native projection transport", () => {
       connect.mockRestore();
     }
   });
-  it.each(["category", "search"] as const)(
+  it.each(["category", "search", "allocation"] as const)(
     "sends the %s recovery frame and parses each step under its own owner",
     async (projection) => {
       const owner = `native-${projection}-${"a".repeat(32)}`;
@@ -157,7 +159,7 @@ describe("native projection transport", () => {
     },
   );
   it.each(
-    (["category", "search"] as const).flatMap((projection) => {
+    (["category", "search", "allocation"] as const).flatMap((projection) => {
       const owner = `native-${projection}-${"a".repeat(32)}`;
       const other = `native-${projection === "category" ? "search" : "category"}-${"a".repeat(32)}`;
       return [
@@ -184,7 +186,7 @@ describe("native projection transport", () => {
       connect.mockRestore();
     }
   });
-  it.each(["category", "search"] as const)(
+  it.each(["category", "search", "allocation"] as const)(
     "sends the %s rebuild verb only for a rebuild request",
     async (projection) => {
       const owner = `native-${projection}-${"a".repeat(32)}`;
@@ -209,7 +211,7 @@ describe("native projection transport", () => {
       }
     },
   );
-  it.each(["category", "search"] as const)(
+  it.each(["category", "search", "allocation"] as const)(
     "sends the %s retry frame with the stream id as hex and parses each outcome",
     async (projection) => {
       const owner = `native-${projection}-${"a".repeat(32)}`;
@@ -567,6 +569,38 @@ describe("native projection transport", () => {
         categoryHostFingerprint({ build: "0123abc", binding, databases, setting: setting as "aliases=on" }),
       ).toThrow("unavailable");
   });
+  it("accepts the longest recovery reply of the longest group name the host registers", async () => {
+    const name = "abcdefgh-jklmnop";
+    expect(hostProjectionName(name)).toBe(true);
+    expect(hostProjectionName(name + "q")).toBe(false);
+    expect(() => createProjectionSocket("/private/fixture.sock", name + "q")).toThrow("unavailable");
+    const ownerId = `native-${name}-` + "a".repeat(32);
+    const max = "9223372036854775807";
+    const longest = `recovery ${ownerId} ${max} replayed ${max} ${"9".repeat(9)}\n`;
+    expect(longest.length).toBe(125);
+    const writes: string[] = [];
+    const peer = new Duplex({
+      allowHalfOpen: true,
+      read() {},
+      write(chunk: Buffer, _encoding, done) {
+        writes.push(chunk.toString());
+        done();
+      },
+    });
+    const connect = vi.spyOn(net, "createConnection").mockReturnValue(peer as net.Socket);
+    try {
+      const step = createProjectionSocket("/private/fixture.sock", name).recover!(
+        hostLine,
+        new AbortController().signal,
+      );
+      expect(writes).toEqual([`${name}.recover ` + hostLine]);
+      peer.push(longest);
+      peer.push(null);
+      await expect(step).resolves.toMatchObject({ kind: "recovery", ownerId, step: "replayed" });
+    } finally {
+      connect.mockRestore();
+    }
+  });
   it("sends each socket only its own run verb and accepts only its own projection's receipt", async () => {
     const search = "native-search-" + "b".repeat(32);
     for (const [projection, ownerId, foreign] of [
@@ -596,8 +630,11 @@ describe("native projection transport", () => {
   });
   it("bounds each receipt's processed count by a page plus that projection's cascade budget", async () => {
     expect(HOST_CASCADE_BUDGET).toEqual({ category: 0, search: 500, picker: 0 });
+    // A registered shared group never cascades.
+    expect(hostCascadeBudget("allocation")).toBe(0);
     const search = "native-search-" + "b".repeat(32);
     const picker = "native-picker-" + "c".repeat(32);
+    const allocation = "native-allocation-" + "d".repeat(32);
     for (const [projection, ownerId, receipt, accepted] of [
       ["category", owner, "200 100", true],
       ["category", owner, "200 101", false],
@@ -613,6 +650,10 @@ describe("native projection transport", () => {
       // Each socket's owner names its projection: another projection's receipt is refused.
       ["picker", search, "200 100", false],
       ["category", picker, "200 100", false],
+      ["allocation", allocation, "200 100", true],
+      ["allocation", allocation, "3 4", false],
+      ["allocation", picker, "200 100", false],
+      ["picker", allocation, "200 100", false],
     ] as const) {
       const { connect, peer } = socket();
       try {

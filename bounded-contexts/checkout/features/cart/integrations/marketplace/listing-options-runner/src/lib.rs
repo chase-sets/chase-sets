@@ -1,9 +1,9 @@
 //! The leased Checkout listing options group: Catalog's Product Measure
 //! facts, Marketplace's listings and seller availability, and Ordering's
 //! seller capacity into Checkout's seller option rows, all three
-//! subscriptions under the group's one lease. No bootstrap, wake, readiness,
-//! recovery or blocked-stream retry: the incumbent's truncating reset and its
-//! retry stay those paths, on handback. Each stored fact becomes the
+//! subscriptions under the group's one lease, with the group's truncating
+//! reset-and-replay recovery and the operator's blocked-stream retry of any
+//! member. No bootstrap, wake or readiness. Each stored fact becomes the
 //! statements of `buildCheckoutMarketplaceSellerOptionsProjectionHandlers`
 //! with the values node-postgres would bind. See the README for what it does
 //! not cover.
@@ -56,11 +56,14 @@ pub const ORDERING_EVENT_TYPES: [&str; 2] = [
     "ordering.seller-capacity.reached",
     "ordering.seller-capacity.cleared",
 ];
-/// The group's `ownedTables`. Its reset truncates them; this port has no reset.
+/// The group's `ownedTables`, and the incumbent's reset over them, after it
+/// clears the Catalog member's staged Product Measure parts.
 pub const OWNED_TABLES: &[&str] = &[
     "checkout_marketplace_seller_options",
     "checkout_marketplace_seller_availability",
 ];
+pub const TRUNCATE: &str =
+    "TRUNCATE TABLE checkout_marketplace_seller_options, checkout_marketplace_seller_availability";
 const LISTING_STREAM_PREFIX: &str = "marketplace.listing-";
 
 const fn replay(

@@ -14,6 +14,7 @@ import {
   type BoughtPostageLabel,
   type LabelDocument,
   type PostageLabelProvider,
+  type PostageProviderMode,
 } from "@chase-sets/postage-labels";
 import type {
   ClaimedPostageOperation,
@@ -55,6 +56,7 @@ import type {
   PostageNotice,
   PostagePackageView,
   PostagePreview,
+  LabelSheetSummary,
   UnfinishedPostageBatch,
 } from "./postage-contract";
 
@@ -1344,13 +1346,19 @@ export function createChannelPostage(deps: Deps) {
       const labelCount = packages.filter((slip) => slip.labelUrl && !slip.testLabel).length;
       const omittedCount = frozen.packages.length - packages.length;
       // The sheets print every bought label of the batch, as `labels` reads them.
-      const sheets = labelSheetSizes
-        .map((size) => {
-          const bought = state.packages.filter((pkg) => pkg.state === "bought" && pkg.labelSize === size);
-          const testCount = bought.filter((pkg) => purchases.get(pkg.recordId)?.provider_mode !== "production").length;
-          return { size, count: bought.length, testCount };
-        })
-        .filter((sheet) => sheet.count > 0);
+      const sheets: LabelSheetSummary[] = [];
+      for (const size of labelSheetSizes) {
+        for (const mode of ["production", "test"] as const) {
+          const bought = state.packages.filter(
+            (pkg) =>
+              pkg.state === "bought" &&
+              pkg.labelSize === size &&
+              (purchases.get(pkg.recordId)?.provider_mode === "production" ? "production" : "test") === mode,
+          );
+          if (bought.length)
+            sheets.push({ size, mode, count: bought.length, testCount: mode === "test" ? bought.length : 0 });
+        }
+      }
       return {
         attempt: frozen.attempt,
         packageCount: frozen.packages.length,
@@ -1363,16 +1371,13 @@ export function createChannelPostage(deps: Deps) {
       };
     },
 
-    /**
-     * Every bought label of one size in the batch as one PDF, in package order, read from where the
-     * provider keeps each one. Printing again reads them again and never buys. When any bought
-     * label of that size cannot be read the sheet is refused rather than printed without it.
-     */
+    /** Every bought label of one size and provider mode as one PDF, in package order. */
     async labels(
       access: PickAccess,
       context: EventStoreContext,
       attempt: string,
       size: LabelSheetSize,
+      mode: PostageProviderMode,
     ): Promise<Readonly<{ pdf: Uint8Array; count: number }> | { error: "labels_unavailable" | "no_labels" } | null> {
       const frozen = await readBatch(postageBatchId(access.accountId, attempt), access, context);
       if (!frozen || frozen === "foreign") return null;
@@ -1381,7 +1386,13 @@ export function createChannelPostage(deps: Deps) {
       const at = now();
       const labels = frozen.packages.flatMap((pkg) => {
         const operation = found.get(pkg.recordId);
-        if (labelSheetSize(pkg.mailpiece) !== size || packageState(operation, at).state !== "bought") return [];
+        const operationMode = operation?.provider_mode === "production" ? "production" : "test";
+        if (
+          labelSheetSize(pkg.mailpiece) !== size ||
+          packageState(operation, at).state !== "bought" ||
+          operationMode !== mode
+        )
+          return [];
         return [operation!.provider_result_json as BoughtPostageLabel | null];
       });
       if (!labels.length) return { error: "no_labels" };

@@ -142,7 +142,7 @@ fn the_replays_match_the_worker_graph_contract() {
 }
 
 /// The incumbent group truncates its two tables at revision 3 and is
-/// required during bootstrap: neither reset nor bootstrap is ported.
+/// required during bootstrap: the reset is ported, bootstrap is not.
 #[test]
 fn the_group_declares_a_truncating_reset() {
     let context: Value =
@@ -157,6 +157,18 @@ fn the_group_declares_a_truncating_reset() {
     assert_eq!(groups[0]["resetStrategy"], json!("truncate-owned-tables"));
     assert_eq!(groups[0]["requiredDuringBootstrap"], json!(true));
     assert_eq!(groups[0]["ownedTables"], json!(OWNED_TABLES));
+    assert_eq!(
+        TRUNCATE,
+        format!("TRUNCATE TABLE {}", OWNED_TABLES.join(", "))
+    );
+    // The incumbent's reset (withCheckoutProductMeasurePublicationReset) clears
+    // the Catalog checkpoint's staged parts before it truncates.
+    let reset = include_str!("../../marketplace-projection.ts");
+    let parts = reset
+        .find("await resetProductMeasurePublicationParts(")
+        .unwrap();
+    let truncate = reset.find("await db.query(`TRUNCATE TABLE ").unwrap();
+    assert!(parts < truncate);
     assert_eq!(
         groups[0]["sourceContextNames"],
         json!([MARKETPLACE.source, CATALOG.source, ORDERING.source])

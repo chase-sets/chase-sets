@@ -61,6 +61,24 @@ import {
   type CatalogMergeCandidateSplitBlocker,
 } from "./promotion/catalog-merge-candidate-review-command-payloads";
 
+/**
+ * The reconciled batch, plus the reviewed candidates an import kept although their members' newer
+ * provider evidence differs from what the reviewer saw.
+ */
+export type CatalogMergeCandidatePersistResult = CatalogMergeCandidateMatchBatch &
+  Readonly<{
+    reviewedEvidenceChangedCandidateIds: readonly string[];
+    reviewedCatalogItemReferenceRefreshes: readonly ReviewedCatalogItemReferenceRefresh[];
+    reviewedCatalogItemReferenceRefreshesPendingApplication: number;
+  }>;
+
+/** Additive provider references that may be linked without changing a reviewed candidate's decision. */
+export type ReviewedCatalogItemReferenceRefresh = Readonly<{
+  candidateId: string;
+  catalogItemId: string;
+  references: readonly Readonly<{ providerKey: string; externalKey: string }>[];
+}>;
+
 export type SourceObservationMergeCandidateRuntimeDeps = Readonly<{
   deps: CatalogRuntimeDeps;
   profileVersions: CatalogProviderIntegrationProfileVersionReader;
@@ -118,9 +136,10 @@ export function createSourceObservationMergeCandidateRuntime({
     options: Readonly<{
       preserveUnchangedTerminalCandidates?: boolean;
       preserveTerminalProviderReplays?: boolean;
+      onReviewedCatalogItemReferenceRefresh?: (refresh: ReviewedCatalogItemReferenceRefresh) => Promise<void>;
       signal?: AbortSignal;
     }> = {},
-  ): Promise<CatalogMergeCandidateMatchBatch> {
+  ): Promise<CatalogMergeCandidatePersistResult> {
     const { signal } = options;
     signal?.throwIfAborted();
     const addedAt = new Date().toISOString();
@@ -158,7 +177,12 @@ export function createSourceObservationMergeCandidateRuntime({
       generated.candidates.map((candidate) => candidate.snapshot.identity.scopeRecordId),
     );
     if (incomingScopeIds.size === 0) {
-      return generated;
+      return {
+        ...generated,
+        reviewedEvidenceChangedCandidateIds: [],
+        reviewedCatalogItemReferenceRefreshes: [],
+        reviewedCatalogItemReferenceRefreshesPendingApplication: 0,
+      };
     }
     const discoveredCandidateIds = await listCatalogMergeCandidateIdsForScopeRecords(deps.db, [...incomingScopeIds]);
     const generatedCandidateIds = generated.candidates.map((candidate) => candidate.candidateId);
@@ -261,18 +285,43 @@ export function createSourceObservationMergeCandidateRuntime({
     completeGenerated = continueEstablishedCandidateStreams(completeGenerated, loaded, incomingScopeIds);
 
     const preservedIds = new Set<string>();
+    const reviewedEvidenceChangedCandidateIds: string[] = [];
+    const reviewedCatalogItemReferenceRefreshes: ReviewedCatalogItemReferenceRefresh[] = [];
+    let reviewedCatalogItemReferenceRefreshesPendingApplication = 0;
     if (options.preserveTerminalProviderReplays) {
       const candidates = [];
       for (const candidate of completeGenerated.candidates) {
         signal?.throwIfAborted();
         const state = loaded.get(candidate.candidateId)?.state;
-        if (
-          state?.snapshot &&
-          (state.status === "promoted" || state.status === "rejected") &&
-          (await isTerminalProviderReplay(deps.eventStore, state.snapshot, candidate.snapshot, allRows))
-        ) {
+        const replay =
+          state?.snapshot && (state.status === "promoted" || state.status === "rejected")
+            ? await terminalProviderReplay(deps.eventStore, state.snapshot, candidate.snapshot, allRows)
+            : null;
+        if (state?.snapshot && replay !== null) {
           // Keep all reviewed members in the ownership check, including children this turn did not replay.
+          // Newer evidence for the same members does not rewrite a review decision or block the rest of the
+          // scope; additive external references may reach an applied Catalog Item without changing reviewed
+          // identity or facts.
+          // Issue: https://github.com/chase-sets/chase-sets/issues/12756
           preservedIds.add(candidate.candidateId);
+          if (replay === "changed-evidence") {
+            reviewedEvidenceChangedCandidateIds.push(candidate.candidateId);
+            const catalogItemId = state.promotionApplication?.catalogItemId ?? null;
+            const references = await additiveExternalCatalogItemReferences(
+              deps.eventStore,
+              state.snapshot,
+              candidate.snapshot,
+            );
+            if (catalogItemId && references.length > 0) {
+              reviewedCatalogItemReferenceRefreshes.push({
+                candidateId: candidate.candidateId,
+                catalogItemId,
+                references,
+              });
+            } else if (references.length > 0) {
+              reviewedCatalogItemReferenceRefreshesPendingApplication += references.length;
+            }
+          }
           candidates.push({ ...candidate, snapshot: state.snapshot });
         } else {
           candidates.push(candidate);
@@ -435,7 +484,17 @@ export function createSourceObservationMergeCandidateRuntime({
       await commitAtReadVersions([write], context);
     }
 
-    return completeGenerated;
+    for (const refresh of reviewedCatalogItemReferenceRefreshes) {
+      signal?.throwIfAborted();
+      await options.onReviewedCatalogItemReferenceRefresh?.(refresh);
+    }
+
+    return {
+      ...completeGenerated,
+      reviewedEvidenceChangedCandidateIds: reviewedEvidenceChangedCandidateIds.sort(),
+      reviewedCatalogItemReferenceRefreshes,
+      reviewedCatalogItemReferenceRefreshesPendingApplication,
+    };
   }
 
   function sourceObservationRecordToCandidateRow(observation: SourceObservationRecordInput): SourceObservationListRow {
@@ -1277,16 +1336,34 @@ function sameCandidateSourceMembership(
   });
 }
 
-async function isTerminalProviderReplay(
+/**
+ * Whether an import replays a reviewed candidate's own members: the same identity, and every incoming
+ * member is a reviewed member with the same provider record, profile and mapping. "changed-evidence"
+ * means a member's mapped evidence differs from the revision the reviewer saw. Null is not a replay.
+ */
+async function terminalProviderReplay(
   eventStore: CompleteStreamReader,
   reviewed: CatalogMergeCandidateReviewSnapshot,
   incoming: CatalogMergeCandidateReviewSnapshot,
   rows: ReadonlyMap<string, SourceObservationListRow>,
-): Promise<boolean> {
+): Promise<"unchanged" | "changed-evidence" | null> {
   if (reviewed.identityFingerprint !== incoming.identityFingerprint) {
-    return false;
+    return null;
   }
+  let changed = false;
   const reviewedMembers = new Map(reviewed.membership.map((member) => [member.observationId, member]));
+  // A provider's child import replays only its own members, so other providers' reviewed members may be
+  // absent. A reviewed member from a provider this import did replay must still be present: dropping it
+  // changes membership, which needs a review transition.
+  const incomingIds = new Set(incoming.membership.map((member) => member.observationId));
+  const incomingProviders = new Set(incoming.membership.map((member) => member.providerKey));
+  if (
+    reviewed.membership.some(
+      (member) => incomingProviders.has(member.providerKey) && !incomingIds.has(member.observationId),
+    )
+  ) {
+    return null;
+  }
   for (const member of incoming.membership) {
     const prior = reviewedMembers.get(member.observationId);
     const row = rows.get(member.observationId);
@@ -1299,16 +1376,50 @@ async function isTerminalProviderReplay(
       prior.sourceProfileVersion !== member.sourceProfileVersion ||
       prior.sourceMappingFingerprint !== member.sourceMappingFingerprint
     ) {
-      return false;
+      return null;
     }
 
     // The hash can include transport metadata and omit mapped evidence. Compare the normalized input instead.
     const reviewedEvidence = await reviewedNormalizedEvidence(eventStore, prior);
-    if (!reviewedEvidence || reviewedEvidence.some((normalized) => !isDeepStrictEqual(normalized, row.normalized))) {
-      return false;
+    if (!reviewedEvidence) {
+      return null;
+    }
+    if (reviewedEvidence.some((normalized) => !isDeepStrictEqual(normalized, row.normalized))) {
+      changed = true;
     }
   }
-  return true;
+  return changed ? "changed-evidence" : "unchanged";
+}
+
+async function additiveExternalCatalogItemReferences(
+  eventStore: CompleteStreamReader,
+  reviewed: CatalogMergeCandidateReviewSnapshot,
+  incoming: CatalogMergeCandidateReviewSnapshot,
+): Promise<readonly Readonly<{ providerKey: string; externalKey: string }>[]> {
+  const key = (reference: Readonly<{ providerKey: string; externalKey: string }>) =>
+    `${reference.providerKey.trim().toLowerCase()}:${reference.externalKey.trim().toLowerCase()}`;
+  const reviewedEvidenceKeys = new Set(
+    (await Promise.all(reviewed.membership.map(async (member) => reviewedNormalizedEvidence(eventStore, member))))
+      .flatMap((evidence) => evidence ?? [])
+      .flatMap((normalized) => {
+        if (!normalized || typeof normalized !== "object" || Array.isArray(normalized)) return [];
+        const references = (normalized as { externalCatalogItemReferences?: unknown }).externalCatalogItemReferences;
+        return Array.isArray(references) ? references : [];
+      })
+      .flatMap((reference) => {
+        if (!reference || typeof reference !== "object" || Array.isArray(reference)) return [];
+        const providerKey = (reference as { providerKey?: unknown }).providerKey;
+        const externalKey = (reference as { externalKey?: unknown }).externalKey;
+        return typeof providerKey === "string" && typeof externalKey === "string" ? [{ providerKey, externalKey }] : [];
+      })
+      .map(key),
+  );
+  const reviewedKeys = new Set([...reviewed.proposedExternalCatalogItemReferences.map(key), ...reviewedEvidenceKeys]);
+  const incomingKeys = new Set(incoming.proposedExternalCatalogItemReferences.map(key));
+  if ([...reviewedKeys].some((referenceKey) => !incomingKeys.has(referenceKey))) {
+    return [];
+  }
+  return incoming.proposedExternalCatalogItemReferences.filter((reference) => !reviewedKeys.has(key(reference)));
 }
 
 /**

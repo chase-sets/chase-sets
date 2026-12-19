@@ -18,6 +18,7 @@ import {
   type ScrydexCountQuery,
 } from "../domain/count-acquisition";
 import { catalogCountHistorySchemaSql } from "../read-model/count-schema";
+import { emptyScrydexUsageAuthority } from "../domain/scrydex-usage-authority";
 import { countAccountSlot, createCountStore } from "../read-model/count-store";
 import { catalogScopeSyncBatchSchemaSql } from "../read-model/schema";
 import vectors from "../tests/count-fingerprint-vectors.json";
@@ -320,8 +321,19 @@ async function seed(db: PgQueryable) {
       totalCredits: 100,
       observedAt,
       attemptState: "checked",
+      billingPeriod: {
+        startsAt: "2026-02-01T00:00:00.000Z",
+        endsAt: "2026-03-01T00:00:00.000Z",
+        overageCreditsConsumed: 0,
+      },
     },
   });
+  // An empty summary at position 0: both readers fold the retained history after it.
+  await db.query(
+    `INSERT INTO catalog_scope_sync_count_usage_authority (account_slot,payload,folded_through,updated_at)
+     VALUES ($1,$2::jsonb,0,$3::timestamptz)`,
+    [slot, JSON.stringify(emptyScrydexUsageAuthority), now],
+  );
   await db.query(
     `INSERT INTO catalog_scope_sync_batches
       (batch_id,selection,budget,plan_fingerprint,preview,status,event_context,updated_at)
@@ -371,7 +383,7 @@ describe.skipIf(config === undefined)("Catalog retained quote same-database pari
             request: QuoteParityRequest,
             mode: Parameters<typeof quoteReadPlan>[1],
             status: number,
-            usageObservedMs: number | null = Date.parse(observedAt),
+            checkedMs: number | null = Date.parse(observedAt),
           ) {
             const app = mounted(db, request);
             const suffix = request.view === "preparation" ? "?view=preparation" : "";
@@ -384,7 +396,8 @@ describe.skipIf(config === undefined)("Catalog retained quote same-database pari
                 quoteId: request.quoteId,
                 key,
                 nowMs,
-                observedMs: usageObservedMs,
+                checkedMs,
+                foldedThrough: "0",
               },
               mode,
             );
@@ -406,7 +419,8 @@ describe.skipIf(config === undefined)("Catalog retained quote same-database pari
             targets: [{ source: { sourceId: latestDebit, totalCount: 42 } }],
           });
           const preparation = { ...request, view: "preparation" } as const;
-          expect(await compare(preparation, "preparation", 200)).toMatchObject({
+          const open = await compare(preparation, "preparation", 200);
+          expect(open).toMatchObject({
             currentAuthority: { state: "allowed", headroom: 20 },
             admission: { state: "active", plannedCredits: 6 },
             debits: { status: "complete", reason: null, rows: [{ debitId: historicalDebit, outcome: "complete" }] },
@@ -420,6 +434,8 @@ describe.skipIf(config === undefined)("Catalog retained quote same-database pari
             targets: [{ source: { sourceId: historicalDebit, totalCount: 12 } }],
           });
           // PostgreSQL JSONB can retain 1e400; pg's JS parser sees Infinity, not a nullable balance.
+          // Both readers fold it as a failed read dated when it was recorded, which closes the
+          // authority while keeping the earlier check's time.
           await db.query(
             `INSERT INTO catalog_scope_sync_count_history(event_id, account_slot, event_kind, payload)
                VALUES ($1,$2,'usage',$3::jsonb)`,
@@ -429,15 +445,19 @@ describe.skipIf(config === undefined)("Catalog retained quote same-database pari
               '{"remainingCredits":1e400,"totalCredits":100,"observedAt":"2026-02-06T11:45:00.000Z","attemptState":"checked"}',
             ],
           );
-          expect(await compare(preparation, "preparation", 200, null)).toMatchObject({
+          const closed = await compare(preparation, "preparation", 200);
+          expect(closed).toMatchObject({
             currentAuthority: {
               state: "unknown",
               headroom: null,
-              usageObservedAt: null,
-              usageFingerprint: vectors[1]!.sha256,
+              usageObservedAt: observedAt,
             },
             debits: { status: "complete", rows: [{ debitId: historicalDebit }] },
           });
+          const fingerprint = (body: unknown) =>
+            (body as { currentAuthority: { usageFingerprint: string } }).currentAuthority.usageFingerprint;
+          expect(fingerprint(closed)).toMatch(/^[a-f0-9]{64}$/u);
+          expect(fingerprint(closed)).not.toBe(fingerprint(open));
           expect(comparisons).toBe(7);
           await compareSpend(db, request, config.binary);
         } finally {

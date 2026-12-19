@@ -11,8 +11,7 @@ use crate::{
     AllocationRow, COUNT_FRESH_MS, CountAccountSlot, CountDebitBinding, CountDebitClaim,
     CountDebitMode, CountLedgerQuoteKey, CountLedgerWriteTransaction, CountOwnedQuote,
     CountPeriodDecision, CountPeriodGate, CountWholeReservation, ObservedCountAuthority,
-    PreparationAllocationsQuery, QuoteOwner, QuoteRefused, UsageSnapshotQuery, UsageTotals,
-    UsageTotalsQuery,
+    PreparationAllocationsQuery, QuoteOwner, QuoteRefused, UsageTotals, UsageTotalsQuery,
     billing_period::{PeriodSnapshot, billing_period, decide_period},
     capture_journal::bootstrap_planned_credits,
     count_fingerprint,
@@ -22,10 +21,18 @@ use crate::{
         load, lock, valid_result,
     },
     preparation::{
-        ALLOCATION_WINDOW_MS, AllocationScope, SAFE_INTEGER, USAGE_LAG_MS, signed_headroom,
-        usage_snapshot, valid_allocation,
+        ALLOCATION_WINDOW_MS, AllocationScope, SAFE_INTEGER, USAGE_LAG_MS, checked_millis,
+        ledger_headroom, period_snapshot, valid_allocation,
     },
-    schema::{complete_evidence, count_query, instant_millis, one_of, shape, string, valid_uuid},
+    schema::{
+        complete_evidence, count_query, instant_millis, one_of, shape, string, utc_millis_iso,
+        valid_uuid,
+    },
+    usage_authority::{
+        UsageAuthorityQuery, UsageAuthorityReads, UsageAuthorityWrite, UsageHistoryQuery,
+        UsageObservation, fold_history, next_usage_authority_write, read_usage_authority,
+        usage_authority_view, writer_start,
+    },
     verify_owned_quote,
 };
 
@@ -112,7 +119,9 @@ pub struct CountPeriodCredits {
 
 /// All reads use the one headroom-locked session. Execute only the fixed
 /// statements and decode their named columns; no policy decisions in the port.
-pub trait CountLedgerAdmissionTransaction<E>: CountLedgerWriteTransaction<E> {
+pub trait CountLedgerAdmissionTransaction<E>:
+    CountLedgerWriteTransaction<E> + UsageAuthorityReads<E>
+{
     fn count_executions(
         &mut self,
         key: CountLedgerQuoteKey<'_>,
@@ -134,10 +143,11 @@ pub trait CountLedgerAdmissionTransaction<E>: CountLedgerWriteTransaction<E> {
         key: CountClaimLatestKey<'_>,
     ) -> impl Future<Output = Result<Option<CountClaimLatestDebit>, E>>;
 
-    fn read_usage_snapshot(
+    /// Rewrite the slot's usage authority summary (USAGE_AUTHORITY_UPSERT_SQL).
+    fn write_usage_authority(
         &mut self,
-        key: UsageSnapshotQuery<'_>,
-    ) -> impl Future<Output = Result<Option<Box<RawValue>>, E>>;
+        write: UsageAuthorityWrite<'_>,
+    ) -> impl Future<Output = Result<(), E>>;
     fn read_usage_totals(
         &mut self,
         key: UsageTotalsQuery<'_>,
@@ -220,9 +230,13 @@ struct LockedUsage {
 pub struct ScrydexCountUsageObservation<'a> {
     pub total_credits: Option<u64>,
     pub remaining_credits: Option<u64>,
+    /// Consumption the provider reported, which may include overage.
+    pub used_credits: Option<u64>,
     pub observed_at: Option<&'a str>,
     pub billing_period: Option<&'a RawValue>,
     pub attempt: CountUsageObservationAttempt,
+    /// When the read was sent. Without a valid instant the retention time is used.
+    pub attempted_at: Option<&'a str>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -234,34 +248,63 @@ pub enum CountUsageObservationAttempt {
 }
 
 impl ScrydexCountUsageObservation<'_> {
-    fn payload(&self) -> Result<Box<RawValue>, QuoteRefused> {
-        let row = to_raw_value(&json!({
+    /// The retained usage row: the observation when it is valid, else the
+    /// incumbent's unavailable row, which omits usedCredits and billingPeriod.
+    /// Either way it carries the attempt time, or now when that is not an instant.
+    fn payload(&self, now_ms: i64) -> Result<Box<RawValue>, QuoteRefused> {
+        let observed = json!({
             "remainingCredits": self.remaining_credits,
             "totalCredits": self.total_credits,
+            "usedCredits": self.used_credits,
             "observedAt": self.observed_at,
             "attemptState": self.attempt,
             "billingPeriod": self.billing_period,
-        }))
-        .map_err(|_| QuoteRefused)?;
-        if self
+        });
+        let valid = self
             .billing_period
             .is_none_or(|raw| raw.get() == "null" || billing_period(raw).is_some())
-            && usage_snapshot(&row).is_some()
-        {
-            return Ok(row);
-        }
+            && to_raw_value(&observed)
+                .ok()
+                .is_some_and(|row| UsageObservation::parse(&row).is_some());
         // Invalid balances/timestamps/periods cannot preserve old authority.
-        // Persist the incumbent's unavailable row, which omits billingPeriod.
-        to_raw_value(&json!({
-            "remainingCredits": null, "totalCredits": null,
-            "observedAt": null, "attemptState": "unavailable",
-        }))
-        .map_err(|_| QuoteRefused)
+        let mut row = if valid {
+            observed
+        } else {
+            json!({
+                "remainingCredits": null, "totalCredits": null,
+                "observedAt": null, "attemptState": "unavailable",
+            })
+        };
+        let attempted_at = match self.attempted_at.filter(|at| instant_millis(at).is_some()) {
+            Some(at) => at.to_owned(),
+            None => utc_millis_iso(now_ms).ok_or(QuoteRefused)?,
+        };
+        row["attemptedAt"] = json!(attempted_at);
+        to_raw_value(&row).map_err(|_| QuoteRefused)
+    }
+
+    /// The period snapshot the producer itself reports, for comparison with the
+    /// retained authority: only a checked read with every value present.
+    fn period_snapshot(&self) -> Option<PeriodSnapshot> {
+        if self.attempt != CountUsageObservationAttempt::Checked {
+            return None;
+        }
+        let observed_at = self.observed_at.filter(|at| instant_millis(at).is_some())?;
+        Some(PeriodSnapshot {
+            allowance: Some(self.total_credits?),
+            balance: Some(self.remaining_credits?),
+            observed_at: Some(observed_at.to_owned()),
+            period: Some(billing_period(self.billing_period?)?),
+        })
     }
 }
 
-/// Persist the admitted staging observation before reading the period.
-/// Identical retained snapshots do not append and unknown commits are not retried.
+/// Persist the admitted staging observation before reading the period. Every
+/// provider read is retained, even a repeat: a repeated failure is a new failure
+/// with its own attempt time. The slot's usage authority summary is then
+/// rewritten under the same lock, folding every history row it has not folded,
+/// or the whole history when it is missing or unreadable. Unknown commits are
+/// not retried.
 pub async fn retain_count_capture_usage_observation<E, T: CountLedgerAdmissionTransaction<E>>(
     mut tx: T,
     slot: &CountAccountSlot,
@@ -272,20 +315,24 @@ pub async fn retain_count_capture_usage_observation<E, T: CountLedgerAdmissionTr
         if !slot.permits_preparation {
             return Err(QuoteRefused.into());
         }
-        let payload = observation.payload()?;
+        let payload = observation.payload(tx.now_unix_ms())?;
         lock(&mut tx, slot).await?;
-        let current = tx
-            .read_usage_snapshot(UsageSnapshotQuery(slot.binding()))
+        append_event(&mut tx, slot, "usage", None, EventKeys::default(), &payload).await?;
+        let account = slot.binding();
+        let stored = tx
+            .usage_authority_row(UsageAuthorityQuery(account))
             .await
             .map_err(Storage)?;
-        let same = current.as_deref().is_some_and(|raw| {
-            usage_snapshot(raw).is_some()
-                && matches!((count_fingerprint(raw), count_fingerprint(&payload)),
-                    (Ok(before), Ok(after)) if before == after)
-        });
-        if !same {
-            append_event(&mut tx, slot, "usage", None, EventKeys::default(), &payload).await?;
-        }
+        let (held, through) = writer_start(stored.as_ref());
+        let history = tx
+            .usage_history_after(UsageHistoryQuery(account, through.clone()))
+            .await
+            .map_err(Storage)?;
+        let folded = fold_history(held, through, &history).ok_or(QuoteRefused)?;
+        let updated_at = utc_millis_iso(tx.now_unix_ms()).ok_or(QuoteRefused)?;
+        let write =
+            next_usage_authority_write(account, folded, updated_at).map_err(|_| QuoteRefused)?;
+        tx.write_usage_authority(write).await.map_err(Storage)?;
         Ok(())
     }
     .await;
@@ -316,17 +363,12 @@ pub async fn check_count_capture_bootstrap_period<E, T: CountLedgerAdmissionTran
         lock(&mut tx, slot).await?;
         let current = ledger(&mut tx, slot).await?;
         let durable = durable_period_credits(&mut tx, slot, input.capture_run_id, &current).await?;
-        let produced = input.observation.payload()?;
-        let snapshot = usage_snapshot(&produced)
-            .map(|value| value.into_period_snapshot())
-            .filter(|value| {
-                input.observation.attempt == CountUsageObservationAttempt::Checked
-                    && value.allowance.is_some()
-                    && value.balance.is_some()
-                    && value.observed_at.is_some()
-                    && value.period.is_some()
-                    && *value == current.period
-            })
+        // The producer is bound only when its own complete report is exactly the
+        // retained aggregate the gate would evaluate.
+        let snapshot = input
+            .observation
+            .period_snapshot()
+            .filter(|value| *value == current.period)
             .map_or_else(PeriodSnapshot::default, |_| current.period);
         Ok(decide_period(
             snapshot,
@@ -345,16 +387,14 @@ async fn ledger<E>(
     slot: &CountAccountSlot,
 ) -> Result<LockedUsage, CountLedgerOperationError<E>> {
     use CountLedgerOperationError::Storage;
-    let payload = tx
-        .read_usage_snapshot(UsageSnapshotQuery(slot.binding()))
+    let usage = read_usage_authority(tx, slot.binding())
         .await
-        .map_err(Storage)?;
+        .map_err(Storage)?
+        .map_err(|_| QuoteRefused)?;
+    let view = usage_authority_view(usage.as_ref()).map_err(|_| QuoteRefused)?;
     let at = tx.now_unix_ms();
-    let usage = payload.as_deref().and_then(usage_snapshot);
-    let since = usage
-        .as_ref()
-        .and_then(|usage| usage.observed_millis)
-        .and_then(|ms| ms.checked_sub(USAGE_LAG_MS));
+    let checked = checked_millis(usage.as_ref());
+    let since = checked.and_then(|ms| ms.checked_sub(USAGE_LAG_MS));
     let totals = tx
         .read_usage_totals(UsageTotalsQuery(slot.binding(), since))
         .await
@@ -366,18 +406,13 @@ async fn ledger<E>(
         ))
         .await
         .map_err(Storage)?;
-    let nil = from_str("null").expect("fixed JSON null");
-    let fingerprint = count_fingerprint(usage.as_ref().map_or(nil, |usage| usage.raw))
-        .map_err(|_| QuoteRefused)?;
-    let net = signed_headroom(usage.as_ref(), totals.as_ref(), &recent, at);
+    let net = ledger_headroom(checked, &view, totals.as_ref(), &recent, at);
     Ok(LockedUsage {
         at,
-        fingerprint,
+        period: period_snapshot(usage.as_ref(), &view),
+        fingerprint: view.fingerprint,
         net,
         unreflected_since: since,
-        period: usage.map_or_else(PeriodSnapshot::default, |usage| {
-            usage.into_period_snapshot()
-        }),
     })
 }
 

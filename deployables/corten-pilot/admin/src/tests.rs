@@ -2530,7 +2530,7 @@ fn scope_api(method: &Method, path: &str, query: &str, body: &str) -> Option<Res
             "scopeName": "Paldean Fates",
             "lifecycleStatus": "draft",
             "providers": [
-                { "providerKey": "tcgplayer", "state": "available", "mapping": { "mappingId": "map_1", "confidence": "high" } },
+                { "providerKey": "tcgplayer", "unitKey": "tcgplayer:pokemon:single-card:source-observation-import", "state": "available", "mapping": { "mappingId": "map_1", "confidence": "high", "unitKey": "tcgplayer:pokemon:single-card:source-observation-import" } },
                 { "providerKey": "pokemontcgio", "state": "mapped", "mapping": { "mappingId": "map_2", "confidence": "exact" },
                   "syncedObservations": 12, "promotedObservations": 3 },
                 { "providerKey": "cardmarket", "state": "not-offered" },
@@ -5664,6 +5664,54 @@ async fn a_scopes_coverage_writes_send_the_commands_and_redirect_with_the_toast(
 }
 
 #[tokio::test]
+async fn a_scope_can_propose_and_accept_a_no_equivalent_mapping_without_set_coordinates() {
+    let pilot = Pilot::new().await;
+    let (status, headers, _) = pilot
+        .send(post(
+            "/catalog/scopes/scp_paf/coverage/propose",
+            "provider_key=ygoprodeck&unit_key=card&disposition=no-equivalent&disposition_reason=OCG-only+set&accept=1",
+            false,
+        ))
+        .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert!(headers[header::LOCATION].to_str().unwrap().starts_with("/catalog/scopes/scp_paf?afterWrite="));
+    let writes = pilot.catalog_writes();
+    assert_eq!(writes.len(), 1);
+    let body: Value = serde_json::from_str(&writes[0].body).unwrap();
+    assert_eq!(
+        body,
+        json!({
+            "scopeRecordId": "scp_paf",
+            "providerKey": "ygoprodeck",
+            "unitKey": "card",
+            "confidence": "manual",
+            "autoAccept": true,
+            "disposition": "no-equivalent",
+            "dispositionReason": "OCG-only set",
+        })
+    );
+}
+
+#[tokio::test]
+async fn a_coverage_row_offers_no_equivalent_without_typed_provider_values_or_without_manage() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get("/catalog/scopes/scp_paf", Some("staff"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(
+        html.contains(r#"action="/catalog/scopes/scp_paf/coverage/propose""#)
+            && html.contains(r#"name="provider_key" value="tcgplayer""#)
+            && html.contains(r#"name="unit_key" value="tcgplayer:pokemon:single-card:source-observation-import""#)
+            && html.contains(r#"name="disposition" value="no-equivalent""#)
+            && html.contains(r#"name="accept" value="1""#)
+            && html.contains(r#"name="disposition_reason" required"#),
+        "the coverage row supplies the provider and unit and asks only for the reason: {html}"
+    );
+    let (status, _, html) = pilot.send(get("/catalog/scopes/scp_paf", Some("catalog-viewer"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(!html.contains(r#"name="disposition" value="no-equivalent""#), "a viewer cannot propose it: {html}");
+}
+
+#[tokio::test]
 async fn the_unmapped_scope_inbox_lists_what_waits_and_filters_by_domain() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get("/catalog/scope-coverage", Some("staff"))).await;
@@ -7602,7 +7650,8 @@ fn sync_batch(status: &str) -> Value {
         "counts": { "queued": 0, "running": 1, "completed": 1, "failed": 1, "cancelled": 0 },
         "units": [
             { "scopeRecordId": "scp_paf", "state": "completed", "syncRunId": "run_1", "providerKeys": ["tcgdex"], "attemptCount": 1, "errorMessage": null, "updatedAt": "2026-10-31T12:00:00.000Z" },
-            { "scopeRecordId": "scp_sv1", "state": "failed", "syncRunId": null, "providerKeys": ["scrydex"], "attemptCount": 2, "errorMessage": "x", "updatedAt": "2026-10-31T12:00:00.000Z" }
+            { "scopeRecordId": "scp_sv1", "state": "failed", "syncRunId": null, "providerKeys": ["scrydex"], "attemptCount": 2, "errorMessage": "provider-response-unqualified", "updatedAt": "2026-10-31T12:00:00.000Z" },
+            { "scopeRecordId": "scp_tm1", "state": "running", "syncRunId": "run_2", "providerKeys": ["tcgdex"], "attemptCount": 2, "errorMessage": "earlier-attempt-reason", "updatedAt": "2026-10-31T12:00:00.000Z" }
         ],
     })
 }
@@ -7690,6 +7739,9 @@ async fn the_sync_batch_page_offers_its_forms_to_who_may_write_and_follows_a_run
         "{html}"
     );
     assert!(html.contains(r#"http-equiv="refresh""#) || html.contains("corten-read-again"), "read again while it runs: {html}");
+    // Why the failed unit ended, and no stale reason on one that is running again.
+    assert!(html.contains("Reason: provider-response-unqualified"), "{html}");
+    assert!(!html.contains("earlier-attempt-reason"), "{html}");
 
     // A settled batch: Already settled, nothing to cancel, not read again.
     let (_, _, html) = pilot.send(get("/catalog/scopes/sync-batches?batchId=ssb_done", Some("staff"))).await;
@@ -7706,6 +7758,7 @@ async fn the_sync_batch_page_offers_its_forms_to_who_may_write_and_follows_a_run
             && !html.contains("Retry unit"),
         "{html}"
     );
+    assert!(html.contains("Reason: provider-response-unqualified"), "a viewer still sees why: {html}");
     let (status, _, _) = pilot.send(get("/catalog/scopes/sync-batches?batchId=gone", Some("staff"))).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     let (status, _, _) = pilot.send(get("/catalog/scopes/sync-batches", Some("reader"))).await;

@@ -51,7 +51,7 @@ describe("Corten admin staging deployment", () => {
       // Then for refusing managed PostgreSQL major changes before applying the saved plan.
       // Then for pooled production query URLs outside the landing profile (#12534).
       // Promotion verifies registry manifests without starting a builder.
-      "deploy-production": "1201635e99c8e13a9c04333e3b49b5bb9acc9ad385d2bbaba6d6e218eeec2c5c",
+      "deploy-production": "eff068011f54a3b74a4549f782b4d14715231f2851411b3293c90d6533771ec8",
       "notify-production-deploy-incident": "5dc71a8ede89c4398c474610a6649d85999bc9318febeef75fd77630035c40b7",
       "notify-production-rollback-incident": "1e0678d269ac8786b26137cfe55aff92a8b044ba54346b8fba9ca4658a599616",
     };

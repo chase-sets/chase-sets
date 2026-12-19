@@ -36,7 +36,7 @@ fn created() -> Value {
         "catalogItemId": "cat_1",
         "productId": "prd_1",
         "selectedOptions": [{"dimensionId": "condition", "optionId": "nm"}],
-        "gradedCard": {"grader": "PSA", "grade": 10},
+        "gradedCard": {"grade": 10, "grader": "PSA"},
         "storageLocationId": "loc_1",
         "totalQuantity": 4,
         "acquisitionCostAmount": "12.50",

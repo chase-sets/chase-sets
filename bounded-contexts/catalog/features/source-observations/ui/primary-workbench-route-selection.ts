@@ -15,7 +15,12 @@ import {
   requestHasStructuredImportScopeSelection,
 } from "./primary-workbench-route-context";
 import type { CatalogPrimaryWorkbenchInput } from "./primary-workbench-read-model-input";
-import { normalizeUnitSegment, sourceOptionKindsForProfile } from "./primary-workbench-read-model-support";
+import {
+  integrationUnitProductDomain,
+  normalizeUnitSegment,
+  scopeRecordProductDomain,
+  sourceOptionKindsForProfile,
+} from "./primary-workbench-read-model-support";
 import {
   canSelectStandaloneProductCoordinate,
   compactExpansionRouteScopeMatchesProviderScope,
@@ -47,7 +52,7 @@ export function resolveCatalogPrimaryWorkbenchRouteSelection(
   input: CatalogPrimaryWorkbenchInput,
 ): CatalogPrimaryWorkbenchRouteSelection {
   const parsedContext = parseCatalogPrimaryWorkbenchRouteContext(input.requestUrl);
-  const providerKey = parsedContext.providerKey ?? inferProviderKey(input);
+  const providerKey = parsedContext.providerKey ?? inferProviderKey(input, parsedContext);
   const normalizedRouteUnitKey = normalizeSelectedUnitKey(parsedContext.unitKey, providerKey);
   const activeProfile = findActiveProfile(input.profileReviews.items, providerKey, normalizedRouteUnitKey);
   const selectedProfile = findSelectedProfile(
@@ -166,7 +171,27 @@ export function resolveCatalogPrimaryWorkbenchRouteSelection(
   };
 }
 
-function inferProviderKey(input: CatalogPrimaryWorkbenchInput): string | null {
+function inferProviderKey(
+  input: CatalogPrimaryWorkbenchInput,
+  parsedContext: CatalogPrimaryWorkbenchRouteContext,
+): string | null {
+  // A Scope Record's page infers only a provider whose profiles serve its game.
+  // The scope rows are every game's, newest first, so while another game
+  // imports its provider would otherwise lead and select that game's jobs,
+  // observations and links here. None when no provider serves the game.
+  const productDomain = scopeRecordProductDomain(parsedContext);
+  if (productDomain) {
+    const gameProfiles = input.profileReviews.items.filter(
+      (profile) => integrationUnitProductDomain(profile.ingestionUnitKey) === productDomain,
+    );
+    const activeProviders = new Set(gameProfiles.filter((profile) => profile.active).map((p) => p.providerKey));
+    return (
+      input.scopes.items.find((scope) => activeProviders.has(scope.provider_key))?.provider_key ??
+      gameProfiles.find((profile) => profile.active)?.providerKey ??
+      gameProfiles[0]?.providerKey ??
+      null
+    );
+  }
   return (
     input.scopes.items[0]?.provider_key ??
     input.profileReviews.items.find((profile) => profile.active)?.providerKey ??

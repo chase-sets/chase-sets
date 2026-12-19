@@ -36,6 +36,7 @@ import {
 } from "./count-capture-journal-parity.test-support";
 import { countCaptureSchemaSql } from "./count-capture-schema";
 import { createCountCaptureStore, readCountCaptureEffects, type CountCaptureStore } from "./count-capture-store";
+import { emptyScrydexUsageAuthority } from "../domain/scrydex-usage-authority";
 import { catalogCountHistorySchemaSql } from "./count-schema";
 import { countAccountSlot, createCountStore } from "./count-store";
 import fixture from "./count-quote-backend/tests/capture-journal-incumbent.json";
@@ -101,6 +102,7 @@ describe("Catalog capture journal parity fence", () => {
       scope: captureScope,
       slot: countAccountSlot("staging", "fixture"),
       usageObservedAtMs: Date.parse("2026-10-13T08:00:00.000Z"),
+      usageFoldedThrough: "7",
     };
     const scope = {
       kind: "baseline-scope",
@@ -145,6 +147,7 @@ FROM catalog_scope_records WHERE scope_record_id = $1 ORDER BY scope_record_id A
     const recent = "2026-10-13T07:32:00.000Z";
     const frames = [
       ["baseline-usage", [reads.slot], [reads.slot]],
+      ["baseline-usage-history", [reads.slot, "7"], [reads.slot, "7"]],
       ["baseline-totals", [reads.slot, Date.parse(start)], [reads.slot, start]],
       ["baseline-allocations", [reads.slot, null, Date.parse(recent)], [reads.slot, null, recent]],
     ] as const;
@@ -193,7 +196,7 @@ FROM catalog_scope_records WHERE scope_record_id = $1 ORDER BY scope_record_id A
       phase: "baseline",
       action: { kind: "baselineCommand", scopeRecordId: captureScope, authority: captureAuthority() },
     };
-    const reads = { scope: captureScope, slot: "test-slot", usageObservedAtMs: 0 };
+    const reads = { scope: captureScope, slot: "test-slot", usageObservedAtMs: 0, usageFoldedThrough: "0" };
     const command = {
       ...reads,
       command: { admitted: debitedEnvelope, response: {} },
@@ -473,7 +476,17 @@ describe.skipIf(config === undefined)("Catalog capture journal same-target parit
         const now = () => captureAt;
         const slot = countAccountSlot("staging", "fixture");
         const observedAt = "2026-10-13T08:00:00.000Z";
-        const retainedUsage = { remainingCredits: 30, totalCredits: 50, observedAt, attemptState: "checked" };
+        const retainedUsage = {
+          remainingCredits: 30,
+          totalCredits: 50,
+          observedAt,
+          attemptState: "checked",
+          billingPeriod: {
+            startsAt: "2026-10-01T00:00:00.000Z",
+            endsAt: "2026-11-01T00:00:00.000Z",
+            overageCreditsConsumed: 0,
+          },
+        };
         const allocation = {
           schemaVersion: "catalog-count-quote-allocation/v1",
           admission: "whole-quote",
@@ -489,6 +502,12 @@ describe.skipIf(config === undefined)("Catalog capture journal same-target parit
                  ('fixture-debit',$1,'debit','fixture-quote','{}','2026-10-13T07:31:00Z'),
                  ('fixture-reflected-debit',$1,'debit','old-quote','{}','2026-10-13T07:30:00Z')`,
           [slot, JSON.stringify(retainedUsage), observedAt, JSON.stringify(allocation)],
+        );
+        // An empty summary at position 0: both readers fold the retained usage after it.
+        await keeper.query(
+          `INSERT INTO catalog_scope_sync_count_usage_authority (account_slot,payload,folded_through,updated_at)
+          VALUES ($1,$2::jsonb,0,$3)`,
+          [slot, JSON.stringify(emptyScrydexUsageAuthority), observedAt],
         );
         const store = createCountCaptureStore(pool, now);
         const authority = createCountStore(pool, slot, now).authority;
@@ -554,6 +573,7 @@ describe.skipIf(config === undefined)("Catalog capture journal same-target parit
               slot,
               outcome,
               usageObservedAtMs: Date.parse(observedAt),
+              usageFoldedThrough: "0",
             },
           );
         const reset = async () => {
@@ -582,6 +602,7 @@ describe.skipIf(config === undefined)("Catalog capture journal same-target parit
               slot,
               outcome: "baseline",
               usageObservedAtMs: Date.parse(observedAt),
+              usageFoldedThrough: "0",
               command: { admitted: first, response: baseline },
             },
           ),
@@ -641,7 +662,7 @@ describe.skipIf(config === undefined)("Catalog capture journal same-target parit
         try {
           if (owned)
             await keeper.query(`DROP TABLE catalog_scope_sync_count_capture_history,catalog_scope_sync_count_history,
-            catalog_scope_records,catalog_provider_scope_mappings,catalog_scope_sync_batches,
+            catalog_scope_sync_count_usage_authority,catalog_scope_records,catalog_provider_scope_mappings,catalog_scope_sync_batches,
             catalog_source_observation_integration_durable_jobs,catalog_source_observation_integration_work_units,
             catalog_provider_integration_profile_versions`);
         } finally {
@@ -916,8 +937,8 @@ describe.skipIf(config === undefined)("Catalog capture journal same-target parit
       } finally {
         try {
           if (ownsEvidenceTables)
-            await keeper.query(`DROP TABLE catalog_scope_sync_count_history, catalog_scope_sync_batches,
-            catalog_source_observation_integration_durable_jobs,
+            await keeper.query(`DROP TABLE catalog_scope_sync_count_history, catalog_scope_sync_count_usage_authority,
+            catalog_scope_sync_batches, catalog_source_observation_integration_durable_jobs,
             catalog_source_observation_integration_work_units`);
           if (owned) await keeper.query("DROP TABLE catalog_scope_sync_count_capture_history");
         } finally {

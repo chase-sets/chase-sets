@@ -71,6 +71,10 @@ import {
   resolveCatalogItemDisplayIdentities,
   type ResolvedDisplayIdentity,
 } from "../read-model/display-identity";
+import type {
+  DetachPromotionTargetReference,
+  DetachPromotionTargetReferencesResult,
+} from "../../source-observations/api/promotion/promotion-target-exclusion";
 
 export type BulkPublishSelection =
   | Readonly<{ mode: "ids"; ids: readonly string[] }>
@@ -239,6 +243,11 @@ export type BulkRemoveDraftResult = Readonly<{
 
 export type CatalogItemServices = Readonly<{
   commandHandler: CommandHandler<CatalogItemCommand, CatalogItemState, CatalogItemEvent>;
+  detachPromotionTargetReferences: (input: {
+    itemId: string;
+    references: readonly DetachPromotionTargetReference[];
+    context: EventStoreContext;
+  }) => Promise<DetachPromotionTargetReferencesResult>;
   listCatalogItems: (params?: Parameters<typeof listCatalogItems>[1]) => ReturnType<typeof listCatalogItems>;
   getCatalogItemDetail: (itemId: string) => Promise<CatalogItemDetailWithPublicationReadiness | null>;
   getCatalogItemByGtin: (gtin: string) => Promise<CatalogItemGtinLookupRow | null>;
@@ -287,6 +296,14 @@ export function createCatalogItemRuntime(deps: CatalogRuntimeDeps): CatalogItemS
     aggregateRuntime.repository,
     aggregateRuntime.commandHandler,
   );
+  const detachPromotionTargetReferences = async (input: {
+    itemId: string;
+    references: readonly DetachPromotionTargetReference[];
+    context: EventStoreContext;
+  }) => {
+    if (!deps.promotionTargetExclusion) throw new Error("promotion-target-exclusion-required");
+    return deps.promotionTargetExclusion.detach(input);
+  };
 
   const projectors = [
     createProjectionHandlerSet({
@@ -324,6 +341,7 @@ export function createCatalogItemRuntime(deps: CatalogRuntimeDeps): CatalogItemS
 
   return {
     commandHandler,
+    detachPromotionTargetReferences,
     listCatalogItems: (params) => listCatalogItems(deps.db, params),
     getCatalogItemDetail: (itemId) => getCatalogItemDetailWithReadiness(deps, itemId),
     getCatalogItemByGtin: (gtin) => getCatalogItemByGtin(deps.db, gtin),

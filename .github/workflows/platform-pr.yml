@@ -465,6 +465,7 @@ jobs:
 
       - name: Test Discovery's Rust suggestion parity
         if: matrix.db-workspace-group == 'discovery-parity'
+        timeout-minutes: 20
         env:
           CHANGED_FILES_JSON: ${{ needs['change-scope'].outputs.changed_files_json }}
           # Keep a transient git-host outage from consuming the merge-group budget.

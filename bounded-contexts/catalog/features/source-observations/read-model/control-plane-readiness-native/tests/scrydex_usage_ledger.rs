@@ -20,6 +20,7 @@ const AT: &str = "2026-10-09T12:00:00.000Z";
 const LATER: &str = "2026-10-09T12:20:00.000Z";
 const EVENT: &str = "00000000-0000-4000-8000-000000000004";
 const STAMP_MS: i64 = 1_791_892_800_000;
+const STAMP: &str = "2026-10-13T12:00:00.000Z";
 
 fn run<T>(future: impl Future<Output = T>) -> T {
     match pin!(future).poll(&mut Context::from_waker(Waker::noop())) {
@@ -37,11 +38,14 @@ struct Trace {
     opened: u32,
     calls: Vec<&'static str>,
     payload: Option<Value>,
+    /// The rewritten summary: its payload and folded position.
+    authority: Option<(Value, String)>,
 }
 
 struct Tx<'a> {
     slot: &'a CountAccountSlot,
     trace: &'a RefCell<Trace>,
+    /// The stored summary, folded through history position 1, which holds the same row.
     current: Option<Box<RawValue>>,
     fail: Option<&'static str>,
 }
@@ -120,6 +124,36 @@ impl CountLedgerWriteTransaction<&'static str> for Tx<'_> {
     }
 }
 
+impl UsageAuthorityReads<&'static str> for Tx<'_> {
+    async fn usage_authority_row(
+        &mut self,
+        query: UsageAuthorityQuery<'_>,
+    ) -> Result<Option<UsageAuthorityRow>, &'static str> {
+        self.call("usage");
+        assert_eq!(query.bindings(), [self.slot.binding()]);
+        Ok(self.current.take().map(|payload| UsageAuthorityRow {
+            payload,
+            folded_through: "1".into(),
+        }))
+    }
+    async fn usage_history_after(
+        &mut self,
+        query: UsageHistoryQuery<'_>,
+    ) -> Result<Vec<UsageHistoryRow>, &'static str> {
+        self.call("usage-history");
+        let [slot, through] = query.bindings();
+        assert_eq!(slot, self.slot.binding());
+        // Only this transaction's append follows the summary's position.
+        let position = if through == "1" { "2" } else { "1" };
+        let payload = self.trace.borrow().payload.clone().unwrap();
+        Ok(vec![UsageHistoryRow {
+            history_position: position.into(),
+            payload: serde_json::value::to_raw_value(&payload).unwrap(),
+            recorded_at: STAMP.into(),
+        }])
+    }
+}
+
 impl CountLedgerAdmissionTransaction<&'static str> for Tx<'_> {
     async fn count_executions(&mut self, _: CountLedgerQuoteKey<'_>) -> Result<u64, &'static str> {
         unreachable!()
@@ -148,13 +182,16 @@ impl CountLedgerAdmissionTransaction<&'static str> for Tx<'_> {
     ) -> Result<Option<CountClaimLatestDebit>, &'static str> {
         unreachable!()
     }
-    async fn read_usage_snapshot(
+    async fn write_usage_authority(
         &mut self,
-        key: UsageSnapshotQuery<'_>,
-    ) -> Result<Option<Box<RawValue>>, &'static str> {
-        self.call("usage");
-        assert_eq!(key.bindings(), [self.slot.binding()]);
-        Ok(self.current.take())
+        write: UsageAuthorityWrite<'_>,
+    ) -> Result<(), &'static str> {
+        self.call("usage-write");
+        let [slot, payload, through, updated] = write.bindings();
+        assert_eq!((slot, updated), (self.slot.binding(), STAMP));
+        let row = (serde_json::from_str(payload).unwrap(), through.to_owned());
+        assert!(self.trace.borrow_mut().authority.replace(row).is_none());
+        Ok(())
     }
     async fn read_usage_totals(
         &mut self,
@@ -244,51 +281,91 @@ fn unavailable() -> CompletedUsage {
 
 fn checked_row() -> Value {
     json!({
-        "remainingCredits": 20, "totalCredits": 500, "observedAt": AT,
+        "remainingCredits": 20, "totalCredits": 500, "usedCredits": 480, "observedAt": AT,
         "attemptState": "checked",
         "billingPeriod": {
             "startsAt": "2026-10-01T00:00:00.000Z",
             "endsAt": "2026-11-01T00:00:00.000Z",
             "overageCreditsConsumed": 3
-        }
+        },
+        "attemptedAt": AT
     })
 }
 
+/// The authority folded from checked_row alone.
+fn checked_authority() -> Value {
+    json!({
+        "period": {"startsAt": "2026-10-01T00:00:00.000Z", "endsAt": "2026-11-01T00:00:00.000Z"},
+        "resetsAt": "2026-11-01T00:00:00.000Z",
+        "allowance": 500, "remaining": 20, "consumed": 480, "overage": 3,
+        "checkedAt": AT, "failedAt": null
+    })
+}
+
+fn failed_authority(at: &str) -> Value {
+    json!({
+        "period": null, "resetsAt": null, "allowance": null, "remaining": null,
+        "consumed": null, "overage": 0, "checkedAt": null, "failedAt": at
+    })
+}
+
+const WRITES: [&str; 7] = [
+    "lock",
+    "stamp",
+    "insert",
+    "usage",
+    "usage-history",
+    "usage-write",
+    "commit",
+];
+
 #[test]
-fn supervised_snapshots_append_only_the_five_ledger_fields_under_the_slot_lock() {
+fn supervised_snapshots_append_the_ledger_fields_and_fold_the_summary_under_the_slot_lock() {
     let slot = staging();
     let mut retained_after_failure = checked_row();
     retained_after_failure["attemptState"] = json!("unavailable");
-    for (snapshot, expected) in [
-        (supervised(vec![(AT, checked())]), checked_row()),
+    retained_after_failure["attemptedAt"] = json!(LATER);
+    for (snapshot, expected, authority) in [
+        (
+            supervised(vec![(AT, checked())]),
+            checked_row(),
+            checked_authority(),
+        ),
         (
             supervised(vec![(AT, checked()), (LATER, unavailable())]),
             retained_after_failure,
+            failed_authority(LATER),
         ),
         (
+            // No read was sent, so the writer dates the attempt when it retains it.
             ScrydexUsageCache::not_configured(),
             json!({
-                "remainingCredits": null, "totalCredits": null, "observedAt": null,
-                "attemptState": "not-configured", "billingPeriod": null
+                "remainingCredits": null, "totalCredits": null, "usedCredits": null,
+                "observedAt": null, "attemptState": "not-configured", "billingPeriod": null,
+                "attemptedAt": STAMP
             }),
+            failed_authority(STAMP),
         ),
     ] {
         let (result, trace) = retain(&slot, &snapshot, None, None);
         assert_eq!(result, Ok(()));
         assert_eq!(trace.opened, 1);
-        assert_eq!(trace.calls, ["lock", "usage", "stamp", "insert", "commit"]);
+        assert_eq!(trace.calls, WRITES);
         assert_eq!(trace.payload, Some(expected));
+        // A missing summary is rebuilt from the whole history.
+        assert_eq!(trace.authority, Some((authority, "1".into())));
     }
 }
 
 #[test]
-fn an_unchanged_retained_snapshot_commits_without_appending() {
+fn a_repeated_snapshot_is_appended_again_and_folded_into_the_stored_summary() {
     let slot = staging();
     let snapshot = supervised(vec![(AT, checked())]);
-    let (result, trace) = retain(&slot, &snapshot, Some(&checked_row()), None);
+    let (result, trace) = retain(&slot, &snapshot, Some(&checked_authority()), None);
     assert_eq!(result, Ok(()));
-    assert_eq!(trace.calls, ["lock", "usage", "commit"]);
-    assert_eq!(trace.payload, None);
+    assert_eq!(trace.calls, WRITES);
+    assert_eq!(trace.payload, Some(checked_row()));
+    assert_eq!(trace.authority, Some((checked_authority(), "2".into())));
 }
 
 #[test]
@@ -303,10 +380,8 @@ fn storage_failures_roll_back_or_stay_ambiguous_without_a_second_session() {
         ))
     );
     assert_eq!(trace.opened, 1);
-    assert_eq!(
-        trace.calls,
-        ["lock", "usage", "stamp", "insert", "rollback"]
-    );
+    assert_eq!(trace.calls, ["lock", "stamp", "insert", "rollback"]);
+    assert_eq!(trace.authority, None);
 
     let (result, trace) = retain(&slot, &snapshot, None, Some("commit"));
     assert_eq!(
@@ -316,7 +391,7 @@ fn storage_failures_roll_back_or_stay_ambiguous_without_a_second_session() {
         ))
     );
     assert_eq!(trace.opened, 1);
-    assert_eq!(trace.calls, ["lock", "usage", "stamp", "insert", "commit"]);
+    assert_eq!(trace.calls, WRITES);
 
     let (result, trace) = retain(&slot, &snapshot, None, Some("open"));
     assert_eq!(result, Err(ScrydexUsageLedgerError::Open("open")));
@@ -335,7 +410,7 @@ fn production_slots_and_impossible_snapshots_refuse_before_opening_a_session() {
     assert_eq!(trace.opened, 0);
 
     let slot = staging();
-    let edits: [fn(&mut ProviderUsageObservation); 9] = [
+    let edits: [fn(&mut ProviderUsageObservation); 11] = [
         |s| s.provider_key = "tcgplayer".into(),
         |s| s.credit_unit = "calls".into(),
         |s| s.attempt_state = "pending".into(),
@@ -343,6 +418,8 @@ fn production_slots_and_impossible_snapshots_refuse_before_opening_a_session() {
         |s| s.remaining_credits = Some(-1.),
         |s| s.remaining_credits = Some(f64::NAN),
         |s| s.total_credits = Some(9_007_199_254_740_992.),
+        |s| s.used_credits = Some(0.5),
+        |s| s.used_credits = Some(-1.),
         |s| {
             if let Some(Some(period)) = s.billing_period.as_mut() {
                 period.overage_credits_consumed = 0.5;
@@ -374,7 +451,20 @@ fn an_invalid_observation_time_keeps_the_writers_unavailable_fallback() {
         trace.payload,
         Some(json!({
             "remainingCredits": null, "totalCredits": null,
-            "observedAt": null, "attemptState": "unavailable"
+            "observedAt": null, "attemptState": "unavailable", "attemptedAt": AT
         }))
     );
+    assert_eq!(trace.authority, Some((failed_authority(AT), "1".into())));
+}
+
+#[test]
+fn an_invalid_attempt_time_is_dated_when_it_is_retained() {
+    let slot = staging();
+    let mut snapshot = supervised(vec![(AT, checked())]);
+    snapshot.attempted_at = Some("not-a-timestamp".into());
+    let (result, trace) = retain(&slot, &snapshot, None, None);
+    assert_eq!(result, Ok(()));
+    let mut expected = checked_row();
+    expected["attemptedAt"] = json!(STAMP);
+    assert_eq!(trace.payload, Some(expected));
 }

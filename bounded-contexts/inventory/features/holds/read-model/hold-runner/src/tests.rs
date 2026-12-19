@@ -142,7 +142,7 @@ fn the_statements_are_the_incumbent_text() {
 fn a_placement_with_a_purpose_binds_its_reference_and_expiry() {
     let mut data = placed();
     data["purpose"] = json!("checkout");
-    data["sourceRef"] = json!({"kind": "cart", "id": "crt_1", "n": 1.0});
+    data["sourceRef"] = json!({"id": "crt_1", "kind": "cart", "n": 1.0});
     data["expiresAt"] = json!("2026-12-02T00:00:00.000Z");
     let planned = plan(PLACED, data).unwrap().unwrap();
     assert_eq!(planned.sql, PLACE);

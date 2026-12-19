@@ -3,6 +3,7 @@ use super::bind::{Bind, execute};
 use super::market::emit_seller_listing_patches;
 use crate::decode::field;
 use crate::{ORDERING, ORDERING_ORDER};
+use chase_sets_projection_runner::recovery::Reset;
 use chase_sets_projection_runner::{
     Fact, Replay,
     postgres::{Error, Handler, Projection},
@@ -22,6 +23,7 @@ pub struct Ordering;
 impl Projection for Ordering {
     const REPLAY: Replay = ORDERING;
     const ORDER: u32 = ORDERING_ORDER;
+    const RESET: Option<Reset> = Some(Reset::ReplayOnly);
     async fn apply(&self, handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
         let at_capacity = match row.kind.as_str() {
             "ordering.seller-capacity.reached" => true,

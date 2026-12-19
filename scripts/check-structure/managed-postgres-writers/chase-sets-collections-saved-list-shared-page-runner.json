@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/collections/features/saved-lists/read-model/shared-page-runner",
+  "holds": "Binds the Collections Saved List shared page subscription to the shared runner.",
+  "manifest": "21c7426f2bea6ff7ba8f0594ac00ff5d74b239737c60a5c5fb95121633032144",
+  "consumers": {
+    "examples/collections_shared_page_runner_parity.rs": "f16ef07a70354b058ed2e0a0ad104551cf6290261264a3b090b99d0a562d632f",
+    "src/lib.rs": "81f46e990fa3db8a7a98b28d648b4657fdfd9c124daa7fb8c9d6917cecd98edc",
+    "src/postgres.rs": "dcfd6d9061cfcb1a62c8853f3b0af4fbee06818655bf5e4b7eedb764cbbfcc18",
+    "src/tests.rs": "a170281e07772d0446e8d478a43c005eb513ca4163cb622f903894a8d630bd96"
+  }
+}
