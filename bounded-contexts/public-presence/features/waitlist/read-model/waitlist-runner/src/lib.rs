@@ -155,7 +155,11 @@ pub fn plan(row: &Fact, now: &str) -> Result<Option<Statement>, Stop> {
     let field = |key| bind(data.get(key), key);
     Ok(Some(match kind {
         RECORDED | UPDATED => {
-            let at = if kind == RECORDED { "recordedAt" } else { "updatedAt" };
+            let at = if kind == RECORDED {
+                "recordedAt"
+            } else {
+                "updatedAt"
+            };
             // `data.recordedAt ?? new Date().toISOString()`.
             let timestamp = match data.get(at) {
                 None | Some(Value::Null) => Some(now.to_owned()),
@@ -168,7 +172,9 @@ pub fn plan(row: &Fact, now: &str) -> Result<Option<Statement>, Stop> {
             let source = |key| bind(member(source, key), key);
             // `data.cohortQuality ?? { games: [], hasStoreLink: false, storeUrl: null, inventorySize: null }`.
             let (games, store_link, store_url, inventory) = match data.get("cohortQuality") {
-                None | Some(Value::Null) => (Some("[]".to_owned()), Some("false".to_owned()), None, None),
+                None | Some(Value::Null) => {
+                    (Some("[]".to_owned()), Some("false".to_owned()), None, None)
+                }
                 Some(quality) => cohort(quality)?,
             };
             Statement {
@@ -233,7 +239,12 @@ pub fn plan(row: &Fact, now: &str) -> Result<Option<Statement>, Stop> {
     }))
 }
 
-type Cohort = (Option<String>, Option<String>, Option<String>, Option<String>);
+type Cohort = (
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
 
 /// A present cohort-quality record's games (`JSON.stringify` text), store
 /// link, store URL and inventory size.

@@ -1,5 +1,4 @@
 use crate::{REPLAY, STREAM_PREFIXES, Statement, Stop, plan};
-use chrono::{SecondsFormat, Utc};
 use bytes::BytesMut;
 pub use chase_sets_projection_runner::postgres::{
     Applied, BlockedStreamRetried, BlockedStreamRetryState, Endpoint, Endpoints, Error, Receipt,
@@ -10,6 +9,7 @@ use chase_sets_projection_runner::{
     postgres::{self, Handler, Projection},
     recovery::Reset,
 };
+use chrono::{SecondsFormat, Utc};
 use tokio_postgres::types::{Format, IsNull, ToSql, Type, to_sql_checked};
 
 pub async fn run_once(endpoints: Endpoints<'_>, owner: &str) -> Result<Receipt, Error> {

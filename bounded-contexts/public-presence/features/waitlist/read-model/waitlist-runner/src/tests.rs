@@ -54,7 +54,10 @@ fn values(kind: &str, data: Value) -> Vec<Option<String>> {
 #[test]
 fn the_replay_names_the_incumbent_group() {
     assert!(REPLAY.valid());
-    assert_eq!(REPLAY.checkpoint, format!("{PROJECTION}:public-presence:v1"));
+    assert_eq!(
+        REPLAY.checkpoint,
+        format!("{PROJECTION}:public-presence:v1")
+    );
     assert_eq!(
         REPLAY.lease,
         format!("projection-group:public-presence.{PROJECTION}")
@@ -148,7 +151,12 @@ fn the_context_declares_the_subscription_reset_and_table() {
 #[test]
 fn the_statements_and_binds_are_the_incumbent_text() {
     let incumbent = include_str!("../../projection.ts");
-    for sql in [UPSERT_SQL, COHORT_QUALITY_SQL, ADMISSION_SQL, REFERRAL_CODE_SQL] {
+    for sql in [
+        UPSERT_SQL,
+        COHORT_QUALITY_SQL,
+        ADMISSION_SQL,
+        REFERRAL_CODE_SQL,
+    ] {
         assert_eq!(incumbent.matches(&format!("`{sql}`")).count(), 1, "{sql}");
     }
     assert_eq!(incumbent.matches(".query(").count(), 4);
@@ -197,10 +205,21 @@ fn a_signup_upserts_every_column_with_the_default_cohort_quality() {
     let quality = json!({"games": ["pokemon"], "hasStoreLink": true, "storeUrl": "https://shop.example", "inventorySize": "100-500"});
     let v = values(
         UPDATED,
-        signup(json!({"cohortQuality": quality, "referredBySignupId": "sig_0", "updatedAt": "2026-12-02T00:00:00Z"})),
+        signup(
+            json!({"cohortQuality": quality, "referredBySignupId": "sig_0", "updatedAt": "2026-12-02T00:00:00Z"}),
+        ),
     );
     assert_eq!(v[6], s("sig_0"));
-    assert_eq!(&v[14..], &[s(r#"["pokemon"]"#), s("true"), s("https://shop.example"), s("100-500"), s("2026-12-02T00:00:00Z")]);
+    assert_eq!(
+        &v[14..],
+        &[
+            s(r#"["pokemon"]"#),
+            s("true"),
+            s("https://shop.example"),
+            s("100-500"),
+            s("2026-12-02T00:00:00Z")
+        ]
+    );
     // An update takes its own time, not the recorded time it may also carry.
     assert_eq!(values(UPDATED, signup(json!({})))[18], s(NOW));
 }
@@ -210,38 +229,69 @@ fn a_signup_without_its_own_time_records_now() {
     let mut data = signup(json!({}));
     data.as_object_mut().unwrap().remove("recordedAt");
     assert_eq!(values(RECORDED, data)[18], s(NOW));
-    assert_eq!(values(RECORDED, signup(json!({"recordedAt": null})))[18], s(NOW));
+    assert_eq!(
+        values(RECORDED, signup(json!({"recordedAt": null})))[18],
+        s(NOW)
+    );
 }
 
 #[test]
 fn cohort_quality_admission_and_referral_codes_bind_their_members() {
-    let quality = json!({"games": [], "hasStoreLink": false, "storeUrl": null, "inventorySize": 250});
+    let quality =
+        json!({"games": [], "hasStoreLink": false, "storeUrl": null, "inventorySize": 250});
     assert_eq!(
-        values(COHORT_QUALITY, json!({"signupId": "sig_1", "cohortQuality": quality, "providedAt": AT})),
+        values(
+            COHORT_QUALITY,
+            json!({"signupId": "sig_1", "cohortQuality": quality, "providedAt": AT})
+        ),
         vec![s("sig_1"), s("[]"), s("false"), None, s("250"), s(AT)]
     );
     assert_eq!(
-        values(ADMITTED, json!({"signupId": "sig_1", "email": "a@example.test", "waveNumber": 2, "invitationId": "inv_1", "admittedAt": AT})),
+        values(
+            ADMITTED,
+            json!({"signupId": "sig_1", "email": "a@example.test", "waveNumber": 2, "invitationId": "inv_1", "admittedAt": AT})
+        ),
         vec![s("sig_1"), s("2"), s("inv_1"), s(AT)]
     );
     assert_eq!(
-        values(CODE_ISSUED, json!({"signupId": "sig_1", "publicReferralCode": "ABCD", "issuedAt": AT})),
+        values(
+            CODE_ISSUED,
+            json!({"signupId": "sig_1", "publicReferralCode": "ABCD", "issuedAt": AT})
+        ),
         vec![s("sig_1"), s("ABCD"), s(AT)]
     );
 }
 
 #[test]
 fn binds_follow_node_postgres_and_refusals_follow_the_incumbent() {
-    assert_eq!(plan(&fact("public-presence.waitlist-referral-code.reserved", json!({})), NOW), Ok(None));
+    assert_eq!(
+        plan(
+            &fact("public-presence.waitlist-referral-code.reserved", json!({})),
+            NOW
+        ),
+        Ok(None)
+    );
     // A non-object payload never reaches a handler: the group stalls.
     assert_eq!(plan(&fact(RECORDED, json!("x")), NOW), Err(Stop::Data));
     // Reading a member of an absent or null source or cohort quality throws.
     let mut data = signup(json!({}));
     data.as_object_mut().unwrap().remove("source");
-    assert_eq!(plan(&fact(RECORDED, data), NOW), Err(Stop::Poison("source")));
-    assert_eq!(plan(&fact(UPDATED, signup(json!({"source": null}))), NOW), Err(Stop::Poison("source")));
     assert_eq!(
-        plan(&fact(COHORT_QUALITY, json!({"signupId": "sig_1", "providedAt": AT})), NOW),
+        plan(&fact(RECORDED, data), NOW),
+        Err(Stop::Poison("source"))
+    );
+    assert_eq!(
+        plan(&fact(UPDATED, signup(json!({"source": null}))), NOW),
+        Err(Stop::Poison("source"))
+    );
+    assert_eq!(
+        plan(
+            &fact(
+                COHORT_QUALITY,
+                json!({"signupId": "sig_1", "providedAt": AT})
+            ),
+            NOW
+        ),
         Err(Stop::Poison("cohortQuality"))
     );
     // A primitive source or cohort quality has none of these members.
@@ -251,13 +301,25 @@ fn binds_follow_node_postgres_and_refusals_follow_the_incumbent() {
     let mut data = signup(json!({}));
     data.as_object_mut().unwrap().remove("interests");
     assert_eq!(values(RECORDED, data)[3], None);
-    assert_eq!(values(RECORDED, signup(json!({"interests": null})))[3], s("null"));
-    // Numbers, booleans and objects bind as their text; arrays are refused.
-    let v = values(RECORDED, signup(json!({"role": 1e21, "email": true, "signupId": {"id": 1.50}})));
-    assert_eq!(&v[..3], &[s(r#"{"id":1.5}"#), s("true"), s("1e+21")]);
-    assert_eq!(plan(&fact(RECORDED, signup(json!({"role": ["a"]}))), NOW), Err(Stop::Bind("role")));
     assert_eq!(
-        plan(&fact(ADMITTED, json!({"signupId": "sig_1", "waveNumber": [1]})), NOW),
+        values(RECORDED, signup(json!({"interests": null})))[3],
+        s("null")
+    );
+    // Numbers, booleans and objects bind as their text; arrays are refused.
+    let v = values(
+        RECORDED,
+        signup(json!({"role": 1e21, "email": true, "signupId": {"id": 1.50}})),
+    );
+    assert_eq!(&v[..3], &[s(r#"{"id":1.5}"#), s("true"), s("1e+21")]);
+    assert_eq!(
+        plan(&fact(RECORDED, signup(json!({"role": ["a"]}))), NOW),
+        Err(Stop::Bind("role"))
+    );
+    assert_eq!(
+        plan(
+            &fact(ADMITTED, json!({"signupId": "sig_1", "waveNumber": [1]})),
+            NOW
+        ),
         Err(Stop::Bind("waveNumber"))
     );
     assert_eq!(
