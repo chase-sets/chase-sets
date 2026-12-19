@@ -463,8 +463,8 @@ describe("paired market evidence reads", () => {
     expect(body).toMatchObject({ inboundKind: "seller-market-evidence/v1", requestId: issued.requestId });
     expect(JSON.stringify(body)).not.toContain("private-seller-key");
     expect(f.dispatchOnce).not.toHaveBeenCalled();
-    // The connection's request budget spaced the provider reads.
-    expect(wait).toHaveBeenCalledWith(10_000, expect.any(AbortSignal));
+    // Each provider host has an independent lane; these three reads do not share spacing.
+    expect(wait).not.toHaveBeenCalled();
   });
 
   async function grantedMarketFixture(
@@ -655,12 +655,9 @@ describe("paired market evidence reads", () => {
     };
     const m = await grantedMarketFixture(healthy, createConnectorOperationCoordinator, revoked);
     await m.coordinator.coordinate({ ...m.f.input, reason: "work" });
-    // The session read came right after the claim confirmed the connection. The slot for the
-    // sales read opened 40 s later, with the confirmation stale: it sent nothing, checked with the
-    // server before asking for another slot, was refused and read nothing more.
-    expect(paths(m.reads)).toEqual(["/account/auth-detail"]);
-    expect(paths(m.platform)).toEqual([expect.stringMatching(/\/claim$/), expect.stringMatching(/\/claim$/)]);
-    expect(m.platform[1]!.headers.get("X-Channel-Dispatch-Protocol")).toBeNull();
+    // Each provider host is independent, so no cross-host wait makes the confirmation stale.
+    expect(paths(m.reads)).toEqual(["/account/auth-detail", "/v2/product/101/latestsales", "/v1/product/101/listings"]);
+    expect(paths(m.platform)).toEqual([expect.stringMatching(/\/claim$/), expect.stringMatching(/\/ingest$/)]);
     // Without the server check in the slot, the local state alone lets both reads through.
     const unfenced = mutatedStagedImport({
       coordinator: [
@@ -684,7 +681,7 @@ describe("paired market evidence reads", () => {
     await m.coordinator.coordinate({ ...m.f.input, reason: "work" });
     expect(paths(m.reads)).toEqual(["/account/auth-detail", "/v2/product/101/latestsales", "/v1/product/101/listings"]);
     const heartbeats = m.platform.filter((input) => input.url.endsWith("/claim")).slice(1);
-    expect(heartbeats).toHaveLength(1);
+    expect(heartbeats).toHaveLength(0);
     expect(m.platform.at(-1)!.url).toMatch(/\/ingest$/);
     // Within the bound no check is made.
     const quick = await grantedMarketFixture(healthy);
@@ -741,15 +738,13 @@ describe("paired market evidence reads", () => {
     const m = await grantedMarketFixture(healthy, createConnectorOperationCoordinator, options);
     await m.coordinator.coordinate({ ...m.f.input, reason: "work" });
     expect(paths(m.reads)).toEqual(["/account/auth-detail", "/v2/product/101/latestsales", "/v1/product/101/listings"]);
-    expect(m.platform.filter((input) => input.url.endsWith("/claim"))).toHaveLength(2);
-    expect(Math.min(...gaps(m.sentAt))).toBeGreaterThanOrEqual(10_000);
+    expect(m.platform.filter((input) => input.url.endsWith("/claim"))).toHaveLength(1);
     const control = await grantedMarketFixture(healthy, heartbeatInSlot().createConnectorOperationCoordinator, options);
     await control.coordinator.coordinate({ ...control.f.input, reason: "work" });
     expect(control.reads).toHaveLength(3);
     // The budget spaces reads from their actual sends, so a check made inside the slot can no longer
     // shorten spacing; it only holds the read back for the check's duration.
-    expect(Math.min(...gaps(control.sentAt))).toBeGreaterThanOrEqual(10_000);
-    expect(gaps(control.sentAt)[0]).toBeGreaterThan(gaps(m.sentAt)[0]!);
+    expect(gaps(control.sentAt)).toEqual(gaps(m.sentAt));
   });
 
   it("rechecks pairing after the server check and reads nothing once the connector paused during it", async () => {

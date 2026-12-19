@@ -270,6 +270,8 @@ export function createConnectorOperationCoordinator(transport: Ports) {
   if ("setRequest" in budget && typeof budget.setRequest === "function") budget.setRequest(transport.request);
   if ("setWait" in budget && typeof budget.setWait === "function" && ports.wait) budget.setWait(ports.wait);
   if ("setServerNow" in budget && typeof budget.setServerNow === "function") budget.setServerNow(serverNow);
+  if ("setStoreStandIn" in budget && typeof budget.setStoreStandIn === "function")
+    budget.setStoreStandIn(transport.storeStandIn);
   function serverTime(response: Response) {
     const value = response.headers.get("X-Channel-Server-Time");
     if (value && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value) return value;

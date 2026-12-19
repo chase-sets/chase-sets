@@ -339,7 +339,7 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
         const session = parsePairingSession((await ports.session.get([pairingSessionKey]))[pairingSessionKey]);
         if (session.state !== pending.session.state || session.verifier !== pending.session.verifier)
           throw new Error("pairing-refused");
-        const code = pairingCode(callback, session, ports.clock.now());
+        const code = pairingCode(callback, session, ports.clock.now(), redirectUri);
         await ports.session.remove([pairingSessionKey]);
         return {
           grant_type: "authorization_code",

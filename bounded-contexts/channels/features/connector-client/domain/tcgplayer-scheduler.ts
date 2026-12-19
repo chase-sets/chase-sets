@@ -39,6 +39,7 @@ type Job = {
   queuedAt: number;
   signal: AbortSignal;
   send(request: TcgplayerSchedulerRequest): Promise<unknown>;
+  requestPort?: TcgplayerSchedulerRequest;
   prepare?: () => Promise<void>;
   resolve(value: unknown): void;
   reject(error: unknown): void;
@@ -180,8 +181,12 @@ export class TcgplayerCoolingDown extends Error {
 }
 function hostFor(endpoint: string): TcgplayerHost {
   if (endpoint in endpointHosts) return endpointHosts[endpoint]!;
-  const suffix = ".tcgplayer" + ".com";
-  const host = endpoint.endsWith(suffix) ? endpoint.slice(0, -suffix.length) : endpoint;
+  let host = endpoint;
+  try {
+    host = new URL(endpoint.includes("://") ? endpoint : `https://${endpoint}`).hostname.split(".")[0]!;
+  } catch {
+    host = endpoint;
+  }
   if ((tcgplayerHosts as readonly string[]).includes(host)) return host as TcgplayerHost;
   throw new Error("tcgplayer-host-refused");
 }
@@ -224,12 +229,14 @@ function readState(raw: unknown, now: number): SchedulerState {
     lane.rateLimitCooldownMs ??= d.rateLimitCooldownMs;
     lane.retry ??= {};
     lane.inFlight ??= [];
+    const hadLapsedReservation = lane.inFlight.some((r) => r.until <= now);
     lane.inFlight = lane.inFlight
       .filter((r) => r.until > now)
       .map((r) => ({ ...r, until: Math.min(r.until, now + maxInFlight) }));
     for (const retry of Object.values(lane.retry)) heal(retry, now);
     if (lane.cooldown) heal(lane.cooldown, now);
     lane.next = Math.min(lane.next, now + maxInFlight);
+    if (hadLapsedReservation) lane.next = Math.max(lane.next, now + lane.delay);
   }
   return state;
 }
@@ -267,8 +274,9 @@ async function changeState<T>(
   }
 }
 function rank(job: Job, now: number): number {
-  const base = job.work === "seller" ? 0 : job.lane === "market" ? 1 : 2;
-  return base - (job.work === "catalog" ? Math.min(1, (now - job.queuedAt) / 6000) : 0);
+  if (job.work === "seller") return 0;
+  const base = job.lane === "market" ? 1 : 2;
+  return base - Math.max(0, now - job.queuedAt) / 6_000;
 }
 function validOrigin(host: TcgplayerHost, request: Request, storeStandIn?: string): boolean {
   const url = new URL(request.url);
@@ -283,7 +291,8 @@ function retryable(status: number): boolean {
 function effectiveFloor(lane: LaneState): number {
   return Math.max(lane.minDelay, lane.floor);
 }
-function onSuccess(lane: LaneState): void {
+function onSuccess(lane: LaneState, endpoint: string): void {
+  delete lane.retry[endpoint];
   if (lane.delay <= effectiveFloor(lane)) return;
   if (++lane.successes >= successThreshold) {
     lane.delay = Math.max(effectiveFloor(lane), lane.delay - floorStep);
@@ -291,23 +300,33 @@ function onSuccess(lane: LaneState): void {
   }
 }
 function onRateLimit(lane: LaneState, now: number, retryAfter: number | null): void {
-  lane.floor = Math.min(lane.maxDelay, Math.max(lane.floor, lane.delay + floorStep));
+  lane.floor = Math.min(lane.maxDelay, Math.max(lane.floor, lane.delay * 2));
   lane.delay = Math.min(lane.maxDelay, Math.max(effectiveFloor(lane), lane.delay * 2));
   lane.successes = 0;
   const retryAt = retryAfter === null ? 0 : now + Math.min(maxCooldown, retryAfter * 1000);
   const due = Math.max(now + lane.rateLimitCooldownMs, retryAt);
   if (!lane.cooldown || lane.cooldown.due < due) lane.cooldown = { due, setAt: now };
 }
-function endpointFailure(lane: LaneState, endpoint: string, now: number, retryAfter: number | null): void {
+function endpointFailure(
+  lane: LaneState,
+  endpoint: string,
+  now: number,
+  retryAfter: number | null,
+  minimumRetryMs = 0,
+): void {
   const previous = lane.retry[endpoint];
   const failures = Math.min(8, (previous?.failures ?? 0) + 1);
   const retryAt = retryAfter === null ? 0 : now + Math.min(maxCooldown, retryAfter * 1000);
-  const due = retryAfter === null ? now + Math.min(maxCooldown, retryBase * 2 ** (failures - 1)) : retryAt;
+  const due =
+    retryAfter === null
+      ? now + Math.min(maxCooldown, retryBase * 2 ** (failures - 1))
+      : now + Math.max(minimumRetryMs, Math.min(maxCooldown, retryAfter * 1000));
   if (!previous || previous.due < due) lane.retry[endpoint] = { due, setAt: now, failures };
 }
 
 export function createTcgplayerScheduler(ports: Ports) {
   const queues = new Map<TcgplayerHost, Job[]>();
+  const recovering = new Set<TcgplayerHost>();
   let pumping = false;
   let requestPort = ports.request;
   let waitPort = ports.wait;
@@ -338,7 +357,8 @@ export function createTcgplayerScheduler(ports: Ports) {
         const spacing = Math.max(0, lane.next - now);
         const capacity = lane.inFlight.length < defaults.maxConcurrency;
         if (blocked > 0) return { state, result: { delay: blocked, refused: true } };
-        if (!capacity || spacing > 0 || blocked > 0)
+        if (!capacity) return { state, result: { delay: Number.POSITIVE_INFINITY, refused: false } };
+        if (spacing > 0 || blocked > 0)
           return { state, result: { delay: Math.max(blocked, spacing, 1), refused: false } };
         const token = crypto.randomUUID();
         lane.inFlight.push({ token, until: now + maxInFlight });
@@ -357,11 +377,13 @@ export function createTcgplayerScheduler(ports: Ports) {
     let wrongOrigin = false;
     let unsent = false;
     let transportFailure = false;
+    let reservationExpired = false;
     try {
       await job.prepare?.();
       job.signal.throwIfAborted();
       value = await job.send(async (request, options) => {
-        if (!granted || !requestPort || !validOrigin(host, request, ports.storeStandIn)) {
+        const forwarder = job.requestPort ?? requestPort;
+        if (!granted || !forwarder || !validOrigin(host, request, ports.storeStandIn)) {
           wrongOrigin = true;
           throw new Error("provider-origin-refused");
         }
@@ -374,10 +396,13 @@ export function createTcgplayerScheduler(ports: Ports) {
           },
           ports.now(),
         );
-        if (!holds) throw new Error("provider-reservation-expired");
+        if (!holds) {
+          reservationExpired = true;
+          throw new Error("provider-reservation-expired");
+        }
         job.signal.throwIfAborted();
         dispatched = ports.now();
-        const result = await requestPort(request, {
+        const result = await forwarder(request, {
           ...options,
           beforeSend: async () => {
             unsent = true;
@@ -403,7 +428,7 @@ export function createTcgplayerScheduler(ports: Ports) {
       completed = true;
       if (value instanceof Response) response = value;
     } catch (error) {
-      transportFailure = dispatched !== undefined;
+      transportFailure = !wrongOrigin && !reservationExpired && !job.signal.aborted;
       job.reject(error);
     }
     try {
@@ -417,10 +442,11 @@ export function createTcgplayerScheduler(ports: Ports) {
           if ((completed || transportFailure) && !wrongOrigin && !unsent && !job.signal.aborted) {
             const status = response?.status ?? 200;
             const retry = response ? (normalizedResponses.get(response) ?? null) : null;
-            if (transportFailure || retryable(status)) {
-              endpointFailure(lane, job.endpoint, now, retry);
+            const failed = status !== 404 && (status < 200 || status >= 300);
+            if (transportFailure || failed || retryable(status)) {
+              endpointFailure(lane, job.endpoint, now, retry, status === 503 ? 30_000 : 0);
               if (status === 403 || status === 429) onRateLimit(lane, now, retry);
-            } else onSuccess(lane);
+            } else onSuccess(lane, job.endpoint);
           }
           return { state, result: undefined };
         },
@@ -429,15 +455,21 @@ export function createTcgplayerScheduler(ports: Ports) {
     } catch (error) {
       if (completed) job.reject(error);
     }
+    wake();
     if (completed) job.resolve(value);
   }
+  let wakeResolve: (() => void) | undefined;
+  const wake = () => {
+    wakeResolve?.();
+    wakeResolve = undefined;
+  };
   async function pump(): Promise<void> {
     if (pumping) return;
     pumping = true;
     try {
       while (true) {
         let progressed = false;
-        let wake = Number.POSITIVE_INFINITY;
+        let wakeDelay = Number.POSITIVE_INFINITY;
         for (const [host, queue] of queues) {
           for (const job of [...queue]) {
             if (job.signal.aborted) {
@@ -451,8 +483,28 @@ export function createTcgplayerScheduler(ports: Ports) {
           }
           queue.sort((a, b) => rank(a, ports.now()) - rank(b, ports.now()));
           const job = queue[0]!;
-          const reservation = await reserve(job, host);
-          wake = Math.min(wake, reservation.delay);
+          if (recovering.has(host)) continue;
+          let reservation: { token?: string; delay: number; refused: boolean };
+          try {
+            reservation = await reserve(job, host);
+          } catch (error) {
+            if (error instanceof Error && error.message === "tcgplayer-scheduler-unavailable") {
+              recovering.add(host);
+              void waitPort(100, job.signal)
+                .catch(() => undefined)
+                .finally(() => {
+                  recovering.delete(host);
+                  wake();
+                  void pump();
+                });
+              continue;
+            }
+            queue.shift();
+            job.reject(error);
+            progressed = true;
+            continue;
+          }
+          wakeDelay = Math.min(wakeDelay, reservation.delay);
           if (reservation.refused) {
             queue.shift();
             job.reject(new TcgplayerCoolingDown());
@@ -468,12 +520,13 @@ export function createTcgplayerScheduler(ports: Ports) {
           );
         }
         if (progressed) continue;
-        if (!Number.isFinite(wake) || !queues.size) break;
+        if (!Number.isFinite(wakeDelay) || !queues.size) break;
         const [first] = queues.values();
         const signal = first?.[0]?.signal;
         if (!signal) break;
         try {
-          await waitPort(Math.max(1, wake), signal);
+          const interrupted = new Promise<void>((resolve) => (wakeResolve = resolve));
+          await Promise.race([waitPort(Math.max(1, wakeDelay), signal), interrupted]);
         } catch {
           // Abort processing occurs on the next pass.
         }
@@ -490,6 +543,7 @@ export function createTcgplayerScheduler(ports: Ports) {
       signal: AbortSignal,
       send: (request: TcgplayerSchedulerRequest) => Promise<T>,
       prepare?: () => Promise<void>,
+      requestPortOverride?: TcgplayerSchedulerRequest,
     ): Promise<T> {
       const host = hostFor(endpoint);
       signal.throwIfAborted();
@@ -501,6 +555,7 @@ export function createTcgplayerScheduler(ports: Ports) {
           queuedAt: ports.now(),
           signal,
           send,
+          requestPort: requestPortOverride,
           prepare,
           resolve: (value) => resolve(value as T),
           reject,
@@ -508,7 +563,11 @@ export function createTcgplayerScheduler(ports: Ports) {
         const queue = queues.get(host) ?? [];
         queue.push(job);
         queues.set(host, queue);
-        void pump().catch(reject);
+        wake();
+        void pump().catch(() => {
+          queue.splice(queue.indexOf(job), 1);
+          reject(new Error("tcgplayer-scheduler-unavailable"));
+        });
       });
     },
     ready(_id: string, endpoints: readonly string[]): Promise<boolean> {
@@ -539,6 +598,9 @@ export function createTcgplayerScheduler(ports: Ports) {
     },
     setServerNow(now: () => number): void {
       serverNow = now;
+    },
+    setStoreStandIn(origin: string | undefined): void {
+      ports.storeStandIn = origin;
     },
   };
 }

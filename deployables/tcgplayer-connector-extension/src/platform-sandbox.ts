@@ -2,6 +2,7 @@ const seller = document.querySelector<HTMLElement>("#seller");
 const catalog = document.querySelector<HTMLElement>("#catalog");
 const refresh = document.querySelector<HTMLButtonElement>("#refresh");
 const pair = document.querySelector<HTMLButtonElement>("#pair");
+const permissions = document.querySelector<HTMLButtonElement>("#permissions");
 
 function closedStatus(value: unknown): string {
   if (!value || typeof value !== "object") return "Unavailable";
@@ -31,4 +32,7 @@ refresh?.addEventListener("click", () =>
 );
 pair?.addEventListener("click", () =>
   window.parent.postMessage({ action: "start-pairing" }, "chrome-extension://" + location.host),
+);
+permissions?.addEventListener("click", () =>
+  window.parent.postMessage({ action: "request-optional-hosts" }, "chrome-extension://" + location.host),
 );

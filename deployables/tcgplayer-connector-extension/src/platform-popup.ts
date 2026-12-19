@@ -11,7 +11,7 @@ function trusted(event: MessageEvent<unknown>): boolean {
     typeof data === "object" &&
     data !== null &&
     "action" in data &&
-    (data.action === "refresh" || data.action === "start-pairing")
+    (data.action === "refresh" || data.action === "start-pairing" || data.action === "request-optional-hosts")
   );
 }
 
@@ -36,12 +36,16 @@ async function load() {
 window.addEventListener("message", (event) => {
   if (!trusted(event)) return;
   if (event.data.action === "start-pairing") void chrome.runtime.sendMessage({ type: "start-pairing" }).then(load);
+  else if (event.data.action === "request-optional-hosts")
+    void chrome.runtime.sendMessage({ type: "request-optional-hosts" }).then(load);
   else void load();
 });
 
 document.addEventListener("click", (event) => {
   const target = event.target;
-  if (!(target instanceof HTMLElement) || target.dataset.action !== "start-pairing") return;
-  void chrome.runtime.sendMessage({ type: "start-pairing" }).then(load);
+  if (!(target instanceof HTMLElement)) return;
+  if (target.dataset.action === "start-pairing") void chrome.runtime.sendMessage({ type: "start-pairing" }).then(load);
+  else if (target.dataset.action === "request-optional-hosts")
+    void chrome.runtime.sendMessage({ type: "request-optional-hosts" }).then(load);
 });
 void load();

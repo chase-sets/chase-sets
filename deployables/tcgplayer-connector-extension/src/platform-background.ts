@@ -26,26 +26,22 @@ const { background, scheduler } = composed;
 const connectorRequest = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
   const request = new Request(input, init);
   const url = new URL(request.url);
-  const suffix = ".tcgplayer" + ".com";
-  const host = url.hostname.endsWith(suffix) ? url.hostname.slice(0, -suffix.length) : null;
-  if (!host) return fetch(input, init);
-  if (
-    !(
-      [
-        "mp-search-api",
-        "mpapi",
-        "infinite-api",
-        "mpgateway",
-        "order-management-api",
-        "messages-api",
-        "store",
-        "sp-api",
-      ] as readonly string[]
-    ).includes(host)
-  )
+  const host = url.hostname.split(".").length > 2 ? url.hostname.split(".")[0]! : null;
+  const providerHost = host !== null || url.hostname.split(".").length === 2;
+  if (!providerHost) return fetch(input, init);
+  if (!host || !(["mp-search-api", "mpapi", "infinite-api", "mpgateway"] as readonly string[]).includes(host))
     throw new Error("platform-tcgplayer-host-refused");
   const signal = request.signal;
-  return scheduler.run("platform", "catalog", host, signal, (forward) => forward(request));
+  return scheduler.run(
+    "platform",
+    "catalog",
+    host,
+    signal,
+    (forward) => forward(request),
+    undefined,
+    (providerRequest, options) =>
+      fetch(providerRequest, { ...options, credentials: "omit", redirect: "error", cache: "no-store" }),
+  );
 };
 const dispatchSetNames = createSetNamesObservationDispatcher((productLineId) =>
   fetchTcgplayerSetNames(productLineId, connectorRequest),
@@ -88,6 +84,31 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, respond) => {
   )
     return false;
   void background.status().then((status) => respond({ ok: true, status }));
+  return true;
+});
+
+chrome.runtime.onMessage.addListener((message: unknown, sender, respond) => {
+  if (
+    !message ||
+    typeof message !== "object" ||
+    !("type" in message) ||
+    message.type !== "request-optional-hosts" ||
+    sender.id !== chrome.runtime.id ||
+    sender.url !== `chrome-extension://${chrome.runtime.id}/popup.html` ||
+    sender.origin !== `chrome-extension://${chrome.runtime.id}` ||
+    sender.tab
+  )
+    return false;
+  void chrome.permissions
+    .request({
+      origins: [
+        "https://sp-api.tcgplayer.com/*",
+        "https://order-management-api.tcgplayer.com/*",
+        "https://messages-api.tcgplayer.com/*",
+        "https://store.tcgplayer.com/*",
+      ],
+    })
+    .then((granted) => respond({ ok: granted }));
   return true;
 });
 
