@@ -1,10 +1,30 @@
 import { describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 
 describe("route visual contract", () => {
   it("accepts the maintained route and state matrix", () => {
     const script = path.resolve("scripts/check-route-visual-contract.mjs");
-    expect(execFileSync(process.execPath, [script], { encoding: "utf8" })).toMatch(/7 routes, 4 viewports/);
+    expect(execFileSync(process.execPath, [script], { encoding: "utf8" })).toMatch(
+      /7 routes, 4 viewports, 2 themes, 2 motion modes, 2 forced-color modes, 4 states/,
+    );
+  });
+
+  it("requires buyer, seller and support capture scripts", () => {
+    const contract = JSON.parse(
+      readFileSync(path.resolve("packages/design-system/ROUTE_VISUAL_CONTRACT.json"), "utf8"),
+    );
+    expect(contract.evidence.captureScripts).toEqual([
+      "deployables/corten-pilot/scripts/smoke-mobile-buyer.mjs",
+      "deployables/corten-pilot/scripts/smoke-seller-workbench.mjs",
+      "deployables/corten-pilot/scripts/smoke-market-support.mjs",
+    ]);
+    expect(contract.evidence.routeCoverage["seller-inventory"]).toEqual([
+      "deployables/corten-pilot/scripts/smoke-seller-workbench.mjs",
+    ]);
+    expect(contract.evidence.routeCoverage["seller-listings"]).toEqual([
+      "deployables/corten-pilot/scripts/smoke-seller-workbench.mjs",
+    ]);
   });
 });
