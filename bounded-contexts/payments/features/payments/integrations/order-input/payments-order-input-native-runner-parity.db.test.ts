@@ -224,8 +224,9 @@ async function checkpoint(db: PgQueryable) {
 // Every column as the server renders it. Every time comes from the fact, so
 // the rows compare whole.
 async function rows(db: PgQueryable) {
-  return (await db.query<{ r: string }>("SELECT row_to_json(t)::text AS r FROM payments_order_inputs t ORDER BY order_id"))
-    .rows.map((row) => JSON.parse(row.r) as Record<string, unknown>);
+  return (
+    await db.query<{ r: string }>("SELECT row_to_json(t)::text AS r FROM payments_order_inputs t ORDER BY order_id")
+  ).rows.map((row) => JSON.parse(row.r) as Record<string, unknown>);
 }
 async function ledger(db: PgQueryable) {
   return (
@@ -501,11 +502,11 @@ it.skipIf(!config)(
           ["ord_c", "cancelled", 12.34, null, 9.9, 0],
           ["ord_e", "pending-reservation", 12.34, null, 9.9, 500],
         ]);
-        expect([a[2]!.shipping_destination_snapshot, a[2]!.listing_evidence_snapshots, a[2]!.marketplace_sales_fee_lines]).toEqual([
-          {},
-          [{ lineId: 7, listingEvidenceSnapshot: [] }],
-          "none",
-        ]);
+        expect([
+          a[2]!.shipping_destination_snapshot,
+          a[2]!.listing_evidence_snapshots,
+          a[2]!.marketplace_sales_fee_lines,
+        ]).toEqual([{}, [{ lineId: 7, listingEvidenceSnapshot: [] }], "none"]);
         console.info("a: upserts, re-creation, statuses, an early update, defaults, a foreign stream and filters");
 
         // Hand the leased checkpoint to the incumbent on the native target and back.

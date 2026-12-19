@@ -78,7 +78,10 @@ fn parsed(value: &Option<String>) -> Value {
 fn the_replay_names_the_incumbent_group() {
     assert!(REPLAY.valid());
     assert_eq!(REPLAY.checkpoint, format!("{PROJECTION}:ordering:v3"));
-    assert_eq!(REPLAY.lease, format!("projection-group:payments.{PROJECTION}"));
+    assert_eq!(
+        REPLAY.lease,
+        format!("projection-group:payments.{PROJECTION}")
+    );
 }
 
 /// The replay is the incumbent subscription as Payments' worker graph
@@ -159,7 +162,10 @@ fn the_context_declares_the_subscription_reset_and_table() {
         .collect();
     assert_eq!(subscriptions.len(), 1);
     assert_eq!(subscriptions[0]["sourceContextName"], json!(REPLAY.source));
-    assert_eq!(subscriptions[0]["subscriptionVersion"], json!(REPLAY.version));
+    assert_eq!(
+        subscriptions[0]["subscriptionVersion"],
+        json!(REPLAY.version)
+    );
     assert_eq!(subscriptions[0]["eventTypes"], json!(EVENT_TYPES));
     assert_eq!(
         subscriptions[0]["projectionHandlerSetNames"],
@@ -181,9 +187,7 @@ fn the_context_declares_the_subscription_reset_and_table() {
 #[test]
 fn the_handlers_are_the_incumbent_text() {
     let source = include_str!("../../order-input-projection.ts");
-    let start = source
-        .find("function paymentEntryAddressSnapshot")
-        .unwrap();
+    let start = source.find("function paymentEntryAddressSnapshot").unwrap();
     let end = source.rfind("\n}\n").unwrap();
     assert_eq!(
         &source[start..end],
@@ -405,11 +409,16 @@ fn the_destination_snapshot_follows_javascript() {
         json!({ "name": null, "line2": "Apt 2", "city": 0, "email": " " })
     );
     // A blank email binds NULL and is falsy in the snapshot.
-    let v = values(order(json!({ "shippingDestinationSnapshot": { "email": "" } })));
+    let v = values(order(
+        json!({ "shippingDestinationSnapshot": { "email": "" } }),
+    ));
     assert_eq!((v[4].clone(), v[26].clone()), (None, s("{}")));
     // A present email that is not a string has no `trim`, even a falsy one.
     assert_eq!(
-        step(CREATED, order(json!({ "shippingDestinationSnapshot": { "email": 0 } }))),
+        step(
+            CREATED,
+            order(json!({ "shippingDestinationSnapshot": { "email": 0 } }))
+        ),
         Step::Throw("email")
     );
 }
@@ -422,7 +431,10 @@ fn lines_without_evidence_are_skipped() {
             { "listingEvidenceSnapshot": [] , "lineId": 7 }
         ]
     })));
-    assert_eq!(parsed(&v[27]), json!([{ "lineId": 7, "listingEvidenceSnapshot": [] }]));
+    assert_eq!(
+        parsed(&v[27]),
+        json!([{ "lineId": 7, "listingEvidenceSnapshot": [] }])
+    );
     assert_eq!(values(order(json!({ "lines": [] })))[27], s("[]"));
 }
 
@@ -455,7 +467,10 @@ fn money_follows_the_incumbent_helpers() {
     assert_eq!(format_cents(105), "1.05");
     assert_eq!(normalize(&json!("7")), s("7.00"));
     assert_eq!(normalize(&json!(7)), None);
-    assert_eq!(sum(Some(&json!("9999999999.00")), &json!("0.99")), s("9999999999.99"));
+    assert_eq!(
+        sum(Some(&json!("9999999999.00")), &json!("0.99")),
+        s("9999999999.99")
+    );
     assert_eq!(sum(Some(&json!("9999999999.00")), &json!("1.00")), None);
     assert_eq!(sum(None, &json!("1.00")), None);
     assert_eq!(sum(Some(&json!(1)), &json!("1.00")), None);
@@ -464,9 +479,18 @@ fn money_follows_the_incumbent_helpers() {
 #[test]
 fn the_handler_throws_where_the_incumbent_does() {
     for (data, member) in [
-        (order(json!({ "shippingDestinationSnapshot": { "email": 5 } })), "email"),
-        (order(json!({ "shippingDestinationSnapshot": { "email": ["a"] } })), "email"),
-        (order(json!({ "commercialTermsSnapshot": null })), "commercialTermsSnapshot"),
+        (
+            order(json!({ "shippingDestinationSnapshot": { "email": 5 } })),
+            "email",
+        ),
+        (
+            order(json!({ "shippingDestinationSnapshot": { "email": ["a"] } })),
+            "email",
+        ),
+        (
+            order(json!({ "commercialTermsSnapshot": null })),
+            "commercialTermsSnapshot",
+        ),
         (
             {
                 let mut d = order(json!({}));
@@ -476,20 +500,46 @@ fn the_handler_throws_where_the_incumbent_does() {
             "commercialTermsSnapshot",
         ),
         // A primitive snapshot reads no member, so the seller net is missing.
-        (order(json!({ "commercialTermsSnapshot": "x" })), "sellerPayoutAmount"),
-        (terms(json!({ "sellerNetAmount": null })), "sellerPayoutAmount"),
-        (terms(json!({ "sellerNetAmount": 9.9 })), "sellerPayoutAmount"),
-        (terms(json!({ "sellerNetAmount": "abc" })), "sellerPayoutAmount"),
-        (terms(json!({ "sellerShippingPayoutAmount": 1 })), "sellerPayoutAmount"),
-        (terms(json!({ "sellerPayoutAmount": "1.001" })), "sellerPayoutAmount"),
-        (terms(json!({ "sellerPayoutAmount": false })), "sellerPayoutAmount"),
         (
-            terms(json!({ "sellerNetAmount": "9999999999.99", "sellerShippingPayoutAmount": "0.01" })),
+            order(json!({ "commercialTermsSnapshot": "x" })),
+            "sellerPayoutAmount",
+        ),
+        (
+            terms(json!({ "sellerNetAmount": null })),
+            "sellerPayoutAmount",
+        ),
+        (
+            terms(json!({ "sellerNetAmount": 9.9 })),
+            "sellerPayoutAmount",
+        ),
+        (
+            terms(json!({ "sellerNetAmount": "abc" })),
+            "sellerPayoutAmount",
+        ),
+        (
+            terms(json!({ "sellerShippingPayoutAmount": 1 })),
+            "sellerPayoutAmount",
+        ),
+        (
+            terms(json!({ "sellerPayoutAmount": "1.001" })),
+            "sellerPayoutAmount",
+        ),
+        (
+            terms(json!({ "sellerPayoutAmount": false })),
+            "sellerPayoutAmount",
+        ),
+        (
+            terms(
+                json!({ "sellerNetAmount": "9999999999.99", "sellerShippingPayoutAmount": "0.01" }),
+            ),
             "sellerPayoutAmount",
         ),
         (order(json!({ "lines": "ab" })), "lines"),
         (order(json!({ "lines": { "0": {} } })), "lines"),
-        (order(json!({ "lines": [{ "listingEvidenceSnapshot": 1 }, null] })), "line"),
+        (
+            order(json!({ "lines": [{ "listingEvidenceSnapshot": 1 }, null] })),
+            "line",
+        ),
     ] {
         assert_eq!(step(CREATED, data), Step::Throw(member));
     }
@@ -502,22 +552,43 @@ fn the_handler_throws_where_the_incumbent_does() {
 
 #[test]
 fn an_unrendered_value_stalls() {
-    for key in ["orderId", "sourceType", "sourceReferenceId", "buyerAccountId", "sellerAccountId", "salesTaxAmount", "totalAmount", "shippingOverageAmount", "protectionAmount"] {
+    for key in [
+        "orderId",
+        "sourceType",
+        "sourceReferenceId",
+        "buyerAccountId",
+        "sellerAccountId",
+        "salesTaxAmount",
+        "totalAmount",
+        "shippingOverageAmount",
+        "protectionAmount",
+    ] {
         let mut data = order(json!({}));
         data[key] = json!({ "v": 1 });
         assert_eq!(step(CREATED, data), Step::Stall(key), "{key}");
     }
-    for key in ["marketplaceSalesFeeAmount", "termsScheduleId", "termsResolvedAt", "shippingAllowancePercentageBps"] {
+    for key in [
+        "marketplaceSalesFeeAmount",
+        "termsScheduleId",
+        "termsResolvedAt",
+        "shippingAllowancePercentageBps",
+    ] {
         let mut data = order(json!({}));
         data["commercialTermsSnapshot"][key] = json!([1]);
         assert_eq!(step(CREATED, data), Step::Stall(key), "{key}");
     }
     assert_eq!(
-        step(CREATED, order(json!({ "authenticityPlanSnapshot": { "feeAmount": [1] } }))),
+        step(
+            CREATED,
+            order(json!({ "authenticityPlanSnapshot": { "feeAmount": [1] } }))
+        ),
         Step::Stall("authenticityFeeAmount")
     );
     assert_eq!(
-        step(PENDING, json!({ "orderId": "o", "paymentDeadlinePolicy": { "a": 1 } })),
+        step(
+            PENDING,
+            json!({ "orderId": "o", "paymentDeadlinePolicy": { "a": 1 } })
+        ),
         Step::Stall("paymentDeadlinePolicy")
     );
 }

@@ -125,12 +125,7 @@ mod tests {
         assert!(TextBind::accepts(&Type::JSONB));
         // shipping_allowance_percentage_bps, sent as text like every other bind.
         assert!(TextBind::accepts(&Type::INT4));
-        for ty in [
-            Type::JSON,
-            Type::INT8,
-            Type::TEXT_ARRAY,
-            Type::TIMESTAMP,
-        ] {
+        for ty in [Type::JSON, Type::INT8, Type::TEXT_ARRAY, Type::TIMESTAMP] {
             assert!(!TextBind::accepts(&ty));
         }
     }

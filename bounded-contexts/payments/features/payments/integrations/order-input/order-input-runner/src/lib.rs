@@ -190,8 +190,7 @@ fn created(data: &Map<String, Value>, recorded_at: &str) -> Step {
     let destination = get("shippingDestinationSnapshot")
         .filter(|d| truthy(d))
         .map(|d| js::stringify(&address(d.as_object())));
-    let fee_lines = term("marketplaceSalesFeeLines")
-        .map_or_else(|| "[]".to_owned(), js::stringify);
+    let fee_lines = term("marketplaceSalesFeeLines").map_or_else(|| "[]".to_owned(), js::stringify);
     let fee = get("authenticityPlanSnapshot")
         .and_then(Value::as_object)
         .and_then(|plan| plan.get("feeAmount"))
@@ -212,9 +211,15 @@ fn created(data: &Map<String, Value>, recorded_at: &str) -> Step {
     values.push(email);
     let scalars: [(&'static str, Option<&Value>); 4] = [
         ("sellerAccountId", get("sellerAccountId")),
-        ("salesTaxAmount", Some(get("salesTaxAmount").unwrap_or(&zero))),
+        (
+            "salesTaxAmount",
+            Some(get("salesTaxAmount").unwrap_or(&zero)),
+        ),
         ("totalAmount", get("totalAmount")),
-        ("marketplaceSalesFeeAmount", term("marketplaceSalesFeeAmount")),
+        (
+            "marketplaceSalesFeeAmount",
+            term("marketplaceSalesFeeAmount"),
+        ),
     ];
     match binds(&scalars) {
         Ok(v) => values.extend(v),
@@ -361,7 +366,11 @@ pub fn money_to_cents(text: &str) -> Option<u64> {
     if whole.len() > 10 {
         return None;
     }
-    let whole: u64 = if whole.is_empty() { 0 } else { whole.parse().ok()? };
+    let whole: u64 = if whole.is_empty() {
+        0
+    } else {
+        whole.parse().ok()?
+    };
     let fraction: u64 = match fraction {
         None => 0,
         Some(f) if f.len() == 1 => f.parse::<u64>().ok()? * 10,
@@ -378,7 +387,10 @@ pub fn format_cents(cents: u64) -> String {
 
 /// The members in bind order, or the first this port does not render.
 fn binds(members: &[(&'static str, Option<&Value>)]) -> Result<Vec<Option<String>>, &'static str> {
-    members.iter().map(|(key, value)| bind(key, *value)).collect()
+    members
+        .iter()
+        .map(|(key, value)| bind(key, *value))
+        .collect()
 }
 
 /// A member as node-postgres's `prepareValue` sends it: SQL NULL for null or
