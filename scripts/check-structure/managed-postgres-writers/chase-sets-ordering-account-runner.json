@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/ordering/support/account-support/account-runner",
+  "holds": "The Ordering account runner holds Ordering's account page writes and reads the shared Fact.",
+  "manifest": "7995ca9860a6042d58f57cea733e506472b1fc130bd01610c00342c4cc188ca8",
+  "consumers": {
+    "examples/ordering_account_runner_parity.rs": "f34bec1fa1e1090d9552b9990d35eecf9c2e6534ec5c9a427eb81bbda94598c5",
+    "src/lib.rs": "5e3b12214a71656cd22598a9d3827049c0d70c9b375f418a08d42bd71ad8ad3e",
+    "src/postgres.rs": "c56f75ff1e98e9c529687781a478cbe89974b5c5a18a69577e02ac7f4f9a35df",
+    "src/tests.rs": "d0fd94f9f060b68b5772248bbb5606e06ccced32666d3e3c021b18888c0f6f5e"
+  }
+}
