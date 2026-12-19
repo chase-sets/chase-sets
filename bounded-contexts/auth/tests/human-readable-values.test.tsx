@@ -10,7 +10,6 @@ const rawValuePattern =
   /account_type|role_key|auth_methods|authentication_method|policy_key|recorded_at|withdrawn_at|updated_at|expires_at|last_used_at|[.]status/;
 
 const expectedHitsByFile = {
-  "features/agent-grants/ui/agent-grant-detail-page.tsx": 6,
   "features/agent-grants/ui/agent-grant-list-page.tsx": 1,
   "features/invitation-acceptance/ui/invitation-acceptance-page.tsx": 4,
   "features/registration/ui/guest-payment-claim-error-boundary.tsx": 5,

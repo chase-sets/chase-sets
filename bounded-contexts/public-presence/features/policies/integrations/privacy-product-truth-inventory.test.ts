@@ -276,28 +276,16 @@ describe("privacy product-truth derivation over the real repository", () => {
   });
 
   it("derives Web Storage subjects through direct, helper, alias, Pick<Storage>, and dynamic-key shapes", () => {
+    // The Corten marketplace's own keys are pilot-evidenced, not derived from TypeScript.
     expect(subjectsOf("web-storage")).toEqual([
-      "agent-grant-revocation:*",
       "catalog.primaryWorkbench.observationSelection.*",
-      "chase-sets-theme",
-      "chase-sets:marketplace:recent-searches",
       "chase-sets:review-draft:*",
-      "discovery.search.loader-cache.v1",
-      "discovery.search.restoration.v2",
       "inventory-mutation/v1:*",
     ]);
 
-    expect(factFor("web-storage", "chase-sets-theme").derivationShapes).toEqual(["direct-member-access"]);
-    expect(factFor("web-storage", "chase-sets:marketplace:recent-searches").derivationShapes).toEqual([
-      "direct-member-access",
-    ]);
-    // Indirect `Pick<Storage, ...>` seams on the public /search route.
-    expect(factFor("web-storage", "discovery.search.restoration.v2").derivationShapes).toEqual([
-      "injected-pick-storage",
-    ]);
-    expect(factFor("web-storage", "discovery.search.loader-cache.v1").derivationShapes).toEqual([
-      "injected-pick-storage",
-    ]);
+    expect(factFor("web-storage", "chase-sets:review-draft:*").derivationShapes).toEqual(["direct-member-access"]);
+    // An indirect `Pick<Storage, ...>` seam: Inventory's recovery takes its Storage as a parameter.
+    expect(factFor("web-storage", "inventory-mutation/v1:*").derivationShapes).toEqual(["injected-pick-storage"]);
     // Dynamic key families: an order-scoped consumer family and the
     // operator-only workbench family behind a local storage helper.
     expect(factFor("web-storage", "chase-sets:review-draft:*").detail.dynamicKeyFamily).toBe(true);
@@ -582,17 +570,17 @@ describe("privacy product-truth one-variable controls", () => {
     () => {
       const mutant = deriveWithMutatedSources([
         {
-          relativePath: "bounded-contexts/discovery/features/search/ui/search-loader-cache.ts",
+          relativePath: "bounded-contexts/inventory/support/request-support/mutation-recovery.ts",
           mutate: (source) =>
             source.replace(
-              'type SearchLoaderCacheStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;',
-              "type SearchLoaderCacheStorage = UnresolvableStorageShape;",
+              'export type InventoryRecoveryStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;',
+              "export type InventoryRecoveryStorage = UnresolvableStorageShape;",
             ),
         },
       ]);
       expect(
         mutant.facts.filter((fact) => fact.factFamily === "web-storage").map((fact) => fact.subject),
-      ).not.toContain("discovery.search.loader-cache.v1");
+      ).not.toContain("inventory-mutation/v1:*");
       expect(mutant.indeterminate.map((entry) => entry.reason)).toEqual(
         expect.arrayContaining([expect.stringContaining("Storage-shaped but unresolved receiver")]),
       );
