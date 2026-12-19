@@ -154,6 +154,17 @@ export function createSetNameRequestRuntime(deps: {
             observed,
             reapplied: 0,
             reason,
+            // Kept on the job so operators can read why it failed without the
+            // API log; the detail is value-free by construction.
+            ...(outcome === "failed" && failure
+              ? {
+                  extensionFailure: {
+                    origin: failure.origin,
+                    endpointCode: failure.endpointCode,
+                    ...(failure.responseShape ? { responseShape: failure.responseShape } : {}),
+                  },
+                }
+              : {}),
           },
         ])
       : null;

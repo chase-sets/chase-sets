@@ -259,6 +259,21 @@ describeDb("durable Scope Sync sealed requests", () => {
         responseShape,
       }),
     ]);
+    // The job keeps the same value-free detail, so it can be read without the log.
+    const results = (
+      await h.pool.query<{ result: { outcomes: unknown[] } }>(
+        "SELECT result FROM catalog_source_observation_integration_durable_jobs WHERE job_kind = 'extension-sealed-products'",
+      )
+    ).rows;
+    expect(results.map(({ result }) => result.outcomes)).toEqual([
+      [
+        expect.objectContaining({
+          status: "failed",
+          reason: "provider-response-unqualified",
+          extensionFailure: { origin: "extension-reported", endpointCode: "invalid-response", responseShape },
+        }),
+      ],
+    ]);
   });
 
   it("refuses a canonical revocation after staging even before the projection catches up", async () => {

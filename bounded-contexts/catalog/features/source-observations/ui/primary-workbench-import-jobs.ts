@@ -400,6 +400,11 @@ function failureGroupsFor(
     for (const code of new Set((job.result?.redactedFailureReasons ?? []).filter(isExtensionRequestFailure))) {
       groups.push({ key: `extension-failure-${code}`, label: code, count: 1, severity: "error" });
     }
+    // Then the value-free detail behind that code: which path closed the
+    // request and, for a refused response, which field the extension refused.
+    for (const [index, line] of (job.result?.extensionDiagnostics ?? []).entries()) {
+      groups.push({ key: `extension-diagnostic-${index}`, label: line, count: 1, severity: "error" });
+    }
   }
   if (job.operatorStatus === "partial") {
     groups.push({

@@ -325,6 +325,7 @@ export interface CatalogIntegrationRecentJobResultSummary {
   failed: number;
   outcomeCount: number;
   redactedFailureReasons?: string[];
+  extensionDiagnostics?: string[];
   usage: CatalogIntegrationRecentJobUsageSummary | null;
 }
 
