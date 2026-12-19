@@ -121,7 +121,7 @@ fn the_statement_is_the_incumbent_text() {
     let source = include_str!("../../item-projection.ts");
     for (pinned, count) in [
         ("    \"inventory.item.created\": async (event) => {\n      const { itemId, accountId, productId } = event.data;\n      if (typeof itemId !== \"string\" || typeof accountId !== \"string\" || typeof productId !== \"string\")\n        throw new Error(\"invalid-fulfillment-item-fact\");\n      await db.query(\n        `", 1),
-        (format!("`{INSERT}`,\n        [itemId, accountId, productId],\n      );\n    },\n  };\n}\n").as_str(), 1),
+        (format!("`{INSERT}`,\n        [itemId, accountId, productId],\n      );\n    }},\n  }};\n}}\n").as_str(), 1),
         ("async (event)", 1),
         ("db.query(", 1),
     ] {
