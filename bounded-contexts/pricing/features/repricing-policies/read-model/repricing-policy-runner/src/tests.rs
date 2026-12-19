@@ -170,7 +170,8 @@ fn a_creation_binds_scope_arrays_rules_and_intent() {
                 s(r#"{"cat \"a\"","b\\c",NULL,"7","true",{"n"}}"#),
                 None,
                 s("{}"),
-                s(r#"[{"kind":"floor","amount":1.5}]"#),
+                // jsonb normalizes member order, so the text's order is immaterial.
+                s(r#"[{"amount":1.5,"kind":"floor"}]"#),
                 s("3"),
                 s(AT),
                 s(r#"{"goal":"x"}"#),
