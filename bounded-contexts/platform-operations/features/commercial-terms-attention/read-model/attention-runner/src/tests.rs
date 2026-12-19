@@ -45,13 +45,19 @@ fn document(extra: Value) -> Value {
 fn upsert(values: [Option<&str>; 7]) -> Step {
     let mut values: Vec<Option<String>> = values.iter().map(|v| v.map(str::to_owned)).collect();
     values.push(s(AT));
-    Step::Run(Statement { sql: UPSERT, values })
+    Step::Run(Statement {
+        sql: UPSERT,
+        values,
+    })
 }
 
 #[test]
 fn the_replay_names_the_incumbent_group() {
     assert!(REPLAY.valid());
-    assert_eq!(REPLAY.checkpoint, format!("{PROJECTION}:commercial-terms:v1"));
+    assert_eq!(
+        REPLAY.checkpoint,
+        format!("{PROJECTION}:commercial-terms:v1")
+    );
     assert_eq!(
         REPLAY.lease,
         format!("projection-group:platform-operations.{PROJECTION}")
@@ -113,8 +119,7 @@ fn the_replay_matches_the_worker_graph_contract() {
 /// registers the projection's own handlers.
 #[test]
 fn the_context_declares_the_subscription_reset_and_table() {
-    let context: Value =
-        serde_json::from_str(include_str!("../../../../../context.json")).unwrap();
+    let context: Value = serde_json::from_str(include_str!("../../../../../context.json")).unwrap();
     let groups: Vec<&Value> = context["projectionGroups"]
         .as_array()
         .unwrap()
@@ -125,7 +130,10 @@ fn the_context_declares_the_subscription_reset_and_table() {
     assert_eq!(groups[0]["resetStrategy"], json!("replay-only"));
     assert_eq!(groups[0]["ownedTables"], json!(OWNED_TABLES));
     assert_eq!(groups[0]["sourceContextNames"], json!([REPLAY.source]));
-    assert_eq!(groups[0]["optionalSourceContextNames"], json!([REPLAY.source]));
+    assert_eq!(
+        groups[0]["optionalSourceContextNames"],
+        json!([REPLAY.source])
+    );
     assert_eq!(groups[0]["requiredDuringBootstrap"], json!(true));
     assert!(groups[0].get("projectionRevision").is_none());
     assert_eq!(REPLAY.revision, 1);
@@ -138,7 +146,10 @@ fn the_context_declares_the_subscription_reset_and_table() {
     assert_eq!(subscriptions.len(), 1);
     assert_eq!(subscriptions[0]["subscriptionName"], json!(SUBSCRIPTION));
     assert_eq!(subscriptions[0]["sourceContextName"], json!(REPLAY.source));
-    assert_eq!(subscriptions[0]["sourceContextMount"], json!("when-mounted"));
+    assert_eq!(
+        subscriptions[0]["sourceContextMount"],
+        json!("when-mounted")
+    );
     assert_eq!(subscriptions[0]["eventTypes"], json!(EVENT_TYPES));
     assert!(subscriptions[0].get("streamPrefixes").is_none());
     assert!(subscriptions[0].get("filterToEventTypes").is_none());
@@ -155,13 +166,21 @@ fn the_context_declares_the_subscription_reset_and_table() {
 /// and how the kind, label and account are derived.
 #[test]
 fn the_handlers_are_the_incumbent_text() {
-    assert_eq!(include_str!("../../projection.ts"), format!("import type {{ ProjectorHandlerMap }} from \"@chase-sets/event-core/projector\";\nimport type {{ PgQueryable }} from \"@chase-sets/event-core-postgres\";\n\ntype CommercialTermsPolicyPayload = Readonly<{{\n  documentId: string;\n  policyKey: string;\n  status: string;\n  value: unknown;\n  effectiveFrom: string;\n  effectiveUntil: string | null;\n}}>;\n\nfunction recordValue(value: unknown): Readonly<Record<string, unknown>> {{\n  return value && typeof value === \"object\" && !Array.isArray(value) ? (value as Record<string, unknown>) : {{}};\n}}\n\nfunction documentKind(policyKey: string): \"schedule\" | \"agreement\" | null {{\n  if (policyKey.startsWith(\"commercial-terms.schedule.\")) return \"schedule\";\n  if (policyKey.startsWith(\"commercial-terms.agreement.\")) return \"agreement\";\n  return null;\n}}\n\nasync function projectCommercialTermsPolicy(db: PgQueryable, data: CommercialTermsPolicyPayload, recordedAt: string) {{\n  const kind = documentKind(data.policyKey);\n  if (!kind) return;\n\n  const value = recordValue(data.value);\n  const label = typeof value.label === \"string\" && value.label.trim() ? value.label.trim() : data.documentId;\n  const accountId = kind === \"agreement\" && typeof value.accountId === \"string\" ? value.accountId : null;\n\n  await db.query(\n    `{UPSERT}`,\n    [data.documentId, kind, label, accountId, data.status, data.effectiveFrom, data.effectiveUntil, recordedAt],\n  );\n}}\n\nexport function buildCommercialTermsEffectiveDateAttentionProjectionHandlers(db: PgQueryable): ProjectorHandlerMap {{\n  return {{\n    \"platform-policy.document.created\": (event) =>\n      projectCommercialTermsPolicy(db, event.data as CommercialTermsPolicyPayload, event.timing.recordedAt),\n    \"platform-policy.document.revised\": (event) =>\n      projectCommercialTermsPolicy(db, event.data as CommercialTermsPolicyPayload, event.timing.recordedAt),\n  }};\n}}\n"));
+    assert_eq!(
+        include_str!("../../projection.ts"),
+        format!(
+            "import type {{ ProjectorHandlerMap }} from \"@chase-sets/event-core/projector\";\nimport type {{ PgQueryable }} from \"@chase-sets/event-core-postgres\";\n\ntype CommercialTermsPolicyPayload = Readonly<{{\n  documentId: string;\n  policyKey: string;\n  status: string;\n  value: unknown;\n  effectiveFrom: string;\n  effectiveUntil: string | null;\n}}>;\n\nfunction recordValue(value: unknown): Readonly<Record<string, unknown>> {{\n  return value && typeof value === \"object\" && !Array.isArray(value) ? (value as Record<string, unknown>) : {{}};\n}}\n\nfunction documentKind(policyKey: string): \"schedule\" | \"agreement\" | null {{\n  if (policyKey.startsWith(\"commercial-terms.schedule.\")) return \"schedule\";\n  if (policyKey.startsWith(\"commercial-terms.agreement.\")) return \"agreement\";\n  return null;\n}}\n\nasync function projectCommercialTermsPolicy(db: PgQueryable, data: CommercialTermsPolicyPayload, recordedAt: string) {{\n  const kind = documentKind(data.policyKey);\n  if (!kind) return;\n\n  const value = recordValue(data.value);\n  const label = typeof value.label === \"string\" && value.label.trim() ? value.label.trim() : data.documentId;\n  const accountId = kind === \"agreement\" && typeof value.accountId === \"string\" ? value.accountId : null;\n\n  await db.query(\n    `{UPSERT}`,\n    [data.documentId, kind, label, accountId, data.status, data.effectiveFrom, data.effectiveUntil, recordedAt],\n  );\n}}\n\nexport function buildCommercialTermsEffectiveDateAttentionProjectionHandlers(db: PgQueryable): ProjectorHandlerMap {{\n  return {{\n    \"platform-policy.document.created\": (event) =>\n      projectCommercialTermsPolicy(db, event.data as CommercialTermsPolicyPayload, event.timing.recordedAt),\n    \"platform-policy.document.revised\": (event) =>\n      projectCommercialTermsPolicy(db, event.data as CommercialTermsPolicyPayload, event.timing.recordedAt),\n  }};\n}}\n"
+        )
+    );
 }
 
 #[test]
 fn a_schedule_or_agreement_upserts_its_attention_page() {
     assert_eq!(
-        step(CREATED, document(json!({ "value": { "label": " August terms\u{a0}", "accountId": "acc_1" } }))),
+        step(
+            CREATED,
+            document(json!({ "value": { "label": " August terms\u{a0}", "accountId": "acc_1" } }))
+        ),
         upsert([
             Some("cts_1"),
             Some("schedule"),
@@ -214,11 +233,30 @@ fn the_label_and_account_fall_back_as_the_incumbent_does() {
     // The fallback is the document id as bound: a number's text, or NULL.
     assert_eq!(
         step(CREATED, document(json!({ "documentId": 7, "value": null }))),
-        upsert([Some("7"), Some("schedule"), Some("7"), None, Some("active"), Some("2026-08-01T00:00:00.000Z"), None])
+        upsert([
+            Some("7"),
+            Some("schedule"),
+            Some("7"),
+            None,
+            Some("active"),
+            Some("2026-08-01T00:00:00.000Z"),
+            None
+        ])
     );
     assert_eq!(
-        step(CREATED, document(json!({ "documentId": null, "value": { "label": "L" } }))),
-        upsert([None, Some("schedule"), Some("L"), None, Some("active"), Some("2026-08-01T00:00:00.000Z"), None])
+        step(
+            CREATED,
+            document(json!({ "documentId": null, "value": { "label": "L" } }))
+        ),
+        upsert([
+            None,
+            Some("schedule"),
+            Some("L"),
+            None,
+            Some("active"),
+            Some("2026-08-01T00:00:00.000Z"),
+            None
+        ])
     );
     // Only an agreement's string account is kept.
     let account = |key: &str, id: Value| match step(
@@ -228,19 +266,39 @@ fn the_label_and_account_fall_back_as_the_incumbent_does() {
         Step::Run(statement) => statement.values[3].clone(),
         other => panic!("{other:?}"),
     };
-    assert_eq!(account("commercial-terms.agreement.a", json!("acc_1")), s("acc_1"));
+    assert_eq!(
+        account("commercial-terms.agreement.a", json!("acc_1")),
+        s("acc_1")
+    );
     assert_eq!(account("commercial-terms.agreement.a", json!(7)), None);
     assert_eq!(account("commercial-terms.schedule.a", json!("acc_1")), None);
 }
 
 #[test]
 fn other_policies_are_skipped_and_a_missing_key_throws() {
-    for key in ["platform.fees", "commercial-terms.schedule", "Commercial-terms.schedule.x", ""] {
-        assert_eq!(step(CREATED, document(json!({ "policyKey": key }))), Step::Skip, "{key}");
-    }
-    for key in [json!(null), json!(5), json!(["commercial-terms.schedule.x"]), json!({})] {
+    for key in [
+        "platform.fees",
+        "commercial-terms.schedule",
+        "Commercial-terms.schedule.x",
+        "",
+    ] {
         assert_eq!(
-            step(REVISED, document(json!({ "policyKey": key, "documentId": ["x"] }))),
+            step(CREATED, document(json!({ "policyKey": key }))),
+            Step::Skip,
+            "{key}"
+        );
+    }
+    for key in [
+        json!(null),
+        json!(5),
+        json!(["commercial-terms.schedule.x"]),
+        json!({}),
+    ] {
+        assert_eq!(
+            step(
+                REVISED,
+                document(json!({ "policyKey": key, "documentId": ["x"] }))
+            ),
             Step::Throw("policyKey")
         );
     }
@@ -251,24 +309,45 @@ fn other_policies_are_skipped_and_a_missing_key_throws() {
 
 #[test]
 fn an_array_or_object_bind_stalls_where_node_would_send_it() {
-    assert_eq!(step(CREATED, document(json!({ "documentId": ["x"] }))), Step::Stall("documentId"));
     assert_eq!(
-        step(CREATED, document(json!({ "documentId": { "a": 1 }, "value": null }))),
+        step(CREATED, document(json!({ "documentId": ["x"] }))),
         Step::Stall("documentId")
     );
-    assert_eq!(step(CREATED, document(json!({ "status": ["active"] }))), Step::Stall("status"));
-    assert_eq!(step(CREATED, document(json!({ "effectiveFrom": {} }))), Step::Stall("effectiveFrom"));
-    assert_eq!(step(CREATED, document(json!({ "effectiveUntil": [] }))), Step::Stall("effectiveUntil"));
+    assert_eq!(
+        step(
+            CREATED,
+            document(json!({ "documentId": { "a": 1 }, "value": null }))
+        ),
+        Step::Stall("documentId")
+    );
+    assert_eq!(
+        step(CREATED, document(json!({ "status": ["active"] }))),
+        Step::Stall("status")
+    );
+    assert_eq!(
+        step(CREATED, document(json!({ "effectiveFrom": {} }))),
+        Step::Stall("effectiveFrom")
+    );
+    assert_eq!(
+        step(CREATED, document(json!({ "effectiveUntil": [] }))),
+        Step::Stall("effectiveUntil")
+    );
     // A skipped policy binds nothing.
     assert_eq!(
-        step(CREATED, document(json!({ "policyKey": "other", "status": [] }))),
+        step(
+            CREATED,
+            document(json!({ "policyKey": "other", "status": [] }))
+        ),
         Step::Skip
     );
 }
 
 #[test]
 fn other_types_pass_by() {
-    for kind in ["platform-policy.document.retired", "commercial-terms.agreement.created"] {
+    for kind in [
+        "platform-policy.document.retired",
+        "commercial-terms.agreement.created",
+    ] {
         assert_eq!(plan(&fact(kind, json!(1))), Ok(None));
     }
 }

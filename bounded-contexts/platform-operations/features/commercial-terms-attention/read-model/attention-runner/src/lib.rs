@@ -14,9 +14,11 @@ pub mod postgres;
 #[cfg(test)]
 mod tests;
 
-pub const SUBSCRIPTION: &str = "platform-operations.commercial-terms-effective-date-attention-projection";
+pub const SUBSCRIPTION: &str =
+    "platform-operations.commercial-terms-effective-date-attention-projection";
 pub const PROJECTION: &str = "commercial-terms-effective-date-attention-projection";
-pub const CHECKPOINT: &str = "commercial-terms-effective-date-attention-projection:commercial-terms:v1";
+pub const CHECKPOINT: &str =
+    "commercial-terms-effective-date-attention-projection:commercial-terms:v1";
 pub const LEASE: &str =
     "projection-group:platform-operations.commercial-terms-effective-date-attention-projection";
 pub const CREATED: &str = "platform-policy.document.created";
@@ -99,7 +101,10 @@ pub fn plan(row: &Fact) -> Result<Option<Step>, NotAnObject> {
     };
     // `recordValue(data.value)`: an object, otherwise an empty record.
     let empty = Map::new();
-    let value = data.get("value").and_then(Value::as_object).unwrap_or(&empty);
+    let value = data
+        .get("value")
+        .and_then(Value::as_object)
+        .unwrap_or(&empty);
     let document = data.get("documentId");
     let label = match value.get("label") {
         Some(Value::String(label)) if !js::trim(label).is_empty() => {
