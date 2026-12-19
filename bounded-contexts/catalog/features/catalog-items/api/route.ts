@@ -425,7 +425,7 @@ export function catalogItemRoutes(services: CatalogItemServices, authoringBulkJo
   app.post("/:id/detach-promotion-target-references", async (c) => {
     const itemId = parseTypedIdBoundary(c.req.param("id"), "cat", "itemId");
     const body = await c.req.json().catch(() => ({}));
-    if (!Array.isArray(body.references) || body.references.length > 50)
+    if (!body || !Array.isArray(body.references) || body.references.length > 50)
       throw new Error("promotion-target-detach-reference-limit");
     const references = body.references.map((reference: unknown) => {
       const parsed = promotionTargetKeySchema.parse(reference);
