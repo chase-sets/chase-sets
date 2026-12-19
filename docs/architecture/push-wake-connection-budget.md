@@ -27,7 +27,7 @@ One shared notification channel per concern, never one channel or pool per conte
 
 | Channel | Database | Listener owner | Connection kind | Budget entry |
 | --- | --- | --- | --- | --- |
-| `platform_event_store_commits` | Each direct-listened source-context database: `checkout`, `identity`, `inventory`, `marketplace`, `ordering`, `payments` | The single active worker-owned relay only (fenced lease; standby workers hold no listeners) | Direct (`WORKER_LISTENER_DATABASE_URL_<CONTEXT>` in staging and production, dedicated least-privilege wake-listener users) | `relay_listener_demand` (1 per direct-listened source context) |
+| `platform_event_store_commits` | Each direct-listened source-context database: `checkout`, `identity`, `inventory`, `marketplace`, `ordering`, `payments`, `public-presence` | The single active worker-owned relay only (fenced lease; standby workers hold no listeners) | Direct (`WORKER_LISTENER_DATABASE_URL_<CONTEXT>` in staging and production, dedicated least-privilege wake-listener users) | `relay_listener_demand` (1 per direct-listened source context) |
 | `platform_projection_wake_intents` | Control database | Every worker process, active relay or not: one wake push dispatcher while `WORKER_PROJECTION_WAKE_SCHEDULER_ENABLED` and `WORKER_WAKE_PUSH_DISPATCH_ENABLED` are on (both default on) | Direct `PLATFORM_WORK_SIGNAL_DATABASE_URL` pool | 1 per worker pod (`staging-connection-envelope.mjs` dispatchers) |
 | `platform_projection_operation_events` | Control database | API control-plane waiters for projection-operation events via the work-signal composite | `PLATFORM_WORK_SIGNAL_DATABASE_URL` direct/session-compatible pool when configured; falls back to the control pool | Inside `api_total_pool_demand` |
 | `durable_job_events` (default) and context-named durable-job channels (for example `catalog_source_observation_durable_job_events`) | The database owning each durable-job store (context or control) | API durable-job SSE waiters via the work-signal composite — one lazily connected listener per store pool/channel | Direct waiter pools through `DATABASE_URL_CATALOG_WAITER` and `DATABASE_URL_INVENTORY_WAITER`; listener reconnects are circuit-broken (60 s cooldown) | `api_waiter_listener_demand` |
@@ -89,7 +89,7 @@ Production PgBouncer server-side allocation (`production_context_database_connec
 | Demand | Math | Backends |
 | --- | --- | --- |
 | PgBouncer server-side allocation | 8 overridden contexts (20) + 13 contexts at 1 | 33 |
-| Relay listeners (budgeted worst case, relay currently killed) | 7 direct-listened source contexts × 1 | 7 |
+| Relay listeners (budgeted worst case; production renders only `public-presence`, see below) | 7 direct-listened source contexts × 1 | 7 |
 | API waiter listeners | 4 waiter contexts × 1 API replica | 4 |
 | Auth pending-registration direct locks | `PENDING_REGISTRATION_LOCK_POOL_MAX` 2 per API process × 1 replica (× 2 API generations while rolling) on the direct `BOOTSTRAP_DATABASE_URL_AUTH` | 2 (4 rolling) |
 | Bootstrap/maintenance (separate pre-upgrade phase) | 21 direct query URLs × Job-local max 1 plus one dedicated lock pool; relay quiesced | 22 |
