@@ -4546,6 +4546,7 @@ jobs:
           )"
           if [ -z "$release_tag" ]; then
             echo "Production marker ${last_known_good_commit} has no release-* tag; refusing mutation without rollback identity." >&2
+            printf '%s\n' '{"schemaVersion":"platform-deploy-step-failure/v1","phase":"production-marker","message":"production marker has no release tag"}' > artifacts/release-health/production-rollback-target-failure.json
             exit 1
           fi
 
