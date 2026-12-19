@@ -7607,7 +7607,14 @@ async function chooseDesignSystemSelect(
     // A filter's `has` locator is matched from inside each label, so it names only the select;
     // rooting it at the form would ask for the form below the label and match nothing.
     await expect(form.locator("label").filter({ has: page.locator(selectSelector) })).toContainText(label);
-    await native.selectOption(value);
+    // selectOption waits for a missing option until the test times out (the config sets no
+    // actionTimeout), which outlives the job and leaves no receipt. Refuse before any POST.
+    if ((await native.locator(`option[value=${cssString(value)}]`).count()) !== 1) {
+      throw new WholeGameRehearsalRefusal(
+        name === "productDomain" ? "product-domain-unavailable" : "form-option-unavailable",
+      );
+    }
+    await native.selectOption(value, { timeout: controlActionTimeoutMs });
     await expect(native).toHaveValue(value);
     return;
   }
@@ -7631,7 +7638,9 @@ async function wholeGameStart(
   if (input.productDomain === "pokemon") {
     await chooseDesignSystemSelect(page, form, "Scope kind", "scopeKind", "expansion");
   }
-  await form.getByLabel("Language", { exact: true }).fill(input.languageCode ?? "");
+  await form
+    .getByLabel("Language", { exact: true })
+    .fill(input.languageCode ?? "", { timeout: controlActionTimeoutMs });
   const budgetFields: readonly (readonly [string, number])[] = [
     ["Scopes per worker turn", input.budget.maxScopesPerTurn],
     ["TCGdex request limit", input.budget.tcgdexRequestLimit],
@@ -7639,7 +7648,9 @@ async function wholeGameStart(
     ["Scrydex credit limit", input.budget.scrydexRequestLimit],
     ["Circuit-breaker failures", input.budget.providerFailureThreshold],
   ];
-  for (const [label, value] of budgetFields) await form.getByLabel(label, { exact: true }).fill(String(value));
+  for (const [label, value] of budgetFields) {
+    await form.getByLabel(label, { exact: true }).fill(String(value), { timeout: controlActionTimeoutMs });
+  }
   await clickWholeGameControl(page, form.getByRole("button", { name: "Preview batch", exact: true }));
 
   assertWholeGameOrigin(page.url());
@@ -9475,6 +9486,15 @@ test.describe("catalog whole-game rehearsal journeys", () => {
     expect(pokemon).toContain("productDomain=pokemon");
     expect(pokemon).toContain("scopeKind=expansion");
     expect(postIntents(calls)).toEqual(["preview", "preview"]);
+  });
+
+  test("Corten admin: a product domain the form does not offer is refused before any POST", async ({ page }) => {
+    const calls = await serveCortenStartFixture(page);
+    // Without the guard selectOption waits for the option until the test times out.
+    await expect(
+      wholeGameStart(page, parseWholeGameStartInput({ CATALOG_WHOLE_GAME_PRODUCT_DOMAIN: "mtg" }), fixtureRun),
+    ).rejects.toMatchObject({ code: "product-domain-unavailable" });
+    expect(postIntents(calls)).toEqual([]);
   });
 
   test("Corten admin: a paid confirm checks the confirmation form and follows the batchId address", async ({
