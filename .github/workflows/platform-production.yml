@@ -4480,6 +4480,15 @@ jobs:
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
         run: |
           set -euo pipefail
+          if [ "${TF_VAR_production_marketplace_served:-false}" = "true" ] && [ "${TF_VAR_production_marketplace_public_enabled:-false}" != "true" ]; then
+            evidence_path="artifacts/release-health/served-marketplace-smoke.json"
+            mkdir -p "$(dirname "$evidence_path")"
+            jq -n \
+              --arg checkedAt "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" \
+              --arg baseUrl "https://marketplace.chasesets.com" \
+              '{schemaVersion:"served-marketplace-smoke/v1",checkedAt:$checkedAt,baseUrl:$baseUrl,result:"incomplete",root:null,registration:null,malformedInvitation:null}' \
+              > "$evidence_path"
+          fi
           node ./scripts/doks-cluster-addons.mjs --environment production
 
           if [ "$ARGO_ROLLOUTS_ENABLED" = "true" ]; then
@@ -5024,7 +5033,6 @@ jobs:
 
           base_url="https://marketplace.chasesets.com"
           evidence_path="artifacts/release-health/served-marketplace-smoke.json"
-          mkdir -p "$(dirname "$evidence_path")"
           root_body="$(mktemp)"
           registration_body="$(mktemp)"
           trap 'rm -f "$root_body" "$registration_body"' EXIT
