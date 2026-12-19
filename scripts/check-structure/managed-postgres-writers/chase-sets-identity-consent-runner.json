@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/identity/features/consents/read-model/consent-runner",
+  "holds": "The Identity consent runner holds Identity's consent and consent current-state upserts, their withdrawal updates and each group's truncating reset, and reads the shared Fact.",
+  "manifest": "e48fdc737eaab8c11d71d0faa5ef234f6c6eca63541e4e8069ace5e8c790440c",
+  "consumers": {
+    "examples/consent_runner_parity.rs": "582c12a80ad61bf7c050d6ca7ad4c3c34dd3182d6db87c927916c762f1e74b2a",
+    "src/lib.rs": "f582799f100a24148793c10a9ab2c7709bc1784d0d361152b3054759db801d0b",
+    "src/postgres.rs": "f2e8ce512113767e828e9431ca112ac30420e06522e256c93506edf5da30afc8",
+    "src/tests.rs": "56f6c8282c1feabed0e5e70a490f9536b60b9b35fab48688374f8aff9194d32b"
+  }
+}

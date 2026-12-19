@@ -476,6 +476,35 @@ const checkoutCatalogWriter = {
     "src/tests.rs": "85af1bc679593d074f975858bfc91a96a75d415826fbc1371d0ca9c602854700",
   },
 };
+// The Collections catalog mirror runner holds Collections' Catalog mirror writes, reads the mirror back to rebuild
+// product schemas and truncates the mirror on reset. Its statements and plan come from the pure shared catalog
+// mirror crate, pinned here.
+const collectionsCatalogWriter = {
+  dir: "bounded-contexts/collections/features/saved-lists/integrations/catalog/catalog-product-runner",
+  manifest: "bb0d2e0b9ce3fd8e0d9feaadb8bcadc059e05bdb734a394c36ff24f289feaae8",
+  statements: {
+    "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/Cargo.toml":
+      "81ca15c30d210a7cdd0acc1b11d081696040b7bad1011f26d6988a3b9901818c",
+    "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/lib.rs":
+      "d65c4359bce29c32ff0fecf47f282d98b0bd3fc72bd884e539c8cc47a06f90db",
+    "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/js.rs":
+      "c2f327be3dbd54b46e22561d29311c2c498412da342a04f6534bd24d70f8b3ce",
+    "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/measures.rs":
+      "cd75d943cd837d0884ddc6c74d97999349cc0420727076375ede2683cd35d49b",
+    "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/schema.rs":
+      "c98c25f2910034357eb3965379f1025e685e4a9d0d3f3161fe79efdd6c0d7f5d",
+    "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/sql.rs":
+      "b53dadf0810327b2bc8b80da7a5488dbb44096fea583491eee9df889f6eb5d41",
+    "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/text.rs":
+      "48aa107a47fbaa8189915ecbfdc5d4b9123213303b905d9c43cc704c2d05c4a4",
+  },
+  consumers: {
+    "examples/catalog_product_runner_parity.rs": "23a9d8c0296c4efaf95e0e8aeb26f6f8f4b01c5c0892e34cc691773f1d26065c",
+    "src/lib.rs": "5f8d137c86855d3df3eb0359610b0dfd358672a8a94224fcc28916d64d5d6bb5",
+    "src/postgres.rs": "7bb7783e499863017cc4b83121d4ad286daa2b6420c419d0d3c42cd32a3f87d2",
+    "src/tests.rs": "5eba5b02d4896986d39edba95016c745f65e40cbd470c1f95aa0314f02271535",
+  },
+};
 // The Marketplace catalog mirror runner holds Marketplace's Catalog mirror, category and measure writes, stages
 // measure publication parts and reads the mirror back to rebuild product schemas. Its statements and plan come from the pure shared catalog
 // mirror crate, pinned here.
@@ -581,6 +610,7 @@ const registeredWriters = readdirSync(registeredWriterDir)
 // Rust path is the same name with underscores.
 const postgresCrates = [
   "chase-sets-checkout-catalog-item-runner",
+  "chase-sets-collections-catalog-product-runner",
   "chase-sets-discovery-category-runner",
   "chase-sets-discovery-feed-row-runner",
   "chase-sets-discovery-item-detail-runner",
@@ -671,6 +701,17 @@ function markRustBindings(files) {
       )
     )
       writers.push(checkoutCatalogWriter);
+    if (
+      boundWriter(
+        collectionsCatalogWriter,
+        [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir],
+        [
+          /^chase-sets-catalog-mirror = \{ path = "([^"]+)"/mu,
+          "infrastructure/event-core-postgres/native-catalog-mirror",
+        ],
+      )
+    )
+      writers.push(collectionsCatalogWriter);
     if (
       boundWriter(
         marketplaceCatalogWriter,

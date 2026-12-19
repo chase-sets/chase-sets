@@ -1875,6 +1875,62 @@ describe("managed Postgres Rust client recognition", () => {
       expectUnrecognizedRust(bad, checkoutCatalogWriterDir + "/" + path);
   });
 
+  const collectionsCatalogWriterDir =
+    "bounded-contexts/collections/features/saved-lists/integrations/catalog/catalog-product-runner";
+  function collectionsCatalogWriterFiles() {
+    const files = writerFiles();
+    for (const target of [
+      "Cargo.toml",
+      "examples/catalog_product_runner_parity.rs",
+      "src/lib.rs",
+      "src/postgres.rs",
+      "src/tests.rs",
+      ...["Cargo.toml", "src/lib.rs", "src/js.rs", "src/measures.rs", "src/schema.rs", "src/sql.rs", "src/text.rs"].map(
+        (file) => posix.join(catalogMirrorRelative, file),
+      ),
+    ]) {
+      const path = posix.join(collectionsCatalogWriterDir, target);
+      files[path] = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
+    }
+    return files;
+  }
+  it("binds the complete Collections catalog mirror writer but not a sibling consumer of its session", () => {
+    const files = collectionsCatalogWriterFiles();
+    const report = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(report)).toEqual([]);
+    expect(member(report, collectionsCatalogWriterDir + "/Cargo.toml")?.class).toBe("rust-bound-writer-manifest");
+    for (const path of ["src/postgres.rs", "src/tests.rs", "examples/catalog_product_runner_parity.rs"])
+      expect(member(report, collectionsCatalogWriterDir + "/" + path)?.class).toBe("rust-validated-seam-writer");
+    const sibling = collectionsCatalogWriterDir + "/examples/unbound.rs";
+    const bad = scanNativeFixture({
+      ...files,
+      [sibling]: "use chase_sets_collections_catalog_product_runner::postgres::run_once;",
+    });
+    expectUnrecognizedRust(bad, sibling);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+  });
+  it.each([
+    [catalogMirrorRelative + "/src/sql.rs", "AND product_schema IS DISTINCT FROM $2::jsonb", "AND true"],
+    [catalogMirrorRelative + "/src/lib.rs", "Some(_) => return Err(Refusal::Subtitle),", "Some(_) => None,"],
+    ["src/lib.rs", 'archived: "missing",', 'archived: "archived",'],
+    ["src/lib.rs", "refresh_on_publish: true,", "refresh_on_publish: false,"],
+    ["src/postgres.rs", "Some(Reset::TruncateOwnedTables)", "Some(Reset::ReplayOnly)"],
+    ["src/postgres.rs", "if params.len() != values.len()", "if false"],
+    ["../" + runnerRelative + "/src/recovery.rs", "WHERE contype = 'f'", "WHERE contype = 'c'"],
+  ])(
+    "refuses the unchanged Collections catalog mirror writer manifest after changing %s: %s",
+    (target, before, after) => {
+      const files = collectionsCatalogWriterFiles();
+      const path = posix.join(collectionsCatalogWriterDir, target);
+      expect(files[path]).toContain(before);
+      files[path] = files[path].replace(before, after);
+      const bad = scanNativeFixture(files);
+      expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+      for (const path of ["Cargo.toml", "src/postgres.rs", "examples/catalog_product_runner_parity.rs"])
+        expectUnrecognizedRust(bad, collectionsCatalogWriterDir + "/" + path);
+    },
+  );
+
   const catalogItemWriterDir =
     "bounded-contexts/inventory/features/inventory-items/integrations/catalog/catalog-item-runner";
   function catalogItemWriterFiles() {
