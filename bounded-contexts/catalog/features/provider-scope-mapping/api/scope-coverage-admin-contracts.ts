@@ -12,6 +12,7 @@ import type {
   ProviderScopeMappingCoordinates,
   ProviderScopeMappingProvenance,
   ProviderScopeMappingReviewStatus,
+  ProviderScopeMappingDisposition,
 } from "../domain/mapping";
 
 // ---------------------------------------------------------------------------
@@ -42,6 +43,8 @@ export type ProviderScopeMappingCandidateSummary = Readonly<{
   reviewStatus: ProviderScopeMappingReviewStatus;
   provenance: ProviderScopeMappingProvenance;
   evidence: JsonObject;
+  disposition: ProviderScopeMappingDisposition | null;
+  dispositionReason: string | null;
   highConfidence: boolean;
   reviewable: boolean;
   lastActor: string | null;
@@ -69,6 +72,8 @@ export function mapProviderScopeMappingCandidate(row: ProviderScopeMappingRow): 
     reviewStatus: row.review_status,
     provenance: readProvenance(row.provenance),
     evidence: readJsonObject(row.evidence),
+    disposition: row.disposition ?? null,
+    dispositionReason: row.disposition_reason ?? null,
     highConfidence: HIGH_CONFIDENCE_TIERS.includes(confidence),
     reviewable: row.review_status === "proposed",
     lastActor: row.last_actor,
@@ -164,6 +169,8 @@ export type ScopeCoverageState = (typeof scopeCoverageStates)[number];
 
 export type ScopeCoverageProviderRow = Readonly<{
   providerKey: string;
+  /** The provider unit selected by the planner for this scope, when known. */
+  unitKey: string | null;
   state: ScopeCoverageState;
   /** The mapping this row's state was computed from (latest, any status). */
   mapping: ProviderScopeMappingCandidateSummary | null;
@@ -221,6 +228,7 @@ export async function buildScopeCoverageMatrix(input: {
   generatedAt: string;
   scope: ScopeRecordSummaryRow;
   mappingRows: readonly ProviderScopeMappingRow[];
+  requiredProviderUnits?: readonly Readonly<{ providerKey: string; unitKey: string }>[];
   loadSyncStatus: (row: ProviderScopeMappingRow) => Promise<ScopeObservationSyncStatus>;
 }): Promise<ScopeCoverageMatrix> {
   const byProvider = new Map<string, ProviderScopeMappingRow[]>();
@@ -229,11 +237,26 @@ export async function buildScopeCoverageMatrix(input: {
     bucket.push(row);
     byProvider.set(row.provider_key, bucket);
   }
+  const requiredUnits = new Map(input.requiredProviderUnits?.map((unit) => [unit.providerKey, unit.unitKey]));
+  for (const [providerKey] of requiredUnits) {
+    if (!byProvider.has(providerKey)) byProvider.set(providerKey, []);
+  }
 
   const providers = await Promise.all(
     [...byProvider.entries()]
       .sort(([left], [right]) => left.localeCompare(right))
       .map(async ([providerKey, rows]): Promise<ScopeCoverageProviderRow> => {
+        if (rows.length === 0) {
+          return {
+            providerKey,
+            unitKey: requiredUnits.get(providerKey) ?? null,
+            state: "not-offered",
+            mapping: null,
+            acceptedMappings: [],
+            syncedObservations: 0,
+            promotedObservations: 0,
+          };
+        }
         const representative = latestRelevantMapping(rows);
         const mapping = mapProviderScopeMappingCandidate(representative);
         const isAccepted = mapping.reviewStatus === "accepted" || mapping.reviewStatus === "auto-accepted";
@@ -243,6 +266,7 @@ export async function buildScopeCoverageMatrix(input: {
 
         return {
           providerKey,
+          unitKey: mapping?.unitKey ?? null,
           state: computeScopeCoverageState({
             mapping,
             syncedObservations: syncStatus.totalObservations,

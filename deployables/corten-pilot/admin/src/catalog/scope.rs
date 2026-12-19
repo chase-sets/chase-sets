@@ -154,6 +154,8 @@ pub mod url {
         pub set_name: String,
         pub confidence: String,
         pub accept: String,
+        pub disposition: String,
+        pub disposition_reason: String,
     }
 
     #[route("/catalog/scopes/{id}/coverage/propose", post = crate::catalog::scope::propose)]
@@ -686,23 +688,33 @@ pub(crate) async fn propose(
     let (provider, unit, set_id, set_name) =
         (input.provider_key.trim(), input.unit_key.trim(), input.set_id.trim(), input.set_name.trim());
     // admin-web's dialog sends nothing until these are filled; the pilot says what is missing.
-    if provider.is_empty() || unit.is_empty() || (set_id.is_empty() && set_name.is_empty()) {
+    let no_equivalent = input.disposition.trim() == "no-equivalent";
+    if provider.is_empty()
+        || unit.is_empty()
+        || (!no_equivalent && set_id.is_empty() && set_name.is_empty())
+        || (no_equivalent && input.disposition_reason.trim().is_empty())
+    {
         let back = ScopeBack::Propose(input.clone(), p.scope_propose_needs().to_owned());
         return again(&req, viewer, &config, &headers, &id, &ScopeAt::default(), back, via).await;
     }
     let confidence = if CONFIDENCES.contains(&input.confidence.as_str()) { input.confidence.as_str() } else { "manual" };
     let accept = !input.accept.is_empty();
-    let body = json!({
+    let mut body = json!({
         "scopeRecordId": id,
         "providerKey": provider,
         "unitKey": unit,
-        "coordinates": {
-            "setId": (!set_id.is_empty()).then_some(set_id),
-            "setName": (!set_name.is_empty()).then_some(set_name),
-        },
         "confidence": confidence,
         "autoAccept": accept,
     });
+    if no_equivalent {
+        body["disposition"] = json!("no-equivalent");
+        body["dispositionReason"] = json!(input.disposition_reason.trim());
+    } else {
+        body["coordinates"] = json!({
+            "setId": (!set_id.is_empty()).then_some(set_id),
+            "setName": (!set_name.is_empty()).then_some(set_name),
+        });
+    }
     let done = if accept { ScopeDone::MappingProposedAccepted } else { ScopeDone::MappingProposed };
     match command(&caller(&config, &headers, None), Method::POST, Kind::ProviderScopeMappings, "/propose", Some(&body)).await {
         Sent::Refused(errors) => {

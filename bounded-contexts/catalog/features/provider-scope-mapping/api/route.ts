@@ -115,6 +115,8 @@ export async function proposeProviderScopeMapping(
   const providerKey = String(body.providerKey ?? "").trim();
   const unitKey = String(body.unitKey ?? "").trim();
   const coordinates = isRecord(body.coordinates) ? body.coordinates : {};
+  const disposition = body.disposition === "no-equivalent" ? "no-equivalent" : null;
+  const dispositionReason = typeof body.dispositionReason === "string" ? body.dispositionReason.trim() : null;
   if (!scopeRecordId || !providerKey || !unitKey) throw new Error("provider_scope_mapping_missing_fields");
   const actor = context.audit.performedByUserId;
   const candidate = buildProviderScopeMappingCandidate({
@@ -130,6 +132,8 @@ export async function proposeProviderScopeMapping(
     confidence: normalizeManualConfidence(body.confidence),
     reviewStatus: "proposed",
     provenance: { source: "operator-manual-mapping" },
+    disposition,
+    dispositionReason,
   });
   const proposeResult = await services.commandHandler({
     streamId: `${CATALOG_PROVIDER_SCOPE_MAPPING_STREAM_PREFIX}${candidate.mappingId}`,
@@ -241,6 +245,8 @@ export function providerScopeMappingRoutes(services: ProviderScopeMappingService
       providerKey?: unknown;
       unitKey?: unknown;
       coordinates?: unknown;
+      disposition?: unknown;
+      dispositionReason?: unknown;
       confidence?: unknown;
       autoAccept?: unknown;
       reason?: unknown;
@@ -256,6 +262,18 @@ export function providerScopeMappingRoutes(services: ProviderScopeMappingService
           error: {
             code: "provider_scope_mapping_missing_fields",
             message: t("catalog.features.providerScopeMapping.api.route.missing.fields"),
+          },
+        },
+        400,
+      );
+    }
+
+    if (body.disposition === "no-equivalent" && !String(body.dispositionReason ?? "").trim()) {
+      return c.json(
+        {
+          error: {
+            code: "provider_scope_mapping_reason_required",
+            message: t("catalog.features.providerScopeMapping.api.route.reason.required"),
           },
         },
         400,
