@@ -219,17 +219,12 @@ pub(crate) async fn labels(
     let attempt = route.batch.filter(|attempt| attempt_id(attempt));
     let size = route.size.and_then(|size| SIZES.into_iter().find(|known| *known == size));
     let mode = route.mode.and_then(|mode| ["test", "production"].into_iter().find(|known| *known == mode));
-    let (Some(attempt), Some(size)) = (attempt, size) else {
+    let (Some(attempt), Some(size), Some(mode)) = (attempt, size, mode) else {
         return Ok(refused(&req, &viewer, StatusCode::NOT_FOUND, t.postage_batch_missing())?.into());
     };
-    let body = mode.map_or_else(|| json!({ "attempt": attempt, "size": size }), |mode| json!({ "attempt": attempt, "size": size, "mode": mode }));
+    let body = json!({ "attempt": attempt, "size": size, "mode": mode });
     let caller = config.platform.caller(&headers, config.proto, None);
-    let sent = caller
-        .request(Method::POST, &format!("{ROOT}/labels"), "fulfillment")
-        .timeout(WAIT)
-        .json(&body)
-        .send()
-        .await;
+    let sent = caller.request(Method::POST, &format!("{ROOT}/labels"), "fulfillment").timeout(WAIT).json(&body).send().await;
     let Ok(response) = sent else {
         return Ok(refused(&req, &viewer, StatusCode::SERVICE_UNAVAILABLE, t.postage_unavailable())?.into());
     };
