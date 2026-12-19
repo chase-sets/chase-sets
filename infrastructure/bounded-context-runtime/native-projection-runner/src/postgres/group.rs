@@ -16,7 +16,7 @@ mod tests;
 
 /// One member's pass: its confirmed checkpoint, the events it applied and
 /// its blocked or retrying streams afterward.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MemberPass {
     pub checkpoint_key: &'static str,
     pub checkpoint: i64,
