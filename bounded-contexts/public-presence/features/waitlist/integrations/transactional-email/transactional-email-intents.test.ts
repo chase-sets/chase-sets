@@ -16,7 +16,33 @@ describe("waitlist nurture email intents", () => {
     const copy = JSON.stringify(message);
     expect(copy).not.toContain("September 1, 2026");
     expect(copy).not.toContain("late July 2026");
-    expect(copy).toMatch(/waitlist.*numbered beta invite waves.*open signup/i);
+    expect(copy).toMatch(/by invitation, in numbered beta invite waves/i);
+    expect(copy).toContain("does not guarantee an invitation");
+  });
+
+  it.each(["welcome", "fee-lock", "open-offers", "wave-approaching"] as const)(
+    "keeps the %s email free of open-signup and Founders benefit promises",
+    (step) => {
+      const message = mapWaitlistNurtureEmail(step, {
+        email: "collector@example.com",
+        signupId: "wls_collector",
+        correlationId: "req_123",
+      });
+      const copy = JSON.stringify(message);
+      expect(copy).not.toMatch(/open signup/i);
+      expect(copy).not.toMatch(/(?<![\d.])0%/);
+      expect(copy).not.toMatch(/founder badge|founders window|60-day/i);
+    },
+  );
+
+  it("describes the Founders offer as a draft before admission", () => {
+    const input = { email: "collector@example.com", signupId: "wls_collector", correlationId: "req_123" };
+    const welcome = mapWaitlistNurtureEmail("welcome", input);
+    const feeLock = mapWaitlistNurtureEmail("fee-lock", input);
+
+    expect(welcome.templateData.founders).toContain("draft under review and is not in effect");
+    expect(welcome.templateData.founders).toContain("does not come with a discount or a badge");
+    expect(feeLock.templateData.founders).toContain("draft under review and is not a current discount");
   });
 
   it("schedules the four signup-age touches from the recorded fact", () => {

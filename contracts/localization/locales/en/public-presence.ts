@@ -84,7 +84,7 @@ export const publicPresenceEnglishTranslations = {
   "publicPresence.appRoot.unknownError": "Unknown error",
   "publicPresence.brand": "Chase Sets",
   "publicPresence.compare.chaseSets.availability":
-    "Prelaunch. Join the waitlist for numbered beta invite waves, followed by open signup for everyone.",
+    "Prelaunch. Access is by invitation, and you can request early access now. Joining the list doesn’t guarantee an invitation or a start date.",
   "publicPresence.compare.chaseSets.coverage":
     "Five games at launch: Magic: The Gathering, Pokemon (English and Japanese), Yu-Gi-Oh!, Disney Lorcana, and One Piece. Curated catalogs cover raw and graded cards.",
   "publicPresence.compare.chaseSets.feeLock":
@@ -100,7 +100,7 @@ export const publicPresenceEnglishTranslations = {
   "publicPresence.compare.chaseSets.sellerFees.live":
     "{rate} of the item price plus {fixed}, never more than {cap} per item — locked when you list. Loaded live from the published schedule.",
   "publicPresence.compare.cta.text":
-    "Chase Sets is prelaunch — join the waitlist for a beta invite wave, start your founders window, and help shape what ships first.",
+    "Chase Sets is prelaunch, and access is by invitation. Request early access to be considered and to help shape what ships first.",
   "publicPresence.compare.ebay.availability": "Live today, with a global buyer base.",
   "publicPresence.compare.ebay.coverage":
     "Sells nearly every category. Trading cards are one category among many, in front of the largest general buyer audience.",
@@ -127,7 +127,7 @@ export const publicPresenceEnglishTranslations = {
     "Chase Sets publishes one standard seller fee schedule: a percentage of the item price with a per-item cap, and no separate seller payment-processing fee. Every listing locks its fee the moment it is created. The calculator on this page loads the current numbers live from the published schedule.",
   "publicPresence.compare.faq.chaseSetsFees.question": "What does Chase Sets charge sellers?",
   "publicPresence.compare.faq.keepMore.answer":
-    "It depends on the sale price and order size, so run your own numbers. The calculator on this page applies each marketplace's published schedule to the same order, rounding competitor fees down in the competitor's favor. Listings created during a founder's 60-day window lock 0% seller fees until they sell.",
+    "It depends on the sale price and order size, so run your own numbers. The calculator on this page applies each marketplace's published schedule to the same order, rounding competitor fees down in the competitor's favor. For Chase Sets it uses the standard schedule. The Founders offer, a proposed 0% sales fee on listings created in a 60-day window, is a draft under review and is not included.",
   "publicPresence.compare.faq.keepMore.question": "Will I keep more of the sale on Chase Sets than on {competitor}?",
   "publicPresence.compare.faq.title": "Questions sellers ask",
   "publicPresence.compare.honesty.title": "Where {competitor} is ahead today",
@@ -169,7 +169,7 @@ export const publicPresenceEnglishTranslations = {
     "{commissionRate} marketplace commission, capped at {commissionCap} per item, for standard marketplace sellers, per TCGplayer's published fee schedule as of {asOf}.",
   "publicPresence.compare.tcgplayer.title": "Chase Sets vs TCGplayer for selling trading cards",
   "publicPresence.compare.why.body":
-    "The fee lock is a platform primitive: every listing keeps the fee captured when it was created. There is no separate seller payment-processing line, Order Protection is included on every order, and listings created during a founder's 60-day window lock 0% seller fees until they sell.",
+    "The fee lock is a platform primitive: every listing keeps the fee captured when it was created. There is no separate seller payment-processing line, and Order Protection is included on every order.",
   "publicPresence.compare.why.title": "Why sellers join Chase Sets anyway",
   "publicPresence.faq.all": "Read every FAQ",
   "publicPresence.faq.description": "Quick, plain answers about buying, selling, fees, and protection.",
@@ -206,10 +206,10 @@ export const publicPresenceEnglishTranslations = {
   "publicPresence.home.feeCalculator.column.tcgplayer": "TCGplayer",
   "publicPresence.home.feeCalculator.description":
     "Enter a sale price and compare seller fees side by side. Chase Sets numbers load live from the published fee schedule: {rate} per item, never more than {cap} per item.",
-  "publicPresence.home.feeCalculator.founders.action": "See founders terms",
-  "publicPresence.home.feeCalculator.founders.badge": "Founders window",
+  "publicPresence.home.feeCalculator.founders.action": "Read the draft terms",
+  "publicPresence.home.feeCalculator.founders.badge": "Founders offer draft",
   "publicPresence.home.feeCalculator.founders.text":
-    "Founders lock a 0% seller fee on every listing created during their 60-day window. The comparison above uses the standard schedule that applies outside that window.",
+    "The comparison above uses the standard fee schedule. The Founders offer, a proposed 0% sales fee on listings created in a 60-day window, is a draft under review. It isn’t in effect and isn’t included in these numbers.",
   "publicPresence.home.feeCalculator.perCardNote": "{count} cards at {price} each — {total} total.",
   "publicPresence.home.feeCalculator.price.error": "Enter a price from $0.01 to $9,999.99.",
   "publicPresence.home.feeCalculator.price.label": "Sale price per card",
@@ -544,10 +544,10 @@ export const publicPresenceEnglishTranslations = {
     "One signup helps shape the first buyer and seller tools and puts your account in line for a beta invite.",
   "publicPresence.waitlist.submit": "Request early access",
   "publicPresence.waitlist.success.description":
-    "You are on the Chase Sets early access list. We will use your priorities to shape beta invites and founders circle product feedback. Once you have access, your first listing or offer claims your founder number.",
+    "You are on the Chase Sets early access list. Access is by invitation. We’ll use what you told us to plan invitations and decide what to build first.",
   "publicPresence.waitlist.success.title": "You are on the list",
   "publicPresence.welcome.backHome": "Back to Chase Sets",
-  "publicPresence.welcome.eyebrow": "You're in",
+  "publicPresence.welcome.eyebrow": "Request received",
   "publicPresence.welcome.referral.copiedAction": "Copied",
   "publicPresence.welcome.referral.copyAction": "Copy link",
   "publicPresence.welcome.referral.description":
@@ -563,7 +563,7 @@ export const publicPresenceEnglishTranslations = {
   "publicPresence.welcome.referral.progress.value": "{count} of {goal}",
   "publicPresence.welcome.referral.share.discord": "Share on Discord",
   "publicPresence.welcome.referral.share.message":
-    "Chase Sets founders get a 0% sales fee on listings they create in their first 60 days of beta, with no separate seller processing fee. Join me: {link}",
+    "I requested early access to Chase Sets, a marketplace for trading card singles, graded cards and sealed products. Access is by invitation. Join the list: {link}",
   "publicPresence.welcome.referral.share.title": "Share your link",
   "publicPresence.welcome.referral.share.x": "Share on X",
   "publicPresence.welcome.referral.title": "Move up the list",
@@ -573,14 +573,15 @@ export const publicPresenceEnglishTranslations = {
   "publicPresence.welcome.wavePlacement.saved": "Saved",
   "publicPresence.welcome.wavePlacement.saving": "Saving...",
   "publicPresence.welcome.wavePlacement.storeLink.label": "Link your TCGplayer or eBay store",
-  "publicPresence.welcome.wavePlacement.storeLink.why": "Sellers with live inventory get earlier waves.",
+  "publicPresence.welcome.wavePlacement.storeLink.why": "Sellers with a live store are prioritized for earlier waves.",
   "publicPresence.welcome.wavePlacement.title": "Help us place you in the right wave",
   "publicPresence.welcome.whatNext.point.discord":
-    "Join the founders circle on Discord anytime — the private founders-lounge channel unlocks with your Founder role at each admission wave.",
-  "publicPresence.welcome.whatNext.point.email": "Invite and founder-badge emails go to the address you gave us.",
+    "You can join the founders circle on Discord anytime to follow along and share feedback.",
+  "publicPresence.welcome.whatNext.point.email":
+    "If we invite you, the invitation goes to the email address you gave us.",
   "publicPresence.welcome.whatNext.point.founders":
-    "Beta access starts your 60-day 0% window. Your first listing or offer claims your numbered founder badge while numbers remain.",
+    "The Founders offer is a draft under review and isn’t in effect. Joining the list doesn’t come with a discount or a badge. You can read the draft terms below.",
   "publicPresence.welcome.whatNext.point.review":
-    "We review signups by role, interest, and referral activity. This happens as beta invite waves open.",
+    "We review signups by role, interest, and referral activity as invite waves open. There’s no set date, and being on the list doesn’t guarantee an invitation.",
   "publicPresence.welcome.whatNext.title": "What happens next",
 } as const;

@@ -193,7 +193,7 @@ function renderWaitlistNurtureBodyLines(message: TransactionalEmailMessage): rea
   return [
     ...content,
     ...(detailsLink ? ["Open the next step:", detailsLink] : []),
-    ...(foundersTermsLink ? ["Read the founders offer terms:", foundersTermsLink] : []),
+    ...(foundersTermsLink ? ["Read the draft Founders offer terms:", foundersTermsLink] : []),
     ...(discordInviteLink ? ["Open your founders circle Discord invite:", discordInviteLink] : []),
     ...(referralLink ? ["Your referral link:", referralLink] : []),
     "",

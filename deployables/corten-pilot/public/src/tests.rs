@@ -916,7 +916,7 @@ async fn the_welcome_page_says_where_the_signup_stands_and_asks_a_seller_the_wav
     assert!(page.contains(r#"data-scope="ui-copy-button" type="button" class="welcome-page__copy-link" hidden"#), "{page}");
     assert!(page.contains(r#""welcome-referral-link""#), "Copy names the field: {page}");
     assert!(page.contains("ui-copied:"), "the copy is counted: {page}");
-    assert!(page.contains(r#"href="https://twitter.com/intent/tweet?text=Chase%20Sets%20founders"#), "{page}");
+    assert!(page.contains(r#"href="https://twitter.com/intent/tweet?text=I%20requested%20early%20access"#), "{page}");
     // A seller is asked: the signup's games checked (an unknown one left out), Save without a script.
     assert!(page.contains(r#"<input type="checkbox" name="games" value="pokemon" checked>"#), "{page}");
     assert!(page.contains(r#"<input type="checkbox" name="games" value="yu-gi-oh">"#), "{page}");
@@ -944,6 +944,63 @@ async fn the_welcome_page_says_where_the_signup_stands_and_asks_a_seller_the_wav
         let (status, _, _) = site.get(path, None).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
     }
+}
+
+/// The Founders offer is a draft and access is by invitation, so the pages a signup reaches say
+/// that and promise no discount, badge, window or open signup.
+#[tokio::test]
+async fn the_pages_after_signup_call_the_founders_offer_a_draft_and_access_by_invitation() {
+    let site = Site::new(true, "https://chasesets.com").await;
+    let faq = "/help/getting-started/frequently-asked-questions";
+    let promises = [
+        "open signup",
+        "founders window",
+        "founder role",
+        "founder number",
+        "founder-badge",
+        "claims your",
+        "lock 0% seller fees",
+        "0% window",
+        "founders get",
+    ];
+    let mut pages = Vec::new();
+    for path in ["/welcome?signup=wls_01&role=sell", "/compare/tcgplayer", "/compare/ebay", faq, "/sales-fees", "/press"] {
+        let (status, _, page) = site.get(path, None).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {page}");
+        let lower = page.to_lowercase();
+        for promise in promises {
+            assert!(!lower.contains(promise), "{path} still says {promise:?}: {page}");
+        }
+        pages.push(page);
+    }
+    let [welcome, tcgplayer, ebay, faq, fees, press] = pages.try_into().expect("six pages");
+
+    // The welcome page: the request, not an admission; the draft; an invitation only if one is sent.
+    assert!(welcome.contains(">Request received</p>") && welcome.contains("Access is by invitation."), "{welcome}");
+    assert!(welcome.contains("The Founders offer is a draft under review"), "{welcome}");
+    assert!(welcome.contains("If we invite you, the invitation goes to the email address you gave us."), "{welcome}");
+    assert!(welcome.contains("Sellers with a live store are prioritized for earlier waves."), "{welcome}");
+    // The share text says what the sender did and that access is by invitation.
+    assert!(welcome.contains("Access%20is%20by%20invitation.%20Join%20the%20list%3A%20https"), "{welcome}");
+
+    // A compare page: the calculator and the answer use the standard schedule and name the draft apart from it.
+    for page in [&tcgplayer, &ebay] {
+        assert!(page.contains(">Founders offer draft</span>") && page.contains(">Read the draft terms</a>"), "{page}");
+        assert!(page.contains("The comparison above uses the standard fee schedule."), "{page}");
+        assert!(page.contains("For Chase Sets it uses the standard schedule."), "{page}");
+        // The answer is on the page and in its structured data.
+        assert_eq!(page.matches("is a draft under review and is not included.").count(), 2, "{page}");
+        assert!(page.contains("Chase Sets is prelaunch, and access is by invitation."), "{page}");
+        assert!(page.contains("Prelaunch. Access is by invitation, and you can request early access now."), "{page}");
+    }
+
+    // Help: the questions, the fees page and the press sheet.
+    assert!(faq.contains("Trading is by invitation.") && faq.contains(r#"href="/founders""#), "{faq}");
+    assert!(faq.contains("The Founders offer is a draft under review and is not a current discount"), "{faq}");
+    assert!(fees.contains(">Founders offer (draft)</h2>") && fees.contains("It is not in effect"), "{fees}");
+    assert!(fees.contains("joining the waitlist does not guarantee an invitation"), "{fees}");
+    assert!(press.contains(">How access works</h2>") && press.contains(">The Founders offer is a draft</h2>"), "{press}");
+    assert!(press.contains("Please do not describe it as a current discount, badge, or benefit."), "{press}");
 }
 
 #[tokio::test]

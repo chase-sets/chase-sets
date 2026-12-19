@@ -60,7 +60,7 @@ describe("platform email template renderer", () => {
       }),
     );
 
-    expect(welcome.textBody).toContain("Read the founders offer terms:");
+    expect(welcome.textBody).toContain("Read the draft Founders offer terms:");
     expect(welcome.textBody).toContain("Open your founders circle Discord invite:");
     expect(welcome.textBody).toContain("Your referral link:");
     expect(welcome.textBody).toContain("because you joined the Chase Sets waitlist");

@@ -12,8 +12,8 @@ promiseTable:
   - claim: Marketplace checkout is not open during prelaunch.
     issues: ["#4352"]
     tests: ["bounded-contexts/auth/support/api-support/register-routes.test.ts", "scripts/digitalocean-platform-config.test.mjs"]
-  - claim: Access follows the waitlist, numbered beta invite waves, then open signup, with no promised dates.
-    issues: ["#8371"]
+  - claim: "Access is by invitation: the waitlist feeds numbered beta invite waves, with no promised dates and no guaranteed invitation."
+    issues: ["#8371", "#12783"]
     tests: ["bounded-contexts/public-presence/features/waitlist/domain/wave-policy.test.ts", "bounded-contexts/auth/support/api-support/register-routes.test.ts"]
   - claim: Published fees, checkout, and shipping promises reflect tested marketplace behavior.
     issues: ["#4352"]
@@ -24,11 +24,11 @@ promiseTable:
 ---
 ## Is Chase Sets live yet?
 
-Not yet. Join the waitlist first. Numbered beta invite waves come next, followed by open signup for everyone. Joining the waitlist gives you a chance at an invite before launch and founders offer eligibility. No launch or wave dates are promised.
+Not yet. Trading is by invitation. You can join the waitlist to request early access, and invitations go out in numbered beta waves. Joining the waitlist does not guarantee an invitation, and no launch or wave dates are promised.
 
 ## Where can sellers review fees?
 
-The current [marketplace sales fee schedule](/sales-fees) explains the standard seller fee, per-item cap, listing-time fee locks, and the founders window. Buyers pay only payment processing at cost, shown before payment: {{policy:checkout-processing-fee.card.bps}} plus {{policy:checkout-processing-fee.card.fixed}} by card, {{policy:checkout-processing-fee.bank-account.bps}} plus {{policy:checkout-processing-fee.bank-account.fixed}} by bank account, and {{policy:checkout-processing-fee.platform-credit.bps}} plus {{policy:checkout-processing-fee.platform-credit.fixed}} with Chase Sets credit.
+The current [marketplace sales fee schedule](/sales-fees) explains the standard seller fee, per-item cap, and listing-time fee locks. The Founders offer is a draft under review and is not a current discount; the [draft terms](/founders) describe what is proposed. Buyers pay only payment processing at cost, shown before payment: {{policy:checkout-processing-fee.card.bps}} plus {{policy:checkout-processing-fee.card.fixed}} by card, {{policy:checkout-processing-fee.bank-account.bps}} plus {{policy:checkout-processing-fee.bank-account.fixed}} by bank account, and {{policy:checkout-processing-fee.platform-credit.bps}} plus {{policy:checkout-processing-fee.platform-credit.fixed}} with Chase Sets credit.
 
 ## How does shipping work?
 
