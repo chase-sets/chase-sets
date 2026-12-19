@@ -337,7 +337,8 @@ export const privacyPilotEvidencedFacts: readonly PrivacyPilotEvidencedFact[] = 
   },
   {
     factId: "web-storage-shipment-recovery",
-    reason: "The Corten marketplace's packing form remembers a shipment change's attempt in sessionStorage before it is sent.",
+    reason:
+      "The Corten marketplace's packing form remembers a shipment change's attempt in sessionStorage before it is sent.",
     evidence: [
       {
         ref: `${pilotMarketplace}/views/packing.js#shipment-key`,
@@ -359,8 +360,14 @@ export const privacyPilotEvidencedFacts: readonly PrivacyPilotEvidencedFact[] = 
         ref: `${pilotMarketplace}/views/register_analytics.js#chosen-key`,
         token: 'const CHOSEN = "chase-sets:registration-chosen";',
       },
-      { ref: `${pilotMarketplace}/views/register_analytics.js#chosen-write`, token: "sessionStorage.setItem(CHOSEN, method)" },
-      { ref: `${pilotMarketplace}/views/register_analytics.js#chosen-read`, token: "sessionStorage.removeItem(CHOSEN)" },
+      {
+        ref: `${pilotMarketplace}/views/register_analytics.js#chosen-write`,
+        token: "sessionStorage.setItem(CHOSEN, method)",
+      },
+      {
+        ref: `${pilotMarketplace}/views/register_analytics.js#chosen-read`,
+        token: "sessionStorage.removeItem(CHOSEN)",
+      },
     ],
   },
   {
@@ -389,7 +396,9 @@ export const privacyPilotEvidencedFacts: readonly PrivacyPilotEvidencedFact[] = 
   {
     factId: "cookie-corten-zone",
     reason: "The Corten marketplace asks Corten for the visitor's time zone, which Corten's script keeps in a cookie.",
-    evidence: [{ ref: `${pilotMarketplace}/app.rs#client-zone`, token: "time zone in the corten-zone cookie", after: 1 }],
+    evidence: [
+      { ref: `${pilotMarketplace}/app.rs#client-zone`, token: "time zone in the corten-zone cookie", after: 1 },
+    ],
   },
 ];
 
