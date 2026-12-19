@@ -12,6 +12,7 @@ import { buildCatalogMergeCandidatesFromObservations } from "./promotion/catalog
 import { catalogMergeCandidateStreamId, sourceObservationStreamId } from "./source-observation-stream-identity";
 import { SOURCE_OBSERVATION_INLINE_EVENT_TARGET_BYTES } from "../domain/source-observation-payload-chunks";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
+import { CatalogDomainError } from "../../../support/runtime-support/common";
 import type { CatalogItemServices } from "../../catalog-items/api/runtime";
 import type { ReferenceDataServices } from "../../reference-data/api/runtime";
 import { reconcileProductionCatalogCompletion } from "../../completion-report/domain/reconcile";
@@ -28,9 +29,13 @@ import {
 import { YGOJSON_YUGIOH_SET_REFERENCE_DATA_UNIT_KEY } from "./provider-adapters/ygojson";
 import { evolveSourceObservation, initialSourceObservationState, type SourceObservationEvent } from "../domain/domain";
 import { createSourceObservationRuntime } from "./runtime";
-import { createSourceObservationProviderImportRuntime } from "./source-observation-provider-import-runtime";
+import {
+  createSourceObservationProviderImportRuntime,
+  linkReviewedCatalogItemReferences,
+} from "./source-observation-provider-import-runtime";
 import { sourceObservationImportFailureDiagnostic } from "./source-observation-import-failure-diagnostic";
 import { createSourceObservationMergeCandidateRuntime } from "./source-observation-merge-candidate-runtime";
+
 import { listCatalogProviderIntegrationOptionsFromProfiles } from "./providers/provider-option-query-resolver";
 import * as providerOptionQueries from "./providers/provider-option-queries";
 import {
@@ -47,6 +52,39 @@ import {
 } from "./seeding/runtime-test-harness";
 
 const BASE_SET_SCOPE_RECORD_ID = "scope_pokemon_base_set";
+
+describe("applied merge-candidate reference refresh", () => {
+  it("continues when one Catalog Item refuses a reference link", async () => {
+    const calls: string[] = [];
+    let refusals = 0;
+    const items = {
+      commandHandler: async (input: Parameters<CatalogItemServices["commandHandler"]>[0]) => {
+        calls.push(input.command.type);
+        if (calls.length === 1) throw new CatalogDomainError("Archived items cannot be modified.");
+        return undefined as never;
+      },
+    } as unknown as CatalogItemServices;
+
+    await linkReviewedCatalogItemReferences({
+      items,
+      refresh: {
+        candidateId: "cand_refresh",
+        catalogItemId: "cat_refresh",
+        references: [
+          { providerKey: "tcgplayer", externalKey: "product:1" },
+          { providerKey: "cardmarket", externalKey: "product:2" },
+        ],
+      },
+      context,
+      onDomainRefusal: () => {
+        refusals += 1;
+      },
+    });
+
+    expect(calls).toEqual(["LinkExternalCatalogItemReference", "LinkExternalCatalogItemReference"]);
+    expect(refusals).toBe(1);
+  });
+});
 
 function acceptedScopeMappingRow(
   overrides: Readonly<{

@@ -307,7 +307,11 @@ export function createSourceObservationMergeCandidateRuntime({
           if (replay === "changed-evidence") {
             reviewedEvidenceChangedCandidateIds.push(candidate.candidateId);
             const catalogItemId = state.promotionApplication?.catalogItemId ?? null;
-            const references = additiveExternalCatalogItemReferences(state.snapshot, candidate.snapshot);
+            const references = await additiveExternalCatalogItemReferences(
+              deps.eventStore,
+              state.snapshot,
+              candidate.snapshot,
+            );
             if (catalogItemId && references.length > 0) {
               reviewedCatalogItemReferenceRefreshes.push({
                 candidateId: candidate.candidateId,
@@ -1387,13 +1391,30 @@ async function terminalProviderReplay(
   return changed ? "changed-evidence" : "unchanged";
 }
 
-function additiveExternalCatalogItemReferences(
+async function additiveExternalCatalogItemReferences(
+  eventStore: CompleteStreamReader,
   reviewed: CatalogMergeCandidateReviewSnapshot,
   incoming: CatalogMergeCandidateReviewSnapshot,
-): readonly Readonly<{ providerKey: string; externalKey: string }>[] {
+): Promise<readonly Readonly<{ providerKey: string; externalKey: string }>[]> {
   const key = (reference: Readonly<{ providerKey: string; externalKey: string }>) =>
     `${reference.providerKey.trim().toLowerCase()}:${reference.externalKey.trim().toLowerCase()}`;
-  const reviewedKeys = new Set(reviewed.proposedExternalCatalogItemReferences.map(key));
+  const reviewedEvidenceKeys = new Set(
+    (await Promise.all(reviewed.membership.map(async (member) => reviewedNormalizedEvidence(eventStore, member))))
+      .flatMap((evidence) => evidence ?? [])
+      .flatMap((normalized) => {
+        if (!normalized || typeof normalized !== "object" || Array.isArray(normalized)) return [];
+        const references = (normalized as { externalCatalogItemReferences?: unknown }).externalCatalogItemReferences;
+        return Array.isArray(references) ? references : [];
+      })
+      .flatMap((reference) => {
+        if (!reference || typeof reference !== "object" || Array.isArray(reference)) return [];
+        const providerKey = (reference as { providerKey?: unknown }).providerKey;
+        const externalKey = (reference as { externalKey?: unknown }).externalKey;
+        return typeof providerKey === "string" && typeof externalKey === "string" ? [{ providerKey, externalKey }] : [];
+      })
+      .map(key),
+  );
+  const reviewedKeys = new Set([...reviewed.proposedExternalCatalogItemReferences.map(key), ...reviewedEvidenceKeys]);
   const incomingKeys = new Set(incoming.proposedExternalCatalogItemReferences.map(key));
   if ([...reviewedKeys].some((referenceKey) => !incomingKeys.has(referenceKey))) {
     return [];

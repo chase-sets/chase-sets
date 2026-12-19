@@ -2010,6 +2010,14 @@ describe("YGOPRODeck per-print re-key against reviewed whole-set candidates (#12
     await recordSourceObservation(harness, old);
     const created = await runtime.persistCatalogMergeCandidatesFromObservations([old], context);
     const candidateId = created.candidates[0]!.candidateId;
+    const reviewedSnapshot = harness.states().find((state) => state.id === candidateId)!.snapshot!;
+    await appendCandidateDecision(harness, catalogMergeCandidateStreamId(candidateId), {
+      type: "UpdateCatalogMergeCandidate",
+      snapshot: { ...reviewedSnapshot, proposedExternalCatalogItemReferences: [] },
+      reason: "Reviewer intentionally dropped the provider reference.",
+      actor: { userId: "usr_reviewer", accountId: "acc_catalog" },
+      updatedAt: "2026-12-16T00:00:00.000Z",
+    });
     await appendCandidateDecision(harness, catalogMergeCandidateStreamId(candidateId), {
       type: "PromoteCatalogMergeCandidate",
       reason: "Reviewed card, awaiting application.",

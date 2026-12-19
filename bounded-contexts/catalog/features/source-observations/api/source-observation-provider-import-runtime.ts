@@ -4,6 +4,7 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { isDurableJobHandoffError } from "@chase-sets/platform-runtime/durable-job-store";
 import { toJsonValue, type JsonValue } from "@chase-sets/primitives/json";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
+import { CatalogDomainError } from "../../../support/runtime-support/common";
 import type { CatalogItemServices } from "../../catalog-items/api/runtime";
 import type { ReferenceDataServices } from "../../reference-data/api/runtime";
 import { isPokemonCardSourceObservationNormalized } from "../domain/domain";
@@ -54,7 +55,10 @@ import {
 } from "./source-observation-promotion-execution";
 import { ensurePokemonReferenceHierarchy } from "./source-observation-promotion-reference-hierarchy";
 import { sourceObservationStreamId } from "./source-observation-stream-identity";
-import type { SourceObservationMergeCandidateRuntime } from "./source-observation-merge-candidate-runtime";
+import type {
+  ReviewedCatalogItemReferenceRefresh,
+  SourceObservationMergeCandidateRuntime,
+} from "./source-observation-merge-candidate-runtime";
 
 export type SourceObservationProviderImportRuntimeDeps = Readonly<{
   deps: CatalogRuntimeDeps;
@@ -68,6 +72,30 @@ export type SourceObservationProviderImportRuntimeDeps = Readonly<{
     "persistCatalogMergeCandidatesFromObservations" | "sourceObservationRecordToCandidateRow"
   >;
 }>;
+
+export async function linkReviewedCatalogItemReferences(input: {
+  items: CatalogItemServices;
+  refresh: ReviewedCatalogItemReferenceRefresh;
+  context: EventStoreContext;
+  onDomainRefusal: () => void;
+}): Promise<void> {
+  for (const reference of input.refresh.references) {
+    try {
+      await input.items.commandHandler({
+        streamId: `catalog.item-${input.refresh.catalogItemId}`,
+        command: {
+          type: "LinkExternalCatalogItemReference",
+          providerKey: reference.providerKey,
+          externalKey: reference.externalKey,
+        },
+        context: input.context,
+      });
+    } catch (error) {
+      if (!(error instanceof CatalogDomainError)) throw error;
+      input.onDomainRefusal();
+    }
+  }
+}
 
 /**
  * Provider-adapter import: resolve the import targets a profile version covers,
@@ -455,6 +483,7 @@ export function createSourceObservationProviderImportRuntime({
       let reviewedEvidenceChanged = 0;
       let reviewedCatalogItemReferencesRefreshed = 0;
       let reviewedCatalogItemReferencesPendingApplication = 0;
+      let reviewedCatalogItemReferencesRefused = 0;
       if (input.syncRunId && recordedObservations.length > 0) {
         const reconcile = (signal?: AbortSignal) =>
           persistCatalogMergeCandidatesFromObservations(
@@ -463,18 +492,15 @@ export function createSourceObservationProviderImportRuntime({
             {
               preserveTerminalProviderReplays: true,
               signal,
-              onReviewedCatalogItemReferenceRefresh: async ({ catalogItemId, references }) => {
-                for (const reference of references) {
-                  await items.commandHandler({
-                    streamId: `catalog.item-${catalogItemId}`,
-                    command: {
-                      type: "LinkExternalCatalogItemReference",
-                      providerKey: reference.providerKey,
-                      externalKey: reference.externalKey,
-                    },
-                    context: input.context,
-                  });
-                }
+              onReviewedCatalogItemReferenceRefresh: async (refresh) => {
+                await linkReviewedCatalogItemReferences({
+                  items,
+                  refresh,
+                  context: input.context,
+                  onDomainRefusal: () => {
+                    reviewedCatalogItemReferencesRefused += 1;
+                  },
+                });
               },
             },
           );
@@ -503,6 +529,7 @@ export function createSourceObservationProviderImportRuntime({
                   reviewedEvidenceChanged,
                   reviewedCatalogItemReferencesRefreshed,
                   reviewedCatalogItemReferencesPendingApplication,
+                  reviewedCatalogItemReferencesRefused,
                 )
               : `No provider payloads found for ${input.target.name}.`,
         providerUsageEvidence: providerUsageEvidenceFromImportPlan(plan, providerUsageRequestKeys),
@@ -559,13 +586,14 @@ export function createSourceObservationProviderImportRuntime({
     count: number,
     referencesRefreshed: number,
     referencesPendingApplication: number,
+    referencesRefused: number,
   ): string | null {
     if (count === 0) return null;
     const candidateText =
       count === 1
         ? "1 reviewed Catalog Merge Candidate kept its decision"
         : `${count} reviewed Catalog Merge Candidates kept their decisions`;
-    if (referencesRefreshed > 0 || referencesPendingApplication > 0) {
+    if (referencesRefreshed > 0 || referencesPendingApplication > 0 || referencesRefused > 0) {
       const details: string[] = [];
       if (referencesRefreshed > 0) {
         details.push(
@@ -577,8 +605,15 @@ export function createSourceObservationProviderImportRuntime({
       if (referencesPendingApplication > 0) {
         details.push(
           referencesPendingApplication === 1
-            ? "1 additive external Catalog Item reference will be linked when its candidate promotion is applied"
-            : `${referencesPendingApplication} additive external Catalog Item references will be linked when their candidate promotions are applied`,
+            ? "1 new external Catalog Item reference will be linked on the next import after its candidate promotion is applied"
+            : `${referencesPendingApplication} new external Catalog Item references will be linked on the next import after their candidate promotions are applied`,
+        );
+      }
+      if (referencesRefused > 0) {
+        details.push(
+          referencesRefused === 1
+            ? "1 external Catalog Item reference could not be linked because its Catalog Item cannot be modified"
+            : `${referencesRefused} external Catalog Item references could not be linked because their Catalog Items cannot be modified`,
         );
       }
       return `${candidateText} although provider evidence changed. ${details.join("; ")}; reviewed Catalog Item facts and identity were not rewritten.`;
