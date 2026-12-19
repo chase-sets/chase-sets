@@ -187,12 +187,12 @@ export function createGroupProjectionDispatch(
     }
     async function read(adopt = false) {
       check();
-      const statuses = [];
+      const statuses: Awaited<ReturnType<(typeof subscriptions)[number]["refreshStatus"]>>[] = [];
       for (const subscription of subscriptions) {
         statuses.push(await bounded(subscription.refreshStatus(), signal));
         check();
       }
-      const writers = [];
+      const writers: Awaited<ReturnType<typeof loadSubscriptionWriterReceipt>>[] = [];
       for (const member of members) {
         writers.push(await bounded(loadSubscriptionWriterReceipt(pool, member.checkpointKey), signal));
         check();
@@ -276,7 +276,7 @@ export function createGroupProjectionDispatch(
     if (reply.kind === "failed") refuse();
     const after = await read();
     check();
-    if (reply.kind === "contended") return { kind: "contended" as const, before, after, processed: 0 };
+    if (reply.kind !== "applied") return { kind: "contended" as const, before, after, processed: 0 };
     // The fence outranks every member's durable writer fence. Each member that
     // ran reports its checkpoint and applied at most its new positions; one that
     // did not run has not moved.
