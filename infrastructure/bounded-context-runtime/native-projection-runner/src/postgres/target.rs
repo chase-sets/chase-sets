@@ -236,28 +236,44 @@ impl<'a, P: Projection> Target<'a, P> {
         }
     }
     /// Completes the rebuild this target is fenced on, in one transaction that
-    /// first rechecks the generation and recovery marker: refused while a stream
-    /// is blocked, as the incumbent's rebuild is.
-    pub(super) async fn settle_rebuild(&mut self) -> Result<(), Error> {
+    /// first rechecks the generation and the recovery marker of each of the
+    /// group's subscriptions (`checkpoints`, this target's among them): refused
+    /// while any of their streams is blocked, as the incumbent's rebuild is.
+    pub(super) async fn settle_rebuild(&mut self, checkpoints: &[&str]) -> Result<(), Error> {
         let config = P::REPLAY;
         let revision = i32::try_from(config.revision).map_err(|_| Error::Identity)?;
         let started_at = self.started_at.clone().ok_or(Error::State)?;
         let complete = P::RESET.ok_or(Error::Identity)?.complete_sql();
+        if !checkpoints.contains(&config.checkpoint) {
+            return Err(Error::Identity);
+        }
         let r = async {
             self.start().await?;
-            self.guard()?;
-            let blocked: i64 = self
-                .session
-                .db
-                .client()
-                .query_one(recovery::BLOCKED, &[&config.checkpoint])
-                .await
-                .map_err(|_| Error::Database)?
-                .try_get(0)
-                .map_err(|_| Error::Database)?;
-            if blocked != 0 {
-                return Err(Error::State);
+            for key in checkpoints {
+                self.guard()?;
+                // `start` rechecked this target's own marker.
+                if *key != config.checkpoint
+                    && load_checkpoint_recovery_state(key, async |s, k| self.recovery(s, k).await)
+                        .await
+                        .map_err(|_| Error::Recovery)?
+                        .recovery_required
+                {
+                    return Err(Error::Recovery);
+                }
+                let blocked: i64 = self
+                    .session
+                    .db
+                    .client()
+                    .query_one(recovery::BLOCKED, &[key])
+                    .await
+                    .map_err(|_| Error::Database)?
+                    .try_get(0)
+                    .map_err(|_| Error::Database)?;
+                if blocked != 0 {
+                    return Err(Error::State);
+                }
             }
+            self.guard()?;
             let settled = self
                 .exec(
                     complete,
