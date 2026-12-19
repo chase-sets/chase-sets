@@ -169,6 +169,8 @@ export type ScopeCoverageState = (typeof scopeCoverageStates)[number];
 
 export type ScopeCoverageProviderRow = Readonly<{
   providerKey: string;
+  /** The provider unit selected by the planner for this scope, when known. */
+  unitKey: string | null;
   state: ScopeCoverageState;
   /** The mapping this row's state was computed from (latest, any status). */
   mapping: ProviderScopeMappingCandidateSummary | null;
@@ -248,6 +250,7 @@ export async function buildScopeCoverageMatrix(input: {
 
         return {
           providerKey,
+          unitKey: mapping?.unitKey ?? null,
           state: computeScopeCoverageState({
             mapping,
             syncedObservations: syncStatus.totalObservations,

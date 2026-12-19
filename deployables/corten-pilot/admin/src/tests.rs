@@ -2530,7 +2530,7 @@ fn scope_api(method: &Method, path: &str, query: &str, body: &str) -> Option<Res
             "scopeName": "Paldean Fates",
             "lifecycleStatus": "draft",
             "providers": [
-                { "providerKey": "tcgplayer", "state": "available", "mapping": { "mappingId": "map_1", "confidence": "high" } },
+                { "providerKey": "tcgplayer", "unitKey": "tcgplayer:pokemon:single-card:source-observation-import", "state": "available", "mapping": { "mappingId": "map_1", "confidence": "high", "unitKey": "tcgplayer:pokemon:single-card:source-observation-import" } },
                 { "providerKey": "pokemontcgio", "state": "mapped", "mapping": { "mappingId": "map_2", "confidence": "exact" },
                   "syncedObservations": 12, "promotedObservations": 3 },
                 { "providerKey": "cardmarket", "state": "not-offered" },
@@ -5690,6 +5690,25 @@ async fn a_scope_can_propose_and_accept_a_no_equivalent_mapping_without_set_coor
             "dispositionReason": "OCG-only set",
         })
     );
+}
+
+#[tokio::test]
+async fn a_coverage_row_offers_no_equivalent_without_typed_provider_values_or_without_manage() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get("/catalog/scopes/scp_paf", Some("staff"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(
+        html.contains(r#"action="/catalog/scopes/scp_paf/coverage/propose""#)
+            && html.contains(r#"name="provider_key" value="tcgplayer""#)
+            && html.contains(r#"name="unit_key" value="tcgplayer:pokemon:single-card:source-observation-import""#)
+            && html.contains(r#"name="disposition" value="no-equivalent""#)
+            && html.contains(r#"name="accept" value="1""#)
+            && html.contains(r#"name="disposition_reason" required"#),
+        "the coverage row supplies the provider and unit and asks only for the reason: {html}"
+    );
+    let (status, _, html) = pilot.send(get("/catalog/scopes/scp_paf", Some("catalog-viewer"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(!html.contains(r#"name="disposition" value="no-equivalent""#), "a viewer cannot propose it: {html}");
 }
 
 #[tokio::test]

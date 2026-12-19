@@ -504,6 +504,7 @@ pub fn CoveragePart<'a>(
         rows.iter().filter(|r| r.state == "available").filter_map(|r| Some(r.mapping.as_ref()?.mapping_id.as_str())).collect();
     let draft = coverage.is_some_and(|c| c.lifecycle_status == "draft");
     let action = url::ScopeCoverage { id, via }.href();
+    let propose_action = url::ScopePropose { id, via }.href();
     let f = MappingInput::FIELDS;
     let mapped_text = t.scope_detail_coverage_summary_mapped(mapped).to_string();
     let synced_text = t.scope_detail_coverage_summary_synced(synced).to_string();
@@ -564,7 +565,13 @@ pub fn CoveragePart<'a>(
                     } else {
                         <Rows label={t.coverage_coverage_matrix()} head={&head}>
                             for row in rows {
-                                <CoverageRowView t={t} row={row} action={&action} manage={manage} />
+                                <CoverageRowView
+                                    t={t}
+                                    row={row}
+                                    action={&action}
+                                    propose_action={&propose_action}
+                                    manage={manage}
+                                />
                             }
                         </Rows>
                     }
@@ -579,11 +586,12 @@ pub fn CoveragePart<'a>(
 
 /// A provider's row: its state, confidence and counts, and what can be done with its mapping.
 #[component(css = ScopePage)]
-fn CoverageRowView<'a>(t: Cat, row: &'a CoverageRow, action: &'a str, manage: bool) -> impl Render {
+fn CoverageRowView<'a>(t: Cat, row: &'a CoverageRow, action: &'a str, propose_action: &'a str, manage: bool) -> impl Render {
     let f = MappingInput::FIELDS;
     let mapping = row.mapping.as_ref();
     let reviewable = matches!(row.state.as_str(), "mapped" | "synced" | "settled");
     let commands = mapping.filter(|_| manage).is_some() && (row.state == "available" || reviewable);
+    let no_equivalent = manage && row.unit_key.is_some() && !reviewable;
     html! {
         <tr>
             <td data-label={t.coverage_provider()}>{&row.provider_key}</td>
@@ -597,7 +605,7 @@ fn CoverageRowView<'a>(t: Cat, row: &'a CoverageRow, action: &'a str, manage: bo
             </td>
             <td data-label={t.coverage_synced_observations()}>{row.synced_observations.to_string()}</td>
             <td data-label={t.coverage_settled_observations()}>{row.promoted_observations.to_string()}</td>
-            <td class={(!commands).then_some(Blank)}>
+            <td class={(!commands && !no_equivalent).then_some(Blank)}>
                 if let Some(m) = mapping.filter(|_| manage) {
                     <div class={RowActions}>
                         if row.state == "available" {
@@ -626,8 +634,40 @@ fn CoverageRowView<'a>(t: Cat, row: &'a CoverageRow, action: &'a str, manage: bo
                         }
                     </div>
                 }
+                if no_equivalent {
+                    <NoEquivalentForm
+                        t={t}
+                        action={propose_action}
+                        provider={&row.provider_key}
+                        unit={row.unit_key.as_deref().unwrap_or_default()}
+                    />
+                }
             </td>
         </tr>
+    }
+}
+
+/// A no-equivalent proposal for a provider row whose planner unit is known. The provider and unit
+/// are supplied by the API so this one-submit form needs no operator-entered identifiers.
+#[component(css = ScopePage)]
+fn NoEquivalentForm<'a>(t: Cat, action: &'a str, provider: &'a str, unit: &'a str) -> impl Render {
+    let f = ProposeInput::FIELDS;
+    html! {
+        <details class={Fold}>
+            <summary class={Small}>{t.coverage_disposition_no_equivalent()}</summary>
+            <form method="post" action={action} class={ReasonForm} aria-label={t.coverage_disposition_no_equivalent()}>
+                <input type="hidden" name={f.provider_key} value={provider}>
+                <input type="hidden" name={f.unit_key} value={unit}>
+                <input type="hidden" name={f.disposition} value="no-equivalent">
+                <input type="hidden" name={f.accept} value="1">
+                <label class={Field}>
+                    <span class={Label}>{t.coverage_disposition_reason()}</span>
+                    <input type="text" name={f.disposition_reason} required>
+                </label>
+                <p class={Hint}>{t.coverage_reason_required()}</p>
+                <button type="submit" class={Small}>{t.coverage_confirm()}</button>
+            </form>
+        </details>
     }
 }
 
@@ -688,21 +728,6 @@ fn ProposeDialog<'a>(t: Cat, p: Pilot, action: &'a str, back: Option<&'a (Propos
             <form method="post" action={action} class={Propose}>
                 if let Some(message) = message.filter(|m| !m.is_empty()) {
                     <p class={FormError} role="alert">{message}</p>
-                }
-                <label class={Field}>
-                    <span class={Label}>{t.coverage_disposition()}</span>
-                    <select name={f.disposition}>
-                        <option value="" selected={input.disposition.is_empty()}>{t.coverage_disposition_mapping()}</option>
-                        <option value="no-equivalent" selected={input.disposition == "no-equivalent"}>
-                            {t.coverage_disposition_no_equivalent()}
-                        </option>
-                    </select>
-                </label>
-                if input.disposition == "no-equivalent" {
-                    <label class={Field}>
-                        <span class={Label}>{t.coverage_disposition_reason()}</span>
-                        <input type="text" name={f.disposition_reason} value={&input.disposition_reason} required>
-                    </label>
                 }
                 <label class={Field}>
                     <span class={Label}>{t.coverage_provider_key()}</span>

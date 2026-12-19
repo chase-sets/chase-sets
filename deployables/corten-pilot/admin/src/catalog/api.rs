@@ -219,6 +219,8 @@ pub struct Coverage {
 #[serde(rename_all = "camelCase")]
 pub struct CoverageRow {
     pub provider_key: String,
+    #[serde(default)]
+    pub unit_key: Option<String>,
     pub state: String,
     #[serde(default)]
     pub mapping: Option<CoverageMapping>,
