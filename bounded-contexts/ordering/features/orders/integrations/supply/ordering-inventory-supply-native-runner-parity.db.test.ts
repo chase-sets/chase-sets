@@ -409,7 +409,9 @@ it.skipIf(!config)(
         [inc, otherControl],
         [native, control],
       ] as const)
-        await leased(c, "ordering-inventory-supply-setup", (ctx) => rebuildProjectionGroup(incumbent(db, source).group, ctx));
+        await leased(c, "ordering-inventory-supply-setup", (ctx) =>
+          rebuildProjectionGroup(incumbent(db, source).group, ctx),
+        );
       async function parity() {
         expect(await rows(native)).toEqual(await rows(inc));
         expect(await ledger(native)).toEqual(await ledger(inc));
@@ -575,7 +577,31 @@ it.skipIf(!config)(
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each receipt is checkpoint and processed count.
-expect(receipts).toEqual([]);
+      expect(receipts).toEqual([
+        "empty=applied 0 0",
+        // The type filter passes over one fact.
+        "a=applied 23 22",
+        "b-incumbent=1",
+        "b-native=applied 25 1",
+        "f-steps=reset,completed",
+        "f-incumbent=completed",
+        'f-generation={"state":"active","rebuilding":false,"projection_revision":2}',
+        "f-current=current",
+        "f-after=applied 25 0",
+        "g-steps=reset,completed",
+        "g-after=applied 25 0",
+        // Five rejections, the adjustment q1 defers, the facts before q3's and
+        // q5's rejections and itm_a's adjustment.
+        "d=applied 34 9",
+        'd-blocked=[["inventory.hold-q4",0],["inventory.hold-q5",0],["inventory.item-q1",1],["inventory.item-q2",0],["inventory.item-q3",0]]',
+        "d-retry=still blocked",
+        "d-retry-none=already resolved",
+        "d-retry-incumbent=still-blocked",
+        // Replay stops at the first blocked stream on each side.
+        "e-steps=reset,recovery stalled",
+        "e-incumbent=Projection group 'ordering.ordering-inventory-supply-input-projection' cannot complete rebuild with blocked streams.",
+        'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":2}',
+      ]);
     } finally {
       await closeMultiContextTestPools(pools);
     }

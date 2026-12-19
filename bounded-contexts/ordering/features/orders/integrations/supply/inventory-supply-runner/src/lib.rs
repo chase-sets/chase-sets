@@ -304,10 +304,9 @@ pub fn plan(row: &Fact) -> Result<Option<Plan>, Stop> {
                 },
             ])
         }
-        HOLD_CONVERTED | HOLD_EXTENDED => one(
-            HOLD_TOUCHED_SQL,
-            vec![member("holdId")?, recorded, version],
-        ),
+        HOLD_CONVERTED | HOLD_EXTENDED => {
+            one(HOLD_TOUCHED_SQL, vec![member("holdId")?, recorded, version])
+        }
         HOLD_RELEASED => terminal("released", "releasedAt")?,
         _ => terminal("expired", "expiredAt")?,
     }))

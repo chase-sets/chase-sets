@@ -115,7 +115,10 @@ fn the_context_declares_the_subscription_reset_and_tables() {
         .collect();
     assert_eq!(subscriptions.len(), 1);
     assert_eq!(subscriptions[0]["sourceContextName"], json!(REPLAY.source));
-    assert_eq!(subscriptions[0]["subscriptionVersion"], json!(REPLAY.version));
+    assert_eq!(
+        subscriptions[0]["subscriptionVersion"],
+        json!(REPLAY.version)
+    );
     assert_eq!(subscriptions[0]["eventTypes"], json!(EVENT_TYPES));
     assert_eq!(
         subscriptions[0]["projectionHandlerSetNames"],
@@ -140,7 +143,10 @@ fn the_handlers_are_the_incumbent_text() {
     let start = file
         .find("async function markOrderingInventoryHoldTerminal")
         .unwrap();
-    assert_eq!(&file[start..], format!(r##"async function markOrderingInventoryHoldTerminal(
+    assert_eq!(
+        &file[start..],
+        format!(
+            r##"async function markOrderingInventoryHoldTerminal(
   db: PgQueryable,
   params: Readonly<{{
     holdId: string;
@@ -264,7 +270,9 @@ export function buildOrderingInventorySupplyProjectionHandlers(db: PgQueryable):
     }},
   }});
 }}
-"##));
+"##
+        )
+    );
 }
 
 #[test]
@@ -288,7 +296,10 @@ fn an_item_is_created_adjusted_and_advanced() {
         )
     );
     assert_eq!(
-        planned(ITEM_ADJUSTED, json!({ "itemId": "itm_1", "quantityDelta": -2 })),
+        planned(
+            ITEM_ADJUSTED,
+            json!({ "itemId": "itm_1", "quantityDelta": -2 })
+        ),
         one(ITEM_ADJUSTED_SQL, vec![s("itm_1"), s("-2"), s(AT), s("4")])
     );
     let advance = one(ADVANCE_SQL, vec![s("itm_1"), s("4")]);
@@ -404,7 +415,11 @@ fn members_bind_as_node_postgres_sends_them() {
     // An array or object member stalls rather than bind a different text.
     for (kind, data, key) in [
         (ITEM_CREATED, json!({ "productId": ["p"] }), "productId"),
-        (ITEM_ADJUSTED, json!({ "quantityDelta": { "n": 1 } }), "quantityDelta"),
+        (
+            ITEM_ADJUSTED,
+            json!({ "quantityDelta": { "n": 1 } }),
+            "quantityDelta",
+        ),
         (HOLD_PLACED, json!({ "holdId": [] }), "holdId"),
         (HOLD_RELEASED, json!({ "releasedAt": {} }), "releasedAt"),
         (
