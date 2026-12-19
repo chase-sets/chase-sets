@@ -1,0 +1,2451 @@
+{
+  "initial": {
+    "period": null,
+    "resetsAt": null,
+    "allowance": null,
+    "remaining": null,
+    "consumed": null,
+    "overage": 0,
+    "checkedAt": null,
+    "failedAt": null
+  },
+  "closedNull": {
+    "open": false,
+    "balance": null,
+    "fingerprint": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b"
+  },
+  "cases": [
+    {
+      "name": "failure only",
+      "steps": [
+        {
+          "observation": {
+            "attemptState": "unavailable",
+            "remainingCredits": null,
+            "totalCredits": null,
+            "observedAt": null
+          },
+          "attemptedAt": "2026-12-15T12:00:01.000Z"
+        }
+      ],
+      "authority": {
+        "period": null,
+        "resetsAt": null,
+        "allowance": null,
+        "remaining": null,
+        "consumed": null,
+        "overage": 0,
+        "checkedAt": null,
+        "failedAt": "2026-12-15T12:00:01.000Z"
+      },
+      "view": {
+        "open": false,
+        "balance": null,
+        "fingerprint": "954c1f6ed6e051755d07181ab5be51a3c78b76ecec73e6747880119a31c76712"
+      }
+    },
+    {
+      "name": "not configured",
+      "steps": [
+        {
+          "observation": {
+            "attemptState": "not-configured",
+            "remainingCredits": 5,
+            "totalCredits": 10,
+            "observedAt": "2026-12-15T12:00:01.000Z"
+          },
+          "attemptedAt": "2026-12-15T12:00:01.000Z"
+        }
+      ],
+      "authority": {
+        "period": null,
+        "resetsAt": null,
+        "allowance": null,
+        "remaining": null,
+        "consumed": null,
+        "overage": 0,
+        "checkedAt": null,
+        "failedAt": "2026-12-15T12:00:01.000Z"
+      },
+      "view": {
+        "open": false,
+        "balance": null,
+        "fingerprint": "954c1f6ed6e051755d07181ab5be51a3c78b76ecec73e6747880119a31c76712"
+      }
+    },
+    {
+      "name": "order free",
+      "steps": [
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 123,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:01.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:01.000Z"
+        },
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 0,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:03.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:03.000Z"
+        },
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 123,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:02.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:02.000Z"
+        }
+      ],
+      "authority": {
+        "period": {
+          "startsAt": "2026-12-01T00:00:00.000Z",
+          "endsAt": "2027-01-01T00:00:00.000Z"
+        },
+        "resetsAt": "2027-01-01T00:00:00.000Z",
+        "allowance": 123,
+        "remaining": 0,
+        "consumed": 123,
+        "overage": 0,
+        "checkedAt": "2026-12-15T12:00:03.000Z",
+        "failedAt": null
+      },
+      "view": {
+        "open": true,
+        "balance": 0,
+        "fingerprint": "4d22076866be2f54efb0fd4c0dbd3f8b7b64db34860fac6d22bc49eb04a77dcc"
+      }
+    },
+    {
+      "name": "order free reversed",
+      "steps": [
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 123,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:02.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:02.000Z"
+        },
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 0,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:03.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:03.000Z"
+        },
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 123,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:01.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:01.000Z"
+        }
+      ],
+      "authority": {
+        "period": {
+          "startsAt": "2026-12-01T00:00:00.000Z",
+          "endsAt": "2027-01-01T00:00:00.000Z"
+        },
+        "resetsAt": "2027-01-01T00:00:00.000Z",
+        "allowance": 123,
+        "remaining": 0,
+        "consumed": 123,
+        "overage": 0,
+        "checkedAt": "2026-12-15T12:00:03.000Z",
+        "failedAt": null
+      },
+      "view": {
+        "open": true,
+        "balance": 0,
+        "fingerprint": "4d22076866be2f54efb0fd4c0dbd3f8b7b64db34860fac6d22bc49eb04a77dcc"
+      }
+    },
+    {
+      "name": "single check",
+      "steps": [
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 100,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:01.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:01.000Z"
+        }
+      ],
+      "authority": {
+        "period": {
+          "startsAt": "2026-12-01T00:00:00.000Z",
+          "endsAt": "2027-01-01T00:00:00.000Z"
+        },
+        "resetsAt": "2027-01-01T00:00:00.000Z",
+        "allowance": 123,
+        "remaining": 100,
+        "consumed": 23,
+        "overage": 0,
+        "checkedAt": "2026-12-15T12:00:01.000Z",
+        "failedAt": null
+      },
+      "view": {
+        "open": true,
+        "balance": 100,
+        "fingerprint": "62ed2817ece7218007390301056ee8eefb4a031111559152ccdd14cd20dda9b4"
+      }
+    },
+    {
+      "name": "newer equivalent",
+      "steps": [
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 100,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:01.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:01.000Z"
+        },
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 100,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:09.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:09.000Z"
+        }
+      ],
+      "authority": {
+        "period": {
+          "startsAt": "2026-12-01T00:00:00.000Z",
+          "endsAt": "2027-01-01T00:00:00.000Z"
+        },
+        "resetsAt": "2027-01-01T00:00:00.000Z",
+        "allowance": 123,
+        "remaining": 100,
+        "consumed": 23,
+        "overage": 0,
+        "checkedAt": "2026-12-15T12:00:09.000Z",
+        "failedAt": null
+      },
+      "view": {
+        "open": true,
+        "balance": 100,
+        "fingerprint": "62ed2817ece7218007390301056ee8eefb4a031111559152ccdd14cd20dda9b4"
+      }
+    },
+    {
+      "name": "older lower",
+      "steps": [
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 100,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:01.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:01.000Z"
+        },
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 99,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:00.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:00.000Z"
+        }
+      ],
+      "authority": {
+        "period": {
+          "startsAt": "2026-12-01T00:00:00.000Z",
+          "endsAt": "2027-01-01T00:00:00.000Z"
+        },
+        "resetsAt": "2027-01-01T00:00:00.000Z",
+        "allowance": 123,
+        "remaining": 99,
+        "consumed": 24,
+        "overage": 0,
+        "checkedAt": "2026-12-15T12:00:01.000Z",
+        "failedAt": null
+      },
+      "view": {
+        "open": true,
+        "balance": 99,
+        "fingerprint": "cb913939ffc6cb5c07a6b8b869c3fa8659de5859ab61b0495fdf6ec218d63e13"
+      }
+    },
+    {
+      "name": "lowest allowance",
+      "steps": [
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 100,
+            "totalCredits": 1000,
+            "observedAt": "2026-12-15T12:00:01.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:01.000Z"
+        },
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 49000,
+            "totalCredits": 50000,
+            "observedAt": "2026-12-15T12:00:02.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:02.000Z"
+        }
+      ],
+      "authority": {
+        "period": {
+          "startsAt": "2026-12-01T00:00:00.000Z",
+          "endsAt": "2027-01-01T00:00:00.000Z"
+        },
+        "resetsAt": "2027-01-01T00:00:00.000Z",
+        "allowance": 1000,
+        "remaining": 100,
+        "consumed": 1000,
+        "overage": 0,
+        "checkedAt": "2026-12-15T12:00:02.000Z",
+        "failedAt": null
+      },
+      "view": {
+        "open": true,
+        "balance": 0,
+        "fingerprint": "be08a9bdde791cff71eb355340b34f121f3b60a12a6bb6230d77f8de84f4e60c"
+      }
+    },
+    {
+      "name": "highest consumption",
+      "steps": [
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 49000,
+            "totalCredits": 50000,
+            "observedAt": "2026-12-15T12:00:01.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:01.000Z"
+        },
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 0,
+            "totalCredits": 1000,
+            "observedAt": "2026-12-15T12:00:02.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:02.000Z"
+        }
+      ],
+      "authority": {
+        "period": {
+          "startsAt": "2026-12-01T00:00:00.000Z",
+          "endsAt": "2027-01-01T00:00:00.000Z"
+        },
+        "resetsAt": "2027-01-01T00:00:00.000Z",
+        "allowance": 1000,
+        "remaining": 0,
+        "consumed": 1000,
+        "overage": 0,
+        "checkedAt": "2026-12-15T12:00:02.000Z",
+        "failedAt": null
+      },
+      "view": {
+        "open": true,
+        "balance": 0,
+        "fingerprint": "c984f9d1fae4c0df439384c31ecaece70afbecf9a3a26c586314c2408f13bc2d"
+      }
+    },
+    {
+      "name": "contradictory",
+      "steps": [
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 1000,
+            "totalCredits": 50000,
+            "observedAt": "2026-12-15T12:00:01.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:01.000Z"
+        },
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 0,
+            "totalCredits": 100,
+            "observedAt": "2026-12-15T12:00:02.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:02.000Z"
+        }
+      ],
+      "authority": {
+        "period": {
+          "startsAt": "2026-12-01T00:00:00.000Z",
+          "endsAt": "2027-01-01T00:00:00.000Z"
+        },
+        "resetsAt": "2027-01-01T00:00:00.000Z",
+        "allowance": 100,
+        "remaining": 0,
+        "consumed": 49000,
+        "overage": 0,
+        "checkedAt": "2026-12-15T12:00:02.000Z",
+        "failedAt": null
+      },
+      "view": {
+        "open": true,
+        "balance": null,
+        "fingerprint": "05f84b7d37ccceaa601d56a7586e790fb451e083c76d573fbe048402629a1e46"
+      }
+    },
+    {
+      "name": "period overage",
+      "steps": [
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 123,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:02.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 9
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:02.000Z"
+        },
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 123,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:03.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:03.000Z"
+        }
+      ],
+      "authority": {
+        "period": {
+          "startsAt": "2026-12-01T00:00:00.000Z",
+          "endsAt": "2027-01-01T00:00:00.000Z"
+        },
+        "resetsAt": "2027-01-01T00:00:00.000Z",
+        "allowance": 123,
+        "remaining": 123,
+        "consumed": 0,
+        "overage": 9,
+        "checkedAt": "2026-12-15T12:00:03.000Z",
+        "failedAt": null
+      },
+      "view": {
+        "open": true,
+        "balance": 0,
+        "fingerprint": "ca5dfa224241773685bc85e05e56f3fc9d792f0f922f7f466ced3f3b629e7c72"
+      }
+    },
+    {
+      "name": "overage without allowance",
+      "steps": [
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 123,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:01.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:01.000Z"
+        },
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 0,
+            "totalCredits": null,
+            "observedAt": "2026-12-15T12:00:02.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 9
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:02.000Z"
+        }
+      ],
+      "authority": {
+        "period": {
+          "startsAt": "2026-12-01T00:00:00.000Z",
+          "endsAt": "2027-01-01T00:00:00.000Z"
+        },
+        "resetsAt": "2027-01-01T00:00:00.000Z",
+        "allowance": 123,
+        "remaining": 0,
+        "consumed": 0,
+        "overage": 9,
+        "checkedAt": "2026-12-15T12:00:01.000Z",
+        "failedAt": "2026-12-15T12:00:02.000Z"
+      },
+      "view": {
+        "open": false,
+        "balance": null,
+        "fingerprint": "61d730b189585e606e9c4b0768646a113b6b1448db3082b26d8434593129ec9d"
+      }
+    },
+    {
+      "name": "overage then check",
+      "steps": [
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 123,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:01.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:01.000Z"
+        },
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 0,
+            "totalCredits": null,
+            "observedAt": "2026-12-15T12:00:02.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 9
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:02.000Z"
+        },
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 123,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:03.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:03.000Z"
+        }
+      ],
+      "authority": {
+        "period": {
+          "startsAt": "2026-12-01T00:00:00.000Z",
+          "endsAt": "2027-01-01T00:00:00.000Z"
+        },
+        "resetsAt": "2027-01-01T00:00:00.000Z",
+        "allowance": 123,
+        "remaining": 0,
+        "consumed": 0,
+        "overage": 9,
+        "checkedAt": "2026-12-15T12:00:03.000Z",
+        "failedAt": "2026-12-15T12:00:02.000Z"
+      },
+      "view": {
+        "open": true,
+        "balance": 0,
+        "fingerprint": "efb4da1d997a94cf02173674bb3b7da789c665f15dec796b302639de912de136"
+      }
+    },
+    {
+      "name": "overage stamped early",
+      "steps": [
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 123,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:05.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:05.000Z"
+        },
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 0,
+            "totalCredits": null,
+            "observedAt": "2026-12-15T12:00:01.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 9
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:01.000Z"
+        }
+      ],
+      "authority": {
+        "period": {
+          "startsAt": "2026-12-01T00:00:00.000Z",
+          "endsAt": "2027-01-01T00:00:00.000Z"
+        },
+        "resetsAt": "2027-01-01T00:00:00.000Z",
+        "allowance": 123,
+        "remaining": 0,
+        "consumed": 0,
+        "overage": 9,
+        "checkedAt": "2026-12-15T12:00:05.000Z",
+        "failedAt": "2026-12-15T12:00:01.000Z"
+      },
+      "view": {
+        "open": true,
+        "balance": 0,
+        "fingerprint": "efb4da1d997a94cf02173674bb3b7da789c665f15dec796b302639de912de136"
+      }
+    },
+    {
+      "name": "overage alone",
+      "steps": [
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 0,
+            "totalCredits": null,
+            "observedAt": "2026-12-15T12:00:01.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 9
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:01.000Z"
+        }
+      ],
+      "authority": {
+        "period": {
+          "startsAt": "2026-12-01T00:00:00.000Z",
+          "endsAt": "2027-01-01T00:00:00.000Z"
+        },
+        "resetsAt": "2027-01-01T00:00:00.000Z",
+        "allowance": null,
+        "remaining": 0,
+        "consumed": null,
+        "overage": 9,
+        "checkedAt": null,
+        "failedAt": "2026-12-15T12:00:01.000Z"
+      },
+      "view": {
+        "open": false,
+        "balance": null,
+        "fingerprint": "f96ccac4bca40080aa5064d98fdaa59a04d82575fde1eb5b3b2685c6364f1b6a"
+      }
+    },
+    {
+      "name": "shifted start",
+      "steps": [
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 0,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:01.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:01.000Z"
+        },
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 50000,
+            "totalCredits": 50000,
+            "observedAt": "2026-12-15T12:00:02.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.001Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:02.000Z"
+        }
+      ],
+      "authority": {
+        "period": {
+          "startsAt": "2026-12-01T00:00:00.000Z",
+          "endsAt": "2027-01-01T00:00:00.000Z"
+        },
+        "resetsAt": "2027-01-01T00:00:00.000Z",
+        "allowance": 123,
+        "remaining": 0,
+        "consumed": 123,
+        "overage": 0,
+        "checkedAt": "2026-12-15T12:00:02.000Z",
+        "failedAt": null
+      },
+      "view": {
+        "open": true,
+        "balance": 0,
+        "fingerprint": "4d22076866be2f54efb0fd4c0dbd3f8b7b64db34860fac6d22bc49eb04a77dcc"
+      }
+    },
+    {
+      "name": "early overlap",
+      "steps": [
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 0,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:01.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:01.000Z"
+        },
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 50000,
+            "totalCredits": 50000,
+            "observedAt": "2026-12-15T12:00:02.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-11-01T00:00:00.000Z",
+              "endsAt": "2026-12-01T00:00:00.001Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:02.000Z"
+        }
+      ],
+      "authority": {
+        "period": {
+          "startsAt": "2026-12-01T00:00:00.000Z",
+          "endsAt": "2026-12-01T00:00:00.001Z"
+        },
+        "resetsAt": "2027-01-01T00:00:00.000Z",
+        "allowance": 123,
+        "remaining": 0,
+        "consumed": 123,
+        "overage": 0,
+        "checkedAt": "2026-12-15T12:00:02.000Z",
+        "failedAt": null
+      },
+      "view": {
+        "open": true,
+        "balance": 0,
+        "fingerprint": "041e9d469331ffc680dd69a48746e0496bd776b6d0c21f293aa9d70860e7cc1d"
+      }
+    },
+    {
+      "name": "successor",
+      "steps": [
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 0,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:01.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:01.000Z"
+        },
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 50000,
+            "totalCredits": 50000,
+            "observedAt": "2026-12-15T12:00:02.000Z",
+            "billingPeriod": {
+              "startsAt": "2027-01-01T00:00:00.000Z",
+              "endsAt": "2027-02-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:02.000Z"
+        }
+      ],
+      "authority": {
+        "period": {
+          "startsAt": "2027-01-01T00:00:00.000Z",
+          "endsAt": "2027-02-01T00:00:00.000Z"
+        },
+        "resetsAt": "2027-02-01T00:00:00.000Z",
+        "allowance": 50000,
+        "remaining": 50000,
+        "consumed": 0,
+        "overage": 0,
+        "checkedAt": "2026-12-15T12:00:02.000Z",
+        "failedAt": null
+      },
+      "view": {
+        "open": true,
+        "balance": 50000,
+        "fingerprint": "4ea99c035abb2d6d7c6ea0af93f62068e4a6815c0729eb49401b7e92dd23d8cb"
+      }
+    },
+    {
+      "name": "failure then older check",
+      "steps": [
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 123,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:01.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:01.000Z"
+        },
+        {
+          "observation": {
+            "attemptState": "unavailable",
+            "remainingCredits": null,
+            "totalCredits": null,
+            "observedAt": null
+          },
+          "attemptedAt": "2026-12-15T12:00:05.000Z"
+        },
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 123,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:04.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:04.000Z"
+        }
+      ],
+      "authority": {
+        "period": {
+          "startsAt": "2026-12-01T00:00:00.000Z",
+          "endsAt": "2027-01-01T00:00:00.000Z"
+        },
+        "resetsAt": "2027-01-01T00:00:00.000Z",
+        "allowance": 123,
+        "remaining": 123,
+        "consumed": 0,
+        "overage": 0,
+        "checkedAt": "2026-12-15T12:00:04.000Z",
+        "failedAt": "2026-12-15T12:00:05.000Z"
+      },
+      "view": {
+        "open": false,
+        "balance": null,
+        "fingerprint": "b7e418b7d10789119afa2ecbae62b19c18931de7a36ee742e4c8712aa032e846"
+      }
+    },
+    {
+      "name": "failure then same-time check",
+      "steps": [
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 123,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:01.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:01.000Z"
+        },
+        {
+          "observation": {
+            "attemptState": "unavailable",
+            "remainingCredits": null,
+            "totalCredits": null,
+            "observedAt": null
+          },
+          "attemptedAt": "2026-12-15T12:00:05.000Z"
+        },
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 123,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:05.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:05.000Z"
+        }
+      ],
+      "authority": {
+        "period": {
+          "startsAt": "2026-12-01T00:00:00.000Z",
+          "endsAt": "2027-01-01T00:00:00.000Z"
+        },
+        "resetsAt": "2027-01-01T00:00:00.000Z",
+        "allowance": 123,
+        "remaining": 123,
+        "consumed": 0,
+        "overage": 0,
+        "checkedAt": "2026-12-15T12:00:05.000Z",
+        "failedAt": "2026-12-15T12:00:05.000Z"
+      },
+      "view": {
+        "open": false,
+        "balance": null,
+        "fingerprint": "b7e418b7d10789119afa2ecbae62b19c18931de7a36ee742e4c8712aa032e846"
+      }
+    },
+    {
+      "name": "failure then newer check",
+      "steps": [
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 123,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:01.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:01.000Z"
+        },
+        {
+          "observation": {
+            "attemptState": "unavailable",
+            "remainingCredits": null,
+            "totalCredits": null,
+            "observedAt": null
+          },
+          "attemptedAt": "2026-12-15T12:00:05.000Z"
+        },
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 100,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:06.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:06.000Z"
+        }
+      ],
+      "authority": {
+        "period": {
+          "startsAt": "2026-12-01T00:00:00.000Z",
+          "endsAt": "2027-01-01T00:00:00.000Z"
+        },
+        "resetsAt": "2027-01-01T00:00:00.000Z",
+        "allowance": 123,
+        "remaining": 100,
+        "consumed": 23,
+        "overage": 0,
+        "checkedAt": "2026-12-15T12:00:06.000Z",
+        "failedAt": "2026-12-15T12:00:05.000Z"
+      },
+      "view": {
+        "open": true,
+        "balance": 100,
+        "fingerprint": "62ed2817ece7218007390301056ee8eefb4a031111559152ccdd14cd20dda9b4"
+      }
+    },
+    {
+      "name": "failure closes",
+      "steps": [
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 123,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:01.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:01.000Z"
+        },
+        {
+          "observation": {
+            "attemptState": "unavailable",
+            "remainingCredits": null,
+            "totalCredits": null,
+            "observedAt": null
+          },
+          "attemptedAt": "2026-12-15T12:00:05.000Z"
+        }
+      ],
+      "authority": {
+        "period": {
+          "startsAt": "2026-12-01T00:00:00.000Z",
+          "endsAt": "2027-01-01T00:00:00.000Z"
+        },
+        "resetsAt": "2027-01-01T00:00:00.000Z",
+        "allowance": 123,
+        "remaining": 123,
+        "consumed": 0,
+        "overage": 0,
+        "checkedAt": "2026-12-15T12:00:01.000Z",
+        "failedAt": "2026-12-15T12:00:05.000Z"
+      },
+      "view": {
+        "open": false,
+        "balance": null,
+        "fingerprint": "b7e418b7d10789119afa2ecbae62b19c18931de7a36ee742e4c8712aa032e846"
+      }
+    },
+    {
+      "name": "incomplete without allowance",
+      "steps": [
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 123,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:01.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:01.000Z"
+        },
+        {
+          "observation": {
+            "attemptState": "unavailable",
+            "remainingCredits": null,
+            "totalCredits": null,
+            "observedAt": null
+          },
+          "attemptedAt": "2026-12-15T12:00:05.000Z"
+        },
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 123,
+            "totalCredits": null,
+            "observedAt": "2026-12-15T12:00:06.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:06.000Z"
+        }
+      ],
+      "authority": {
+        "period": {
+          "startsAt": "2026-12-01T00:00:00.000Z",
+          "endsAt": "2027-01-01T00:00:00.000Z"
+        },
+        "resetsAt": "2027-01-01T00:00:00.000Z",
+        "allowance": 123,
+        "remaining": 123,
+        "consumed": 0,
+        "overage": 0,
+        "checkedAt": "2026-12-15T12:00:01.000Z",
+        "failedAt": "2026-12-15T12:00:06.000Z"
+      },
+      "view": {
+        "open": false,
+        "balance": null,
+        "fingerprint": "b7e418b7d10789119afa2ecbae62b19c18931de7a36ee742e4c8712aa032e846"
+      }
+    },
+    {
+      "name": "incomplete without period",
+      "steps": [
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 123,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:01.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:01.000Z"
+        },
+        {
+          "observation": {
+            "attemptState": "unavailable",
+            "remainingCredits": null,
+            "totalCredits": null,
+            "observedAt": null
+          },
+          "attemptedAt": "2026-12-15T12:00:05.000Z"
+        },
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 123,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:06.000Z",
+            "billingPeriod": null
+          },
+          "attemptedAt": "2026-12-15T12:00:06.000Z"
+        }
+      ],
+      "authority": {
+        "period": {
+          "startsAt": "2026-12-01T00:00:00.000Z",
+          "endsAt": "2027-01-01T00:00:00.000Z"
+        },
+        "resetsAt": "2027-01-01T00:00:00.000Z",
+        "allowance": 123,
+        "remaining": 123,
+        "consumed": 0,
+        "overage": 0,
+        "checkedAt": "2026-12-15T12:00:01.000Z",
+        "failedAt": "2026-12-15T12:00:06.000Z"
+      },
+      "view": {
+        "open": false,
+        "balance": null,
+        "fingerprint": "b7e418b7d10789119afa2ecbae62b19c18931de7a36ee742e4c8712aa032e846"
+      }
+    },
+    {
+      "name": "incomplete without remaining",
+      "steps": [
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 123,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:01.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:01.000Z"
+        },
+        {
+          "observation": {
+            "attemptState": "unavailable",
+            "remainingCredits": null,
+            "totalCredits": null,
+            "observedAt": null
+          },
+          "attemptedAt": "2026-12-15T12:00:05.000Z"
+        },
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": null,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:06.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:06.000Z"
+        }
+      ],
+      "authority": {
+        "period": {
+          "startsAt": "2026-12-01T00:00:00.000Z",
+          "endsAt": "2027-01-01T00:00:00.000Z"
+        },
+        "resetsAt": "2027-01-01T00:00:00.000Z",
+        "allowance": 123,
+        "remaining": 123,
+        "consumed": 0,
+        "overage": 0,
+        "checkedAt": "2026-12-15T12:00:01.000Z",
+        "failedAt": "2026-12-15T12:00:06.000Z"
+      },
+      "view": {
+        "open": false,
+        "balance": null,
+        "fingerprint": "b7e418b7d10789119afa2ecbae62b19c18931de7a36ee742e4c8712aa032e846"
+      }
+    },
+    {
+      "name": "adverse incomplete",
+      "steps": [
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 123,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:01.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:01.000Z"
+        },
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 50,
+            "totalCredits": null,
+            "observedAt": "2026-12-15T12:00:02.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:02.000Z"
+        },
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 123,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:03.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:03.000Z"
+        }
+      ],
+      "authority": {
+        "period": {
+          "startsAt": "2026-12-01T00:00:00.000Z",
+          "endsAt": "2027-01-01T00:00:00.000Z"
+        },
+        "resetsAt": "2027-01-01T00:00:00.000Z",
+        "allowance": 123,
+        "remaining": 50,
+        "consumed": 0,
+        "overage": 0,
+        "checkedAt": "2026-12-15T12:00:03.000Z",
+        "failedAt": "2026-12-15T12:00:02.000Z"
+      },
+      "view": {
+        "open": true,
+        "balance": 50,
+        "fingerprint": "7f52d54a1e45090d003b1d308526cfb9bcd0f76152d42d9665cc5589ad3c3d50"
+      }
+    },
+    {
+      "name": "periodless incomplete",
+      "steps": [
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 123,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:01.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:01.000Z"
+        },
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 123,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:02.000Z",
+            "billingPeriod": null
+          },
+          "attemptedAt": "2026-12-15T12:00:02.000Z"
+        },
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 123,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:03.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:03.000Z"
+        }
+      ],
+      "authority": {
+        "period": {
+          "startsAt": "2026-12-01T00:00:00.000Z",
+          "endsAt": "2027-01-01T00:00:00.000Z"
+        },
+        "resetsAt": "2027-01-01T00:00:00.000Z",
+        "allowance": 123,
+        "remaining": 123,
+        "consumed": 0,
+        "overage": 0,
+        "checkedAt": "2026-12-15T12:00:03.000Z",
+        "failedAt": "2026-12-15T12:00:02.000Z"
+      },
+      "view": {
+        "open": true,
+        "balance": 123,
+        "fingerprint": "facc41093e7892d5c7fec98115c346dce9eef7698010223e05a718bbfeb4ffd9"
+      }
+    },
+    {
+      "name": "short overlap",
+      "steps": [
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 0,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:01.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-11-01T00:00:00.000Z",
+              "endsAt": "2026-12-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:01.000Z"
+        },
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 0,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:02.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-11-01T00:00:00.000Z",
+              "endsAt": "2026-11-20T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:02.000Z"
+        }
+      ],
+      "authority": {
+        "period": {
+          "startsAt": "2026-11-01T00:00:00.000Z",
+          "endsAt": "2026-11-20T00:00:00.000Z"
+        },
+        "resetsAt": "2026-12-01T00:00:00.000Z",
+        "allowance": 123,
+        "remaining": 0,
+        "consumed": 123,
+        "overage": 0,
+        "checkedAt": "2026-12-15T12:00:02.000Z",
+        "failedAt": null
+      },
+      "view": {
+        "open": true,
+        "balance": 0,
+        "fingerprint": "4e56c2a7f683b9eaae820f5522803a7f6cbaab44d8ac244504e3913a47115918"
+      }
+    },
+    {
+      "name": "after short overlap",
+      "steps": [
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 0,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:01.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-11-01T00:00:00.000Z",
+              "endsAt": "2026-12-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:01.000Z"
+        },
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 0,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:02.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-11-01T00:00:00.000Z",
+              "endsAt": "2026-11-20T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:02.000Z"
+        },
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 50000,
+            "totalCredits": 50000,
+            "observedAt": "2026-12-15T12:00:03.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-11-20T00:00:00.000Z",
+              "endsAt": "2026-12-20T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:03.000Z"
+        }
+      ],
+      "authority": {
+        "period": {
+          "startsAt": "2026-11-01T00:00:00.000Z",
+          "endsAt": "2026-11-20T00:00:00.000Z"
+        },
+        "resetsAt": "2026-12-20T00:00:00.000Z",
+        "allowance": 123,
+        "remaining": 0,
+        "consumed": 123,
+        "overage": 0,
+        "checkedAt": "2026-12-15T12:00:03.000Z",
+        "failedAt": null
+      },
+      "view": {
+        "open": true,
+        "balance": 0,
+        "fingerprint": "4e56c2a7f683b9eaae820f5522803a7f6cbaab44d8ac244504e3913a47115918"
+      }
+    },
+    {
+      "name": "held reset",
+      "steps": [
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 0,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:01.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-11-01T00:00:00.000Z",
+              "endsAt": "2026-12-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:01.000Z"
+        },
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 0,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:02.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-11-01T00:00:00.000Z",
+              "endsAt": "2026-11-20T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:02.000Z"
+        },
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 50000,
+            "totalCredits": 50000,
+            "observedAt": "2026-12-15T12:00:03.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-11-20T00:00:00.000Z",
+              "endsAt": "2026-12-20T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:03.000Z"
+        },
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 50000,
+            "totalCredits": 50000,
+            "observedAt": "2026-12-15T12:00:04.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:04.000Z"
+        }
+      ],
+      "authority": {
+        "period": {
+          "startsAt": "2026-11-01T00:00:00.000Z",
+          "endsAt": "2026-11-20T00:00:00.000Z"
+        },
+        "resetsAt": "2027-01-01T00:00:00.000Z",
+        "allowance": 123,
+        "remaining": 0,
+        "consumed": 123,
+        "overage": 0,
+        "checkedAt": "2026-12-15T12:00:04.000Z",
+        "failedAt": null
+      },
+      "view": {
+        "open": true,
+        "balance": 0,
+        "fingerprint": "4e56c2a7f683b9eaae820f5522803a7f6cbaab44d8ac244504e3913a47115918"
+      }
+    },
+    {
+      "name": "later successor",
+      "steps": [
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 0,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:01.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-11-01T00:00:00.000Z",
+              "endsAt": "2026-12-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:01.000Z"
+        },
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 0,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:02.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-11-01T00:00:00.000Z",
+              "endsAt": "2026-11-20T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:02.000Z"
+        },
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 50000,
+            "totalCredits": 50000,
+            "observedAt": "2026-12-15T12:00:03.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-11-20T00:00:00.000Z",
+              "endsAt": "2026-12-20T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:03.000Z"
+        },
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 50000,
+            "totalCredits": 50000,
+            "observedAt": "2026-12-15T12:00:04.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-20T00:00:00.000Z",
+              "endsAt": "2027-01-20T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:04.000Z"
+        }
+      ],
+      "authority": {
+        "period": {
+          "startsAt": "2026-12-20T00:00:00.000Z",
+          "endsAt": "2027-01-20T00:00:00.000Z"
+        },
+        "resetsAt": "2027-01-20T00:00:00.000Z",
+        "allowance": 50000,
+        "remaining": 50000,
+        "consumed": 0,
+        "overage": 0,
+        "checkedAt": "2026-12-15T12:00:04.000Z",
+        "failedAt": null
+      },
+      "view": {
+        "open": true,
+        "balance": 50000,
+        "fingerprint": "9ea3af5ca440821494b64e67d2be69bffa279e2c51515a788999ce748a132734"
+      }
+    },
+    {
+      "name": "healthy",
+      "steps": [
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 123,
+            "totalCredits": 50000,
+            "observedAt": "2026-12-15T12:00:02.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:02.000Z"
+        }
+      ],
+      "authority": {
+        "period": {
+          "startsAt": "2026-12-01T00:00:00.000Z",
+          "endsAt": "2027-01-01T00:00:00.000Z"
+        },
+        "resetsAt": "2027-01-01T00:00:00.000Z",
+        "allowance": 50000,
+        "remaining": 123,
+        "consumed": 49877,
+        "overage": 0,
+        "checkedAt": "2026-12-15T12:00:02.000Z",
+        "failedAt": null
+      },
+      "view": {
+        "open": true,
+        "balance": 123,
+        "fingerprint": "a3915a64dfffd3938d93a373e0c6e6e9995ce3e7ed8e16cfdf7c6c4661a10ca4"
+      }
+    },
+    {
+      "name": "consumed only older",
+      "steps": [
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 123,
+            "totalCredits": 50000,
+            "observedAt": "2026-12-15T12:00:02.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:02.000Z"
+        },
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": null,
+            "totalCredits": null,
+            "observedAt": "2026-12-15T12:00:01.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            },
+            "usedCredits": 50000
+          },
+          "attemptedAt": "2026-12-15T12:00:01.000Z"
+        }
+      ],
+      "authority": {
+        "period": {
+          "startsAt": "2026-12-01T00:00:00.000Z",
+          "endsAt": "2027-01-01T00:00:00.000Z"
+        },
+        "resetsAt": "2027-01-01T00:00:00.000Z",
+        "allowance": 50000,
+        "remaining": 123,
+        "consumed": 50000,
+        "overage": 0,
+        "checkedAt": "2026-12-15T12:00:02.000Z",
+        "failedAt": "2026-12-15T12:00:01.000Z"
+      },
+      "view": {
+        "open": true,
+        "balance": 0,
+        "fingerprint": "d4a017780904e6b7cc0dfa21859f502e10d787e899785a89cd300e1af862ef06"
+      }
+    },
+    {
+      "name": "consumed only newer",
+      "steps": [
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 123,
+            "totalCredits": 50000,
+            "observedAt": "2026-12-15T12:00:02.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:02.000Z"
+        },
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": null,
+            "totalCredits": null,
+            "observedAt": "2026-12-15T12:00:03.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            },
+            "usedCredits": 50000
+          },
+          "attemptedAt": "2026-12-15T12:00:03.000Z"
+        }
+      ],
+      "authority": {
+        "period": {
+          "startsAt": "2026-12-01T00:00:00.000Z",
+          "endsAt": "2027-01-01T00:00:00.000Z"
+        },
+        "resetsAt": "2027-01-01T00:00:00.000Z",
+        "allowance": 50000,
+        "remaining": 123,
+        "consumed": 50000,
+        "overage": 0,
+        "checkedAt": "2026-12-15T12:00:02.000Z",
+        "failedAt": "2026-12-15T12:00:03.000Z"
+      },
+      "view": {
+        "open": false,
+        "balance": null,
+        "fingerprint": "e7d6c52c65c8638951e4c3430df62c75579cffccea83f5cb42e306f2a98bc057"
+      }
+    },
+    {
+      "name": "consumed only then healthy",
+      "steps": [
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 123,
+            "totalCredits": 50000,
+            "observedAt": "2026-12-15T12:00:02.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:02.000Z"
+        },
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": null,
+            "totalCredits": null,
+            "observedAt": "2026-12-15T12:00:03.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            },
+            "usedCredits": 50000
+          },
+          "attemptedAt": "2026-12-15T12:00:03.000Z"
+        },
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 123,
+            "totalCredits": 50000,
+            "observedAt": "2026-12-15T12:00:04.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:04.000Z"
+        }
+      ],
+      "authority": {
+        "period": {
+          "startsAt": "2026-12-01T00:00:00.000Z",
+          "endsAt": "2027-01-01T00:00:00.000Z"
+        },
+        "resetsAt": "2027-01-01T00:00:00.000Z",
+        "allowance": 50000,
+        "remaining": 123,
+        "consumed": 50000,
+        "overage": 0,
+        "checkedAt": "2026-12-15T12:00:04.000Z",
+        "failedAt": "2026-12-15T12:00:03.000Z"
+      },
+      "view": {
+        "open": true,
+        "balance": 0,
+        "fingerprint": "d4a017780904e6b7cc0dfa21859f502e10d787e899785a89cd300e1af862ef06"
+      }
+    },
+    {
+      "name": "inconsistent",
+      "steps": [
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 50,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:01.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:01.000Z"
+        },
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 200,
+            "totalCredits": 100,
+            "observedAt": "2026-12-15T12:00:02.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:02.000Z"
+        }
+      ],
+      "authority": {
+        "period": {
+          "startsAt": "2026-12-01T00:00:00.000Z",
+          "endsAt": "2027-01-01T00:00:00.000Z"
+        },
+        "resetsAt": "2027-01-01T00:00:00.000Z",
+        "allowance": 100,
+        "remaining": 50,
+        "consumed": 73,
+        "overage": 0,
+        "checkedAt": "2026-12-15T12:00:01.000Z",
+        "failedAt": "2026-12-15T12:00:02.000Z"
+      },
+      "view": {
+        "open": false,
+        "balance": null,
+        "fingerprint": "58d4687fb5b2b98386fb5bc699b4192e02fc3d6576305d1ef041e2323d17342c"
+      }
+    },
+    {
+      "name": "checked without time",
+      "steps": [
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 50,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:01.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:01.000Z"
+        },
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 10,
+            "totalCredits": 123,
+            "observedAt": null,
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:02.000Z"
+        }
+      ],
+      "authority": {
+        "period": {
+          "startsAt": "2026-12-01T00:00:00.000Z",
+          "endsAt": "2027-01-01T00:00:00.000Z"
+        },
+        "resetsAt": "2027-01-01T00:00:00.000Z",
+        "allowance": 123,
+        "remaining": 50,
+        "consumed": 73,
+        "overage": 0,
+        "checkedAt": "2026-12-15T12:00:01.000Z",
+        "failedAt": "2026-12-15T12:00:02.000Z"
+      },
+      "view": {
+        "open": false,
+        "balance": null,
+        "fingerprint": "d3be7843269faeeb904f6b33a1d0222c6a0c74f2904112ce4e3c5b2501c273c1"
+      }
+    },
+    {
+      "name": "reset",
+      "steps": [
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 0,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:01.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-11-01T00:00:00.000Z",
+              "endsAt": "2026-12-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:01.000Z"
+        },
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 123,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:02.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:02.000Z"
+        }
+      ],
+      "authority": {
+        "period": {
+          "startsAt": "2026-12-01T00:00:00.000Z",
+          "endsAt": "2027-01-01T00:00:00.000Z"
+        },
+        "resetsAt": "2027-01-01T00:00:00.000Z",
+        "allowance": 123,
+        "remaining": 123,
+        "consumed": 0,
+        "overage": 0,
+        "checkedAt": "2026-12-15T12:00:02.000Z",
+        "failedAt": null
+      },
+      "view": {
+        "open": true,
+        "balance": 123,
+        "fingerprint": "facc41093e7892d5c7fec98115c346dce9eef7698010223e05a718bbfeb4ffd9"
+      }
+    },
+    {
+      "name": "reset ignores earlier",
+      "steps": [
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 0,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:01.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-11-01T00:00:00.000Z",
+              "endsAt": "2026-12-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:01.000Z"
+        },
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 123,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:02.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:02.000Z"
+        },
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 0,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:03.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-11-01T00:00:00.000Z",
+              "endsAt": "2026-12-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:03.000Z"
+        }
+      ],
+      "authority": {
+        "period": {
+          "startsAt": "2026-12-01T00:00:00.000Z",
+          "endsAt": "2027-01-01T00:00:00.000Z"
+        },
+        "resetsAt": "2027-01-01T00:00:00.000Z",
+        "allowance": 123,
+        "remaining": 123,
+        "consumed": 0,
+        "overage": 0,
+        "checkedAt": "2026-12-15T12:00:02.000Z",
+        "failedAt": null
+      },
+      "view": {
+        "open": true,
+        "balance": 123,
+        "fingerprint": "facc41093e7892d5c7fec98115c346dce9eef7698010223e05a718bbfeb4ffd9"
+      }
+    },
+    {
+      "name": "periodless then earlier",
+      "steps": [
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 0,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:01.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:01.000Z"
+        },
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 123,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:02.000Z",
+            "billingPeriod": null
+          },
+          "attemptedAt": "2026-12-15T12:00:02.000Z"
+        },
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 123,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:03.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-11-01T00:00:00.000Z",
+              "endsAt": "2026-12-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:03.000Z"
+        }
+      ],
+      "authority": {
+        "period": {
+          "startsAt": "2026-12-01T00:00:00.000Z",
+          "endsAt": "2027-01-01T00:00:00.000Z"
+        },
+        "resetsAt": "2027-01-01T00:00:00.000Z",
+        "allowance": 123,
+        "remaining": 0,
+        "consumed": 123,
+        "overage": 0,
+        "checkedAt": "2026-12-15T12:00:01.000Z",
+        "failedAt": "2026-12-15T12:00:02.000Z"
+      },
+      "view": {
+        "open": false,
+        "balance": null,
+        "fingerprint": "bcc8e3a736af9cd54a0b1d288e0d1bbc73e8c99291283113850486e079469a14"
+      }
+    },
+    {
+      "name": "periodless first",
+      "steps": [
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 0,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:01.000Z",
+            "billingPeriod": null
+          },
+          "attemptedAt": "2026-12-15T12:00:01.000Z"
+        },
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 123,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:02.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:02.000Z"
+        }
+      ],
+      "authority": {
+        "period": {
+          "startsAt": "2026-12-01T00:00:00.000Z",
+          "endsAt": "2027-01-01T00:00:00.000Z"
+        },
+        "resetsAt": "2027-01-01T00:00:00.000Z",
+        "allowance": 123,
+        "remaining": 0,
+        "consumed": 123,
+        "overage": 0,
+        "checkedAt": "2026-12-15T12:00:02.000Z",
+        "failedAt": "2026-12-15T12:00:01.000Z"
+      },
+      "view": {
+        "open": true,
+        "balance": 0,
+        "fingerprint": "4d22076866be2f54efb0fd4c0dbd3f8b7b64db34860fac6d22bc49eb04a77dcc"
+      }
+    },
+    {
+      "name": "failure across period",
+      "steps": [
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 0,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:01.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-11-01T00:00:00.000Z",
+              "endsAt": "2026-12-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:01.000Z"
+        },
+        {
+          "observation": {
+            "attemptState": "unavailable",
+            "remainingCredits": null,
+            "totalCredits": null,
+            "observedAt": null
+          },
+          "attemptedAt": "2026-12-15T12:00:05.000Z"
+        },
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 123,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:04.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:04.000Z"
+        }
+      ],
+      "authority": {
+        "period": {
+          "startsAt": "2026-12-01T00:00:00.000Z",
+          "endsAt": "2027-01-01T00:00:00.000Z"
+        },
+        "resetsAt": "2027-01-01T00:00:00.000Z",
+        "allowance": 123,
+        "remaining": 123,
+        "consumed": 0,
+        "overage": 0,
+        "checkedAt": "2026-12-15T12:00:04.000Z",
+        "failedAt": "2026-12-15T12:00:05.000Z"
+      },
+      "view": {
+        "open": false,
+        "balance": null,
+        "fingerprint": "b7e418b7d10789119afa2ecbae62b19c18931de7a36ee742e4c8712aa032e846"
+      }
+    },
+    {
+      "name": "failure across period then newer",
+      "steps": [
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 0,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:01.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-11-01T00:00:00.000Z",
+              "endsAt": "2026-12-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:01.000Z"
+        },
+        {
+          "observation": {
+            "attemptState": "unavailable",
+            "remainingCredits": null,
+            "totalCredits": null,
+            "observedAt": null
+          },
+          "attemptedAt": "2026-12-15T12:00:05.000Z"
+        },
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 123,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:06.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:06.000Z"
+        }
+      ],
+      "authority": {
+        "period": {
+          "startsAt": "2026-12-01T00:00:00.000Z",
+          "endsAt": "2027-01-01T00:00:00.000Z"
+        },
+        "resetsAt": "2027-01-01T00:00:00.000Z",
+        "allowance": 123,
+        "remaining": 123,
+        "consumed": 0,
+        "overage": 0,
+        "checkedAt": "2026-12-15T12:00:06.000Z",
+        "failedAt": "2026-12-15T12:00:05.000Z"
+      },
+      "view": {
+        "open": true,
+        "balance": 123,
+        "fingerprint": "facc41093e7892d5c7fec98115c346dce9eef7698010223e05a718bbfeb4ffd9"
+      }
+    },
+    {
+      "name": "offset instants",
+      "steps": [
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 100,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:01.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T01:00:00+01:00",
+              "endsAt": "2027-01-01T01:00:00+01:00",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:01.000Z"
+        },
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 90,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:02.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            }
+          },
+          "attemptedAt": "2026-12-15T12:00:02.000Z"
+        }
+      ],
+      "authority": {
+        "period": {
+          "startsAt": "2026-12-01T01:00:00+01:00",
+          "endsAt": "2027-01-01T01:00:00+01:00"
+        },
+        "resetsAt": "2027-01-01T01:00:00+01:00",
+        "allowance": 123,
+        "remaining": 90,
+        "consumed": 33,
+        "overage": 0,
+        "checkedAt": "2026-12-15T12:00:02.000Z",
+        "failedAt": null
+      },
+      "view": {
+        "open": true,
+        "balance": 90,
+        "fingerprint": "e84bfa9a3916d58c867e450b604395c8a32657114804fc303ba0cd2545ed407e"
+      }
+    },
+    {
+      "name": "used above derived",
+      "steps": [
+        {
+          "observation": {
+            "attemptState": "checked",
+            "remainingCredits": 100,
+            "totalCredits": 123,
+            "observedAt": "2026-12-15T12:00:01.000Z",
+            "billingPeriod": {
+              "startsAt": "2026-12-01T00:00:00.000Z",
+              "endsAt": "2027-01-01T00:00:00.000Z",
+              "overageCreditsConsumed": 0
+            },
+            "usedCredits": 40
+          },
+          "attemptedAt": "2026-12-15T12:00:01.000Z"
+        }
+      ],
+      "authority": {
+        "period": {
+          "startsAt": "2026-12-01T00:00:00.000Z",
+          "endsAt": "2027-01-01T00:00:00.000Z"
+        },
+        "resetsAt": "2027-01-01T00:00:00.000Z",
+        "allowance": 123,
+        "remaining": 100,
+        "consumed": 40,
+        "overage": 0,
+        "checkedAt": "2026-12-15T12:00:01.000Z",
+        "failedAt": null
+      },
+      "view": {
+        "open": true,
+        "balance": 83,
+        "fingerprint": "16144bb87d40e19bdf97b49c39a2e6e0fa6779020aedb1fb37057388e3977d9f"
+      }
+    }
+  ]
+}

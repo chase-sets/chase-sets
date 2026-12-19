@@ -80,6 +80,16 @@ impl WireTransaction {
         receive(&mut self.input)
     }
 
+    fn row<T: DeserializeOwned>(&mut self, frame: Value) -> io::Result<T> {
+        match self.exchange(frame)? {
+            Reply {
+                kind: ReplyKind::Row,
+                payload: Some(payload),
+            } => serde_json::from_str(payload.get()).map_err(|_| invalid()),
+            _ => Err(invalid()),
+        }
+    }
+
     fn ack(&mut self, frame: Value) -> io::Result<()> {
         match self.exchange(frame)? {
             Reply {
@@ -142,6 +152,53 @@ impl CountLedgerWriteTransaction<io::Error> for WireTransaction {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AuthorityRow {
+    payload: Box<RawValue>,
+    folded_through: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HistoryRow {
+    history_position: String,
+    payload: Box<RawValue>,
+    recorded_at: String,
+}
+
+impl UsageAuthorityReads<io::Error> for WireTransaction {
+    async fn usage_authority_row(
+        &mut self,
+        query: UsageAuthorityQuery<'_>,
+    ) -> io::Result<Option<UsageAuthorityRow>> {
+        let row: Option<AuthorityRow> = self.row(json!({
+            "kind":"read-authority","sql":USAGE_AUTHORITY_SQL,"params":query.bindings()
+        }))?;
+        Ok(row.map(|row| UsageAuthorityRow {
+            payload: row.payload,
+            folded_through: row.folded_through,
+        }))
+    }
+
+    async fn usage_history_after(
+        &mut self,
+        query: UsageHistoryQuery<'_>,
+    ) -> io::Result<Vec<UsageHistoryRow>> {
+        let rows: Vec<HistoryRow> = self.row(json!({
+            "kind":"read-history","sql":USAGE_HISTORY_SQL,"params":query.bindings()
+        }))?;
+        Ok(rows
+            .into_iter()
+            .map(|row| UsageHistoryRow {
+                history_position: row.history_position,
+                payload: row.payload,
+                recorded_at: row.recorded_at,
+            })
+            .collect())
+    }
+}
+
 impl CountLedgerAdmissionTransaction<io::Error> for WireTransaction {
     async fn count_executions(&mut self, _: CountLedgerQuoteKey<'_>) -> io::Result<u64> {
         Err(invalid())
@@ -169,19 +226,10 @@ impl CountLedgerAdmissionTransaction<io::Error> for WireTransaction {
         Err(invalid())
     }
 
-    async fn read_usage_snapshot(
-        &mut self,
-        key: UsageSnapshotQuery<'_>,
-    ) -> io::Result<Option<Box<RawValue>>> {
-        match self
-            .exchange(json!({"kind":"read","sql":USAGE_SNAPSHOT_SQL,"params":key.bindings()}))?
-        {
-            Reply {
-                kind: ReplyKind::Row,
-                payload: Some(payload),
-            } => Ok((payload.get() != "null").then_some(payload)),
-            _ => Err(invalid()),
-        }
+    async fn write_usage_authority(&mut self, write: UsageAuthorityWrite<'_>) -> io::Result<()> {
+        self.ack(json!({
+            "kind":"write-authority","sql":USAGE_AUTHORITY_UPSERT_SQL,"params":write.bindings()
+        }))
     }
 
     async fn read_usage_totals(

@@ -316,16 +316,55 @@ impl CaptureEvidenceReads for WireCompletionReads<'_> {
     }
 }
 
-impl CountUsageReads<io::Error> for WireCompletionReads<'_> {
-    fn retained_usage_snapshot(
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UsageAuthorityWireRow {
+    payload: Box<RawValue>,
+    folded_through: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UsageHistoryWireRow {
+    history_position: String,
+    payload: Box<RawValue>,
+    recorded_at: String,
+}
+
+impl UsageAuthorityReads<io::Error> for WireCompletionReads<'_> {
+    async fn usage_authority_row(
         &mut self,
-        query: UsageSnapshotQuery<'_>,
-    ) -> impl Future<Output = io::Result<Option<Box<RawValue>>>> + Send {
-        resolved(self.row(json!({
-            "kind":"baseline-usage","sql":USAGE_SNAPSHOT_SQL,"params":query.bindings()
-        })))
+        query: UsageAuthorityQuery<'_>,
+    ) -> io::Result<Option<UsageAuthorityRow>> {
+        let row = self.parse::<UsageAuthorityWireRow>(json!({
+            "kind":"baseline-usage","sql":USAGE_AUTHORITY_SQL,"params":query.bindings()
+        }))?;
+        Ok(row.map(|row| UsageAuthorityRow {
+            payload: row.payload,
+            folded_through: row.folded_through,
+        }))
     }
 
+    async fn usage_history_after(
+        &mut self,
+        query: UsageHistoryQuery<'_>,
+    ) -> io::Result<Vec<UsageHistoryRow>> {
+        let rows = self.parse::<Vec<UsageHistoryWireRow>>(json!({
+            "kind":"baseline-usage-history","sql":USAGE_HISTORY_SQL,"params":query.bindings()
+        }))?;
+        Ok(rows
+            .ok_or_else(invalid)?
+            .into_iter()
+            .map(|row| UsageHistoryRow {
+                history_position: row.history_position,
+                payload: row.payload,
+                recorded_at: row.recorded_at,
+            })
+            .collect())
+    }
+}
+
+impl CountUsageReads<io::Error> for WireCompletionReads<'_> {
     fn retained_usage_totals(
         &mut self,
         query: UsageTotalsQuery<'_>,

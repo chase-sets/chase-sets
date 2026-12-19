@@ -225,15 +225,48 @@ struct Debit {
     result: Option<Box<RawValue>>,
 }
 
-impl PreparationReads for Reads {
-    async fn usage_snapshot(
+#[derive(Deserialize)]
+struct Authority {
+    payload: Box<RawValue>,
+    folded_through: String,
+}
+
+#[derive(Deserialize)]
+struct UsageHistory {
+    history_position: String,
+    payload: Box<RawValue>,
+}
+
+impl UsageAuthorityReads<io::Error> for Reads {
+    async fn usage_authority_row(
         &mut self,
-        query: UsageSnapshotQuery<'_>,
-    ) -> io::Result<Option<Box<RawValue>>> {
+        query: UsageAuthorityQuery<'_>,
+    ) -> io::Result<Option<UsageAuthorityRow>> {
         Ok(self
-            .single::<Payload>(USAGE_SNAPSHOT_SQL, json!(query.bindings()))?
-            .map(|row| row.payload))
+            .single::<Authority>(USAGE_AUTHORITY_SQL, json!(query.bindings()))?
+            .map(|row| UsageAuthorityRow {
+                payload: row.payload,
+                folded_through: row.folded_through,
+            }))
     }
+    async fn usage_history_after(
+        &mut self,
+        query: UsageHistoryQuery<'_>,
+    ) -> io::Result<Vec<UsageHistoryRow>> {
+        self.rows::<UsageHistory>(USAGE_HISTORY_SQL, json!(query.bindings()))?
+            .into_iter()
+            .map(|(row, wire)| {
+                Ok(UsageHistoryRow {
+                    history_position: row.history_position,
+                    payload: row.payload,
+                    recorded_at: wire.recorded_at.ok_or_else(invalid)?,
+                })
+            })
+            .collect()
+    }
+}
+
+impl PreparationReads for Reads {
     async fn usage_totals(
         &mut self,
         query: UsageTotalsQuery<'_>,

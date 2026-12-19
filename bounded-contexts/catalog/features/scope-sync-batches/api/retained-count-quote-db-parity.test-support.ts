@@ -65,8 +65,11 @@ const stateSql = `SELECT
 (SELECT count(*) FROM catalog_scope_sync_count_history WHERE quote_id=$1 AND event_kind='debit')::text AS debits,
 (SELECT count(*) FROM catalog_scope_sync_count_history WHERE quote_id=$1 AND event_kind='approved')::text AS approvals,
 (SELECT jsonb_agg(r.payload->>'outcome') FROM catalog_scope_sync_count_history d LEFT JOIN catalog_scope_sync_count_history r ON r.debit_id=d.event_id AND r.event_kind='result' WHERE d.quote_id=$1 AND d.event_kind='debit') AS outcomes`;
-const usageSql = `SELECT event_id,payload,recorded_at FROM catalog_scope_sync_count_history
-WHERE account_slot=$1 AND event_kind='usage' ORDER BY position DESC LIMIT 1`;
+const usageAuthoritySql =
+  "SELECT payload,folded_through::text AS folded_through FROM catalog_scope_sync_count_usage_authority WHERE account_slot=$1";
+const usageHistorySql = `SELECT h.position::text AS history_position,h.event_id,h.payload,h.recorded_at
+      FROM catalog_scope_sync_count_history h
+      WHERE h.account_slot=$1 AND h.event_kind='usage' AND h.position > $2::bigint ORDER BY h.position`;
 const totalsSql = `SELECT
 (SELECT count(*) FROM catalog_scope_sync_count_history WHERE account_slot=$1 AND event_kind='debit'
   AND recorded_at > $2::timestamptz)::text AS debits,
@@ -95,7 +98,8 @@ const fixedStatements = new Set([
   historicalSql,
   latestSql,
   stateSql,
-  usageSql,
+  usageAuthoritySql,
+  usageHistorySql,
   totalsSql,
   allocationSql,
   debitsSql,
@@ -136,11 +140,23 @@ export function spendReadPlan(
   return [{ frame: { sql: spendSql, params: [slot, input.before ?? null, limit] } }];
 }
 
+/**
+ * `checkedMs` is the folded authority's last complete check. `foldedThrough` is the
+ * stored summary's position; null when there is none or it is unreadable, so no
+ * history is read.
+ */
 export function quoteReadPlan(
-  scope: { slot: string; quoteId: string; key: string; nowMs: number; observedMs: number | null },
+  scope: {
+    slot: string;
+    quoteId: string;
+    key: string;
+    nowMs: number;
+    checkedMs: number | null;
+    foldedThrough: string | null;
+  },
   mode: "none" | "quote-only" | "ordinary" | "preparation",
 ): readonly QuoteRead[] {
-  const { slot, quoteId, key, nowMs, observedMs } = scope;
+  const { slot, quoteId, key, nowMs, checkedMs, foldedThrough } = scope;
   const read = (sql: string, params: readonly Param[], timestampIndex?: number): QuoteRead => ({
     frame: { sql, params },
     timestampIndex,
@@ -152,8 +168,9 @@ export function quoteReadPlan(
   if (mode === "ordinary") return reads;
   return [
     ...reads,
-    read(usageSql, [slot]),
-    read(totalsSql, [slot, observedMs === null ? null : observedMs - 1_800_000], 1),
+    read(usageAuthoritySql, [slot]),
+    ...(foldedThrough === null ? [] : [read(usageHistorySql, [slot, foldedThrough])]),
+    read(totalsSql, [slot, checkedMs === null ? null : checkedMs - 1_800_000], 1),
     read(allocationSql, [slot, null, nowMs - 1_800_000], 2),
     read(allocationSql, [slot, quoteId, null], 2),
     read(debitsSql, [slot, quoteId, 10_001]),
