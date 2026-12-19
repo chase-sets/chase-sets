@@ -171,7 +171,11 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   return { paySource, settleSource, supportSource, native, control, inc, otherControl, passwords };
 }
 
-type Sources = { payments: PgTransactionalPool; settlement: PgTransactionalPool; "platform-operations": PgTransactionalPool };
+type Sources = {
+  payments: PgTransactionalPool;
+  settlement: PgTransactionalPool;
+  "platform-operations": PgTransactionalPool;
+};
 function incumbent(target: PgTransactionalPool, sources: Sources) {
   const services = settlement.createServices(createProjectionAwarePool(target), {});
   const matches = settlement.buildSubscriptions!(services).filter((s) => s.projectionName === projection);
@@ -445,7 +449,11 @@ it.skipIf(!config)(
           providerReviewId: "prv_2",
           openedAt: at(6),
         });
-        await payment("r2", "fraud-review-closed", { providerReviewId: "prv_2", outcome: "fraudulent", closedAt: at(7) });
+        await payment("r2", "fraud-review-closed", {
+          providerReviewId: "prv_2",
+          outcome: "fraudulent",
+          closedAt: at(7),
+        });
         await payment("d1", "disputed", {
           ...fraud(["ord_d"], [{ orderId: "ord_d", sellerAccountId: "acc_s1" }]),
           paymentId: "pay_d1",
@@ -472,7 +480,10 @@ it.skipIf(!config)(
         expect(a.sup_2).toMatchObject({ status: "closed", active: false, release_reason: "support-closed" });
         expect(a.sup_sup_3).toMatchObject({ hold_id: "hold_sup_3", status: "cancelled", active: false });
         expect(a.sup_4).toMatchObject({ status: "opened", active: true });
-        expect(a.fraud_issfr_1_ord_a_acc_s1).toMatchObject({ order_id: "ord a", flow_type: "stripe-early-fraud-warning" });
+        expect(a.fraud_issfr_1_ord_a_acc_s1).toMatchObject({
+          order_id: "ord a",
+          flow_type: "stripe-early-fraud-warning",
+        });
         expect(a.fraud_prv_1_ord_r_acc_s1).toMatchObject({ status: "closed", active: false });
         expect(a.fraud_prv_2_ord_q_acc_s1).toMatchObject({ status: "opened", active: true });
         expect(a.fraud_pay_d1_ord_d_acc_s1).toMatchObject({ flow_type: "stripe-chargeback", status: "needs_response" });
@@ -574,7 +585,22 @@ it.skipIf(!config)(
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each member's receipt is checkpoint:processed:blocked, Payments, Settlement then Platform Operations.
-      expect(receipts).toEqual([]);
+      expect(receipts).toEqual([
+        "empty=applied 0:0:0 0:0:0 0:0:0",
+        "a=applied 8:8:0 1001:1:0 2011:11:0",
+        "b-incumbent=3",
+        "b-native=applied 10:1:0 1003:1:0 2013:1:0",
+        // The Platform Operations member refuses its page on the array orderId.
+        "d-stall=page refused",
+        "d-incumbent=1",
+        "d-resume=applied 11:0:0 1004:0:0 2015:1:0",
+        "c-support=applied 11:0:0 1004:0:0 2020:5:4",
+        // A member with blocked streams halts the members after it: Settlement's
+        // halts Platform Operations, then Payments' halts both.
+        "c-settlement=applied 11:0:0 1006:2:1",
+        "c-payments=applied 14:3:2",
+        'c-blocked=[["payments.payment-d3",0],["payments.payment-w4",1],["support.support-request-sup_1",0],["support.support-request-sup_6",1],["support.support-request-sup_7",0],["support.support-request-sup_8",0],["settlement.protection-coverage-c3",0]]',
+      ]);
     } finally {
       await closeMultiContextTestPools(pools);
     }
