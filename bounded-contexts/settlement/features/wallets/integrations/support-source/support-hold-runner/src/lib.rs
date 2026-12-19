@@ -1,9 +1,9 @@
 //! The leased Settlement support hold group: Payments' dispute and fraud
 //! facts, Settlement's coverage settlements and Platform Operations' support
 //! request lifecycle into `settlement_support_holds`, all three subscriptions
-//! under the group's one lease in manifest order. No bootstrap, wake,
-//! readiness, recovery or blocked-stream retry: the incumbent's replay-only
-//! reset and retry stay those paths, on handback.
+//! under the group's one lease in manifest order, with the group's replay-only
+//! reset-and-replay recovery and the operator's blocked-stream retry of any
+//! member. No bootstrap, wake or readiness.
 pub const SUBSCRIPTION: &str = "settlement.support-hold-projection";
 pub const PROJECTION: &str = "settlement-support-hold-projection";
 pub const LEASE: &str = "projection-group:settlement.settlement-support-hold-projection";
