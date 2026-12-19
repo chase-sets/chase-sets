@@ -76,8 +76,14 @@ fn replays_both_incumbent_subscriptions_in_manifest_order() {
     ] {
         let s = runner(&contract, &replay);
         assert!(replay.valid());
-        assert_eq!(replay.lease, format!("projection-group:payments.{PROJECTION}"));
-        assert_eq!(replay.checkpoint, format!("{PROJECTION}:{}:v1", replay.source));
+        assert_eq!(
+            replay.lease,
+            format!("projection-group:payments.{PROJECTION}")
+        );
+        assert_eq!(
+            replay.checkpoint,
+            format!("{PROJECTION}:{}:v1", replay.source)
+        );
         assert_eq!(s["subscriptionName"], json!(replay.subscription));
         assert_eq!(s["handlerKind"], json!("projection"));
         assert_eq!(s["targetContextName"], json!(replay.target));
@@ -128,7 +134,10 @@ fn the_context_declares_the_group_reset_and_table() {
     let [group] = groups.as_slice() else {
         panic!("one account risk source group");
     };
-    assert_eq!(group["sourceContextNames"], json!([SETTLEMENT.source, PAYMENTS.source]));
+    assert_eq!(
+        group["sourceContextNames"],
+        json!([SETTLEMENT.source, PAYMENTS.source])
+    );
     assert!(group.get("optionalSourceContextNames").is_none());
     assert!(group.get("projectionRevision").is_none());
     assert_eq!(group["resetStrategy"], json!("replay-only"));
@@ -168,7 +177,8 @@ fn the_handlers_are_the_incumbent_text() {
     let source = include_str!("../../account-risk-source-projection.ts");
     assert_eq!(
         source.trim_end_matches('\n'),
-        format!(r#"import {{
+        format!(
+            r#"import {{
   normalizePayoutReviewHoldPayload,
   payoutReviewHoldFactTypes,
 }} from "@chase-sets/event-core/payout-review-hold-facts";
@@ -222,7 +232,8 @@ export function buildPaymentsPaymentsAccountRiskSourceProjectionHandlers(db: PgQ
       );
     }},
   }};
-}}"#)
+}}"#
+        )
     );
 }
 
@@ -230,7 +241,8 @@ export function buildPaymentsPaymentsAccountRiskSourceProjectionHandlers(db: PgQ
 /// throws before any write on a payload it refuses.
 #[test]
 fn the_hold_normalizer_is_the_incumbent_text() {
-    let source = include_str!("../../../../../../../../contracts/event-core/payout-review-hold-facts.ts");
+    let source =
+        include_str!("../../../../../../../../contracts/event-core/payout-review-hold-facts.ts");
     let start = source
         .find("export function normalizePayoutReviewHoldPayload")
         .unwrap();
@@ -264,7 +276,10 @@ fn holds_upsert_the_trimmed_account_at_the_recorded_time() {
     let placed = run(HOLD_SQL, vec![s("acc_1"), s("true"), s(AT)]);
     assert_eq!(step(HOLD_PLACED, hold(json!({}))), placed);
     assert_eq!(
-        step(HOLD_RELEASED, hold(json!({ "accountId": " \u{feff}acc_1\t" }))),
+        step(
+            HOLD_RELEASED,
+            hold(json!({ "accountId": " \u{feff}acc_1\t" }))
+        ),
         run(HOLD_SQL, vec![s("acc_1"), s("false"), s(AT)])
     );
     for ok in [
@@ -286,26 +301,42 @@ fn a_refused_hold_throws_in_the_normalizers_order() {
         (json!({ "accountId": "<absent>" }), "accountId"),
         (json!({ "reason": " \n " }), "reason"),
         (json!({ "reason": "x".repeat(501) }), "reason"),
-        (json!({ "reason": "\u{1F600}".repeat(251), "source": "x" }), "reason"),
+        (
+            json!({ "reason": "\u{1F600}".repeat(251), "source": "x" }),
+            "reason",
+        ),
         (json!({ "reason": 5 }), "reason"),
-        (json!({ "source": "Operator", "sourceReference": "" }), "source"),
+        (
+            json!({ "source": "Operator", "sourceReference": "" }),
+            "source",
+        ),
         (json!({ "source": null }), "source"),
         (json!({ "sourceReference": "  " }), "sourceReference"),
         (json!({ "sourceReference": 3 }), "sourceReference"),
         (json!({ "sourceReference": false }), "sourceReference"),
     ] {
-        assert_eq!(step(HOLD_RELEASED, hold(fields.clone())), Step::Throw(check), "{fields}");
+        assert_eq!(
+            step(HOLD_RELEASED, hold(fields.clone())),
+            Step::Throw(check),
+            "{fields}"
+        );
     }
 }
 
 #[test]
 fn fraud_facts_bind_their_members() {
     assert_eq!(
-        step(FRAUD_WARNING, json!({ "buyerAccountId": "acc_1", "receivedAt": AT, "orderId": "o" })),
+        step(
+            FRAUD_WARNING,
+            json!({ "buyerAccountId": "acc_1", "receivedAt": AT, "orderId": "o" })
+        ),
         run(WARNING_SQL, vec![s("acc_1"), s(AT)])
     );
     assert_eq!(
-        step(REVIEW_OPENED, json!({ "buyerAccountId": 12, "openedAt": null })),
+        step(
+            REVIEW_OPENED,
+            json!({ "buyerAccountId": 12, "openedAt": null })
+        ),
         run(OPENED_SQL, vec![s("12"), None])
     );
     assert_eq!(
@@ -313,12 +344,23 @@ fn fraud_facts_bind_their_members() {
         run(OPENED_SQL, vec![s("true"), None])
     );
     assert_eq!(
-        step(REVIEW_CLOSED, json!({ "buyerAccountId": "acc_1", "outcome": "approved", "closedAt": AT })),
+        step(
+            REVIEW_CLOSED,
+            json!({ "buyerAccountId": "acc_1", "outcome": "approved", "closedAt": AT })
+        ),
         run(CLOSED_SQL, vec![s("acc_1"), s("false"), s(AT)])
     );
-    for outcome in [json!("declined"), json!("Approved"), json!(null), json!(["approved"])] {
+    for outcome in [
+        json!("declined"),
+        json!("Approved"),
+        json!(null),
+        json!(["approved"]),
+    ] {
         assert_eq!(
-            step(REVIEW_CLOSED, json!({ "buyerAccountId": "acc_1", "outcome": outcome, "closedAt": AT })),
+            step(
+                REVIEW_CLOSED,
+                json!({ "buyerAccountId": "acc_1", "outcome": outcome, "closedAt": AT })
+            ),
             run(CLOSED_SQL, vec![s("acc_1"), s("true"), s(AT)])
         );
     }
@@ -331,11 +373,17 @@ fn fraud_facts_bind_their_members() {
 #[test]
 fn an_unrendered_member_stalls() {
     assert_eq!(
-        step(FRAUD_WARNING, json!({ "buyerAccountId": ["acc_1"], "receivedAt": AT })),
+        step(
+            FRAUD_WARNING,
+            json!({ "buyerAccountId": ["acc_1"], "receivedAt": AT })
+        ),
         Step::Stall("buyerAccountId")
     );
     assert_eq!(
-        step(REVIEW_CLOSED, json!({ "buyerAccountId": "acc_1", "closedAt": {} })),
+        step(
+            REVIEW_CLOSED,
+            json!({ "buyerAccountId": "acc_1", "closedAt": {} })
+        ),
         Step::Stall("closedAt")
     );
 }

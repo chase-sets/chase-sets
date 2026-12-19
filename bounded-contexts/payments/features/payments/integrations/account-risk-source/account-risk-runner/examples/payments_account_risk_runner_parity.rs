@@ -36,10 +36,34 @@ async fn probe(data: Value) -> Option<String> {
     }
     let comment = format!("payments-account-risk-runner-parity:{marker}");
     // Each member reads its own source schema through its own role.
-    let settlement = endpoint(&data, "settlement", "account_risk_settlement_events", "account_risk_settlement_reader", &comment)?;
-    let payments = endpoint(&data, "payments", "account_risk_payments_events", "account_risk_payments_reader", &comment)?;
-    let target = endpoint(&data, "target", "account_risk_native", "account_risk_target_writer", &comment)?;
-    let control = endpoint(&data, "control", "account_risk_control", "account_risk_lease_writer", &comment)?;
+    let settlement = endpoint(
+        &data,
+        "settlement",
+        "account_risk_settlement_events",
+        "account_risk_settlement_reader",
+        &comment,
+    )?;
+    let payments = endpoint(
+        &data,
+        "payments",
+        "account_risk_payments_events",
+        "account_risk_payments_reader",
+        &comment,
+    )?;
+    let target = endpoint(
+        &data,
+        "target",
+        "account_risk_native",
+        "account_risk_target_writer",
+        &comment,
+    )?;
+    let control = endpoint(
+        &data,
+        "control",
+        "account_risk_control",
+        "account_risk_lease_writer",
+        &comment,
+    )?;
     Some(
         match run_group_fenced(settlement, payments, target, control, "account-risk-native").await {
             Ok(None) => "contended".into(),

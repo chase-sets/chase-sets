@@ -89,7 +89,11 @@ async fn apply(handler: &Handler<'_>, row: &Fact) -> Result<(), Error> {
     if stmt.params() != types || types.len() != statement.values.len() {
         return Err(Error::State);
     }
-    let binds: Vec<TextBind<'_>> = statement.values.iter().map(|v| TextBind(v.as_deref())).collect();
+    let binds: Vec<TextBind<'_>> = statement
+        .values
+        .iter()
+        .map(|v| TextBind(v.as_deref()))
+        .collect();
     let params: Vec<&(dyn ToSql + Sync)> = binds.iter().map(|b| b as &(dyn ToSql + Sync)).collect();
     handler.execute(&stmt, &params).await.map(drop)
 }

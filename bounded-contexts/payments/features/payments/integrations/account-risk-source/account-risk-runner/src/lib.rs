@@ -227,7 +227,11 @@ pub fn plan(fact: &Fact) -> Option<Step> {
                 let flagged = data.get("outcome").and_then(Value::as_str) != Some("approved");
                 run(
                     CLOSED_SQL,
-                    vec![values[0].clone(), Some(flagged.to_string()), values[1].clone()],
+                    vec![
+                        values[0].clone(),
+                        Some(flagged.to_string()),
+                        values[1].clone(),
+                    ],
                 )
             }
             Err(step) => Some(step),

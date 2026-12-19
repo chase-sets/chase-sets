@@ -63,7 +63,9 @@ function configuration() {
   if ([url, marker, binary].every((v) => v === undefined)) return undefined;
   const u =
     url &&
-    /^postgresql:\/\/payments_account_risk_runner_parity:[0-9a-f]{64}@127\.0\.0\.1:[1-9]\d{0,4}\/payments_account_risk_runner_parity$/u.test(url)
+    /^postgresql:\/\/payments_account_risk_runner_parity:[0-9a-f]{64}@127\.0\.0\.1:[1-9]\d{0,4}\/payments_account_risk_runner_parity$/u.test(
+      url,
+    )
       ? URL.parse(url)
       : null;
   if (
@@ -315,12 +317,7 @@ it.skipIf(!config)(
         tenantId: "tnt_account_risk_fixture",
         audit: { performedByUserId: "usr_fixture", forAccountId: "acc_fixture" },
       } as EventStoreContext;
-      async function append(
-        s: typeof store,
-        streamId: string,
-        eventType: string,
-        payload: JsonObject,
-      ) {
+      async function append(s: typeof store, streamId: string, eventType: string, payload: JsonObject) {
         const [fact] = await s.appendToStream({
           streamId,
           expectedVersion: "any",
