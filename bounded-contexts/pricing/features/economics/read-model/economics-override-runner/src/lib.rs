@@ -237,7 +237,7 @@ fn currency(value: Option<&Value>) -> Option<&str> {
 
 /// `parseFactValue` for a set override, as the `JSON.stringify` text the
 /// incumbent binds into the jsonb placeholder.
-fn fact_value(name: &'static str, raw: Option<&Value>, currency: &str) -> Result<String, Stop> {
+fn fact_value(name: &str, raw: Option<&Value>, currency: &str) -> Result<String, Stop> {
     let fail = Stop::Poison("value");
     let raw = raw.ok_or(Stop::Poison("value"))?;
     let money = |signed: bool| -> Result<String, Stop> {
