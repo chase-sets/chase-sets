@@ -453,15 +453,39 @@ export function createSourceObservationProviderImportRuntime({
       });
 
       let reviewedEvidenceChanged = 0;
+      let reviewedCatalogItemReferencesRefreshed = 0;
+      let reviewedCatalogItemReferencesPendingApplication = 0;
       if (input.syncRunId && recordedObservations.length > 0) {
         const reconcile = (signal?: AbortSignal) =>
           persistCatalogMergeCandidatesFromObservations(
             recordedObservations.map((recorded) => sourceObservationRecordToCandidateRow(recorded.observation)),
             input.context,
-            { preserveTerminalProviderReplays: true, signal },
+            {
+              preserveTerminalProviderReplays: true,
+              signal,
+              onReviewedCatalogItemReferenceRefresh: async ({ catalogItemId, references }) => {
+                for (const reference of references) {
+                  await items.commandHandler({
+                    streamId: `catalog.item-${catalogItemId}`,
+                    command: {
+                      type: "LinkExternalCatalogItemReference",
+                      providerKey: reference.providerKey,
+                      externalKey: reference.externalKey,
+                    },
+                    context: input.context,
+                  });
+                }
+              },
+            },
           );
         const reconciled = input.runImportSideEffect ? await input.runImportSideEffect(reconcile) : await reconcile();
         reviewedEvidenceChanged = reconciled.reviewedEvidenceChangedCandidateIds.length;
+        reviewedCatalogItemReferencesRefreshed = reconciled.reviewedCatalogItemReferenceRefreshes.reduce(
+          (count, refresh) => count + refresh.references.length,
+          0,
+        );
+        reviewedCatalogItemReferencesPendingApplication =
+          reconciled.reviewedCatalogItemReferenceRefreshesPendingApplication;
       }
 
       return {
@@ -475,7 +499,11 @@ export function createSourceObservationProviderImportRuntime({
           payloadFailures.length > 0
             ? payloadFailureReason(payloadFailures, observed, input.providerProfile.displayName)
             : observed > 0
-              ? reviewedEvidenceChangedReason(reviewedEvidenceChanged)
+              ? reviewedEvidenceChangedReason(
+                  reviewedEvidenceChanged,
+                  reviewedCatalogItemReferencesRefreshed,
+                  reviewedCatalogItemReferencesPendingApplication,
+                )
               : `No provider payloads found for ${input.target.name}.`,
         providerUsageEvidence: providerUsageEvidenceFromImportPlan(plan, providerUsageRequestKeys),
       };
@@ -525,12 +553,37 @@ export function createSourceObservationProviderImportRuntime({
     return providerAdapterRegistry.require(profileVersion.providerKey);
   }
 
-  // Reviewed decisions stand; the operator reapplies their Source Observations to update promoted Items.
-  function reviewedEvidenceChangedReason(count: number): string | null {
+  // Reviewed decisions stand. Additive external references are linked automatically for applied
+  // candidate promotions; other changed facts remain review-preserved.
+  function reviewedEvidenceChangedReason(
+    count: number,
+    referencesRefreshed: number,
+    referencesPendingApplication: number,
+  ): string | null {
     if (count === 0) return null;
-    return count === 1
-      ? "1 reviewed Catalog Merge Candidate kept its decision although its provider evidence changed. Reapply its Source Observations to update a promoted Catalog Item."
-      : `${count} reviewed Catalog Merge Candidates kept their decisions although their provider evidence changed. Reapply their Source Observations to update promoted Catalog Items.`;
+    const candidateText =
+      count === 1
+        ? "1 reviewed Catalog Merge Candidate kept its decision"
+        : `${count} reviewed Catalog Merge Candidates kept their decisions`;
+    if (referencesRefreshed > 0 || referencesPendingApplication > 0) {
+      const details: string[] = [];
+      if (referencesRefreshed > 0) {
+        details.push(
+          referencesRefreshed === 1
+            ? "1 additive external Catalog Item reference was linked to its promoted Catalog Item"
+            : `${referencesRefreshed} additive external Catalog Item references were linked to promoted Catalog Items`,
+        );
+      }
+      if (referencesPendingApplication > 0) {
+        details.push(
+          referencesPendingApplication === 1
+            ? "1 additive external Catalog Item reference will be linked when its candidate promotion is applied"
+            : `${referencesPendingApplication} additive external Catalog Item references will be linked when their candidate promotions are applied`,
+        );
+      }
+      return `${candidateText} although provider evidence changed. ${details.join("; ")}; reviewed Catalog Item facts and identity were not rewritten.`;
+    }
+    return `${candidateText} although provider evidence changed. No reviewed Catalog Item facts or identity were rewritten; non-additive evidence remains preserved under the reviewed decision.`;
   }
 
   function payloadFailureReason(failures: readonly string[], observed: number, providerDisplayName: string): string {
