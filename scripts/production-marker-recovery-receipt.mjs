@@ -41,14 +41,14 @@ export function buildProductionMarkerRecoveryReceipt({ run, productionJob, check
   const markerFailed = marker?.status === "completed" && marker.conclusion === "failure";
   const eligible = Boolean(
     exactWorkflow &&
-      sourceFailed &&
-      productionJob.status === "completed" &&
-      productionJob.conclusion === "failure" &&
-      markerFailed &&
-      requiredSucceeded &&
-      onlyMarkerFailed &&
-      typeof run.head_sha === "string" &&
-      /^[0-9a-f]{40}$/.test(run.head_sha),
+    sourceFailed &&
+    productionJob.status === "completed" &&
+    productionJob.conclusion === "failure" &&
+    markerFailed &&
+    requiredSucceeded &&
+    onlyMarkerFailed &&
+    typeof run.head_sha === "string" &&
+    /^[0-9a-f]{40}$/.test(run.head_sha),
   );
   return {
     schemaVersion: PRODUCTION_MARKER_RECOVERY_RECEIPT_VERSION,
@@ -68,7 +68,10 @@ export function buildProductionMarkerRecoveryReceipt({ run, productionJob, check
     },
     markerStep: { status: marker?.status ?? null, conclusion: marker?.conclusion ?? null },
     requiredSteps: Object.fromEntries(
-      REQUIRED_STEPS.map((name) => [name, { status: required[name]?.status ?? null, conclusion: required[name]?.conclusion ?? null }]),
+      REQUIRED_STEPS.map((name) => [
+        name,
+        { status: required[name]?.status ?? null, conclusion: required[name]?.conclusion ?? null },
+      ]),
     ),
     eligibility: {
       exactWorkflow,
@@ -87,13 +90,22 @@ export function buildProductionMarkerRecoveryReceipt({ run, productionJob, check
 
 async function githubJson(path, token) {
   const response = await fetch(`https://api.github.com/repos/${process.env.GITHUB_REPOSITORY}/${path}`, {
-    headers: { Accept: "application/vnd.github+json", Authorization: `Bearer ${token}`, "X-GitHub-Api-Version": "2022-11-28" },
+    headers: {
+      Accept: "application/vnd.github+json",
+      Authorization: `Bearer ${token}`,
+      "X-GitHub-Api-Version": "2022-11-28",
+    },
   });
   if (!response.ok) throw new Error(`github-authority-read-${response.status}`);
   return response.json();
 }
 
-export async function main({ eventPath = process.env.GITHUB_EVENT_PATH, outPath, summaryPath, token = process.env.GITHUB_TOKEN } = {}) {
+export async function main({
+  eventPath = process.env.GITHUB_EVENT_PATH,
+  outPath,
+  summaryPath,
+  token = process.env.GITHUB_TOKEN,
+} = {}) {
   requireValue(eventPath && outPath && token, "marker-recovery-input-missing");
   const event = JSON.parse(await readFile(eventPath, "utf8"));
   const run = event.workflow_run;
@@ -101,11 +113,18 @@ export async function main({ eventPath = process.env.GITHUB_EVENT_PATH, outPath,
   const jobs = await githubJson(`actions/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`, token);
   const productionJobs = (jobs.jobs ?? []).filter((job) => job.name === PRODUCTION_JOB);
   requireValue(productionJobs.length === 1, "marker-recovery-production-job-missing-or-duplicate");
-  const receipt = buildProductionMarkerRecoveryReceipt({ run, productionJob: productionJobs[0], checkedAt: new Date().toISOString() });
+  const receipt = buildProductionMarkerRecoveryReceipt({
+    run,
+    productionJob: productionJobs[0],
+    checkedAt: new Date().toISOString(),
+  });
   await mkdir(dirname(outPath), { recursive: true });
   await writeFile(outPath, `${JSON.stringify(receipt, null, 2)}\n`);
   if (summaryPath) {
-    await appendFile(summaryPath, `\n### Production marker recovery receipt\n\n- Eligible: **${receipt.eligibility.eligible ? "yes" : "no"}**\n- Source run: \`${run.id}\` attempt \`${run.run_attempt}\`\n- Head: \`${run.head_sha}\`\n- Mutation performed: **no**\n- Action: ${receipt.eligibility.operatorAction}\n`);
+    await appendFile(
+      summaryPath,
+      `\n### Production marker recovery receipt\n\n- Eligible: **${receipt.eligibility.eligible ? "yes" : "no"}**\n- Source run: \`${run.id}\` attempt \`${run.run_attempt}\`\n- Head: \`${run.head_sha}\`\n- Mutation performed: **no**\n- Action: ${receipt.eligibility.operatorAction}\n`,
+    );
   }
   return receipt;
 }

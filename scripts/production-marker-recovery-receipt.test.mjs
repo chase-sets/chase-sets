@@ -26,13 +26,20 @@ function job(markerConclusion = "failure") {
     name: "Deploy Production",
     status: "completed",
     conclusion: "failure",
-    steps: [...names.map((name) => ({ name, status: "completed", conclusion: "success" })), { name: "Mark production release", status: "completed", conclusion: markerConclusion }],
+    steps: [
+      ...names.map((name) => ({ name, status: "completed", conclusion: "success" })),
+      { name: "Mark production release", status: "completed", conclusion: markerConclusion },
+    ],
   };
 }
 
 describe("production marker recovery receipt", () => {
   it("admits only a failure confined to marker publication", () => {
-    const receipt = buildProductionMarkerRecoveryReceipt({ run, productionJob: job(), checkedAt: "2026-12-19T00:00:00.000Z" });
+    const receipt = buildProductionMarkerRecoveryReceipt({
+      run,
+      productionJob: job(),
+      checkedAt: "2026-12-19T00:00:00.000Z",
+    });
     expect(receipt.eligibility.eligible).toBe(true);
     expect(receipt.eligibility.mutationPerformed).toBe(false);
   });
@@ -45,9 +52,17 @@ describe("production marker recovery receipt", () => {
   ])("refuses %s", (_name, runPatch = {}, stepPatch = {}) => {
     const changedRun = { ...run, ...runPatch };
     let changedJob = job();
-    if (stepPatch.name) changedJob = { ...changedJob, steps: changedJob.steps.map((step) => step.name === stepPatch.name ? { ...step, ...stepPatch } : step) };
+    if (stepPatch.name)
+      changedJob = {
+        ...changedJob,
+        steps: changedJob.steps.map((step) => (step.name === stepPatch.name ? { ...step, ...stepPatch } : step)),
+      };
     if (stepPatch.conclusion === "success" && !stepPatch.name) changedJob = { ...changedJob, conclusion: "success" };
-    const receipt = buildProductionMarkerRecoveryReceipt({ run: changedRun, productionJob: changedJob, checkedAt: "2026-12-19T00:00:00.000Z" });
+    const receipt = buildProductionMarkerRecoveryReceipt({
+      run: changedRun,
+      productionJob: changedJob,
+      checkedAt: "2026-12-19T00:00:00.000Z",
+    });
     expect(receipt.eligibility.eligible).toBe(false);
     expect(receipt.eligibility.mutationPerformed).toBe(false);
   });
