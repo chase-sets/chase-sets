@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/channels/features/order-fulfillment-observations/read-model/item-facts-runner",
+  "holds": "The Channels fulfillment item facts runner holds Channels' fulfillment item fact projection writes and reads the shared Fact.",
+  "manifest": "7ce94d5943121daa198d5cb313e0694a872793833ef253acadafa16881cbc92a",
+  "consumers": {
+    "examples/channel_item_facts_runner_parity.rs": "affa0030656affb5c201bc59174b2f0577feb95ebe1ffa578e5e9165cd7c05a7",
+    "src/lib.rs": "676efcdbe2a2c0cafdd47af7993154910c5b046e70b8b0eda07a9b366c9fce1a",
+    "src/postgres.rs": "43a4974a2c5e90627e6ebd4a8a363c27af1b1a3ebbf97e34dd46fe7b37e30e3f",
+    "src/tests.rs": "b3adcd6ff38a0b1edce5eecd0f2dfcfb841967e096bd266fe989294365d7a4c8"
+  }
+}
