@@ -6,6 +6,6 @@
     "examples/hold_runner_parity.rs": "b290939483cfb03d08ee15d8223390659d40f8edf6ba36950c4f2a7b3371f27b",
     "src/lib.rs": "6c82f56ed5c19f469416d88d0db60a21944abc688d5826ab7734956edef77005",
     "src/postgres.rs": "77d90ea11654be0e17171cf6507a3db4ca3cff93dda49f7c1cb3026c2dc4e62a",
-    "src/tests.rs": "3d8e3956d6fd66f548635fc35f779549162fd19d1dbf7863c5e39e98e9beb620"
+    "src/tests.rs": "511b3372bc44b7abb3414de6c68d08d5469dfdcc460e8809f10d0bf4ff0332b5"
   }
 }

@@ -105,6 +105,12 @@ pub enum Refusal {
     /// PostgreSQL array literal. This port does not build those; the group
     /// stalls until an operator hands it back to the incumbent.
     ArrayBind(&'static str),
+    /// A payload object bound directly to a text parameter whose
+    /// `JSON.stringify` text depends on member order (an object with more
+    /// than one member, at any depth). JavaScript orders the parsed jsonb's
+    /// members differently from this port, so the group stalls until an
+    /// operator hands it back to the incumbent.
+    ObjectBind(&'static str),
 }
 
 /// The incumbent's write for the stored fact, or `None` for any other type.
@@ -154,7 +160,7 @@ pub fn plan(kind: &str, data: &Value, recorded_at: &str) -> Result<Option<Statem
 
 /// node-postgres's `prepareValue` for a payload member: undefined and null
 /// bind NULL, a string as itself, a number or boolean through `String`, an
-/// object through `JSON.stringify`.
+/// object through `JSON.stringify` when its text is order-free.
 fn bind(value: Option<&Value>, name: &'static str) -> Result<Option<String>, Refusal> {
     Ok(match value {
         None | Some(Value::Null) => None,
@@ -162,8 +168,19 @@ fn bind(value: Option<&Value>, name: &'static str) -> Result<Option<String>, Ref
         Some(Value::Bool(b)) => Some(b.to_string()),
         Some(Value::Number(n)) => Some(number(n.as_f64().unwrap_or(f64::NAN))),
         Some(Value::Array(_)) => return Err(Refusal::ArrayBind(name)),
-        Some(object @ Value::Object(_)) => Some(stringify(object)),
+        Some(object @ Value::Object(_)) if order_free(object) => Some(stringify(object)),
+        Some(Value::Object(_)) => return Err(Refusal::ObjectBind(name)),
     })
+}
+
+/// Whether `JSON.stringify` text of the value is the same in any member
+/// order: no object in it has more than one member.
+fn order_free(value: &Value) -> bool {
+    match value {
+        Value::Object(members) => members.len() <= 1 && members.values().all(order_free),
+        Value::Array(items) => items.iter().all(order_free),
+        _ => true,
+    }
 }
 
 /// JavaScript's `String(n)`.

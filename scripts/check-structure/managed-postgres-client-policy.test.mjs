@@ -622,9 +622,10 @@ describe("managed Postgres Rust client recognition", () => {
   const hostMain = hostDir + "/src/bin/discovery-projections.rs";
   const hostConfig = hostDir + "/src/projections/config.rs";
   const hostTests = hostDir + "/src/projections/tests.rs";
+  const hostShared = hostDir + "/src/projections/shared.rs";
   function hostFiles() {
     const files = { ...searchWriterFiles(), ...pickerWriterFiles(), ...allocationWriterFiles() };
-    for (const path of [hostManifest, hostMain, hostConfig, hostTests])
+    for (const path of [hostManifest, hostMain, hostConfig, hostTests, hostShared])
       files[path] = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
     return files;
   }
@@ -634,7 +635,7 @@ describe("managed Postgres Rust client recognition", () => {
     const ok = scanNativeFixture(files);
     expect(managedPostgresClientPolicyFailures(ok)).toEqual([]);
     expect(member(ok, hostManifest)?.class).toBe("rust-bound-writer-manifest");
-    for (const path of [hostMain, hostConfig, hostTests])
+    for (const path of [hostMain, hostConfig, hostTests, hostShared])
       expect(member(ok, path)?.class).toBe("rust-validated-seam-writer");
     const other = hostDir + "/src/bin/other.rs";
     const extra = scanNativeFixture({ ...files, [other]: files[hostMain] });
@@ -659,6 +660,7 @@ describe("managed Postgres Rust client recognition", () => {
     "main",
     "config",
     "tests",
+    "shared",
   ])("denies the worker host with %s drift", (change) => {
     const files = hostFiles();
     if (change === "relocated connector" || change === "second connector") {
@@ -695,11 +697,11 @@ describe("managed Postgres Rust client recognition", () => {
     } else if (change === "wrong runner Cargo path") {
       files[hostManifest] = files[hostManifest].replace('/native-projection-runner"', '/other-runner"');
     } else {
-      files[{ main: hostMain, config: hostConfig, tests: hostTests }[change]] += "\n// drift";
+      files[{ main: hostMain, config: hostConfig, tests: hostTests, shared: hostShared }[change]] += "\n// drift";
     }
     const bad = scanNativeFixture(files);
     expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
-    for (const path of [hostManifest, hostMain, hostConfig, hostTests]) expectUnrecognizedRust(bad, path);
+    for (const path of [hostManifest, hostMain, hostConfig, hostTests, hostShared]) expectUnrecognizedRust(bad, path);
   });
 
   const searchWriterDir = "bounded-contexts/discovery/features/search/read-model/search-projection-runner";
