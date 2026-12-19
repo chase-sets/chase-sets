@@ -5308,6 +5308,7 @@ cat "$GITHUB_OUTPUT"`,
     const parity = job.steps.filter((step) => step.name === "Test Discovery's Rust suggestion parity");
     expect(parity).toHaveLength(1);
     expect(parity[0].if).toBe("matrix.db-workspace-group == 'discovery-parity'");
+    expect(parity[0]["timeout-minutes"]).toBe(20);
     expect(parity[0]["continue-on-error"]).toBeUndefined();
     expect(parity[0].env.CHANGED_FILES_JSON).toBe("${{ needs['change-scope'].outputs.changed_files_json }}");
     expect(parity[0].env.CARGO_HTTP_TIMEOUT).toBe("30");
