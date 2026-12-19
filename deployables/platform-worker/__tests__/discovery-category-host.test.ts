@@ -604,7 +604,7 @@ describe("Discovery category host configuration", () => {
         name,
         { database: `${name}_db`, schema: name, role: `${name}_role`, server: "localhost:5433" },
       ]),
-    );
+    ) as Parameters<typeof groupHostFingerprint>[0]["databases"];
     const bindings = order.map((name) => `${name}=${name}_db.${name}.${name}_role@localhost:5433`).join(" ");
     const line = groupHostFingerprint({ build: "build-1", binding, databases, setting: "indexing=on" });
     expect(
@@ -3060,7 +3060,7 @@ describe("platform-worker category host wiring", () => {
       "port: admittedHostPort( timedHostPort( createProjectionSocket(() => served.socket, name), observe, ), input.admission, ),",
     );
     expect(host).toContain(
-      "const launch = { ...input.launch, ...(input.search ? { search: input.search } : {}), ...(picker ? { picker: true } : {}), ...(shared.length > 0 ? { shared } : {}), ...(input.local ? { local: input.local } : {}), };",
+      "const launch = { ...input.launch, ...(input.search ? { search: input.search } : {}), ...(picker ? { picker: true } : {}), ...(shared.length > 0 ? { shared } : {}), ...(input.indexing === undefined ? {} : { indexing: input.indexing }), ...(input.local ? { local: input.local } : {}), };",
     );
     expect(host).toContain(
       "startDiscoveryCategoryHost({ ...launch, urls: input.urls, logger: input.logger, admission });",
