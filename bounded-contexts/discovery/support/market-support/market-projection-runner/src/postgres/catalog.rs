@@ -7,6 +7,7 @@ use super::bind::{Bind, execute, ids, query};
 use super::market::{emit_listing_patch, refresh_feed_row};
 use crate::decode::field;
 use crate::{CATALOG, CATALOG_ORDER};
+use chase_sets_projection_runner::recovery::Reset;
 use chase_sets_projection_runner::{
     Fact, Replay, js,
     postgres::{
@@ -90,6 +91,7 @@ impl Catalog {
 impl Projection for Catalog {
     const REPLAY: Replay = CATALOG;
     const ORDER: u32 = CATALOG_ORDER;
+    const RESET: Option<Reset> = Some(Reset::ReplayOnly);
     async fn apply(&self, handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
         match measures::apply(handler, CATALOG.checkpoint, row).await? {
             Some(Publication::Staged) => Ok(()),
