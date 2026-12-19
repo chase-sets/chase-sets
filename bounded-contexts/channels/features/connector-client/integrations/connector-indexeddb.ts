@@ -50,7 +50,7 @@ export async function changeProviderBudget<T>(
       const read = activate ? store.getAll() : store.get(connectionId);
       let value: T;
       tx.oncomplete = () => resolve(value);
-      tx.onabort = () => reject(tx.error ?? new Error("provider-budget-unavailable"));
+      tx.onabort = () => reject(tx.error ?? new Error("scheduler-unavailable"));
       read.onsuccess = () => {
         try {
           const all = keys?.result;
