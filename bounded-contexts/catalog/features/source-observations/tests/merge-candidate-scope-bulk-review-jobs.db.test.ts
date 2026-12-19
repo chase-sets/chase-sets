@@ -1077,14 +1077,23 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
         const targetBefore = mode === "create" ? null : (await readItem(expectedTarget)).state;
         await completionFacts();
         const job = await submit();
+        // link-existing's only command is the already-held external reference.
+        // The decider emits no event for that duplicate, so crash point c has
+        // no durable command boundary at which to interrupt the worker.
+        const completesWithoutCrash = mode === "link-existing" && point === "c";
 
-        await expect(processOne(runtimeWith({ crash: point }))).resolves.toBe(0);
+        await expect(processOne(runtimeWith({ crash: point }))).resolves.toBe(completesWithoutCrash ? 1 : 0);
         const interrupted = await candidateEvents(candidateId);
         const itemLengthAtCrash = (await readItem(expectedTarget)).history.length;
-        expect(interrupted.applied).toBe(point === "e" ? 1 : 0);
+        expect(interrupted.applied).toBe(point === "e" || completesWithoutCrash ? 1 : 0);
         const incompleteReport = await completionFacts();
-        expect(incompleteReport.manifest.promotions).toEqual({ create: 0, update: 0, ignore: 0, defer: 0 });
-        expect(incompleteReport.unknownFacts).toContain(`merge-candidate-application:${candidateId}`);
+        if (completesWithoutCrash) {
+          expect(incompleteReport.manifest.promotions).toEqual({ create: 0, update: 1, ignore: 0, defer: 0 });
+          expect(incompleteReport.unknownFacts).toEqual([]);
+        } else {
+          expect(incompleteReport.manifest.promotions).toEqual({ create: 0, update: 0, ignore: 0, defer: 0 });
+          expect(incompleteReport.unknownFacts).toContain(`merge-candidate-application:${candidateId}`);
+        }
 
         await drainWorker(services.sourceObservations);
         const completed = await requireJob(services.sourceObservations, job.jobId);

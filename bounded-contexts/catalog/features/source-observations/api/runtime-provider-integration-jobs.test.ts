@@ -11,6 +11,7 @@ import { buildCatalogMergeCandidatesFromObservations } from "./promotion/catalog
 import { catalogMergeCandidateStreamId, sourceObservationStreamId } from "./source-observation-stream-identity";
 import { SOURCE_OBSERVATION_INLINE_EVENT_TARGET_BYTES } from "../domain/source-observation-payload-chunks";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
+import { CatalogDomainError } from "../../../support/runtime-support/common";
 import type { CatalogItemServices } from "../../catalog-items/api/runtime";
 import type { ReferenceDataServices } from "../../reference-data/api/runtime";
 import { reconcileProductionCatalogCompletion } from "../../completion-report/domain/reconcile";
@@ -27,9 +28,13 @@ import {
 import { YGOJSON_YUGIOH_SET_REFERENCE_DATA_UNIT_KEY } from "./provider-adapters/ygojson";
 import { evolveSourceObservation, initialSourceObservationState, type SourceObservationEvent } from "../domain/domain";
 import { createSourceObservationRuntime } from "./runtime";
-import { createSourceObservationProviderImportRuntime } from "./source-observation-provider-import-runtime";
+import {
+  createSourceObservationProviderImportRuntime,
+  linkReviewedCatalogItemReferences,
+} from "./source-observation-provider-import-runtime";
 import { sourceObservationImportFailureDiagnostic } from "./source-observation-import-failure-diagnostic";
 import { createSourceObservationMergeCandidateRuntime } from "./source-observation-merge-candidate-runtime";
+
 import { listCatalogProviderIntegrationOptionsFromProfiles } from "./providers/provider-option-query-resolver";
 import * as providerOptionQueries from "./providers/provider-option-queries";
 import {
@@ -46,6 +51,158 @@ import {
 } from "./seeding/runtime-test-harness";
 
 const BASE_SET_SCOPE_RECORD_ID = "scope_pokemon_base_set";
+
+describe("applied merge-candidate reference refresh", () => {
+  it("continues when one Catalog Item refuses a reference link", async () => {
+    const calls: string[] = [];
+    const items = {
+      commandHandler: async (input: Parameters<CatalogItemServices["commandHandler"]>[0]) => {
+        calls.push(input.command.type);
+        if (calls.length === 1) throw new CatalogDomainError("Archived items cannot be modified.");
+        return { newEvents: [{}], state: {}, version: 0, storedEvents: [] } as never;
+      },
+    } as unknown as CatalogItemServices;
+
+    await expect(
+      linkReviewedCatalogItemReferences({
+        items,
+        refresh: {
+          candidateId: "cand_refresh",
+          catalogItemId: "cat_refresh",
+          references: [
+            { providerKey: "tcgplayer", externalKey: "product:1" },
+            { providerKey: "cardmarket", externalKey: "product:2" },
+          ],
+        },
+        context,
+      }),
+    ).resolves.toEqual({ linked: 1, alreadyLinked: 0, refused: 1 });
+
+    expect(calls).toEqual(["LinkExternalCatalogItemReference", "LinkExternalCatalogItemReference"]);
+  });
+
+  it("reports linked, already-linked, and refused references in the import outcome", async () => {
+    const harness = createIntegrationJobClaimHandoffHarness({
+      scope: { provider: "scryfall", language: "en", setId: "tsp" },
+    });
+    const profiles = staticCatalogProviderIntegrationProfileVersions;
+    const providerProfileVersion = (await profiles.listProfileVersions("scryfall")).find(
+      (item) =>
+        item.profileVersion === "2026.06.19" &&
+        catalogProviderProfileVersionIngestionUnitKey(item) === "scryfall:mtg:single-card:reference-data",
+    )!;
+    let itemCalls = 0;
+    const items = {
+      commandHandler: async () => {
+        itemCalls += 1;
+        if (itemCalls === 3) throw new CatalogDomainError("Archived items cannot be modified.");
+        return {
+          state: {},
+          version: itemCalls,
+          newEvents: itemCalls === 1 ? [{}] : [],
+          storedEvents: [],
+        } as never;
+      },
+    } as unknown as CatalogItemServices;
+    const services = createSourceObservationRuntime(harness.deps, items, harness.referenceData);
+    const mergeCandidates = createSourceObservationMergeCandidateRuntime({
+      deps: harness.deps,
+      profileVersions: profiles,
+    });
+    const refresh = {
+      candidateId: "candidate_refresh",
+      catalogItemId: "catalog_item_refresh",
+      references: [
+        { providerKey: "tcgplayer", externalKey: "product:1" },
+        { providerKey: "cardmarket", externalKey: "product:2" },
+        { providerKey: "tcgdex", externalKey: "product:3" },
+      ],
+    } as const;
+    vi.spyOn(mergeCandidates, "persistCatalogMergeCandidatesFromObservations").mockImplementation(
+      async (_rows, _context, options) => {
+        await options?.onReviewedCatalogItemReferenceRefresh?.(refresh);
+        return {
+          candidates: [],
+          exclusions: [],
+          reviewedEvidenceChangedCandidateIds: [refresh.candidateId],
+          reviewedCatalogItemReferenceRefreshes: [refresh],
+          reviewedCatalogItemReferenceRefreshesPendingApplication: 0,
+        };
+      },
+    );
+    const importRuntime = createSourceObservationProviderImportRuntime({
+      deps: harness.deps,
+      items,
+      referenceData: harness.referenceData,
+      aliasCandidateSink: async () => undefined,
+      providerAdapterRegistry: services.providerAdapterRegistry,
+      mergeCandidates,
+      commandHandler: services.commandHandler,
+    });
+    const adapter: ProviderAdapter = {
+      providerKey: "scryfall",
+      capabilities: { supportsOptionQueries: false, supportsImportPlanning: true, supportsPayloadFetch: true },
+      listIntegrationUnits: async () => [],
+      listOptions: async () => ({ items: [] }),
+      planImport: async (scope) => ({
+        unitKey: scope.unitKey,
+        planKey: "synthetic-scryfall-reference-refresh",
+        scope,
+        transportSteps: [],
+        estimatedPayloads: 1,
+      }),
+      fetchPayloads: async function* (plan) {
+        yield {
+          unitKey: plan.unitKey,
+          providerKey: "scryfall",
+          externalKey: "synthetic-1",
+          payload: {
+            kind: "single-card",
+            card: {
+              id: "synthetic-scryfall-card",
+              uri: "https://provider.example/scryfall",
+              name: "Amrou Scout",
+              lang: "en",
+              set: "tsp",
+              set_id: "c1d109bc-ffd8-428f-8d7d-3f8d7e648046",
+              set_name: "Time Spiral",
+              collector_number: "1",
+              rarity: "common",
+              tcgplayer_id: 900001,
+              released_at: "2006-10-06",
+            },
+          },
+          provenance: { fetchedAt: "2026-07-14T12:00:00.000Z" },
+        };
+      },
+      getCredentialReadiness: async () => [],
+      getTransportDiagnostics: async () => [],
+    };
+
+    const outcome = await importRuntime.importProviderAdapterIntegrationTarget({
+      target: {
+        targetId: "tsp",
+        name: "Time Spiral",
+        scopeKey: "set",
+        values: { setId: "tsp", languageCode: "en" },
+        languageCode: "en",
+      },
+      providerProfile: providerProfileVersion.profile,
+      providerProfileVersion,
+      syncRunId: "job_refresh_counts",
+      context,
+      adapterOverride: adapter,
+      observedAtForEnvelope: () => "2026-07-14T12:00:00.000Z",
+    });
+
+    expect(outcome).toMatchObject({
+      status: "imported",
+      observed: 1,
+      reason:
+        "1 reviewed Catalog Merge Candidate kept its decision although provider evidence changed. 1 additive external Catalog Item reference was linked to its promoted Catalog Item; 1 external Catalog Item reference was already linked to its promoted Catalog Item; 1 external Catalog Item reference could not be linked because its Catalog Item cannot be modified; reviewed Catalog Item facts and identity were not rewritten.",
+    });
+  });
+});
 
 function acceptedScopeMappingRow(
   overrides: Readonly<{
