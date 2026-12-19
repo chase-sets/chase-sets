@@ -12,6 +12,8 @@ import {
   waitForProjectionPositionFromUrl,
   onCortenAdmin,
   type ReadAfterWriteHeaderFactory,
+  DEPLOYED_ADMIN_WRITES_SKIP_REASON,
+  skipDeployedAdminWrites,
 } from "./support/admin-e2e";
 
 type PostagePolicyDetailApiResponse = Readonly<{
@@ -72,6 +74,7 @@ async function setAuthenticatedColorMode(page: Page, mode: "light" | "dark") {
 
 test.describe("commerce admin postage policies", () => {
   test("operator creates, previews, and activates a postage policy @admin-commerce", async ({ page }, testInfo) => {
+    test.skip(skipDeployedAdminWrites, DEPLOYED_ADMIN_WRITES_SKIP_REASON);
     test.setTimeout(240_000);
     test.skip(
       skipDeployedAdminE2e,

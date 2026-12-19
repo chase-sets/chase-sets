@@ -7,6 +7,8 @@ import {
   skipDeployedAdminE2e,
   waitForProjectionPositionFromResponse,
   onCortenAdmin,
+  DEPLOYED_ADMIN_WRITES_SKIP_REASON,
+  skipDeployedAdminWrites,
 } from "./support/admin-e2e";
 
 test.describe("support admin platform feedback", () => {
@@ -47,6 +49,7 @@ test.describe("support admin platform feedback", () => {
   });
 
   test("operator reviews platform feedback @admin-support", async ({ page }) => {
+    test.skip(skipDeployedAdminWrites, DEPLOYED_ADMIN_WRITES_SKIP_REASON);
     test.setTimeout(240_000);
     test.skip(
       skipDeployedAdminE2e,
