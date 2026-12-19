@@ -4,6 +4,7 @@
   "manifest": "67acdca79508d127a9094a122bf910bc08e4e9601d8f935347a49d54d86f8da3",
   "consumers": {
     "examples/market_estimate_runner_parity.rs": "cb53c05f86d99e332de9fb4110ac3ea83d4ac388f7810ef9e61bc82f9143f266",
+    "src/js.rs": "3b6f4fdf5df4047868caeb803a9146dd2faaeaed9d94318754b73a58171b4c50",
     "src/lib.rs": "33eb950e4ea1ca4a44e7e6e589e908bf4fe17456333f7cc15c54f714dd771baf",
     "src/postgres.rs": "78c52d1db9d7349035f4a2b8810a4c3235c4dd39e1f10442f3e7b4cc8da2a5dc",
     "src/tests.rs": "2177a20a427c89526a8476e4b5b4eb113cbe8e3ad428bbce2e6b40f090459816"
