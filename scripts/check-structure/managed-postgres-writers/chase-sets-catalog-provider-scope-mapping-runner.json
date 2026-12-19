@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/catalog/features/provider-scope-mapping/read-model/provider-scope-mapping-runner",
+  "holds": "The Catalog provider scope mapping runner holds Catalog's mapping upsert, its review updates and the truncating reset, and reads the shared Fact.",
+  "manifest": "f848b054148637dda27fd070c908146358b9db0c5a91f4a207b65a3850c877fa",
+  "consumers": {
+    "examples/provider_scope_mapping_runner_parity.rs": "b6a07030735adcb3e35d4defa698ba44d0f119c592382e9a715063cf58840752",
+    "src/lib.rs": "318106279c91c6977560c0fe2b70d25e8654db9926b22fb8b51551c570088b90",
+    "src/postgres.rs": "29a6ab384107d98acab9ee0f473f5d6bada214747cce062da55ba5db2d5eb511",
+    "src/tests.rs": "06d786605b7defadf67fe446113878b3f6af48344dd50607c72dd62bf47d4ede"
+  }
+}
