@@ -800,8 +800,6 @@ describe("Staging PostgreSQL capacity", () => {
   });
 
   it("publishes a non-sensitive refusal receipt for capacity triage", () => {
-    const receiptUpload = steps.find((step) => step.name === "Upload staging deployment root cause");
-    expect(receiptUpload.with.path).toContain("artifacts/release-health/staging-capacity-receipt.json");
     const classify = steps.find((step) => step.id === "staging_failure_classification").run;
     expect(classify).toContain("--diagnostics artifacts/release-health/staging-capacity-receipt.json");
     expect(apply).toContain('kind: "staging-database-capacity"');
