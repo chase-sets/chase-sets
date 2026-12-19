@@ -40,8 +40,9 @@ cannot parse). The plan is `plan` in `src/lib.rs`; the write runs in
 The group's reset is replay-only, as `context.json` declares. The line
 statements are relative, but every list's replay starts at its creation, which
 resets the row, so a replay converges on the same rows. Collections also
-registers these handlers as a projection handler set; it is the same declared
-subscription, not an inline writer, and no other code writes the table.
+registers the incumbent handlers as a projection handler set; that set names
+the same declared subscription rather than an inline or second write path, and
+no other code writes the table.
 
 ## Differences from the incumbent
 
