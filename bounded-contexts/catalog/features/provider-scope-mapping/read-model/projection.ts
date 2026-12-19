@@ -20,6 +20,8 @@ type ProviderScopeMappingProposedData = {
   reviewStatus: ProviderScopeMappingReviewStatus;
   provenance: ProviderScopeMappingProvenance;
   evidence: JsonObject;
+  disposition?: "no-equivalent" | null;
+  dispositionReason?: string | null;
   actor: string;
   policyVersion: string;
 };
@@ -84,13 +86,15 @@ async function upsertProviderScopeMapping(
        review_status,
        provenance,
        evidence,
+       disposition,
+       disposition_reason,
        last_actor,
        last_reason,
        policy_version,
        proposed_at,
        reviewed_at,
        updated_at
-     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NULL, $15, $16, $17, $16)
+     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, NULL, $17, $18, $19, $18)
      ON CONFLICT (mapping_id) DO UPDATE SET
        scope_record_id = EXCLUDED.scope_record_id,
        provider_key = EXCLUDED.provider_key,
@@ -104,6 +108,8 @@ async function upsertProviderScopeMapping(
        review_status = EXCLUDED.review_status,
        provenance = EXCLUDED.provenance,
        evidence = EXCLUDED.evidence,
+       disposition = EXCLUDED.disposition,
+       disposition_reason = EXCLUDED.disposition_reason,
        last_actor = EXCLUDED.last_actor,
        last_reason = EXCLUDED.last_reason,
        policy_version = EXCLUDED.policy_version,
@@ -123,6 +129,8 @@ async function upsertProviderScopeMapping(
       data.reviewStatus,
       JSON.stringify(data.provenance),
       JSON.stringify(data.evidence),
+      data.disposition ?? null,
+      data.dispositionReason ?? null,
       data.actor,
       data.policyVersion,
       recordedAt,

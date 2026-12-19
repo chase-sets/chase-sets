@@ -78,6 +78,10 @@ export const catalogProviderScopeMappingEnglishTranslations = {
   "catalog.features.providerScopeMapping.ui.scopeCoverageDetailPage.confidence.exact": "Exact",
   "catalog.features.providerScopeMapping.ui.scopeCoverageDetailPage.confidence.high": "High",
   "catalog.features.providerScopeMapping.ui.scopeCoverageDetailPage.confidence.manual": "Manual",
+  "catalog.features.providerScopeMapping.ui.scopeCoverageDetailPage.disposition": "Disposition",
+  "catalog.features.providerScopeMapping.ui.scopeCoverageDetailPage.disposition.mapping": "Provider mapping",
+  "catalog.features.providerScopeMapping.ui.scopeCoverageDetailPage.disposition.no.equivalent": "No equivalent set",
+  "catalog.features.providerScopeMapping.ui.scopeCoverageDetailPage.disposition.reason": "Why there is no equivalent",
   "catalog.features.providerScopeMapping.ui.scopeCoverageDetailPage.propose": "Propose",
   "catalog.features.providerScopeMapping.ui.scopeCoverageDetailPage.propose.and.accept": "Propose & accept",
 } as const;

@@ -29,6 +29,8 @@ export type ProviderScopeMappingRow = Readonly<{
   review_status: ProviderScopeMappingReviewStatus;
   provenance: unknown;
   evidence: unknown;
+  disposition?: "no-equivalent" | null;
+  disposition_reason?: string | null;
   last_actor: string | null;
   last_reason: string | null;
   policy_version: string;
