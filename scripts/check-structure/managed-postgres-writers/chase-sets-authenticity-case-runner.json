@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/authenticity/features/cases/read-model/authenticity-case-runner",
+  "holds": "The Authenticity case runner holds Authenticity's case upsert, its transition updates and the truncating reset, and reads the shared Fact.",
+  "manifest": "4e9f5e72117888042ddd4126b043ab222580e199650e61a8e9d203d7b08355db",
+  "consumers": {
+    "examples/authenticity_case_runner_parity.rs": "ce7457aebc465873e9bf799b6e693109666b92d8f454d14561cc6907f9eb06ad",
+    "src/lib.rs": "48b79262a662f63aef13feaafc371f96309e263ce16487f712ab6ee92497fb94",
+    "src/postgres.rs": "027d7813f81f3c1aaa96704e4e7918f8147fe56732c390e934b059583c336d1f",
+    "src/tests.rs": "9606215390dc1f9da47c4173234d4d9012ea28bb65bf74bb719d3677c3e2329e"
+  }
+}
