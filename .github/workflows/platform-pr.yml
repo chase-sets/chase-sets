@@ -467,6 +467,9 @@ jobs:
         if: matrix.db-workspace-group == 'discovery-parity'
         env:
           CHANGED_FILES_JSON: ${{ needs['change-scope'].outputs.changed_files_json }}
+          # Keep a transient git-host outage from consuming the merge-group budget.
+          CARGO_HTTP_TIMEOUT: "30"
+          CARGO_NET_RETRY: "2"
         run: |
           set -euo pipefail
           discovery=bounded-contexts/discovery
