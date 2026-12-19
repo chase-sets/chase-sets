@@ -40,9 +40,10 @@ fn the_replay_names_the_incumbent_group() {
 /// declares it, so a change there fails here.
 #[test]
 fn the_replay_matches_the_worker_graph_contract() {
-    let contract: Value =
-        serde_json::from_str(include_str!("../../../../../tests/worker-graph.contract.json"))
-            .unwrap();
+    let contract: Value = serde_json::from_str(include_str!(
+        "../../../../../tests/worker-graph.contract.json"
+    ))
+    .unwrap();
     let found: Vec<&Value> = contract["runners"]
         .as_array()
         .unwrap()
@@ -89,8 +90,7 @@ fn the_replay_matches_the_worker_graph_contract() {
 /// revision of its own, and registers the projection's own handlers.
 #[test]
 fn the_context_declares_the_subscription_reset_and_table() {
-    let context: Value =
-        serde_json::from_str(include_str!("../../../../../context.json")).unwrap();
+    let context: Value = serde_json::from_str(include_str!("../../../../../context.json")).unwrap();
     let groups: Vec<&Value> = context["projectionGroups"]
         .as_array()
         .unwrap()
@@ -143,7 +143,10 @@ fn the_statements_are_the_incumbent_text() {
         assert_eq!(source.matches(&format!("`{sql}`,")).count(), 1, "{sql}");
     }
     for (pinned, count) in [
-        ("const SAVED_LIST_STREAM_PREFIX = \"collections.saved-list-\";", 1),
+        (
+            "const SAVED_LIST_STREAM_PREFIX = \"collections.saved-list-\";",
+            1,
+        ),
         (
             "  return extractIdFromStreamId(event.streamId, SAVED_LIST_STREAM_PREFIX);",
             1,
