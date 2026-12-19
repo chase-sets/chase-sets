@@ -7,6 +7,8 @@ import {
   expectPageOk,
   skipDeployedAdminE2e,
   onCortenAdmin,
+  DEPLOYED_ADMIN_WRITES_SKIP_REASON,
+  skipDeployedAdminWrites,
 } from "./support/admin-e2e";
 
 const SKIP_REASON = "CATALOG_ADMIN_E2E_EMAIL and CATALOG_ADMIN_E2E_PASSWORD are required for deployed admin-web e2e.";
@@ -125,6 +127,7 @@ test.describe.serial("catalog admin scopes", () => {
   test("scope-sync-held-set-entry uploads, resolves, previews exact ids, and confirms @catalog-admin-integrations", async ({
     page,
   }, testInfo) => {
+    test.skip(skipDeployedAdminWrites, DEPLOYED_ADMIN_WRITES_SKIP_REASON);
     test.setTimeout(120_000);
     test.skip(skipDeployedAdminE2e, SKIP_REASON);
 
