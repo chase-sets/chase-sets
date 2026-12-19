@@ -1,4 +1,4 @@
-import { IDBFactory } from "fake-indexeddb";
+import { IDBFactory, IDBObjectStore } from "fake-indexeddb";
 import { describe, expect, it, vi } from "vitest";
 import { changeProviderBudget } from "../integrations/connector-indexeddb";
 import { createTcgplayerScheduler, retryAfterSeconds, tcgplayerHosts } from "../domain/tcgplayer-scheduler";
@@ -60,6 +60,21 @@ async function readSchedulerState(indexedDB: IDBFactory) {
   });
   db.close();
   return value as { lanes: Record<string, { delay: number; floor: number }> };
+}
+
+async function readLegacyTimingRows(indexedDB: IDBFactory) {
+  const db = await new Promise<IDBDatabase>((resolve, reject) => {
+    const open = indexedDB.open("connector-provider-timing", 1);
+    open.onsuccess = () => resolve(open.result);
+    open.onerror = () => reject(open.error);
+  });
+  const rows = await new Promise<unknown[]>((resolve, reject) => {
+    const request = db.transaction("budgets").objectStore("budgets").getAll();
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  db.close();
+  return rows;
 }
 
 describe("extension-wide TCGplayer scheduler", () => {
@@ -216,16 +231,45 @@ describe("extension-wide TCGplayer scheduler", () => {
         next: f.now() + 600_000,
         served: {},
         retry: {},
-        limited: { orders: { due: f.now() + 600_000, setAt: f.now() } },
       },
       result: undefined,
     }));
-    const scheduler = f.scheduler();
+    let releaseWait!: () => void;
+    const wait = vi.fn(() => new Promise<void>((resolve) => (releaseWait = resolve)));
+    const scheduler = createTcgplayerScheduler({ indexedDB: f.indexedDB, now: f.now, wait, request: f.request });
     await scheduler.activate("new-connection");
-    expect(await scheduler.ready("new-connection", ["order-management-api"])).toBe(false);
     await scheduler.activate("new-connection");
-    expect(await scheduler.ready("new-connection", ["order-management-api"])).toBe(false);
+    const pending = scheduler.run("seller", "orders", "order-management-api", signal, (forward) =>
+      forward(request("order-management-api")),
+    );
+    await vi.waitFor(() => expect(wait).toHaveBeenCalled());
+    expect(f.starts).toEqual([]);
     f.advance(600_000);
+    releaseWait();
+    await pending;
+    expect(f.starts).toEqual(["order-management-api.tcgplayer.com"]);
+  });
+
+  it("retains legacy timing when the scheduler-state write fails, then retries migration", async () => {
+    const f = fixture();
+    await changeProviderBudget(f.indexedDB, "legacy-connection", () => ({
+      next: { next: f.now() + 600_000, served: {}, retry: {} },
+      result: undefined,
+    }));
+    const originalPut = IDBObjectStore.prototype.put;
+    let fail = true;
+    const put = vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(function (value, key) {
+      if (fail && this.name === "scheduler-state") {
+        fail = false;
+        throw new Error("injected-scheduler-write-failure");
+      }
+      return originalPut.call(this, value, key);
+    });
+    const scheduler = f.scheduler();
+    await expect(scheduler.activate("new-connection")).rejects.toThrow("injected-scheduler-write-failure");
+    expect(await readLegacyTimingRows(f.indexedDB)).toHaveLength(1);
+    put.mockRestore();
+    await scheduler.activate("new-connection");
     expect(await scheduler.ready("new-connection", ["order-management-api"])).toBe(true);
   });
 

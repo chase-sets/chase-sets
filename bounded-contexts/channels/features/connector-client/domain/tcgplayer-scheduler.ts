@@ -235,7 +235,7 @@ function readState(raw: unknown, now: number): SchedulerState {
       .map((r) => ({ ...r, until: Math.min(r.until, now + maxInFlight) }));
     for (const retry of Object.values(lane.retry)) heal(retry, now);
     if (lane.cooldown) heal(lane.cooldown, now);
-    lane.next = Math.min(lane.next, now + maxInFlight);
+    lane.next = Math.min(lane.next, now + maxCooldown);
     if (hadLapsedReservation) lane.next = Math.max(lane.next, now + lane.delay);
   }
   return state;
@@ -632,6 +632,7 @@ export function createTcgplayerScheduler(ports: Ports) {
           let reservation: { token?: string; delay: number; refused: boolean };
           try {
             reservation = await reserve(job, host);
+            recoveryAttempts.delete(host);
           } catch (error) {
             if (error instanceof TcgplayerSchedulerStateError) {
               queues.delete(host);
@@ -757,6 +758,7 @@ export function createTcgplayerScheduler(ports: Ports) {
         _id,
         (current, others) => ({ result: [current, ...(others ?? [])] }),
         true,
+        false,
       );
       const legacyRows = rows.filter((row): row is unknown => row !== undefined);
       if (!legacyRows.length) return;

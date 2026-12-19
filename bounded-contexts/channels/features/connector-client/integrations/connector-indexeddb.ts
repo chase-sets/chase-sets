@@ -35,6 +35,7 @@ export async function changeProviderBudget<T>(
   connectionId: string,
   change: (previous: unknown, otherRows?: unknown[]) => { next?: unknown; result: T },
   activate = false,
+  removeOtherRows = true,
 ): Promise<T> {
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
     const open = indexedDB.open("connector-provider-timing", 1);
@@ -59,7 +60,7 @@ export async function changeProviderBudget<T>(
             previous,
             all?.flatMap((key, i) => (key === connectionId ? [] : [read.result[i]])),
           );
-          if (all) for (const key of all) if (key !== connectionId) store.delete(key);
+          if (all && removeOtherRows) for (const key of all) if (key !== connectionId) store.delete(key);
           if (next) store.put(next, connectionId);
           value = result;
         } catch (error) {
