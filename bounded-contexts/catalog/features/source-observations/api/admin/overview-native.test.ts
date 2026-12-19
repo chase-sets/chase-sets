@@ -1,7 +1,12 @@
 import { execFileSync } from "node:child_process";
 import { isAbsolute } from "node:path";
 import { expect, it } from "vitest";
-import { incumbentOverview, nativeOverviewInput, overviewCases } from "./overview-native.test-support";
+import {
+  incumbentOverview,
+  listedExtensionIssueCount,
+  nativeOverviewInput,
+  overviewCases,
+} from "./overview-native.test-support";
 
 const binary = process.env.CATALOG_OVERVIEW_PARITY_BINARY;
 
@@ -92,6 +97,31 @@ it("keeps only valid spend at the overview clock, preserves order and caps befor
   expect(scrydex(read("Count Spend invalid response clock"))?.countSpend).toEqual([]);
   expect(scrydex(read("Count Spend non-array"))?.countSpend).toEqual([]);
   expect(scrydex(read("Count Spend never creates"))).toBeUndefined();
+});
+
+it("keeps every listed extension diagnostic and drops each token outside the vocabularies", () => {
+  const diagnostics = (prefix: string) =>
+    incumbentOverview(overviewCases.find(({ name }) => name.startsWith(prefix))!.input)
+      .unitActivity.units.find(({ unitKey }) => unitKey === "first")!
+      .recentJobs.map(({ jobId, result }) => [jobId, result?.extensionDiagnostics]);
+  const listed = [
+    ...diagnostics("operator-extension diagnostics: every listed path, first"),
+    ...diagnostics("operator-extension diagnostics: every listed path, remaining"),
+  ];
+  // Each job: its origin, its endpoint code, then one line per issue.
+  expect(listed.flatMap(([, lines]) => (lines as string[]).slice(2))).toHaveLength(listedExtensionIssueCount);
+  expect(Object.fromEntries(listed)["extension-listed-0"]).toEqual(
+    expect.arrayContaining(["recheck-refused", "endpoint http-not-success", "search $ invalid_type (missing)"]),
+  );
+  expect(Object.fromEntries(diagnostics("operator-extension diagnostics: refused"))).toEqual({
+    "extension-refused-tokens": ["detail skus[].sku too_big (string)"],
+    "extension-capped": undefined,
+    "extension-first-truthy": undefined,
+    "extension-later-detail": ["sealed-parts-abandoned", "endpoint refused"],
+    "extension-array-detail": undefined,
+    "extension-empty-detail": undefined,
+    "extension-absent": undefined,
+  });
 });
 
 it.skipIf(binary === undefined)("assembles the complete incumbent overview response in Rust", () => {

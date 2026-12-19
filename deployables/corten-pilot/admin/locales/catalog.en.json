@@ -1114,6 +1114,7 @@
   "ssb.ui.page.confirm.and.enqueue": "Confirm and enqueue",
   "ssb.ui.page.state": "State",
   "ssb.ui.page.attempts": "Attempts",
+  "ssb.ui.page.unit.reason": "Reason: {reason}",
   "ssb.ui.page.recovery": "Recovery",
   "ssb.ui.page.retry.unit": "Retry unit",
   "ssb.ui.page.batch.progress": "Batch progress",

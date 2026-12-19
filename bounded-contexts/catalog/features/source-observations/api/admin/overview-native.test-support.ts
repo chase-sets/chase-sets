@@ -10,6 +10,14 @@ import type {
 } from "../source-observation-runtime-contracts";
 import { buildCatalogIntegrationControlPlaneOverview } from "./admin-control-plane-overview";
 import { incumbentProviderReadinessInput, providerReadinessCases } from "./provider-readiness-native.test-support";
+import {
+  sealedShapeIssueCodes,
+  sealedShapeKinds,
+  sealedShapePaths,
+  sealedShapeStages,
+  sealedShapeUnlistedPath,
+} from "../../../operator-session/domain/extension/sealed-products/response-shape";
+import { sealedAnswerEndpointCodes } from "../../../operator-session/domain/extension/sealed-products/answer-contract";
 
 const { input } = providerReadinessCases[1];
 const generatedAt = "2026-06-25T12:00:01.000Z";
@@ -152,6 +160,76 @@ const completeUsage = job("complete-usage", {
 const partialUsage = job("partial-usage", {
   result: result([outcome(null, { providerUsageEvidence: evidence }), outcome(null)]),
 });
+
+// Every listed path of every stage (and the unlisted marker), cycling through
+// the issue codes and kinds, eight to a failed operator-extension child, each
+// child with an origin and endpoint code in turn.
+const extensionFailureOrigins = ["recheck-refused", "extension-reported", "sealed-parts-abandoned", "deadline-expired"];
+const listedShapeIssues = sealedShapeStages
+  .flatMap((stage) => [...sealedShapePaths[stage], sealedShapeUnlistedPath].map((path) => ({ stage, path })))
+  .map((entry, index) => ({
+    ...entry,
+    issue: sealedShapeIssueCodes[index % sealedShapeIssueCodes.length]!,
+    received: sealedShapeKinds[index % sealedShapeKinds.length]!,
+  }));
+const extensionJob = (jobId: string, ...outcomes: SourceObservationIntegrationJobOutcome[]) =>
+  job(jobId, { result: result(outcomes) });
+const extensionFailed = (extensionFailure: unknown, patch: Partial<SourceObservationIntegrationJobOutcome> = {}) =>
+  outcome("extension child failed", { extensionFailure: extensionFailure as never, ...patch });
+export const listedExtensionJobs = Array.from({ length: Math.ceil(listedShapeIssues.length / 8) }, (_, index) =>
+  extensionJob(
+    `extension-listed-${index}`,
+    extensionFailed({
+      origin: extensionFailureOrigins[index % extensionFailureOrigins.length],
+      endpointCode: sealedAnswerEndpointCodes[index % sealedAnswerEndpointCodes.length],
+      responseShape: listedShapeIssues.slice(index * 8, index * 8 + 8),
+    }),
+  ),
+);
+export const listedExtensionIssueCount = listedShapeIssues.length;
+const validIssue = { stage: "detail", path: "skus[].sku", issue: "too_big", received: "string" };
+const refusedExtensionJobs = [
+  // Tokens outside the vocabularies drop their own line only.
+  extensionJob(
+    "extension-refused-tokens",
+    extensionFailed({
+      origin: "timeout",
+      endpointCode: "provider-text",
+      responseShape: [
+        { ...validIssue, stage: "upload" },
+        { ...validIssue, path: "skus[].price" },
+        { ...validIssue, path: "products[].$" },
+        { ...validIssue, stage: "post", path: "skus[].sku" },
+        { ...validIssue, issue: "provider" },
+        { ...validIssue, received: "bigint" },
+        { ...validIssue, received: 1 },
+        validIssue,
+      ],
+    }),
+  ),
+  // The cap reads eight issues; a valid ninth never appears.
+  extensionJob(
+    "extension-capped",
+    extensionFailed({ origin: 7, endpointCode: null, responseShape: [...Array(8).fill("text"), validIssue] }),
+  ),
+  // Only the first failed outcome with a truthy detail counts, even when it yields nothing.
+  extensionJob(
+    "extension-first-truthy",
+    outcome(null, { status: "imported", extensionFailure: { origin: "recheck-refused", endpointCode: null } }),
+    extensionFailed(0),
+    extensionFailed(null),
+    extensionFailed("deadline-expired"),
+    extensionFailed({ origin: "deadline-expired", endpointCode: "timeout" }),
+  ),
+  extensionJob(
+    "extension-later-detail",
+    extensionFailed(false),
+    extensionFailed({ origin: "sealed-parts-abandoned", endpointCode: "refused", responseShape: "search" }),
+  ),
+  extensionJob("extension-array-detail", extensionFailed([{ origin: "recheck-refused" }])),
+  extensionJob("extension-empty-detail", extensionFailed({ origin: "", endpointCode: "", responseShape: [] })),
+  extensionJob("extension-absent", outcome("no detail")),
+];
 
 const sourceProfile = catalogProviderIntegrationProfileVersions[0]!;
 const sectionFingerprints = catalogProviderProfileEditableSectionFingerprints(sourceProfile);
@@ -317,6 +395,18 @@ export const overviewCases = [
         debit("exact-response-clock", { debitedAt: generatedAt, outcome: "acquiring" }),
       ],
     }),
+  },
+  {
+    name: "operator-extension diagnostics: every listed path, first chunk",
+    input: fixture({ recentJobs: listedExtensionJobs.slice(0, 12) }),
+  },
+  {
+    name: "operator-extension diagnostics: every listed path, remaining chunks",
+    input: fixture({ recentJobs: listedExtensionJobs.slice(12) }),
+  },
+  {
+    name: "operator-extension diagnostics: refused tokens, cap and first detail",
+    input: fixture({ recentJobs: refusedExtensionJobs }),
   },
   {
     name: "Count Spend caps positions before dropping invalid rows",
