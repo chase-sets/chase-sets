@@ -1,12 +1,14 @@
 # Discovery offer-standing projection runner
 
-The opt-in `native-postgres` feature runs one leased pass of
+The opt-in `native-postgres` feature runs one leased pass, one leased
+recovery step or an operator's blocked-stream retry of
 `discovery.offer-standing-projection` (source Marketplace, target Discovery,
 subscription version 1, revision 1, checkpoint
 `discovery.offer-standing-projection:marketplace:v1`) over the two
 `marketplace.seller-listing-availability` offer facts. Its settings are
-checked against the Discovery worker-graph contract. This crate has no worker
-selection, grant, readiness, wake or serving change.
+checked against the Discovery worker-graph contract, and its owned table and
+reset against the Discovery manifest. This crate has no worker selection,
+grant, readiness, wake or serving change.
 
 The shared runner owns the sessions, lease, transaction, application ledger
 and quarantine. Each fact runs the incumbent's statements from
@@ -23,8 +25,12 @@ the append lock, the outbox, topic and head rows, the 24-hour expiry and the
 
 ## Differences from the incumbent
 
-- There is no native recovery. The incumbent resets this group by truncating
-  its table, and that stays the reset path.
+- Recovery is the incumbent's `truncate-owned-tables` reset: the shared
+  runner's leased steps truncate `discovery_buyer_offer_standing`, clear the
+  ledger and replay. The realtime outbox is not owned, so a replay rewrites
+  the same outbox rows (keyed by position and patch key) and sends their wake
+  hints again, as the incumbent's rebuild does. A foreign key into the table
+  from outside the group refuses the native truncate and changes nothing.
 - Stored outbox payloads hold the same JSON value and byte length, but object
   keys may be in a different order. `readRealtimePatches` passes the stored
   text through, so a client can see the different key order, though not a
@@ -49,9 +55,12 @@ runs the native runner against the real TypeScript handler and compares
 standing, outbox rows (by identity, payload as `jsonb` and payload bytes),
 topic rows, heads, the ledger, quarantine and the distinct wake hints. It
 covers transitions with paging past 100 offers, every offer row shape, stale
-and empty buyers, handback in both directions, a fact the port does not decode
-with its handback, and an invalid topic that quarantines on both sides with
-operator retries.
+and empty buyers, handback in both directions, a lost recovery marker that
+truncates and replays to the incumbent's sync (rows, outbox, heads, wake hints
+and generation), an operator rebuild against the incumbent's rebuild, a
+foreign-key dependent that refuses the truncate, a fact the port does not
+decode with its handback, and an invalid topic that quarantines on both sides
+with operator retries.
 
 Use only a fresh disposable PG18 cluster. Set `DISCOVERY_STANDING_RUNNER_URL`
 to a literal 127.0.0.1 nondefault port, with database and disposable

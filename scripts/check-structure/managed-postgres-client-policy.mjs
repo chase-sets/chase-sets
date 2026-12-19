@@ -303,12 +303,12 @@ const categoryWriter = {
 };
 const categoryHost = {
   dir: "deployables/platform-worker/native",
-  manifest: "1ed187e51587e7a25187c62350eca381f764a6b9e477db4b51dc6aa260335be6",
+  manifest: "47e1b5d44a1d91f67d489aba60532cbafec60deb019f1fa95968040f625ff752",
   consumers: {
     "src/bin/discovery-projections.rs": "5130b18d10c0bf352e1ee6ce688c47fc85e5b22e97d801c13bf10e62e7b82e27",
     "src/projections/config.rs": "30bed05973529b919a78dfc279e4995e5a64c0292732a17a5ab7511443795088",
     // The registry of groups served through the shared runner's endpoints.
-    "src/projections/shared.rs": "622d303c1bc2086ae43eb24052ecd46110658ce00c128f4dca14cc5e80d4245f",
+    "src/projections/shared.rs": "f780e7ab92a838c93d1f97029c8837e9cf5ccef1a1806e95ddc44c1c4b384606",
     "src/projections/tests.rs": "25b1d124662ba8e38917590f2feeb6fdf8fc5efe47bdb989e67448bd593557dd",
   },
 };
@@ -413,12 +413,12 @@ const standingWriter = {
     "../offer-standing-native/src/lib.rs": "c3e627086a1fd1f4592b069b7a64d37cbb01d9f9abf85ccd19016f5fab923b8b",
   },
   consumers: {
-    "examples/offer_standing_runner_parity.rs": "b390f305b47bc514026f82fe87573b8dde39990ccbfcb9dc2cd68edf1d084b5a",
+    "examples/offer_standing_runner_parity.rs": "1745b694d0c8d627b9ac715937e58ca95617e39a9edcd2d81ea0ed78fd4316c8",
     // The read-only decode census runs the decoder against a stub and opens no session.
     "examples/offer_standing_decode_census.rs": "915eb77aa0ccf77e68070f2909b6ed353d8a913c85f27db1cfcad06aecec1594",
-    "src/lib.rs": "dba85589465118842ed8081736aabbf7fe963410468d4ed001ffb27cb5eded0c",
-    "src/postgres.rs": "e965932346dba64d293d6ca7484b62355f6325ca3db824af23219cb82609adab",
-    "src/tests.rs": "a83eef5f375b1128169cc11963a73096b5b3fbe9e94f9e468283127cc8286323",
+    "src/lib.rs": "33f96415b42d69c28db786bca24c0045555936160393c8d8ec5279f1a576c4da",
+    "src/postgres.rs": "c3fcf48d156efc364aa24c4394124ac5d47bb2ab855c26c46e512a78321fc3b2",
+    "src/tests.rs": "4eb8c27e0efaa5478eaf0a979fd3b729b51f2f8d96024183767c4b053b4c0f03",
   },
 };
 // The item-detail runner holds its statements and reads the shared Fact; it

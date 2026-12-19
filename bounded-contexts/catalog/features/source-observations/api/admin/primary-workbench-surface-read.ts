@@ -500,8 +500,13 @@ export function catalogSyncScopeFromReadModel(
   const selectedUnitKeys = catalogSync.preview.units
     .filter((unit) => unit.selected && unit.unitKey)
     .map((unit) => unit.unitKey as string);
+  // Only a unit the read offered as eligible and left unselected is excluded.
+  // A blocked unit is left for the planner, which resolves provider
+  // coordinates from the Scope Record's accepted mappings: on Scope Detail the
+  // route names no provider import scope, so every unit reads blocked here,
+  // and excluding them left the planned preview with no units at all.
   const excludedUnitKeys = catalogSync.preview.units
-    .filter((unit) => unit.unitKey && !selectedUnitKeys.includes(unit.unitKey))
+    .filter((unit) => unit.unitKey && unit.eligibility === "eligible" && !selectedUnitKeys.includes(unit.unitKey))
     .map((unit) => unit.unitKey as string);
 
   if (

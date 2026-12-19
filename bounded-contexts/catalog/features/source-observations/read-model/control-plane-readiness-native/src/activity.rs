@@ -9,6 +9,7 @@ use serde_json::value::RawValue;
 use crate::{Readiness, job_failure_reason};
 
 pub mod audit_lifecycle;
+mod extension_diagnostics;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -139,6 +140,8 @@ struct Outcome {
     status: String,
     reason: Option<String>,
     provider_usage_evidence: Option<Usage>,
+    /// Read as the incumbent does: only its closed tokens reach the summary.
+    extension_failure: Option<serde_json::Value>,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -221,6 +224,8 @@ struct ResultSummary {
     totals: Totals,
     outcome_count: usize,
     redacted_failure_reasons: Vec<Box<RawValue>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    extension_diagnostics: Option<Vec<String>>,
     usage: Option<Usage>,
 }
 
@@ -453,10 +458,16 @@ impl JobResult {
                 cache_hit_count: self.sum(|usage| usage.cache_hit_count),
                 cache_miss_count: self.sum(|usage| usage.cache_miss_count),
             });
+        let extension_diagnostics = extension_diagnostics::lines(
+            self.outcomes
+                .iter()
+                .map(|outcome| (outcome.status.as_str(), outcome.extension_failure.as_ref())),
+        )?;
         Ok(ResultSummary {
             totals: self.totals,
             outcome_count: self.outcomes.len(),
             redacted_failure_reasons: reasons,
+            extension_diagnostics,
             usage,
         })
     }

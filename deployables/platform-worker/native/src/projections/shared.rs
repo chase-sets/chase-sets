@@ -221,6 +221,8 @@ groups! {
         streams: &[];
     "price-orders" => chase_sets_pricing_order_input_runner,
         streams: &[];
+    "discovery-offer" => chase_sets_discovery_offer_standing_runner,
+        streams: &[];
 }
 
 /// One subscription of a group that reads several sources: its replay contract,
