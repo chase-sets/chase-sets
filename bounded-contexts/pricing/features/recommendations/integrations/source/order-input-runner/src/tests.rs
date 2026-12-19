@@ -175,7 +175,9 @@ fn the_statements_are_the_incumbent_text() {
         "      await db.query(`{DELETE}`, [data.orderId]);\n\n      for (const line of data.lines) {{\n        await db.query(\n          `{INSERT}`,\n          [\n            data.orderId,\n            line.lineId,\n            data.buyerAccountId,\n            data.sellerAccountId,\n            line.catalogItemId,\n            line.productId,\n            line.unitPriceAmount,\n            line.quantity,\n            event.timing.recordedAt,\n          ],\n        );\n      }}\n    }},\n"
     );
     let update = |sql: &str, at: &str| {
-        format!("      await db.query(\n        `{sql}`,\n        [data.orderId, data.{at}],\n      );\n    }},\n")
+        format!(
+            "      await db.query(\n        `{sql}`,\n        [data.orderId, data.{at}],\n      );\n    }},\n"
+        )
     };
     for (pinned, count) in [
         (created, 1),
@@ -206,17 +208,22 @@ fn a_creation_deletes_the_order_then_inserts_each_line() {
         ),
         vec![
             run(DELETE, vec![s("ord_1")]),
-            line([Some("l1"), Some("ci_1"), Some("p1"), Some("4.50"), Some("2")]
-            ),
-            line([Some("l2"), Some("ci_2"), Some("p2"), Some("1.5"), Some("3")]
-            ),
+            line([
+                Some("l1"),
+                Some("ci_1"),
+                Some("p1"),
+                Some("4.50"),
+                Some("2")
+            ]),
+            line([Some("l2"), Some("ci_2"), Some("p2"), Some("1.5"), Some("3")]),
         ]
     );
 }
 
 #[test]
 fn lines_iterate_as_javascript_does() {
-    let order = json!({ "orderId": "ord_1", "buyerAccountId": "buy_1", "sellerAccountId": "sel_1" });
+    let order =
+        json!({ "orderId": "ord_1", "buyerAccountId": "buy_1", "sellerAccountId": "sel_1" });
     let with = |lines: Value| {
         let mut data = order.clone();
         data["lines"] = lines;
@@ -285,7 +292,10 @@ fn an_array_or_object_bind_stalls_where_node_would_send_it() {
             CREATED,
             json!({ "orderId": "ord_1", "sellerAccountId": {}, "lines": [{}] })
         ),
-        vec![run(DELETE, vec![s("ord_1")]), Step::Stall("sellerAccountId")]
+        vec![
+            run(DELETE, vec![s("ord_1")]),
+            Step::Stall("sellerAccountId")
+        ]
     );
     // A null line throws before its binds are prepared.
     assert_eq!(
