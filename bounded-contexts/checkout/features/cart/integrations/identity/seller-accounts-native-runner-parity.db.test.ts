@@ -436,11 +436,11 @@ it.skipIf(!config)(
       };
       const incumbentSync = async () => {
         let settled = "completed";
-        await leased(otherControl, "accounts-incumbent", (ctx) => syncProjectionGroup(incumbent(inc, sources), ctx)).catch(
-          (error: unknown) => {
-            settled = error instanceof Error ? error.message : "rejected";
-          },
-        );
+        await leased(otherControl, "accounts-incumbent", (ctx) =>
+          syncProjectionGroup(incumbent(inc, sources), ctx),
+        ).catch((error: unknown) => {
+          settled = error instanceof Error ? error.message : "rejected";
+        });
         return settled;
       };
       await withProbe(config, fixture.passwords, async (probe) => {
@@ -712,11 +712,18 @@ it.skipIf(!config)(
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each member's receipt is checkpoint:processed:blocked, Identity then Marketplace.
-      expect(receipts.slice(0, 0)).toEqual([
+      expect(receipts).toEqual([
         "empty=applied 0:0:0 0:0:0",
         "a=applied 14:14:0 1015:15:0",
         "b-incumbent=2",
         "b-native=applied 16:1:0 1017:1:0",
+        "f-steps=reset,completed 16:16:0 1017:17:0",
+        "f-incumbent=completed",
+        'f-generation={"state":"active","rebuilding":false,"projection_revision":2}',
+        "f-current=current",
+        "f-after=applied 16:0:0 1017:0:0",
+        "g-steps=reset,completed 16:16:0 1017:17:0",
+        "g-after=applied 16:0:0 1017:0:0",
         "c-identity=page refused",
         "c-identity-incumbent=1",
         "c-market=page refused",
@@ -724,6 +731,16 @@ it.skipIf(!config)(
         "c-resume=applied 17:0:0 1018:0:0",
         "d=applied 22:5:4 1022:4:3",
         'd-blocked=[["identity","identity.account-acc_p",1],["identity","identity.account-acc_q",0],["identity","identity.account-acc_r",0],["identity","identity.user-u1",0],["marketplace","marketplace.review-order-ord_bad",0],["marketplace","marketplace.review-order-ord_r2",0],["marketplace","marketplace.review-r6",0]]',
+        "e-retry=still blocked",
+        "e-retry-market=still blocked",
+        "e-retry-none=already resolved",
+        "e-retry-foreign=retry refused",
+        "e-retry-incumbent=still-blocked",
+        "e-retry-incumbent=still-blocked",
+        // The native replay stops at the unported binds the incumbent applied on
+        // handback; the incumbent at its blocked streams.
+        "h-steps=reset,recovery database error",
+        "h-incumbent=Projection group 'checkout.checkout-seller-accounts-projection' cannot complete rebuild with blocked streams.",
       ]);
     } finally {
       await closeMultiContextTestPools(pools);
