@@ -234,6 +234,41 @@ describe("deployment root-cause taxonomy", () => {
     });
   });
 
+  it("classifies the exact production marker and rollback identity mismatch", () => {
+    const result = classifyDeploymentRootCause({
+      phase: "production-deploy",
+      diagnostics: [
+        'Helm revision 1576 tag "served-image" does not match captured rollback identity "captured-image".',
+      ],
+    });
+
+    expect(result).toMatchObject({
+      rootCauseCode: "production-marker-identity-mismatch",
+      affectedComponent: "production-marker",
+      phase: "production-marker",
+      blocking: true,
+    });
+    expect(result.providerReason).toContain("does not match captured rollback identity");
+  });
+
+  it("does not classify a generic production identity failure as marker drift", () => {
+    expect(
+      classifyDeploymentRootCause({
+        phase: "production-deploy",
+        diagnostics: ["production readiness identity check failed"],
+      }),
+    ).toMatchObject({ rootCauseCode: "unknown" });
+  });
+
+  it("does not classify marker wording from a staging diagnostic as production drift", () => {
+    expect(
+      classifyDeploymentRootCause({
+        phase: "staging-deploy",
+        diagnostics: ["rollback identity does not match captured identity"],
+      }),
+    ).toMatchObject({ rootCauseCode: "unknown" });
+  });
+
   it("maps bounded Playwright install diagnostics to staging-browser-install", () => {
     expect(
       classifyDeploymentRootCause({
