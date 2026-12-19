@@ -784,7 +784,9 @@ function getUserIdListEnv(name: string): readonly string[] {
 }
 import { loadCatalogProviderSendWindowEnabled } from "@chase-sets/platform-runtime/config-schema";
 
-export function loadDiscoveryCategoryHostUrls(env: Readonly<Record<string, string | undefined>>) {
+export function loadDiscoveryCategoryHostUrls(
+  env: Readonly<Record<string, string | undefined>>,
+): Readonly<Record<string, string | undefined>> {
   return {
     catalog: env.BOOTSTRAP_DATABASE_URL_CATALOG?.trim() || undefined,
     discovery: env.BOOTSTRAP_DATABASE_URL_DISCOVERY?.trim() || undefined,

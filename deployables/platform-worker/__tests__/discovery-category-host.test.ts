@@ -642,7 +642,7 @@ describe("Discovery category host configuration", () => {
       control: plain("control_user", "control"),
     };
     const inherited = { DEPLOYMENT_ENVIRONMENT: "preview", CHASE_SETS_PREVIEW_POSTGRES_HOST: host };
-    const targets = categoryHostTargets(preview, false, false, inherited);
+    const targets = categoryHostTargets(preview, false, [], inherited);
     const verified = new URL(targets.catalog.url);
     expect(verified.hostname).toBe(host);
     expect([...verified.searchParams]).toEqual([
@@ -680,7 +680,7 @@ describe("Discovery category host configuration", () => {
         inventory: plain("inventory_user", "inventory"),
       },
       true,
-      true,
+      ["allocation"],
       inherited,
     );
     expect([...new URL(picking.inventory!.url).searchParams]).toEqual([
@@ -2575,7 +2575,9 @@ describe("platform-worker category host wiring", () => {
           (ts.isPropertyAssignment(property) || ts.isShorthandPropertyAssignment(property)) &&
           property.name.getText(source) === "dispatch",
       )!;
-      return ts.isPropertyAssignment(dispatch) ? dispatch.initializer.getText(source) : dispatch.name.getText(source);
+      return ts.isPropertyAssignment(dispatch)
+        ? dispatch.initializer.getText(source)
+        : (dispatch as ts.ShorthandPropertyAssignment).name.getText(source);
     });
     // Each shared group's own dispatcher, one pump per group.
     expect(pumped.sort()).toEqual([
