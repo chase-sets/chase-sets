@@ -1837,6 +1837,19 @@ describe("revocation-caller-partition workflow caller", () => {
     }
   });
 
+  it("uploads status when standalone preparation fails before deployment", () => {
+    for (const [jobId, environment] of [
+      ["deploy-staging", "staging"],
+      ["deploy-production", "production"],
+    ]) {
+      const upload = stepNamed(productionWorkflow, jobId, `Upload ${environment} Agent Grant revocation status`);
+      expect(upload.if).toBe(
+        `always() && (steps.${environment}_revocation_prepare.outcome != 'skipped' || steps.${environment}_kubernetes_deploy.outcome != 'skipped')`,
+      );
+      expect(upload.with["if-no-files-found"]).toBe("error");
+    }
+  });
+
   it("documents the shipped selector, refusal codes, status artifact and recovery in the runbook", () => {
     const runbook = readFileSync(resolve(root, "docs/runbooks/doks-platform-operations.md"), "utf8");
     const section = runbook.slice(runbook.indexOf("### Agent Grant Revocation Activation (#10235)"));
