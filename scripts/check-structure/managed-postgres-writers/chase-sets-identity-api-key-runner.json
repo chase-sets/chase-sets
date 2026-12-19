@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/identity/features/api-keys/read-model/api-key-runner",
+  "holds": "The Identity API key runner holds Identity's key and lookup upserts, its key updates and reads and the truncating reset, and reads the shared Fact.",
+  "manifest": "98fa61a4a6a24072005b05a1bdb11b018b281502e5fb3d3946889833a4ebe34f",
+  "consumers": {
+    "examples/api_key_runner_parity.rs": "6cf000a03687682e66a7155106aeed84db704b9c31aa49ddce6b12274d050c59",
+    "src/lib.rs": "3edbb856292dc69c9974fff1dca9af2929c3b9b79a578571bbcdc0b68dfadc6a",
+    "src/postgres.rs": "5da25a536697d4b39b7bea7b6c93dea6b1d934a5cddbd36ccc542ffb19fa2b53",
+    "src/tests.rs": "cc082f6bd146382f76aba14f30f4abcf80422473a03dbb939194e46f69b42273"
+  }
+}

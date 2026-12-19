@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/pricing/features/repricing-policies/read-model/repricing-halt-runner",
+  "holds": "The Pricing repricing halt runner holds Pricing's version-guarded halt upsert under a replay-only reset, and reads the shared Fact.",
+  "manifest": "72c53c66f70ae85f6061e93de20a7bd51b532e78cb33baf69670a6f82a342e03",
+  "consumers": {
+    "examples/repricing_halt_runner_parity.rs": "ac7306f52bc104e941aebca6d53e94bde014291210ed3f71e773f83fe0216d8d",
+    "src/lib.rs": "14a0bbd8d3499fa0a0d6d5ab36444f77af1ec434c89f8b34dd068f4cbc7495e2",
+    "src/postgres.rs": "a77f6dae8658133a93ea3773fe8c969d690e802bd2266cc760cb2b060be487a9",
+    "src/tests.rs": "e3683f4eb43050f0ecbbf58977335fb84e446ad8d93e859affe5155eb8a93cc3"
+  }
+}
