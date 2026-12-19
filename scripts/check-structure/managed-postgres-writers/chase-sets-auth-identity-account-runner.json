@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/auth/support/auth-support/identity-account-runner",
+  "holds": "The Auth identity account runner holds Auth's identity account projection writes and reads the shared Fact.",
+  "manifest": "c553b92afb7a055ee96fdec0741492a104d8228c1160945ab6f218b65f104f67",
+  "consumers": {
+    "examples/auth_account_runner_parity.rs": "836b8a9ccdbba926c333769e2de88a5c62ee41fd2f6a37e5f094833b27c268a2",
+    "src/lib.rs": "c9ace2dd5f1de0d0895ac3ca37ab2b31de640733040bec42f84b9c4050488de3",
+    "src/postgres.rs": "52a2b53cb7516349f92399180a588a60c858d7335e75e4515ea03e72a1f0472e",
+    "src/tests.rs": "7821bbd8d1c14836616a6bd6fb64bf25d7027f80cbea7f6963c519c4d7c0d859"
+  }
+}
