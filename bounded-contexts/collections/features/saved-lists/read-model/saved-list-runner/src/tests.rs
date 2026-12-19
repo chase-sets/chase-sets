@@ -285,7 +285,7 @@ fn line_facts_write_then_refresh_the_membership() {
                     s("list_1"),
                     s("cat_1"),
                     s("prd_1"),
-                    s(r#"[{"a":"\u{e9}","b":1.5}]"#),
+                    s("[{\"a\":\"\u{e9}\",\"b\":1.5}]"),
                     s("3"),
                     None,
                     s(r#"["x"]"#),

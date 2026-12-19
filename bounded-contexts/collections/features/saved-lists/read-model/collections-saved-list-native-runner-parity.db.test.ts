@@ -441,7 +441,9 @@ it.skipIf(!config)(
         // hold, and is reordered to the front, behind another line, with no
         // after line (also the front) and for an unknown line (which leaves a
         // gap); then it is renamed and made unlisted. list_b has a number
-        // title and is archived. list_c has a number line id and a text
+        // title, adds a line id list_a already holds at a later version (line
+        // ids are one key, so the line is left alone and only the count
+        // refreshes) and is archived. list_c has a number line id and a text
         // quantity and is created again, which zeroes its counts and keeps its
         // line. A line on a missing list is stored without a summary, and a
         // cover on one updates nothing. A creation on another context's
@@ -475,6 +477,7 @@ it.skipIf(!config)(
         await fact("details-changed", "list_a", { title: "Binder  \u00e9", description: "Trades", changedAt: at(12) });
         await fact("visibility-changed", "list_a", { visibility: "unlisted", changedAt: at(13) });
         await created("list_b", { title: 42, description: "x" });
+        await added("list_b", "ln_1", 9);
         await fact("archived", "list_b", { archivedAt: at(9) });
         await created("list_c");
         await added("list_c", 7, "4");
@@ -499,6 +502,7 @@ it.skipIf(!config)(
           ["ln_4", 2],
           ["ln_1", 3],
         ]);
+        expect(await summary(native, "list_b")).toMatchObject({ lifecycle: "archived", line_count: 0 });
         expect(await summary(native, "list_c")).toMatchObject({ title: "Again", line_count: 0, tracked_unit_count: "0" });
         expect(await order(native, "list_c")).toEqual([["7", 0]]);
         expect(await summary(native, "missing")).toBeUndefined();
@@ -580,21 +584,21 @@ it.skipIf(!config)(
         await created("q1", { title: null });
         await created("q1");
         await created("q2");
-        await added("q2", "ln_1", 1, 2, { product: undefined });
+        await added("q2", "q2_ln", 1, 2, { product: undefined });
         await created("q3");
-        await added("q3", "ln_1", 0);
+        await added("q3", "q3_ln", 0);
         await created("q4");
-        await added("q4", "ln_1", 1, 2, { product: "card" });
+        await added("q4", "q4_ln", 1, 2, { product: "card" });
         await created("q5");
-        await added("q5", "ln_1", 1, 2, { product: { catalogItemId: "cat_1", productId: "prd_1" } });
+        await added("q5", "q5_ln", 1, 2, { product: { catalogItemId: "cat_1", productId: "prd_1" } });
         await created("q6");
-        await added("q6", "ln_1", 1);
-        await added("q6", "ln_2", 1, 3, { product: product("ln_1") });
+        await added("q6", "q6_ln_1", 1);
+        await added("q6", "q6_ln_2", 1, 3, { product: product("q6_ln_1") });
         await created("q7");
         await fact("visibility-changed", "q7", { visibility: null, changedAt: at(3) });
         await created("q8");
-        await added("q8", "ln_1", 1);
-        await fact("line-changed", "q8", { lineId: "ln_1", trackedQuantity: "many", privateTags: [], changedAt: at(4) });
+        await added("q8", "q8_ln", 1);
+        await fact("line-changed", "q8", { lineId: "q8_ln", trackedQuantity: "many", privateTags: [], changedAt: at(4) });
         await created("q9", { createdAt: "not a time" });
         await added("list_a", "ln_6", 2, 20);
         note("d", await probe());
