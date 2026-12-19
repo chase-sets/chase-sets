@@ -216,6 +216,21 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "inventory-catalog-item-projection",
     sourceContextName: "catalog",
   }),
+  "cart-catalog": Object.freeze({
+    targetContextName: "checkout",
+    projectionName: "checkout-catalog-item-projection",
+    sourceContextName: "catalog",
+  }),
+  "list-catalog": Object.freeze({
+    targetContextName: "collections",
+    projectionName: "collections-catalog-product-projection",
+    sourceContextName: "catalog",
+  }),
+  "listing-catalog": Object.freeze({
+    targetContextName: "marketplace",
+    projectionName: "marketplace-catalog-item-projection",
+    sourceContextName: "catalog",
+  }),
   "turnaround-pub": Object.freeze({
     targetContextName: "inventory",
     projectionName: "inventory-turnaround-publication-projection",

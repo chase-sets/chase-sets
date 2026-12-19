@@ -144,6 +144,12 @@ groups! {
         streams: &[];
     "inv-catalog" => chase_sets_inventory_catalog_item_runner,
         streams: &[];
+    "cart-catalog" => chase_sets_checkout_catalog_item_runner,
+        streams: &[];
+    "list-catalog" => chase_sets_collections_catalog_product_runner,
+        streams: &[];
+    "listing-catalog" => chase_sets_marketplace_catalog_item_runner,
+        streams: &[];
     "turnaround-pub" => chase_sets_inventory_turnaround_publication_runner,
         streams: &[];
     "review-account" => chase_sets_marketplace_review_account_runner,
