@@ -219,6 +219,8 @@ pub struct Coverage {
 #[serde(rename_all = "camelCase")]
 pub struct CoverageRow {
     pub provider_key: String,
+    #[serde(default)]
+    pub unit_key: Option<String>,
     pub state: String,
     #[serde(default)]
     pub mapping: Option<CoverageMapping>,
@@ -234,6 +236,10 @@ pub struct CoverageRow {
 pub struct CoverageMapping {
     pub mapping_id: String,
     pub confidence: String,
+    #[serde(default)]
+    pub disposition: Option<String>,
+    #[serde(default)]
+    pub disposition_reason: Option<String>,
 }
 
 /// The alias review read model (`CatalogAliasReviewReadModel`): the candidates, and the counts and

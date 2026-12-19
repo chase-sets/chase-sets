@@ -40,17 +40,22 @@ function mappingCandidate(overrides: Partial<BuildProviderScopeMappingCandidateI
     evidence: { providerSetUrl: "https://example.test/sv4-5" },
   };
 
+  const coordinates =
+    overrides.disposition === "no-equivalent" && Object.keys(overrides.coordinates ?? {}).length === 0
+      ? {}
+      : {
+          ...base.coordinates,
+          ...overrides.coordinates,
+          language: {
+            ...base.coordinates.language,
+            ...overrides.coordinates?.language,
+          },
+        };
+
   return buildProviderScopeMappingCandidate({
     ...base,
     ...overrides,
-    coordinates: {
-      ...base.coordinates,
-      ...overrides.coordinates,
-      language: {
-        ...base.coordinates.language,
-        ...overrides.coordinates?.language,
-      },
-    },
+    coordinates,
     provenance: {
       ...base.provenance,
       ...overrides.provenance,
@@ -95,6 +100,26 @@ describe("Provider Scope Mapping identity", () => {
 });
 
 describe("Provider Scope Mapping lifecycle", () => {
+  it("records and preserves a no-equivalent disposition without provider coordinates", () => {
+    const candidate = mappingCandidate({
+      coordinates: {},
+      disposition: "no-equivalent",
+      dispositionReason: "This OCG-only set is not represented by the English provider.",
+    });
+    const proposed = apply(initialProviderScopeMappingState, {
+      type: "ProposeProviderScopeMapping",
+      candidate,
+      actor: "usr_1",
+    });
+    const accepted = apply(proposed.state, { type: "AcceptProviderScopeMapping", actor: "usr_2" });
+    expect(accepted.state).toMatchObject({
+      disposition: "no-equivalent",
+      dispositionReason: "This OCG-only set is not represented by the English provider.",
+      reviewStatus: "accepted",
+    });
+    expect(() => mappingCandidate({ coordinates: {}, disposition: "no-equivalent" })).toThrow("requires a reason");
+  });
+
   it("supports propose, accept, reject, auto-accept, and revoke states", () => {
     const proposed = apply(initialProviderScopeMappingState, {
       type: "ProposeProviderScopeMapping",

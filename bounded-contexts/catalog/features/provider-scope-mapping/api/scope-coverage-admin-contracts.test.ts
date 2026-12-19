@@ -229,6 +229,7 @@ describe("buildScopeCoverageMatrix", () => {
     expect(matrix.providers).toEqual([
       {
         providerKey: "rejected-only",
+        unitKey: "pokemon-card-import",
         state: "not-offered",
         mapping: mapProviderScopeMappingCandidate(
           candidateRow({ provider_key: "rejected-only", review_status: "rejected" }),
@@ -239,6 +240,7 @@ describe("buildScopeCoverageMatrix", () => {
       },
       {
         providerKey: "revoked-only",
+        unitKey: "pokemon-card-import",
         state: "not-offered",
         mapping: mapProviderScopeMappingCandidate(
           candidateRow({ provider_key: "revoked-only", review_status: "revoked" }),
@@ -249,6 +251,7 @@ describe("buildScopeCoverageMatrix", () => {
       },
       {
         providerKey: "scrydex",
+        unitKey: "set",
         state: "settled",
         mapping: mapProviderScopeMappingCandidate(set),
         acceptedMappings: [card, sealed, set].map(mapProviderScopeMappingCandidate),
@@ -257,6 +260,7 @@ describe("buildScopeCoverageMatrix", () => {
       },
       {
         providerKey: "scryfall",
+        unitKey: "pokemon-card-import",
         state: "available",
         mapping: mapProviderScopeMappingCandidate(
           candidateRow({ provider_key: "scryfall", review_status: "proposed" }),
@@ -267,6 +271,7 @@ describe("buildScopeCoverageMatrix", () => {
       },
       {
         providerKey: "tcgdex",
+        unitKey: "pokemon-card-import",
         state: "settled",
         mapping: mapProviderScopeMappingCandidate(otherProvider),
         acceptedMappings: [mapProviderScopeMappingCandidate(otherProvider)],
@@ -354,6 +359,7 @@ describe("buildScopeCoverageMatrix", () => {
     expect(matrix.providers).toHaveLength(3);
     const byProvider = Object.fromEntries(matrix.providers.map((row) => [row.providerKey, row]));
     expect(byProvider.tcgdex?.state).toBe("settled");
+    expect(byProvider.tcgdex?.unitKey).toBe("pokemon-card-import");
     expect(byProvider.scrydex?.state).toBe("available");
     expect(byProvider.scryfall?.state).toBe("not-offered");
   });
@@ -377,5 +383,36 @@ describe("buildScopeCoverageMatrix", () => {
     });
 
     expect(matrix.providers).toEqual([]);
+  });
+
+  it("adds a required planner unit when a scope has no mapping row", async () => {
+    const scope = {
+      scope_record_id: "ref_yugioh_beginner_edition_2",
+      product_domain: "yugioh" as const,
+      scope_kind: "set" as const,
+      name: "Beginner's Edition 2",
+      official_set_code: null,
+      release_date: null,
+      lifecycle_status: "active" as const,
+    };
+    const matrix = await buildScopeCoverageMatrix({
+      generatedAt: "2026-07-13T00:00:00.000Z",
+      scope,
+      mappingRows: [],
+      requiredProviderUnits: [{ providerKey: "ygoprodeck", unitKey: "ygoprodeck:yugioh:single-card:reference-data" }],
+      loadSyncStatus: async () => ({ totalObservations: 0, promotedObservations: 0 }),
+    });
+
+    expect(matrix.providers).toEqual([
+      {
+        providerKey: "ygoprodeck",
+        unitKey: "ygoprodeck:yugioh:single-card:reference-data",
+        state: "not-offered",
+        mapping: null,
+        acceptedMappings: [],
+        syncedObservations: 0,
+        promotedObservations: 0,
+      },
+    ]);
   });
 });
