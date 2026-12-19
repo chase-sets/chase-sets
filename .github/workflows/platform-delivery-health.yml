@@ -57,6 +57,10 @@ jobs:
             --github-output "$GITHUB_OUTPUT" \
             --github-summary "$GITHUB_STEP_SUMMARY" \
             --update-issues true
+          git fetch --no-tags --prune origin main production
+          node scripts/release-lag-receipt.mjs \
+            --out artifacts/release-health/delivery-health/delivery-health.json \
+            --summary "$GITHUB_STEP_SUMMARY"
 
       - name: Upload delivery-health record
         if: always()

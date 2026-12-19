@@ -1,0 +1,94 @@
+import { describe, expect, it } from "vitest";
+import { readFile } from "node:fs/promises";
+import { buildReleaseLag, RELEASE_LAG_VERSION } from "./release-lag-receipt.mjs";
+
+const sha = (char) => char.repeat(40);
+
+describe("release-lag/v1", () => {
+  it("reports a current production marker", () => {
+    const record = buildReleaseLag({
+      checkedAt: "2026-12-18T12:00:00Z",
+      mainSha: sha("a"),
+      productionSha: sha("a"),
+      mainEpoch: 100,
+      productionEpoch: 100,
+      driftCommits: 0,
+      isAncestor: true,
+    });
+    expect(record).toMatchObject({
+      schemaVersion: RELEASE_LAG_VERSION,
+      status: "current",
+      driftCommits: 0,
+      driftSeconds: 0,
+    });
+  });
+
+  it("reports an ancestor production marker with measured lag", () => {
+    const record = buildReleaseLag({
+      checkedAt: "2026-12-18T12:00:00Z",
+      mainSha: sha("b"),
+      productionSha: sha("a"),
+      mainEpoch: 220,
+      productionEpoch: 100,
+      driftCommits: 3,
+      isAncestor: true,
+    });
+    expect(record).toMatchObject({ status: "lagging", driftCommits: 3, driftSeconds: 120, isAncestor: true });
+  });
+
+  it("fails closed on a divergent marker", () => {
+    const record = buildReleaseLag({
+      checkedAt: "2026-12-18T12:00:00Z",
+      mainSha: sha("b"),
+      productionSha: sha("a"),
+      mainEpoch: 100,
+      productionEpoch: 220,
+      driftCommits: 0,
+      isAncestor: false,
+    });
+    expect(record).toMatchObject({ status: "diverged", driftCommits: 0, driftSeconds: 0, isAncestor: false });
+  });
+
+  it("rejects malformed identity and counts", () => {
+    expect(() =>
+      buildReleaseLag({
+        mainSha: "bad",
+        productionSha: sha("a"),
+        mainEpoch: 1,
+        productionEpoch: 1,
+        driftCommits: 0,
+        isAncestor: true,
+      }),
+    ).toThrow("release-lag-sha-invalid");
+    expect(() =>
+      buildReleaseLag({
+        mainSha: sha("a"),
+        productionSha: sha("b"),
+        mainEpoch: 1,
+        productionEpoch: 1,
+        driftCommits: -1,
+        isAncestor: true,
+      }),
+    ).toThrow("release-lag-commit-count-invalid");
+    expect(() =>
+      buildReleaseLag({
+        mainSha: sha("a"),
+        productionSha: sha("b"),
+        mainEpoch: 1,
+        productionEpoch: 1,
+        driftCommits: 0,
+        isAncestor: null,
+      }),
+    ).toThrow("release-lag-ancestry-invalid");
+  });
+
+  it("is wired into the canonical delivery-health artifact", async () => {
+    const workflow = await readFile(
+      new URL("../.github/workflows/platform-delivery-health.yml", import.meta.url),
+      "utf8",
+    );
+    expect(workflow).toContain("git fetch --no-tags --prune origin main production");
+    expect(workflow).toContain("node scripts/release-lag-receipt.mjs");
+    expect(workflow).toContain("--out artifacts/release-health/delivery-health/delivery-health.json");
+  });
+});
