@@ -1310,7 +1310,7 @@ fn MarketSummary<'a>(t: ItemMsg, screen: &'a ItemScreen) -> impl Render {
                 }
             </dl>
             if no_buy_market {
-                <div class={Empty}>
+                <div class={(Empty, MarketEmpty)}>
                     <p class={Strong}>{if screen.complete { t.page_no_active_listings() } else { t.page_choose_options() }}</p>
                     <p class={Muted}>
                         {if screen.complete {
