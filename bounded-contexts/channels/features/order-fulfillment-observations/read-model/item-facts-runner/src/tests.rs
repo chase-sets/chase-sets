@@ -78,8 +78,7 @@ fn the_replay_matches_the_worker_graph_contract() {
 /// of its own, and registers the projection's own handlers.
 #[test]
 fn the_context_declares_the_subscription_reset_and_table() {
-    let context: Value =
-        serde_json::from_str(include_str!("../../../../../context.json")).unwrap();
+    let context: Value = serde_json::from_str(include_str!("../../../../../context.json")).unwrap();
     let groups: Vec<&Value> = context["projectionGroups"]
         .as_array()
         .unwrap()
@@ -162,7 +161,11 @@ fn a_non_string_id_throws() {
         json!({ "itemId": true, "accountId": "a", "productId": "p" }),
         json!({}),
     ] {
-        assert_eq!(plan(&fact(CREATED, data.clone())), Err(Stop::Poison), "{data}");
+        assert_eq!(
+            plan(&fact(CREATED, data.clone())),
+            Err(Stop::Poison),
+            "{data}"
+        );
     }
 }
 

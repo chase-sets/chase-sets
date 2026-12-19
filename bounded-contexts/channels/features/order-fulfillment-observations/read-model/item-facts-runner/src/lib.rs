@@ -45,7 +45,8 @@ pub const REPLAY: Replay = Replay {
 
 /// The incumbent's statement, byte for byte: a fact already recorded for the
 /// item keeps its first account and product.
-pub const INSERT: &str = "INSERT INTO channel_fulfillment_item_facts (item_id,account_id,product_id)
+pub const INSERT: &str =
+    "INSERT INTO channel_fulfillment_item_facts (item_id,account_id,product_id)
         VALUES ($1,$2,$3) ON CONFLICT (item_id) DO NOTHING";
 
 /// The insert's binds: the item, account and product ids, each a string.
