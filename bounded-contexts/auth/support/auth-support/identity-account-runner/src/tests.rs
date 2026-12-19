@@ -29,10 +29,7 @@ fn planned(kind: &str, stream: &str, data: Value) -> Statement {
 fn the_replay_names_the_incumbent_group() {
     assert!(REPLAY.valid());
     assert_eq!(REPLAY.checkpoint, format!("{PROJECTION}:identity:v1"));
-    assert_eq!(
-        REPLAY.lease,
-        format!("projection-group:auth.{PROJECTION}")
-    );
+    assert_eq!(REPLAY.lease, format!("projection-group:auth.{PROJECTION}"));
 }
 
 /// The replay is the incumbent subscription as Auth's worker graph
@@ -142,19 +139,36 @@ fn the_statements_are_the_incumbent_helpers_rendering() {
     }
     assert_eq!(keys, EVENT_TYPES);
     for (pinned, count) in [
-        ("      const { accountId, name, displayName, accountType } = event.data as {", 1),
-        ("      await upsertRow(db, {\n        table: \"auth_identity_accounts\",\n        insertColumns: [\"account_id\", \"name\", \"display_name\", \"account_type\", \"status\", \"updated_at\"],\n        conflictColumns: [\"account_id\"],\n        updateColumns: [\"name\", \"display_name\", \"account_type\", \"status\", \"updated_at\"],\n        values: {\n          account_id: accountId,\n          name,\n          display_name: displayName,\n          account_type: accountType,\n          status: \"active\",\n          updated_at: event.timing.recordedAt,\n        },\n      });", 1),
-        ("      const accountId = extractIdFromStreamId(event.streamId, \"identity.account-\");\n      const { name, displayName } = event.data as { name: string; displayName: string };\n      await updateRow(db, {\n        table: \"auth_identity_accounts\",\n        setColumns: [\"name\", \"display_name\", \"updated_at\"],\n        values: {\n          name,\n          display_name: displayName,\n          updated_at: event.timing.recordedAt,\n        },\n        where: {\n          columns: [\"account_id\"],\n          values: { account_id: accountId },\n        },\n      });", 1),
-        ("      const accountId = extractIdFromStreamId(event.streamId, \"identity.account-\");\n      await transitionStatus(db, {\n        table: \"auth_identity_accounts\",\n        idColumn: \"account_id\",\n        id: accountId,\n        status: \"suspended\",\n        updatedAt: event.timing.recordedAt,\n      });", 1),
-        ("      const accountId = extractIdFromStreamId(event.streamId, \"identity.account-\");\n      await transitionStatus(db, {\n        table: \"auth_identity_accounts\",\n        idColumn: \"account_id\",\n        id: accountId,\n        status: \"active\",\n        updatedAt: event.timing.recordedAt,\n      });", 1),
-        ("      const accountId = extractIdFromStreamId(event.streamId, \"identity.account-\");\n      await transitionStatus(db, {\n        table: \"auth_identity_accounts\",\n        idColumn: \"account_id\",\n        id: accountId,\n        status: \"closed\",\n        updatedAt: event.timing.recordedAt,\n      });", 1),
+        (
+            "      const { accountId, name, displayName, accountType } = event.data as {",
+            1,
+        ),
+        (
+            "      await upsertRow(db, {\n        table: \"auth_identity_accounts\",\n        insertColumns: [\"account_id\", \"name\", \"display_name\", \"account_type\", \"status\", \"updated_at\"],\n        conflictColumns: [\"account_id\"],\n        updateColumns: [\"name\", \"display_name\", \"account_type\", \"status\", \"updated_at\"],\n        values: {\n          account_id: accountId,\n          name,\n          display_name: displayName,\n          account_type: accountType,\n          status: \"active\",\n          updated_at: event.timing.recordedAt,\n        },\n      });",
+            1,
+        ),
+        (
+            "      const accountId = extractIdFromStreamId(event.streamId, \"identity.account-\");\n      const { name, displayName } = event.data as { name: string; displayName: string };\n      await updateRow(db, {\n        table: \"auth_identity_accounts\",\n        setColumns: [\"name\", \"display_name\", \"updated_at\"],\n        values: {\n          name,\n          display_name: displayName,\n          updated_at: event.timing.recordedAt,\n        },\n        where: {\n          columns: [\"account_id\"],\n          values: { account_id: accountId },\n        },\n      });",
+            1,
+        ),
+        (
+            "      const accountId = extractIdFromStreamId(event.streamId, \"identity.account-\");\n      await transitionStatus(db, {\n        table: \"auth_identity_accounts\",\n        idColumn: \"account_id\",\n        id: accountId,\n        status: \"suspended\",\n        updatedAt: event.timing.recordedAt,\n      });",
+            1,
+        ),
+        (
+            "      const accountId = extractIdFromStreamId(event.streamId, \"identity.account-\");\n      await transitionStatus(db, {\n        table: \"auth_identity_accounts\",\n        idColumn: \"account_id\",\n        id: accountId,\n        status: \"active\",\n        updatedAt: event.timing.recordedAt,\n      });",
+            1,
+        ),
+        (
+            "      const accountId = extractIdFromStreamId(event.streamId, \"identity.account-\");\n      await transitionStatus(db, {\n        table: \"auth_identity_accounts\",\n        idColumn: \"account_id\",\n        id: accountId,\n        status: \"closed\",\n        updatedAt: event.timing.recordedAt,\n      });",
+            1,
+        ),
         ("await ", 5),
     ] {
         assert_eq!(handlers.matches(pinned).count(), count, "{pinned}");
     }
-    let helpers = include_str!(
-        "../../../../../../infrastructure/event-core-postgres/projection-helpers.ts"
-    );
+    let helpers =
+        include_str!("../../../../../../infrastructure/event-core-postgres/projection-helpers.ts");
     for pinned in [
         "    `INSERT INTO ${table} (${insertColumns.join(\", \")}) VALUES (${placeholders.join(\", \")}) ON CONFLICT (${conflict}) ${conflictAction}${returning}`,",
         "      : `DO UPDATE SET ${updateColumns.map((column) => `${column} = EXCLUDED.${column}`).join(\", \")}${",
@@ -177,7 +191,14 @@ fn a_created_account_binds_its_members_status_and_time() {
     assert_eq!(statement.sql, CREATED_SQL);
     assert_eq!(
         statement.values,
-        vec![s("acc_2"), s("Ann"), s("Caf\u{e9}"), s("seller"), s("active"), s(AT)]
+        vec![
+            s("acc_2"),
+            s("Ann"),
+            s("Caf\u{e9}"),
+            s("seller"),
+            s("active"),
+            s(AT)
+        ]
     );
 }
 
@@ -194,7 +215,14 @@ fn absent_members_bind_null_and_scalars_bind_their_text() {
             json!({ "accountId": 7, "name": true, "displayName": 1.5e300, "accountType": false })
         )
         .values,
-        vec![s("7"), s("true"), s("1.5e+300"), s("false"), s("active"), s(AT)]
+        vec![
+            s("7"),
+            s("true"),
+            s("1.5e+300"),
+            s("false"),
+            s("active"),
+            s(AT)
+        ]
     );
 }
 
@@ -250,7 +278,11 @@ fn a_non_object_payload_stalls() {
 fn an_array_or_object_bind_stalls() {
     let cases = [
         (CREATED, json!({ "accountId": ["a"] }), "accountId"),
-        (CREATED, json!({ "accountType": { "b": 1, "a": 2 } }), "accountType"),
+        (
+            CREATED,
+            json!({ "accountType": { "b": 1, "a": 2 } }),
+            "accountType",
+        ),
         (PROFILE_UPDATED, json!({ "displayName": [] }), "displayName"),
     ];
     for (kind, data, member) in cases {
@@ -266,7 +298,11 @@ fn an_array_or_object_bind_stalls() {
 fn a_stream_outside_the_account_prefix_poisons_it() {
     // The stream is read before any member is bound.
     for (kind, stream, data) in [
-        (PROFILE_UPDATED, "identity.accounts-a", json!({ "displayName": ["A"] })),
+        (
+            PROFILE_UPDATED,
+            "identity.accounts-a",
+            json!({ "displayName": ["A"] }),
+        ),
         (SUSPENDED, "Identity.account-a", json!({})),
         (REACTIVATED, "identity.account", json!({})),
         (CLOSED, "other.identity.account-a", json!({})),

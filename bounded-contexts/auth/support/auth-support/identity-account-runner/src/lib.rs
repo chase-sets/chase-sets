@@ -54,8 +54,7 @@ pub const CREATED_SQL: &str = "INSERT INTO auth_identity_accounts (account_id, n
 
 /// `identity.account.profile-updated`, as `updateRow` renders it: an
 /// existing row only.
-pub const PROFILE_SQL: &str =
-    "UPDATE auth_identity_accounts SET name = $1, display_name = $2, updated_at = $3 WHERE account_id = $4";
+pub const PROFILE_SQL: &str = "UPDATE auth_identity_accounts SET name = $1, display_name = $2, updated_at = $3 WHERE account_id = $4";
 
 /// Suspended, reactivated and closed, as `transitionStatus` renders them, with
 /// the status bound as text.
