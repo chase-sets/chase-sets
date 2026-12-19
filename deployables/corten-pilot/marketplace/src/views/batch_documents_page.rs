@@ -87,7 +87,9 @@ pub fn BatchDocumentsPage<'a>(t: Pilot, documents: &'a Documents, format: Format
                                         }
                                     </a>
                                 } else {
-                                    <span>{t.postage_docs_sheet(pilot::PostageDocsSheet { count: sheet.count, size: &sheet.size })}</span>
+                                    <span>
+                                        {t.postage_docs_sheet(pilot::PostageDocsSheet { count: sheet.count, size: &sheet.size })}
+                                    </span>
                                 }
                             }
                         </div>
