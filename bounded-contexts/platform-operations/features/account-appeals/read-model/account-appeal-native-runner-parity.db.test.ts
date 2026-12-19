@@ -422,7 +422,7 @@ it.skipIf(!config)(
         // applied, so a no-op) and withdraws it at version 2. apl_c is filed
         // with text and number members and recorded with a null note and no
         // operator, which String() keeps as text. A filing on another stream
-        // naming apl_a is a no-op. Another type passes by.
+        // naming apl_a is a no-op. Another type passes by on its own stream.
         await file("apl_a");
         await file("apl_b");
         await file("apl_c", { statement: 5, action: { appealableActionId: "lea_c", source: "marketplace.listing.auto-unlisted", sourceStreamId: "marketplace.listing-l_c", sourceStreamVersion: "4" } });
@@ -431,7 +431,7 @@ it.skipIf(!config)(
         await review(stream("enf_apl_b"));
         await withdraw(stream("enf_apl_b"));
         await file("apl_a", {}, stream("dup_a"));
-        await appendTo(stream("apl_a"), type("noted"), {});
+        await appendTo(stream("apl_z"), type("noted"), {});
         await review(stream("apl_c"));
         await outcome(stream("apl_c"), { outcome: "modified", note: null, operatorUserId: undefined });
         note("a", await probe());
