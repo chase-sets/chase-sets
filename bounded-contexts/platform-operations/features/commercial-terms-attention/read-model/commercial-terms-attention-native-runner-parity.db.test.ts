@@ -372,7 +372,9 @@ it.skipIf(!config)(
         [inc, otherControl],
         [native, control],
       ] as const)
-        await leased(c, "commercial-terms-attention-setup", (ctx) => rebuildProjectionGroup(incumbent(db, source).group, ctx));
+        await leased(c, "commercial-terms-attention-setup", (ctx) =>
+          rebuildProjectionGroup(incumbent(db, source).group, ctx),
+        );
       async function parity() {
         expect(await rows(native)).toEqual(await rows(inc));
         expect(await ledger(native)).toEqual(await ledger(inc));
