@@ -449,7 +449,7 @@ it.skipIf(!config)(
         // twice (the upsert keeps its activation columns), then activated
         // without a reason. A transition on a missing page updates nothing and
         // writes no history; a revision of one writes history anyway. A
-        // number, a boolean and an object bind as their text. A fact outside
+        // number and a boolean bind as their text. A fact outside
         // the prefix and another type pass by.
         await created("pol_a", {
           payload: policy("pol_a-v1", {
@@ -471,7 +471,7 @@ it.skipIf(!config)(
         await retired("pol_b");
         await created("pol_c", { label: 42, status: true });
         await activated("pol_c", { activationReason: null });
-        await created("pol_c", { label: { name: "Policy pol_c", rank: 1.5 }, payload: policy(7) });
+        await created("pol_c", { label: "Policy pol_c", payload: policy(7) });
         await activated("pol_x");
         await retired("pol_y");
         await revised("pol_z");
@@ -501,7 +501,6 @@ it.skipIf(!config)(
         expect(history[0]!.payload).toBe(
           '{"big": 12345678901234567000, "huge": 1000000000000000000000, "list": [1.5, null, true], "text": "é\u2028\\"", "tiny": 0.30000000000000004, "flags": {"fragile": {"extraOunces": 0.5}}, "tareOunces": 1, "negativeZero": 0, "policyVersion": "pol_a-v1", "parcelIncludedOunces": 3}',
         );
-        expect(pages.find((p) => p.policy_id === "pol_c")!.label).toBe('{"name":"Policy pol_c","rank":1.5}');
         console.info("a: create, revise, activate, retire, read-back times and payloads, binds and filters");
 
         // Hand the leased checkpoint to the incumbent on the native target and back.

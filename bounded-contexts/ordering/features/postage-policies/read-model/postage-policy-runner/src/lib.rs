@@ -137,8 +137,10 @@ pub enum Stop {
     /// `event.data` is not a JSON object. The incumbent's page read refuses
     /// such a row before any handler runs, so its group stalls on it.
     Data,
-    /// A value node-postgres binds as an array literal, which this port does
-    /// not render: the group stalls rather than write a different text.
+    /// A value node-postgres binds as an array literal, or an object it binds
+    /// as `JSON.stringify` text in the key order its jsonb payload parsed to.
+    /// This port renders neither, so the group stalls rather than write a
+    /// different text.
     Bind(&'static str),
     /// The handler throws (reading `policyVersion` of an absent or null
     /// payload), which quarantines the stream.
@@ -316,14 +318,15 @@ fn policy_version(payload: Option<&Value>) -> Result<Option<String>, Stop> {
 }
 
 /// A member as node-postgres's `prepareValue` sends it: SQL NULL for null or
-/// undefined, a string as itself, and a number, boolean or object as its
+/// undefined, a string as itself, and a number or boolean as its
 /// `JSON.stringify` text (`String(n)` renders a finite number the same way).
-/// An array becomes a PostgreSQL array literal, which this port refuses.
+/// An array (a PostgreSQL array literal) or an object (its text in jsonb key
+/// order) is refused.
 fn bind(data: &Map<String, Value>, key: &'static str) -> Result<Option<String>, Stop> {
     Ok(match data.get(key) {
         None | Some(Value::Null) => None,
         Some(Value::String(s)) => Some(s.clone()),
-        Some(Value::Array(_)) => return Err(Stop::Bind(key)),
+        Some(Value::Array(_) | Value::Object(_)) => return Err(Stop::Bind(key)),
         Some(value) => Some(js::stringify(value)),
     })
 }

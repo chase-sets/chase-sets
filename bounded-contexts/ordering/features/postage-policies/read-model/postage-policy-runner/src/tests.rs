@@ -286,13 +286,11 @@ fn binds_follow_node_postgres_and_refusals_follow_the_incumbent() {
         plan(&fact(REVISED, created(json!({"payload": null})))),
         Err(Stop::Poison("payload"))
     );
-    // Numbers, booleans and objects bind as their text; a non-object payload
-    // has no version (PostgreSQL then refuses the NOT NULL column).
+    // Numbers and booleans bind as their text; a non-object payload has no
+    // version (PostgreSQL then refuses the NOT NULL column).
     let Some(Plan::Write([page, _])) = plan(&fact(
         CREATED,
-        created(
-            json!({"label": 1e21, "status": true, "createdByUserId": {"id": 1.50}, "payload": [1]}),
-        ),
+        created(json!({"label": 1e21, "status": true, "createdByUserId": 7, "payload": [1]})),
     ))
     .unwrap() else {
         panic!("write");
@@ -301,11 +299,19 @@ fn binds_follow_node_postgres_and_refusals_follow_the_incumbent() {
     assert_eq!(page.values[2], s("true"));
     assert_eq!(page.values[3], None);
     assert_eq!(page.values[4], s("[1]"));
-    assert_eq!(page.values[7], s(r#"{"id":1.5}"#));
-    // An array binds as a PostgreSQL array literal, which the port refuses.
+    assert_eq!(page.values[7], s("7"));
+    // An array binds as a PostgreSQL array literal and an object as its text
+    // in jsonb key order, which the port refuses.
     assert_eq!(
         plan(&fact(CREATED, created(json!({"label": ["a"]})))),
         Err(Stop::Bind("label"))
+    );
+    assert_eq!(
+        plan(&fact(
+            CREATED,
+            created(json!({"createdByUserId": {"id": 1.50, "kind": "user"}}))
+        )),
+        Err(Stop::Bind("createdByUserId"))
     );
     assert_eq!(
         plan(&fact(

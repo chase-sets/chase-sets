@@ -23,7 +23,7 @@ and quarantine. Each fact becomes the statements of the incumbent
   `Date`s.
 
 Every bind is what node-postgres sends: SQL NULL for null or undefined, a
-string as itself, a number, boolean or object as its `JSON.stringify` text,
+string as itself, a number or boolean as its `JSON.stringify` text,
 and the payload's `JSON.stringify` text into jsonb. Reading `policyVersion`
 of an absent or null payload throws and quarantines the stream, as do
 PostgreSQL's rejections (a missing version, label or actor, 31 February).
@@ -38,9 +38,10 @@ the incumbent's replay repeats them.
 
 - A payload that is not an object stalls the group without writing, as the
   incumbent's page read refuses it itself.
-- A member bound as an array (node-postgres sends a PostgreSQL array
-  literal) stalls the group rather than send a different text. No producer
-  writes one.
+- A member bound as an array or object stalls the group rather than send a
+  different text: node-postgres sends a PostgreSQL array literal, or the
+  object's `JSON.stringify` text in its jsonb key order. No producer writes
+  one.
 - A page time outside the years 100 to 9999, or a stored number outside a
   double's range, stalls an activation or retirement rather than reproduce
   `Date` and `JSON.parse` there.
@@ -52,7 +53,7 @@ against the incumbent on separate schemas of one disposable database over the
 same stored facts. It compares both tables, the checkpoint, the ledger and
 quarantine through creation, revision, activation and retirement, re-creation,
 transitions and revisions of missing pages, doubles, offsets and microsecond
-times read back, text binds of numbers, booleans and objects, handback in both
+times read back, text binds of numbers and booleans, handback in both
 directions, replay in place, operator rebuild, six throws and rejections with
 their retries, and a replay that stops on blocked streams. The cutover needs
 the runbook's readiness fingerprint and handback rehearsal like any other
