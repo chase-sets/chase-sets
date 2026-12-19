@@ -2113,6 +2113,7 @@ pub(super) fn app_with_middleware<M: corten::middleware::Middleware>(config: Con
         .layer(platform::telemetry::Spans)
         // Probe route matches in tests at the same stage as the production middleware.
         .middleware(middleware)
+        // Dates in the visitor's zone: Corten keeps the browser's time zone in the corten-zone cookie.
         .client_zone()
         // The cart's count in the shell, read beside each whole page (`crate::chrome`).
         .layout_read(crate::chrome::CartCount(shared.clone()))

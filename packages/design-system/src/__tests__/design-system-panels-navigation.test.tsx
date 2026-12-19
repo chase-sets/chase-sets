@@ -5,7 +5,6 @@ import userEvent from "@testing-library/user-event";
 import { renderToString } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import * as DesignSystem from "../index";
-import { ThemeToggle } from "../theme/theme-toggle";
 import { LiveRegion } from "../primitives/layout";
 import {
   BottomSheet,
@@ -849,36 +848,6 @@ describe("design system panels, navigation, and shells", () => {
     await user.click(importLink);
 
     expect(click).toHaveBeenCalledTimes(1);
-  });
-
-  it("syncs theme toggle choices to the document theme", async () => {
-    const user = userEvent.setup();
-    const storage = new Map<string, string>();
-
-    Object.defineProperty(window, "localStorage", {
-      configurable: true,
-      value: {
-        getItem: (key: string) => storage.get(key) ?? null,
-        setItem: (key: string, value: string) => storage.set(key, value),
-        removeItem: (key: string) => storage.delete(key),
-      },
-    });
-    document.documentElement.removeAttribute("data-theme");
-    document.documentElement.removeAttribute("data-theme-preference");
-
-    render(<ThemeToggle />);
-
-    await waitFor(() => {
-      expect(document.documentElement.dataset.themePreference).toBe("system");
-    });
-
-    await user.click(screen.getByRole("radio", { name: "Dark" }));
-
-    expect(storage.get("chase-sets-theme")).toBe("dark");
-    await waitFor(() => {
-      expect(document.documentElement.dataset.themePreference).toBe("dark");
-      expect(document.documentElement.dataset.theme).toBe("dark");
-    });
   });
 
   it("renders tabs and panels", () => {

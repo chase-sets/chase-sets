@@ -5,6 +5,8 @@ import {
   expectPageOk,
   skipDeployedAdminE2e,
   waitForProjectionPositionFromUrl,
+  DEPLOYED_ADMIN_WRITES_SKIP_REASON,
+  skipDeployedAdminWrites,
 } from "./support/admin-e2e";
 
 type CurrentActorDisplay = Readonly<{
@@ -14,6 +16,7 @@ type CurrentActorDisplay = Readonly<{
 
 test.describe("access admin api keys", () => {
   test("operator creates, rotates, and revokes an API key @admin-access", async ({ page }) => {
+    test.skip(skipDeployedAdminWrites, DEPLOYED_ADMIN_WRITES_SKIP_REASON);
     test.setTimeout(120_000);
     test.skip(
       skipDeployedAdminE2e,
