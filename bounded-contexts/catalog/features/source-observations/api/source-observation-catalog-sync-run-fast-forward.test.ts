@@ -32,6 +32,7 @@ function unit(overrides: Partial<CatalogSyncRunSelectedUnitSnapshot> = {}): Cata
 }
 
 const scope = {
+  scopeVersion: "catalog-sync-scope-v2" as const,
   productDomain: "pokemon",
   productForm: "single-card",
   languageCode: "ja",
