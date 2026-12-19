@@ -140,6 +140,7 @@ export function connectorViteConfig(mode: ConnectorBuildMode = "connector-local"
         generateBundle(_options, bundle) {
           const worker = bundle["background.js"];
           if (
+            (!platform && !harness && Object.keys(bundle).join() !== "background.js") ||
             !worker ||
             worker.type !== "chunk" ||
             worker.imports.length ||
