@@ -8607,10 +8607,7 @@ async fn the_home_page_shows_the_featured_categories_and_the_newest_items_until_
     assert!(html.contains(">New arrivals</h2>"), "{html}");
     assert!(html.contains(r#"href="/search?sort=newest">Browse all new arrivals</a>"#), "{html}");
     assert_eq!(html.matches(">View item</a>").count(), 3, "{html}");
-    assert_eq!(
-        html.matches(r#"class="search-page__no-image"><svg class="icon__icon" viewBox="0 0 24 24" aria-hidden="true""#).count(),
-        3
-    );
+    assert_eq!(html.matches("Default product image").count(), 6, "missing catalog art has an intentional label: {html}");
     assert!(html.contains(r#"href="/items/card-1">View item</a>"#), "{html}");
     // The shelf is in place of the results, and the address it stands for is the search's.
     assert!(!html.contains(r#"<li id="result-"#), "{html}");
