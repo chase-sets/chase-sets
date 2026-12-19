@@ -15,7 +15,11 @@ describeDb("provider scope mapping no-equivalent read model", () => {
   let pool: PgTransactionalPool;
 
   beforeAll(async () => {
-    const urls = createMultiContextTestDatabaseUrls(process.env.TEST_DATABASE_URL!, ["catalog"], "provider_scope_mapping_disposition");
+    const urls = createMultiContextTestDatabaseUrls(
+      process.env.TEST_DATABASE_URL!,
+      ["catalog"],
+      "provider_scope_mapping_disposition",
+    );
     await ensureMultiContextTestDatabases(process.env.TEST_DATABASE_URL!, urls);
     pool = createMultiContextTestPools(urls).catalog;
     await pool.query(catalogProviderScopeMappingSchemaSql);
@@ -54,7 +58,12 @@ describeDb("provider scope mapping no-equivalent read model", () => {
     } as never);
     await handlers["catalog.provider-scope-mapping.accepted"]?.({
       streamId: "catalog.provider-scope-mapping-map-no-equivalent",
-      data: { reviewStatus: "accepted", actor: "operator", reason: "confirmed", policyVersion: "provider-scope-mapping-v1" },
+      data: {
+        reviewStatus: "accepted",
+        actor: "operator",
+        reason: "confirmed",
+        policyVersion: "provider-scope-mapping-v1",
+      },
       timing: { recordedAt: "2026-12-18T00:01:00.000Z" },
     } as never);
 
