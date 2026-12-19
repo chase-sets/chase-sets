@@ -1,4 +1,5 @@
 import type { ConnectorRequestOptions } from "./connector-background-contract";
+import { openConnectorDatabase } from "../integrations/connector-indexeddb";
 
 export const tcgplayerHosts = [
   "mp-search-api",
@@ -55,8 +56,7 @@ type Ports = {
   laneDefaults?: Partial<Record<TcgplayerHost, Partial<(typeof tcgplayerLaneDefaults)[TcgplayerHost]>>>;
 };
 
-const database = "tcgplayer-extension-scheduler";
-const objectStore = "state";
+const objectStore = "scheduler-state";
 const stateKey = "platform";
 const maxCooldown = 3_600_000;
 const maxInFlight = 60_000;
@@ -245,12 +245,7 @@ async function changeState<T>(
   change: (raw: unknown, now: number) => { state?: SchedulerState; result: T },
   now: number,
 ): Promise<T> {
-  const db = await new Promise<IDBDatabase>((resolve, reject) => {
-    const open = indexedDB.open(database, 1);
-    open.onupgradeneeded = () => open.result.createObjectStore(objectStore);
-    open.onsuccess = () => resolve(open.result);
-    open.onerror = () => reject(open.error);
-  });
+  const db = await openConnectorDatabase(indexedDB);
   try {
     return await new Promise<T>((resolve, reject) => {
       const tx = db.transaction(objectStore, "readwrite", { durability: "strict" });

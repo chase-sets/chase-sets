@@ -129,12 +129,12 @@ describe("extension-wide TCGplayer scheduler", () => {
     abort.abort(new Error("caller cancelled"));
     await expect(pending).rejects.toThrow("caller cancelled");
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const open = f.indexedDB.open("tcgplayer-extension-scheduler", 1);
+      const open = f.indexedDB.open("connector-raw-exports", 6);
       open.onsuccess = () => resolve(open.result);
       open.onerror = () => reject(open.error);
     });
     const row = await new Promise<unknown>((resolve, reject) => {
-      const request = db.transaction("state").objectStore("state").get("platform");
+      const request = db.transaction("scheduler-state").objectStore("scheduler-state").get("platform");
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });

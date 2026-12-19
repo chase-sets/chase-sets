@@ -23,9 +23,9 @@ import {
 
 export const connectorDatabaseName = "connector-raw-exports";
 // Older clients must not dispatch from just the active stores after compaction.
-export const connectorDatabaseVersion = 5;
+export const connectorDatabaseVersion = 6;
 const previousStores = ["raw-exports", "operation-attempts", "reservations"] as const;
-export const connectorStores = [...previousStores, "replay-receipts"] as const;
+export const connectorStores = [...previousStores, "replay-receipts", "scheduler-state"] as const;
 export const receiptLimit = 160_000;
 
 // Timing metadata has no replay authority. Keep it independent of journal
@@ -95,8 +95,9 @@ export function openConnectorDatabase(indexedDB: IDBFactory): Promise<IDBDatabas
         (event.oldVersion === 1 &&
           (db.objectStoreNames.length !== 1 || !db.objectStoreNames.contains("raw-exports"))) ||
         (event.oldVersion >= 2 &&
-          (db.objectStoreNames.length !== previousStores.length ||
-            previousStores.some((name) => !db.objectStoreNames.contains(name))))
+          (db.objectStoreNames.length !== (event.oldVersion >= 5 ? 4 : previousStores.length) ||
+            previousStores.some((name) => !db.objectStoreNames.contains(name)) ||
+            (event.oldVersion >= 5 && !db.objectStoreNames.contains("replay-receipts"))))
       ) {
         request.transaction!.abort();
         return;
@@ -107,9 +108,12 @@ export function openConnectorDatabase(indexedDB: IDBFactory): Promise<IDBDatabas
         db.createObjectStore("operation-attempts", { keyPath: ["connectionId", "operationId"] });
         db.createObjectStore("reservations", { keyPath: ["connectionId", "reservationId"] });
       }
-      const receipts = db.createObjectStore("replay-receipts", { keyPath: ["connectionId", "reservationId"] });
-      receipts.createIndex("operation", "operationKeys", { unique: true, multiEntry: true });
-      receipts.createIndex("expires", ["connectionId", "expiresAt"]);
+      if (event.oldVersion < 5) {
+        const receipts = db.createObjectStore("replay-receipts", { keyPath: ["connectionId", "reservationId"] });
+        receipts.createIndex("operation", "operationKeys", { unique: true, multiEntry: true });
+        receipts.createIndex("expires", ["connectionId", "expiresAt"]);
+      }
+      if (event.oldVersion < 6) db.createObjectStore("scheduler-state");
     };
     request.onsuccess = () => {
       clearTimeout(timer);

@@ -73,6 +73,7 @@ describe("connector-order-pull-journal-upgrade", () => {
         "raw-exports",
         "replay-receipts",
         "reservations",
+        "scheduler-state",
       ]);
       db.close();
     }
