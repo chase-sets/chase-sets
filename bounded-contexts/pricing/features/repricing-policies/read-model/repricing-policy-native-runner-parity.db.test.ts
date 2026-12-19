@@ -601,7 +601,38 @@ it.skipIf(!config)(
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each receipt is checkpoint and processed count; a refused page is a stall.
-      expect(receipts).toEqual([]);
+      expect(receipts).toEqual([
+        "empty=applied 0 0",
+        // The stream and type filters pass over two facts.
+        "a=applied 11 9",
+        "b-incumbent=1",
+        "b-native=applied 13 1",
+        "f-steps=reset,completed",
+        "f-incumbent=completed",
+        'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+        "f-current=current",
+        "f-after=applied 13 0",
+        "g-steps=reset,completed",
+        "g-after=applied 13 0",
+        "d=applied 21 8",
+        'd-blocked=[["pricing.repricing-policies-pol_q3",0],["pricing.repricing-policy-pol_a",0],["pricing.repricing-policy-pol_q1",1],["pricing.repricing-policy-pol_q2",0],["pricing.repricing-policy-pol_q4",0],["pricing.repricing-policy-pol_q5",0]]',
+        "d-retry=still blocked",
+        "d-retry-none=already resolved",
+        "d-retry-incumbent=still-blocked",
+        "o-native=page refused",
+        "o-incumbent=1",
+        "o-resume=applied 22 0",
+        // The incumbent writes the object's JSON text as the name.
+        'o-row=["{\\"en\\":\\"x\\"}",[]]',
+        "c-native=page refused",
+        "c-incumbent=1",
+        "c-resume=applied 23 0",
+        // And the object element's JSON text as an exclusion.
+        'c-row=["Policy pol_c2",["{\\"id\\":\\"lst_9\\"}"]]',
+        "e-steps=reset,recovery database error",
+        "e-incumbent=Projection group 'pricing.pricing-repricing-policy-projection' cannot complete rebuild with blocked streams.",
+        'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',
+      ]);
     } finally {
       await closeMultiContextTestPools(pools);
     }
