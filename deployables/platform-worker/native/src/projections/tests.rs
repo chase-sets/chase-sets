@@ -1248,6 +1248,7 @@ async fn each_socket_admits_only_its_own_recovery_step_for_this_host() {
             recover: Box::leak(verb.clone().into_boxed_str()),
             rebuild: Box::leak(rebuild.clone().into_boxed_str()),
             retry: Box::leak(format!("{projection}.retry").into_boxed_str()),
+            members: 1,
         });
         let frames = [
             (
@@ -1435,6 +1436,7 @@ async fn recovery_and_passes_never_share_a_flight_and_keep_arrival_order() {
                 recover: "category.recover",
                 rebuild: "category.rebuild",
                 retry: "category.retry",
+                members: 1,
             },
             recover,
         )),

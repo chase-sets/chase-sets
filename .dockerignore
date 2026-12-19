@@ -191,6 +191,9 @@ infrastructure/**/target
 !bounded-contexts/platform-operations/features/commercial-terms-attention/read-model/attention-runner/**/*.rs
 !bounded-contexts/platform-operations/features/commercial-terms-attention/read-model/attention-runner/**/Cargo.toml
 !bounded-contexts/platform-operations/features/commercial-terms-attention/read-model/attention-runner/**/Cargo.lock
+!bounded-contexts/platform-operations/features/support-requests/integrations/source/affected-line-amount-runner/**/*.rs
+!bounded-contexts/platform-operations/features/support-requests/integrations/source/affected-line-amount-runner/**/Cargo.toml
+!bounded-contexts/platform-operations/features/support-requests/integrations/source/affected-line-amount-runner/**/Cargo.lock
 !bounded-contexts/platform-operations/features/support-requests/integrations/source/order-source-runner/**/*.rs
 !bounded-contexts/platform-operations/features/support-requests/integrations/source/order-source-runner/**/Cargo.toml
 !bounded-contexts/platform-operations/features/support-requests/integrations/source/order-source-runner/**/Cargo.lock
@@ -301,6 +304,7 @@ bounded-contexts/payments/features/payments/integrations/dispute-evidence/disput
 bounded-contexts/payments/features/payments/integrations/order-input/order-input-runner/**/target
 bounded-contexts/platform-operations/features/account-appeals/read-model/appeal-runner/**/target
 bounded-contexts/platform-operations/features/commercial-terms-attention/read-model/attention-runner/**/target
+bounded-contexts/platform-operations/features/support-requests/integrations/source/affected-line-amount-runner/**/target
 bounded-contexts/platform-operations/features/support-requests/integrations/source/order-source-runner/**/target
 bounded-contexts/platform-operations/features/support-requests/integrations/source/return-label-runner/**/target
 bounded-contexts/pricing/features/economics/read-model/economics-override-runner/**/target

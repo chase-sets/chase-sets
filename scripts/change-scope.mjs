@@ -307,6 +307,7 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/payments/features/payments/integrations/order-input/order-input-runner",
   "bounded-contexts/platform-operations/features/account-appeals/read-model/appeal-runner",
   "bounded-contexts/platform-operations/features/commercial-terms-attention/read-model/attention-runner",
+  "bounded-contexts/platform-operations/features/support-requests/integrations/source/affected-line-amount-runner",
   "bounded-contexts/platform-operations/features/support-requests/integrations/source/order-source-runner",
   "bounded-contexts/platform-operations/features/support-requests/integrations/source/return-label-runner",
   "bounded-contexts/pricing/features/economics/read-model/economics-override-runner",

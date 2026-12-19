@@ -16,7 +16,10 @@ use chase_sets_discovery_category_runner::postgres::{
 };
 use chase_sets_discovery_saved_list_picker_runner as picker;
 use chase_sets_discovery_search_runner::postgres as search;
-use chase_sets_projection_runner::Replay;
+use chase_sets_projection_runner::{
+    Replay,
+    postgres::{GroupApplied, GroupRecovered, GroupRecovery, MemberPass},
+};
 #[cfg(unix)]
 use std::{
     fs::{self, Metadata, Permissions},
@@ -64,13 +67,16 @@ enum Step {
     Rebuild,
     /// An operator's retry of this blocked stream.
     Retry(String),
+    /// An operator's retry of this blocked stream of the member at this index,
+    /// on a socket whose group reads several sources.
+    RetryMember(usize, String),
 }
 impl Step {
     fn request(&self) -> Option<Request> {
         match self {
             Step::Recover => Some(Request::Recover),
             Step::Rebuild => Some(Request::Rebuild),
-            Step::Retry(_) => None,
+            Step::Retry(_) | Step::RetryMember(..) => None,
         }
     }
 }
@@ -82,12 +88,99 @@ enum Stepped {
 }
 type StepOutcome = Result<Option<Stepped>, Error>;
 
-fn reply(result: Outcome) -> String {
-    match result {
-        Ok(Some(pass)) => format!(
+/// What a step of a multi-source group did.
+#[derive(Debug, PartialEq, Eq)]
+enum GroupStepped {
+    Recovered(GroupRecovered),
+    Retried(Retried),
+}
+type GroupOutcome = Result<Option<GroupApplied>, Error>;
+type GroupStepOutcome = Result<Option<GroupStepped>, Error>;
+
+/// A leased call's reply line, when it ran.
+trait Line {
+    fn line(self) -> String;
+}
+
+/// One pass: `applied <owner> <token> <checkpoint> <processed>`.
+impl Line for Applied {
+    fn line(self) -> String {
+        format!(
             "applied {} {} {} {}\n",
-            pass.owner_id, pass.fencing_token, pass.checkpoint, pass.processed
-        ),
+            self.owner_id, self.fencing_token, self.checkpoint, self.processed
+        )
+    }
+}
+
+impl Line for Stepped {
+    fn line(self) -> String {
+        match self {
+            Stepped::Recovered(step) => recovery_reply(Ok(Some(step))),
+            Stepped::Retried(retried) => retry_reply(retried),
+        }
+    }
+}
+
+/// Each member that ran, in member order: its checkpoint and the events it
+/// applied, `<checkpoint> <processed>`.
+fn members_line(members: &[MemberPass], processed: bool) -> String {
+    members
+        .iter()
+        .map(|m| {
+            if processed {
+                format!(" {} {}", m.checkpoint, m.processed)
+            } else {
+                format!(" {}", m.checkpoint)
+            }
+        })
+        .collect()
+}
+
+/// One pass of a multi-source group: `applied <owner> <token> <n>` and each of
+/// the n members that ran, in member order.
+impl Line for GroupApplied {
+    fn line(self) -> String {
+        format!(
+            "applied {} {} {}{}\n",
+            self.owner_id,
+            self.fencing_token,
+            self.members.len(),
+            members_line(&self.members, true)
+        )
+    }
+}
+
+/// One leased step of a multi-source group: `recovery <owner> <token> <step>`,
+/// where a replay or completion names its count of members and each one's
+/// checkpoint (and events applied, for a replay).
+impl Line for GroupStepped {
+    fn line(self) -> String {
+        match self {
+            GroupStepped::Recovered(GroupRecovered {
+                owner_id,
+                fencing_token,
+                step,
+            }) => {
+                let step = match step {
+                    GroupRecovery::Current => "current".into(),
+                    GroupRecovery::Reset => "reset".into(),
+                    GroupRecovery::Replayed { members } => {
+                        format!("replayed {}{}", members.len(), members_line(&members, true))
+                    }
+                    GroupRecovery::Completed { members } => {
+                        format!("completed {}{}", members.len(), members_line(&members, false))
+                    }
+                };
+                format!("recovery {owner_id} {fencing_token} {step}\n")
+            }
+            GroupStepped::Retried(retried) => retry_reply(retried),
+        }
+    }
+}
+
+fn reply<T: Line>(result: Result<Option<T>, Error>) -> String {
+    match result {
+        Ok(Some(done)) => done.line(),
         Ok(None) => "contended\n".into(),
         Err(_) => "failed\n".into(),
     }
@@ -144,12 +237,7 @@ fn retry_reply(retried: Retried) -> String {
 }
 
 fn step_reply(result: StepOutcome) -> String {
-    match result {
-        Ok(Some(Stepped::Recovered(step))) => recovery_reply(Ok(Some(step))),
-        Ok(Some(Stepped::Retried(retried))) => retry_reply(retried),
-        Ok(None) => "contended\n".into(),
-        Err(_) => "failed\n".into(),
-    }
+    reply(result)
 }
 
 /// Control allows immediate reacquisition by the same owner. Never reuse it
@@ -167,6 +255,7 @@ enum Kind {
     Recover,
     Rebuild,
     Retry(String),
+    RetryMember(usize, String),
 }
 
 /// The work in flight; it settles to its reply and whether it retires the owner.
@@ -174,7 +263,13 @@ enum Flight<F, G> {
     Run(std::pin::Pin<Box<F>>),
     Recover(std::pin::Pin<Box<G>>),
 }
-impl<F: Future<Output = Outcome>, G: Future<Output = StepOutcome>> Flight<F, G> {
+impl<A, S, F, G> Flight<F, G>
+where
+    A: Line,
+    S: Line,
+    F: Future<Output = Result<Option<A>, Error>>,
+    G: Future<Output = Result<Option<S>, Error>>,
+{
     async fn settle(&mut self) -> (String, bool) {
         match self {
             Flight::Run(pass) => {
@@ -185,7 +280,7 @@ impl<F: Future<Output = Outcome>, G: Future<Output = StepOutcome>> Flight<F, G> 
             Flight::Recover(step) => {
                 let result = step.await;
                 let retire = retires(&result);
-                (step_reply(result), retire)
+                (reply(result), retire)
             }
         }
     }
@@ -199,6 +294,8 @@ struct Verbs {
     recover: &'static str,
     rebuild: &'static str,
     retry: &'static str,
+    /// The group's subscriptions: a retry of a group of several names its member.
+    members: usize,
 }
 
 /// A socket's recovery verbs and step, when it serves recovery.
@@ -215,11 +312,7 @@ fn no_recovery() -> Recover<fn(Step) -> std::future::Ready<StepOutcome>> {
 /// database bindings. The worker compares it with its own configuration before
 /// every pass; the generation is checked per pass.
 fn fingerprint(build: &str, r: &Replay, setting: &str, binding: &str) -> Option<String> {
-    if !(1..=64).contains(&build.len())
-        || !build
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
-    {
+    if !build_valid(build) {
         return None;
     }
     let mut events = r.event_types.to_vec();
@@ -237,6 +330,50 @@ fn fingerprint(build: &str, r: &Replay, setting: &str, binding: &str) -> Option<
         events.join(","),
     );
     // The worker reads at most this many bytes.
+    (line.len() <= FINGERPRINT_LIMIT).then_some(line)
+}
+
+fn build_valid(build: &str) -> bool {
+    (1..=64).contains(&build.len())
+        && build
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+/// A multi-source group's fingerprint: the build, the group's target,
+/// projection, revision and lease, then each member in member order (its
+/// source, subscription, checkpoint, manifest order, events and any stream
+/// prefixes), then the bindings of every source, the target and the control
+/// plane.
+fn group_fingerprint(build: &str, members: &[shared::Member], binding: &str) -> Option<String> {
+    let first = members.first()?.replay;
+    if !build_valid(build) {
+        return None;
+    }
+    let mut line = format!(
+        "fingerprint v1 build={build} target={} projection={}@{} lease={}",
+        first.target, first.projection, first.revision, first.lease
+    );
+    for member in members {
+        let r = member.replay;
+        let mut events = r.event_types.to_vec();
+        events.sort_unstable();
+        line.push_str(&format!(
+            " source={} subscription={}@{} checkpoint={} order={} events={}",
+            r.source,
+            r.subscription,
+            r.version,
+            r.checkpoint,
+            member.order,
+            events.join(","),
+        ));
+        let streams = streams_setting(member.streams)?;
+        if !streams.is_empty() {
+            line.push(' ');
+            line.push_str(streams.trim_end());
+        }
+    }
+    line.push_str(&format!(" {binding}\n"));
     (line.len() <= FINGERPRINT_LIMIT).then_some(line)
 }
 
@@ -319,11 +456,41 @@ fn streams_setting(prefixes: &[&str]) -> Option<String> {
 /// The stream a retry frame names: `<verb> <stream id as lowercase hex> <fingerprint>`.
 /// The id is one to STREAM_ID_LIMIT bytes of UTF-8 without NUL.
 fn retry_stream(frame: &[u8], verb: &str, fingerprint: &str) -> Option<String> {
-    let hex = frame
-        .strip_prefix(verb.as_bytes())?
-        .strip_prefix(b" ")?
+    stream_id(
+        frame
+            .strip_prefix(verb.as_bytes())?
+            .strip_prefix(b" ")?
+            .strip_suffix(fingerprint.as_bytes())?
+            .strip_suffix(b" ")?,
+    )
+}
+
+/// The member and stream a multi-source group's retry frame names:
+/// `<verb> <member index> <stream id as lowercase hex> <fingerprint>`, the index
+/// one decimal digit below the group's member count.
+fn retry_member(
+    frame: &[u8],
+    verb: &str,
+    members: usize,
+    fingerprint: &str,
+) -> Option<(usize, String)> {
+    let rest = frame.strip_prefix(verb.as_bytes())?.strip_prefix(b" ")?;
+    let (&[digit, b' '], rest) = rest.split_first_chunk::<2>()? else {
+        return None;
+    };
+    let member = usize::from(digit.checked_sub(b'0')?);
+    if member >= members.min(10) {
+        return None;
+    }
+    let hex = rest
         .strip_suffix(fingerprint.as_bytes())?
         .strip_suffix(b" ")?;
+    Some((member, stream_id(hex)?))
+}
+
+/// A stream id sent as lowercase hex: one to STREAM_ID_LIMIT bytes of UTF-8
+/// without NUL.
+fn stream_id(hex: &[u8]) -> Option<String> {
     if hex.is_empty()
         || hex.len() % 2 != 0
         || hex.len() > 2 * STREAM_ID_LIMIT
@@ -364,12 +531,15 @@ async fn request<S: AsyncRead + AsyncWrite + Unpin>(
     let recovery = recover.map(|verbs| format!("{} {fingerprint}", verbs.recover));
     let rebuild = recover.map(|verbs| format!("{} {fingerprint}", verbs.rebuild));
     let retry = recover.map(|verbs| verbs.retry);
+    let members = recover.map_or(1, |verbs| verbs.members);
+    // A group of several members' retry also names the member: a digit and a space.
+    let index = if members > 1 { 2 } else { 0 };
     let longest = run
         .len()
         .max(recovery.as_ref().map_or(0, String::len))
         .max(rebuild.as_ref().map_or(0, String::len))
         .max(retry.map_or(0, |verb| {
-            verb.len() + 2 + 2 * STREAM_ID_LIMIT + fingerprint.len()
+            verb.len() + 2 + index + 2 * STREAM_ID_LIMIT + fingerprint.len()
         }));
     // The extra byte rejects trailing input without waiting for an unbounded EOF.
     let read = timeout(
@@ -387,7 +557,13 @@ async fn request<S: AsyncRead + AsyncWrite + Unpin>(
         if rebuild.is_some_and(|rebuild| buf == rebuild.as_bytes()) {
             return Some((stream, Kind::Rebuild));
         }
-        if let Some(id) = retry.and_then(|verb| retry_stream(&buf, verb, &fingerprint)) {
+        if members > 1 {
+            if let Some((member, id)) =
+                retry.and_then(|verb| retry_member(&buf, verb, members, &fingerprint))
+            {
+                return Some((stream, Kind::RetryMember(member, id)));
+            }
+        } else if let Some(id) = retry.and_then(|verb| retry_stream(&buf, verb, &fingerprint)) {
             return Some((stream, Kind::Retry(id)));
         }
     }
@@ -415,7 +591,13 @@ fn respond<S: AsyncWrite + Unpin + Send + 'static>(
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn serve<L: Accept, F: Future<Output = Outcome>, G: Future<Output = StepOutcome>>(
+async fn serve<
+    L: Accept,
+    A: Line,
+    S: Line,
+    F: Future<Output = Result<Option<A>, Error>>,
+    G: Future<Output = Result<Option<S>, Error>>,
+>(
     mut listener: L,
     verb: &'static str,
     fingerprint: Arc<str>,
@@ -470,6 +652,9 @@ async fn serve<L: Accept, F: Future<Output = Outcome>, G: Future<Output = StepOu
                         }
                         (Kind::Retry(stream), Some((_, step))) => {
                             Flight::Recover(Box::pin(step(Step::Retry(stream.clone()))))
+                        }
+                        (Kind::RetryMember(member, stream), Some((_, step))) => {
+                            Flight::Recover(Box::pin(step(Step::RetryMember(*member, stream.clone()))))
                         }
                         _ => Flight::Run(Box::pin(run())),
                     })
@@ -702,7 +887,7 @@ async fn serve_all<'a>(
 }
 
 /// A socket's service: its pass, and its recovery verbs and step.
-fn service<'a, L, F, G>(
+fn service<'a, L, A, S, F, G>(
     listener: L,
     verb: &'static str,
     attested: Arc<str>,
@@ -711,8 +896,10 @@ fn service<'a, L, F, G>(
 ) -> Service<'a>
 where
     L: Accept + 'a,
-    F: Future<Output = Outcome> + 'a,
-    G: Future<Output = StepOutcome> + 'a,
+    A: Line + 'a,
+    S: Line + 'a,
+    F: Future<Output = Result<Option<A>, Error>> + 'a,
+    G: Future<Output = Result<Option<S>, Error>> + 'a,
 {
     Box::new(move |stopping, stop| {
         Box::pin(async move {
@@ -759,6 +946,32 @@ where
     timeout(PASS_LIMIT, work).await.unwrap_or(Err(Error::Drain))
 }
 
+/// One leased step of a multi-source group, other than a pass, within the outer
+/// limit: a recovery or rebuild step, or an operator's retry of one member's
+/// stream.
+async fn group_step<R, T>(
+    step: Step,
+    recover: impl FnOnce(Request) -> R,
+    retry: impl FnOnce(usize, String) -> T,
+) -> GroupStepOutcome
+where
+    R: Future<Output = Result<Option<GroupRecovered>, Error>>,
+    T: Future<Output = Result<Option<Retried>, Error>>,
+{
+    let work = async {
+        match (step.request(), step) {
+            (Some(request), _) => recover(request)
+                .await
+                .map(|step| step.map(GroupStepped::Recovered)),
+            (None, Step::RetryMember(member, stream)) => retry(member, stream)
+                .await
+                .map(|retried| retried.map(GroupStepped::Retried)),
+            (None, _) => Err(Error::State),
+        }
+    };
+    timeout(PASS_LIMIT, work).await.unwrap_or(Err(Error::Drain))
+}
+
 /// The search service's socket, attested fingerprint, owner and alias setting.
 struct SearchHost<'a> {
     path: &'a Path,
@@ -777,6 +990,15 @@ struct PickerHost<'a> {
 /// A shared group's service: its group, socket, attested fingerprint and owner.
 struct SharedHost<'a> {
     group: &'static shared::Group,
+    path: &'a Path,
+    attested: Arc<str>,
+    owner: String,
+}
+
+/// A multi-source group's service: its group, socket, attested fingerprint and
+/// owner.
+struct MultiHost<'a> {
+    group: &'static shared::MultiGroup,
     path: &'a Path,
     attested: Arc<str>,
     owner: String,
@@ -893,6 +1115,26 @@ async fn host() -> Result<(), ()> {
             })
         })
         .collect::<Result<Vec<_>, ()>>()?;
+    let multi_hosts = config
+        .multi
+        .iter()
+        .map(|m| {
+            let path = Path::new(&m.socket);
+            private_endpoint(path)?;
+            Ok(MultiHost {
+                group: m.group,
+                path,
+                attested: group_fingerprint(
+                    BUILD,
+                    m.group.members,
+                    &config.multi_binding(m.group).ok_or(())?,
+                )
+                .ok_or(())?
+                .into(),
+                owner: owner_id(m.group.name)?,
+            })
+        })
+        .collect::<Result<Vec<_>, ()>>()?;
     tokio::select! {
         biased;
         _ = term.recv() => return Ok(()),
@@ -903,6 +1145,7 @@ async fn host() -> Result<(), ()> {
     paths.extend(search_host.as_ref().map(|host| host.path));
     paths.extend(picker_host.as_ref().map(|host| host.path));
     paths.extend(shared_hosts.iter().map(|host| host.path));
+    paths.extend(multi_hosts.iter().map(|host| host.path));
     let bound = bind_all(&paths)?;
     let (listeners, marks): (Vec<_>, Vec<_>) = bound.into_iter().unzip();
     let remove_all = || {
@@ -912,8 +1155,13 @@ async fn host() -> Result<(), ()> {
             .map(|(path, mark)| remove_bound(path, mark))
             .fold(Ok(()), Result::and)
     };
-    let (owner, search_host, picker_host, shared_hosts) =
-        (&owner, &search_host, &picker_host, &shared_hosts);
+    let (owner, search_host, picker_host, shared_hosts, multi_hosts) = (
+        &owner,
+        &search_host,
+        &picker_host,
+        &shared_hosts,
+        &multi_hosts,
+    );
     // One listener per configured service, in bind order. Should that ever not
     // hold, the bound sockets are removed rather than left behind.
     let services = (move || -> Option<Vec<Service<'_>>> {
@@ -935,6 +1183,7 @@ async fn host() -> Result<(), ()> {
                     recover: "category.recover",
                     rebuild: "category.rebuild",
                     retry: "category.retry",
+                    members: 1,
                 },
                 move |request: Step| {
                     step(
@@ -967,6 +1216,7 @@ async fn host() -> Result<(), ()> {
                         recover: "search.recover",
                         rebuild: "search.rebuild",
                         retry: "search.retry",
+                        members: 1,
                     },
                     move |request: Step| {
                         step(
@@ -1015,6 +1265,7 @@ async fn host() -> Result<(), ()> {
                         recover: "picker.recover",
                         rebuild: "picker.rebuild",
                         retry: "picker.retry",
+                        members: 1,
                     },
                     move |request: Step| {
                         step(
@@ -1054,6 +1305,7 @@ async fn host() -> Result<(), ()> {
                         recover: group.verbs[1],
                         rebuild: group.verbs[2],
                         retry: group.verbs[3],
+                        members: 1,
                     },
                     move |request: Step| {
                         step(
@@ -1063,6 +1315,52 @@ async fn host() -> Result<(), ()> {
                             },
                             move |stream| async move {
                                 (group.retry)(endpoints()?, &host.owner, &stream).await
+                            },
+                        )
+                    },
+                ),
+            ));
+        }
+        for host in multi_hosts {
+            let group = host.group;
+            let endpoints = move || config.multi_endpoints(group).ok_or(Error::State);
+            services.push(service(
+                listeners.next()?,
+                group.verbs[0],
+                host.attested.clone(),
+                move || async move {
+                    let Ok(sources) = endpoints() else {
+                        return Err(Error::State);
+                    };
+                    timeout(PASS_LIMIT, (group.run)(&sources, &host.owner))
+                        .await
+                        .unwrap_or(Err(Error::Drain))
+                },
+                // The group's own reset over every member: one leased step resets
+                // and replays, serialized with its passes. A retry names its member.
+                (
+                    Verbs {
+                        recover: group.verbs[1],
+                        rebuild: group.verbs[2],
+                        retry: group.verbs[3],
+                        members: group.members.len(),
+                    },
+                    move |request: Step| {
+                        group_step(
+                            request,
+                            move |request| async move {
+                                let sources = endpoints()?;
+                                (group.recover)(&sources, &host.owner, request).await
+                            },
+                            move |member, stream| async move {
+                                let sources = endpoints()?;
+                                let checkpoint = group
+                                    .members
+                                    .get(member)
+                                    .ok_or(Error::State)?
+                                    .replay
+                                    .checkpoint;
+                                (group.retry)(&sources, &host.owner, checkpoint, &stream).await
                             },
                         )
                     },
