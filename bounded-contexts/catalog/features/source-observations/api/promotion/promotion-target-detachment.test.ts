@@ -245,9 +245,7 @@ describe("promotion target detachment", () => {
     const firstKey = { level: "item" as const, providerKey: "tcgplayer", externalKey: "product:first" };
     const secondKey = { level: "item" as const, providerKey: "tcgplayer", externalKey: "product:second" };
     const sourceId = "source-reopened-by-closure";
-    const otherSourceId = "source-discovers-second-key";
-    await appendSource(eventStore, sourceId, firstKey.externalKey);
-    await appendSource(eventStore, otherSourceId, secondKey.externalKey);
+    await appendSource(eventStore, sourceId, firstKey.externalKey, [secondKey.externalKey]);
     const sourceTarget = sourceObservationTargetId(sourceId);
     await appendItem(eventStore, sourceTarget, [
       { type: "LinkExternalCatalogItemReference", ...firstKey },
@@ -294,8 +292,8 @@ describe("promotion target detachment", () => {
     });
     await expect(
       createBoundary(eventStore).acquire({
-        keys: [firstKey, { level: "member", observationId: otherSourceId }],
-        additionalTargetIds: ["cat_new_target"],
+        keys: [firstKey],
+        additionalTargetIds: ["cat_new_target", sourceTarget],
         context,
         validateAuthority: async () => undefined,
         selectTarget: async () => "cat_new_target",
