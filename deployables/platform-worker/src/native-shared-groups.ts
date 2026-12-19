@@ -11,6 +11,51 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "inventory-channel-stock-allocation-projection",
     sourceContextName: "inventory",
   }),
+  hold: Object.freeze({
+    targetContextName: "inventory",
+    projectionName: "inventory-hold-projection",
+    sourceContextName: "inventory",
+  }),
+  "hold-collision": Object.freeze({
+    targetContextName: "inventory",
+    projectionName: "inventory-hold-collision-projection",
+    sourceContextName: "inventory",
+  }),
+  item: Object.freeze({
+    targetContextName: "inventory",
+    projectionName: "inventory-item-projection",
+    sourceContextName: "inventory",
+  }),
+  "item-ledger": Object.freeze({
+    targetContextName: "inventory",
+    projectionName: "inventory-item-ledger-projection",
+    sourceContextName: "inventory",
+  }),
+  "recovered-item": Object.freeze({
+    targetContextName: "inventory",
+    projectionName: "inventory-recovered-item-projection",
+    sourceContextName: "inventory",
+  }),
+  reservation: Object.freeze({
+    targetContextName: "inventory",
+    projectionName: "inventory-reservation-projection",
+    sourceContextName: "inventory",
+  }),
+  "restock-decision": Object.freeze({
+    targetContextName: "inventory",
+    projectionName: "inventory-restock-decision-projection",
+    sourceContextName: "inventory",
+  }),
+  "storage-location": Object.freeze({
+    targetContextName: "inventory",
+    projectionName: "inventory-storage-location-projection",
+    sourceContextName: "inventory",
+  }),
+  turnaround: Object.freeze({
+    targetContextName: "inventory",
+    projectionName: "inventory-turnaround-projection",
+    sourceContextName: "inventory",
+  }),
 } as const);
 
 export type NativeSharedGroupName = keyof typeof NATIVE_SHARED_GROUPS;

@@ -623,14 +623,22 @@ describe("managed Postgres Rust client recognition", () => {
   const hostConfig = hostDir + "/src/projections/config.rs";
   const hostTests = hostDir + "/src/projections/tests.rs";
   const hostShared = hostDir + "/src/projections/shared.rs";
+  // The registered writers the host serves through its shared group registry.
+  const hostRegistered = () => {
+    const manifest = readFileSync(new URL("../../" + hostManifest, import.meta.url), "utf8");
+    return registered.filter(({ crate }) => new RegExp(String.raw`^${crate} = `, "mu").test(manifest));
+  };
   function hostFiles() {
     const files = { ...searchWriterFiles(), ...pickerWriterFiles(), ...allocationWriterFiles() };
+    for (const writer of hostRegistered()) Object.assign(files, registeredFiles(writer));
     for (const path of [hostManifest, hostMain, hostConfig, hostTests, hostShared])
       files[path] = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
     return files;
   }
 
   it("binds the exact worker host through every writer it runs, not another executable", () => {
+    // It serves registered writers too, each bound on its own.
+    expect(hostRegistered().length).toBeGreaterThan(0);
     const files = hostFiles();
     const ok = scanNativeFixture(files);
     expect(managedPostgresClientPolicyFailures(ok)).toEqual([]);
@@ -657,6 +665,9 @@ describe("managed Postgres Rust client recognition", () => {
     "wrong allocation Cargo path",
     "missing allocation writer",
     "wrong runner Cargo path",
+    "registered writer SQL",
+    "wrong registered Cargo path",
+    "missing registered writer",
     "main",
     "config",
     "tests",
@@ -696,6 +707,14 @@ describe("managed Postgres Rust client recognition", () => {
       files[hostManifest] = files[hostManifest].replace('/search-projection-runner"', '/other-runner"');
     } else if (change === "wrong runner Cargo path") {
       files[hostManifest] = files[hostManifest].replace('/native-projection-runner"', '/other-runner"');
+    } else if (change === "registered writer SQL") {
+      const writer = hostRegistered()[0];
+      files[posix.join(writer.dir, "src/postgres.rs")] += "\n// drift";
+    } else if (change === "wrong registered Cargo path") {
+      const writer = hostRegistered()[0];
+      files[hostManifest] = files[hostManifest].replace(`/${posix.basename(writer.dir)}"`, '/other-runner"');
+    } else if (change === "missing registered writer") {
+      delete files[posix.join(hostRegistered()[0].dir, "src/postgres.rs")];
     } else {
       files[{ main: hostMain, config: hostConfig, tests: hostTests, shared: hostShared }[change]] += "\n// drift";
     }
