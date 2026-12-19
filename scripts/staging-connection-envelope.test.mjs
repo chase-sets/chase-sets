@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   enforceStagingConnectionEnvelope,
   loadStagingConnectionEnvelopeInputs,
+  nativeHostPassSessions,
   pendingRegistrationLockAllowanceLedgerRow,
 } from "./staging-connection-envelope.mjs";
 
@@ -122,6 +123,46 @@ describe("staging aggregate direct backend envelope", () => {
       nonLockPhases: { rolling: 73 },
       phases: { rolling: 81 },
     });
+  });
+
+  it("counts an admitted host pass by the widest shared group each worker hands the host", () => {
+    const input = loadStagingConnectionEnvelopeInputs();
+    // Read from the rendered worker values; neither environment lists a group today.
+    expect(input.nativeProjectionGroups).toBe("");
+    expect(input.productionNativeProjectionGroups).toBe("");
+    // Category, search, picker and a single-source group: a source, the target and control.
+    expect(nativeHostPassSessions("", true)).toBe(3);
+    expect(nativeHostPassSessions("allocation", true)).toBe(3);
+    // A multi-source group's pass opens one session per source, plus the target and control.
+    expect(nativeHostPassSessions("affected-line", true)).toBe(4);
+    expect(nativeHostPassSessions(" allocation , sell-list ", true)).toBe(5);
+    // Parsed as the worker parses it: an unknown, repeated or host-less group is refused, never counted as three.
+    for (const groups of ["unregistered", "allocation,allocation"])
+      expect(() => nativeHostPassSessions(groups, true), groups).toThrow("registered native groups");
+    expect(() => nativeHostPassSessions("allocation", false)).toThrow("WORKER_DISCOVERY_CATEGORY_HOST=native");
+    expect(() => enforceStagingConnectionEnvelope({ ...input, nativeProjectionGroups: "unregistered" })).toThrow(
+      "registered native groups",
+    );
+    // The wider pass replaces the three-session holder in every phase that counts it.
+    const base = enforceStagingConnectionEnvelope(input);
+    const wide = enforceStagingConnectionEnvelope({
+      ...input,
+      nativeProjectionGroups: "sell-list",
+      productionNativeProjectionGroups: "sell-list",
+    });
+    expect([wide.categoryHost, wide.productionCategoryHost]).toEqual([5, 5]);
+    expect(wide.phases).toEqual(Object.fromEntries(Object.entries(base.phases).map(([k, v]) => [k, v + 2])));
+    expect(wide.productionPhases).toEqual(
+      Object.fromEntries(Object.entries(base.productionPhases).map(([k, v]) => [k, v + 2])),
+    );
+    // A Settlement bootstrap pool wider than the pass is still the holder.
+    expect(
+      enforceStagingConnectionEnvelope({
+        ...input,
+        nativeProjectionGroups: "sell-list",
+        workerSettlementBootstrapPoolMax: 6,
+      }).categoryHost,
+    ).toBe(6);
   });
 
   it("counts a draining worker beside any Job whose quiesce stops waiting before the worker's grace ends", () => {
