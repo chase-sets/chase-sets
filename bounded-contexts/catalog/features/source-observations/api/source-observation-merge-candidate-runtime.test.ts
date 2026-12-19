@@ -1392,6 +1392,39 @@ describe("source observation merge candidate repeat-import re-keying (#12660)", 
     });
     expect(candidateStreamIds(harness)).toEqual([promotedStream, siblingStream].sort());
   });
+
+  it("refuses a provider replay that drops a reviewed member from the same provider (#12756)", async () => {
+    const second = observationRow("tcgdex_ja_sv9_001_alt", "sv9-001-alt");
+    const harness = createPersistenceHarness([primary, second]);
+    const runtime = createSourceObservationMergeCandidateRuntime({
+      deps: harness.deps,
+      profileVersions: staticCatalogProviderIntegrationProfileVersions,
+    });
+    await recordSourceObservation(harness, primary);
+    await recordSourceObservation(harness, second);
+    const created = await runtime.persistCatalogMergeCandidatesFromObservations([primary, second], context);
+    expect(created.candidates).toHaveLength(1);
+    expect(created.candidates[0]!.snapshot.membership).toHaveLength(2);
+    const streamId = catalogMergeCandidateStreamId(created.candidates[0]!.candidateId);
+    harness.project();
+    await appendCandidateDecision(harness, streamId, {
+      type: "PromoteCatalogMergeCandidate",
+      reason: "Reviewed provider facts.",
+      actor: { userId: "usr_reviewer", accountId: "acc_catalog" },
+      promotedAt: "2026-12-16T00:00:00.000Z",
+    });
+    harness.project();
+    const promotedHistory = [...harness.streams.get(streamId)!];
+
+    // The same provider no longer places the second member in this candidate.
+    harness.rows.splice(0, harness.rows.length, primary);
+    await expect(
+      runtime.persistCatalogMergeCandidatesFromObservations([primary], context, {
+        preserveTerminalProviderReplays: true,
+      }),
+    ).rejects.toThrow("Terminal Catalog Merge Candidates cannot be changed.");
+    expect(harness.streams.get(streamId)).toEqual(promotedHistory);
+  });
 });
 
 describe("source observation merge candidate supersession after a per-print re-key (#12660)", () => {

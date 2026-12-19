@@ -1305,6 +1305,18 @@ async function terminalProviderReplay(
   }
   let changed = false;
   const reviewedMembers = new Map(reviewed.membership.map((member) => [member.observationId, member]));
+  // A provider's child import replays only its own members, so other providers' reviewed members may be
+  // absent. A reviewed member from a provider this import did replay must still be present: dropping it
+  // changes membership, which needs a review transition.
+  const incomingIds = new Set(incoming.membership.map((member) => member.observationId));
+  const incomingProviders = new Set(incoming.membership.map((member) => member.providerKey));
+  if (
+    reviewed.membership.some(
+      (member) => incomingProviders.has(member.providerKey) && !incomingIds.has(member.observationId),
+    )
+  ) {
+    return null;
+  }
   for (const member of incoming.membership) {
     const prior = reviewedMembers.get(member.observationId);
     const row = rows.get(member.observationId);
