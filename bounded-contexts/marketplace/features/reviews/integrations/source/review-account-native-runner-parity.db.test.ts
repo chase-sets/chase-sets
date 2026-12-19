@@ -525,7 +525,30 @@ it.skipIf(!config)(
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each receipt is checkpoint and processed count.
-      expect(receipts).toEqual(["PENDING"]);
+      expect(receipts).toEqual([
+        "empty=applied 0 0",
+        // The type filter passes over two facts.
+        "a=applied 13 11",
+        "b-incumbent=1",
+        "b-native=applied 15 1",
+        "f-steps=reset,completed",
+        "f-incumbent=completed",
+        'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+        "f-current=current",
+        "f-after=applied 15 0",
+        "g-steps=reset,completed",
+        "g-after=applied 15 0",
+        // Five throws and the rejection, the creation q1 defers, and the valid rename of acc_a.
+        "d=applied 23 8",
+        'd-blocked=[["identity.account-q1",1],["identity.account-q2",0],["identity.account-q3",0],["identity.account-q4",0],["identity.account-q6",0],["identity.accounts-q5",0]]',
+        "d-retry=still blocked",
+        "d-retry-none=already resolved",
+        "d-retry-incumbent=still-blocked",
+        // Replay stops at the first blocked stream on each side.
+        "e-steps=reset,recovery stalled",
+        "e-incumbent=Projection group 'marketplace.marketplace-review-account-source-projection' cannot complete rebuild with blocked streams.",
+        'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',
+      ]);
     } finally {
       await closeMultiContextTestPools(pools);
     }

@@ -29,8 +29,8 @@ normalization. `src/slug.rs` pins generated cases.
 
 Every bind is a string or the fact's recorded time. A stream id outside
 `identity.account-`, or a display name or created account id that is not a
-string, throws in the incumbent and quarantines the stream, as do
-PostgreSQL's rejections (a slug or display name the table refuses). The plan
+string, throws in the incumbent and quarantines the stream, as does
+PostgreSQL's rejection of a slug too large for its unique index. The plan
 is `plan` in `src/lib.rs`; the write runs in `src/postgres.rs`.
 
 The group's reset is replay-only, as `context.json` declares: a replay
