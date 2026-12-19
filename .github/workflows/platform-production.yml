@@ -1976,6 +1976,23 @@ jobs:
         working-directory: infrastructure/digitalocean/platform
         run: terraform fmt -check -recursive
 
+      # Prepare before Terraform refreshes provider state. Credential rotation
+      # happens before this plan, so the current pods must be queried while
+      # their existing credentials still work.
+      - name: Prepare staging Agent Grant revocation before Terraform refresh
+        id: staging_revocation_prepare
+        if: env.SHOULD_DEPLOY != 'false'
+        env:
+          RELEASE_COMMIT: ${{ needs.resolve-release.outputs.release_commit }}
+          RELEASE_IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          node ./scripts/agent-grant-revocation-release.mjs prepare \
+            --environment staging \
+            --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" \
+            --release-commit "$RELEASE_COMMIT" --image-digest "$RELEASE_IMAGE_DIGEST" \
+            --status-out artifacts/agent-grant-revocation/staging/prepare-status.json
+
       - name: Terraform plan
         if: env.SHOULD_DEPLOY != 'false'
         id: terraform_plan
@@ -2446,12 +2463,6 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
         run: |
           set -euo pipefail
-          node ./scripts/agent-grant-revocation-release.mjs prepare \
-            --environment staging \
-            --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" \
-            --release-commit "$RELEASE_COMMIT" --image-digest "$RELEASE_IMAGE_DIGEST" \
-            --status-out artifacts/agent-grant-revocation/staging/prepare-status.json
-
           catalog_asset_public_base_url="$(terraform -chdir=infrastructure/digitalocean/platform output -raw catalog_asset_public_base_url)"
           catalog_asset_s3_bucket="$(terraform -chdir=infrastructure/digitalocean/platform output -raw catalog_asset_s3_bucket)"
           catalog_asset_s3_endpoint="$(terraform -chdir=infrastructure/digitalocean/platform output -raw catalog_asset_s3_endpoint)"
@@ -3319,7 +3330,7 @@ jobs:
           fi
 
       - name: Upload staging Agent Grant revocation status
-        if: always() && steps.staging_kubernetes_deploy.outcome != 'skipped'
+        if: always() && (steps.staging_revocation_prepare.outcome != 'skipped' || steps.staging_kubernetes_deploy.outcome != 'skipped')
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: agent-grant-revocation-status-staging
@@ -4321,6 +4332,20 @@ jobs:
         working-directory: infrastructure/digitalocean/platform
         run: terraform fmt -check -recursive
 
+      - name: Prepare production Agent Grant revocation before Terraform refresh
+        id: production_revocation_prepare
+        if: env.SHOULD_DEPLOY != 'false'
+        env:
+          RELEASE_COMMIT: ${{ needs.resolve-release.outputs.release_commit }}
+          RELEASE_IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          node ./scripts/agent-grant-revocation-release.mjs prepare \
+            --environment production \
+            --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" \
+            --release-commit "$RELEASE_COMMIT" --image-digest "$RELEASE_IMAGE_DIGEST" \
+            --status-out artifacts/agent-grant-revocation/production/prepare-status.json
+
       - name: Terraform plan
         if: env.SHOULD_DEPLOY != 'false'
         id: terraform_plan
@@ -4789,12 +4814,6 @@ jobs:
           ADMISSION_RETRY_ROLLBACK_COMMIT: ${{ steps.rollback_target.outputs.last_known_good_commit }}
         run: |
           set -euo pipefail
-          node ./scripts/agent-grant-revocation-release.mjs prepare \
-            --environment production \
-            --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" \
-            --release-commit "$RELEASE_COMMIT" --image-digest "$RELEASE_IMAGE_DIGEST" \
-            --status-out artifacts/agent-grant-revocation/production/prepare-status.json
-
           # A transient DOKS admission-webhook loss (#9662) is retried once after an exact
           # restore of the captured source, so it is offered only under the workflow
           # rollback's own eligibility; otherwise the deploy fails exactly as before.
@@ -5491,7 +5510,7 @@ jobs:
           fi
 
       - name: Upload production Agent Grant revocation status
-        if: always() && steps.production_kubernetes_deploy.outcome != 'skipped'
+        if: always() && (steps.production_revocation_prepare.outcome != 'skipped' || steps.production_kubernetes_deploy.outcome != 'skipped')
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: agent-grant-revocation-status-production
