@@ -26,7 +26,11 @@ import {
 } from "@chase-sets/notifications/server";
 import { createPaymentProcessorGateway } from "@chase-sets/payments/server";
 import { createPostageLabelProvider } from "./postage-provider-binding";
-import { aliasSearchContributionEnabled, createDiscoverySearchHostPorts } from "@chase-sets/discovery/server";
+import {
+  aliasSearchContributionEnabled,
+  createDiscoverySearchHostPorts,
+  isGoogleShoppingMarketplaceIndexingEnabled,
+} from "@chase-sets/discovery/server";
 import { createSupportEvidenceCleanupHostPort } from "@chase-sets/platform-operations/server";
 import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
 import { module as settlementModule } from "@chase-sets/settlement";
@@ -465,6 +469,9 @@ const discoveryCategory = await startDiscoveryCategoryNative({
   // binding the contexts it reads and writes. A dispatcher that refuses at boot
   // leaves that group on TypeScript.
   ...(config.nativeProjectionGroups.length > 0 ? { shared: config.nativeProjectionGroups } : {}),
+  // The marketplace indexing decision this worker's TypeScript market projection
+  // would apply; the market group's host is given it and attests it.
+  indexing: isGoogleShoppingMarketplaceIndexingEnabled(),
 });
 const discoveryCategoryDispatch = discoveryCategory.state === "native" ? discoveryCategory.dispatch : undefined;
 const discoverySearchDispatch = discoveryCategory.state === "native" ? discoveryCategory.searchDispatch : undefined;

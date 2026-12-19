@@ -60,6 +60,7 @@ export {
   type CategoryHostDatabase,
   type GroupProjectionPort,
   type GroupProjectionReply,
+  type GroupHostSetting,
   type GroupRecoveryReply,
   type HostDatabases,
   type HostProjection,

@@ -348,9 +348,14 @@ fn build_valid(build: &str) -> bool {
 /// A multi-source group's fingerprint: the build, the group's target,
 /// projection, revision and lease, then each member in member order (its
 /// source, subscription, checkpoint, manifest order, events and any stream
-/// prefixes), then the bindings of every source, the target and the control
-/// plane.
-fn group_fingerprint(build: &str, members: &[shared::Member], binding: &str) -> Option<String> {
+/// prefixes), the indexing decision of a group that reads it, then the bindings
+/// of every source, the target and the control plane.
+fn group_fingerprint(
+    build: &str,
+    members: &[shared::Member],
+    indexing: Option<bool>,
+    binding: &str,
+) -> Option<String> {
     let first = members.first()?.replay;
     if !build_valid(build) {
         return None;
@@ -377,6 +382,13 @@ fn group_fingerprint(build: &str, members: &[shared::Member], binding: &str) -> 
             line.push(' ');
             line.push_str(streams.trim_end());
         }
+    }
+    if let Some(indexing) = indexing {
+        line.push_str(if indexing {
+            " indexing=on"
+        } else {
+            " indexing=off"
+        });
     }
     line.push_str(&format!(" {binding}\n"));
     (line.len() <= FINGERPRINT_LIMIT).then_some(line)
@@ -1000,11 +1012,12 @@ struct SharedHost<'a> {
     owner: String,
 }
 
-/// A multi-source group's service: its group, socket, attested fingerprint and
-/// owner.
+/// A multi-source group's service: its group, socket, indexing decision,
+/// attested fingerprint and owner.
 struct MultiHost<'a> {
     group: &'static shared::MultiGroup,
     path: &'a Path,
+    indexing: bool,
     attested: Arc<str>,
     owner: String,
 }
@@ -1129,9 +1142,11 @@ async fn host() -> Result<(), ()> {
             Ok(MultiHost {
                 group: m.group,
                 path,
+                indexing: m.indexing,
                 attested: group_fingerprint(
                     BUILD,
                     m.group.members,
+                    m.group.indexing.then_some(m.indexing),
                     &config.multi_binding(m.group).ok_or(())?,
                 )
                 .ok_or(())?
@@ -1328,6 +1343,7 @@ async fn host() -> Result<(), ()> {
         }
         for host in multi_hosts {
             let group = host.group;
+            let indexing = host.indexing;
             let endpoints = move || config.multi_endpoints(group).ok_or(Error::State);
             services.push(service(
                 listeners.next()?,
@@ -1337,7 +1353,7 @@ async fn host() -> Result<(), ()> {
                     let Ok(sources) = endpoints() else {
                         return Err(Error::State);
                     };
-                    timeout(PASS_LIMIT, (group.run)(&sources, &host.owner))
+                    timeout(PASS_LIMIT, (group.run)(&sources, &host.owner, indexing))
                         .await
                         .unwrap_or(Err(Error::Drain))
                 },
@@ -1355,7 +1371,7 @@ async fn host() -> Result<(), ()> {
                             request,
                             move |request| async move {
                                 let sources = endpoints()?;
-                                (group.recover)(&sources, &host.owner, request).await
+                                (group.recover)(&sources, &host.owner, indexing, request).await
                             },
                             move |member, stream| async move {
                                 let sources = endpoints()?;
@@ -1365,7 +1381,8 @@ async fn host() -> Result<(), ()> {
                                     .ok_or(Error::State)?
                                     .replay
                                     .checkpoint;
-                                (group.retry)(&sources, &host.owner, checkpoint, &stream).await
+                                (group.retry)(&sources, &host.owner, indexing, checkpoint, &stream)
+                                    .await
                             },
                         )
                     },

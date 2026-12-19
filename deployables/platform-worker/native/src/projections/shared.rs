@@ -244,14 +244,18 @@ pub struct Sources<'a> {
 
 /// One registered group whose subscriptions read several sources under the
 /// group's one lease: its members in manifest order and its leased entry points.
-/// A retry names the member whose stream it retries.
+/// A retry names the member whose stream it retries. A group that reads the
+/// worker's marketplace indexing decision (`CHASE_SETS_MARKETPLACE_INDEXING`)
+/// is served only with that decision, which it attests; every entry point takes
+/// it, and the others ignore it.
 pub struct MultiGroup {
     pub name: &'static str,
     pub members: &'static [Member],
+    pub indexing: bool,
     pub verbs: [&'static str; 4],
-    pub run: for<'a> fn(&'a Sources<'a>, &'a str) -> Boxed<'a, GroupApplied>,
-    pub recover: for<'a> fn(&'a Sources<'a>, &'a str, Request) -> Boxed<'a, GroupRecovered>,
-    pub retry: for<'a> fn(&'a Sources<'a>, &'a str, &'a str, &'a str) -> Boxed<'a, Retried>,
+    pub run: for<'a> fn(&'a Sources<'a>, &'a str, bool) -> Boxed<'a, GroupApplied>,
+    pub recover: for<'a> fn(&'a Sources<'a>, &'a str, bool, Request) -> Boxed<'a, GroupRecovered>,
+    pub retry: for<'a> fn(&'a Sources<'a>, &'a str, bool, &'a str, &'a str) -> Boxed<'a, Retried>,
 }
 
 impl MultiGroup {
@@ -291,22 +295,43 @@ macro_rules! sources {
     };
 }
 
+/// A multi-source runner's leased entry point. A runner that takes the indexing
+/// decision names its sources in its own `Sources` struct and takes the
+/// decision after the owner; the others take each source in member order.
+macro_rules! group_call {
+    ($runner:ident, $f:ident, [$($source:ident),+], $s:ident, $owner:ident, $indexing:ident, [] $(, $arg:expr)*) => {{
+        let _ = $indexing;
+        $runner::postgres::$f($($source,)+ $s.target, $s.control, $owner $(, $arg)*)
+    }};
+    ($runner:ident, $f:ident, [$($source:ident),+], $s:ident, $owner:ident, $indexing:ident, [$ty:ident] $(, $arg:expr)*) => {
+        $runner::postgres::$f(
+            $runner::postgres::$ty { $($source),+ },
+            $s.target,
+            $s.control,
+            $owner,
+            $indexing
+            $(, $arg)*
+        )
+    };
+}
+
 macro_rules! multi_groups {
-    ($($name:literal => $runner:ident, sources: [$($source:ident),+], members: [$(($replay:ident, $order:ident, $streams:expr)),+];)*) => {
+    ($($name:literal => $runner:ident, sources: [$($source:ident),+], $(indexing: $ty:ident,)? members: [$(($replay:ident, $order:ident, $streams:expr)),+];)*) => {
         pub const MULTI_GROUPS: &[MultiGroup] = &[$({
             use $runner as runner;
-            fn run<'a>(s: &'a Sources<'a>, owner: &'a str) -> Boxed<'a, GroupApplied> {
+            fn run<'a>(s: &'a Sources<'a>, owner: &'a str, indexing: bool) -> Boxed<'a, GroupApplied> {
                 sources!(s, [$($source),+]);
-                Box::pin(runner::postgres::run_group_fenced($($source,)+ s.target, s.control, owner))
+                Box::pin(group_call!(runner, run_group_fenced, [$($source),+], s, owner, indexing, [$($ty)?]))
             }
-            fn recover<'a>(s: &'a Sources<'a>, owner: &'a str, request: Request) -> Boxed<'a, GroupRecovered> {
+            fn recover<'a>(s: &'a Sources<'a>, owner: &'a str, indexing: bool, request: Request) -> Boxed<'a, GroupRecovered> {
                 sources!(s, [$($source),+]);
-                Box::pin(runner::postgres::recover_group_fenced($($source,)+ s.target, s.control, owner, request))
+                Box::pin(group_call!(runner, recover_group_fenced, [$($source),+], s, owner, indexing, [$($ty)?], request))
             }
-            fn retry<'a>(s: &'a Sources<'a>, owner: &'a str, checkpoint: &'a str, stream: &'a str) -> Boxed<'a, Retried> {
+            fn retry<'a>(s: &'a Sources<'a>, owner: &'a str, indexing: bool, checkpoint: &'a str, stream: &'a str) -> Boxed<'a, Retried> {
                 sources!(s, [$($source),+]);
-                Box::pin(runner::postgres::retry_group_fenced($($source,)+ s.target, s.control, owner, checkpoint, stream))
+                Box::pin(group_call!(runner, retry_group_fenced, [$($source),+], s, owner, indexing, [$($ty)?], checkpoint, stream))
             }
+            const INDEXING: &[&str] = &[$(stringify!($ty))?];
             MultiGroup {
                 name: $name,
                 members: &[$(Member {
@@ -314,6 +339,7 @@ macro_rules! multi_groups {
                     order: runner::$order,
                     streams: $streams,
                 }),+],
+                indexing: !INDEXING.is_empty(),
                 verbs: [
                     concat!($name, ".run"),
                     concat!($name, ".recover"),
@@ -361,6 +387,26 @@ multi_groups! {
             (SETTLEMENT, SETTLEMENT_ORDER, &[]),
             (SUPPORT, SUPPORT_ORDER, &[])
         ];
+    "market" => chase_sets_discovery_market_projection_runner,
+        sources: [identity, catalog, inventory, checkout, marketplace, ordering],
+        indexing: Sources,
+        members: [
+            (IDENTITY, IDENTITY_ORDER, &[]),
+            (CATALOG, CATALOG_ORDER, &[]),
+            (INVENTORY, INVENTORY_ORDER, &[]),
+            (CHECKOUT, CHECKOUT_ORDER, &[]),
+            (MARKETPLACE, MARKETPLACE_ORDER, &[]),
+            (ORDERING, ORDERING_ORDER, &[])
+        ];
+}
+
+/// The environment variable that carries a group's indexing decision, `on` or
+/// `off`, beside its socket.
+pub fn indexing_variable(name: &str) -> String {
+    format!(
+        "NATIVE_HOST_{}_INDEXING",
+        name.to_ascii_uppercase().replace('-', "_")
+    )
 }
 
 /// The environment variable that carries a group's socket.

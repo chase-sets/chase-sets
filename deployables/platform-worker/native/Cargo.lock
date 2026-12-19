@@ -432,12 +432,51 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-discovery-feed-row-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-bounded-context-runtime",
+ "chase-sets-discovery-google-shopping-feed-row-projection",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-discovery-google-shopping-feed-row-projection"
+version = "0.1.0"
+dependencies = [
+ "ryu-js",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-discovery-listing-photo-runner"
 version = "0.1.0"
 dependencies = [
  "bytes",
  "chase-sets-projection-runner",
  "chrono",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-discovery-market-projection-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-discovery-feed-row-runner",
+ "chase-sets-discovery-projection-slugs",
+ "chase-sets-projection-runner",
  "serde_json",
  "tokio",
  "tokio-postgres",
@@ -948,6 +987,7 @@ dependencies = [
  "chase-sets-commercial-terms-attention-runner",
  "chase-sets-discovery-category-runner",
  "chase-sets-discovery-listing-photo-runner",
+ "chase-sets-discovery-market-projection-runner",
  "chase-sets-discovery-offer-standing-runner",
  "chase-sets-discovery-product-alert-notification-runner",
  "chase-sets-discovery-product-alert-page-runner",

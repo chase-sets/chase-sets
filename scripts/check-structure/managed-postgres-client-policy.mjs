@@ -303,13 +303,13 @@ const categoryWriter = {
 };
 const categoryHost = {
   dir: "deployables/platform-worker/native",
-  manifest: "ac90f5f13274a11bef4cf8fa146150c64ee04e1708b0e0f714371525ec1f15cd",
+  manifest: "dedf14dfc7f843325ff6cef72486d31973b3b70cfffd31f3a21a8ba46b466fd4",
   consumers: {
-    "src/bin/discovery-projections.rs": "5130b18d10c0bf352e1ee6ce688c47fc85e5b22e97d801c13bf10e62e7b82e27",
-    "src/projections/config.rs": "30bed05973529b919a78dfc279e4995e5a64c0292732a17a5ab7511443795088",
+    "src/bin/discovery-projections.rs": "7bec8ab5e8d52157f0de3db077f94578b7270242c4160e888870b15d6138efb8",
+    "src/projections/config.rs": "24c17ee172a35de692ecd40b399a27cba8bac2a8247184f963171124b5e2406f",
     // The registry of groups served through the shared runner's endpoints.
-    "src/projections/shared.rs": "fd15a8c4ef0bf395f27df0453decc478b2f6a4279f593eefb60e6551975fafad",
-    "src/projections/tests.rs": "873426858abac2946ad246d1623f6445cb81f89a2f6c909219738e3743853456",
+    "src/projections/shared.rs": "a22c5e92c318cd8840f9bfe558b7e823edcbcbe248dcadfbc73d17da4276063e",
+    "src/projections/tests.rs": "2c99f1b95d1e7cc767acf40c36b4c43740141aaaaa50d88c42eb1a8c73be2280",
   },
 };
 const searchWriter = {
