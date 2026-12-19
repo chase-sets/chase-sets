@@ -16,6 +16,15 @@ import {
 } from "./promotion-target-identity";
 import { discoverPromotionTargets, foldPromotionTargetBinding } from "./promotion-target-discovery";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import {
+  decideSourceObservation,
+  initialSourceObservationState,
+  type SourceObservationEvent,
+} from "../../domain/domain";
+import { normalizeCatalogProviderSourceObservation } from "../provider-source-observation-normalizer";
+import { tcgdexPokemonCardSourceObservationMappingContract } from "../tcgdex-executable-mapping-contract";
+import fixture from "../__fixtures__/tcgdex/normal.json";
+import { sourceObservationTargetId } from "./promotion-target-identity";
 
 const context = {
   tenantId: "tnt_catalog_test",
@@ -64,6 +73,38 @@ function createBoundary(eventStore: ReturnType<typeof createInMemoryEventStore>[
         )
         .map((event) => event.streamId),
     append: (inputs) => eventStore.appendToStreams!(inputs),
+  });
+}
+
+async function appendSource(
+  eventStore: ReturnType<typeof createInMemoryEventStore>["eventStore"],
+  observationId: string,
+  externalKey: string,
+  additionalReferences: readonly string[] = [],
+) {
+  const mapped = normalizeCatalogProviderSourceObservation({
+    contract: tcgdexPokemonCardSourceObservationMappingContract,
+    payload: {
+      ...fixture,
+      observationId,
+      externalKey,
+      externalCatalogItemReferences: [
+        { providerKey: "tcgplayer", externalKey },
+        ...additionalReferences.map((reference) => ({ providerKey: "tcgplayer", externalKey: reference })),
+      ],
+    },
+    observedAt: "2026-10-10T00:00:00.000Z",
+  });
+  if (!mapped.observation) throw new Error("Source fixture did not map");
+  const codec = createPassthroughDomainEventCodec<SourceObservationEvent>();
+  await eventStore.appendToStream({
+    streamId: `catalog.source-observation-${observationId}`,
+    expectedVersion: 0,
+    context,
+    events: decideSourceObservation(initialSourceObservationState, {
+      type: "RecordSourceObservation",
+      ...mapped.observation,
+    }).map(codec.encode),
   });
 }
 
@@ -197,5 +238,66 @@ describe("promotion target detachment", () => {
       locate: async () => [],
     });
     expect(evidence.bindings.get(JSON.stringify(["item", "synthetic", "product:legacy"]))).toBeNull();
+  });
+
+  it("re-admits a source when a later closure key locates it without a release", async () => {
+    const { eventStore } = createInMemoryEventStore();
+    const firstKey = { level: "item" as const, providerKey: "tcgplayer", externalKey: "product:first" };
+    const secondKey = { level: "item" as const, providerKey: "tcgplayer", externalKey: "product:second" };
+    const sourceId = "source-reopened-by-closure";
+    await appendSource(eventStore, sourceId, firstKey.externalKey, [secondKey.externalKey]);
+    const sourceTarget = sourceObservationTargetId(sourceId);
+    await appendItem(eventStore, sourceTarget, [
+      { type: "LinkExternalCatalogItemReference", ...firstKey },
+      { type: "LinkExternalCatalogItemReference", ...secondKey },
+    ]);
+    await eventStore.appendToStream({
+      streamId: promotionTargetBindingStream(firstKey),
+      expectedVersion: 0,
+      context,
+      events: [
+        {
+          eventType: "catalog.promotion-target.bound",
+          payload: { version: 2, key: firstKey, targetId: sourceTarget, operationId: "first", generation: 1 },
+        },
+        {
+          eventType: "catalog.promotion-target.released",
+          payload: {
+            version: 2,
+            key: firstKey,
+            previousTargetId: sourceTarget,
+            operationId: "release",
+            generation: 2,
+            reason: "operator-detach-promotion-target-reference",
+          },
+        },
+      ],
+    });
+    await eventStore.appendToStream({
+      streamId: promotionTargetBindingStream(secondKey),
+      expectedVersion: 0,
+      context,
+      events: [
+        {
+          eventType: "catalog.promotion-target.bound",
+          payload: {
+            version: 2,
+            key: secondKey,
+            targetId: sourceTarget,
+            operationId: "second",
+            generation: 1,
+          },
+        },
+      ],
+    });
+    await expect(
+      createBoundary(eventStore).acquire({
+        keys: [firstKey],
+        additionalTargetIds: ["cat_new_target", sourceTarget],
+        context,
+        validateAuthority: async () => undefined,
+        selectTarget: async () => "cat_new_target",
+      }),
+    ).rejects.toThrow("promotion-target-bound-elsewhere");
   });
 });

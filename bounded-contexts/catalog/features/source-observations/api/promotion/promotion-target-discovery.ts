@@ -178,6 +178,10 @@ export async function discoverPromotionTargets(input: {
   const items = new Map<string, CatalogItemState>();
   const bindings = new Map<string, PromotionTargetBinding | null>();
   const retainedBindings: PromotionTargetBinding[] = [];
+  const excludedSources = new Map<
+    string,
+    { id: string; source: PromotionTargetSource; targets: ReadonlySet<string> }
+  >();
   const candidateTargets = new Set(input.additionalTargetIds);
   const expandedItems = new Set<string>();
   const sourceLocatedBy = new Map<string, Set<string>>();
@@ -186,6 +190,19 @@ export async function discoverPromotionTargets(input: {
     const locatedBy = sourceLocatedBy.get(streamId) ?? new Set<string>();
     locatedBy.add(promotionTargetKeyIdentity(key));
     sourceLocatedBy.set(streamId, locatedBy);
+  };
+  const admitSource = (streamId: string, id: string, source: PromotionTargetSource) => {
+    sources.set(id, source);
+    candidateTargets.add(sourceObservationTargetId(id));
+    pendingStreams.add(`catalog.item-${sourceObservationTargetId(id)}`);
+    for (const revision of source.revisions) {
+      sourceObservationTargetKeys(revision).forEach(addKey);
+      if (revision.promotedCatalogItemId) {
+        candidateTargets.add(revision.promotedCatalogItemId);
+        pendingStreams.add(`catalog.item-${revision.promotedCatalogItemId}`);
+      }
+    }
+    excludedSources.delete(streamId);
   };
   const pendingStreams = new Set(input.additionalTargetIds.map((id) => `catalog.item-${id}`));
   const addKey = (key: PromotionTargetKey) => {
@@ -255,17 +272,11 @@ export async function discoverPromotionTargets(input: {
             const key = keys.get(identity);
             return key !== undefined && isLatestReleaseForTargets(key, targets, histories);
           });
-        if (excluded) continue;
-        sources.set(id, source);
-        candidateTargets.add(sourceObservationTargetId(id));
-        pendingStreams.add(`catalog.item-${sourceObservationTargetId(id)}`);
-        for (const revision of source.revisions) {
-          sourceObservationTargetKeys(revision).forEach(addKey);
-          if (revision.promotedCatalogItemId) {
-            candidateTargets.add(revision.promotedCatalogItemId);
-            pendingStreams.add(`catalog.item-${revision.promotedCatalogItemId}`);
-          }
+        if (excluded) {
+          excludedSources.set(streamId, { id, source, targets });
+          continue;
         }
+        admitSource(streamId, id, source);
       } else if (streamId.startsWith("catalog.item-")) {
         const id = streamId.slice("catalog.item-".length);
         const state = foldPromotionTargetItem(id, history);
@@ -307,7 +318,22 @@ export async function discoverPromotionTargets(input: {
         }
       }
     }
+    let reAdmittedSource = false;
+    for (const [streamId, excluded] of excludedSources) {
+      const locatedBy = sourceLocatedBy.get(streamId) ?? new Set<string>();
+      const stillExcluded =
+        locatedBy.size > 0 &&
+        [...locatedBy].every((identity) => {
+          const key = keys.get(identity);
+          return key !== undefined && isLatestReleaseForTargets(key, excluded.targets, histories);
+        });
+      if (!stillExcluded) {
+        admitSource(streamId, excluded.id, excluded.source);
+        reAdmittedSource = true;
+      }
+    }
     if (
+      !reAdmittedSource &&
       [...keys.keys()].every((key) => bindings.has(key)) &&
       [...pendingStreams].every((stream) => histories.has(stream))
     )
