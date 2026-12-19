@@ -685,6 +685,7 @@ describe("Staging PostgreSQL capacity", () => {
       const dir = mkdtempSync(join(tmpdir(), "synthetic-staging-capacity-"));
       try {
         mkdirSync(join(dir, "artifacts/terraform-plans"), { recursive: true });
+        mkdirSync(join(dir, "artifacts/release-health"), { recursive: true });
         writeFileSync(join(dir, "artifacts/terraform-plans/staging-tfplan.json"), JSON.stringify(savedPlan(resize)));
         const stubs = `
         export GITHUB_WORKSPACE="$PWD"
@@ -731,6 +732,26 @@ describe("Staging PostgreSQL capacity", () => {
         }[scenario];
         if (expectedReason) {
           expect(result.stderr).toContain(`reason=${expectedReason}`);
+          const receipt = JSON.parse(
+            readFileSync(join(dir, "artifacts/release-health/staging-capacity-receipt.json"), "utf8"),
+          );
+          expect(receipt).toEqual({
+            schemaVersion: 1,
+            kind: "staging-database-capacity",
+            result: "refused",
+            reason: expectedReason,
+            expected: {
+              name: "chase-sets-staging-postgres",
+              region: "nyc3",
+              engine: "pg",
+              version: "18",
+              size: "db-s-6vcpu-16gb",
+              nodes: 1,
+              status: "online",
+              storageSizeMib: 296960,
+            },
+          });
+          expect(JSON.stringify(receipt)).not.toContain(before.id);
         }
       } finally {
         rmSync(dir, { recursive: true, force: true });
@@ -776,6 +797,14 @@ describe("Staging PostgreSQL capacity", () => {
     ]) {
       expect(classify(data)).not.toBe("ok");
     }
+  });
+
+  it("publishes a non-sensitive refusal receipt for capacity triage", () => {
+    const classify = steps.find((step) => step.id === "staging_failure_classification").run;
+    expect(classify).toContain("--diagnostics artifacts/release-health/staging-capacity-receipt.json");
+    expect(apply).toContain('kind: "staging-database-capacity"');
+    expect(apply).toContain('result: "refused"');
+    expect(apply).toContain("storageSizeMib: 296960");
   });
 });
 

@@ -430,6 +430,30 @@ describe("deployment root-cause taxonomy", () => {
     });
   });
 
+  it("carries the bounded staging capacity refusal into the root-cause receipt", () => {
+    expect(
+      classifyDeploymentRootCause({
+        phase: "staging-deploy",
+        diagnostics: [
+          {
+            schemaVersion: 1,
+            kind: "staging-database-capacity",
+            result: "refused",
+            reason: "storage",
+            expected: { size: "db-s-6vcpu-16gb", storageSizeMib: 296960 },
+          },
+        ],
+      }),
+    ).toMatchObject({
+      rootCauseCode: "staging-database-writability",
+      capacityRefusal: {
+        schemaVersion: 1,
+        reason: "storage",
+        expected: { size: "db-s-6vcpu-16gb", storageSizeMib: 296960 },
+      },
+    });
+  });
+
   it("uses normalized provider reasons to distinguish unknown-failure signatures", () => {
     const classifyUnknown = (message) =>
       classifyDeploymentRootCause({

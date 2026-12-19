@@ -357,6 +357,15 @@ function rootCauseRecord(code, input, steps, text, overrides = {}) {
     (code === "unknown" && failedComponent ? failedComponent : definition.affectedComponent);
   const phase = overrides.phase || definition.phase;
   const providerReason = overrides.providerReason || relevantProviderReason(steps, text, overrides.providerStep);
+  const capacityRefusal = (input.diagnostics ?? []).find(
+    (diagnostic) =>
+      diagnostic &&
+      typeof diagnostic === "object" &&
+      diagnostic.kind === "staging-database-capacity" &&
+      diagnostic.result === "refused" &&
+      typeof diagnostic.reason === "string" &&
+      /^[a-z][a-z-]{1,63}$/.test(diagnostic.reason),
+  );
   return {
     schemaVersion: ROOT_CAUSE_SCHEMA_VERSION,
     rootCauseCode: code,
@@ -367,6 +376,15 @@ function rootCauseRecord(code, input, steps, text, overrides = {}) {
     providerReason,
     rootCauseSignature: rootCauseSignature(code, affectedComponent, phase, providerReason),
     blocking: code !== "staging-advisory-seed-or-e2e" && code !== "superseded-pre-mutation",
+    ...(capacityRefusal
+      ? {
+          capacityRefusal: {
+            schemaVersion: capacityRefusal.schemaVersion === 1 ? 1 : undefined,
+            reason: capacityRefusal.reason,
+            expected: capacityRefusal.expected,
+          },
+        }
+      : {}),
   };
 }
 
@@ -395,7 +413,7 @@ export function classifyDeploymentRootCause(input = {}) {
   const stagingDnsPattern =
     /DomainZoneInvalid|DomainCNAMEMismatch|domain (?:name )?.{0,40}(?:already exists|conflict|collision)|CNAME.{0,40}(?:mismatch|conflict)|staging-dns/i;
   const stagingDatabaseWritabilityPattern =
-    /Staging PostgreSQL writability is not verified|read-only-transaction|database-recovery|database-create-privilege|database-not-ready/i;
+    /Staging PostgreSQL writability is not verified|staging-database-capacity|read-only-transaction|database-recovery|database-create-privilege|database-not-ready/i;
   const terraformPattern =
     /Error acquiring the state lock|Failed to (?:load|save|persist) state|errored\.tfstate|terraform provider|Provider produced inconsistent|Backend initialization required/i;
   const doksBootstrapPattern =

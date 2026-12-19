@@ -2104,6 +2104,10 @@ jobs:
             trap - EXIT
           fi
           if [[ "$capacity_reason" != "ok" ]]; then
+            jq -n \
+              --arg reason "$capacity_reason" \
+              '{schemaVersion: 1, kind: "staging-database-capacity", result: "refused", reason: $reason, expected: {name: "chase-sets-staging-postgres", region: "nyc3", engine: "pg", version: "18", size: "db-s-6vcpu-16gb", nodes: 1, status: "online", storageSizeMib: 296960}}' \
+              > "${GITHUB_WORKSPACE}/artifacts/release-health/staging-capacity-receipt.json"
             echo "Staging database capacity is not verified (reason=${capacity_reason}); refusing application deployment." >&2
             exit 1
           fi
@@ -3343,6 +3347,7 @@ jobs:
             --diagnostics artifacts/agent-grant-revocation/staging/activation-status.json \
             --diagnostics artifacts/agent-grant-revocation/staging/replay-status.json \
             --diagnostics artifacts/release-health/staging-terraform-diagnostics.txt \
+            --diagnostics artifacts/release-health/staging-capacity-receipt.json \
             --diagnostics artifacts/release-health/staging-postgres-writability.txt \
             --diagnostics artifacts/release-health/staging-kubernetes-deploy-diagnostics.json \
             --diagnostics artifacts/release-health/staging-browser-install.txt \
