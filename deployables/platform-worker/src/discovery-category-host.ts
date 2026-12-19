@@ -11,6 +11,8 @@ import {
   isMultiSourceGroup,
   isNativeSharedGroupName,
   NATIVE_SHARED_GROUPS,
+  sharedGroupIndexingVariable,
+  sharedGroupReadsIndexing,
   sharedGroupSocketVariable,
   sharedGroupSources,
   type NativeSharedGroupName,
@@ -31,6 +33,7 @@ import {
   createProjectionGroupRunnerName,
   type CategoryHostDatabase,
   type GroupBinding,
+  type GroupHostSetting,
   type GroupProjectionPort,
   type HostDatabases,
   type HostProjection,
@@ -414,7 +417,8 @@ export function categoryHostTargets(
 /**
  * The host's whole environment: its socket (and the search socket with its alias
  * setting, the picker socket with its Collections binding and each selected
- * shared group's socket with the bindings of the contexts it reads and writes),
+ * shared group's socket with the bindings of the contexts it reads and writes,
+ * and the worker's marketplace indexing decision for a group that reads it),
  * its bindings and the CA selectors, nothing else.
  */
 export function categoryHostEnvironment(
@@ -425,6 +429,7 @@ export function categoryHostEnvironment(
   local?: DiscoveryLocalHost,
   picker?: Readonly<{ socket: string }>,
   shared: Readonly<Partial<Record<NativeSharedGroupName, string>>> = {},
+  indexing?: boolean,
 ) {
   const env: Record<string, string> = { DISCOVERY_CATEGORY_SOCKET: socket };
   if (search) {
@@ -433,7 +438,15 @@ export function categoryHostEnvironment(
   }
   if (picker) env.DISCOVERY_PICKER_SOCKET = picker.socket;
   const groups = sharedGroups(Object.keys(shared));
-  for (const name of groups) env[sharedGroupSocketVariable(name)] = shared[name]!;
+  for (const name of groups) {
+    env[sharedGroupSocketVariable(name)] = shared[name]!;
+    // A group that reads the indexing decision is served only with it; the host
+    // refuses the setting for any other group.
+    if (sharedGroupReadsIndexing(name)) {
+      if (indexing === undefined) refused();
+      env[sharedGroupIndexingVariable(name)] = indexing ? "on" : "off";
+    }
+  }
   // The host serves each service only with both its socket and its bindings, and
   // refuses a binding no selected service reads or writes.
   const contexts = hostContexts(picker !== undefined, groups);
@@ -491,6 +504,11 @@ export type DiscoveryCategoryHostOptions = Readonly<{
   picker?: boolean;
   /** Also serve these registered shared groups, each binding the contexts it reads and writes. */
   shared?: readonly NativeSharedGroupName[];
+  /**
+   * The worker's marketplace indexing decision (CHASE_SETS_MARKETPLACE_INDEXING),
+   * required when a selected group reads it.
+   */
+  indexing?: boolean;
   /** A development stack's own host build and Postgres CA (see loadDiscoveryLocalHost). */
   local?: DiscoveryLocalHost;
   /** The platform a development stack's host runs on; the worker's own unless a test substitutes it. */
@@ -559,6 +577,12 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
   const picking = options.picker === true;
   const shared = sharedGroups(options.shared);
   const targets = categoryHostTargets(options.urls, picking, shared, options.environment ?? process.env);
+  const indexing = options.indexing;
+  if (indexing === undefined && shared.some(sharedGroupReadsIndexing)) refused();
+  // What each indexing group's host attests, so its dispatcher never trusts a pass
+  // computed under another decision.
+  const setting = (name: NativeSharedGroupName): GroupHostSetting | undefined =>
+    sharedGroupReadsIndexing(name) ? (indexing ? "indexing=on" : "indexing=off") : undefined;
   const build = options.local ? LOCAL_HOST_BUILD : await readDeployedCategoryHostBuild(options.buildFile);
   const binary = options.local?.binary ?? options.binary ?? DISCOVERY_CATEGORY_HOST_BINARY;
   const launch = options.spawnProcess ?? spawn;
@@ -578,6 +602,7 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
       options.local,
       picking ? { socket: names.pickerSocket } : undefined,
       names.shared,
+      indexing,
     );
   // Every socket this host binds, in its bind order.
   const sockets = () => [
@@ -730,19 +755,23 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
           },
         }
       : undefined,
-    /** Each selected shared group's socket, by group. */
+    /** Each selected shared group's socket, and any setting its host attests, by group. */
     shared: Object.freeze(
       Object.fromEntries(
-        shared.map((name) => [
-          name,
-          {
-            get socket() {
-              return names.shared[name]!;
+        shared.map((name) => {
+          const attested = setting(name);
+          return [
+            name,
+            {
+              get socket() {
+                return names.shared[name]!;
+              },
+              ...(attested === undefined ? {} : { setting: attested }),
             },
-          },
-        ]),
+          ];
+        }),
       ),
-    ) as Readonly<Partial<Record<NativeSharedGroupName, Readonly<{ socket: string }>>>>,
+    ) as Readonly<Partial<Record<NativeSharedGroupName, Readonly<{ socket: string; setting?: GroupHostSetting }>>>>,
     /** Every database the host binds, by context. */
     databases: Object.freeze(
       Object.fromEntries(Object.entries(targets).map(([context, bound]) => [context, bound!.database])),
@@ -1000,7 +1029,12 @@ export function createSharedGroupDispatch(
         input.admission,
       ),
       publish: createProjectionReceiptPublisher(input.control),
-      host: { build: input.host.build, databases: input.host.databases, ...developmentBuild(input.host) },
+      host: {
+        build: input.host.build,
+        databases: input.host.databases,
+        ...developmentBuild(input.host),
+        ...(served.setting === undefined ? {} : { setting: served.setting }),
+      },
       leaseHeld: projectionLeaseHeld(input.control, binding),
     });
   }
@@ -1539,6 +1573,11 @@ export async function startDiscoveryCategoryNative(
      * contexts it reads and writes. Category must be native for this.
      */
     shared?: readonly NativeSharedGroupName[];
+    /**
+     * The worker's marketplace indexing decision, attested by the host of a group
+     * that reads it (the market group).
+     */
+    indexing?: boolean;
     /** A development stack's own host and CA; absent for every deployed worker. */
     local?: DiscoveryLocalHost;
     /** Test seams only; deployed wiring uses the image paths. */
@@ -1565,6 +1604,16 @@ export async function startDiscoveryCategoryNative(
   } catch (error) {
     await startup.end();
     throw error;
+  }
+  // A group that reads the indexing decision is served only with it; without
+  // one it stays on TypeScript.
+  if (input.indexing === undefined && shared.some(sharedGroupReadsIndexing)) {
+    for (const name of shared.filter(sharedGroupReadsIndexing))
+      input.logger.error("Native group indexing decision missing at boot; the TypeScript runner keeps the group.", {
+        type: `discovery-${name}-host.boot_refused`,
+        stage: "host",
+      });
+    shared = shared.filter((name) => !sharedGroupReadsIndexing(name));
   }
   if ((picker || shared.length > 0) && !input.local) {
     const accepted = (withPicker: boolean, groups: readonly NativeSharedGroupName[]) => {
@@ -1605,6 +1654,7 @@ export async function startDiscoveryCategoryNative(
       ...(input.search ? { search: input.search } : {}),
       ...(picker ? { picker: true } : {}),
       ...(shared.length > 0 ? { shared } : {}),
+      ...(input.indexing === undefined ? {} : { indexing: input.indexing }),
       ...(input.local ? { local: input.local } : {}),
     };
     host = await startDiscoveryCategoryHost({ ...launch, urls: input.urls, logger: input.logger, admission });
