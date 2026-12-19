@@ -1788,7 +1788,7 @@ describe("revocation-caller-partition workflow caller", () => {
       expect(notInert.status).not.toBe(0);
       const upload = stepNamed(productionWorkflow, jobId, `Upload ${environment} Agent Grant revocation status`);
       expect(upload).toMatchObject({
-        if: `always() && steps.${environment}_kubernetes_deploy.outcome != 'skipped'`,
+        if: `always() && (steps.${environment}_revocation_prepare.outcome != 'skipped' || steps.${environment}_kubernetes_deploy.outcome != 'skipped')`,
         with: {
           name: `agent-grant-revocation-status-${environment}`,
           path: `artifacts/agent-grant-revocation/${environment}`,
