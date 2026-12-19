@@ -1,6 +1,7 @@
 # Discovery market projection runner
 
-The opt-in `native-postgres` feature runs one leased pass of the
+The opt-in `native-postgres` feature runs one leased pass, one leased recovery
+step or an operator's blocked-stream retry of the
 `discovery-market-projection` group (target Discovery, revision 2, lease
 `projection-group:discovery.discovery-market-projection`) over all six of its
 subscriptions, in manifest order: Identity (v2), Catalog (v2), Inventory (v1),
@@ -29,9 +30,19 @@ Every value binds as node-postgres binds it: in text format, arrays as its
 
 ## Differences from the incumbent
 
-- There is no native recovery or reset. The incumbent's reset also clears the
-  staged publication parts for this group's checkpoint key, and that stays the
-  reset path.
+- Recovery is the incumbent's `replay-only` `rebuildProjectionGroup` over all
+  six subscriptions (the shared runner's `recover_group_fenced`): a lost marker
+  on any member, a stale revision or an operator's rebuild starts one
+  rebuilding generation. The group's reset, run once through its first member,
+  clears the staged publication parts for the Catalog member's checkpoint key,
+  as the incumbent's override in Discovery's `index.ts` does; every
+  checkpoint, ledger and marker is cleared, and replay rounds run the members in
+  manifest order until a round finds all six caught up. That round settles the
+  generation once no member has a blocked stream. A blocked stream, or a
+  stalling bind the incumbent applied on handback, leaves the rebuild
+  unfinished.
+- An operator's retry names the member by its checkpoint and retries one of
+  its blocked streams, as the incumbent's retry on that subscription does.
 - Stored outbox payloads hold the same JSON value and byte length, but object
   keys may be in a different order. Wake hints match apart from `emittedAt`.
 - The port stalls the group without writing, rather than coercing a value as
@@ -75,7 +86,13 @@ outbox rows, heads, checkpoints, the ledger, quarantine and the distinct wake
 hints. It covers every member in one pass, measures published in two parts and
 read by new listings, re-resolved measures with indexing off, handback in both
 directions, a digest mismatch that quarantines Catalog and halts the later
-orders, and a stall the incumbent applies on handback. Every handled event
+orders, and a stall the incumbent applies on handback. It also compares
+recovery: one member's lost marker replaying all six against the incumbent's
+`syncProjectionGroup` (rows, outbox, wake hints, checkpoints, ledger,
+quarantine and generation), an operator rebuild against
+`rebuildProjectionGroup`, the Catalog member's retry (still blocked, nothing
+blocked, a checkpoint outside the group) against the incumbent's retry, and a
+reset with a blocked stream that leaves both rebuilds unfinished. Every handled event
 type is appended at least once, including published, paused and unlisted
 listings, so active listings, their search signals, summaries and feed rows
 are compared, along with a listing whose measure snapshot arrives in its

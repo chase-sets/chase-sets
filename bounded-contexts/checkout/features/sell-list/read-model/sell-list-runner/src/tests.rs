@@ -152,6 +152,10 @@ fn the_group_declares_a_truncating_reset() {
     assert_eq!(groups[0]["requiredDuringBootstrap"], json!(false));
     assert_eq!(groups[0]["ownedTables"], json!(OWNED_TABLES));
     assert_eq!(
+        TRUNCATE,
+        format!("TRUNCATE TABLE {}", OWNED_TABLES.join(", "))
+    );
+    assert_eq!(
         groups[0]["sourceContextNames"],
         json!([CHECKOUT.source, MARKETPLACE.source, SETTLEMENT.source])
     );
