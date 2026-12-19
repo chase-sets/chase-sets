@@ -578,7 +578,7 @@ it.skipIf(!config)(
         console.info("c, o: array and object binds stall the native group; the incumbent applies them on handback");
 
         // A lost recovery marker with blocked streams and the stalled facts in
-        // the history: both replay, and the native replay stalls at the array.
+        // the history: both replay and complete no rebuild.
         for (const db of [native, inc])
           await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [key]);
         note("e-steps", await recoverUntilSettled(probe));
@@ -597,7 +597,40 @@ it.skipIf(!config)(
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each receipt is checkpoint and processed count; a refused page is a stall.
-      expect(receipts).toEqual([]);
+      expect(receipts).toEqual([
+        "empty=applied 0 0",
+        // The prefix and type filters pass over two facts.
+        "a=applied 7 5",
+        "b-incumbent=1",
+        "b-native=applied 9 1",
+        "f-steps=reset,completed",
+        "f-incumbent=completed",
+        'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+        "f-current=current",
+        "f-after=applied 9 0",
+        "g-steps=reset,completed",
+        "g-after=applied 9 0",
+        // Nine throws and rejections, the deferred estimate and prd_1.
+        "d=applied 20 11",
+        'd-blocked=[["pricing.market-price-estimate-q1",1],["pricing.market-price-estimate-q2",0],["pricing.market-price-estimate-q3",0],["pricing.market-price-estimate-q4",0],["pricing.market-price-estimate-q5",0],["pricing.market-price-estimate-q6",0],["pricing.market-price-estimate-q7",0],["pricing.market-price-estimate-q8",0],["pricing.market-price-estimate-q9",0]]',
+        "d-retry=still blocked",
+        "d-retry-none=already resolved",
+        "d-retry-incumbent=still-blocked",
+        "c-native=page refused",
+        "c-incumbent=1",
+        "c-resume=applied 21 0",
+        // The incumbent stores the array literal node-postgres sends as the id.
+        'c-row={"prd_c"}',
+        "o-native=page refused",
+        "o-incumbent=1",
+        "o-resume=applied 22 0",
+        // PostgreSQL reads a time out of the object's JSON text.
+        "o-row=prd_o",
+        // The native replay stops at the array fact; the incumbent at the blocked streams.
+        "e-steps=reset,recovery database error",
+        "e-incumbent=Projection group 'pricing.pricing-market-price-estimate-projection' cannot complete rebuild with blocked streams.",
+        'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',
+      ]);
     } finally {
       await closeMultiContextTestPools(pools);
     }
