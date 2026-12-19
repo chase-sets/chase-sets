@@ -458,18 +458,24 @@ describe("Discovery category host configuration", () => {
           "utf8",
         ),
       ) as { runners: Array<Record<string, unknown>> };
-      const runners = graph.runners.filter(
-        (runner) =>
-          runner.projectionName === group.projectionName && runner.targetContextName === group.targetContextName,
-      );
-      // One runner per source, in the host's binding order and the runner's replay order.
+      // The contract lists runners by checkpoint; a group runs them as sortSubscriptionRunners
+      // orders them, by order and then source.
+      const runners = graph.runners
+        .filter(
+          (runner) =>
+            runner.projectionName === group.projectionName && runner.targetContextName === group.targetContextName,
+        )
+        .sort(
+          (a, b) =>
+            (a.order as number) - (b.order as number) ||
+            (a.sourceContextName as string).localeCompare(b.sourceContextName as string),
+        );
+      // One runner per source, in the host's binding order, which is the group's run order.
       const sources = sharedGroupSources(name as NativeSharedGroupName);
       expect(
         runners.map((runner) => runner.sourceContextName),
         name,
       ).toEqual(sources);
-      const orders = runners.map((runner) => runner.order as number);
-      expect(orders, name).toEqual([...orders].sort((a, b) => a - b));
       // The contract renders an absent value this way: a shared group does not cascade.
       for (const runner of runners) expect(runner.projectionCascadeChunkSize, name).toBe("<undefined>");
     }

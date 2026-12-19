@@ -334,6 +334,33 @@ multi_groups! {
     "affected-line" => chase_sets_support_affected_line_amount_runner,
         sources: [ordering, payments],
         members: [(ORDERING, ORDERING_ORDER, &[]), (PAYMENTS, PAYMENTS_ORDER, &[])];
+    "seller-accounts" => chase_sets_checkout_seller_accounts_runner,
+        sources: [identity, marketplace],
+        members: [(IDENTITY, ORDER, &[]), (MARKETPLACE, ORDER, &[])];
+    "sell-list" => chase_sets_checkout_sell_list_runner,
+        sources: [checkout, marketplace, settlement],
+        members: [
+            (CHECKOUT, CHECKOUT_ORDER, &[]),
+            (MARKETPLACE, MARKETPLACE_ORDER, &[]),
+            (SETTLEMENT, SETTLEMENT_ORDER, &[])
+        ];
+    "listing-options" => chase_sets_checkout_listing_options_runner,
+        sources: [catalog, marketplace, ordering],
+        members: [
+            (CATALOG, CATALOG_ORDER, &[]),
+            (MARKETPLACE, MARKETPLACE_ORDER, &[]),
+            (ORDERING, ORDERING_ORDER, &[])
+        ];
+    "payments-risk" => chase_sets_payments_account_risk_runner,
+        sources: [settlement, payments],
+        members: [(SETTLEMENT, SETTLEMENT_ORDER, &[]), (PAYMENTS, PAYMENTS_ORDER, &[])];
+    "support-hold" => chase_sets_settlement_support_hold_runner,
+        sources: [payments, settlement, platform_operations],
+        members: [
+            (PAYMENTS, PAYMENTS_ORDER, &[]),
+            (SETTLEMENT, SETTLEMENT_ORDER, &[]),
+            (SUPPORT, SUPPORT_ORDER, &[])
+        ];
 }
 
 /// The environment variable that carries a group's socket.

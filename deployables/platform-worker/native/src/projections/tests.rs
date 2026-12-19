@@ -742,6 +742,87 @@ fn the_allocation_socket_and_its_inventory_binding_come_together() {
     assert!(allocation_config(&[], true).is_none());
 }
 
+#[test]
+fn each_multi_source_group_binds_its_runners_subscriptions_in_run_order() {
+    use chase_sets_projection_runner::Replay;
+    fn group(name: &str) -> &'static shared::MultiGroup {
+        shared::MULTI_GROUPS
+            .iter()
+            .find(|group| group.name == name)
+            .unwrap()
+    }
+    fn members(name: &str) -> Vec<(&'static str, &'static str, u32)> {
+        group(name)
+            .members
+            .iter()
+            .map(|m| (m.replay.source, m.replay.checkpoint, m.order))
+            .collect()
+    }
+    fn expect(replays: &[(&'static Replay, u32)]) -> Vec<(&'static str, &'static str, u32)> {
+        replays
+            .iter()
+            .map(|(r, order)| (r.source, r.checkpoint, *order))
+            .collect()
+    }
+    use chase_sets_checkout_listing_options_runner as options;
+    use chase_sets_checkout_sell_list_runner as sell_list;
+    use chase_sets_checkout_seller_accounts_runner as seller;
+    use chase_sets_payments_account_risk_runner as risk;
+    use chase_sets_settlement_support_hold_runner as hold;
+    assert_eq!(
+        members("seller-accounts"),
+        expect(&[
+            (&seller::IDENTITY, seller::ORDER),
+            (&seller::MARKETPLACE, seller::ORDER)
+        ])
+    );
+    assert_eq!(
+        members("sell-list"),
+        expect(&[
+            (&sell_list::CHECKOUT, sell_list::CHECKOUT_ORDER),
+            (&sell_list::MARKETPLACE, sell_list::MARKETPLACE_ORDER),
+            (&sell_list::SETTLEMENT, sell_list::SETTLEMENT_ORDER),
+        ])
+    );
+    assert_eq!(
+        members("listing-options"),
+        expect(&[
+            (&options::CATALOG, options::CATALOG_ORDER),
+            (&options::MARKETPLACE, options::MARKETPLACE_ORDER),
+            (&options::ORDERING, options::ORDERING_ORDER),
+        ])
+    );
+    assert_eq!(
+        members("payments-risk"),
+        expect(&[
+            (&risk::SETTLEMENT, risk::SETTLEMENT_ORDER),
+            (&risk::PAYMENTS, risk::PAYMENTS_ORDER),
+        ])
+    );
+    // Support's source is Platform Operations; the incumbent runs it last.
+    assert_eq!(
+        members("support-hold"),
+        expect(&[
+            (&hold::PAYMENTS, hold::PAYMENTS_ORDER),
+            (&hold::SETTLEMENT, hold::SETTLEMENT_ORDER),
+            (&hold::SUPPORT, hold::SUPPORT_ORDER),
+        ])
+    );
+    assert_eq!(hold::SUPPORT.source, "platform-operations");
+    // Each runs its members in strictly the order the worker's group sorts them:
+    // by manifest order, then by source.
+    for group in shared::MULTI_GROUPS {
+        assert!(
+            group
+                .members
+                .windows(2)
+                .all(|w| (w[0].order, w[0].replay.source) < (w[1].order, w[1].replay.source)),
+            "{}",
+            group.name
+        );
+    }
+}
+
 /// The registered support affected-line-amount group, which reads Ordering and
 /// Payments.
 fn affected_line_group() -> &'static shared::MultiGroup {

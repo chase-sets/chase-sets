@@ -303,13 +303,13 @@ const categoryWriter = {
 };
 const categoryHost = {
   dir: "deployables/platform-worker/native",
-  manifest: "47e1b5d44a1d91f67d489aba60532cbafec60deb019f1fa95968040f625ff752",
+  manifest: "ac90f5f13274a11bef4cf8fa146150c64ee04e1708b0e0f714371525ec1f15cd",
   consumers: {
     "src/bin/discovery-projections.rs": "5130b18d10c0bf352e1ee6ce688c47fc85e5b22e97d801c13bf10e62e7b82e27",
     "src/projections/config.rs": "30bed05973529b919a78dfc279e4995e5a64c0292732a17a5ab7511443795088",
     // The registry of groups served through the shared runner's endpoints.
-    "src/projections/shared.rs": "f780e7ab92a838c93d1f97029c8837e9cf5ccef1a1806e95ddc44c1c4b384606",
-    "src/projections/tests.rs": "25b1d124662ba8e38917590f2feeb6fdf8fc5efe47bdb989e67448bd593557dd",
+    "src/projections/shared.rs": "fd15a8c4ef0bf395f27df0453decc478b2f6a4279f593eefb60e6551975fafad",
+    "src/projections/tests.rs": "873426858abac2946ad246d1623f6445cb81f89a2f6c909219738e3743853456",
   },
 };
 const searchWriter = {

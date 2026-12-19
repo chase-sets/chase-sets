@@ -248,6 +248,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-checkout-listing-options-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-checkout-offer-standing-runner"
 version = "0.1.0"
 dependencies = [
@@ -283,6 +295,31 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-checkout-sell-list-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-checkout-seller-accounts-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "unicode-normalization",
  "url",
 ]
 
@@ -824,6 +861,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-payments-account-risk-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-payments-dispute-evidence-runner"
 version = "0.1.0"
 dependencies = [
@@ -884,9 +933,12 @@ dependencies = [
  "chase-sets-checkout-cart-runner",
  "chase-sets-checkout-catalog-item-runner",
  "chase-sets-checkout-inventory-supply-runner",
+ "chase-sets-checkout-listing-options-runner",
  "chase-sets-checkout-offer-standing-runner",
  "chase-sets-checkout-payment-affordance-runner",
  "chase-sets-checkout-payment-summary-runner",
+ "chase-sets-checkout-sell-list-runner",
+ "chase-sets-checkout-seller-accounts-runner",
  "chase-sets-checkout-session-runner",
  "chase-sets-collections-catalog-product-runner",
  "chase-sets-collections-saved-list-picker-runner",
@@ -925,6 +977,7 @@ dependencies = [
  "chase-sets-ordering-account-runner",
  "chase-sets-ordering-inventory-supply-runner",
  "chase-sets-ordering-postage-policy-runner",
+ "chase-sets-payments-account-risk-runner",
  "chase-sets-payments-dispute-evidence-runner",
  "chase-sets-payments-order-input-runner",
  "chase-sets-platform-policy-projection-runner",
@@ -939,6 +992,7 @@ dependencies = [
  "chase-sets-projection-runner",
  "chase-sets-public-presence-waitlist-runner",
  "chase-sets-settlement-payout-readiness-runner",
+ "chase-sets-settlement-support-hold-runner",
  "chase-sets-support-affected-line-amount-runner",
  "chase-sets-support-order-source-runner",
  "chase-sets-support-return-label-runner",
@@ -1047,6 +1101,7 @@ dependencies = [
  "chrono",
  "ryu-js",
  "serde_json",
+ "sha2 0.11.3",
  "tokio",
  "tokio-postgres",
 ]
@@ -1066,6 +1121,18 @@ dependencies = [
 
 [[package]]
 name = "chase-sets-settlement-payout-readiness-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-settlement-support-hold-runner"
 version = "0.1.0"
 dependencies = [
  "bytes",
