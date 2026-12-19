@@ -359,6 +359,31 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "support-affected-line-amount-projection",
     sourceContextNames: Object.freeze(["ordering", "payments"] as const),
   }),
+  "seller-accounts": Object.freeze({
+    targetContextName: "checkout",
+    projectionName: "checkout-seller-accounts-projection",
+    sourceContextNames: Object.freeze(["identity", "marketplace"] as const),
+  }),
+  "sell-list": Object.freeze({
+    targetContextName: "checkout",
+    projectionName: "checkout.sell-list-projection",
+    sourceContextNames: Object.freeze(["checkout", "marketplace", "settlement"] as const),
+  }),
+  "listing-options": Object.freeze({
+    targetContextName: "checkout",
+    projectionName: "checkout-marketplace-listing-options-projection",
+    sourceContextNames: Object.freeze(["catalog", "marketplace", "ordering"] as const),
+  }),
+  "payments-risk": Object.freeze({
+    targetContextName: "payments",
+    projectionName: "payments-account-risk-source-projection",
+    sourceContextNames: Object.freeze(["settlement", "payments"] as const),
+  }),
+  "support-hold": Object.freeze({
+    targetContextName: "settlement",
+    projectionName: "settlement-support-hold-projection",
+    sourceContextNames: Object.freeze(["payments", "settlement", "platform-operations"] as const),
+  }),
 } as const);
 
 export type NativeSharedGroupName = keyof typeof NATIVE_SHARED_GROUPS;
