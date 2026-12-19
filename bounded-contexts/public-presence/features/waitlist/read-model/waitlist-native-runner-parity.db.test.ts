@@ -611,7 +611,31 @@ it.skipIf(!config)(
         console.info("e: replay with blocked streams settles the same on both");
       });
       console.info("receipts", JSON.stringify(receipts));
-      expect(receipts).toEqual(["pin"]);
+      // Each receipt is checkpoint and processed count.
+      expect(receipts).toEqual([
+        "empty=applied 0 0",
+        // The prefix and type filters pass over two facts.
+        "a=applied 15 13",
+        "b-incumbent=1",
+        "b-native=applied 17 1",
+        "f-steps=reset,completed",
+        "f-incumbent=completed",
+        'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+        "f-current=current",
+        "f-after=applied 17 0",
+        "g-steps=reset,completed",
+        "g-after=applied 17 0",
+        // Seven throws and rejections, the facts they follow or defer, and the valid update of sig_a.
+        "d=applied 28 11",
+        'd-blocked=[["public-presence.waitlist-signup-q1",1],["public-presence.waitlist-signup-q2",0],["public-presence.waitlist-signup-q3",0],["public-presence.waitlist-signup-q4",0],["public-presence.waitlist-signup-q5",0],["public-presence.waitlist-signup-q6",0],["public-presence.waitlist-signup-q7",0]]',
+        "d-retry=still blocked",
+        "d-retry-none=already resolved",
+        "d-retry-incumbent=still-blocked",
+        // Replay stops at the first blocked stream on each side.
+        "e-steps=reset,recovery stalled",
+        "e-incumbent=Projection group 'public-presence.public-presence-waitlist-projection' cannot complete rebuild with blocked streams.",
+        'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',
+      ]);
     } finally {
       await closeMultiContextTestPools(pools);
     }

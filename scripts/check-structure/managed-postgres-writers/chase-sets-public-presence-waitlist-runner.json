@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/public-presence/features/waitlist/read-model/waitlist-runner",
+  "holds": "The Public Presence waitlist runner holds Public Presence's waitlist signup writes and reads the shared Fact.",
+  "manifest": "34a2ad196c014a95ccd59349ebbf392e14a62afe5233ace2fa8f5690f9ca2cd5",
+  "consumers": {
+    "examples/waitlist_runner_parity.rs": "fa392a9d66934cbb33627d9c64ea72ee3faeb387a5d412b6a65f73a6b58a491a",
+    "src/lib.rs": "dc0504eec1b747970a1023832214ce4c30bc6c30d770cb314bd4061230033ea5",
+    "src/postgres.rs": "7ce080cae6ca9e2b3cbb344e783dd71077f09447e019d3ef2e631a2d67b93269",
+    "src/tests.rs": "7489ded1f93cf0a2e55669a5af436750a24a64ce36a545e8ef6faea452d6d977"
+  }
+}
