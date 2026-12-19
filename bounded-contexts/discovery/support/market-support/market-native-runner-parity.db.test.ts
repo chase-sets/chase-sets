@@ -10,6 +10,7 @@ import {
   createSubscriptionRunner,
   rebuildProjectionGroup,
   resolveModuleProjectionGroups,
+  syncProjectionGroup,
 } from "@chase-sets/bounded-context-runtime";
 import {
   closeMultiContextTestPools,
@@ -309,10 +310,22 @@ async function quarantine(db: PgQueryable) {
   };
 }
 
+async function generation(db: PgQueryable) {
+  return (
+    await db.query(
+      "SELECT g.state,g.rebuilding_generation IS NOT NULL AS rebuilding,r.projection_revision FROM event_projection_group_generations g LEFT JOIN event_projection_group_revisions r USING(target_context_name,projection_name) WHERE projection_name=$1",
+      [projection],
+    )
+  ).rows[0];
+}
+
+type ProbeInput = { step?: "recover" | "rebuild"; retry?: string; checkpoint?: string };
+type Probe = (indexing?: boolean, input?: ProbeInput) => Promise<string>;
+
 async function withProbe(
   config: NonNullable<ReturnType<typeof configuration>>,
   passwords: string[],
-  work: (probe: (indexing?: boolean) => Promise<string>) => Promise<void>,
+  work: (probe: Probe) => Promise<void>,
 ) {
   const dir = await mkdtemp(join(tmpdir(), "market-runner-"));
   try {
@@ -332,7 +345,7 @@ async function withProbe(
         }).toString();
         return u.href;
       });
-      const probe = async (indexing = true) => {
+      const probe: Probe = async (indexing = true, input = {}) => {
         const proc = spawn(config.binary, [], {
           env: { GITHUB_ACTIONS: "true", RUNNER_TEMP: dir, SystemRoot: process.env.SystemRoot },
           stdio: ["pipe", "pipe", "ignore"],
@@ -350,7 +363,7 @@ async function withProbe(
           proc.once("close", (code) => resolve(code === 0));
         });
         proc.stdin.on("error", () => proc.kill());
-        proc.stdin.end(JSON.stringify({ source, target, control, marker: config.marker, indexing }));
+        proc.stdin.end(JSON.stringify({ source, target, control, marker: config.marker, indexing, ...input }));
         if (!(await done)) throw new Error("market runner exited without receipt");
         const receipt: unknown = JSON.parse(result);
         if (typeof receipt !== "string" || receipt.length > 192) throw new Error("invalid runner receipt");
@@ -515,6 +528,23 @@ it.skipIf(!config)(
         purchaseLimits: { maxUnitsPerOrder: 2, maxUnitsPerDay: null, maxUnitsPerCustomerAccount: 4 },
         ...extra,
       });
+      // Recovery steps until one settles or refuses, starting after `first`.
+      const recoverUntilSettled = async (probe: Probe, first?: string) => {
+        const steps = first ? [first] : [];
+        const settled = (step: string) =>
+          step === "current" || step.startsWith("completed") || step.startsWith("recovery ");
+        for (let i = 0; i < 6 && !settled(steps.at(-1) ?? ""); i++) steps.push(await probe(true, { step: "recover" }));
+        return steps.join(",");
+      };
+      const incumbentSync = async () => {
+        let settled = "completed";
+        await leased(otherControl, "market-incumbent", (ctx) => syncProjectionGroup(incumbent(inc, source), ctx)).catch(
+          (error: unknown) => {
+            settled = error instanceof Error ? error.message : "rejected";
+          },
+        );
+        return settled;
+      };
       await withProbe(config, fixture.passwords, async (probe) => {
         // One native pass, then the incumbent's on its own target: the same
         // rows and the same distinct wake hints.
@@ -940,6 +970,35 @@ it.skipIf(!config)(
         expect((await checkpoints(native)).map((c) => c.owner)).toEqual(Array(6).fill("market-native"));
         console.info("c: handback to the incumbent and back on one fenced target");
 
+        // A lost recovery marker on one member makes the native step clear the
+        // staged measure parts and replay all six subscriptions to the
+        // incumbent's rows, outbox and wake hints, then settle revision 2, as the
+        // incumbent's own sync does.
+        for (const db of [native, inc])
+          await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [keys[5]]);
+        note("x-steps", await recoverUntilSettled(probe));
+        const xWakes = await drainWakes();
+        note("x-incumbent", await incumbentSync());
+        expect(await drainWakes()).toEqual(xWakes);
+        note("x-wakes", String(xWakes.length));
+        await parity();
+        note("x-generation", JSON.stringify(await generation(native)));
+        expect(await generation(native)).toEqual(await generation(inc));
+        note("x-current", await probe(true, { step: "recover" }));
+        await compare("x-after");
+        console.info("x: one member's lost marker replays the whole group to the incumbent's rows");
+
+        // An operator's rebuild replays even a current group, as the incumbent's
+        // rebuild does.
+        note("y-steps", await recoverUntilSettled(probe, await probe(true, { step: "rebuild" })));
+        const yWakes = await drainWakes();
+        await leased(otherControl, "market-incumbent", (ctx) => rebuildProjectionGroup(incumbent(inc, source), ctx));
+        expect(await drainWakes()).toEqual(yWakes);
+        await parity();
+        expect(await generation(native)).toEqual(await generation(inc));
+        await compare("y-after");
+        console.info("y: an operator rebuild replays all six subscriptions");
+
         // A publication whose digest does not match quarantines its Catalog
         // stream on both; the blocked order stops the later orders.
         await append(
@@ -983,6 +1042,41 @@ it.skipIf(!config)(
         expect(await drainWakes()).toEqual(eWakes);
         await parity();
         console.info("e: a payload the port does not decode stalls; the incumbent applies it on handback");
+
+        // An operator's retry of the blocked Catalog stream re-applies the same
+        // fact, which still fails; retry counts match. A stream with nothing
+        // blocked, and a checkpoint outside the group, too.
+        note("r-retry", await probe(true, { retry: "catalog.product-measures-cat_c", checkpoint: keys[1] }));
+        note("r-retry-none", await probe(true, { retry: "identity.account-acc_b", checkpoint: keys[0] }));
+        note(
+          "r-retry-foreign",
+          await probe(true, { retry: "catalog.product-measures-cat_c", checkpoint: "other:catalog:v2" }),
+        );
+        note(
+          "r-retry-incumbent",
+          (
+            await leased(otherControl, "market-incumbent", (ctx) =>
+              incumbent(inc, source)
+                .subscriptionRunners.find((r) => r.checkpointKey === keys[1])!
+                .retryBlockedStream("catalog.product-measures-cat_c", ctx),
+            )
+          ).state,
+        );
+        await drainWakes();
+        await parity();
+        console.info("r: member retries match the incumbent's");
+
+        // A lost marker with a blocked stream, and a bind only the incumbent
+        // applies: both replay, and neither completes the rebuild.
+        for (const db of [native, inc])
+          await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [keys[0]]);
+        note("h-steps", await recoverUntilSettled(probe));
+        note("h-incumbent", await incumbentSync());
+        await drainWakes();
+        const stalledGeneration = { state: "rebuilding", rebuilding: true, projection_revision: 2 };
+        expect(await generation(native)).toEqual(stalledGeneration);
+        expect(await generation(inc)).toEqual(stalledGeneration);
+        console.info("h: a reset with blocked streams leaves both rebuilds unfinished");
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each member's receipt is checkpoint:processed:blocked in manifest
@@ -999,6 +1093,18 @@ it.skipIf(!config)(
         "c-incumbent=1",
         "c-native=applied 76:1:0 76:0:0 76:0:0 76:0:0 76:0:0 76:0:0",
         "c-native-wakes=1",
+        // A lost marker replays all six members in one step and settles, with the
+        // incumbent's wake hints, as its sync does; an operator rebuild does the same.
+        "x-steps=reset,completed 76:9:0 76:5:0 76:14:0 76:6:0 76:40:0 76:2:0",
+        "x-incumbent=completed",
+        "x-wakes=7",
+        'x-generation={"state":"active","rebuilding":false,"projection_revision":2}',
+        "x-current=current",
+        "x-after=applied 76:0:0 76:0:0 76:0:0 76:0:0 76:0:0 76:0:0",
+        "x-after-wakes=0",
+        "y-steps=reset,completed 76:9:0 76:5:0 76:14:0 76:6:0 76:40:0 76:2:0",
+        "y-after=applied 76:0:0 76:0:0 76:0:0 76:0:0 76:0:0 76:0:0",
+        "y-after-wakes=0",
         // The blocked Catalog order stops every later order.
         "d=applied 79:0:0 79:2:1",
         "d-wakes=0",
@@ -1008,6 +1114,15 @@ it.skipIf(!config)(
         "e-native=page refused",
         "e-incumbent=1",
         "e-resume=applied 80:0:0 80:0:1",
+        // Retrying the blocked Catalog stream re-applies its fact, which still fails.
+        "r-retry=still blocked",
+        "r-retry-none=already resolved",
+        "r-retry-foreign=retry refused",
+        "r-retry-incumbent=still-blocked",
+        // The native replay stops at the unported bind the incumbent applied on
+        // handback; the incumbent at its blocked stream.
+        "h-steps=reset,recovery database error",
+        "h-incumbent=Projection group 'discovery.discovery-market-projection' cannot complete rebuild with blocked streams.",
       ]);
     } finally {
       listener.release();

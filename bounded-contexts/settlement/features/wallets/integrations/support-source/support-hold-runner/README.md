@@ -1,10 +1,12 @@
 # Settlement support hold projection runner
 
-The opt-in `native-postgres` feature runs one leased pass of the
+The opt-in `native-postgres` feature runs one leased pass, one leased recovery
+step or an operator's blocked-stream retry of the
 `settlement-support-hold-projection` group (target Settlement, revision 1)
 under the group lease
 `projection-group:settlement.settlement-support-hold-projection` on the shared
-runner's `run_group_fenced`, in manifest order:
+runner's `run_group_fenced`, `recover_group_fenced` and `retry_group_fenced`, in
+manifest order:
 
 1. Payments' dispute and fraud facts (checkpoint
    `settlement-support-hold-projection:payments:v1`, order 11)
@@ -16,9 +18,7 @@ runner's `run_group_fenced`, in manifest order:
 Its settings are checked against Settlement's worker-graph contract and
 `context.json`, and its handlers against the incumbent's text in
 `support-source-projection.ts`. This crate has no worker selection, grant,
-readiness, wake, session or serving change, and no group recovery or
-blocked-stream retry: the incumbent's replay-only reset and retry stay those
-paths, on handback.
+readiness, wake, session or serving change.
 
 Each fact becomes the statements of the incumbent
 `buildSettlementSupportHoldProjectionHandlers` in `settlement_support_holds`,
@@ -45,6 +45,16 @@ statements run in `src/postgres.rs`.
 
 ## Differences from the incumbent
 
+- Recovery is the incumbent's `replay-only` `rebuildProjectionGroup` over all
+  three subscriptions: a lost marker on any member, a stale revision or an
+  operator's rebuild starts one rebuilding generation and clears every
+  checkpoint, ledger and marker; replay rounds run the members in manifest
+  order until a round finds all three caught up; that round settles the
+  generation once no member has a blocked stream. A blocked stream, or a
+  stalling bind the incumbent applied on handback, leaves the rebuild
+  unfinished.
+- An operator's retry names the member by its checkpoint and retries one of
+  its blocked streams, as the incumbent's retry on that subscription does.
 - A payload that is not an object stalls the member without writing, as the
   incumbent's page read refuses it itself.
 - A member bound or rendered as an array or object stalls the member rather
@@ -78,6 +88,12 @@ ledger and quarantine through:
 - reads that throw and PostgreSQL's rejections quarantining streams in each
   member, with a deferred later fact on a quarantined stream, and an earlier
   member's blocked streams halting the later members on both sides
+- recovery: one member's lost marker resetting and replaying all three against
+  the incumbent's `syncProjectionGroup` (rows, checkpoints, ledger, quarantine
+  and generation), an operator rebuild against `rebuildProjectionGroup`,
+  member retries (still blocked on each member, nothing blocked, a checkpoint
+  outside the group) against the incumbent's retry, and a reset with blocked
+  streams that leaves the rebuild unfinished
 
 The group is not required during bootstrap. Its cutover still needs the
 runbook's readiness fingerprint and handback rehearsal, and a census of stored

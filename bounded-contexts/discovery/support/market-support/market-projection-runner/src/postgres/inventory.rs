@@ -4,6 +4,7 @@ use super::bind::{Bind, execute, first_text, ids, query};
 use super::market::{emit_listing_patch, refresh_feed_row};
 use crate::decode::field;
 use crate::{INVENTORY, INVENTORY_ORDER};
+use chase_sets_projection_runner::recovery::Reset;
 use chase_sets_projection_runner::{
     Fact, Replay, js,
     postgres::{Error, Handler, Projection},
@@ -126,6 +127,7 @@ pub struct Inventory {
 impl Projection for Inventory {
     const REPLAY: Replay = INVENTORY;
     const ORDER: u32 = INVENTORY_ORDER;
+    const RESET: Option<Reset> = Some(Reset::ReplayOnly);
     async fn apply(&self, handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
         let data = &row.payload;
         let recorded = || Bind::text(&row.recorded_at);

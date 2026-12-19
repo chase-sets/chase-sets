@@ -5,10 +5,11 @@ use super::market::{
     remember_slug_redirect,
 };
 use crate::decode::{self, ACCOUNT_STREAM_PREFIX, Account, field, stream_id};
-use crate::{IDENTITY, IDENTITY_ORDER};
+use crate::{CATALOG, IDENTITY, IDENTITY_ORDER};
 use chase_sets_projection_runner::{
     Fact, Replay,
-    postgres::{Error, Handler, Projection},
+    postgres::{Error, Handler, Projection, measures},
+    recovery::Reset,
 };
 use serde_json::{Map, Value};
 
@@ -74,6 +75,14 @@ pub struct Identity;
 impl Projection for Identity {
     const REPLAY: Replay = IDENTITY;
     const ORDER: u32 = IDENTITY_ORDER;
+    // context.json: the group resets by replay alone, over all six
+    // subscriptions. The group's own reset runs once through its first member:
+    // the incumbent's override in Discovery's index.ts clears the Catalog
+    // member's staged Product Measure parts.
+    const RESET: Option<Reset> = Some(Reset::ReplayOnly);
+    async fn reset(&self, handler: &mut Handler<'_>) -> Result<(), Error> {
+        measures::reset(handler, CATALOG.checkpoint).await
+    }
     async fn apply(&self, handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
         match row.kind.as_str() {
             "identity.account.created" => created(handler, row).await,

@@ -1,8 +1,8 @@
 //! The leased Checkout sell list group: Checkout's own sell list facts,
 //! Marketplace's offers and Settlement's payout readiness into Checkout's sell
-//! list pages, all three subscriptions under the group's one lease. No
-//! bootstrap, wake, readiness, recovery or blocked-stream retry: the
-//! incumbent's truncating reset and its retry stay those paths, on handback.
+//! list pages, all three subscriptions under the group's one lease, with the
+//! group's truncating reset-and-replay recovery and the operator's
+//! blocked-stream retry of any member. No bootstrap, wake or readiness.
 //! Each stored fact becomes the statements of
 //! `buildCheckoutSellListProjectionHandlers` with the values node-postgres
 //! would bind. See the README for what it does not cover.
@@ -44,13 +44,14 @@ pub const MARKETPLACE_EVENT_TYPES: [&str; 6] = [
 ];
 /// The Settlement subscription's manifest event types.
 pub const SETTLEMENT_EVENT_TYPES: [&str; 1] = ["settlement.payout-readiness.recorded"];
-/// The group's `ownedTables`. Its reset truncates them; this port has no reset.
+/// The group's `ownedTables`, and the incumbent's default reset over them.
 pub const OWNED_TABLES: &[&str] = &[
     "checkout_sell_list_line_pages",
     "checkout_sell_list_confirmation_pages",
     "checkout_sell_payout_readiness_pages",
     "checkout_sell_offer_pages",
 ];
+pub const TRUNCATE: &str = "TRUNCATE TABLE checkout_sell_list_line_pages, checkout_sell_list_confirmation_pages, checkout_sell_payout_readiness_pages, checkout_sell_offer_pages";
 const SELL_LIST_STREAM_PREFIX: &str = "checkout.sell-list-";
 
 const fn replay(
