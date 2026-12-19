@@ -37,7 +37,7 @@ fn pending() -> Value {
         "itemId": "itm_1",
         "quantity": 2,
         "source": "shipment-return",
-        "sourceRef": {"shipmentId": "shp_1", "n": 1.0},
+        "sourceRef": {"n": 1.0, "shipmentId": "shp_1"},
         "shipmentId": "shp_1",
         "returnReason": "damaged",
         "pendingAt": "2026-11-30T12:00:00.000Z",

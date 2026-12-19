@@ -92,7 +92,7 @@ fn a_created_fact_binds_every_member_and_the_recorded_time() {
             "name": "Shelf",
             "description": null,
             "shipFromCode": "US-TX",
-            "shipFromAddress": {"line1": "1 Main", "zip": 75001.0, "nested": [true, null]},
+            "shipFromAddress": {"line1": "1 Main", "nested": [true, null], "zip": 75001.0},
         }),
         AT,
     )
@@ -184,7 +184,11 @@ fn members_bind_as_node_postgres_prepares_them() {
         Err(Refusal::ArrayBind("name"))
     );
     // An object whose text depends on member order stalls.
-    for name in [json!({"en": "x", "fr": "y"}), json!({"en": {"a": 1, "b": 2}}), json!({"en": [{"a": 1, "b": 2}]})] {
+    for name in [
+        json!({"en": "x", "fr": "y"}),
+        json!({"en": {"a": 1, "b": 2}}),
+        json!({"en": [{"a": 1, "b": 2}]}),
+    ] {
         assert_eq!(
             plan(CREATED, &json!({"name": name}), AT),
             Err(Refusal::ObjectBind("name"))

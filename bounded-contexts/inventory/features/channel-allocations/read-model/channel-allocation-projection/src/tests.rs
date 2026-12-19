@@ -87,15 +87,23 @@ fn non_object_data_and_array_binds_are_refused() {
     // An object whose text depends on member order stalls; one whose text
     // does not binds its JSON text, and partitions bind to jsonb, which keeps
     // no order.
-    for id in [json!({"a": 1, "b": 2}), json!({"a": {"b": 1, "c": 2}}), json!({"a": [{"b": 1, "c": 2}]})] {
+    for id in [
+        json!({"a": 1, "b": 2}),
+        json!({"a": {"b": 1, "c": 2}}),
+        json!({"a": [{"b": 1, "c": 2}]}),
+    ] {
         assert_eq!(
             plan(&set(json!({"inventoryItemId": id}))),
             Err(Refusal::ObjectBind("inventoryItemId"))
         );
     }
-    let single = plan(&set(json!({"inventoryItemId": {"id": [1.0, {"n": "x"}]}}))).unwrap().unwrap();
+    let single = plan(&set(json!({"inventoryItemId": {"id": [1.0, {"n": "x"}]}})))
+        .unwrap()
+        .unwrap();
     assert_eq!(single.values[1].as_deref(), Some(r#"{"id":[1,{"n":"x"}]}"#));
-    let partitions = plan(&set(json!({"partitions": {"a": 1, "b": 2}}))).unwrap().unwrap();
+    let partitions = plan(&set(json!({"partitions": {"a": 1, "b": 2}})))
+        .unwrap()
+        .unwrap();
     assert_eq!(partitions.values[3].as_deref(), Some(r#"{"a":1,"b":2}"#));
 }
 
