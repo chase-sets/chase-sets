@@ -1976,6 +1976,57 @@ jobs:
         working-directory: infrastructure/digitalocean/platform
         run: terraform fmt -check -recursive
 
+      - name: Configure staging Kubernetes context for revocation prepare
+        if: env.SHOULD_DEPLOY != 'false'
+        working-directory: infrastructure/digitalocean/doks
+        env:
+          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
+          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
+          DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+        run: |
+          set -euo pipefail
+          ../../../scripts/terraform-init-with-retry.sh \
+            -backend-config=bucket=chase-sets-terraform-state \
+            -backend-config=key=doks/staging.tfstate \
+            -backend-config=region=us-east-1 \
+            -backend-config='endpoints={s3="https://nyc3.digitaloceanspaces.com"}' \
+            -backend-config=skip_credentials_validation=true \
+            -backend-config=skip_metadata_api_check=true \
+            -backend-config=skip_region_validation=true \
+            -backend-config=skip_requesting_account_id=true \
+            -backend-config=use_path_style=true \
+            -backend-config=use_lockfile=true
+          kubeconfig="${RUNNER_TEMP}/chase-sets-staging.kubeconfig"
+          terraform output -raw kubeconfig > "$kubeconfig" || true
+          chmod 600 "$kubeconfig"
+          if ! KUBECONFIG="$kubeconfig" kubectl get namespace kube-system --request-timeout=15s >/dev/null 2>&1; then
+            cluster_id="$(terraform output -raw cluster_id 2>/dev/null || true)"
+            cluster_name="$(terraform output -raw cluster_name 2>/dev/null || true)"
+            if [ -z "$cluster_id" ] && [ -z "$cluster_name" ]; then
+              cluster_address="$(terraform state list | awk '/(^|\.)digitalocean_kubernetes_cluster\./ { print; exit }')"
+              if [ -n "$cluster_address" ]; then
+                cluster_state="$(terraform state show -no-color "$cluster_address")"
+                cluster_id="$(printf '%s\n' "$cluster_state" | awk -F '=' '{ key=$1; gsub(/^[[:space:]]+|[[:space:]]+$/, "", key); if (key == "id") { value=$2; gsub(/^[[:space:]\"]+|[[:space:]\"]+$/, "", value); print value; exit } }')"
+                cluster_name="$(printf '%s\n' "$cluster_state" | awk -F '=' '{ key=$1; gsub(/^[[:space:]]+|[[:space:]]+$/, "", key); if (key == "name") { value=$2; gsub(/^[[:space:]\"]+|[[:space:]\"]+$/, "", value); print value; exit } }')"
+              fi
+            fi
+            if [ -n "$cluster_id" ]; then
+              doctl kubernetes cluster kubeconfig show "$cluster_id" > "$kubeconfig"
+            elif [ -n "$cluster_name" ]; then
+              doctl kubernetes cluster kubeconfig show "$cluster_name" > "$kubeconfig"
+            else
+              echo "DOKS Terraform state does not expose cluster identity; cannot configure staging revocation prepare." >&2
+              exit 1
+            fi
+            chmod 600 "$kubeconfig"
+          fi
+          current_context="$(KUBECONFIG="$kubeconfig" kubectl config current-context 2>/dev/null || true)"
+          [ -n "$current_context" ] || { echo "Staging Kubernetes kubeconfig has no current context." >&2; exit 1; }
+          echo "KUBECONFIG=${kubeconfig}" >> "$GITHUB_ENV"
+
       # Prepare before Terraform refreshes provider state. Credential rotation
       # happens before this plan, so the current pods must be queried while
       # their existing credentials still work.
@@ -4332,6 +4383,14 @@ jobs:
         working-directory: infrastructure/digitalocean/platform
         run: terraform fmt -check -recursive
 
+      - name: Configure production Kubernetes context for revocation prepare
+        if: env.SHOULD_DEPLOY != 'false'
+        uses: ./.github/actions/production-marker-recovery-context
+        with:
+          digitalocean-token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+          spaces-access-id: ${{ secrets.SPACES_ACCESS_ID }}
+          spaces-secret-key: ${{ secrets.SPACES_SECRET_KEY }}
+
       - name: Prepare production Agent Grant revocation before Terraform refresh
         id: production_revocation_prepare
         if: env.SHOULD_DEPLOY != 'false'
@@ -4470,14 +4529,6 @@ jobs:
             --pre-migrate-state-key "$pre_migrate_state_key" \
             --out artifacts/release-health/production-db-restore-point.json \
             --github-output "$GITHUB_OUTPUT"
-
-      - name: Configure production marker recovery context
-        if: env.SHOULD_DEPLOY != 'false'
-        uses: ./.github/actions/production-marker-recovery-context
-        with:
-          digitalocean-token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          spaces-access-id: ${{ secrets.SPACES_ACCESS_ID }}
-          spaces-secret-key: ${{ secrets.SPACES_SECRET_KEY }}
 
       - name: Install Argo Rollouts kubectl plugin for production
         env:

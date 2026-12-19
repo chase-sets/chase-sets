@@ -3865,6 +3865,20 @@ describe("DigitalOcean platform configuration", () => {
     }
   });
 
+  it("configures Kubernetes before revocation prepare and Terraform refresh", () => {
+    for (const [jobName, contextName, prepareName] of [
+      ["deploy-staging", "Configure staging Kubernetes context for revocation prepare", "Prepare staging Agent Grant revocation before Terraform refresh"],
+      ["deploy-production", "Configure production Kubernetes context for revocation prepare", "Prepare production Agent Grant revocation before Terraform refresh"],
+    ]) {
+      const job = workflowJob(platformProductionWorkflow, jobName);
+      const indexOf = (name) => job.indexOf(`- name: ${name}`);
+      expect(indexOf(contextName)).toBeGreaterThanOrEqual(0);
+      expect(indexOf(prepareName)).toBeGreaterThan(indexOf(contextName));
+      expect(indexOf("Terraform plan")).toBeGreaterThan(indexOf(prepareName));
+    }
+    expect(platformProductionWorkflow).not.toContain("Configure production marker recovery context");
+  });
+
   it("serves the proof marketplace without reading public-launch approvals", () => {
     expect(platformVariables).toContain('variable "production_marketplace_served"');
     expect(platformVariables).toMatch(
