@@ -465,7 +465,9 @@ jobs:
 
       - name: Test Discovery's Rust suggestion parity
         if: matrix.db-workspace-group == 'discovery-parity'
-        timeout-minutes: 20
+        # Keep a hung git dependency fetch from consuming the whole DB job and
+        # delaying the merge group. The job-level timeout remains the final cap.
+        timeout-minutes: 15
         env:
           CHANGED_FILES_JSON: ${{ needs['change-scope'].outputs.changed_files_json }}
           # Keep a transient git-host outage from consuming the merge-group budget.
