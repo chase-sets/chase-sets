@@ -6,10 +6,13 @@ import {
   expectPageOk,
   skipDeployedAdminE2e,
   onCortenAdmin,
+  DEPLOYED_ADMIN_WRITES_SKIP_REASON,
+  skipDeployedAdminWrites,
 } from "./support/admin-e2e";
 
 test.describe("support admin requests", () => {
   test("operator reviews support queue and escalates overdue requests @admin-support", async ({ page }) => {
+    test.skip(skipDeployedAdminWrites, DEPLOYED_ADMIN_WRITES_SKIP_REASON);
     test.skip(
       onCortenAdmin,
       "the Corten queue's status filter has an Open link ahead of the rows, so the spec's first Open link is the filter, not a request",

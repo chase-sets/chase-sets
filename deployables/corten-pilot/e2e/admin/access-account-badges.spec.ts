@@ -8,6 +8,8 @@ import {
   waitForProjectionPositionFromResponse,
   waitForProjectionPositionFromUrl,
   onCortenAdmin,
+  DEPLOYED_ADMIN_WRITES_SKIP_REASON,
+  skipDeployedAdminWrites,
 } from "./support/admin-e2e";
 
 const accountBadgeKeys = ["founding-account", "trusted-seller"] as const;
@@ -98,6 +100,7 @@ test.describe("access admin account badges", () => {
   test("platform admin assigns and removes the remaining operator-managed account badge @admin-access", async ({
     page,
   }) => {
+    test.skip(skipDeployedAdminWrites, DEPLOYED_ADMIN_WRITES_SKIP_REASON);
     test.setTimeout(300_000);
     test.skip(
       skipDeployedAdminE2e,
