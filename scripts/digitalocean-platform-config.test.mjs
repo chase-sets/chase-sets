@@ -4021,7 +4021,10 @@ describe("DigitalOcean platform configuration", () => {
   });
 
   it("captures served-not-public route and invitation-gate smoke evidence", () => {
-    const evidenceInit = workflowStep(platformProductionWorkflow, "Install production DOKS ingress and certificate add-ons");
+    const evidenceInit = workflowStep(
+      platformProductionWorkflow,
+      "Install production DOKS ingress and certificate add-ons",
+    );
     const smoke = workflowStep(platformProductionWorkflow, "Smoke served marketplace invitation gate");
     const productionDeploy = workflowJob(platformProductionWorkflow, "deploy-production");
     const smokeUpload = workflowStep(productionDeploy, "Upload served marketplace smoke evidence");
