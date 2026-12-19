@@ -759,11 +759,21 @@ function markRustBindings(files) {
         new RegExp(String.raw`^name = "${writer.crate}"$`, "mu").test(files.get(writer.dir + "/Cargo.toml").text)
       )
         writers.push(writer);
+    // The registered writers the host serves through its shared group registry:
+    // each must be bound itself and resolve exactly to its registered directory.
+    const hostManifestText = files.get(categoryHost.dir + "/Cargo.toml")?.text ?? "";
+    const hostRegistered = registeredWriters
+      .filter(({ crate }) => new RegExp(String.raw`^${crate} = `, "mu").test(hostManifestText))
+      .map((writer) => ({
+        bound: writers.includes(writer),
+        dependency: [new RegExp(String.raw`^${writer.crate} = \{ path = "([^"]+)"`, "mu"), writer.dir],
+      }));
     // The host runs every writer, so it binds only when each resolves exactly to its bound writer.
     if (
       searchBound &&
       pickerBound &&
       allocationBound &&
+      hostRegistered.every(({ bound }) => bound) &&
       boundWriter(
         categoryHost,
         [/^chase-sets-discovery-category-runner = \{ path = "([^"]+)"/mu, categoryWriter.dir],
@@ -771,6 +781,7 @@ function markRustBindings(files) {
         [/^chase-sets-discovery-saved-list-picker-runner = \{ path = "([^"]+)"/mu, pickerWriter.dir],
         [/^chase-sets-inventory-channel-allocation-runner = \{ path = "([^"]+)"/mu, allocationWriter.dir],
         [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir],
+        ...hostRegistered.map(({ dependency }) => dependency),
       )
     )
       writers.push(categoryHost);

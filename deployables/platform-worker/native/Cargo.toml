@@ -6,10 +6,11 @@ publish = false
 
 [features]
 # Cargo unifies serde_json's features across the host: the search backend's
-# float_roundtrip (and the backends' preserve_order) also apply to the category
-# picker and allocation runners here. The lockfile keeps the versions each runner's own parity proved,
+# float_roundtrip (and the backends' preserve_order) also apply to the category,
+# picker and shared group runners here; each shared runner's own tests also pass
+# with preserve_order. The lockfile keeps the versions each runner's own parity proved,
 # and the category host cases run against this build.
-discovery-projections = ["dep:chase-sets-discovery-category-runner", "dep:chase-sets-discovery-saved-list-picker-runner", "dep:chase-sets-discovery-search-runner", "dep:chase-sets-inventory-channel-allocation-runner", "dep:chase-sets-projection-runner", "dep:getrandom", "dep:libc", "dep:tokio", "dep:url", "dep:windows-sys"]
+discovery-projections = ["dep:chase-sets-discovery-category-runner", "dep:chase-sets-discovery-saved-list-picker-runner", "dep:chase-sets-discovery-search-runner", "dep:chase-sets-inventory-channel-allocation-runner", "dep:chase-sets-inventory-hold-runner", "dep:chase-sets-inventory-hold-collision-runner", "dep:chase-sets-inventory-item-runner", "dep:chase-sets-inventory-item-ledger-runner", "dep:chase-sets-inventory-recovered-item-runner", "dep:chase-sets-inventory-reservation-runner", "dep:chase-sets-inventory-restock-decision-runner", "dep:chase-sets-inventory-storage-location-runner", "dep:chase-sets-inventory-turnaround-runner", "dep:chase-sets-projection-runner", "dep:getrandom", "dep:libc", "dep:tokio", "dep:url", "dep:windows-sys"]
 
 [[bin]]
 name = "discovery-projections"
@@ -20,6 +21,15 @@ chase-sets-discovery-category-runner = { path = "../../../bounded-contexts/disco
 chase-sets-discovery-saved-list-picker-runner = { path = "../../../bounded-contexts/discovery/features/saved-list-addition/read-model/saved-list-picker-runner", features = ["native-postgres"], optional = true }
 chase-sets-discovery-search-runner = { path = "../../../bounded-contexts/discovery/features/search/read-model/search-projection-runner", features = ["native-postgres"], optional = true }
 chase-sets-inventory-channel-allocation-runner = { path = "../../../bounded-contexts/inventory/features/channel-allocations/read-model/channel-allocation-runner", features = ["native-postgres"], optional = true }
+chase-sets-inventory-hold-runner = { path = "../../../bounded-contexts/inventory/features/holds/read-model/hold-runner", features = ["native-postgres"], optional = true }
+chase-sets-inventory-hold-collision-runner = { path = "../../../bounded-contexts/inventory/features/hold-collisions/read-model/hold-collision-runner", features = ["native-postgres"], optional = true }
+chase-sets-inventory-item-runner = { path = "../../../bounded-contexts/inventory/features/inventory-items/read-model/item-runner", features = ["native-postgres"], optional = true }
+chase-sets-inventory-item-ledger-runner = { path = "../../../bounded-contexts/inventory/features/inventory-items/read-model/item-ledger-runner", features = ["native-postgres"], optional = true }
+chase-sets-inventory-recovered-item-runner = { path = "../../../bounded-contexts/inventory/features/recovered-items/read-model/recovered-item-runner", features = ["native-postgres"], optional = true }
+chase-sets-inventory-reservation-runner = { path = "../../../bounded-contexts/inventory/features/reservations/read-model/reservation-runner", features = ["native-postgres"], optional = true }
+chase-sets-inventory-restock-decision-runner = { path = "../../../bounded-contexts/inventory/features/restock-decisions/read-model/restock-decision-runner", features = ["native-postgres"], optional = true }
+chase-sets-inventory-storage-location-runner = { path = "../../../bounded-contexts/inventory/features/storage-locations/read-model/storage-location-runner", features = ["native-postgres"], optional = true }
+chase-sets-inventory-turnaround-runner = { path = "../../../bounded-contexts/inventory/features/turnaround/read-model/turnaround-runner", features = ["native-postgres"], optional = true }
 chase-sets-projection-runner = { path = "../../../infrastructure/bounded-context-runtime/native-projection-runner", optional = true }
 getrandom = { version = "0.4", optional = true }
 libc = { version = "0.2", optional = true }
