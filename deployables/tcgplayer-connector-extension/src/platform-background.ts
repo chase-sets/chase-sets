@@ -144,7 +144,9 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, respond) => {
     message &&
     typeof message === "object" &&
     "type" in message &&
-    (message.type === "connector-status" || message.type === "start-pairing")
+    (message.type === "connector-status" ||
+      message.type === "start-pairing" ||
+      message.type === "request-optional-hosts")
   )
     return false;
   const attribution = { id: sender.id, url: sender.url, origin: sender.origin, hasTab: sender.tab !== undefined };

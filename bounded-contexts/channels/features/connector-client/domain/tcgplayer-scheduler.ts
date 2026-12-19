@@ -1,5 +1,5 @@
 import type { ConnectorRequestOptions } from "./connector-background-contract";
-import { openConnectorDatabase } from "../integrations/connector-indexeddb";
+import { changeProviderBudget, openConnectorDatabase } from "../integrations/connector-indexeddb";
 
 export const tcgplayerHosts = [
   "mp-search-api",
@@ -32,7 +32,7 @@ type LaneState = {
   retry: Record<string, RetryState>;
   inFlight: Reservation[];
 };
-type SchedulerState = { lanes: Partial<Record<TcgplayerHost, LaneState>> };
+type SchedulerState = { lanes: Partial<Record<TcgplayerHost, LaneState>>; legacyTimingMigrated?: boolean };
 type Job = {
   endpoint: string;
   lane: TcgplayerSchedulerLane;
@@ -179,15 +179,15 @@ export class TcgplayerCoolingDown extends Error {
     super("tcgplayer-cooling-down");
   }
 }
+class TcgplayerSchedulerStateError extends Error {
+  constructor() {
+    super("tcgplayer-scheduler-state-invalid");
+  }
+}
 function hostFor(endpoint: string): TcgplayerHost {
   if (endpoint in endpointHosts) return endpointHosts[endpoint]!;
-  let host = endpoint;
-  try {
-    host = new URL(endpoint.includes("://") ? endpoint : `https://${endpoint}`).hostname.split(".")[0]!;
-  } catch {
-    host = endpoint;
-  }
-  if ((tcgplayerHosts as readonly string[]).includes(host)) return host as TcgplayerHost;
+  if (/[?:/]/.test(endpoint)) throw new Error("tcgplayer-endpoint-refused");
+  if ((tcgplayerHosts as readonly string[]).includes(endpoint)) return endpoint as TcgplayerHost;
   throw new Error("tcgplayer-host-refused");
 }
 function initial(host: TcgplayerHost): LaneState {
@@ -206,7 +206,7 @@ function initial(host: TcgplayerHost): LaneState {
 }
 function heal(cooldown: Cooldown, now: number): void {
   if (!Number.isSafeInteger(cooldown.due) || (cooldown.setAt !== undefined && !Number.isSafeInteger(cooldown.setAt)))
-    throw new Error("tcgplayer-scheduler-unavailable");
+    throw new TcgplayerSchedulerStateError();
   if (cooldown.setAt !== undefined && cooldown.setAt > now) {
     cooldown.due -= cooldown.setAt - now;
     cooldown.setAt = now;
@@ -216,13 +216,13 @@ function heal(cooldown: Cooldown, now: number): void {
 function readState(raw: unknown, now: number): SchedulerState {
   if (raw === undefined) return { lanes: {} };
   if (!raw || typeof raw !== "object" || !("lanes" in raw) || !raw.lanes || typeof raw.lanes !== "object")
-    throw new Error("tcgplayer-scheduler-unavailable");
+    throw new TcgplayerSchedulerStateError();
   const state = raw as SchedulerState;
   for (const host of Object.keys(state.lanes) as TcgplayerHost[]) {
-    if (!(tcgplayerHosts as readonly string[]).includes(host)) throw new Error("tcgplayer-scheduler-unavailable");
+    if (!(tcgplayerHosts as readonly string[]).includes(host)) throw new TcgplayerSchedulerStateError();
     const lane = state.lanes[host];
     if (!lane || ![lane.next, lane.delay, lane.floor].every(Number.isSafeInteger))
-      throw new Error("tcgplayer-scheduler-unavailable");
+      throw new TcgplayerSchedulerStateError();
     const d = tcgplayerLaneDefaults[host];
     lane.minDelay ??= d.minDelay;
     lane.maxDelay ??= d.maxDelay;
@@ -288,11 +288,10 @@ function effectiveFloor(lane: LaneState): number {
 }
 function onSuccess(lane: LaneState, endpoint: string): void {
   delete lane.retry[endpoint];
-  if (lane.delay <= effectiveFloor(lane)) return;
-  if (++lane.successes >= successThreshold) {
-    lane.delay = Math.max(effectiveFloor(lane), lane.delay - floorStep);
-    lane.successes = 0;
-  }
+  if (++lane.successes < successThreshold) return;
+  lane.floor = Math.max(lane.minDelay, lane.floor - floorStep);
+  lane.delay = Math.max(effectiveFloor(lane), lane.delay - floorStep);
+  lane.successes = 0;
 }
 function onRateLimit(lane: LaneState, now: number, retryAfter: number | null): void {
   lane.floor = Math.min(lane.maxDelay, Math.max(lane.floor, lane.delay * 2));
@@ -318,6 +317,132 @@ function endpointFailure(
       : now + Math.max(minimumRetryMs, Math.min(maxCooldown, retryAfter * 1000));
   if (!previous || previous.due < due) lane.retry[endpoint] = { due, setAt: now, failures };
 }
+const legacyOriginHosts: Record<string, TcgplayerHost> = {
+  account: "sp-api",
+  orders: "order-management-api",
+  messages: "messages-api",
+  store: "store",
+  marketSearch: "mp-search-api",
+  marketSales: "mpapi",
+};
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+function isSafeInteger(value: unknown): value is number {
+  return Number.isSafeInteger(value);
+}
+function legacyHostsFor(key: string): TcgplayerHost[] {
+  if (key in endpointHosts) return [endpointHosts[key]!];
+  if (key in legacyOriginHosts) return [legacyOriginHosts[key]!];
+  return [];
+}
+function conservativeMigration(state: SchedulerState, now: number): void {
+  const due = now + maxCooldown;
+  for (const host of tcgplayerHosts) {
+    const lane = (state.lanes[host] ??= initial(host));
+    lane.next = Math.max(lane.next, due);
+    lane.cooldown = { due, setAt: now };
+  }
+}
+function migrateLegacyTiming(state: SchedulerState, rows: unknown[], now: number): void {
+  if (state.legacyTimingMigrated) return;
+  let malformed = false;
+  for (const raw of rows) {
+    if (raw === undefined) continue;
+    if (!isRecord(raw)) {
+      malformed = true;
+      break;
+    }
+    const retryRows = isRecord(raw.retry) ? raw.retry : undefined;
+    if (!isSafeInteger(raw.next) || !retryRows) {
+      malformed = true;
+      break;
+    }
+    const all = tcgplayerHosts;
+    for (const host of all) {
+      const lane = (state.lanes[host] ??= initial(host));
+      lane.next = Math.max(lane.next, raw.next);
+    }
+    for (const [endpoint, retryValue] of Object.entries(retryRows)) {
+      const hosts = legacyHostsFor(endpoint);
+      const retry = isRecord(retryValue) ? retryValue : undefined;
+      if (
+        !hosts.length ||
+        !retry ||
+        !isSafeInteger(retry.due) ||
+        !isSafeInteger(retry.failures) ||
+        (retry.setAt !== undefined && !isSafeInteger(retry.setAt))
+      ) {
+        malformed = true;
+        break;
+      }
+      const cooldown: Cooldown = {
+        due: retry.due,
+        ...(retry.setAt === undefined ? {} : { setAt: retry.setAt }),
+      };
+      try {
+        heal(cooldown, now);
+      } catch {
+        malformed = true;
+        break;
+      }
+      for (const host of hosts) {
+        const lane = (state.lanes[host] ??= initial(host));
+        const previous = lane.retry[endpoint];
+        if (!previous || previous.due < cooldown.due)
+          lane.retry[endpoint] = { ...cooldown, failures: Math.min(8, retry.failures) };
+      }
+    }
+    if (malformed) break;
+    if (raw.limited !== undefined) {
+      const limitedRows = isRecord(raw.limited) ? raw.limited : undefined;
+      if (!limitedRows) {
+        malformed = true;
+        break;
+      }
+      for (const [origin, value] of Object.entries(limitedRows)) {
+        const hosts = legacyHostsFor(origin);
+        if (!hosts.length) {
+          malformed = true;
+          break;
+        }
+        const valueRecord = isRecord(value) ? value : undefined;
+        const due = typeof value === "number" ? value : valueRecord?.due;
+        const setAt = typeof value === "number" ? undefined : valueRecord?.setAt;
+        if (!isSafeInteger(due) || (setAt !== undefined && !isSafeInteger(setAt))) {
+          malformed = true;
+          break;
+        }
+        const cooldown: Cooldown = { due, ...(setAt === undefined ? {} : { setAt }) };
+        try {
+          heal(cooldown, now);
+        } catch {
+          malformed = true;
+          break;
+        }
+        for (const host of hosts) {
+          const lane = (state.lanes[host] ??= initial(host));
+          if (!lane.cooldown || lane.cooldown.due < cooldown.due) lane.cooldown = cooldown;
+        }
+      }
+    }
+    if (raw.inFlight !== undefined) {
+      const inFlight = isRecord(raw.inFlight) ? raw.inFlight : undefined;
+      if (!inFlight || !isSafeInteger(inFlight.until) || typeof inFlight.token !== "string") {
+        malformed = true;
+        break;
+      }
+      const until = Math.min(inFlight.until, now + maxInFlight);
+      for (const host of all) {
+        const lane = (state.lanes[host] ??= initial(host));
+        if (!lane.inFlight.some((reservation) => reservation.token === inFlight.token))
+          lane.inFlight.push({ token: inFlight.token, until });
+      }
+    }
+  }
+  if (malformed) conservativeMigration(state, now);
+  state.legacyTimingMigrated = true;
+}
 function defaultWait(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     if (signal.aborted) return reject(signal.reason);
@@ -336,6 +461,7 @@ function defaultWait(ms: number, signal: AbortSignal): Promise<void> {
 export function createTcgplayerScheduler(ports: Ports) {
   const queues = new Map<TcgplayerHost, Job[]>();
   const recovering = new Set<TcgplayerHost>();
+  const recoveryAttempts = new Map<TcgplayerHost, number>();
   let pumping = false;
   let rawRequest = ports.request;
   let serverTime = ports.serverNow?.() ?? ports.now();
@@ -401,7 +527,8 @@ export function createTcgplayerScheduler(ports: Ports) {
       job.signal.throwIfAborted();
       value = await job.send(async (request, options) => {
         const forwarder = job.requestPort ?? requestPort;
-        if (!granted || !forwarder || !validOrigin(host, request, ports.storeStandIn)) {
+        if (!granted) throw new Error("provider-slot-refused");
+        if (!forwarder || !validOrigin(host, request, ports.storeStandIn)) {
           wrongOrigin = true;
           throw new Error("provider-origin-refused");
         }
@@ -506,9 +633,27 @@ export function createTcgplayerScheduler(ports: Ports) {
           try {
             reservation = await reserve(job, host);
           } catch (error) {
+            if (error instanceof TcgplayerSchedulerStateError) {
+              queues.delete(host);
+              recovering.delete(host);
+              recoveryAttempts.delete(host);
+              for (const pending of queue) pending.reject(error);
+              progressed = true;
+              continue;
+            }
             if (error instanceof Error && error.message === "tcgplayer-scheduler-unavailable") {
+              const attempts = (recoveryAttempts.get(host) ?? 0) + 1;
+              recoveryAttempts.set(host, attempts);
+              if (attempts >= 3) {
+                queues.delete(host);
+                recovering.delete(host);
+                recoveryAttempts.delete(host);
+                for (const pending of queue) pending.reject(error);
+                progressed = true;
+                continue;
+              }
               recovering.add(host);
-              void waitPort(100, job.signal)
+              void waitPort(100 * 2 ** (attempts - 1), job.signal)
                 .catch(() => undefined)
                 .finally(() => {
                   recovering.delete(host);
@@ -517,6 +662,7 @@ export function createTcgplayerScheduler(ports: Ports) {
                 });
               continue;
             }
+            recoveryAttempts.delete(host);
             queue.shift();
             job.reject(error);
             progressed = true;
@@ -605,8 +751,24 @@ export function createTcgplayerScheduler(ports: Ports) {
         ports.now(),
       );
     },
-    activate(_id: string): Promise<void> {
-      return Promise.resolve();
+    async activate(_id: string): Promise<void> {
+      const rows = await changeProviderBudget<unknown[]>(
+        ports.indexedDB,
+        _id,
+        (current, others) => ({ result: [current, ...(others ?? [])] }),
+        true,
+      );
+      const legacyRows = rows.filter((row): row is unknown => row !== undefined);
+      if (!legacyRows.length) return;
+      await changeState(
+        ports.indexedDB,
+        (raw, now) => {
+          const state = readState(raw, now);
+          migrateLegacyTiming(state, legacyRows, now);
+          return { state, result: undefined };
+        },
+        ports.now(),
+      );
     },
     setRequest(request: TcgplayerSchedulerRequest): void {
       rawRequest = request;

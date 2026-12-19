@@ -1,5 +1,6 @@
 import { IDBFactory } from "fake-indexeddb";
 import { describe, expect, it, vi } from "vitest";
+import { changeProviderBudget } from "../integrations/connector-indexeddb";
 import { createTcgplayerScheduler, retryAfterSeconds } from "../domain/tcgplayer-scheduler";
 
 const signal = new AbortController().signal;
@@ -21,6 +22,44 @@ function fixture() {
 
 function request(host: string) {
   return new Request(`https://${host}.tcgplayer.com/`);
+}
+
+async function putSchedulerState(indexedDB: IDBFactory, value: unknown) {
+  const db = await new Promise<IDBDatabase>((resolve, reject) => {
+    const open = indexedDB.open("connector-raw-exports", 6);
+    open.onupgradeneeded = () => {
+      const result = open.result;
+      if (!result.objectStoreNames.contains("raw-exports")) result.createObjectStore("raw-exports");
+      if (!result.objectStoreNames.contains("operation-attempts")) result.createObjectStore("operation-attempts");
+      if (!result.objectStoreNames.contains("reservations")) result.createObjectStore("reservations");
+      if (!result.objectStoreNames.contains("replay-receipts")) result.createObjectStore("replay-receipts");
+      if (!result.objectStoreNames.contains("scheduler-state")) result.createObjectStore("scheduler-state");
+    };
+    open.onsuccess = () => resolve(open.result);
+    open.onerror = () => reject(open.error);
+  });
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction("scheduler-state", "readwrite");
+    tx.objectStore("scheduler-state").put(value, "platform");
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+  db.close();
+}
+
+async function readSchedulerState(indexedDB: IDBFactory) {
+  const db = await new Promise<IDBDatabase>((resolve, reject) => {
+    const open = indexedDB.open("connector-raw-exports", 6);
+    open.onsuccess = () => resolve(open.result);
+    open.onerror = () => reject(open.error);
+  });
+  const value = await new Promise<unknown>((resolve, reject) => {
+    const request = db.transaction("scheduler-state").objectStore("scheduler-state").get("platform");
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  db.close();
+  return value as { lanes: Record<string, { delay: number; floor: number }> };
 }
 
 describe("extension-wide TCGplayer scheduler", () => {
@@ -76,6 +115,25 @@ describe("extension-wide TCGplayer scheduler", () => {
     await Promise.all([catalog, seller]);
     expect(f.starts).toEqual(["store.tcgplayer.com", "store.tcgplayer.com", "store.tcgplayer.com"]);
     expect(labels).toEqual(["first", "seller", "catalog"]);
+  });
+
+  it("ages catalog work into a bounded slot behind continuous seller work", async () => {
+    const f = fixture();
+    const labels: string[] = [];
+    const scheduler = f.scheduler();
+    const catalog = scheduler.run("catalog", "catalog", "mp-search-api", signal, (forward) => {
+      labels.push("catalog");
+      return forward(requestFor("mp-search-api"));
+    });
+    const sellers = Array.from({ length: 12 }, () =>
+      scheduler.run("seller", "orders", "mp-search-api", signal, (forward) => {
+        labels.push("seller");
+        return forward(requestFor("mp-search-api"));
+      }),
+    );
+    await Promise.all([catalog, ...sellers]);
+    expect(labels).toContain("catalog");
+    expect(f.now()).toBeGreaterThanOrEqual(6_000);
   });
 
   it("persists adaptive delay and cooldown across scheduler instances", async () => {
@@ -141,7 +199,99 @@ describe("extension-wide TCGplayer scheduler", () => {
     db.close();
     expect(JSON.stringify(row)).not.toMatch(/tcgplayer\.com|export|caller cancelled/);
   });
+
+  it("migrates legacy timing conservatively and idempotently", async () => {
+    const f = fixture();
+    await changeProviderBudget(f.indexedDB, "legacy-connection", () => ({
+      next: {
+        next: f.now() + 600_000,
+        served: {},
+        retry: {},
+        limited: { orders: { due: f.now() + 600_000, setAt: f.now() } },
+      },
+      result: undefined,
+    }));
+    const scheduler = f.scheduler();
+    await scheduler.activate("new-connection");
+    expect(await scheduler.ready("new-connection", ["order-management-api"])).toBe(false);
+    await scheduler.activate("new-connection");
+    expect(await scheduler.ready("new-connection", ["order-management-api"])).toBe(false);
+    f.advance(600_000);
+    expect(await scheduler.ready("new-connection", ["order-management-api"])).toBe(true);
+  });
+
+  it("fails malformed persisted state without retrying or sending", async () => {
+    const f = fixture();
+    await putSchedulerState(f.indexedDB, { lanes: { mpapi: { retry: { sales: { due: "bad" } } } } });
+    const scheduler = f.scheduler();
+    await expect(
+      scheduler.run("seller", "orders", "mpapi", signal, (forward) => forward(request("mpapi"))),
+    ).rejects.toThrow("tcgplayer-scheduler-state-invalid");
+    expect(f.starts).toEqual([]);
+  });
+
+  it("refuses URL-shaped endpoint keys before they reach durable state", async () => {
+    const f = fixture();
+    await expect(schedulerRun(f, "https://mpapi.tcgplayer.com/?token=secret")).rejects.toThrow(
+      "tcgplayer-endpoint-refused",
+    );
+    expect(f.starts).toEqual([]);
+  });
+
+  it("allows only one send through a reserved slot", async () => {
+    const f = fixture();
+    const scheduler = f.scheduler();
+    await expect(
+      scheduler.run("seller", "orders", "mp-search-api", signal, async (forward) => {
+        await forward(request("mp-search-api"));
+        return forward(request("mp-search-api"));
+      }),
+    ).rejects.toThrow("provider-slot-refused");
+    expect(f.starts).toEqual(["mp-search-api.tcgplayer.com"]);
+  });
+
+  it("applies server-clock Retry-After and doubles the adaptive floor", async () => {
+    const f = fixture();
+    const limited = vi.fn(
+      async () =>
+        new Response(null, {
+          status: 429,
+          headers: {
+            "retry-after": "Tue, 15 Dec 2026 12:05:00 GMT",
+            "x-channel-server-time": "Tue, 15 Dec 2026 12:00:00 GMT",
+          },
+        }),
+    );
+    const scheduler = createTcgplayerScheduler({ indexedDB: f.indexedDB, now: f.now, wait: f.wait, request: limited });
+    await scheduler.run("seller", "orders", "mp-search-api", signal, (forward) => forward(request("mp-search-api")));
+    const state = await readSchedulerState(f.indexedDB);
+    expect(state.lanes["mp-search-api"]!.floor).toBe(400);
+    expect(await scheduler.ready("seller", ["mp-search-api"])).toBe(false);
+    f.advance(300_000);
+    expect(await scheduler.ready("seller", ["mp-search-api"])).toBe(true);
+  });
+
+  it("lowers the learned AIMD floor by the founder step after ten successes", async () => {
+    const f = fixture();
+    let limited = true;
+    const request = vi.fn(async () =>
+      limited ? new Response(null, { status: 429, headers: { "retry-after": "0" } }) : new Response(),
+    );
+    const scheduler = createTcgplayerScheduler({ indexedDB: f.indexedDB, now: f.now, wait: f.wait, request });
+    await scheduler.run("seller", "orders", "infinite-api", signal, (forward) => forward(requestFor("infinite-api")));
+    limited = false;
+    f.advance(10_000);
+    for (let i = 0; i < 10; i++)
+      await scheduler.run("seller", "orders", "infinite-api", signal, (forward) => forward(requestFor("infinite-api")));
+    const state = await readSchedulerState(f.indexedDB);
+    expect(state.lanes["infinite-api"]!.floor).toBe(300);
+    expect(state.lanes["infinite-api"]!.delay).toBe(300);
+  });
 });
+
+async function schedulerRun(f: ReturnType<typeof fixture>, endpoint: string) {
+  return f.scheduler().run("seller", "orders", endpoint, signal, (forward) => forward(request("mpapi")));
+}
 
 function requestFor(host: string) {
   return new Request(`https://${host}.tcgplayer.com/`);

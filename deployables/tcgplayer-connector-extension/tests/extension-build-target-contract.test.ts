@@ -94,5 +94,7 @@ describe("extension-build-target-contract", () => {
     expect(source).toContain("createOperatorBackground(adapters)");
     expect(source).toContain("operatorExtensionId");
     expect(source).toContain("background.status()");
+    expect(source).toMatch(/message\.type === "request-optional-hosts"/);
+    expect(source).toMatch(/message\.type === "start-pairing"[\s\S]*message\.type === "request-optional-hosts"/);
   });
 });
