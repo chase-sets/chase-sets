@@ -36,11 +36,7 @@ const projection = "pricing-fulfillment-input-projection";
 const key = projection + ":fulfillment:v1";
 const leaseName = "projection-group:pricing." + projection;
 // The manifest subscription's order.
-const eventTypes = [
-  "fulfillment.shipment.created",
-  "fulfillment.shipment.delivered",
-  "fulfillment.shipment.returned",
-];
+const eventTypes = ["fulfillment.shipment.created", "fulfillment.shipment.delivered", "fulfillment.shipment.returned"];
 const roles = [
   "pricing_fulfillment_input_source_reader",
   "pricing_fulfillment_input_target_writer",
@@ -374,7 +370,11 @@ it.skipIf(!config)(
           ...data,
         } as JsonObject);
       const delivered = (id: string, at: string) =>
-        appendTo(stream(id), "fulfillment.shipment.delivered", { shipmentId: id, orderId: "ord_" + id, deliveredAt: at });
+        appendTo(stream(id), "fulfillment.shipment.delivered", {
+          shipmentId: id,
+          orderId: "ord_" + id,
+          deliveredAt: at,
+        });
       const returned = (id: string, at: string) =>
         appendTo(stream(id), "fulfillment.shipment.returned", { shipmentId: id, orderId: "ord_" + id, returnedAt: at });
       const ts = (db = inc, c = otherControl, owner = "pricing-fulfillment-input-incumbent") =>
@@ -383,7 +383,9 @@ it.skipIf(!config)(
         [inc, otherControl],
         [native, control],
       ] as const)
-        await leased(c, "pricing-fulfillment-input-setup", (ctx) => rebuildProjectionGroup(incumbent(db, source).group, ctx));
+        await leased(c, "pricing-fulfillment-input-setup", (ctx) =>
+          rebuildProjectionGroup(incumbent(db, source).group, ctx),
+        );
       async function parity() {
         expect(await rows(native)).toEqual(await rows(inc));
         expect(await ledger(native)).toEqual(await ledger(inc));
@@ -424,13 +426,22 @@ it.skipIf(!config)(
         await ts();
         await parity();
         expect(
-          (await rows(native)).map((r) => [r.shipment_id, r.line_id, r.quantity, r.status, r.delivered_at, r.returned_at]),
+          (await rows(native)).map((r) => [
+            r.shipment_id,
+            r.line_id,
+            r.quantity,
+            r.status,
+            r.delivered_at,
+            r.returned_at,
+          ]),
         ).toEqual([
           ["shp_a", "l1", 2, "awaiting-package", null, null],
           ["shp_c", "l1", 1, "returned", expect.any(String), expect.any(String)],
           ["shp_e", "l1", 1, "awaiting-package", null, null],
         ]);
-        console.info("a: deletes, inserts, re-creation, statuses, early updates, offset times, a foreign stream and filters");
+        console.info(
+          "a: deletes, inserts, re-creation, statuses, early updates, offset times, a foreign stream and filters",
+        );
 
         // Hand the leased checkpoint to the incumbent on the native target and back.
         await delivered("shp_e", "2026-12-04T00:00:00Z");
