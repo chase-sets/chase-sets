@@ -287,6 +287,27 @@ describe("extension-wide TCGplayer scheduler", () => {
     expect(f.starts).toEqual([]);
   });
 
+  it("resets transient-open recovery attempts after a successful reservation", async () => {
+    const f = fixture();
+    let failures = 2;
+    const open = f.indexedDB.open.bind(f.indexedDB);
+    Object.defineProperty(f.indexedDB, "open", {
+      configurable: true,
+      value: (...args: Parameters<IDBFactory["open"]>) => {
+        if (failures > 0) {
+          failures -= 1;
+          throw new Error("tcgplayer-scheduler-unavailable");
+        }
+        return open(...args);
+      },
+    });
+    const scheduler = f.scheduler();
+    await scheduler.run("seller", "orders", "mp-search-api", signal, (forward) => forward(request("mp-search-api")));
+    failures = 2;
+    await scheduler.run("seller", "orders", "mp-search-api", signal, (forward) => forward(request("mp-search-api")));
+    expect(f.starts).toHaveLength(2);
+  });
+
   it("refuses URL-shaped endpoint keys before they reach durable state", async () => {
     const f = fixture();
     await expect(schedulerRun(f, "https://mpapi.tcgplayer.com/?token=secret")).rejects.toThrow(
