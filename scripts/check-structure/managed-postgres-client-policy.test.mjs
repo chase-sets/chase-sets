@@ -1885,8 +1885,8 @@ describe("managed Postgres Rust client recognition", () => {
       "src/lib.rs",
       "src/postgres.rs",
       "src/tests.rs",
-      ...["Cargo.toml", "src/lib.rs", "src/js.rs", "src/schema.rs", "src/sql.rs", "src/text.rs"].map((file) =>
-        posix.join(catalogMirrorRelative, file),
+      ...["Cargo.toml", "src/lib.rs", "src/js.rs", "src/measures.rs", "src/schema.rs", "src/sql.rs", "src/text.rs"].map(
+        (file) => posix.join(catalogMirrorRelative, file),
       ),
     ]) {
       const path = posix.join(collectionsCatalogWriterDir, target);
