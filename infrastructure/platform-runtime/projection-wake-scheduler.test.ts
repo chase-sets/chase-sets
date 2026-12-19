@@ -221,7 +221,12 @@ describe("delegated projection wakes", () => {
     };
     const siblingDispatch = {
       group: sibling,
-      binding: { sourceContextName: "checkout", targetContextName: "checkout", projectionName: "checkout-sibling" },
+      binding: {
+        sourceContextName: "checkout",
+        targetContextName: "checkout",
+        projectionName: "checkout-sibling",
+        checkpointKey: "checkout-sibling:checkout:v1",
+      },
       assertBound: vi.fn(),
       pass: vi.fn(async () => {
         throw new ProjectionDispatchBusyError();

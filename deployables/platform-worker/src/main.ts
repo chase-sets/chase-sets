@@ -496,7 +496,8 @@ const projectionOperationRunners = collectProjectionOperationRunners(runtime, {
   // An operator's rebuild of a group its host recovers runs on that host.
   rebuildDispatch: (dispatch, signal, request, progress) => nativeDispatchRecovery(dispatch)(signal, request, progress),
   // So does an operator's retry of one of its blocked streams.
-  retryDispatch: (dispatch, signal, streamId, progress) => nativeDispatchRetry(dispatch)(signal, streamId, progress),
+  retryDispatch: (dispatch, signal, streamId, progress, checkpointKey) =>
+    nativeDispatchRetry(dispatch)(signal, streamId, progress, checkpointKey),
   controlPlane,
   runnerCount: config.projectionOperations.runnerCount,
   claimTtlMs: config.leaseTtlMs * 4,

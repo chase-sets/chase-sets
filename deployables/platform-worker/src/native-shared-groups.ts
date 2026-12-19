@@ -4,6 +4,9 @@
  * verbs and owner carry. The names must match the host's registry in
  * native/src/projections/shared.rs; each group's replay contract comes from the
  * worker's own subscription, and the host's fingerprint must attest the same.
+ * A group that reads several sources (one subscription per source, sharing one
+ * target, checkpoint table and lease) lists them in `sourceContextNames`, in the
+ * order the host's registry (`multi_groups!`) binds them.
  */
 export const NATIVE_SHARED_GROUPS = Object.freeze({
   allocation: Object.freeze({
@@ -351,6 +354,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "discovery.offer-standing-projection",
     sourceContextName: "marketplace",
   }),
+  "affected-line": Object.freeze({
+    targetContextName: "platform-operations",
+    projectionName: "support-affected-line-amount-projection",
+    sourceContextNames: Object.freeze(["ordering", "payments"] as const),
+  }),
 } as const);
 
 export type NativeSharedGroupName = keyof typeof NATIVE_SHARED_GROUPS;
@@ -358,6 +366,17 @@ export type NativeSharedGroup = (typeof NATIVE_SHARED_GROUPS)[NativeSharedGroupN
 
 export function isNativeSharedGroupName(name: string): name is NativeSharedGroupName {
   return Object.hasOwn(NATIVE_SHARED_GROUPS, name);
+}
+
+/** The contexts a registered group reads, in the host's binding order. */
+export function sharedGroupSources(name: NativeSharedGroupName): readonly string[] {
+  const group: NativeSharedGroup = NATIVE_SHARED_GROUPS[name];
+  return "sourceContextNames" in group ? group.sourceContextNames : [group.sourceContextName];
+}
+
+/** Whether a registered group reads several sources through one subscription each. */
+export function isMultiSourceGroup(name: NativeSharedGroupName) {
+  return "sourceContextNames" in NATIVE_SHARED_GROUPS[name];
 }
 
 // The bindings every host holds: Catalog, Discovery and the control plane.
@@ -370,8 +389,7 @@ const BASE_CONTEXTS: readonly string[] = ["catalog", "discovery", "control"];
 export function hostContexts(picker: boolean, groups: readonly NativeSharedGroupName[]): string[] {
   const contexts: string[] = picker ? ["collections"] : [];
   for (const name of groups) {
-    const group = NATIVE_SHARED_GROUPS[name];
-    for (const context of [group.sourceContextName, group.targetContextName]) {
+    for (const context of [...sharedGroupSources(name), NATIVE_SHARED_GROUPS[name].targetContextName]) {
       if (!BASE_CONTEXTS.includes(context) && !contexts.includes(context)) contexts.push(context);
     }
   }

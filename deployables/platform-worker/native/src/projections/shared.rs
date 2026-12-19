@@ -4,7 +4,10 @@
 //! bindings of the contexts its replay contract names.
 use chase_sets_projection_runner::{
     Replay,
-    postgres::{Applied, Endpoints, Error, Recovered, Request, Retried},
+    postgres::{
+        Applied, Endpoint, Endpoints, Error, GroupApplied, GroupRecovered, Recovered, Request,
+        Retried,
+    },
 };
 use std::{future::Future, pin::Pin};
 
@@ -220,6 +223,117 @@ groups! {
         streams: &[];
     "discovery-offer" => chase_sets_discovery_offer_standing_runner,
         streams: &[];
+}
+
+/// One subscription of a group that reads several sources: its replay contract,
+/// manifest order and stream prefixes (`&[]` when it reads every stream of its
+/// source). The worker compares each with its own subscription.
+pub struct Member {
+    pub replay: &'static Replay,
+    pub order: u32,
+    pub streams: &'static [&'static str],
+}
+
+/// The source endpoints of a multi-source group, one per member in manifest
+/// order; the target and the control plane are the group's.
+pub struct Sources<'a> {
+    pub sources: Vec<Endpoint<'a>>,
+    pub target: Endpoint<'a>,
+    pub control: Endpoint<'a>,
+}
+
+/// One registered group whose subscriptions read several sources under the
+/// group's one lease: its members in manifest order and its leased entry points.
+/// A retry names the member whose stream it retries.
+pub struct MultiGroup {
+    pub name: &'static str,
+    pub members: &'static [Member],
+    pub verbs: [&'static str; 4],
+    pub run: for<'a> fn(&'a Sources<'a>, &'a str) -> Boxed<'a, GroupApplied>,
+    pub recover: for<'a> fn(&'a Sources<'a>, &'a str, Request) -> Boxed<'a, GroupRecovered>,
+    pub retry: for<'a> fn(&'a Sources<'a>, &'a str, &'a str, &'a str) -> Boxed<'a, Retried>,
+}
+
+impl MultiGroup {
+    /// The members share the group's target, projection, revision and lease,
+    /// each reads its own source under its own checkpoint, in nondecreasing
+    /// manifest order. None reads the control plane or writes it.
+    pub fn valid(&self) -> bool {
+        let Some(first) = self.members.first() else {
+            return false;
+        };
+        self.members.len() >= 2
+            && self.members.iter().enumerate().all(|(i, m)| {
+                let r = m.replay;
+                r.valid()
+                    && r.target == first.replay.target
+                    && r.projection == first.replay.projection
+                    && r.revision == first.replay.revision
+                    && r.lease == first.replay.lease
+                    && r.source != "control"
+                    && r.target != "control"
+                    && self.members[..i]
+                        .iter()
+                        .all(|e| e.replay.source != r.source && e.replay.checkpoint != r.checkpoint)
+                    && self.members[..i].last().is_none_or(|e| e.order <= m.order)
+            })
+    }
+}
+
+/// The source endpoints a runner names, in member order: a group of another
+/// arity than the registry gives refuses rather than misapplies.
+macro_rules! sources {
+    ($s:expr, [$($source:ident),+]) => {
+        let [$($source),+] = $s.sources.as_slice() else {
+            return Box::pin(async { Err(Error::Identity) });
+        };
+        $(let $source = *$source;)+
+    };
+}
+
+macro_rules! multi_groups {
+    ($($name:literal => $runner:ident, sources: [$($source:ident),+], members: [$(($replay:ident, $order:ident, $streams:expr)),+];)*) => {
+        pub const MULTI_GROUPS: &[MultiGroup] = &[$({
+            use $runner as runner;
+            fn run<'a>(s: &'a Sources<'a>, owner: &'a str) -> Boxed<'a, GroupApplied> {
+                sources!(s, [$($source),+]);
+                Box::pin(runner::postgres::run_group_fenced($($source,)+ s.target, s.control, owner))
+            }
+            fn recover<'a>(s: &'a Sources<'a>, owner: &'a str, request: Request) -> Boxed<'a, GroupRecovered> {
+                sources!(s, [$($source),+]);
+                Box::pin(runner::postgres::recover_group_fenced($($source,)+ s.target, s.control, owner, request))
+            }
+            fn retry<'a>(s: &'a Sources<'a>, owner: &'a str, checkpoint: &'a str, stream: &'a str) -> Boxed<'a, Retried> {
+                sources!(s, [$($source),+]);
+                Box::pin(runner::postgres::retry_group_fenced($($source,)+ s.target, s.control, owner, checkpoint, stream))
+            }
+            MultiGroup {
+                name: $name,
+                members: &[$(Member {
+                    replay: &runner::$replay,
+                    order: runner::$order,
+                    streams: $streams,
+                }),+],
+                verbs: [
+                    concat!($name, ".run"),
+                    concat!($name, ".recover"),
+                    concat!($name, ".rebuild"),
+                    concat!($name, ".retry"),
+                ],
+                run,
+                recover,
+                retry,
+            }
+        }),*];
+    };
+}
+
+// The same naming rule as GROUPS, and no name in both registries. Each member is
+// one of the runner's subscriptions, in the order its runner replays them.
+multi_groups! {
+    "affected-line" => chase_sets_support_affected_line_amount_runner,
+        sources: [ordering, payments],
+        members: [(ORDERING, ORDERING_ORDER, &[]), (PAYMENTS, PAYMENTS_ORDER, &[])];
 }
 
 /// The environment variable that carries a group's socket.

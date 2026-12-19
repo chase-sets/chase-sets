@@ -9,6 +9,7 @@ import {
   assertDispatchesBound,
   deadlineSignal,
   dispatchFor,
+  dispatchSubscribes,
   ProjectionDispatchBusyError,
   ProjectionDispatchRecoveryRequiredError,
   raceAbort,
@@ -478,14 +479,14 @@ export function createProjectionWakeSchedulerRunners(options: ProjectionWakeSche
         check();
         if (
           !intent.claimFencingToken ||
-          intent.sourceContextName !== dispatch.binding.sourceContextName ||
+          !dispatchSubscribes(dispatch, intent.sourceContextName, intent.checkpointKey) ||
           intent.claimedRequiredPosition === null
         )
           throw new Error("Invalid delegated wake claim.");
         let initial: bigint | undefined;
         for (let runs = 0; runs < maxRunsPerClaim; runs++) {
           check();
-          const pass = await dispatch.pass({ signal, check, requiredPosition });
+          const pass = await dispatch.pass({ signal, check, requiredPosition, checkpointKey: intent.checkpointKey });
           check();
           initial ??= pass.before.position;
           const { position, status } = pass.after;
