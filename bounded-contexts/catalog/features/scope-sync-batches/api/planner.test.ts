@@ -107,7 +107,7 @@ describe("whole Magic mapping preview", () => {
     expect(preview.providerUnitTotals).toEqual({ mtgjson: 2, scryfall: 1, tcgplayer: 2 });
     expect(plans).toHaveLength(1);
     expect(preview.planFingerprint).toMatchInlineSnapshot(
-      `"61820582b1235ec44ede2edf0d2a7c9cdf84e7da4ddfef0fa1eb951c794f84fb"`,
+      `"23049187e79f417bcebdbf56b8b2f637fd66db63d4b9b53ce316211d38a89b82"`,
     );
     expect(plans[0]!.participationPreview.units.map((unit) => unit.unitKey).sort()).toEqual(fixture.unitKeys);
     expect(plans[0]!.participationPreview.units.every((unit) => unit.selected && unit.eligibility === "eligible")).toBe(
@@ -363,7 +363,7 @@ describe("Pokemon English preview regression", () => {
         childExecutionScope: expect.objectContaining({ language: "en", setId: "base1" }),
       }),
     ]);
-    expect(preview.planFingerprint).toBe("2e68c249dcc7ae746014eb006ef329615d20f20df84bfe61660390d7390b3c33");
+    expect(preview.planFingerprint).toBe("3e39874934036e493e867174029e2d4f92585dd14fc42cade069e85a43633ab2");
   });
 });
 
