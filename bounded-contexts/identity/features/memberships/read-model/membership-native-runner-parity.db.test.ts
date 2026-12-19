@@ -616,7 +616,38 @@ it.skipIf(!config)(
         console.info("e: truncate and replay with blocked streams stalls the rebuild on both");
       });
       console.info("receipts", JSON.stringify(receipts));
-      expect(receipts).toEqual([]);
+      // Each receipt is checkpoint and processed count; a refused page is a stall.
+      expect(receipts).toEqual([
+        "empty=applied 0 0",
+        // The stream and type filters pass over two facts.
+        "a=applied 16 14",
+        "b-incumbent=1",
+        "b-native=applied 18 1",
+        "f-steps=reset,completed",
+        "f-incumbent=completed",
+        'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+        "f-current=current",
+        "f-after=applied 18 0",
+        "g-steps=reset,completed",
+        "g-after=applied 18 0",
+        "h-rebuild=recovery stalled",
+        "d=applied 24 6",
+        'd-blocked=[["identity.membership-mem_a",0],["identity.membership-mem_q1",1],["identity.membership-mem_q3",0],["identity.membershp-mem_q4",0]]',
+        "d-retry=still blocked",
+        "d-retry-none=already resolved",
+        "d-retry-incumbent=still-blocked",
+        "c-native=page refused",
+        "c-incumbent=1",
+        "c-resume=applied 25 0",
+        "o-native=page refused",
+        "o-incumbent=1",
+        "o-resume=applied 26 0",
+        "p-native=page refused",
+        "p-incumbent=1",
+        "p-resume=applied 27 0",
+        "e-steps=reset,recovery database error",
+        "e-incumbent=Projection group 'identity.identity-membership-projection' cannot complete rebuild with blocked streams.",
+      ]);
     } finally {
       await closeMultiContextTestPools(pools);
     }
