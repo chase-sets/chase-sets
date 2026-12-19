@@ -50,10 +50,7 @@ struct TextBind<'a>(Option<&'a str>);
 
 impl ToSql for TextBind<'_> {
     fn accepts(ty: &Type) -> bool {
-        matches!(
-            *ty,
-            Type::TEXT | Type::TIMESTAMPTZ | Type::INT4
-        )
+        matches!(*ty, Type::TEXT | Type::TIMESTAMPTZ | Type::INT4)
     }
     fn encode_format(&self, _: &Type) -> Format {
         Format::Text
@@ -129,7 +126,13 @@ mod tests {
         ));
         assert!(TextBind::accepts(&Type::TIMESTAMPTZ));
         assert!(TextBind::accepts(&Type::INT4));
-        for ty in [Type::JSONB, Type::INT8, Type::NUMERIC, Type::TEXT_ARRAY, Type::TIMESTAMP] {
+        for ty in [
+            Type::JSONB,
+            Type::INT8,
+            Type::NUMERIC,
+            Type::TEXT_ARRAY,
+            Type::TIMESTAMP,
+        ] {
             assert!(!TextBind::accepts(&ty));
         }
     }

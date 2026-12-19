@@ -5,7 +5,7 @@
   "consumers": {
     "examples/pricing_fulfillment_input_runner_parity.rs": "0745dbacbb6f51a486525cf2fb3200a02780a6d3903ba406e7e111026c9ddcd0",
     "src/lib.rs": "f2415da874a964a5ce94856ad772a2179a4a7a734c793ca1c48f96781f91ced9",
-    "src/postgres.rs": "fadb0768ccebea0053532ad442881c1b78f99fbfc5623992cb3392b0094b1a4a",
+    "src/postgres.rs": "a590cefd036f62f2673498eed0191f71e209faa4c445b0821906577c7da1aa35",
     "src/tests.rs": "dafac0613cd74829ddd98672b2b04eb10802d03c11e90d08ac6d53315ec66d28"
   }
 }
