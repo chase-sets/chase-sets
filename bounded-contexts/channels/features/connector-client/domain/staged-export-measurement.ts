@@ -1,7 +1,7 @@
 import { extensionProfileKey, type TrustedStorageArea } from "./extension-credential-custody";
 import { parseExtensionProfile } from "./extension-records";
 import { TCGPLAYER_CONNECTOR_EXTENSION_ID } from "./identity";
-import { createProviderBudget, type ProviderRequest } from "./provider-budget";
+import { createTcgplayerScheduler, type TcgplayerSchedulerRequest } from "./tcgplayer-scheduler";
 import { stagedImportQualifiedReadPath } from "./staged-import-dispatch";
 import { stagedImportProviderOrigin } from "./tcgplayer-staged-import-qualification";
 import { stagedExportShape } from "./tcgplayer-staged-import-readback-verdict";
@@ -13,7 +13,7 @@ export async function measureStagedExportOnce(ports: {
   runtimeId: string;
   storage: Pick<TrustedStorageArea, "get" | "set" | "setAccessLevel">;
   indexedDB: IDBFactory;
-  request: ProviderRequest;
+  request: TcgplayerSchedulerRequest;
   now(): number;
   wait(ms: number, signal: AbortSignal): Promise<void>;
 }) {
@@ -34,7 +34,7 @@ export async function measureStagedExportOnce(ports: {
       );
     };
     const signal = AbortSignal.timeout(90_000);
-    const budget = createProviderBudget(ports);
+    const budget = createTcgplayerScheduler(ports);
     await budget.activate(profile.connectionId);
     if (!(await budget.ready(profile.connectionId, ["publication"]))) return null;
     // Consume before admission, even if the response never arrives or the worker stops.

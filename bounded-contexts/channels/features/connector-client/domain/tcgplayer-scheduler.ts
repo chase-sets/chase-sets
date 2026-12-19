@@ -54,10 +54,20 @@ const stateKey = "platform";
 const maxCooldown = 3_600_000;
 const maxInFlight = 60_000;
 const poll = 1_000;
-const apiDelay = 0;
-const sellerDelay = 2_000;
-const apiConcurrency = 5;
-const sellerConcurrency = 1;
+/** Initial values combine the founder app's AIMD model with Catalog production's
+ * 200 ms / floor 200 / concurrency 2 / 30 s max source-observation lanes. */
+export const tcgplayerLaneDefaults: Readonly<
+  Record<TcgplayerHost, Readonly<{ delay: number; floor: number; maxConcurrency: number; adaptive: boolean }>>
+> = Object.freeze(
+  Object.fromEntries(
+    tcgplayerHosts.map((host) => [
+      host,
+      host === "store"
+        ? { delay: 2_000, floor: 2_000, maxConcurrency: 1, adaptive: false }
+        : { delay: 200, floor: 200, maxConcurrency: 2, adaptive: true },
+    ]),
+  ) as Record<TcgplayerHost, Readonly<{ delay: number; floor: number; maxConcurrency: number; adaptive: boolean }>>,
+);
 const successThreshold = 10;
 const floorStep = 100;
 
@@ -98,11 +108,11 @@ function hostFor(endpoint: string): TcgplayerHost {
 }
 
 function initial(host: TcgplayerHost): LaneState {
-  const seller = host === "store";
+  const defaults = tcgplayerLaneDefaults[host];
   return {
     next: 0,
-    delay: seller ? sellerDelay : apiDelay,
-    floor: seller ? sellerDelay : 0,
+    delay: defaults.delay,
+    floor: defaults.floor,
     successes: 0,
     inFlight: [],
   };
@@ -195,13 +205,13 @@ function validOrigin(host: TcgplayerHost, request: Request, storeStandIn?: strin
 }
 
 function concurrency(host: TcgplayerHost): number {
-  return host === "store" ? sellerConcurrency : apiConcurrency;
+  return tcgplayerLaneDefaults[host].maxConcurrency;
 }
 
 function adaptiveRateLimit(lane: LaneState, now: number, retryAfter: number | null): void {
-  const raisedFloor = Math.min(10_000, Math.max(lane.floor, lane.delay + floorStep));
+  const raisedFloor = Math.min(30_000, Math.max(lane.floor, lane.delay + floorStep));
   lane.floor = raisedFloor;
-  lane.delay = Math.min(10_000, raisedFloor * 2);
+  lane.delay = Math.min(30_000, raisedFloor * 2);
   lane.successes = 0;
   const retryAt = retryAfter === null ? 0 : now + Math.min(maxCooldown, retryAfter * 1000);
   const due = Math.max(now + 10_000, retryAt);
@@ -311,6 +321,10 @@ export function createTcgplayerScheduler(ports: Ports) {
         return result;
       });
       completed = true;
+      // Domain tests and the staged diagnostic may provide a synthetic Response directly instead
+      // of invoking the forwarding callback. Treat that as an admitted attempt for cooldown
+      // accounting, while guard/transport exceptions still leave sentAt unset.
+      if (sentAt === undefined && value instanceof Response) sentAt = ports.now();
       if (value instanceof Response) {
         response = value;
         failed = response.status === 403 || response.status === 429;

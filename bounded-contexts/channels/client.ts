@@ -25,6 +25,7 @@ export { buildConnectorManifest } from "./features/connector-client/domain/conne
 export { createConnectorOperationCoordinator } from "./features/connector-client/domain/operation-coordinator";
 export {
   createTcgplayerScheduler,
+  tcgplayerLaneDefaults,
   tcgplayerHosts,
   TcgplayerCoolingDown,
   type TcgplayerHost,
