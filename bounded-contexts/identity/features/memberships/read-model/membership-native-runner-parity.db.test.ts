@@ -61,7 +61,9 @@ function configuration() {
   if ([url, marker, binary].every((v) => v === undefined)) return undefined;
   const u =
     url &&
-    /^postgresql:\/\/membership_runner_parity:[0-9a-f]{64}@127\.0\.0\.1:[1-9]\d{0,4}\/membership_runner_parity$/u.test(url)
+    /^postgresql:\/\/membership_runner_parity:[0-9a-f]{64}@127\.0\.0\.1:[1-9]\d{0,4}\/membership_runner_parity$/u.test(
+      url,
+    )
       ? URL.parse(url)
       : null;
   if (
@@ -347,7 +349,6 @@ async function withProbe(
   }
 }
 
-
 const config = configuration();
 it.skipIf(!config)(
   "replays stored membership facts natively with the incumbent's memberships, mirror, grants, ledger, quarantine, truncate and handback",
@@ -587,7 +588,9 @@ it.skipIf(!config)(
           await parity();
           expect((await rows(native)).memberships.find((m) => m.membership_id === membershipId)).toMatchObject(stored);
         }
-        console.info("c, o, p: array and object binds and a __proto__ role stall the native group; the incumbent applies them on handback");
+        console.info(
+          "c, o, p: array and object binds and a __proto__ role stall the native group; the incumbent applies them on handback",
+        );
 
         // A lost recovery marker with blocked streams and the stalled facts in
         // the history: both truncate and replay and complete no rebuild.
