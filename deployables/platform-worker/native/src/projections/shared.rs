@@ -55,8 +55,10 @@ macro_rules! groups {
 }
 
 // A name is lowercase letters, digits and single hyphens. `streams` must be the
-// runner's own Projection::STREAM_PREFIXES; the worker compares the attested
-// line with its subscription, so a wrong value refuses rather than misapplies.
+// runner's own Projection::STREAM_PREFIXES, or `&[]` for a runner whose
+// subscription reads every stream of its source (it has no prefixes); the worker
+// compares the attested line with its subscription, so a wrong value refuses
+// rather than misapplies.
 groups! {
     "allocation" => chase_sets_inventory_channel_allocation_runner,
         streams: chase_sets_inventory_channel_allocation_runner::STREAM_PREFIXES;
@@ -112,6 +114,62 @@ groups! {
         streams: chase_sets_public_presence_waitlist_runner::STREAM_PREFIXES;
     "payout-readiness" => chase_sets_settlement_payout_readiness_runner,
         streams: chase_sets_settlement_payout_readiness_runner::STREAM_PREFIXES;
+    "auth-account" => chase_sets_auth_identity_account_runner,
+        streams: &[];
+    "auth-invitation" => chase_sets_auth_identity_invitation_runner,
+        streams: &[];
+    "item-facts" => chase_sets_channel_fulfillment_item_facts_runner,
+        streams: &[];
+    "checkout-supply" => chase_sets_checkout_inventory_supply_runner,
+        streams: &[];
+    "checkout-offer" => chase_sets_checkout_offer_standing_runner,
+        streams: &[];
+    "pay-affordance" => chase_sets_checkout_payment_affordance_runner,
+        streams: &[];
+    "payment-summary" => chase_sets_checkout_payment_summary_runner,
+        streams: &[];
+    "list-picker" => chase_sets_collections_saved_list_picker_runner,
+        streams: &[];
+    "saved-list" => chase_sets_collections_saved_list_runner,
+        streams: &[];
+    "terms-account" => chase_sets_commercial_terms_account_runner,
+        streams: &[];
+    "alert-notify" => chase_sets_discovery_product_alert_notification_runner,
+        streams: &[];
+    "alert-page" => chase_sets_discovery_product_alert_page_runner,
+        streams: &[];
+    "listing-photo" => chase_sets_discovery_listing_photo_runner,
+        streams: &[];
+    "fulfill-account" => chase_sets_fulfillment_account_runner,
+        streams: &[];
+    "inv-catalog" => chase_sets_inventory_catalog_item_runner,
+        streams: &[];
+    "turnaround-pub" => chase_sets_inventory_turnaround_publication_runner,
+        streams: &[];
+    "review-account" => chase_sets_marketplace_review_account_runner,
+        streams: &[];
+    "ordering-supply" => chase_sets_ordering_inventory_supply_runner,
+        streams: &[];
+    "ordering-account" => chase_sets_ordering_account_runner,
+        streams: &[];
+    "dispute-evidence" => chase_sets_payments_dispute_evidence_runner,
+        streams: &[];
+    "payment-orders" => chase_sets_payments_order_input_runner,
+        streams: &[];
+    "account-appeal" => chase_sets_account_appeal_runner,
+        streams: &[];
+    "terms-attention" => chase_sets_commercial_terms_attention_runner,
+        streams: &[];
+    "support-orders" => chase_sets_support_order_source_runner,
+        streams: &[];
+    "return-label" => chase_sets_support_return_label_runner,
+        streams: &[];
+    "price-fulfill" => chase_sets_pricing_fulfillment_input_runner,
+        streams: &[];
+    "price-market" => chase_sets_pricing_market_input_runner,
+        streams: &[];
+    "price-orders" => chase_sets_pricing_order_input_runner,
+        streams: &[];
 }
 
 /// The environment variable that carries a group's socket.

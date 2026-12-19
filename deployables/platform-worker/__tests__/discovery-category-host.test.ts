@@ -382,6 +382,13 @@ describe("Discovery category host configuration", () => {
       "pricing",
       "public-presence",
       "settlement",
+      "auth",
+      "channels",
+      "marketplace",
+      "payments",
+      "commercial-terms",
+      "fulfillment",
+      "platform-operations",
     ]);
     expect(loadDiscoveryCategoryHostUrls({ BOOTSTRAP_DATABASE_URL_INVENTORY: ` ${inventory} ` }).inventory).toBe(
       inventory,
@@ -401,6 +408,12 @@ describe("Discovery category host configuration", () => {
       "control",
     ]);
     expect(() => categoryHostTargets(urls, false, ["cart"])).toThrow("refused");
+    // A cross-context group binds its source and its target: Payments is read,
+    // Checkout written, each under its own role.
+    const payments = url("cs_production_payments", "chase_sets_production_payments");
+    const summary = categoryHostTargets({ ...urls, checkout, payments }, false, ["payment-summary"]);
+    expect(Object.keys(summary)).toEqual(["catalog", "discovery", "control", "payments", "checkout"]);
+    expect(() => categoryHostTargets({ ...urls, checkout }, false, ["payment-summary"])).toThrow("refused");
   });
 
   it("registers the host's shared groups, each a projection its context's worker graph declares", () => {

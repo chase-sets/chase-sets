@@ -6,6 +6,6 @@
     "examples/collections_saved_list_runner_parity.rs": "081d3dad7d353f06400b81c790058a6cfafa05cdfe59af0275abe93b6e22028f",
     "src/lib.rs": "37f158a9bfc6be5e6a8e36f6840d815e6297175e81f4f32ff59d5ef55d6ef5ac",
     "src/postgres.rs": "7df5134ab8b8944ab059609a2d47d52fb3f4ded813f6809b2df950a428aa1bf3",
-    "src/tests.rs": "664b812e2d6e15d4e4f188fe303959adea44227dbb69f2ac9512454699d8b76b"
+    "src/tests.rs": "ecc396c828a9fb5f231dbcc681b7553cdf62e6bf0d12ec431530db38b8db0df0"
   }
 }

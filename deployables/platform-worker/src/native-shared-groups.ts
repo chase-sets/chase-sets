@@ -141,6 +141,146 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "settlement-payout-readiness-projection",
     sourceContextName: "settlement",
   }),
+  "auth-account": Object.freeze({
+    targetContextName: "auth",
+    projectionName: "auth-identity-account-projection",
+    sourceContextName: "identity",
+  }),
+  "auth-invitation": Object.freeze({
+    targetContextName: "auth",
+    projectionName: "auth-identity-invitation-projection",
+    sourceContextName: "identity",
+  }),
+  "item-facts": Object.freeze({
+    targetContextName: "channels",
+    projectionName: "channel-fulfillment-item-facts",
+    sourceContextName: "inventory",
+  }),
+  "checkout-supply": Object.freeze({
+    targetContextName: "checkout",
+    projectionName: "checkout-inventory-supply-projection",
+    sourceContextName: "inventory",
+  }),
+  "checkout-offer": Object.freeze({
+    targetContextName: "checkout",
+    projectionName: "checkout.offer-standing-projection",
+    sourceContextName: "marketplace",
+  }),
+  "pay-affordance": Object.freeze({
+    targetContextName: "checkout",
+    projectionName: "checkout.payment-affordance-projection",
+    sourceContextName: "payments",
+  }),
+  "payment-summary": Object.freeze({
+    targetContextName: "checkout",
+    projectionName: "checkout.payment-summary-projection",
+    sourceContextName: "payments",
+  }),
+  "list-picker": Object.freeze({
+    targetContextName: "collections",
+    projectionName: "collections-saved-list-picker-projection",
+    sourceContextName: "collections",
+  }),
+  "saved-list": Object.freeze({
+    targetContextName: "collections",
+    projectionName: "collections-saved-list-projection",
+    sourceContextName: "collections",
+  }),
+  "terms-account": Object.freeze({
+    targetContextName: "commercial-terms",
+    projectionName: "commercial-terms-account-projection",
+    sourceContextName: "identity",
+  }),
+  "alert-notify": Object.freeze({
+    targetContextName: "discovery",
+    projectionName: "discovery-product-alert-notification-projection",
+    sourceContextName: "marketplace",
+  }),
+  "alert-page": Object.freeze({
+    targetContextName: "discovery",
+    projectionName: "discovery-product-alert-page-projection",
+    sourceContextName: "discovery",
+  }),
+  "listing-photo": Object.freeze({
+    targetContextName: "discovery",
+    projectionName: "discovery-listing-photo-projection",
+    sourceContextName: "marketplace",
+  }),
+  "fulfill-account": Object.freeze({
+    targetContextName: "fulfillment",
+    projectionName: "fulfillment-account-projection",
+    sourceContextName: "identity",
+  }),
+  "inv-catalog": Object.freeze({
+    targetContextName: "inventory",
+    projectionName: "inventory-catalog-item-projection",
+    sourceContextName: "catalog",
+  }),
+  "turnaround-pub": Object.freeze({
+    targetContextName: "inventory",
+    projectionName: "inventory-turnaround-publication-projection",
+    sourceContextName: "marketplace",
+  }),
+  "review-account": Object.freeze({
+    targetContextName: "marketplace",
+    projectionName: "marketplace-review-account-source-projection",
+    sourceContextName: "identity",
+  }),
+  "ordering-supply": Object.freeze({
+    targetContextName: "ordering",
+    projectionName: "ordering-inventory-supply-input-projection",
+    sourceContextName: "inventory",
+  }),
+  "ordering-account": Object.freeze({
+    targetContextName: "ordering",
+    projectionName: "ordering-account-projection",
+    sourceContextName: "identity",
+  }),
+  "dispute-evidence": Object.freeze({
+    targetContextName: "payments",
+    projectionName: "payments-fulfillment-dispute-evidence-source-projection",
+    sourceContextName: "fulfillment",
+  }),
+  "payment-orders": Object.freeze({
+    targetContextName: "payments",
+    projectionName: "payments-order-input-projection",
+    sourceContextName: "ordering",
+  }),
+  "account-appeal": Object.freeze({
+    targetContextName: "platform-operations",
+    projectionName: "account-appeal-projection",
+    sourceContextName: "platform-operations",
+  }),
+  "terms-attention": Object.freeze({
+    targetContextName: "platform-operations",
+    projectionName: "commercial-terms-effective-date-attention-projection",
+    sourceContextName: "commercial-terms",
+  }),
+  "support-orders": Object.freeze({
+    targetContextName: "platform-operations",
+    projectionName: "support-order-source-projection",
+    sourceContextName: "ordering",
+  }),
+  "return-label": Object.freeze({
+    targetContextName: "platform-operations",
+    projectionName: "support-return-label-source-projection",
+    sourceContextName: "fulfillment",
+  }),
+  "price-fulfill": Object.freeze({
+    targetContextName: "pricing",
+    projectionName: "pricing-fulfillment-input-projection",
+    sourceContextName: "fulfillment",
+  }),
+  "price-market": Object.freeze({
+    targetContextName: "pricing",
+    projectionName: "pricing-market-input-projection",
+    sourceContextName: "marketplace",
+  }),
+  "price-orders": Object.freeze({
+    targetContextName: "pricing",
+    projectionName: "pricing-order-input-projection",
+    sourceContextName: "ordering",
+  }),
 } as const);
 
 export type NativeSharedGroupName = keyof typeof NATIVE_SHARED_GROUPS;
