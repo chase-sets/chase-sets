@@ -201,9 +201,7 @@ export type PackageSlip = Readonly<{
   shipped?: boolean;
 }>;
 
-/** One label size's printable sheet: how many bought labels it holds, test labels included. */
-/** A printable sheet is split by both paper stock and provider mode. A test label must never be
- * mixed into a production sheet when a batch was resumed across a provider-mode change. */
+/** A printable sheet is split by paper stock and provider mode. */
 export type LabelSheetSummary = Readonly<{
   size: LabelSheetSize;
   mode: PostageProviderMode;

@@ -1371,17 +1371,13 @@ export function createChannelPostage(deps: Deps) {
       };
     },
 
-    /**
-     * Every bought label of one size in the batch as one PDF, in package order, read from where the
-     * provider keeps each one. Printing again reads them again and never buys. When any bought
-     * label of that size cannot be read the sheet is refused rather than printed without it.
-     */
+    /** Every bought label of one size and provider mode as one PDF, in package order. */
     async labels(
       access: PickAccess,
       context: EventStoreContext,
       attempt: string,
       size: LabelSheetSize,
-      mode?: PostageProviderMode,
+      mode: PostageProviderMode,
     ): Promise<Readonly<{ pdf: Uint8Array; count: number }> | { error: "labels_unavailable" | "no_labels" } | null> {
       const frozen = await readBatch(postageBatchId(access.accountId, attempt), access, context);
       if (!frozen || frozen === "foreign") return null;
@@ -1394,7 +1390,7 @@ export function createChannelPostage(deps: Deps) {
         if (
           labelSheetSize(pkg.mailpiece) !== size ||
           packageState(operation, at).state !== "bought" ||
-          (mode && operationMode !== mode)
+          operationMode !== mode
         )
           return [];
         return [operation!.provider_result_json as BoughtPostageLabel | null];

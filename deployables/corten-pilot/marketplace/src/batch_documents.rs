@@ -86,18 +86,13 @@ pub struct Slip {
     pub shipped: bool,
 }
 
-/// One label size's sheet: its bought labels, test labels included, as one PDF.
+/// One size and provider mode's sheet as one PDF.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Sheet {
     pub size: String,
-    #[serde(default = "default_sheet_mode")]
-    pub mode: String,
+    pub mode: Option<String>,
     pub count: u64,
-}
-
-fn default_sheet_mode() -> String {
-    "test".to_owned()
 }
 
 #[derive(Deserialize)]
@@ -206,8 +201,9 @@ pub(crate) async fn package_action(
 /// The label sizes a sheet can be.
 const SIZES: [&str; 2] = ["4x6", "7x3"];
 
-/// The batch's bought labels of one size as one PDF, passed on as the API composed it. Printing
-/// reads the labels again and never buys; a sheet that cannot be made says why on a page.
+/// The batch's bought labels of one size and provider mode as one PDF, passed on as the API
+/// composed it. Printing reads the labels again and never buys; a sheet that cannot be made says
+/// why on a page.
 pub(crate) async fn labels(
     req: Req,
     Caller(Shipper(viewer)): Caller<Shipper>,

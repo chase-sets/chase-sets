@@ -1824,7 +1824,7 @@ describe("weighed packages and label sheets", () => {
     const { batch } = await buyAll(ids);
     expect(batch.boughtCount).toBe(3);
     const shipment = (id: string) => [...provider.shipments.values()].find((s) => s.subjectId === id)!.id;
-    const parcels = await postage.labels(actor, context, batch.attempt, "4x6");
+    const parcels = await postage.labels(actor, context, batch.attempt, "4x6", "test");
     expect(parcels).toMatchObject({ count: 2 });
     const sheet = await PDFDocument.load((parcels as { pdf: Uint8Array }).pdf);
     expect(sheet.getPages().map((page) => [page.getWidth(), page.getHeight()])).toEqual([
@@ -1832,7 +1832,7 @@ describe("weighed packages and label sheets", () => {
       [288, 432],
     ]);
     expect(provider.documentReads).toEqual([shipment(ids[0]!), shipment(ids[2]!)]);
-    const letters = await postage.labels(actor, context, batch.attempt, "7x3");
+    const letters = await postage.labels(actor, context, batch.attempt, "7x3", "test");
     const envelope = await PDFDocument.load((letters as { pdf: Uint8Array }).pdf);
     expect(envelope.getPages().map((page) => [page.getWidth(), page.getHeight()])).toEqual([[504, 216]]);
     expect(provider.charges).toHaveLength(3);
@@ -1844,16 +1844,38 @@ describe("weighed packages and label sheets", () => {
     expect(documents.packages.map((slip) => slip.labelSize)).toEqual(["4x6", "7x3", "4x6"]);
   });
 
+  it("keeps test and production labels separate even when they share a size", async () => {
+    const { accept, postage, provider, ledger, buyAll } = setup({ concurrency: 1 });
+    const ids = [
+      await accept("parcel"),
+      await accept("parcel", { shipTo: { ...fixture.shipTo, line1: "9 Other St" } }),
+    ];
+    const { batch } = await buyAll(ids);
+    for (const row of ledger.at(ids[1]!)) ledger.rows.set(row.operation_id, { ...row, provider_mode: "production" });
+    const documents = (await postage.documents(actor, context, batch.attempt)) as PostageDocuments;
+    expect(documents.sheets).toEqual([
+      { size: "4x6", mode: "production", count: 1, testCount: 0 },
+      { size: "4x6", mode: "test", count: 1, testCount: 1 },
+    ]);
+    const production = await postage.labels(actor, context, batch.attempt, "4x6", "production");
+    expect(production).toMatchObject({ count: 1 });
+    const test = await postage.labels(actor, context, batch.attempt, "4x6", "test");
+    expect(test).toMatchObject({ count: 1 });
+    expect(provider.documentReads).toEqual(["shp_2", "shp_1"]);
+  });
+
   it("refuses a sheet missing any label, and says when a size has none", async () => {
     const { accept, postage, provider, buyAll } = setup();
     const { batch } = await buyAll([await accept("letter")]);
-    expect(await postage.labels(actor, context, batch.attempt, "4x6")).toEqual({ error: "no_labels" });
+    expect(await postage.labels(actor, context, batch.attempt, "4x6", "test")).toEqual({ error: "no_labels" });
     provider.setDocumentsDown(true);
-    expect(await postage.labels(actor, context, batch.attempt, "7x3")).toEqual({ error: "labels_unavailable" });
+    expect(await postage.labels(actor, context, batch.attempt, "7x3", "test")).toEqual({ error: "labels_unavailable" });
     provider.setDocumentsDown(false);
-    expect(await postage.labels(actor, context, batch.attempt, "7x3")).toMatchObject({ count: 1 });
-    expect(await postage.labels(actor, context, randomUUID(), "7x3")).toBeNull();
-    expect(await postage.labels({ ...actor, accountId: "acct_other" }, context, batch.attempt, "7x3")).toBeNull();
+    expect(await postage.labels(actor, context, batch.attempt, "7x3", "test")).toMatchObject({ count: 1 });
+    expect(await postage.labels(actor, context, randomUUID(), "7x3", "test")).toBeNull();
+    expect(
+      await postage.labels({ ...actor, accountId: "acct_other" }, context, batch.attempt, "7x3", "test"),
+    ).toBeNull();
   });
 
   it("holds no more label bytes for a sheet than its budget, across every read", async () => {
@@ -1861,7 +1883,7 @@ describe("weighed packages and label sheets", () => {
     const { accept, postage, provider, buyAll } = setup({ concurrency: 2, labelSheetBytes: one * 2 + one / 2 });
     const { batch } = await buyAll([await accept(), await accept(), await accept()]);
     expect(batch.boughtCount).toBe(3);
-    expect(await postage.labels(actor, context, batch.attempt, "7x3")).toEqual({ error: "labels_unavailable" });
+    expect(await postage.labels(actor, context, batch.attempt, "7x3", "test")).toEqual({ error: "labels_unavailable" });
     // The first read may use the whole budget; the second waits for it, then gets what it left.
     const allowances = vi.mocked(provider.provider.readLabelDocument!).mock.calls.map(([request]) => request.maxBytes);
     expect(allowances).toEqual([one * 2 + one / 2, one + one / 2, one / 2]);
@@ -1947,5 +1969,6 @@ describe("weighed packages and label sheets", () => {
     expect((await post("/labels", { attempt: preview.attempt, size: "8x11", mode: "test" })).status).toBe(400);
     expect((await post("/labels", { attempt: randomUUID(), size: "4x6", mode: "test" })).status).toBe(404);
     expect((await post("/labels", { attempt: preview.attempt, size: "4x6", mode: "sandbox" })).status).toBe(400);
+    expect((await post("/labels", { attempt: preview.attempt, size: "4x6" })).status).toBe(400);
   });
 });

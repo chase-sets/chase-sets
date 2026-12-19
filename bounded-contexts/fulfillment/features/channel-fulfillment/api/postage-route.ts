@@ -245,7 +245,7 @@ export function createChannelPostageRoutes(postage: Postage | undefined) {
     )
       return c.json({ error: { code: "validation_failed" } }, 400);
     const size = input.size as LabelSheetSize;
-    const mode = input.mode as PostageProviderMode | undefined;
+    const mode = input.mode as PostageProviderMode;
     const result = await postage!.labels(scope.actor, scope.context, input.attempt, size, mode);
     if (!result) return c.json({ error: { code: "not_found" } }, 404);
     if ("error" in result) return failure(c, result.error);
