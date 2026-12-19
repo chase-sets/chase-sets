@@ -49,7 +49,7 @@ type Ports = {
   indexedDB: IDBFactory;
   now(): number;
   serverNow?(): number;
-  wait(ms: number, signal: AbortSignal): Promise<void>;
+  wait?(ms: number, signal: AbortSignal): Promise<void>;
   request?: TcgplayerSchedulerRequest;
   storeStandIn?: string;
   scopeId?: string;
@@ -318,14 +318,37 @@ function endpointFailure(
       : now + Math.max(minimumRetryMs, Math.min(maxCooldown, retryAfter * 1000));
   if (!previous || previous.due < due) lane.retry[endpoint] = { due, setAt: now, failures };
 }
+function defaultWait(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) return reject(signal.reason);
+    const timer = setTimeout(resolve, ms);
+    signal.addEventListener(
+      "abort",
+      () => {
+        clearTimeout(timer);
+        reject(signal.reason);
+      },
+      { once: true },
+    );
+  });
+}
 
 export function createTcgplayerScheduler(ports: Ports) {
   const queues = new Map<TcgplayerHost, Job[]>();
   const recovering = new Set<TcgplayerHost>();
   let pumping = false;
-  let requestPort = ports.request;
-  let waitPort = ports.wait;
-  let serverNow = ports.serverNow ?? ports.now;
+  let rawRequest = ports.request;
+  let serverTime = ports.serverNow?.() ?? ports.now();
+  const stampedRequest: TcgplayerSchedulerRequest = async (request, options) => {
+    if (!rawRequest) throw new Error("tcgplayer-scheduler-unavailable");
+    const response = await rawRequest(request, options);
+    const stamp = response.headers.get("X-Channel-Server-Time");
+    if (stamp && Number.isFinite(Date.parse(stamp))) serverTime = Date.parse(stamp);
+    return response;
+  };
+  let requestPort: TcgplayerSchedulerRequest | undefined = rawRequest ? stampedRequest : undefined;
+  let waitPort = ports.wait ?? ((ms: number, signal: AbortSignal) => defaultWait(ms, signal));
+  let serverNow = ports.serverNow ?? (() => serverTime);
   const configuredDefaults = (host: TcgplayerHost) => ({
     ...tcgplayerLaneDefaults[host],
     ...(ports.laneDefaults?.[host] ?? {}),
@@ -586,7 +609,8 @@ export function createTcgplayerScheduler(ports: Ports) {
       return Promise.resolve();
     },
     setRequest(request: TcgplayerSchedulerRequest): void {
-      requestPort = request;
+      rawRequest = request;
+      requestPort = stampedRequest;
     },
     setWait(wait: (ms: number, signal: AbortSignal) => Promise<void>): void {
       waitPort = wait;
