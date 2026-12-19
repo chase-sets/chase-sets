@@ -9,6 +9,7 @@ import {
   initialCatalogItemState,
   type CatalogItemCommand,
   type CatalogItemEvent,
+  type CatalogItemState,
 } from "../../../catalog-items/domain/domain";
 import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { AppendToStreamInput, EventStoreContext, StoredEvent } from "@chase-sets/event-core/storage";
@@ -22,10 +23,13 @@ import {
   discoverPromotionTargets,
   locatedPromotionSourceTargets,
   type PromotionTargetDiscovery,
+  type PromotionTargetBinding,
 } from "./promotion-target-discovery";
 import {
   promotionTargetBindingStream,
   promotionTargetKeyIdentity,
+  canonicalPromotionTargetKey,
+  promotionTargetKeySchema,
   type PromotionTargetKey,
 } from "./promotion-target-identity";
 import { locatePromotionReferenceStreams, requirePromotionTargetIndexes } from "./promotion-reference-locator";
@@ -37,6 +41,61 @@ import {
 import { promotionTargetBindingSchema } from "./promotion-target-discovery";
 
 export type PromotionTargetAuthority = (client: PgQueryable) => Promise<void>;
+export type DetachPromotionTargetReference = Readonly<{
+  level: "item" | "product";
+  providerKey: string;
+  externalKey: string;
+}>;
+export type DetachPromotionTargetReferencesInput = Readonly<{
+  itemId: string;
+  references: readonly DetachPromotionTargetReference[];
+  context: EventStoreContext;
+  validateAuthority?: PromotionTargetAuthority;
+}>;
+export type DetachPromotionTargetReferencesResult = Readonly<{
+  itemId: string;
+  detached: readonly DetachPromotionTargetReference[];
+  unlinked: readonly DetachPromotionTargetReference[];
+}>;
+export type DetachPromotionTargetReferencesCommand = Readonly<{
+  type: "DetachPromotionTargetReferences";
+  itemId: string;
+  references: readonly DetachPromotionTargetReference[];
+}>;
+
+/** Pure Catalog decision for the Item side of a promotion-target detach. */
+export function decidePromotionTargetReferenceDetachment(
+  state: CatalogItemState,
+  command: DetachPromotionTargetReferencesCommand,
+): readonly CatalogItemCommand[] {
+  if (state.id !== command.itemId) throw new Error("promotion-target-detach-item-not-found");
+  return command.references.flatMap((reference) => {
+    const holds =
+      reference.level === "item"
+        ? state.externalCatalogItemReferences.some(
+            (existing) =>
+              existing.providerKey === reference.providerKey && existing.externalKey === reference.externalKey,
+          )
+        : state.externalProductReferences.some(
+            (existing) =>
+              existing.providerKey === reference.providerKey && existing.externalKey === reference.externalKey,
+          );
+    if (!holds) return [];
+    return [
+      reference.level === "item"
+        ? {
+            type: "UnlinkExternalCatalogItemReference" as const,
+            providerKey: reference.providerKey,
+            externalKey: reference.externalKey,
+          }
+        : {
+            type: "UnlinkExternalProductReference" as const,
+            providerKey: reference.providerKey,
+            externalKey: reference.externalKey,
+          },
+    ];
+  });
+}
 /** The executable part of a promotion plan; Source Observation and candidate plans both bind through it. */
 export type PromotionTargetPlan = Readonly<{
   catalogItemId: string;
@@ -62,6 +121,7 @@ export type PromotionTargetExclusion = Readonly<{
       selectTarget: (evidence: PromotionTargetDiscovery, guard: PromotionTargetSession["guard"]) => Promise<string>;
     }>,
   ): Promise<PromotionTargetSession>;
+  detach(input: DetachPromotionTargetReferencesInput): Promise<DetachPromotionTargetReferencesResult>;
 }>;
 
 export function createPostgresPromotionTargetExclusion(input: {
@@ -103,7 +163,107 @@ export function createPromotionTargetExclusion(ports: {
     validateAuthority: PromotionTargetAuthority,
   ) => ReturnType<PostgresEventStore["appendToStreamsInTransaction"]>;
 }): PromotionTargetExclusion {
+  const detach = async (
+    input: DetachPromotionTargetReferencesInput,
+  ): Promise<DetachPromotionTargetReferencesResult> => {
+    await ports.ready();
+    if (input.references.length > 50) throw new Error("promotion-target-detach-reference-limit");
+    const references = input.references.map((reference) => {
+      const key = promotionTargetKeySchema.parse(canonicalPromotionTargetKey(reference));
+      if (key.level === "member") throw new Error("promotion-target-detach-invalid-level");
+      return key;
+    });
+    const unique = [
+      ...new Map(references.map((reference) => [promotionTargetKeyIdentity(reference), reference])).values(),
+    ];
+    const evidence = await discoverPromotionTargets({
+      eventStore: ports.eventStore,
+      keys: unique,
+      additionalTargetIds: [input.itemId],
+      locate: ports.locate,
+    });
+    const itemHistory = evidence.histories.get(`catalog.item-${input.itemId}`) ?? [];
+    const item = evidence.items.get(input.itemId);
+    if (!item?.id) throw new Error("promotion-target-detach-item-not-found");
+    const versions = new Map(
+      [...evidence.histories].map(([streamId, history]) => [streamId, history.at(-1)?.streamVersion ?? 0]),
+    );
+    const itemCodec = createPassthroughDomainEventCodec<CatalogItemEvent>();
+    let itemState = itemHistory.map(itemCodec.decode).reduce(evolveCatalogItem, initialCatalogItemState);
+    const itemEvents: ReturnType<typeof itemCodec.encode>[] = [];
+    const bindingInputs: AppendToStreamInput[] = [];
+    const detached: DetachPromotionTargetReference[] = [];
+    const unlinked: DetachPromotionTargetReference[] = [];
+    const operationId = randomUUID();
+    const unlinkCommands = decidePromotionTargetReferenceDetachment(item, {
+      type: "DetachPromotionTargetReferences",
+      itemId: input.itemId,
+      references: unique,
+    });
+    for (const key of unique) {
+      const identity = promotionTargetKeyIdentity(key);
+      const binding = evidence.bindings.get(identity) ?? null;
+      if (binding && binding.targetId !== input.itemId) throw new Error("promotion-target-detach-bound-elsewhere");
+      if (binding) {
+        assertPromotionTargetExecutionComplete(binding, itemHistory);
+        const streamId = promotionTargetBindingStream(key);
+        const history = evidence.histories.get(streamId) ?? [];
+        bindingInputs.push({
+          streamId,
+          expectedVersion: versions.get(streamId) ?? 0,
+          context: input.context,
+          events: [
+            {
+              eventType: "catalog.promotion-target.released",
+              payload: {
+                version: 2,
+                key,
+                previousTargetId: input.itemId,
+                operationId,
+                generation: history.length + 1,
+                reason: "operator-detach-promotion-target-reference",
+              },
+            },
+          ],
+        });
+        detached.push(key);
+      }
+      const command = unlinkCommands.find(
+        (candidate) =>
+          ((candidate.type === "UnlinkExternalCatalogItemReference" && key.level === "item") ||
+            (candidate.type === "UnlinkExternalProductReference" && key.level === "product")) &&
+          candidate.providerKey === key.providerKey &&
+          candidate.externalKey === key.externalKey,
+      );
+      if (command) {
+        const events = decideCatalogItem(itemState, command);
+        itemEvents.push(...events.map(itemCodec.encode));
+        itemState = events.reduce(evolveCatalogItem, itemState);
+        unlinked.push(key);
+      }
+    }
+    if (itemEvents.length === 0 && bindingInputs.length === 0)
+      return { itemId: input.itemId, detached: [], unlinked: [] };
+    const inputs: AppendToStreamInput[] = [
+      ...(itemEvents.length > 0
+        ? [
+            {
+              streamId: `catalog.item-${input.itemId}`,
+              expectedVersion: itemHistory.at(-1)?.streamVersion ?? itemHistory.length,
+              context: input.context,
+              events: itemEvents,
+            },
+          ]
+        : []),
+      ...bindingInputs,
+    ];
+    const results = await ports.append(inputs, input.validateAuthority ?? (async () => undefined));
+    if (results.length !== inputs.length) throw new Error("promotion-target-detach-incomplete-append");
+    return { itemId: input.itemId, detached, unlinked };
+  };
+
   const boundary: PromotionTargetExclusion = {
+    detach,
     async acquire(input) {
       await ports.ready();
       const evidence = await discoverPromotionTargets({
@@ -323,6 +483,7 @@ export function createPromotionTargetExclusion(ports: {
     },
   };
   return {
+    detach,
     async acquire(input) {
       for (let attempt = 0; ; attempt++) {
         try {
@@ -334,4 +495,14 @@ export function createPromotionTargetExclusion(ports: {
       }
     },
   };
+}
+
+function assertPromotionTargetExecutionComplete(binding: PromotionTargetBinding, itemHistory: readonly StoredEvent[]) {
+  if (!binding.execution) return;
+  const expected = binding.execution.batches.flat();
+  const actual = itemHistory
+    .slice(binding.execution.baselineVersion, binding.execution.baselineVersion + expected.length)
+    .map(({ eventType, payload }) => ({ eventType, payload }));
+  if (actual.length < expected.length || !isDeepStrictEqual(actual, expected))
+    throw new Error("promotion-target-detach-execution-incomplete");
 }

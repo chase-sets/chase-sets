@@ -4,6 +4,10 @@ This runbook covers staging and production runtime posture for Catalog provider 
 
 ## Shared operating posture
 
+### Detach a wrongly claimed promotion reference
+
+When a Catalog Item is permanently bound to a marketplace reference that belongs to another language or print, an operator with `catalog.manage` may call the Catalog MCP tool `catalog.detach-promotion-target-reference` (or `POST /api/catalog/items/:id/detach-promotion-target-references`) with the Item id and up to 50 `{ level, providerKey, externalKey }` references. The command atomically unlinks references held by the Item and appends `catalog.promotion-target.released` to matching bindings. It refuses without writing when the binding belongs to another Item or an execution fence is incomplete. Repeating the same request is a no-op. Verify the release event and then rerun the bounded promotion observation; never replay a spent import batch or contact TCGplayer.
+
 Do not paste provider API keys, team identifiers, cookies, request headers, account screenshots, raw provider payloads, full provider URLs, retained provider samples, usage account details, or unredacted provider errors into runbook files, issue comments, logs, fixtures, or PR bodies.
 
 ### Runtime defaults and activation gates
