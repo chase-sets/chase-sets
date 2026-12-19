@@ -70,14 +70,6 @@ pub fn socket_variable(name: &str) -> String {
     )
 }
 
-/// The environment prefix of a context's binding: `DISCOVERY_CATEGORY_<CONTEXT>_`.
-pub fn binding_prefix(context: &str) -> String {
-    format!(
-        "DISCOVERY_CATEGORY_{}_",
-        context.to_ascii_uppercase().replace('-', "_")
-    )
-}
-
 /// A registered name: lowercase ASCII letters and digits in hyphen-separated
 /// words, so it is one fingerprint and owner token.
 pub fn valid_name(name: &str) -> bool {

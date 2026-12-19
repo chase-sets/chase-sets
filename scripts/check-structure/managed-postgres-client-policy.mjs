@@ -306,7 +306,7 @@ const categoryHost = {
     "src/bin/discovery-projections.rs": "b91a8db940ea06dfba0731e04662778077663c23a080b9d7863d420392c0be71",
     "src/projections/config.rs": "d3c8dcbceba2adc119944162999c914dba15000788d7278e8fe74dcdc6f15cf3",
     // The registry of groups served through the shared runner's endpoints.
-    "src/projections/shared.rs": "bb6d6585aef9c49defec3d77e7b56083cb7bbe888af3df390ccc1d1fe82e68fd",
+    "src/projections/shared.rs": "55c60df8a2eb45f98179dc877fdc50645c91a92e5aa51df315b49037043fc708",
     "src/projections/tests.rs": "bb045dc67b4062667fda01a03dfd2d6860d1ede8b683d9756efbaefedee2fe0c",
   },
 };
