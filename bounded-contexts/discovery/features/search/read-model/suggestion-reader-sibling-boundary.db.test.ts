@@ -74,7 +74,8 @@ describeDb("Discovery suggestion reader sibling boundary on PostgreSQL 18", () =
     // The superuser session that creates the role and siblings runs in this test's own context database.
     const urls = createMultiContextTestDatabaseUrls(adminUrl!, ["discovery"], "discovery_reader_sibling");
     await ensureMultiContextTestDatabases(adminUrl!, urls);
-    admin = await open(urls.discovery);
+    // Superuser credentials in the context database, as the helper does for extensions.
+    admin = await connect(new URL(urls.discovery).pathname.slice(1));
     expect(Number((await admin.query("SHOW server_version_num")).rows[0].server_version_num)).toBeGreaterThanOrEqual(
       180000,
     );
