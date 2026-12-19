@@ -32,6 +32,14 @@ if (JSON.stringify(contract.motion) !== JSON.stringify(["normal", "reduced"]))
   fail("motion must cover normal and reduced");
 if (JSON.stringify(contract.forcedColors) !== JSON.stringify(["none", "active"]))
   fail("forced colors must cover none and active");
+if (JSON.stringify(contract.states) !== JSON.stringify(["loading", "ready", "empty", "error"]))
+  fail("states must cover loading, ready, empty and error");
+if (contract.evidence?.captureScript !== "deployables/corten-pilot/scripts/smoke-mobile-buyer.mjs")
+  fail("evidence must name the maintained marketplace capture script");
+if (contract.evidence?.referenceDirectory !== "artifacts/corten-pilot")
+  fail("evidence must name the maintained reference directory");
+if (JSON.stringify(contract.evidence?.requiredDimensions) !== JSON.stringify(["viewport", "theme", "motion", "forcedColors", "state"]))
+  fail("evidence must require every visual dimension");
 if (
   JSON.stringify(contract.viewports.map(({ name, width, height }) => [name, width, height])) !==
   JSON.stringify(expectedViewports)
@@ -44,5 +52,5 @@ for (const route of contract.routes) {
   if (!/^[a-z0-9-]+$/.test(route.surfaceRole)) fail(`route ${route.name} needs a semantic surface role`);
 }
 console.log(
-  `Route visual contract passed: ${contract.routes.length} routes, ${contract.viewports.length} viewports, ${contract.themes.length} themes, ${contract.motion.length} motion modes, ${contract.forcedColors.length} forced-color modes.`,
+  `Route visual contract passed: ${contract.routes.length} routes, ${contract.viewports.length} viewports, ${contract.themes.length} themes, ${contract.motion.length} motion modes, ${contract.forcedColors.length} forced-color modes, ${contract.states.length} states.`,
 );

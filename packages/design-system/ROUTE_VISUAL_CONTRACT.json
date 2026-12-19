@@ -10,6 +10,12 @@
   "themes": ["light", "dark"],
   "motion": ["normal", "reduced"],
   "forcedColors": ["none", "active"],
+  "states": ["loading", "ready", "empty", "error"],
+  "evidence": {
+    "captureScript": "deployables/corten-pilot/scripts/smoke-mobile-buyer.mjs",
+    "referenceDirectory": "artifacts/corten-pilot",
+    "requiredDimensions": ["viewport", "theme", "motion", "forcedColors", "state"]
+  },
   "routes": [
     { "name": "landing", "path": "/", "surfaceRole": "editorial" },
     { "name": "browse", "path": "/search", "surfaceRole": "spotlight" },
