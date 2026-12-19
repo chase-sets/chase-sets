@@ -63,6 +63,19 @@ describe("release-lag/v1", () => {
     });
   });
 
+  it("allows delivery age exactly at the 30-minute boundary", () => {
+    const record = buildReleaseLag({
+      checkedAt: "1970-01-01T00:31:40Z",
+      mainSha: sha("b"),
+      productionSha: sha("a"),
+      mainEpoch: 100,
+      productionEpoch: 100,
+      driftCommits: 1,
+      isAncestor: true,
+    });
+    expect(record).toMatchObject({ deliveryAgeSeconds: RELEASE_LAG_SLO_SECONDS, breach: false });
+  });
+
   it("fails closed on a divergent marker", () => {
     const record = buildReleaseLag({
       checkedAt: "1970-01-01T00:01:40Z",
@@ -113,6 +126,17 @@ describe("release-lag/v1", () => {
         isAncestor: null,
       }),
     ).toThrow("release-lag-ancestry-invalid");
+    expect(() =>
+      buildReleaseLag({
+        checkedAt: "not-a-time",
+        mainSha: sha("a"),
+        productionSha: sha("a"),
+        mainEpoch: 1,
+        productionEpoch: 1,
+        driftCommits: 0,
+        isAncestor: true,
+      }),
+    ).toThrow("release-lag-check-time-invalid");
   });
 
   it("is wired into the canonical delivery-health artifact", async () => {
