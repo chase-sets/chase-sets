@@ -8,6 +8,7 @@ import {
   ensureMultiContextTestDatabases,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import type { CatalogServices } from "../../../support/authoring-support/services";
+import type { CatalogItemId } from "../../../ids";
 import { seedContext as context } from "../../../support/seed-support/context";
 import { promotionTargetBindingStream } from "../api/promotion/promotion-target-identity";
 import { sourceObservationLinkExternalKey } from "../domain/domain";
@@ -38,7 +39,7 @@ describeDb("promotion target detachment", () => {
       streamId: `catalog.item-${itemId}`,
       command: {
         type: "CreateCatalogItem",
-        itemId,
+        itemId: itemId as CatalogItemId,
         languageCode: "en",
         title: { defaultLocale: "en", values: { en: title } },
       },
@@ -152,6 +153,7 @@ describeDb("promotion target detachment", () => {
       }),
     ).rejects.toThrow("promotion-target-bound-elsewhere");
 
+    if (!promoted.catalogItemId) throw new Error("Promotion did not create a Catalog Item");
     await boundary().detach({ itemId: promoted.catalogItemId, references: [key], context });
     await expect(
       boundary().acquire({
@@ -178,6 +180,7 @@ describeDb("promotion target detachment", () => {
       observationId: "detach-partial",
       context,
     });
+    if (!partial.catalogItemId) throw new Error("Partial promotion did not create a Catalog Item");
     await boundary().detach({ itemId: partial.catalogItemId, references: [partialKey], context });
     await record("detach-partial-candidate", "product:detach-partial-candidate", { languageCode: "en" });
 

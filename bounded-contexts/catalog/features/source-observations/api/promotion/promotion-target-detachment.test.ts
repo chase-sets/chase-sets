@@ -28,12 +28,16 @@ import { sourceObservationTargetId } from "./promotion-target-identity";
 
 const context = {
   tenantId: "tnt_catalog_test",
-  audit: { forAccountId: "acct_catalog_test", performedByUserId: "usr_catalog_test" },
+  audit: { forAccountId: "acc_catalog_test", performedByUserId: "usr_catalog_test" },
 } as EventStoreContext;
 
 const key: PromotionReferenceKey = { level: "item", providerKey: "synthetic", externalKey: "product:sv8-001" };
 
-async function appendItem(eventStore: ReturnType<typeof createInMemoryEventStore>["eventStore"], id: string) {
+async function appendItem(
+  eventStore: ReturnType<typeof createInMemoryEventStore>["eventStore"],
+  id: string,
+  references: readonly PromotionReferenceKey[] = [key],
+) {
   const codec = createPassthroughDomainEventCodec<CatalogItemEvent>();
   let state = initialCatalogItemState;
   const events = [
@@ -45,11 +49,13 @@ async function appendItem(eventStore: ReturnType<typeof createInMemoryEventStore
     }),
   ];
   state = events.reduce(evolveCatalogItem, state);
-  const linked = decideCatalogItem(state, {
-    type: "LinkExternalCatalogItemReference",
-    providerKey: key.providerKey,
-    externalKey: key.externalKey,
-  });
+  const linked = references.flatMap((reference) =>
+    decideCatalogItem(state, {
+      type: "LinkExternalCatalogItemReference",
+      providerKey: reference.providerKey,
+      externalKey: reference.externalKey,
+    }),
+  );
   await eventStore.appendToStream({
     streamId: `catalog.item-${id}`,
     expectedVersion: 0,
@@ -247,10 +253,7 @@ describe("promotion target detachment", () => {
     const sourceId = "source-reopened-by-closure";
     await appendSource(eventStore, sourceId, firstKey.externalKey, [secondKey.externalKey]);
     const sourceTarget = sourceObservationTargetId(sourceId);
-    await appendItem(eventStore, sourceTarget, [
-      { type: "LinkExternalCatalogItemReference", ...firstKey },
-      { type: "LinkExternalCatalogItemReference", ...secondKey },
-    ]);
+    await appendItem(eventStore, sourceTarget, [firstKey, secondKey]);
     await eventStore.appendToStream({
       streamId: promotionTargetBindingStream(firstKey),
       expectedVersion: 0,
