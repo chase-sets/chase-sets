@@ -284,7 +284,11 @@ fn a_non_object_payload_stalls() {
 fn an_array_or_object_bind_stalls() {
     let cases = [
         (CREATED, json!({ "accountId": ["a"] }), "accountId"),
-        (CREATED, json!({ "accountType": { "b": 1, "a": 2 } }), "accountType"),
+        (
+            CREATED,
+            json!({ "accountType": { "b": 1, "a": 2 } }),
+            "accountType",
+        ),
         (PROFILE_UPDATED, json!({ "displayName": [] }), "displayName"),
         (
             FOUNDERS_WINDOW_OPENED,
