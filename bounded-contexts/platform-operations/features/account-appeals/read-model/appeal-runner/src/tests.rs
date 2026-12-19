@@ -180,7 +180,8 @@ fn the_handlers_are_the_incumbent_text() {
         .unwrap();
     assert_eq!(
         &file[start..end],
-        format!(r##"export const ACCOUNT_APPEAL_PROJECTION_NAME = "account-appeal-projection";
+        format!(
+            r##"export const ACCOUNT_APPEAL_PROJECTION_NAME = "account-appeal-projection";
 export const ACCOUNT_APPEAL_PROJECTION_EVENT_TYPES = [
   "platform-operations.account-appeal.filed",
   "platform-operations.account-appeal.review-started",
@@ -376,7 +377,8 @@ export function buildAccountAppealProjectionHandlers(db: PgQueryable): Projector
   return Object.fromEntries(ACCOUNT_APPEAL_PROJECTION_EVENT_TYPES.map((eventType) => [eventType, project]));
 }}
 
-"##)
+"##
+        )
     );
     // The interpolated version read, for each table.
     for (sql, table) in [
@@ -447,7 +449,9 @@ fn a_filing_binds_members_as_node_postgres_would() {
     );
     // A non-object action has none of the members: each binds NULL.
     for action in [json!("enf_1"), json!(7), json!(false), json!(["enf_1"])] {
-        let bound = values(json!({ "action": action.clone() })).unwrap().unwrap();
+        let bound = values(json!({ "action": action.clone() }))
+            .unwrap()
+            .unwrap();
         assert_eq!(bound[3..7], [None, None, None, None], "{action}");
     }
     // A null or missing action throws reading its id, before any bind.
@@ -472,7 +476,13 @@ fn a_filing_binds_members_as_node_postgres_would() {
 
 #[test]
 fn a_filing_throws_without_a_text_id_or_off_version_one() {
-    for id in [json!(null), json!(""), json!(7), json!(["apl_1"]), json!({})] {
+    for id in [
+        json!(null),
+        json!(""),
+        json!(7),
+        json!(["apl_1"]),
+        json!({}),
+    ] {
         assert_eq!(
             planned(FILED, STREAM, 1, filing(json!({ "appealId": id.clone() }))),
             Plan::Throw,

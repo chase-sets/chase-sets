@@ -110,10 +110,17 @@ pub enum Plan {
     Throw,
     /// A filing: read the seller version of `appeal`, then insert both rows
     /// when there is none (see `filed` and `inserts`).
-    File { appeal: String, data: Map<String, Value> },
+    File {
+        appeal: String,
+        data: Map<String, Value>,
+    },
     /// A transition: resolve the appeal `key` names, read both versions,
     /// then update both rows (see `decide` and `Change::updates`).
-    Transition { key: String, version: i64, change: Change },
+    Transition {
+        key: String,
+        version: i64,
+        change: Change,
+    },
 }
 
 /// A transition's new status and the operator's fields.
@@ -183,9 +190,7 @@ pub enum Decision {
 /// `assertProjectionVersion` over the stored seller and operator versions.
 pub fn decide(seller: Option<i32>, operator: Option<i32>, version: i64) -> Decision {
     match (seller, operator) {
-        (Some(s), Some(o)) if i64::from(s) >= version && i64::from(o) >= version => {
-            Decision::Noop
-        }
+        (Some(s), Some(o)) if i64::from(s) >= version && i64::from(o) >= version => Decision::Noop,
         (Some(s), Some(o)) if s == o && i64::from(s) == version - 1 => Decision::Apply,
         _ => Decision::Throw,
     }

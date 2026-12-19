@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/platform-operations/features/account-appeals/read-model/appeal-runner",
+  "holds": "The account appeal runner holds Platform Operations' seller and operator account appeal history projection writes and reads the shared Fact.",
+  "manifest": "8bf76d561272fb52de4ec227da2be2dd0cd3fd43391d686266fe82a7690543e2",
+  "consumers": {
+    "examples/account_appeal_runner_parity.rs": "f786319658ba290d5f480751cbb950dc1e2b1754aaba309517722c9c07646fee",
+    "src/lib.rs": "ffddae0dd64cd7669d8f78bf95c693e23d3a6771292bbfc8331abe043e872318",
+    "src/postgres.rs": "0f17cbf45e04dca91777f87e67847ff7da9d7c372d38f26228df8ec1268dce1f",
+    "src/tests.rs": "d597d6c8cdbf9b27da2352c4e680fcf5f73dffc06c8151a2639bad2b0a9b67dd"
+  }
+}

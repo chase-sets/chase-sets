@@ -42,11 +42,7 @@ const eventTypes = [
   "platform-operations.account-appeal.outcome-recorded",
   "platform-operations.account-appeal.withdrawn",
 ];
-const roles = [
-  "account_appeal_source_reader",
-  "account_appeal_target_writer",
-  "account_appeal_lease_writer",
-] as const;
+const roles = ["account_appeal_source_reader", "account_appeal_target_writer", "account_appeal_lease_writer"] as const;
 const schemas = [
   "account_appeal_events",
   "account_appeal_native",
@@ -228,7 +224,9 @@ const sellerColumns = `appeal_id,tenant_id,account_id,appealable_action_id,appea
 async function rows(db: PgQueryable) {
   return {
     seller: (
-      await db.query(`SELECT ${sellerColumns} FROM platform_operations_account_appeal_seller_history ORDER BY appeal_id`)
+      await db.query(
+        `SELECT ${sellerColumns} FROM platform_operations_account_appeal_seller_history ORDER BY appeal_id`,
+      )
     ).rows,
     operator: (
       await db.query(
@@ -394,9 +392,7 @@ it.skipIf(!config)(
         [inc, otherControl],
         [native, control],
       ] as const)
-        await leased(c, "account-appeal-setup", (ctx) =>
-          rebuildProjectionGroup(incumbent(db, source).group, ctx),
-        );
+        await leased(c, "account-appeal-setup", (ctx) => rebuildProjectionGroup(incumbent(db, source).group, ctx));
       async function parity() {
         expect(await rows(native)).toEqual(await rows(inc));
         expect(await ledger(native)).toEqual(await ledger(inc));
@@ -425,7 +421,15 @@ it.skipIf(!config)(
         // naming apl_a is a no-op. Another type passes by on its own stream.
         await file("apl_a");
         await file("apl_b");
-        await file("apl_c", { statement: 5, action: { appealableActionId: "lea_c", source: "marketplace.listing.auto-unlisted", sourceStreamId: "marketplace.listing-l_c", sourceStreamVersion: "4" } });
+        await file("apl_c", {
+          statement: 5,
+          action: {
+            appealableActionId: "lea_c",
+            source: "marketplace.listing.auto-unlisted",
+            sourceStreamId: "marketplace.listing-l_c",
+            sourceStreamVersion: "4",
+          },
+        });
         await review(stream("apl_a"));
         await outcome(stream("apl_a"));
         await review(stream("enf_apl_b"));
@@ -438,7 +442,14 @@ it.skipIf(!config)(
         await ts();
         await parity();
         expect(
-          (await rows(native)).operator.map((r) => [r.appeal_id, r.status, r.outcome, r.note, r.operator_user_id, r.stream_version]),
+          (await rows(native)).operator.map((r) => [
+            r.appeal_id,
+            r.status,
+            r.outcome,
+            r.note,
+            r.operator_user_id,
+            r.stream_version,
+          ]),
         ).toEqual([
           ["apl_a", "upheld", "upheld", "internal", "usr_op", 3],
           ["apl_b", "withdrawn", null, null, null, 2],
@@ -504,7 +515,9 @@ it.skipIf(!config)(
         await file("q5");
         await outcome(stream("q5"), { outcome: "maybe" });
         await file("q6", { tenantId: null });
-        await file("q7", { action: { appealableActionId: "enf_q7", source: "s", sourceStreamId: "x", sourceStreamVersion: "soon" } });
+        await file("q7", {
+          action: { appealableActionId: "enf_q7", source: "s", sourceStreamId: "x", sourceStreamVersion: "soon" },
+        });
         await file("q8", {}, "other.account-appeal-q8");
         await review(stream("apl_e"));
         note("d", await probe());
@@ -545,7 +558,31 @@ it.skipIf(!config)(
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each receipt is checkpoint and processed count.
-expect(receipts).toEqual([]);
+      expect(receipts).toEqual([
+        "empty=applied 0 0",
+        // The type filter passes over one fact.
+        "a=applied 11 10",
+        "b-incumbent=1",
+        "b-native=applied 13 1",
+        "f-steps=reset,completed",
+        "f-incumbent=completed",
+        'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+        "f-current=current",
+        "f-after=applied 13 0",
+        "g-steps=reset,completed",
+        "g-after=applied 13 0",
+        // Three rejections, five throws (q3's second filing among them), the
+        // filings of q3 and q5, the review q1 defers and apl_e's review.
+        "d=applied 25 12",
+        'd-blocked=[["other.account-appeal-q8",0],["platform-operations.account-appeal-q1",1],["platform-operations.account-appeal-q2",0],["platform-operations.account-appeal-q3",0],["platform-operations.account-appeal-q4",0],["platform-operations.account-appeal-q5",0],["platform-operations.account-appeal-q6",0],["platform-operations.account-appeal-q7",0]]',
+        "d-retry=still blocked",
+        "d-retry-none=already resolved",
+        "d-retry-incumbent=still-blocked",
+        // Replay stops at the first blocked stream on each side.
+        "e-steps=reset,recovery stalled",
+        "e-incumbent=Projection group 'platform-operations.account-appeal-projection' cannot complete rebuild with blocked streams.",
+        'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',
+      ]);
     } finally {
       await closeMultiContextTestPools(pools);
     }
