@@ -1543,6 +1543,9 @@ export function createChangedObservationRefreshHarness(
     db: displayIdentityDb,
     // Orchestration double only; the real boundary is covered by the DB suite.
     promotionTargetExclusion: {
+      detach: async () => {
+        throw new Error("Synthetic orchestration port only accepts commands");
+      },
       acquire: async (request) => {
         const targetId = request.additionalTargetIds.at(-1)!;
         const current =
