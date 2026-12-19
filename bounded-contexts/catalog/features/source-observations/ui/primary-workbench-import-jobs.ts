@@ -22,9 +22,11 @@ import {
 import {
   comparableImportScopeKey,
   importScopeMatchesProviderScope,
+  integrationUnitProductDomain,
   profilePointerForProfile,
   providerTransportBlockerFor,
   providerTransportFor,
+  scopeRecordProductDomain,
   sum,
 } from "./primary-workbench-read-model-support";
 
@@ -99,6 +101,7 @@ export function importJobsFor(
   limit = MAX_PRIMARY_WORKBENCH_IMPORT_JOB_ROWS,
 ): CatalogPrimaryWorkbenchReadModel["importJobs"]["jobs"] {
   const providerTransport = providerTransportFor(overview, routeContext.providerKey);
+  const scopeProductDomain = scopeRecordProductDomain(routeContext);
   const seenJobIds = new Set<string>();
   const hasActiveSnapshot = Boolean(overview?.activeJobs);
   const rows = [
@@ -117,6 +120,13 @@ export function importJobsFor(
         return false;
       }
       if (routeContext.providerKey && job.providerKey !== routeContext.providerKey) {
+        return false;
+      }
+      // A Scope Record's page acts on its own game only: another game's job,
+      // even from a provider that serves both, neither lists nor counts there.
+      // A job whose unit names no game is kept.
+      const jobProductDomain = scopeProductDomain ? integrationUnitProductDomain(job.unitKey ?? unitKey) : null;
+      if (jobProductDomain && jobProductDomain !== scopeProductDomain) {
         return false;
       }
 

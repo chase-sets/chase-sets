@@ -23,6 +23,78 @@ import {
 import { parseCatalogPrimaryWorkbenchRouteContext } from "./primary-workbench-route-context";
 
 describe("Catalog primary workbench read model - import jobs", () => {
+  it("lists, counts and selects only the Scope Record's own game while another game imports", () => {
+    const baseOverview = controlPlaneOverview();
+    const magicJob = integrationJobSummary({
+      jobId: "job_magic",
+      unitKey: "mtgjson:mtg:single-card:reference-data",
+      providerKey: "mtgjson",
+      importScope: "en:TSP",
+    });
+    const pokemonJob = integrationJobSummary({ jobId: "job_pokemon", importScope: "ja:3:sv:sv8" });
+    const readModelFor = (requestUrl: string) =>
+      buildCatalogPrimaryWorkbenchReadModel({
+        requestUrl,
+        // The scope rows are every game's, newest first: the Magic import leads.
+        scopes: {
+          items: [
+            sourceObservationScope({
+              provider_key: "mtgjson",
+              language_code: "en",
+              product_line_id: "magic",
+              product_line_name: "Magic",
+              series_id: "tsp",
+              series_name: "Time Spiral",
+              expansion_id: "TSP",
+              expansion_name: "Time Spiral",
+              latest_observed_at: "2026-12-19T13:30:00.000Z",
+            }),
+            sourceObservationScope({ language_code: "ja", series_id: "sv", expansion_id: "sv8" }),
+          ],
+          total: 2,
+          count: 2,
+        },
+        profileReviews: {
+          items: [
+            profileReview({
+              providerKey: "mtgjson",
+              profileKey: "mtgjson-magic-card",
+              ingestionUnitKey: "mtgjson:mtg:single-card:reference-data",
+              supportedScopes: ["mtg/single-card"],
+              active: true,
+              lifecycle: "active",
+            }),
+            profileReview({ active: true, lifecycle: "active" }),
+          ],
+          total: 2,
+          count: 2,
+        },
+        controlPlaneOverview: controlPlaneOverview({
+          unitActivity: {
+            ...baseOverview.unitActivity,
+            units: [
+              { unitKey: "mtgjson:mtg:single-card:reference-data", recentJobs: [magicJob] },
+              { unitKey: "tcgdex:pokemon:card:import", recentJobs: [pokemonJob] },
+            ],
+          },
+        }),
+        canManageCatalog: true,
+      });
+
+    // The daily location Scope Detail composes for the Japanese SV8 record.
+    const scopePage = readModelFor(
+      "https://admin.example/catalog/scopes/ref_sv8?languageCode=ja&productLineName=pokemon&productLineId=ref_pokemon&seriesId=ref_sv&expansionId=ref_sv8&expansionName=Surging%20Sparks&scopeRecordId=ref_sv8",
+    );
+    expect(scopePage.routeContext.providerKey).toBe("tcgdex");
+    expect(scopePage.importJobs.jobs.map((job) => job.jobId)).toEqual(["job_pokemon"]);
+    expect(scopePage.importJobs.activeJobCount).toBe(1);
+
+    // The unbound daily workbench still leads with the newest import's provider.
+    const daily = readModelFor("https://admin.example/catalog/integrations");
+    expect(daily.routeContext.providerKey).toBe("mtgjson");
+    expect(daily.importJobs.jobs.map((job) => job.jobId)).toEqual(["job_magic"]);
+  });
+
   it("summarizes scoped durable import operations and blocks duplicate starts while active", () => {
     const readModel = buildCatalogPrimaryWorkbenchReadModel({
       requestUrl:
