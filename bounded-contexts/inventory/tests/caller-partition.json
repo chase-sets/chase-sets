@@ -1,12 +1,4 @@
 {
-  "bounded-contexts/auth/features/agent-grants/ui/agent-grant-detail-page.tsx": {
-    "families": ["item-read"],
-    "authority": "not Inventory: browser storage",
-    "attempt": "not applicable",
-    "read": "browser storage.getItem",
-    "consumer": "not Inventory",
-    "status": "unrelated"
-  },
   "bounded-contexts/catalog/features/source-observations/ui/primary-workbench-selection-store.ts": {
     "families": ["item-read"],
     "authority": "not Inventory: browser storage",
@@ -36,30 +28,6 @@
     "authority": "not Inventory: privacy invitation hold",
     "attempt": "not applicable",
     "read": "Customer Feedback invitation",
-    "consumer": "not Inventory",
-    "status": "unrelated"
-  },
-  "bounded-contexts/discovery/features/search/ui/header-search.tsx": {
-    "families": ["item-read"],
-    "authority": "not Inventory: browser storage",
-    "attempt": "not applicable",
-    "read": "browser storage.getItem",
-    "consumer": "not Inventory",
-    "status": "unrelated"
-  },
-  "bounded-contexts/discovery/features/search/ui/search-loader-cache.ts": {
-    "families": ["item-read"],
-    "authority": "not Inventory: browser storage",
-    "attempt": "not applicable",
-    "read": "browser storage.getItem",
-    "consumer": "not Inventory",
-    "status": "unrelated"
-  },
-  "bounded-contexts/discovery/features/search/ui/search-scroll-restoration.ts": {
-    "families": ["item-read"],
-    "authority": "not Inventory: browser storage",
-    "attempt": "not applicable",
-    "read": "browser storage.getItem",
     "consumer": "not Inventory",
     "status": "unrelated"
   },
@@ -397,13 +365,5 @@
     "read": "seller-scoped Inventory ship-from snapshot including archived locations",
     "consumer": "fulfillment",
     "status": "retained-reader"
-  },
-  "packages/design-system/src/theme/theme-toggle.tsx": {
-    "families": ["item-read"],
-    "authority": "not Inventory: browser storage",
-    "attempt": "not applicable",
-    "read": "browser storage.getItem",
-    "consumer": "not Inventory",
-    "status": "unrelated"
   }
 }

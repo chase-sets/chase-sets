@@ -30,6 +30,12 @@ export const skipDeployedAdminE2e =
   process.env.PLAYWRIGHT_SKIP_WEB_SERVER === "true" &&
   (configuredAdminEmail.length === 0 || configuredAdminPassword.length === 0);
 
+// A deployed target such as staging is shared, and these tests create, activate, revoke or review
+// records there with no reliable cleanup, so they run only against a local stack.
+export const skipDeployedAdminWrites = process.env.PLAYWRIGHT_SKIP_WEB_SERVER === "true";
+export const DEPLOYED_ADMIN_WRITES_SKIP_REASON =
+  "This test changes shared admin state, so it runs only against a local stack, not a deployed target.";
+
 type ProjectionPositionOptions = Readonly<{
   sourceContextName: string;
   targetContextName: string;

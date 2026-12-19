@@ -321,6 +321,85 @@ export const privacyPilotEvidencedFacts: readonly PrivacyPilotEvidencedFact[] = 
       { ref: `${pilotAdmin}/app.rs#register-pwa`, token: ".pwa(crate::site::pwa())" },
     ],
   },
+  {
+    factId: "web-storage-recent-searches",
+    reason: "The Corten marketplace's header search keeps the visitor's recent search terms in localStorage.",
+    evidence: [
+      {
+        ref: `${pilotMarketplace}/views/header_search.js#recent-key`,
+        token: 'const RECENT = "chase-sets:marketplace:recent-searches";',
+      },
+      {
+        ref: `${pilotMarketplace}/views/header_search.js#recent-write`,
+        token: "localStorage.setItem(RECENT, JSON.stringify(recent))",
+      },
+    ],
+  },
+  {
+    factId: "web-storage-shipment-recovery",
+    reason:
+      "The Corten marketplace's packing form remembers a shipment change's attempt in sessionStorage before it is sent.",
+    evidence: [
+      {
+        ref: `${pilotMarketplace}/views/packing.js#shipment-key`,
+        token: "`shipment-mutation/v1:${encodeURIComponent(account)}:${encodeURIComponent(shipment)}`",
+      },
+      { ref: `${pilotMarketplace}/views/packing.js#shipment-record`, token: "const record = {", after: 6 },
+      {
+        ref: `${pilotMarketplace}/views/packing.js#shipment-write`,
+        token: "window.sessionStorage.setItem(key(account, shipment), JSON.stringify(record))",
+      },
+    ],
+  },
+  {
+    factId: "web-storage-registration-method",
+    reason:
+      "The Corten marketplace's sign-up page keeps the sign-up method a link chose in sessionStorage until the page it opens reads it.",
+    evidence: [
+      {
+        ref: `${pilotMarketplace}/views/register_analytics.js#chosen-key`,
+        token: 'const CHOSEN = "chase-sets:registration-chosen";',
+      },
+      {
+        ref: `${pilotMarketplace}/views/register_analytics.js#chosen-write`,
+        token: "sessionStorage.setItem(CHOSEN, method)",
+      },
+      {
+        ref: `${pilotMarketplace}/views/register_analytics.js#chosen-read`,
+        token: "sessionStorage.removeItem(CHOSEN)",
+      },
+    ],
+  },
+  {
+    factId: "cookie-corten-notice",
+    reason:
+      "Corten carries a saved change's confirmation to the next page in a one-minute cookie when the app redirects with a notice.",
+    evidence: [
+      {
+        ref: "deployables/corten-pilot/platform/src/ui/appearance.rs#notice-cookie",
+        token: "one-minute __Host-corten-notice",
+        after: 2,
+      },
+    ],
+  },
+  {
+    factId: "web-storage-corten-notice",
+    reason: "When the page a notice lands on has to reload, Corten's script keeps the notice in sessionStorage.",
+    evidence: [
+      {
+        ref: "deployables/corten-pilot/platform/src/ui/appearance.rs#notice-storage",
+        token: "in sessionStorage as corten-notice",
+        after: 1,
+      },
+    ],
+  },
+  {
+    factId: "cookie-corten-zone",
+    reason: "The Corten marketplace asks Corten for the visitor's time zone, which Corten's script keeps in a cookie.",
+    evidence: [
+      { ref: `${pilotMarketplace}/app.rs#client-zone`, token: "time zone in the corten-zone cookie", after: 1 },
+    ],
+  },
 ];
 
 function pilotEvidenceRefs(factId: string): readonly string[] {
@@ -434,31 +513,27 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
     ],
     "Identity, the public site, marketplace and admin set the first-party chase_sets_color_mode cookie to remember the visitor's colour-mode preference on that host.",
   ),
+  cookieBinding(
+    "cookie-corten-notice",
+    "__Host-corten-notice",
+    pilotEvidenceRefs("cookie-corten-notice"),
+    "When a Corten app redirects after a write with a notice (redirect_with_notice), the Corten runtime sets a first-party __Host-corten-notice cookie (Max-Age 60, HttpOnly, Secure, SameSite=Lax) holding the notice text for the page it lands on, which clears it.",
+  ),
+  cookieBinding(
+    "cookie-corten-zone",
+    "corten-zone",
+    pilotEvidenceRefs("cookie-corten-zone"),
+    "The Corten marketplace opts into Corten's client zone (client_zone), so Corten's script sets a first-party corten-zone cookie holding the browser's IANA time-zone name for a year so later requests can write dates in it.",
+  ),
 
   {
     factId: "web-storage-recent-searches",
     classification: { noticeBoundary: "consumer-notice", factFamily: "web-storage" },
     inventorySubject: "chase-sets:marketplace:recent-searches",
-    evidenceRefs: [
-      "bounded-contexts/discovery/features/search/ui/header-search.tsx:173",
-      "bounded-contexts/discovery/features/search/ui/header-search.tsx:197",
-      "bounded-contexts/discovery/features/search/ui/header-search.tsx:205",
-    ],
+    evidenceRefs: pilotEvidenceRefs("web-storage-recent-searches"),
     factualSummary:
-      "The header search box reads, writes, and removes a localStorage entry named chase-sets:marketplace:recent-searches holding the visitor's recent search terms.",
+      "The Corten marketplace's header search reads, writes, and removes a localStorage entry named chase-sets:marketplace:recent-searches holding the visitor's recent search terms.",
     disclosures: [{ sectionId: cookiesSection, requiredTokens: ["chase-sets:marketplace:recent-searches"] }],
-  },
-  {
-    factId: "web-storage-theme-preference",
-    classification: { noticeBoundary: "consumer-notice", factFamily: "web-storage" },
-    inventorySubject: "chase-sets-theme",
-    evidenceRefs: [
-      "packages/design-system/src/theme/theme-toggle.tsx:54",
-      "packages/design-system/src/theme/theme-toggle.tsx:70",
-    ],
-    factualSummary:
-      "The theme toggle reads and writes a localStorage entry named chase-sets-theme holding the visitor's light/dark/system theme preference.",
-    disclosures: [{ sectionId: cookiesSection, requiredTokens: ["chase-sets-theme"] }],
   },
   {
     factId: "web-storage-review-draft",
@@ -474,18 +549,6 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
     disclosures: [{ sectionId: cookiesSection, requiredTokens: ["chase-sets:review-draft:"] }],
   },
   {
-    factId: "web-storage-agent-grant-revocation",
-    classification: { noticeBoundary: "consumer-notice", factFamily: "web-storage" },
-    inventorySubject: "agent-grant-revocation:*",
-    evidenceRefs: [
-      "bounded-contexts/auth/features/agent-grants/ui/agent-grant-detail-page.tsx:275",
-      "bounded-contexts/auth/features/agent-grants/ui/agent-grant-detail-page.tsx:279",
-    ],
-    factualSummary:
-      "The connected-agent page reads and writes an Account-and-Grant-scoped sessionStorage entry holding only a revocation attempt UUID, so a reload can retain the same attempt without storing receipts or credentials.",
-    disclosures: [{ sectionId: cookiesSection, requiredTokens: ["agent-grant-revocation:"] }],
-  },
-  {
     factId: "web-storage-inventory-recovery",
     classification: { noticeBoundary: "consumer-notice", factFamily: "web-storage" },
     inventorySubject: "inventory-mutation/v1:*",
@@ -499,34 +562,31 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
     disclosures: [{ sectionId: cookiesSection, requiredTokens: ["inventory-mutation/v1:"] }],
   },
   {
-    factId: "web-storage-search-restoration",
+    factId: "web-storage-shipment-recovery",
     classification: { noticeBoundary: "consumer-notice", factFamily: "web-storage" },
-    inventorySubject: "discovery.search.restoration.v2",
-    evidenceRefs: [
-      "bounded-contexts/discovery/features/search/ui/search-scroll-restoration.ts:109",
-      "bounded-contexts/discovery/features/search/ui/search-scroll-restoration.ts:112",
-      "bounded-contexts/discovery/features/search/ui/search-scroll-restoration.ts:156",
-      "bounded-contexts/discovery/features/search/ui/search-scroll-restoration.ts:61",
-      "bounded-contexts/discovery/features/search/ui/search-scroll-restoration.ts:68",
-    ],
+    inventorySubject: "shipment-mutation/v1:*",
+    evidenceRefs: pilotEvidenceRefs("web-storage-shipment-recovery"),
     factualSummary:
-      "Search restoration reads, writes, and removes a browser storage entry named discovery.search.restoration.v2 through an injected Pick<Storage, ...> seam. The stored value holds the result-set identity (search text, category, tag, language, market activity, price bounds, in-stock flag, sort, dynamic filters, and whether the search carries the Search Interpretation marker), the scroll position, and a bounded number of already-fetched result pages.",
-    disclosures: [{ sectionId: cookiesSection, requiredTokens: ["discovery.search.restoration.v2"] }],
+      "The Corten marketplace's packing form writes, reads, and removes sessionStorage entries in the shipment-mutation/v1: key family, keyed by Account and shipment. A record holds its version, the opaque attempt, Account, shipment and creation time, not the change or its result.",
+    disclosures: [{ sectionId: cookiesSection, requiredTokens: ["shipment-mutation/v1:"] }],
   },
   {
-    factId: "web-storage-search-loader-cache",
+    factId: "web-storage-registration-method",
     classification: { noticeBoundary: "consumer-notice", factFamily: "web-storage" },
-    inventorySubject: "discovery.search.loader-cache.v1",
-    evidenceRefs: [
-      "bounded-contexts/discovery/features/search/ui/search-loader-cache.ts:109",
-      "bounded-contexts/discovery/features/search/ui/search-loader-cache.ts:147",
-      "bounded-contexts/discovery/features/search/ui/search-loader-cache.ts:43",
-      "bounded-contexts/discovery/features/search/ui/search-loader-cache.ts:50",
-      "bounded-contexts/discovery/features/search/ui/search-loader-cache.ts:97",
-    ],
+    inventorySubject: "chase-sets:registration-chosen",
+    evidenceRefs: pilotEvidenceRefs("web-storage-registration-method"),
     factualSummary:
-      "The search loader cache reads, writes, and removes a browser storage entry named discovery.search.loader-cache.v1 through an injected Pick<Storage, ...> seam. The stored value holds a bounded, time-limited set of loader payloads keyed by the search URL that produced them.",
-    disclosures: [{ sectionId: cookiesSection, requiredTokens: ["discovery.search.loader-cache.v1"] }],
+      "The Corten marketplace's sign-up page writes a sessionStorage entry named chase-sets:registration-chosen holding the sign-up method a link chose, and the page that link opens reads and removes it.",
+    disclosures: [{ sectionId: cookiesSection, requiredTokens: ["chase-sets:registration-chosen"] }],
+  },
+  {
+    factId: "web-storage-corten-notice",
+    classification: { noticeBoundary: "consumer-notice", factFamily: "web-storage" },
+    inventorySubject: "corten-notice",
+    evidenceRefs: pilotEvidenceRefs("web-storage-corten-notice"),
+    factualSummary:
+      "When the page a Corten notice lands on has to reload, Corten's script keeps the notice path, text and a one-minute expiry in a sessionStorage entry named corten-notice and removes it when the reloaded page reads it.",
+    disclosures: [{ sectionId: cookiesSection, requiredTokens: ["corten-notice"] }],
   },
   {
     factId: "web-storage-operator-primary-workbench-selection",

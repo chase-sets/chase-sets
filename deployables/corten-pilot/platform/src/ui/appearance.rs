@@ -217,6 +217,8 @@ pub async fn save(
                     motion: movement(current.reduced_motion),
                     state: StateOfSave::Saved(t.saved()),
                 })?,
+                // Corten carries this notice to the next page in the one-minute __Host-corten-notice
+                // cookie, or in sessionStorage as corten-notice when that page has to reload.
                 None => req.redirect_with_notice(&back, t.saved())?,
             };
             Ok(response.with_cookie(current.color_mode.preference_cookie(proto)))
