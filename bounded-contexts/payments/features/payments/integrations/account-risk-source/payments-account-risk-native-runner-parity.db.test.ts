@@ -10,6 +10,7 @@ import {
   createSubscriptionRunner,
   rebuildProjectionGroup,
   resolveModuleProjectionGroups,
+  syncProjectionGroup,
 } from "@chase-sets/bounded-context-runtime";
 import {
   closeMultiContextTestPools,
@@ -241,10 +242,21 @@ async function quarantine(db: PgQueryable) {
   };
 }
 
+async function generation(db: PgQueryable) {
+  return (
+    await db.query(
+      "SELECT g.state,g.rebuilding_generation IS NOT NULL AS rebuilding,r.projection_revision FROM event_projection_group_generations g LEFT JOIN event_projection_group_revisions r USING(target_context_name,projection_name) WHERE projection_name=$1",
+      [projection],
+    )
+  ).rows[0];
+}
+
+type ProbeInput = { step?: "recover" | "rebuild"; retry?: string; checkpoint?: string };
+
 async function withProbe(
   config: NonNullable<ReturnType<typeof configuration>>,
   passwords: string[],
-  work: (probe: () => Promise<string>) => Promise<void>,
+  work: (probe: (input?: ProbeInput) => Promise<string>) => Promise<void>,
 ) {
   const dir = await mkdtemp(join(tmpdir(), "account-risk-runner-"));
   try {
@@ -264,7 +276,7 @@ async function withProbe(
         }).toString();
         return u.href;
       });
-      const probe = async () => {
+      const probe = async (input: ProbeInput = {}) => {
         const proc = spawn(config.binary, [], {
           env: { GITHUB_ACTIONS: "true", RUNNER_TEMP: dir, SystemRoot: process.env.SystemRoot },
           stdio: ["pipe", "pipe", "ignore"],
@@ -282,7 +294,9 @@ async function withProbe(
           proc.once("close", (code) => resolve(code === 0));
         });
         proc.stdin.on("error", () => proc.kill());
-        proc.stdin.end(JSON.stringify({ settlement: source, payments, target, control, marker: config.marker }));
+        proc.stdin.end(
+          JSON.stringify({ settlement: source, payments, target, control, marker: config.marker, ...input }),
+        );
         if (!(await done)) throw new Error("account risk source runner exited without receipt");
         const receipt: unknown = JSON.parse(result);
         if (typeof receipt !== "string" || receipt.length > 64) throw new Error("invalid runner receipt");
@@ -363,6 +377,23 @@ it.skipIf(!config)(
         receipts.push(label + "=" + receipt);
         return receipt;
       };
+      // Recovery steps until one settles or refuses, starting after `first`.
+      const recoverUntilSettled = async (probe: (input?: ProbeInput) => Promise<string>, first?: string) => {
+        const steps = first ? [first] : [];
+        const settled = (step: string) =>
+          step === "current" || step.startsWith("completed") || step.startsWith("recovery ");
+        for (let i = 0; i < 6 && !settled(steps.at(-1) ?? ""); i++) steps.push(await probe({ step: "recover" }));
+        return steps.join(",");
+      };
+      const incumbentSync = async () => {
+        let settled = "completed";
+        await leased(otherControl, "account-risk-incumbent", (ctx) =>
+          syncProjectionGroup(incumbent(inc, sources), ctx),
+        ).catch((error: unknown) => {
+          settled = error instanceof Error ? error.message : "rejected";
+        });
+        return settled;
+      };
       const at = (hour: number) => `2026-12-01T${String(hour).padStart(2, "0")}:00:00.000Z`;
       await withProbe(config, fixture.passwords, async (probe) => {
         note("empty", await probe());
@@ -414,6 +445,31 @@ it.skipIf(!config)(
         await parity();
         console.info("b: handback to the incumbent and back on one fenced target");
 
+        // A lost recovery marker on one member makes the native step reset the
+        // whole group and replay both subscriptions to the incumbent's rows,
+        // then settle revision 1, as the incumbent's own sync does.
+        for (const db of [native, inc])
+          await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [keys[1]]);
+        note("f-steps", await recoverUntilSettled(probe));
+        note("f-incumbent", await incumbentSync());
+        await parity();
+        note("f-generation", JSON.stringify(await generation(native)));
+        expect(await generation(native)).toEqual(await generation(inc));
+        note("f-current", await probe({ step: "recover" }));
+        note("f-after", await probe());
+        console.info("f: one member's lost marker resets and replays the whole group to the incumbent's rows");
+
+        // An operator's rebuild resets even a current group and replays it, as
+        // the incumbent's rebuild does.
+        note("g-steps", await recoverUntilSettled(probe, await probe({ step: "rebuild" })));
+        await leased(otherControl, "account-risk-incumbent", (ctx) =>
+          rebuildProjectionGroup(incumbent(inc, sources), ctx),
+        );
+        await parity();
+        expect(await generation(native)).toEqual(await generation(inc));
+        note("g-after", await probe());
+        console.info("g: an operator rebuild replays both subscriptions");
+
         // PostgreSQL's rejections (a time that is not a time, a missing
         // account) quarantine Payments streams on both; a later valid fact applies.
         await fraud("warning-received", "pay_8", { buyerAccountId: "acc_8", receivedAt: "not a time" });
@@ -457,6 +513,41 @@ it.skipIf(!config)(
           JSON.stringify((await quarantine(native)).blocked.map((b) => [b.stream_id, b.deferred_event_count])),
         );
         console.info("e: normalizer refusals quarantine Settlement streams and halt Payments on both");
+
+        // An operator's retry of a blocked stream of each member re-applies the
+        // same fact, which still fails; retry counts match. A stream with
+        // nothing blocked, and a checkpoint outside the group, too.
+        const blocked = [
+          ["settlement.payout-review-hold-h5", keys[0]],
+          ["payments.payment-pay_8", keys[1]],
+        ] as const;
+        for (const [stream, key] of blocked) note("r-retry", await probe({ retry: stream, checkpoint: key }));
+        note("r-retry-none", await probe({ retry: "payments.payment-pay_10", checkpoint: keys[1] }));
+        note("r-retry-foreign", await probe({ retry: "payments.payment-pay_8", checkpoint: "other:payments:v1" }));
+        for (const [stream, key] of blocked)
+          note(
+            "r-retry-incumbent",
+            (
+              await leased(otherControl, "account-risk-incumbent", (ctx) =>
+                incumbent(inc, sources)
+                  .subscriptionRunners.find((r) => r.checkpointKey === key)!
+                  .retryBlockedStream(stream, ctx),
+              )
+            ).state,
+          );
+        await parity();
+        console.info("r: member retries match the incumbent's");
+
+        // A lost marker with blocked streams: both reset and replay, and
+        // neither completes the rebuild.
+        for (const db of [native, inc])
+          await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [keys[0]]);
+        note("h-steps", await recoverUntilSettled(probe));
+        note("h-incumbent", await incumbentSync());
+        const stalledGeneration = { state: "rebuilding", rebuilding: true, projection_revision: 1 };
+        expect(await generation(native)).toEqual(stalledGeneration);
+        expect(await generation(inc)).toEqual(stalledGeneration);
+        console.info("h: a reset with blocked streams leaves both rebuilds unfinished");
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each member's receipt is checkpoint:processed:blocked, Settlement then Payments;
@@ -466,6 +557,15 @@ it.skipIf(!config)(
         "a=applied 3:3:0 1008:8:0",
         "b-incumbent=2",
         "b-native=applied 5:1:0 1010:1:0",
+        // A lost marker resets and replays both members in one step and settles,
+        // as the incumbent's sync does; an operator rebuild does the same.
+        "f-steps=reset,completed 5:5:0 1010:10:0",
+        "f-incumbent=completed",
+        'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+        "f-current=current",
+        "f-after=applied 5:0:0 1010:0:0",
+        "g-steps=reset,completed 5:5:0 1010:10:0",
+        "g-after=applied 5:0:0 1010:0:0",
         // The missing account quarantines pay_9 and defers its later review.
         "c=applied 5:0:0 1014:4:2",
         // Payments' refused page rolls back only its own member; Settlement's page stands.
@@ -477,6 +577,16 @@ it.skipIf(!config)(
         'e-blocked=[["payments.payment-pay_8",0],["payments.payment-pay_9",1],' +
           '["settlement.payout-review-hold-h4",1],["settlement.payout-review-hold-h5",0],' +
           '["settlement.payout-review-hold-h6",0]]',
+        // Retrying a blocked stream on each member re-applies its fact, which still fails.
+        "r-retry=still blocked",
+        "r-retry=still blocked",
+        "r-retry-none=already resolved",
+        "r-retry-foreign=retry refused",
+        "r-retry-incumbent=still-blocked",
+        "r-retry-incumbent=still-blocked",
+        // A reset with blocked streams replays but cannot settle on either side.
+        "h-steps=reset,recovery database error",
+        "h-incumbent=Projection group 'payments.payments-account-risk-source-projection' cannot complete rebuild with blocked streams.",
       ]);
     } finally {
       await closeMultiContextTestPools(pools);

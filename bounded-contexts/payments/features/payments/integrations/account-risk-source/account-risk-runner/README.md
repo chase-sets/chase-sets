@@ -1,6 +1,7 @@
 # Payments account risk source projection runner
 
-The opt-in `native-postgres` feature runs one leased pass of the
+The opt-in `native-postgres` feature runs one leased pass, one leased recovery
+step or an operator's blocked-stream retry of the
 `payments-account-risk-source-projection` group (target Payments, revision 1):
 its Settlement subscription (`settlement.payout-review-hold.placed` and
 `.released`, checkpoint `payments-account-risk-source-projection:settlement:v1`,
@@ -8,12 +9,11 @@ manifest order 30) and then its Payments subscription (the payment fraud
 warning and review facts, checkpoint
 `payments-account-risk-source-projection:payments:v1`, order 31), both under
 the group lease `projection-group:payments.payments-account-risk-source-projection`
-on the shared runner's `run_group_fenced`. Its settings are checked against
+on the shared runner's `run_group_fenced`, `recover_group_fenced` and
+`retry_group_fenced`. Its settings are checked against
 Payments' worker-graph contract and `context.json`, and its handlers and the
 shared hold normalizer against the incumbent's text. This crate has no worker
-selection, grant, readiness, wake, session or serving change, and no group
-recovery or blocked-stream retry: the incumbent's replay-only reset and retry
-stay those paths, on handback.
+selection, grant, readiness, wake, session or serving change.
 
 Each fact becomes the one statement of the incumbent
 `buildPaymentsSettlementAccountRiskSourceProjectionHandlers` or
@@ -39,6 +39,15 @@ statement runs in `src/postgres.rs`.
 
 ## Differences from the incumbent
 
+- Recovery is the incumbent's `replay-only` `rebuildProjectionGroup` over both
+  subscriptions: a lost marker on either member, a stale revision or an
+  operator's rebuild starts one rebuilding generation and clears both
+  checkpoints, ledgers and markers; replay rounds run Settlement then Payments
+  until a round finds both caught up; that round settles the generation once
+  neither member has a blocked stream. A blocked stream, or a stalling bind the
+  incumbent applied on handback, leaves the rebuild unfinished.
+- An operator's retry names the member by its checkpoint and retries one of
+  its blocked streams, as the incumbent's retry on that subscription does.
 - A payload that is not an object stalls the member without writing, as the
   incumbent's page read refuses it itself.
 - A member bound as an array or object stalls the member rather than send a
@@ -64,6 +73,12 @@ quarantine through:
 - a Payments stall after Settlement committed its page
 - the normalizer's refusals quarantining Settlement streams and halting the
   later Payments member on both sides
+- recovery: one member's lost marker resetting and replaying both against the
+  incumbent's `syncProjectionGroup` (rows, checkpoints, ledger, quarantine and
+  generation), an operator rebuild against `rebuildProjectionGroup`, member
+  retries (still blocked on each member, nothing blocked, a checkpoint outside
+  the group) against the incumbent's retry, and a reset with blocked streams
+  that leaves both rebuilds unfinished
 
 The group is not required during bootstrap. Its cutover still needs the
 runbook's readiness fingerprint and handback rehearsal, and a census of stored
