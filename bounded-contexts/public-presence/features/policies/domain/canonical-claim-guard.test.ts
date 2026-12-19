@@ -2403,10 +2403,10 @@ describe("occurrence-scoped citation byte fence", () => {
         after: "Initial rollout regions are ratified",
       },
       {
-        name: "revocation storage disclosure edited",
+        name: "shipment storage disclosure edited",
         file: citationFencePaths.privacyPolicy,
-        before: "The stored value contains only that identifier, not a revocation receipt or credentials.",
-        after: "The stored value contains the revocation receipt and credentials.",
+        before: "hold only an opaque attempt identity, the Account, the shipment, and the creation time",
+        after: "hold the shipment change you saved and its result",
       },
       {
         name: "provenance key edited",
