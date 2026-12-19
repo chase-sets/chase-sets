@@ -496,16 +496,24 @@ it.skipIf(!config)(
         });
         note("f-incumbent", settled);
         await parity();
-        expect(await rows(native)).toEqual(kept);
+        // shp_3's label arrived before its creation, so the first pass
+        // updated nothing; a replay over the kept row applies it, on both
+        // sides. Nothing else changes.
+        const replayed = await rows(native);
+        const unlabelled = (r: Record<string, unknown>) => ({ ...r, carrier_name: null, label_attached_at: null });
+        expect(replayed.map(unlabelled)).toEqual(kept.map(unlabelled));
+        expect(
+          replayed.filter((r, i) => r.carrier_name !== kept[i]!.carrier_name).map((r) => [r.shipment_id, r.carrier_name]),
+        ).toEqual([["shp_3", "USPS"]]);
         note("f-generation", JSON.stringify(await generation(native)));
         expect(await generation(native)).toEqual(await generation(inc));
         note("f-current", await probe({ step: "recover" }));
         note("f-after", await probe());
-        console.info("f: replay in place settles revision 1 over the kept rows");
+        console.info("f: replay in place settles revision 1 over the kept rows, applying an early label");
 
         // An operator's rebuild replays even a current group over its rows.
         note("g-steps", await recoverUntilSettled(probe, await probe({ step: "rebuild" })));
-        expect(await rows(native)).toEqual(kept);
+        expect(await rows(native)).toEqual(replayed);
         note("g-after", await probe());
         console.info("g: operator rebuild");
 

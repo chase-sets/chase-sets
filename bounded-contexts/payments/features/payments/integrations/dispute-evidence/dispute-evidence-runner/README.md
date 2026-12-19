@@ -33,7 +33,9 @@ the stream on both sides and write nothing. The plan is `plan` in
 `src/lib.rs`; the statement runs in `src/postgres.rs`.
 
 The group's reset is replay-only, as `context.json` declares. A replay
-re-applies every fact over the kept rows and converges on the same rows.
+re-applies every fact over the kept rows, as the incumbent's does. An update
+that arrived before its shipment's creation touched nothing the first time;
+a replay applies it to the kept row, on both sides.
 
 ## Differences from the incumbent
 
