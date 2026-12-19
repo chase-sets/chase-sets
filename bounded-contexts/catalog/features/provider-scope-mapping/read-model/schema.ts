@@ -1,3 +1,5 @@
+import type { BcSchemaMigration } from "@chase-sets/bounded-context-module";
+
 export const catalogProviderScopeMappingSchemaSql = `CREATE TABLE IF NOT EXISTS catalog_provider_scope_mappings (
   mapping_id text PRIMARY KEY,
   scope_record_id text NOT NULL,
@@ -51,18 +53,30 @@ CREATE INDEX IF NOT EXISTS catalog_provider_scope_mappings_provider_set_idx
 
 ALTER TABLE catalog_provider_scope_mappings
   ADD COLUMN IF NOT EXISTS disposition text NULL,
-  ADD COLUMN IF NOT EXISTS disposition_reason text NULL;
+  ADD COLUMN IF NOT EXISTS disposition_reason text NULL;`;
 
-DO $$ BEGIN
+export const catalogProviderScopeMappingSchemaMigrations: readonly BcSchemaMigration[] = [
+  {
+    migrationId: "20261219_catalog_provider_scope_mapping_disposition",
+    description:
+      "Record an operator's no-equivalent disposition and its reason on Provider Scope Mappings; existing mappings keep a null disposition.",
+    statements: [
+      "SET LOCAL lock_timeout = '5s';",
+      `ALTER TABLE catalog_provider_scope_mappings
+  ADD COLUMN IF NOT EXISTS disposition text NULL,
+  ADD COLUMN IF NOT EXISTS disposition_reason text NULL`,
+      `DO $$ BEGIN
   ALTER TABLE catalog_provider_scope_mappings
     ADD CONSTRAINT catalog_provider_scope_mappings_disposition_check
       CHECK (disposition IS NULL OR disposition IN ('no-equivalent'));
 EXCEPTION WHEN duplicate_object THEN NULL;
-END $$;
-
-DO $$ BEGIN
+END $$`,
+      `DO $$ BEGIN
   ALTER TABLE catalog_provider_scope_mappings
     ADD CONSTRAINT catalog_provider_scope_mappings_disposition_reason_check
       CHECK ((disposition IS NULL AND disposition_reason IS NULL) OR (disposition = 'no-equivalent' AND length(trim(disposition_reason)) > 0));
 EXCEPTION WHEN duplicate_object THEN NULL;
-END $$;`;
+END $$`,
+    ],
+  },
+];
