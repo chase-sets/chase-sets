@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createCatalogScopeSyncStateRuntime } from "./source-observation-catalog-sync-run-runtime";
+import { catalogSyncRunIdempotencyKey, selectedCatalogSyncRunUnits } from "./source-observation-job-serialization";
+import type { CatalogSyncProviderParticipationPreview } from "./providers/catalog-sync-scope-planner";
 import type {
   CatalogSyncRunSelectedUnitSnapshot,
   SourceObservationIntegrationJob,
@@ -123,5 +125,28 @@ describe("Catalog scope sync fast-forward across profile content corrections", (
 
     expect(upserts).toHaveLength(1);
     expect(JSON.parse(String(upserts[0]?.[11]))).toEqual({ ...childExecutionScope, profileContentDigest: "corrected" });
+  });
+
+  it("carries the digest into the run snapshot so a content change starts a new run", () => {
+    const preview = (digest: string) =>
+      ({
+        scope,
+        units: [
+          {
+            ...unit(),
+            eligibility: "eligible",
+            selected: true,
+            profileContentDigest: digest,
+          },
+        ],
+      }) as unknown as CatalogSyncProviderParticipationPreview;
+    const context = { tenantId: "tenant" } as never;
+    const original = selectedCatalogSyncRunUnits(preview("original"));
+    const corrected = selectedCatalogSyncRunUnits(preview("corrected"));
+
+    expect(corrected[0]?.profileContentDigest).toBe("corrected");
+    expect(catalogSyncRunIdempotencyKey(context, scope, corrected)).not.toBe(
+      catalogSyncRunIdempotencyKey(context, scope, original),
+    );
   });
 });
