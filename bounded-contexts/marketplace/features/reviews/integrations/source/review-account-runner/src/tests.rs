@@ -73,13 +73,16 @@ fn the_replay_matches_the_worker_graph_contract() {
     }
     assert_eq!(s["inlineApply"], json!(false));
     assert_eq!(s["eventTypes"], json!(EVENT_TYPES));
-    let handlers: Vec<&str> = s["handlers"]
+    let mut handlers: Vec<&str> = s["handlers"]
         .as_object()
         .unwrap()
         .keys()
         .map(String::as_str)
         .collect();
-    assert_eq!(handlers, EVENT_TYPES);
+    handlers.sort_unstable();
+    let mut types = EVENT_TYPES;
+    types.sort_unstable();
+    assert_eq!(handlers, types);
 }
 
 /// Marketplace declares a replay-only group over the one table, with no
@@ -199,7 +202,12 @@ fn a_created_account_binds_its_id_name_slug_and_time() {
             s(AT),
         ]
     );
-    assert!(statement.values[2].as_deref().unwrap().starts_with("cafe-and-foil-acc-2-"));
+    assert!(
+        statement.values[2]
+            .as_deref()
+            .unwrap()
+            .starts_with("cafe-and-foil-acc-2-")
+    );
 }
 
 #[test]
@@ -212,14 +220,14 @@ fn a_profile_update_binds_the_stream_account() {
     assert_eq!(statement.sql, PROFILE_SQL);
     assert_eq!(
         statement.values,
-        vec![
-            s("acc_1"),
-            s(""),
-            Some(slug::account("", "acc_1")),
-            s(AT)
-        ]
+        vec![s("acc_1"), s(""), Some(slug::account("", "acc_1")), s(AT)]
     );
-    assert!(statement.values[2].as_deref().unwrap().starts_with("marketplace-acc-1-"));
+    assert!(
+        statement.values[2]
+            .as_deref()
+            .unwrap()
+            .starts_with("marketplace-acc-1-")
+    );
 }
 
 #[test]
@@ -242,7 +250,10 @@ fn other_types_pass_by() {
         "identity.shipping-address.added",
         "marketplace.review.submitted",
     ] {
-        assert_eq!(plan(&fact(kind, "identity.account-acc_1", json!(1))), Ok(None));
+        assert_eq!(
+            plan(&fact(kind, "identity.account-acc_1", json!(1))),
+            Ok(None)
+        );
     }
 }
 
@@ -259,7 +270,12 @@ fn a_non_object_payload_stalls() {
 #[test]
 fn the_handlers_throws_poison_the_stream() {
     let cases = [
-        (CREATED, "identity.account-a", json!({ "accountId": "a" }), "displayName"),
+        (
+            CREATED,
+            "identity.account-a",
+            json!({ "accountId": "a" }),
+            "displayName",
+        ),
         (
             CREATED,
             "identity.account-a",
@@ -275,7 +291,12 @@ fn the_handlers_throws_poison_the_stream() {
         // The name is slugged before the account id.
         (CREATED, "x", json!({ "displayName": ["A"] }), "displayName"),
         // The stream is read before the name.
-        (PROFILE_UPDATED, "identity.accounts-a", json!({}), "streamId"),
+        (
+            PROFILE_UPDATED,
+            "identity.accounts-a",
+            json!({}),
+            "streamId",
+        ),
         (
             PROFILE_UPDATED,
             "identity.account-a",

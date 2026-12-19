@@ -156,7 +156,12 @@ pub fn plan(row: &Fact) -> Result<Option<Statement>, Stop> {
             let slug = slug::account(display, &account);
             Statement {
                 sql: PROFILE_SQL,
-                values: vec![Some(account), Some(display.to_owned()), Some(slug), recorded],
+                values: vec![
+                    Some(account),
+                    Some(display.to_owned()),
+                    Some(slug),
+                    recorded,
+                ],
             }
         }
         _ => Statement {
