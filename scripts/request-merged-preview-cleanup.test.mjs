@@ -56,6 +56,26 @@ it("requests a single closed-only recheck bound to the deployed head, never a di
 });
 
 it.each([
+  [[41], 41, "success", 0],
+  [[41], 41, "skipped", 1],
+  [[41], 41, "failure", 1],
+  [[42], 41, "success", 1],
+  [[41, 42], 41, "success", 1],
+  [[41], 42, "success", 1],
+  [[], 41, "success", 0],
+  [[], 42, "success", 1],
+  [[], 41, "skipped", 1],
+])("requires release evidence specific to the merged PR (%j, pr-%i, %s)", (numbers, released, conclusion, count) => {
+  const runs = [{ ...run, pull_requests: numbers.map((number) => ({ number })) }];
+  const steps = [
+    { name: "Release disposable preview namespace", conclusion: "success" },
+    { name: `Confirm smoke-only preview released (pr-${released})`, conclusion },
+  ];
+  const jobs = [{ ...job, steps }];
+  expect(requests({ runs, jobs })).toHaveLength(count);
+});
+
+it.each([
   { pulls: [] },
   { pulls: [pr, pr] },
   { pulls: [{ ...pr, state: "open" }] },
@@ -130,13 +150,13 @@ it("bounds push lookups to the last five entries and ignores duplicate or invali
   expect(reads).toEqual([sha, head].map((id) => `repos/${repository}/commits/${id}/pulls`));
 });
 
-it("supersedes only the release, not a prior merge's protected cleanup request", () => {
+it("coalesces waiting releases independently of each merge's protected cleanup request", () => {
   const workflow = parse(
     readFileSync(new URL("../.github/workflows/platform-release-candidate.yml", import.meta.url), "utf8"),
   );
   expect(workflow.concurrency).toBeUndefined();
   const release = workflow.jobs["dispatch-release-candidate"];
-  expect(release.concurrency).toEqual({ group: "platform-release-candidate", "cancel-in-progress": true });
+  expect(release.concurrency).toEqual({ group: "platform-release-candidate", "cancel-in-progress": false });
   expect(release.steps.at(-1).name).toBe("Dispatch automatic release");
   expect(release.needs).toBeUndefined();
 

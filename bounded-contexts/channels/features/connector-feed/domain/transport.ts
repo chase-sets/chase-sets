@@ -32,8 +32,11 @@ export type ProviderWindow = Readonly<{
 }>;
 export type ConnectorClaim = Readonly<{
   history?: "required" | "granted";
+  /** Whether the connector may read TCGplayer product detail for SKU reads. */
+  skuReads?: "required" | "granted";
   /** Whether the connector may read TCGplayer market prices for seller market evidence. */
   marketEvidence?: "required" | "granted";
+  buyerMessages?: "required" | "granted";
   capabilities?: readonly ConnectorClaimCapability[];
   readyToShipCanary?: true;
   providerWindow?: ProviderWindow;
@@ -114,15 +117,18 @@ export function assertConnectorClaim(value: unknown): asserts value is Connector
   }
   assertClosedRecord(
     value,
-    ["capabilities", "readyToShipCanary", "maxOperations", "history", "marketEvidence"],
+    ["capabilities", "readyToShipCanary", "maxOperations", "history", "skuReads", "marketEvidence", "buyerMessages"],
     "connector claim",
   );
   if (Object.hasOwn(value, "history") && value.history !== "required" && value.history !== "granted") invalid();
+  if (Object.hasOwn(value, "skuReads") && value.skuReads !== "required" && value.skuReads !== "granted") invalid();
   if (
     Object.hasOwn(value, "marketEvidence") &&
     value.marketEvidence !== "required" &&
     value.marketEvidence !== "granted"
   )
+    invalid();
+  if (Object.hasOwn(value, "buyerMessages") && value.buyerMessages !== "required" && value.buyerMessages !== "granted")
     invalid();
   if (
     Object.hasOwn(value, "maxOperations") &&
@@ -152,6 +158,22 @@ export function isConnectorStagedRunBinding(
     return false;
   assertClosedRecord(value, ["reservationId", "stagedRun"], "connector staged run binding");
   text(value.reservationId);
+  return true;
+}
+
+/**
+ * A report that journals a bound run's one Move to Live before the extension sends it; the Staged
+ * verdict grammar is Channels' own. Issue: https://github.com/chase-sets/chase-sets/issues/12495
+ */
+export function isConnectorLiveMoveAdmission(
+  value: unknown,
+): value is Readonly<{ reservationId: string; liveMove: Readonly<{ runId: string; stagedReadback: unknown }> }> {
+  if (typeof value !== "object" || value === null || Array.isArray(value) || !Object.hasOwn(value, "liveMove"))
+    return false;
+  assertClosedRecord(value, ["reservationId", "liveMove"], "connector live move admission");
+  text(value.reservationId);
+  assertClosedRecord(value.liveMove, ["runId", "stagedReadback"], "connector live move");
+  text(value.liveMove.runId);
   return true;
 }
 

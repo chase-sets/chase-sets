@@ -3,7 +3,12 @@ import type {
   CatalogPrimaryWorkbenchBlockerCategory,
   CatalogPrimaryWorkbenchProviderTransportCategory,
   CatalogPrimaryWorkbenchReadModel,
+  CatalogPrimaryWorkbenchRouteContext,
 } from "../api/primary-workbench-admin-contracts";
+import {
+  normalizeCatalogScopeProductDomain,
+  type CatalogScopeProductDomain,
+} from "../../scope-registry/domain/contract";
 import type {
   CatalogIntegrationControlPlaneOverview,
   CatalogProviderProfileVersionReview,
@@ -240,6 +245,22 @@ export function sourceOptionKindsForProfile(
   profile: CatalogProviderProfileVersionReview | null | undefined,
 ): readonly CatalogProviderSourceOptionKind[] {
   return Array.isArray(profile?.sourceOptionKinds) ? profile.sourceOptionKinds : [];
+}
+
+// The game a route bound to a Scope Record (Scope Detail, or the daily
+// workbench opened for one) acts on: Scope Detail names its record's product
+// domain in productLineName. Null on any other route, and on a product-line
+// record, whose own name stands there and need not resolve.
+export function scopeRecordProductDomain(
+  routeContext: Pick<CatalogPrimaryWorkbenchRouteContext, "scopeRecordId" | "scope">,
+): CatalogScopeProductDomain | null {
+  return routeContext.scopeRecordId ? normalizeCatalogScopeProductDomain(routeContext.scope?.productLineName) : null;
+}
+
+// The game an integration unit key (provider:domain:form[:purpose]) names, or
+// null when it names none this Catalog scopes.
+export function integrationUnitProductDomain(unitKey: string | null | undefined): CatalogScopeProductDomain | null {
+  return normalizeCatalogScopeProductDomain(unitKey?.split(":")[1]);
 }
 
 export function normalizeUnitSegment(value: string): string {

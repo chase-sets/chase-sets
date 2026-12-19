@@ -2,6 +2,7 @@ import * as crypto from "node:crypto";
 import * as postgres from "@chase-sets/event-core-postgres";
 import * as projector from "@chase-sets/event-core/projector";
 import * as listingCompositionQueries from "../../listing-composition/read-model/queries";
+import * as stagedReadbackVerdict from "../../connector-client/domain/tcgplayer-staged-import-readback-verdict";
 import * as tcgplayerCsvRuntime from "../../tcgplayer-csv/api/runtime";
 import * as composition from "../../tcgplayer-csv/domain/composition";
 import * as csv from "../../tcgplayer-csv/domain/csv";
@@ -13,6 +14,7 @@ import * as lifecycle from "../../tcgplayer-csv/domain/lifecycle";
 import * as validation from "../../tcgplayer-csv/domain/validation";
 import * as snapshotQueries from "../../tcgplayer-csv/read-model/queries";
 import * as projection from "../../tcgplayer-csv/read-model/projection";
+import * as shadowImport from "../domain/shadow-import";
 import type { createTcgplayerLiveExportSnapshotRuntime } from "../api/runtime";
 import type { persistTcgplayerExportSnapshot } from "../../tcgplayer-csv/api/runtime";
 import type { evaluateSnapshotAge } from "../../reconciliation/domain/snapshot-age";
@@ -29,6 +31,7 @@ export function consumerMutant(anchor: string, replacement: string): typeof crea
       "@chase-sets/event-core-postgres": postgres,
       "../../tcgplayer-csv/api/runtime": tcgplayerCsvRuntime,
       "../../tcgplayer-csv/domain/derived-snapshot": derivedSnapshot,
+      "../domain/shadow-import": shadowImport,
     },
   ).createTcgplayerLiveExportSnapshotRuntime;
 }
@@ -52,6 +55,7 @@ export function persistMutant(anchor: string, replacement: string): typeof persi
       "../domain/validation": validation,
       "../read-model/queries": snapshotQueries,
       "../read-model/projection": projection,
+      "../../connector-client/domain/tcgplayer-staged-import-readback-verdict": stagedReadbackVerdict,
     },
   ).persistTcgplayerExportSnapshot;
 }

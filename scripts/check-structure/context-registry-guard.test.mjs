@@ -224,7 +224,7 @@ describe("context registry guard on the real tree", () => {
     for (const registry of result.registries) {
       expect(registry.expected.length, registry.path).toBeGreaterThan(0);
       if (registry.metadataOnly) {
-        expect(["marketplace-web", "public-web"], registry.path).toContain(registry.hostName);
+        expect(["admin-web", "marketplace-web", "public-web"], registry.path).toContain(registry.hostName);
         expect(registry.actual, registry.path).toBeNull();
       } else {
         expect(registry.actual, registry.path).toEqual(registry.expected);
@@ -442,20 +442,6 @@ describe("structural mutants of the real registries", () => {
       "export let workerContextRegistry",
       "export const workerContextRegistry = [...] as const;",
     ],
-    [
-      "web without as const",
-      adminPath,
-      "] as const satisfies WebContextRegistry;",
-      "] satisfies WebContextRegistry;",
-      "export const webContextRegistry = [...] as const satisfies WebContextRegistry;",
-    ],
-    [
-      "web with a widening annotation",
-      adminPath,
-      "export const webContextRegistry = [",
-      "export const webContextRegistry: WebContextRegistry = [",
-      "export const webContextRegistry = [...] as const satisfies WebContextRegistry;",
-    ],
   ])("S4 rejects the %s export shape while membership stays green", (_label, registryPath, from, to, expected) => {
     const rootDir = copyRealTree();
     replaceOnce(rootDir, registryPath, from, to);
@@ -463,37 +449,59 @@ describe("structural mutants of the real registries", () => {
     expect(violationsFor(rootDir)).toEqual([`${registryPath}: registry export must be exactly \`${expected}\``]);
   });
 
+  // Every real web host is metadata only and has no registry, so the web registry shape and import rules are
+  // exercised on the synthetic arm tree, where the marketplace registry is an ordinary one.
   it.each([
-    ["root", "@chase-sets/settlement"],
-    ["server", "@chase-sets/settlement/server"],
+    [
+      "web without as const",
+      "] as const satisfies WebContextRegistry;",
+      "] satisfies WebContextRegistry;",
+      "export const webContextRegistry = [...] as const satisfies WebContextRegistry;",
+    ],
+    [
+      "web with a widening annotation",
+      "export const webContextRegistry = [",
+      "export const webContextRegistry: WebContextRegistry = [",
+      "export const webContextRegistry = [...] as const satisfies WebContextRegistry;",
+    ],
+  ])("S4 rejects the %s export shape while membership stays green", (_label, from, to, expected) => {
+    const rootDir = armTree();
+    replaceOnce(rootDir, marketplacePath, from, to);
+
+    expect(violationsFor(rootDir)).toEqual([`${marketplacePath}: registry export must be exactly \`${expected}\``]);
+  });
+
+  it.each([
+    ["root", "@fixture/row-web-deployable-package"],
+    ["server", "@fixture/row-web-deployable-package/server"],
   ])("S5 rejects a %s web import", (_label, specifier) => {
-    const rootDir = copyRealTree();
+    const rootDir = armTree();
     replaceOnce(
       rootDir,
-      adminPath,
-      'import settlementManifest from "@chase-sets/settlement/context";',
-      `import settlementManifest from "${specifier}";`,
+      marketplacePath,
+      'import webDeployableManifest from "@fixture/row-web-deployable-package/context";',
+      `import webDeployableManifest from "${specifier}";`,
     );
 
     expect(violationsFor(rootDir)).toEqual([
-      `${adminPath}: web registries import only "<package>/context" manifests; "${specifier}" is forbidden`,
-      `${adminPath}: "settlement" manifest settlementManifest is not an imported binding`,
+      `${marketplacePath}: web registries import only "<package>/context" manifests; "${specifier}" is forbidden`,
+      `${marketplacePath}: "web-deployable" manifest webDeployableManifest is not an imported binding`,
     ]);
   });
 
   it("S5 rejects a dynamic web import", () => {
-    const rootDir = copyRealTree();
+    const rootDir = armTree();
     replaceOnce(
       rootDir,
-      adminPath,
-      'import settlementManifest from "@chase-sets/settlement/context";',
-      'const settlementManifest = (await import("@chase-sets/settlement/context")).default;',
+      marketplacePath,
+      'import webDeployableManifest from "@fixture/row-web-deployable-package/context";',
+      'const webDeployableManifest = (await import("@fixture/row-web-deployable-package/context")).default;',
     );
 
     expect(violationsFor(rootDir)).toEqual([
-      `${adminPath}: dynamic import of "@chase-sets/settlement/context" is forbidden`,
-      `${adminPath}: unsupported top-level statement \`const settlementManifest = (await import("@chase-sets/settlement/context")).default;\``,
-      `${adminPath}: "settlement" manifest settlementManifest is not an imported binding`,
+      `${marketplacePath}: dynamic import of "@fixture/row-web-deployable-package/context" is forbidden`,
+      `${marketplacePath}: unsupported top-level statement \`const webDeployableManifest = (await import("@fixture/row-web-deployable-package/context")).default;\``,
+      `${marketplacePath}: "web-deployable" manifest webDeployableManifest is not an imported binding`,
     ]);
   });
 
@@ -567,11 +575,11 @@ describe("retired registry paths", () => {
   it("reports every surviving retired path and a missing new module", () => {
     const rootDir = copyRealTree();
     writeFiles(rootDir, Object.fromEntries(RETIRED_CONTEXT_REGISTRY_PATHS.map((file) => [file, "// legacy\n"])));
-    rmSync(path.join(rootDir, adminPath));
+    rmSync(path.join(rootDir, workerPath));
 
     expect(violationsFor(rootDir)).toEqual([
       ...RETIRED_CONTEXT_REGISTRY_PATHS.map((file) => `${file}: ${retiredMessage}`),
-      `${adminPath}: context registry is missing`,
+      `${workerPath}: context registry is missing`,
     ]);
   });
 });
@@ -581,7 +589,8 @@ describe("metadata-only web hosts", () => {
     const metadataOnly = { deployableContributions: [{ deployable: "marketplace-web", routes: [] }] };
     expect(findRoutesExportViolation({ ...metadataOnly, publicExports: ["."] })).toBeNull();
 
-    const mounted = { deployableContributions: [{ deployable: "admin-web", routes: [] }] };
+    // Every real web host is metadata only now, so a host outside that list stands in for one that mounts routes.
+    const mounted = { deployableContributions: [{ deployable: "synthetic-web", routes: [] }] };
     expect(findRoutesExportViolation({ ...mounted, publicExports: ["."] })).toBe(
       "contexts with route contributions must export ./routes/* publicly",
     );
@@ -593,30 +602,36 @@ describe("metadata-only web hosts", () => {
     };
     expect(findRoutesExportViolation(both)).toBe("contexts with route contributions must export ./routes/* publicly");
   });
-  it("names marketplace-web and public-web as the metadata-only hosts, matching the runtime list", () => {
-    expect(METADATA_ONLY_WEB_HOSTS).toEqual(["marketplace-web", "public-web"]);
+  it("names admin-web, marketplace-web and public-web as the metadata-only hosts, matching the runtime list", () => {
+    expect(METADATA_ONLY_WEB_HOSTS).toEqual(["admin-web", "marketplace-web", "public-web"]);
     const runtimeSource = readFileSync(path.join(repoRoot, "infrastructure/platform-runtime/web.ts"), "utf8");
-    const runtimeList = METADATA_ONLY_WEB_HOSTS.map((host) => JSON.stringify(host)).join(", ");
-    expect(runtimeSource).toContain(
-      `export const metadataOnlyWebHosts: readonly WebHostName[] = Object.freeze([${runtimeList}]);`,
+    const runtimeList = runtimeSource.match(
+      /export const metadataOnlyWebHosts: readonly WebHostName\[\] = Object\.freeze\(\[([^\]]*)\]\);/,
     );
+    expect(runtimeList).not.toBeNull();
+    expect(JSON.parse(`[${runtimeList[1].trim().replace(/,\s*$/, "")}]`)).toEqual(METADATA_ONLY_WEB_HOSTS);
   });
 
-  it("rejects a context registry written for a metadata-only host", () => {
+  it.each([
+    [adminPath, "admin-web"],
+    [marketplacePath, "marketplace-web"],
+    [publicPath, "public-web"],
+  ])("rejects a context registry written at %s for a metadata-only host", (registryPath, hostName) => {
     const rootDir = copyRealTree();
-    writeFiles(rootDir, { [marketplacePath]: readFileSync(path.join(repoRoot, adminPath), "utf8") });
+    writeFiles(rootDir, { [registryPath]: webRegistry([]) });
 
     expect(violationsFor(rootDir)).toEqual([
-      `${marketplacePath}: marketplace-web is a metadata-only host; its contributions name no route module, so it must have no context registry`,
+      `${registryPath}: ${hostName} is a metadata-only host; its contributions name no route module, so it must have no context registry`,
     ]);
   });
 
   it("still reports a missing registry for every host that is not flagged", () => {
-    const missingAdmin = copyRealTree();
-    rmSync(path.join(missingAdmin, adminPath));
-    expect(violationsFor(missingAdmin)).toEqual([`${adminPath}: context registry is missing`]);
+    const missingWorker = copyRealTree();
+    rmSync(path.join(missingWorker, workerPath));
+    expect(violationsFor(missingWorker)).toEqual([`${workerPath}: context registry is missing`]);
 
     expect(violationsFor(copyRealTree(), { metadataOnlyHosts: [] })).toEqual([
+      `${adminPath}: context registry is missing`,
       `${marketplacePath}: context registry is missing`,
       `${publicPath}: context registry is missing`,
     ]);

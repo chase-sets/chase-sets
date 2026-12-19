@@ -9,6 +9,7 @@ use platform::ui::motion::{Effect, Motion, SheetGrip};
 use platform::{
     numeric_value::MoneyDisplay,
     search::{SearchBox, SearchGlyph},
+    surface::{Elevation, Surface},
     ui::{icon::Icon, input::Input, visually_hidden::VisuallyHidden},
 };
 
@@ -455,7 +456,56 @@ fn WordsBox<'a>(t: SearchMsg, terms: &'a Terms, home: bool, placeholder: &'a str
     }
 }
 
-/// A browse window, not a listing: the illustrated cards never stand in for catalog photos.
+/// Match the same first search-card set as similar_image without ever accepting
+/// a compatibility URL, back, or an unapproved alternative in the srcset.
+fn spotlight(card: &crate::api::SimilarItem, marketplace: &str) -> Option<super::item_detail::Image> {
+    let first = card.product_asset_sets.iter().find(|set| set.variants.iter().any(|v| v.role == "search-card"))?;
+    if !first.source_policy.as_ref()?.approved()
+        || card.slug.is_empty()
+        || card.title.trim().is_empty()
+        || card.catalog_item_id.is_empty()
+        || !first
+            .variants
+            .iter()
+            .filter(|v| v.role == "search-card")
+            .all(|v| platform::catalog_art::promoted(marketplace, &v.public_url))
+    {
+        return None;
+    }
+    similar_image(card)
+}
+
+#[test]
+fn spotlight_needs_an_approved_front_and_a_clean_srcset() {
+    let market = "https://marketplace.chasesets.com";
+    let src = "https://assets.chasesets.com/catalog/items/card/front.webp";
+    let mut card: crate::api::SimilarItem = serde_json::from_value(serde_json::json!({
+        "slug":"bulbasaur","catalog_item_id":"cat_001","title":"Bulbasaur","image_urls":["/compat.webp"],
+        "product_asset_sets":[{"sourcePolicy":{"approval":"catalog-owned-rehost-approved"},
+            "variants":[{"role":"search-card","publicUrl":src,"density":1,"width":160,"height":224}]}]
+    }))
+    .unwrap();
+    let image = spotlight(&card, market).unwrap();
+    assert_eq!(image.src, src);
+    assert_eq!(image.srcset, Some(format!("{src} 160w")));
+    let set = &mut card.product_asset_sets[0];
+    let mut other = set.variants[0].clone();
+    other.public_url = "https://assets.staging.chasesets.com/catalog/items/card/front.webp".into();
+    set.variants.push(other);
+    assert!(spotlight(&card, market).is_none());
+    card.product_asset_sets[0].variants.pop();
+    for policy in [serde_json::json!(false), serde_json::json!({"approval":42}), serde_json::json!({"approval":"pending"})] {
+        card.product_asset_sets[0].source_policy = serde_json::from_value(policy).unwrap();
+        assert!(spotlight(&card, market).is_none());
+        assert_eq!(similar_image(&card).unwrap().src, src);
+    }
+    card.product_asset_sets[0].source_policy = None;
+    assert!(spotlight(&card, market).is_none());
+    card.product_asset_sets.clear();
+    assert!(spotlight(&card, market).is_none());
+}
+
+/// A featured print links to the same item as the corresponding result.
 #[component(css = SearchPage)]
 fn Hero<'a>(req: &'a Req, t: SearchMsg, screen: &'a SearchScreen) -> impl Render {
     let headline = t.page_find_cards_comics_figures_sneakers_and();
@@ -466,6 +516,19 @@ fn Hero<'a>(req: &'a Req, t: SearchMsg, screen: &'a SearchScreen) -> impl Render
     let foil = headline.match_indices(FOIL_WORD).count() == 1;
     let terms = &screen.terms;
     let newest = url::Search { terms: Terms { sort: "newest".to_owned(), ..Terms::default() } }.href();
+    let featured = screen
+        .shelf
+        .as_ref()
+        .map(|s| s.arrivals.as_slice())
+        .or_else(|| screen.results.as_ref().map(|r| r.items.as_slice()))
+        .unwrap_or_default()
+        .iter()
+        .find_map(|item| {
+            let card = &item.card;
+            let image = spotlight(card, crate::app::marketplace_origin())?;
+            let href = url::Item { slug: &card.slug, state: Address::default(), after: Default::default() }.href();
+            Some((href, &card.title, image))
+        });
     html! {
         <div class={Hero}>
             <ul class={Chips} aria-label={t.page_browse_categories()}>
@@ -484,15 +547,13 @@ fn Hero<'a>(req: &'a Req, t: SearchMsg, screen: &'a SearchScreen) -> impl Render
                     </li>
                 }
             </ul>
-            <section class={Window}>
+            <section class={(Window, Surface { elevation: Elevation::Spotlight })} data-surface-role="discovery-feature">
                 <img class={Sky} src={req.asset(crate::app::Static::NEBULA_SVG)} alt="" fetchpriority="high">
-                <div class={Fan} aria-hidden="true">
-                    <div class={Plate}><img src={req.asset(crate::app::Static::CITADEL_SVG)} alt=""></div>
-                    <div class={Plate}><img src={req.asset(crate::app::Static::KANTO_SVG)} alt=""></div>
-                    <div class={Plate}>
-                        <div class={Crest}><platform::brand_mark::BrandMark gradient_id="chase-catalog-foil" /></div>
-                    </div>
-                </div>
+                if let Some((href, title, image)) = &featured {
+                    <a class={Spotlight} href={href} aria-label={&t.card_view_details_for(title).to_string()}>
+                        <CatalogArt image={Some(image)} priority={true} />
+                    </a>
+                }
                 <div class={Pitch}>
                     <p class={Kicker}>
                         <Icon glyph={platform::glyphs::STAR} />
@@ -1016,7 +1077,7 @@ pub fn ResultRows<'a>(
     from: &'a str,
 ) -> impl Patch {
     html! {
-        <ol id={ResultsId} class={Grid}>
+        <ol id={ResultsId} class={Grid} on:connect={handlers::resultFocus(target, signal)}>
             for (n, item) in items.iter().enumerate() {
                 <ResultCard t={t} i={i} item={item} terms={terms} index={first + n} keys={keys} from={from} />
             }

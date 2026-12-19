@@ -6,6 +6,7 @@ use crate::{Fact, Replay};
 use std::future::Future;
 mod handler;
 pub use handler::{Cursor, Handler};
+pub use source::Audit;
 
 /// A projection supplies fixed replay metadata and only its own handler.
 /// The handler never owns the transaction, checkpoint or session.
@@ -16,6 +17,13 @@ pub trait Projection {
     /// The incumbent's `streamPrefixes`: when set, a page reads only events on
     /// streams with one of these prefixes, as the incumbent's page read does.
     const STREAM_PREFIXES: &'static [&'static str] = &[];
+    /// Subscribed types the incumbent has no handler for: it reads them but
+    /// neither claims nor applies them, so neither does a pass or retry.
+    const UNHANDLED: &'static [&'static str] = &[];
+    /// The subscription's manifest `order` within a group of several
+    /// subscriptions (see `run_group_fenced`). A single-subscription group
+    /// leaves it unset.
+    const ORDER: u32 = 0;
     fn apply(
         &self,
         handler: &mut Handler<'_>,
@@ -27,6 +35,26 @@ pub trait Projection {
     fn reset(&self, handler: &mut Handler<'_>) -> impl Future<Output = Result<(), Error>> {
         let _ = handler;
         async { Ok(()) }
+    }
+}
+
+/// A borrowed projection is the same projection, so a group's recovery can run
+/// one member pass after another.
+impl<P: Projection> Projection for &P {
+    const REPLAY: Replay = P::REPLAY;
+    const RESET: Option<crate::recovery::Reset> = P::RESET;
+    const STREAM_PREFIXES: &'static [&'static str] = P::STREAM_PREFIXES;
+    const UNHANDLED: &'static [&'static str] = P::UNHANDLED;
+    const ORDER: u32 = P::ORDER;
+    fn apply(
+        &self,
+        handler: &mut Handler<'_>,
+        event: &Fact,
+    ) -> impl Future<Output = Result<(), Error>> {
+        (**self).apply(handler, event)
+    }
+    fn reset(&self, handler: &mut Handler<'_>) -> impl Future<Output = Result<(), Error>> {
+        (**self).reset(handler)
     }
 }
 
@@ -66,11 +94,22 @@ pub async fn truncate_owned_tables(
     Ok(())
 }
 
+mod group;
+mod group_recovery;
 mod lease;
+#[cfg(feature = "measures")]
+pub mod measures;
+pub mod realtime;
 mod recovery;
 mod retry;
+pub mod row;
 pub(crate) mod source;
 pub(crate) mod target;
+pub use group::{
+    GroupApplied, GroupPass, GroupRebuild, GroupRetry, GroupRound, MemberPass, Members,
+    run_group_fenced,
+};
+pub use group_recovery::{GroupRecovered, GroupRecovery, recover_group_fenced, retry_group_fenced};
 pub use lease::{run_fenced, run_once};
 pub use recovery::{Recovered, Recovery, Request, recover_fenced};
 pub use retry::{
@@ -94,6 +133,7 @@ pub enum Error {
     Drain,
 }
 
+#[derive(Clone, Copy)]
 pub struct Endpoint<'a> {
     pub url: &'a str,
     pub database: &'a str,

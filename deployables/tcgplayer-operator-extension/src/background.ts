@@ -4,6 +4,7 @@ import {
   type OperatorAdapters,
 } from "@chase-sets/catalog/client";
 import { fetchTcgplayerSetNames, createTcgplayerSealedFetch } from "./tcgplayer-set-name-endpoint";
+import { createServiceWorkerKeepAlive } from "./service-worker-keep-alive";
 
 const observationAlarm = "catalog-observation-poll";
 const dispatchSetNames = createSetNamesObservationDispatcher(fetchTcgplayerSetNames);
@@ -26,6 +27,7 @@ const adapters: OperatorAdapters = {
   dispatchObservationRequest: (_environment, request, post) => dispatchSetNames(request, post),
   setNames: fetchTcgplayerSetNames,
   sealedProducts: createTcgplayerSealedFetch(fetcher),
+  keepAlive: createServiceWorkerKeepAlive(() => chrome.runtime.getPlatformInfo()),
 };
 const background = createOperatorBackground(adapters);
 async function ensureObservationAlarm() {

@@ -32,10 +32,6 @@ function cartReadinessUnassignedScenario(snapshot: CartReadinessSnapshot) {
 }
 
 function cartReadinessOptimizationScenario(snapshot: CartReadinessSnapshot) {
-  if (!snapshot.optimization.available) {
-    return null;
-  }
-
   if (snapshot.optimization.decision === "accepted") {
     return "optimization-accepted";
   }
@@ -44,7 +40,7 @@ function cartReadinessOptimizationScenario(snapshot: CartReadinessSnapshot) {
     return "optimization-declined";
   }
 
-  return "optimization-available";
+  return snapshot.optimization.available ? "optimization-available" : null;
 }
 
 export function recordCartReadinessObservability(

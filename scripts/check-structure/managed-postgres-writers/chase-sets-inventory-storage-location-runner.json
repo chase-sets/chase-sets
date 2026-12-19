@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/inventory/features/storage-locations/read-model/storage-location-runner",
+  "holds": "The storage location runner holds Inventory's statements and linked reset and reads the shared Fact.",
+  "manifest": "a3843a87e783ac2150495046efedd12b0b67507ca055f6491acc802a731b6c96",
+  "consumers": {
+    "examples/storage_location_runner_parity.rs": "25cb6a3d8c86eeb1d440deb11e20f7fb42ff960660af7425ca2f33862107edc4",
+    "src/lib.rs": "2e6426ac97e1f4a634ea37918e2317b6fea68d5b95eba0a731ccf8f938cab126",
+    "src/postgres.rs": "5d206038f5c021bc913bd024a46010122158fefa9f9b4c44bede029b97607182",
+    "src/tests.rs": "01739a228354c31e89dbaf4329d8080c422a8ab6e3aab89f460d1bdbd1bfd6e5"
+  }
+}

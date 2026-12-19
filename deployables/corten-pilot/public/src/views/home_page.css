@@ -1,14 +1,49 @@
 /* The public collection, invitation and launch terms on the design system's tokens. */
 .home {
   display: grid;
-  gap: var(--space-6);
+  gap: clamp(1.25rem, 3vw, 2.5rem);
   min-width: 0;
+  padding-bottom: clamp(5rem, 9vw, 8rem);
+  background:
+    radial-gradient(circle at 8% 22%, color-mix(in srgb, var(--color-primary) 8%, transparent), transparent 26rem),
+    radial-gradient(circle at 92% 68%, color-mix(in srgb, var(--color-primary) 7%, transparent), transparent 30rem);
 }
 .section {
+  position: relative;
   display: grid;
-  gap: var(--space-4);
+  gap: clamp(1.125rem, 2.6vw, 1.75rem);
   min-width: 0;
-  scroll-margin-top: 4.5rem;
+  padding: clamp(1.25rem, 4vw, 3.25rem);
+  scroll-margin-top: 5.5rem;
+  isolation: isolate;
+}
+.section::before {
+  position: absolute;
+  z-index: -1;
+  top: -8rem;
+  right: -6rem;
+  width: 22rem;
+  height: 22rem;
+  border-radius: 50%;
+  background: radial-gradient(circle, color-mix(in srgb, var(--color-primary) 13%, transparent), transparent 68%);
+  content: "";
+  pointer-events: none;
+}
+.section::after {
+  position: absolute;
+  z-index: -1;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in srgb, var(--color-primary) 36%, transparent),
+    transparent
+  );
+  content: "";
+  pointer-events: none;
 }
 .section-head {
   display: grid;
@@ -17,7 +52,9 @@
 }
 .section-title {
   margin: 0;
-  font: 600 1.5rem/1.25 var(--font-display);
+  max-width: 18ch;
+  font: 650 clamp(1.65rem, 4vw, 2.8rem)/1.04 var(--font-display);
+  letter-spacing: -0.045em;
   overflow-wrap: anywhere;
 }
 @media (--md) {
@@ -28,7 +65,8 @@
 .muted {
   margin: 0;
   color: var(--color-text-secondary);
-  line-height: 1.75;
+  max-width: 62ch;
+  line-height: 1.65;
   overflow-wrap: anywhere;
 }
 .note {
@@ -454,23 +492,25 @@
   }
 }
 
-/* A shopping entry point first, with the invitation directly below it. */
+/* The invitation and the sample hand share one spread. */
 .hero,
-.pitch,
-.invitation,
+.hero-grid,
+.lead,
+.access,
 .invitation-copy {
-  display: grid;
   min-width: 0;
+  display: grid;
   gap: var(--space-4);
 }
-.hero-grid {
-  display: grid;
-  gap: var(--space-5);
-  align-items: center;
-  padding-top: var(--space-4);
+.hero {
+  gap: var(--space-6);
 }
-.pitch {
-  justify-items: start;
+.hero-grid {
+  padding-top: var(--space-2);
+}
+.lead,
+.access {
+  gap: var(--space-3);
 }
 .kicker,
 .eyebrow {
@@ -492,171 +532,259 @@
 }
 .headline {
   margin: 0;
-  font: 600 clamp(2.25rem, 10.5vw, 4rem)/1.02 var(--font-display);
-  letter-spacing: -0.055em;
+  font: 600 clamp(2.25rem, 11.2vw, 4rem)/1.01 var(--font-display);
+  letter-spacing: -0.058em;
   text-wrap: balance;
   overflow-wrap: anywhere;
+}
+.intro {
+  margin: 0;
+  max-width: 43ch;
+  color: var(--color-text-secondary);
+  line-height: 1.45;
+  text-wrap: pretty;
 }
 .destinations {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-2);
+  align-items: center;
+  gap: 0 var(--space-3);
+  font-size: 0.8125rem;
+  color: var(--color-text-secondary);
 }
 .shop {
-  padding-inline: var(--space-3);
-  font-size: 0.8125rem;
-  border-radius: var(--radius-full);
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  font-weight: 600;
+  text-underline-offset: 0.24em;
 }
-.shop svg,
-.compare svg {
+.compare svg,
+.panel .button svg {
   flex-shrink: 0;
   width: 1.125rem;
-}
-.shop:first-child {
-  box-shadow:
-    inset 0 1px 0 #ffffff47,
-    var(--shadow-sm);
-}
-@media (width < 23rem) {
-  .destinations {
-    width: 100%;
-  }
-  .shop {
-    flex: 1 1 auto;
-    font-size: 0.75rem;
-    padding-inline: var(--space-2);
-  }
-  .shop svg {
-    display: none;
-  }
 }
 .collection {
   min-width: 0;
   border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-md);
   background: var(--color-surface-elevated);
+  box-shadow: var(--shadow-md);
   overflow: clip;
 }
-.scene {
+.scene,
+.gallery {
   position: relative;
-  isolation: isolate;
-  aspect-ratio: 1.68;
-  overflow: hidden;
   container-type: inline-size;
+  isolation: isolate;
+  display: flex;
+  align-items: end;
+  justify-content: center;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+  border: 0;
+  overflow: hidden;
+  background:
+    radial-gradient(
+      ellipse at 50% 118%,
+      color-mix(in srgb, var(--color-danger) 70%, var(--color-spotlight-background)),
+      transparent 63%
+    ),
+    radial-gradient(
+      ellipse at 8% 0%,
+      color-mix(in srgb, var(--color-info) 70%, var(--color-spotlight-background)),
+      transparent 59%
+    ),
+    linear-gradient(
+      130deg,
+      var(--color-spotlight-background),
+      var(--color-spotlight-card) 63%,
+      var(--color-spotlight-background)
+    );
+  color: var(--color-spotlight-foreground);
 }
-.sky {
-  position: absolute;
-  z-index: -1;
+.scene {
+  /* Focusing a set must not scroll the artwork into its oversized background. */
+  overflow: clip;
   width: 100%;
-  height: 100%;
-  object-fit: cover;
+  aspect-ratio: 1.65;
+  min-height: 12.5rem;
+  padding: 0 var(--space-3) var(--space-3);
 }
-.binder {
-  position: absolute;
-  inset: 7% 40% 6% 16%;
-  transform: perspective(52rem) rotateY(14deg) rotate(-10deg);
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  grid-template-rows: repeat(3, minmax(0, 1fr));
-  gap: 0.9cqw;
-  padding: 2cqw 2cqw 2cqw 4.5cqw;
-  border-radius: 2cqw;
-  background: linear-gradient(140deg, #52537b, #1a1534 56%, #413867);
-  box-shadow:
-    inset 0 0 0 1px #fff8,
-    0 0.55cqw #231847,
-    0 2cqw 5cqw #210b4f99;
-}
-.binder::before {
+.scene::before {
   content: "";
   position: absolute;
-  inset: 6% auto 6% 0;
-  width: 2.8cqw;
-  background: repeating-linear-gradient(transparent 0 13%, #eee 13% 14%, #a3a1c0 14% 16%, #130c32 16% 17%);
+  z-index: -1;
+  inset: -65% -28%;
+  background: repeating-radial-gradient(
+    ellipse 64% 26% at 50% 50%,
+    transparent 0 3%,
+    color-mix(in srgb, var(--color-spotlight-foreground) 16%, transparent) 3.15% 3.3%,
+    transparent 3.45% 5%
+  );
+  transform: rotate(-26deg);
 }
-.pocket,
-.empty {
+.guide {
+  position: absolute;
+  top: var(--space-3);
+  left: 0;
+  width: 100%;
+  text-align: center;
+  color: color-mix(in srgb, var(--color-spotlight-foreground) 88%, var(--color-warning));
+  font: 600 0.75rem/1.35 var(--font-body);
+  letter-spacing: 0.06em;
+}
+.print {
   min-width: 0;
-  border-radius: 0.8cqw;
+  display: flex;
+  flex: 1;
+  justify-content: center;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.print input {
+  position: absolute;
+  opacity: 0;
+  width: 27%;
+  height: 2.75rem;
+  margin: 0;
+  cursor: pointer;
+}
+.serial {
+  display: grid;
+  place-items: center;
+  min-height: 2.75rem;
+  width: 100%;
+  border: 1px solid color-mix(in srgb, var(--color-spotlight-foreground) 30%, transparent);
+  color: var(--color-spotlight-foreground);
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--color-spotlight-background) 74%, transparent);
+  font: 600 clamp(0.75rem, 3.5cqw, 1rem)/1 var(--font-display);
+  font-variant-numeric: tabular-nums;
+}
+.picker-title {
+  position: absolute;
+  width: 1px;
+  height: 1px;
   overflow: hidden;
+  clip-path: inset(50%);
 }
-.pocket {
-  padding: 0.55cqw;
-  background: linear-gradient(135deg, #fffcd8, #a9e3ff 40%, #bc9dff 64%, #fff0bc);
-  box-shadow: 0 0 0 1px #ffffff66;
+.face {
+  position: absolute;
+  inset: var(--space-3) var(--space-4) 4.25rem;
+  display: none;
+  grid-template-columns: 43% minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: var(--space-2);
+  align-items: center;
+  pointer-events: none;
 }
-.pocket img,
-.rare img {
+.face img {
   display: block;
   width: 100%;
   height: 100%;
-  object-fit: cover;
-  object-position: 72% 50%;
-  border-radius: inherit;
+  object-fit: contain;
+  filter: drop-shadow(0 6px 9px color-mix(in srgb, var(--color-spotlight-background) 65%, transparent));
 }
-.pocket:nth-child(2) img {
-  filter: hue-rotate(72deg);
+.print[data-print="disney-lorcana"] img {
+  /* The publisher's square photograph includes a transparent mat around the entire card. */
+  transform: scale(1.54);
 }
-.pocket:nth-child(3) img {
-  filter: hue-rotate(155deg);
-}
-.pocket:nth-child(4) img {
-  filter: hue-rotate(-72deg);
-}
-.pocket:nth-child(5) img {
-  filter: hue-rotate(295deg);
-}
-.empty {
+.identity {
   display: grid;
-  place-items: center;
-  border: 1px dashed #e1d1ffb8;
-  color: #eee7ff;
-  background: #150e2e66;
-  font: 600 2.25cqw var(--font-display);
+  justify-items: start;
+  gap: var(--space-1);
+  font: 500 clamp(0.8125rem, 3.7cqw, 1.125rem)/1.3 var(--font-body);
 }
-.rare {
-  position: absolute;
-  width: 31%;
-  aspect-ratio: 5 / 7;
-  top: 14%;
-  right: 12%;
-  transform: rotate(13deg);
-  border-radius: 7% / 5%;
-  padding: 1.35cqw;
-  background: linear-gradient(125deg, #fff6ca, #fdaadc 23%, #a6e7ff 58%, #fef6c4 82%, #c7b7ff);
-  box-shadow:
-    inset 0 0 0 2px #fff6,
-    0 0.5cqw #b797ce,
-    0 3cqw 5cqw #1a0b43aa;
-  overflow: hidden;
+.identity span:first-child {
+  font-size: 0.6875rem;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  color: color-mix(in srgb, var(--color-spotlight-foreground) 82%, var(--color-info));
 }
-.rare::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(125deg, transparent 32%, #a2eaff24 40%, #fff8e33d 46%, transparent 58%);
+.identity strong {
+  font: 700 clamp(1.125rem, 6.15cqw, 2.375rem)/1.08 var(--font-display);
+  letter-spacing: -0.04em;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
 }
-.rare span {
-  position: absolute;
-  bottom: 7%;
-  left: 11%;
-  color: white;
-  display: flex;
-  gap: 0.65cqw;
-  align-items: center;
-  font: 600 2.1cqw var(--font-display);
-  text-shadow: 0 1px 3px #150b35;
+.identity span:last-child {
+  color: color-mix(in srgb, var(--color-spotlight-foreground) 78%, var(--color-warning));
+  font-variant-numeric: tabular-nums;
 }
-.rare svg {
-  width: 2.4cqw;
-  fill: currentColor;
+.scene:has([data-print="pokemon"] input:checked) {
+  background:
+    radial-gradient(
+      ellipse at 12% 10%,
+      color-mix(in srgb, var(--color-success) 72%, var(--color-spotlight-background)),
+      transparent 65%
+    ),
+    linear-gradient(125deg, var(--color-spotlight-background), var(--color-spotlight-card));
 }
-@media (prefers-reduced-motion: no-preference) and (hover: hover) {
-  .rare {
+.scene:has([data-print="disney-lorcana"] input:checked) {
+  background:
+    radial-gradient(
+      ellipse at 12% 10%,
+      color-mix(in srgb, var(--color-info) 76%, var(--color-spotlight-background)),
+      transparent 65%
+    ),
+    linear-gradient(125deg, var(--color-spotlight-background), var(--color-spotlight-card));
+}
+.print:has(:checked) .face {
+  display: grid;
+}
+.print:has(:checked) .serial {
+  color: var(--color-spotlight-background);
+  background: linear-gradient(
+    115deg,
+    color-mix(in srgb, var(--color-info) 42%, var(--color-spotlight-foreground)),
+    color-mix(in srgb, var(--color-warning) 42%, var(--color-spotlight-foreground)) 55%,
+    color-mix(in srgb, var(--color-primary) 34%, var(--color-spotlight-foreground))
+  );
+}
+.print:has(:focus-visible) .serial,
+.catalog-print-link:focus-visible {
+  outline: 3px solid var(--color-spotlight-foreground);
+  outline-offset: 3px;
+}
+.gallery {
+  align-items: start;
+  padding: 2.75rem var(--space-3) var(--space-4);
+}
+.catalog-print-link {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+  flex: 1;
+  max-width: 10rem;
+  text-decoration: none;
+  color: var(--color-spotlight-foreground);
+  text-align: center;
+  font: 500 0.8125rem/1.3 var(--font-body);
+  overflow-wrap: anywhere;
+}
+.catalog-print-link img:not([hidden]) {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 5/7;
+  object-fit: contain;
+}
+.catalog-print-link span {
+  color: color-mix(in srgb, var(--color-spotlight-foreground) 82%, var(--color-info));
+  font-size: 0.75rem;
+}
+.catalog-print-link:hover strong {
+  text-decoration: underline;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .serial {
     transition: transform var(--motion-settle) var(--motion-ease);
   }
-  .collection:is(:hover, :focus-within) .rare {
-    transform: translateY(-3%) rotate(8deg);
+  .print:active .serial {
+    transform: scale(0.96);
+    transition-duration: var(--motion-press);
   }
 }
 .caption,
@@ -698,116 +826,97 @@
   padding: 0;
   list-style: none;
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-2);
 }
 .department {
   display: flex;
+  gap: var(--space-3);
   align-items: center;
-  gap: var(--space-2);
   min-width: 0;
-  padding: var(--space-2);
+  padding: var(--space-3) var(--space-4);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   background: linear-gradient(112deg, var(--color-surface-3), var(--color-surface) 70%);
-  color: var(--color-text);
-  font: 600 0.875rem var(--font-display);
-  text-decoration: none;
   overflow-wrap: anywhere;
 }
-.department img {
-  width: 34%;
-  height: auto;
-  aspect-ratio: 1;
-  object-fit: contain;
-  filter: drop-shadow(0 4px 4px #160b4333);
+.department svg {
+  width: 1.375rem;
+  height: 1.375rem;
+  flex: none;
+  color: var(--color-primary);
 }
-.department:first-child img {
-  object-fit: cover;
-  object-position: 72% center;
-  border-radius: var(--radius-md);
-  clip-path: inset(3% 15% round 6%);
-  rotate: -8deg;
+.department strong,
+.department span {
+  display: block;
 }
-.access {
-  display: grid;
-  align-items: center;
-  gap: var(--space-4);
-  margin-top: var(--space-3);
-  padding-block: var(--space-5);
+.department strong {
+  font: 600 1rem/1.4 var(--font-display);
+}
+.department span {
+  margin-top: var(--space-1);
+  font: 500 0.8125rem/1.4 var(--font-body);
+  color: var(--color-text-secondary);
+}
+.invitation {
+  padding-block: var(--space-6);
   border-block: 1px solid var(--color-border);
 }
-.highlight-one {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--space-2);
-}
 .highlights {
-  display: none;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  display: grid;
   gap: var(--space-4);
 }
 .highlight {
+  display: grid;
+  gap: var(--space-1);
   min-width: 0;
+  border-left: 2px solid var(--color-primary);
+  padding-inline-start: var(--space-3);
 }
 .highlight-label {
-  color: var(--color-text-secondary);
-  font-size: 0.75rem;
-  font-weight: 600;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  overflow-wrap: anywhere;
+  font: 600 1rem/1.3 var(--font-display);
 }
 .highlight-value {
-  font-size: 0.875rem;
-  font-weight: 600;
-  overflow-wrap: anywhere;
+  color: var(--color-text-secondary);
+  font-size: 0.9375rem;
 }
 @media (--md) {
-  .hero {
-    gap: var(--space-6);
-  }
   .hero-grid {
-    grid-template-columns: minmax(0, 0.97fr) minmax(0, 1fr);
-    gap: var(--space-6);
-    padding-block: var(--space-3);
+    grid-template-columns: minmax(0, 0.94fr) minmax(0, 1fr);
+    column-gap: var(--space-6);
+    align-content: center;
+    padding-block: var(--space-6);
   }
-  .pitch {
-    gap: var(--space-6);
+  .collection {
+    grid-column: 2;
+    grid-row: 1 / 3;
+    align-self: center;
+  }
+  .scene {
+    aspect-ratio: 1.38;
+    padding: var(--space-4);
+  }
+  .face {
+    inset: var(--space-5) var(--space-5) 5rem;
+    gap: var(--space-4);
   }
   .headline {
-    font-size: clamp(2.75rem, 5.55vw, 4.4rem);
+    font-size: clamp(2.6rem, 5.6vw, 4.75rem);
   }
   .shelf {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: var(--space-3);
   }
-  .highlight-one {
-    display: none;
-  }
   .highlights {
-    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 @media (min-width: 64rem) {
-  .access {
-    grid-template-columns: minmax(0, 1.4fr) minmax(21rem, 1fr);
-    gap: var(--space-8);
-  }
-  .shop {
-    font-size: 0.9375rem;
-    padding-inline: var(--space-5);
-    min-height: 3.125rem;
-  }
   .department {
     gap: var(--space-3);
     font-size: 1.125rem;
     padding-inline: var(--space-4);
   }
-  .department img {
-    width: min(36%, 5.25rem);
-  }
+
   .caption strong {
     font-size: 1.125rem;
   }
@@ -825,7 +934,7 @@
   box-shadow: var(--shadow-lg);
 }
 .example::backdrop {
-  background: #0e072ea8;
+  background: color-mix(in srgb, var(--color-spotlight-background) 66%, transparent);
 }
 .collection > .example-body:not(:target) {
   display: none;
@@ -880,17 +989,50 @@
   box-shadow: var(--shadow-lg);
   scroll-margin-top: 4.5rem;
 }
+.panel-hero,
+.example-body {
+  --muted-foreground: var(--color-text-secondary);
+}
 .panel-hero {
   gap: var(--space-3);
-  box-shadow: var(--shadow-sm);
+  padding: 0;
+  border: none;
+  background: transparent;
+  box-shadow: none;
 }
-.panel-head {
-  display: grid;
-  gap: var(--space-2);
+.panel-hero .button {
+  min-height: 3rem;
+  font-size: 1rem;
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--color-spotlight-foreground) 28%, transparent),
+    var(--shadow-sm);
 }
-.panel-title {
-  margin: 0;
-  font: 600 1.875rem/1.2 var(--font-display);
+.panel-hero .note {
+  font-size: 0.8125rem;
+}
+.panel .input::placeholder {
+  color: var(--color-text-secondary);
+  opacity: 1;
+}
+.panel-hero .input {
+  min-width: 0;
+  font-size: 1rem;
+}
+@media (width >= 64rem) {
+  .panel-hero .form {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .panel-hero .form > * {
+    grid-column: 1 / -1;
+  }
+  .panel-hero .form .field {
+    grid-column: 1;
+  }
+  .panel-hero .form .button {
+    grid-column: 2;
+    align-self: end;
+    font-size: 0.875rem;
+  }
 }
 .prefill {
   display: flex;
@@ -948,6 +1090,7 @@
 }
 .pair {
   display: grid;
+  align-items: start;
   gap: var(--space-3);
 }
 @media (--md) {
@@ -983,19 +1126,179 @@
   color: var(--color-primary);
 }
 
-/* The roster: one, two, then five across. */
+/* Give the bilingual label its own row when the roster has an odd count. */
 .roster-grid {
   display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-3);
 }
-@media (min-width: 40rem) {
-  .roster-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+
+/* Lower-page editorial rhythm: every section gets a clear job and a distinct surface. */
+.section[data-section="game_roster"] .button {
+  min-height: 4.75rem;
+  justify-content: space-between;
+  padding: var(--space-4) var(--space-5);
+  border-radius: var(--radius-lg);
+  text-align: start;
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--color-spotlight-foreground) 7%, transparent);
+}
+
+.section[data-section="open_offers"] .card {
+  position: relative;
+  min-height: 14rem;
+  padding: clamp(1.25rem, 3vw, 2rem);
+  border-color: color-mix(in srgb, var(--color-primary) 24%, var(--color-border));
+  background: linear-gradient(
+    145deg,
+    color-mix(in srgb, var(--color-primary) 15%, var(--color-surface-elevated)),
+    var(--color-surface) 75%
+  );
+  color: var(--color-text);
+  box-shadow:
+    var(--shadow-lg),
+    inset 0 1px 0 color-mix(in srgb, var(--color-primary) 16%, transparent);
+}
+.section[data-section="open_offers"] .card::after {
+  position: absolute;
+  right: -2rem;
+  bottom: -4rem;
+  width: 11rem;
+  height: 11rem;
+  border: 1px solid color-mix(in srgb, var(--color-primary) 22%, transparent);
+  border-radius: 2rem;
+  content: "";
+  rotate: 20deg;
+}
+.section[data-section="open_offers"] .card-title {
+  max-width: 18ch;
+  font-size: clamp(1.25rem, 3vw, 1.75rem);
+}
+.section[data-section="open_offers"] .amount {
+  color: var(--color-primary);
+  font-size: clamp(1.5rem, 3vw, 2.25rem);
+}
+.section[data-section="open_offers"] .steps {
+  gap: var(--space-2);
+  padding-inline-start: var(--space-2);
+}
+.section[data-section="open_offers"] .step {
+  position: relative;
+  min-height: 3.5rem;
+  padding: var(--space-2) 0 var(--space-2) var(--space-4);
+  border-left: 1px solid color-mix(in srgb, var(--color-border-strong) 72%, transparent);
+}
+.section[data-section="open_offers"] .step:last-child {
+  border-left-color: transparent;
+}
+.section[data-section="open_offers"] .step-number {
+  position: absolute;
+  top: var(--space-2);
+  left: -0.8rem;
+  width: 1.6rem;
+  min-width: 1.6rem;
+  height: 1.6rem;
+  border: 1px solid color-mix(in srgb, var(--color-primary) 40%, var(--color-border));
+  border-radius: 50%;
+  background: var(--color-primary);
+  color: var(--color-primary-foreground);
+  box-shadow: 0 0 0 0.3rem var(--color-surface);
+}
+
+.section[data-section="fee_comparison"] .table-box {
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-lg);
+}
+.section[data-section="fee_comparison"] .table {
+  min-width: 42rem;
+}
+.section[data-section="fee_comparison"] .table th,
+.section[data-section="fee_comparison"] .table td {
+  padding: var(--space-4);
+}
+.section[data-section="fee_comparison"] .table thead th:nth-child(2),
+.section[data-section="fee_comparison"] .table tbody td:nth-child(2) {
+  background: color-mix(in srgb, var(--color-primary) 11%, var(--color-surface));
+}
+.section[data-section="fee_comparison"] .table thead th:nth-child(2) {
+  color: var(--color-primary);
+}
+.section[data-section="fee_comparison"] .table tbody tr {
+  border-top: 1px solid var(--color-border);
+}
+
+.section[data-section="founders_offer"] .section-title {
+  max-width: 24ch;
+}
+.section[data-section="founders_offer"] .button {
+  border-color: color-mix(in srgb, var(--color-warning) 46%, var(--color-border));
+  background: linear-gradient(
+    120deg,
+    color-mix(in srgb, var(--color-warning) 36%, var(--color-surface-elevated)),
+    color-mix(in srgb, var(--color-primary) 25%, var(--color-surface-elevated))
+  );
+  color: var(--color-text);
+  box-shadow:
+    var(--shadow-md),
+    inset 0 1px 0 color-mix(in srgb, var(--color-spotlight-foreground) 34%, transparent);
+}
+
+.section[data-section="final_cta"] {
+  padding: clamp(1.5rem, 5vw, 4rem);
+}
+.section[data-section="final_cta"] .secondary {
+  border-color: color-mix(in srgb, var(--color-spotlight-foreground) 24%, transparent);
+  background: color-mix(in srgb, var(--color-spotlight-foreground) 7%, transparent);
+  color: var(--color-spotlight-foreground);
+}
+.section[data-section="final_cta"] .panel {
+  border-color: color-mix(in srgb, var(--color-spotlight-foreground) 11%, transparent);
+  background: color-mix(in srgb, var(--color-spotlight-foreground) 4%, transparent);
+  box-shadow:
+    var(--shadow-lg),
+    inset 0 1px 0 color-mix(in srgb, var(--color-spotlight-foreground) 8%, transparent);
+}
+.section[data-section="final_cta"] .input {
+  border-color: color-mix(in srgb, var(--color-spotlight-foreground) 18%, transparent);
+  background: color-mix(in srgb, var(--color-spotlight-background) 50%, transparent);
+}
+
+.section[data-section="faq"] .group {
+  border-radius: var(--radius-xl);
+  background: color-mix(in srgb, var(--color-surface) 75%, transparent);
+}
+@media (width < 48rem) {
+  .home {
+    gap: var(--space-3);
+    padding-bottom: var(--space-4);
+  }
+  .section {
+    gap: var(--space-3);
+    padding: var(--space-3);
+  }
+  .section-title {
+    font-size: clamp(1.5rem, 7vw, 2.1rem);
+  }
+  .section[data-section="open_offers"] .card {
+    min-height: 12rem;
+  }
+}
+@media (width < 64rem) {
+  .roster-grid > :first-child:nth-last-child(odd) {
+    grid-column: 1 / -1;
+  }
+  .roster-grid .button {
+    padding-inline: var(--space-2);
+    font-size: 0.875rem;
+    overflow-wrap: anywhere;
+    text-wrap: balance;
   }
 }
 @media (min-width: 64rem) {
   .roster-grid {
     grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+  .section[data-section="game_roster"] .roster-grid {
+    gap: var(--space-2);
   }
 }
 

@@ -105,7 +105,6 @@ export const releaseQualificationScopeRegistry = Object.freeze({
   // Deployables by directory name under deployables/. A directory that is not
   // registered here (for example a renamed deployable) fails closed.
   deployables: Object.freeze({
-    "admin-web": "runtime",
     "agent-apps": "runtime",
     "marketplace-seed-testing": "seed-machinery",
     // Not deployed (deployables/corten-pilot/AGENTS.md). `runtime` keeps a pilot change in the
@@ -282,10 +281,19 @@ export const releaseQualificationScopeRegistry = Object.freeze({
     "corten-pilot.yml": "ci",
     "native-discovery-host-cache.yml": "ci",
     "ci-image-mirrors.yml": "release",
+    "discovery-alert-notification-decode-census.yml": "ci",
+    "discovery-alert-page-decode-census.yml": "ci",
     "discovery-category-decode-census.yml": "ci",
+    "discovery-feed-row-decode-census.yml": "ci",
+    "discovery-item-detail-decode-census.yml": "ci",
+    "discovery-market-decode-census.yml": "ci",
+    "discovery-offer-standing-decode-census.yml": "ci",
     "discovery-picker-decode-census.yml": "ci",
     "discovery-suggestion-image-publish.yml": "release",
     "discovery-suggestion-staging-owner.yml": "release",
+    "inventory-channel-allocation-decode-census.yml": "ci",
+    "support-affected-line-decode-census.yml": "ci",
+    "platform-policy-decode-census.yml": "ci",
     "issue-form-labels.yml": "ci",
     "marketplace-easypost-refund-event-replay.yml": "release",
     "marketplace-provider-proof-status.yml": "ci",
@@ -299,6 +307,8 @@ export const releaseQualificationScopeRegistry = Object.freeze({
     "platform-db-duration-drift.yml": "ci",
     "platform-dependency-audit.yml": "ci",
     "platform-delivery-health.yml": "ci",
+    "platform-domain-health.yml": "ci",
+    "platform-production-marker-recovery-receipt.yml": "ci",
     "platform-credential-health.yml": "ci",
     "platform-digitalocean-drift-digest.yml": "ci",
     "platform-discovery-reader-preflight.yml": "ci",

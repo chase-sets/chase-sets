@@ -635,6 +635,17 @@
       "reason": "URLSearchParams serialization in the extension is not a server Connection mutation."
     },
     {
+      "file": "bounded-contexts/channels/features/connector-client/domain/tcgplayer-staged-import-executor.ts",
+      "symbol": "moveBody",
+      "sink": "form.append",
+      "ordinal": 1,
+      "keys": [],
+      "disposition": "excluded",
+      "sourceSymbol": "bounded-contexts/channels/features/connector-client/domain/tcgplayer-staged-import-executor.ts::moveBody",
+      "foldTest": "bounded-contexts/channels/features/connections/api/versioned-connection-authority.test.ts::excludes sibling facts and credentials from the canonical Connection fold",
+      "reason": "URLSearchParams serialization in the extension is not a server Connection mutation."
+    },
+    {
       "file": "bounded-contexts/channels/features/connector-feed/api/runtime.ts",
       "symbol": "createConnectorFeedRuntime > publishEvidenceWithdrawals",
       "sink": "deps.eventStore.appendToStreamInTransaction",
@@ -742,23 +753,34 @@
     },
     {
       "file": "bounded-contexts/channels/features/ebay-connection/api/listing-matches.ts",
-      "symbol": "createEbayListingMatches > record",
+      "symbol": "createEbayListingMatches > processListingCheck > reconcile",
       "sink": "deps.eventStore.appendToStreamInTransaction",
       "ordinal": 1,
       "keys": [],
       "disposition": "excluded",
-      "sourceSymbol": "bounded-contexts/channels/features/ebay-connection/api/listing-matches.ts::createEbayListingMatches > record",
+      "sourceSymbol": "bounded-contexts/channels/features/ebay-connection/api/listing-matches.ts::createEbayListingMatches > processListingCheck > reconcile",
+      "foldTest": "bounded-contexts/channels/features/connections/api/versioned-connection-authority.test.ts::excludes sibling facts and credentials from the canonical Connection fold",
+      "reason": "The check completion wakes publication reconciliation through its own listing-check stream, not the Connection stream."
+    },
+    {
+      "file": "bounded-contexts/channels/features/ebay-connection/api/listing-matches.ts",
+      "symbol": "createEbayListingMatches > processListingCheck > record",
+      "sink": "deps.eventStore.appendToStreamInTransaction",
+      "ordinal": 1,
+      "keys": [],
+      "disposition": "excluded",
+      "sourceSymbol": "bounded-contexts/channels/features/ebay-connection/api/listing-matches.ts::createEbayListingMatches > processListingCheck > record",
       "foldTest": "bounded-contexts/channels/features/connections/api/versioned-connection-authority.test.ts::excludes sibling facts and credentials from the canonical Connection fold",
       "reason": "Existing offer management and ending write only the channel-listing stream, never Connection authority."
     },
     {
       "file": "bounded-contexts/channels/features/ebay-connection/api/listing-matches.ts",
-      "symbol": "createEbayListingMatches",
+      "symbol": "createEbayListingMatches > processListingCheck",
       "sink": "deps.eventStore.appendToStreamInTransaction",
       "ordinal": 1,
       "keys": [],
       "disposition": "excluded",
-      "sourceSymbol": "bounded-contexts/channels/features/ebay-connection/api/listing-matches.ts::createEbayListingMatches",
+      "sourceSymbol": "bounded-contexts/channels/features/ebay-connection/api/listing-matches.ts::createEbayListingMatches > processListingCheck",
       "foldTest": "bounded-contexts/channels/features/connections/api/versioned-connection-authority.test.ts::excludes sibling facts and credentials from the canonical Connection fold",
       "reason": "Seller listing scans append to the eBay listing-scan stream, not the Connection stream."
     },
@@ -1048,6 +1070,17 @@
       "sourceSymbol": "bounded-contexts/channels/features/tcgplayer-csv/api/runtime.ts::createTcgplayerCsvRuntime > bindConnectorReadbackRun",
       "foldTest": "bounded-contexts/channels/features/connections/api/versioned-connection-authority.test.ts::excludes sibling facts and credentials from the canonical Connection fold",
       "reason": "A connector-readback run binding appends its own run stream, not Connection lifecycle events."
+    },
+    {
+      "file": "bounded-contexts/channels/features/tcgplayer-csv/api/runtime.ts",
+      "symbol": "createTcgplayerCsvRuntime > admitConnectorReadbackMove",
+      "sink": "dependencies.transactionalEventStore.appendToStreamInTransaction",
+      "ordinal": 1,
+      "keys": [],
+      "disposition": "excluded",
+      "sourceSymbol": "bounded-contexts/channels/features/tcgplayer-csv/api/runtime.ts::createTcgplayerCsvRuntime > admitConnectorReadbackMove",
+      "foldTest": "bounded-contexts/channels/features/connections/api/versioned-connection-authority.test.ts::excludes sibling facts and credentials from the canonical Connection fold",
+      "reason": "A connector-readback Live move admission appends its own run stream, not Connection lifecycle events."
     },
     {
       "file": "bounded-contexts/channels/features/tcgplayer-csv/integrations/outbound-sync-settlement.ts",

@@ -25,7 +25,6 @@
       "route": {
         "routeId": "categories",
         "routePath": "categories",
-        "fileExport": "./routes/admin/categories",
         "routeType": "route",
         "sourceContext": "catalog",
         "section": "catalog"
@@ -44,7 +43,6 @@
       "route": {
         "routeId": "categories-detail",
         "routePath": "categories/:id",
-        "fileExport": "./routes/admin/categories-detail",
         "routeType": "route",
         "sourceContext": "catalog",
         "section": "catalog"

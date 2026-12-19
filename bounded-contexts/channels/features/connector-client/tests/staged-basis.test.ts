@@ -240,12 +240,12 @@ describe("automatic Staged reservation preparation", () => {
       return seen;
     };
     for (const claims of Object.values(await observed())) expect(claims.every((value) => value === null)).toBe(true);
-    // Control: marking signed in once the body was read, before the parse and row proof, reports all three.
+    // Control: marking signed in before validating the streamed rows reports all three.
     const early = mutatedStagedImport({
       basis: [
         [
-          "    if (csv === null) return overflow();\n",
-          "    if (csv === null) return overflow();\n    await ports.signedIn?.(true);\n",
+          "    if (!pre) return incomplete();\n",
+          "    await ports.signedIn?.(true);\n    if (!pre) return incomplete();\n",
         ],
       ],
     });
@@ -310,6 +310,18 @@ describe("automatic Staged reservation preparation", () => {
     });
     expect(f.dispatchOnce).toHaveBeenCalledOnce();
     expect(JSON.stringify([f.reports, await f.journal.read(f.input.connectionId)])).not.toContain("private-sentinel");
+  });
+  it("composes the same basis and delta against a 5,000-row export", async () => {
+    const largeRows = [
+      ...records,
+      ...Array.from({ length: 4_998 }, (_, index) => `${index + 1000},Near Mint,unchanged,1,0,1.00`),
+    ];
+    const f = await fixture(largeRows);
+    expect(await f.run()).toMatchObject({ outcome: "ok" });
+    expect(f.proof.expectedRows).toBe(5_000);
+    expect(f.prepare.mock.calls[0]![1]!.composedRows).toHaveLength(1);
+    expect(f.dispatchOnce).toHaveBeenCalledOnce();
+    expect(calls).toEqual(["GET|/basis||"]);
   });
   it.each(["changedAfterWait", "earlyWake", "oversizedAuthority"] as const)("never reads after %s", async (reason) => {
     const f = await fixture();
@@ -391,13 +403,13 @@ describe("automatic Staged reservation preparation", () => {
     ["nonmember pending", [...records, "103,Near Mint,c,1,1,1.00"], "pending quantity changes"],
     [
       "oversize",
-      [records[0]!, "102,Near Mint," + "x".repeat(1_048_576) + ",1,0,1.00"],
-      "limit of 512 listings or a 1 MB",
+      [records[0]!, "102,Near Mint," + "x".repeat(16_777_216) + ",1,0,1.00"],
+      "limit of 100,000 listings or a 16 MiB",
     ],
     [
       "too many rows",
-      Array.from({ length: 513 }, (_, i) => i + 101 + ",Near Mint,b,1,0,1.00"),
-      "limit of 512 listings or a 1 MB",
+      Array.from({ length: 100_001 }, (_, i) => i + 101 + ",Near Mint,b,1,0,1.00"),
+      "limit of 100,000 listings or a 16 MiB",
     ],
     ["incomplete", records, "couldn't verify all"],
     ["schema", records, "couldn't verify all"],
@@ -411,7 +423,9 @@ describe("automatic Staged reservation preparation", () => {
     if (reason === "no proof") f.settings.proof = null;
     if (reason === "seller mismatch") f.proof.pairingId = "other";
     if (reason === "desired changed") f.settings.staleAfterRead = true;
-    expect((await f.run()).stagedHold).toMatchObject({
+    const hold = (await f.run()).stagedHold;
+    if (reason === "incomplete") expect(hold?.nextAction).toContain("No partial inventory");
+    expect(hold).toMatchObject({
       heldListings: reason === "absent" ? 1 : 2,
       summary: expect.stringContaining(expected),
       nextAction: expect.any(String),

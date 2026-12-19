@@ -105,7 +105,6 @@
   "publicExports": [
     ".",
     "./context",
-    "./routes/*",
     "./seed-support/*",
     "./server",
     "./integration/link-intents"
@@ -129,6 +128,19 @@
       "order": 50,
       "projectionHandlerSetNames": [
         "fulfillment-channel-observation-subscription"
+      ]
+    },
+    {
+      "sourceContextName": "channels",
+      "projectionName": "fulfillment-channel-tracking-writeback-subscription",
+      "subscriptionVersion": 1,
+      "filterToEventTypes": true,
+      "eventTypes": [
+        "channels.tracking-writeback.reported"
+      ],
+      "order": 51,
+      "projectionHandlerSetNames": [
+        "fulfillment-channel-tracking-writeback-subscription"
       ]
     },
     {
@@ -225,12 +237,23 @@
       "resetStrategy": "replay-only"
     },
     {
+      "projectionName": "fulfillment-channel-tracking-writeback-subscription",
+      "sourceContextNames": [
+        "channels"
+      ],
+      "ownedTables": [],
+      "sideEffectOnly": true,
+      "requiredDuringBootstrap": false,
+      "resetStrategy": "replay-only"
+    },
+    {
       "projectionName": "fulfillment-channel-record-projection",
       "sourceContextNames": [
         "fulfillment"
       ],
       "ownedTables": [
-        "fulfillment_channel_fulfillment_record_tenant_resolutions"
+        "fulfillment_channel_fulfillment_record_tenant_resolutions",
+        "fulfillment_channel_package_pages"
       ],
       "requiredDuringBootstrap": false,
       "resetStrategy": "replay-only"
@@ -649,14 +672,15 @@
       "surfaces": [
         "api-route:bounded-contexts/fulfillment/features/channel-fulfillment/api/postage-route.ts:POST /batch",
         "api-route:bounded-contexts/fulfillment/features/channel-fulfillment/api/postage-route.ts:POST /documents",
+        "api-route:bounded-contexts/fulfillment/features/channel-fulfillment/api/postage-route.ts:POST /labels",
         "api-route:bounded-contexts/fulfillment/features/channel-fulfillment/api/postage-route.ts:POST /preview",
         "api-route:bounded-contexts/fulfillment/features/channel-fulfillment/api/postage-route.ts:POST /ready"
       ],
       "visibleDestination": {
-        "description": "The seller receives the ready orders without a label, their unfinished batches, the selected orders' label quotes and total with the orders that share a package, a confirmed batch's per-package purchase state, or its labels and packing slips in package order."
+        "description": "The seller receives the ready orders without a label, their unfinished batches, the selected orders' label quotes and total with the orders that share a package, each package's weight, and what the wallet covers and lacks, a confirmed batch's per-package purchase state, its labels and packing slips in package order, or one PDF of its bought labels for each size and provider mode."
       },
       "proof": {
-        "authoritativeResponse": "These reads write nothing except closing a combined order's hold once its package's purchase has closed. The ready list leaves out orders whose label is bought or being bought; the preview combines only orders on the same connection and tenant with the same shipping choice, ship-from and identical normalized recipient and address, each with a verified US dollar value, unless the seller ships them separately, quotes each package without buying and returns a digest of exactly what was reviewed and which orders share a package; the batch and documents reads recheck every order against the caller's location scope and rebuild each package's state and label from its durable purchase record without buying.",
+        "authoritativeResponse": "These reads write nothing except closing a combined order's hold once its package's purchase has closed. The ready list leaves out orders whose label is bought or being bought; the preview combines only orders on the same connection and tenant with the same shipping choice, ship-from and identical normalized recipient and address, each with a verified US dollar value, unless the seller ships them separately, applies any weight the seller entered for a package (a letter weighed over 3.5 oz ships as a parcel), quotes each package without buying and returns a digest of exactly what was reviewed, which orders share a package and what each weighs; the batch, documents and labels reads recheck every order against the caller's location scope and rebuild each package's state and label from its durable purchase record without buying, and a label sheet is refused rather than printed without any bought label of its size and provider mode.",
         "tests": [
           "bounded-contexts/fulfillment/features/channel-fulfillment/tests/postage.test.ts"
         ]
@@ -675,9 +699,49 @@
         "description": "The seller receives the confirmed batch with each package's committed purchase state, label and tracking."
       },
       "proof": {
-        "authoritativeResponse": "The confirmation is stored once per reviewed attempt and refused when rates or orders changed. Each package is bought under one durable purchase operation keyed by batch and order, with a single active label per order. A combined package also holds every other order's label target before anything is bought, so no other label is bought for any of its orders, and releases those holds when the package is not bought. A package whose order changed since review is not bought. The provider shipment is recorded on that operation before anything is bought, and every later attempt buys only that shipment, which the provider never buys twice. Only test-mode shipments at the reviewed price are bought. An unknown outcome stays checking until that shipment shows a label; time never closes it. A ledger write that fails stops the batch. The response is rebuilt from those committed operations.",
+        "authoritativeResponse": "The confirmation is stored once per reviewed attempt, with the weight each package is bought at, and refused when rates, orders or weights changed. Each package is bought under one durable purchase operation keyed by batch and order, with a single active label per order. A combined package also holds every other order's label target before anything is bought, so no other label is bought for any of its orders, and releases those holds when the package is not bought. A package whose order changed since review is not bought. The provider shipment is recorded on that operation before anything is bought, and every later attempt buys only that shipment, which the provider never buys twice. Only test-mode shipments at the reviewed price are bought. An unknown outcome stays checking until that shipment shows a label; time never closes it. A ledger write that fails stops the batch. The response is rebuilt from those committed operations.",
         "tests": [
           "bounded-contexts/fulfillment/features/channel-fulfillment/tests/postage.test.ts"
+        ]
+      }
+    },
+    {
+      "id": "fulfillment.channel-package-lifecycle",
+      "owner": "fulfillment",
+      "risk": "important",
+      "strategy": "snapshot-return",
+      "surfaces": [
+        "api-route:bounded-contexts/fulfillment/features/channel-fulfillment/api/package-route.ts:POST /:packageId/pack",
+        "api-route:bounded-contexts/fulfillment/features/channel-fulfillment/api/package-route.ts:POST /:packageId/dispatch"
+      ],
+      "visibleDestination": {
+        "description": "The seller receives the package's current packed and dispatched state, including each member order's write-back status."
+      },
+      "proof": {
+        "authoritativeResponse": "Pack and dispatch append the package facts with the named expected version and return the rebuilt package state. Dispatch refuses unpacked packages and records one durable connector write-back intent per eligible member order; retries with the same idempotency key return the existing result.",
+        "tests": [
+          "bounded-contexts/fulfillment/features/channel-fulfillment/tests/package-route.test.ts",
+          "bounded-contexts/fulfillment/features/channel-fulfillment/tests/package-lifecycle.db.test.ts"
+        ]
+      }
+    },
+    {
+      "id": "fulfillment.channel-package-tracking-retry",
+      "owner": "fulfillment",
+      "risk": "important",
+      "strategy": "optimistic-with-correction",
+      "surfaces": [
+        "api-route:bounded-contexts/fulfillment/features/channel-fulfillment/api/package-route.ts:POST /:packageId/write-back/:recordId/retry"
+      ],
+      "visibleDestination": {
+        "description": "A seller can queue one new tracking attempt after a proven rejection; unknown outcomes remain blocked."
+      },
+      "proof": {
+        "correction": "The package read model consumes the published Channels outcome and replaces pending with the durable applied, rejected, or unknown timestamp and reason.",
+        "authoritativeResponse": "The retry appends a package fact and never retries a shipped message or an uncertain outcome; the Channels projection derives one new connection-subject operation from that fact.",
+        "tests": [
+          "bounded-contexts/fulfillment/features/channel-fulfillment/domain/package-shipping.test.ts",
+          "bounded-contexts/fulfillment/features/channel-fulfillment/tests/package-route.test.ts"
         ]
       }
     },
@@ -871,12 +935,7 @@
         "api-route:bounded-contexts/fulfillment/features/return-shipments/api/route.ts:POST /:returnShipmentId/corrections",
         "api-route:bounded-contexts/fulfillment/features/return-shipments/api/route.ts:POST /evidence",
         "api-route:bounded-contexts/fulfillment/features/return-shipments/api/route.ts:POST /unidentified",
-        "api-route:bounded-contexts/fulfillment/features/return-shipments/api/route.ts:POST /unidentified/:unidentifiedPackageId/reconcile",
-        "post-form:bounded-contexts/fulfillment/features/return-shipments/ui/facility-intake-page.tsx:H1abed2c1c746#1",
-        "post-form:bounded-contexts/fulfillment/features/return-shipments/ui/facility-intake-page.tsx:H1abed2c1c746#2",
-        "post-form:bounded-contexts/fulfillment/features/return-shipments/ui/facility-intake-page.tsx:H1abed2c1c746#3",
-        "post-form:bounded-contexts/fulfillment/features/return-shipments/ui/facility-intake-page.tsx:H1abed2c1c746#4",
-        "route-action:bounded-contexts/fulfillment/features/return-shipments/ui/routes/return-intake.tsx"
+        "api-route:bounded-contexts/fulfillment/features/return-shipments/api/route.ts:POST /unidentified/:unidentifiedPackageId/reconcile"
       ],
       "visibleDestination": {
         "description": "Facility intake writes return authoritative attachment, aggregate-version, duplicate, custody, correction, or reconciliation results. The workstation derives its success state from that command response and treats projection-backed queues as refreshable operational context."
@@ -884,8 +943,7 @@
       "proof": {
         "authoritativeResponse": "The intake API builds mutation responses from private object-storage writes or aggregate command results. The admin action redirects only after those responses succeed, carries the authoritative outcome as its result state, and renders stale conflicts without claiming completion.",
         "tests": [
-          "bounded-contexts/fulfillment/features/return-shipments/api/route.test.ts",
-          "bounded-contexts/fulfillment/features/return-shipments/ui/facility-intake-page.test.tsx"
+          "bounded-contexts/fulfillment/features/return-shipments/api/route.test.ts"
         ]
       }
     },
@@ -1105,7 +1163,6 @@
         {
           "routeId": "return-intake",
           "routePath": "return-intake",
-          "fileExport": "./routes/admin/return-intake",
           "routeType": "route",
           "sourceContext": "fulfillment",
           "section": "commerce"

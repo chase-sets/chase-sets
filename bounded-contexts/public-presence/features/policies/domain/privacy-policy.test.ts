@@ -136,7 +136,7 @@ describe("Privacy Policy candidate", () => {
   it("cites only product-truth references that resolve to real source lines", () => {
     for (const section of privacyPolicyArtifact.sections) {
       for (const reference of section.reviewManifest.productTruthRefs) {
-        if (!/:\d+(-\d+)?$/.test(reference)) continue;
+        if (!/:\d+(-\d+)?$/.test(reference) && !reference.startsWith("deployables/corten-pilot/")) continue;
         const slice = readCitedSourceSlice(repoRoot, reference);
         expect(slice.error, `${section.id} -> ${reference}`).toBeUndefined();
       }
@@ -160,7 +160,7 @@ describe("Privacy Policy candidate", () => {
     );
     const [capture, strategy, onboarding] = section.reviewManifest.assumptions;
     expect(capture.assertion).toContain("records capture");
-    expect(capture.evidenceRef).toContain("runtime.ts:3315-3359");
+    expect(capture.evidenceRef).toContain("runtime.ts:3318-3362");
     expect(capture.evidenceRef).toContain("domain.ts:1091-1128");
     expect(capture.evidenceRef).not.toMatch(/1485-1515|0006-stripe-connect/);
     expect(strategy.evidenceRef).toBe("docs/adr/0006-stripe-connect-custom-account-experience.md:15");
@@ -183,8 +183,9 @@ describe("Privacy Policy candidate", () => {
     );
   });
 
-  it("lists exactly the consumer facts the Corten marketplace now evidences", () => {
+  it("lists exactly the facts the Corten marketplace and admin now evidence", () => {
     expect(privacyPilotEvidencedFacts.map((fact) => fact.factId).sort()).toEqual([
+      "cache-storage-admin-pwa",
       "cache-storage-marketplace-pwa",
       "provider-loader-connect-js-notification-banner",
       "provider-loader-connect-js-payout-setup-page",
@@ -393,7 +394,9 @@ describe(
           expect.stringContaining(
             "operator-only subject 'catalog.primaryWorkbench.observationSelection.*' is not counsel-visible",
           ),
-          expect.stringContaining("operator-only subject 'chase-sets-admin-pwa-v1' is not counsel-visible"),
+          expect.stringContaining(
+            "operator-only subject 'corten-pwa@deployables/corten-pilot/admin' is not counsel-visible",
+          ),
         ]),
       );
     });
@@ -469,7 +472,7 @@ describe(
       }));
       expectSoleViolation(
         evaluate(privacyPolicyArtifact, privacyProductTruthBindings, mutant),
-        /pilot evidence 'deployables\/corten-pilot\/marketplace\/src\/app\.rs:2058' for binding 'cache-storage-marketplace-pwa' no longer carries '\.pwa\(retired_pwa\(\)\)'\./,
+        /pilot evidence 'deployables\/corten-pilot\/marketplace\/src\/app\.rs#register-pwa' for binding 'cache-storage-marketplace-pwa' no longer carries '\.pwa\(retired_pwa\(\)\)'\./,
       );
     });
 

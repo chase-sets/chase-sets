@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/ordering/features/orders/integrations/supply/inventory-supply-runner",
+  "holds": "The Ordering inventory supply runner holds Ordering's inventory item, hold and pending hold claim input projection writes and reads the shared Fact.",
+  "manifest": "250617fd1751689d14927742244f787e7b5edb8c51639f6bbba9ebfae5d5c9a1",
+  "consumers": {
+    "examples/ordering_inventory_supply_runner_parity.rs": "3c8b29758df53dcc9c229879838307dbd9f8c4ab2562255812d8e9ce516cee16",
+    "src/lib.rs": "96fcf5bd9da5973d2d8dc5e1143ef6750795c62174ee3e5f2aaa87c5d27f59ef",
+    "src/postgres.rs": "fc4609d4f377127953bbca9492b47dcc61da74f82b5c317dbc0e7201517120b6",
+    "src/tests.rs": "54b4f2a3dd96ff05c9589ef495c08fef3ae4403d4177d3548290154bc1b49822"
+  }
+}

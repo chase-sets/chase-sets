@@ -1,12 +1,11 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import vm from "node:vm";
 import { parse } from "yaml";
 import ts from "@chase-sets/typescript-compiler-api";
 import { describe, expect, it, vi } from "vitest";
-import { resolveAdminWebRouteConfigRecords } from "../deployables/admin-web/app/host.ts";
-import * as rehearsal from "../deployables/admin-web/e2e/support/whole-game-rehearsal.ts";
+import * as rehearsal from "../deployables/corten-pilot/e2e/admin/support/whole-game-rehearsal.ts";
 
 import {
   WholeGameRehearsalRefusal,
@@ -23,10 +22,10 @@ import {
   startConfirmationRefusal,
   validateWholeGameReceipt,
   wholeGameReceiptSchemaVersion,
-} from "../deployables/admin-web/e2e/support/whole-game-rehearsal.ts";
+} from "../deployables/corten-pilot/e2e/admin/support/whole-game-rehearsal.ts";
 
 // Pure decisions behind the #9220 whole-game staging rehearsal journeys in
-// deployables/admin-web/e2e/catalog-staging-provider-sync.uat.spec.ts.
+// deployables/corten-pilot/e2e/admin/catalog-staging-provider-sync.uat.spec.ts.
 
 function refusalCode(action) {
   try {
@@ -84,7 +83,7 @@ const applied = (candidateId, appliedCatalogItemId, overrides = {}) => ({
 const journeySource = ts.createSourceFile(
   "journey.ts",
   readFileSync(
-    new URL("../deployables/admin-web/e2e/catalog-staging-provider-sync.uat.spec.ts", import.meta.url),
+    new URL("../deployables/corten-pilot/e2e/admin/catalog-staging-provider-sync.uat.spec.ts", import.meta.url),
     "utf8",
   ),
   ts.ScriptTarget.Latest,
@@ -360,9 +359,23 @@ describe("reference-only settle completeness", () => {
   });
 });
 
+// The Corten admin declares each page with `#[route("/path", ...)]`; `{name}` segments read as `:id`.
+function cortenAdminRoutePaths() {
+  const root = new URL("../deployables/corten-pilot/admin/src/", import.meta.url);
+  const paths = new Set();
+  for (const entry of readdirSync(root, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile() || !entry.name.endsWith(".rs") || entry.name === "tests.rs") continue;
+    const source = readFileSync(join(entry.parentPath, entry.name), "utf8");
+    for (const [, path] of source.matchAll(/#\[route\(\s*"([^"]+)"/g)) {
+      paths.add(path.replace(/\{[^}]+\}/g, ":id"));
+    }
+  }
+  return paths;
+}
+
 describe("whole-game repair regressions", () => {
-  it("uses registered admin routes for every whole-game page", () => {
-    const routes = new Set(resolveAdminWebRouteConfigRecords().map((route) => `/${route.routePath}`));
+  it("uses the Corten admin's declared routes for every whole-game page", () => {
+    const routes = cortenAdminRoutePaths();
     const paths = [];
     for (const name of ["wholeGameSettle", "submitPromoteAllReady", "publishThroughCatalogItems"]) {
       const visit = (node) => {
@@ -704,7 +717,7 @@ describe("AC8 bounded complete reads", () => {
     receiptPath,
   } = {}) {
     const file = readFileSync(
-      new URL("../deployables/admin-web/e2e/catalog-staging-provider-sync.uat.spec.ts", import.meta.url),
+      new URL("../deployables/corten-pilot/e2e/admin/catalog-staging-provider-sync.uat.spec.ts", import.meta.url),
       "utf8",
     );
     const source = ts.createSourceFile("journey.ts", file, ts.ScriptTarget.Latest, true);
@@ -1303,6 +1316,7 @@ describe("paid whole-game preview and confirm dispatches", () => {
       console: { log: (line) => diagnostics.push(line) },
       expect: () => ({ toHaveCount: async () => {}, toHaveValue: async () => {} }),
       pageReadyTimeoutMs: 1,
+      controlActionTimeoutMs: 1,
       syncTimeoutMs: 1,
       gotoWholeGamePage: async () => {},
       namedFormControl: async (form, name) => form.locator(`input[name="${name}"]`),

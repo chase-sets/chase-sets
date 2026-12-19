@@ -130,14 +130,13 @@ describe("route support placement guard", () => {
     expect(isThinRouteAdapter('export async function loader() { return new Response("owned here"); }')).toBe(false);
   });
 
-  it("allows only the existing Public Presence route debt and ratchets it down as adapters move", () => {
-    const legacy = "bounded-contexts/public-presence/routes/marketplace/help.tsx";
+  it("requires thin adapters for every source-backed route, Public Presence included", () => {
     const body = 'export async function loader() { return new Response("owned here"); }';
     const adapter = 'export { loader } from "../../features/help/ui/routes/help";';
-    expect(findSourceBackedRouteAdapterViolation(legacy, body)).toBeNull();
-    expect(findSourceBackedRouteAdapterViolation(legacy, adapter)).toContain("remove the migrated route");
 
     for (const route of [
+      "bounded-contexts/public-presence/routes/marketplace/help.tsx",
+      "bounded-contexts/public-presence/routes/admin/waitlist.tsx",
       "bounded-contexts/public-presence/routes/developers/portal.tsx",
       "bounded-contexts/public-presence/routes/marketplace/privacy.tsx",
       "bounded-contexts/public-presence/routes/marketplace/new.tsx",

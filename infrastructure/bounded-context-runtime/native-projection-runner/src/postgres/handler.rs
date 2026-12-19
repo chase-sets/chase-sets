@@ -1,5 +1,8 @@
-use super::Error;
-use crate::{Cascades, Replay, rejection_kind};
+use super::{
+    Error,
+    source::{Audit, Source},
+};
+use crate::{Cascades, Fact, Replay, rejection_kind};
 use chase_sets_bounded_context_runtime::{
     SubscriptionHandlerFailureKind, SubscriptionHandlerProgress,
 };
@@ -125,9 +128,14 @@ impl Store<'_> {
     }
 }
 
+/// The longest a handler's source projection check may read.
+const SOURCE_WAIT_LIMIT: std::time::Duration = std::time::Duration::from_secs(4);
+
 /// A borrowed handler scope. The session and transaction lifecycle are private.
 pub struct Handler<'a> {
     db: Store<'a>,
+    /// The pass's source session and the fact this handler applies.
+    source: Option<(&'a Source, &'a Fact)>,
     active: &'a dyn Fn() -> bool,
     deadline: Option<std::time::Instant>,
     key: &'static str,
@@ -146,6 +154,12 @@ fn rejection(error: tokio_postgres::Error) -> Error {
         }
         _ => Error::Database,
     }
+}
+
+/// Whether a rejection is the one an incumbent handler rethrows through
+/// `createTransientProjectionError`: its SQLSTATE and constraint name match.
+fn retried(code: &str, constraint: Option<&str>, retry: (&str, &str)) -> bool {
+    code == retry.0 && constraint == Some(retry.1)
 }
 
 impl<'a> Handler<'a> {
@@ -185,6 +199,7 @@ impl<'a> Handler<'a> {
         };
         Self {
             db,
+            source: None,
             active,
             deadline,
             key: replay.checkpoint,
@@ -228,6 +243,28 @@ impl<'a> Handler<'a> {
             .map_err(rejection)
     }
 
+    /// `execute`, except that a rejection with SQLSTATE `retry.0` naming
+    /// constraint `retry.1` is transient (`Error::Database`), as the
+    /// incumbent handler makes it by rethrowing it through
+    /// `createTransientProjectionError`: the group retries the fact rather
+    /// than quarantining its stream. Every other rejection is `execute`'s.
+    pub async fn execute_or_retry(
+        &self,
+        stmt: &Statement,
+        params: &[&(dyn ToSql + Sync)],
+        retry: (&str, &str),
+    ) -> Result<u64, Error> {
+        self.guard()?;
+        self.db
+            .client()?
+            .execute(stmt, params)
+            .await
+            .map_err(|error| match error.as_db_error() {
+                Some(db) if retried(db.code().code(), db.constraint(), retry) => Error::Database,
+                _ => rejection(error),
+            })
+    }
+
     pub async fn query(
         &self,
         stmt: &Statement,
@@ -243,6 +280,44 @@ impl<'a> Handler<'a> {
 
     pub fn remaining(&self) -> Option<u32> {
         self.progress.as_ref().map(|p| p.remaining)
+    }
+
+    pub(super) fn with_source(mut self, source: Option<(&'a Source, &'a Fact)>) -> Self {
+        self.source = source;
+        self
+    }
+
+    /// The incumbent's `hasSourceProjectionApplied`, bound to the fact this
+    /// handler applies: whether the source context's projection `key` has
+    /// applied it and still holds what it wrote. It reads on the pass's source
+    /// session outside the target transaction, under READ COMMITTED. Any
+    /// failure, or a handler with no source session, is transient, so the
+    /// group retries the fact rather than quarantining its stream.
+    pub async fn source_projection_applied(&self, key: &str) -> Result<bool, Error> {
+        self.guard()?;
+        let (source, fact) = self.source.ok_or(Error::State)?;
+        // The source session has no statement timeout of its own, and the
+        // target transaction waits idle meanwhile: bound the read well inside
+        // the target's idle-transaction limit.
+        let applied = tokio::time::timeout(SOURCE_WAIT_LIMIT, source.projection_applied(key, fact))
+            .await
+            .map_err(|_| Error::Source)??;
+        self.guard()?;
+        Ok(applied)
+    }
+
+    /// The stored audit of the fact this handler applies (the incumbent's
+    /// `event.audit`), read on the pass's source session outside the target
+    /// transaction. Any failure, or a handler with no source session, is
+    /// transient, so the group retries the fact.
+    pub async fn source_audit(&self) -> Result<Audit, Error> {
+        self.guard()?;
+        let (source, fact) = self.source.ok_or(Error::State)?;
+        let audit = tokio::time::timeout(SOURCE_WAIT_LIMIT, source.audit(fact))
+            .await
+            .map_err(|_| Error::Source)??;
+        self.guard()?;
+        Ok(audit)
     }
 
     /// Caps the fan-out items this handler may refresh, never above its budget.
@@ -311,6 +386,22 @@ mod cursor_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn retries_only_the_named_constraint_under_its_code() {
+        let retry = ("23503", "inventory_holds_item_id_fkey");
+        assert!(retried(
+            "23503",
+            Some("inventory_holds_item_id_fkey"),
+            retry
+        ));
+        assert!(!retried("23503", Some("inventory_holds_other_fkey"), retry));
+        assert!(!retried("23503", None, retry));
+        assert!(!retried(
+            "23505",
+            Some("inventory_holds_item_id_fkey"),
+            retry
+        ));
+    }
     #[test]
     fn tracks_sites_and_pins_an_incomplete_chunk_without_overrunning_the_budget() {
         let mut p = Progress {

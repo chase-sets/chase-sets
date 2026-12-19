@@ -84,7 +84,7 @@ export const publicPresenceEnglishTranslations = {
   "publicPresence.appRoot.unknownError": "Unknown error",
   "publicPresence.brand": "Chase Sets",
   "publicPresence.compare.chaseSets.availability":
-    "Prelaunch. Join the waitlist for numbered beta invite waves, followed by open signup for everyone.",
+    "Prelaunch. Access is by invitation, and you can request early access now. Joining the list doesn’t guarantee an invitation or a start date.",
   "publicPresence.compare.chaseSets.coverage":
     "Five games at launch: Magic: The Gathering, Pokemon (English and Japanese), Yu-Gi-Oh!, Disney Lorcana, and One Piece. Curated catalogs cover raw and graded cards.",
   "publicPresence.compare.chaseSets.feeLock":
@@ -100,7 +100,7 @@ export const publicPresenceEnglishTranslations = {
   "publicPresence.compare.chaseSets.sellerFees.live":
     "{rate} of the item price plus {fixed}, never more than {cap} per item — locked when you list. Loaded live from the published schedule.",
   "publicPresence.compare.cta.text":
-    "Chase Sets is prelaunch — join the waitlist for a beta invite wave, start your founders window, and help shape what ships first.",
+    "Chase Sets is prelaunch, and access is by invitation. Request early access to be considered and to help shape what ships first.",
   "publicPresence.compare.ebay.availability": "Live today, with a global buyer base.",
   "publicPresence.compare.ebay.coverage":
     "Sells nearly every category. Trading cards are one category among many, in front of the largest general buyer audience.",
@@ -127,7 +127,7 @@ export const publicPresenceEnglishTranslations = {
     "Chase Sets publishes one standard seller fee schedule: a percentage of the item price with a per-item cap, and no separate seller payment-processing fee. Every listing locks its fee the moment it is created. The calculator on this page loads the current numbers live from the published schedule.",
   "publicPresence.compare.faq.chaseSetsFees.question": "What does Chase Sets charge sellers?",
   "publicPresence.compare.faq.keepMore.answer":
-    "It depends on the sale price and order size, so run your own numbers. The calculator on this page applies each marketplace's published schedule to the same order, rounding competitor fees down in the competitor's favor. Listings created during a founder's 60-day window lock 0% seller fees until they sell.",
+    "It depends on the sale price and order size, so run your own numbers. The calculator on this page applies each marketplace's published schedule to the same order, rounding competitor fees down in the competitor's favor. For Chase Sets it uses the standard schedule. The Founders offer, a proposed 0% sales fee on listings created in a 60-day window, is a draft under review and is not included.",
   "publicPresence.compare.faq.keepMore.question": "Will I keep more of the sale on Chase Sets than on {competitor}?",
   "publicPresence.compare.faq.title": "Questions sellers ask",
   "publicPresence.compare.honesty.title": "Where {competitor} is ahead today",
@@ -169,30 +169,30 @@ export const publicPresenceEnglishTranslations = {
     "{commissionRate} marketplace commission, capped at {commissionCap} per item, for standard marketplace sellers, per TCGplayer's published fee schedule as of {asOf}.",
   "publicPresence.compare.tcgplayer.title": "Chase Sets vs TCGplayer for selling trading cards",
   "publicPresence.compare.why.body":
-    "The fee lock is a platform primitive: every listing keeps the fee captured when it was created. There is no separate seller payment-processing line, Order Protection is included on every order, and listings created during a founder's 60-day window lock 0% seller fees until they sell.",
+    "The fee lock is a platform primitive: every listing keeps the fee captured when it was created. There is no separate seller payment-processing line, and Order Protection is included on every order.",
   "publicPresence.compare.why.title": "Why sellers join Chase Sets anyway",
   "publicPresence.faq.all": "Read every FAQ",
   "publicPresence.faq.description": "Quick, plain answers about buying, selling, fees, and protection.",
   "publicPresence.faq.fees.answer":
-    "Listings you create in your first 60 days of beta lock a 0% sales fee until they sell. Listings created after that window lock the published standard sales fee at listing time. Every order funds Order Protection at 1% of item value, paid by the seller. Chase Sets also does not pass separate seller payment-processing fees to sellers. Buyers pay only payment processing at cost, shown before payment: {checkoutCardRate} + {checkoutCardFixed} by card, {checkoutBankRate} by bank account, $0.00 with Chase Sets balance.",
+    "The sales fee is set when you list an item. Sellers also pay for Order Protection. The Founders offer is a draft, not a current discount. Buyers see processing costs before payment: {checkoutCardRate} + {checkoutCardFixed} by card, {checkoutBankRate} by bank account, $0.00 with Chase Sets balance.",
   "publicPresence.faq.fees.question": "What do sellers pay during beta?",
   "publicPresence.faq.launch.answer":
-    "Not yet. Join the waitlist first. Numbered beta invite waves come next, followed by open signup for everyone. Joining the waitlist gives you a chance at an invite before launch and founders offer eligibility. No launch or wave dates are promised.",
+    "Trading is by invitation. You can request early access now. Joining the list doesn’t guarantee an invitation or a start date.",
   "publicPresence.faq.launch.question": "Is Chase Sets live yet?",
   "publicPresence.faq.safety.answer":
     "Before you pay, checkout shows item details, seller profile, shipping, and return options. After you buy, support reviews tracking, payment status, and order details.",
   "publicPresence.faq.safety.question": "How are purchases protected?",
   "publicPresence.faq.shipping.answer":
-    "Checkout shows shipping method, estimate, and items from the same seller. The Collector Shipping Credit puts 5% of item value toward shipping before payment. The Accepted Offer Rebate gives sellers who accept offers a 5% shipping rebate.",
+    "Items from the same seller may ship together. Review the shipping method and cost at checkout before you pay.",
   "publicPresence.faq.shipping.question": "How does shipping work?",
   "publicPresence.faq.title": "Marketplace questions",
   "publicPresence.footer.description":
     "Public policies cover privacy, support, checkout, fees, refunds, returns, and protection. Checkout itself isn't open yet.",
   "publicPresence.footer.title": "Chase Sets prelaunch",
   "publicPresence.home.description":
-    "Request early access to post open offers for the cards you want, or list yours with a 0% sales fee on listings you create in your first 60 days of beta. Built for people who buy and sell.",
+    "Request early access to buy and sell trading card singles, graded cards, and sealed products.",
   "publicPresence.home.buyerHero.description":
-    "Request early access to finish sets and decks, post open offers for the cards you want, and compare delivered totals before checkout.",
+    "We’re building a marketplace where you can match the printing and condition you want, then see what shipping adds to the whole order.",
   "publicPresence.home.discordCta": "Join the founders circle on Discord",
   "publicPresence.home.feeCalculator.caption":
     "Marketplace fee, seller-paid payment processing, and what you keep selling {total}: Chase Sets versus TCGplayer and eBay.",
@@ -206,10 +206,10 @@ export const publicPresenceEnglishTranslations = {
   "publicPresence.home.feeCalculator.column.tcgplayer": "TCGplayer",
   "publicPresence.home.feeCalculator.description":
     "Enter a sale price and compare seller fees side by side. Chase Sets numbers load live from the published fee schedule: {rate} per item, never more than {cap} per item.",
-  "publicPresence.home.feeCalculator.founders.action": "See founders terms",
-  "publicPresence.home.feeCalculator.founders.badge": "Founders window",
+  "publicPresence.home.feeCalculator.founders.action": "Read the draft terms",
+  "publicPresence.home.feeCalculator.founders.badge": "Founders offer draft",
   "publicPresence.home.feeCalculator.founders.text":
-    "Founders lock a 0% seller fee on every listing created during their 60-day window. The comparison above uses the standard schedule that applies outside that window.",
+    "The comparison above uses the standard fee schedule. The Founders offer, a proposed 0% sales fee on listings created in a 60-day window, is a draft under review. It isn’t in effect and isn’t included in these numbers.",
   "publicPresence.home.feeCalculator.perCardNote": "{count} cards at {price} each — {total} total.",
   "publicPresence.home.feeCalculator.price.error": "Enter a price from $0.01 to $9,999.99.",
   "publicPresence.home.feeCalculator.price.label": "Sale price per card",
@@ -223,52 +223,68 @@ export const publicPresenceEnglishTranslations = {
     "TCGplayer figures: 10.75% marketplace commission (capped at $75 per item) plus 2.5% + $0.30 payment processing, from TCGplayer's published fee schedule as of July 12, 2026. eBay figures: 13.25% trading-cards final value fee on the portion up to $7,500 and 2.35% above it (payment processing included), plus a $0.30 per-order fee ($0.40 on orders over $10), non-store rate, from eBay's published fee schedule as of July 12, 2026. Competitor fees are rounded down in their favor and exclude shipping, tax, store subscriptions, and promotions. All three columns compare the item price before shipping or tax. Chase Sets values load live from the published fee schedule.",
   "publicPresence.home.feeCalculator.title": "What you actually keep",
   "publicPresence.home.disclosure.howCalculated": "How we calculated this",
-  "publicPresence.home.finalCta.description":
-    "Tell us whether selling, buying, or both matters most. Beta access starts your founders window the moment you get in.",
+  "publicPresence.home.finalCta.description": "Tell us what you collect or sell and which tools you’d use first.",
   "publicPresence.home.finalCta.byline": "{name}, {role}",
-  "publicPresence.home.finalCta.title": "Help shape the founding seller wave",
-  "publicPresence.home.foundersOffer.action": "Read the founders offer terms",
+  "publicPresence.home.finalCta.title": "What would you chase first?",
+  "publicPresence.home.foundersOffer.action": "Read the draft terms",
   "publicPresence.home.foundersOffer.description":
-    "Beta access opens a 60-day window and a shot at one of 500 numbered founder badges. Here is exactly how both work.",
-  "publicPresence.home.foundersOffer.title": "Founders beta: the first 500 accounts",
+    "We’re considering a seller fee discount and numbered badges for early members. The offer isn’t in effect.",
+  "publicPresence.home.foundersOffer.title": "Founders offer draft",
   "publicPresence.home.founderStory.name": "Todd Skelton",
   "publicPresence.home.founderStory.role": "Founder, Chase Sets",
-  "publicPresence.home.gameRoster.description": "Full curated catalogs. Raw and graded. More games as we grow.",
+  "publicPresence.home.gameRoster.description": "Pick a game to add it to your early access request.",
   "publicPresence.home.gameRoster.game.disneyLorcana": "Disney Lorcana",
   "publicPresence.home.gameRoster.game.magicTheGathering": "Magic: The Gathering",
   "publicPresence.home.gameRoster.game.onePieceCardGame": "One Piece",
-  "publicPresence.home.gameRoster.game.pokemon": "Pokemon - EN & Japanese",
+  "publicPresence.home.gameRoster.game.pokemon": "Pokémon · English & Japanese",
   "publicPresence.home.gameRoster.game.yuGiOh": "Yu-Gi-Oh!",
-  "publicPresence.home.gameRoster.title": "Five games at launch",
-  "publicPresence.home.heroHighlight.launch.label": "Buyer totals",
-  "publicPresence.home.heroHighlight.launch.value": "Costs visible before payment",
-  "publicPresence.home.heroHighlight.lowValue.label": "Founders window",
+  "publicPresence.home.gameRoster.title": "What do you collect?",
+  "publicPresence.home.heroHighlight.launch.label": "Orders",
+  "publicPresence.home.heroHighlight.launch.value": "Group shipments, print labels in batches and see your proceeds.",
+  "publicPresence.home.heroHighlight.lowValue.label": "Pricing",
   "publicPresence.home.heroHighlight.lowValue.value":
-    "0% sales fee on listings you create in your first 60 days of beta",
-  "publicPresence.home.heroHighlight.offers.label": "Open offers",
-  "publicPresence.home.heroHighlight.offers.value": "Post what you'll pay",
-  "publicPresence.home.buyerHero.highlight.deliveredTotals.label": "Delivered totals",
-  "publicPresence.home.buyerHero.highlight.deliveredTotals.value": "See costs before payment",
-  "publicPresence.home.buyerHero.highlight.shippingCredit.label": "Collector Shipping Credit",
-  "publicPresence.home.buyerHero.highlight.shippingCredit.value": "Earn 5% of item value toward shipping",
-  "publicPresence.home.buyerHero.highlight.setCompletion.label": "Set completion",
-  "publicPresence.home.buyerHero.highlight.setCompletion.value": "Find the cards that finish your sets",
+    "Set the rules for price changes and decide which need your approval.",
+  "publicPresence.home.heroHighlight.offers.label": "Inventory",
+  "publicPresence.home.heroHighlight.offers.value": "Bring in your listings and review uncertain matches.",
+  "publicPresence.home.buyerHero.highlight.deliveredTotals.label": "Shipping",
+  "publicPresence.home.buyerHero.highlight.deliveredTotals.value": "Compare the cost of one package with several.",
+  "publicPresence.home.buyerHero.highlight.shippingCredit.label": "Condition",
+  "publicPresence.home.buyerHero.highlight.shippingCredit.value":
+    "Check seller photos when available, separate from catalog art.",
+  "publicPresence.home.buyerHero.highlight.setCompletion.label": "Printing",
+  "publicPresence.home.buyerHero.highlight.setCompletion.value": "Match the set, number, language and finish.",
   "publicPresence.home.heroImageAlt": "Trading cards being sorted, priced, and prepared for shipment.",
-  "publicPresence.home.collection.kicker": "For collectors and card shops",
+  "publicPresence.home.collection.kicker": "For collectors and shops",
   "publicPresence.home.collection.search": "Search the marketplace",
   "publicPresence.home.collection.seller": "Seller access",
-  "publicPresence.home.collection.browse": "Collection examples",
-  "publicPresence.home.collection.foils": "Foils",
-  "publicPresence.home.collection.boosters": "Boosters",
-  "publicPresence.home.collection.plush": "Plush",
-  "publicPresence.home.collection.hoodies": "Hoodies",
+  "publicPresence.home.collection.browse": "What’s coming at launch",
+  "publicPresence.home.collection.invited": "Already invited?",
+  "publicPresence.home.collection.pick": "Explore three sets",
+  "publicPresence.home.collection.catalog": "From the catalog",
+  "publicPresence.home.collection.examplePrints": "Featured print",
+  "publicPresence.home.collection.pokemon": "Scarlet & Violet—151",
+  "publicPresence.home.collection.onePiece": "Romance Dawn",
+  "publicPresence.home.collection.lorcana": "The First Chapter",
+  "publicPresence.home.collection.rights":
+    "© Pokémon/Nintendo/Creatures/GAME FREAK. ONE PIECE © Eiichiro Oda/Shueisha, Toei Animation. Disney Lorcana © Disney. Artwork and trademarks belong to their owners. Chase Sets is independent and not endorsed by the publishers.",
+  "publicPresence.home.collection.sellerStory": "Your shop sets the rules.",
+  "publicPresence.home.collection.buyerStory": "The right copy, down to the finish.",
+  "publicPresence.home.collection.sellerPlan":
+    "We’re building tools to keep stock in sync across your channels and bring the exceptions to you.",
+  "publicPresence.home.collection.buyerPlan": "Here’s what we’re designing for the last three cards on your list.",
+  "publicPresence.home.collection.singles": "Trading card singles",
+  "publicPresence.home.collection.singlesDetail": "From deck staples to rare foils",
+  "publicPresence.home.collection.graded": "Graded cards",
+  "publicPresence.home.collection.gradedDetail": "Find the right printing, grader, and grade",
+  "publicPresence.home.collection.sealed": "Sealed products",
+  "publicPresence.home.collection.sealedDetail": "Booster boxes and collection boxes",
   "publicPresence.home.collection.access": "Early access",
-  "publicPresence.home.collection.example": "Example collection",
+  "publicPresence.home.collection.example": "Sample order",
   "publicPresence.home.collection.finish": "Three cards to go",
   "publicPresence.home.collection.compare": "Compare shipping",
   "publicPresence.home.collection.close": "Close",
   "publicPresence.home.collection.copies":
-    "Same three cards in both carts: #007, #008 and #009. English, near mint, non-foil.",
+    "Compare two ways to buy the same three singles. Both carts match on printing, language, finish and condition.",
   "publicPresence.home.collection.choose": "Compare ways to buy",
   "publicPresence.home.collection.split": "Lowest item prices",
   "publicPresence.home.collection.together": "One seller",
@@ -293,10 +309,10 @@ export const publicPresenceEnglishTranslations = {
     "Acceptance becomes a real order — checkout fee and shipping shown before payment.",
   "publicPresence.home.openOffers.step.post":
     "Post an offer against the real catalog entry: price, quantity, and shipping destination.",
-  "publicPresence.home.openOffers.title": "The ISO post, grown up",
+  "publicPresence.home.openOffers.title": "Coming to Chase Sets: open offers",
   "publicPresence.home.stickyCta.action": "Request early access",
   "publicPresence.home.stickyCta.label": "Early access list",
-  "publicPresence.home.sellerEconomics.comparison.column.chaseSets": "Chase Sets",
+  "publicPresence.home.sellerEconomics.comparison.column.chaseSets": "Chase Sets (Founders draft)",
   "publicPresence.home.sellerEconomics.comparison.column.ebay": "eBay",
   "publicPresence.home.sellerEconomics.comparison.column.metric": "On a $10 card",
   "publicPresence.home.sellerEconomics.comparison.column.tcgplayer": "TCGplayer",
@@ -306,10 +322,10 @@ export const publicPresenceEnglishTranslations = {
   "publicPresence.home.sellerEconomics.comparison.row.youKeep.label": "You keep",
   "publicPresence.home.sellerEconomics.comparison.row.youKeep.tcgplayer": "$8.38",
   "publicPresence.home.sellerEconomics.comparison.sourceNote":
-    "TCGplayer and eBay figures use each marketplace's own published seller-fee schedule. Both apply to a $10.00 item price before shipping or tax, as of July 2026, with cents rounded down in each marketplace's favor. Chase Sets figures reflect the 0% sales fee locked on listings created in a founder's first 60 days of beta, with no separate seller payment-processing fee. Every order funds Order Protection at 1% of item value, paid by the seller. The Chase Sets figure deducts that contribution and excludes shipping and tax.",
+    "The Chase Sets example uses the draft Founders offer, not the standard fee. It assumes a 0% sales fee on listings created in a founder’s first 60 days of beta, no separate seller processing fee and a 1% deduction for Order Protection. TCGplayer and eBay figures use their published July 2026 seller fees, rounded in each marketplace’s favor. All examples exclude shipping and tax.",
   "publicPresence.home.sellerEconomics.comparison.title": "The same $10 card, three marketplaces",
-  "publicPresence.home.title": "The marketplace that works both ways.",
-  "publicPresence.home.buyerHero.title": "The cards you need, with the full picture before you pay.",
+  "publicPresence.home.title": "Finish a set. Stock a shop.",
+  "publicPresence.home.buyerHero.title": "One card short of a full set?",
   "publicPresence.home.trust.description":
     "Chase Sets is still prelaunch, so nothing here processes a real payment yet. What you can check today: public policies, real support, and totals shown before you'd ever pay.",
   "publicPresence.home.trust.payment.description":
@@ -370,9 +386,6 @@ export const publicPresenceEnglishTranslations = {
   "publicPresence.info.sellerFees.buyerVisibility.body":
     "Buyer-side marketplace costs remain visible before payment. The seller-fee promise does not create surprise checkout math; listings, order processing, shipping credit, and support context stay close to the payment decision.",
   "publicPresence.info.sellerFees.buyerVisibility.title": "Buyer-side cost visibility",
-  "publicPresence.info.sellerFees.founders.body":
-    "The first 500 accounts to list or make an offer claim a numbered founder badge, publicly displayed. Those accounts lock 0% seller fees on every listing created in their first 60 days of beta access. Full mechanics stay on /founders.",
-  "publicPresence.info.sellerFees.founders.title": "Founders offer: cap, badge, and window",
   "publicPresence.info.sellerFees.lowValue.body":
     "The fixed seller fee is {fixedAmount}. There is no per-item fixed charge, preserving margin on budget cards and bulk inventory.",
   "publicPresence.info.sellerFees.lowValue.title": "No seller-side fixed fee",
@@ -462,10 +475,10 @@ export const publicPresenceEnglishTranslations = {
   "publicPresence.routes.contact.meta.description": "Contact Chase Sets at support@chasesets.com.",
   "publicPresence.routes.contact.meta.title": "Contact | Chase Sets",
   "publicPresence.routes.home.meta.description":
-    "Request Chase Sets early access for 0% beta seller fee locks, no separate seller payment-processing fee, a numbered founders badge, and buyer-visible delivered totals.",
+    "Join the Chase Sets waitlist to buy and sell trading card singles, graded cards, and sealed products, including booster boxes and collection boxes.",
   "publicPresence.routes.home.meta.gameDescription":
-    "Request Chase Sets early access for {game}: a full curated catalog, raw and graded singles, 0% beta seller fee locks, and buyer-visible delivered totals.",
-  "publicPresence.routes.home.meta.gameTitle": "{game} Singles | Chase Sets Early Access",
+    "Add {game} to your early access request. Access is by invitation, and selection will vary by game.",
+  "publicPresence.routes.home.meta.gameTitle": "{game} | Chase Sets Early Access",
   "publicPresence.routes.home.meta.title": "Chase Sets Early Access | Trading Card Marketplace",
   "publicPresence.routes.home.waitlist.failed":
     "We could not request early access. Please check the form and try again.",
@@ -474,7 +487,7 @@ export const publicPresenceEnglishTranslations = {
   "publicPresence.routes.sellerFees.meta.title": "Marketplace Seller Fees | Chase Sets",
   "publicPresence.routes.welcome.meta.title": "You're on the list | Chase Sets",
   "publicPresence.waitlist.badge": "Early access",
-  "publicPresence.waitlist.compactDescription": "Prelaunch only. No buying, listing, or payment required.",
+  "publicPresence.waitlist.compactDescription": "Joining the list is free. Access is by invitation.",
   "publicPresence.waitlist.counter.label": "Join {count}+ collectors and sellers already on the list",
   "publicPresence.waitlist.impliedConsent": "We'll email you about early access. Unsubscribe anytime.",
   "publicPresence.waitlist.marketingConsent": "Also send me product updates and beta news",
@@ -505,16 +518,15 @@ export const publicPresenceEnglishTranslations = {
   "publicPresence.waitlist.interest.efficientShipping": "Efficient shipping",
   "publicPresence.waitlist.interest.efficientShipping.description":
     "Orders and fulfillment that make bulk and budget cards practical.",
-  "publicPresence.waitlist.interest.lowSellerFees": "Founders 60-day 0% sales fee",
-  "publicPresence.waitlist.interest.lowSellerFees.description":
-    "A 0% sales fee locked on listings you create in your first 60 days of beta, and no separate seller processing fee.",
+  "publicPresence.waitlist.interest.lowSellerFees": "Low seller fees",
+  "publicPresence.waitlist.interest.lowSellerFees.description": "Keeping more of each sale after fees.",
   "publicPresence.waitlist.interest.pricingTools": "Pricing tools",
   "publicPresence.waitlist.interest.pricingTools.description": "Pricing context and repricing tools when markets move.",
   "publicPresence.waitlist.interest.setCompletion": "Set completion",
   "publicPresence.waitlist.interest.setCompletion.description":
     "Finding the cards needed to finish collections or decks.",
   "publicPresence.waitlist.interests": "First priority",
-  "publicPresence.waitlist.interests.description": "Choose the workflow you would use first.",
+  "publicPresence.waitlist.interests.description": "Choose what matters most to you.",
   "publicPresence.waitlist.noCommitment": "No live transactions happen during prelaunch.",
   "publicPresence.waitlist.storeUrl.placeholder": "https://",
   "publicPresence.waitlist.role": "What do you want to do?",
@@ -529,10 +541,10 @@ export const publicPresenceEnglishTranslations = {
     "One signup helps shape the first buyer and seller tools and puts your account in line for a beta invite.",
   "publicPresence.waitlist.submit": "Request early access",
   "publicPresence.waitlist.success.description":
-    "You are on the Chase Sets early access list. We will use your priorities to shape beta invites and founders circle product feedback. Once you have access, your first listing or offer claims your founder number.",
+    "You are on the Chase Sets early access list. Access is by invitation. We’ll use what you told us to plan invitations and decide what to build first.",
   "publicPresence.waitlist.success.title": "You are on the list",
   "publicPresence.welcome.backHome": "Back to Chase Sets",
-  "publicPresence.welcome.eyebrow": "You're in",
+  "publicPresence.welcome.eyebrow": "Request received",
   "publicPresence.welcome.referral.copiedAction": "Copied",
   "publicPresence.welcome.referral.copyAction": "Copy link",
   "publicPresence.welcome.referral.description":
@@ -548,7 +560,7 @@ export const publicPresenceEnglishTranslations = {
   "publicPresence.welcome.referral.progress.value": "{count} of {goal}",
   "publicPresence.welcome.referral.share.discord": "Share on Discord",
   "publicPresence.welcome.referral.share.message":
-    "Chase Sets founders get a 0% sales fee on listings they create in their first 60 days of beta, with no separate seller processing fee. Join me: {link}",
+    "I requested early access to Chase Sets, a marketplace for trading card singles, graded cards and sealed products. Access is by invitation. Join the list: {link}",
   "publicPresence.welcome.referral.share.title": "Share your link",
   "publicPresence.welcome.referral.share.x": "Share on X",
   "publicPresence.welcome.referral.title": "Move up the list",
@@ -558,14 +570,15 @@ export const publicPresenceEnglishTranslations = {
   "publicPresence.welcome.wavePlacement.saved": "Saved",
   "publicPresence.welcome.wavePlacement.saving": "Saving...",
   "publicPresence.welcome.wavePlacement.storeLink.label": "Link your TCGplayer or eBay store",
-  "publicPresence.welcome.wavePlacement.storeLink.why": "Sellers with live inventory get earlier waves.",
+  "publicPresence.welcome.wavePlacement.storeLink.why": "Sellers with a live store are prioritized for earlier waves.",
   "publicPresence.welcome.wavePlacement.title": "Help us place you in the right wave",
   "publicPresence.welcome.whatNext.point.discord":
-    "Join the founders circle on Discord anytime — the private founders-lounge channel unlocks with your Founder role at each admission wave.",
-  "publicPresence.welcome.whatNext.point.email": "Invite and founder-badge emails go to the address you gave us.",
+    "You can join the founders circle on Discord anytime to follow along and share feedback.",
+  "publicPresence.welcome.whatNext.point.email":
+    "If we invite you, the invitation goes to the email address you gave us.",
   "publicPresence.welcome.whatNext.point.founders":
-    "Beta access starts your 60-day 0% window. Your first listing or offer claims your numbered founder badge while numbers remain.",
+    "The Founders offer is a draft under review and isn’t in effect. Joining the list doesn’t come with a discount or a badge. You can read the draft terms below.",
   "publicPresence.welcome.whatNext.point.review":
-    "We review signups by role, interest, and referral activity. This happens as beta invite waves open.",
+    "We review signups by role, interest, and referral activity as invite waves open. There’s no set date, and being on the list doesn’t guarantee an invitation.",
   "publicPresence.welcome.whatNext.title": "What happens next",
 } as const;

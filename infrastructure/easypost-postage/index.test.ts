@@ -4,6 +4,8 @@ import { PostageLabelProviderError } from "@chase-sets/postage-labels";
 import {
   createEasyPostPostageLabelProvider,
   createEasyPostPostageWebhookGateway,
+  easyPostLabelDocumentLocation,
+  easyPostTrackingPublicUrl,
   verifyEasyPostWebhookSignature,
 } from ".";
 
@@ -37,6 +39,14 @@ const sampleRequest = {
 };
 
 describe("EasyPost postage adapter", () => {
+  it("accepts only EasyPost HTTPS tracker URLs", () => {
+    expect(easyPostTrackingPublicUrl("https://track.easypost.com/track/v1/trk_1")).toBe(
+      "https://track.easypost.com/track/v1/trk_1",
+    );
+    expect(easyPostTrackingPublicUrl("http://track.easypost.com/track/v1/1")).toBeNull();
+    expect(easyPostTrackingPublicUrl("https://evil.example/track/v1/1")).toBeNull();
+    expect(easyPostTrackingPublicUrl("https://track.easypost.com.evil.example/track/v1/1")).toBeNull();
+  });
   it("verifies deliverable addresses through EasyPost delivery verification", async () => {
     const fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body));
@@ -186,6 +196,7 @@ describe("EasyPost postage adapter", () => {
           label_pdf_url: "https://labels.easypost.test/pl_1.pdf",
         },
         tracking_code: "940000000000000000",
+        tracker: { public_url: "https://track.easypost.com/track/v1/trk_1" },
       });
     });
     const provider = createEasyPostPostageLabelProvider({
@@ -203,6 +214,7 @@ describe("EasyPost postage adapter", () => {
       providerRateId: "rate_1",
       carrierName: "USPS",
       trackingIdentifier: "940000000000000000",
+      publicTrackingUrl: "https://track.easypost.com/track/v1/trk_1",
       postageAmountCents: 499,
     });
   });
@@ -668,7 +680,14 @@ describe("EasyPost postage adapter", () => {
   });
 
   describe("shipments bought by id", () => {
-    type Shipment = { id: string; mode?: string; rates: unknown[]; postage_label?: unknown; tracking_code?: string };
+    type Shipment = {
+      id: string;
+      mode?: string;
+      rates: unknown[];
+      postage_label?: unknown;
+      tracking_code?: string;
+      tracker?: { public_url?: string };
+    };
     /** EasyPost as documented: a shipment is bought at most once, and buying it again is refused. */
     function easyPost(rate: { rate: string; currency: string }, mode: string | undefined = "test") {
       const shipments = new Map<string, Shipment>();
@@ -701,6 +720,7 @@ describe("EasyPost postage adapter", () => {
         charges++;
         shipment.postage_label = { id: `pl_${id}`, label_pdf_url: `https://labels.easypost.test/${id}.pdf` };
         if (tracking) shipment.tracking_code = "9400100000000000000000";
+        if (tracking) shipment.tracker = { public_url: `https://track.easypost.com/track/v1/${id}` };
         Object.assign(shipment, { selected_rate: shipment.rates[0] });
         return Response.json(shipment);
       });
@@ -773,6 +793,7 @@ describe("EasyPost postage adapter", () => {
         postageAmountCents: 100,
         postageCurrency: "USD",
         trackingIdentifier: "9400100000000000000000",
+        publicTrackingUrl: `https://track.easypost.com/track/v1/${providerShipmentId}`,
         labelDocumentUrl: `https://labels.easypost.test/${providerShipmentId}.pdf`,
       });
       // A shipment that already has a label is answered from it without another /buy.
@@ -811,6 +832,92 @@ describe("EasyPost postage adapter", () => {
         name: "postage_provider_error",
       });
     });
+  });
+
+  it("reads a label document only from EasyPost's file bucket, without the API key", async () => {
+    const pdf = new TextEncoder().encode("%PDF-1.4\n%%EOF\n");
+    const fetch = vi.fn(async () => new Response(pdf, { status: 200 }));
+    const provider = createEasyPostPostageLabelProvider({ apiKey: "EZTK_secret", fetch });
+    const url = "https://easypost-files.s3.us-west-2.amazonaws.com/files/postage_label/20261215/label.pdf";
+    const document = await provider.readLabelDocument!({ providerShipmentId: "shp_1", labelDocumentUrl: url });
+    expect(document.contentType).toBe("application/pdf");
+    expect(Array.from(document.bytes)).toEqual(Array.from(pdf));
+    const [called, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
+    expect(called).toBe(url);
+    expect(init).toMatchObject({ method: "GET", redirect: "error" });
+    expect(JSON.stringify(init.headers ?? {})).not.toContain("EZTK_secret");
+    for (const refused of [
+      "http://easypost-files.s3.us-west-2.amazonaws.com/files/label.pdf",
+      "https://easypost-files.s3.amazonaws.com.evil.example/label.pdf",
+      "https://other-bucket.s3.amazonaws.com/label.pdf",
+      "https://easypost-files.s3.evil.example.amazonaws.com/label.pdf",
+      "https://user@easypost-files.s3.amazonaws.com/label.pdf",
+      "https://easypost-files.s3.amazonaws.com:8443/label.pdf",
+      "not a url",
+    ]) {
+      expect(easyPostLabelDocumentLocation(refused), refused).toBeNull();
+      await expect(
+        provider.readLabelDocument!({ providerShipmentId: "shp_1", labelDocumentUrl: refused }),
+      ).rejects.toBeInstanceOf(PostageLabelProviderError);
+    }
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(
+      easyPostLabelDocumentLocation("https://easypost-files.s3-us-west-2.amazonaws.com/files/a.png"),
+    ).not.toBeNull();
+    expect(easyPostLabelDocumentLocation("https://easypost-files.s3.amazonaws.com/files/a.png")).not.toBeNull();
+  });
+
+  it("refuses a label document that is not a PDF or an image, failed, or too large", async () => {
+    const url = "https://easypost-files.s3.amazonaws.com/files/postage_label/label.pdf";
+    const read = (response: Response) =>
+      createEasyPostPostageLabelProvider({ apiKey: "key", fetch: vi.fn(async () => response) }).readLabelDocument!({
+        providerShipmentId: "shp_1",
+        labelDocumentUrl: url,
+      });
+    await expect(read(new Response("<html>denied</html>", { status: 200 }))).rejects.toThrow(/not a PDF/);
+    await expect(read(new Response("%PDF-1.4", { status: 403 }))).rejects.toThrow(/did not return/);
+    await expect(
+      read(new Response("%PDF-1.4", { status: 200, headers: { "content-length": String(6 * 1024 * 1024) } })),
+    ).rejects.toThrow(/too large/);
+    const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0]);
+    await expect(read(new Response(png, { status: 200 }))).resolves.toMatchObject({ contentType: "image/png" });
+  });
+
+  it("stops reading a label document past its limit when no length is sent", async () => {
+    const url = "https://easypost-files.s3.amazonaws.com/files/postage_label/label.pdf";
+    const chunk = 64 * 1024;
+    let pulled = 0;
+    // An endless body with no content-length: reading it whole would never finish.
+    const endless = () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          pull(controller) {
+            pulled += chunk;
+            controller.enqueue(new Uint8Array(chunk).fill(0x25));
+          },
+        }),
+        { status: 200 },
+      );
+    const provider = (response: Response) =>
+      createEasyPostPostageLabelProvider({ apiKey: "key", fetch: vi.fn(async () => response) });
+    await expect(
+      provider(endless()).readLabelDocument!({ providerShipmentId: "shp_1", labelDocumentUrl: url }),
+    ).rejects.toThrow(/too large/);
+    expect(pulled).toBeLessThanOrEqual(5 * 1024 * 1024 + 2 * chunk);
+    // The caller's allowance is the limit when it is smaller.
+    pulled = 0;
+    await expect(
+      provider(endless()).readLabelDocument!({ providerShipmentId: "shp_1", labelDocumentUrl: url, maxBytes: 1000 }),
+    ).rejects.toThrow(/too large/);
+    expect(pulled).toBeLessThanOrEqual(2 * chunk);
+    const pdf = new TextEncoder().encode("%PDF-1.4\n%%EOF\n");
+    await expect(
+      provider(new Response(pdf, { status: 200 })).readLabelDocument!({
+        providerShipmentId: "shp_1",
+        labelDocumentUrl: url,
+        maxBytes: pdf.byteLength - 1,
+      }),
+    ).rejects.toThrow(/too large/);
   });
 
   it("verifies EasyPost webhook HMAC signatures", () => {

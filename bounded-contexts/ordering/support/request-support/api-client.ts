@@ -8,9 +8,12 @@ export type {
   SaleDetail,
   SaleListItem,
 } from "../../client";
-import { createOrderingApiClient } from "../../client";
+import { createOrderingApiClient, type OrderingApiClientOptions } from "../../client";
 import { orderingRequestOptions } from "./request-options";
 
-export function createOrderingRequestApiClient(request: Request) {
-  return createOrderingApiClient(orderingRequestOptions(request));
+export function createOrderingRequestApiClient(
+  request: Request,
+  options: Pick<OrderingApiClientOptions, "fetch"> = {},
+) {
+  return createOrderingApiClient(orderingRequestOptions(request, options.fetch));
 }

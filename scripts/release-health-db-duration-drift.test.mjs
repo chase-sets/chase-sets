@@ -8,7 +8,7 @@ import {
   MAX_LOG_BYTES,
   buildDbDurationDigest,
   classifyDbJob,
-  classifyDbJobPair,
+  classifyDbJobGroup,
   collectDbDurationJobs,
   dbWorkspaceCensus,
   dbDurationExitCode,
@@ -159,6 +159,52 @@ function github(data, alter = () => undefined) {
   });
 }
 
+function graphReady(run) {
+  Object.assign(run, { status: "completed", node_id: `WFR_${run.id}`, check_suite_id: run.id + 10_000 });
+}
+
+function graphBounds(data, mutate = () => {}) {
+  return (suffix, _url, request) => {
+    if (suffix !== "/graphql") return undefined;
+    const { query, variables } = JSON.parse(request.body);
+    expect(request.method).toBe("POST");
+    expect(query).toContain("checkType: ALL");
+    expect(variables.ids.length).toBeLessThanOrEqual(20);
+    const nodes = variables.ids.map((id) => {
+      const run = data.runs.find((item) => item.node_id === id);
+      expect(run.run_attempt).toBe(1);
+      const checks = data.jobs
+        .filter((job) => job.run_id === run.id)
+        .map((job) => ({
+          databaseId: job.id,
+          name: job.name,
+          status: job.status.toUpperCase(),
+          conclusion: job.conclusion.toUpperCase(),
+          completedAt: job.completed_at,
+          detailsUrl: `https://github.com/${options.repository}/actions/runs/${run.id}/job/${job.id}`,
+        }));
+      const node = {
+        id,
+        databaseId: run.id,
+        runAttempt: run.run_attempt,
+        event: run.event,
+        createdAt: run.created_at,
+        file: { path: run.path },
+        checkSuite: {
+          databaseId: run.check_suite_id,
+          status: "COMPLETED",
+          commit: { oid: run.head_sha },
+          repository: { nameWithOwner: options.repository },
+          checkRuns: { totalCount: checks.length, pageInfo: { hasNextPage: false }, nodes: checks },
+        },
+      };
+      mutate(node);
+      return node;
+    });
+    return Response.json({ data: { nodes } });
+  };
+}
+
 function splitSource(count = 1) {
   const data = source(count);
   data.jobs = data.runs.flatMap((run, index) =>
@@ -178,12 +224,386 @@ function splitSource(count = 1) {
   return data;
 }
 
+describe("unexpanded DB matrix", () => {
+  // GitHub can cancel the workflow before the DB matrix expands or acquires a runner.
+  function placeholder(job, name = "DB Profile Tests (${{ matrix.db-workspace-group }})", conclusion = "skipped") {
+    return { ...job, name, conclusion, steps: [], runner_id: null, runner_group_id: null };
+  }
+
+  it.each([
+    ["DB Profile Tests (${{ matrix.db-workspace-group }})", "skipped"],
+    ["DB Profile Tests (${{ matrix.cell }})", "skipped"],
+    ["DB Profile Tests (${{ matrix.db-workspace-group }})", "cancelled"],
+    ["DB Profile Tests (${{ matrix.cell }})", "cancelled"],
+  ])("excludes only the %s attempt marked %s without reading its logs", async (name, conclusion) => {
+    const data = source();
+    data.runs[0].run_attempt = 2;
+    data.jobs.push({ ...placeholder(data.jobs[0], name, conclusion), id: 2, run_attempt: 2 });
+    const fetchImpl = github(data);
+    const result = await collectDbDurationJobs({ ...options, fetchImpl });
+    expect(result.status).toBe("complete");
+    expect(result.jobs.map((job) => job.jobId)).toEqual([1]);
+    expect(result.excluded).toEqual([{ runId: 101, jobId: 2, reason: `job-${conclusion}` }]);
+    expect(fetchImpl.mock.calls.filter(([url]) => url.endsWith("/logs"))).toHaveLength(1);
+  });
+
+  it.each([
+    ["unrecognised name", (job) => [{ ...job, name: "DB Profile Tests (${{ matrix.unknown }})" }]],
+    ["missing steps", (job) => [{ ...job, steps: undefined }]],
+    ["failed", (job) => [{ ...job, conclusion: "failure" }]],
+    ["cancelled with a runner", (job) => [{ ...job, conclusion: "cancelled", runner_id: 9 }]],
+    ["cancelled with steps", (job) => [{ ...job, conclusion: "cancelled", steps: [{ name: "Set up job" }] }]],
+    ["cancelled with a real job", (job) => [{ ...job, conclusion: "cancelled", id: 3 }, splitSource().jobs[0]]],
+    ["mixed with a complete pair", (job) => [...splitSource().jobs, { ...job, id: 3 }]],
+  ])("refuses an ambiguous or malformed placeholder: %s", async (_name, change) => {
+    const data = source();
+    data.jobs = change(placeholder(data.jobs[0]));
+    const result = await collectDbDurationJobs({ ...options, fetchImpl: github(data) });
+    expect(result.status).toBe("unknown");
+  });
+});
+
+describe("sharded DB observation", () => {
+  const api = "@chase-sets/app-platform-api";
+  const extra = "@chase-sets/another-db";
+  const sharded = { ...options, topology: "api-other-sharded/v1", workspaceNames: [api, workspaceName, extra] };
+  const log = (...names) => `RUN_WORKSPACES_SUMMARY ${JSON.stringify(summary(names))}`;
+
+  function shardedSource() {
+    const data = splitSource();
+    data.jobs[1].name = "DB Profile Tests (other-1)";
+    data.jobs.push({
+      ...data.jobs[1],
+      id: 3,
+      name: "DB Profile Tests (other-2)",
+      completed_at: "2026-10-05T12:01:00Z",
+    });
+    data.logs.push(log(extra));
+    return data;
+  }
+
+  it("still needs all three logs when a check suite bounds a sharded run", async () => {
+    const data = shardedSource();
+    graphReady(data.runs[0]);
+    const fetchImpl = github(data, graphBounds(data));
+    const result = await collectDbDurationJobs({ ...sharded, fetchImpl });
+    expect(result.status).toBe("complete");
+    expect(result.jobs[0].sources.map(({ jobId }) => jobId)).toEqual([1, 2, 3]);
+    expect(fetchImpl.mock.calls.filter(([url]) => url.endsWith("/graphql"))).toHaveLength(1);
+    expect(fetchImpl.mock.calls.filter(([url]) => url.endsWith("/logs"))).toHaveLength(3);
+  });
+
+  it("joins both shards and API once, including baseline lookup, without pooling previous job spans", async () => {
+    const data = shardedSource();
+    data.jobs.reverse();
+    const result = await collectDbDurationJobs({ ...sharded, baselineJobIds: [1], fetchImpl: github(data) });
+    expect(result.status).toBe("complete");
+    expect(result.baselineTopology).toBe(sharded.topology);
+    expect(result.jobs).toHaveLength(1);
+    expect(result.jobs).toEqual(result.baselineSources);
+    expect(result.jobs[0]).toMatchObject({
+      jobId: 1,
+      jobWallMs: 330000,
+      topology: sharded.topology,
+      sources: [{ jobId: 1 }, { jobId: 2 }, { jobId: 3 }],
+      workspaces: { [api]: 240000, [workspaceName]: 240000, [extra]: 240000 },
+    });
+    const old = await collectDbDurationJobs({ ...sharded, fetchImpl: github(splitSource()) });
+    expect(old.jobs).toEqual([]);
+    expect(old.excluded[0].reason).toBe("different-topology");
+  });
+
+  it.each([
+    ["missing shard", (d) => d.jobs.pop()],
+    [
+      "duplicate shard",
+      (d) => {
+        d.jobs[2].name = d.jobs[1].name;
+      },
+    ],
+    [
+      "different attempt",
+      (d) => {
+        d.runs[0].run_attempt = d.jobs[2].run_attempt = 2;
+      },
+    ],
+    [
+      "different head",
+      (d) => {
+        d.jobs[2].head_sha = "b".repeat(40);
+      },
+    ],
+    [
+      "missing execution",
+      (d) => {
+        d.jobs[2].steps = [];
+      },
+    ],
+  ])("rejects %s", async (_label, mutate) => {
+    const data = shardedSource();
+    mutate(data);
+    const result = await collectDbDurationJobs({ ...sharded, fetchImpl: github(data) });
+    expect(result.status).toBe("unknown");
+    expect(result.jobs).toEqual([]);
+  });
+
+  it.each([
+    [
+      "overlap",
+      (d) => {
+        d.logs[2] = log(workspaceName, extra);
+      },
+    ],
+    [
+      "API overlap",
+      (d) => {
+        d.logs[2] = log(api, extra);
+      },
+    ],
+    [
+      "unexpected",
+      (d) => {
+        d.logs[2] = log("@chase-sets/unexpected");
+      },
+    ],
+    [
+      "empty",
+      (d) => {
+        d.logs[1] = log(workspaceName, extra);
+        d.logs[2] = log();
+      },
+    ],
+    [
+      "failure",
+      (d) => {
+        d.jobs[2].conclusion = "failure";
+      },
+    ],
+    [
+      "missing summary",
+      (d) => {
+        d.logs[2] = "";
+      },
+    ],
+  ])("excludes the entire observation on %s", async (_label, mutate) => {
+    const data = shardedSource();
+    mutate(data);
+    const result = await collectDbDurationJobs({ ...sharded, fetchImpl: github(data) });
+    expect(result.status).toBe("complete");
+    expect(result.jobs).toEqual([]);
+    expect(result.excluded).toHaveLength(1);
+  });
+});
+
 describe("isolated DB pair observation", () => {
   const splitOptions = {
     ...options,
     topology: "api-other/v1",
     workspaceNames: ["@chase-sets/app-platform-api", workspaceName],
   };
+
+  it("refuses a fractional cohort size before opening a read window", async () => {
+    const fetchImpl = github(splitSource());
+    const result = await collectDbDurationJobs({ ...splitOptions, required: 1.5, fetchImpl });
+    expect(result).toMatchObject({ status: "unknown", reasons: ["Invalid DB duration sample size."] });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("starts both log reads but drains the sibling before returning an unavailable pair", async () => {
+    const data = splitSource(2);
+    const started = [];
+    const sibling = Promise.withResolvers();
+    const completed = vi.fn();
+    const fetchImpl = github(data, (suffix) => {
+      if (!suffix.endsWith("/logs")) return undefined;
+      const id = Number(suffix.split("/")[2]);
+      started.push(id);
+      return id === 3 ? new Response(null, { status: 404 }) : sibling.promise;
+    });
+    const collection = collectDbDurationJobs({ ...splitOptions, baselineJobIds: [3], required: 1, fetchImpl }).then(
+      (result) => {
+        completed();
+        return result;
+      },
+    );
+    try {
+      await vi.waitFor(() => expect(started).toEqual([3, 4]));
+      expect(completed).not.toHaveBeenCalled();
+    } finally {
+      sibling.resolve(new Response(data.logs[3]));
+    }
+    expect(await collection).toMatchObject({
+      status: "unknown",
+      reasons: ["GitHub 404: actions/jobs/3/logs"],
+      jobs: [],
+    });
+    expect(started).toEqual([3, 4]);
+  });
+
+  it("does not treat a missing API workspace as a scoped pair", async () => {
+    const data = splitSource();
+    data.logs[1] = `RUN_WORKSPACES_SUMMARY ${JSON.stringify(summary([]))}`;
+    const result = await collectDbDurationJobs({
+      ...splitOptions,
+      workspaceNames: [workspaceName],
+      fetchImpl: github(data),
+    });
+    expect(result).toMatchObject({ status: "unknown", reasons: ["Invalid split workspace census."] });
+  });
+
+  it("omits the API read only when the owning other shard proves the pair scoped", async () => {
+    const data = splitSource(2);
+    data.logs[3] = `RUN_WORKSPACES_SUMMARY ${JSON.stringify(summary([]))}`;
+    const fetchImpl = github(data, (suffix) =>
+      suffix === "actions/jobs/3/logs" ? new Response(null, { status: 404 }) : undefined,
+    );
+    const result = await collectDbDurationJobs({ ...splitOptions, required: 1, fetchImpl });
+    expect(result.status).toBe("complete");
+    expect(result.jobs.map(({ jobId }) => jobId)).toEqual([1]);
+    expect(result.excluded).toEqual([{ eligible: false, runId: 102, jobId: 4, reason: "scoped-summary" }]);
+    expect(
+      fetchImpl.mock.calls.filter(([url]) => url.endsWith("/logs")).map(([url]) => Number(url.split("/").at(-2))),
+    ).toEqual([4, 2, 1]);
+  });
+
+  it("still requires the API log when the other shard might belong to a complete pair", async () => {
+    const data = splitSource();
+    const fetchImpl = github(data, (suffix) =>
+      suffix === "actions/jobs/1/logs" ? new Response(null, { status: 404 }) : undefined,
+    );
+    expect(await collectDbDurationJobs({ ...splitOptions, required: 1, fetchImpl })).toMatchObject({
+      status: "unknown",
+      reasons: ["GitHub 404: actions/jobs/1/logs"],
+      jobs: [],
+    });
+  });
+
+  it.each([false, true])("overlaps three ranked log pairs and commits in rank order (failure: %s)", async (failure) => {
+    const data = splitSource(5);
+    const started = [];
+    const reads = data.jobs.map(() => Promise.withResolvers());
+    const finished = vi.fn();
+    const fetchImpl = github(data, (suffix) => {
+      if (!suffix.endsWith("/logs")) return undefined;
+      const id = Number(suffix.split("/")[2]);
+      started.push(id);
+      return reads[id - 1].promise;
+    });
+    const collection = collectDbDurationJobs({ ...splitOptions, required: 4, fetchImpl }).then((result) => {
+      finished();
+      return result;
+    });
+    const reply = (id) =>
+      reads[id - 1].resolve(
+        failure && id === 7 ? new Response(null, { status: 404 }) : new Response(data.logs[id - 1]),
+      );
+    try {
+      await vi.waitFor(() => expect(started).toEqual([10, 8, 6]));
+      [6, 8].forEach(reply);
+      await vi.waitFor(() => expect(started).toEqual([10, 8, 6, 5, 7]));
+      [5, 7, 9].forEach(reply);
+      expect(finished).not.toHaveBeenCalled();
+    } finally {
+      [10, 8, 7, 6, 5, 9, 4, 3, 2, 1].forEach(reply);
+    }
+    const result = await collection;
+    if (failure) {
+      expect(result).toMatchObject({ status: "unknown", reasons: ["GitHub 404: actions/jobs/7/logs"] });
+      expect(result.jobs.map(({ jobId }) => jobId)).toEqual([9]);
+      expect(started).toEqual([10, 8, 6, 5, 7, 9]);
+    } else {
+      expect(result.status).toBe("complete");
+      expect(result.jobs.map(({ jobId }) => jobId)).toEqual([9, 7, 5, 3]);
+      expect(started).toEqual([10, 8, 6, 5, 7, 9, 4, 3]);
+    }
+  });
+
+  it("overlaps inventory and log I/O without accepting a lower pair or reading an unneeded inventory", async () => {
+    const data = splitSource(4);
+    data.runs.forEach(graphReady);
+    data.jobs[0].completed_at = "2026-10-05T12:02:00Z";
+    data.jobs[4].completed_at = "2026-10-05T12:01:00Z";
+    const graph = graphBounds(data, (node) => {
+      if (node.databaseId < 103) node.checkSuite = null;
+    });
+    const blocked = new Map(
+      [
+        "actions/jobs/1/logs",
+        "actions/jobs/2/logs",
+        "actions/jobs/3/logs",
+        "actions/jobs/4/logs",
+        "actions/runs/103/jobs",
+      ].map((path) => [path, Promise.withResolvers()]),
+    );
+    const active = new Set();
+    let peak = 0;
+    const finished = vi.fn();
+    const fetchImpl = github(data, (suffix, parsed, request) => {
+      if (!blocked.has(suffix)) return graph(suffix, parsed, request);
+      active.add(suffix);
+      peak = Math.max(peak, active.size);
+      return blocked.get(suffix).promise.finally(() => active.delete(suffix));
+    });
+    const collection = collectDbDurationJobs({ ...splitOptions, required: 2, fetchImpl }).then((result) => {
+      finished();
+      return result;
+    });
+    try {
+      await vi.waitFor(() =>
+        expect(active).toEqual(new Set(["actions/jobs/2/logs", "actions/jobs/4/logs", "actions/runs/103/jobs"])),
+      );
+      blocked.get("actions/jobs/4/logs").resolve(new Response(data.logs[3]));
+      await vi.waitFor(() =>
+        expect(active).toEqual(new Set(["actions/jobs/2/logs", "actions/jobs/3/logs", "actions/runs/103/jobs"])),
+      );
+      blocked.get("actions/jobs/3/logs").resolve(new Response(null, { status: 404 }));
+      blocked.get("actions/runs/103/jobs").resolve(Response.json({ total_count: 2, jobs: data.jobs.slice(4, 6) }));
+      expect(finished).not.toHaveBeenCalled();
+    } finally {
+      for (let id = 1; id <= 4; id++) {
+        blocked.get(`actions/jobs/${id}/logs`).resolve(new Response(data.logs[id - 1]));
+      }
+      blocked.get("actions/runs/103/jobs").resolve(Response.json({ total_count: 2, jobs: data.jobs.slice(4, 6) }));
+    }
+    const result = await collection;
+    expect(result.status).toBe("complete");
+    expect(result.jobs.map(({ jobId }) => jobId)).toEqual([1, 5]);
+    expect(result.excluded).toEqual([]);
+    expect(active.size).toBe(0);
+    expect(peak).toBe(3);
+    expect(fetchImpl.mock.calls.some(([url]) => url.includes("/runs/104/jobs"))).toBe(false);
+  });
+
+  it("excludes a reversed-wall attempt without inventing a start or losing its valid retry", async () => {
+    const data = splitSource(2);
+    data.runs[1].run_attempt = 2;
+    const [api, other] = data.jobs.slice(2);
+    data.jobs.push({ ...api, id: 5, run_attempt: 2 }, { ...other, id: 6, run_attempt: 2 });
+    data.logs.push(...data.logs.slice(2));
+    other.started_at = "2026-10-05T12:56:00Z";
+    const fetchImpl = github(data);
+    const result = await collectDbDurationJobs({ ...splitOptions, fetchImpl });
+    expect(result.status).toBe("complete");
+    expect(result.jobs.map(({ jobId, runAttempt }) => [jobId, runAttempt])).toEqual([
+      [5, 2],
+      [1, 1],
+    ]);
+    expect(result.excluded).toEqual([
+      { runId: api.run_id, runAttempt: 1, jobId: other.id, reason: "reversed-job-wall-time" },
+    ]);
+    expect(fetchImpl.mock.calls.some(([url]) => /\/jobs\/[34]\/logs$/.test(url))).toBe(false);
+    const anchored = await collectDbDurationJobs({
+      ...splitOptions,
+      baselineJobIds: [api.id],
+      fetchImpl: github(data),
+    });
+    expect(anchored.status).toBe("unknown");
+    expect(anchored.reasons).toEqual(["Invalid job wall time: 4"]);
+    api.steps = [];
+    const missing = await collectDbDurationJobs({ ...splitOptions, fetchImpl: github(data) });
+    expect(missing.status).toBe("unknown");
+    expect(missing.reasons).toEqual(["DB execution step authority missing: 3"]);
+  });
 
   it("joins two real jobs into one API-anchored span and keeps 20 observations, not 20 shards", async () => {
     const data = splitSource(20);
@@ -203,6 +623,58 @@ describe("isolated DB pair observation", () => {
     expect(buildDbDurationDigest({ ...splitOptions, baseline: empty(), collection: result }).cohortReady).toBe(true);
     const ten = await collectDbDurationJobs({ ...splitOptions, fetchImpl: github(splitSource(10)) });
     expect(buildDbDurationDigest({ ...splitOptions, baseline: empty(), collection: ten }).cohortReady).toBe(false);
+  });
+
+  function skippedMatrix(job) {
+    return {
+      ...job,
+      name: "DB Profile Tests (${{ matrix.db-workspace-group }})",
+      status: "completed",
+      conclusion: "skipped",
+      steps: [],
+      runner_id: null,
+      runner_group_id: null,
+    };
+  }
+
+  it.each([
+    ["null IDs", {}],
+    ["zero IDs and empty names", { runner_id: 0, runner_group_id: 0, runner_name: "", runner_group_name: "" }],
+  ])(
+    "excludes the unexpanded skipped DB matrix with %s without discarding an eligible pair",
+    async (_label, runner) => {
+      const data = splitSource(2);
+      const skipped = { ...skippedMatrix(data.jobs[2]), ...runner };
+      data.jobs.splice(2, 2, skipped);
+      const result = await collectDbDurationJobs({ ...splitOptions, fetchImpl: github(data) });
+      expect(result).toMatchObject({
+        status: "complete",
+        jobs: [{ jobId: 1 }],
+        excluded: [{ runId: skipped.run_id, jobId: skipped.id, reason: "job-skipped" }],
+      });
+    },
+  );
+
+  it.each([
+    ["missing", () => []],
+    ["running", (job) => [{ ...job, status: "in_progress" }]],
+    ["not skipped", (job) => [{ ...job, conclusion: "success" }]],
+    ["runner assigned", (job) => [{ ...job, runner_id: 9 }]],
+    ["mixed runner IDs", (job) => [{ ...job, runner_id: 0, runner_name: "", runner_group_name: "" }]],
+    [
+      "zero IDs with a runner name",
+      (job) => [{ ...job, runner_id: 0, runner_group_id: 0, runner_name: "runner", runner_group_name: "" }],
+    ],
+    ["step present", (job) => [{ ...job, steps: [{ name: "Run DB-profile tests" }] }]],
+    ["wrong head", (job) => [{ ...job, head_sha: "b".repeat(40) }]],
+    ["duplicate", (job) => [job, { ...job, id: 3 }]],
+    ["coexisting with real member", (job, member) => [job, member]],
+  ])("refuses a skipped-matrix record with %s evidence", async (_label, mutate) => {
+    const data = splitSource();
+    data.jobs = mutate(skippedMatrix(data.jobs[0]), data.jobs[1]);
+    const result = await collectDbDurationJobs({ ...splitOptions, fetchImpl: github(data) });
+    expect(result.status).toBe("unknown");
+    expect(result.jobs).toEqual([]);
   });
 
   it.each([
@@ -288,7 +760,7 @@ describe("isolated DB pair observation", () => {
     pair[1].job.run_attempt = 2;
     data.runs[0].run_attempt = 2;
     expect(() =>
-      classifyDbJobPair({ run: data.runs[0], members: pair, workspaceNames: splitOptions.workspaceNames }),
+      classifyDbJobGroup({ run: data.runs[0], members: pair, workspaceNames: splitOptions.workspaceNames }),
     ).toThrow("Cross-attempt");
     const historical = await collectDbDurationJobs({ ...splitOptions, fetchImpl: github(source(20)) });
     expect(historical.jobs).toEqual([]);
@@ -335,6 +807,195 @@ function wideSource(recent = 20) {
 
 describe("bounded collection proof", () => {
   const later = "2026-12-08T00:00:00Z";
+  it("waits for one authority response before overlapping the rest of its discovery page", async () => {
+    const data = source(105);
+    data.runs.forEach(graphReady);
+    const graph = graphBounds(data);
+    const first = Promise.withResolvers();
+    const rest = Promise.withResolvers();
+    const batchSizes = [];
+    const fetchImpl = github(data, (suffix, parsed, request) => {
+      if (suffix !== "/graphql") return undefined;
+      const reply = graph(suffix, parsed, request);
+      batchSizes.push(JSON.parse(request.body).variables.ids.length);
+      return (batchSizes.length === 1 ? first : rest).promise.then(() => reply);
+    });
+    const collection = collectDbDurationJobs({ ...options, fetchImpl });
+    try {
+      await vi.waitFor(() => expect(batchSizes).toEqual([20]));
+      first.resolve();
+      await vi.waitFor(() => expect(batchSizes).toEqual([20, 20, 20, 20, 20]));
+    } finally {
+      first.resolve();
+      rest.resolve();
+    }
+    expect((await collection).jobs.map(({ jobId }) => jobId)).toEqual(
+      Array.from({ length: 20 }, (_, index) => 105 - index),
+    );
+    expect(batchSizes).toEqual([20, 20, 20, 20, 20, 5]);
+  });
+
+  it("overlaps at most three tied inventories and ranks the cohort independently of reply order", async () => {
+    const data = source(5);
+    data.runs.forEach(graphReady);
+    const graph = graphBounds(data);
+    const first = data.runs.slice(0, 3).map(() => Promise.withResolvers());
+    const started = [];
+    const reply = (index) => Response.json({ total_count: 1, jobs: [data.jobs[index]] });
+    const fetchImpl = github(data, (suffix, parsed, request) => {
+      const match = /^actions\/runs\/(\d+)\/jobs$/.exec(suffix);
+      if (!match) return graph(suffix, parsed, request);
+      const index = data.runs.findIndex(({ id }) => id === Number(match[1]));
+      started.push(index);
+      return first[index]?.promise ?? reply(index);
+    });
+    const collect = collectDbDurationJobs({ ...options, required: 4, fetchImpl });
+    try {
+      await vi.waitFor(() => expect(started).toEqual([0, 1, 2]));
+      first[2].resolve(reply(2));
+      first[1].resolve(reply(1));
+      expect(fetchImpl.mock.calls.some(([url]) => url.endsWith("/logs"))).toBe(false);
+    } finally {
+      first.forEach(({ resolve }, index) => resolve(reply(index)));
+    }
+    const result = await collect;
+    expect(result).toMatchObject({ status: "complete" });
+    expect(result.jobs.map(({ jobId }) => jobId)).toEqual([5, 4, 3, 2]);
+    expect(started).toEqual([0, 1, 2, 3, 4]);
+  });
+
+  it.each([false, true])("fetches a failed inventory only when its bound can affect the cohort (%s)", async (tied) => {
+    const data = source(3);
+    data.runs.forEach(graphReady);
+    data.jobs[1].completed_at = "2026-10-05T12:01:00Z";
+    if (!tied) {
+      data.jobs[2].completed_at = "2026-10-05T11:59:58Z";
+      data.jobs[2].steps[0].completed_at = "2026-10-05T11:59:57Z";
+    }
+    const graph = graphBounds(data, (node) => {
+      if (node.databaseId === 101) node.checkSuite = null;
+    });
+    const fetchImpl = github(data, (suffix, parsed, request) =>
+      suffix === "actions/runs/103/jobs" ? new Response(null, { status: 404 }) : graph(suffix, parsed, request),
+    );
+    const result = await collectDbDurationJobs({ ...options, required: 2, fetchImpl });
+    expect(fetchImpl.mock.calls.filter(([url]) => url.includes("/runs/103/jobs"))).toHaveLength(tied ? 1 : 0);
+    if (tied) {
+      expect(result).toMatchObject({
+        status: "unknown",
+        reasons: ["GitHub 404: actions/runs/103/jobs?filter=all&per_page=100&page=1"],
+      });
+    } else {
+      expect(result.status).toBe("complete");
+      expect(result.jobs.map(({ jobId }) => jobId)).toEqual([2, 1]);
+    }
+  });
+
+  it("keeps the exact cohort and late rerun while avoiding over 1,000 inventory reads", async () => {
+    const data = source(1002);
+    const now = Date.parse(later);
+    data.runs.forEach((run, index) => {
+      const end = now - 3600_000 - index * 2400_000;
+      const time = (before) => new Date(end - before).toISOString();
+      run.created_at = time(300_000);
+      graphReady(run);
+      const job = data.jobs[index];
+      job.started_at = time(240_000);
+      job.completed_at = time(0);
+      job.steps[0].started_at = time(239_000);
+      job.steps[0].completed_at = time(1000);
+    });
+    const rerun = data.runs.at(-1);
+    rerun.run_attempt = 2;
+    const fast = data.jobs[0];
+    const late = data.jobs.at(-1);
+    Object.assign(late, {
+      run_attempt: 2,
+      started_at: fast.started_at,
+      completed_at: fast.completed_at,
+      steps: fast.steps,
+    });
+    const graphGitHub = github(data, graphBounds(data));
+    let inFlight = 0;
+    let peak = 0;
+    const accelerated = vi.fn(async (url, request) => {
+      if (!url.endsWith("/graphql")) return graphGitHub(url, request);
+      peak = Math.max(peak, ++inFlight);
+      try {
+        return await graphGitHub(url, request);
+      } finally {
+        inFlight--;
+      }
+    });
+    const incumbent = github(data, (suffix) =>
+      suffix === "/graphql" ? new Response(null, { status: 403 }) : undefined,
+    );
+    const result = await collectDbDurationJobs({ ...options, checkedAt: later, fetchImpl: accelerated });
+    expect(result).toEqual(await collectDbDurationJobs({ ...options, checkedAt: later, fetchImpl: incumbent }));
+    expect(result.status).toBe("complete");
+    expect(result.jobs[0].jobId).toBe(late.id);
+    expect(accelerated.mock.calls.filter(([url]) => new URL(url).pathname.endsWith("/jobs"))).toHaveLength(20);
+    expect(accelerated.mock.calls.filter(([url]) => url.endsWith("/graphql"))).toHaveLength(51);
+    expect(peak).toBe(5);
+    expect(incumbent.mock.calls.filter(([url]) => url.endsWith("/graphql"))).toHaveLength(1);
+    expect(incumbent.mock.calls.filter(([url]) => new URL(url).pathname.endsWith("/jobs"))).toHaveLength(1002);
+  });
+
+  it("materializes ties, falls back on a missing suite, and rejects contradictory REST completion", async () => {
+    const data = source(3);
+    data.runs.forEach(graphReady);
+    const fallback = github(
+      data,
+      graphBounds(data, (node) => {
+        if (node.databaseId === data.runs[0].id) node.checkSuite = null;
+      }),
+    );
+    const result = await collectDbDurationJobs({ ...options, required: 1, fetchImpl: fallback });
+    expect(result.status).toBe("complete");
+    expect(result.jobs.map((job) => job.jobId)).toEqual([3]);
+    expect(fallback.mock.calls.filter(([url]) => new URL(url).pathname.endsWith("/jobs"))).toHaveLength(3);
+    const contradicted = github(
+      data,
+      graphBounds(data, (node) => {
+        if (node.databaseId === data.runs[2].id)
+          node.checkSuite.checkRuns.nodes[0].completedAt = "2026-10-05T11:59:59Z";
+      }),
+    );
+    const failure = await collectDbDurationJobs({ ...options, required: 3, fetchImpl: contradicted });
+    expect(failure.status).toBe("unknown");
+    expect(failure.reasons).toEqual(["DB completion exceeds its bound: 103/1"]);
+  });
+
+  it("reads past the API's 1,000-result ceiling to rank a late rerun", async () => {
+    const data = wideSource(1_001);
+    for (const [index, run] of data.runs.entries()) {
+      if (index > 1_001) break;
+      run.created_at = new Date(Date.parse("2026-12-07T11:55:00Z") - index * 2_500_000).toISOString();
+    }
+    const late = 1_001;
+    data.runs[late].run_attempt = data.jobs[late].run_attempt = 2;
+    Object.assign(data.jobs[late], {
+      started_at: "2026-12-07T12:56:00Z",
+      completed_at: "2026-12-07T13:00:00Z",
+      steps: [
+        {
+          ...data.jobs[late].steps[0],
+          started_at: "2026-12-07T12:56:01Z",
+          completed_at: "2026-12-07T12:59:59Z",
+        },
+      ],
+    });
+    const fetchImpl = github(data, (suffix, url) => {
+      if (suffix.endsWith("/runs") && Number(url.searchParams.get("page")) > 10)
+        return Response.json({ total_count: 0, workflow_runs: [] });
+      return undefined;
+    });
+    const result = await collectDbDurationJobs({ ...options, checkedAt: later, fetchImpl });
+    expect(result.status).toBe("complete");
+    expect(result.jobs).toHaveLength(20);
+    expect(result.jobs[0].jobId).toBe(late + 1);
+    expect(fetchImpl.mock.calls.some(([url]) => new URL(url).searchParams.get("page") === "11")).toBe(false);
+  });
   it("ratified detection reads only its bounded window", async () => {
     const paths = await scratch(baseline());
     const data = wideSource();
@@ -344,7 +1005,7 @@ describe("bounded collection proof", () => {
     expect(digest.verdicts).toHaveLength(2);
     expect(digest.includedJobIds).toEqual(Array.from({ length: 10 }, (_, i) => 20 - i));
     expect(new URL(fetchImpl.mock.calls[0][0]).searchParams.get("created")).toBe(
-      "2026-10-24T00:00:00.000Z..2026-12-08T00:00:00Z",
+      "2026-10-24T00:00:00.000Z..2026-12-08T00:00:00.000Z",
     );
     expect(fetchImpl.mock.calls.filter(([url]) => url.endsWith("/logs"))).toHaveLength(10);
     expect(fetchImpl.mock.calls.filter(([url]) => new URL(url).pathname.endsWith("/jobs"))).toHaveLength(20);
@@ -367,7 +1028,7 @@ describe("bounded collection proof", () => {
     expect(digest.recompute?.sampleJobIds).toEqual(ids);
     expect(JSON.parse(await readFile(paths.baselinePath, "utf8")).recomputes).toEqual([digest.recompute]);
     expect(new URL(fetchImpl.mock.calls[0][0]).searchParams.get("created")).toBe(
-      "2026-10-05T04:44:41Z..2026-12-08T00:00:00Z",
+      "2026-10-05T04:44:41.000Z..2026-12-08T00:00:00.000Z",
     );
     expect(fetchImpl.mock.calls.filter(([url]) => url.endsWith("/logs"))).toHaveLength(20);
   });
@@ -386,23 +1047,32 @@ describe("bounded collection proof", () => {
     expect(digest.state).toBe("ratified");
     expect(digest.includedJobIds).toEqual([101, ...Array.from({ length: 9 }, (_, i) => 100 - i)]);
     expect(fetchImpl.mock.calls.filter(([url]) => url.endsWith("/logs"))).toHaveLength(10);
-    expect(fetchImpl.mock.calls.filter(([url]) => new URL(url).pathname.endsWith("/runs"))).toHaveLength(2);
+    expect(fetchImpl.mock.calls.filter(([url]) => new URL(url).pathname.endsWith("/runs"))).toHaveLength(4);
   });
 
-  it("1000 runs scanned without proof is unknown", async () => {
+  it("stops at the overall scan cap without ratifying a partial cohort", async () => {
     const data = wideSource(2500);
-    data.jobs.forEach((job) => {
+    data.jobs.forEach((job, index) => {
       job.conclusion = "skipped";
+      data.runs[index].created_at = new Date(Date.parse("2026-12-07T11:55:00Z") - index * 1000).toISOString();
     });
     const fetchImpl = github(data);
     const result = await collectDbDurationJobs({ ...options, checkedAt: later, fetchImpl });
     expect(result.status).toBe("unknown");
     expect(result.reasons).toEqual(["Collection cap exhausted."]);
-    expect(fetchImpl.mock.calls.filter(([url]) => new URL(url).pathname.endsWith("/jobs"))).toHaveLength(1000);
-    expect(fetchImpl.mock.calls.filter(([url]) => new URL(url).pathname.endsWith("/runs"))).toHaveLength(10);
+    expect(fetchImpl.mock.calls.filter(([url]) => new URL(url).pathname.endsWith("/jobs"))).toHaveLength(2000);
     expect(
       buildDbDurationDigest({ ...options, checkedAt: later, baseline: empty(), collection: result }).cohortReady,
     ).toBe(false);
+  });
+
+  it("refuses an unsplittable second rather than dropping tied runs", async () => {
+    const data = wideSource(0);
+    const fetchImpl = github(data);
+    const result = await collectDbDurationJobs({ ...options, checkedAt: later, fetchImpl });
+    expect(result.status).toBe("unknown");
+    expect(result.reasons).toEqual(["Workflow runs exceed the API cap within one second."]);
+    expect(fetchImpl.mock.calls.filter(([url]) => new URL(url).pathname.endsWith("/jobs"))).toHaveLength(0);
   });
 });
 
@@ -465,12 +1135,16 @@ describe("DB duration command", () => {
 
   it.each([
     ["unknown", 1],
-    ["insufficient-cohort", 1],
+    ["insufficient-cohort", 0],
     ["baseline-pending", 0],
     ["ratified", 0],
     ["insufficient-sample", 0],
   ])("maps CLI state %s to exit %s", (state, code) => {
     expect(dbDurationExitCode(state)).toBe(code);
+  });
+
+  it("keeps recompute insufficiency failing closed", () => {
+    expect(dbDurationExitCode("insufficient-cohort", { recompute: true })).toBe(1);
   });
 });
 
@@ -629,6 +1303,16 @@ describe("DB duration collection", () => {
     expect(result.reasons).toContain(`DB execution timestamps contradict job: ${data.jobs[0].id}`);
   });
 
+  it("skips an incomplete merge-group run while its DB matrix is still materializing", async () => {
+    const data = source();
+    data.runs[0].status = "in_progress";
+    data.jobs = [];
+    const result = await collectDbDurationJobs({ ...options, fetchImpl: github(data) });
+    expect(result.status).toBe("complete");
+    expect(result.jobs).toEqual([]);
+    expect(result.excluded).toEqual([{ runId: data.runs[0].id, reason: "run-incomplete-db-job-inventory" }]);
+  });
+
   it("ignores removed workspaces but never uses summary eligibleCount as census", () => {
     const data = source();
     const result = classifyDbJob({
@@ -718,6 +1402,68 @@ describe("DB duration collection", () => {
     const result = await collectDbDurationJobs({ ...options, fetchImpl });
     expect(result.status).toBe("unknown");
     expect(result.reasons[0]).toContain("exceeds");
+  });
+
+  it.each(["connection", "body"])("recovers one interrupted %s read within the original deadline", async (phase) => {
+    const data = source();
+    const reads = [];
+    const failure = new TypeError("fetch failed", {
+      cause: Object.assign(new Error("private transport detail"), { code: "ECONNRESET" }),
+    });
+    const fetchImpl = github(data, (suffix, url, request) => {
+      if (!suffix.endsWith("/logs")) return undefined;
+      reads.push({ url: url.href, signal: request.signal });
+      if (reads.length !== 1) return undefined;
+      if (phase === "connection") throw failure;
+      let first = true;
+      return new Response(
+        new ReadableStream({
+          pull(controller) {
+            if (first) {
+              first = false;
+              controller.enqueue(new TextEncoder().encode("RUN_WORKSPACES_SUMMARY partial\n"));
+            } else controller.error(failure);
+          },
+        }),
+      );
+    });
+    const result = await collectDbDurationJobs({ ...options, fetchImpl });
+    expect(result.status).toBe("complete");
+    expect(result.jobs.map(({ jobId }) => jobId)).toEqual([1]);
+    expect(reads).toHaveLength(2);
+    expect(reads[1].url).toBe(reads[0].url);
+    expect(reads[1].signal).toBe(reads[0].signal);
+  });
+
+  it.each([
+    ["repeated reset", "ECONNRESET", 2, "GitHub GET transport failed (ECONNRESET): actions/jobs/1/logs"],
+    ["unclassified fetch", undefined, 1, "GitHub GET transport failed: actions/jobs/1/logs"],
+    ["HTTP refusal", 403, 1, "GitHub 403: actions/jobs/1/logs"],
+  ])("reports a %s safely and does not admit partial evidence", async (_case, condition, expected, reason) => {
+    const fetchImpl = github(source(), (suffix) => {
+      if (!suffix.endsWith("/logs")) return undefined;
+      if (condition === 403) return new Response("private transport detail", { status: condition });
+      throw new TypeError("fetch failed", {
+        cause: Object.assign(new Error("private transport detail"), { code: condition }),
+      });
+    });
+    const result = await collectDbDurationJobs({ ...options, fetchImpl });
+    expect(result).toMatchObject({ status: "unknown", reasons: [reason], jobs: [] });
+    expect(fetchImpl.mock.calls.filter(([url]) => url.endsWith("/logs"))).toHaveLength(expected);
+  });
+
+  it("reports a deadline after valid observations as insufficient-cohort", async () => {
+    const data = source(2);
+    let logReads = 0;
+    const fetchImpl = github(data, (suffix) => {
+      if (suffix.endsWith("/logs") && ++logReads > 1)
+        throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+      return undefined;
+    });
+    const result = await collectDbDurationJobs({ ...options, fetchImpl });
+    expect(result.status).toBe("insufficient-cohort");
+    expect(result.jobs.length).toBeGreaterThan(0);
+    expect(dbDurationExitCode("insufficient-cohort")).toBe(0);
   });
 
   it("collects all bounded pages and rejects changed totals", async () => {
@@ -913,6 +1659,18 @@ describe("bootstrap and ratified lifecycle", () => {
       "Ambiguous",
     );
     expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not repeat an issue write after a transport failure", async () => {
+    const digest = buildDbDurationDigest({ ...options, baseline: baseline(), collection: collection(10, 300001) });
+    const fetchImpl = vi.fn(async (_url, { method }) => {
+      if (method === "GET") return Response.json({ total_count: 0, incomplete_results: false, items: [] });
+      throw new TypeError("fetch failed", { cause: { code: "ECONNRESET" } });
+    });
+    await expect(reconcileDbDurationIssues(digest, { ...options, fetchImpl, env: workflowEnv })).rejects.toThrow(
+      "GitHub POST transport failed (ECONNRESET): issues",
+    );
+    expect(fetchImpl.mock.calls.map(([, { method }]) => method)).toEqual(["GET", "POST"]);
   });
 
   it.each([undefined, null, { name: "Slice", is_enabled: true }, { name: "Bug", is_enabled: false }])(

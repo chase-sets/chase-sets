@@ -21,6 +21,7 @@ import {
 } from "./validation";
 import { decideChannelSyncRunTransition } from "./lifecycle";
 import { isTcgplayerStagedImportReadbackVerdict } from "../../connector-client/domain/tcgplayer-staged-import-readback-verdict";
+import { isTcgplayerLiveMoveReadbackVerdict } from "../../connector-client/domain/tcgplayer-live-move-readback-verdict";
 
 export const channelSyncRunEventCodec: DomainEventCodec<ChannelSyncRunEvent> = {
   encode: (event) => ({ eventType: event.type, payload: event.data }),
@@ -49,10 +50,38 @@ function decodeChannelSyncRunEvent(stored: Pick<StoredEvent, "eventType" | "payl
     assertConnectorReadbackHeader(stored.payload.csvHeader, run);
     return { type: stored.eventType, data: { run, csvHeader: stored.payload.csvHeader } };
   }
+  if (stored.eventType === "channels.tcgplayer-sync-run.move-admitted") {
+    assertClosedRecord(
+      stored.payload,
+      ["runId", "reservationId", "expectedRevision", "stagedReadback", "moveAttemptedAt"],
+      "run move-admitted event",
+    );
+    assertBoundedText(stored.payload.runId, "runId");
+    assertBoundedText(stored.payload.reservationId, "reservationId");
+    assertSafeInteger(stored.payload.expectedRevision, 0, Number.MAX_SAFE_INTEGER, "expectedRevision");
+    assertTimezoneInstant(stored.payload.moveAttemptedAt, "moveAttemptedAt");
+    const stagedReadback = stored.payload.stagedReadback;
+    // Only a Staged readback that proved the upload may admit its move. Issue: https://github.com/chase-sets/chase-sets/issues/12495
+    if (!isTcgplayerStagedImportReadbackVerdict(stagedReadback) || stagedReadback.kind !== "applied")
+      throw new Error("Run move admission needs an applied Staged readback.");
+    return {
+      type: stored.eventType,
+      data: {
+        runId: stored.payload.runId,
+        reservationId: stored.payload.reservationId,
+        expectedRevision: stored.payload.expectedRevision,
+        stagedReadback,
+        moveAttemptedAt: stored.payload.moveAttemptedAt,
+      },
+    };
+  }
   if (stored.eventType === "channels.tcgplayer-sync-run.transitioned") {
     // Transitions recorded before connector-readback runs existed carry no stagedReadback key.
     const withVerdict =
       typeof stored.payload === "object" && stored.payload !== null && Object.hasOwn(stored.payload, "stagedReadback");
+    // Only the settlement of an admitted Live move carries a Live readback.
+    const withLive =
+      typeof stored.payload === "object" && stored.payload !== null && Object.hasOwn(stored.payload, "liveReadback");
     assertClosedRecord(
       stored.payload,
       [
@@ -67,10 +96,12 @@ function decodeChannelSyncRunEvent(stored: Pick<StoredEvent, "eventType" | "payl
         "uploadFileName",
         "importSummary",
         ...(withVerdict ? ["stagedReadback"] : []),
+        ...(withLive ? ["liveReadback"] : []),
       ],
       "run transitioned event",
     );
     const stagedReadback = withVerdict ? stored.payload.stagedReadback : null;
+    const liveReadback = withLive ? stored.payload.liveReadback : undefined;
     assertBoundedText(stored.payload.runId, "runId");
     assertBoundedText(stored.payload.reservationId, "reservationId");
     assertSafeInteger(stored.payload.expectedRevision, 0, Number.MAX_SAFE_INTEGER, "expectedRevision");
@@ -105,7 +136,8 @@ function decodeChannelSyncRunEvent(stored: Pick<StoredEvent, "eventType" | "payl
       // A Staged readback verdict only settles a run whose upload attempt is already recorded.
       if (
         !isTcgplayerStagedImportReadbackVerdict(stagedReadback) ||
-        trigger !== "verify" ||
+        (trigger !== "verify" && trigger !== "verify-staged") ||
+        (trigger === "verify-staged" && stagedReadback.kind !== "applied") ||
         stored.payload.verificationSnapshotId !== null ||
         stored.payload.uploadAttemptedAt !== null ||
         // An applied verdict may settle application-unknown (a connector-readback run, whose Staged
@@ -116,6 +148,19 @@ function decodeChannelSyncRunEvent(stored: Pick<StoredEvent, "eventType" | "payl
       )
         throw new Error("Run transition Staged readback verdict is invalid.");
     }
+    if (trigger === "verify-staged" && stagedReadback === null)
+      throw new Error("A Staged-applied transition needs its Staged readback.");
+    if (liveReadback !== undefined) {
+      // The Live verdict alone decides an admitted move: applied exactly when the verdict is applied.
+      if (
+        !isTcgplayerLiveMoveReadbackVerdict(liveReadback) ||
+        trigger !== "verify-live" ||
+        stagedReadback !== null ||
+        (liveReadback.kind === "applied") !== (stored.payload.toState === "applied")
+      )
+        throw new Error("Run transition Live readback verdict is invalid.");
+    } else if (trigger === "verify-live" && stored.payload.toState === "applied")
+      throw new Error("A Live result needs its Live readback.");
     if (trigger === "report-upload-attempted") {
       if (
         stored.payload.uploadAttemptedAt === null ||
@@ -124,6 +169,13 @@ function decodeChannelSyncRunEvent(stored: Pick<StoredEvent, "eventType" | "payl
       ) {
         throw new Error("Upload transition evidence is invalid.");
       }
+    } else if (trigger === "verify-live" || trigger === "verify-staged") {
+      if (
+        stored.payload.verificationSnapshotId !== null ||
+        stored.payload.uploadAttemptedAt !== null ||
+        stored.payload.importSummary !== null
+      )
+        throw new Error("Connector-readback transition carries unrelated evidence.");
     } else if (trigger === "verify") {
       if (
         stored.payload.verificationSnapshotId !== null &&
@@ -152,6 +204,7 @@ function decodeChannelSyncRunEvent(stored: Pick<StoredEvent, "eventType" | "payl
         uploadFileName: stored.payload.uploadFileName,
         importSummary: stored.payload.importSummary,
         stagedReadback,
+        ...(liveReadback !== undefined ? { liveReadback } : {}),
       },
     };
   }
@@ -172,6 +225,9 @@ function transitionTrigger(payload: Record<string, unknown>) {
   if ((from === "composed" || from === "claimed") && to === "stale-basis") return "observe-newer-basis" as const;
   if (from === "composed" && to === "superseded") return "supersede" as const;
   if (from === "awaiting-verification" && (to === "applied" || to === "application-unknown")) return "verify" as const;
+  if (from === "awaiting-verification" && to === "staged-applied") return "verify-staged" as const;
+  if (from === "awaiting-live-verification" && (to === "applied" || to === "application-unknown"))
+    return "verify-live" as const;
   if ((from === "composed" || from === "claimed") && to === "abandoned") return "reservation-lease-expired" as const;
   if (from === "awaiting-verification" && to === "application-unknown") return "reservation-lease-expired" as const;
   throw new Error("Run transition event is illegal.");

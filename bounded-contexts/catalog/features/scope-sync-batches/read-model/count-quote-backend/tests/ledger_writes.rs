@@ -67,6 +67,7 @@ struct Trace {
     calls: Vec<&'static str>,
     row: Option<[Option<String>; 10]>,
     debit_key: Option<[String; 4]>,
+    authority: Option<[String; 4]>,
 }
 
 struct Tx<'a> {
@@ -530,9 +531,11 @@ fn close_is_owner_and_execution_fenced_even_if_expired_and_never_duplicates_the_
 }
 
 struct Admission {
-    explicit_usage: Option<Option<Box<RawValue>>>,
+    /// The stored summary's payload text and folded position.
+    usage_summary: Option<(&'static str, &'static str)>,
+    /// Retained usage rows at positions 1.., with their recording times.
+    usage_history: Vec<(Box<RawValue>, &'static str)>,
     period_run: &'static str,
-    remaining: u32,
     recent: Vec<AllocationRow>,
     latest: VecDeque<Option<CountClaimLatestDebit>>,
     spend: CountClaimSpend,
@@ -546,9 +549,9 @@ struct Admission {
 impl Default for Admission {
     fn default() -> Self {
         Self {
-            explicit_usage: None,
+            usage_summary: Some((EMPTY_AUTHORITY, "0")),
+            usage_history: vec![(usage(2), AT)],
             period_run: RUN,
-            remaining: 2,
             recent: vec![],
             latest: Default::default(),
             spend: CountClaimSpend {
@@ -572,8 +575,27 @@ fn usage(remaining: u32) -> Box<RawValue> {
     })).unwrap()
 }
 
+const EMPTY_AUTHORITY: &str = r#"{"period":null,"resetsAt":null,"allowance":null,"remaining":null,"consumed":null,"overage":0,"checkedAt":null,"failedAt":null}"#;
+
+/// The authority folded from one usage(remaining) row.
+fn authority(remaining: u32) -> Value {
+    json!({
+        "period":{"startsAt":PERIOD_START,"endsAt":PERIOD_END},"resetsAt":PERIOD_END,
+        "allowance":10,"remaining":remaining,"consumed":10 - remaining,"overage":0,
+        "checkedAt":AT,"failedAt":null
+    })
+}
+
+/// The open view's fingerprint over that authority's aggregate.
 fn usage_key(remaining: u32) -> String {
-    count_fingerprint(&usage(remaining)).unwrap()
+    count_fingerprint(
+        &to_raw_value(&json!({
+            "period":{"startsAt":PERIOD_START,"endsAt":PERIOD_END},
+            "allowance":10,"remaining":remaining,"consumed":10 - remaining,"overage":0,"open":true
+        }))
+        .unwrap(),
+    )
+    .unwrap()
 }
 
 fn reserve() -> Box<RawValue> {
@@ -597,30 +619,59 @@ fn count_observation(period: &RawValue) -> ScrydexCountUsageObservation<'_> {
         observed_at: Some(AT),
         billing_period: Some(period),
         attempt: CountUsageObservationAttempt::Checked,
+        used_credits: None,
+        attempted_at: None,
     }
 }
 
 #[test]
-fn bootstrap_usage_writer_appends_only_the_changed_redacted_snapshot_under_lock() {
+fn usage_writer_appends_every_read_then_folds_the_summary_under_lock() {
     let slot = slot();
     let period = to_raw_value(&json!({
         "startsAt": PERIOD_START, "endsAt": PERIOD_END, "overageCreditsConsumed": 0
     }))
     .unwrap();
-    for case in ["first", "same", "changed", "invalid", "insert", "commit"] {
+    const SENT: &str = "2024-02-28T23:54:59.000Z";
+    let checked = |sent: &str| {
+        let mut row: Value = serde_json::from_str(usage(2).get()).unwrap();
+        row["usedCredits"] = Value::Null;
+        row["attemptedAt"] = json!(sent);
+        row
+    };
+    for case in [
+        "first",
+        "repeat",
+        "changed",
+        "invalid",
+        "attempted",
+        "unreadable-summary",
+        "unreadable-history",
+        "insert",
+        "write",
+        "commit",
+    ] {
         let trace = RefCell::default();
         let mut observation = count_observation(&period);
-        if case == "changed" {
-            observation.remaining_credits = Some(1);
-        } else if case == "invalid" {
-            observation.observed_at = Some("not-a-timestamp");
+        match case {
+            "changed" => observation.remaining_credits = Some(1),
+            "invalid" => observation.observed_at = Some("not-a-timestamp"),
+            "attempted" => observation.attempted_at = Some(SENT),
+            _ => {}
         }
+        let folded = authority(2).to_string().leak();
+        let (usage_summary, usage_history) = match case {
+            "repeat" => (Some((&*folded, "1")), vec![(usage(2), AT)]),
+            "unreadable-summary" => (Some(("{}", "1")), vec![(usage(2), AT)]),
+            "unreadable-history" => (None, vec![(usage(2), "not-a-timestamp")]),
+            _ => (None, vec![]),
+        };
         let tx = Tx {
             admission: Some(Admission {
-                explicit_usage: matches!(case, "first" | "insert" | "commit").then_some(None),
+                usage_summary,
+                usage_history,
                 ..Admission::default()
             }),
-            dberror: matches!(case, "insert" | "commit").then_some(case),
+            dberror: matches!(case, "insert" | "write" | "commit").then_some(case),
             ..Tx::new(&slot, &trace)
         };
         let result = run(retain_count_capture_usage_observation(
@@ -629,13 +680,15 @@ fn bootstrap_usage_writer_appends_only_the_changed_redacted_snapshot_under_lock(
             &observation,
         ));
         let trace = trace.borrow();
+        let written = [
+            "lock",
+            "stamp",
+            "insert",
+            "usage",
+            "usage-history",
+            "usage-write",
+        ];
         match case {
-            "same" => {
-                assert_eq!(result, Ok(()));
-                assert_eq!(trace.calls, ["lock", "usage", "commit"]);
-                assert!(trace.row.is_none());
-                continue;
-            }
             "insert" => {
                 assert_eq!(
                     result,
@@ -643,33 +696,78 @@ fn bootstrap_usage_writer_appends_only_the_changed_redacted_snapshot_under_lock(
                         CountLedgerOperationError::Storage("insert")
                     ))
                 );
-                assert_eq!(
-                    trace.calls,
-                    ["lock", "usage", "stamp", "insert", "rollback"]
-                );
+                assert_eq!(trace.calls, ["lock", "stamp", "insert", "rollback"]);
             }
-            "commit" => assert_eq!(result, Err(CountLedgerWriteError::Commit("commit"))),
-            _ => assert_eq!(result, Ok(())),
+            "write" => {
+                assert_eq!(
+                    result,
+                    Err(CountLedgerWriteError::Operation(
+                        CountLedgerOperationError::Storage("write")
+                    ))
+                );
+                assert_eq!(trace.calls, [&written[..], &["rollback"]].concat());
+            }
+            "unreadable-history" => {
+                assert_eq!(result, Err(REFUSAL));
+                assert_eq!(trace.calls, [&written[..5], &["rollback"]].concat());
+                assert!(trace.authority.is_none());
+            }
+            "commit" => {
+                assert_eq!(result, Err(CountLedgerWriteError::Commit("commit")));
+                assert_eq!(trace.calls, [&written[..], &["commit"]].concat());
+            }
+            _ => {
+                assert_eq!(result, Ok(()), "{case}");
+                assert_eq!(trace.calls, [&written[..], &["commit"]].concat(), "{case}");
+            }
         }
-        if case != "insert" {
-            assert_eq!(trace.calls, ["lock", "usage", "stamp", "insert", "commit"]);
-        }
+        // Every read is retained, a repeat included, with its attempt time.
         let row = trace.row.as_ref().unwrap();
         assert_eq!(row[1].as_deref(), Some(slot.binding()));
         assert_eq!(row[2].as_deref(), Some("usage"));
         assert!(row[3..8].iter().all(Option::is_none));
         assert_eq!(row[9].as_deref(), Some(AT));
-        let expected: Value = match case {
-            "invalid" => {
-                json!({"remainingCredits":null,"totalCredits":null,"attemptState":"unavailable","observedAt":null})
+        let expected = match case {
+            "invalid" => json!({
+                "remainingCredits":null,"totalCredits":null,"attemptState":"unavailable",
+                "observedAt":null,"attemptedAt":AT
+            }),
+            "changed" => {
+                let mut row = checked(AT);
+                row["remainingCredits"] = json!(1);
+                row
             }
-            "changed" => serde_json::from_str(usage(1).get()).unwrap(),
-            _ => serde_json::from_str(usage(2).get()).unwrap(),
+            "attempted" => checked(SENT),
+            _ => checked(AT),
         };
         assert_eq!(
             serde_json::from_str::<Value>(row[8].as_deref().unwrap()).unwrap(),
-            expected
+            expected,
+            "{case}"
         );
+        if matches!(case, "insert" | "unreadable-history") {
+            continue;
+        }
+        let [account, payload, through, updated] = trace.authority.as_ref().unwrap();
+        assert_eq!(account, slot.binding());
+        assert_eq!(updated, AT);
+        let (summary, position) = match case {
+            "changed" => (authority(1), "1"),
+            "invalid" => {
+                let mut empty: Value = serde_json::from_str(EMPTY_AUTHORITY).unwrap();
+                empty["failedAt"] = json!(AT);
+                (empty, "1")
+            }
+            // The stored summary is caught up; an unreadable one is refolded from 0.
+            "repeat" | "unreadable-summary" => (authority(2), "2"),
+            _ => (authority(2), "1"),
+        };
+        assert_eq!(
+            serde_json::from_str::<Value>(payload).unwrap(),
+            summary,
+            "{case}"
+        );
+        assert_eq!(through, position, "{case}");
     }
 }
 
@@ -732,6 +830,7 @@ fn bootstrap_period_requires_the_producer_match_and_excludes_only_the_owned_capt
             [
                 "lock",
                 "usage",
+                "usage-history",
                 "totals",
                 "recent",
                 "period-credits",
@@ -767,7 +866,62 @@ fn bootstrap_period_requires_the_producer_match_and_excludes_only_the_owned_capt
     }
 }
 
-const PERIOD_READS: [&str; 4] = ["usage", "totals", "recent", "period-credits"];
+const PERIOD_READS: [&str; 5] = [
+    "usage",
+    "usage-history",
+    "totals",
+    "recent",
+    "period-credits",
+];
+
+impl UsageAuthorityReads<&'static str> for Tx<'_> {
+    async fn usage_authority_row(
+        &mut self,
+        query: UsageAuthorityQuery<'_>,
+    ) -> Result<Option<UsageAuthorityRow>, &'static str> {
+        self.call("usage");
+        assert_eq!(query.bindings(), [self.slot.binding()]);
+        let admission = self.admission.as_ref().unwrap();
+        Ok(admission
+            .usage_summary
+            .map(|(payload, through)| UsageAuthorityRow {
+                payload: RawValue::from_string(payload.to_owned()).unwrap(),
+                folded_through: through.to_owned(),
+            }))
+    }
+    async fn usage_history_after(
+        &mut self,
+        query: UsageHistoryQuery<'_>,
+    ) -> Result<Vec<UsageHistoryRow>, &'static str> {
+        self.call("usage-history");
+        let [slot, through] = query.bindings();
+        assert_eq!(slot, self.slot.binding());
+        let through: usize = through.parse().unwrap();
+        let admission = self.admission.as_ref().unwrap();
+        let mut rows: Vec<(Box<RawValue>, String)> = admission
+            .usage_history
+            .iter()
+            .map(|(payload, at)| (payload.clone(), (*at).to_owned()))
+            .collect();
+        // The row this transaction appended is the newest history position.
+        if let Some(row) = &self.trace.borrow().row {
+            rows.push((
+                RawValue::from_string(row[8].clone().unwrap()).unwrap(),
+                row[9].clone().unwrap(),
+            ));
+        }
+        Ok(rows
+            .into_iter()
+            .enumerate()
+            .skip(through)
+            .map(|(index, (payload, recorded_at))| UsageHistoryRow {
+                history_position: (index + 1).to_string(),
+                payload,
+                recorded_at,
+            })
+            .collect())
+    }
+}
 
 impl CountLedgerAdmissionTransaction<&'static str> for Tx<'_> {
     async fn count_executions(
@@ -832,17 +986,18 @@ impl CountLedgerAdmissionTransaction<&'static str> for Tx<'_> {
             .pop_front()
             .flatten())
     }
-    async fn read_usage_snapshot(
+    async fn write_usage_authority(
         &mut self,
-        key: UsageSnapshotQuery<'_>,
-    ) -> Result<Option<Box<RawValue>>, &'static str> {
-        self.call("usage");
-        assert_eq!(key.bindings(), [self.slot.binding()]);
-        let admission = self.admission.as_ref().unwrap();
-        Ok(admission
-            .explicit_usage
-            .clone()
-            .unwrap_or_else(|| Some(usage(admission.remaining))))
+        write: UsageAuthorityWrite<'_>,
+    ) -> Result<(), &'static str> {
+        self.call("usage-write");
+        let row = write.bindings().map(str::to_owned);
+        assert!(self.trace.borrow_mut().authority.replace(row).is_none());
+        if self.dberror == Some("write") {
+            Err("write")
+        } else {
+            Ok(())
+        }
     }
     async fn read_usage_totals(
         &mut self,
@@ -990,7 +1145,15 @@ fn full_reservation_gates_under_lock_before_usage_refusal_but_after_history_and_
             &expected,
             Some(&gate(&reserve())),
         ));
-        let mut calls = vec!["lock", "load", "history", "usage", "totals", "recent"];
+        let mut calls = vec![
+            "lock",
+            "load",
+            "history",
+            "usage",
+            "usage-history",
+            "totals",
+            "recent",
+        ];
         if case != "replayed" {
             calls.extend(PERIOD_READS);
         }
@@ -1118,7 +1281,7 @@ fn claims_convert_zero_net_capacity_only_for_the_live_execution_and_never_send_o
             row
         };
         let mut admission = Admission {
-            remaining,
+            usage_history: vec![(usage(remaining), AT)],
             period_credits: if case == "period-refuses-claim" {
                 49_989
             } else {
@@ -1163,6 +1326,7 @@ fn claims_convert_zero_net_capacity_only_for_the_live_execution_and_never_send_o
                 "latest",
                 "latest",
                 "usage",
+                "usage-history",
                 "totals",
                 "recent",
                 "spent",

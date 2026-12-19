@@ -2,13 +2,14 @@ import { loadSubscriptionWriterReceipt, type ContextProjectionGroup } from "@cha
 import type { createProjectionReceiptPublisher } from "./control-plane";
 import {
   categoryHostFingerprint,
-  type CategoryHostDatabase,
+  type HostDatabases,
   type HostSetting,
   type ProjectionPort,
   type RecoveryReply,
   type RecoveryRequest,
   type RetryReply,
 } from "./projection-socket";
+import type { GroupProjectionDispatch } from "./projection-group-dispatch";
 import { createProjectionGroupRunnerName } from "./worker-lease";
 
 export type ProjectionBinding = Readonly<{
@@ -27,6 +28,23 @@ export type ProjectionBinding = Readonly<{
    * cascade.
    */
   cascadeBudget?: number;
+  /**
+   * The stream prefixes the group's subscription reads, exactly; absent for one
+   * that reads every stream of its source. The host attests them.
+   */
+  streamPrefixes?: readonly string[];
+}>;
+
+/**
+ * A group whose subscriptions read several sources under the group's one lease:
+ * each member's binding, in manifest order, all sharing the group's target,
+ * projection and revision. None cascades.
+ */
+export type GroupBinding = Readonly<{
+  targetContextName: string;
+  projectionName: string;
+  projectionRevision: number;
+  members: readonly ProjectionBinding[];
 }>;
 
 function refuse(): never {
@@ -127,11 +145,7 @@ export function createProjectionDispatch(
       allowUnversioned?: boolean;
       /** The setting the host attests for this projection, if it has one. */
       setting?: HostSetting;
-      databases: Readonly<{
-        catalog: CategoryHostDatabase;
-        discovery: CategoryHostDatabase;
-        control: CategoryHostDatabase;
-      }>;
+      databases: HostDatabases;
     }>;
   }>,
 ) {
@@ -163,6 +177,9 @@ export function createProjectionDispatch(
     actual?.length === binding.eventTypes.length &&
     new Set(actual).size === actual.length &&
     binding.eventTypes.every((type) => actual.includes(type));
+  const samePrefixes = (actual: readonly string[] | undefined) =>
+    (actual ?? []).length === (binding.streamPrefixes ?? []).length &&
+    (actual ?? []).every((prefix, i) => prefix === binding.streamPrefixes?.[i]);
   function assertBound(groups: readonly ContextProjectionGroup[]) {
     const found = groups.filter(matches);
     if (
@@ -184,14 +201,18 @@ export function createProjectionDispatch(
       subscription.checkpointKey !== binding.checkpointKey ||
       subscription.order !== binding.order ||
       subscription.projectionCascadeChunkSize !== binding.cascadeBudget ||
-      subscription.streamPrefixes?.length ||
+      !samePrefixes(subscription.streamPrefixes) ||
       subscription.inlineApply ||
       !binding.eventTypes.length ||
       !sameEvents(subscription.eventTypes) ||
-      !sameEvents(Object.keys(subscription.handlers ?? {})) ||
-      !binding.eventTypes.every(
-        (type, i) => typeof handlers[i] === "function" && subscription.handlers?.[type] === handlers[i],
-      )
+      // A group only the host applies carries no handlers; otherwise the incumbent's
+      // handlers must cover exactly the bound events and stay the ones bound.
+      (subscription.nativeHost === true
+        ? Object.keys(subscription.handlers ?? {}).length > 0
+        : !sameEvents(Object.keys(subscription.handlers ?? {})) ||
+          !binding.eventTypes.every(
+            (type, i) => typeof handlers[i] === "function" && subscription.handlers?.[type] === handlers[i],
+          ))
     )
       refuse();
   }
@@ -224,7 +245,13 @@ export function createProjectionDispatch(
   let lastToken = 0n;
   const clock = input.now ?? (() => performance.now());
   let lastHostPassAt = Number.NEGATIVE_INFINITY;
-  type Admission = Readonly<{ signal?: AbortSignal; check?: () => void; requiredPosition?: bigint }>;
+  type Admission = Readonly<{
+    signal?: AbortSignal;
+    check?: () => void;
+    requiredPosition?: bigint;
+    /** The subscription a delegated wake is for: this group's one. */
+    checkpointKey?: string;
+  }>;
   async function execute(admission: Admission) {
     const limit = deadlineSignal(PASS_LIMIT_MS);
     try {
@@ -235,6 +262,7 @@ export function createProjectionDispatch(
   }
   async function executeWithin(admission: Admission, limit: AbortSignal) {
     const signal = AbortSignal.any([...(admission.signal ? [admission.signal] : []), drain.signal, limit]);
+    if (admission.checkpointKey !== undefined && admission.checkpointKey !== binding.checkpointKey) refuse();
     function check() {
       if (signal.aborted) refuse();
       admission.check?.();
@@ -396,8 +424,9 @@ export function createProjectionDispatch(
   // step. It moves no checkpoint, so the next pass needs nothing adopted. The
   // subscription's blocked and poison counts are refreshed afterwards, as the
   // TypeScript retry refreshes them; that read is best-effort.
-  async function retryStep(signal: AbortSignal, streamId: string): Promise<RetryReply> {
+  async function retryStep(signal: AbortSignal, streamId: string, checkpointKey?: string): Promise<RetryReply> {
     const retry = port.retry ?? refuse();
+    if (checkpointKey !== undefined && checkpointKey !== binding.checkpointKey) refuse();
     const limit = deadlineSignal(PASS_LIMIT_MS);
     try {
       const within = AbortSignal.any([signal, drain.signal, limit.signal]);
@@ -468,9 +497,9 @@ export function createProjectionDispatch(
       return recoverStep(signal, request);
     },
     /** An operator's retry of one blocked stream on the host; call only inside exclusive(). */
-    retryStep: (signal: AbortSignal, streamId: string) => {
+    retryStep: (signal: AbortSignal, streamId: string, checkpointKey?: string) => {
       if (!exclusiveHeld) return Promise.reject<RetryReply>(new ProjectionDispatchBusyError());
-      return retryStep(signal, streamId);
+      return retryStep(signal, streamId, checkpointKey);
     },
     /**
      * Runs work (a leased recovery) after the queued passes, with no pass admitted
@@ -499,7 +528,16 @@ export function createProjectionDispatch(
     },
   });
 }
-export type ProjectionDispatch = ReturnType<typeof createProjectionDispatch>;
+/** A native dispatcher: of a group with one subscription, or of one whose subscriptions read several sources. */
+export type ProjectionDispatch = ReturnType<typeof createProjectionDispatch> | GroupProjectionDispatch;
+
+/** Whether this dispatcher's group subscribes to this source under this checkpoint. */
+export function dispatchSubscribes(dispatch: ProjectionDispatch, sourceContextName: string, checkpointKey: string) {
+  const members = "members" in dispatch.binding ? dispatch.binding.members : [dispatch.binding];
+  return members.some(
+    (member) => member.sourceContextName === sourceContextName && member.checkpointKey === checkpointKey,
+  );
+}
 
 /**
  * Holds each native dispatcher to the live groups and to a group of its own, so

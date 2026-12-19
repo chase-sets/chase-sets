@@ -71,6 +71,7 @@ export {
   listProjectionBlockedStreamDetails,
   localProjectionCheckpointKey,
   LocalProjectorSubscriptionDeclarationError,
+  NativeHostSubscriptionError,
   resolveModuleSubscriptions,
   retryLocalProjectionBlockedStream,
   retryProjectionBlockedStream,

@@ -156,10 +156,29 @@ export type BoughtPostageLabel = Readonly<{
   serviceLevel: string;
   labelDocumentUrl: string | null;
   trackingIdentifier: string | null;
+  publicTrackingUrl?: string | null;
   postageAmountCents: number | null;
   postageCurrency: string | null;
   purchasedAt: string;
 }>;
+
+/** A label's document as the provider serves it. */
+export type LabelDocument = Readonly<{
+  contentType: "application/pdf" | "image/png" | "image/jpeg";
+  bytes: Uint8Array;
+}>;
+
+/** The largest label document read: a 4x6 label PDF is tens of kilobytes. */
+export const maxLabelDocumentBytes = 5 * 1024 * 1024;
+
+/** A label document's type from its first bytes, never from what a server says it is. */
+export function labelDocumentType(bytes: Uint8Array): LabelDocument["contentType"] | null {
+  const starts = (...prefix: number[]) => prefix.every((byte, index) => bytes[index] === byte);
+  if (starts(0x25, 0x50, 0x44, 0x46, 0x2d)) return "application/pdf";
+  if (starts(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)) return "image/png";
+  if (starts(0xff, 0xd8, 0xff)) return "image/jpeg";
+  return null;
+}
 
 export type PostageQuote = Readonly<{
   providerName: string;
@@ -186,6 +205,8 @@ export type PurchasedPostageLabel = Readonly<{
   labelReference: string;
   labelDocumentUrl: string;
   trackingIdentifier: string;
+  /** The provider's public tracking page, when it is an approved absolute URL. */
+  publicTrackingUrl?: string | null;
   postageAmountCents: number | null;
   postageCurrency: string | null;
   purchasedAt: string;
@@ -249,6 +270,21 @@ export interface PostageLabelProvider {
   buyUspsShipment?(request: BuyUspsShipmentRequest): Promise<BoughtPostageLabel>;
   /** The shipment's label if it has one, with or without tracking; null while it has none. */
   retrieveUspsShipment?(request: Readonly<{ providerShipmentId: string }>): Promise<BoughtPostageLabel | null>;
+  /**
+   * The document of a label this provider sold, as a PDF or image, read from where the provider
+   * keeps it. Reading buys nothing. Refuses a location the provider does not serve documents from.
+   */
+  readLabelDocument?(
+    request: Readonly<{
+      providerShipmentId: string;
+      labelDocumentUrl: string;
+      /**
+       * The most bytes the caller will hold for it, at most `maxLabelDocumentBytes`. A larger
+       * document is refused, and no more of it than this is ever read.
+       */
+      maxBytes?: number;
+    }>,
+  ): Promise<LabelDocument>;
   purchaseUspsLabel(request: PurchaseUspsLabelRequest): Promise<PurchasedPostageLabel>;
   recoverPurchasedUspsLabel?(request: RecoverPurchasedPostageLabelRequest): Promise<PurchasedPostageLabel | null>;
   voidLabel(

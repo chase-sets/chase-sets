@@ -5,8 +5,8 @@ import { publicPresenceEnglishTranslations } from "./locales/en/public-presence"
 // Tripwire for unintended changes to the remaining central catalog. Rebaseline
 // when a key is intentionally added, removed, renamed, or moved to its owner.
 const englishPublicPresenceKeySet = {
-  count: 469,
-  sha256: "a496beb597dc908fa16a4fab84c9a3251f6749faeeed84c02681cbaf92128fc4",
+  count: 481,
+  sha256: "30055e6b65d1febbf531aae522575607b1834c4a0d0ab239fff310ce0e8bd782",
 } as const;
 
 describe("public-presence locale key set", () => {

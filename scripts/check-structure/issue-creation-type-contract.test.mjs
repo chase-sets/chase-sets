@@ -39,13 +39,14 @@ const reviewedSites = {
   ".github/workflows/platform-merge-gate-verification.yml": 2,
   ".github/workflows/platform-merge-qualification-observer.yml": 4,
   ".github/workflows/platform-merge-qualification.yml": 3,
-  // Includes the added read-only current-head lookup before preview deploy.
-  ".github/workflows/platform-pr.yml": 6,
+  // Run metadata, merge queue, and the PR reads before preview deploy and release.
+  ".github/workflows/platform-pr.yml": 4,
   // The worker uses one read-only PR lookup for closed rechecks and one for idle drafts.
   ".github/workflows/platform-preview-cleanup-worker.yml": 2,
   ".github/workflows/platform-preview-cleanup.yml": 4,
   // Both calls read the literal main ref; the production workflow cannot create issues.
   ".github/workflows/platform-production-cluster-addons.yml": 2,
+  ".github/workflows/platform-production-marker-recovery-receipt.yml": 1,
   ".github/workflows/platform-production-stale-helm-recovery.yml": 1,
   ".github/workflows/platform-production.yml": 10,
   ".github/workflows/platform-registry-cleanup.yml": 1,
@@ -68,7 +69,8 @@ const reviewedSites = {
   "scripts/project-status-sync.mjs": 1,
   "scripts/provider-object-disposition/browser-boundary/bootstrap.mjs": 1,
   "scripts/provider-webhook-lifecycle.mjs": 3,
-  "scripts/release-health-db-duration-drift.mjs": 4,
+  // Includes the read-only DbDurationCompletionBounds GraphQL POST.
+  "scripts/release-health-db-duration-drift.mjs": 5,
   "scripts/release-health-delivery-health.mjs": 3,
   "scripts/release-health-flake-digest.mjs": 1,
   "scripts/release-health-merge-group-failure-signatures.mjs": 4,
@@ -96,12 +98,14 @@ const reviewedSiteContexts = {
     "4cc464eb0efccd4db0ad4b72a8d927522c0ead34f51ac484052c1aaa53195307",
   ".github/workflows/platform-merge-qualification.yml":
     "9cf77243f7f8d72afe23dfc74edc861c9cb0fb301065d90eca041212198a9884",
-  ".github/workflows/platform-pr.yml": "35d1728c25f11e0e77c8a383b50c424a1b6491218fae6d0f4bc0023e3d0c86de",
+  ".github/workflows/platform-pr.yml": "9ce6c77f35a433aa655481a0a6c442b411428a6a772a822243c1ebc2facc98ed",
   ".github/workflows/platform-preview-cleanup-worker.yml":
     "d1ed697cf2b9fdb7aba944f082da9944cbf0820a6b0b38052e3ad88d80a69cc8",
   ".github/workflows/platform-preview-cleanup.yml": "3c611eb68eb498a537e5b0cb057d661d019af1c4ab8cb003f213fcddb3913b76",
   ".github/workflows/platform-production-cluster-addons.yml":
     "75613c8838d7cdc0ec6d2326677e3740f3a88d38b01b98575a73e438a5fdf60e",
+  ".github/workflows/platform-production-marker-recovery-receipt.yml":
+    "1a3218a5b45409f579f8e3e419b97974ff3bd0f5427693d777faf11d5a254f03",
   ".github/workflows/platform-production-stale-helm-recovery.yml":
     "874cc16209c22390554079f4f5232158e578673c4d387afa04fadcac8d0c6e3d",
   ".github/workflows/platform-production.yml": "ee0eef3db4c3cf9929c28c3adbde8db10909f6f927b1801420438899b3695d40",
@@ -131,7 +135,7 @@ const reviewedSiteContexts = {
   "scripts/provider-object-disposition/browser-boundary/bootstrap.mjs":
     "f80e3e9f0740b6ad3dd65abd4390807146f896f57abae2edb2bcaff8b146d349",
   "scripts/provider-webhook-lifecycle.mjs": "60348f37a131d7b5e12d49396282334dd776a15bb4a75476efcb88cb774ea9f9",
-  "scripts/release-health-db-duration-drift.mjs": "a524656ee72215a24e9ab85540488ebd1da93effa2fa90c0d5fe971772c8bd34",
+  "scripts/release-health-db-duration-drift.mjs": "94fa3221c9b41c979437eee4fc710d0327d1454b4afd91b867c513805c0606cf",
   "scripts/release-health-delivery-health.mjs": "c549b948264f4cfa44cb9ff4151a0ffb7e44efd265c1af76f5be87ffd997c14f",
   "scripts/release-health-flake-digest.mjs": "99235fd1ce76c30d53b29a54f5e5ee038fa8cf22ae60ff6907b06a7835dd51e8",
   "scripts/release-health-merge-group-failure-signatures.mjs":

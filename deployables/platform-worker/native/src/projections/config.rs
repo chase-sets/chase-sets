@@ -1,5 +1,8 @@
+use crate::shared::{self, GROUPS, Group, MULTI_GROUPS, MultiGroup, Sources};
 use chase_sets_discovery_category_runner::postgres::{Endpoint, Endpoints, Error};
+use chase_sets_discovery_saved_list_picker_runner::postgres::Endpoints as PickerEndpoints;
 use chase_sets_discovery_search_runner::postgres::Endpoints as SearchEndpoints;
+use chase_sets_projection_runner::postgres::Endpoints as SharedEndpoints;
 #[cfg(unix)]
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
@@ -34,11 +37,80 @@ pub struct Search {
     pub aliases: bool,
 }
 
+/// The Saved List picker projection's private socket. It reads Collections, so
+/// the host then holds that binding too; socket and binding come together.
+pub struct Picker {
+    pub socket: String,
+}
+
+/// A registered shared group the worker configured, and its private socket. The
+/// host then holds the bindings of the contexts its replay contract names.
+pub struct Shared {
+    pub group: &'static Group,
+    pub socket: String,
+}
+
+/// A registered multi-source group the worker configured, and its private
+/// socket. The host then holds the bindings of every member's source and of
+/// the group's target. A group that reads the marketplace indexing decision
+/// comes with it; any other is `false` and attests none.
+pub struct Multi {
+    pub group: &'static MultiGroup,
+    pub socket: String,
+    pub indexing: bool,
+}
+
 pub struct Config {
     pub socket: String,
     pub search: Option<Search>,
+    pub picker: Option<Picker>,
+    pub shared: Vec<Shared>,
+    pub multi: Vec<Multi>,
     targets: [Target; 3],
+    /// The bindings beyond Catalog, Discovery and control, by context name.
+    contexts: Vec<(&'static str, Target)>,
     comment: Option<String>,
+}
+
+/// Every context the host can bind beyond Catalog, Discovery and control: the
+/// picker's Collections and each registered group's source and target. None of
+/// them may be the control plane.
+fn optional_contexts() -> Option<Vec<&'static str>> {
+    let mut contexts = vec!["collections"];
+    let multi = MULTI_GROUPS
+        .iter()
+        .flat_map(|group| group.members)
+        .map(|member| member.replay);
+    for replay in GROUPS.iter().map(|group| group.replay).chain(multi) {
+        for context in [replay.source, replay.target] {
+            if context == "control" {
+                return None;
+            }
+            if context != "catalog" && context != "discovery" && !contexts.contains(&context) {
+                contexts.push(context);
+            }
+        }
+    }
+    Some(contexts)
+}
+
+/// Each registered group is well formed and named apart from the others and
+/// from the dedicated services.
+fn registry_valid() -> bool {
+    GROUPS.iter().enumerate().all(|(i, group)| {
+        shared::valid_name(group.name)
+            && !["category", "search", "picker"].contains(&group.name)
+            && group.replay.valid()
+            && GROUPS[..i].iter().all(|other| other.name != group.name)
+    }) && MULTI_GROUPS.iter().enumerate().all(|(i, group)| {
+        shared::valid_name(group.name)
+            && !["category", "search", "picker"].contains(&group.name)
+            && group.valid()
+            && GROUPS.iter().all(|other| other.name != group.name)
+            && MULTI_GROUPS[..i]
+                .iter()
+                .all(|other| other.name != group.name)
+    })
 }
 
 /// An absolute socket path in normal form (no `.`, `..`, repeated or trailing
@@ -132,22 +204,107 @@ impl Config {
             })
         };
         let targets = [target("CATALOG")?, target("DISCOVERY")?, target("CONTROL")?];
-        for (i, a) in targets.iter().enumerate() {
-            if targets[..i]
+        if !registry_valid() {
+            return None;
+        }
+        let picker = get("DISCOVERY_PICKER_SOCKET").map(|socket| Picker { socket });
+        let shared: Vec<Shared> = GROUPS
+            .iter()
+            .filter_map(|group| {
+                get(&shared::socket_variable(group.name)).map(|socket| Shared { group, socket })
+            })
+            .collect();
+        // A group's indexing decision comes only with its socket, and only to a
+        // group that reads it; one without the other is refused.
+        let mut multi: Vec<Multi> = Vec::new();
+        for group in MULTI_GROUPS {
+            let socket = get(&shared::socket_variable(group.name));
+            let indexing = get(&shared::indexing_variable(group.name));
+            match (socket, indexing, group.indexing) {
+                (None, None, _) => {}
+                (Some(socket), None, false) => multi.push(Multi {
+                    group,
+                    socket,
+                    indexing: false,
+                }),
+                (Some(socket), Some(indexing), true) => multi.push(Multi {
+                    group,
+                    socket,
+                    indexing: match indexing.as_str() {
+                        "on" => true,
+                        "off" => false,
+                        _ => return None,
+                    },
+                }),
+                _ => return None,
+            }
+        }
+        // Every further socket is a private endpoint of its own.
+        let sockets: Vec<&str> = search
+            .iter()
+            .map(|s| s.socket.as_str())
+            .chain(picker.iter().map(|p| p.socket.as_str()))
+            .chain(shared.iter().map(|s| s.socket.as_str()))
+            .chain(multi.iter().map(|m| m.socket.as_str()))
+            .collect();
+        for (i, path) in sockets.iter().enumerate() {
+            if !socket_path(path) || *path == socket || sockets[..i].contains(path) {
+                return None;
+            }
+        }
+        // The selected services' contexts are bound, each once; a binding no
+        // selected service reads is refused, and so is a partial one.
+        let selected: Vec<&str> = picker
+            .iter()
+            .map(|_| "collections")
+            .chain(
+                shared
+                    .iter()
+                    .flat_map(|s| [s.group.replay.source, s.group.replay.target]),
+            )
+            .chain(
+                multi
+                    .iter()
+                    .flat_map(|m| m.group.members)
+                    .flat_map(|member| [member.replay.source, member.replay.target]),
+            )
+            .collect();
+        let mut contexts = Vec::new();
+        for context in optional_contexts()? {
+            let name = context.to_ascii_uppercase().replace('-', "_");
+            if selected.contains(&context) {
+                contexts.push((context, target(&name)?));
+            } else if ["URL", "ROLE", "DATABASE", "SCHEMA"]
                 .iter()
+                .any(|key| get(&format!("DISCOVERY_CATEGORY_{name}_{key}")).is_some())
+            {
+                return None;
+            }
+        }
+        let all = targets.iter().chain(contexts.iter().map(|(_, t)| t));
+        for (i, a) in all.clone().enumerate() {
+            if all
+                .clone()
+                .take(i)
                 .any(|b| a.role == b.role || (a.database == b.database && a.schema == b.schema))
             {
                 return None;
             }
         }
         // The parity marker selects the category fixture's database only.
-        if comment.is_some() && search.is_some() {
+        if comment.is_some()
+            && (search.is_some() || picker.is_some() || !shared.is_empty() || !multi.is_empty())
+        {
             return None;
         }
         Some(Self {
             socket,
             search,
+            picker,
+            shared,
+            multi,
             targets,
+            contexts,
             comment,
         })
     }
@@ -163,6 +320,117 @@ impl Config {
         ]
         .map(|(name, t)| format!("{name}={}.{}.{}@{}", t.database, t.schema, t.role, t.server))
         .join(" ")
+    }
+
+    /// A bound context's target: Catalog, Discovery or a selected service's.
+    fn bound(&self, context: &str) -> Option<&Target> {
+        let [catalog, discovery, _] = &self.targets;
+        match context {
+            "catalog" => Some(catalog),
+            "discovery" => Some(discovery),
+            _ => self
+                .contexts
+                .iter()
+                .find(|(name, _)| *name == context)
+                .map(|(_, target)| target),
+        }
+    }
+
+    /// A projection's attested binding: its source, its target when that is
+    /// another database, and the control plane that holds its lease.
+    fn attest(&self, source: &str, target: &str) -> Option<String> {
+        self.attest_all(&[source, target])
+    }
+
+    /// The attested binding of each named context once, in the order given,
+    /// then the control plane.
+    fn attest_all(&self, contexts: &[&str]) -> Option<String> {
+        let [_, _, control] = &self.targets;
+        let mut named: Vec<(&str, &Target)> = Vec::new();
+        for (i, context) in contexts.iter().enumerate() {
+            if !contexts[..i].contains(context) {
+                named.push((context, self.bound(context)?));
+            }
+        }
+        named.push(("control", control));
+        Some(
+            named
+                .iter()
+                .map(|(name, t)| {
+                    format!("{name}={}.{}.{}@{}", t.database, t.schema, t.role, t.server)
+                })
+                .collect::<Vec<_>>()
+                .join(" "),
+        )
+    }
+
+    /// The picker's attested binding: its Collections source in place of Catalog.
+    pub fn picker_binding(&self) -> Option<String> {
+        self.picker.as_ref()?;
+        self.attest("collections", "discovery")
+    }
+
+    /// A selected shared group's socket.
+    pub fn shared_socket(&self, name: &str) -> Option<&str> {
+        self.shared
+            .iter()
+            .find(|s| s.group.name == name)
+            .map(|s| s.socket.as_str())
+    }
+
+    /// A selected shared group's attested binding.
+    pub fn shared_binding(&self, group: &Group) -> Option<String> {
+        self.shared_socket(group.name)?;
+        self.attest(group.replay.source, group.replay.target)
+    }
+
+    /// A selected shared group reads its source and writes its target under
+    /// their own roles, with its own lease on the control plane.
+    pub fn shared_endpoints(&self, group: &Group) -> Option<SharedEndpoints<'_>> {
+        self.shared_socket(group.name)?;
+        let [_, _, control] = &self.targets;
+        let comment = self.comment.as_deref();
+        Some(SharedEndpoints {
+            source: self.bound(group.replay.source)?.endpoint(comment),
+            target: self.bound(group.replay.target)?.endpoint(comment),
+            control: control.endpoint(comment),
+        })
+    }
+
+    /// A selected multi-source group's socket.
+    pub fn multi_socket(&self, name: &str) -> Option<&str> {
+        self.multi
+            .iter()
+            .find(|m| m.group.name == name)
+            .map(|m| m.socket.as_str())
+    }
+
+    /// A selected multi-source group's attested binding: each member's source
+    /// in member order, the group's target, then the control plane, each once.
+    pub fn multi_binding(&self, group: &MultiGroup) -> Option<String> {
+        self.multi_socket(group.name)?;
+        let mut contexts: Vec<&str> = group.members.iter().map(|m| m.replay.source).collect();
+        contexts.push(group.members.first()?.replay.target);
+        self.attest_all(&contexts)
+    }
+
+    /// A selected multi-source group reads each member's source and writes its
+    /// target under their own roles, with its one lease on the control plane.
+    pub fn multi_endpoints(&self, group: &MultiGroup) -> Option<Sources<'_>> {
+        self.multi_socket(group.name)?;
+        let [_, _, control] = &self.targets;
+        let comment = self.comment.as_deref();
+        Some(Sources {
+            sources: group
+                .members
+                .iter()
+                .map(|m| self.bound(m.replay.source).map(|t| t.endpoint(comment)))
+                .collect::<Option<_>>()?,
+            target: self
+                .bound(group.members.first()?.replay.target)?
+                .endpoint(comment),
+            control: control.endpoint(comment),
+        })
     }
 
     pub fn endpoints(&self) -> Endpoints<'_> {
@@ -190,11 +458,29 @@ impl Config {
         }
     }
 
+    /// The picker reads Collections and writes Discovery under the Discovery
+    /// role, with its own lease on the control plane.
+    pub fn picker_endpoints(&self) -> Option<PickerEndpoints<'_>> {
+        self.picker.as_ref()?;
+        let Endpoints {
+            discovery, control, ..
+        } = self.endpoints();
+        Some(PickerEndpoints {
+            collections: self.bound("collections")?.endpoint(self.comment.as_deref()),
+            discovery,
+            control,
+        })
+    }
+
     pub async fn verify(&self) -> Result<(), ()> {
         for delay in [0, 200, 800] {
             sleep(Duration::from_millis(delay)).await;
             let verify = async {
-                for target in &self.targets {
+                for target in self
+                    .targets
+                    .iter()
+                    .chain(self.contexts.iter().map(|(_, t)| t))
+                {
                     target.endpoint(self.comment.as_deref()).verify().await?;
                 }
                 Ok(())

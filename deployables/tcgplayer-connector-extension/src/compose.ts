@@ -23,8 +23,15 @@ export function composeConnectorBackground({
   const alarms = chromeAlarms();
   const database = chromeIndexedDB();
   const orders = optionalHosts(connectorHostRegistry, "order-history", 2);
+  const messaging = optionalHosts(connectorHostRegistry, "buyer-messages", 1);
+  const grant = optionalHosts(
+    connectorHostRegistry,
+    ["order-history", "sku-resolution", "market-evidence", "buyer-messages"],
+    5,
+  );
+  const skuReads = optionalHosts(connectorHostRegistry, "sku-resolution", 1);
   // Market evidence also needs the seller endpoint, so its access covers every optional origin.
-  const readAccess = optionalHosts(connectorHostRegistry, ["order-history", "market-evidence"], 4);
+  const readAccess = optionalHosts(connectorHostRegistry, ["order-history", "sku-resolution", "market-evidence"], 4);
   const clock = { now: () => Date.now(), monotonic: () => performance.now() };
   const platformOrigin = import.meta.env.VITE_PLATFORM_API_URL;
   const request = connectorTransport({
@@ -38,7 +45,7 @@ export function composeConnectorBackground({
     clock,
     scheduleDeadline: (when) => alarms.create("connector-retention-deadline", { when }),
   });
-  const executors = register({ retentionStore, clock });
+  const executors = register({ retentionStore, clock, messageAccess: messaging.access });
   const coordinator = createConnectorOperationCoordinator({
     ...database,
     executors,
@@ -47,14 +54,16 @@ export function composeConnectorBackground({
     request,
     clock,
     historyAccess: orders.access,
+    skuAccess: skuReads.access,
     marketEvidenceAccess: readAccess.access,
+    buyerMessagesAccess: messaging.access,
   });
   const background = createConnectorBackground({
     storage: chromeStorage(),
     session,
     alarms,
     identity: chromeIdentity(),
-    action: chromeAction(readAccess),
+    action: chromeAction(readAccess, messaging, grant),
     runtime: chromeRuntime(),
     sweep: retentionStore,
     transport: {

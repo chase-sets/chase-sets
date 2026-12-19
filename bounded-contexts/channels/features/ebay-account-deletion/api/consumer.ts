@@ -83,6 +83,7 @@ export function createEbayAccountDeletionConsumer(deps: {
             deps.context(target.account_id),
             "unconfirmed",
           );
+          await db.query("DELETE FROM channels_ebay_listing_checks WHERE binding_id=$1", [target.binding_id]);
           await db.query(
             `UPDATE channels_ebay_seller_bindings SET subject_fingerprint=NULL,subject_key_id=NULL,
                 iv=NULL,ciphertext=NULL,tag=NULL WHERE binding_id=$1`,

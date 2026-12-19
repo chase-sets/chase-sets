@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/inventory/features/restock-decisions/read-model/restock-decision-runner",
+  "holds": "The restock decision runner holds Inventory's decision upsert, recording and linked reset and reads the shared Fact; its pending decision retries the item foreign key through the shared handler.",
+  "manifest": "e21f5871899408f63cf8a19f5a4e25892d7609e84b5f128e84c6e60d4f6b6242",
+  "consumers": {
+    "examples/restock_decision_runner_parity.rs": "3944656819f2f2cae39ba2da6e91e484c038f603e6558a5f07db6da74067d211",
+    "src/lib.rs": "b70f6c00b95253040350d553f8ffb63c7dcb18660f5924d3624aca47771e47d1",
+    "src/postgres.rs": "d264ebcdb0034aaf932b9ce666676dfdcc45f45f8a40d5cef2635a611a1514a7",
+    "src/tests.rs": "fe8373631d2d3eedc57a720d33fb7cb2146098ffb2d60d4ef44cb22e95bf725e"
+  }
+}

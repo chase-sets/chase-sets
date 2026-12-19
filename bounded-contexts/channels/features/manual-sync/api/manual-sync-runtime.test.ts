@@ -758,6 +758,7 @@ function producer(read: ChannelSyncRun | null = null): TcgplayerCsvServices {
     ingestTcgplayerExportSnapshot: notReached,
     composeTcgplayerSyncRun: vi.fn(async () => null),
     bindConnectorReadbackRun: notReached,
+    admitConnectorReadbackMove: notReached,
     claimRun: vi.fn(async (): Promise<ChannelSyncRun> => ({ ...read!, state: "claimed", revision: 2 })),
     releaseRun: notReached,
     recordUploadAttempt: notReached,

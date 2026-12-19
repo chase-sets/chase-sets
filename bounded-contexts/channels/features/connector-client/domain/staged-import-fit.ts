@@ -1,6 +1,15 @@
 import { closedRecord, connectorValue } from "./extension-records";
 import { StagedImportDispatchError } from "../../connector-feed/domain/staged-import-dispatch-policy";
 
+/**
+ * A planned provider hop. `read` is the bare Staged export and `mutation` a staged-import write. A plan
+ * may end with exactly one `live-mutation` (the Move to Live) followed by one `live-read` (the fresh
+ * Live export that proves it), and only after its staged writes.
+ * Issue: https://github.com/chase-sets/chase-sets/issues/12495
+ */
+export type StagedImportRequestKind = "read" | "mutation" | "live-mutation" | "live-read";
+const requestKinds: readonly StagedImportRequestKind[] = ["read", "mutation", "live-mutation", "live-read"];
+
 export type StagedImportCapturePlan = Readonly<{
   schemaVersion: 1;
   source: "capture-derived";
@@ -14,7 +23,7 @@ export type StagedImportCapturePlan = Readonly<{
   membershipDigest: string;
   batchDigest: string;
   composedRows: number;
-  requests: readonly Readonly<{ requestId: string; kind: "read" | "mutation"; maximumDurationMs: number }>[];
+  requests: readonly Readonly<{ requestId: string; kind: StagedImportRequestKind; maximumDurationMs: number }>[];
   platformReadMs: number;
   parsingMs: number;
   reportMs: number;
@@ -58,10 +67,20 @@ export function decodeStagedImportCapturePlan(input: unknown): StagedImportCaptu
     for (const request of row.requests) {
       const hop = closedRecord(request, ["requestId", "kind", "maximumDurationMs"]);
       const id = connectorValue(hop.requestId);
-      if (ids.has(id) || (hop.kind !== "read" && hop.kind !== "mutation")) throw new Error();
+      if (ids.has(id) || !requestKinds.includes(hop.kind as StagedImportRequestKind)) throw new Error();
       ids.add(id);
       positiveDuration(hop.maximumDurationMs);
     }
+    const kinds = (row.requests as { kind: StagedImportRequestKind }[]).map((hop) => hop.kind);
+    const live = kinds.findIndex((kind) => kind === "live-mutation" || kind === "live-read");
+    if (
+      live !== -1 &&
+      (live !== kinds.length - 2 ||
+        kinds[live] !== "live-mutation" ||
+        kinds[live + 1] !== "live-read" ||
+        !kinds.slice(0, live).includes("mutation"))
+    )
+      throw new Error();
     for (const key of ["platformReadMs", "parsingMs", "reportMs"]) positiveDuration(row[key]);
     return structuredClone(row) as StagedImportCapturePlan;
   } catch {

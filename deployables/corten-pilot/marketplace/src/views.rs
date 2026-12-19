@@ -8,6 +8,7 @@ use corten::{
 use corten_ui::{Toast, Toaster};
 use platform::{
     section::{PageHeader, Section},
+    surface::Surface,
     theme,
     ui::toasts::Toasts,
 };
@@ -88,6 +89,7 @@ mod submitted_offers_page;
 mod support_list_page;
 mod support_page;
 mod team_page;
+mod turnaround_page;
 
 pub use account_home_page::AccountHomePage;
 pub use account_page::{AccountPage, FeedbackId, ReviewId, account_live_parts};
@@ -97,12 +99,12 @@ pub use batch_documents_page::BatchDocumentsPage;
 pub use bulk_cart_sheet::BulkCartSheet;
 pub use bulk_reprice_page::{BulkRepricePage, bulk_reprice_part};
 pub use cart_item::{
-    AttemptBanner, CartHeading, CartIssue, CartItem, CartList, CartNotice, CartStack, CartTotals, CheckoutBar, CheckoutForm,
-    CheckoutLink, EmptyCart,
+    AttemptBanner, CartHeading, CartIssue, CartItem, CartList, CartNotice, CartStack, ChangedSummary, CheckoutLink, EmptyCart,
+    OrderSummary,
 };
 pub use channels_page::{
-    ChannelConnectionPage, ChannelPublicationPage, ChannelPublicationsPage, ChannelsPage, ChannelsPending, EbayMatchesPage,
-    EbayPage,
+    ChannelConnectionPage, ChannelPublicationPage, ChannelPublicationsPage, ChannelsPage, ChannelsPending, EbayCheckPanel,
+    EbayMatchesPage, EbayPage,
 };
 pub use checkout_page::{BuyConfirmationPage, CheckoutPage, CheckoutRecovery};
 pub use checkout_start_page::CheckoutStartPage;
@@ -167,6 +169,7 @@ pub use submitted_offers_page::{SubmittedOfferPage, SubmittedOfferPreparing, Sub
 pub use support_list_page::SupportListPage;
 pub use support_page::SupportPage;
 pub use team_page::TeamPage;
+pub use turnaround_page::TurnaroundPage;
 
 /// Every component with a stylesheet or a script that pages in both areas render, tokens first.
 /// The kit's `Stack` is most screens' columns, so it is here rather than in each area's list.
@@ -185,6 +188,7 @@ pub const COMPONENTS: &[Component] = &[
     platform::ui::input::Input,
     platform::ui::input_group::InputGroup,
     platform::search::SearchBox,
+    Surface,
     MarketNav,
     market_nav::header::COMPONENT,
     Section,
@@ -196,6 +200,7 @@ pub const COMPONENTS: &[Component] = &[
 /// The inventory list uses Create listing's catalog picker script, and corten-ui's handler that
 /// makes Record sale's dialog modal.
 pub const INVENTORY: &[Component] = &[
+    platform::ui::card::Card,
     PageActions,
     Recovery,
     handlers::COMPONENT,
@@ -203,9 +208,9 @@ pub const INVENTORY: &[Component] = &[
     DecisionCard,
     InventoryPage,
     InventoryItemPage,
-    platform::surface::Surface,
     ImportsPage,
     SkuReviewPage,
+    platform::ui::badge::Badge,
     crate::ledger::LedgerPage,
     platform::ui::button::Button,
     listing_new_page::handlers::COMPONENT,
@@ -330,6 +335,9 @@ pub const SELL_CHECKOUT: &[Component] = &[SellCheckoutPage];
 
 /// The Seller Desk home (`/account/desk`).
 pub const DESK: &[Component] = &[DeskPage];
+
+/// Channel sale proceeds turnaround by currency (`/account/desk/turnaround`).
+pub const TURNAROUND: &[Component] = &[TurnaroundPage];
 
 /// The Seller Desk's money page (`/account/desk/money`). A payout's breakdown opens with
 /// `command="show-modal"`; a wallet adjustment's is drawn open (corten-ui's `dialog::modalClosedBy`).
@@ -869,8 +877,6 @@ pub fn cart_page<'a>(t: CartMsg, p: Pilot, screen: &'a CartScreen, notice: Optio
         Some(m) => cart_item::money(t, &m.amount, &m.currency),
         None => platform::numeric_value::MoneyDisplay::Fallback(t.page_priced_at_checkout().to_owned()),
     };
-    let total = money(readiness.and_then(|r| r.estimated_subtotal.as_ref()));
-    let known = readiness.is_some_and(|r| r.estimated_subtotal.is_some());
     let savings = money(readiness.and_then(|r| r.savings.as_ref()));
     let needs_review = readiness.is_some() && !screen.lines.is_empty() && !screen.ready();
     let blocked = readiness.map_or(0, |r| r.blocked_line_count);
@@ -887,10 +893,8 @@ pub fn cart_page<'a>(t: CartMsg, p: Pilot, screen: &'a CartScreen, notice: Optio
             .to_string(),
         None => t.page_optimization_available_title(savings.text()).to_string(),
     };
-    // Check out a ready cart as it is; a cart that is not ready continues to checkout to resolve it.
-    let check_out = readiness.map(|r| &r.declined).filter(|s| s.status == "ready");
     let lower_price = readiness.and_then(|r| r.accepted.as_ref()).filter(|_| screen.offer());
-    let (search, resolve) = (cart_item::link("/search"), url::CheckoutStart.href());
+    let search = cart_item::link("/search");
     html! {
         if screen.pending || screen.lines.is_empty() {
             <PageHeader eyebrow={t.page_buy_cart()} title={t.page_your_cart()} description={t.page_simple_cart_description()} />
@@ -924,7 +928,7 @@ pub fn cart_page<'a>(t: CartMsg, p: Pilot, screen: &'a CartScreen, notice: Optio
                                 <p>{t.page_fulfillment_needs_review_description_many(blocked)}</p>
                             }
                         </CartNotice>
-                    } else if screen.offer() {
+                    } else if screen.offer() && matches!(screen.delivery, crate::cart::Delivery::Plain) {
                         <cart_item::SavingsOffer
                             title={&offer_title}
                             description={t.page_optimization_available_description()}
@@ -939,21 +943,7 @@ pub fn cart_page<'a>(t: CartMsg, p: Pilot, screen: &'a CartScreen, notice: Optio
                         }
                     </CartList>
                 </cart_item::CartReview>
-                <cart_item::OrderSummary>
-                    <CartTotals t={t} items={screen.item_count()} total={&total} known={known} />
-                    <CheckoutBar
-                        t={t}
-                        total={&total}
-                        review={needs_review}
-                        primary={html! {
-                            if let Some(snapshot) = check_out {
-                                <CheckoutForm snapshot={snapshot} label={t.page_check_out()} primary />
-                            } else {
-                                <CheckoutLink href={&resolve} label={t.page_resolve_fulfillment()} primary />
-                            }
-                        }}
-                    />
-                </cart_item::OrderSummary>
+                <OrderSummary t={t} screen={screen} document />
             </CartStack>
         }
     }

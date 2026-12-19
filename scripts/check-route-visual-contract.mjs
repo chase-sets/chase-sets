@@ -1,0 +1,48 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { repoRoot } from "./lib/repo.mjs";
+
+const file = path.join(repoRoot, "packages/design-system/ROUTE_VISUAL_CONTRACT.json");
+const contract = JSON.parse(readFileSync(file, "utf8"));
+const expectedViewports = [
+  ["phone-compact", 320, 640],
+  ["phone", 390, 844],
+  ["tablet", 768, 1024],
+  ["desktop", 1280, 900],
+];
+const expectedRoutes = new Map([
+  ["landing", "/"],
+  ["browse", "/search"],
+  ["buy-cart", "/account/cart"],
+  ["item-detail", "/items/:slug"],
+  ["seller-inventory", "/account/inventory"],
+  ["seller-listings", "/account/listings"],
+  ["checkout", "/account/checkout"],
+]);
+
+function fail(message) {
+  throw new Error(`Route visual contract failed: ${message}`);
+}
+
+if (contract.contract !== "ink-and-foil-route-visual-reference" || contract.schemaVersion !== 1) {
+  fail("unexpected contract identity");
+}
+if (JSON.stringify(contract.themes) !== JSON.stringify(["light", "dark"])) fail("themes must cover light and dark");
+if (JSON.stringify(contract.motion) !== JSON.stringify(["normal", "reduced"]))
+  fail("motion must cover normal and reduced");
+if (JSON.stringify(contract.forcedColors) !== JSON.stringify(["none", "active"]))
+  fail("forced colors must cover none and active");
+if (
+  JSON.stringify(contract.viewports.map(({ name, width, height }) => [name, width, height])) !==
+  JSON.stringify(expectedViewports)
+) {
+  fail("viewports must cover the canonical phone, tablet, and desktop sizes");
+}
+if (contract.routes.length !== expectedRoutes.size) fail("route set changed without updating the expected contract");
+for (const route of contract.routes) {
+  if (expectedRoutes.get(route.name) !== route.path) fail(`route ${route.name} has an unexpected path`);
+  if (!/^[a-z0-9-]+$/.test(route.surfaceRole)) fail(`route ${route.name} needs a semantic surface role`);
+}
+console.log(
+  `Route visual contract passed: ${contract.routes.length} routes, ${contract.viewports.length} viewports, ${contract.themes.length} themes, ${contract.motion.length} motion modes, ${contract.forcedColors.length} forced-color modes.`,
+);

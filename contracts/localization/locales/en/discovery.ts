@@ -16,7 +16,8 @@ export const discoveryEnglishTranslations = {
   "discovery.features.home.ui.homeMerchandising.featured.categories.description":
     "Explore popular parts of the marketplace.",
   "discovery.features.home.ui.homeMerchandising.from": "From",
-  "discovery.features.home.ui.homeMerchandising.item.count": "{count} items",
+  "discovery.features.home.ui.homeMerchandising.item.countOne": "{count} item",
+  "discovery.features.home.ui.homeMerchandising.item.countOther": "{count} items",
   "discovery.features.home.ui.homeMerchandising.new.arrivals": "New arrivals",
   "discovery.features.home.ui.homeMerchandising.new.arrivals.description": "See the latest items added to the catalog.",
   "discovery.features.home.ui.homeMerchandising.view.item": "View item",
@@ -262,7 +263,9 @@ export const discoveryEnglishTranslations = {
   "discovery.features.search.ui.searchPage.interpretation.dismiss": "Dismiss",
   "discovery.features.search.ui.searchPage.closest.matches.semantic.only":
     "No text matches were found. These related items are ranked by semantic similarity.",
-  "discovery.features.search.ui.searchPage.closest.matches.with.lexical":
+  "discovery.features.search.ui.searchPage.closest.matches.with.lexicalOne":
+    "{count} text match appears first, followed by related items ranked by semantic similarity.",
+  "discovery.features.search.ui.searchPage.closest.matches.with.lexicalOther":
     "{count} text matches appear first, followed by related items ranked by semantic similarity.",
   "discovery.features.search.ui.searchPage.mobile.categories.description":
     "Pick a category without leaving the result list.",
@@ -285,8 +288,12 @@ export const discoveryEnglishTranslations = {
   "discovery.features.search.ui.searchPage.results.heading": "Search results",
   "discovery.features.search.ui.searchPage.results.heading.category": "Search results in {category}",
   "discovery.features.search.ui.searchPage.results.heading.search": "Search results for {search}",
-  "discovery.features.search.ui.searchPage.results.summary": "{count} results in {category}",
-  "discovery.features.search.ui.searchPage.results.summary.showing": "Showing {shown} of {count} results in {category}",
+  "discovery.features.search.ui.searchPage.results.summaryOne": "{count} result in {category}",
+  "discovery.features.search.ui.searchPage.results.summaryOther": "{count} results in {category}",
+  "discovery.features.search.ui.searchPage.results.summary.showingOne":
+    "Showing {shown} of {count} result in {category}",
+  "discovery.features.search.ui.searchPage.results.summary.showingOther":
+    "Showing {shown} of {count} results in {category}",
   "discovery.features.search.ui.searchPage.retry.loading.results": "Retry loading results",
   "discovery.features.search.ui.searchPage.open.filters": "Open filters",
   "discovery.features.search.ui.searchPage.search.catalog.items": "Search catalog items...",

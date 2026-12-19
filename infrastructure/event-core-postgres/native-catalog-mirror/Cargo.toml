@@ -1,0 +1,14 @@
+[package]
+name = "chase-sets-catalog-mirror"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Pure: the plan and statements of `catalog-mirror.ts`. Each consumer's runner
+# crate executes them on its own bound session.
+[dependencies]
+ryu-js = "1"
+# JSON.parse reads each number as the nearest double; the default parser can miss by one bit.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+# Product Measure Publication digests.
+sha2 = "0.10"

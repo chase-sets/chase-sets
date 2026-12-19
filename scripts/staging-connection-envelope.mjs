@@ -14,6 +14,10 @@ import {
   buildPlatformHelmValues,
 } from "./render-platform-helm-values.mjs";
 import { buildScenarioSeedJobManifest } from "./platform-kubernetes-deployment.mjs";
+import {
+  loadNativeProjectionGroups,
+  sharedGroupSources,
+} from "../deployables/platform-worker/src/native-shared-groups.ts";
 
 const stagingGroup = "platform-deploy-staging";
 const CONNECTION_LEDGER_PATH = "docs/architecture/push-wake-connection-budget.md";
@@ -114,6 +118,18 @@ export function deriveWorkerWakeListeners({ baseValues, environmentValues, regis
       ? 1
       : 0;
   return { relayListenerContexts, dispatcherPerWorker };
+}
+
+/**
+ * The direct sessions one admitted native host pass opens: three for the category,
+ * search and picker projections and a single-source shared group (a source, the
+ * target and control), and for a multi-source shared group one per source plus the
+ * target and control. Groups are parsed as the worker parses them, so an unknown,
+ * repeated or host-less group is refused rather than counted as three.
+ */
+export function nativeHostPassSessions(groups, native) {
+  const names = loadNativeProjectionGroups(groups, native ? "native" : "off");
+  return Math.max(3, ...names.map((name) => sharedGroupSources(name).length + 2));
 }
 
 export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd(), options = {}) {
@@ -251,6 +267,11 @@ export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd(), op
     productionNativeCategoryHost: (productionWorker.env ?? []).some(
       (entry) => entry.name === "WORKER_DISCOVERY_CATEGORY_HOST" && entry.value === "native",
     ),
+    // The shared groups each rendered worker hands to the same host, under the same admission.
+    nativeProjectionGroups:
+      stagingWorker.env.find((entry) => entry.name === "WORKER_NATIVE_PROJECTION_GROUPS")?.value ?? "",
+    productionNativeProjectionGroups:
+      (productionWorker.env ?? []).find((entry) => entry.name === "WORKER_NATIVE_PROJECTION_GROUPS")?.value ?? "",
     nativeCategoryHostAdmitted:
       categoryHostSource.includes(
         'export const DISCOVERY_CATEGORY_HOST_ADMISSION_LEASE = "projection-host-admission:"',
@@ -261,6 +282,17 @@ export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd(), op
       // The search projection, when the host serves it, holds the same admission.
       categoryHostSource.includes(
         'port: admittedHostPort( timedHostPort( createProjectionSocket(() => search.socket, "search"), observe, ), input.admission, ),',
+      ) &&
+      // So does the Saved List picker projection.
+      categoryHostSource.includes(
+        'port: admittedHostPort( timedHostPort( createProjectionSocket(() => picker.socket, "picker"), observe, ), input.admission, ),',
+      ) &&
+      // And every shared group, single- or multi-source.
+      categoryHostSource.includes(
+        "port: admittedHostPort( timedHostPort( createProjectionSocket(() => served.socket, name), observe, ), input.admission, ),",
+      ) &&
+      categoryHostSource.includes(
+        "port: admittedGroupPort( timedGroupPort( createGroupProjectionSocket(() => served.socket, name, binding.members.length), observe, ), input.admission, ),",
       ) &&
       categoryHostSource.includes("logger: input.logger, admission });") &&
       categoryHostSource.includes("const end = await admission.start(() => uptimeMs() >= deadlineMs);") &&
@@ -450,12 +482,18 @@ export function enforceStagingConnectionEnvelope(input) {
     steady: input.productionDispatchersPerWorker * input.productionWorkerPods,
     rolling: 2 * input.productionDispatchersPerWorker * input.productionWorkerPods,
   };
-  // One admitted holder across the fleet: a host pass (three sessions) or a starting
+  // One admitted holder across the fleet: a host pass (three sessions, or a
+  // multi-source shared group's sources plus target and control) or a starting
   // worker's direct Settlement bootstrap pool. Workers are quiesced in bootstrap
   // and advisory phases.
-  const categoryHost = input.nativeCategoryHost ? Math.max(3, input.workerSettlementBootstrapPoolMax) : 0;
+  const hostPass = nativeHostPassSessions(input.nativeProjectionGroups ?? "", input.nativeCategoryHost);
+  const productionHostPass = nativeHostPassSessions(
+    input.productionNativeProjectionGroups ?? "",
+    input.productionNativeCategoryHost,
+  );
+  const categoryHost = input.nativeCategoryHost ? Math.max(hostPass, input.workerSettlementBootstrapPoolMax) : 0;
   const productionCategoryHost = input.productionNativeCategoryHost
-    ? Math.max(3, input.workerSettlementBootstrapPoolMax)
+    ? Math.max(productionHostPass, input.workerSettlementBootstrapPoolMax)
     : 0;
   // A quiesce stops waiting for pods at its timeout and starts its Job anyway. If
   // that can come before a draining worker's grace ends, the Job can run beside the
@@ -590,6 +628,7 @@ export function enforceStagingConnectionEnvelope(input) {
     bootstrap,
     seed,
     categoryHost,
+    productionCategoryHost,
     drains,
     productionDrains,
     workerSettlementBootstrapPoolMax: input.workerSettlementBootstrapPoolMax,
@@ -602,7 +641,7 @@ export function enforceStagingConnectionEnvelope(input) {
     nonLockPhases,
     phases,
     headroom: headroom(phases, input.limit),
-    rollingTriggerHeadroom: input.trigger - nonLockPhases.rolling,
+    rollingTriggerHeadroom: input.trigger - (phases.rolling > input.trigger ? nonLockPhases.rolling : phases.rolling),
     productionLocks,
     productionRelays: input.productionRelays,
     productionPreviousRelays: input.productionPreviousRelays,

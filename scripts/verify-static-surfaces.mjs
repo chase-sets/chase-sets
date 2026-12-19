@@ -411,16 +411,11 @@ export const VERIFY_STATIC_GUARD_TEST_SURFACES = {
     include: [{ kind: "any" }],
   },
   "scripts/check-structure/deployed-browser-e2e-profile.test.mjs": {
-    rule: "deployed browser config, two web E2E roots, and the guard source",
+    rule: "deployed browser config, the Corten pilot E2E root, and the guard source",
     evidence: ["scripts/check-structure/deployed-browser-e2e-profile.test.mjs:1-9,64-73"],
     include: [
       ...exact("playwright.config.ts", "pnpm-lock.yaml"),
-      ...prefix(
-        "deployables/corten-pilot/e2e",
-        "deployables/admin-web/e2e",
-        "scripts",
-        "packages/typescript-compiler-api",
-      ),
+      ...prefix("deployables/corten-pilot/e2e", "scripts", "packages/typescript-compiler-api"),
     ],
   },
   "scripts/ci-gate-plan.test.mjs": {
@@ -604,6 +599,27 @@ export const VERIFY_STATIC_SURFACES = {
     evidence: ["scripts/check-design-system-color-utilities.mjs:157-192"],
     include: prefix("packages/design-system/src"),
   },
+  "check:design-system-semantic-aliases": {
+    classification: MAY_NARROW,
+    rule: "design-system semantic-alias source or its reviewed ledger and guard",
+    evidence: [
+      "scripts/check-design-system-semantic-aliases.mjs:1-18,36-68",
+      "packages/design-system/SEMANTIC_ALIASES.json:1",
+    ],
+    include: [
+      ...prefix("packages/design-system/src", "bounded-contexts", "deployables"),
+      ...exact("packages/design-system/SEMANTIC_ALIASES.json", "scripts/check-design-system-semantic-aliases.mjs"),
+    ],
+  },
+  "check:corten-paint-drift": {
+    classification: MAY_NARROW,
+    rule: "Corten pilot CSS paint literals or the reviewed paint budget and guard",
+    evidence: ["scripts/check-corten-paint-drift.mjs:1-18", "packages/design-system/CORTEN_PAINT_BUDGET.json:1"],
+    include: [
+      ...prefix("deployables/corten-pilot"),
+      ...exact("packages/design-system/CORTEN_PAINT_BUDGET.json", "scripts/check-corten-paint-drift.mjs"),
+    ],
+  },
   "check:readme-manifest-sections": {
     classification: MAY_NARROW,
     rule: "root README, context manifests/READMEs, or deployable package manifests",
@@ -714,7 +730,7 @@ export const VERIFY_STATIC_SURFACES = {
   "check:localization": {
     classification: MAY_NARROW,
     rule: "English locale sources or any path admitted by the localization source predicate",
-    evidence: ["scripts/check-localization.mjs:5-16,117-139"],
+    evidence: ["scripts/check-localization.mjs:5-16,117-138"],
     include: [
       ...regex(
         "^contracts/localization/locales/en(?:\\.ts|/)",
@@ -722,7 +738,6 @@ export const VERIFY_STATIC_SURFACES = {
         "/routes/",
         "/support/(?:api-support|request-support|shell-support)/",
       ),
-      ...prefix("deployables/admin-web/app"),
     ],
   },
   "check:buyer-seller-jargon": {

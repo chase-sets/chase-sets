@@ -39,6 +39,11 @@ export type McpToolCallLimiterFromRealtimeOptions = Readonly<{
   maxConcurrentExternalProviderToolCallsPerPrincipal?: number;
 }>;
 
+export const MCP_PRINCIPAL_BUSY_REASON = "Too many MCP tool calls are already running for this principal.";
+export const MCP_TOOL_CALLS_BUSY_REASON = "Too many MCP tool calls are already running. Retry shortly.";
+
+const MCP_ALL_TOOL_CALLS_CONNECTION_KEY = "mcp-tool:all-calls";
+
 export const DEFAULT_MCP_TOOL_CALL_LIMITS = {
   maxConcurrentToolCalls: 100,
   maxConcurrentToolCallsPerPrincipal: 8,
@@ -69,25 +74,51 @@ export function createMcpToolCallLimiterFromRealtime(
     ),
   };
 
+  // The stream limiter's own global cap counts every realtime and durable-job
+  // stream too, so using it for MCP would refuse every tool call whenever more
+  // streams than MCP calls are allowed are open. The MCP-wide cap is a
+  // separate key the stream limiter counts like any other; its global cap is
+  // left unbounded here and stays enforced for streams by their own callers.
+  const unbounded = Number.MAX_SAFE_INTEGER;
   return {
     acquire: async (request) => {
-      const lease = await streamLimiter.acquire({
-        connectionKey: mcpToolCallConnectionKey(request),
-        maxActiveStreams: limits.maxConcurrentToolCalls,
-        maxActiveStreamsPerConnectionKey: perPrincipalLimit(request.limitKind, limits),
+      const allCalls = await streamLimiter.acquire({
+        connectionKey: MCP_ALL_TOOL_CALLS_CONNECTION_KEY,
+        maxActiveStreams: unbounded,
+        maxActiveStreamsPerConnectionKey: limits.maxConcurrentToolCalls,
       });
+      if (!allCalls) {
+        return { allowed: false, reason: MCP_TOOL_CALLS_BUSY_REASON };
+      }
 
-      return lease
-        ? {
-            allowed: true,
-            lease: {
-              release: lease.release,
-            },
-          }
-        : {
-            allowed: false,
-            reason: "Too many MCP tool calls are already running for this principal.",
-          };
+      let principal: Awaited<ReturnType<RealtimeStreamLimiter["acquire"]>>;
+      try {
+        principal = await streamLimiter.acquire({
+          connectionKey: mcpToolCallConnectionKey(request),
+          maxActiveStreams: unbounded,
+          maxActiveStreamsPerConnectionKey: perPrincipalLimit(request.limitKind, limits),
+        });
+      } catch (error) {
+        await allCalls.release();
+        throw error;
+      }
+      if (!principal) {
+        await allCalls.release();
+        return { allowed: false, reason: MCP_PRINCIPAL_BUSY_REASON };
+      }
+
+      return {
+        allowed: true,
+        lease: {
+          release: async () => {
+            try {
+              await principal.release();
+            } finally {
+              await allCalls.release();
+            }
+          },
+        },
+      };
     },
   };
 }

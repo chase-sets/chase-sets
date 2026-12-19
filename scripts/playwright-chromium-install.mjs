@@ -699,6 +699,9 @@ async function installAttempts({
     return refusal({ site, attempt, reason: "invalid-path", cache: "invalid", write });
   }
   const e2e = policy === "e2e-acquisition";
+  // Observe only fixed phase/error categories. Corten keeps its single attempt
+  // and does not opt into the acquisition policy's APT setup or retry budget.
+  const trackProgress = e2e || /^platform-pr-corten-(admin|marketplace|public)-browser$/.test(site);
   const timeoutSeconds = e2e ? PLAYWRIGHT_INSTALL_TIMEOUT_SECONDS : 600;
   const maxAttempts = e2e ? 2 : 1;
   const clockMs = () => {
@@ -751,6 +754,7 @@ async function installAttempts({
         installerEnv: explicitEnv,
         cacheHit: cacheBefore.state === "complete",
         requireComplete: false,
+        ...(trackProgress ? { trackPlaywrightProgress: true } : {}),
         cancelSignal,
         timeoutSeconds,
         now,
@@ -766,7 +770,15 @@ async function installAttempts({
     const cacheAfter = result?.status === 0 ? inspectCacheImpl(cachePath) : cacheBefore;
     if (e2e)
       write(
-        `playwright-e2e-attempt-end ${JSON.stringify({ ...result.record, step: "Install Playwright Chromium", installerAttempt, cache: cacheAfter, status: result.status })}`,
+        `playwright-e2e-attempt-end ${JSON.stringify({
+          ...result.record,
+          step: "Install Playwright Chromium",
+          installerAttempt,
+          phase: result.record?.phase === "terminal" ? "terminal" : (result.playwrightPhase ?? "unobserved"),
+          source: result.playwrightPhase === "browser-download" ? "provider-download" : "unobserved",
+          cache: cacheAfter,
+          status: result.status,
+        })}`,
       );
     const outcome = result?.record?.terminalOutcome;
     let reason = result?.startRefused === true ? "start-refusal" : (outcome ?? "incomplete-cache");

@@ -12,6 +12,7 @@ import { platformControlPlaneSchemaSql } from "@chase-sets/platform-runtime/cont
 import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-sets/platform-runtime/worker-lease";
 import type { ProjectionRunContext } from "@chase-sets/event-core/projector";
 import { fixtureCaPath } from "./native-suggestion-probe.test-support";
+import { discoveryMarketSchemaSql } from "../../../support/market-support/schema";
 import { discoverySlugSchemaSql } from "../../../support/runtime-support/slug-schema";
 import { discoverySearchSchemaSql } from "./schema";
 import { aliasSearchContributionEnabled } from "../domain/alias-rollout";
@@ -56,15 +57,17 @@ export function configuration() {
     throw new Error("invalid search runner fixture");
   return { url: u, marker, binary };
 }
-export async function setup(raw: PgTransactionalPool, marker: string) {
+/**
+ * `nativeSchema: "public"` puts the native target where a deployed Discovery database keeps it,
+ * beside the public reader views a reset must rebind.
+ */
+export async function setup(
+  raw: PgTransactionalPool,
+  marker: string,
+  nativeSchema: "search_native" | "public" = "search_native",
+) {
   const roles = ["search_source_reader", "search_target_writer", "search_lease_writer"] as const;
-  const schemas = [
-    "search_events",
-    "search_native",
-    "search_control",
-    "search_incumbent",
-    "incumbent_control",
-  ] as const;
+  const schemas = ["search_events", nativeSchema, "search_control", "search_incumbent", "incumbent_control"] as const;
   const passwords = roles.map(() => randomBytes(32).toString("hex"));
   await withPgTransaction(raw, async (db) => {
     expect(
@@ -80,7 +83,7 @@ export async function setup(raw: PgTransactionalPool, marker: string) {
         )
       ).rows,
     ).toEqual([{ fresh: true }]);
-    for (const schema of schemas) await db.query("CREATE SCHEMA " + schema);
+    for (const schema of schemas) if (schema !== "public") await db.query("CREATE SCHEMA " + schema);
     for (const [i, role] of roles.entries()) {
       await db.query(`CREATE ROLE ${role} LOGIN PASSWORD '${passwords[i]}'`);
       await db.query(`ALTER ROLE ${role} IN DATABASE search_runner_parity SET search_path TO ${schemas[i]},pg_catalog`);
@@ -94,7 +97,12 @@ export async function setup(raw: PgTransactionalPool, marker: string) {
     otherControl = schemaPool(raw, schemas[4]);
   await source.query(composeModuleSchemaSql({ schemaSql: "" }));
   for (const target of [native, inc]) {
-    await target.query(composeModuleSchemaSql({ schemaSql: discoverySlugSchemaSql + "\n" + discoverySearchSchemaSql }));
+    // A live upsert refreshes the item's market signals from the market projection's tables.
+    await target.query(
+      composeModuleSchemaSql({
+        schemaSql: discoverySlugSchemaSql + "\n" + discoverySearchSchemaSql + "\n" + discoveryMarketSchemaSql,
+      }),
+    );
     // This pass consumes a bootstrapped active generation. No generation
     // creation or reset authority is granted to the native writer.
     await target.query(`INSERT INTO event_projection_group_revisions
@@ -110,11 +118,12 @@ export async function setup(raw: PgTransactionalPool, marker: string) {
   );
   await native.query(`GRANT SELECT,INSERT,UPDATE,DELETE ON ${tables.join(",")},
         event_subscription_applications,event_subscription_checkpoints,event_projection_recovery_markers,event_projection_poison_events,event_projection_blocked_streams,event_projection_cascade_progress TO search_target_writer;
-        GRANT SELECT,UPDATE (projection_name) ON event_projection_group_generations,event_projection_group_revisions TO search_target_writer`);
+        GRANT SELECT,UPDATE (projection_name) ON event_projection_group_generations,event_projection_group_revisions TO search_target_writer;
+        GRANT SELECT ON discovery_market_listings,discovery_market_accounts TO search_target_writer`);
   await control.query(
     "GRANT SELECT,INSERT,UPDATE,DELETE ON platform_control_leases,platform_control_lease_fencing_tokens TO search_lease_writer",
   );
-  return { source, native, inc, control, otherControl, passwords, roles };
+  return { source, native, inc, control, otherControl, passwords, roles, nativeSchema };
 }
 export async function withProbe(
   config: NonNullable<ReturnType<typeof configuration>>,
@@ -176,6 +185,7 @@ export async function withProbe(
             aliases: aliasSearchContributionEnabled(),
             checkpoint,
             processed,
+            ...(setupResult.nativeSchema === "public" ? { target_schema: "public" } : {}),
             ...(recover ? { recover: true } : {}),
             ...(recover === "rebuild" ? { rebuild: true } : {}),
             ...(retry === undefined ? {} : { retry }),

@@ -66,6 +66,7 @@ Bold source contexts are staging-enabled in the registry. `Enabled` counts sourc
 | `channels:channel-marketplace-publication-facts` | Channels | **marketplace** | push-enabled | 1/1 |
 | `channels:channel-owned-publication-state` | Channels | channels | push-eligible | 0/1 |
 | `channels:channel-seller-market-evidence-erasure` | Channels | **identity** | push-enabled | 1/1 |
+| `channels:channel-tracking-writeback` | Channels | fulfillment | push-eligible | 0/1 |
 | `channels:ebay-seller-setup-reconciliation` | Channels | channels | push-eligible | 0/1 |
 | `channels:platform-policy-document-projection` | Channels | channels | push-eligible | 0/1 |
 | `channels:tcgplayer-csv-projection` | Channels | channels | push-eligible | 0/1 |
@@ -109,6 +110,7 @@ Bold source contexts are staging-enabled in the registry. `Enabled` counts sourc
 | `fulfillment:fulfillment-account-projection` | Fulfillment | **identity** | push-enabled | 1/1 |
 | `fulfillment:fulfillment-channel-observation-subscription` | Fulfillment | channels | push-eligible | 0/1 |
 | `fulfillment:fulfillment-channel-record-projection` | Fulfillment | fulfillment | push-eligible | 0/1 |
+| `fulfillment:fulfillment-channel-tracking-writeback-subscription` | Fulfillment | channels | push-eligible | 0/1 |
 | `fulfillment:fulfillment-order-source-projection` | Fulfillment | **ordering** | push-enabled | 1/1 |
 | `fulfillment:fulfillment-order-group-admission-subscription` | Fulfillment | **ordering** | push-enabled | 1/1 |
 | `fulfillment:fulfillment-payment-fraud-source-projection` | Fulfillment | **payments** | push-enabled | 1/1 |
@@ -141,6 +143,8 @@ Bold source contexts are staging-enabled in the registry. `Enabled` counts sourc
 | `inventory:inventory-recovered-item-projection` | Inventory | **inventory** | push-enabled | 1/1 |
 | `inventory:inventory-restock-decision-projection` | Inventory | **inventory** | push-enabled | 1/1 |
 | `inventory:inventory-storage-location-projection` | Inventory | **inventory** | push-enabled | 1/1 |
+| `inventory:inventory-turnaround-projection` | Inventory | **inventory** | push-enabled | 1/1 |
+| `inventory:inventory-turnaround-publication-projection` | Inventory | **marketplace** | push-enabled | 1/1 |
 | `marketplace:marketplace-catalog-item-projection` | Marketplace | **catalog** | push-enabled | 1/1 |
 | `marketplace:marketplace-identity-account-projection` | Marketplace | **identity**, **marketplace** | push-enabled | 2/2 |
 | `marketplace:marketplace-inventory-supply-projection` | Marketplace | **inventory** | push-enabled | 1/1 |

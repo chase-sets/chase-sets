@@ -5,6 +5,18 @@ import { mkdtemp, readFile, rm, stat, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DiscoveryLocalHost } from "./config";
+import {
+  contextEnvironmentToken,
+  hostContexts,
+  isMultiSourceGroup,
+  isNativeSharedGroupName,
+  NATIVE_SHARED_GROUPS,
+  sharedGroupIndexingVariable,
+  sharedGroupReadsIndexing,
+  sharedGroupSocketVariable,
+  sharedGroupSources,
+  type NativeSharedGroupName,
+} from "./native-shared-groups";
 import type { ContextProjectionGroup } from "@chase-sets/bounded-context-runtime";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import {
@@ -14,10 +26,17 @@ import {
 } from "@chase-sets/platform-runtime/control-plane";
 import {
   createCategoryProjectionSocket,
+  createGroupProjectionDispatch,
+  createGroupProjectionSocket,
   createProjectionDispatch,
   createProjectionSocket,
   createProjectionGroupRunnerName,
   type CategoryHostDatabase,
+  type GroupBinding,
+  type GroupHostSetting,
+  type GroupProjectionPort,
+  type HostDatabases,
+  type HostProjection,
   type HostSetting,
   type ProjectionBinding,
   type ProjectionDispatch,
@@ -120,6 +139,136 @@ export const DISCOVERY_SEARCH_PROJECTION_BINDING: ProjectionBinding = Object.fre
   ]),
 });
 
+/**
+ * The Saved List picker group the same host serves on its third socket when
+ * selected. It reads Collections, so it brings a fourth binding.
+ */
+export const DISCOVERY_PICKER_PROJECTION_BINDING: ProjectionBinding = Object.freeze({
+  targetContextName: "discovery",
+  projectionName: "discovery-saved-list-picker-projection",
+  projectionRevision: 1,
+  subscriptionName: "discovery.collections-saved-list-picker-projection",
+  sourceContextName: "collections",
+  subscriptionVersion: 1,
+  checkpointKey: "discovery-saved-list-picker-projection:collections:v1",
+  order: 6,
+  eventTypes: Object.freeze([
+    "collections.saved-list.created",
+    "collections.saved-list.details-changed",
+    "collections.saved-list.archived",
+    "collections.saved-list.visibility-changed",
+    "collections.saved-list.cover-changed",
+    "collections.saved-list.line-added",
+    "collections.saved-list.line-changed",
+    "collections.saved-list.line-removed",
+    "collections.saved-list.line-reordered",
+  ]),
+});
+
+/**
+ * A registered shared group's binding, taken from the worker's own group: the
+ * host attests its runner's replay contract (revision, subscription, checkpoint,
+ * events and streams) in its fingerprint, so a subscription that drifted from
+ * the native runner refuses rather than misapplies. A shared group reads its one
+ * registered source through one subscription and does not cascade.
+ */
+export function sharedGroupBinding(
+  projectionGroups: readonly ContextProjectionGroup[],
+  name: NativeSharedGroupName,
+): ProjectionBinding {
+  const registered = NATIVE_SHARED_GROUPS[name];
+  const sources = sharedGroupSources(name);
+  const source = sources.length === 1 ? sources[0] : undefined;
+  const found = projectionGroups.filter(
+    (group) =>
+      group.targetContextName === registered.targetContextName && group.projectionName === registered.projectionName,
+  );
+  const group = found.length === 1 ? found[0] : undefined;
+  const subscription = group?.subscriptionRunners.length === 1 ? group.subscriptionRunners[0] : undefined;
+  if (
+    !source ||
+    !group ||
+    !subscription ||
+    group.sourceContextNames.length !== 1 ||
+    group.sourceContextNames[0] !== source ||
+    subscription.sourceContextName !== source ||
+    subscription.targetContextName !== registered.targetContextName ||
+    subscription.projectionName !== registered.projectionName ||
+    subscription.projectionCascadeChunkSize !== undefined ||
+    !subscription.eventTypes?.length
+  )
+    throw new Error("Native shared group binding refused.");
+  return Object.freeze({
+    targetContextName: registered.targetContextName,
+    projectionName: registered.projectionName,
+    projectionRevision: group.projectionRevision,
+    subscriptionName: subscription.subscriptionName,
+    sourceContextName: source,
+    subscriptionVersion: subscription.subscriptionVersion,
+    checkpointKey: subscription.checkpointKey,
+    order: subscription.order,
+    eventTypes: Object.freeze([...subscription.eventTypes]),
+    ...(subscription.streamPrefixes ? { streamPrefixes: Object.freeze([...subscription.streamPrefixes]) } : {}),
+  });
+}
+
+/**
+ * The binding of a registered group that reads several sources: one member per
+ * subscription, in the worker's subscription order, which must name the
+ * registered sources in the host's binding order. Each member is bound as a
+ * single-source group's one subscription is, and none cascades.
+ */
+export function sharedGroupMultiBinding(
+  projectionGroups: readonly ContextProjectionGroup[],
+  name: NativeSharedGroupName,
+): GroupBinding {
+  const registered = NATIVE_SHARED_GROUPS[name];
+  const sources = sharedGroupSources(name);
+  const found = projectionGroups.filter(
+    (group) =>
+      group.targetContextName === registered.targetContextName && group.projectionName === registered.projectionName,
+  );
+  const group = found.length === 1 ? found[0] : undefined;
+  const runners = group?.subscriptionRunners ?? [];
+  if (
+    sources.length < 2 ||
+    !group ||
+    runners.length !== sources.length ||
+    group.sourceContextNames.length !== sources.length ||
+    !sources.every((source) => group.sourceContextNames.includes(source)) ||
+    !runners.every(
+      (subscription, i) =>
+        subscription.sourceContextName === sources[i] &&
+        subscription.targetContextName === registered.targetContextName &&
+        subscription.projectionName === registered.projectionName &&
+        subscription.projectionCascadeChunkSize === undefined &&
+        !!subscription.eventTypes?.length,
+    )
+  )
+    throw new Error("Native shared group binding refused.");
+  return Object.freeze({
+    targetContextName: registered.targetContextName,
+    projectionName: registered.projectionName,
+    projectionRevision: group.projectionRevision,
+    members: Object.freeze(
+      runners.map((subscription) =>
+        Object.freeze({
+          targetContextName: registered.targetContextName,
+          projectionName: registered.projectionName,
+          projectionRevision: group.projectionRevision,
+          subscriptionName: subscription.subscriptionName,
+          sourceContextName: subscription.sourceContextName,
+          subscriptionVersion: subscription.subscriptionVersion,
+          checkpointKey: subscription.checkpointKey,
+          order: subscription.order,
+          eventTypes: Object.freeze([...subscription.eventTypes!]),
+          ...(subscription.streamPrefixes ? { streamPrefixes: Object.freeze([...subscription.streamPrefixes]) } : {}),
+        }),
+      ),
+    ),
+  });
+}
+
 const DEPLOYED_BUILD = /^src-[0-9a-f]{40}$/u;
 // What the host's fingerprint admits for a database or role name. A DigitalOcean
 // transaction pool URL names its pool ("catalog-runtime"), never the database.
@@ -135,6 +284,8 @@ const STOP_GRACE_MS = 85_000;
 export const DISCOVERY_CATEGORY_HOST_STOP_TIMEOUT_MS = STOP_GRACE_MS + 5_000;
 /** The host verifies its three bindings (with retries) before it binds its socket. */
 const READY_TIMEOUT_MS = 90_000;
+/** A ready host answers its fingerprint at once; a shared group's boot check waits no longer. */
+const SHARED_ATTEST_TIMEOUT_MS = 10_000;
 const RESTART_MIN_MS = 1_000;
 const RESTART_MAX_MS = 60_000;
 // A host that ran this long before exiting starts its backoff over.
@@ -194,7 +345,23 @@ export function categoryHostTarget(url: string | undefined): HostTarget {
   };
 }
 
-export type DiscoveryCategoryHostUrls = Readonly<{ catalog?: string; discovery?: string; control?: string }>;
+/**
+ * Direct URLs by context: Catalog, Discovery and control always; Collections
+ * only when the picker projection is selected, and each other context only when
+ * a selected shared group reads or writes it.
+ */
+export type DiscoveryCategoryHostUrls = Readonly<Record<string, string | undefined>>;
+
+type HostTargets = Readonly<
+  { catalog: HostTarget; discovery: HostTarget; control: HostTarget } & Partial<Record<string, HostTarget>>
+>;
+
+/** Registered shared groups, each once; anything else is refused. */
+function sharedGroups(names: readonly string[] | undefined): readonly NativeSharedGroupName[] {
+  const groups = names ?? [];
+  if (!groups.every((name, i) => isNativeSharedGroupName(name) && groups.indexOf(name) === i)) refused();
+  return groups as readonly NativeSharedGroupName[];
+}
 
 /**
  * A preview release's worker reaches its own in-cluster Postgres in plaintext,
@@ -219,38 +386,72 @@ export function previewHostUrl(url: string | undefined, inherited: Readonly<Reco
   return parsed.href;
 }
 
+/**
+ * The host's bindings: Catalog, Discovery and control, Collections only when it
+ * also serves the picker projection, and the contexts each selected shared group
+ * reads and writes.
+ */
 export function categoryHostTargets(
   urls: DiscoveryCategoryHostUrls,
+  picker = false,
+  shared: readonly NativeSharedGroupName[] = [],
   inherited: Readonly<Record<string, string | undefined>> = {},
-) {
-  const targets = {
-    catalog: categoryHostTarget(previewHostUrl(urls.catalog, inherited)),
-    discovery: categoryHostTarget(previewHostUrl(urls.discovery, inherited)),
-    control: categoryHostTarget(previewHostUrl(urls.control, inherited)),
+): HostTargets {
+  const target = (context: string) => categoryHostTarget(previewHostUrl(urls[context], inherited));
+  const targets: HostTargets = {
+    catalog: target("catalog"),
+    discovery: target("discovery"),
+    control: target("control"),
+    ...Object.fromEntries(hostContexts(picker, sharedGroups(shared)).map((context) => [context, target(context)])),
   };
-  const all = Object.values(targets).map((target) => target.database);
+  const all = Object.values(targets).map((bound) => bound!.database);
   // The host refuses shared roles or a shared database schema; fail here first.
-  if (new Set(all.map((d) => d.role)).size !== 3 || new Set(all.map((d) => `${d.database}.${d.schema}`)).size !== 3)
+  if (
+    new Set(all.map((d) => d.role)).size !== all.length ||
+    new Set(all.map((d) => `${d.database}.${d.schema}`)).size !== all.length
+  )
     refused();
   return targets;
 }
 
 /**
  * The host's whole environment: its socket (and the search socket with its alias
- * setting, when selected), three bindings and the CA selectors, nothing else.
+ * setting, the picker socket with its Collections binding and each selected
+ * shared group's socket with the bindings of the contexts it reads and writes,
+ * and the worker's marketplace indexing decision for a group that reads it),
+ * its bindings and the CA selectors, nothing else.
  */
 export function categoryHostEnvironment(
   socket: string,
-  targets: ReturnType<typeof categoryHostTargets>,
+  targets: HostTargets,
   inherited: Readonly<Record<string, string | undefined>> = process.env,
   search?: Readonly<{ socket: string; aliases: boolean }>,
   local?: DiscoveryLocalHost,
+  picker?: Readonly<{ socket: string }>,
+  shared: Readonly<Partial<Record<NativeSharedGroupName, string>>> = {},
+  indexing?: boolean,
 ) {
   const env: Record<string, string> = { DISCOVERY_CATEGORY_SOCKET: socket };
   if (search) {
     env.DISCOVERY_SEARCH_SOCKET = search.socket;
     env.DISCOVERY_SEARCH_ALIASES = search.aliases ? "on" : "off";
   }
+  if (picker) env.DISCOVERY_PICKER_SOCKET = picker.socket;
+  const groups = sharedGroups(Object.keys(shared));
+  for (const name of groups) {
+    env[sharedGroupSocketVariable(name)] = shared[name]!;
+    // A group that reads the indexing decision is served only with it; the host
+    // refuses the setting for any other group.
+    if (sharedGroupReadsIndexing(name)) {
+      if (indexing === undefined) refused();
+      env[sharedGroupIndexingVariable(name)] = indexing ? "on" : "off";
+    }
+  }
+  // The host serves each service only with both its socket and its bindings, and
+  // refuses a binding no selected service reads or writes.
+  const contexts = hostContexts(picker !== undefined, groups);
+  const bound = Object.keys(targets).filter((name) => !["catalog", "discovery", "control"].includes(name));
+  if (bound.length !== contexts.length || !contexts.every((context) => targets[context] !== undefined)) refused();
   for (const name of TRUST_ENVIRONMENT) {
     const value = inherited[name];
     if (value !== undefined) env[name] = value;
@@ -264,6 +465,7 @@ export function categoryHostEnvironment(
     ["CATALOG", targets.catalog],
     ["DISCOVERY", targets.discovery],
     ["CONTROL", targets.control],
+    ...contexts.map((context) => [contextEnvironmentToken(context), targets[context]!] as const),
   ] as const) {
     env[`DISCOVERY_CATEGORY_${name}_URL`] = target.url;
     env[`DISCOVERY_CATEGORY_${name}_ROLE`] = target.database.role;
@@ -298,18 +500,37 @@ export type DiscoveryCategoryHostOptions = Readonly<{
   readyTimeoutMs?: number;
   /** Also serve the search-item projection, with this alias setting. */
   search?: Readonly<{ aliases: boolean }>;
+  /** Also serve the Saved List picker projection, binding Collections. */
+  picker?: boolean;
+  /** Also serve these registered shared groups, each binding the contexts it reads and writes. */
+  shared?: readonly NativeSharedGroupName[];
+  /**
+   * The worker's marketplace indexing decision (CHASE_SETS_MARKETPLACE_INDEXING),
+   * required when a selected group reads it.
+   */
+  indexing?: boolean;
   /** A development stack's own host build and Postgres CA (see loadDiscoveryLocalHost). */
   local?: DiscoveryLocalHost;
   /** The platform a development stack's host runs on; the worker's own unless a test substitutes it. */
   platform?: NodeJS.Platform;
 }>;
 
+type SocketNames = Readonly<{
+  socket: string;
+  searchSocket: string;
+  pickerSocket: string;
+  /** Each selected shared group's socket, by group. */
+  shared: Readonly<Partial<Record<NativeSharedGroupName, string>>>;
+}>;
+
 /** Fresh random pipe names: any local user can list pipes, so a name is never reused. */
-function pipeNames() {
+function pipeNames(shared: readonly NativeSharedGroupName[]): SocketNames {
   const suffix = randomBytes(16).toString("hex");
   return {
     socket: `\\\\.\\pipe\\chase-sets-category-${suffix}`,
     searchSocket: `\\\\.\\pipe\\chase-sets-search-${suffix}`,
+    pickerSocket: `\\\\.\\pipe\\chase-sets-picker-${suffix}`,
+    shared: Object.fromEntries(shared.map((name) => [name, `\\\\.\\pipe\\chase-sets-group-${name}-${suffix}`])),
   };
 }
 
@@ -320,18 +541,21 @@ function pipeNames() {
  * launch so no other user can claim a name while a restarted host is down; it
  * stops when its standard input closes, since Windows has no SIGTERM.
  */
-async function hostEndpoints(options: DiscoveryCategoryHostOptions) {
+async function hostEndpoints(options: DiscoveryCategoryHostOptions, shared: readonly NativeSharedGroupName[]) {
   if (options.local && (options.platform ?? process.platform) === "win32") {
-    return { directory: undefined, ...pipeNames(), pipes: true };
+    return { directory: undefined, names: pipeNames(shared), pipes: true };
   }
   // mkdtemp creates the directory 0700 for this uid, which the host requires.
   const directory = await mkdtemp(join(options.socketRoot ?? tmpdir(), "chase-sets-category-"));
-  return {
-    directory,
+  const names: SocketNames = {
     socket: join(directory, "host.sock"),
     searchSocket: join(directory, "search.sock"),
-    pipes: false,
+    pickerSocket: join(directory, "picker.sock"),
+    // By position, not name: a group name can be 40 characters, and a socket path is
+    // limited to about 104 bytes. Prefixed, so none takes a dedicated service's name.
+    shared: Object.fromEntries(shared.map((name, i) => [name, join(directory, `group-${i}.sock`)])),
   };
+  return { directory, names, pipes: false };
 }
 
 /** Whether a named pipe answers a liveness probe; a pipe has no file to stat. */
@@ -350,13 +574,22 @@ function pipeAnswers(path: string) {
  * or duplicate host from overlapping a pass. stop() asks it to drain and exit.
  */
 export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostOptions) {
-  const targets = categoryHostTargets(options.urls, options.environment ?? process.env);
+  const picking = options.picker === true;
+  const shared = sharedGroups(options.shared);
+  const targets = categoryHostTargets(options.urls, picking, shared, options.environment ?? process.env);
+  const indexing = options.indexing;
+  if (indexing === undefined && shared.some(sharedGroupReadsIndexing)) refused();
+  // What each indexing group's host attests, so its dispatcher never trusts a pass
+  // computed under another decision.
+  const setting = (name: NativeSharedGroupName): GroupHostSetting | undefined =>
+    sharedGroupReadsIndexing(name) ? (indexing ? "indexing=on" : "indexing=off") : undefined;
   const build = options.local ? LOCAL_HOST_BUILD : await readDeployedCategoryHostBuild(options.buildFile);
   const binary = options.local?.binary ?? options.binary ?? DISCOVERY_CATEGORY_HOST_BINARY;
   const launch = options.spawnProcess ?? spawn;
-  const { directory, pipes, ...first } = await hostEndpoints(options);
+  const endpoints = await hostEndpoints(options, shared);
+  const { directory, pipes } = endpoints;
   // The endpoints the running host serves. A pipe host's names are retired when it exits.
-  let names = { socket: first.socket, searchSocket: first.searchSocket };
+  let names = endpoints.names;
   const removeDirectory = () => (directory ? rm(directory, { recursive: true, force: true }) : Promise.resolve());
   const aliases = options.search?.aliases;
   const searching = aliases !== undefined;
@@ -367,11 +600,20 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
       options.environment,
       searching ? { socket: names.searchSocket, aliases } : undefined,
       options.local,
+      picking ? { socket: names.pickerSocket } : undefined,
+      names.shared,
+      indexing,
     );
-  // The host binds both sockets or neither, so it is ready only once every one exists.
+  // Every socket this host binds, in its bind order.
+  const sockets = () => [
+    names.socket,
+    ...(searching ? [names.searchSocket] : []),
+    ...(picking ? [names.pickerSocket] : []),
+    ...shared.map((name) => names.shared[name]!),
+  ];
+  // The host binds all of its sockets or none, so it is ready only once every one exists.
   const bound = async () => {
-    const sockets = searching ? [names.socket, names.searchSocket] : [names.socket];
-    for (const path of sockets) {
+    for (const path of sockets()) {
       if (pipes ? !(await pipeAnswers(path)) : !(await stat(path).catch(() => undefined))?.isSocket()) return false;
     }
     return true;
@@ -415,15 +657,13 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
       child = undefined;
       // Another local user may have seen the freed names; until the next host binds
       // fresh ones, connections fail rather than reach whoever creates the old ones.
-      if (pipes) names = pipeNames();
+      if (pipes) names = pipeNames(shared);
       await options.admission?.exited();
       if (Date.now() - startedAt >= HEALTHY_RUN_MS) failures = 0;
       failures += 1;
       restarts += 1;
       // Only this child could have bound here, and it has exited. A pipe left with it.
-      if (!pipes)
-        for (const path of searching ? [names.socket, names.searchSocket] : [names.socket])
-          await unlink(path).catch(() => {});
+      if (!pipes) for (const path of sockets()) await unlink(path).catch(() => {});
       const delay = restartDelay();
       options.logger.error("Discovery category host exited; restarting.", {
         type: "discovery-category-host.exited",
@@ -507,11 +747,35 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
           setting: (aliases ? "aliases=on" : "aliases=off") as HostSetting,
         }
       : undefined,
-    databases: {
-      catalog: targets.catalog.database,
-      discovery: targets.discovery.database,
-      control: targets.control.database,
-    },
+    /** The picker socket, when selected. */
+    picker: picking
+      ? {
+          get socket() {
+            return names.pickerSocket;
+          },
+        }
+      : undefined,
+    /** Each selected shared group's socket, and any setting its host attests, by group. */
+    shared: Object.freeze(
+      Object.fromEntries(
+        shared.map((name) => {
+          const attested = setting(name);
+          return [
+            name,
+            {
+              get socket() {
+                return names.shared[name]!;
+              },
+              ...(attested === undefined ? {} : { setting: attested }),
+            },
+          ];
+        }),
+      ),
+    ) as Readonly<Partial<Record<NativeSharedGroupName, Readonly<{ socket: string; setting?: GroupHostSetting }>>>>,
+    /** Every database the host binds, by context. */
+    databases: Object.freeze(
+      Object.fromEntries(Object.entries(targets).map(([context, bound]) => [context, bound!.database])),
+    ) as HostDatabases,
     /** Resolves once the host has bound its sockets, or false at the deadline. */
     async waitForSocket(timeoutMs: number) {
       const deadline = Date.now() + timeoutMs;
@@ -548,7 +812,7 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
       }
       child = undefined;
       // No pipe name outlives the host that bound it, even after a requested stop.
-      if (pipes) names = pipeNames();
+      if (pipes) names = pipeNames(shared);
       // The host has exited, so an unanswered pass no longer holds sessions.
       await options.admission?.exited();
       processEvents.removeListener("exit", onProcessExit);
@@ -570,7 +834,7 @@ type HostRun = Readonly<{ outcome: ProjectionReply["kind"] | "error"; runMs: num
  * pass latency on the deployed topology is visible without logging every pass.
  * The outcome is the host's reply, before the dispatcher verifies it.
  */
-export function hostPassTimingObserver(logger: HostLogger | undefined, projection: "category" | "search") {
+export function hostPassTimingObserver(logger: HostLogger | undefined, projection: HostProjection) {
   if (!logger) return undefined;
   return (run: HostRun) => {
     if (run.outcome !== "failed" && run.outcome !== "error" && run.runMs < SLOW_HOST_PASS_MS) return;
@@ -693,17 +957,123 @@ export function createDiscoverySearchDispatch(
   });
 }
 
+/**
+ * The dispatcher that hands the Saved List picker group to the same host's
+ * picker socket. It attests the Collections binding in place of Catalog, and
+ * shares the fleet-wide admission: a picker pass also opens three sessions.
+ */
+export function createDiscoveryPickerDispatch(
+  input: Readonly<{
+    projectionGroups: readonly ContextProjectionGroup[];
+    host: Pick<DiscoveryCategoryHost, "build" | "picker" | "databases"> &
+      Partial<Pick<DiscoveryCategoryHost, "development">>;
+    control: PgQueryable;
+    admission: Pick<HostAdmission, "pass">;
+    logger?: HostLogger;
+  }>,
+): ProjectionDispatch {
+  const picker = input.host.picker;
+  if (!picker || !input.host.databases.collections) throw new Error("Discovery picker host not configured.");
+  const observe = hostPassTimingObserver(input.logger, "picker");
+  return createProjectionDispatch({
+    projectionGroups: input.projectionGroups,
+    binding: DISCOVERY_PICKER_PROJECTION_BINDING,
+    port: admittedHostPort(
+      timedHostPort(
+        createProjectionSocket(() => picker.socket, "picker"),
+        observe,
+      ),
+      input.admission,
+    ),
+    publish: createProjectionReceiptPublisher(input.control),
+    host: { build: input.host.build, databases: input.host.databases, ...developmentBuild(input.host) },
+    leaseHeld: projectionLeaseHeld(input.control, DISCOVERY_PICKER_PROJECTION_BINDING),
+  });
+}
+
+/**
+ * The dispatcher that hands a registered shared group to the same host's socket
+ * for it. It attests the group's source and target bindings, and shares the
+ * fleet-wide admission: a shared group's pass also opens three sessions.
+ */
+export function createSharedGroupDispatch(
+  name: NativeSharedGroupName,
+  input: Readonly<{
+    projectionGroups: readonly ContextProjectionGroup[];
+    host: Pick<DiscoveryCategoryHost, "build" | "shared" | "databases"> &
+      Partial<Pick<DiscoveryCategoryHost, "development">>;
+    control: PgQueryable;
+    admission: Pick<HostAdmission, "pass">;
+    logger?: HostLogger;
+  }>,
+): ProjectionDispatch {
+  const served = input.host.shared[name];
+  const registered = NATIVE_SHARED_GROUPS[name];
+  if (
+    !served ||
+    !sharedGroupSources(name).every((source) => input.host.databases[source]) ||
+    !input.host.databases[registered.targetContextName]
+  )
+    throw new Error("Native shared group host not configured.");
+  const observe = hostPassTimingObserver(input.logger, name);
+  if (isMultiSourceGroup(name)) {
+    const binding = sharedGroupMultiBinding(input.projectionGroups, name);
+    return createGroupProjectionDispatch({
+      projectionGroups: input.projectionGroups,
+      binding,
+      port: admittedGroupPort(
+        timedGroupPort(
+          createGroupProjectionSocket(() => served.socket, name, binding.members.length),
+          observe,
+        ),
+        input.admission,
+      ),
+      publish: createProjectionReceiptPublisher(input.control),
+      host: {
+        build: input.host.build,
+        databases: input.host.databases,
+        ...developmentBuild(input.host),
+        ...(served.setting === undefined ? {} : { setting: served.setting }),
+      },
+      leaseHeld: projectionLeaseHeld(input.control, binding),
+    });
+  }
+  const binding = sharedGroupBinding(input.projectionGroups, name);
+  return createProjectionDispatch({
+    projectionGroups: input.projectionGroups,
+    binding,
+    port: admittedHostPort(
+      timedHostPort(
+        createProjectionSocket(() => served.socket, name),
+        observe,
+      ),
+      input.admission,
+    ),
+    publish: createProjectionReceiptPublisher(input.control),
+    host: { build: input.host.build, databases: input.host.databases, ...developmentBuild(input.host) },
+    leaseHeld: projectionLeaseHeld(input.control, binding),
+  });
+}
+
 export type DiscoveryCategoryNative =
   | Readonly<{ state: "off" }>
   | Readonly<{
       state: "native";
       host: DiscoveryCategoryHost;
       dispatch: ProjectionDispatch;
-      /** The search-item dispatcher: absent when not selected, or when it refused at boot. */
+      /** The search-item dispatcher: absent when search is not selected. */
       searchDispatch?: ProjectionDispatch;
-    }>
-  /** Selected, but the host or its dispatcher refused at boot; the TypeScript runner keeps the group. */
-  | Readonly<{ state: "fallback" }>;
+      /**
+       * The Saved List picker dispatcher: absent when not selected, or when it refused at boot,
+       * in which case its TypeScript runner keeps that group.
+       */
+      pickerDispatch?: ProjectionDispatch;
+      /**
+       * Each selected shared group's dispatcher, by group: absent when it refused at boot,
+       * in which case its TypeScript runner keeps that group.
+       */
+      sharedDispatches: Readonly<Partial<Record<NativeSharedGroupName, ProjectionDispatch>>>;
+    }>;
 
 /**
  * Admits one native category pass, and with it the host's three direct database
@@ -724,7 +1094,7 @@ export const HOST_UNANSWERED_PASS_MS = 90_000;
 const HOST_ADMISSION_RENEW_MS = 10_000;
 const HOST_ADMISSION_RETRY_MS = 2_000;
 /**
- * The longest a pass waits for this worker's pass of the host's other projection.
+ * The longest a pass waits for this worker's pass of another of the host's projections.
  * That pass ends within the host's 75 s envelope; waiting no longer leaves the
  * waiter's own reads and pass (envelope plus I/O) inside the dispatcher's 165 s limit.
  */
@@ -777,7 +1147,7 @@ export function createHostAdmission(
     renewIntervalMs?: number;
     unansweredMs?: number;
     retryMs?: number;
-    /** How long a pass waits for the host's other projection's pass to end. */
+    /** How long a pass waits for another of the host's projections' pass to end. */
     turnWaitMs?: number;
     /** Whether another owner's start is waiting; passes yield while it is. */
     startWaiting?: () => Promise<boolean>;
@@ -847,6 +1217,8 @@ export function createHostAdmission(
         serial(async (): Promise<Attempt> => {
           if (signal.aborted) return false;
           // Another projection's pass in this worker: take the next turn once it ends.
+          // When two wait on it, the first to retry is admitted and the other
+          // reports contention; its dispatcher retries on its next pass.
           if (busy === "pass" && localPassEnded) return { after: localPassEnded.promise };
           if (busy !== "idle") return false;
           // A probe that cannot answer does not hold passes back.
@@ -1019,11 +1391,76 @@ export function admittedHostPort(port: ProjectionPort, admission: Pick<HostAdmis
 }
 
 /**
+ * A multi-source group's socket under the same admission. Each of its passes,
+ * recovery steps and retries opens a session per source as well as the target
+ * and control sessions, more than the three the fleet-wide connection budget
+ * counts per admitted pass: no multi-source group is enabled until that budget
+ * counts them.
+ */
+export function admittedGroupPort(
+  port: GroupProjectionPort,
+  admission: Pick<HostAdmission, "pass">,
+): GroupProjectionPort {
+  return {
+    ...port,
+    run: async (fingerprint, signal) => {
+      const result = await admission.pass(signal, () => port.run(fingerprint, signal));
+      return result.admitted ? result.value : { kind: "contended" };
+    },
+    recover: async (fingerprint, signal, request) => {
+      const result = await admission.pass(signal, () => port.recover(fingerprint, signal, request));
+      return result.admitted ? result.value : { kind: "contended" };
+    },
+    retry: async (fingerprint, signal, member, streamId) => {
+      const result = await admission.pass(signal, () => port.retry(fingerprint, signal, member, streamId));
+      return result.admitted ? result.value : { kind: "contended" };
+    },
+  };
+}
+
+/** Times each pass of a multi-source group, as timedHostPort; processed counts every member's events. */
+export function timedGroupPort(
+  port: GroupProjectionPort,
+  observe: ((run: HostRun) => void) | undefined,
+  now: () => number = () => performance.now(),
+): GroupProjectionPort {
+  if (!observe) return port;
+  const report = (run: HostRun) => {
+    try {
+      observe(run);
+    } catch {
+      // Observation never changes a pass.
+    }
+  };
+  return {
+    ...port,
+    run: async (fingerprint, signal) => {
+      const startedAt = now();
+      try {
+        const reply = await port.run(fingerprint, signal);
+        report({
+          outcome: reply.kind,
+          runMs: Math.max(0, now() - startedAt),
+          processed: reply.kind === "applied" ? reply.members.reduce((sum, member) => sum + member.processed, 0) : 0,
+        });
+        return reply;
+      } catch (error) {
+        report({ outcome: "error", runMs: Math.max(0, now() - startedAt), processed: 0 });
+        throw error;
+      }
+    },
+  };
+}
+
+/**
  * Whether another owner holds a hosted group's lease, so a pass can skip the
- * host and its three direct sessions. The dispatcher holds the live group to the
+ * host and its direct sessions. The dispatcher holds the live group to the
  * binding's names, so they name the same lease.
  */
-function projectionLeaseHeld(control: PgQueryable, binding: ProjectionBinding) {
+function projectionLeaseHeld(
+  control: PgQueryable,
+  binding: Pick<ProjectionBinding, "targetContextName" | "projectionName">,
+) {
   const probe = createProjectionLeaseProbe(control);
   const runnerName = createProjectionGroupRunnerName(binding);
   return () => probe(runnerName);
@@ -1108,11 +1545,10 @@ export async function admitDiscoveryCategoryStartup(
 /**
  * Starts the native host and its dispatcher when selected. When the host cannot
  * start or verify its bindings, or the live projection groups refuse the
- * dispatcher, it stops the host and falls back to the TypeScript runner. No
- * native pass has run in this process. A mixed fleet is safe: the TypeScript
- * runner and the host share the group's lease and its monotonic fencing token,
- * checkpoint writes refuse a lower token, and a native dispatcher that sees
- * another writer advance the checkpoint refuses its pass.
+ * category or search dispatcher, it stops the host and fails the worker's
+ * startup: the TypeScript runners for these groups are retired in deployed
+ * workers, so a refused host restarts the pod (and stalls a rollout) instead of
+ * serving on TypeScript. No native pass has run in this process.
  */
 export async function startDiscoveryCategoryNative(
   input: Readonly<{
@@ -1127,6 +1563,21 @@ export async function startDiscoveryCategoryNative(
      * TypeScript projection would apply. Category must be native for this.
      */
     search?: Readonly<{ aliases: boolean }>;
+    /**
+     * Also hand the Saved List picker group to the host, binding Collections.
+     * Category must be native for this.
+     */
+    picker?: boolean;
+    /**
+     * Also hand these registered shared groups to the host, each binding the
+     * contexts it reads and writes. Category must be native for this.
+     */
+    shared?: readonly NativeSharedGroupName[];
+    /**
+     * The worker's marketplace indexing decision, attested by the host of a group
+     * that reads it (the market group).
+     */
+    indexing?: boolean;
     /** A development stack's own host and CA; absent for every deployed worker. */
     local?: DiscoveryLocalHost;
     /** Test seams only; deployed wiring uses the image paths. */
@@ -1144,13 +1595,66 @@ export async function startDiscoveryCategoryNative(
     return { state: "off" };
   }
   const admission = startup.admission;
+  // A deployed worker whose picker or shared group binding alone is refused
+  // keeps category and search native, without that group; it stays on TypeScript.
+  let picker = input.picker === true;
+  let shared: readonly NativeSharedGroupName[];
+  try {
+    shared = sharedGroups(input.shared);
+  } catch (error) {
+    await startup.end();
+    throw error;
+  }
+  // A group that reads the indexing decision is served only with it; without
+  // one it stays on TypeScript.
+  if (input.indexing === undefined && shared.some(sharedGroupReadsIndexing)) {
+    for (const name of shared.filter(sharedGroupReadsIndexing))
+      input.logger.error("Native group indexing decision missing at boot; the TypeScript runner keeps the group.", {
+        type: `discovery-${name}-host.boot_refused`,
+        stage: "host",
+      });
+    shared = shared.filter((name) => !sharedGroupReadsIndexing(name));
+  }
+  if ((picker || shared.length > 0) && !input.local) {
+    const accepted = (withPicker: boolean, groups: readonly NativeSharedGroupName[]) => {
+      try {
+        categoryHostTargets(input.urls, withPicker, groups);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    // The established picker is judged alone first, so a refused group binding
+    // (even one colliding with Collections) drops only that group.
+    if (picker && !accepted(true, []) && accepted(false, [])) {
+      picker = false;
+      input.logger.error("Discovery picker binding refused at boot; the TypeScript runner keeps the group.", {
+        type: "discovery-picker-host.boot_refused",
+        stage: "host",
+      });
+    }
+    // Then each group in turn, beside those already kept.
+    const kept: NativeSharedGroupName[] = [];
+    for (const name of shared) {
+      if (accepted(picker, [...kept, name]) || !accepted(picker, kept)) kept.push(name);
+      else
+        input.logger.error("Native group binding refused at boot; the TypeScript runner keeps the group.", {
+          type: `discovery-${name}-host.boot_refused`,
+          stage: "host",
+        });
+    }
+    shared = kept;
+  }
   let host: DiscoveryCategoryHost | undefined;
   // Log the stage, never an error message: some can echo a configured URL.
-  let stage: "host" | "dispatcher" | "ready" | "search" = "host";
+  let stage: "host" | "dispatcher" | "ready" | "search" | "picker" | NativeSharedGroupName = "host";
   try {
     const launch = {
       ...input.launch,
       ...(input.search ? { search: input.search } : {}),
+      ...(picker ? { picker: true } : {}),
+      ...(shared.length > 0 ? { shared } : {}),
+      ...(input.indexing === undefined ? {} : { indexing: input.indexing }),
       ...(input.local ? { local: input.local } : {}),
     };
     host = await startDiscoveryCategoryHost({ ...launch, urls: input.urls, logger: input.logger, admission });
@@ -1167,43 +1671,86 @@ export async function startDiscoveryCategoryNative(
     stage = "ready";
     if (!(await host.waitForSocket(input.launch?.readyTimeoutMs ?? READY_TIMEOUT_MS)))
       throw new Error("Discovery category host did not become ready.");
-    if (!input.search) return { state: "native", host, dispatch };
-    stage = "search";
-    try {
-      const searchDispatch = createDiscoverySearchDispatch({
+    let searchDispatch: ProjectionDispatch | undefined;
+    if (input.search) {
+      stage = "search";
+      searchDispatch = createDiscoverySearchDispatch({
         projectionGroups: input.projectionGroups,
         host,
         control: input.control,
         admission,
         logger: input.logger,
       });
-      return { state: "native", host, dispatch, searchDispatch };
-    } catch (error) {
-      // A development stack that asked for the native host fails instead (below).
-      if (input.local) throw error;
-      // The category group stays native; nothing ever reaches the search socket.
-      input.logger.error("Discovery search dispatcher refused at boot; the TypeScript runner keeps the group.", {
-        type: "discovery-search-host.boot_refused",
-        stage: "dispatcher",
-      });
-      return { state: "native", host, dispatch };
     }
+    // Only the picker's dispatcher may refuse on its own: its TypeScript runner still exists, so it
+    // keeps that group while the category and search groups stay native. A development stack that
+    // asked for the native picker fails instead (below).
+    let pickerDispatch: ProjectionDispatch | undefined;
+    if (picker) {
+      stage = "picker";
+      try {
+        pickerDispatch = createDiscoveryPickerDispatch({
+          projectionGroups: input.projectionGroups,
+          host,
+          control: input.control,
+          admission,
+          logger: input.logger,
+        });
+      } catch (error) {
+        if (input.local) throw error;
+        input.logger.error("Discovery picker dispatcher refused at boot; the TypeScript runner keeps the group.", {
+          type: "discovery-picker-host.boot_refused",
+          stage: "dispatcher",
+        });
+      }
+    }
+    // Each shared group likewise keeps its TypeScript runner when its dispatcher refuses.
+    const sharedDispatches: Partial<Record<NativeSharedGroupName, ProjectionDispatch>> = {};
+    for (const name of shared) {
+      stage = name;
+      const served = host.shared[name];
+      try {
+        const dispatch = createSharedGroupDispatch(name, {
+          projectionGroups: input.projectionGroups,
+          host,
+          control: input.control,
+          admission,
+          logger: input.logger,
+        });
+        // Its binding comes from this worker's own group, so the host must attest
+        // the same replay contract now: a subscription that drifted from the native
+        // runner keeps its TypeScript runner rather than stalling every pass.
+        const socket = isMultiSourceGroup(name)
+          ? createGroupProjectionSocket(() => served!.socket, name, sharedGroupSources(name).length)
+          : createProjectionSocket(() => served!.socket, name);
+        const attested = await socket.attest(AbortSignal.timeout(SHARED_ATTEST_TIMEOUT_MS));
+        if (attested !== dispatch.fingerprint) throw new Error("Native group attestation refused.");
+        sharedDispatches[name] = dispatch;
+      } catch (error) {
+        if (input.local) throw error;
+        input.logger.error("Native group dispatcher refused at boot; the TypeScript runner keeps the group.", {
+          type: `discovery-${name}-host.boot_refused`,
+          stage: "dispatcher",
+        });
+      }
+    }
+    return {
+      state: "native",
+      host,
+      dispatch,
+      ...(searchDispatch ? { searchDispatch } : {}),
+      ...(pickerDispatch ? { pickerDispatch } : {}),
+      sharedDispatches: Object.freeze(sharedDispatches),
+    };
   } catch {
     const clean = host ? await host.stop() : true;
-    input.logger.error(
-      input.local
-        ? "Discovery category host refused at boot; the development stack stops."
-        : "Discovery category host refused at boot; the TypeScript runner keeps the group.",
-      {
-        type: "discovery-category-host.boot_refused",
-        stage,
-        hostStoppedCleanly: clean,
-      },
-    );
-    // A development stack asked for its own native host, so a silent TypeScript run would hide the
-    // refusal its browser tests exist to catch. A deployed worker keeps serving on TypeScript.
-    if (input.local) throw new Error(`The development stack's native Discovery host refused at boot (${stage}).`);
-    return { state: "fallback" };
+    input.logger.error("Discovery category host refused at boot; the worker stops.", {
+      type: "discovery-category-host.boot_refused",
+      stage,
+      hostStoppedCleanly: clean,
+    });
+    // No TypeScript runner takes these groups over: the worker fails its startup and restarts.
+    throw new Error(`The native Discovery host refused at boot (${stage}).`);
   } finally {
     // The first verification is over, or the host is stopped.
     await startup.end();

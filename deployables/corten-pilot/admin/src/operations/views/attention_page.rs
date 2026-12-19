@@ -10,6 +10,7 @@ use corten::{
 
 use platform::{
     glyphs,
+    surface::{Elevation, Surface},
     ui::{
         icon::Icon,
         motion::{Effect, Motion},
@@ -47,7 +48,7 @@ pub fn AttentionPage<'a>(t: Ops, queue: &'a Queue) -> impl Render {
     let live = url::AttentionLive.href();
     let page = url::Attention.href();
     html! {
-        <header class={Mast}>
+        <header class={(Mast, Surface { elevation: Elevation::Editorial })}>
             <p class={Eyebrow}>
                 <Icon glyph={glyphs::SHIELD} />
                 {t.attention_eyebrow()}
@@ -145,7 +146,11 @@ fn QueueParts<'a>(t: Ops, queue: &'a Queue) -> impl Render {
             </section>
         }
         if !queue.items.is_empty() || !incomplete {
-            <section class={(Part, Motion { effect: Effect::Controls })} aria-labelledby="attention-queue-title">
+            <section
+                class={(Part, Surface { elevation: Elevation::Process }, Motion { effect: Effect::Controls })}
+                data-surface-role="operations-queue"
+                aria-labelledby="attention-queue-title"
+            >
                 <h2 class={Heading} id="attention-queue-title">{t.attention_queue_title()}</h2>
                 if queue.items.is_empty() {
                     <div class={Empty}>

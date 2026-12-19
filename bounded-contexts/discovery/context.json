@@ -120,7 +120,7 @@
     "ui-support",
     "ucp-support"
   ],
-  "publicExports": [".", "./context", "./routes/*", "./server", "./web", "./integration/link-intents"],
+  "publicExports": [".", "./context", "./server", "./web", "./integration/link-intents", "./test-support"],
   "allowedContextDependencies": [
     "@chase-sets/checkout",
     "@chase-sets/collections",
@@ -194,6 +194,7 @@
         "catalog.catalog-item.archived"
       ],
       "order": 10,
+      "nativeHost": true,
       "projectionHandlerSetNames": ["discovery-category-projection"]
     },
     {
@@ -247,6 +248,7 @@
       "projectionTransactionTimeoutMs": 120000,
       "projectionStatementTimeoutMs": 120000,
       "order": 10,
+      "nativeHost": true,
       "projectionHandlerSetNames": ["discovery-search-item-projection"]
     },
     {
@@ -927,16 +929,9 @@
       "risk": "important",
       "strategy": "snapshot-return",
       "surfaces": [
-        "api-client:bounded-contexts/discovery/features/google-shopping-operations/api/request-client.ts:POST H88a613a07a7a#1",
-        "api-client:bounded-contexts/discovery/features/google-shopping-operations/api/request-client.ts:POST H9c358db09b96#1",
-        "api-client:bounded-contexts/discovery/features/google-shopping-operations/api/request-client.ts:POST Hf60c4a72555f#1",
         "api-route:bounded-contexts/discovery/features/google-shopping-operations/api/route.ts:POST /diagnostics/refresh-jobs",
         "api-route:bounded-contexts/discovery/features/google-shopping-operations/api/route.ts:POST /maintenance/sync-jobs",
-        "api-route:bounded-contexts/discovery/features/google-shopping-operations/api/route.ts:POST /sync-jobs",
-        "post-form:bounded-contexts/discovery/features/google-shopping-operations/ui/google-shopping-operations-page.tsx:Hb08a81ecfd73#1",
-        "post-form:bounded-contexts/discovery/features/google-shopping-operations/ui/google-shopping-operations-page.tsx:Hb08a81ecfd73#2",
-        "post-form:bounded-contexts/discovery/features/google-shopping-operations/ui/google-shopping-operations-page.tsx:Hb08a81ecfd73#3",
-        "route-action:bounded-contexts/discovery/routes/admin/google-shopping.tsx"
+        "api-route:bounded-contexts/discovery/features/google-shopping-operations/api/route.ts:POST /sync-jobs"
       ],
       "visibleDestination": {
         "routeId": "google-shopping",
@@ -945,8 +940,7 @@
       "proof": {
         "authoritativeResponse": "The sync, maintenance, and diagnostics POST handlers return toGoogleShoppingFullSyncJobStatus snapshots or an exact maintenance summary directly from the command that queued the work; no operator success notice depends on a projected feed-row reload.",
         "tests": [
-          "bounded-contexts/discovery/tests/google-shopping-sync.test.ts",
-          "bounded-contexts/discovery/features/google-shopping-operations/ui/google-shopping-operations-page.test.tsx"
+          "bounded-contexts/discovery/tests/google-shopping-sync.test.ts"
         ]
       }
     },
@@ -1201,7 +1195,6 @@
         {
           "routeId": "google-shopping",
           "routePath": "google-shopping",
-          "fileExport": "./routes/admin/google-shopping",
           "routeType": "route",
           "sourceContext": "discovery",
           "section": "growth"
@@ -1297,7 +1290,7 @@
     "market-support": {
       "classification": "support",
       "purpose": "Provide reusable market-support assets shared by discovery-owned features and composition seams.",
-      "expectedConsumers": ["google-shopping-operations", "item-detail", "search"]
+      "expectedConsumers": ["google-shopping-operations", "item-detail", "product-alerts", "search"]
     },
     "request-support": {
       "classification": "support",

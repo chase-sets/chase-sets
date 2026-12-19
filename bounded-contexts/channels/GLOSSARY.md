@@ -387,6 +387,10 @@ Both require Channel Action attention. Fresh age never proves snapshot completen
 
 A **Channel Outbound Operation** is one durable instruction Channels issues against a Channel Connection's provider. A listing-subject operation is a publish, update, or delist for one Channel Listing Link and is the only kind that enters Outbound Operation Lanes, listing supersession and Link writers; a connection-subject operation (below) targets the Channel Connection itself.
 
+## Tracking writeback
+
+A **Tracking Write-Back** is a connection-subject Channel Outbound Operation that submits one purchased parcel's carrier and tracking identifier for one external order. Its settled fact records the applied, rejected, or outcome-unknown result without changing listing publication state.
+
 ## Connection-Subject Channel Outbound Operation
 
 A **connection-subject Channel Outbound Operation** is a Channel Outbound Operation whose subject is the Channel Connection itself, not a Channel Listing Link. It carries no listing identity, revision or desired-state sequence, never enters an Outbound Operation Lane, listing supersession or Link writer, and shares the claimed reservation, lease, attempt, generation and settlement receipt fences. Contract: `features/outbound-sync/domain/contracts.ts`.
@@ -520,6 +524,12 @@ grant. Connection writers commit CLOSING before waiting for every registered
 consumer's CLOSED-THROUGH receipt, then install the next epoch with the change.
 Pre-enrollment connections are OPEN at creation epoch zero. A disconnected
 identity never reopens; reconnect uses a new connection identity.
+
+## `ebay-listing-check`
+
+An **eBay Listing Check** is one seller-requested background comparison for a
+connection. Completion prompts publication reconciliation even when the scan
+is unchanged; incomplete scans keep publication paused.
 
 ## `ebay-listing-scan`
 

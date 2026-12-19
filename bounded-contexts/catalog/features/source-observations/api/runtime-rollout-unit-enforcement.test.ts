@@ -71,8 +71,8 @@ function onePieceCardPrintHarness(input: {
 }) {
   return createChangedObservationRefreshHarness({
     providerKey: "scrydex",
-    externalKey: "card:op01-001",
-    sourceUrl: "https://api.scrydex.example/onepiece/v1/cards/op01-001",
+    externalKey: "card:op01-003",
+    sourceUrl: "https://api.scrydex.example/onepiece/v1/cards/op01-003",
     sourceProfileKey: "one-piece-card-print-source-observation",
     sourceProfileVersion: "2026.06.22",
     sourceMappingFingerprint: "fingerprint:scrydex:one-piece-card:2026.06.22",

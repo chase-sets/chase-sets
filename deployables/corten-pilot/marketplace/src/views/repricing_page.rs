@@ -103,6 +103,50 @@ fn shipping_benefit(t: RepricingMsg, trace: &RepricingTrace, currency: Option<&s
     })
 }
 
+/// What sold after a listing's last price change near a shipping threshold: the decision, unless the
+/// gain line (in `gain_currency`) describes that same snapped price, and the units sold at that price
+/// since (observed, not attributed). Amounts are in the currency the price was applied in, never the
+/// policy's current rule's, which may since have changed currency or gone. A change recorded without
+/// its currency names the decision without amounts and no sales, rather than guess a currency.
+fn shipping_outcome(t: RepricingMsg, row: &RepricingActivityRow, gain_currency: Option<&str>) -> Option<String> {
+    let sales = row.shipping_threshold_sales.as_ref()?;
+    let currency = sales.currency_code.as_deref().map(str::trim).filter(|c| Currency::parse(c).is_some());
+    let gain_names_it = row.trace.shipping_benefit.as_ref().is_some_and(|benefit| {
+        sales.decision == "snapped"
+            && currency.zip(gain_currency).is_some_and(|(sold, gain)| sold.eq_ignore_ascii_case(gain.trim()))
+            && sales.threshold_amount.as_deref() == Some(benefit.threshold.as_str())
+            && row.trace.target_price_amount.as_deref() == Some(sales.price_amount.as_str())
+    });
+    let decision = match (sales.decision.as_str(), &sales.threshold_amount, currency) {
+        _ if gain_names_it => None,
+        ("snapped", Some(threshold), Some(currency)) => {
+            Some(t.activity_shipping_after_snapped(&money(t, threshold, Some(currency))).to_string())
+        }
+        ("snapped", _, _) => Some(t.activity_shipping_after_snapped_unpriced().to_string()),
+        ("kept", _, _) => Some(t.activity_shipping_after_kept().to_string()),
+        ("floor", _, _) => Some(t.activity_shipping_after_floor().to_string()),
+        _ => None,
+    };
+    let sold = currency.zip(sales.units).map(|(currency, units)| {
+        let price = money(t, &sales.price_amount, Some(currency));
+        let date = parse_timestamp(&sales.applied_at)
+            .map_or_else(|| sales.applied_at.clone(), |at| t.date(at, DateStyle::Medium).to_string());
+        if units > 0 {
+            t.activity_shipping_sold(crate::text::repricing_msg::ActivityShippingSold {
+                count: &count(t, units),
+                price: &price,
+                date: &date,
+            })
+            .to_string()
+        } else {
+            t.activity_shipping_unsold(crate::text::repricing_msg::ActivityShippingUnsold { price: &price, date: &date })
+                .to_string()
+        }
+    });
+    let line = [decision, sold].into_iter().flatten().collect::<Vec<_>>().join(" ");
+    (!line.is_empty()).then_some(line)
+}
+
 /// A policy's status badge: an active policy reads Paused by halt while the halt is engaged
 /// (`repricingStatusBadge`).
 fn status(t: RepricingMsg, status: &str, halted: bool) -> (&'static str, &'static str) {
@@ -163,28 +207,39 @@ fn result(t: RepricingMsg, trace: &RepricingTrace) -> String {
 /// The stratum a sample anchored to, in words that never name a competitor
 /// (`resolveRepricingAnchorWording`).
 fn anchor(t: RepricingMsg, trace: &RepricingTrace) -> String {
-    let Some(anchor) = &trace.anchor else {
+    if trace.anchor.is_none() {
         return t.editor_mode_none().to_owned();
+    }
+    let wording = trace.anchor.as_ref().map_or_else(
+        || t.editor_mode_none().to_owned(),
+        |anchor| {
+            let key = match anchor.stratum.as_str() {
+                "hard-ask" if anchor.source == "comp-percentile" => "activity.stratum.manual_listing_percentile",
+                "hard-ask" => "activity.stratum.lowest_manual_listing",
+                "any-ask" if trace.flags.iter().any(|f| f == "band-binding") => "activity.stratum.lowest_any_listing_band_floor",
+                "any-ask" => "activity.stratum.lowest_any_listing",
+                "market-estimate"
+                    if trace
+                        .exhausted_anchors
+                        .iter()
+                        .any(|a| matches!(a.source.as_str(), "lowest-competing-ask" | "comp-percentile")) =>
+                {
+                    "activity.stratum.market_estimate_no_manual_listings"
+                }
+                "market-estimate" => "activity.stratum.market_estimate",
+                "last-sold" => "activity.stratum.last_sold",
+                "curve-objective" => "activity.anchor.goal_solved",
+                _ => return t.editor_mode_none().to_owned(),
+            };
+            keyed(t, key)
+        },
+    );
+    let source = match trace.market_source.as_deref() {
+        Some("seller-tcgplayer") => keyed(t, "activity.market_source.seller_tcgplayer"),
+        Some("chase-sets-baseline") => keyed(t, "activity.market_source.chase_sets"),
+        _ => String::new(),
     };
-    let key = match anchor.stratum.as_str() {
-        "hard-ask" if anchor.source == "comp-percentile" => "activity.stratum.manual_listing_percentile",
-        "hard-ask" => "activity.stratum.lowest_manual_listing",
-        "any-ask" if trace.flags.iter().any(|f| f == "band-binding") => "activity.stratum.lowest_any_listing_band_floor",
-        "any-ask" => "activity.stratum.lowest_any_listing",
-        "market-estimate"
-            if trace
-                .exhausted_anchors
-                .iter()
-                .any(|a| matches!(a.source.as_str(), "lowest-competing-ask" | "comp-percentile")) =>
-        {
-            "activity.stratum.market_estimate_no_manual_listings"
-        }
-        "market-estimate" => "activity.stratum.market_estimate",
-        "last-sold" => "activity.stratum.last_sold",
-        "curve-objective" => "activity.anchor.goal_solved",
-        _ => return t.editor_mode_none().to_owned(),
-    };
-    keyed(t, key)
+    if source.is_empty() { wording } else { format!("{source} · {wording}") }
 }
 
 /// The price limits a sample met, in words, joined.
@@ -1736,6 +1791,9 @@ fn ActivityPart<'a>(t: RepricingMsg, screen: &'a PolicyScreen) -> impl Render {
                                     {price(t, &row.trace, currency(row.trace.rule_index))}
                                     if let Some(reason) = shipping_benefit(t, &row.trace, currency(row.trace.rule_index)) {
                                         <span class={Hint}>{reason}</span>
+                                    }
+                                    if let Some(outcome) = shipping_outcome(t, row, currency(row.trace.rule_index)) {
+                                        <span class={Hint} data-shipping-outcome="true">{outcome}</span>
                                     }
                                 </td>
                                 <td data-label={t.activity_column_clamps()}>{clamps(t, &row.trace)}</td>

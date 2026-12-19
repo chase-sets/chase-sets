@@ -41,7 +41,10 @@ import {
   assertCatalogIntegrationProfileUnitAllowed,
   type CatalogIntegrationRolloutControlPolicy,
 } from "./governance/catalog-integration-rollout-controls";
-import { resolveCatalogProviderDuplicatePrevention } from "./promotion/provider-duplicate-prevention-resolver";
+import {
+  duplicatePreventionStopDiagnostic,
+  resolveCatalogProviderDuplicatePrevention,
+} from "./promotion/provider-duplicate-prevention-resolver";
 import { createCatalogProviderIntegrationProfileVersionStore } from "./providers/provider-integration-profile-store";
 import type {
   CatalogProviderIntegrationProfileVersionReader,
@@ -84,6 +87,7 @@ import {
   requireReferenceDataPromotionProfileVersionForReapply,
   requirePromotionAssetPorts,
   resolveAliasPromotionServices,
+  resolveDuplicatePreventionReference,
 } from "./source-observation-promotion-execution";
 import { resolveReferenceDataPromotionHierarchy } from "./source-observation-promotion-reference-hierarchy";
 import { sourceObservationStreamId } from "./source-observation-stream-identity";
@@ -235,6 +239,10 @@ export function createSourceObservationPromotionReapplyRuntime({
     }
 
     const catalogMapping = await loadCatalogItemPromotionProfile(deps, providerProfile);
+    // The expansion or set record this promotion will reference, never one rebuilt from a display name.
+    const resolvedReference = !existingCatalogItemId
+      ? await resolveDuplicatePreventionReference({ deps, profile: providerProfile, normalized })
+      : undefined;
     const duplicatePreventionResult = !existingCatalogItemId
       ? await resolveCatalogProviderDuplicatePrevention({
           db: deps.db,
@@ -247,10 +255,15 @@ export function createSourceObservationPromotionReapplyRuntime({
             categoryId: catalogMapping.categoryId,
             fieldIds: catalogMapping.fieldIds,
           },
+          ...(resolvedReference ? { resolvedReference } : {}),
         })
       : null;
-    if (duplicatePreventionResult?.status === "blocked") {
-      throw new Error(duplicatePreventionResult.diagnosticText);
+    // A disputed or ambiguous target stops here; it never falls through to creating or binding one.
+    const duplicatePreventionStop = duplicatePreventionResult
+      ? duplicatePreventionStopDiagnostic(duplicatePreventionResult)
+      : null;
+    if (duplicatePreventionStop) {
+      throw new Error(duplicatePreventionStop);
     }
     const reusableCatalogItemId =
       existingCatalogItemId ??
@@ -975,6 +988,10 @@ export function createSourceObservationPromotionReapplyRuntime({
           ? (observation.promoted_catalog_item_id as CatalogItemId | null)
           : null;
       const catalogMapping = await loadCatalogItemPromotionProfile(reads, providerProfile);
+      // The same expansion or set record the promotion resolves, so the preview blocks what the apply blocks.
+      const resolvedReference = !existingCatalogItemId
+        ? await resolveDuplicatePreventionReference({ deps: reads, profile: providerProfile, normalized })
+        : undefined;
       const duplicatePreventionResult = !existingCatalogItemId
         ? await resolveCatalogProviderDuplicatePrevention({
             db: reads.db,
@@ -987,15 +1004,19 @@ export function createSourceObservationPromotionReapplyRuntime({
               categoryId: catalogMapping.categoryId,
               fieldIds: catalogMapping.fieldIds,
             },
+            ...(resolvedReference ? { resolvedReference } : {}),
           })
         : null;
-      if (duplicatePreventionResult?.status === "blocked") {
+      const duplicatePreventionStop = duplicatePreventionResult
+        ? duplicatePreventionStopDiagnostic(duplicatePreventionResult)
+        : null;
+      if (duplicatePreventionStop) {
         return [
           {
             observationId,
             code: "ambiguous-duplicate-candidates",
             path: "duplicatePrevention",
-            diagnosticText: duplicatePreventionResult.diagnosticText,
+            diagnosticText: duplicatePreventionStop,
             blocking: true,
           },
         ];

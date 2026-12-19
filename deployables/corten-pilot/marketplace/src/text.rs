@@ -45,6 +45,7 @@ pub use site::SiteMsg;
 pub use submitted_offers::{SubmittedOffersMsg, submitted_offers_msg};
 pub use support::{SupportMsg, support_msg};
 pub use team::{TeamMsg, team_msg};
+pub use turnaround::{TurnaroundMsg, turnaround_msg};
 
 mod sign_in {
     corten::i18n::messages! {
@@ -133,6 +134,12 @@ mod security {
 mod team {
     corten::i18n::messages! {
         pub struct TeamMsg { "en" => "locales/team.en.json" }
+    }
+}
+
+mod turnaround {
+    corten::i18n::messages! {
+        pub struct TurnaroundMsg { "en" => "locales/turnaround.en.json" }
     }
 }
 

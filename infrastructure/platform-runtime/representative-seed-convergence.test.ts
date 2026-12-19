@@ -62,6 +62,8 @@ function fixture(retained = false) {
     },
   ] as unknown as ApiContextRegistry;
   const runtime = {
+    projectionGroups: [],
+    subscriptionRunners: [],
     mountedContexts: [{ contextName: module.contextName, module, pool: { query }, services: {}, mountRole: "active" }],
   } as unknown as ApiHostRuntime;
   vi.mocked(syncContextProjectionGroups).mockImplementation(async (_runtime, context) => {

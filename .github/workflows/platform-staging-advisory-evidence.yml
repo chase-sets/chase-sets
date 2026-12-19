@@ -514,8 +514,9 @@ jobs:
           PLAYWRIGHT_SKIP_WEB_SERVER: "true"
           PLATFORM_ADMIN_EMAIL: ${{ secrets.PLATFORM_ADMIN_EMAIL || '' }}
           PLATFORM_ADMIN_PASSWORD: ${{ secrets.PLATFORM_ADMIN_PASSWORD || '' }}
-          MARKETPLACE_E2E_EMAIL: ${{ vars.MARKETPLACE_E2E_EMAIL || '' }}
-          MARKETPLACE_E2E_PASSWORD: ${{ secrets.MARKETPLACE_E2E_PASSWORD || '' }}
+          MARKETPLACE_E2E_EMAIL: ${{ vars.MARKETPLACE_E2E_EMAIL || secrets.PLATFORM_ADMIN_EMAIL || '' }}
+          # The platform admin is a paired fallback: a dedicated email without its password stays an explicit error.
+          MARKETPLACE_E2E_PASSWORD: ${{ vars.MARKETPLACE_E2E_EMAIL && secrets.MARKETPLACE_E2E_PASSWORD || !vars.MARKETPLACE_E2E_EMAIL && secrets.PLATFORM_ADMIN_PASSWORD || '' }}
           MARKETPLACE_E2E_SEARCH_QUERY: ${{ vars.MARKETPLACE_E2E_SEARCH_QUERY || 'charizard' }}
           CATALOG_ADMIN_E2E_EMAIL: ${{ vars.CATALOG_ADMIN_E2E_EMAIL || '' }}
           CATALOG_ADMIN_E2E_PASSWORD: ${{ secrets.CATALOG_ADMIN_E2E_PASSWORD || '' }}
@@ -552,6 +553,28 @@ jobs:
           # metadata (counts, failed spec lines, projects, titles, statuses) plus a fixed error category, and an
           # error location only when it is one of the list's own spec files. Any reader failure prints a fixed line.
           lists_deadline=$(( $(date +%s) + 540 ))
+          # The scenario seed leaves the native Discovery host's groups to the host. Wait, bounded and
+          # inside the lists' shared deadline, for its category and search groups to report caught up
+          # before the lists search the seeded items. The gate checks its budget between polls, so a hard
+          # timeout bounds a hung request. It exits 0 when its budget runs out and nonzero only when it
+          # cannot run; the hard timeout ends it with 124 (or 137 after the kill grace), reported as not
+          # finishing in time. Only its convergence fields are printed. In every case the lists still run.
+          native_gate="${RUNNER_TEMP}/native-discovery-convergence.json"
+          native_status=0
+          timeout --kill-after=5s 130s node ./scripts/guest-buy-now-freshness-probe.mjs \
+            --convergence-gate \
+            --environment staging \
+            --admin-base-url "https://${admin_domain}" \
+            --convergence-budget-ms 120000 \
+            --convergence-poll-interval-ms 5000 \
+            --convergence-projection-names "discovery-category-projection,discovery-search-item-projection" \
+            --out "$native_gate" >/dev/null 2>&1 || native_status=$?
+          if [ "$native_status" -eq 124 ] || [ "$native_status" -eq 137 ]; then
+            echo "The native Discovery convergence wait did not finish within 130s; running the lists anyway." >&2
+          elif [ "$native_status" -ne 0 ]; then
+            echo "The native Discovery convergence wait could not run; running the lists anyway." >&2
+          fi
+          echo "Native Discovery host converged: $(jq -r 'if .gate.converged == null then "unknown" else (.gate.converged | tostring) end' "$native_gate" 2>/dev/null || echo unknown), after ms: $(jq -r '.gate.convergedAfterMs // "none"' "$native_gate" 2>/dev/null || echo none)"
           reports_dir="${RUNNER_TEMP}/staging-kept-specs"
           rm -rf "$reports_dir"
           mkdir -p "$reports_dir"

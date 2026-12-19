@@ -5,13 +5,12 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { publicPolicyRegistry, type PublicPolicyRegistryEntry } from "../domain/policy-registry";
 import { renderPublicPolicyPublicationContracts } from "./compile-policy-publications.mjs";
-import { computePrivacyCitedSourceDigest } from "./privacy-product-truth-inventory.mjs";
+import { computePrivacyCitedSourceDigest, readCitedSourceSlice } from "./privacy-product-truth-inventory.mjs";
 import {
   colorModeWriters,
   privacyPilotEvidencedFacts,
   privacyProductTruthBindings,
 } from "../domain/privacy-policy-product-truth";
-import { planPrivacyEvidenceRepin } from "./repin-privacy-evidence";
 
 const integrationsDirectory = dirname(fileURLToPath(import.meta.url));
 const packageRoot = resolve(integrationsDirectory, "../../..");
@@ -30,19 +29,20 @@ const siblingPublicationModules = [
 /** Runs the real compiler entrypoint in a fresh process, so the Privacy
  *  cited-source digest is re-resolved from the working tree rather than
  *  reusing this process's memoized value. */
-function runCompilerCheck(citedSource?: { path: string; content: string }) {
+function runCompilerCheck(...sources: { path: string; content: string }[]) {
   const nodeArgs = [];
-  if (citedSource) {
-    // Override one UTF-8 read in this child only. Parallel inventory readers
+  if (sources.length) {
+    // Feed large fixtures through stdin to the child only. Parallel inventory readers
     // still read the original file from the Git-indexed working tree.
     const preload = `
       import fs from "node:fs";
       import { syncBuiltinESMExports } from "node:module";
 
       const { readFileSync } = fs;
+      const overrides = new Map(JSON.parse(readFileSync(0, "utf8")).map(({path, content}) => [path, content]));
       fs.readFileSync = (path, options) =>
-        path === ${JSON.stringify(citedSource.path)} && options === "utf8"
-          ? ${JSON.stringify(citedSource.content)}
+        options === "utf8" && overrides.has(path)
+          ? overrides.get(path)
           : readFileSync(path, options);
       syncBuiltinESMExports();
     `;
@@ -50,6 +50,7 @@ function runCompilerCheck(citedSource?: { path: string; content: string }) {
   }
   return spawnSync(process.execPath, [...nodeArgs, compilerScript, "--check"], {
     cwd: packageRoot,
+    input: sources.length ? JSON.stringify(sources) : undefined,
     encoding: "utf8",
   });
 }
@@ -190,60 +191,54 @@ function withPublishedSellerArtifact(
   );
 }
 
-describe("pilot privacy evidence repair", () => {
-  const app = "deployables/corten-pilot/marketplace/src/app.rs";
-  const evidence = [...privacyPilotEvidencedFacts.flatMap((fact) => fact.evidence), ...colorModeWriters];
-  const truth = readFileSync(resolve(integrationsDirectory, "../domain/privacy-policy-product-truth.ts"), "utf8");
-  const control = readFileSync(resolve(integrationsDirectory, "../domain/privacy-policy.test.ts"), "utf8");
-  const read = (path: string) => readFileSync(resolve(repoRoot, path), "utf8");
+describe("named pilot privacy evidence", () => {
+  const app = resolve(repoRoot, "deployables/corten-pilot/marketplace/src/app.rs");
+  const original = readFileSync(app, "utf8");
+  const registration = ".pwa(pwa())";
 
-  it("moves each shared template once, preserves both range offsets and updates the exact PWA control", () => {
-    const plan = planPrivacyEvidenceRepin(evidence, truth, control, (path) =>
-      path === app ? "\r\n".repeat(6) + read(path) : read(path),
-    );
-    const shifted = (lines: string) =>
-      lines
-        .split("-")
-        .map((n) => Number(n) + 6)
-        .join("-");
-    expect(plan.truth).toBe(truth.replace(/app\.rs:(\d+(?:-\d+)?)(?=`)/g, (_, lines) => "app.rs:" + shifted(lines)));
-    expect(plan.control).toBe(control.replace(/app\\\.rs:(\d+)/, (_, line) => "app\\.rs:" + shifted(line)));
-    expect(plan.control).not.toBe(control);
-    expect(plan.changes).toHaveLength(new Set(evidence.filter(({ ref }) => ref.startsWith(app))).size + 1);
+  it("keeps the entire publication current when only pilot line positions change", () => {
+    const evidence = [...privacyPilotEvidencedFacts.flatMap((fact) => fact.evidence), ...colorModeWriters];
+    const files = new Set(evidence.map(({ ref }) => resolve(repoRoot, ref.split("#")[0])));
+    const moved = [...files].map((path) => ({ path, content: "// moved\r\n\r\n" + readFileSync(path, "utf8") }));
+    const result = runCompilerCheck(...moved);
+    expect(result.status, result.stderr).toBe(0);
   });
 
-  it("leaves current sources untouched", () => {
-    expect(planPrivacyEvidenceRepin(evidence, truth, control, read)).toEqual({ truth, control, changes: [] });
-  });
-
-  it("repins the Corten cookie writers without moving the derived Identity references", () => {
-    const sources = new Set(colorModeWriters.map(({ ref }) => ref.split(":")[0]));
-    const plan = planPrivacyEvidenceRepin(evidence, truth, control, (path) =>
-      sources.has(path) ? "\n" + read(path) : read(path),
-    );
-    expect(plan.changes).toHaveLength(colorModeWriters.length);
-    for (const { ref } of colorModeWriters) {
-      const [file, line] = ref.split(":");
-      expect(plan.truth).toContain(file + ":" + (Number(line) + 1));
+  it("retains the payout policy's preceding lines and each site's full network-only list", () => {
+    const market = "deployables/corten-pilot/marketplace/src/app.rs";
+    const payout = readCitedSourceSlice(repoRoot, market + "#payout-policy");
+    expect(payout.text?.split("\n")).toEqual([
+      expect.stringContaining("url::payout_setup::area("),
+      expect.stringContaining("views::PAYOUT_SETUP"),
+      expect.stringContaining("stripe_connect(p)"),
+    ]);
+    for (const [path, length] of [
+      [market, 12],
+      ["deployables/corten-pilot/admin/src/site.rs", 10],
+    ] as const) {
+      const slice = readCitedSourceSlice(repoRoot, path + "#network-only");
+      expect(slice.text?.split("\n")).toHaveLength(length);
+      expect(slice.text?.startsWith("const NETWORK_ONLY")).toBe(true);
+      expect(slice.text?.endsWith("];")).toBe(true);
     }
-    expect(plan.truth).toContain("bounded-contexts/identity/features/preferences/api/color-mode-cookie.ts:64");
-    expect(plan.control).toBe(control);
+    expect(readCitedSourceSlice(repoRoot, market + "#unknown").error).toBeDefined();
   });
 
-  it("reports every missing and ambiguous token, including two occurrences on the same line", () => {
-    const missing = { ref: app + ":3", token: "absent" };
-    const duplicate = { ref: app + ":4", token: "twice" };
-    expect(() => planPrivacyEvidenceRepin([missing, duplicate], "", "", () => "twice twice")).toThrow(
-      /app\.rs:3 \(absent\): missing token\n.*app\.rs:4 \(twice\): ambiguous token/,
-    );
+  it("stales the publication for a changed cited byte even with an intact token", () => {
+    const changed = original.replace(registration, registration + "  ");
+    const result = runCompilerCheck({ path: app, content: changed });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toMatch(/stale generated module: .*privacy-policy-publication\.ts/);
   });
 
-  it("refuses to guess a new range anchor or move one outside the file", () => {
-    const unknown = { ref: app + ":3-5", token: "new range" };
-    const clipped = { ref: app + ":8-10", token: "stripe_connect(p)" };
-    expect(() => planPrivacyEvidenceRepin([unknown, clipped], "", "", () => "stripe_connect(p)\nnew range")).toThrow(
-      /unknown or invalid range anchor\n.*range outside source/,
-    );
+  it.each([
+    ["missing token", original.replace(registration, "")],
+    ["ambiguous token", original.replace(registration, registration.repeat(2))],
+    ["outside the file", "stripe_connect(p)\n" + original.replace("stripe_connect(p)", "")],
+  ])("refuses %s rather than guessing a location", (reason, content) => {
+    const result = runCompilerCheck({ path: app, content });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain(reason);
   });
 });
 

@@ -177,6 +177,7 @@ describe("deployment root-cause taxonomy", () => {
       "doks-bootstrap-or-migration",
       "terraform-provider-or-state",
       "staging-dns",
+      "staging-database-writability",
       "staging-advisory-seed-or-e2e",
       "blocking-staging-verification",
       "production-verification",
@@ -231,6 +232,41 @@ describe("deployment root-cause taxonomy", () => {
     expect(classifyDeploymentRootCause({ phase: "build-image", message: "unauthorized:" })).toMatchObject({
       rootCauseCode: "unknown",
     });
+  });
+
+  it("classifies the exact production marker and rollback identity mismatch", () => {
+    const result = classifyDeploymentRootCause({
+      phase: "production-deploy",
+      diagnostics: [
+        'Helm revision 1576 tag "served-image" does not match captured rollback identity "captured-image".',
+      ],
+    });
+
+    expect(result).toMatchObject({
+      rootCauseCode: "production-marker-identity-mismatch",
+      affectedComponent: "production-marker",
+      phase: "production-marker",
+      blocking: true,
+    });
+    expect(result.providerReason).toContain("does not match captured rollback identity");
+  });
+
+  it("does not classify a generic production identity failure as marker drift", () => {
+    expect(
+      classifyDeploymentRootCause({
+        phase: "production-deploy",
+        diagnostics: ["production readiness identity check failed"],
+      }),
+    ).toMatchObject({ rootCauseCode: "unknown" });
+  });
+
+  it("does not classify marker wording from a staging diagnostic as production drift", () => {
+    expect(
+      classifyDeploymentRootCause({
+        phase: "staging-deploy",
+        diagnostics: ["rollback identity does not match captured identity"],
+      }),
+    ).toMatchObject({ rootCauseCode: "unknown" });
   });
 
   it("maps bounded Playwright install diagnostics to staging-browser-install", () => {
@@ -362,6 +398,36 @@ describe("deployment root-cause taxonomy", () => {
         ],
       }),
     ).toMatchObject({ rootCauseCode: "staging-dns" });
+  });
+
+  it("classifies the bounded staging PostgreSQL writability diagnostic", () => {
+    expect(
+      classifyDeploymentRootCause({
+        phase: "staging-deploy",
+        diagnostics: [
+          "Staging PostgreSQL writability is not verified (reason=read-only-transaction); refusing application deployment.",
+        ],
+      }),
+    ).toMatchObject({
+      rootCauseCode: "staging-database-writability",
+      affectedComponent: "staging-postgres",
+      phase: "staging-database-writability",
+      providerReason: expect.stringContaining("read-only-transaction"),
+    });
+  });
+
+  it("keeps an explicit staging writability phase when the failed step artifact is absent", () => {
+    expect(
+      classifyDeploymentRootCause({
+        phase: "staging-database-writability",
+        diagnostics: [],
+      }),
+    ).toMatchObject({
+      rootCauseCode: "staging-database-writability",
+      phase: "staging-database-writability",
+      affectedComponent: "staging-postgres",
+      providerReason: "staging-postgres-writability-preflight-failed",
+    });
   });
 
   it("uses normalized provider reasons to distinguish unknown-failure signatures", () => {

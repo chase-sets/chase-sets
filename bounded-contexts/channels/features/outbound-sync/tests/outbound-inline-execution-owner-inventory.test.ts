@@ -60,6 +60,13 @@ describe("outbound-inline-execution-owner-inventory", () => {
       ) => Promise<"applied" | "link-write-refused">
     >();
   });
+
+  it("reports the account cutover fence as an outbound admission hold", () => {
+    const index = readFileSync(new URL("../../../index.ts", import.meta.url), "utf8");
+    expect(index).toContain("readInventoryCutoverHold");
+    expect(index).toContain('if (cutover.held) sources.push("cutover")');
+    expect(index).toContain("return { held: sources.length > 0, sources }");
+  });
 });
 
 function toProducerCommand(

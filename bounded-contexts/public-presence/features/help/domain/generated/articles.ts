@@ -1673,8 +1673,9 @@ export const helpArticles = [
         ],
       },
       {
-        claim: "Access follows the waitlist, numbered beta invite waves, then open signup, with no promised dates.",
-        issues: ["#8371"],
+        claim:
+          "Access is by invitation: the waitlist feeds numbered beta invite waves, with no promised dates and no guaranteed invitation.",
+        issues: ["#8371", "#12783"],
         tests: [
           "bounded-contexts/public-presence/features/waitlist/domain/wave-policy.test.ts",
           "bounded-contexts/auth/support/api-support/register-routes.test.ts",
@@ -1742,7 +1743,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Not yet. Join the waitlist first. Numbered beta invite waves come next, followed by open signup for everyone. Joining the waitlist gives you a chance at an invite before launch and founders offer eligibility. No launch or wave dates are promised.",
+              "Not yet. Trading is by invitation. You can join the waitlist to request early access, and invitations go out in numbered beta waves. Joining the waitlist does not guarantee an invitation, and no launch or wave dates are promised.",
           },
         ],
       },
@@ -1773,7 +1774,16 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              " explains the standard seller fee, per-item cap, listing-time fee locks, and the founders window. Buyers pay only payment processing at cost, shown before payment: ",
+              " explains the standard seller fee, per-item cap, and listing-time fee locks. The Founders offer is a draft under review and is not a current discount; the ",
+          },
+          {
+            type: "link",
+            label: "draft terms",
+            href: "/founders",
+          },
+          {
+            type: "text",
+            value: " describe what is proposed. Buyers pay only payment processing at cost, shown before payment: ",
           },
           {
             type: "policy-value",
@@ -6136,7 +6146,7 @@ export const helpArticles = [
     locale: "en",
     title: "Creator and press fact sheet",
     description:
-      "One page for creators and press: what Chase Sets is, the launch timeline, the founders offer, live marketplace fees, and Order Protection.",
+      "One page for creators and press: what Chase Sets is, how access works, the draft Founders offer, live marketplace fees, and Order Protection.",
     audience: "buyer",
     category: "getting-started",
     reviewedAt: "2026-07-12",
@@ -6153,8 +6163,9 @@ export const helpArticles = [
         ],
       },
       {
-        claim: "Access follows the waitlist, numbered beta invite waves, then open signup, with no promised dates.",
-        issues: ["#8371"],
+        claim:
+          "Access is by invitation: the waitlist feeds numbered beta invite waves, with no promised dates and no guaranteed invitation.",
+        issues: ["#8371", "#12783"],
         tests: [
           "bounded-contexts/public-presence/features/waitlist/domain/wave-policy.test.ts",
           "bounded-contexts/auth/support/api-support/register-routes.test.ts",
@@ -6178,13 +6189,13 @@ export const helpArticles = [
       },
       {
         level: 2,
-        id: "launch-timeline",
-        text: "Launch timeline",
+        id: "how-access-works",
+        text: "How access works",
       },
       {
         level: 2,
-        id: "the-founders-offer",
-        text: "The founders offer",
+        id: "the-founders-offer-is-a-draft",
+        text: "The Founders offer is a draft",
       },
       {
         level: 2,
@@ -6236,7 +6247,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Chase Sets is a trading card marketplace built for accounts that both buy and sell. At launch it supports five games — Pokemon (English and Japanese), Magic: The Gathering, Yu-Gi-Oh!, Disney Lorcana, and One Piece Card Game — each with a full curated catalog covering raw and graded singles.",
+              "Chase Sets is a trading card marketplace where one account can buy and sell. The launch lineup focuses on trading card singles at every price point, graded cards, and sealed products such as booster boxes and collection boxes.",
           },
         ],
       },
@@ -6246,19 +6257,19 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Marketplace checkout is not open yet. During prelaunch the public site takes early-access signups, and buyers can already see how pricing works: delivered totals are shown before payment, with no hidden buyer fees at checkout.",
+              "The first five games are Pokémon (English and Japanese), Magic: The Gathering, Yu-Gi-Oh!, Disney Lorcana, and One Piece Card Game. Product selection will vary by game. Early access is by invitation, and the waitlist is open.",
           },
         ],
       },
       {
         type: "heading",
         level: 2,
-        id: "launch-timeline",
-        text: "Launch timeline",
+        id: "how-access-works",
+        text: "How access works",
         content: [
           {
             type: "text",
-            value: "Launch timeline",
+            value: "How access works",
           },
         ],
       },
@@ -6269,19 +6280,19 @@ export const helpArticles = [
           [
             {
               type: "text",
-              value: "Join the waitlist first.",
+              value: "Access is by invitation.",
             },
           ],
           [
             {
               type: "text",
-              value: "Numbered beta invite waves come next.",
+              value: "Anyone can join the waitlist to request early access.",
             },
           ],
           [
             {
               type: "text",
-              value: "Open signup for everyone follows beta.",
+              value: "Invitations go out in numbered beta waves.",
             },
           ],
         ],
@@ -6292,19 +6303,19 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Invite waves are gated on operational readiness between waves. Chase Sets does not promise a launch date or per-wave dates.",
+              "Invite waves are gated on operational readiness between waves. Chase Sets does not promise a launch date, per-wave dates, or an invitation for everyone on the waitlist.",
           },
         ],
       },
       {
         type: "heading",
         level: 2,
-        id: "the-founders-offer",
-        text: "The founders offer",
+        id: "the-founders-offer-is-a-draft",
+        text: "The Founders offer is a draft",
         content: [
           {
             type: "text",
-            value: "The founders offer",
+            value: "The Founders offer is a draft",
           },
         ],
       },
@@ -6314,7 +6325,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "The first 500 accounts to list or make an offer claim a numbered founder badge, publicly displayed. Beta access also opens a 60-day 0% seller-fee window: every listing created in that window locks 0% seller fees until it sells. The complete plain-language terms, including exactly how the fee lock behaves, are published at ",
+              "The Founders offer is a draft under review and is not in effect. Please do not describe it as a current discount, badge, or benefit. The draft proposes a 60-day 0% seller-fee window that would start with beta access, and up to 500 numbered founder badges. The complete draft terms are published at ",
           },
           {
             type: "link",
@@ -6512,7 +6523,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Beta supports graded-card listings. Each one needs a certification number, checked against the grading company's number format where the listing rules set one (PSA, BGS, CGC, and SGC at launch), plus slab, front, and back photos. Chase Sets does not look certificates up with the grading company.",
+              "Graded listings require a certification number and photos of the slab, front, and back. A number format check is not verification with the grading company. Chase Sets does not look up certificates with the grader.",
           },
         ],
       },
@@ -6534,7 +6545,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Buyers can post open offers — the price they will pay for a card — so sellers can sell into demand instead of waiting for a search.",
+              "Open offers are not public yet. An open offer lets a buyer name a price for a specific card so a seller can accept it without waiting for a search.",
           },
         ],
       },
@@ -6619,7 +6630,7 @@ export const helpArticles = [
     locale: "en",
     title: "Marketplace sales, payout, and checkout fees",
     description:
-      "See the live standard sales-fee, payout-fee, and checkout-fee schedules, listing-time fee locks, and the founders window.",
+      "See the live standard sales-fee, payout-fee, and checkout-fee schedules, listing-time fee locks, and the draft Founders offer.",
     audience: "seller",
     category: "selling",
     reviewedAt: "2026-07-14",
@@ -6665,9 +6676,10 @@ export const helpArticles = [
       },
       {
         claim:
-          "Every account admitted to beta pays a 0% marketplace sales fee for 60 days from the start of its beta access. The 500 cap applies only to numbered founder badges: an account's first listing or submitted offer claims a badge while numbers remain.",
-        issues: ["#4068"],
+          "The Founders offer is a draft awaiting counsel review and is not presented as in effect. The draft proposes a 60-day 0% marketplace sales fee window from the start of beta access and a 500 cap on numbered founder badges.",
+        issues: ["#4068", "#12783"],
         tests: [
+          "bounded-contexts/public-presence/features/policies/domain/founders-offer-terms.test.ts",
           "bounded-contexts/identity/features/founders-cohort/domain/domain.test.ts",
           "bounded-contexts/commercial-terms/features/agreements/integrations/identity/founders-window-reaction.test.ts",
         ],
@@ -6693,8 +6705,8 @@ export const helpArticles = [
       },
       {
         level: 2,
-        id: "founders-window",
-        text: "Founders window",
+        id: "founders-offer-draft",
+        text: "Founders offer (draft)",
       },
       {
         level: 2,
@@ -6813,12 +6825,12 @@ export const helpArticles = [
       {
         type: "heading",
         level: 2,
-        id: "founders-window",
-        text: "Founders window",
+        id: "founders-offer-draft",
+        text: "Founders offer (draft)",
         content: [
           {
             type: "text",
-            value: "Founders window",
+            value: "Founders offer (draft)",
           },
         ],
       },
@@ -6828,7 +6840,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Every account admitted to beta pays a 0% marketplace sales fee for 60 days from the start of its beta access. The 500 cap applies only to numbered founder badges: an account's first listing or submitted offer claims a badge while numbers remain. Listings confirmed inside the window lock the 0% rate exactly like any other locked rate. After the window ends, new listings lock at the standard schedule.",
+              "The Founders offer is a draft under review. It is not in effect, and nothing on this page promises a discount, a badge, or an invitation.",
           },
         ],
       },
@@ -6837,8 +6849,17 @@ export const helpArticles = [
         content: [
           {
             type: "text",
+            value: "The ",
+          },
+          {
+            type: "link",
+            label: "draft terms",
+            href: "/founders",
+          },
+          {
+            type: "text",
             value:
-              "Founders also join the founders-circle Discord and help shape seller tools such as bulk listing, pricing, fulfillment, fee locks, and offers. The first 500 accounts to list or make an offer claim a numbered founder badge, publicly displayed.",
+              " describe what is proposed: a 60-day window with a 0% marketplace sales fee that would start with an account's beta access, and up to 500 numbered founder badges claimed by an account's first listing or submitted offer. The standard schedule above is the published schedule, and you always see the fee that applies before you confirm a listing.",
           },
         ],
       },
@@ -6860,7 +6881,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Join the waitlist first. Beta access is then admitted in three numbered waves, followed by open signup for everyone. No launch or wave dates are promised:",
+              "Access is by invitation. Join the waitlist to request early access. Beta access is admitted in three numbered waves, and joining the waitlist does not guarantee an invitation. No launch or wave dates are promised:",
           },
         ],
       },
@@ -6905,16 +6926,6 @@ export const helpArticles = [
             type: "text",
             value:
               "Wave 2 prioritizes qualified sellers with a live TCGplayer or eBay store link and referral-queue leaders. Wave 3 continues from the referral queue. Later waves open only while checkout failures stay below 2%, projections remain near real time, and support load stays within a solo operator's capacity.",
-          },
-        ],
-      },
-      {
-        type: "paragraph",
-        content: [
-          {
-            type: "text",
-            value:
-              "An invite starts the 60-day founders window, but it does not claim a founder number. The first listing or offer claims the next number while one of the 500 remains.",
           },
         ],
       },
@@ -7072,7 +7083,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Founders' 0% Marketplace Sales Fee applies only to the sales fee. It does not reduce or remove the 1% Order Protection contribution.",
+              "The draft Founders offer concerns only the Marketplace Sales Fee. It would not reduce or remove the 1% Order Protection contribution.",
           },
         ],
       },

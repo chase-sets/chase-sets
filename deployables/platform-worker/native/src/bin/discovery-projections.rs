@@ -1,26 +1,33 @@
 //! Private Unix sockets (owner-only named pipes on a Windows development
-//! machine), one per hosted projection: the category projection always, the
-//! search projection only when the worker configures its socket. One exact ASCII
-//! line followed by EOF per connection; a named pipe cannot half-close, so there
-//! the line ends at its newline. Each socket also takes
-//! its recovery verb (`category.recover`, `search.recover`), one leased step of
-//! its group's reset and replay, and its rebuild verb (`category.rebuild`,
-//! `search.rebuild`), an operator's rebuild: the same step, resetting even a
-//! current group, and its retry verb (`category.retry`, `search.retry`), an
-//! operator's retry of one blocked stream. Readiness is local admission after
+//! machine), one per hosted projection: the category projection always, and the
+//! search and Saved List picker projections and each registered shared group
+//! (see projections/shared.rs) only when the worker configures its socket. One
+//! exact ASCII line followed by EOF per connection; a named pipe cannot
+//! half-close, so there the line ends at its newline. Each socket takes its run
+//! verb (`category.run`, `search.run`, `picker.run`, `<group>.run`), its
+//! recovery verb (`*.recover`), one leased step of its group's reset and replay, its
+//! rebuild verb (`*.rebuild`), an operator's rebuild: the same step, resetting
+//! even a current group, and its retry verb (`*.retry`), an operator's retry of
+//! one blocked stream. Readiness is local admission after
 //! startup verification, not projection freshness.
 use chase_sets_discovery_category_runner::postgres::{
     self, Applied, BlockedStreamRetryState, Error, Recovered, Recovery, Request, Retried,
     STREAM_ID_LIMIT, StillBlocked,
 };
+use chase_sets_discovery_saved_list_picker_runner as picker;
 use chase_sets_discovery_search_runner::postgres as search;
-use chase_sets_projection_runner::Replay;
+use chase_sets_projection_runner::{
+    Replay,
+    postgres::{GroupApplied, GroupRecovered, GroupRecovery, MemberPass},
+};
 #[cfg(unix)]
 use std::{
     fs::{self, Metadata, Permissions},
     os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt},
 };
-use std::{future::Future, path::Path, process::ExitCode, sync::Arc, time::Duration};
+use std::{
+    future::Future, path::Path, pin::Pin, process::ExitCode, sync::Arc, task::Poll, time::Duration,
+};
 #[cfg(unix)]
 use tokio::net::{UnixListener, UnixStream};
 use tokio::{
@@ -35,6 +42,8 @@ mod config;
 #[cfg(windows)]
 #[path = "../projections/pipe.rs"]
 mod pipe;
+#[path = "../projections/shared.rs"]
+mod shared;
 #[cfg(test)]
 #[path = "../projections/tests.rs"]
 mod tests;
@@ -48,6 +57,7 @@ const BUILD: &str = match option_env!("CHASE_SETS_BUILD_ID") {
     Some(build) => build,
     None => "unversioned",
 };
+#[cfg(test)]
 type Outcome = Result<Option<Applied>, Error>;
 type RecoveryOutcome = Result<Option<Recovered>, Error>;
 
@@ -58,13 +68,16 @@ enum Step {
     Rebuild,
     /// An operator's retry of this blocked stream.
     Retry(String),
+    /// An operator's retry of this blocked stream of the member at this index,
+    /// on a socket whose group reads several sources.
+    RetryMember(usize, String),
 }
 impl Step {
     fn request(&self) -> Option<Request> {
         match self {
             Step::Recover => Some(Request::Recover),
             Step::Rebuild => Some(Request::Rebuild),
-            Step::Retry(_) => None,
+            Step::Retry(_) | Step::RetryMember(..) => None,
         }
     }
 }
@@ -76,12 +89,102 @@ enum Stepped {
 }
 type StepOutcome = Result<Option<Stepped>, Error>;
 
-fn reply(result: Outcome) -> String {
-    match result {
-        Ok(Some(pass)) => format!(
+/// What a step of a multi-source group did.
+#[derive(Debug, PartialEq, Eq)]
+enum GroupStepped {
+    Recovered(GroupRecovered),
+    Retried(Retried),
+}
+type GroupStepOutcome = Result<Option<GroupStepped>, Error>;
+
+/// A leased call's reply line, when it ran.
+trait Line {
+    fn line(self) -> String;
+}
+
+/// One pass: `applied <owner> <token> <checkpoint> <processed>`.
+impl Line for Applied {
+    fn line(self) -> String {
+        format!(
             "applied {} {} {} {}\n",
-            pass.owner_id, pass.fencing_token, pass.checkpoint, pass.processed
-        ),
+            self.owner_id, self.fencing_token, self.checkpoint, self.processed
+        )
+    }
+}
+
+impl Line for Stepped {
+    fn line(self) -> String {
+        match self {
+            Stepped::Recovered(step) => recovery_reply(Ok(Some(step))),
+            Stepped::Retried(retried) => retry_reply(retried),
+        }
+    }
+}
+
+/// Each member that ran, in member order: its checkpoint and the events it
+/// applied, `<checkpoint> <processed>`.
+fn members_line(members: &[MemberPass], processed: bool) -> String {
+    members
+        .iter()
+        .map(|m| {
+            if processed {
+                format!(" {} {}", m.checkpoint, m.processed)
+            } else {
+                format!(" {}", m.checkpoint)
+            }
+        })
+        .collect()
+}
+
+/// One pass of a multi-source group: `applied <owner> <token> <n>` and each of
+/// the n members that ran, in member order.
+impl Line for GroupApplied {
+    fn line(self) -> String {
+        format!(
+            "applied {} {} {}{}\n",
+            self.owner_id,
+            self.fencing_token,
+            self.members.len(),
+            members_line(&self.members, true)
+        )
+    }
+}
+
+/// One leased step of a multi-source group: `recovery <owner> <token> <step>`,
+/// where a replay or completion names its count of members and each one's
+/// checkpoint (and events applied, for a replay).
+impl Line for GroupStepped {
+    fn line(self) -> String {
+        match self {
+            GroupStepped::Recovered(GroupRecovered {
+                owner_id,
+                fencing_token,
+                step,
+            }) => {
+                let step = match step {
+                    GroupRecovery::Current => "current".into(),
+                    GroupRecovery::Reset => "reset".into(),
+                    GroupRecovery::Replayed { members } => {
+                        format!("replayed {}{}", members.len(), members_line(&members, true))
+                    }
+                    GroupRecovery::Completed { members } => {
+                        format!(
+                            "completed {}{}",
+                            members.len(),
+                            members_line(&members, false)
+                        )
+                    }
+                };
+                format!("recovery {owner_id} {fencing_token} {step}\n")
+            }
+            GroupStepped::Retried(retried) => retry_reply(retried),
+        }
+    }
+}
+
+fn reply<T: Line>(result: Result<Option<T>, Error>) -> String {
+    match result {
+        Ok(Some(done)) => done.line(),
         Ok(None) => "contended\n".into(),
         Err(_) => "failed\n".into(),
     }
@@ -137,13 +240,9 @@ fn retry_reply(retried: Retried) -> String {
     )
 }
 
+#[cfg(test)]
 fn step_reply(result: StepOutcome) -> String {
-    match result {
-        Ok(Some(Stepped::Recovered(step))) => recovery_reply(Ok(Some(step))),
-        Ok(Some(Stepped::Retried(retried))) => retry_reply(retried),
-        Ok(None) => "contended\n".into(),
-        Err(_) => "failed\n".into(),
-    }
+    reply(result)
 }
 
 /// Control allows immediate reacquisition by the same owner. Never reuse it
@@ -161,6 +260,7 @@ enum Kind {
     Recover,
     Rebuild,
     Retry(String),
+    RetryMember(usize, String),
 }
 
 /// The work in flight; it settles to its reply and whether it retires the owner.
@@ -168,7 +268,13 @@ enum Flight<F, G> {
     Run(std::pin::Pin<Box<F>>),
     Recover(std::pin::Pin<Box<G>>),
 }
-impl<F: Future<Output = Outcome>, G: Future<Output = StepOutcome>> Flight<F, G> {
+impl<A, S, F, G> Flight<F, G>
+where
+    A: Line,
+    S: Line,
+    F: Future<Output = Result<Option<A>, Error>>,
+    G: Future<Output = Result<Option<S>, Error>>,
+{
     async fn settle(&mut self) -> (String, bool) {
         match self {
             Flight::Run(pass) => {
@@ -179,7 +285,7 @@ impl<F: Future<Output = Outcome>, G: Future<Output = StepOutcome>> Flight<F, G> 
             Flight::Recover(step) => {
                 let result = step.await;
                 let retire = retires(&result);
-                (step_reply(result), retire)
+                (reply(result), retire)
             }
         }
     }
@@ -193,6 +299,8 @@ struct Verbs {
     recover: &'static str,
     rebuild: &'static str,
     retry: &'static str,
+    /// The group's subscriptions: a retry of a group of several names its member.
+    members: usize,
 }
 
 /// A socket's recovery verbs and step, when it serves recovery.
@@ -209,11 +317,7 @@ fn no_recovery() -> Recover<fn(Step) -> std::future::Ready<StepOutcome>> {
 /// database bindings. The worker compares it with its own configuration before
 /// every pass; the generation is checked per pass.
 fn fingerprint(build: &str, r: &Replay, setting: &str, binding: &str) -> Option<String> {
-    if !(1..=64).contains(&build.len())
-        || !build
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
-    {
+    if !build_valid(build) {
         return None;
     }
     let mut events = r.event_types.to_vec();
@@ -231,6 +335,62 @@ fn fingerprint(build: &str, r: &Replay, setting: &str, binding: &str) -> Option<
         events.join(","),
     );
     // The worker reads at most this many bytes.
+    (line.len() <= FINGERPRINT_LIMIT).then_some(line)
+}
+
+fn build_valid(build: &str) -> bool {
+    (1..=64).contains(&build.len())
+        && build
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+/// A multi-source group's fingerprint: the build, the group's target,
+/// projection, revision and lease, then each member in member order (its
+/// source, subscription, checkpoint, manifest order, events and any stream
+/// prefixes), the indexing decision of a group that reads it, then the bindings
+/// of every source, the target and the control plane.
+fn group_fingerprint(
+    build: &str,
+    members: &[shared::Member],
+    indexing: Option<bool>,
+    binding: &str,
+) -> Option<String> {
+    let first = members.first()?.replay;
+    if !build_valid(build) {
+        return None;
+    }
+    let mut line = format!(
+        "fingerprint v1 build={build} target={} projection={}@{} lease={}",
+        first.target, first.projection, first.revision, first.lease
+    );
+    for member in members {
+        let r = member.replay;
+        let mut events = r.event_types.to_vec();
+        events.sort_unstable();
+        line.push_str(&format!(
+            " source={} subscription={}@{} checkpoint={} order={} events={}",
+            r.source,
+            r.subscription,
+            r.version,
+            r.checkpoint,
+            member.order,
+            events.join(","),
+        ));
+        let streams = streams_setting(member.streams)?;
+        if !streams.is_empty() {
+            line.push(' ');
+            line.push_str(streams.trim_end());
+        }
+    }
+    if let Some(indexing) = indexing {
+        line.push_str(if indexing {
+            " indexing=on"
+        } else {
+            " indexing=off"
+        });
+    }
+    line.push_str(&format!(" {binding}\n"));
     (line.len() <= FINGERPRINT_LIMIT).then_some(line)
 }
 
@@ -297,14 +457,57 @@ fn search_setting(aliases: bool) -> &'static str {
     }
 }
 
+/// The stream prefixes a runner reads, which the host attests as a setting since
+/// they change which facts a pass applies: `streams=<prefix>,... `, or nothing
+/// for a runner that reads every stream of its source.
+fn streams_setting(prefixes: &[&str]) -> Option<String> {
+    if prefixes.is_empty() {
+        return Some(String::new());
+    }
+    prefixes
+        .iter()
+        .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_graphic() && b != b','))
+        .then(|| format!("streams={} ", prefixes.join(",")))
+}
+
 /// The stream a retry frame names: `<verb> <stream id as lowercase hex> <fingerprint>`.
 /// The id is one to STREAM_ID_LIMIT bytes of UTF-8 without NUL.
 fn retry_stream(frame: &[u8], verb: &str, fingerprint: &str) -> Option<String> {
-    let hex = frame
-        .strip_prefix(verb.as_bytes())?
-        .strip_prefix(b" ")?
+    stream_id(
+        frame
+            .strip_prefix(verb.as_bytes())?
+            .strip_prefix(b" ")?
+            .strip_suffix(fingerprint.as_bytes())?
+            .strip_suffix(b" ")?,
+    )
+}
+
+/// The member and stream a multi-source group's retry frame names:
+/// `<verb> <member index> <stream id as lowercase hex> <fingerprint>`, the index
+/// one decimal digit below the group's member count.
+fn retry_member(
+    frame: &[u8],
+    verb: &str,
+    members: usize,
+    fingerprint: &str,
+) -> Option<(usize, String)> {
+    let rest = frame.strip_prefix(verb.as_bytes())?.strip_prefix(b" ")?;
+    let (&[digit, b' '], rest) = rest.split_first_chunk::<2>()? else {
+        return None;
+    };
+    let member = usize::from(digit.checked_sub(b'0')?);
+    if member >= members.min(10) {
+        return None;
+    }
+    let hex = rest
         .strip_suffix(fingerprint.as_bytes())?
         .strip_suffix(b" ")?;
+    Some((member, stream_id(hex)?))
+}
+
+/// A stream id sent as lowercase hex: one to STREAM_ID_LIMIT bytes of UTF-8
+/// without NUL.
+fn stream_id(hex: &[u8]) -> Option<String> {
     if hex.is_empty()
         || hex.len() % 2 != 0
         || hex.len() > 2 * STREAM_ID_LIMIT
@@ -345,12 +548,15 @@ async fn request<S: AsyncRead + AsyncWrite + Unpin>(
     let recovery = recover.map(|verbs| format!("{} {fingerprint}", verbs.recover));
     let rebuild = recover.map(|verbs| format!("{} {fingerprint}", verbs.rebuild));
     let retry = recover.map(|verbs| verbs.retry);
+    let members = recover.map_or(1, |verbs| verbs.members);
+    // A group of several members' retry also names the member: a digit and a space.
+    let index = if members > 1 { 2 } else { 0 };
     let longest = run
         .len()
         .max(recovery.as_ref().map_or(0, String::len))
         .max(rebuild.as_ref().map_or(0, String::len))
         .max(retry.map_or(0, |verb| {
-            verb.len() + 2 + 2 * STREAM_ID_LIMIT + fingerprint.len()
+            verb.len() + 2 + index + 2 * STREAM_ID_LIMIT + fingerprint.len()
         }));
     // The extra byte rejects trailing input without waiting for an unbounded EOF.
     let read = timeout(
@@ -368,7 +574,13 @@ async fn request<S: AsyncRead + AsyncWrite + Unpin>(
         if rebuild.is_some_and(|rebuild| buf == rebuild.as_bytes()) {
             return Some((stream, Kind::Rebuild));
         }
-        if let Some(id) = retry.and_then(|verb| retry_stream(&buf, verb, &fingerprint)) {
+        if members > 1 {
+            if let Some((member, id)) =
+                retry.and_then(|verb| retry_member(&buf, verb, members, &fingerprint))
+            {
+                return Some((stream, Kind::RetryMember(member, id)));
+            }
+        } else if let Some(id) = retry.and_then(|verb| retry_stream(&buf, verb, &fingerprint)) {
             return Some((stream, Kind::Retry(id)));
         }
     }
@@ -396,7 +608,13 @@ fn respond<S: AsyncWrite + Unpin + Send + 'static>(
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn serve<L: Accept, F: Future<Output = Outcome>, G: Future<Output = StepOutcome>>(
+async fn serve<
+    L: Accept,
+    A: Line,
+    S: Line,
+    F: Future<Output = Result<Option<A>, Error>>,
+    G: Future<Output = Result<Option<S>, Error>>,
+>(
     mut listener: L,
     verb: &'static str,
     fingerprint: Arc<str>,
@@ -451,6 +669,9 @@ async fn serve<L: Accept, F: Future<Output = Outcome>, G: Future<Output = StepOu
                         }
                         (Kind::Retry(stream), Some((_, step))) => {
                             Flight::Recover(Box::pin(step(Step::Retry(stream.clone()))))
+                        }
+                        (Kind::RetryMember(member, stream), Some((_, step))) => {
+                            Flight::Recover(Box::pin(step(Step::RetryMember(*member, stream.clone()))))
                         }
                         _ => Flight::Run(Box::pin(run())),
                     })
@@ -606,41 +827,65 @@ const PASS_LIMIT: Duration = Duration::from_secs(75);
 
 type Bound = (Listener, Mark);
 
-/// Binds the category socket and, when configured, the search socket. If the
-/// search bind fails, the category socket is removed again: the host serves
-/// both or neither.
-fn bind_both(category: &Path, search: Option<&Path>) -> Result<(Bound, Option<Bound>), ()> {
-    let (listener, bound) = bind_private(category)?;
-    let Some(search) = search else {
-        return Ok(((listener, bound), None));
-    };
-    match bind_private(search) {
-        Ok(search) => Ok(((listener, bound), Some(search))),
-        Err(()) => {
-            drop(listener);
-            let _ = remove_bound(category, &bound);
-            Err(())
+/// Binds every socket in order. If one fails, those already bound are removed
+/// again: the host serves all of its projections or none.
+fn bind_all(paths: &[&Path]) -> Result<Vec<Bound>, ()> {
+    let mut bound: Vec<Bound> = Vec::with_capacity(paths.len());
+    for path in paths {
+        match bind_private(path) {
+            Ok(socket) => bound.push(socket),
+            Err(()) => {
+                for (path, (listener, mark)) in paths.iter().zip(bound) {
+                    drop(listener);
+                    let _ = remove_bound(path, &mark);
+                }
+                return Err(());
+            }
         }
     }
+    Ok(bound)
 }
 
 async fn wait_stop(mut stopping: watch::Receiver<bool>) {
     let _ = stopping.wait_for(|stopped| *stopped).await;
 }
 
-/// Runs the category service and, when configured, the search service until
-/// termination. Either service stopping (termination, or an uncertain drain or
-/// release) stops the other at once, so the worker restarts the whole host,
-/// never half of it. A pass already in flight still drains.
-async fn serve_both<C, S>(
+type Served<'a> = Pin<Box<dyn Future<Output = Result<(), ()>> + 'a>>;
+/// One hosted projection's service, started with the host's shared stop.
+type Service<'a> =
+    Box<dyn FnOnce(watch::Receiver<bool>, Arc<watch::Sender<bool>>) -> Served<'a> + 'a>;
+
+/// Polls every future to completion together, in place.
+async fn join_all<T>(mut futures: Vec<Pin<Box<dyn Future<Output = T> + '_>>>) -> Vec<T> {
+    let mut results: Vec<Option<T>> = futures.iter().map(|_| None).collect();
+    std::future::poll_fn(|cx| {
+        let mut pending = false;
+        for (future, result) in futures.iter_mut().zip(results.iter_mut()) {
+            if result.is_none() {
+                match future.as_mut().poll(cx) {
+                    Poll::Ready(value) => *result = Some(value),
+                    Poll::Pending => pending = true,
+                }
+            }
+        }
+        if pending {
+            Poll::Pending
+        } else {
+            Poll::Ready(())
+        }
+    })
+    .await;
+    results.into_iter().flatten().collect()
+}
+
+/// Runs every hosted service until termination. Any service stopping
+/// (termination, or an uncertain drain or release) stops the others at once, so
+/// the worker restarts the whole host, never part of it. A pass already in
+/// flight still drains. Results are in service order.
+async fn serve_all<'a>(
     terminated: impl Future<Output = ()>,
-    category: impl FnOnce(watch::Receiver<bool>, Arc<watch::Sender<bool>>) -> C,
-    search: Option<impl FnOnce(watch::Receiver<bool>, Arc<watch::Sender<bool>>) -> S>,
-) -> (Result<(), ()>, Result<(), ()>)
-where
-    C: Future<Output = Result<(), ()>>,
-    S: Future<Output = Result<(), ()>>,
-{
+    services: Vec<Service<'a>>,
+) -> Vec<Result<(), ()>> {
     let (stop, stopping) = watch::channel(false);
     let stop = Arc::new(stop);
     let terminate = async {
@@ -650,15 +895,98 @@ where
         }
         stop.send_replace(true);
     };
-    let category = category(stopping.clone(), stop.clone());
-    let search = async {
-        match search {
-            Some(search) => search(stopping.clone(), stop.clone()).await,
-            None => Ok(()),
+    let running = services
+        .into_iter()
+        .map(|service| service(stopping.clone(), stop.clone()))
+        .collect();
+    let ((), results) = tokio::join!(terminate, join_all(running));
+    results
+}
+
+/// A socket's service: its pass, and its recovery verbs and step.
+fn service<'a, L, A, S, F, G>(
+    listener: L,
+    verb: &'static str,
+    attested: Arc<str>,
+    run: impl Fn() -> F + 'a,
+    recover: (Verbs, impl Fn(Step) -> G + 'a),
+) -> Service<'a>
+where
+    L: Accept + 'a,
+    A: Line + 'a,
+    S: Line + 'a,
+    F: Future<Output = Result<Option<A>, Error>> + 'a,
+    G: Future<Output = Result<Option<S>, Error>> + 'a,
+{
+    Box::new(move |stopping, stop| {
+        Box::pin(async move {
+            serve(
+                listener,
+                verb,
+                attested,
+                run,
+                Some(recover),
+                wait_stop(stopping),
+                || {
+                    stop.send_replace(true);
+                },
+                #[cfg(test)]
+                &tokio::sync::Notify::new(),
+            )
+            .await
+        })
+    })
+}
+
+/// One leased step, other than a pass, within the outer limit: a recovery or
+/// rebuild step through `recover`, or an operator's retry through `retry`.
+async fn step<R, T>(
+    step: Step,
+    recover: impl FnOnce(Request) -> R,
+    retry: impl FnOnce(String) -> T,
+) -> StepOutcome
+where
+    R: Future<Output = Result<Option<Recovered>, Error>>,
+    T: Future<Output = Result<Option<Retried>, Error>>,
+{
+    let work = async {
+        match (step.request(), step) {
+            (Some(request), _) => recover(request)
+                .await
+                .map(|step| step.map(Stepped::Recovered)),
+            (None, Step::Retry(stream)) => retry(stream)
+                .await
+                .map(|retried| retried.map(Stepped::Retried)),
+            (None, _) => Err(Error::State),
         }
     };
-    let ((), category, search) = tokio::join!(terminate, category, search);
-    (category, search)
+    timeout(PASS_LIMIT, work).await.unwrap_or(Err(Error::Drain))
+}
+
+/// One leased step of a multi-source group, other than a pass, within the outer
+/// limit: a recovery or rebuild step, or an operator's retry of one member's
+/// stream.
+async fn group_step<R, T>(
+    step: Step,
+    recover: impl FnOnce(Request) -> R,
+    retry: impl FnOnce(usize, String) -> T,
+) -> GroupStepOutcome
+where
+    R: Future<Output = Result<Option<GroupRecovered>, Error>>,
+    T: Future<Output = Result<Option<Retried>, Error>>,
+{
+    let work = async {
+        match (step.request(), step) {
+            (Some(request), _) => recover(request)
+                .await
+                .map(|step| step.map(GroupStepped::Recovered)),
+            (None, Step::RetryMember(member, stream)) => retry(member, stream)
+                .await
+                .map(|retried| retried.map(GroupStepped::Retried)),
+            (None, _) => Err(Error::State),
+        }
+    };
+    timeout(PASS_LIMIT, work).await.unwrap_or(Err(Error::Drain))
 }
 
 /// The search service's socket, attested fingerprint, owner and alias setting.
@@ -667,6 +995,31 @@ struct SearchHost<'a> {
     attested: Arc<str>,
     owner: String,
     aliases: bool,
+}
+
+/// The picker service's socket, attested fingerprint and owner.
+struct PickerHost<'a> {
+    path: &'a Path,
+    attested: Arc<str>,
+    owner: String,
+}
+
+/// A shared group's service: its group, socket, attested fingerprint and owner.
+struct SharedHost<'a> {
+    group: &'static shared::Group,
+    path: &'a Path,
+    attested: Arc<str>,
+    owner: String,
+}
+
+/// A multi-source group's service: its group, socket, indexing decision,
+/// attested fingerprint and owner.
+struct MultiHost<'a> {
+    group: &'static shared::MultiGroup,
+    path: &'a Path,
+    indexing: bool,
+    attested: Arc<str>,
+    owner: String,
 }
 
 /// SIGTERM asks the host to drain and exit.
@@ -744,148 +1097,312 @@ async fn host() -> Result<(), ()> {
             })
         }
     };
+    let picker_host = match (&config.picker, config.picker_binding()) {
+        (None, _) => None,
+        (Some(p), Some(picker_binding)) => {
+            let path = Path::new(&p.socket);
+            private_endpoint(path)?;
+            Some(PickerHost {
+                path,
+                attested: fingerprint(BUILD, &picker::REPLAY, "", &picker_binding)
+                    .ok_or(())?
+                    .into(),
+                owner: owner_id("picker")?,
+            })
+        }
+        (Some(_), None) => return Err(()),
+    };
+    let shared_hosts = config
+        .shared
+        .iter()
+        .map(|s| {
+            let path = Path::new(&s.socket);
+            private_endpoint(path)?;
+            Ok(SharedHost {
+                group: s.group,
+                path,
+                attested: fingerprint(
+                    BUILD,
+                    s.group.replay,
+                    &streams_setting(s.group.streams).ok_or(())?,
+                    &config.shared_binding(s.group).ok_or(())?,
+                )
+                .ok_or(())?
+                .into(),
+                owner: owner_id(s.group.name)?,
+            })
+        })
+        .collect::<Result<Vec<_>, ()>>()?;
+    let multi_hosts = config
+        .multi
+        .iter()
+        .map(|m| {
+            let path = Path::new(&m.socket);
+            private_endpoint(path)?;
+            Ok(MultiHost {
+                group: m.group,
+                path,
+                indexing: m.indexing,
+                attested: group_fingerprint(
+                    BUILD,
+                    m.group.members,
+                    m.group.indexing.then_some(m.indexing),
+                    &config.multi_binding(m.group).ok_or(())?,
+                )
+                .ok_or(())?
+                .into(),
+                owner: owner_id(m.group.name)?,
+            })
+        })
+        .collect::<Result<Vec<_>, ()>>()?;
     tokio::select! {
         biased;
         _ = term.recv() => return Ok(()),
         result = config.verify() => result?,
     }
     let config = &config;
-    let (category_socket, search_socket) =
-        bind_both(path, search_host.as_ref().map(|host| host.path))?;
-    let (listener, bound) = category_socket;
-    let search_service =
-        search_host
-            .as_ref()
-            .zip(search_socket)
-            .map(|(host, (listener, bound))| {
-                let service = move |stopping: watch::Receiver<bool>,
-                                    stop: Arc<watch::Sender<bool>>| async move {
-                    serve(
-                        listener,
-                        "search.run",
-                        host.attested.clone(),
-                        || async {
-                            timeout(
-                                PASS_LIMIT,
-                                search::run_fenced(
+    let mut paths = vec![path];
+    paths.extend(search_host.as_ref().map(|host| host.path));
+    paths.extend(picker_host.as_ref().map(|host| host.path));
+    paths.extend(shared_hosts.iter().map(|host| host.path));
+    paths.extend(multi_hosts.iter().map(|host| host.path));
+    let bound = bind_all(&paths)?;
+    let (listeners, marks): (Vec<_>, Vec<_>) = bound.into_iter().unzip();
+    let remove_all = || {
+        paths
+            .iter()
+            .zip(&marks)
+            .map(|(path, mark)| remove_bound(path, mark))
+            .fold(Ok(()), Result::and)
+    };
+    let (owner, search_host, picker_host, shared_hosts, multi_hosts) = (
+        &owner,
+        &search_host,
+        &picker_host,
+        &shared_hosts,
+        &multi_hosts,
+    );
+    // One listener per configured service, in bind order. Should that ever not
+    // hold, the bound sockets are removed rather than left behind.
+    let services = (move || -> Option<Vec<Service<'_>>> {
+        let mut listeners = listeners.into_iter();
+        let mut services: Vec<Service<'_>> = vec![service(
+            listeners.next()?,
+            "category.run",
+            attested,
+            || async {
+                timeout(PASS_LIMIT, postgres::run_fenced(config.endpoints(), owner))
+                    .await
+                    .unwrap_or(Err(Error::Drain))
+            },
+            // A crash, revision change or unfinished rebuild (or an operator's
+            // rebuild): one leased step of the group's reset and replay, or an
+            // operator's retry of one blocked stream, serialized with its passes.
+            (
+                Verbs {
+                    recover: "category.recover",
+                    rebuild: "category.rebuild",
+                    retry: "category.retry",
+                    members: 1,
+                },
+                move |request: Step| {
+                    step(
+                        request,
+                        move |request| postgres::recover_fenced(config.endpoints(), owner, request),
+                        move |stream| async move {
+                            postgres::retry_fenced(config.endpoints(), owner, &stream).await
+                        },
+                    )
+                },
+            ),
+        )];
+        if let Some(host) = &search_host {
+            services.push(service(
+                listeners.next()?,
+                "search.run",
+                host.attested.clone(),
+                || async {
+                    timeout(
+                        PASS_LIMIT,
+                        search::run_fenced(config.search_endpoints(), &host.owner, host.aliases),
+                    )
+                    .await
+                    .unwrap_or(Err(Error::Drain))
+                },
+                // A search reset rebuilds and swaps the index from the mirrors in
+                // its transaction, inside the same outer limit.
+                (
+                    Verbs {
+                        recover: "search.recover",
+                        rebuild: "search.rebuild",
+                        retry: "search.retry",
+                        members: 1,
+                    },
+                    move |request: Step| {
+                        step(
+                            request,
+                            move |request| {
+                                search::recover_fenced(
                                     config.search_endpoints(),
                                     &host.owner,
                                     host.aliases,
-                                ),
-                            )
-                            .await
-                            .unwrap_or(Err(Error::Drain))
-                        },
-                        // A search reset rebuilds and swaps the index from the
-                        // mirrors in its transaction, inside the same outer limit.
-                        Some((
-                            Verbs {
-                                recover: "search.recover",
-                                rebuild: "search.rebuild",
-                                retry: "search.retry",
+                                    request,
+                                )
                             },
-                            |step: Step| async move {
-                                let endpoints = config.search_endpoints();
-                                let owner = &host.owner;
-                                let work = async {
-                                    match (step.request(), step) {
-                                        (Some(request), _) => search::recover_fenced(
-                                            endpoints,
-                                            owner,
-                                            host.aliases,
-                                            request,
-                                        )
-                                        .await
-                                        .map(|step| step.map(Stepped::Recovered)),
-                                        (None, Step::Retry(stream)) => search::retry_fenced(
-                                            endpoints,
-                                            owner,
-                                            host.aliases,
-                                            &stream,
-                                        )
-                                        .await
-                                        .map(|retried| retried.map(Stepped::Retried)),
-                                        (None, _) => Err(Error::State),
-                                    }
-                                };
-                                timeout(PASS_LIMIT, work).await.unwrap_or(Err(Error::Drain))
+                            move |stream| async move {
+                                search::retry_fenced(
+                                    config.search_endpoints(),
+                                    &host.owner,
+                                    host.aliases,
+                                    &stream,
+                                )
+                                .await
                             },
-                        )),
-                        wait_stop(stopping),
-                        || {
-                            stop.send_replace(true);
-                        },
-                        #[cfg(test)]
-                        &tokio::sync::Notify::new(),
+                        )
+                    },
+                ),
+            ));
+        }
+        if let Some(host) = &picker_host {
+            let endpoints = || config.picker_endpoints().ok_or(Error::State);
+            services.push(service(
+                listeners.next()?,
+                "picker.run",
+                host.attested.clone(),
+                move || async move {
+                    let Ok(endpoints) = endpoints() else {
+                        return Err(Error::State);
+                    };
+                    timeout(
+                        PASS_LIMIT,
+                        picker::postgres::run_fenced(endpoints, &host.owner),
                     )
                     .await
-                };
-                (service, host.path, bound)
-            });
-    let (search_service, search_path) = match search_service {
-        None => (None, None),
-        Some((service, path, bound)) => (Some(service), Some((path, bound))),
-    };
-    let (category, searching) = serve_both(
-        async {
-            let _ = term.recv().await;
-        },
-        |stopping, stop| async move {
-            serve(
-                listener,
-                "category.run",
-                attested,
-                || async {
-                    timeout(PASS_LIMIT, postgres::run_fenced(config.endpoints(), &owner))
+                    .unwrap_or(Err(Error::Drain))
+                },
+                (
+                    Verbs {
+                        recover: "picker.recover",
+                        rebuild: "picker.rebuild",
+                        retry: "picker.retry",
+                        members: 1,
+                    },
+                    move |request: Step| {
+                        step(
+                            request,
+                            move |request| async move {
+                                picker::postgres::recover_fenced(endpoints()?, &host.owner, request)
+                                    .await
+                            },
+                            move |stream| async move {
+                                picker::postgres::retry_fenced(endpoints()?, &host.owner, &stream)
+                                    .await
+                            },
+                        )
+                    },
+                ),
+            ));
+        }
+        for host in shared_hosts {
+            let group = host.group;
+            let endpoints = move || config.shared_endpoints(group).ok_or(Error::State);
+            services.push(service(
+                listeners.next()?,
+                group.verbs[0],
+                host.attested.clone(),
+                move || async move {
+                    let Ok(endpoints) = endpoints() else {
+                        return Err(Error::State);
+                    };
+                    timeout(PASS_LIMIT, (group.run)(endpoints, &host.owner))
                         .await
                         .unwrap_or(Err(Error::Drain))
                 },
-                // A crash, revision change or unfinished rebuild (or an operator's
-                // rebuild): one leased step of the group's reset and replay, or an
-                // operator's retry of one blocked stream, serialized with its passes.
-                Some((
+                // The group's own reset: one leased step resets and replays,
+                // serialized with its passes.
+                (
                     Verbs {
-                        recover: "category.recover",
-                        rebuild: "category.rebuild",
-                        retry: "category.retry",
+                        recover: group.verbs[1],
+                        rebuild: group.verbs[2],
+                        retry: group.verbs[3],
+                        members: 1,
                     },
-                    |step: Step| {
-                        let owner = &owner;
-                        async move {
-                            let work = async {
-                                match (step.request(), step) {
-                                    (Some(request), _) => {
-                                        postgres::recover_fenced(config.endpoints(), owner, request)
-                                            .await
-                                            .map(|step| step.map(Stepped::Recovered))
-                                    }
-                                    (None, Step::Retry(stream)) => {
-                                        postgres::retry_fenced(config.endpoints(), owner, &stream)
-                                            .await
-                                            .map(|retried| retried.map(Stepped::Retried))
-                                    }
-                                    (None, _) => Err(Error::State),
-                                }
-                            };
-                            timeout(PASS_LIMIT, work).await.unwrap_or(Err(Error::Drain))
-                        }
+                    move |request: Step| {
+                        step(
+                            request,
+                            move |request| async move {
+                                (group.recover)(endpoints()?, &host.owner, request).await
+                            },
+                            move |stream| async move {
+                                (group.retry)(endpoints()?, &host.owner, &stream).await
+                            },
+                        )
                     },
-                )),
-                wait_stop(stopping),
-                || {
-                    stop.send_replace(true);
+                ),
+            ));
+        }
+        for host in multi_hosts {
+            let group = host.group;
+            let indexing = host.indexing;
+            let endpoints = move || config.multi_endpoints(group).ok_or(Error::State);
+            services.push(service(
+                listeners.next()?,
+                group.verbs[0],
+                host.attested.clone(),
+                move || async move {
+                    let Ok(sources) = endpoints() else {
+                        return Err(Error::State);
+                    };
+                    timeout(PASS_LIMIT, (group.run)(&sources, &host.owner, indexing))
+                        .await
+                        .unwrap_or(Err(Error::Drain))
                 },
-                #[cfg(test)]
-                &tokio::sync::Notify::new(),
-            )
-            .await
+                // The group's own reset over every member: one leased step resets
+                // and replays, serialized with its passes. A retry names its member.
+                (
+                    Verbs {
+                        recover: group.verbs[1],
+                        rebuild: group.verbs[2],
+                        retry: group.verbs[3],
+                        members: group.members.len(),
+                    },
+                    move |request: Step| {
+                        group_step(
+                            request,
+                            move |request| async move {
+                                let sources = endpoints()?;
+                                (group.recover)(&sources, &host.owner, indexing, request).await
+                            },
+                            move |member, stream| async move {
+                                let sources = endpoints()?;
+                                let checkpoint = group
+                                    .members
+                                    .get(member)
+                                    .ok_or(Error::State)?
+                                    .replay
+                                    .checkpoint;
+                                (group.retry)(&sources, &host.owner, indexing, checkpoint, &stream)
+                                    .await
+                            },
+                        )
+                    },
+                ),
+            ));
+        }
+        Some(services)
+    })();
+    let Some(services) = services else {
+        let _ = remove_all();
+        return Err(());
+    };
+    let served = serve_all(
+        async {
+            let _ = term.recv().await;
         },
-        search_service,
+        services,
     )
     .await;
-    let removed = remove_bound(path, &bound);
-    let search_removed = search_path.map_or(Ok(()), |(path, bound)| remove_bound(path, &bound));
-    removed.and(search_removed).and(category).and(searching)
+    served.into_iter().fold(remove_all(), Result::and)
 }
 
 #[tokio::main(flavor = "current_thread")]

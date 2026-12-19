@@ -11,6 +11,13 @@ import type {
 import type { ClaimedOrderPullOutcome, OrderPullPayload, orderPullOperationKind } from "./order-pull";
 import type { ClaimedLiveExportOutcome, LiveExportPayload, liveExportOperationKind } from "./live-export-codec";
 import type { ConnectorPolicy } from "../../connector-feed/domain/policy";
+import type {
+  TrackingWriteBackPayload,
+  ClaimedWriteBackOutcome,
+  ShipWithoutTrackingPayload,
+  shipWithoutTrackingOperationKind,
+  trackingWriteBackOperationKind,
+} from "./tracking-writeback-codec";
 
 export const outboundOperationKinds = ["publish", "update", "delist"] as const;
 export type OutboundOperationKind = (typeof outboundOperationKinds)[number];
@@ -156,7 +163,32 @@ export type ClaimedLiveExportOperation = Readonly<{
   enqueuedAt: string;
 }>;
 
-export type ClaimedSubjectOperation = ClaimedOutboundOperation | ClaimedOrderPullOperation | ClaimedLiveExportOperation;
+export type ClaimedTrackingWriteBackOperation = Readonly<{
+  operationId: string;
+  attemptId: string;
+  claimGeneration: number;
+  connectionId: string;
+  providerIdentity: ChannelProviderIdentity;
+  subject: Readonly<{ kind: "connection"; connectionId: string }>;
+  operationKind: typeof trackingWriteBackOperationKind;
+  packageId: string;
+  recordId: string;
+  externalOrderReference: string;
+  payload: TrackingWriteBackPayload;
+  payloadDigest: string;
+  enqueuedAt: string;
+}>;
+export type ClaimedWriteBackOperation = Omit<ClaimedTrackingWriteBackOperation, "operationKind" | "payload"> &
+  (
+    | Readonly<{ operationKind: typeof trackingWriteBackOperationKind; payload: TrackingWriteBackPayload }>
+    | Readonly<{ operationKind: typeof shipWithoutTrackingOperationKind; payload: ShipWithoutTrackingPayload }>
+  );
+
+export type ClaimedSubjectOperation =
+  | ClaimedOutboundOperation
+  | ClaimedOrderPullOperation
+  | ClaimedLiveExportOperation
+  | ClaimedWriteBackOperation;
 
 export type LiveExportOperationRecord = Readonly<{
   operationId: string;
@@ -231,6 +263,8 @@ export type ReserveClaimedOutboundOperationsInput = Readonly<{
 export const connectorClaimCapabilities = [
   "tcgplayer-order-pull",
   "tcgplayer-live-export",
+  "tcgplayer-tracking-writeback",
+  "tcgplayer-ship-without-tracking",
   ...outboundOperationKinds,
 ] as const;
 export type ConnectorClaimCapability = (typeof connectorClaimCapabilities)[number];
@@ -279,7 +313,11 @@ export type ClaimedOperationOutcome = Readonly<{
 }>;
 
 /** One report member: a listing outcome, or a closed connection-subject order-pull outcome. */
-export type ClaimedSubjectOutcome = ClaimedOperationOutcome | ClaimedOrderPullOutcome | ClaimedLiveExportOutcome;
+export type ClaimedSubjectOutcome =
+  | ClaimedOperationOutcome
+  | ClaimedOrderPullOutcome
+  | ClaimedLiveExportOutcome
+  | ClaimedWriteBackOutcome;
 
 /**
  * The reservation-side view of a downstream run while its operation members
@@ -290,7 +328,7 @@ export type BoundClaimedReservationRun = Readonly<{
   runId: string;
   revision: number;
   reservationId: string;
-  state: "composed" | "claimed" | "awaiting-verification" | "terminal";
+  state: "composed" | "claimed" | "awaiting-verification" | "awaiting-live-verification" | "terminal";
   submitMayHaveOccurred: boolean;
   uploadAttemptedAt: string | null;
   claimant: ClaimedOperationClaimant;
@@ -300,8 +338,15 @@ export type BoundClaimedReservationRun = Readonly<{
 export type ClaimedReservationRunSettlement = Readonly<{
   runId: string;
   expectedRunRevision: number;
-  fromState: "composed" | "claimed" | "awaiting-verification";
-  toState: "applied" | "validation-rejected" | "application-unknown" | "superseded" | "stale-basis" | "abandoned";
+  fromState: "composed" | "claimed" | "awaiting-verification" | "awaiting-live-verification";
+  toState:
+    | "applied"
+    | "validation-rejected"
+    | "application-unknown"
+    | "superseded"
+    | "stale-basis"
+    | "abandoned"
+    | "staged-applied";
   verificationSnapshotId: string | null;
   verificationSnapshotGeneration: number | null;
   uploadAttemptedAt: string | null;
@@ -309,6 +354,11 @@ export type ClaimedReservationRunSettlement = Readonly<{
   stagedReadback:
     | import("../../connector-client/domain/tcgplayer-staged-import-readback-verdict").TcgplayerStagedImportReadbackVerdict
     | null;
+  /**
+   * Present only when a run's admitted Move to Live settles: the fresh Live readback verdict.
+   * Issue: https://github.com/chase-sets/chase-sets/issues/12495
+   */
+  liveReadback?: import("../../connector-client/domain/tcgplayer-live-move-readback-verdict").TcgplayerLiveMoveReadbackVerdict;
   importSummary: Readonly<{
     fileName: string;
     dateImportedText: string;
@@ -465,6 +515,12 @@ export type OutboundSyncRuntimeDependencies = Readonly<{
       | Readonly<{ kind: "rejected"; code: ChannelPublicationRejectionCode }>
       | Readonly<{ kind: "outcome-unknown" }>,
   ) => Promise<"applied" | "link-write-refused">;
+  recordTrackingWriteBackOutcome?: (
+    db: PgQueryable,
+    operation: import("../api/tracking-writeback").TrackingWriteBackOperationRecord,
+    outcome: ClaimedWriteBackOutcome,
+    at: string,
+  ) => Promise<void>;
   claimedReservationRunSettlement?: ClaimedReservationRunSettlementPort;
   /** The connection-subject order-pull producer; omitted means no pull is ever scheduled. */
   orderPull?: OrderPullProducerDependencies;
@@ -476,7 +532,7 @@ export type OutboundSyncRuntimeDependencies = Readonly<{
       providerIdentity: ChannelProviderIdentity;
     }>,
     db: PgQueryable,
-  ) => Promise<Readonly<{ held: boolean; sources: readonly ("health" | "operator-kill")[] }>>;
+  ) => Promise<Readonly<{ held: boolean; sources: readonly ("health" | "operator-kill" | "cutover")[] }>>;
 }>;
 
 export type OrderPullProducerDependencies = Readonly<{

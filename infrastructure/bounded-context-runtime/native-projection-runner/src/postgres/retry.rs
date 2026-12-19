@@ -1,4 +1,4 @@
-use super::{Endpoints, Error, Projection, Session, lease::fenced, target::Target};
+use super::{Endpoints, Error, Projection, Session, lease::fenced, source::Source, target::Target};
 use crate::{Fact, pass::classify};
 use chase_sets_bounded_context_runtime::{
     ApplicationLease, BlockedStreamRetry, RetryBlockedStreamError, retry_blocked_stream,
@@ -46,54 +46,76 @@ pub async fn retry_fenced<P: Projection>(
         endpoints,
         owner,
         async move |source, session, active, owner_id, token| {
-            let mut target = match open(session, active, projection).await {
-                Ok(t) => t,
-                Err(e) => return WorkerLeaseWork::Drained(Err(e)),
-            };
-            let started = Instant::now();
-            let r = tokio::time::timeout(
-                config.pass_timeout,
-                retry_blocked_stream(
-                    &mut target,
-                    BlockedStreamRetry {
-                        projection_key: config.checkpoint,
-                        projection_name: config.projection,
-                        source_context_name: config.source,
-                        target_context_name: config.target,
-                        subscription_version: config.version,
-                        lease: ApplicationLease {
-                            owner_id,
-                            fencing_token: token,
-                        },
-                        batch: NonZeroU16::new(100).unwrap(),
-                    },
-                    stream,
-                    active,
-                    async |from, limit| source.stream(stream, from, limit).await,
-                    |e: &Fact| config.event_types.contains(&e.kind.as_str()),
-                    |err| classify(&config, err),
-                    // Stop between events at half the pass deadline, as recovery does.
-                    || started.elapsed() < config.pass_timeout / 2,
-                ),
-            )
-            .await;
-            match r {
-                Ok(out) if target.drained() => WorkerLeaseWork::Drained(
-                    out.map(|retry| Retried {
-                        owner_id: owner_id.to_owned(),
-                        fencing_token: token,
-                        retry,
-                    })
-                    .map_err(|e| match e {
-                        RetryBlockedStreamError::InvalidRequest => Error::Identity,
-                        _ => Error::Database,
-                    }),
-                ),
-                _ => WorkerLeaseWork::DrainUnconfirmed(Err(Error::Drain)),
-            }
+            retry_on(projection, source, session, active, owner_id, token, stream).await
         },
     )
     .await
+}
+
+/// The retry itself, on sessions already opened under the group lease: one
+/// subscription's projection and its own source. A group's retry runs the
+/// member whose checkpoint names the blocked stream's projection key.
+pub(super) async fn retry_on<P: Projection>(
+    projection: P,
+    source: &Source,
+    session: Session,
+    active: &dyn Fn() -> bool,
+    owner_id: &str,
+    token: i64,
+    stream: &str,
+) -> WorkerLeaseWork<Result<Retried, Error>> {
+    let config = P::REPLAY;
+    if stream.is_empty() || stream.len() > STREAM_ID_LIMIT {
+        return WorkerLeaseWork::Drained(Err(Error::Identity));
+    }
+    let mut target = match open(session, active, projection).await {
+        Ok(t) => t.with_source(source),
+        Err(e) => return WorkerLeaseWork::Drained(Err(e)),
+    };
+    let started = Instant::now();
+    let r = tokio::time::timeout(
+        config.pass_timeout,
+        retry_blocked_stream(
+            &mut target,
+            BlockedStreamRetry {
+                projection_key: config.checkpoint,
+                projection_name: config.projection,
+                source_context_name: config.source,
+                target_context_name: config.target,
+                subscription_version: config.version,
+                lease: ApplicationLease {
+                    owner_id,
+                    fencing_token: token,
+                },
+                batch: NonZeroU16::new(100).unwrap(),
+            },
+            stream,
+            active,
+            async |from, limit| source.stream(stream, from, limit).await,
+            |e: &Fact| {
+                let kind = e.kind.as_str();
+                config.event_types.contains(&kind) && !P::UNHANDLED.contains(&kind)
+            },
+            |err| classify(&config, err),
+            // Stop between events at half the pass deadline, as recovery does.
+            || started.elapsed() < config.pass_timeout / 2,
+        ),
+    )
+    .await;
+    match r {
+        Ok(out) if target.drained() => WorkerLeaseWork::Drained(
+            out.map(|retry| Retried {
+                owner_id: owner_id.to_owned(),
+                fencing_token: token,
+                retry,
+            })
+            .map_err(|e| match e {
+                RetryBlockedStreamError::InvalidRequest => Error::Identity,
+                _ => Error::Database,
+            }),
+        ),
+        _ => WorkerLeaseWork::DrainUnconfirmed(Err(Error::Drain)),
+    }
 }
 
 async fn open<'a, P: Projection>(

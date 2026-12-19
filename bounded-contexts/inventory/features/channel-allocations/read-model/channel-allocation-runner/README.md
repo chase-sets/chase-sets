@@ -32,7 +32,9 @@ refers to this crate.
   the group and a handback applies the fact.
 - A payload member that is an array, which node-postgres would bind as a
   PostgreSQL array literal, stalls the group until an operator hands it back
-  to the incumbent.
+  to the incumbent. So does an object member with more than one member at any
+  depth bound to text, whose `JSON.stringify` member order this port does not
+  rebuild.
 - A `setAt` without a zone is parsed in the session's `TimeZone`. Neither
   client sets one, so the native and incumbent roles must share the server
   default for their rows to agree.
@@ -66,6 +68,18 @@ refers to this crate.
   `failed` only when it was reset as another group's foreign-key dependent,
   which cannot happen to this table.
 
+## Stored-fact census
+
+The confirmed `Inventory Channel Allocation Decode Census` workflow runs
+`examples/channel_allocation_decode_census.rs` over the Inventory event store,
+read-only, and reports counts only: facts the native runner stalls on, payloads
+that stall either runner, metadata the incumbent refuses, facts
+whose upsert PostgreSQL refuses (a missing id, `partitions` or `setAt`, a
+`mode` outside the CHECK, or a `setAt` that is not a `timestamptz`, which
+both runners quarantine alike), and `setAt` values without a UTC designator
+or offset, whose stored instant depends on the session's `TimeZone`. The zone
+check is lexical and only classifies; timestamp validity is PostgreSQL's own
+`pg_input_is_valid`.
 ## Not covered
 
 - Bootstrap, wake and readiness.

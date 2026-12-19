@@ -224,7 +224,7 @@ function listingSnapshot(
         }
       : null,
     competingAsks: round.competingAsks,
-    demandCurve: round.demandCurve,
+    demandCurve: round.sellerMarketCurves?.get(listing.listingId) ?? round.demandCurve,
     economics: listing.economics,
     economicsRevision: listing.economicsRevision,
     shippingBaskets: listing.shippingBaskets,
@@ -248,10 +248,26 @@ function evaluationInput(listing: RepricingRoundListing): RepricingListingEvalua
   };
 }
 
+/**
+ * Records the listing beside its evaluation: its quantity, and the currency its price was in, which a
+ * changed price was applied in. A listing without a currency records none rather than a guess.
+ */
+export function withListingSnapshot<Trace extends RepricingPolicyListingTrace>(
+  trace: Trace,
+  listing: Pick<RepricingRoundListing, "quantityCap" | "priceCurrencyCode">,
+): Trace {
+  return {
+    ...trace,
+    quantity: listing.quantityCap,
+    ...(listing.priceCurrencyCode === null ? {} : { priceCurrencyCode: listing.priceCurrencyCode }),
+  };
+}
+
 export function traceFromEvaluation(
   evaluation: RepricingListingEvaluation,
   outcome: RepricingPolicyListingTrace["outcome"],
   skipReason: RepricingEvaluationSkipReason | null,
+  marketSource?: RepricingPolicyListingTrace["marketSource"],
 ): RepricingPolicyListingTrace {
   return {
     listingId: evaluation.listingId,
@@ -261,6 +277,7 @@ export function traceFromEvaluation(
     anchor: evaluation.anchor,
     exhaustedAnchors: evaluation.exhaustedAnchors,
     clamps: evaluation.clamps,
+    ...(marketSource ? { marketSource } : {}),
     ...(evaluation.shippingThresholdSnap ? { shippingThresholdSnap: evaluation.shippingThresholdSnap } : {}),
     flags: evaluation.flags,
     ...(evaluation.portfolioPlanId === undefined ? {} : { portfolioPlanId: evaluation.portfolioPlanId }),

@@ -101,7 +101,7 @@ describe("ordinary interest versus the ruled Prepaid Balance term", () => {
 const chargeSourceRoles = [
   {
     role: "request",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:2660-2705",
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:2663-2708",
     markers: ["createPaymentSession", "amount: processorAmount"],
   },
   {
@@ -160,7 +160,7 @@ const chargeSourceRoles = [
   },
   {
     role: "webhook capture recording",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:3315-3359",
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:3318-3362",
     markers: [
       'case "payment-authorized"',
       'type: "RecordPaymentAuthorization"',
@@ -184,12 +184,12 @@ const chargeSourceRoles = [
   },
   {
     role: "reconciliation capture command",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:317-350",
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:320-353",
     markers: ['case "captured"', 'type: "RecordPaymentCapture"', "capturedAt: result.occurredAt", 'case "authorized"'],
   },
   {
     role: "reconciliation recording",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:1634-1675",
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:1637-1678",
     markers: [
       "providerResultMismatch(payment, result)",
       "paymentCommandFromProviderResult(result)",
@@ -1129,7 +1129,9 @@ const reviewedCitationFenceDigests: Readonly<Record<string, string>> = {
   // Repinned when marketplace-web's routes were deleted: the money-page citations move to the Corten marketplace's
   // money page, the search-storage citations move to the modules that define those keys, and one open question
   // records what the Corten marketplace no longer sets. No operative text changed; C1-C7 normalization is unchanged.
-  [citationFencePaths.privacyPolicy]: "d7d0b222a3c01c772278ac06d2f6b8aff44e2e0af30ed13128b168a187dd7d82",
+  // Repinned when admin-web was deleted: the N9 open question names the Corten admin's service worker in place of
+  // the retired chase-sets-admin-pwa-v1 cache. No operative text changed; C1-C7 normalization is unchanged.
+  [citationFencePaths.privacyPolicy]: "26b82e6b92ff917fe864bc1b114e8c700feeea80b9ac09f667816589957ea74a",
   // Repinned for #11849: the quote function ref follows the same move to 79-105.
   // Repinned after the fee band category lists were deleted: the policy definition ref moved to 138-145 and
   // the quote function ref to 70-94.
@@ -1144,7 +1146,11 @@ const reviewedCitationFenceDigests: Readonly<Record<string, string>> = {
   // Repinned when public-web's browser specs moved into the Corten pilot's e2e root: its E2E root leaves the
   // browser-profile surface. The C1-C7 normalization is unchanged.
   // The static command parser moved without changes so admission does not load TypeScript.
-  [citationFencePaths.staticSurfaces]: "d3d674b5bbe6a0881ea5e9bd9a86b89b57ab01e84f24afd177e8696b6c82ee15",
+  // Repinned when admin-web was deleted: its E2E root leaves the browser-profile surface and its app source prefix
+  // leaves the localization surface, whose evidence range follows the check's shorter predicate. The C1-C7
+  // normalization is unchanged.
+  // Repinned for the Corten paint drift guard's verify:static surface entry. C1-C7 normalization is unchanged.
+  [citationFencePaths.staticSurfaces]: "397bd05f3a6e7cad286014e4db77046dc686e7db819153769230eb6d39ce1716",
 };
 
 const citationFenceOccurrences: Readonly<Record<string, readonly RegExp[]>> = {

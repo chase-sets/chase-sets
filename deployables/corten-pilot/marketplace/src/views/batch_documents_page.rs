@@ -1,8 +1,10 @@
 //! A label batch's labels and packing slips. First what is ready (`All 42 labels are ready` or
-//! `40 of 42 labels are ready`), then each package's label in package order, then the slip size
-//! and Print, then one slip per package: its number, where it goes and where from, and every order
-//! it holds with that order's lines and no prices. A test label never counts as ready: it says
-//! `Test label, not valid for shipping` beside its link and on its slip.
+//! `40 of 42 labels are ready`), then one Print button per label size and provider mode that opens every bought
+//! label of that group as one PDF in package order (`Print 40 4x6 test labels`), with each package's
+//! own label folded under it, then the slip size and Print, then one slip per package: its number,
+//! where it goes and where from, and every order it holds with that order's lines and no prices.
+//! A test label never counts as ready: it says `Test label, not valid for shipping` beside its
+//! link and on its slip.
 //!
 //! On screen each slip is a sheet the shape of its paper; on a phone the sheets fill the width.
 //! Printed, only the slips are left, each a page of its own size (`@page batch-documents-page-letter`
@@ -40,6 +42,10 @@ fn orders(t: Pilot, orders: &[SlipOrder]) -> String {
     }
 }
 
+fn known_sheet_mode(mode: &Option<String>) -> Option<&str> {
+    mode.as_deref().filter(|mode| matches!(*mode, "test" | "production"))
+}
+
 /// The page.
 #[component(css)]
 pub fn BatchDocumentsPage<'a>(t: Pilot, documents: &'a Documents, format: Format) -> impl Render {
@@ -64,21 +70,88 @@ pub fn BatchDocumentsPage<'a>(t: Pilot, documents: &'a Documents, format: Format
                 }
                 <section class={Panel}>
                     <h2>{t.postage_docs_labels()}</h2>
-                    <ol class={Labels}>
-                        for slip in &documents.packages {
-                            <li>
-                                <span>
-                                    {package_title(t, slip.number, documents.package_count)}": "{orders(t, &slip.orders)}
-                                </span>
-                                if let Some(href) = &slip.label_url {
-                                    if slip.test_label { <strong class={Test}>{t.postage_docs_test_label()}</strong> }
-                                    <a href={href} target="_blank" rel="noopener">{t.postage_open_label()}</a>
+                    if !documents.sheets.is_empty() {
+                        <div class={Actions}>
+                            for sheet in &documents.sheets {
+                                if let Some(mode) = known_sheet_mode(&sheet.mode) {
+                                    <a
+                                        class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}}
+                                        href={url::PostageLabels{batch:Some(&documents.attempt),size:Some(&sheet.size),mode:Some(mode)}}
+                                        target="_blank"
+                                        rel="noopener"
+                                    >
+                                        if mode == "test" {
+                                            {t.postage_docs_sheet_test(pilot::PostageDocsSheetTest { count: sheet.count, size: &sheet.size })}
+                                        } else {
+                                            {t.postage_docs_sheet_production(pilot::PostageDocsSheetProduction { count: sheet.count, size: &sheet.size })}
+                                        }
+                                    </a>
                                 } else {
-                                    <span class={Muted}>{t.postage_docs_no_label()}</span>
+                                    <span>
+                                        {t.postage_docs_sheet(pilot::PostageDocsSheet { count: sheet.count, size: &sheet.size })}
+                                    </span>
                                 }
-                            </li>
-                        }
-                    </ol>
+                            }
+                        </div>
+                    }
+                    <details class={Each} open={documents.sheets.is_empty()}>
+                        <summary>{t.postage_docs_each_label()}</summary>
+                        <ol class={Labels}>
+                            for slip in &documents.packages {
+                                <li>
+                                    <span>
+                                        {package_title(t, slip.number, documents.package_count)}": "{orders(t, &slip.orders)}
+                                    </span>
+                                    if let Some(href) = &slip.label_url {
+                                        if slip.test_label { <strong class={Test}>{t.postage_docs_test_label()}</strong> }
+                                        <a href={href} target="_blank" rel="noopener">{t.postage_open_label()}</a>
+                                    } else {
+                                        <span class={Muted}>{t.postage_docs_no_label()}</span>
+                                    }
+                                    if !slip.test_label {
+                                        if let Some(package_id) = &slip.package_id {
+                                            <div class={PackageActions}>
+                                                if slip.shipped {
+                                                    <span class={Muted}>{t.postage_package_shipped()}</span>
+                                                } else if slip.packing_state.as_deref() == Some("packed") {
+                                                    <span class={Muted}>{t.postage_package_packed()}</span>
+                                                    <form
+                                                        method="post"
+                                                        action={url::PostageDocumentAction { package: package_id, action: "dispatch" }}
+                                                    >
+                                                        <input type="hidden" name="batch" value={&documents.attempt}>
+                                                        <input type="hidden" name="expectedVersion" value={slip.package_version}>
+                                                        <input type="hidden" name="idempotencyKey" value={&documents.attempt}>
+                                                        <button
+                                                            class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}}
+                                                            type="submit"
+                                                        >
+                                                            {t.postage_mark_shipped()}
+                                                        </button>
+                                                    </form>
+                                                } else {
+                                                    <form
+                                                        method="post"
+                                                        action={url::PostageDocumentAction { package: package_id, action: "pack" }}
+                                                    >
+                                                        <input type="hidden" name="batch" value={&documents.attempt}>
+                                                        <input type="hidden" name="expectedVersion" value={slip.package_version}>
+                                                        <input type="hidden" name="idempotencyKey" value={&documents.attempt}>
+                                                        <button
+                                                            class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}}
+                                                            type="submit"
+                                                        >
+                                                            {t.postage_pack_package()}
+                                                        </button>
+                                                    </form>
+                                                }
+                                            </div>
+                                        }
+                                    }
+                                </li>
+                            }
+                        </ol>
+                    </details>
                 </section>
                 <section class={Panel}>
                     <h2>{t.postage_docs_slips()}</h2>

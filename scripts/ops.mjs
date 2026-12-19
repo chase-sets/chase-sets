@@ -53,6 +53,21 @@ export const SUBCOMMANDS = {
     description:
       "Verify or create canonical Stripe Payments webhook endpoints, or repoint the exact legacy staging endpoint.",
   },
+  "support:affected-line-decode-census": {
+    script: "support-affected-line-decode-census.mjs",
+    description:
+      "Read-only census of stored Ordering line-amount and Payments payment events the native affected-line runner would stall on.",
+  },
+  "platform:policy-decode-census": {
+    script: "platform-policy-decode-census.mjs",
+    description:
+      "Read-only census of stored policy document events in each adopting context that the native policy runner would stall on.",
+  },
+  "discovery:market-decode-census": {
+    script: "discovery-market-decode-census.mjs",
+    description:
+      "Read-only census of stored market source events and Product Measure Publications that the native Discovery market runner would stall on.",
+  },
   "catalog:production-completion-report": {
     script: "run-catalog-production-completion-report.mjs",
     description:
@@ -68,10 +83,35 @@ export const SUBCOMMANDS = {
     description:
       "Validate a new assisted credential value, write it to one value group, and dispatch its proof workflows.",
   },
+  "discovery:alert-notification-decode-census": {
+    script: "discovery-alert-notification-decode-census.mjs",
+    description:
+      "Read-only census of stored Marketplace listing, offer and availability events the native product-alert notification runner would stall on.",
+  },
+  "discovery:alert-page-decode-census": {
+    script: "discovery-alert-page-decode-census.mjs",
+    description:
+      "Read-only census of stored Discovery product-alert events the native alert-page runner would stall or quarantine.",
+  },
   "discovery:category-decode-census": {
     script: "discovery-category-decode-census.mjs",
     description:
       "Read-only census of stored Catalog events by whether the native Discovery category decoder accepts them.",
+  },
+  "discovery:feed-row-decode-census": {
+    script: "discovery-feed-row-decode-census.mjs",
+    description:
+      "Read-only census of stored Catalog events and Discovery listing facts rows the native Google Shopping feed-row runner would refuse.",
+  },
+  "discovery:item-detail-decode-census": {
+    script: "discovery-item-detail-decode-census.mjs",
+    description:
+      "Read-only census of stored Catalog events and Discovery item-detail mirror rows the native item-detail runner would refuse.",
+  },
+  "discovery:offer-standing-decode-census": {
+    script: "discovery-offer-standing-decode-census.mjs",
+    description:
+      "Read-only census of stored Marketplace availability events and Discovery offer rows the native offer-standing runner would stall on.",
   },
   "discovery:picker-decode-census": {
     script: "discovery-picker-decode-census.mjs",
@@ -102,6 +142,11 @@ export const SUBCOMMANDS = {
   "guest-buy-now:freshness-probe": {
     script: "guest-buy-now-freshness-probe.mjs",
     description: "Guest buy-now freshness probe against a deployed environment.",
+  },
+  "inventory:channel-allocation-decode-census": {
+    script: "inventory-channel-allocation-decode-census.mjs",
+    description:
+      "Read-only census of stored Inventory channel allocation events the native allocation runner would stall on or apply differently.",
   },
   "launch:go-no-go-gate": {
     script: "launch-go-no-go-gate.mjs",

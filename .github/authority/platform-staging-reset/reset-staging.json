@@ -213,42 +213,42 @@
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Fail closed unless staging is absent for resume#22",
+      "stepAnchor": "name:Verify staging database identity before reset#19",
       "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
       "purpose": "digitalocean-ops"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Fail closed unless staging is absent for resume#22",
+      "stepAnchor": "name:Verify staging database identity before reset#19",
       "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
       "purpose": "digitalocean-ops"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Fail closed unless staging is absent for resume#22",
+      "stepAnchor": "name:Verify staging database identity before reset#19",
       "secretName": "SPACES_ACCESS_ID",
       "purpose": "spaces-evidence"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Fail closed unless staging is absent for resume#22",
+      "stepAnchor": "name:Verify staging database identity before reset#19",
       "secretName": "SPACES_ACCESS_ID",
       "purpose": "spaces-evidence"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Fail closed unless staging is absent for resume#22",
+      "stepAnchor": "name:Verify staging database identity before reset#19",
       "secretName": "SPACES_SECRET_KEY",
       "purpose": "spaces-evidence"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Fail closed unless staging is absent for resume#22",
+      "stepAnchor": "name:Verify staging database identity before reset#19",
       "secretName": "SPACES_SECRET_KEY",
       "purpose": "spaces-evidence"
     },
@@ -353,84 +353,63 @@
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Queue DOKS redeploy after database recreation#34",
+      "stepAnchor": "name:Re-check staging refresh overlap before destroy#21",
       "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
       "purpose": "digitalocean-ops"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Queue DOKS redeploy after database recreation#34",
+      "stepAnchor": "name:Re-check staging refresh overlap before destroy#21",
       "secretName": "SPACES_ACCESS_ID",
       "purpose": "spaces-evidence"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Queue DOKS redeploy after database recreation#34",
+      "stepAnchor": "name:Re-check staging refresh overlap before destroy#21",
       "secretName": "SPACES_SECRET_KEY",
       "purpose": "spaces-evidence"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Re-check staging refresh overlap before destroy#23",
-      "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
-      "purpose": "digitalocean-ops"
-    },
-    {
-      "file": ".github/workflows/platform-staging-reset.yml",
-      "jobId": "reset-staging",
-      "stepAnchor": "name:Re-check staging refresh overlap before destroy#23",
-      "secretName": "SPACES_ACCESS_ID",
-      "purpose": "spaces-evidence"
-    },
-    {
-      "file": ".github/workflows/platform-staging-reset.yml",
-      "jobId": "reset-staging",
-      "stepAnchor": "name:Re-check staging refresh overlap before destroy#23",
-      "secretName": "SPACES_SECRET_KEY",
-      "purpose": "spaces-evidence"
-    },
-    {
-      "file": ".github/workflows/platform-staging-reset.yml",
-      "jobId": "reset-staging",
-      "stepAnchor": "name:Reconcile missing staging catalog CDN state#27",
+      "stepAnchor": "name:Reconcile missing staging catalog CDN state#25",
       "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Reconcile missing staging catalog CDN state#27",
+      "stepAnchor": "name:Reconcile missing staging catalog CDN state#25",
       "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Reconcile missing staging catalog CDN state#27",
+      "stepAnchor": "name:Reconcile missing staging catalog CDN state#25",
       "secretName": "SPACES_ACCESS_ID",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Reconcile missing staging catalog CDN state#27",
+      "stepAnchor": "name:Reconcile missing staging catalog CDN state#25",
       "secretName": "SPACES_ACCESS_ID",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Reconcile missing staging catalog CDN state#27",
+      "stepAnchor": "name:Reconcile missing staging catalog CDN state#25",
       "secretName": "SPACES_SECRET_KEY",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Reconcile missing staging catalog CDN state#27",
+      "stepAnchor": "name:Reconcile missing staging catalog CDN state#25",
       "secretName": "SPACES_SECRET_KEY",
       "purpose": "terraform-infra"
     },
@@ -458,357 +437,357 @@
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform apply staging catalog assets recreate#30",
+      "stepAnchor": "name:Terraform apply staging catalog assets recreate#28",
       "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform apply staging catalog assets recreate#30",
+      "stepAnchor": "name:Terraform apply staging catalog assets recreate#28",
       "secretName": "SPACES_ACCESS_ID",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform apply staging catalog assets recreate#30",
+      "stepAnchor": "name:Terraform apply staging catalog assets recreate#28",
       "secretName": "SPACES_ACCESS_ID",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform apply staging catalog assets recreate#30",
+      "stepAnchor": "name:Terraform apply staging catalog assets recreate#28",
       "secretName": "SPACES_SECRET_KEY",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform apply staging catalog assets recreate#30",
+      "stepAnchor": "name:Terraform apply staging catalog assets recreate#28",
       "secretName": "SPACES_SECRET_KEY",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform apply staging environment DNS#17",
+      "stepAnchor": "name:Terraform apply staging environment DNS#20",
       "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform apply staging environment DNS#17",
+      "stepAnchor": "name:Terraform apply staging environment DNS#20",
       "secretName": "SPACES_ACCESS_ID",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform apply staging environment DNS#17",
+      "stepAnchor": "name:Terraform apply staging environment DNS#20",
       "secretName": "SPACES_ACCESS_ID",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform apply staging environment DNS#17",
+      "stepAnchor": "name:Terraform apply staging environment DNS#20",
       "secretName": "SPACES_SECRET_KEY",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform apply staging environment DNS#17",
+      "stepAnchor": "name:Terraform apply staging environment DNS#20",
       "secretName": "SPACES_SECRET_KEY",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform apply staging recreate#33",
+      "stepAnchor": "name:Terraform apply staging recreate#31",
       "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform apply staging recreate#33",
+      "stepAnchor": "name:Terraform apply staging recreate#31",
       "secretName": "SPACES_ACCESS_ID",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform apply staging recreate#33",
+      "stepAnchor": "name:Terraform apply staging recreate#31",
       "secretName": "SPACES_ACCESS_ID",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform apply staging recreate#33",
+      "stepAnchor": "name:Terraform apply staging recreate#31",
       "secretName": "SPACES_SECRET_KEY",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform apply staging recreate#33",
+      "stepAnchor": "name:Terraform apply staging recreate#31",
       "secretName": "SPACES_SECRET_KEY",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform destroy staging catalog assets#28",
+      "stepAnchor": "name:Terraform destroy staging catalog assets#26",
       "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform destroy staging catalog assets#28",
+      "stepAnchor": "name:Terraform destroy staging catalog assets#26",
       "secretName": "SPACES_ACCESS_ID",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform destroy staging catalog assets#28",
+      "stepAnchor": "name:Terraform destroy staging catalog assets#26",
       "secretName": "SPACES_ACCESS_ID",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform destroy staging catalog assets#28",
+      "stepAnchor": "name:Terraform destroy staging catalog assets#26",
       "secretName": "SPACES_SECRET_KEY",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform destroy staging catalog assets#28",
+      "stepAnchor": "name:Terraform destroy staging catalog assets#26",
       "secretName": "SPACES_SECRET_KEY",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform destroy staging platform#24",
+      "stepAnchor": "name:Terraform destroy staging platform#22",
       "secretName": "CHASE_SETS_DISCORD_INVITE_URL",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform destroy staging platform#24",
+      "stepAnchor": "name:Terraform destroy staging platform#22",
       "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform destroy staging platform#24",
+      "stepAnchor": "name:Terraform destroy staging platform#22",
       "secretName": "EASYPOST_API_KEY",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform destroy staging platform#24",
+      "stepAnchor": "name:Terraform destroy staging platform#22",
       "secretName": "FACEBOOK_SOCIAL_LOGIN_CLIENT_ID",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform destroy staging platform#24",
+      "stepAnchor": "name:Terraform destroy staging platform#22",
       "secretName": "FACEBOOK_SOCIAL_LOGIN_CLIENT_SECRET",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform destroy staging platform#24",
+      "stepAnchor": "name:Terraform destroy staging platform#22",
       "secretName": "GOOGLE_SOCIAL_LOGIN_CLIENT_ID",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform destroy staging platform#24",
+      "stepAnchor": "name:Terraform destroy staging platform#22",
       "secretName": "GOOGLE_SOCIAL_LOGIN_CLIENT_SECRET",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform destroy staging platform#24",
+      "stepAnchor": "name:Terraform destroy staging platform#22",
       "secretName": "OBSERVABILITY_OTLP_HEADERS",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform destroy staging platform#24",
+      "stepAnchor": "name:Terraform destroy staging platform#22",
       "secretName": "PLATFORM_ADMIN_EMAIL",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform destroy staging platform#24",
+      "stepAnchor": "name:Terraform destroy staging platform#22",
       "secretName": "PLATFORM_ADMIN_PASSWORD",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform destroy staging platform#24",
+      "stepAnchor": "name:Terraform destroy staging platform#22",
       "secretName": "PLATFORM_INTERNAL_AUTH_SECRET",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform destroy staging platform#24",
+      "stepAnchor": "name:Terraform destroy staging platform#22",
       "secretName": "SCRYDEX_API_KEY",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform destroy staging platform#24",
+      "stepAnchor": "name:Terraform destroy staging platform#22",
       "secretName": "SCRYDEX_TEAM_ID",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform destroy staging platform#24",
+      "stepAnchor": "name:Terraform destroy staging platform#22",
       "secretName": "SES_AWS_ACCESS_KEY_ID",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform destroy staging platform#24",
+      "stepAnchor": "name:Terraform destroy staging platform#22",
       "secretName": "SES_AWS_SECRET_ACCESS_KEY",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform destroy staging platform#24",
+      "stepAnchor": "name:Terraform destroy staging platform#22",
       "secretName": "SES_SOURCE_ARN",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform destroy staging platform#24",
+      "stepAnchor": "name:Terraform destroy staging platform#22",
       "secretName": "SPACES_ACCESS_ID",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform destroy staging platform#24",
+      "stepAnchor": "name:Terraform destroy staging platform#22",
       "secretName": "SPACES_ACCESS_ID",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform destroy staging platform#24",
+      "stepAnchor": "name:Terraform destroy staging platform#22",
       "secretName": "SPACES_SECRET_KEY",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform destroy staging platform#24",
+      "stepAnchor": "name:Terraform destroy staging platform#22",
       "secretName": "SPACES_SECRET_KEY",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform destroy staging platform#24",
+      "stepAnchor": "name:Terraform destroy staging platform#22",
       "secretName": "STRIPE_CONNECT_WEBHOOK_SECRET",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform destroy staging platform#24",
+      "stepAnchor": "name:Terraform destroy staging platform#22",
       "secretName": "STRIPE_PUBLISHABLE_KEY",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform destroy staging platform#24",
+      "stepAnchor": "name:Terraform destroy staging platform#22",
       "secretName": "STRIPE_SECRET_KEY",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform destroy staging platform#24",
+      "stepAnchor": "name:Terraform destroy staging platform#22",
       "secretName": "STRIPE_WEBHOOK_SECRET",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform destroy staging platform#24",
+      "stepAnchor": "name:Terraform destroy staging platform#22",
       "secretName": "STRIPE_WEBHOOK_SECRET",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform destroy staging platform#24",
+      "stepAnchor": "name:Terraform destroy staging platform#22",
       "secretName": "VOYAGE_API_KEY",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform format catalog assets#26",
+      "stepAnchor": "name:Terraform format catalog assets#24",
       "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform format catalog assets#26",
+      "stepAnchor": "name:Terraform format catalog assets#24",
       "secretName": "SPACES_ACCESS_ID",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform format catalog assets#26",
+      "stepAnchor": "name:Terraform format catalog assets#24",
       "secretName": "SPACES_ACCESS_ID",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform format catalog assets#26",
+      "stepAnchor": "name:Terraform format catalog assets#24",
       "secretName": "SPACES_SECRET_KEY",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform format catalog assets#26",
+      "stepAnchor": "name:Terraform format catalog assets#24",
       "secretName": "SPACES_SECRET_KEY",
       "purpose": "terraform-infra"
     },
@@ -850,70 +829,70 @@
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform format#21",
+      "stepAnchor": "name:Terraform format#18",
       "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform format#21",
+      "stepAnchor": "name:Terraform format#18",
       "secretName": "SPACES_ACCESS_ID",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform format#21",
+      "stepAnchor": "name:Terraform format#18",
       "secretName": "SPACES_ACCESS_ID",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform format#21",
+      "stepAnchor": "name:Terraform format#18",
       "secretName": "SPACES_SECRET_KEY",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform format#21",
+      "stepAnchor": "name:Terraform format#18",
       "secretName": "SPACES_SECRET_KEY",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform init catalog assets#25",
+      "stepAnchor": "name:Terraform init catalog assets#23",
       "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform init catalog assets#25",
+      "stepAnchor": "name:Terraform init catalog assets#23",
       "secretName": "SPACES_ACCESS_ID",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform init catalog assets#25",
+      "stepAnchor": "name:Terraform init catalog assets#23",
       "secretName": "SPACES_ACCESS_ID",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform init catalog assets#25",
+      "stepAnchor": "name:Terraform init catalog assets#23",
       "secretName": "SPACES_SECRET_KEY",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform init catalog assets#25",
+      "stepAnchor": "name:Terraform init catalog assets#23",
       "secretName": "SPACES_SECRET_KEY",
       "purpose": "terraform-infra"
     },
@@ -955,105 +934,105 @@
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform init#20",
+      "stepAnchor": "name:Terraform init#17",
       "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform init#20",
+      "stepAnchor": "name:Terraform init#17",
       "secretName": "SPACES_ACCESS_ID",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform init#20",
+      "stepAnchor": "name:Terraform init#17",
       "secretName": "SPACES_ACCESS_ID",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform init#20",
+      "stepAnchor": "name:Terraform init#17",
       "secretName": "SPACES_SECRET_KEY",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform init#20",
+      "stepAnchor": "name:Terraform init#17",
       "secretName": "SPACES_SECRET_KEY",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform plan staging catalog assets recreate#29",
+      "stepAnchor": "name:Terraform plan staging catalog assets recreate#27",
       "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform plan staging catalog assets recreate#29",
+      "stepAnchor": "name:Terraform plan staging catalog assets recreate#27",
       "secretName": "SPACES_ACCESS_ID",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform plan staging catalog assets recreate#29",
+      "stepAnchor": "name:Terraform plan staging catalog assets recreate#27",
       "secretName": "SPACES_ACCESS_ID",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform plan staging catalog assets recreate#29",
+      "stepAnchor": "name:Terraform plan staging catalog assets recreate#27",
       "secretName": "SPACES_SECRET_KEY",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform plan staging catalog assets recreate#29",
+      "stepAnchor": "name:Terraform plan staging catalog assets recreate#27",
       "secretName": "SPACES_SECRET_KEY",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform plan staging recreate#32",
+      "stepAnchor": "name:Terraform plan staging recreate#30",
       "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform plan staging recreate#32",
+      "stepAnchor": "name:Terraform plan staging recreate#30",
       "secretName": "SPACES_ACCESS_ID",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform plan staging recreate#32",
+      "stepAnchor": "name:Terraform plan staging recreate#30",
       "secretName": "SPACES_ACCESS_ID",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform plan staging recreate#32",
+      "stepAnchor": "name:Terraform plan staging recreate#30",
       "secretName": "SPACES_SECRET_KEY",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Terraform plan staging recreate#32",
+      "stepAnchor": "name:Terraform plan staging recreate#30",
       "secretName": "SPACES_SECRET_KEY",
       "purpose": "terraform-infra"
     },
@@ -1158,42 +1137,42 @@
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Verify staging catalog asset CDN#31",
+      "stepAnchor": "name:Verify staging catalog asset CDN#29",
       "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
       "purpose": "digitalocean-ops"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Verify staging catalog asset CDN#31",
+      "stepAnchor": "name:Verify staging catalog asset CDN#29",
       "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
       "purpose": "digitalocean-ops"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Verify staging catalog asset CDN#31",
+      "stepAnchor": "name:Verify staging catalog asset CDN#29",
       "secretName": "SPACES_ACCESS_ID",
       "purpose": "spaces-evidence"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Verify staging catalog asset CDN#31",
+      "stepAnchor": "name:Verify staging catalog asset CDN#29",
       "secretName": "SPACES_ACCESS_ID",
       "purpose": "spaces-evidence"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Verify staging catalog asset CDN#31",
+      "stepAnchor": "name:Verify staging catalog asset CDN#29",
       "secretName": "SPACES_SECRET_KEY",
       "purpose": "spaces-evidence"
     },
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
-      "stepAnchor": "name:Verify staging catalog asset CDN#31",
+      "stepAnchor": "name:Verify staging catalog asset CDN#29",
       "secretName": "SPACES_SECRET_KEY",
       "purpose": "spaces-evidence"
     },
@@ -1285,48 +1264,6 @@
       "file": ".github/workflows/platform-staging-reset.yml",
       "jobId": "reset-staging",
       "stepAnchor": "uses:digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
-      "secretName": "SPACES_SECRET_KEY",
-      "purpose": "spaces-evidence"
-    },
-    {
-      "file": ".github/workflows/platform-staging-reset.yml",
-      "jobId": "reset-staging",
-      "stepAnchor": "uses:docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5",
-      "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
-      "purpose": "digitalocean-ops"
-    },
-    {
-      "file": ".github/workflows/platform-staging-reset.yml",
-      "jobId": "reset-staging",
-      "stepAnchor": "uses:docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5",
-      "secretName": "SPACES_ACCESS_ID",
-      "purpose": "spaces-evidence"
-    },
-    {
-      "file": ".github/workflows/platform-staging-reset.yml",
-      "jobId": "reset-staging",
-      "stepAnchor": "uses:docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5",
-      "secretName": "SPACES_SECRET_KEY",
-      "purpose": "spaces-evidence"
-    },
-    {
-      "file": ".github/workflows/platform-staging-reset.yml",
-      "jobId": "reset-staging",
-      "stepAnchor": "uses:docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5#2",
-      "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
-      "purpose": "digitalocean-ops"
-    },
-    {
-      "file": ".github/workflows/platform-staging-reset.yml",
-      "jobId": "reset-staging",
-      "stepAnchor": "uses:docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5#2",
-      "secretName": "SPACES_ACCESS_ID",
-      "purpose": "spaces-evidence"
-    },
-    {
-      "file": ".github/workflows/platform-staging-reset.yml",
-      "jobId": "reset-staging",
-      "stepAnchor": "uses:docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5#2",
       "secretName": "SPACES_SECRET_KEY",
       "purpose": "spaces-evidence"
     },

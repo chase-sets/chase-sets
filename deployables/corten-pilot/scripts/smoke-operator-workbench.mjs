@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { chromium, expect } from "@playwright/test";
+import { checkSectionPanel } from "./check-section-panel.mjs";
 
 const origin = process.argv[2];
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
@@ -177,6 +178,54 @@ async function operator(width, theme, js) {
   await expect(stage).toHaveAttribute("open", "");
   await job.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
   await inspect("activity", "[data-catalog-import-job-id]");
+  if (phone) {
+    const controls = job.locator("a, button");
+    await expect(controls).toHaveCount(4);
+    const retry = await job.getByRole("button", { name: "Retry" }).boundingBox();
+    const cancel = await job.getByRole("button", { name: "Cancel" }).boundingBox();
+    const row = await job.boundingBox();
+    assert.ok(Math.abs(retry.y - cancel.y) < 1, "Recovery buttons should share a row");
+    assert.ok(retry.width + cancel.width >= row.width * 0.9, "Recovery buttons should fill the row");
+    const dock = await page.locator("[data-admin-bottom-nav]").boundingBox();
+    for (const control of await controls.all()) {
+      const name = (await control.textContent()).trim();
+      const box = await control.boundingBox();
+      assert.ok(box.width >= 44 && box.height >= 44, "Small job target: " + name);
+      assert.ok(box.y + box.height <= dock.y, "Job action under navigation: " + name);
+      assert.ok(
+        await control.evaluate((el) => {
+          const { x, y, width, height } = el.getBoundingClientRect();
+          return el.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+        }),
+        "Obscured job action: " + name,
+      );
+    }
+    const summary = job.getByText("Pull stopped at page 3.", { exact: true });
+    const lines = await summary.evaluate((el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      return range.getClientRects().length;
+    });
+    assert.equal(lines, 1, "Job summary squeezed into a narrow column");
+    if (width === 320) {
+      const cdp = await context.newCDPSession(page);
+      try {
+        await page.setViewportSize({ width, height: 640 });
+        await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: { bottom: 34 } });
+        const nav = page.locator("[data-admin-bottom-nav]");
+        await expect.poll(async () => (await nav.boundingBox()).height).toBeGreaterThan(dock.height);
+        const audit = job.getByRole("link", { name: "Audit evidence" });
+        await audit.evaluate((el) => el.scrollIntoView({ block: "end", behavior: "instant" }));
+        const box = await audit.boundingBox();
+        assert.ok(box.y + box.height <= (await nav.boundingBox()).y, "Audit evidence behind the home indicator");
+        await audit.tap({ trial: true });
+      } finally {
+        await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: {} });
+        await cdp.detach();
+        await page.setViewportSize({ width, height: 844 });
+      }
+    }
+  }
   await visit(imports + "&jobId=run_1");
   await expect(page.locator("[data-catalog-sync-run=partial]")).toBeVisible();
   await expect(page.locator("[data-catalog-sync-run=partial]")).toHaveCSS("display", "flex");
@@ -217,6 +266,19 @@ async function operator(width, theme, js) {
   console.log("Operator workbench:", width, theme, js ? "scripted" : "no script");
 }
 
+async function postagePanels(page, theme) {
+  const original = page.viewportSize();
+  for (const width of [320, 390, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    const heading = await checkSectionPanel(page, "Create Draft");
+    await heading.evaluate((el) => el.scrollIntoView({ block: "start", behavior: "instant" }));
+    const file = new URL(`../../../artifacts/corten-pilot/operator-draft-${theme}-${width}.png`, import.meta.url);
+    await page.screenshot({ path: fileURLToPath(file), animations: "disabled" });
+  }
+  await page.setViewportSize(original);
+  await page.evaluate(() => scrollTo({ top: 0, behavior: "instant" }));
+}
+
 async function appearance() {
   for (const javaScriptEnabled of [true, false]) {
     const context = await browser.newContext({
@@ -248,6 +310,7 @@ async function appearance() {
     assert.match(firstPaint, /<html [^>]*data-theme="light"/);
     assert.match(firstPaint, /<body [^>]*data-reduced-motion="true"/);
     await expect(page.locator("html")).toHaveCSS("color-scheme", "light");
+    if (javaScriptEnabled) await postagePanels(page, "light");
     await page.getByRole("button", { name: "Account menu" }).click();
     await page.getByRole("menuitem", { name: "Appearance" }).click();
     const sheet = page.getByRole("dialog", { name: "Appearance" });
@@ -264,6 +327,7 @@ async function appearance() {
     await expect(page.locator("body")).toHaveAttribute("data-reduced-motion", "true");
     await page.reload();
     await expect(page.locator("html")).toHaveAttribute("data-color-mode", "system");
+    if (javaScriptEnabled) await postagePanels(page, "dark");
     console.log("Admin appearance saved:", javaScriptEnabled ? "scripted" : "no script");
     await context.close();
   }

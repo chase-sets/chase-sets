@@ -1,6 +1,8 @@
 import { normalizedObservation } from "../../../../support/test-support/source-observation-fixtures";
+import { catalogSeedIds } from "@chase-sets/catalog-seed";
+import type { JsonValue } from "@chase-sets/primitives/json";
 import { describe, expect, it } from "vitest";
-import type { BlueprintId, CatalogItemId, CategoryId, FieldId } from "../../../../ids";
+import type { BlueprintId, CatalogItemId, CategoryId, FieldId, ReferenceRecordId } from "../../../../ids";
 import type {
   SourceObservationMagicCardPrintNormalized,
   SourceObservationMagicSealedProductNormalized,
@@ -24,7 +26,10 @@ import {
   resolveCatalogProviderDuplicatePrevention,
   type CatalogProviderDuplicatePreventionDb,
 } from "./provider-duplicate-prevention-resolver";
+import { seedCatalogItems } from "../../../catalog-items/api/seed";
+import { scrydexOnePieceCardPrintSourceObservationMappingContract } from "../providers/scrydex/one-piece-executable-mapping-contract";
 import type { CatalogProviderPromotionResolvedCatalogMapping } from "./provider-promotion-command-planner";
+import { requireCatalogProviderSourceObservation } from "./provider-source-observation-normalizer";
 
 describe("resolveCatalogProviderDuplicatePrevention", () => {
   it("uses exact external Catalog Item references before deterministic field evidence", async () => {
@@ -126,6 +131,70 @@ describe("resolveCatalogProviderDuplicatePrevention", () => {
       [{ fieldId: "field_card_variant", value: "Standard Set Foil" }],
       [{ fieldId: "field_expansion", value: { referenceId: "ref_expansion_swsh1" } }],
     ]);
+  });
+
+  it("refuses two matching Japanese items through the promotion's resolved expansion record, not its display name", async () => {
+    const referenceLookups: unknown[][] = [];
+    const itemOperands: unknown[][] = [];
+    const db: CatalogProviderDuplicatePreventionDb = {
+      query: async <T>(sql: string, values: readonly unknown[] = []) => {
+        if (sql.includes("FROM catalog_reference_records")) {
+          // TCGdex provisions expansions by provider id; no record is keyed by a display name.
+          referenceLookups.push([...values]);
+          const found = values[0] === "expansion" && values[1] === "sv1a";
+          return {
+            rowCount: found ? 1 : 0,
+            rows: (found ? [{ reference_record_id: "ref_tcgdex_expansion_sv1a" }] : []) as T[],
+          };
+        }
+        if (sql.includes("FROM catalog_items AS item") && sql.includes("item.status NOT IN")) {
+          itemOperands.push([...values]);
+          const sameExpansion = values.includes(
+            JSON.stringify([{ fieldId: "field_expansion", value: { referenceId: "ref_tcgdex_expansion_sv1a" } }]),
+          );
+          return rows<T>(sameExpansion ? ["cat_ja_a", "cat_ja_b"] : []);
+        }
+        return { rowCount: 0, rows: [] as T[] };
+      },
+    };
+    const normalized = pokemonCardObservation({
+      languageCode: "ja",
+      name: "ニャオハ",
+      setId: "sv1a",
+      setName: "トリプレットビート",
+      expansionId: "sv1a",
+      expansionName: "トリプレットビート",
+    });
+    const resolveJa = (resolvedReference?: { typeKey: string; referenceRecordId: ReferenceRecordId }) =>
+      resolveCatalogProviderDuplicatePrevention({
+        db,
+        profile: tcgdexPokemonTcgProviderProfile,
+        providerKey: "tcgdex",
+        externalKey: "ja:sv1a-001",
+        normalized,
+        catalog: catalogMapping(),
+        ...(resolvedReference ? { resolvedReference } : {}),
+      });
+
+    // Control: the display name normalizes to an empty key, so the name lookup finds nothing to refuse.
+    await expect(resolveJa()).resolves.toMatchObject({ status: "none" });
+    expect(itemOperands).toEqual([]);
+
+    await expect(
+      resolveJa({ typeKey: "expansion", referenceRecordId: "ref_tcgdex_expansion_sv1a" as ReferenceRecordId }),
+    ).resolves.toMatchObject({
+      status: "blocked",
+      ruleKey: "pokemon-card-deterministic-fields",
+      candidateCatalogItemIds: ["cat_ja_a", "cat_ja_b"],
+    });
+    expect(referenceLookups).toEqual([]);
+    expect(itemOperands).toHaveLength(1);
+    expect(itemOperands[0]![0]).toBe("ja");
+
+    // A resolved record of another type never replaces the rule's own reference.
+    await expect(
+      resolveJa({ typeKey: "set", referenceRecordId: "ref_tcgdex_expansion_sv1a" as ReferenceRecordId }),
+    ).resolves.toMatchObject({ status: "none" });
   });
 
   it("reuses a partial Pokemon draft through draft status, required tags, and array-wrapped field operands", async () => {
@@ -296,7 +365,7 @@ describe("resolveCatalogProviderDuplicatePrevention", () => {
       db,
       profile: scrydexOnePieceCardPrintProviderProfile,
       providerKey: "scrydex",
-      externalKey: "card:op01-001",
+      externalKey: "card:op01-003",
       normalized: onePieceCardPrintObservation({
         externalCatalogItemReferences: [{ providerKey: "tcgplayer", externalKey: "product:551001" }],
       }),
@@ -321,10 +390,10 @@ describe("resolveCatalogProviderDuplicatePrevention", () => {
       db,
       profile: scrydexOnePieceCardPrintProviderProfile,
       providerKey: "scrydex",
-      externalKey: "card:op01-001-parallel",
+      externalKey: "card:op01-003-parallel",
       normalized: onePieceCardPrintObservation({
         name: "Monkey.D.Luffy",
-        cardNumber: "OP01-001",
+        cardNumber: "OP01-003",
         setName: "Romance Dawn",
         expansionName: "Romance Dawn",
         cardType: "parallel",
@@ -343,7 +412,7 @@ describe("resolveCatalogProviderDuplicatePrevention", () => {
       },
     });
     expect(fieldContainmentOperands(db, "item.status NOT IN")).toEqual([
-      [{ fieldId: "field_card_number", value: "OP01-001" }],
+      [{ fieldId: "field_card_number", value: "OP01-003" }],
       [{ fieldId: "field_card_name", value: { defaultLocale: "en", values: { en: "Monkey.D.Luffy" } } }],
       [{ fieldId: "field_card_variant", value: "parallel" }],
       [{ fieldId: "field_set", value: { referenceId: "ref_expansion_swsh1" } }],
@@ -436,7 +505,7 @@ describe("resolveCatalogProviderDuplicatePrevention", () => {
       db: duplicatePreventionDb({ deterministicCatalogItemIds: ["cat_op_a", "cat_op_b"] }),
       profile: scrydexOnePieceCardPrintProviderProfile,
       providerKey: "scrydex",
-      externalKey: "card:op01-001",
+      externalKey: "card:op01-003",
       normalized: onePieceCardPrintObservation({ externalCatalogItemReferences: [] }),
       catalog: catalogMapping(),
     });
@@ -642,7 +711,7 @@ function onePieceCardPrintObservation(
     tcg: "one-piece",
     languageCode: "en",
     name: "Monkey.D.Luffy",
-    cardNumber: "OP01-001",
+    cardNumber: "OP01-003",
     setId: "op-01",
     setCode: "OP-01",
     setName: "Romance Dawn",
@@ -658,7 +727,7 @@ function onePieceCardPrintObservation(
       productLineName: "One Piece Card Game",
       setName: "Romance Dawn",
       printedProductName: "Monkey.D.Luffy",
-      collectorNumber: "OP01-001",
+      collectorNumber: "OP01-003",
       languageCode: "en",
       productForm: "one-piece-card-print",
     },
@@ -856,3 +925,356 @@ function providerProductObservation(
     ...overrides,
   };
 }
+
+describe("a Scrydex import of the representative One Piece print reuses the seeded Catalog Item (#12713)", () => {
+  type SeededItem = Readonly<{
+    catalog_item_id: string;
+    language_code: string;
+    field_values: readonly { fieldId: string; value: JsonValue }[];
+    item_references: readonly { providerKey: string; externalKey: string }[];
+    product_references: readonly { providerKey: string; externalKey: string }[];
+  }>;
+  const luffyId = catalogSeedIds.items.onePieceLuffyRomanceDawn;
+  const romanceDawn = catalogSeedIds.referenceRecords.sets.romanceDawn;
+  const fieldKeys = scrydexOnePieceCardPrintProviderProfile.catalogFieldMapping.fieldKeys;
+  const fieldId = (key: string) => `fld_${key}`;
+  // The profile's field keys resolved to the ids seedCatalogItems writes, as loadCatalogItemPromotionProfile does.
+  const catalog = {
+    blueprintId: "bpr_one-piece-card-print" as BlueprintId,
+    categoryId: "ctg_one-piece-card-prints" as CategoryId,
+    fieldIds: Object.fromEntries(Object.entries(fieldKeys).map(([name, key]) => [name, fieldId(key)])),
+  } as CatalogProviderPromotionResolvedCatalogMapping;
+
+  const keyed = (id: (key: string) => string) => new Proxy({}, { get: (_target, key) => id(String(key)) });
+
+  async function seededLuffy(): Promise<SeededItem> {
+    const fieldValues: { fieldId: string; value: JsonValue }[] = [];
+    const itemReferences: { providerKey: string; externalKey: string }[] = [];
+    const productReferences: { providerKey: string; externalKey: string }[] = [];
+    await seedCatalogItems(
+      {
+        items: {
+          commandHandler: async (input: {
+            command: { type: string; fieldId?: string; value?: JsonValue; providerKey?: string; externalKey?: string };
+          }) => {
+            const { command } = input;
+            if (command.type === "SetCatalogItemFieldValue") {
+              fieldValues.push({ fieldId: command.fieldId!, value: command.value! });
+            }
+            // The Catalog Item projection stores reference keys trimmed and lowercased.
+            const reference = {
+              providerKey: command.providerKey?.trim().toLowerCase() ?? "",
+              externalKey: command.externalKey?.trim().toLowerCase() ?? "",
+            };
+            if (command.type === "LinkExternalCatalogItemReference") itemReferences.push(reference);
+            if (command.type === "LinkExternalProductReference") productReferences.push(reference);
+          },
+        },
+      } as never,
+      keyed((key) => `bpr_${key}`) as never,
+      keyed(fieldId) as never,
+      keyed((key) => `ctg_${key}`) as never,
+      {
+        expansions: keyed((key) => `ref_expansion_${key}`),
+        magic: { sets: keyed((key) => `ref_magic_set_${key}`) },
+        onePiece: { sets: { "romance-dawn": romanceDawn } },
+        lorcana: { sets: keyed((key) => `ref_lorcana_set_${key}`) },
+      } as never,
+      { catalogItemIds: [luffyId] as never },
+    );
+    return {
+      catalog_item_id: luffyId,
+      language_code: "en",
+      field_values: fieldValues,
+      item_references: itemReferences,
+      product_references: productReferences,
+    };
+  }
+
+  /** The seeded print as it would stand before any reconciliation recorded its Scrydex reference. */
+  const withoutScrydexReference = (item: SeededItem): SeededItem => ({
+    ...item,
+    item_references: item.item_references.filter((reference) => reference.providerKey !== "scrydex"),
+  });
+
+  const withArtVariant = (item: SeededItem, value: JsonValue): SeededItem => ({
+    ...item,
+    field_values: item.field_values.map((entry) =>
+      entry.fieldId === fieldId("card-variant") ? { ...entry, value } : entry,
+    ),
+  });
+
+  /**
+   * The seeded print as Scrydex publishes a card: printed number, name, type and expansion. `id`
+   * defaults to Scrydex's standard-print id, the lowercased printed number.
+   */
+  function scrydexObservation(item: SeededItem, overrides: Readonly<{ name?: string; id?: string }> = {}) {
+    const value = (key: string) => item.field_values.find((entry) => entry.fieldId === fieldId(key))?.value;
+    const cardNumber = String(value("card-number"));
+    const cardName = (value("card-name") as { values: { en: string } }).values.en;
+    return requireCatalogProviderSourceObservation({
+      contract: scrydexOnePieceCardPrintSourceObservationMappingContract,
+      observedAt: "2026-12-16T00:00:00Z",
+      payload: {
+        kind: "one-piece-card",
+        card: {
+          id: overrides.id ?? cardNumber.toLowerCase(),
+          name: overrides.name ?? cardName,
+          number: cardNumber.slice(cardNumber.indexOf("-") + 1),
+          printed_number: cardNumber,
+          rarity: "Leader",
+          rarity_code: "L",
+          type: "Leader",
+          language_code: "en",
+          expansion: {
+            id: "op-01",
+            name: "Romance Dawn",
+            code: "OP-01",
+            total: 121,
+            release_date: "2022-12-02",
+            language_code: "en",
+          },
+        },
+        sourceUrl: "https://api.scrydex.com/onepiece/v1/expansions/op-01/cards",
+      },
+    });
+  }
+
+  /** Postgres jsonb `@>`: objects by key, arrays by any element, scalars by equality. */
+  function contains(container: unknown, contained: unknown): boolean {
+    if (Array.isArray(contained)) {
+      return Array.isArray(container) && contained.every((entry) => container.some((held) => contains(held, entry)));
+    }
+    if (contained !== null && typeof contained === "object") {
+      return (
+        container !== null &&
+        typeof container === "object" &&
+        !Array.isArray(container) &&
+        Object.entries(contained).every(([key, entry]) => contains((container as Record<string, unknown>)[key], entry))
+      );
+    }
+    return container === contained;
+  }
+
+  function catalogItemsDb(items: readonly SeededItem[]): CatalogProviderDuplicatePreventionDb {
+    return {
+      query: async <T>(sql: string, values: readonly unknown[] = []) => {
+        if (sql.includes("FROM catalog_items AS print_candidate")) {
+          const [ids, providerKey, itemPrefix, linkPrefix, artFieldKey] = values as [
+            string[],
+            string,
+            string,
+            string,
+            string,
+          ];
+          const keys = (references: SeededItem["item_references"], prefix: string) =>
+            references
+              .filter((reference) => reference.providerKey === providerKey && reference.externalKey.startsWith(prefix))
+              .map((reference) => reference.externalKey);
+          const rows = items
+            .filter((item) => ids.includes(item.catalog_item_id))
+            .map((item) => ({
+              catalog_item_id: item.catalog_item_id,
+              provider_item_keys: keys(item.item_references, itemPrefix),
+              provider_link_keys: keys(item.product_references, linkPrefix),
+              art_variant: item.field_values.find((entry) => entry.fieldId === fieldId(artFieldKey))?.value ?? null,
+            }));
+          return { rowCount: rows.length, rows: rows as T[] };
+        }
+        if (sql.includes("FROM catalog_external_product_references AS reference") && sql.includes("LIMIT 1")) {
+          // The source-observation-link rule: the item owning this exact provider Product reference.
+          const owner = items.find((item) =>
+            item.product_references.some(
+              (reference) => reference.providerKey === values[0] && reference.externalKey === values[1],
+            ),
+          );
+          return {
+            rowCount: owner ? 1 : 0,
+            rows: (owner ? [{ catalog_item_id: owner.catalog_item_id }] : []) as T[],
+          };
+        }
+        const matches =
+          sql.includes("FROM catalog_items AS item") && sql.includes("item.status NOT IN")
+            ? items.filter(
+                (item) =>
+                  item.language_code === values[0] &&
+                  values.slice(1).every((operand) => contains(item.field_values, JSON.parse(String(operand)))),
+              )
+            : [];
+        return { rowCount: matches.length, rows: matches.map(({ catalog_item_id }) => ({ catalog_item_id })) as T[] };
+      },
+    };
+  }
+
+  // The observation's own provider and external key, exactly as the normalizer emits them.
+  const resolve = (items: SeededItem | readonly SeededItem[], observation: ReturnType<typeof scrydexObservation>) =>
+    resolveCatalogProviderDuplicatePrevention({
+      db: catalogItemsDb("catalog_item_id" in items ? [items] : items),
+      profile: scrydexOnePieceCardPrintProviderProfile,
+      providerKey: observation.providerKey,
+      externalKey: observation.externalKey,
+      normalized: observation.normalized,
+      catalog,
+      // The seeded set the Scrydex hierarchy resolves Romance Dawn to.
+      resolvedReference: { typeKey: "set", referenceRecordId: romanceDawn },
+    });
+
+  it("matches the seeded print through set, card number, name and card type", async () => {
+    const item = await seededLuffy();
+    const observation = scrydexObservation(item);
+
+    expect(observation.externalKey).toBe("card:op01-003");
+    expect(item.item_references).toContainEqual({ providerKey: "scrydex", externalKey: "card:op01-003" });
+    expect(await resolve(item, observation)).toMatchObject({
+      status: "matched",
+      catalogItemId: luffyId,
+      ruleKey: "one-piece-card-print-deterministic-fields",
+    });
+  });
+
+  it("does not reuse the seeded print for a different card at the same number", async () => {
+    const item = await seededLuffy();
+
+    expect(await resolve(item, scrydexObservation(item, { name: "Roronoa Zoro" }))).toMatchObject({ status: "none" });
+  });
+
+  it("blocks a different Scrydex print with identical printed fields instead of refreshing the seed", async () => {
+    const item = await seededLuffy();
+    const parallel = scrydexObservation(item, { id: "op01-003-p1" });
+
+    expect(parallel.externalKey).toBe("card:op01-003-p1");
+    expect(parallel.normalized).toMatchObject({ cardNumber: "OP01-003", name: "Monkey.D.Luffy", cardType: "Leader" });
+    expect(await resolve(item, parallel)).toMatchObject({
+      status: "blocked",
+      ruleKey: "one-piece-card-print-deterministic-fields",
+      candidateCatalogItemIds: [luffyId],
+      diagnosticText: expect.stringContaining(
+        `Catalog Item ${luffyId} holds scrydex print card:op01-003, not card:op01-003-p1`,
+      ),
+    });
+  });
+
+  it("blocks a print another Scrydex source-observation link already owns", async () => {
+    const item = withoutScrydexReference(await seededLuffy());
+    const linked = {
+      ...item,
+      product_references: [...item.product_references, { providerKey: "scrydex", externalKey: "en:card:op01-003-p1" }],
+    };
+
+    expect(await resolve(linked, scrydexObservation(item))).toMatchObject({
+      status: "blocked",
+      diagnosticText: expect.stringContaining("holds scrydex print en:card:op01-003-p1, not card:op01-003"),
+    });
+    expect(await resolve(linked, scrydexObservation(item, { id: "op01-003-p1" }))).toMatchObject({
+      status: "matched",
+      catalogItemId: luffyId,
+    });
+  });
+
+  it("blocks when any retained Scrydex key contradicts, even beside one that matches", async () => {
+    const item = await seededLuffy();
+    const mixedItemKeys = {
+      ...item,
+      item_references: [...item.item_references, { providerKey: "scrydex", externalKey: "card:op01-003-p1" }],
+    };
+    const mixedLinkKeys = {
+      ...item,
+      product_references: [...item.product_references, { providerKey: "scrydex", externalKey: "en:card:op01-003-p1" }],
+    };
+
+    for (const mixed of [mixedItemKeys, mixedLinkKeys]) {
+      expect(await resolve(mixed, scrydexObservation(item))).toMatchObject({
+        status: "blocked",
+        diagnosticText: expect.stringContaining("card:op01-003-p1, not card:op01-003"),
+      });
+    }
+  });
+
+  it("names the contradicting candidate instead of reporting plain ambiguity when several items match", async () => {
+    const item = await seededLuffy();
+    const parallelItem: SeededItem = {
+      ...item,
+      catalog_item_id: "cat_luffy_romance_dawn_parallel",
+      item_references: [{ providerKey: "scrydex", externalKey: "card:op01-003-p1" }],
+    };
+
+    expect(await resolve([item, parallelItem], scrydexObservation(item, { id: "op01-003-p1" }))).toMatchObject({
+      status: "blocked",
+      candidateCatalogItemIds: [luffyId, "cat_luffy_romance_dawn_parallel"],
+      diagnosticText: expect.stringContaining(`Catalog Item ${luffyId} holds scrydex print card:op01-003`),
+    });
+  });
+
+  it("blocks an item a source-observation link selects first when its other retained key disputes the print", async () => {
+    const item = await seededLuffy();
+    const linkedStandard = {
+      ...withoutScrydexReference(item),
+      product_references: [...item.product_references, { providerKey: "scrydex", externalKey: "en:card:op01-003" }],
+    };
+    const disputed = {
+      ...linkedStandard,
+      item_references: [...linkedStandard.item_references, { providerKey: "scrydex", externalKey: "card:op01-003-p1" }],
+    };
+    // The full profile tries the source-observation link before the field match.
+    expect(
+      scrydexOnePieceCardPrintProviderProfile.duplicatePreventionMapping.rules.map((rule) => rule.ruleKey),
+    ).toEqual([
+      "exact-external-catalog-item-reference",
+      "source-observation-link",
+      "one-piece-card-print-deterministic-fields",
+      "future-provider-bridge-review",
+    ]);
+
+    expect(await resolve(linkedStandard, scrydexObservation(item))).toMatchObject({
+      status: "matched",
+      catalogItemId: luffyId,
+      ruleKey: "source-observation-link",
+    });
+    expect(await resolve(disputed, scrydexObservation(item))).toMatchObject({
+      status: "blocked",
+      ruleKey: "source-observation-link",
+      candidateCatalogItemIds: [luffyId],
+      diagnosticText: expect.stringContaining(
+        `Catalog Item ${luffyId} holds scrydex print card:op01-003-p1, not card:op01-003`,
+      ),
+    });
+  });
+
+  describe("before the seed holds a Scrydex reference", () => {
+    it("blocks the Standard Art seed for every Scrydex print until its card reference is linked", async () => {
+      const item = withoutScrydexReference(await seededLuffy());
+
+      for (const id of ["op01-003", "op01-003-p1"]) {
+        expect(await resolve(item, scrydexObservation(item, { id }))).toMatchObject({
+          status: "blocked",
+          candidateCatalogItemIds: [luffyId],
+          diagnosticText: expect.stringContaining(
+            `Catalog Item ${luffyId} records card-variant "Standard Art" but holds no scrydex print reference`,
+          ),
+        });
+      }
+    });
+
+    it("blocks an item recording another art variant", async () => {
+      const item = withArtVariant(withoutScrydexReference(await seededLuffy()), "Alternate Art");
+
+      expect(await resolve(item, scrydexObservation(item))).toMatchObject({
+        status: "blocked",
+        diagnosticText: expect.stringContaining('records card-variant "Alternate Art"'),
+      });
+    });
+
+    it("still matches an item with no Scrydex reference and no recorded art variant", async () => {
+      const seeded = withoutScrydexReference(await seededLuffy());
+      const item = {
+        ...seeded,
+        field_values: seeded.field_values.filter((entry) => entry.fieldId !== fieldId("card-variant")),
+      };
+
+      expect(await resolve(item, scrydexObservation(item))).toMatchObject({
+        status: "matched",
+        catalogItemId: luffyId,
+      });
+    });
+  });
+});

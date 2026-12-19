@@ -41,14 +41,24 @@ function harness(initial: OperatorRecord = { ...emptyOperatorRecord("staging"), 
     stored.set(key, value);
   });
   const badge = vi.fn(async () => {});
+  const held = new Set<number>();
+  let holds = 0;
+  const keepAlive = vi.fn(() => {
+    const hold = holds++;
+    held.add(hold);
+    return () => {
+      held.delete(hold);
+    };
+  });
   const start = () =>
     createOperatorBackground({
       fetch,
       dispatchObservationRequest: dispatch,
       storage: { trust: async () => {}, read: async (key) => stored.get(key), write },
       badge,
+      keepAlive,
     });
-  return { start, fetch, dispatch, write, badge, stored };
+  return { start, fetch, dispatch, write, badge, stored, keepAlive, held };
 }
 
 afterEach(() => vi.useRealTimers());
@@ -100,6 +110,35 @@ it("posts one reduced line without a popup and retries the same bytes and identi
   });
 });
 
+it("holds the worker alive from the poll until the dispatched request settles", async () => {
+  const h = setNamesWorker();
+  const entered = deferred<void>();
+  const response = deferred<SetNamesRequestResult>();
+  h.collect.mockImplementationOnce(() => {
+    entered.resolve();
+    return response.promise;
+  });
+  h.fetch.mockResolvedValueOnce(Response.json({ observationCount: 1 }));
+  const poll = h.worker.pollObservations();
+  await entered.promise;
+  expect(h.held.size).toBe(1);
+  response.resolve(qualified);
+  await poll;
+  expect(h.fetch).toHaveBeenCalledTimes(2);
+  expect(h.keepAlive).toHaveBeenCalled();
+  expect(h.held.size).toBe(0);
+});
+
+it("releases the worker when a dispatch fails", async () => {
+  const h = setNamesWorker();
+  h.dispatch.mockImplementationOnce(async () => {
+    throw new Error("dispatch failed");
+  });
+  await h.worker.pollObservations();
+  expect(h.dispatch).toHaveBeenCalledOnce();
+  expect(h.keepAlive).toHaveBeenCalled();
+  expect(h.held.size).toBe(0);
+});
 it("does not upload collected bytes after re-pair", async () => {
   const h = setNamesWorker();
   const entered = deferred<void>();

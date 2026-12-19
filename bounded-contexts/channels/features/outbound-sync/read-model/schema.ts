@@ -2,6 +2,7 @@ import type { BcSchemaMigration } from "@chase-sets/bounded-context-module";
 import { orderPullProgressSchemaStatements } from "./order-pull-progress-schema";
 import { liveExportSchemaStatements } from "./live-export-schema";
 import { readyToShipCanarySchema } from "./ready-to-ship-canary-schema";
+import { trackingWriteBackSchemaStatements } from "./tracking-writeback-schema";
 
 const createOutboundOperationsTable = `CREATE TABLE IF NOT EXISTS channel_outbound_operations (
   operation_id text PRIMARY KEY,
@@ -199,6 +200,7 @@ ${createOrderPullIndexes.map((statement) => `${statement};`).join("\n")}
 ${orderPullProgressSchemaStatements.map((statement) => `${statement};`).join("\n")}
 ${liveExportSchemaStatements.map((statement) => `${statement};`).join("\n")}
 ${readyToShipCanarySchema.map((statement) => `${statement};`).join("\n")}
+${trackingWriteBackSchemaStatements.map((statement) => `${statement};`).join("\n")}
 `;
 
 export const outboundSyncSchemaMigrations: readonly BcSchemaMigration[] = [
@@ -285,5 +287,10 @@ export const outboundSyncSchemaMigrations: readonly BcSchemaMigration[] = [
     description:
       "Record when each seller connector hold was reported and at which row revision, so only newer sign-in evidence releases it.",
     statements: ["SET LOCAL lock_timeout = '5s'", addStagedHoldAt],
+  },
+  {
+    migrationId: "20261217_channels_tracking_writeback_operations",
+    description: "Create capability-gated connection-subject tracking write-back operations.",
+    statements: trackingWriteBackSchemaStatements,
   },
 ];

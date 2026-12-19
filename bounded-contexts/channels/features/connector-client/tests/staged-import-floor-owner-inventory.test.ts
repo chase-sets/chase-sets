@@ -19,10 +19,10 @@ function rawSend(source: string) {
   return found;
 }
 describe("staged-import-floor-owner-inventory", () => {
-  it("keeps product registration to live export and sealed canary, transport in the thin root, and no raw staged-import send", () => {
+  it("keeps product registration to live export, host-gated tracking write-back and sealed canary, transport in the thin root, and no raw staged-import send", () => {
     const registry = readFileSync(resolve(root, "deployables/tcgplayer-connector-extension/src/executors.ts"), "utf8");
     expect(registry).toContain(
-      "): readonly ConnectorExecutor[] => [createTcgplayerLiveExportExecutor(ports), createReadyToShipCanaryExecutor()];",
+      "    createTcgplayerLiveExportExecutor(ports),\n    ...(orders\n      ? [\n          createTcgplayerTrackingWriteBackExecutor({\n            ...ports,\n            providerOrigin: orders.origin,\n            sellerOrigin: seller?.origin,\n            messageOrigin: messages?.origin,\n            messageAccess: ports.messageAccess,\n          }),\n        ]\n      : []),\n    ...(orders ? [createTcgplayerShipWithoutTrackingExecutor({ ...ports, providerOrigin: orders.origin })] : []),\n    createReadyToShipCanaryExecutor(),\n  ];",
     );
     expect(registry).not.toContain("staged-import");
     const coordinator = readFileSync(resolve(import.meta.dirname, "../domain/operation-coordinator.ts"), "utf8");
@@ -35,10 +35,10 @@ describe("staged-import-floor-owner-inventory", () => {
     expect(guard).not.toContain("ports.request(new Request(request");
     const compose = readFileSync(resolve(root, "deployables/tcgplayer-connector-extension/src/compose.ts"), "utf8");
     expect(compose).toContain("coordinate: coordinator.coordinate");
-    expect(compose).toContain("register({ retentionStore, clock })");
+    expect(compose).toContain("register({ retentionStore, clock, messageAccess: messaging.access })");
     expect(compose).not.toMatch(/register\([^)]*request/);
     expect(compose.replace(/\s+/g, " ")).toContain(
-      'createConnectorOperationCoordinator({ ...database, executors, platformOrigin, storeStandIn: connectorHostRegistry.find(({ origin }) => origin.startsWith("http://127.0.0.1:"))?.origin, request, clock, historyAccess: orders.access, marketEvidenceAccess: readAccess.access, })',
+      'createConnectorOperationCoordinator({ ...database, executors, platformOrigin, storeStandIn: connectorHostRegistry.find(({ origin }) => origin.startsWith("http://127.0.0.1:"))?.origin, request, clock, historyAccess: orders.access, skuAccess: skuReads.access, marketEvidenceAccess: readAccess.access, buyerMessagesAccess: messaging.access, })',
     );
   });
   it("enrolls the exact DB producer test and excludes it from local non-DB unit tests", () => {

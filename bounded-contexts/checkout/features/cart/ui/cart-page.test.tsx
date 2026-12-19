@@ -17,6 +17,18 @@ function TestCheckoutCartPage({ readiness, cartLines, ...props }: TestCartPagePr
   );
 }
 
+function offeredReadiness(line: CheckoutCartLine) {
+  const unquoted = createCartReadinessRead([line]);
+  return {
+    ...unquoted,
+    savings: { amount: "12.00", currency: "USD" },
+    declined: {
+      ...unquoted.declined,
+      optimization: { ...unquoted.declined.optimization, available: true, savingsAmount: "12.00" },
+    },
+  };
+}
+
 const productMeasureSnapshot = {
   catalogItemId: "cat_charizard",
   productId: "cat_charizard::condition:raw",
@@ -1263,7 +1275,8 @@ describe("checkout cart page", () => {
       ],
     };
 
-    const markup = renderToString(<TestCheckoutCartPage cartLines={[expensiveLine]} />);
+    const base = offeredReadiness(expensiveLine);
+    const markup = renderToString(<TestCheckoutCartPage cartLines={[expensiveLine]} readiness={base} />);
 
     // The proposed lower-cost option (Card Vault) is named in the savings title.
     expect(markup).toContain("Save $12.00 on items with Card Vault");
@@ -1276,7 +1289,6 @@ describe("checkout cart page", () => {
     expect(primaryStamps.length).toBe(1);
     expect(markup).not.toContain("allocation");
 
-    const base = createCartReadinessRead([expensiveLine]);
     expect(base.loaded.status).toBe("ready");
     expect(base.declined.status).toBe("ready");
     expect(base.declined.optimization.available).toBe(true);
@@ -1401,7 +1413,9 @@ describe("checkout cart page", () => {
       ],
     };
 
-    const markup = renderToString(<TestCheckoutCartPage cartLines={[expensiveLine]} />);
+    const markup = renderToString(
+      <TestCheckoutCartPage cartLines={[expensiveLine]} readiness={offeredReadiness(expensiveLine)} />,
+    );
 
     // The savings notice names the proposed seller in its title.
     expect(markup).toContain("Save $12.00 on items with Card Vault");

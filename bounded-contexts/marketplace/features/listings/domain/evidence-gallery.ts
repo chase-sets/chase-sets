@@ -1,5 +1,11 @@
 import type { ListingEvidenceSnapshot } from "./evidence-snapshot";
 import { activeListingPhotos, type MarketplaceListingPhoto, type MarketplaceListingPhotoAssetVariant } from "./domain";
+import {
+  listingIdFromPhotoStorageKey,
+  listingPhotoPublicBase,
+  listingPhotoPublicUrl,
+  type ListingPhotoDelivery,
+} from "./listing-photo-urls";
 import { publicEntries, publicNumber, publicText } from "./public-values";
 
 /**
@@ -32,16 +38,13 @@ export type MarketplaceListingPublicGalleryImage = Readonly<{
   assets: readonly MarketplaceListingPublicGalleryImageAsset[];
 }>;
 
-function publicAsset(variant: {
-  role: string;
-  publicUrl: string;
-  width: number;
-  height: number;
-  density: 1 | 2 | null;
-}): MarketplaceListingPublicGalleryImageAsset {
+function publicAsset(
+  variant: MarketplaceListingPhotoAssetVariant,
+  publicUrl: string,
+): MarketplaceListingPublicGalleryImageAsset {
   return {
     role: variant.role,
-    publicUrl: variant.publicUrl,
+    publicUrl,
     width: variant.width,
     height: variant.height,
     density: variant.density,
@@ -81,6 +84,8 @@ export function copyPublicListingGallery(gallery: unknown): MarketplaceListingPu
 
 export function toPublicListingGallery(
   evidence: readonly MarketplaceListingPhoto[],
+  resolveUrl: (photoId: string, variant: MarketplaceListingPhotoAssetVariant) => string | null = (_, variant) =>
+    variant.publicUrl,
 ): MarketplaceListingPublicGalleryImage[] {
   return activeListingPhotos(evidence)
     .slice()
@@ -96,19 +101,29 @@ export function toPublicListingGallery(
       // The public gallery intentionally excludes the `source` variant (the
       // full-resolution normalized original) — buyers get the display-sized
       // roles only.
-      assets: photo.assetSet.variants.map(publicAsset),
+      assets: photo.assetSet.variants.flatMap((variant) => {
+        const url = resolveUrl(photo.photoId, variant);
+        return url === null ? [] : [publicAsset(variant, url)];
+      }),
     }));
 }
 
 /**
- * Buyer-safe projection for an immutable commitment snapshot. The adapter
- * deliberately reuses `toPublicListingGallery`, so historical reads have the
- * same privacy boundary as current Listing reads.
+ * Buyer-safe projection for an immutable commitment snapshot. It follows the
+ * same URL rule as current Listing reads: each asset's URL is derived from its
+ * recorded storage key against the current public base, never the URL recorded
+ * at upload, and an account-prefixed or unrecognized key, or a base that is not
+ * hosted, leaves the asset out. The snapshot itself is never rewritten.
+ *
+ * `listingId` binds keys to the order line's Listing when the caller knows it;
+ * without it the Listing is read from the key, whose layout is still checked.
  */
 export function toPublicListingEvidenceSnapshotGallery(
   snapshot: ListingEvidenceSnapshot | null | undefined,
+  photos: Readonly<{ delivery: ListingPhotoDelivery | undefined; listingId?: string | null }>,
 ): MarketplaceListingPublicGalleryImage[] {
-  if (!snapshot) {
+  const base = listingPhotoPublicBase(photos.delivery);
+  if (!snapshot || base === null) {
     return [];
   }
 
@@ -144,5 +159,8 @@ export function toPublicListingEvidenceSnapshotGallery(
     };
   });
 
-  return toPublicListingGallery(evidence);
+  return toPublicListingGallery(evidence, (photoId, variant) => {
+    const listingId = photos.listingId ?? listingIdFromPhotoStorageKey(variant.storageKey);
+    return listingId === null ? null : listingPhotoPublicUrl(base, listingId, photoId, variant);
+  }).filter((image) => image.assets.length > 0);
 }

@@ -342,6 +342,9 @@ pub struct Unit {
     pub provider_keys: Vec<String>,
     #[serde(default)]
     pub attempt_count: u64,
+    /// The support-safe reason the unit's last attempt ended, if it failed or was cancelled.
+    #[serde(default)]
+    pub error_message: Option<String>,
 }
 
 /// A batch and its units (`ScopeSyncBatchSnapshot`).

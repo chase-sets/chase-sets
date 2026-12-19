@@ -18,6 +18,7 @@ import {
   type CatalogMergeCandidateFieldProvenance,
   type CatalogMergeCandidateReviewSnapshot,
   type CatalogMergeCandidateState,
+  type CatalogMergeCandidateStatus,
 } from "../domain/catalog-merge-candidate";
 import {
   listSourceObservationsForCandidateMatching,
@@ -29,6 +30,7 @@ import {
 } from "../read-model/queries";
 import {
   buildCatalogMergeCandidatesFromObservations,
+  catalogMergeCandidateIdForFingerprint,
   type CatalogMergeCandidateMatchBatch,
 } from "./promotion/catalog-merge-candidate-matcher";
 import { listAcceptedProviderScopeMappingsForProviders } from "../../provider-scope-mapping/read-model/queries";
@@ -58,6 +60,24 @@ import {
   planCatalogMergeCandidateSplit,
   type CatalogMergeCandidateSplitBlocker,
 } from "./promotion/catalog-merge-candidate-review-command-payloads";
+
+/**
+ * The reconciled batch, plus the reviewed candidates an import kept although their members' newer
+ * provider evidence differs from what the reviewer saw.
+ */
+export type CatalogMergeCandidatePersistResult = CatalogMergeCandidateMatchBatch &
+  Readonly<{
+    reviewedEvidenceChangedCandidateIds: readonly string[];
+    reviewedCatalogItemReferenceRefreshes: readonly ReviewedCatalogItemReferenceRefresh[];
+    reviewedCatalogItemReferenceRefreshesPendingApplication: number;
+  }>;
+
+/** Additive provider references that may be linked without changing a reviewed candidate's decision. */
+export type ReviewedCatalogItemReferenceRefresh = Readonly<{
+  candidateId: string;
+  catalogItemId: string;
+  references: readonly Readonly<{ providerKey: string; externalKey: string }>[];
+}>;
 
 export type SourceObservationMergeCandidateRuntimeDeps = Readonly<{
   deps: CatalogRuntimeDeps;
@@ -116,9 +136,10 @@ export function createSourceObservationMergeCandidateRuntime({
     options: Readonly<{
       preserveUnchangedTerminalCandidates?: boolean;
       preserveTerminalProviderReplays?: boolean;
+      onReviewedCatalogItemReferenceRefresh?: (refresh: ReviewedCatalogItemReferenceRefresh) => Promise<void>;
       signal?: AbortSignal;
     }> = {},
-  ): Promise<CatalogMergeCandidateMatchBatch> {
+  ): Promise<CatalogMergeCandidatePersistResult> {
     const { signal } = options;
     signal?.throwIfAborted();
     const addedAt = new Date().toISOString();
@@ -156,7 +177,12 @@ export function createSourceObservationMergeCandidateRuntime({
       generated.candidates.map((candidate) => candidate.snapshot.identity.scopeRecordId),
     );
     if (incomingScopeIds.size === 0) {
-      return generated;
+      return {
+        ...generated,
+        reviewedEvidenceChangedCandidateIds: [],
+        reviewedCatalogItemReferenceRefreshes: [],
+        reviewedCatalogItemReferenceRefreshesPendingApplication: 0,
+      };
     }
     const discoveredCandidateIds = await listCatalogMergeCandidateIdsForScopeRecords(deps.db, [...incomingScopeIds]);
     const generatedCandidateIds = generated.candidates.map((candidate) => candidate.candidateId);
@@ -255,19 +281,47 @@ export function createSourceObservationMergeCandidateRuntime({
       }
     }
 
-    const preservedTerminalIds = new Set<string>();
+    // A stream that already continues a re-keyed identity keeps it, before any terminal replay check.
+    completeGenerated = continueEstablishedCandidateStreams(completeGenerated, loaded, incomingScopeIds);
+
+    const preservedIds = new Set<string>();
+    const reviewedEvidenceChangedCandidateIds: string[] = [];
+    const reviewedCatalogItemReferenceRefreshes: ReviewedCatalogItemReferenceRefresh[] = [];
+    let reviewedCatalogItemReferenceRefreshesPendingApplication = 0;
     if (options.preserveTerminalProviderReplays) {
       const candidates = [];
       for (const candidate of completeGenerated.candidates) {
         signal?.throwIfAborted();
         const state = loaded.get(candidate.candidateId)?.state;
-        if (
-          state?.snapshot &&
-          (state.status === "promoted" || state.status === "rejected") &&
-          (await isTerminalProviderReplay(deps.eventStore, state.snapshot, candidate.snapshot, allRows))
-        ) {
+        const replay =
+          state?.snapshot && (state.status === "promoted" || state.status === "rejected")
+            ? await terminalProviderReplay(deps.eventStore, state.snapshot, candidate.snapshot, allRows)
+            : null;
+        if (state?.snapshot && replay !== null) {
           // Keep all reviewed members in the ownership check, including children this turn did not replay.
-          preservedTerminalIds.add(candidate.candidateId);
+          // Newer evidence for the same members does not rewrite a review decision or block the rest of the
+          // scope; additive external references may reach an applied Catalog Item without changing reviewed
+          // identity or facts.
+          // Issue: https://github.com/chase-sets/chase-sets/issues/12756
+          preservedIds.add(candidate.candidateId);
+          if (replay === "changed-evidence") {
+            reviewedEvidenceChangedCandidateIds.push(candidate.candidateId);
+            const catalogItemId = state.promotionApplication?.catalogItemId ?? null;
+            const references = await additiveExternalCatalogItemReferences(
+              deps.eventStore,
+              state.snapshot,
+              candidate.snapshot,
+            );
+            if (catalogItemId && references.length > 0) {
+              reviewedCatalogItemReferenceRefreshes.push({
+                candidateId: candidate.candidateId,
+                catalogItemId,
+                references,
+              });
+            } else if (references.length > 0) {
+              reviewedCatalogItemReferenceRefreshesPendingApplication += references.length;
+            }
+          }
           candidates.push({ ...candidate, snapshot: state.snapshot });
         } else {
           candidates.push(candidate);
@@ -276,11 +330,42 @@ export function createSourceObservationMergeCandidateRuntime({
       completeGenerated = { ...completeGenerated, candidates };
     }
 
+    const rekeyed = await resolveRekeyedPredecessors({
+      batch: completeGenerated,
+      loaded,
+      scopeIds: incomingScopeIds,
+      eligibleRows: allRows,
+      preservedIds,
+      readHistory: (candidateId) =>
+        readCompleteStream(deps.eventStore, { streamId: catalogMergeCandidateStreamId(candidateId) }),
+      keepsReviewedEvidence: (reviewed) => keepsReviewedProviderEvidence(deps.eventStore, reviewed, allRows),
+      signal,
+    });
+    completeGenerated = rekeyed.batch;
+    for (const candidateId of rekeyed.preservedIds) {
+      preservedIds.add(candidateId);
+    }
+    await refuseTransfersIntoReviewedCandidates({
+      batch: completeGenerated,
+      loaded,
+      preservedIds,
+      readHistory: (candidateId) =>
+        readCompleteStream(deps.eventStore, { streamId: catalogMergeCandidateStreamId(candidateId) }),
+      signal,
+    });
     const completeIds = new Set(completeGenerated.candidates.map((candidate) => candidate.candidateId));
     for (const { state } of existing) {
-      if (state.id !== null && !completeIds.has(state.id)) {
-        throw new Error(
-          "Catalog Merge Candidate refresh would leave an existing candidate stale after re-keying; import failed closed.",
+      if (
+        state.id !== null &&
+        !completeIds.has(state.id) &&
+        !rekeyed.superseded.has(state.id) &&
+        (state.snapshot?.membership.length ?? 0) > 0
+      ) {
+        throw new CatalogMergeCandidateRekeyRefusal(
+          "stale-after-rekeying",
+          state.id,
+          state.status,
+          `Catalog Merge Candidate refresh would leave an existing candidate stale after re-keying: ${state.id} (${state.status}) keeps Source Observations this import no longer places in it; import failed closed.`,
         );
       }
     }
@@ -288,21 +373,37 @@ export function createSourceObservationMergeCandidateRuntime({
     const reconciledAndUntouched = [
       ...completeGenerated.candidates,
       ...[...loaded.entries()].flatMap(([candidateId, { state }]) =>
-        !completeIds.has(candidateId) && state.snapshot ? [{ candidateId, snapshot: state.snapshot }] : [],
+        // A superseded predecessor releases its members to its successors.
+        !completeIds.has(candidateId) && !rekeyed.superseded.has(candidateId) && state.snapshot
+          ? [{ candidateId, snapshot: state.snapshot }]
+          : [],
       ),
     ];
     for (const candidate of reconciledAndUntouched) {
       for (const member of candidate.snapshot.membership) {
         const owner = memberOwners.get(member.observationId);
         if (owner !== undefined && owner !== candidate.candidateId) {
-          throw new Error(
-            "Catalog Merge Candidate refresh would place an observation in multiple candidates; import failed closed.",
+          const ownerState = loaded.get(owner)?.state;
+          const holder = ownerState?.id ? ownerState.status : "new";
+          throw new CatalogMergeCandidateRekeyRefusal(
+            "observation-in-multiple-candidates",
+            owner,
+            ownerState?.id ? ownerState.status : null,
+            `Catalog Merge Candidate refresh would place an observation in multiple candidates: ${member.observationId} is held by ${owner} (${holder}) and ${candidate.candidateId}. A supported review transition is needed; import failed closed.`,
           );
         }
         memberOwners.set(member.observationId, candidate.candidateId);
       }
     }
 
+    // Every write is decided on the state this import read and appended only at that version.
+    const writes: Array<
+      Readonly<{
+        candidateId: string;
+        read: LoadedCatalogMergeCandidate;
+        events: readonly CatalogMergeCandidateEvent[];
+      }>
+    > = [];
     for (const candidate of completeGenerated.candidates) {
       signal?.throwIfAborted();
       const streamId = catalogMergeCandidateStreamId(candidate.candidateId);
@@ -320,7 +421,7 @@ export function createSourceObservationMergeCandidateRuntime({
       if (existingEvents.length > 0 !== (loadedCandidate.state.id !== null)) {
         throw new Error("Catalog Merge Candidate stream changed during reconciliation; import failed closed.");
       }
-      if (preservedTerminalIds.has(candidate.candidateId)) {
+      if (preservedIds.has(candidate.candidateId)) {
         continue;
       }
       // Extension reposts preserve a review decision only when the canonical source membership is unchanged.
@@ -333,29 +434,67 @@ export function createSourceObservationMergeCandidateRuntime({
       ) {
         continue;
       }
-      signal?.throwIfAborted();
       const now = new Date().toISOString();
-      await catalogMergeCandidateCommandHandler({
-        streamId,
-        command:
-          loadedCandidate.state.id !== null
-            ? {
-                type: "RefreshCatalogMergeCandidate",
-                snapshot: candidate.snapshot,
-                refreshedAt: now,
-              }
-            : {
-                type: "CreateCatalogMergeCandidate",
-                candidateId: candidate.candidateId,
-                snapshot: candidate.snapshot,
-                createdAt: now,
-              },
-        expectedVersion: loadedCandidate.state.id === null ? "no_stream" : loadedCandidate.version,
-        context,
+      const events = decideCatalogMergeCandidate(
+        loadedCandidate.state,
+        loadedCandidate.state.id !== null
+          ? { type: "RefreshCatalogMergeCandidate", snapshot: candidate.snapshot, refreshedAt: now }
+          : {
+              type: "CreateCatalogMergeCandidate",
+              candidateId: candidate.candidateId,
+              snapshot: candidate.snapshot,
+              createdAt: now,
+            },
+      );
+      // An unchanged replay writes nothing: a refresh that would change only import timestamps is skipped.
+      if (loadedCandidate.state.id !== null && isUnchangedRefresh(loadedCandidate.state, events)) {
+        continue;
+      }
+      writes.push({ candidateId: candidate.candidateId, read: loadedCandidate, events });
+    }
+    for (const [candidateId, successorCandidateIds] of rekeyed.superseded) {
+      const predecessor = loaded.get(candidateId);
+      if (!predecessor) {
+        throw new Error(
+          "Catalog Merge Candidate refresh could not load its authoritative stream; import failed closed.",
+        );
+      }
+      writes.push({
+        candidateId,
+        read: predecessor,
+        events: decideCatalogMergeCandidate(predecessor.state, {
+          type: "SupersedeCatalogMergeCandidate",
+          successorCandidateIds,
+          supersededAt: new Date().toISOString(),
+        }),
       });
     }
 
-    return completeGenerated;
+    // A candidate that releases Source Observations and every candidate receiving them commit together,
+    // at the versions read, or none does: a concurrent review leaves no observation in two candidates.
+    const transferIds = membershipTransferCandidateIds(completeGenerated, loaded);
+    const transfer = writes.filter((write) => transferIds.has(write.candidateId));
+    if (transfer.length > 0) {
+      signal?.throwIfAborted();
+      await commitAtReadVersions(transfer, context);
+    }
+    for (const write of writes) {
+      if (transferIds.has(write.candidateId)) continue;
+      signal?.throwIfAborted();
+      await commitAtReadVersions([write], context);
+    }
+
+    for (const refresh of reviewedCatalogItemReferenceRefreshes) {
+      signal?.throwIfAborted();
+      await options.onReviewedCatalogItemReferenceRefresh?.(refresh);
+    }
+
+    return {
+      ...completeGenerated,
+      reviewedEvidenceChangedCandidateIds: reviewedEvidenceChangedCandidateIds.sort(),
+      reviewedCatalogItemReferenceRefreshes,
+      reviewedCatalogItemReferenceRefreshesPendingApplication,
+    };
   }
 
   function sourceObservationRecordToCandidateRow(observation: SourceObservationRecordInput): SourceObservationListRow {
@@ -713,6 +852,464 @@ function applyCatalogMergeCandidateEdit(
   };
 }
 
+const MATCHER_IDENTITY_FINGERPRINT = /^sha256:[0-9a-f]{64}$/;
+
+// Candidate events a repeat import writes on its own; anything else is a review decision.
+const IMPORT_CANDIDATE_EVENT_TYPES: ReadonlySet<string> = new Set([
+  "catalog.merge-candidate.created",
+  "catalog.merge-candidate.refreshed",
+  "catalog.merge-candidate.superseded",
+]);
+
+export type CatalogMergeCandidateRekeyRefusalCode =
+  | "reviewed-candidate-rekeyed"
+  | "rekeyed-identity-collision"
+  | "rekeyed-into-terminal-candidate"
+  | "rekeyed-into-reviewed-candidate"
+  | "stale-after-rekeying"
+  | "observation-in-multiple-candidates";
+
+/**
+ * A repeat import that cannot reconcile re-keyed candidates without overwriting review work or
+ * moving Source Observations silently. It names the candidate that needs a supported transition.
+ * Issue: https://github.com/chase-sets/chase-sets/issues/12660
+ */
+export class CatalogMergeCandidateRekeyRefusal extends Error {
+  public readonly code: CatalogMergeCandidateRekeyRefusalCode;
+  public readonly candidateId: string;
+  public readonly candidateStatus: CatalogMergeCandidateStatus | null;
+
+  public constructor(
+    code: CatalogMergeCandidateRekeyRefusalCode,
+    candidateId: string,
+    candidateStatus: CatalogMergeCandidateStatus | null,
+    message: string,
+  ) {
+    super(message);
+    this.name = "CatalogMergeCandidateRekeyRefusal";
+    this.code = code;
+    this.candidateId = candidateId;
+    this.candidateStatus = candidateStatus;
+  }
+}
+
+type LoadedCandidateStates = ReadonlyMap<string, Readonly<{ state: CatalogMergeCandidateState; version: number }>>;
+
+/**
+ * A candidate refreshed in place after a re-key keeps its original stream while its snapshot
+ * carries the new identity. Every later import routes that identity back to the same stream, so
+ * a terminal replay, a deferral or a refresh all see the candidate the reviewer saw. A new
+ * identity whose own key is such a stream would take over another identity's candidate, and two
+ * streams holding one identity cannot both continue it; both refuse before any write.
+ */
+function continueEstablishedCandidateStreams(
+  batch: CatalogMergeCandidateMatchBatch,
+  loaded: LoadedCandidateStates,
+  scopeIds: ReadonlySet<string>,
+): CatalogMergeCandidateMatchBatch {
+  const streamByFingerprint = new Map<string, string>();
+  const fingerprintByContinuedStream = new Map<string, string>();
+  for (const { state } of loaded.values()) {
+    const snapshot = state.snapshot;
+    if (
+      state.id === null ||
+      snapshot === null ||
+      snapshot.membership.length === 0 ||
+      !scopeIds.has(snapshot.identity.scopeRecordId) ||
+      !MATCHER_IDENTITY_FINGERPRINT.test(snapshot.identityFingerprint) ||
+      catalogMergeCandidateIdForFingerprint(snapshot.identityFingerprint) === state.id
+    ) {
+      continue;
+    }
+    const other = streamByFingerprint.get(snapshot.identityFingerprint);
+    if (other !== undefined) {
+      throw new CatalogMergeCandidateRekeyRefusal(
+        "rekeyed-identity-collision",
+        state.id,
+        state.status,
+        `Catalog Merge Candidates ${other} and ${state.id} both continue one re-keyed identity; a supported review transition is needed before this import can continue; import failed closed.`,
+      );
+    }
+    streamByFingerprint.set(snapshot.identityFingerprint, state.id);
+    fingerprintByContinuedStream.set(state.id, snapshot.identityFingerprint);
+  }
+  if (streamByFingerprint.size === 0) {
+    return batch;
+  }
+
+  const candidates = batch.candidates.map((candidate) => {
+    const fingerprint = candidate.snapshot.identityFingerprint;
+    const established = streamByFingerprint.get(fingerprint);
+    if (established !== undefined) {
+      const own = loaded.get(candidate.candidateId)?.state;
+      if (own?.id && (own.snapshot?.membership.length ?? 0) > 0) {
+        throw new CatalogMergeCandidateRekeyRefusal(
+          "rekeyed-identity-collision",
+          own.id,
+          own.status,
+          `Catalog Merge Candidates ${established} and ${own.id} both hold one identity; a supported review transition is needed before this import can continue; import failed closed.`,
+        );
+      }
+      return { ...candidate, candidateId: established };
+    }
+    const heldFingerprint = fingerprintByContinuedStream.get(candidate.candidateId);
+    if (heldFingerprint !== undefined && heldFingerprint !== fingerprint) {
+      const holder = loaded.get(candidate.candidateId)!.state;
+      throw new CatalogMergeCandidateRekeyRefusal(
+        "rekeyed-identity-collision",
+        candidate.candidateId,
+        holder.status,
+        `Catalog Merge Candidate ${candidate.candidateId} (${holder.status}) continues a re-keyed identity, so this import cannot give its stream to another identity's Source Observations; a supported review transition is needed; import failed closed.`,
+      );
+    }
+    return candidate;
+  });
+  assertUniqueCandidateIds(candidates);
+  return { ...batch, candidates: candidates.sort((left, right) => left.candidateId.localeCompare(right.candidateId)) };
+}
+
+/**
+ * A repeat import can re-key a candidate when newer provider facts change a member's merge identity
+ * (TCGdex adding a variant, a new member sorting ahead of the old representative, or a provider
+ * giving each card print its own collector number). For an in-scope predecessor that this import
+ * no longer regenerates:
+ * - unreviewed (only import-written events, ready or has-conflicts, no plan) whose members all
+ *   move to one new candidate: that candidate keeps the predecessor's stream and refreshes it;
+ * - unreviewed whose members move to several candidates, or to an existing one: the successors
+ *   are written and the predecessor is superseded, releasing its members;
+ * - reviewed (deferred, edited, split, promoted, rejected, stale or planned) whose one member set
+ *   moves to one new candidate with the same provider records and no mapped value changed (only
+ *   values added): the reviewed candidate keeps its stream and snapshot, so a reviewed singleton
+ *   replays without a write;
+ * - any other reviewed candidate that would lose a member, including one whose own key survives,
+ *   refuses, naming the candidate, before any write.
+ * Issue: https://github.com/chase-sets/chase-sets/issues/12660
+ */
+async function resolveRekeyedPredecessors(
+  input: Readonly<{
+    batch: CatalogMergeCandidateMatchBatch;
+    loaded: LoadedCandidateStates;
+    scopeIds: ReadonlySet<string>;
+    eligibleRows: ReadonlyMap<string, SourceObservationListRow>;
+    preservedIds: ReadonlySet<string>;
+    readHistory: (candidateId: string) => Promise<readonly StoredEvent[]>;
+    keepsReviewedEvidence: (reviewed: CatalogMergeCandidateReviewSnapshot) => Promise<boolean>;
+    signal?: AbortSignal | undefined;
+  }>,
+): Promise<
+  Readonly<{
+    batch: CatalogMergeCandidateMatchBatch;
+    preservedIds: ReadonlySet<string>;
+    superseded: ReadonlyMap<string, readonly string[]>;
+  }>
+> {
+  const { batch, loaded } = input;
+  const generatedById = new Map(batch.candidates.map((candidate) => [candidate.candidateId, candidate]));
+  const ownerByMember = new Map(
+    batch.candidates.flatMap((candidate) =>
+      candidate.snapshot.membership.map((member) => [member.observationId, candidate.candidateId] as const),
+    ),
+  );
+  const predecessors: Array<Readonly<{ state: CatalogMergeCandidateState & { id: string }; successors: string[] }>> =
+    [];
+  for (const candidateId of [...loaded.keys()].sort()) {
+    const { state } = loaded.get(candidateId)!;
+    const snapshot = state.snapshot;
+    if (
+      state.id === null ||
+      snapshot === null ||
+      snapshot.membership.length === 0 ||
+      !input.scopeIds.has(snapshot.identity.scopeRecordId) ||
+      !MATCHER_IDENTITY_FINGERPRINT.test(snapshot.identityFingerprint)
+    ) {
+      continue;
+    }
+    if (generatedById.has(state.id)) {
+      // A candidate whose own key survives still loses review work when any member moves elsewhere.
+      const receivers = [
+        ...new Set(
+          snapshot.membership.flatMap((member) => {
+            const owner = ownerByMember.get(member.observationId);
+            return owner !== undefined && owner !== state.id ? [owner] : [];
+          }),
+        ),
+      ].sort();
+      if (receivers.length > 0 && (await carriesReviewState({ ...state, id: state.id }, input.readHistory))) {
+        throw reviewedCandidateRekeyed(state.id, state.status, receivers);
+      }
+      continue;
+    }
+    const successors = new Set<string>();
+    let stranded = false;
+    for (const member of snapshot.membership) {
+      const owner = ownerByMember.get(member.observationId);
+      if (owner) {
+        successors.add(owner);
+      } else if (input.eligibleRows.has(member.observationId)) {
+        stranded = true;
+      }
+    }
+    // A member this import no longer places anywhere keeps the existing stale and ownership refusals.
+    if (!stranded && successors.size > 0) {
+      predecessors.push({ state: { ...state, id: state.id }, successors: [...successors].sort() });
+    }
+  }
+  if (predecessors.length === 0) {
+    return { batch, preservedIds: new Set(), superseded: new Map() };
+  }
+
+  const soleClaims = new Map<string, number>();
+  for (const { successors } of predecessors) {
+    if (successors.length === 1) {
+      soleClaims.set(successors[0]!, (soleClaims.get(successors[0]!) ?? 0) + 1);
+    }
+  }
+  const streamBySuccessor = new Map<string, string>();
+  const preservedIds = new Set<string>();
+  const pendingSupersede = new Map<string, readonly string[]>();
+  for (const { state, successors } of predecessors) {
+    input.signal?.throwIfAborted();
+    const [sole] = successors;
+    const takesStream = successors.length === 1 && soleClaims.get(sole!) === 1 && loaded.get(sole!)?.state.id === null;
+    if (!(await carriesReviewState(state, input.readHistory))) {
+      if (takesStream) {
+        streamBySuccessor.set(sole!, state.id);
+        continue;
+      }
+      const terminal = successors.find((successor) => {
+        const successorState = loaded.get(successor)?.state;
+        return (
+          (successorState?.status === "promoted" || successorState?.status === "rejected") &&
+          !input.preservedIds.has(successor)
+        );
+      });
+      if (terminal !== undefined) {
+        throw new CatalogMergeCandidateRekeyRefusal(
+          "rekeyed-into-terminal-candidate",
+          terminal,
+          loaded.get(terminal)!.state.status,
+          `Catalog Merge Candidate ${state.id} re-keys into reviewed candidate ${terminal} (${loaded.get(terminal)!.state.status}) with changed facts; a supported review transition is needed; import failed closed.`,
+        );
+      }
+      pendingSupersede.set(state.id, successors);
+      continue;
+    }
+    // Only the merge identity may have moved: the same provider records, and every mapped value the
+    // reviewer saw unchanged. Anything else is a changed fact that must surface for review.
+    if (
+      takesStream &&
+      sameSourceObservations(state.snapshot!, generatedById.get(sole!)!.snapshot) &&
+      (await input.keepsReviewedEvidence(state.snapshot!))
+    ) {
+      streamBySuccessor.set(sole!, state.id);
+      preservedIds.add(state.id);
+      continue;
+    }
+    throw reviewedCandidateRekeyed(state.id, state.status, successors);
+  }
+
+  const candidates = batch.candidates.map((candidate) => {
+    const streamId = streamBySuccessor.get(candidate.candidateId);
+    if (streamId === undefined) {
+      return candidate;
+    }
+    const reviewed = preservedIds.has(streamId) ? loaded.get(streamId)!.state.snapshot! : candidate.snapshot;
+    return { candidateId: streamId, snapshot: reviewed };
+  });
+  assertUniqueCandidateIds(candidates);
+  const superseded = new Map(
+    [...pendingSupersede].map(([candidateId, successors]) => [
+      candidateId,
+      [...new Set(successors.map((successor) => streamBySuccessor.get(successor) ?? successor))].sort(),
+    ]),
+  );
+  return {
+    batch: {
+      ...batch,
+      candidates: candidates.sort((left, right) => left.candidateId.localeCompare(right.candidateId)),
+    },
+    preservedIds,
+    superseded,
+  };
+}
+
+function reviewedCandidateRekeyed(
+  candidateId: string,
+  status: CatalogMergeCandidateStatus,
+  receivers: readonly string[],
+): CatalogMergeCandidateRekeyRefusal {
+  return new CatalogMergeCandidateRekeyRefusal(
+    "reviewed-candidate-rekeyed",
+    candidateId,
+    status,
+    `Catalog Merge Candidate ${candidateId} (${status}) carries review state, and this import re-keys its Source Observations into ${receivers.join(", ")}, which would leave it stale after re-keying. A supported review transition is needed before this import can continue; import failed closed.`,
+  );
+}
+
+/**
+ * A candidate that would gain Source Observations another candidate holds (from a split, a
+ * supersede or a shrinking candidate) must not carry review work: a refresh would silently replace
+ * a deferral or a reviewer's edit. Review state is read from the stream history, so a later
+ * refresh that cleared the status reason cannot hide it. Refuses, naming the receiver, before any write.
+ * Issue: https://github.com/chase-sets/chase-sets/issues/12660
+ */
+async function refuseTransfersIntoReviewedCandidates(
+  input: Readonly<{
+    batch: CatalogMergeCandidateMatchBatch;
+    loaded: LoadedCandidateStates;
+    preservedIds: ReadonlySet<string>;
+    readHistory: (candidateId: string) => Promise<readonly StoredEvent[]>;
+    signal?: AbortSignal | undefined;
+  }>,
+): Promise<void> {
+  const holderByMember = new Map<string, string>();
+  for (const { state } of input.loaded.values()) {
+    for (const member of state.id === null ? [] : (state.snapshot?.membership ?? [])) {
+      holderByMember.set(member.observationId, state.id!);
+    }
+  }
+  for (const candidate of input.batch.candidates) {
+    input.signal?.throwIfAborted();
+    const receiver = input.loaded.get(candidate.candidateId)?.state;
+    if (!receiver?.id || receiver.snapshot === null || input.preservedIds.has(receiver.id)) {
+      continue;
+    }
+    const held = new Set(receiver.snapshot.membership.map((member) => member.observationId));
+    const received = candidate.snapshot.membership.filter((member) => {
+      const holder = holderByMember.get(member.observationId);
+      return !held.has(member.observationId) && holder !== undefined && holder !== receiver.id;
+    });
+    if (
+      received.length === 0 ||
+      !(await receiverCarriesReviewState({ ...receiver, id: receiver.id }, input.readHistory))
+    ) {
+      continue;
+    }
+    const observationIds = received.map((member) => member.observationId).sort();
+    const sources = [...new Set(observationIds.map((id) => holderByMember.get(id)!))].sort();
+    throw new CatalogMergeCandidateRekeyRefusal(
+      "rekeyed-into-reviewed-candidate",
+      receiver.id,
+      receiver.status,
+      `Catalog Merge Candidate ${receiver.id} (${receiver.status}) carries review state, and this import would move Source Observations ${observationIds.join(", ")} into it from ${sources.join(", ")}. A supported review transition is needed before this import can continue; import failed closed.`,
+    );
+  }
+}
+
+/**
+ * Candidates that release a Source Observation to another candidate, and the candidates receiving
+ * it. Their writes must commit together so no observation is ever held by two candidates.
+ */
+function membershipTransferCandidateIds(
+  batch: CatalogMergeCandidateMatchBatch,
+  loaded: LoadedCandidateStates,
+): ReadonlySet<string> {
+  const ownerByMember = new Map(
+    batch.candidates.flatMap((candidate) =>
+      candidate.snapshot.membership.map((member) => [member.observationId, candidate.candidateId] as const),
+    ),
+  );
+  const ids = new Set<string>();
+  for (const { state } of loaded.values()) {
+    for (const member of state.id === null ? [] : (state.snapshot?.membership ?? [])) {
+      const owner = ownerByMember.get(member.observationId);
+      if (owner !== undefined && owner !== state.id) {
+        ids.add(state.id!);
+        ids.add(owner);
+      }
+    }
+  }
+  return ids;
+}
+
+// A refresh whose only effect would be new import timestamps.
+function isUnchangedRefresh(state: CatalogMergeCandidateState, events: readonly CatalogMergeCandidateEvent[]): boolean {
+  const next = applyEvents(state, evolveCatalogMergeCandidate, events);
+  return isDeepStrictEqual(withoutImportTimestamps(next), withoutImportTimestamps(state));
+}
+
+function withoutImportTimestamps(state: CatalogMergeCandidateState): unknown {
+  return JSON.parse(
+    JSON.stringify({
+      ...state,
+      updatedAt: null,
+      snapshot: state.snapshot && {
+        ...state.snapshot,
+        membership: state.snapshot.membership.map(({ addedAt: _addedAt, ...member }) => member),
+      },
+    }),
+  );
+}
+
+/**
+ * Review state of a candidate about to receive Source Observations. An empty stale candidate whose
+ * history is only import events and ends in a supersede was released by an earlier split, not by a
+ * reviewer, so a later import that regenerates its identity may revive it. Any reviewer event in its
+ * history still counts as review state.
+ * Issue: https://github.com/chase-sets/chase-sets/issues/12660
+ */
+async function receiverCarriesReviewState(
+  state: CatalogMergeCandidateState & { id: string },
+  readHistory: (candidateId: string) => Promise<readonly StoredEvent[]>,
+): Promise<boolean> {
+  if (state.status !== "stale" || state.promotionPlan !== null || (state.snapshot?.membership.length ?? 0) > 0) {
+    return carriesReviewState(state, readHistory);
+  }
+  const history = await readHistory(state.id);
+  return !(
+    history.length > 0 &&
+    history.every((event) => IMPORT_CANDIDATE_EVENT_TYPES.has(event.eventType)) &&
+    history.at(-1)!.eventType === "catalog.merge-candidate.superseded"
+  );
+}
+
+async function carriesReviewState(
+  state: CatalogMergeCandidateState & { id: string },
+  readHistory: (candidateId: string) => Promise<readonly StoredEvent[]>,
+): Promise<boolean> {
+  if ((state.status !== "ready" && state.status !== "has-conflicts") || state.promotionPlan !== null) {
+    return true;
+  }
+  // A refresh clears the status reason an edit or split left, so only the history can show review work.
+  const history = await readHistory(state.id);
+  return history.length === 0 || history.some((event) => !IMPORT_CANDIDATE_EVENT_TYPES.has(event.eventType));
+}
+
+// The same provider records, so a reviewed decision still describes them.
+function sameSourceObservations(
+  reviewed: CatalogMergeCandidateReviewSnapshot,
+  incoming: CatalogMergeCandidateReviewSnapshot,
+): boolean {
+  if (reviewed.membership.length !== incoming.membership.length) {
+    return false;
+  }
+  const priorMembers = new Map(reviewed.membership.map((member) => [member.observationId, member]));
+  return incoming.membership.every((member) => {
+    const prior = priorMembers.get(member.observationId);
+    return (
+      prior !== undefined &&
+      prior.providerKey === member.providerKey &&
+      prior.externalKey === member.externalKey &&
+      prior.sourceRecordHash === member.sourceRecordHash
+    );
+  });
+}
+
+function assertUniqueCandidateIds(candidates: readonly Readonly<{ candidateId: string }>[]): void {
+  const seen = new Set<string>();
+  for (const { candidateId } of candidates) {
+    if (seen.has(candidateId)) {
+      throw new CatalogMergeCandidateRekeyRefusal(
+        "rekeyed-identity-collision",
+        candidateId,
+        null,
+        `Catalog Merge Candidate ${candidateId} would receive two identities in one import; a supported review transition is needed; import failed closed.`,
+      );
+    }
+    seen.add(candidateId);
+  }
+}
+
 function sameCandidateSourceMembership(
   existing: CatalogMergeCandidateReviewSnapshot,
   incoming: CatalogMergeCandidateReviewSnapshot,
@@ -739,16 +1336,34 @@ function sameCandidateSourceMembership(
   });
 }
 
-async function isTerminalProviderReplay(
+/**
+ * Whether an import replays a reviewed candidate's own members: the same identity, and every incoming
+ * member is a reviewed member with the same provider record, profile and mapping. "changed-evidence"
+ * means a member's mapped evidence differs from the revision the reviewer saw. Null is not a replay.
+ */
+async function terminalProviderReplay(
   eventStore: CompleteStreamReader,
   reviewed: CatalogMergeCandidateReviewSnapshot,
   incoming: CatalogMergeCandidateReviewSnapshot,
   rows: ReadonlyMap<string, SourceObservationListRow>,
-): Promise<boolean> {
+): Promise<"unchanged" | "changed-evidence" | null> {
   if (reviewed.identityFingerprint !== incoming.identityFingerprint) {
-    return false;
+    return null;
   }
+  let changed = false;
   const reviewedMembers = new Map(reviewed.membership.map((member) => [member.observationId, member]));
+  // A provider's child import replays only its own members, so other providers' reviewed members may be
+  // absent. A reviewed member from a provider this import did replay must still be present: dropping it
+  // changes membership, which needs a review transition.
+  const incomingIds = new Set(incoming.membership.map((member) => member.observationId));
+  const incomingProviders = new Set(incoming.membership.map((member) => member.providerKey));
+  if (
+    reviewed.membership.some(
+      (member) => incomingProviders.has(member.providerKey) && !incomingIds.has(member.observationId),
+    )
+  ) {
+    return null;
+  }
   for (const member of incoming.membership) {
     const prior = reviewedMembers.get(member.observationId);
     const row = rows.get(member.observationId);
@@ -761,42 +1376,122 @@ async function isTerminalProviderReplay(
       prior.sourceProfileVersion !== member.sourceProfileVersion ||
       prior.sourceMappingFingerprint !== member.sourceMappingFingerprint
     ) {
-      return false;
+      return null;
     }
 
-    try {
-      const history = await readCompleteStream(eventStore, {
-        streamId: sourceObservationStreamId(prior.observationId),
-      });
-      if (history.length === 0) return false;
-      const { revisions } = foldPromotionTargetSource(prior.observationId, history);
-      const reviewedRevisions = revisions.filter(
-        (revision) =>
-          revision.providerKey === prior.providerKey &&
-          revision.externalKey === prior.externalKey &&
-          revision.sourceRecordHash === prior.sourceRecordHash &&
-          revision.sourceProfileKey === prior.sourceProfileKey &&
-          revision.sourceProfileVersion === prior.sourceProfileVersion &&
-          revision.sourceMappingFingerprint === prior.sourceMappingFingerprint &&
-          revision.syncRunId === prior.syncRunId &&
-          // Projected timestamps can include three trailing zero microsecond digits.
-          revision.observedAt?.replace(/(\.\d{3})000Z$/, "$1Z") === prior.observedAt.replace(/(\.\d{3})000Z$/, "$1Z"),
-      );
-      // The hash can include transport metadata and omit mapped evidence. Compare the normalized input instead.
-      if (
-        reviewedRevisions.length === 0 ||
-        reviewedRevisions.some(
-          (revision) => !revision.normalized || !isDeepStrictEqual(revision.normalized, row.normalized),
-        )
-      ) {
-        return false;
-      }
-    } catch {
-      // An unreadable or invalid history cannot authorize skipping the terminal guard.
+    // The hash can include transport metadata and omit mapped evidence. Compare the normalized input instead.
+    const reviewedEvidence = await reviewedNormalizedEvidence(eventStore, prior);
+    if (!reviewedEvidence) {
+      return null;
+    }
+    if (reviewedEvidence.some((normalized) => !isDeepStrictEqual(normalized, row.normalized))) {
+      changed = true;
+    }
+  }
+  return changed ? "changed-evidence" : "unchanged";
+}
+
+async function additiveExternalCatalogItemReferences(
+  eventStore: CompleteStreamReader,
+  reviewed: CatalogMergeCandidateReviewSnapshot,
+  incoming: CatalogMergeCandidateReviewSnapshot,
+): Promise<readonly Readonly<{ providerKey: string; externalKey: string }>[]> {
+  const key = (reference: Readonly<{ providerKey: string; externalKey: string }>) =>
+    `${reference.providerKey.trim().toLowerCase()}:${reference.externalKey.trim().toLowerCase()}`;
+  const reviewedEvidenceKeys = new Set(
+    (await Promise.all(reviewed.membership.map(async (member) => reviewedNormalizedEvidence(eventStore, member))))
+      .flatMap((evidence) => evidence ?? [])
+      .flatMap((normalized) => {
+        if (!normalized || typeof normalized !== "object" || Array.isArray(normalized)) return [];
+        const references = (normalized as { externalCatalogItemReferences?: unknown }).externalCatalogItemReferences;
+        return Array.isArray(references) ? references : [];
+      })
+      .flatMap((reference) => {
+        if (!reference || typeof reference !== "object" || Array.isArray(reference)) return [];
+        const providerKey = (reference as { providerKey?: unknown }).providerKey;
+        const externalKey = (reference as { externalKey?: unknown }).externalKey;
+        return typeof providerKey === "string" && typeof externalKey === "string" ? [{ providerKey, externalKey }] : [];
+      })
+      .map(key),
+  );
+  const reviewedKeys = new Set([...reviewed.proposedExternalCatalogItemReferences.map(key), ...reviewedEvidenceKeys]);
+  const incomingKeys = new Set(incoming.proposedExternalCatalogItemReferences.map(key));
+  if ([...reviewedKeys].some((referenceKey) => !incomingKeys.has(referenceKey))) {
+    return [];
+  }
+  return incoming.proposedExternalCatalogItemReferences.filter((reference) => !reviewedKeys.has(key(reference)));
+}
+
+/**
+ * Whether newer provider evidence for a reviewed candidate's members only adds mapped values the
+ * reviewed revisions lacked (a YGOPRODeck print code becoming the collector number). The source
+ * hash cannot show this: it can omit mapped evidence, so every value the reviewer saw is compared.
+ * Issue: https://github.com/chase-sets/chase-sets/issues/12660
+ */
+async function keepsReviewedProviderEvidence(
+  eventStore: CompleteStreamReader,
+  reviewed: CatalogMergeCandidateReviewSnapshot,
+  rows: ReadonlyMap<string, SourceObservationListRow>,
+): Promise<boolean> {
+  for (const prior of reviewed.membership) {
+    const row = rows.get(prior.observationId);
+    if (!row || row.source_record_hash !== prior.sourceRecordHash) {
+      return false;
+    }
+    const reviewedEvidence = await reviewedNormalizedEvidence(eventStore, prior);
+    if (!reviewedEvidence || reviewedEvidence.some((normalized) => !onlyAddsEvidence(normalized, row.normalized))) {
       return false;
     }
   }
   return true;
+}
+
+// The normalized evidence of the revisions a reviewed member recorded, or null when unprovable.
+async function reviewedNormalizedEvidence(
+  eventStore: CompleteStreamReader,
+  prior: CatalogMergeCandidateReviewSnapshot["membership"][number],
+): Promise<readonly unknown[] | null> {
+  try {
+    const history = await readCompleteStream(eventStore, {
+      streamId: sourceObservationStreamId(prior.observationId),
+    });
+    if (history.length === 0) return null;
+    const { revisions } = foldPromotionTargetSource(prior.observationId, history);
+    const reviewedRevisions = revisions.filter(
+      (revision) =>
+        revision.providerKey === prior.providerKey &&
+        revision.externalKey === prior.externalKey &&
+        revision.sourceRecordHash === prior.sourceRecordHash &&
+        revision.sourceProfileKey === prior.sourceProfileKey &&
+        revision.sourceProfileVersion === prior.sourceProfileVersion &&
+        revision.sourceMappingFingerprint === prior.sourceMappingFingerprint &&
+        revision.syncRunId === prior.syncRunId &&
+        // Projected timestamps can include three trailing zero microsecond digits.
+        revision.observedAt?.replace(/(\.\d{3})000Z$/, "$1Z") === prior.observedAt.replace(/(\.\d{3})000Z$/, "$1Z"),
+    );
+    if (reviewedRevisions.length === 0 || reviewedRevisions.some((revision) => !revision.normalized)) {
+      return null;
+    }
+    return reviewedRevisions.map((revision) => revision.normalized);
+  } catch {
+    // An unreadable or invalid history cannot authorize skipping a review guard.
+    return null;
+  }
+}
+
+// Every value present in the reviewed evidence is unchanged; the newer evidence may only add keys.
+function onlyAddsEvidence(reviewed: unknown, next: unknown): boolean {
+  if (reviewed === null || typeof reviewed !== "object" || Array.isArray(reviewed)) {
+    return isDeepStrictEqual(reviewed, next);
+  }
+  if (next === null || typeof next !== "object" || Array.isArray(next)) {
+    return false;
+  }
+  const nextRecord = next as Readonly<Record<string, unknown>>;
+  return Object.entries(reviewed).every(
+    ([key, value]) =>
+      value === undefined || (Object.hasOwn(nextRecord, key) && onlyAddsEvidence(value, nextRecord[key])),
+  );
 }
 
 function uniqueTrimmedIds(values: readonly string[]): readonly string[] {

@@ -1,5 +1,5 @@
 import net from "node:net";
-import type { ProjectionBinding } from "./projection-dispatch";
+import type { GroupBinding, ProjectionBinding } from "./projection-dispatch";
 import { createProjectionGroupRunnerLeaseName } from "./worker-lease";
 
 export type ProjectionReply =
@@ -44,6 +44,42 @@ export type RetryReply =
     }>
   | Readonly<{ kind: "contended" | "failed" }>;
 
+/** What one member of a multi-source group did in a pass or recovery step. */
+export type MemberReceipt = Readonly<{ checkpoint: bigint; processed: number }>;
+
+/**
+ * One pass of a multi-source group: each member that ran, in member order. A
+ * member after one that left a stream blocked, or one the pass deferred, is
+ * absent.
+ */
+export type GroupProjectionReply =
+  | Readonly<{ kind: "applied"; ownerId: string; fencingToken: bigint; members: readonly MemberReceipt[] }>
+  | Readonly<{ kind: "contended" | "failed" }>;
+
+/**
+ * One leased step of a multi-source group's reset and replay; a replay names
+ * each member's checkpoint and events applied, a completion each checkpoint.
+ */
+export type GroupRecoveryReply =
+  | Readonly<{
+      kind: "recovery";
+      ownerId: string;
+      fencingToken: bigint;
+      step: "current" | "reset" | "replayed" | "completed";
+      members?: readonly Readonly<{ checkpoint: bigint; processed?: number }>[];
+    }>
+  | Readonly<{ kind: "contended" | "failed" }>;
+
+/** A multi-source group's socket: as ProjectionPort, with each member's receipt and a retry naming its member. */
+export type GroupProjectionPort = Readonly<{
+  members: number;
+  probe: (verb: "live" | "ready", signal: AbortSignal) => Promise<void>;
+  attest: (signal: AbortSignal) => Promise<string>;
+  run: (fingerprint: string, signal: AbortSignal) => Promise<GroupProjectionReply>;
+  recover: (fingerprint: string, signal: AbortSignal, request?: RecoveryRequest) => Promise<GroupRecoveryReply>;
+  retry: (fingerprint: string, signal: AbortSignal, member: number, streamId: string) => Promise<RetryReply>;
+}>;
+
 export type ProjectionPort = Readonly<{
   probe: (verb: "live" | "ready", signal: AbortSignal) => Promise<void>;
   /** The host's fingerprint line, answered only after its startup verification. */
@@ -73,6 +109,8 @@ function unavailable() {
 export type CategoryHostDatabase = Readonly<{ database: string; schema: string; role: string; server: string }>;
 
 const IDENTIFIER = /^(?!pg_)[a-z0-9_]{1,63}$/u;
+// A bounded context name, as the line names its source database.
+const CONTEXT = /^[a-z][a-z0-9-]{0,62}$/u;
 const BUILD = /^[A-Za-z0-9._-]{1,64}$/u;
 // A DNS name and nonzero port, as the host's connector accepts and formats them.
 const SERVER = /^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?:[1-9]\d{0,4}$/u;
@@ -80,31 +118,64 @@ const SERVER = /^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?:[1-9]\d{0,4}$/u;
 const FINGERPRINT_LIMIT = 4096;
 const FINGERPRINT = /^fingerprint v1 [\x21-\x7e ]+\n$/u;
 
-/** The projections the native Discovery host serves, each on its own socket. */
-export type HostProjection = "category" | "search";
+/**
+ * The projections the native host serves, each on its own socket: the dedicated
+ * Discovery services, and the shared groups registered with the host by name
+ * (lowercase letters and digits in hyphen-separated words, at most 16 so the
+ * longest recovery reply, 109 bytes plus the name, fits the 128-byte read).
+ */
+export type HostProjection = "category" | "search" | "picker" | (string & {});
+const PROJECTION_NAME = /^(?=.{1,16}$)[a-z0-9]+(?:-[a-z0-9]+)*$/u;
+
+/** Whether the host could serve a projection under this name. */
+export function hostProjectionName(name: string): name is HostProjection {
+  return PROJECTION_NAME.test(name);
+}
 /** A setting the host attests because it changes what a projection writes. */
 export type HostSetting = "aliases=on" | "aliases=off";
 
+/** A context a hosted projection reads or writes beyond Discovery; each is a binding of its own. */
+export type HostSource = string;
+/**
+ * The databases the worker configured the host with: Discovery, the control
+ * plane, and each context a hosted projection reads or writes.
+ */
+export type HostDatabases = Readonly<
+  { discovery: CategoryHostDatabase; control: CategoryHostDatabase } & Partial<Record<HostSource, CategoryHostDatabase>>
+>;
+
+// A stream prefix the line names: printable, without a space or a comma.
+const STREAM_PREFIX = /^[\x21-\x2b\x2d-\x7e]{1,63}$/u;
+
 /**
  * The exact fingerprint line a projection host must attest for this worker: the
- * same build, replay contract, setting and database names the worker configured
- * it with. The category projection has no setting.
+ * same build, replay contract, stream prefixes, setting and database names the
+ * worker configured it with, naming the projection's own source and target
+ * bindings (once when they are the same database). Only search has a setting.
  */
 export function categoryHostFingerprint(
   input: Readonly<{
     build: string;
     binding: ProjectionBinding;
     setting?: HostSetting;
-    databases: Readonly<{
-      catalog: CategoryHostDatabase;
-      discovery: CategoryHostDatabase;
-      control: CategoryHostDatabase;
-    }>;
+    databases: HostDatabases;
   }>,
 ) {
   const { build, binding, databases, setting } = input;
-  const named = (name: "catalog" | "discovery" | "control") => {
-    const { database, schema, role, server } = databases[name];
+  const source = binding.sourceContextName;
+  const target = binding.targetContextName;
+  // A binding names only databases it was configured with, never the control plane;
+  // Discovery is never a source.
+  if (!CONTEXT.test(source) || source === "discovery" || source === "control" || !Object.hasOwn(databases, source))
+    throw unavailable();
+  if (!CONTEXT.test(target) || target === "control" || !Object.hasOwn(databases, target)) throw unavailable();
+  const prefixes = binding.streamPrefixes ?? [];
+  if (!prefixes.every((prefix) => STREAM_PREFIX.test(prefix))) throw unavailable();
+  const configuredDatabases: Readonly<Record<string, CategoryHostDatabase | undefined>> = databases;
+  const named = (name: string) => {
+    const configured = configuredDatabases[name];
+    if (!configured) throw unavailable();
+    const { database, schema, role, server } = configured;
     if (
       ![database, schema, role].every((value) => IDENTIFIER.test(value)) ||
       !SERVER.test(server) ||
@@ -115,6 +186,9 @@ export function categoryHostFingerprint(
   };
   if (!BUILD.test(build) || (setting !== undefined && setting !== "aliases=on" && setting !== "aliases=off"))
     throw unavailable();
+  // Every host holds the Discovery binding, so it is checked even where the
+  // projection reads and writes its source alone and the line omits it.
+  const discovery = named("discovery");
   const events = [...binding.eventTypes].sort().join(",");
   const line =
     [
@@ -127,9 +201,96 @@ export function categoryHostFingerprint(
       `checkpoint=${binding.checkpointKey}`,
       `lease=${createProjectionGroupRunnerLeaseName(binding)}`,
       `events=${events}`,
+      ...(prefixes.length ? [`streams=${prefixes.join(",")}`] : []),
       ...(setting === undefined ? [] : [setting]),
-      named("catalog"),
-      named("discovery"),
+      named(source),
+      ...(target === source ? [] : [target === "discovery" ? discovery : named(target)]),
+      named("control"),
+    ].join(" ") + "\n";
+  if (line.length > FINGERPRINT_LIMIT || !FINGERPRINT.test(line)) throw unavailable();
+  return line;
+}
+
+/**
+ * A setting a multi-source group's runner reads from the worker, which its host
+ * attests so a dispatcher never trusts a pass computed under a different
+ * decision. The market group reads the worker's Marketplace indexing decision.
+ */
+export type GroupHostSetting = "indexing=on" | "indexing=off";
+const GROUP_HOST_SETTINGS: readonly string[] = ["indexing=on", "indexing=off"];
+
+/**
+ * The exact fingerprint line a multi-source group's host must attest: the build,
+ * the group's target, projection, revision and lease, each member in manifest
+ * order (its source, subscription, checkpoint, order, events and any stream
+ * prefixes), then any group setting the runner's behavior depends on, then the
+ * bindings of each source and the target once, in that order, and the control
+ * plane.
+ */
+export function groupHostFingerprint(
+  input: Readonly<{
+    build: string;
+    binding: GroupBinding;
+    databases: HostDatabases;
+    setting?: GroupHostSetting;
+  }>,
+) {
+  const { build, binding, databases, setting } = input;
+  if (setting !== undefined && !GROUP_HOST_SETTINGS.includes(setting)) throw unavailable();
+  const members = binding.members;
+  const target = binding.targetContextName;
+  if (!BUILD.test(build) || members.length < 2 || members.length > 8) throw unavailable();
+  if (!CONTEXT.test(target) || target === "control" || !Object.hasOwn(databases, target)) throw unavailable();
+  for (const [i, member] of members.entries()) {
+    const source = member.sourceContextName;
+    if (
+      !CONTEXT.test(source) ||
+      source === "control" ||
+      !Object.hasOwn(databases, source) ||
+      member.targetContextName !== target ||
+      member.projectionName !== binding.projectionName ||
+      member.projectionRevision !== binding.projectionRevision ||
+      member.cascadeBudget !== undefined ||
+      !member.eventTypes.length ||
+      !(member.streamPrefixes ?? []).every((prefix) => STREAM_PREFIX.test(prefix)) ||
+      members
+        .slice(0, i)
+        .some((other) => other.sourceContextName === source || other.checkpointKey === member.checkpointKey) ||
+      (i > 0 && members[i - 1]!.order > member.order)
+    )
+      throw unavailable();
+  }
+  const configuredDatabases: Readonly<Record<string, CategoryHostDatabase | undefined>> = databases;
+  const named = (name: string) => {
+    const configured = configuredDatabases[name];
+    if (!configured) throw unavailable();
+    const { database, schema, role, server } = configured;
+    if (
+      ![database, schema, role].every((value) => IDENTIFIER.test(value)) ||
+      !SERVER.test(server) ||
+      Number(server.slice(server.lastIndexOf(":") + 1)) > 65535
+    )
+      throw unavailable();
+    return `${name}=${database}.${schema}.${role}@${server}`;
+  };
+  const contexts = [...new Set([...members.map((member) => member.sourceContextName), target])];
+  const line =
+    [
+      "fingerprint v1",
+      `build=${build}`,
+      `target=${target}`,
+      `projection=${binding.projectionName}@${binding.projectionRevision}`,
+      `lease=${createProjectionGroupRunnerLeaseName(binding)}`,
+      ...members.flatMap((member) => [
+        `source=${member.sourceContextName}`,
+        `subscription=${member.subscriptionName}@${member.subscriptionVersion}`,
+        `checkpoint=${member.checkpointKey}`,
+        `order=${member.order}`,
+        `events=${[...member.eventTypes].sort().join(",")}`,
+        ...(member.streamPrefixes?.length ? [`streams=${member.streamPrefixes.join(",")}`] : []),
+      ]),
+      ...(setting === undefined ? [] : [setting]),
+      ...contexts.map(named),
       named("control"),
     ].join(" ") + "\n";
   if (line.length > FINGERPRINT_LIMIT || !FINGERPRINT.test(line)) throw unavailable();
@@ -140,28 +301,39 @@ export function categoryHostFingerprint(
  * The most cascade refreshes one pass of each projection may commit beyond its
  * events: the runner's chunk budget, which a dispatcher binding repeats.
  */
-export const HOST_CASCADE_BUDGET: Readonly<Record<HostProjection, number>> = Object.freeze({
+export const HOST_CASCADE_BUDGET: Readonly<Record<"category" | "search" | "picker", number>> = Object.freeze({
   category: 0,
   search: 500,
+  picker: 0,
 });
+/** A projection's cascade budget; a shared group does not cascade. */
+export function hostCascadeBudget(projection: HostProjection) {
+  return Object.hasOwn(HOST_CASCADE_BUDGET, projection)
+    ? HOST_CASCADE_BUDGET[projection as keyof typeof HOST_CASCADE_BUDGET]
+    : 0;
+}
 // A pass reads at most one page of events.
 const PAGE_LIMIT = 100;
 
-const APPLIED = {
-  category: /^applied (native-category-[0-9a-f]{32}) ([1-9]\d{0,18}) (0|[1-9]\d{0,18}) (0|[1-9]\d{0,2})\n$/u,
-  search: /^applied (native-search-[0-9a-f]{32}) ([1-9]\d{0,18}) (0|[1-9]\d{0,18}) (0|[1-9]\d{0,2})\n$/u,
-} as const;
+// Each socket's owner names its projection; another projection's reply is refused.
+// A name is lowercase letters, digits and hyphens, so it needs no escaping.
+function ownerPattern(projection: HostProjection, rest: string) {
+  if (!hostProjectionName(projection)) throw unavailable();
+  return new RegExp(`^${rest.replace("OWNER", `(native-${projection}-[0-9a-f]{32})`)}\\n$`, "u");
+}
+const APPLIED = (projection: HostProjection) =>
+  ownerPattern(projection, String.raw`applied OWNER ([1-9]\d{0,18}) (0|[1-9]\d{0,18}) (0|[1-9]\d{0,2})`);
 
 function parseReply(frame: string, projection: HostProjection): ProjectionReply {
   if (frame === "contended\n") return { kind: "contended" };
   if (frame === "failed\n") return { kind: "failed" };
   // Each socket's owner names its projection; another projection's receipt is refused.
-  const match = APPLIED[projection].exec(frame);
+  const match = APPLIED(projection).exec(frame);
   if (!match) throw unavailable();
   const fencingToken = BigInt(match[2]!);
   const checkpoint = BigInt(match[3]!);
   const processed = Number(match[4]);
-  const budget = HOST_CASCADE_BUDGET[projection];
+  const budget = hostCascadeBudget(projection);
   if (
     fencingToken > MAX_I64 ||
     checkpoint > MAX_I64 ||
@@ -175,17 +347,16 @@ function parseReply(frame: string, projection: HostProjection): ProjectionReply 
 // Replay passes for up to half the host's 40 s pass deadline: at most a few
 // hundred pages, each of at most PAGE_LIMIT events. Each socket's owner names
 // its projection, as for a pass.
-const RECOVERY = {
-  category:
-    /^recovery (native-category-[0-9a-f]{32}) ([1-9]\d{0,18}) (current|reset|replayed (0|[1-9]\d{0,18}) (0|[1-9]\d{0,8})|completed (0|[1-9]\d{0,18}))\n$/u,
-  search:
-    /^recovery (native-search-[0-9a-f]{32}) ([1-9]\d{0,18}) (current|reset|replayed (0|[1-9]\d{0,18}) (0|[1-9]\d{0,8})|completed (0|[1-9]\d{0,18}))\n$/u,
-} as const;
+const RECOVERY = (projection: HostProjection) =>
+  ownerPattern(
+    projection,
+    String.raw`recovery OWNER ([1-9]\d{0,18}) (current|reset|replayed (0|[1-9]\d{0,18}) (0|[1-9]\d{0,8})|completed (0|[1-9]\d{0,18}))`,
+  );
 
 function parseRecovery(frame: string, projection: HostProjection): RecoveryReply {
   if (frame === "contended\n") return { kind: "contended" };
   if (frame === "failed\n") return { kind: "failed" };
-  const match = RECOVERY[projection].exec(frame);
+  const match = RECOVERY(projection).exec(frame);
   if (!match) throw unavailable();
   const fencingToken = BigInt(match[2]!);
   const checkpoint = match[4] ?? match[6];
@@ -217,19 +388,18 @@ function streamHex(streamId: string) {
   return bytes.toString("hex");
 }
 
-const RETRY = {
-  category:
-    /^retry (native-category-[0-9a-f]{32}) ([1-9]\d{0,18}) (0|[1-9]\d{0,15}) (0|[1-9]\d{0,15}) (resolved|already-resolved|transient|poison|deferred|cascade|deadline)\n$/u,
-  search:
-    /^retry (native-search-[0-9a-f]{32}) ([1-9]\d{0,18}) (0|[1-9]\d{0,15}) (0|[1-9]\d{0,15}) (resolved|already-resolved|transient|poison|deferred|cascade|deadline)\n$/u,
-} as const;
+const RETRY = (projection: HostProjection) =>
+  ownerPattern(
+    projection,
+    String.raw`retry OWNER ([1-9]\d{0,18}) (0|[1-9]\d{0,15}) (0|[1-9]\d{0,15}) (resolved|already-resolved|transient|poison|deferred|cascade|deadline)`,
+  );
 // "retry", owner, fence, two counts and the longest state, with separators.
 const RETRY_REPLY_LIMIT = 160;
 
 function parseRetry(frame: string, projection: HostProjection): RetryReply {
   if (frame === "contended\n") return { kind: "contended" };
   if (frame === "failed\n") return { kind: "failed" };
-  const match = RETRY[projection].exec(frame);
+  const match = RETRY(projection).exec(frame);
   if (!match) throw unavailable();
   const fencingToken = BigInt(match[2]!);
   const inspected = Number(match[3]);
@@ -254,6 +424,71 @@ function parseRetry(frame: string, projection: HostProjection): RetryReply {
   };
 }
 
+// A multi-source group's pass names how many members ran (at most eight, the
+// runner's limit), then each one's checkpoint and events applied.
+const GROUP_APPLIED = (projection: HostProjection) =>
+  ownerPattern(
+    projection,
+    String.raw`applied OWNER ([1-9]\d{0,18}) ([1-8])((?: (?:0|[1-9]\d{0,18}) (?:0|[1-9]\d{0,2}))+)`,
+  );
+const GROUP_RECOVERY = (projection: HostProjection) =>
+  ownerPattern(
+    projection,
+    String.raw`recovery OWNER ([1-9]\d{0,18}) (current|reset|replayed ([1-8])((?: (?:0|[1-9]\d{0,18}) (?:0|[1-9]\d{0,8}))+)|completed ([1-8])((?: (?:0|[1-9]\d{0,18}))+))`,
+  );
+// "recovery", owner, fence and up to eight members' checkpoints and counts.
+const GROUP_REPLY_LIMIT = 512;
+
+// The numbers after a member count, in `width`-sized receipts.
+function receipts(count: string, fields: string, width: 1 | 2, members: number): bigint[][] {
+  const numbers = fields.trim().split(" ").map(BigInt);
+  const n = Number(count);
+  if (n > members || numbers.length !== n * width || numbers.some((value) => value > MAX_I64)) throw unavailable();
+  return Array.from({ length: n }, (_, i) => numbers.slice(i * width, (i + 1) * width));
+}
+
+function parseGroupReply(frame: string, projection: HostProjection, members: number): GroupProjectionReply {
+  if (frame === "contended\n") return { kind: "contended" };
+  if (frame === "failed\n") return { kind: "failed" };
+  const match = GROUP_APPLIED(projection).exec(frame);
+  if (!match) throw unavailable();
+  const fencingToken = BigInt(match[2]!);
+  if (fencingToken > MAX_I64) throw unavailable();
+  const ran = receipts(match[3]!, match[4]!, 2, members).map(([checkpoint, processed]) => {
+    if (processed! > BigInt(PAGE_LIMIT) || processed! > checkpoint!) throw unavailable();
+    return Object.freeze({ checkpoint: checkpoint!, processed: Number(processed) });
+  });
+  return { kind: "applied", ownerId: match[1]!, fencingToken, members: Object.freeze(ran) };
+}
+
+function parseGroupRecovery(frame: string, projection: HostProjection, members: number): GroupRecoveryReply {
+  if (frame === "contended\n") return { kind: "contended" };
+  if (frame === "failed\n") return { kind: "failed" };
+  const match = GROUP_RECOVERY(projection).exec(frame);
+  if (!match) throw unavailable();
+  const fencingToken = BigInt(match[2]!);
+  if (fencingToken > MAX_I64) throw unavailable();
+  const step = match[3]!.split(" ")[0] as "current" | "reset" | "replayed" | "completed";
+  const replayed =
+    match[4] === undefined
+      ? undefined
+      : receipts(match[4], match[5]!, 2, members).map(([checkpoint, processed]) =>
+          Object.freeze({ checkpoint: checkpoint!, processed: Number(processed) }),
+        );
+  const completed =
+    match[6] === undefined
+      ? undefined
+      : receipts(match[6], match[7]!, 1, members).map(([checkpoint]) => Object.freeze({ checkpoint: checkpoint! }));
+  const receipt = replayed ?? completed;
+  return {
+    kind: "recovery",
+    ownerId: match[1]!,
+    fencingToken,
+    step,
+    ...(receipt === undefined ? {} : { members: Object.freeze(receipt) }),
+  };
+}
+
 export function createCategoryProjectionSocket(path: string | (() => string)): ProjectionPort {
   return createProjectionSocket(path, "category");
 }
@@ -261,6 +496,89 @@ export function createCategoryProjectionSocket(path: string | (() => string)): P
 /** A client for one projection's socket on the native host; it sends only that projection's run verb. */
 /** `path` may name the endpoint at each connection: a restarted Windows development host listens on new pipes. */
 export function createProjectionSocket(path: string | (() => string), projection: HostProjection): ProjectionPort {
+  const { request, verbs } = projectionConnection(path, projection, 1);
+  return {
+    probe: async (verb, signal) => {
+      if ((verb !== "live" && verb !== "ready") || (await request(verb, signal)) !== verb + "\n") throw unavailable();
+    },
+    attest: async (signal) => {
+      const frame = await request("fingerprint", signal);
+      if (!FINGERPRINT.test(frame)) throw unavailable();
+      return frame;
+    },
+    run: async (fingerprint, signal) => {
+      if (fingerprint.length > FINGERPRINT_LIMIT || !FINGERPRINT.test(fingerprint)) throw unavailable();
+      return parseReply(await request(verbs.run, signal, fingerprint), projection);
+    },
+    // The host recovers each group it serves: category by replay alone, search
+    // by rebuilding its index from the mirrors and replaying (generation cutover).
+    recover: async (fingerprint, signal, step = "recover") => {
+      if (fingerprint.length > FINGERPRINT_LIMIT || !FINGERPRINT.test(fingerprint)) throw unavailable();
+      if (step !== "recover" && step !== "rebuild") throw unavailable();
+      return parseRecovery(
+        await request(step === "rebuild" ? verbs.rebuild : verbs.recover, signal, fingerprint),
+        projection,
+      );
+    },
+    // The stream id travels as hex, before the fingerprint the host checks.
+    retry: async (fingerprint, signal, streamId) => {
+      if (fingerprint.length > FINGERPRINT_LIMIT || !FINGERPRINT.test(fingerprint)) throw unavailable();
+      return parseRetry(await request(verbs.retry, signal, `${streamHex(streamId)} ${fingerprint}`), projection);
+    },
+  };
+}
+
+/**
+ * A client for a multi-source group's socket on the native host: the same verbs,
+ * with each member's receipt in a reply and the member's index in a retry.
+ */
+export function createGroupProjectionSocket(
+  path: string | (() => string),
+  projection: HostProjection,
+  members: number,
+): GroupProjectionPort {
+  if (!Number.isSafeInteger(members) || members < 2 || members > 8) throw unavailable();
+  const { request, verbs } = projectionConnection(path, projection, members);
+  const expected = (fingerprint: string) => {
+    if (fingerprint.length > FINGERPRINT_LIMIT || !FINGERPRINT.test(fingerprint)) throw unavailable();
+  };
+  return {
+    members,
+    probe: async (verb, signal) => {
+      if ((verb !== "live" && verb !== "ready") || (await request(verb, signal)) !== verb + "\n") throw unavailable();
+    },
+    attest: async (signal) => {
+      const frame = await request("fingerprint", signal);
+      if (!FINGERPRINT.test(frame)) throw unavailable();
+      return frame;
+    },
+    run: async (fingerprint, signal) => {
+      expected(fingerprint);
+      return parseGroupReply(await request(verbs.run, signal, fingerprint), projection, members);
+    },
+    recover: async (fingerprint, signal, step = "recover") => {
+      expected(fingerprint);
+      if (step !== "recover" && step !== "rebuild") throw unavailable();
+      return parseGroupRecovery(
+        await request(step === "rebuild" ? verbs.rebuild : verbs.recover, signal, fingerprint),
+        projection,
+        members,
+      );
+    },
+    retry: async (fingerprint, signal, member, streamId) => {
+      expected(fingerprint);
+      if (!Number.isSafeInteger(member) || member < 0 || member >= members) throw unavailable();
+      return parseRetry(
+        await request(verbs.retry, signal, `${member} ${streamHex(streamId)} ${fingerprint}`),
+        projection,
+      );
+    },
+  };
+}
+
+/** One request at a time on a projection's socket; a group of several members' replies may be longer. */
+function projectionConnection(path: string | (() => string), projection: HostProjection, members: number) {
+  if (!hostProjectionName(projection)) throw unavailable();
   const endpoint = typeof path === "function" ? path : () => path;
   const run = `${projection}.run` as const;
   const recover = `${projection}.recover` as const;
@@ -301,7 +619,14 @@ export function createProjectionSocket(path: string | (() => string), projection
           reject(unavailable());
         });
         socket.on("data", (chunk: Buffer) => {
-          const limit = verb === "fingerprint" ? FINGERPRINT_LIMIT : verb === retry ? RETRY_REPLY_LIMIT : 128;
+          const limit =
+            verb === "fingerprint"
+              ? FINGERPRINT_LIMIT
+              : verb === retry
+                ? RETRY_REPLY_LIMIT
+                : members > 1 && leased
+                  ? GROUP_REPLY_LIMIT
+                  : 128;
           if (frame.length + chunk.length > limit) return fail();
           frame += chunk.toString("latin1");
         });
@@ -322,30 +647,5 @@ export function createProjectionSocket(path: string | (() => string), projection
       busy = false;
     }
   };
-  return {
-    probe: async (verb, signal) => {
-      if ((verb !== "live" && verb !== "ready") || (await request(verb, signal)) !== verb + "\n") throw unavailable();
-    },
-    attest: async (signal) => {
-      const frame = await request("fingerprint", signal);
-      if (!FINGERPRINT.test(frame)) throw unavailable();
-      return frame;
-    },
-    run: async (fingerprint, signal) => {
-      if (fingerprint.length > FINGERPRINT_LIMIT || !FINGERPRINT.test(fingerprint)) throw unavailable();
-      return parseReply(await request(run, signal, fingerprint), projection);
-    },
-    // The host recovers each group it serves: category by replay alone, search
-    // by rebuilding its index from the mirrors and replaying (generation cutover).
-    recover: async (fingerprint, signal, step = "recover") => {
-      if (fingerprint.length > FINGERPRINT_LIMIT || !FINGERPRINT.test(fingerprint)) throw unavailable();
-      if (step !== "recover" && step !== "rebuild") throw unavailable();
-      return parseRecovery(await request(step === "rebuild" ? rebuild : recover, signal, fingerprint), projection);
-    },
-    // The stream id travels as hex, before the fingerprint the host checks.
-    retry: async (fingerprint, signal, streamId) => {
-      if (fingerprint.length > FINGERPRINT_LIMIT || !FINGERPRINT.test(fingerprint)) throw unavailable();
-      return parseRetry(await request(retry, signal, `${streamHex(streamId)} ${fingerprint}`), projection);
-    },
-  };
+  return { request, verbs: { run, recover, rebuild, retry } };
 }

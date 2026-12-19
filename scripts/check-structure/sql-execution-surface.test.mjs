@@ -20,8 +20,7 @@ const sqlExecutionSurfaceFile = path.join(repoRoot, "scripts/check-structure/sql
 const testOnlyDirectorySegments = ["__tests__", "e2e", "fixtures", "tests", "fixture", "test", "test-support"];
 const exactRemovedModules = [
   "bounded-contexts/catalog/support/test-support/source-observation-fixtures.ts",
-  "deployables/admin-web/src/test/setup.ts",
-  // marketplace-web's test setup module left with the deleted deployable.
+  // marketplace-web's and admin-web's test setup modules left with those deleted deployables.
   "deployables/platform-api/src/test-support/provider-gateways.ts",
   "deployables/platform-worker/src/test-support/provider-gateways.ts",
 ];
@@ -350,7 +349,7 @@ describe("SQL execution fixture matrix through the real guard entrypoint", () =>
         "resolveProjectionDb(context, db)",
       ],
       ["bounded-contexts/catalog/features/categories/read-model/queries.ts", 82, "db"],
-      ["bounded-contexts/discovery/features/search/read-model/market-signals.ts", 84, "db"],
+      ["bounded-contexts/discovery/features/search/read-model/market-signals.ts", 92, "db"],
       [fixtureFile, 29, "db"],
       [fixtureFile, 33, "db"],
       [fixtureFile, 37, "db"],
@@ -985,7 +984,7 @@ describe("repository-wide SQL execution partition", () => {
       expect(JSON.stringify(mutant)).not.toBe(baseline);
   });
 
-  it("measures the exact four-module and enforcement-neutral partition transition", () => {
+  it("measures the exact three-module and enforcement-neutral partition transition", () => {
     const trackedFiles = execFileSync("git", ["ls-files", "-z", "--cached"], {
       cwd: repoRoot,
       encoding: "utf8",

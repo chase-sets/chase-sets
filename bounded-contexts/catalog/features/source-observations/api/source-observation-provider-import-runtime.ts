@@ -4,6 +4,7 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { isDurableJobHandoffError } from "@chase-sets/platform-runtime/durable-job-store";
 import { toJsonValue, type JsonValue } from "@chase-sets/primitives/json";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
+import { CatalogDomainError } from "../../../support/runtime-support/common";
 import type { CatalogItemServices } from "../../catalog-items/api/runtime";
 import type { ReferenceDataServices } from "../../reference-data/api/runtime";
 import { isPokemonCardSourceObservationNormalized } from "../domain/domain";
@@ -54,7 +55,10 @@ import {
 } from "./source-observation-promotion-execution";
 import { ensurePokemonReferenceHierarchy } from "./source-observation-promotion-reference-hierarchy";
 import { sourceObservationStreamId } from "./source-observation-stream-identity";
-import type { SourceObservationMergeCandidateRuntime } from "./source-observation-merge-candidate-runtime";
+import type {
+  ReviewedCatalogItemReferenceRefresh,
+  SourceObservationMergeCandidateRuntime,
+} from "./source-observation-merge-candidate-runtime";
 
 export type SourceObservationProviderImportRuntimeDeps = Readonly<{
   deps: CatalogRuntimeDeps;
@@ -68,6 +72,35 @@ export type SourceObservationProviderImportRuntimeDeps = Readonly<{
     "persistCatalogMergeCandidatesFromObservations" | "sourceObservationRecordToCandidateRow"
   >;
 }>;
+
+export async function linkReviewedCatalogItemReferences(input: {
+  items: CatalogItemServices;
+  refresh: ReviewedCatalogItemReferenceRefresh;
+  context: EventStoreContext;
+}): Promise<Readonly<{ linked: number; alreadyLinked: number; refused: number }>> {
+  let linked = 0;
+  let alreadyLinked = 0;
+  let refused = 0;
+  for (const reference of input.refresh.references) {
+    try {
+      const result = await input.items.commandHandler({
+        streamId: `catalog.item-${input.refresh.catalogItemId}`,
+        command: {
+          type: "LinkExternalCatalogItemReference",
+          providerKey: reference.providerKey,
+          externalKey: reference.externalKey,
+        },
+        context: input.context,
+      });
+      if (result.newEvents.length > 0) linked += 1;
+      else alreadyLinked += 1;
+    } catch (error) {
+      if (!(error instanceof CatalogDomainError)) throw error;
+      refused += 1;
+    }
+  }
+  return { linked, alreadyLinked, refused };
+}
 
 /**
  * Provider-adapter import: resolve the import targets a profile version covers,
@@ -452,18 +485,35 @@ export function createSourceObservationProviderImportRuntime({
         observedAt: importObservedAt,
       });
 
+      let reviewedEvidenceChanged = 0;
+      let reviewedCatalogItemReferencesRefreshed = 0;
+      let reviewedCatalogItemReferencesAlreadyLinked = 0;
+      let reviewedCatalogItemReferencesPendingApplication = 0;
+      let reviewedCatalogItemReferencesRefused = 0;
       if (input.syncRunId && recordedObservations.length > 0) {
         const reconcile = (signal?: AbortSignal) =>
           persistCatalogMergeCandidatesFromObservations(
             recordedObservations.map((recorded) => sourceObservationRecordToCandidateRow(recorded.observation)),
             input.context,
-            { preserveTerminalProviderReplays: true, signal },
+            {
+              preserveTerminalProviderReplays: true,
+              signal,
+              onReviewedCatalogItemReferenceRefresh: async (refresh) => {
+                const result = await linkReviewedCatalogItemReferences({
+                  items,
+                  refresh,
+                  context: input.context,
+                });
+                reviewedCatalogItemReferencesRefreshed += result.linked;
+                reviewedCatalogItemReferencesAlreadyLinked += result.alreadyLinked;
+                reviewedCatalogItemReferencesRefused += result.refused;
+              },
+            },
           );
-        if (input.runImportSideEffect) {
-          await input.runImportSideEffect(reconcile);
-        } else {
-          await reconcile();
-        }
+        const reconciled = input.runImportSideEffect ? await input.runImportSideEffect(reconcile) : await reconcile();
+        reviewedEvidenceChanged = reconciled.reviewedEvidenceChangedCandidateIds.length;
+        reviewedCatalogItemReferencesPendingApplication =
+          reconciled.reviewedCatalogItemReferenceRefreshesPendingApplication;
       }
 
       return {
@@ -477,7 +527,13 @@ export function createSourceObservationProviderImportRuntime({
           payloadFailures.length > 0
             ? payloadFailureReason(payloadFailures, observed, input.providerProfile.displayName)
             : observed > 0
-              ? null
+              ? reviewedEvidenceChangedReason(
+                  reviewedEvidenceChanged,
+                  reviewedCatalogItemReferencesRefreshed,
+                  reviewedCatalogItemReferencesAlreadyLinked,
+                  reviewedCatalogItemReferencesPendingApplication,
+                  reviewedCatalogItemReferencesRefused,
+                )
               : `No provider payloads found for ${input.target.name}.`,
         providerUsageEvidence: providerUsageEvidenceFromImportPlan(plan, providerUsageRequestKeys),
       };
@@ -525,6 +581,55 @@ export function createSourceObservationProviderImportRuntime({
     }
 
     return providerAdapterRegistry.require(profileVersion.providerKey);
+  }
+
+  // Reviewed decisions stand. Additive external references are linked automatically for applied
+  // candidate promotions; other changed facts remain review-preserved.
+  function reviewedEvidenceChangedReason(
+    count: number,
+    referencesRefreshed: number,
+    referencesAlreadyLinked: number,
+    referencesPendingApplication: number,
+    referencesRefused: number,
+  ): string | null {
+    if (count === 0) return null;
+    const candidateText =
+      count === 1
+        ? "1 reviewed Catalog Merge Candidate kept its decision"
+        : `${count} reviewed Catalog Merge Candidates kept their decisions`;
+    if (referencesRefreshed > 0 || referencesPendingApplication > 0 || referencesRefused > 0) {
+      const details: string[] = [];
+      if (referencesRefreshed > 0) {
+        details.push(
+          referencesRefreshed === 1
+            ? "1 additive external Catalog Item reference was linked to its promoted Catalog Item"
+            : `${referencesRefreshed} additive external Catalog Item references were linked to promoted Catalog Items`,
+        );
+      }
+      if (referencesAlreadyLinked > 0) {
+        details.push(
+          referencesAlreadyLinked === 1
+            ? "1 external Catalog Item reference was already linked to its promoted Catalog Item"
+            : `${referencesAlreadyLinked} external Catalog Item references were already linked to promoted Catalog Items`,
+        );
+      }
+      if (referencesPendingApplication > 0) {
+        details.push(
+          referencesPendingApplication === 1
+            ? "1 new external Catalog Item reference will be linked on the next import after its candidate promotion is applied"
+            : `${referencesPendingApplication} new external Catalog Item references will be linked on the next import after their candidate promotions are applied`,
+        );
+      }
+      if (referencesRefused > 0) {
+        details.push(
+          referencesRefused === 1
+            ? "1 external Catalog Item reference could not be linked because its Catalog Item cannot be modified"
+            : `${referencesRefused} external Catalog Item references could not be linked because their Catalog Items cannot be modified`,
+        );
+      }
+      return `${candidateText} although provider evidence changed. ${details.join("; ")}; reviewed Catalog Item facts and identity were not rewritten.`;
+    }
+    return `${candidateText} although provider evidence changed. No reviewed Catalog Item facts or identity were rewritten; non-additive evidence remains preserved under the reviewed decision.`;
   }
 
   function payloadFailureReason(failures: readonly string[], observed: number, providerDisplayName: string): string {

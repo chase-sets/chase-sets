@@ -6,7 +6,7 @@ import type { FieldIds } from "../../fields/api/seed";
 import type { ComponentCommand } from "../../components/domain/domain";
 import type { BlueprintCommand } from "../domain/domain";
 import { seedComponents, type ComponentIds } from "../../components/api/seed";
-import { seedBlueprints, seedLorcanaBlueprints, seedOnePieceBlueprints } from "./seed";
+import { seedBlueprints, seedLorcanaBlueprints, seedOnePieceBlueprints, seedYugiohBlueprints } from "./seed";
 
 function seedFixture() {
   const commands: Array<{ streamId: string; command: ComponentCommand | BlueprintCommand }> = [];
@@ -69,6 +69,7 @@ describe("blueprint seed", () => {
       ["magic-card-product-resolution", "magic-card-print", "magic-sealed-product"],
       ["one-piece-card-product-resolution", "one-piece-card-print", "one-piece-sealed-product"],
       ["lorcana-card-product-resolution", "lorcana-card-print", "lorcana-sealed-product"],
+      ["yugioh-card-product-resolution", "yugioh-card-print", "yugioh-sealed-product"],
     ]) {
       expect(resolutionCommands(`catalog.component-${components[component]}`)).toEqual(
         rules.map((rule) => ({ type: "AddDimensionRuleToComponent", ...rule })),
@@ -109,6 +110,7 @@ describe("blueprint seed", () => {
             { fieldId: "fld_card-name", required: true },
             { fieldId: "fld_set", required: true },
             { fieldId: "fld_card-variant", required: false },
+            { fieldId: "fld_card-type", required: false },
           ]),
         }),
       }),
@@ -175,6 +177,50 @@ describe("blueprint seed", () => {
           command.type === "SetBlueprintProductResolutionRules",
       ),
     ).toBe(false);
+  });
+
+  it("seeds the Yu-Gi-Oh! card print and sealed blueprints the provider profiles map to", async () => {
+    const { commands, services, dims, fields } = seedFixture();
+    const ids = await seedYugiohBlueprints(services, keyBackedIds("cmp") as ComponentIds, dims, fields);
+
+    expect(ids).toEqual({
+      "yugioh-card-print": catalogSeedIds.blueprints.yugiohCardPrint,
+      "yugioh-sealed-product": catalogSeedIds.blueprints.yugiohSealedProduct,
+    });
+    const streamCommands = (blueprintId: string) =>
+      commands.filter(({ streamId }) => streamId === `catalog.blueprint-${blueprintId}`).map(({ command }) => command);
+    const card = streamCommands(catalogSeedIds.blueprints.yugiohCardPrint);
+    expect(card[0]).toMatchObject({ type: "CreateBlueprint", key: "yugioh-card-print" });
+    expect(card).toContainEqual({
+      type: "SetBlueprintFields",
+      fieldRules: [
+        { fieldId: "fld_card-number", required: true },
+        { fieldId: "fld_card-name", required: true },
+        { fieldId: "fld_set", required: true },
+        { fieldId: "fld_rarity", required: false },
+        { fieldId: "fld_card-type", required: false },
+        { fieldId: "fld_release-year", required: false },
+      ],
+    });
+    expect(card).toContainEqual({
+      type: "SetBlueprintProductResolutionRules",
+      canonicalDimensionOrder: ["dim_form", "dim_condition", "dim_grading_company", "dim_grade"],
+    });
+    expect(card.at(-1)).toEqual({ type: "PublishBlueprint" });
+
+    const sealed = streamCommands(catalogSeedIds.blueprints.yugiohSealedProduct);
+    expect(sealed[0]).toMatchObject({ type: "CreateBlueprint", key: "yugioh-sealed-product" });
+    expect(sealed).toContainEqual({
+      type: "SetBlueprintFields",
+      fieldRules: [
+        { fieldId: "fld_set", required: true },
+        { fieldId: "fld_sealed-product-form", required: true },
+        { fieldId: "fld_pack-count", required: false },
+        { fieldId: "fld_release-year", required: false },
+      ],
+    });
+    expect(sealed.some(({ type }) => type === "SetBlueprintProductResolutionRules")).toBe(false);
+    expect(sealed.at(-1)).toEqual({ type: "PublishBlueprint" });
   });
 });
 

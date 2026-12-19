@@ -18,6 +18,7 @@ export const channelsWakeRegistryEntry = registryEntry({
     "channels:platform-policy-document-projection",
     "channels:tcgplayer-csv-projection",
     "fulfillment:fulfillment-channel-observation-subscription",
+    "fulfillment:fulfillment-channel-tracking-writeback-subscription",
     "pricing:pricing-seller-market-evidence-projection",
   ],
   routeDependencyIds: [

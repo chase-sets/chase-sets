@@ -232,6 +232,68 @@ describe("MTGJSON coordinate compatibility and refusal", () => {
     },
   );
 
+  it.each(unitKeys)("keeps only the set's identity in each %s payload, not the whole set file", async (unitKey) => {
+    const bulkyCards = Array.from({ length: 3 }, (_, index) => ({
+      uuid: `00000000-0000-4000-8000-00000000000${index}`,
+      name: `Card ${index}`,
+      number: String(index + 1),
+      rarity: "common",
+      identifiers: { scryfallId: `scryfall-${index}` },
+      foreignData: [{ language: "German", name: "x".repeat(20_000) }],
+    }));
+    const setFile = {
+      meta: { date: "2026-12-18", version: "5.3.0+20261218" },
+      data: {
+        code: "TSP",
+        name: "Time Spiral",
+        type: "expansion",
+        block: "Time Spiral",
+        releaseDate: "2006-10-06",
+        baseSetSize: 301,
+        totalSetSize: 422,
+        keyruneCode: "TSP",
+        tcgplayerGroupId: 1,
+        cards: bulkyCards,
+        tokens: [{ name: "Saproling", text: "t".repeat(20_000) }],
+        decks: [{ name: "Theme deck", mainBoard: [{ uuid: bulkyCards[0]!.uuid }] }],
+        booster: { default: { sheets: { common: { cards: { a: 1 } } }, notes: "b".repeat(20_000) } },
+        sealedProduct: [{ name: "Time Spiral Booster Box", category: "booster_box" }],
+        translations: { German: "Zeitspirale" },
+      },
+    };
+    const fetch = vi.fn(
+      async () =>
+        new Response(JSON.stringify(setFile), { status: 200, headers: { "content-type": "application/json" } }),
+    ) as typeof globalThis.fetch;
+    const adapter = createMtgjsonProviderAdapter({ fetch });
+    const plan = await adapter.planImport({ unitKey, scopeKey: "set", values: { setCode: "TSP" } });
+
+    const payloads = await collectPayloads(adapter.fetchPayloads(plan));
+
+    const expectedSet = {
+      code: "TSP",
+      name: "Time Spiral",
+      type: "expansion",
+      block: "Time Spiral",
+      releaseDate: "2006-10-06",
+      baseSetSize: 301,
+      totalSetSize: 422,
+      keyruneCode: "TSP",
+      tcgplayerGroupId: 1,
+    };
+    expect(payloads).toHaveLength(unitKey === MTGJSON_MTG_SET_REFERENCE_DATA_UNIT_KEY ? 1 : bulkyCards.length);
+    for (const [index, envelope] of payloads.entries()) {
+      expect(envelope.payload.set).toEqual(expectedSet);
+      if (envelope.payload.kind === "single-card") {
+        expect(envelope.payload.card).toEqual(bulkyCards[index]);
+        expect(JSON.stringify(envelope.payload).length).toBeLessThan(JSON.stringify(bulkyCards[index]).length + 1_024);
+      } else {
+        expect(JSON.stringify(envelope.payload).length).toBeLessThan(1_024);
+      }
+    }
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
   it("fails a stalled MTGJSON set list query with a terminal timeout instead of hanging", async () => {
     const fetch = vi.fn(
       (_input: RequestInfo | URL, init?: RequestInit) =>
@@ -852,8 +914,8 @@ describe("ProviderAdapterRegistry", () => {
             cardNumber: "41",
             setCode: "1",
             setName: "The First Chapter",
-            rarity: "Super Rare",
-            cardType: "Storyborn Hero Queen",
+            rarity: "Uncommon",
+            cardType: "Dreamborn Hero Queen Sorcerer",
             inkColor: "Amethyst",
             tcgplayerProductId: "1005010",
           },
@@ -1267,9 +1329,11 @@ describe("ProviderAdapterRegistry", () => {
       new URL("../runtime.ts", import.meta.url),
       new URL("../route.ts", import.meta.url),
       new URL("../route-modules/route-helpers.ts", import.meta.url),
-      new URL("../../ui/workbench-shell.tsx", import.meta.url),
-      new URL("../../ui/integrations-surface-page.tsx", import.meta.url),
-      new URL("../../ui/workbench-workspace-renderers.tsx", import.meta.url),
+      new URL("../../../../../../deployables/corten-pilot/admin/src/catalog/integrations.rs", import.meta.url),
+      new URL(
+        "../../../../../../deployables/corten-pilot/admin/src/catalog/views/integrations_page.rs",
+        import.meta.url,
+      ),
     ];
 
     for (const fileUrl of guardedFiles) {

@@ -2,7 +2,7 @@
 slug: creators-and-press
 path: /press
 title: Creator and press fact sheet
-description: "One page for creators and press: what Chase Sets is, the launch timeline, the founders offer, live marketplace fees, and Order Protection."
+description: "One page for creators and press: what Chase Sets is, how access works, the draft Founders offer, live marketplace fees, and Order Protection."
 audience: buyer
 category: getting-started
 reviewedAt: "2026-07-12"
@@ -13,8 +13,8 @@ promiseTable:
   - claim: Published fee figures resolve from the current ratified policy documents.
     issues: ["#4353"]
     tests: ["bounded-contexts/public-presence/features/help/api/public-policy-values.test.ts", "bounded-contexts/public-presence/features/help/domain/resolve-article-policy-values.test.ts"]
-  - claim: Access follows the waitlist, numbered beta invite waves, then open signup, with no promised dates.
-    issues: ["#8371"]
+  - claim: "Access is by invitation: the waitlist feeds numbered beta invite waves, with no promised dates and no guaranteed invitation."
+    issues: ["#8371", "#12783"]
     tests: ["bounded-contexts/public-presence/features/waitlist/domain/wave-policy.test.ts", "bounded-contexts/auth/support/api-support/register-routes.test.ts"]
   - claim: Every order includes a 1% Order Protection reserve contribution without a separate buyer fee line.
     issues: ["#4098"]
@@ -22,21 +22,21 @@ promiseTable:
 ---
 ## What Chase Sets is
 
-Chase Sets is a trading card marketplace built for accounts that both buy and sell. At launch it supports five games — Pokemon (English and Japanese), Magic: The Gathering, Yu-Gi-Oh!, Disney Lorcana, and One Piece Card Game — each with a full curated catalog covering raw and graded singles.
+Chase Sets is a trading card marketplace where one account can buy and sell. The launch lineup focuses on trading card singles at every price point, graded cards, and sealed products such as booster boxes and collection boxes.
 
-Marketplace checkout is not open yet. During prelaunch the public site takes early-access signups, and buyers can already see how pricing works: delivered totals are shown before payment, with no hidden buyer fees at checkout.
+The first five games are Pokémon (English and Japanese), Magic: The Gathering, Yu-Gi-Oh!, Disney Lorcana, and One Piece Card Game. Product selection will vary by game. Early access is by invitation, and the waitlist is open.
 
-## Launch timeline
+## How access works
 
-- Join the waitlist first.
-- Numbered beta invite waves come next.
-- Open signup for everyone follows beta.
+- Access is by invitation.
+- Anyone can join the waitlist to request early access.
+- Invitations go out in numbered beta waves.
 
-Invite waves are gated on operational readiness between waves. Chase Sets does not promise a launch date or per-wave dates.
+Invite waves are gated on operational readiness between waves. Chase Sets does not promise a launch date, per-wave dates, or an invitation for everyone on the waitlist.
 
-## The founders offer
+## The Founders offer is a draft
 
-The first 500 accounts to list or make an offer claim a numbered founder badge, publicly displayed. Beta access also opens a 60-day 0% seller-fee window: every listing created in that window locks 0% seller fees until it sells. The complete plain-language terms, including exactly how the fee lock behaves, are published at [Founders offer terms](/founders).
+The Founders offer is a draft under review and is not in effect. Please do not describe it as a current discount, badge, or benefit. The draft proposes a 60-day 0% seller-fee window that would start with beta access, and up to 500 numbered founder badges. The complete draft terms are published at [Founders offer terms](/founders).
 
 ## Marketplace fees
 
@@ -54,11 +54,11 @@ Every order includes Order Protection — funded at 1% of item value and never i
 
 ## Graded cards
 
-Beta supports graded-card listings. Each one needs a certification number, checked against the grading company's number format where the listing rules set one (PSA, BGS, CGC, and SGC at launch), plus slab, front, and back photos. Chase Sets does not look certificates up with the grading company.
+Graded listings require a certification number and photos of the slab, front, and back. A number format check is not verification with the grading company. Chase Sets does not look up certificates with the grader.
 
 ## Open offers
 
-Buyers can post open offers — the price they will pay for a card — so sellers can sell into demand instead of waiting for a search.
+Open offers are not public yet. An open offer lets a buyer name a price for a specific card so a seller can accept it without waiting for a search.
 
 ## About the founder
 

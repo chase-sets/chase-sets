@@ -45,6 +45,7 @@ pub struct Config {
     pub developers: bool,
     /// The home page's reads, kept for the next visitor.
     pub home: crate::home::Kept,
+    pub showcase: crate::home::Showcase,
     pub prices: crate::market::Prices,
 }
 
@@ -60,6 +61,7 @@ impl Config {
             discord: var("CHASE_SETS_DISCORD_INVITE_URL"),
             developers: crate::developers::ready(var("CHASE_SETS_M86_DEVELOPER_PORTAL_READY").as_deref()),
             home: crate::home::Kept::default(),
+            showcase: Default::default(),
             prices: Default::default(),
         }
     }

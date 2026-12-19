@@ -17,6 +17,7 @@ export const DEPLOY_ROOT_CAUSE_CODES = Object.freeze([
   "doks-bootstrap-or-migration",
   "terraform-provider-or-state",
   "staging-dns",
+  "staging-database-writability",
   "staging-advisory-seed-or-e2e",
   "staging-browser-install",
   "blocking-staging-verification",
@@ -24,6 +25,7 @@ export const DEPLOY_ROOT_CAUSE_CODES = Object.freeze([
   "superseded-pre-mutation",
   "registry-gc-read-only",
   "agent-grant-revocation-activation-refused",
+  "production-marker-identity-mismatch",
   "doks-admission-webhook-unreachable",
   "unknown",
 ]);
@@ -47,6 +49,13 @@ const ROOT_CAUSES = Object.freeze({
     remediation: "Correct the conflicting or invalid staging DNS record or attachment, then rerun the deploy.",
     phase: "staging-dns",
     affectedComponent: "staging-dns",
+  },
+  "staging-database-writability": {
+    summary: "Staging PostgreSQL did not prove it can accept writes.",
+    remediation:
+      "Inspect the redacted PostgreSQL writability reason and provider state, restore a writable staging database, then let the normal protected release run verify it before Helm or production.",
+    phase: "staging-database-writability",
+    affectedComponent: "staging-postgres",
   },
   "staging-advisory-seed-or-e2e": {
     summary: "A staging advisory seed or end-to-end check failed.",
@@ -96,6 +105,13 @@ const ROOT_CAUSES = Object.freeze({
       "The deploy restores the last-known-good release and retries once; when that retry is refused or fails, confirm the admission webhook answers a server dry-run, then rerun the failed Platform Deploy run.",
     phase: "production-deploy",
     affectedComponent: "doks-control-plane",
+  },
+  "production-marker-identity-mismatch": {
+    summary: "The production Helm identity does not match the captured rollback target.",
+    remediation:
+      "Do not retry blindly or mutate the production marker. Inspect the captured rollback and Helm identity receipts, then use the authorized production marker recovery procedure after confirming the served release.",
+    phase: "production-marker",
+    affectedComponent: "production-marker",
   },
   "registry-gc-read-only": {
     summary: "DigitalOcean Container Registry garbage collection is active and the registry is read-only.",
@@ -378,6 +394,8 @@ export function classifyDeploymentRootCause(input = {}) {
   }
   const stagingDnsPattern =
     /DomainZoneInvalid|DomainCNAMEMismatch|domain (?:name )?.{0,40}(?:already exists|conflict|collision)|CNAME.{0,40}(?:mismatch|conflict)|staging-dns/i;
+  const stagingDatabaseWritabilityPattern =
+    /Staging PostgreSQL writability is not verified|read-only-transaction|database-recovery|database-create-privilege|database-not-ready/i;
   const terraformPattern =
     /Error acquiring the state lock|Failed to (?:load|save|persist) state|errored\.tfstate|terraform provider|Provider produced inconsistent|Backend initialization required/i;
   const doksBootstrapPattern =
@@ -388,6 +406,8 @@ export function classifyDeploymentRootCause(input = {}) {
     /staging-browser-install|Playwright Chromium install failed|provider-browser-install-(?:refused|authority)|provider-boundary-setup-refused/i;
   const stagingVerificationPattern =
     /projection.{0,80}(?:convergence|checkpoint|freshness).{0,80}(?:timed out|timeout|failed)|blocking verification/i;
+  const productionMarkerIdentityPattern =
+    /Helm revision.{0,120}does not match captured rollback identity|production marker.{0,120}(?:mismatch|does not match)|rollback identity.{0,120}(?:mismatch|does not match)/i;
 
   if (input.superseded === true || /superseded-pre-mutation/.test(phaseHint)) {
     return rootCauseRecord("superseded-pre-mutation", input, steps, text);
@@ -415,6 +435,18 @@ export function classifyDeploymentRootCause(input = {}) {
       text,
       providerOverridesForMatch(steps, text, stagingDnsPattern),
     );
+  }
+  if (
+    /staging-database-writability/.test(phaseHint) ||
+    (/^staging(?:-|$)/.test(phaseHint) && stagingDatabaseWritabilityPattern.test(allText))
+  ) {
+    const diagnosticReason = relevantTextLine(text, stagingDatabaseWritabilityPattern);
+    return rootCauseRecord("staging-database-writability", input, steps, text, {
+      ...providerOverridesForMatch(steps, text, stagingDatabaseWritabilityPattern),
+      providerReason:
+        diagnosticReason ||
+        (phaseHint === "staging-database-writability" ? "staging-postgres-writability-preflight-failed" : ""),
+    });
   }
   if (/terraform-provider-or-state/.test(phaseHint) || terraformPattern.test(allText)) {
     return rootCauseRecord(
@@ -459,6 +491,16 @@ export function classifyDeploymentRootCause(input = {}) {
       steps,
       text,
       providerOverridesForMatch(steps, text, stagingVerificationPattern),
+    );
+  }
+  const productionMarkerPhase = /^(?:production-deploy|production-verification|production-marker)$/.test(phaseHint);
+  if (productionMarkerPhase && productionMarkerIdentityPattern.test(allText)) {
+    return rootCauseRecord(
+      "production-marker-identity-mismatch",
+      input,
+      steps,
+      text,
+      providerOverridesForMatch(steps, text, productionMarkerIdentityPattern),
     );
   }
   if (/production-verification/.test(phaseHint)) {

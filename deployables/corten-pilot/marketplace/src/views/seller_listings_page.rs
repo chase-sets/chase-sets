@@ -18,6 +18,7 @@ use corten::{
 use platform::{
     glyphs,
     ink_foil::{Density, FoilPanel},
+    surface::{Elevation, Surface},
     theme::gap_3,
     ui::stack::{Gap, Stack as KitStack},
     ui::{
@@ -241,7 +242,11 @@ pub fn SellerListingsPage<'a>(
                 </div>
             }
             <Health t={t} counts={&screen.page.status_counts} filters={filters} />
-            <section class={Section} aria-labelledby="current-title">
+            <section
+                class={(Section, Surface { elevation: Elevation::Tinted })}
+                data-surface-role="seller-listings"
+                aria-labelledby="current-title"
+            >
                 <h2 id="current-title" class={PartTitle}>{t.list_current_listings()}</h2>
                 <FilterForm t={t} filters={filters} />
                 <BulkForm t={t} p={p} screen={screen} />
@@ -249,7 +254,11 @@ pub fn SellerListingsPage<'a>(
             if let Some(metrics) = &screen.metrics {
                 <Reliability t={t} metrics={metrics} />
             }
-            <section class={Section} aria-labelledby="fee-report-title">
+            <section
+                class={(Section, Surface { elevation: Elevation::Tinted })}
+                data-surface-role="seller-fee-report"
+                aria-labelledby="fee-report-title"
+            >
                 <h2 id="fee-report-title" class={PartTitle}>{t.list_fee_lock_report()}</h2>
                 <FeeReport t={t} p={p} fees={&screen.fees} />
             </section>
@@ -748,15 +757,27 @@ fn Rows<'a>(t: SellerListingsMsg, p: Pilot, page: &'a ListingPage, filters: &'a 
     let f = ListingsForm::FIELDS;
     let limit = filters.limit.max(1);
     let pages = page.total.div_ceil(limit).max(1);
-    let current = filters.offset / limit + 1;
-    let paged = page.total > limit || filters.offset > 0;
-    let next = filters.offset + limit;
+    let current = (filters.offset / limit).saturating_add(1);
+    let paged = !page.items.is_empty() && (page.total > limit || filters.offset > 0);
+    let next = filters.offset.saturating_add(limit);
     html! {
-        <div id={ListingRowsId} class={(KitStack { gap: Gap::App }, gap_3(), Stack)}>
+        <div
+            id={ListingRowsId}
+            class={(KitStack { gap: Gap::App }, gap_3(), Stack)}
+            data-empty={page.items.is_empty().then_some("")}
+        >
             if page.items.is_empty() {
                 <div class={Card}>
-                    <p class={Strong}>{t.list_no_listings_yet()}</p>
-                    <p class={Muted}>{t.list_create_a_listing_from_available_inventory()}</p>
+                    if filters.offset > 0 && page.total > 0 {
+                        <p class={Strong}>{t.list_empty_page()}</p>
+                        <a class={(Button, Secondary)} href={filters.at(0)}>{t.list_first_page()}</a>
+                    } else if filters.status.is_some() || !filters.search.is_empty() {
+                        <p class={Strong}>{t.list_no_filter_matches()}</p>
+                        <p class={Muted}>{t.list_filter_help()}</p>
+                    } else {
+                        <p class={Strong}>{t.list_no_listings_yet()}</p>
+                        <p class={Muted}>{t.list_create_a_listing_from_available_inventory()}</p>
+                    }
                 </div>
             } else {
                 <ul class={Listings}>

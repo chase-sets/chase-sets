@@ -7,7 +7,7 @@ import { REPRICING_ENGINE_LAUNCH_POLICY_VALUE } from "../domain/policy";
 import { validateRepricingDryRunBody } from "../api/dry-run";
 import { withShippingBenefit } from "../api/shipping-benefit";
 import { evaluateRepricingListing, type RepricingMarketInputSnapshot } from "../domain/evaluate";
-import { readsDemandCurve, traceFromEvaluation } from "../domain/round";
+import { readsDemandCurve, traceFromEvaluation, withListingSnapshot } from "../domain/round";
 import { dryRunBody } from "./dry-run-fixture";
 import {
   freshUntil,
@@ -213,6 +213,17 @@ describe("seller shipping thresholds", () => {
     expect(disabled.targetPriceAmount).toBe("6.10");
     expect(disabled.shippingThresholdSnap).toBeUndefined();
     expect(withShippingBenefit(traceFromEvaluation(disabled, "changed", null))).not.toHaveProperty("shippingBenefit");
+  });
+  it("records the currency a changed price was applied in, and none for a listing without one", () => {
+    const trace = traceFromEvaluation(evaluate("6.10"), "changed", null);
+    expect(withListingSnapshot(trace, { quantityCap: 2, priceCurrencyCode: "USD" })).toEqual({
+      ...trace,
+      quantity: 2,
+      priceCurrencyCode: "USD",
+    });
+    const unpriced = withListingSnapshot(trace, { quantityCap: 1, priceCurrencyCode: null });
+    expect(unpriced).toEqual({ ...trace, quantity: 1 });
+    expect(unpriced).not.toHaveProperty("priceCurrencyCode");
   });
   it("shows the saving on a held matching price, never on an unapplied target or a losing price", () => {
     const trace = traceFromEvaluation(evaluate("6.10"), "skipped", "within-tolerance");

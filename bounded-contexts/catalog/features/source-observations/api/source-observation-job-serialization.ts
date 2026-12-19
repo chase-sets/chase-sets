@@ -16,6 +16,7 @@ import {
   type DurableJobWorkUnitStore,
 } from "@chase-sets/platform-runtime/durable-job-work-units";
 import {
+  CATALOG_SCOPE_SYNC_PROFILE_CONTENT_DIGEST_KEY,
   type CatalogScopeSyncScopeDescriptor,
   type CatalogScopeSyncUnitObservedStatus,
 } from "../../scope-sync-state/domain/state";
@@ -329,6 +330,7 @@ export function selectedCatalogSyncRunUnits(
       role: unit.role,
       requirement: unit.requirement,
       childExecutionScope: normalizeIntegrationJobScope(unit.childExecutionScope ?? {}),
+      ...(unit.profileContentDigest ? { profileContentDigest: unit.profileContentDigest } : {}),
     }))
     .sort((left, right) => left.unitKey.localeCompare(right.unitKey));
 }
@@ -404,6 +406,19 @@ export function compactStringRecord(
       (entry): entry is [string, string] => typeof entry[1] === "string" && entry[1].trim().length > 0,
     ),
   );
+}
+
+// The child execution scope a unit's durable sync state is recorded and
+// compared under: the job scope plus the profile content digest it was planned
+// with, when known.
+export function catalogScopeSyncStateChildScope(
+  scope: Readonly<Record<string, string | null | undefined>> | null | undefined,
+  profileContentDigest: string | null | undefined,
+): Readonly<Record<string, string>> {
+  return compactStringRecord({
+    ...scope,
+    [CATALOG_SCOPE_SYNC_PROFILE_CONTENT_DIGEST_KEY]: profileContentDigest,
+  });
 }
 
 export function recordFromUnknownStringRecord(value: unknown): Readonly<Record<string, string>> {

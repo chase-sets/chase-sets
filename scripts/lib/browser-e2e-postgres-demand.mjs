@@ -24,7 +24,6 @@ const recoveryPoolsPath = "bounded-contexts/channels/support/seed-support/manual
 const constructorRoots = [
   "deployables/platform-api/src",
   "deployables/platform-worker/src",
-  "deployables/admin-web",
   "infrastructure",
   "bounded-contexts",
   "contracts",
@@ -88,6 +87,64 @@ function literalMaximum(constructor) {
 function positiveInteger(value) {
   if (!Number.isSafeInteger(value) || value < 1) throw new Error(`Missing or invalid pool maximum: ${value}`);
   return value;
+}
+
+// The line of a pool factory's declaration, as a row's provenance.
+function factoryAt(readSource, file, text) {
+  const line = readSource(file)
+    .split(/\r?\n/)
+    .findIndex((candidate) => candidate.includes(text));
+  if (line === -1) throw new Error(`Missing pool factory: ${file}: ${text}`);
+  return `${file}:${line + 1}`;
+}
+
+// Exported functions in a forwarded pool file that construct a pool, so a derivation that
+// never invokes one cannot silently omit its connections.
+function exportedPoolFactories(file, source) {
+  const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+  const names = [];
+  for (const statement of tree.statements) {
+    if (
+      !ts.isFunctionDeclaration(statement) ||
+      !statement.name ||
+      !statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword)
+    ) {
+      continue;
+    }
+    let constructsPool = false;
+    const visit = (node) => {
+      if (ts.isCallExpression(node) && ["createPgPool", "createContextPools"].includes(node.expression.getText(tree))) {
+        constructsPool = true;
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(statement);
+    if (constructsPool) names.push(statement.name.text);
+  }
+  if (names.length === 0) throw new Error(`No pool factories found: ${file}`);
+  return names;
+}
+
+// Records which exported factories a derivation invokes.
+function trackFactoryCalls(moduleExports) {
+  const invoked = new Set();
+  const tracked = Object.fromEntries(
+    Object.entries(moduleExports).map(([name, value]) => [
+      name,
+      typeof value === "function"
+        ? (...args) => {
+            invoked.add(name);
+            return value(...args);
+          }
+        : value,
+    ]),
+  );
+  return { tracked, invoked };
+}
+
+function assertFactoriesInvoked(readSource, file, invoked) {
+  const missing = exportedPoolFactories(file, readSource(file)).filter((name) => !invoked.has(name));
+  if (missing.length > 0) throw new Error(`Re-inventory pool factories: ${file}: ${missing.join(", ")}`);
 }
 
 const samePoolReentryGuardStub = {
@@ -186,11 +243,13 @@ export function browserE2ePostgresDemand({ readSource = defaultReadSource } = {}
     "@chase-sets/event-core-postgres": postgresFactory,
     "./config": { getContextDatabaseEnvName, getPlatformApiContextsForRuntimeProfile: () => apiContexts },
   });
-  const worker = module(workerPoolsPath, {
-    "@chase-sets/platform-runtime/context-pools": contextPools,
-    "@chase-sets/event-core-postgres": postgresFactory,
-    "./config": { getContextDatabaseEnvName, getPlatformWorkerContextsForRuntimeProfile: () => workerContexts },
-  });
+  const { tracked: worker, invoked: workerFactoriesInvoked } = trackFactoryCalls(
+    module(workerPoolsPath, {
+      "@chase-sets/platform-runtime/context-pools": contextPools,
+      "@chase-sets/event-core-postgres": postgresFactory,
+      "./config": { getContextDatabaseEnvName, getPlatformWorkerContextsForRuntimeProfile: () => workerContexts },
+    }),
+  );
   const config = (kind) => {
     const env = readSource(`deployables/platform-${kind}/.env.example`);
     const maximum = positiveInteger(Number(/^DATABASE_POOL_MAX=(\d+)\r?$/m.exec(env)?.[1]));
@@ -215,12 +274,23 @@ export function browserE2ePostgresDemand({ readSource = defaultReadSource } = {}
   if (pendingRegistrationLocks) pendingRegistrationLocks.pool += " (Pending Registration locks)";
   processName = "platform-worker";
   const workerRegistry = worker.createPlatformWorkerPools(config("worker"));
-  worker.createSettlementBootstrapPool(config("worker"));
+  // Pools beside the registry, each from its own factory.
+  for (const [factory, reason] of [
+    ["createSettlementBootstrapPool", "Settlement schema bootstrap"],
+    ["createWorkSignalListenerPool", "wake push dispatcher listener"],
+  ]) {
+    const row = worker[factory](config("worker"));
+    Object.assign(row, {
+      pool: `${row.pool} (${reason})`,
+      source: factoryAt(readSource, workerPoolsPath, `export function ${factory}(`),
+    });
+  }
   phase = "bootstrap";
   processName = "api-bootstrap";
   api.createSeedCommandPools(config("api"));
   processName = "worker-bootstrap";
   worker.createPlatformWorkerPools(config("worker"));
+  assertFactoriesInvoked(readSource, workerPoolsPath, workerFactoriesInvoked);
 
   const add = (process, phase, pool, max, copies = 1, source = null) => {
     for (let index = 0; index < copies; index++)
@@ -502,14 +572,16 @@ export function previewPostgresDemand({ readSource = defaultReadSource } = {}) {
       getPlatformApiContextsForRuntimeProfile: () => apiContexts,
     },
   });
-  const worker = load(workerPoolsPath, {
-    "@chase-sets/platform-runtime/context-pools": contextPools,
-    "@chase-sets/event-core-postgres": postgresFactory,
-    "./config": {
-      getContextDatabaseEnvName: configSchema.getContextDatabaseEnvName,
-      getPlatformWorkerContextsForRuntimeProfile: () => workerContexts,
-    },
-  });
+  const { tracked: worker, invoked: workerFactoriesInvoked } = trackFactoryCalls(
+    load(workerPoolsPath, {
+      "@chase-sets/platform-runtime/context-pools": contextPools,
+      "@chase-sets/event-core-postgres": postgresFactory,
+      "./config": {
+        getContextDatabaseEnvName: configSchema.getContextDatabaseEnvName,
+        getPlatformWorkerContextsForRuntimeProfile: () => workerContexts,
+      },
+    }),
+  );
   const tokenStore = load(tokenStorePath, {
     "node:crypto": {
       randomBytes: () => {
@@ -561,10 +633,28 @@ export function previewPostgresDemand({ readSource = defaultReadSource } = {}) {
         "context + control pools",
         () => worker.createPlatformWorkerPools(config),
       );
-      hold(name, "runtime", constructedAt(workerPoolsPath), "settlement schema bootstrap beside the worker pools", () =>
-        worker.createSettlementBootstrapPool(config),
+      hold(
+        name,
+        "runtime",
+        at(workerPoolsPath, "export function createSettlementBootstrapPool("),
+        "settlement schema bootstrap beside the worker pools",
+        () => worker.createSettlementBootstrapPool(config),
+      );
+      // The wake push dispatcher's own direct LISTEN pool, independent of the context pools.
+      hold(
+        name,
+        "runtime",
+        at(workerPoolsPath, "export function createWorkSignalListenerPool("),
+        "wake push dispatcher listener",
+        () => worker.createWorkSignalListenerPool(config),
       );
       if (env.WORKER_DISCOVERY_CATEGORY_HOST === "native") {
+        // A host that also serves the Saved List picker opens a Collections session this count lacks.
+        if (env.WORKER_DISCOVERY_PICKER_HOST === "native") {
+          throw new Error(
+            "Preview native Discovery host serves the picker, whose Collections sessions are not counted.",
+          );
+        }
         // The native Discovery host beside the worker's pools: one direct session per binding (Catalog,
         // Discovery, control) for each of its two services' single pass in flight, as in a dev stack.
         for (const key of [
@@ -628,6 +718,9 @@ export function previewPostgresDemand({ readSource = defaultReadSource } = {}) {
     }
   }
 
+  if (components.some(({ component }) => previewProcesses.get(component.command) === "worker")) {
+    assertFactoriesInvoked(readSource, workerPoolsPath, workerFactoriesInvoked);
+  }
   const inPodCommands = new Set();
   for (const { file, source } of workflows) {
     const commands = [...source.matchAll(/--filter @chase-sets\/app-platform-api run (\S+)/g)].map(

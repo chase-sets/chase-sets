@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
 import scrydexLorcanaCardResponse from "./__fixtures__/scrydex-lorcana-card-print/documented-card-response.json";
-import { EVENT_STORE_MAX_PAYLOAD_BYTES } from "@chase-sets/event-core-postgres";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import type { SourceObservationListRow } from "../read-model/queries";
 import type { ProviderScopeMappingRow } from "../../provider-scope-mapping/read-model/queries";
@@ -12,6 +11,7 @@ import { buildCatalogMergeCandidatesFromObservations } from "./promotion/catalog
 import { catalogMergeCandidateStreamId, sourceObservationStreamId } from "./source-observation-stream-identity";
 import { SOURCE_OBSERVATION_INLINE_EVENT_TARGET_BYTES } from "../domain/source-observation-payload-chunks";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
+import { CatalogDomainError } from "../../../support/runtime-support/common";
 import type { CatalogItemServices } from "../../catalog-items/api/runtime";
 import type { ReferenceDataServices } from "../../reference-data/api/runtime";
 import { reconcileProductionCatalogCompletion } from "../../completion-report/domain/reconcile";
@@ -28,9 +28,13 @@ import {
 import { YGOJSON_YUGIOH_SET_REFERENCE_DATA_UNIT_KEY } from "./provider-adapters/ygojson";
 import { evolveSourceObservation, initialSourceObservationState, type SourceObservationEvent } from "../domain/domain";
 import { createSourceObservationRuntime } from "./runtime";
-import { createSourceObservationProviderImportRuntime } from "./source-observation-provider-import-runtime";
+import {
+  createSourceObservationProviderImportRuntime,
+  linkReviewedCatalogItemReferences,
+} from "./source-observation-provider-import-runtime";
 import { sourceObservationImportFailureDiagnostic } from "./source-observation-import-failure-diagnostic";
 import { createSourceObservationMergeCandidateRuntime } from "./source-observation-merge-candidate-runtime";
+
 import { listCatalogProviderIntegrationOptionsFromProfiles } from "./providers/provider-option-query-resolver";
 import * as providerOptionQueries from "./providers/provider-option-queries";
 import {
@@ -47,6 +51,158 @@ import {
 } from "./seeding/runtime-test-harness";
 
 const BASE_SET_SCOPE_RECORD_ID = "scope_pokemon_base_set";
+
+describe("applied merge-candidate reference refresh", () => {
+  it("continues when one Catalog Item refuses a reference link", async () => {
+    const calls: string[] = [];
+    const items = {
+      commandHandler: async (input: Parameters<CatalogItemServices["commandHandler"]>[0]) => {
+        calls.push(input.command.type);
+        if (calls.length === 1) throw new CatalogDomainError("Archived items cannot be modified.");
+        return { newEvents: [{}], state: {}, version: 0, storedEvents: [] } as never;
+      },
+    } as unknown as CatalogItemServices;
+
+    await expect(
+      linkReviewedCatalogItemReferences({
+        items,
+        refresh: {
+          candidateId: "cand_refresh",
+          catalogItemId: "cat_refresh",
+          references: [
+            { providerKey: "tcgplayer", externalKey: "product:1" },
+            { providerKey: "cardmarket", externalKey: "product:2" },
+          ],
+        },
+        context,
+      }),
+    ).resolves.toEqual({ linked: 1, alreadyLinked: 0, refused: 1 });
+
+    expect(calls).toEqual(["LinkExternalCatalogItemReference", "LinkExternalCatalogItemReference"]);
+  });
+
+  it("reports linked, already-linked, and refused references in the import outcome", async () => {
+    const harness = createIntegrationJobClaimHandoffHarness({
+      scope: { provider: "scryfall", language: "en", setId: "tsp" },
+    });
+    const profiles = staticCatalogProviderIntegrationProfileVersions;
+    const providerProfileVersion = (await profiles.listProfileVersions("scryfall")).find(
+      (item) =>
+        item.profileVersion === "2026.06.19" &&
+        catalogProviderProfileVersionIngestionUnitKey(item) === "scryfall:mtg:single-card:reference-data",
+    )!;
+    let itemCalls = 0;
+    const items = {
+      commandHandler: async () => {
+        itemCalls += 1;
+        if (itemCalls === 3) throw new CatalogDomainError("Archived items cannot be modified.");
+        return {
+          state: {},
+          version: itemCalls,
+          newEvents: itemCalls === 1 ? [{}] : [],
+          storedEvents: [],
+        } as never;
+      },
+    } as unknown as CatalogItemServices;
+    const services = createSourceObservationRuntime(harness.deps, items, harness.referenceData);
+    const mergeCandidates = createSourceObservationMergeCandidateRuntime({
+      deps: harness.deps,
+      profileVersions: profiles,
+    });
+    const refresh = {
+      candidateId: "candidate_refresh",
+      catalogItemId: "catalog_item_refresh",
+      references: [
+        { providerKey: "tcgplayer", externalKey: "product:1" },
+        { providerKey: "cardmarket", externalKey: "product:2" },
+        { providerKey: "tcgdex", externalKey: "product:3" },
+      ],
+    } as const;
+    vi.spyOn(mergeCandidates, "persistCatalogMergeCandidatesFromObservations").mockImplementation(
+      async (_rows, _context, options) => {
+        await options?.onReviewedCatalogItemReferenceRefresh?.(refresh);
+        return {
+          candidates: [],
+          exclusions: [],
+          reviewedEvidenceChangedCandidateIds: [refresh.candidateId],
+          reviewedCatalogItemReferenceRefreshes: [refresh],
+          reviewedCatalogItemReferenceRefreshesPendingApplication: 0,
+        };
+      },
+    );
+    const importRuntime = createSourceObservationProviderImportRuntime({
+      deps: harness.deps,
+      items,
+      referenceData: harness.referenceData,
+      aliasCandidateSink: async () => undefined,
+      providerAdapterRegistry: services.providerAdapterRegistry,
+      mergeCandidates,
+      commandHandler: services.commandHandler,
+    });
+    const adapter: ProviderAdapter = {
+      providerKey: "scryfall",
+      capabilities: { supportsOptionQueries: false, supportsImportPlanning: true, supportsPayloadFetch: true },
+      listIntegrationUnits: async () => [],
+      listOptions: async () => ({ items: [] }),
+      planImport: async (scope) => ({
+        unitKey: scope.unitKey,
+        planKey: "synthetic-scryfall-reference-refresh",
+        scope,
+        transportSteps: [],
+        estimatedPayloads: 1,
+      }),
+      fetchPayloads: async function* (plan) {
+        yield {
+          unitKey: plan.unitKey,
+          providerKey: "scryfall",
+          externalKey: "synthetic-1",
+          payload: {
+            kind: "single-card",
+            card: {
+              id: "synthetic-scryfall-card",
+              uri: "https://provider.example/scryfall",
+              name: "Amrou Scout",
+              lang: "en",
+              set: "tsp",
+              set_id: "c1d109bc-ffd8-428f-8d7d-3f8d7e648046",
+              set_name: "Time Spiral",
+              collector_number: "1",
+              rarity: "common",
+              tcgplayer_id: 900001,
+              released_at: "2006-10-06",
+            },
+          },
+          provenance: { fetchedAt: "2026-07-14T12:00:00.000Z" },
+        };
+      },
+      getCredentialReadiness: async () => [],
+      getTransportDiagnostics: async () => [],
+    };
+
+    const outcome = await importRuntime.importProviderAdapterIntegrationTarget({
+      target: {
+        targetId: "tsp",
+        name: "Time Spiral",
+        scopeKey: "set",
+        values: { setId: "tsp", languageCode: "en" },
+        languageCode: "en",
+      },
+      providerProfile: providerProfileVersion.profile,
+      providerProfileVersion,
+      syncRunId: "job_refresh_counts",
+      context,
+      adapterOverride: adapter,
+      observedAtForEnvelope: () => "2026-07-14T12:00:00.000Z",
+    });
+
+    expect(outcome).toMatchObject({
+      status: "imported",
+      observed: 1,
+      reason:
+        "1 reviewed Catalog Merge Candidate kept its decision although provider evidence changed. 1 additive external Catalog Item reference was linked to its promoted Catalog Item; 1 external Catalog Item reference was already linked to its promoted Catalog Item; 1 external Catalog Item reference could not be linked because its Catalog Item cannot be modified; reviewed Catalog Item facts and identity were not rewritten.",
+    });
+  });
+});
 
 function acceptedScopeMappingRow(
   overrides: Readonly<{
@@ -881,7 +1037,7 @@ describe("source observation runtime: provider integration jobs", () => {
       expect.objectContaining({
         providerKey: "ygojson",
         value: "ygojson",
-        label: "YGOJSON",
+        label: "YGOJSON Sealed Products",
         metadata: expect.objectContaining({
           status: "active",
           connectorKind: "ygojson-json",
@@ -890,7 +1046,7 @@ describe("source observation runtime: provider integration jobs", () => {
       expect.objectContaining({
         providerKey: "ygojson",
         value: "ygojson",
-        label: "YGOJSON Sealed Products",
+        label: "YGOJSON",
         metadata: expect.objectContaining({
           status: "active",
           connectorKind: "ygojson-json",
@@ -1680,7 +1836,16 @@ describe("source observation runtime: provider integration jobs", () => {
                 );
               }
             }
-            if (scenario !== "metadata-only" && scenario !== "identical-payload") {
+            if (scenario === "changed-rarity" || scenario === "changed-reference") {
+              // The reviewed decision stands and the scope import completes; reapply carries the change.
+              expect(outcome).toMatchObject({
+                status: "imported",
+                observed: 1,
+                reason: expect.stringContaining("1 reviewed Catalog Merge Candidate kept its decision"),
+              });
+              const oldRow = snapshots.find((row) => row.provider_key === provider)!;
+              expect(storedRows.get(oldRow.observation_id)!.sync_run_id).toBe(syncRunId);
+            } else if (scenario !== "metadata-only" && scenario !== "identical-payload") {
               expect(outcome).toMatchObject({
                 status: "failed",
                 reason: "Terminal Catalog Merge Candidates cannot be changed.",
@@ -1772,7 +1937,7 @@ describe("source observation runtime: provider integration jobs", () => {
     },
   );
 
-  it("imports an MTGJSON set document larger than 64 KiB as bounded Source Observation events", async () => {
+  it("imports an MTGJSON set document larger than 64 KiB as one inline set-reference observation", async () => {
     const originalFetch = globalThis.fetch;
     globalThis.fetch = mtgjsonFetch({ oversizedSet: true }) as typeof globalThis.fetch;
     const harness = createIntegrationJobClaimHandoffHarness({
@@ -1796,24 +1961,22 @@ describe("source observation runtime: provider integration jobs", () => {
 
     expect(harness.job.status).toBe("completed");
     expect(harness.job.result).toMatchObject({ requested: 1, imported: 1, observed: 1, failed: 0 });
+    // The 1,500-card set file is far above the event ceiling, but the observation keeps
+    // only the set's identity, so it records inline with no payload chunk events.
+    expect(harness.appendedSourceEvents).toHaveLength(1);
     expect(harness.appendedSourceEvents[0]).toMatchObject({
       eventType: "catalog.source-observation.recorded",
       payload: expect.objectContaining({
         observationId: "mtgjson_set_en_TSP",
-        sourcePayloadEncoding: "json-utf8-base64-v1",
+        sourcePayload: expect.objectContaining({
+          kind: "set-reference",
+          set: { code: "TSP", name: "Time Spiral", releaseDate: "2006-10-06", totalSetSize: 301, type: "expansion" },
+        }),
       }),
     });
-    expect(
-      harness.appendedSourceEvents
-        .slice(1)
-        .every((event) => event.eventType === "catalog.source-observation.source-payload-chunk-recorded"),
-    ).toBe(true);
-    expect(harness.appendedSourceEvents.length).toBeGreaterThan(2);
-    expect(
-      harness.appendedSourceEvents.every(
-        (event) => Buffer.byteLength(JSON.stringify(event.payload), "utf8") <= EVENT_STORE_MAX_PAYLOAD_BYTES,
-      ),
-    ).toBe(true);
+    expect(Buffer.byteLength(JSON.stringify(harness.appendedSourceEvents[0]!.payload), "utf8")).toBeLessThanOrEqual(
+      SOURCE_OBSERVATION_INLINE_EVENT_TARGET_BYTES,
+    );
   });
 
   it("processes queued YGOJSON Beginner's Edition 2 imports through the durable integration worker with complete normalized evidence", async () => {
@@ -2165,16 +2328,16 @@ describe("source observation runtime: provider integration jobs", () => {
     });
     expect(harness.appendedSourceEvents).toHaveLength(1);
     expect(harness.appendedSourceEvents[0]?.payload).toMatchObject({
-      observationId: "scrydex_one_piece_card_en_op01-001",
+      observationId: "scrydex_one_piece_card_en_op01-003",
       providerKey: "scrydex",
-      externalKey: "card:op01-001",
+      externalKey: "card:op01-003",
       sourceProfileKey: "one-piece-card-print-source-observation",
       sourceProfileVersion: "2026.06.22",
       normalized: expect.objectContaining({
         kind: "one-piece-card-print",
         tcg: "one-piece",
         name: "Monkey.D.Luffy",
-        cardNumber: "OP01-001",
+        cardNumber: "OP01-003",
         setId: "op-01",
         setName: "Romance Dawn",
       }),
@@ -2908,8 +3071,8 @@ function lorcanajsonFetch(): typeof globalThis.fetch {
           fullName: "Elsa - Snow Queen",
           number: "41",
           setCode: "1",
-          rarity: "Super Rare",
-          type: "Storyborn Hero Queen",
+          rarity: "Uncommon",
+          type: "Dreamborn Hero Queen Sorcerer",
           color: "Amethyst",
           images: {
             full: "https://images.lorcanajson.org/cards/en/1/041.webp",
@@ -2934,8 +3097,8 @@ function lorcanajsonFetch(): typeof globalThis.fetch {
           fullName: "Elsa - Snow Queen",
           number: "41",
           setCode: "1",
-          rarity: "Super Rare",
-          type: "Storyborn Hero Queen",
+          rarity: "Uncommon",
+          type: "Dreamborn Hero Queen Sorcerer",
           color: "Amethyst",
           images: {
             full: "https://images.lorcanajson.org/cards/en/1/041.webp",
@@ -2986,7 +3149,7 @@ function lorcastFetch(): typeof globalThis.fetch {
         },
         ink: "Amethyst",
         type: ["Character"],
-        rarity: "Super Rare",
+        rarity: "Uncommon",
         collector_number: "41",
         lang: "en",
         tcgplayer_id: 1005010,
@@ -3034,10 +3197,10 @@ function scrydexOnePieceFetch(): typeof globalThis.fetch {
       return jsonResponse({
         data: [
           {
-            id: "op01-001",
+            id: "op01-003",
             name: "Monkey.D.Luffy",
-            number: "001",
-            printed_number: "OP01-001",
+            number: "003",
+            printed_number: "OP01-003",
             rarity: "Leader",
             rarity_code: "L",
             type: "Leader",
@@ -3082,8 +3245,8 @@ function scrydexOnePieceFetch(): typeof globalThis.fetch {
             name: "Elsa - Snow Queen",
             number: "41",
             printed_number: "41/204",
-            rarity: "Super Rare",
-            rarity_code: "SR",
+            rarity: "Uncommon",
+            rarity_code: "U",
             supertype: "Character",
             ink_types: ["Amethyst"],
             language_code: "en",

@@ -2,7 +2,7 @@
 //! the element defaults and the fonts.
 use corten::{Component, prelude::*};
 use corten_ui::{Toast, Toaster};
-use platform::{chart::TimeSeries, theme, ui::toasts::Toasts};
+use platform::{chart::TimeSeries, surface::Surface, theme, ui::toasts::Toasts};
 
 use crate::{app::url, text::MarketMsg};
 
@@ -41,6 +41,7 @@ pub const COMPONENTS: &[Component] = &[
     theme::TOKENS,
     platform::numeric_value::NumericValue,
     platform::ink_foil::FoilPanel,
+    Surface,
     theme::PageCanvas,
     theme::BrandFoilText,
     platform::brand_mark::BrandMark,

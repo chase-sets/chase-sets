@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { resolveRolePermissions, type OperatorAuthority, type ResolvedActor } from "@chase-sets/auth-context";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
@@ -45,12 +44,7 @@ function assertSourceCallCoverage(
   handlers: Readonly<Record<string, McpToolHandler>>,
 ) {
   for (const route of ["sessions", "sessions-detail"] as const) {
-    const source = readFileSync(new URL(`../../../routes/access-admin/${route}.tsx`, import.meta.url), "utf8");
-    const traced = [...source.matchAll(/(?:\bapi\.|createAuthRequestApiClient\(request\)\.)(\w+)/g)].map(
-      (match) => match[1],
-    );
     const mapped = calls.filter((call) => call.route === route);
-    expect(mapped.map((call) => call.method).sort()).toEqual([...new Set(traced)].sort());
     expect([...contextManifest.agentCoverage[route].tools].sort()).toEqual(mapped.map((call) => call.tool).sort());
     for (const call of mapped) {
       expect(handlers[call.tool], call.tool).toBeTypeOf("function");

@@ -79,9 +79,17 @@ export type RepricingPolicyListingTrace = Readonly<{
   clamps: RepricingClampTrace;
   shippingThresholdSnap?: RepricingListingEvaluation["shippingThresholdSnap"];
   flags: readonly string[];
+  /** Which market input priced this listing, when known. */
+  marketSource?: "seller-tcgplayer" | "chase-sets-baseline";
   frozenUntil?: string;
   /** The listing's quantity when it was evaluated; absent from evaluations recorded before it was traced. */
   quantity?: number;
+  /**
+   * The listing's price currency when it was evaluated, which a changed price was applied in, so the
+   * outcome keeps it after the listing's currency is later edited; absent from evaluations recorded
+   * before it was traced and for a listing without one.
+   */
+  priceCurrencyCode?: string;
   /** Recorded at a target price read back by a goal. */
   forecasts?: RepricingPriceForecasts;
   shadow?: readonly ShadowGoalTrace[];

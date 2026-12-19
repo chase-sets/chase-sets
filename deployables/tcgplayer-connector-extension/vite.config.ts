@@ -140,11 +140,11 @@ export function connectorViteConfig(mode: ConnectorBuildMode = "connector-local"
             throw new Error("connector-product-harness-leak");
           const manifest = buildConnectorManifest(input);
           if (!harness) {
-            // The access page asks once for every optional TCGplayer origin: orders and market prices.
+            // The access page asks once for every optional TCGplayer origin: orders, card details and market prices.
             const origins = [
               ...new Set(connectorHostRegistry.filter((host) => host.optional).map((host) => host.origin + "/*")),
             ];
-            if (origins.length !== 4) throw new Error("connector-order-origins-refused");
+            if (origins.length !== 5) throw new Error("connector-order-origins-refused");
             const source = (name: string) => readFileSync(resolve(import.meta.dirname, "src", name), "utf8");
             this.emitFile({
               type: "asset",

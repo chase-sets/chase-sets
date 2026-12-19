@@ -17,6 +17,8 @@ export type EbayOffer = Readonly<{
   supported: boolean;
 }>;
 
+export type ListingCheckpoint = { census: string; checked: number; total: number; offers: EbayOffer[] };
+
 export type Stock = Readonly<{
   listingId: string;
   itemId: string;

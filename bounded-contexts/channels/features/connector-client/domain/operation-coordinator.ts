@@ -5,6 +5,9 @@ import {
 } from "../../outbound-sync/domain/validation";
 import { RetentionError } from "./raw-export-record";
 import { parseHistoryWork, readHistory, type HistoryCache } from "./history-read";
+import { admittedSkuRead, readSkus } from "./sku-read";
+import type { ConnectorRequestOptions } from "./connector-background-contract";
+import { parseSkuReadClaim, skuReadLeaseSeconds } from "../../connector-feed/domain/sku-reads";
 import { createProviderBudget, ProviderCoolingDown } from "./provider-budget";
 import { readSellerMarketEvidence } from "./market-evidence-read";
 import { createServerAuthorityFence, ServerAuthorityRefused } from "./server-authority-fence";
@@ -20,14 +23,18 @@ import { browserCheckpointDigest } from "./order-pull-handoff";
 import { createOrderPullExecution, RecoveryBudgetExpired } from "./order-pull-execution";
 import { canaryAuthority, canaryReservationPrefix } from "../../outbound-sync/domain/ready-to-ship-canary";
 import { createLiveExportExecution, liveExportOutcome } from "./live-export-execution";
+import type { TrackingWriteBackExecution } from "./tcgplayer-tracking-writeback-executor";
 import {
   assertStagedImportTimingTransition,
+  createStagedImportReconciliationRead,
   prepareStagedImportDispatch,
   stagedImportSendOrigin,
+  type StagedImportLiveMoveReconciliation,
+  type StagedImportReconciliation,
   type StagedImportTiming,
 } from "./staged-import-dispatch";
 import { StagedImportDispatchError } from "../../connector-feed/domain/staged-import-dispatch-policy";
-import { stagedHold, type StagedHold } from "../../outbound-sync/domain/staged-hold";
+import { stagedHold, stagedUnconfirmed, type StagedHold } from "../../outbound-sync/domain/staged-hold";
 import { prepareStagedBasis, type StagedBasisRun } from "./staged-basis";
 import { orderPullFitsLease, orderPullProviderReady } from "../../outbound-sync/domain/order-pull-codec";
 import type { ConnectorReport } from "../../connector-feed/domain/transport";
@@ -78,18 +85,20 @@ export type CoordinatorResult = Readonly<{
   refusal?: StagedImportDispatchError["code"];
   stagedHold?: StagedHold;
   inventoryClear?: true;
-  /** The server is waiting on TCGplayer read access the seller has not granted (orders or market prices). */
+  /** The server is waiting on TCGplayer read access the seller has not granted (orders, card details or market prices). */
   needsHistoryAccess?: boolean;
 }>;
 type Ports = Readonly<{
   historyAccess?(): Promise<"granted" | "required" | undefined>;
+  skuAccess?(): Promise<"granted" | "required" | undefined>;
   marketEvidenceAccess?(): Promise<"granted" | "required" | undefined>;
+  buyerMessagesAccess?(): Promise<"granted" | "required" | undefined>;
   indexedDB: IDBFactory;
   keyRange: typeof IDBKeyRange;
   executors: readonly ConnectorExecutor[];
   platformOrigin: string;
   storeStandIn?: string;
-  request(request: Request): Promise<Response>;
+  request(request: Request, options?: ConnectorRequestOptions): Promise<Response>;
   clock: Readonly<{ now(): number; monotonic?(): number }>;
   wait?(ms: number, signal: AbortSignal): Promise<void>;
 }>;
@@ -152,6 +161,17 @@ export function createConnectorOperationCoordinator(transport: Ports) {
     }
   };
   const historyCache: HistoryCache = {};
+  /** A point in time on both clocks. */
+  const mark = () => ({ wall: ports.clock.now(), monotonic: ports.clock.monotonic?.() });
+  /**
+   * Time since `from`: the longer of monotonic and wall-clock time, so neither a monotonic clock
+   * paused while the browser was suspended nor a wall clock set back can shorten it.
+   */
+  const since = (from: ReturnType<typeof mark>) =>
+    Math.max(
+      ports.clock.now() - from.wall,
+      from.monotonic === undefined ? 0 : (ports.clock.monotonic?.() ?? from.monotonic) - from.monotonic,
+    );
   const signIn = createSellerSignIn();
   const signInPasses = new WeakMap<CoordinatorInput, SellerSignInPass>();
   const sellerSignIn = (input: CoordinatorInput) => {
@@ -159,7 +179,10 @@ export function createConnectorOperationCoordinator(transport: Ports) {
     if (!pass) signInPasses.set(input, (pass = signIn.begin(input.connectionId, input.pairing)));
     return pass;
   };
-  const serverAuthority = createServerAuthorityFence({ now: () => (ports.clock.monotonic ?? ports.clock.now)() });
+  const serverAuthority = createServerAuthorityFence({
+    now: () => ports.clock.now(),
+    ...(ports.clock.monotonic ? { monotonic: () => ports.clock.monotonic!() } : {}),
+  });
   const journal = createOperationJournal(ports.indexedDB, ports.keyRange);
   const epoch = crypto.randomUUID();
   const executors = new Map<string, ConnectorExecutor>();
@@ -194,6 +217,12 @@ export function createConnectorOperationCoordinator(transport: Ports) {
           (pair[0] === "delist" && pair[1] === "delist") ||
           (pair[0] === "tcgplayer-order-pull" && pair[1] === "order-pull" && executor.unit === "operation") ||
           (pair[0] === "tcgplayer-live-export" && pair[1] === "live-export" && executor.unit === "operation") ||
+          (pair[0] === "tcgplayer-tracking-writeback" &&
+            pair[1] === "tracking-writeback" &&
+            executor.unit === "operation") ||
+          (pair[0] === "tcgplayer-ship-without-tracking" &&
+            pair[1] === "ship-without-tracking" &&
+            executor.unit === "operation") ||
           (["publish", "update"].includes(pair[0]) && pair[1] === "draft")
         )
       )
@@ -222,10 +251,24 @@ export function createConnectorOperationCoordinator(transport: Ports) {
           { once: true },
         );
       }));
+  // The platform's time from its latest stamped reply, plus only monotonic time since: neither a
+  // browser clock running ahead nor one set forward can shorten a throttle read against it.
+  let platformClock: { time: number; received: ReturnType<typeof mark> } | undefined;
+  const serverNow = () =>
+    platformClock
+      ? platformClock.time +
+        (platformClock.received.monotonic === undefined
+          ? 0
+          : Math.max(
+              0,
+              (ports.clock.monotonic?.() ?? platformClock.received.monotonic) - platformClock.received.monotonic,
+            ))
+      : ports.clock.now();
   const budget = createProviderBudget({
     indexedDB: ports.indexedDB,
     storeStandIn: ports.storeStandIn,
     now: () => ports.clock.now(),
+    serverNow,
     wait,
     request: transport.request,
   });
@@ -278,7 +321,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
     signal?: AbortSignal,
     headers: Readonly<Record<string, string>> = {},
   ) {
-    return ports.request(
+    const response = await ports.request(
       new Request(
         `${origin.origin}/channel-connector/oauth/connections/${encodeURIComponent(input.connectionId)}/${action === "heartbeat" ? "claim" : action}`,
         {
@@ -296,6 +339,9 @@ export function createConnectorOperationCoordinator(transport: Ports) {
         },
       ),
     );
+    const time = serverTime(response);
+    if (time) platformClock = { time: Date.parse(time), received: mark() };
+    return response;
   }
   async function authority(input: CoordinatorInput) {
     return input.authority ? input.authority() : "absent";
@@ -386,18 +432,38 @@ export function createConnectorOperationCoordinator(transport: Ports) {
                     ? { kind, reason: "claimant-cancelled" }
                     : { kind: "order-pull-unknown", reason: "admission-ambiguous" },
               }
-            : {
-                operationId: member.operationId,
-                attemptId: member.attemptId,
-                claimGeneration: member.claimGeneration,
-                desiredStateSequence: member.desiredStateSequence,
-                outcome:
-                  kind === "abandoned"
-                    ? { kind, reason: "claimant-cancelled" }
-                    : kind === "rejected"
-                      ? { kind, code: "validation" }
-                      : { kind },
-              },
+            : member.operationKind === "tcgplayer-tracking-writeback" ||
+                member.operationKind === "tcgplayer-ship-without-tracking"
+              ? {
+                  operationKind: member.operationKind,
+                  operationId: member.operationId,
+                  attemptId: member.attemptId,
+                  claimGeneration: member.claimGeneration,
+                  recordId: member.payload.recordId,
+                  payloadDigest: member.payloadDigest,
+                  outcome:
+                    kind === "rejected"
+                      ? {
+                          kind: "rejected",
+                          reason:
+                            member.operationKind === "tcgplayer-tracking-writeback"
+                              ? "invalid-tracking"
+                              : "provider-rejected",
+                        }
+                      : { kind: "outcome-unknown", reason: "unprovable-response" },
+                }
+              : {
+                  operationId: member.operationId,
+                  attemptId: member.attemptId,
+                  claimGeneration: member.claimGeneration,
+                  desiredStateSequence: "desiredStateSequence" in member ? member.desiredStateSequence : 0,
+                  outcome:
+                    kind === "abandoned"
+                      ? { kind, reason: "claimant-cancelled" }
+                      : kind === "rejected"
+                        ? { kind, code: "validation" }
+                        : { kind },
+                },
       ),
     };
   }
@@ -423,6 +489,12 @@ export function createConnectorOperationCoordinator(transport: Ports) {
   ) {
     const operations = claim.operations.map((operation) => {
       if (operation.operationKind === "tcgplayer-live-export" && !capabilities.includes("tcgplayer-live-export"))
+        refuse();
+      if (
+        (operation.operationKind === "tcgplayer-tracking-writeback" ||
+          operation.operationKind === "tcgplayer-ship-without-tracking") &&
+        !capabilities.includes(operation.operationKind)
+      )
         refuse();
       return operation;
     });
@@ -508,11 +580,15 @@ export function createConnectorOperationCoordinator(transport: Ports) {
                 // A same-operationId re-claim carries the retained handoff unchanged; only attempt identity rebinds.
                 ...(old?.operationKind === "tcgplayer-live-export" && old.handoff ? { handoff: old.handoff } : {}),
               }
-            : {
-                operationKind: operation.operationKind,
-                payload: operation.payload,
-                desiredStateSequence: operation.desiredStateSequence,
-              }),
+            : operation.operationKind === "tcgplayer-tracking-writeback"
+              ? { operationKind: operation.operationKind, payload: operation.payload }
+              : operation.operationKind === "tcgplayer-ship-without-tracking"
+                ? { operationKind: operation.operationKind, payload: operation.payload }
+                : {
+                    operationKind: operation.operationKind,
+                    payload: operation.payload,
+                    desiredStateSequence: "desiredStateSequence" in operation ? operation.desiredStateSequence : 0,
+                  }),
         payloadDigest: operation.payloadDigest,
         state: released.has(operation.operationId)
           ? "prepared"
@@ -748,6 +824,68 @@ export function createConnectorOperationCoordinator(transport: Ports) {
         post: (body, postSignal) => request(input, "ingest", body, postSignal),
       });
     };
+    const trackingExecution = (operationId: string, signal: AbortSignal): TrackingWriteBackExecution | undefined => {
+      const current = () => {
+        const member = state.members.find((row) => row.operationId === operationId);
+        if (
+          !member ||
+          (member.operationKind !== "tcgplayer-tracking-writeback" &&
+            member.operationKind !== "tcgplayer-ship-without-tracking")
+        )
+          refuse();
+        return member;
+      };
+      if (
+        !["tcgplayer-tracking-writeback", "tcgplayer-ship-without-tracking"].includes(
+          state.members.find((row) => row.operationId === operationId)?.operationKind ?? "",
+        )
+      )
+        return undefined;
+      const bound = current();
+      const fence = async () =>
+        (await authority(input)) === "paired-idle" &&
+        input.reason !== "unpair" &&
+        ports.clock.now() < Date.parse(reservation.leaseExpiresAt) &&
+        canonicalJson(await journal.read(input.connectionId)) === canonicalJson(state) &&
+        current().connectionId === input.connectionId &&
+        current().attemptId === bound.attemptId &&
+        current().claimGeneration === bound.claimGeneration &&
+        current().payloadDigest === bound.payloadDigest;
+      const run = (request: () => Request) =>
+        budget.run(
+          input.connectionId,
+          "orders",
+          "detail",
+          signal,
+          (send) => send(request()),
+          async () => {
+            if (!(await fence())) throw new OperationProtocolError("stale-fence");
+          },
+        );
+      const seller = (request: () => Request) =>
+        budget.run(
+          input.connectionId,
+          "orders",
+          "session",
+          signal,
+          (send) => send(request()),
+          async () => {
+            if (!(await fence())) throw new OperationProtocolError("stale-fence");
+          },
+        );
+      const message = (request: () => Request) =>
+        budget.run(
+          input.connectionId,
+          "orders",
+          "message",
+          signal,
+          (send) => send(request()),
+          async () => {
+            if (!(await fence())) throw new OperationProtocolError("stale-fence");
+          },
+        );
+      return { detail: run, write: run, seller, message };
+    };
     const executor = executors.get(reservation.executorKey);
     if (
       executor?.providerRequests === "tcgplayer-staged-import" &&
@@ -776,9 +914,51 @@ export function createConnectorOperationCoordinator(transport: Ports) {
       const liveRecovery = liveExecution(exact.members[0]!.operationId, recoverySignal);
       if ((recovery || liveRecovery) && ((await authority(input)) !== "paired-idle" || input.reason === "unpair"))
         return { outcome: "unknown" };
+      // Paused or revoked work never reconciles a staged import; its one read waits for paired authority.
+      const staged = executor?.providerRequests === "tcgplayer-staged-import";
+      if (staged && ((await authority(input)) !== "paired-idle" || input.reason === "unpair"))
+        return { outcome: "unknown" };
+      const stagedRecovery =
+        staged && executor.reconcileAmbiguous
+          ? createStagedImportReconciliationRead({
+              unit: exact,
+              epoch,
+              platformOrigin: origin.origin,
+              providerOrigin: executor.providerOrigin,
+              accessToken: input.accessToken,
+              signal: recoverySignal,
+              request: ports.request,
+              provider: (signal, prepare, send) =>
+                budget.run(input.connectionId, "readback", "publication", signal, send, prepare),
+              monotonic: () => ports.clock.monotonic?.() ?? performance.now(),
+              wait,
+              current: () => state,
+              fence: async () =>
+                input.reason !== "unpair" &&
+                (await authority(input)) === "paired-idle" &&
+                canonicalJson(await journal.read(input.connectionId)) === canonicalJson(state),
+              save: async (
+                timing: StagedImportTiming,
+                reconciliation?: StagedImportReconciliation,
+                liveMove?: StagedImportLiveMoveReconciliation,
+              ) => {
+                state = await write(
+                  input,
+                  state,
+                  revise(reservation, {
+                    stagedImport: timing,
+                    ...(reconciliation ? { stagedReconciliation: reconciliation } : {}),
+                    ...(liveMove ? { liveMoveReconciliation: liveMove } : {}),
+                  }),
+                  [],
+                );
+                reservation = state.reservations.find((row) => row.reservationId === reservation.reservationId)!;
+              },
+            })
+          : null;
       let reconciled: ExecutorResult | null | undefined;
       try {
-        reconciled = await executor?.reconcileAmbiguous?.(exact, recovery, liveRecovery);
+        reconciled = await executor?.reconcileAmbiguous?.(exact, recovery, liveRecovery, stagedRecovery ?? undefined);
       } catch (error) {
         if (
           !(error instanceof RecoveryBudgetExpired) ||
@@ -851,7 +1031,13 @@ export function createConnectorOperationCoordinator(transport: Ports) {
         state,
         state.reservations.find((row) => row.reservationId === reservation.reservationId)!,
       );
-      return runless === "hold" ? { ...reported, stagedHold: runlessStagedHold(result) } : reported;
+      if (runless === "hold") return { ...reported, stagedHold: runlessStagedHold(result) };
+      // A staged bracket or Live move the reconciliation read could not prove stays unknown, with one seller exception.
+      return executor?.providerRequests === "tcgplayer-staged-import" &&
+        (result.runSettlement?.stagedReadback?.kind === "outcome-unknown" ||
+          result.runSettlement?.liveReadback?.kind === "outcome-unknown")
+        ? { ...reported, stagedHold: stagedUnconfirmed(result.outcomes.length) }
+        : reported;
     }
     if (!executor) {
       state = await envelope(input, state, reservation, {
@@ -1000,12 +1186,30 @@ export function createConnectorOperationCoordinator(transport: Ports) {
         runlessStagedResult(result) === "hold";
       if (
         (!held &&
-          result.outcomes.some(
-            (outcome) =>
-              (outcome.outcome.kind !== "rejected" || outcome.outcome.code !== "validation") &&
-              outcome.outcome.kind !== "order-pull-unknown" &&
-              !(outcome.outcome.kind === "live-export-unknown" && outcome.outcome.reason === "authority-unavailable"),
-          )) ||
+          result.outcomes.some((outcome) => {
+            const ordinaryValidation =
+              !("operationKind" in outcome) &&
+              outcome.outcome.kind === "rejected" &&
+              "code" in outcome.outcome &&
+              outcome.outcome.code === "validation";
+            const pullUnknown =
+              "operationKind" in outcome &&
+              outcome.operationKind === "tcgplayer-order-pull" &&
+              outcome.outcome.kind === "order-pull-unknown";
+            const liveUnknown =
+              "operationKind" in outcome &&
+              outcome.operationKind === "tcgplayer-live-export" &&
+              outcome.outcome.kind === "live-export-unknown" &&
+              outcome.outcome.reason === "authority-unavailable";
+            const trackingDisposition =
+              "operationKind" in outcome &&
+              (outcome.operationKind === "tcgplayer-tracking-writeback" ||
+                outcome.operationKind === "tcgplayer-ship-without-tracking") &&
+              (outcome.outcome.kind === "rejected" ||
+                outcome.outcome.kind === "outcome-unknown" ||
+                outcome.outcome.kind === "not-attempted");
+            return !ordinaryValidation && !pullUnknown && !liveUnknown && !trackingDisposition;
+          })) ||
         (!held && executor.unit === "reservation" && !result.runSettlement)
       )
         refuse();
@@ -1052,6 +1256,14 @@ export function createConnectorOperationCoordinator(transport: Ports) {
               state = await write(input, state, revise(reservation, { stagedImport: timing }), []);
               reservation = state.reservations.find((row) => row.reservationId === reservation.reservationId)!;
             },
+            remember: async (reconciliation) => {
+              state = await write(input, state, revise(reservation, { stagedReconciliation: reconciliation }), []);
+              reservation = state.reservations.find((row) => row.reservationId === reservation.reservationId)!;
+            },
+            rememberMove: async (reconciliation) => {
+              state = await write(input, state, revise(reservation, { liveMoveReconciliation: reconciliation }), []);
+              reservation = state.reservations.find((row) => row.reservationId === reservation.reservationId)!;
+            },
           })
         : undefined;
     for (const members of groups) {
@@ -1089,9 +1301,13 @@ export function createConnectorOperationCoordinator(transport: Ports) {
                 ? {
                     send: (requestId, request) => stagedImport.send(requestId, request, signal),
                     bind: (stagedRun) => stagedImport.bind(stagedRun, signal),
+                    remember: (reconciliation) => stagedImport.remember(reconciliation, signal),
+                    rememberMove: (reconciliation) => stagedImport.rememberMove(reconciliation, signal),
+                    admitMove: (admission) => stagedImport.admitMove(admission, signal),
                   }
                 : undefined,
               liveExecution(dispatched[0]!.operationId, signal),
+              trackingExecution(dispatched[0]!.operationId, signal),
             ),
             new Promise<never>((_resolve, reject) =>
               signal.addEventListener("abort", () => reject(new OperationProtocolError("incomplete-authority")), {
@@ -1257,21 +1473,27 @@ export function createConnectorOperationCoordinator(transport: Ports) {
           access === "granted" && !(await budget.ready(input.connectionId, ["session", "search", "detail"]))
             ? undefined
             : access;
+        const skuAccess = idle ? await ports.skuAccess?.() : undefined;
+        // Nor lease SKUs while product reads cool down: they would only come back unanswered.
+        const skuReads =
+          skuAccess === "granted" && !(await budget.ready(input.connectionId, ["product"])) ? undefined : skuAccess;
         // Likewise, don't claim a market request while its endpoints are cooling down.
         const marketAccess = idle ? await ports.marketEvidenceAccess?.() : undefined;
         const marketEvidence =
           marketAccess === "granted" && !(await budget.ready(input.connectionId, ["session", "sales", "listings"]))
             ? undefined
             : marketAccess;
-        const elapsed = ports.clock.monotonic ?? ports.clock.now;
-        const claimStarted = elapsed();
+        const buyerMessages = idle ? await ports.buyerMessagesAccess?.() : undefined;
+        const claimStarted = mark();
         // Every ordinary work claim (never a provider-window claim) carries the latest observation.
         const response = await request(
           input,
           "claim",
           {
             ...(history ? { history } : {}),
+            ...(skuReads ? { skuReads } : {}),
             ...(marketEvidence ? { marketEvidence } : {}),
+            ...(buyerMessages ? { buyerMessages } : {}),
             ...(available && capabilities.length ? { capabilities } : {}),
             ...(available && readyToShipCanary ? { readyToShipCanary: true } : {}),
             ...(available < journalLimit ? { maxOperations: available } : {}),
@@ -1291,24 +1513,39 @@ export function createConnectorOperationCoordinator(transport: Ports) {
         const body = record(await response.json(), ["reservation", "pollWindowSeconds"]);
         pollWindowSeconds = pollSeconds(body.pollWindowSeconds);
         const time = serverTime(response);
+        const received = mark();
         if (count === 0 && time) await sweepAcknowledged(input.connectionId, time, state);
         if (body.reservation === null) {
-          if (history || marketEvidence)
+          if (history || skuReads || marketEvidence || buyerMessages)
             needsHistoryAccess =
               (history === "required" && response.headers.get("X-Channel-History-Access") === "required") ||
+              (skuReads === "required" && response.headers.get("X-Channel-Sku-Reads-Access") === "required") ||
               (marketEvidence === "required" &&
-                response.headers.get("X-Channel-Market-Evidence-Access") === "required");
+                response.headers.get("X-Channel-Market-Evidence-Access") === "required") ||
+              (buyerMessages === "required" && response.headers.get("X-Channel-Buyer-Messages-Access") === "required");
           const workHeader = response.headers.get("X-Channel-History");
+          const skuHeader = response.headers.get("X-Channel-Sku-Reads");
           const marketHeader = response.headers.get("X-Channel-Market-Evidence");
           // Issued read work, or an explicit active answer, confirms the connection as of when the
           // claim was sent: a reply that took long to arrive is only as fresh as its request.
-          if (workHeader || marketHeader || response.headers.get("X-Channel-Connection-State") === "active")
+          if (
+            workHeader ||
+            skuHeader ||
+            marketHeader ||
+            response.headers.get("X-Channel-Connection-State") === "active"
+          )
             serverAuthority.confirmed(input.connectionId, claimStarted);
           // Each provider read confirms with the server again before it asks for a budget slot once
           // the confirmation is getting old, so heartbeat time is never charged to provider spacing.
-          // In the slot only local checks run, then the read. A refusal stops every remaining read
-          // and the answer.
+          // In the slot only local checks run, then the read; the transport checks the confirmation's
+          // freshness once more after its own waits (ownership, permission), directly before fetch, and
+          // a stale one sends nothing and confirms again. A refusal stops every remaining read and the
+          // answer.
           let serverRefused = false;
+          const lastly = (fresh: () => Promise<void>) => async () => {
+            await fresh();
+            return true;
+          };
           const authorized = <T>(slot: (fresh: () => Promise<void>) => Promise<T>) => {
             const read = serverAuthority.run(input.connectionId, () => serverActive(input), slot);
             return read.catch((error: unknown) => {
@@ -1335,18 +1572,21 @@ export function createConnectorOperationCoordinator(transport: Ports) {
                         "history",
                         endpoint,
                         req.signal,
+                        // Built afresh for each attempt: a stale confirmation can refuse an attempt
+                        // after its request was built, and a search's body can be read only once.
                         (send) =>
                           send(
-                            new Request(req, {
+                            new Request(req.clone(), {
                               signal: AbortSignal.any([req.signal, AbortSignal.timeout(10_000)]),
                             }),
+                            { beforeSend: lastly(fresh) },
                           ),
                         // After any heartbeat, directly before the send.
                         async () => {
                           if (
                             (await authority(input)) !== "paired-idle" ||
                             (await ports.historyAccess?.()) !== "granted" ||
-                            Date.parse(time) + elapsed() - claimStarted + 12_000 >= work.expiresAt
+                            Date.parse(time) + since(claimStarted) + 12_000 >= work.expiresAt
                           )
                             throw new OperationProtocolError("stale-fence");
                           await fresh();
@@ -1354,7 +1594,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
                       ),
                     );
                   },
-                  now: () => Date.parse(time) + elapsed() - claimStarted,
+                  now: () => Date.parse(time) + since(claimStarted),
                   permitted: async () =>
                     !serverRefused &&
                     (await authority(input)) === "paired-idle" &&
@@ -1372,9 +1612,80 @@ export function createConnectorOperationCoordinator(transport: Ports) {
                   AbortSignal.timeout(10_000),
                 );
                 if (admitted.status === 401) return { outcome: "invalid-credential" };
+                // Refused authorization ends this claim's remaining reads and answers, as an invalid credential does.
+                if (admitted.status === 403) return { outcome: "authorization-refused" };
               }
             } catch {
               /* A bad history header or lost reply must not suppress an inventory hold. The lease expires on the server. */
+            }
+          }
+          if (skuReads === "granted" && skuHeader && time) {
+            try {
+              const claim = parseSkuReadClaim(JSON.parse(skuHeader));
+              // Never read a claim that outlives the lease the server grants: it would stretch the
+              // deadline. Unread, its SKUs are reported incomplete and claimed again after their lease.
+              const trusted = claim.expiresAt - Date.parse(time) <= skuReadLeaseSeconds * 1000;
+              const { results, retryAfterSeconds } = await readSkus(claim, {
+                // The connection's shared provider budget spaces this read from every other TCGplayer
+                // read and holds it through a cooldown, and only the product host's public detail may be sent
+                // (like a staged import's declared origin). Like every provider read, it confirms with the
+                // server first when the confirmation is getting old. The slot's guard runs after every
+                // wait, directly before the send, ending with the confirmation's freshness; the transport
+                // asks `inTime` once more after its own permission check, directly before fetch.
+                send: (build, inTime, signal) =>
+                  authorized((fresh) =>
+                    budget.run(
+                      input.connectionId,
+                      "skus",
+                      "product",
+                      signal,
+                      (request) =>
+                        request(admittedSkuRead(build()), {
+                          beforeSend: async () => inTime() && (await lastly(fresh)()),
+                        }),
+                      async () => {
+                        if (
+                          (await authority(input)) !== "paired-idle" ||
+                          (await ports.skuAccess?.()) !== "granted" ||
+                          !inTime()
+                        )
+                          throw new OperationProtocolError("stale-fence");
+                        await fresh();
+                      },
+                    ),
+                  ),
+                // All time since the claim was asked for counts against its deadline, so a late reply is not read.
+                now: () => Date.parse(time) + since(claimStarted),
+                // TCGplayer's Retry-After date is read against server time when the reply arrived, plus
+                // only monotonic time since: a wall clock set forward must not shorten the backoff, and
+                // without a monotonic clock the backoff starts from the reply (waiting longer is safe).
+                retryNow: () =>
+                  Date.parse(time) +
+                  (received.monotonic === undefined
+                    ? 0
+                    : Math.max(0, (ports.clock.monotonic?.() ?? received.monotonic) - received.monotonic)),
+                permitted: async () =>
+                  !serverRefused &&
+                  trusted &&
+                  (await authority(input)) === "paired-idle" &&
+                  (await ports.skuAccess?.()) === "granted",
+              });
+              if (!serverRefused && (await authority(input)) === "paired-idle") {
+                const admitted = await request(
+                  input,
+                  "ingest",
+                  {
+                    inboundKind: "sku-facts/v1",
+                    results,
+                    ...(retryAfterSeconds === null ? {} : { retryAfterSeconds }),
+                  },
+                  AbortSignal.timeout(10_000),
+                );
+                if (admitted.status === 401) return { outcome: "invalid-credential" };
+                if (admitted.status === 403) return { outcome: "authorization-refused" };
+              }
+            } catch {
+              /* Like history: never suppress an inventory hold. Unanswered SKUs are claimed again after their lease. */
             }
           }
           const answerable = async () =>
@@ -1396,14 +1707,14 @@ export function createConnectorOperationCoordinator(transport: Ports) {
                         "market",
                         endpoint,
                         signal,
-                        (send) => send(build()),
+                        (send) => send(build(), { beforeSend: lastly(fresh) }),
                         async () => {
                           await fence();
                           await fresh();
                         },
                       ),
                     ),
-                  now: () => Date.parse(time) + elapsed() - claimStarted,
+                  now: () => Date.parse(time) + since(claimStarted),
                   permitted: answerable,
                   // Like history: these reads run under this claim, so its server time stamps the observation.
                   signedIn: (value) => sellerSignIn(input).observe(value, time),

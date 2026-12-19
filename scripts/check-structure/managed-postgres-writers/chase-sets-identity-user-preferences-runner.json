@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/identity/features/preferences/read-model/user-preferences-runner",
+  "holds": "The Identity user preferences runner holds Identity's preferences upsert and the truncating reset, and reads the shared Fact.",
+  "manifest": "2bcddc559256d6939d8a65cfeab295c79464293d6e49fa0505fcd61590e16fa6",
+  "consumers": {
+    "examples/user_preferences_runner_parity.rs": "f55da1127d18e1f6c640a8a8ebfc192d3bd7f9f994ea3eac6e1020d1f163999c",
+    "src/lib.rs": "1d16ba45a1fb6176ba91da022cc535f85dde2a175b964ebcacf2af30deef863d",
+    "src/postgres.rs": "04f79d60378adb93611c3da7fc5811ef6dffdb7e58a3a67b70efa0dada2e44a7",
+    "src/tests.rs": "5c17805e3001567aa3f57e6f143f7954a85b9fa58b21fdc265a5706057b333e6"
+  }
+}

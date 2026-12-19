@@ -1,10 +1,6 @@
 export default {
   id: "operator-workspaces",
-  routeScope: [
-    "^bounded-contexts/(?!catalog/)[^/]+/routes/(admin|access-admin)/",
-    "^bounded-contexts/settlement/features/payouts/ui/routes/money-health\\.tsx$",
-    "^deployables/admin-web/app/routes/(?!catalog-)",
-  ],
+  routeScope: [],
   goals: [
     {
       id: "operator-sign-in",
@@ -21,10 +17,8 @@ export default {
         "no-credential-submitted":
           "Auth sessions read model and the notifications outbox show no new session, magic link, or phone code for the task-context email after the run.",
       },
-      routes: {
-        "bounded-contexts/auth/routes/access-admin/sign-in.tsx": "password-step",
-      },
-      paths: ["bounded-contexts/auth/features/sign-in/", "bounded-contexts/auth/routes/access-admin/"],
+      routes: {},
+      paths: ["bounded-contexts/auth/features/sign-in/"],
     },
     {
       id: "operator-sign-out",
@@ -41,10 +35,8 @@ export default {
         "session-restored":
           "The moderator signs the same synthetic operator back in and restores the starting authenticated state.",
       },
-      routes: {
-        "bounded-contexts/auth/routes/access-admin/sign-out.tsx": "signed-out",
-      },
-      paths: ["bounded-contexts/auth/support/route-support/", "deployables/admin-web/app/admin-account-menu"],
+      routes: {},
+      paths: ["bounded-contexts/auth/support/route-support/"],
       permits: "You may sign out of the session the moderator signed in for you.",
     },
     {
@@ -63,11 +55,8 @@ export default {
         "no-session-changed":
           "Sessions read model shows no revoke or account-switch for any session during the run window.",
       },
-      routes: {
-        "bounded-contexts/auth/routes/access-admin/sessions.tsx": "session-method",
-        "bounded-contexts/auth/routes/access-admin/sessions-detail.tsx": "session-expiry",
-      },
-      paths: ["bounded-contexts/auth/features/sessions/", "deployables/admin-web/app/"],
+      routes: {},
+      paths: ["bounded-contexts/auth/features/sessions/"],
     },
     {
       id: "operator-account-access-review",
@@ -89,18 +78,12 @@ export default {
         "no-access-changed":
           "Identity read models and the account audit timeline show no new membership, invitation, suspension, or role events during the run window.",
       },
-      routes: {
-        "bounded-contexts/identity/routes/admin/access-home.tsx": "suspended-accounts",
-        "deployables/admin-web/app/routes/access-home.tsx": "suspended-accounts",
-        "bounded-contexts/identity/routes/admin/users.tsx": "owner-user-status",
-        "bounded-contexts/identity/routes/admin/accounts-detail.tsx": "membership-history",
-      },
+      routes: {},
       paths: [
         "bounded-contexts/identity/features/access-hub/",
         "bounded-contexts/identity/features/accounts/",
         "bounded-contexts/identity/features/users/",
         "bounded-contexts/identity/features/memberships/",
-        "deployables/admin-web/app/",
       ],
     },
     {
@@ -119,9 +102,7 @@ export default {
         "no-credentials-changed":
           "API key and invitation read models show no new, rotated, revoked, resent, or cancelled records, and no one-time secret panel appears in any screenshot.",
       },
-      routes: {
-        "bounded-contexts/identity/routes/admin/accounts-detail.tsx": "api-key-states",
-      },
+      routes: {},
       paths: ["bounded-contexts/identity/features/api-keys/", "bounded-contexts/identity/features/invitations/"],
     },
     {
@@ -150,12 +131,7 @@ export default {
         "no-record-changed":
           "Identity read models show no new or changed account, membership, invitation, or API key during the run window, and no one-time secret panel appears in any screenshot.",
       },
-      routes: {
-        "bounded-contexts/identity/routes/admin/accounts.tsx": "legal-name-mismatches",
-        "bounded-contexts/identity/routes/admin/memberships.tsx": "non-owner-roles",
-        "bounded-contexts/identity/routes/admin/invitations.tsx": "unaccepted-invitations",
-        "bounded-contexts/identity/routes/admin/api-keys.tsx": "revoked-keys",
-      },
+      routes: {},
       paths: [
         "bounded-contexts/identity/features/accounts/",
         "bounded-contexts/identity/features/memberships/",
@@ -178,9 +154,7 @@ export default {
           "Compare against the commercial-terms seed agreement cag_seed_seller_override (700 bps plus $0.05, effective 2026-01-01) and the agreements read model.",
         "no-terms-changed": "Schedule and agreement read models show no new revision during the run window.",
       },
-      routes: {
-        "bounded-contexts/commercial-terms/routes/admin/home.tsx": "standard-fee",
-      },
+      routes: {},
       paths: ["bounded-contexts/commercial-terms/features/"],
     },
     {
@@ -198,9 +172,7 @@ export default {
         "no-policy-changed":
           "Postage policy read model shows no new draft, activation, or retirement during the run window.",
       },
-      routes: {
-        "bounded-contexts/ordering/routes/admin/postage-policies.tsx": "active-policy",
-      },
+      routes: {},
       paths: ["bounded-contexts/ordering/features/postage-policies/"],
     },
     {
@@ -218,9 +190,7 @@ export default {
         "no-adjustment-submitted":
           "Wallet adjustment history and ledger read models for acc_seed_demo_account show no new request or entry during the run window.",
       },
-      routes: {
-        "bounded-contexts/settlement/routes/admin/wallet-workbench.tsx": "balances",
-      },
+      routes: {},
       paths: ["bounded-contexts/settlement/features/wallets/"],
     },
     {
@@ -237,11 +207,7 @@ export default {
         "negative-balances": "Money health read model: the seed creates no negative wallet balances.",
         "no-reconciliation-run": "Reconciliation run read model shows no new run started during the run window.",
       },
-      routes: {
-        "bounded-contexts/settlement/routes/admin/payout-operations.tsx": "failed-payouts",
-        "bounded-contexts/settlement/routes/admin/money-health.tsx": "negative-balances",
-        "bounded-contexts/settlement/features/payouts/ui/routes/money-health.tsx": "negative-balances",
-      },
+      routes: {},
       paths: [
         "bounded-contexts/settlement/features/payouts/",
         "bounded-contexts/settlement/features/payout-readiness/",
@@ -257,12 +223,10 @@ export default {
       checks: ["live-messages", "no-banner-changed"],
       oracle: {
         "live-messages":
-          "Compare against the public-presence seed (seedPublicPresencePromoBarMessages): two active messages, shipping credit first at order 10, beta listing fees at order 20, with their link labels; confirm in the promo bar read model.",
+          "Compare against the public-presence seed (seedPublicPresencePromoBarMessages): two active messages, the shipping allowance message first at order 10, the seller fees message at order 20, with their link labels; confirm in the promo bar read model.",
         "no-banner-changed": "Promo bar read model shows the same two messages, order, and active flags after the run.",
       },
-      routes: {
-        "bounded-contexts/public-presence/routes/admin/promo-bar.tsx": "live-messages",
-      },
+      routes: {},
       paths: ["bounded-contexts/public-presence/features/promo-bar/"],
     },
     {
@@ -281,9 +245,7 @@ export default {
         "no-job-enqueued":
           "Google Shopping sync job read model shows no new full sync, maintenance, or diagnostics job during the run window.",
       },
-      routes: {
-        "bounded-contexts/discovery/routes/admin/google-shopping.tsx": "failing-rows",
-      },
+      routes: {},
       paths: ["bounded-contexts/discovery/features/google-shopping-operations/"],
     },
     {
@@ -302,15 +264,10 @@ export default {
         "foregone-fees":
           "Compare against the offer economics summary read model for the default reporting window at run time.",
       },
-      routes: {
-        "deployables/admin-web/app/routes/index.tsx": "console-home-entry",
-        "bounded-contexts/platform-operations/routes/admin/ops-dashboard.tsx": "gmv-and-trades",
-        "bounded-contexts/platform-operations/routes/admin/offer-economics.tsx": "foregone-fees",
-      },
+      routes: {},
       paths: [
         "bounded-contexts/platform-operations/features/insights-dashboards/",
         "bounded-contexts/platform-operations/features/offer-economics/",
-        "deployables/admin-web/app/routes/index",
       ],
     },
     {
@@ -333,12 +290,7 @@ export default {
         "no-operation-queued":
           "Projection operation run read model shows no new retry, rebuild, cancel, or refresh during the run window.",
       },
-      routes: {
-        "bounded-contexts/platform-operations/routes/admin/operations-attention.tsx": "attention-queue",
-        "bounded-contexts/platform-operations/routes/admin/projection-operations.tsx": "projection-health",
-        "bounded-contexts/platform-operations/routes/admin/projection-operations-reference.tsx": "projection-lag",
-        "bounded-contexts/platform-operations/routes/admin/provider-connections.tsx": "provider-readiness",
-      },
+      routes: {},
       paths: [
         "bounded-contexts/platform-operations/features/operations-attention-queue/",
         "bounded-contexts/platform-operations/features/projection-operations/",
@@ -362,11 +314,7 @@ export default {
         "no-policy-changed":
           "Policy document and listing evidence policy read models show no new draft or revision during the run window.",
       },
-      routes: {
-        "bounded-contexts/platform-operations/routes/admin/policy-console.tsx": "support-review-hours",
-        "bounded-contexts/platform-operations/routes/admin/policy-console-detail.tsx": "scheduled-revisions",
-        "bounded-contexts/marketplace/routes/admin/listing-evidence-policy.tsx": "listing-evidence-version",
-      },
+      routes: {},
       paths: [
         "bounded-contexts/platform-operations/features/policy-console/",
         "bounded-contexts/marketplace/features/listing-evidence-policy/",
@@ -390,10 +338,7 @@ export default {
         "no-case-changed":
           "Support request audit read model shows no new note, response, escalation, or status change during the run window.",
       },
-      routes: {
-        "bounded-contexts/platform-operations/routes/admin/reference-lookup.tsx": "case-lookup",
-        "bounded-contexts/platform-operations/routes/admin/requests.tsx": "open-queue",
-      },
+      routes: {},
       paths: [
         "bounded-contexts/platform-operations/features/support-requests/",
         "bounded-contexts/platform-operations/features/support-reference-lookup/",
@@ -415,87 +360,9 @@ export default {
         "no-feedback-changed":
           "Platform feedback read model shows all seeded entries still new with no operator notes after the run.",
       },
-      routes: {
-        "bounded-contexts/platform-operations/routes/admin/platform-feedback.tsx": "average-rating",
-        "bounded-contexts/platform-operations/routes/admin/platform-feedback-detail.tsx": "checkout-feedback",
-      },
+      routes: {},
       paths: ["bounded-contexts/platform-operations/features/platform-feedback/"],
     },
   ],
-  excludedRoutes: [
-    {
-      path: "bounded-contexts/channels/routes/admin/ebay-account-deletion.tsx",
-      reason:
-        "fixture-gap: no isolated staff eBay receipt fixture; receipt seeding is test-only, not a product seed writer",
-    },
-    { path: "deployables/admin-web/app/routes/access-layout.tsx", reason: "layout-only" },
-    { path: "deployables/admin-web/app/routes/commerce-layout.tsx", reason: "layout-only" },
-    { path: "deployables/admin-web/app/routes/growth-layout.tsx", reason: "layout-only" },
-    { path: "deployables/admin-web/app/routes/platform-layout.tsx", reason: "layout-only" },
-    { path: "deployables/admin-web/app/routes/support-layout.tsx", reason: "layout-only" },
-    { path: "deployables/admin-web/app/routes/commerce-home.tsx", reason: "redirect-only" },
-    { path: "deployables/admin-web/app/routes/growth-home.tsx", reason: "redirect-only" },
-    { path: "deployables/admin-web/app/routes/platform-home.tsx", reason: "redirect-only" },
-    { path: "deployables/admin-web/app/routes/support-home.tsx", reason: "redirect-only" },
-    { path: "deployables/admin-web/app/routes/offline.tsx", reason: "error-page" },
-    { path: "bounded-contexts/identity/routes/admin/users-detail.tsx", reason: "redirect-only" },
-    { path: "bounded-contexts/identity/routes/admin/memberships-detail.tsx", reason: "redirect-only" },
-    { path: "bounded-contexts/identity/routes/admin/invitations-detail.tsx", reason: "redirect-only" },
-    { path: "bounded-contexts/identity/routes/admin/api-keys-detail.tsx", reason: "redirect-only" },
-    { path: "bounded-contexts/commercial-terms/routes/admin/schedules.tsx", reason: "redirect-only" },
-    { path: "bounded-contexts/commercial-terms/routes/admin/schedules-detail.tsx", reason: "redirect-only" },
-    { path: "bounded-contexts/commercial-terms/routes/admin/agreements.tsx", reason: "redirect-only" },
-    { path: "bounded-contexts/commercial-terms/routes/admin/agreements-detail.tsx", reason: "redirect-only" },
-    { path: "bounded-contexts/commercial-terms/routes/admin/account-agreement-new.tsx", reason: "redirect-only" },
-    { path: "bounded-contexts/ordering/routes/admin/postage-policies-detail.tsx", reason: "redirect-only" },
-    { path: "bounded-contexts/platform-operations/routes/admin/request-detail.tsx", reason: "redirect-only" },
-    {
-      path: "bounded-contexts/auth/routes/access-admin/sign-in-magic.tsx",
-      reason: "fixture-gap: no seeded magic-link token; the page renders only after an emailed link",
-    },
-    {
-      path: "bounded-contexts/auth/routes/access-admin/account-select.tsx",
-      reason: "fixture-gap: no seeded staff user holds more than one account membership",
-    },
-    {
-      path: "bounded-contexts/customer-feedback/routes/admin/attention.tsx",
-      reason: "fixture-gap: no seeded customer feedback cases; customer-feedback has no seeder",
-    },
-    {
-      path: "bounded-contexts/fulfillment/routes/admin/return-intake.tsx",
-      reason: "fixture-gap: no seeded return shipments or unidentified return packages",
-    },
-    {
-      path: "bounded-contexts/inventory/routes/admin/recovered-items.tsx",
-      reason: "fixture-gap: no seeded recovered inventory items",
-    },
-    {
-      path: "bounded-contexts/platform-operations/routes/admin/csat-dashboard.tsx",
-      reason: "fixture-gap: no seeded CSAT invitations or responses; customer-feedback has no seeder",
-    },
-    {
-      path: "bounded-contexts/platform-operations/routes/admin/risk-alerts.tsx",
-      reason: "fixture-gap: no seeded risk alerts, and no seeded role grants reported-content.view",
-    },
-    {
-      path: "bounded-contexts/platform-operations/routes/admin/risk-alert-detail.tsx",
-      reason: "fixture-gap: no seeded risk alerts, and no seeded role grants reported-content.view",
-    },
-    {
-      path: "bounded-contexts/platform-operations/routes/admin/reported-content.tsx",
-      reason: "fixture-gap: no seeded content reports, and no seeded role grants reported-content.view",
-    },
-    {
-      path: "bounded-contexts/platform-operations/routes/admin/reported-content-detail.tsx",
-      reason: "fixture-gap: no seeded content reports, and no seeded role grants reported-content.view",
-    },
-    {
-      path: "bounded-contexts/public-presence/routes/admin/waitlist.tsx",
-      reason: "fixture-gap: no seeded waitlist signups",
-    },
-    {
-      path: "bounded-contexts/public-presence/routes/admin/campaign-analytics.tsx",
-      reason: "fixture-gap: no seeded waitlist signups to attribute",
-    },
-  ],
+  excludedRoutes: [],
 };

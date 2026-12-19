@@ -118,7 +118,7 @@ describe("discovery picker decode census", () => {
     const cursor = sql.find((text) => text.startsWith("DECLARE picker_census NO SCROLL CURSOR FOR"));
     for (const type of PICKER_EVENT_TYPES) expect(cursor).toContain(`'${type}'`);
     expect(cursor).toContain("stream_version::text AS stream_version");
-    expect(cursor).toMatch(/ORDER BY global_position$/u);
+    expect(cursor).toMatch(/\nORDER BY event_store_events\.global_position$/u);
     const metadata = sql.find((text) => text.includes("jsonb_typeof(metadata) NOT IN ('object', 'null')"));
     for (const type of PICKER_EVENT_TYPES) expect(metadata).toContain(`'${type}'`);
     expect(sql.indexOf(metadata)).toBeLessThan(sql.indexOf(cursor));

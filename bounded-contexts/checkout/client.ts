@@ -10,6 +10,7 @@ import { attachResponseMetadata } from "@chase-sets/http/responses";
 import type { CommandReceiptMetadata, MutationResult } from "@chase-sets/http/responses";
 import type { buildCheckoutApi } from "./api";
 import type { CheckoutCartLine, CheckoutCartRead } from "./features/cart/api/contracts";
+import type { CartDeliveredQuote } from "./features/cart/api/delivered-quote";
 import type { CartReadinessDecisionInput, CartReadinessSnapshot } from "./features/cart/api/contracts";
 import type {
   CheckoutSellListCompositeReview,
@@ -40,6 +41,7 @@ const DEFAULT_BASE_URL = "/api/marketplace";
 
 export type { CartReadinessDecisionInput, CartReadinessSnapshot } from "./features/cart/api/contracts";
 export type { CheckoutCartRead } from "./features/cart/api/contracts";
+export type { CartDeliveredQuote } from "./features/cart/api/delivered-quote";
 export type {
   SellListConfirmationSummary,
   SellListReadinessDecisionInput,
@@ -416,6 +418,9 @@ export function createCheckoutApiClient({
   return {
     async getCart(): Promise<CheckoutCartRead> {
       return parseJsonResponse(await client.account.cart.$get({ header: headers }));
+    },
+    async getCartWithDeliveredQuote(): Promise<CheckoutCartRead & { deliveredQuote: CartDeliveredQuote }> {
+      return parseJsonResponse(await client.account.cart["delivered-quote"].$get({ header: headers }));
     },
     async getGuestCart(anonymousCartId: string | null): Promise<CheckoutCartRead> {
       return parseJsonResponse(

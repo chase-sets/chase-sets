@@ -21,6 +21,14 @@ use serde::Deserialize;
 
 const API: &str = "/api/inventory/switching-tools";
 
+#[derive(Fields)]
+pub struct ActivateFields {
+    pub run_id: String,
+    #[serde(default)]
+    pub old_writer_stopped: bool,
+    pub stopped_at: Option<String>,
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Route)]
 #[route(query)]
 pub struct Place {
@@ -56,6 +64,7 @@ pub struct Summary {
     next_part: Option<u64>,
     parts: Option<u64>,
     comparison: Option<Comparison>,
+    cutover: Option<CutoverState>,
     excluded_units: Option<u64>,
     history: Option<History>,
 }
@@ -162,6 +171,16 @@ struct Problem {
     part: Option<u64>,
     records: Option<Vec<String>>,
 }
+
+#[derive(Deserialize)]
+struct CutoverState {
+    drift: Option<Vec<CutoverDrift>>,
+}
+
+#[derive(Deserialize)]
+struct CutoverDrift {
+    sku: Option<String>,
+}
 fn problem(t: Pilot, detail: Problem) -> String {
     let fix = match detail.reason.as_str() {
         "portal-header" => t.ledger_portal_header(),
@@ -226,7 +245,7 @@ pub(crate) async fn upload(
             Ok(r) if r.status().is_success() => match r.json::<Receipt>().await {
                 Ok(receipt) => {
                     place.run = Some(receipt.run);
-                    outcome = Ok(t.ledger_success());
+                    outcome = Ok(t.ledger_success().to_owned());
                 }
                 Err(error) => return read_failed(&req, Some(&viewer), error.into(), None),
             },
@@ -250,13 +269,36 @@ pub(crate) async fn upload(
     render(&req, &viewer, &config, &headers, place, Some(outcome)).await
 }
 
+pub(crate) async fn activate(
+    req: Req,
+    Caller(Seller(viewer)): Caller<Seller>,
+    State(config): State<Shared>,
+    headers: HeaderMap,
+    Form(input): Form<ActivateFields>,
+) -> HtmlResult {
+    let caller = config.platform.caller(&headers, config.proto, None);
+    let body = serde_json::json!({
+        "runId": input.run_id,
+        "oldWriterStopped": input.old_writer_stopped,
+        "stoppedAt": input.stopped_at,
+    });
+    let t: Pilot = req.t();
+    let result = caller.request(Method::POST, &format!("{API}/activate"), "inventory").json(&body).send().await;
+    let notice = match result {
+        Ok(response) if response.status().is_success() => Ok(t.ledger_cutover_started().to_owned()),
+        Ok(_response) => Err(t.ledger_cutover_refused().to_owned()),
+        Err(_) => Err(t.ledger_cutover_unavailable().to_owned()),
+    };
+    render(&req, &viewer, &config, &headers, Place { run: Some(input.run_id), ..Place::default() }, Some(notice)).await
+}
+
 async fn render(
     req: &Req,
     viewer: &Viewer,
     config: &Shared,
     headers: &HeaderMap,
     place: Place,
-    notice: Option<Result<&'static str, String>>,
+    notice: Option<Result<String, String>>,
 ) -> HtmlResult {
     let caller = config.platform.caller(headers, config.proto, None);
     let mut path = format!("{API}?offset={}&groupOffset={}", place.offset.unwrap_or(0), place.group_offset.unwrap_or(0));
@@ -327,7 +369,7 @@ fn price(t: Pilot, row: &Difference) -> String {
 pub struct LedgerId;
 
 #[component(css)]
-pub fn LedgerPage<'a>(t: Pilot, page: &'a Summary, notice: Option<Result<&'static str, String>>, can_upload: bool) -> impl Patch {
+pub fn LedgerPage<'a>(t: Pilot, page: &'a Summary, notice: Option<Result<String, String>>, can_upload: bool) -> impl Patch {
     let f = UploadFields::FIELDS;
     let portal = page.source_kind.as_deref() == Some("tcgplayer-file");
     let expected_label = if portal { t.ledger_portal_expected() } else { t.ledger_expected() };
@@ -336,7 +378,9 @@ pub fn LedgerPage<'a>(t: Pilot, page: &'a Summary, notice: Option<Result<&'stati
             <a href={url::Imports::default()}>{t.ledger_back()}</a>
             <h1>{t.ledger_title()}</h1>
             if let Some(Err(message)) = &notice { <strong role="alert">{message}</strong> }
-            if let Some(Ok(message)) = &notice { <p role="status">{if portal {t.ledger_portal_success()}else{*message}}</p> }
+            if let Some(Ok(message)) = &notice {
+                <p role="status">{if portal {t.ledger_portal_success()}else{message.as_str()}}</p>
+            }
             <div class={Panel}>
                 <div class={Heading}>
                     <h2>
@@ -395,6 +439,26 @@ pub fn LedgerPage<'a>(t: Pilot, page: &'a Summary, notice: Option<Result<&'stati
                     <p class={Muted}>{t.ledger_excluded(t.number(count))}</p>
                 }
                 if page.comparison.is_some() { <p class={Muted}>{t.ledger_blocked()}</p> }
+                if let Some(cutover) = &page.cutover {
+                    if let Some(drift) = &cutover.drift {
+                        if !drift.is_empty() {
+                            let items = drift.iter().filter_map(|entry| entry.sku.as_deref()).collect::<Vec<_>>().join(", ");
+                            <p role="alert">{t.ledger_cutover_drift(&items)}</p>
+                        }
+                    }
+                }
+                if can_upload && page.status == "matched" {
+                    <form method="post" action={url::LedgerActivate} data-patch>
+                        <input type="hidden" name={ActivateFields::FIELDS.run_id} value={page.run.as_deref().unwrap_or("")}>
+                        <label>
+                            <input type="checkbox" name={ActivateFields::FIELDS.old_writer_stopped} value="true" required>
+                            <span>{t.ledger_old_writer_stopped()}</span>
+                        </label>
+                        <button type="submit" class={Button{variant:ButtonVariant::Primary,size:ButtonSize::Md}}>
+                            {t.ledger_activate()}
+                        </button>
+                    </form>
+                }
             </div>
             if let Some(c) = &page.comparison {
                 if !c.differences.is_empty() { <h2>{t.ledger_differences()}</h2> }

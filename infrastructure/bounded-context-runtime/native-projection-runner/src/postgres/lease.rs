@@ -1,5 +1,6 @@
 use super::{
-    Applied, Endpoints, Error, Projection, Receipt, Session, source::Source, target::Target,
+    Applied, Endpoint, Endpoints, Error, Projection, Receipt, Session, source::Source,
+    target::Target,
 };
 use crate::{Replay, pass::pass};
 use chase_sets_platform_runtime::{
@@ -96,7 +97,7 @@ pub async fn run_fenced<P: Projection>(
         owner,
         async move |source, target, active, owner_id, token| {
             let mut target = match Target::new(target, active, projection).await {
-                Ok(t) => t,
+                Ok(t) => t.with_source(source),
                 Err(e) => return WorkerLeaseWork::Drained(Err(e)),
             };
             let r = tokio::time::timeout(
@@ -144,16 +145,48 @@ pub(super) async fn fenced<T>(
         i64,
     ) -> WorkerLeaseWork<Result<T, Error>>,
 ) -> Result<Option<T>, Error> {
-    if !config.valid()
-        || endpoints.source.role == endpoints.target.role
-        || endpoints.source.role == endpoints.control.role
-        || endpoints.target.role == endpoints.control.role
-    {
+    fenced_sources(
+        config,
+        &[endpoints.source],
+        endpoints.target,
+        endpoints.control,
+        owner,
+        async move |sources: &[Source], session, active, owner_id, token| match sources {
+            [source] => work(source, session, active, owner_id, token).await,
+            _ => WorkerLeaseWork::Drained(Err(Error::Identity)),
+        },
+    )
+    .await
+}
+
+/// `fenced` over one source session per endpoint, in order: a group's
+/// subscriptions each read their own source context. Every role must differ
+/// from the control role, and a source role from the target's, unless that
+/// source is the target endpoint itself: a projection of its own context
+/// reads and writes it under one role, as the incumbent does.
+pub(super) async fn fenced_sources<T>(
+    config: Replay,
+    sources: &[Endpoint<'_>],
+    target: Endpoint<'_>,
+    control: Endpoint<'_>,
+    owner: &str,
+    work: impl AsyncFnOnce(
+        &[Source],
+        Session,
+        &dyn Fn() -> bool,
+        &str,
+        i64,
+    ) -> WorkerLeaseWork<Result<T, Error>>,
+) -> Result<Option<T>, Error> {
+    if !config.valid() || sources.is_empty() || !separated(sources, target, control) {
         return Err(Error::Identity);
     }
-    let source = Source(Session::open(endpoints.source).await?);
-    let target = Session::open(endpoints.target).await?;
-    let ctrl = Control(Session::open(endpoints.control).await?);
+    let mut source = Vec::with_capacity(sources.len());
+    for endpoint in sources {
+        source.push(Source(Session::open(*endpoint).await?));
+    }
+    let target = Session::open(target).await?;
+    let ctrl = Control(Session::open(control).await?);
     let start = Instant::now();
     let now = || start.elapsed().as_millis() as u64;
     // If a control operation stalls, drop all three sessions, without issuing
@@ -175,7 +208,7 @@ pub(super) async fn fenced<T>(
             async move |held| {
                 let active = || held.is_active(now());
                 work(
-                    &source,
+                    source.as_slice(),
                     target,
                     &active,
                     &held.receipt().owner_id,
@@ -200,5 +233,57 @@ pub(super) async fn fenced<T>(
             ..
         } => Err(Error::Drain),
         _ => Err(Error::Lease),
+    }
+}
+
+/// The control role is never a source or the target, and a source shares the
+/// target's role only when it is the target endpoint: same server URL,
+/// database and schema.
+fn separated(sources: &[Endpoint<'_>], target: Endpoint<'_>, control: Endpoint<'_>) -> bool {
+    let own_context = |s: &Endpoint<'_>| {
+        s.url == target.url && s.database == target.database && s.schema == target.schema
+    };
+    target.role != control.role
+        && sources
+            .iter()
+            .all(|s| s.role != control.role && (s.role != target.role || own_context(s)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at<'a>(url: &'a str, database: &'a str, role: &'a str, schema: &'a str) -> Endpoint<'a> {
+        Endpoint {
+            url,
+            database,
+            role,
+            schema,
+            database_comment: None,
+        }
+    }
+
+    #[test]
+    fn a_source_shares_the_target_role_only_as_the_target_endpoint() {
+        let inventory = at("postgres://h/inventory", "inventory", "inventory", "public");
+        let control = at("postgres://h/control", "control", "control", "public");
+        let catalog = at("postgres://h/catalog", "catalog", "catalog", "public");
+        // Distinct roles, and a projection of its own context.
+        assert!(separated(&[catalog], inventory, control));
+        assert!(separated(&[inventory], inventory, control));
+        assert!(separated(&[catalog, inventory], inventory, control));
+        // The target role reading anything other than the target endpoint.
+        for other in [
+            at("postgres://h/other", "inventory", "inventory", "public"),
+            at("postgres://h/inventory", "other", "inventory", "public"),
+            at("postgres://h/inventory", "inventory", "inventory", "other"),
+        ] {
+            assert!(!separated(&[other], inventory, control));
+        }
+        // The control role is never a source or the target.
+        let as_control = at("postgres://h/control", "control", "inventory", "public");
+        assert!(!separated(&[inventory], inventory, as_control));
+        assert!(!separated(&[control], inventory, control));
+        assert!(!separated(&[catalog, control], inventory, control));
     }
 }

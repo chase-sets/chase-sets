@@ -59,6 +59,15 @@ export async function seedLorcanaCategories(services: CatalogServices): Promise<
   );
 }
 
+export async function seedYugiohCategories(services: CatalogServices): Promise<CategoryIds> {
+  console.log("Reconciling Yu-Gi-Oh! categories...");
+  return seedCategoryDefinitions(
+    services,
+    allCategoryDefs().filter((def) => def.key.startsWith("yugioh")),
+    { reconcileExisting: true },
+  );
+}
+
 function allCategoryDefs(): CategoryDef[] {
   const defs: CategoryDef[] = [
     {
@@ -391,6 +400,28 @@ function allCategoryDefs(): CategoryDef[] {
       description: "Disney Lorcana quest boxes and sealed product bundles",
       parentKey: "lorcana-sealed-products",
       displayOrder: 9,
+    },
+    {
+      key: "yugioh",
+      categoryId: catalogSeedIds.categories.yugioh as CategoryId,
+      name: "Yu-Gi-Oh!",
+      description: "Yu-Gi-Oh! Trading Card Game catalog",
+    },
+    {
+      key: "yugioh-card-prints",
+      categoryId: catalogSeedIds.categories.yugiohCardPrints as CategoryId,
+      name: "Singles",
+      description: "Individual Yu-Gi-Oh! cards",
+      parentKey: "yugioh",
+      displayOrder: 1,
+    },
+    {
+      key: "yugioh-sealed-products",
+      categoryId: catalogSeedIds.categories.yugiohSealedProducts as CategoryId,
+      name: "Sealed Products",
+      description: "Yu-Gi-Oh! sealed products",
+      parentKey: "yugioh",
+      displayOrder: 2,
     },
   );
 

@@ -448,7 +448,10 @@ it("required Static keeps the complete source gate and native matrix under the a
   const workflow = read("../../../.github/workflows/platform-pr.yml");
   const source = workflow.slice(workflow.indexOf("  static-source:"), workflow.indexOf("  static:"));
   const native = workflow.slice(workflow.indexOf("  static:"), workflow.indexOf("  typecheck:"));
-  const required = workflow.slice(workflow.indexOf("  pr-required:"), workflow.indexOf("  release-status:"));
+  const required = workflow.slice(
+    workflow.indexOf("  pr-required:"),
+    workflow.indexOf("  release-qualification-scope-advisory:"),
+  );
   expect(source).toContain("timeout-minutes: 20");
   expect(native).toContain("timeout-minutes: 30");
   for (const job of [source, native]) {

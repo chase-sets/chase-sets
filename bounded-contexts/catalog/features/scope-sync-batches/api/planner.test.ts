@@ -107,7 +107,7 @@ describe("whole Magic mapping preview", () => {
     expect(preview.providerUnitTotals).toEqual({ mtgjson: 2, scryfall: 1, tcgplayer: 2 });
     expect(plans).toHaveLength(1);
     expect(preview.planFingerprint).toMatchInlineSnapshot(
-      `"61820582b1235ec44ede2edf0d2a7c9cdf84e7da4ddfef0fa1eb951c794f84fb"`,
+      `"23049187e79f417bcebdbf56b8b2f637fd66db63d4b9b53ce316211d38a89b82"`,
     );
     expect(plans[0]!.participationPreview.units.map((unit) => unit.unitKey).sort()).toEqual(fixture.unitKeys);
     expect(plans[0]!.participationPreview.units.every((unit) => unit.selected && unit.eligibility === "eligible")).toBe(
@@ -363,12 +363,12 @@ describe("Pokemon English preview regression", () => {
         childExecutionScope: expect.objectContaining({ language: "en", setId: "base1" }),
       }),
     ]);
-    expect(preview.planFingerprint).toBe("2e68c249dcc7ae746014eb006ef329615d20f20df84bfe61660390d7390b3c33");
+    expect(preview.planFingerprint).toBe("3e39874934036e493e867174029e2d4f92585dd14fc42cade069e85a43633ab2");
   });
 });
 
 describe("held-set batch required participation", () => {
-  it("retains required server units and makes the TCGplayer-only Yu-Gi-Oh scope ready", async () => {
+  it("retains each game's required server units, including YGOPRODeck for Yu-Gi-Oh! singles", async () => {
     const domains = [
       ["magic", "mtg", "set", "1"],
       ["pokemon", "pokemon", "expansion", "3"],
@@ -426,7 +426,7 @@ describe("held-set batch required participation", () => {
         "tcgdex:pokemon:single-card:source-observation-import",
         "tcgplayer:pokemon:single-card:source-observation-import",
       ],
-      ["tcgplayer:yugioh:single-card:source-observation-import"],
+      ["tcgplayer:yugioh:single-card:source-observation-import", "ygoprodeck:yugioh:single-card:reference-data"],
       [
         "scrydex:one-piece:sealed-product:source-observation-import",
         "scrydex:one-piece:single-card:source-observation-import",
@@ -444,21 +444,31 @@ describe("held-set batch required participation", () => {
         ),
       ),
     ).toBe(true);
-    expect(plans[2]!.blockers).toEqual([]);
+    // YGOPRODeck authors Yu-Gi-Oh! singles, so a held Yu-Gi-Oh! set needs its Set mapping like every other game.
+    expect(plans[2]!.blockers).toContainEqual(
+      expect.objectContaining({
+        code: "scope-planning-blocked",
+        providerKey: "ygoprodeck",
+        message: expect.stringContaining(
+          "ygoprodeck:yugioh:single-card:reference-data has no accepted provider scope mapping",
+        ),
+      }),
+    );
+    expect(plans[2]!.blockers.every((blocker) => blocker.providerKey !== "tcgplayer")).toBe(true);
     expect(preview).toMatchObject({
       confirmAllowed: false,
-      counts: { scopes: 4, readyScopes: 1, blockedScopes: 3, providerUnits: 8 },
+      counts: { scopes: 4, readyScopes: 0, blockedScopes: 4, providerUnits: 9 },
     });
-    expect(preview.providerUnitTotals).toEqual({ scrydex: 2, scryfall: 1, tcgdex: 1, tcgplayer: 4 });
+    expect(preview.providerUnitTotals).toEqual({ scrydex: 2, scryfall: 1, tcgdex: 1, tcgplayer: 4, ygoprodeck: 1 });
 
     const yugiohOnly = await planner.resolve({
       selection: { mode: "ids", scopeRecordIds: ["scope_synthetic_held_yugioh"] },
       context,
     });
     expect(yugiohOnly.preview).toMatchObject({
-      status: "ready",
-      confirmAllowed: true,
-      counts: { scopes: 1, readyScopes: 1, blockedScopes: 0, providerUnits: 1 },
+      status: "blocked",
+      confirmAllowed: false,
+      counts: { scopes: 1, readyScopes: 0, blockedScopes: 1, providerUnits: 2 },
     });
     expectNoAdapterCalls(tcgplayer.calls);
   });

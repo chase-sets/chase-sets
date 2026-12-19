@@ -1084,8 +1084,15 @@ function scopeHasConcreteSelection(scope: CatalogPrimaryWorkbenchScopeContext): 
   );
 }
 
+// Letters and digits in any script, so that names written without Latin letters (Japanese
+// set names, for example) stay distinct instead of all comparing as the empty string.
 function comparableText(value: string | null | undefined): string {
-  return value?.toLowerCase().replace(/[^a-z0-9]/g, "") ?? "";
+  return (
+    value
+      ?.normalize("NFKC")
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]/gu, "") ?? ""
+  );
 }
 
 function isGenericScopeToken(token: string): boolean {

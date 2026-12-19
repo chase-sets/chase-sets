@@ -5,6 +5,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import {
   batchBrowserE2eSuiteIds,
+  cortenAdminBrowserSelectedByChangedFile,
   cortenMarketplaceBrowserSelectedByChangedFile,
   e2eSuites,
   e2eSuiteIdsForChangedFile,
@@ -153,8 +154,8 @@ const platformApiParityDocPatterns = [/^docs\/api\/marketplace\.openapi\.json$/]
 // they run on PR CI without staging. A change to the spec, the support modules it imports, the
 // Playwright config or the Corten admin's catalog screens can turn them red.
 const catalogUatSyntheticPatterns = [
-  /^deployables\/admin-web\/e2e\/catalog-staging-provider-sync\.uat\.spec\.ts$/,
-  /^deployables\/admin-web\/e2e\/support\/(?:whole-game-rehearsal|whole-game-credential-probe-test-support|representative-catalog-evidence)\.ts$/,
+  /^deployables\/corten-pilot\/e2e\/admin\/catalog-staging-provider-sync\.uat\.spec\.ts$/,
+  /^deployables\/corten-pilot\/e2e\/admin\/support\/(?:whole-game-rehearsal|whole-game-credential-probe-test-support|representative-catalog-evidence)\.ts$/,
   /^playwright\.config\.ts$/,
   /^deployables\/corten-pilot\/admin\/src\/catalog\//,
 ];
@@ -186,13 +187,15 @@ const cortenMarketplaceBrowserPatterns = [
 // The Corten admin browser tests run the kept admin browser specs in deployables/corten-pilot/e2e/admin
 // against the Corten pilot's admin, which serves production. A change to the pilot's admin or platform
 // code, its build inputs, those specs and their support modules or the dev-system target that boots it can
-// turn them red. The staging provider UAT, the rendered-copy sweep and the visual-identity evidence spec stay
-// in admin-web and are not kept specs.
+// turn them red. The Bounded Context, route and spec ownership in e2e-suites.mjs selects it too, wherever
+// that ownership picked an admin suite before the Corten admin replaced admin-web. The staging provider UAT
+// and its support modules sit beside the kept specs but are not kept specs: the Catalog UAT Synthetic Tests
+// gate runs them.
 const cortenAdminBrowserPatterns = [
   /^deployables\/corten-pilot\/(?:admin|platform)\/(?!.*\.md$)/,
   /^deployables\/corten-pilot\/Cargo\.(?:toml|lock)$/,
   /^deployables\/corten-pilot\/scripts\/export\.mjs$/,
-  /^deployables\/corten-pilot\/e2e\/admin\//,
+  /^deployables\/corten-pilot\/e2e\/admin\/(?!catalog-staging-provider-sync\.uat\.spec\.ts$|support\/(?:whole-game-rehearsal|whole-game-credential-probe-test-support|representative-catalog-evidence)\.ts$)/,
   /^scripts\/(?:dev-system|dev-system-config|platform-compose-ingress|browser-e2e-readiness)\.mjs$/,
 ];
 // The Corten public browser tests run the kept public browser specs in deployables/corten-pilot/e2e/public
@@ -244,18 +247,94 @@ const planOnlyTerraformPatterns = [/^infrastructure\/digitalocean\/doks\//];
 const helmPatterns = [/^infrastructure\/helm\//];
 const dockerPatterns = [/^Dockerfile$/, /^deployables\/[^/]+\/Dockerfile$/];
 // The root Dockerfile's category-host stage builds the native Discovery category host from
-// exactly these crates (its COPY lines); their sources ship in the platform image.
+// exactly these crates: the platform worker's native crate and its Cargo path closure, which the
+// category-host-sources stage projects (scripts/native-host-sources.mjs). Their sources ship in
+// the platform image.
 export const categoryHostImageCrates = Object.freeze([
+  "bounded-contexts/auth/support/auth-support/identity-account-runner",
+  "bounded-contexts/auth/support/auth-support/identity-invitation-runner",
+  "bounded-contexts/authenticity/features/cases/read-model/authenticity-case-runner",
+  "bounded-contexts/catalog/features/attention-queue/read-model/attention-dismissal-runner",
+  "bounded-contexts/catalog/features/provider-scope-mapping/read-model/provider-scope-mapping-runner",
+  "bounded-contexts/channels/features/order-fulfillment-observations/read-model/item-facts-runner",
+  "bounded-contexts/checkout/features/cart/integrations/catalog/catalog-item-runner",
+  "bounded-contexts/checkout/features/cart/integrations/identity/seller-accounts-runner",
+  "bounded-contexts/checkout/features/cart/integrations/inventory/inventory-supply-runner",
+  "bounded-contexts/checkout/features/cart/integrations/marketplace/listing-options-runner",
+  "bounded-contexts/checkout/features/cart/read-model/cart-runner",
+  "bounded-contexts/checkout/features/sell-list/integrations/marketplace/offer-standing-runner",
+  "bounded-contexts/checkout/features/sell-list/read-model/sell-list-runner",
+  "bounded-contexts/checkout/features/sessions/integrations/payments/payment-affordance-runner",
+  "bounded-contexts/checkout/features/sessions/integrations/payments/payment-summary-runner",
+  "bounded-contexts/checkout/features/sessions/read-model/session-runner",
+  "bounded-contexts/collections/features/saved-lists/integrations/catalog/catalog-product-runner",
+  "bounded-contexts/collections/features/saved-lists/read-model/picker-runner",
+  "bounded-contexts/collections/features/saved-lists/read-model/saved-list-runner",
+  "bounded-contexts/collections/features/saved-lists/read-model/shared-page-runner",
+  "bounded-contexts/commercial-terms/features/resolutions/integrations/account-source/account-runner",
   "bounded-contexts/discovery/features/categories/read-model/category-projection-backend",
   "bounded-contexts/discovery/features/categories/read-model/category-projection-runner",
+  "bounded-contexts/discovery/features/google-shopping-operations/read-model/feed-row-projection-backend",
+  "bounded-contexts/discovery/features/google-shopping-operations/read-model/feed-row-projection-runner",
+  "bounded-contexts/discovery/features/product-alerts/integrations/notifications/notification-runner",
+  "bounded-contexts/discovery/features/product-alerts/read-model/alert-page-runner",
+  "bounded-contexts/discovery/features/saved-list-addition/read-model/saved-list-picker-projection",
+  "bounded-contexts/discovery/features/saved-list-addition/read-model/saved-list-picker-runner",
   "bounded-contexts/discovery/features/search/read-model/search-projection-backend",
   "bounded-contexts/discovery/features/search/read-model/search-projection-runner",
+  "bounded-contexts/discovery/support/market-support/listing-photo-runner",
+  "bounded-contexts/discovery/support/market-support/market-projection-runner",
+  "bounded-contexts/discovery/support/market-support/offer-standing-native",
+  "bounded-contexts/discovery/support/market-support/offer-standing-runner",
   "bounded-contexts/discovery/support/runtime-support/slug-backend",
+  "bounded-contexts/fulfillment/features/shipments/integrations/source/account-runner",
+  "bounded-contexts/identity/features/api-keys/read-model/api-key-runner",
   "bounded-contexts/identity/features/founders-cohort/read-model/founders-cohort-worker",
+  "bounded-contexts/identity/features/invitations/read-model/invitation-runner",
+  "bounded-contexts/identity/features/preferences/read-model/user-preferences-runner",
+  "bounded-contexts/identity/features/shipping-addresses/read-model/shipping-address-runner",
+  "bounded-contexts/inventory/features/channel-allocations/read-model/channel-allocation-projection",
+  "bounded-contexts/inventory/features/channel-allocations/read-model/channel-allocation-runner",
+  "bounded-contexts/inventory/features/hold-collisions/read-model/hold-collision-runner",
+  "bounded-contexts/inventory/features/holds/read-model/hold-runner",
+  "bounded-contexts/inventory/features/inventory-items/integrations/catalog/catalog-item-runner",
+  "bounded-contexts/inventory/features/inventory-items/read-model/item-ledger-runner",
+  "bounded-contexts/inventory/features/inventory-items/read-model/item-runner",
+  "bounded-contexts/inventory/features/recovered-items/read-model/recovered-item-runner",
+  "bounded-contexts/inventory/features/reservations/read-model/reservation-runner",
+  "bounded-contexts/inventory/features/restock-decisions/read-model/restock-decision-runner",
+  "bounded-contexts/inventory/features/storage-locations/read-model/storage-location-runner",
+  "bounded-contexts/inventory/features/turnaround/read-model/turnaround-publication-runner",
+  "bounded-contexts/inventory/features/turnaround/read-model/turnaround-runner",
+  "bounded-contexts/marketplace/features/listings/integrations/supply/catalog-item-runner",
+  "bounded-contexts/marketplace/features/reviews/integrations/source/review-account-runner",
+  "bounded-contexts/ordering/features/orders/integrations/supply/inventory-supply-runner",
+  "bounded-contexts/ordering/features/postage-policies/read-model/postage-policy-runner",
+  "bounded-contexts/ordering/support/account-support/account-runner",
+  "bounded-contexts/payments/features/payments/integrations/account-risk-source/account-risk-runner",
+  "bounded-contexts/payments/features/payments/integrations/dispute-evidence/dispute-evidence-runner",
+  "bounded-contexts/payments/features/payments/integrations/order-input/order-input-runner",
+  "bounded-contexts/platform-operations/features/account-appeals/read-model/appeal-runner",
+  "bounded-contexts/platform-operations/features/commercial-terms-attention/read-model/attention-runner",
+  "bounded-contexts/platform-operations/features/support-requests/integrations/source/affected-line-amount-runner",
+  "bounded-contexts/platform-operations/features/support-requests/integrations/source/order-source-runner",
+  "bounded-contexts/platform-operations/features/support-requests/integrations/source/return-label-runner",
+  "bounded-contexts/pricing/features/economics/read-model/economics-override-runner",
+  "bounded-contexts/pricing/features/market-estimates/read-model/market-estimate-runner",
+  "bounded-contexts/pricing/features/recommendations/integrations/source/fulfillment-input-runner",
+  "bounded-contexts/pricing/features/recommendations/integrations/source/market-input-runner",
+  "bounded-contexts/pricing/features/recommendations/integrations/source/order-input-runner",
+  "bounded-contexts/pricing/features/repricing-policies/read-model/repricing-halt-runner",
+  "bounded-contexts/pricing/features/repricing-policies/read-model/repricing-policy-runner",
+  "bounded-contexts/public-presence/features/waitlist/read-model/waitlist-runner",
+  "bounded-contexts/settlement/features/payout-readiness/read-model/payout-readiness-runner",
+  "bounded-contexts/settlement/features/wallets/integrations/support-source/support-hold-runner",
   "infrastructure/bounded-context-runtime/native",
   "infrastructure/bounded-context-runtime/native-projection-runner",
   "infrastructure/event-core-postgres/native",
+  "infrastructure/event-core-postgres/native-catalog-mirror",
   "infrastructure/event-core-postgres/native-read-model",
+  "infrastructure/platform-policy/native-projection-runner",
   "infrastructure/platform-runtime/native",
   "deployables/platform-worker/native",
 ]);
@@ -269,6 +348,7 @@ const incumbentImageExcludedPatterns = [
 ];
 const imageAssetPatterns = [
   /^\.dockerignore$/,
+  /^scripts\/native-host-sources\.mjs$/,
   /^scripts\/discovery-search-identity-terms-populate\.mjs$/,
   /^scripts\/typescript-resolver-caller-manifests\/discovery-search-identity-terms-populate\.manifest$/,
 ];
@@ -283,7 +363,7 @@ const rootRuntimePatterns = [
 ];
 const rootTestTypecheckPatterns = [/^tsconfig\.tests\.json$/, /^test-env\.d\.ts$/];
 // Shared test configuration can affect verification without changing the
-// shipped runtime. scripts/e2e-suites.mjs still selects the browser E2E suites for the Playwright config.
+// shipped runtime. scripts/e2e-suites.mjs selects the Corten admin and marketplace browser jobs for the Playwright config.
 const rootTestConfigPatterns = [/^vitest\.shared\.mjs$/, /^playwright\.config\.ts$/];
 const schedulerOwnedArtifacts = new Set([
   "scripts/run-workspaces.mjs",
@@ -292,8 +372,8 @@ const schedulerOwnedArtifacts = new Set([
   "scripts/fixtures/workspace-unit-duration-replay-v1.json",
 ]);
 const deploymentScriptPatterns = [
-  /^Dockerfile\.corten-(?:admin|marketplace|public)(?:\.dockerignore)?$/,
-  // What the three Dockerfile.corten-* images build from: the pilot's crates, its Cargo files and the
+  /^Dockerfile\.corten-(?:app|admin|marketplace|public)(?:\.dockerignore)?$/,
+  // What the three app targets build from: the pilot's crates, its Cargo files and the
   // export they run. Markdown in the pilot (README, AGENTS.md, workarounds/) ships in no image.
   /^deployables\/corten-pilot\/(?:(?:admin|marketplace|platform|public)\/(?!.*\.md$)|Cargo\.(?:toml|lock)$|scripts\/export\.mjs$)/,
   /^\.github\/workflows\/platform-production-stale-helm-recovery\.yml$/,
@@ -304,6 +384,8 @@ const deploymentScriptPatterns = [
   /^scripts\/apply-digitalocean-database-grant\.mjs$/,
 ];
 const workflowLintScriptPatterns = [
+  /^scripts\/actionlint-queue\.patch$/,
+  /^scripts\/build-ci-actionlint-queue\.sh$/,
   /^scripts\/platform-ingress-wait\.mjs$/,
   /^scripts\/platform-kubernetes-secret\.mjs$/,
 ];
@@ -526,7 +608,8 @@ export function classifyChanges({
     catalogUatSyntheticChanged ||= matchesAny(filePath, catalogUatSyntheticPatterns);
     cortenMarketplaceBrowserChanged ||=
       matchesAny(filePath, cortenMarketplaceBrowserPatterns) || cortenMarketplaceBrowserSelectedByChangedFile(filePath);
-    cortenAdminBrowserChanged ||= matchesAny(filePath, cortenAdminBrowserPatterns);
+    cortenAdminBrowserChanged ||=
+      matchesAny(filePath, cortenAdminBrowserPatterns) || cortenAdminBrowserSelectedByChangedFile(filePath);
     cortenPublicBrowserChanged ||= matchesAny(filePath, cortenPublicBrowserPatterns);
     cortenPilotCheckChanged ||= matchesAny(filePath, cortenPilotCheckPatterns);
     for (const [category, patterns] of Object.entries(exposurePosturePatterns)) {
@@ -937,11 +1020,10 @@ export function resolveChangeScope(base, head, options = {}) {
   }
   const input = { changedFiles, workspaces, baseDir };
   const scope = classifyChanges(input);
-  // Browser steps run in their own jobs, not on the preview cluster. Keep all
-  // of their gates and boot the image only when no other path needs Kubernetes.
+  // Selected browser steps run in their own jobs. Let the remaining paths
+  // select cluster, Compose or neither, without changing any other gate.
   if (
     inventoryComplete &&
-    scope.dockerImageRequired &&
     changedFiles.includes(platformPrWorkflow) &&
     checkPlatformPrChange(comparisonBase, head, options, changedFiles, (before, after) =>
       onlySelectedBrowserStepsChanged(before, after, scope),
@@ -949,9 +1031,14 @@ export function resolveChangeScope(base, head, options = {}) {
   ) {
     const otherFiles = changedFiles.filter((file) => file !== platformPrWorkflow);
     const other = classifyChanges({ ...input, changedFiles: otherFiles });
-    if (other.composeSmokeRequired) {
-      return { scope: { ...scope, clusterPreviewRequired: false, composeSmokeRequired: true }, fallbackReason: null };
-    }
+    return {
+      scope: {
+        ...scope,
+        clusterPreviewRequired: other.clusterPreviewRequired,
+        composeSmokeRequired: other.composeSmokeRequired,
+      },
+      fallbackReason: null,
+    };
   }
   const hasDbCapability = (name) =>
     workspaces.some(

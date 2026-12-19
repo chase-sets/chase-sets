@@ -171,8 +171,8 @@ export function createCatalogServices(
   const productContents = createProductContentRuntime(deps);
   const productMeasures = createProductMeasureRuntime(deps);
   const scopeRegistry = createCatalogScopeRegistryRuntime(deps);
-  const providerScopeMappings = createProviderScopeMappingRuntime(deps);
   const providerIntegrationProfiles = createCatalogProviderIntegrationProfileVersionStore(db);
+  const providerScopeMappings = createProviderScopeMappingRuntime({ ...deps, providerIntegrationProfiles });
   const catalogAliases = createCatalogAliasRuntime(deps, {
     catalogItemCommandHandler: items.commandHandler,
     referenceRecordCommandHandler: referenceData.referenceRecordCommandHandler,
@@ -236,6 +236,7 @@ export function createCatalogServices(
     providerScopeMappingCommandHandlerInTransaction: (transaction) =>
       createProviderScopeMappingRuntime({
         ...deps,
+        providerIntegrationProfiles,
         db: transaction,
         eventStore: {
           ...eventStore,

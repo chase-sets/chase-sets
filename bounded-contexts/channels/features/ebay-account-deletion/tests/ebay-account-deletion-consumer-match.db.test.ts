@@ -11,11 +11,19 @@ describe("ebay-account-deletion-consumer-match", () => {
     const target = await f.connect(r);
     vi.mocked(r.provider.identity).mockResolvedValue("unrelated-synthetic-subject");
     const other = await f.connect(r, "acc_other");
+    await f.db().query(
+      `INSERT INTO channels_ebay_listing_checks(binding_id,account_id,connection_id,fence,state,skus)
+       SELECT binding_id,account_id,current_connection_id,'test','complete','{"variation":"sample"}'
+       FROM channels_ebay_seller_bindings`,
+    );
     await f.record("unmatched", "absent-synthetic-subject");
     expect(await f.consumer(r).consume("unmatched")).toBe(0);
     expect(await f.completions()).toEqual([]);
     expect(await f.record()).toBe("recorded");
     expect(await f.consumer(r).consume("synthetic-notice")).toBe(1);
+    expect((await f.db().query("SELECT connection_id FROM channels_ebay_listing_checks")).rows).toEqual([
+      { connection_id: other.connectionId },
+    ]);
     expect((await loadOwned(r.eventStore, owner, target.connectionId)).state.status).toBe("disconnected");
     expect((await loadOwned(r.eventStore, "acc_other", other.connectionId)).state.status).toBe("pending-setup");
     expect(await f.envelopes()).toMatchObject([{ connection_id: other.connectionId }]);

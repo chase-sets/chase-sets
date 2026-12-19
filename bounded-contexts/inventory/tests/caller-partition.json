@@ -116,6 +116,14 @@
     "consumer": "Inventory command owner",
     "status": "cutover"
   },
+  "bounded-contexts/inventory/features/import-batches/api/connector-shadow.ts": {
+    "families": ["location-read"],
+    "authority": "admitted Channels Live export's account, never a request payload",
+    "attempt": "no mutation; never-applied shadow batch keyed by snapshot identity",
+    "read": "existing account-scoped Inventory reader; one active location for row parsing",
+    "consumer": "inventory",
+    "status": "retained-reader"
+  },
   "bounded-contexts/inventory/features/import-batches/api/mcp.ts": {
     "families": ["location-read", "import-create"],
     "authority": "authenticated MCP actor/account",

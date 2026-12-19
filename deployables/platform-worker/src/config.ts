@@ -1,4 +1,5 @@
 import { getWorkerHostContextNames, type WorkerHostContextName } from "@chase-sets/platform-runtime/worker";
+import { discoveryNativeHostRequired } from "@chase-sets/platform-runtime/native-host-projections";
 import {
   getBooleanEnv,
   getBoundedDurationEnv,
@@ -30,6 +31,12 @@ import {
 } from "@chase-sets/platform-runtime/runtime-profiles";
 import { isAbsolute } from "node:path";
 import { workerContextRegistry } from "./context-registry";
+import {
+  contextEnvironmentToken,
+  loadNativeProjectionGroups,
+  NATIVE_HOST_CONTEXTS,
+  type NativeSharedGroupName,
+} from "./native-shared-groups";
 import {
   parseChannelCredentialKeyring,
   type ChannelCredentialKeyring,
@@ -105,20 +112,35 @@ export type PlatformWorkerConfig = Readonly<{
   projectionWakeRelay: PlatformWorkerProjectionWakeRelayConfig;
   projectionWakeDisabledProjections: readonly string[];
   /**
-   * Which runtime serves the Discovery category projection. `off` keeps the
-   * TypeScript group; `native` hands it to the image's Rust host.
+   * Which runtime serves the Discovery category projection: `native`, the Rust
+   * host, in every worker that runs it. `off` only for a landing worker, which
+   * runs no Discovery projections.
    */
   discoveryCategoryHost: "off" | "native";
   /**
    * Which runtime serves the Discovery search-item projection. `native` hands
-   * it to the same Rust host as the category projection, which must be native.
+   * it to the same Rust host as the category projection, which must be native;
+   * `off` is refused where the category host is required.
    */
   discoverySearchHost: "off" | "native";
   /**
-   * Direct (session) URLs for the app roles the native host binds. The query
-   * URLs go through transaction pools, which the host cannot verify or use.
+   * Which runtime serves the Discovery Saved List picker projection. `native`
+   * hands it to the same Rust host, which must be native, binding Collections.
    */
-  discoveryCategoryHostUrls: Readonly<{ catalog?: string; discovery?: string; control?: string }>;
+  discoveryPickerHost: "off" | "native";
+  /**
+   * The registered shared groups (see native-shared-groups.ts) handed to the
+   * same Rust host, which must be native, each binding the contexts it reads and
+   * writes. Empty by default: their TypeScript runners keep them.
+   */
+  nativeProjectionGroups: readonly NativeSharedGroupName[];
+  /**
+   * Direct (session) URLs for the app roles the native host binds, by context.
+   * The query URLs go through transaction pools, which the host cannot verify
+   * or use. Collections is bound only when the picker projection is native, and
+   * each other context only when a selected shared group reads or writes it.
+   */
+  discoveryCategoryHostUrls: Readonly<Record<string, string | undefined>>;
   /** A locally built host and the development stack's Postgres CA; never set for a deployed worker. */
   discoveryLocalHost?: DiscoveryLocalHost;
   paymentReconciliationIntervalMs: number | null;
@@ -279,7 +301,11 @@ export function loadConfig(): PlatformWorkerConfig {
   });
 
   const port = Number(process.env.PORT ?? 6183);
-  const discoveryCategoryHost = loadDiscoveryCategoryHostMode(process.env.WORKER_DISCOVERY_CATEGORY_HOST);
+  const discoveryHostRequired = discoveryNativeHostRequired(runtimeProfile);
+  const discoveryCategoryHost = loadDiscoveryCategoryHostMode(
+    process.env.WORKER_DISCOVERY_CATEGORY_HOST,
+    discoveryHostRequired,
+  );
   const easyPostApiKey = getOptionalEnv("EASYPOST_API_KEY");
   const googleMerchantSyncEnabled = getBooleanEnv("GOOGLE_MERCHANT_SYNC_ENABLED", false);
   const googleMerchantDryRun = getBooleanEnv("GOOGLE_MERCHANT_DRY_RUN", true);
@@ -500,7 +526,16 @@ export function loadConfig(): PlatformWorkerConfig {
     },
     projectionWakeDisabledProjections: getProjectionKeyListEnv("WORKER_WAKE_DISABLED_PROJECTIONS"),
     discoveryCategoryHost,
-    discoverySearchHost: loadDiscoverySearchHostMode(process.env.WORKER_DISCOVERY_SEARCH_HOST, discoveryCategoryHost),
+    discoverySearchHost: loadDiscoverySearchHostMode(
+      process.env.WORKER_DISCOVERY_SEARCH_HOST,
+      discoveryCategoryHost,
+      discoveryHostRequired,
+    ),
+    discoveryPickerHost: loadDiscoveryPickerHostMode(process.env.WORKER_DISCOVERY_PICKER_HOST, discoveryCategoryHost),
+    nativeProjectionGroups: loadNativeProjectionGroups(
+      process.env.WORKER_NATIVE_PROJECTION_GROUPS,
+      discoveryCategoryHost,
+    ),
     discoveryCategoryHostUrls: loadDiscoveryCategoryHostUrls(process.env),
     ...optionalDiscoveryLocalHost(loadDiscoveryLocalHost(process.env, deploymentEnvironment)),
     paymentReconciliationIntervalMs: getOptionalPositiveNumberEnv("PAYMENT_RECONCILIATION_INTERVAL_MS", 300_000),
@@ -749,11 +784,19 @@ function getUserIdListEnv(name: string): readonly string[] {
 }
 import { loadCatalogProviderSendWindowEnabled } from "@chase-sets/platform-runtime/config-schema";
 
-export function loadDiscoveryCategoryHostUrls(env: Readonly<Record<string, string | undefined>>) {
+export function loadDiscoveryCategoryHostUrls(
+  env: Readonly<Record<string, string | undefined>>,
+): Readonly<Record<string, string | undefined>> {
   return {
     catalog: env.BOOTSTRAP_DATABASE_URL_CATALOG?.trim() || undefined,
     discovery: env.BOOTSTRAP_DATABASE_URL_DISCOVERY?.trim() || undefined,
     control: env.BOOTSTRAP_PLATFORM_CONTROL_DATABASE_URL?.trim() || undefined,
+    ...Object.fromEntries(
+      NATIVE_HOST_CONTEXTS.map((context) => [
+        context,
+        env[`BOOTSTRAP_DATABASE_URL_${contextEnvironmentToken(context)}`]?.trim() || undefined,
+      ]),
+    ),
   };
 }
 
@@ -792,10 +835,20 @@ function optionalDiscoveryLocalHost(local: DiscoveryLocalHost | undefined) {
   return local ? { discoveryLocalHost: local } : {};
 }
 
-export function loadDiscoveryCategoryHostMode(value: string | undefined): "off" | "native" {
-  const mode = value?.trim() || "off";
+// Every worker but a landing one (which runs no Discovery projections) serves the Discovery category
+// and search-item groups only on the native host, in every environment: the TypeScript runner is
+// retired, so a rollback is a release rollback, not `off`. Unset means native where it is required.
+export { discoveryNativeHostRequired };
+
+export function loadDiscoveryCategoryHostMode(value: string | undefined, required = false): "off" | "native" {
+  const mode = value?.trim() || (required ? "native" : "off");
   if (mode !== "off" && mode !== "native") {
     throw new Error("WORKER_DISCOVERY_CATEGORY_HOST must be off or native.");
+  }
+  if (required && mode !== "native") {
+    throw new Error(
+      "WORKER_DISCOVERY_CATEGORY_HOST must be native; the TypeScript runner is retired. Only a landing worker is off.",
+    );
   }
   return mode;
 }
@@ -804,13 +857,34 @@ export function loadDiscoveryCategoryHostMode(value: string | undefined): "off" 
 export function loadDiscoverySearchHostMode(
   value: string | undefined,
   categoryHost: "off" | "native",
+  required = false,
 ): "off" | "native" {
-  const mode = value?.trim() || "off";
+  const mode = value?.trim() || (required ? "native" : "off");
   if (mode !== "off" && mode !== "native") {
     throw new Error("WORKER_DISCOVERY_SEARCH_HOST must be off or native.");
   }
   if (mode === "native" && categoryHost !== "native") {
     throw new Error("WORKER_DISCOVERY_SEARCH_HOST=native requires WORKER_DISCOVERY_CATEGORY_HOST=native.");
+  }
+  if (required && mode !== "native") {
+    throw new Error(
+      "WORKER_DISCOVERY_SEARCH_HOST must be native; the TypeScript runner is retired. Only a landing worker is off.",
+    );
+  }
+  return mode;
+}
+
+/** The picker projection rides the category host's process too, so it needs that host. */
+export function loadDiscoveryPickerHostMode(
+  value: string | undefined,
+  categoryHost: "off" | "native",
+): "off" | "native" {
+  const mode = value?.trim() || "off";
+  if (mode !== "off" && mode !== "native") {
+    throw new Error("WORKER_DISCOVERY_PICKER_HOST must be off or native.");
+  }
+  if (mode === "native" && categoryHost !== "native") {
+    throw new Error("WORKER_DISCOVERY_PICKER_HOST=native requires WORKER_DISCOVERY_CATEGORY_HOST=native.");
   }
   return mode;
 }

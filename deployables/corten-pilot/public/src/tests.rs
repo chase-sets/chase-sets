@@ -27,6 +27,20 @@ type Calls = Arc<Mutex<Vec<(String, HeaderMap)>>>;
 /// `down` fails, anything else is not found.
 async fn pricing(State(calls): State<Calls>, uri: Uri, headers: HeaderMap, body: Bytes) -> Response {
     calls.lock().unwrap().push((uri.path().to_owned(), headers.clone()));
+    if uri.path() == "/api/marketplace/items" {
+        assert_eq!(uri.query(), Some("sort=newest&limit=24"));
+        if headers.get("x-forwarded-host").is_some_and(|host| host == "catalog.example.test") {
+            return Json(json!({"items":[{
+                "catalog_item_id":"cat_001","slug":"bulbasaur","title":"Bulbasaur","subtitle":"Base Set 44/102",
+                "blueprint_name":"Pokemon Card Single",
+                "product_asset_sets":[{"sourcePolicy":{"approval":"catalog-owned-rehost-approved"},
+                    "variants":[{"role":"search-card","width":160,"height":224,
+                    "publicUrl":"https://assets.chasesets.com/catalog/items/cat_001/product-image/front.webp"}]}]
+            }]}))
+            .into_response();
+        }
+        return Json(json!({"items":[]})).into_response();
+    }
     if uri.path().starts_with("/api/public-presence/") {
         return presence(uri.path(), &headers, &body);
     }
@@ -89,7 +103,7 @@ fn presence(path: &str, headers: &HeaderMap, body: &[u8]) -> Response {
         "/api/public-presence/promo-bar-messages" => Json(json!({ "items": [
             { "id": "a", "title": "Earn 5% toward shipping on all orders.", "description": "Shipping credit stays visible.", "href": "/order-protection", "link_label": "Order protection", "tone": "success" },
             { "id": "b", "title": "", "tone": "info" },
-            { "id": "c", "title": "0% seller fees on beta listings.", "description": null, "href": null, "link_label": null, "tone": "danger" },
+            { "id": "c", "title": "See your sales fee before you confirm a listing.", "description": null, "href": null, "link_label": null, "tone": "danger" },
         ] }))
         .into_response(),
         "/api/public-presence/waitlist/count" => Json(json!({ "displayCount": 1200 })).into_response(),
@@ -178,7 +192,8 @@ struct Site {
 async fn collector_landing() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let origin = format!("http://{}", listener.local_addr().unwrap());
-    let (config, _calls) = Site::fixture(false, &origin, false).await;
+    let (mut config, _calls) = Site::fixture(false, &origin, false).await;
+    config.discord = Some(format!("{origin}/community"));
     let server = tokio::spawn(corten::serve_on(vec![listener], app(config)));
     let status = tokio::task::spawn_blocking(move || {
         std::process::Command::new("node").args(["../scripts/smoke-collector-home.mjs", &origin]).status()
@@ -202,10 +217,14 @@ impl Site {
     }
 
     async fn fixture(indexing: bool, origin: &str, developers: bool) -> (Config, Calls) {
+        Self::fixture_with(indexing, origin, developers, Router::new()).await
+    }
+
+    async fn fixture_with(indexing: bool, origin: &str, developers: bool, routes: Router<Calls>) -> (Config, Calls) {
         let calls = Calls::default();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let api = format!("http://{}", listener.local_addr().unwrap());
-        let stand_in = Router::new().fallback(pricing).with_state(calls.clone());
+        let stand_in = routes.fallback(pricing).with_state(calls.clone());
         tokio::spawn(async move { axum::serve(listener, stand_in).await.unwrap() });
         let config = Config {
             platform: Platform::new(&api),
@@ -215,6 +234,7 @@ impl Site {
             discord: None,
             developers,
             home: Default::default(),
+            showcase: Default::default(),
             prices: Default::default(),
         };
         (config, calls)
@@ -554,6 +574,61 @@ async fn both_layouts_have_one_toaster_after_main_that_says_a_submit_that_got_no
 }
 
 #[tokio::test]
+async fn promoted_prints_link_to_the_actual_item_and_never_inherit_an_example_identity() {
+    let site = Site::new(false, "https://catalog.example.test").await;
+    for cookie in [None, Some("chase_sets_color_mode=light")] {
+        let (status, headers, page) = site.get("/", cookie).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(cache(&headers), "private, no-cache");
+        assert!(page.contains("data-catalog-prints") && !page.contains("data-checklist"));
+        assert!(page.contains("Base Set 44/102") && !page.contains("OP01-003"));
+        assert!(!page.contains("bulbasaur-166.webp"));
+        assert!(page.contains(r#"href="https://marketplace.chasesets.com/items/bulbasaur""#));
+        assert!(page.contains(r#"srcset="https://assets.chasesets.com/catalog/items/cat_001/product-image/front.webp 160w""#));
+    }
+    assert_eq!(site.calls.lock().unwrap().iter().filter(|(path, _)| path == "/api/marketplace/items").count(), 1);
+}
+
+#[tokio::test]
+async fn slow_catalog_refresh_keeps_the_waitlist_open_and_fills_the_next_visit() {
+    use std::time::Duration;
+    let release = Arc::new(tokio::sync::Notify::new());
+    let held = release.clone();
+    let routes = Router::new().route(
+        "/api/marketplace/items",
+        axum::routing::get(move |state: State<Calls>, uri: Uri, headers: HeaderMap| async move {
+            let response = pricing(state, uri, headers, Bytes::new()).await;
+            held.notified().await;
+            response
+        }),
+    );
+    let (config, calls) = Site::fixture_with(false, "https://catalog.example.test", false, routes).await;
+    let site = Site { router: app(config).router(), calls };
+    let reads = || site.calls.lock().unwrap().iter().filter(|(path, _)| path == "/api/marketplace/items").count();
+    for cookie in [None, Some("chase_sets_color_mode=light")] {
+        let (status, headers, page) = site.get("/", cookie).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(cache(&headers), "private, no-cache");
+        assert!(page.contains("data-checklist") && page.contains(r#"id="waitlist-form""#));
+    }
+    assert_eq!(reads(), 1);
+    release.notify_one();
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let (_, _, page) = site.get("/", None).await;
+            if page.contains("data-catalog-prints") {
+                assert!(page.contains(r#"href="https://marketplace.chasesets.com/items/bulbasaur""#));
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the original read should fill the showcase cache");
+    assert_eq!(reads(), 1);
+}
+
+#[tokio::test]
 async fn the_home_page_draws_the_waitlists_landing_with_a_private_theme() {
     let site = Site::new(true, "https://chasesets.com").await;
     let (status, headers, page) = site.get("/", None).await;
@@ -569,11 +644,23 @@ async fn the_home_page_draws_the_waitlists_landing_with_a_private_theme() {
     );
     assert!(page.contains(r#"href="https://marketplace.chasesets.com/search""#));
     assert!(page.contains(r#"href="https://marketplace.chasesets.com/account/sales""#));
-    assert!(page.contains("Collection examples"));
+    assert!(page.contains("What’s coming at launch"));
+    for label in ["Trading card singles", "Graded cards", "Sealed products", "Booster boxes and collection boxes"] {
+        assert!(page.contains(label), "missing launch category: {label}");
+    }
+    assert!(!page.contains("Hoodies") && !page.contains("Plush"));
+    assert!(page.contains("Romance Dawn") && page.contains("OP01-003"));
+    assert!(page.contains("Scarlet &amp; Violet—151") && page.contains("166/165"));
+    assert!(page.contains("The First Chapter") && page.contains("137/204"));
+    for art in ["luffy-op01-003.webp", "bulbasaur-166.webp", "ariel-137.webp"] {
+        assert!(page.contains(&format!("/home/{art}")), "missing publisher artwork: {art}");
+    }
+    assert!(!page.contains("data-catalog-prints"));
+    assert!(!page.contains("sunwing.svg") && !page.contains("citadel.svg"));
     assert!(!page.contains(r#"href="https://marketplace.chasesets.com/search?q="#));
     assert!(page.contains(r#"data-theme="dark""#));
     // The seller's hero is shown and the buyer's is hidden; the foil word is one span.
-    assert!(page.contains(r#"The <span class="brand-foil-text__foil">marketplace</span> that works both ways."#), "{page}");
+    assert!(page.contains(r#"Finish a <span class="brand-foil-text__foil">set</span>. Stock a shop."#), "{page}");
     assert!(page.contains(r#"data-variant-copy="seller_first_v2" hidden"#), "{page}");
     // Both forms post to the address, with the hero's role as radios and the source fields.
     assert_eq!(page.matches(r#"<form class="home-page__form" method="post" action="/""#).count(), 2, "{page}");
@@ -594,13 +681,17 @@ async fn the_home_page_draws_the_waitlists_landing_with_a_private_theme() {
     );
     assert!(page.contains("Join 1200+ collectors and sellers already on the list"), "{page}");
     assert!(
-        page.contains("Earn 5% toward shipping on all orders.") && page.contains("0% seller fees on beta listings."),
+        page.contains("Earn 5% toward shipping on all orders.")
+            && page.contains("See your sales fee before you confirm a listing."),
         "{page}"
     );
     assert_eq!(page.matches("data-promo=").count(), 2, "the untitled message is left out: {page}");
     assert!(page.contains(r#"href="/order-protection""#), "{page}");
     // The roster keeps the address's query and lands on the hero's form.
     assert!(page.contains(r#"href="/?game=pokemon#waitlist-form""#), "{page}");
+    assert!(page.contains("Pokémon · English") && page.contains("Founders offer draft"));
+    assert!(page.contains(r#"<th scope="col">Chase Sets (Founders draft)</th>"#));
+    assert!(page.contains(r#"value="low-sales-fees" selected>Low seller fees</option>"#));
     // Nothing about the visitor reached the API.
     assert!(site.calls.lock().unwrap().iter().all(|(_, h)| h.get(header::COOKIE).is_none()));
 
@@ -608,7 +699,10 @@ async fn the_home_page_draws_the_waitlists_landing_with_a_private_theme() {
     let (_, _, page) = site.get("/?utm_campaign=collectors&game=yu-gi-oh", None).await;
     assert!(page.contains(r#"data-variant-copy="seller_first_v1" hidden"#), "{page}");
     assert!(page.contains(r#"<input type="radio" name="role" value="buy" checked>"#), "{page}");
-    assert!(page.contains("Yu-Gi-Oh! Singles | Chase Sets Early Access"), "{page}");
+    assert!(page.contains(r#"<meta property="og:title" content="Yu-Gi-Oh! | Chase Sets Early Access""#), "{page}");
+    assert!(page.contains(r#"<meta name="twitter:description" content="Add Yu-Gi-Oh! to your early access request."#), "{page}");
+    assert!(page.contains("selection will vary by game."), "{page}");
+    assert!(!page.contains("full curated catalog"));
     assert!(page.contains("chase-sets-og-yu-gi-oh"), "{page}");
     assert!(page.contains(r#"<input type="hidden" name="games" value="yu-gi-oh">"#), "{page}");
     assert!(page.contains(r#"href="/?utm_campaign=collectors&amp;game=pokemon#waitlist-form""#), "{page}");
@@ -741,6 +835,9 @@ async fn a_policy_page_draws_its_document_and_says_counsel_review_is_pending() {
     let (_, _, page) = site.get("/founders", None).await;
     assert!(!page.contains("noindex"), "{page}");
     assert!(page.contains(r#"<meta property="og:url" content="https://chasesets.com/founders""#), "{page}");
+    assert!(page.contains(r#"<meta property="og:title" content="Founders Offer Draft | Chase Sets""#), "{page}");
+    assert!(page.contains(r#"<meta name="twitter:description" content="Read the proposed eligibility rules"#), "{page}");
+    assert!(page.contains("The Founders offer is still under review and is not yet in effect."), "{page}");
     assert!(
         page.contains(r#"<meta property="og:image" content="https://chasesets.com/assets/"#)
             && page.contains("chase-sets-og-founders"),
@@ -820,7 +917,7 @@ async fn the_welcome_page_says_where_the_signup_stands_and_asks_a_seller_the_wav
     assert!(page.contains(r#"data-scope="ui-copy-button" type="button" class="welcome-page__copy-link" hidden"#), "{page}");
     assert!(page.contains(r#""welcome-referral-link""#), "Copy names the field: {page}");
     assert!(page.contains("ui-copied:"), "the copy is counted: {page}");
-    assert!(page.contains(r#"href="https://twitter.com/intent/tweet?text=Chase%20Sets%20founders"#), "{page}");
+    assert!(page.contains(r#"href="https://twitter.com/intent/tweet?text=I%20requested%20early%20access"#), "{page}");
     // A seller is asked: the signup's games checked (an unknown one left out), Save without a script.
     assert!(page.contains(r#"<input type="checkbox" name="games" value="pokemon" checked>"#), "{page}");
     assert!(page.contains(r#"<input type="checkbox" name="games" value="yu-gi-oh">"#), "{page}");
@@ -848,6 +945,64 @@ async fn the_welcome_page_says_where_the_signup_stands_and_asks_a_seller_the_wav
         let (status, _, _) = site.get(path, None).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
     }
+}
+
+/// The Founders offer is a draft and access is by invitation, so the pages a signup reaches say
+/// that and promise no discount, badge, window or open signup.
+#[tokio::test]
+async fn the_pages_after_signup_call_the_founders_offer_a_draft_and_access_by_invitation() {
+    let site = Site::new(true, "https://chasesets.com").await;
+    let faq = "/help/getting-started/frequently-asked-questions";
+    let promises = [
+        "open signup",
+        "founders window",
+        "founder role",
+        "founder number",
+        "founder-badge",
+        "claims your",
+        "lock 0% seller fees",
+        "0% window",
+        "founders get",
+        "0% seller fees on beta",
+    ];
+    let mut pages = Vec::new();
+    for path in ["/welcome?signup=wls_01&role=sell", "/compare/tcgplayer", "/compare/ebay", faq, "/sales-fees", "/press"] {
+        let (status, _, page) = site.get(path, None).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {page}");
+        let lower = page.to_lowercase();
+        for promise in promises {
+            assert!(!lower.contains(promise), "{path} still says {promise:?}: {page}");
+        }
+        pages.push(page);
+    }
+    let [welcome, tcgplayer, ebay, faq, fees, press] = pages.try_into().expect("six pages");
+
+    // The welcome page: the request, not an admission; the draft; an invitation only if one is sent.
+    assert!(welcome.contains(">Request received</p>") && welcome.contains("Access is by invitation."), "{welcome}");
+    assert!(welcome.contains("The Founders offer is a draft under review"), "{welcome}");
+    assert!(welcome.contains("If we invite you, the invitation goes to the email address you gave us."), "{welcome}");
+    assert!(welcome.contains("Sellers with a live store are prioritized for earlier waves."), "{welcome}");
+    // The share text says what the sender did and that access is by invitation.
+    assert!(welcome.contains("Access%20is%20by%20invitation.%20Join%20the%20list%3A%20https"), "{welcome}");
+
+    // A compare page: the calculator and the answer use the standard schedule and name the draft apart from it.
+    for page in [&tcgplayer, &ebay] {
+        assert!(page.contains(">Founders offer draft</span>") && page.contains(">Read the draft terms</a>"), "{page}");
+        assert!(page.contains("The comparison above uses the standard fee schedule."), "{page}");
+        assert!(page.contains("For Chase Sets it uses the standard schedule."), "{page}");
+        // The answer is on the page and in its structured data.
+        assert_eq!(page.matches("is a draft under review and is not included.").count(), 2, "{page}");
+        assert!(page.contains("Chase Sets is prelaunch, and access is by invitation."), "{page}");
+        assert!(page.contains("Prelaunch. Access is by invitation, and you can request early access now."), "{page}");
+    }
+
+    // Help: the questions, the fees page and the press sheet.
+    assert!(faq.contains("Trading is by invitation.") && faq.contains(r#"href="/founders""#), "{faq}");
+    assert!(faq.contains("The Founders offer is a draft under review and is not a current discount"), "{faq}");
+    assert!(fees.contains(">Founders offer (draft)</h2>") && fees.contains("It is not in effect"), "{fees}");
+    assert!(fees.contains("joining the waitlist does not guarantee an invitation"), "{fees}");
+    assert!(press.contains(">How access works</h2>") && press.contains(">The Founders offer is a draft</h2>"), "{press}");
+    assert!(press.contains("Please do not describe it as a current discount, badge, or benefit."), "{press}");
 }
 
 #[tokio::test]

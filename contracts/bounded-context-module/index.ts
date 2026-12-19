@@ -527,6 +527,12 @@ export type BcEventSubscriptionDeclaration = Readonly<{
    */
   readonly projectionCascadeChunkSize?: number;
   readonly order?: number;
+  /**
+   * Applied only by the native projection host. The context registers no
+   * TypeScript handlers for it (its registration returns an empty map), and the
+   * runtime refuses to apply, retry or reset it; it still reads its status.
+   */
+  readonly nativeHost?: boolean;
 }>;
 
 export const BC_SOURCE_CONTEXT_MOUNTS = ["required", "when-mounted", "when-all-sources-mounted"] as const;
@@ -625,6 +631,8 @@ export type BcEventSubscription = Readonly<{
   readonly projectionTransactionBudgetEscalationMs?: number | undefined;
   readonly projectionCascadeChunkSize?: number | undefined;
   readonly order?: number | undefined;
+  /** See BcEventSubscriptionDeclaration.nativeHost. */
+  readonly nativeHost?: boolean;
 }>;
 
 export type BcContextManifest = Readonly<{
@@ -711,6 +719,12 @@ export function buildEventSubscriptionsFromManifest<TEventPayloads extends Event
 
     const normalizedDeclaration = normalizeEventSubscriptionDeclaration(contextName, declaration);
     const handlerMap = coerceProjectorHandlerMap(registration(normalizedDeclaration));
+    const nativeHost = normalizedDeclaration.nativeHost === true;
+    if (nativeHost && Object.keys(handlerMap).length > 0) {
+      throw new Error(
+        `Context '${contextName}' registers TypeScript handlers for '${sourceContextName}' -> '${projectionName}', which only the native projection host applies.`,
+      );
+    }
 
     return {
       subscriptionName: normalizedDeclaration.subscriptionName ?? defaultSubscriptionName(contextName, projectionName),
@@ -735,6 +749,7 @@ export function buildEventSubscriptionsFromManifest<TEventPayloads extends Event
       projectionTransactionBudgetEscalationMs: normalizedDeclaration.projectionTransactionBudgetEscalationMs,
       projectionCascadeChunkSize: normalizedDeclaration.projectionCascadeChunkSize,
       order: normalizedDeclaration.order,
+      ...(nativeHost ? { nativeHost: true } : {}),
     };
   });
 }
@@ -1255,6 +1270,17 @@ function normalizeEventSubscriptionDeclaration(
   const portName = declaration.deferUntilHostPort;
   if (portName !== undefined && (typeof portName !== "string" || !portName || portName !== portName.trim())) {
     throw new Error(`Context '${contextName}' declares an invalid deferUntilHostPort.`);
+  }
+  if (declaration.nativeHost !== undefined) {
+    if (typeof declaration.nativeHost !== "boolean") {
+      throw new Error(`Context '${contextName}' declares an invalid nativeHost for '${declaration.projectionName}'.`);
+    }
+    // The host applies exactly the declared event types, so the declaration must list them.
+    if (declaration.nativeHost && !declaration.eventTypes?.length) {
+      throw new Error(
+        `Context '${contextName}' declares '${declaration.projectionName}' for the native projection host without eventTypes.`,
+      );
+    }
   }
   const { sourceContextMount: rawSourceContextMount, ...rest } = declaration;
   const sourceContextMount = normalizeOptionalSourceContextMount(

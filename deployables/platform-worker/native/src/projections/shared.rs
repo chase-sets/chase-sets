@@ -1,0 +1,431 @@
+//! The groups the host can serve through the shared projection runner's
+//! endpoints (a source, a target and the control plane). Each is off unless the
+//! worker configures its socket, `NATIVE_HOST_<NAME>_SOCKET`, together with the
+//! bindings of the contexts its replay contract names.
+use chase_sets_projection_runner::{
+    Replay,
+    postgres::{
+        Applied, Endpoint, Endpoints, Error, GroupApplied, GroupRecovered, Recovered, Request,
+        Retried,
+    },
+};
+use std::{future::Future, pin::Pin};
+
+pub type Boxed<'a, T> = Pin<Box<dyn Future<Output = Result<Option<T>, Error>> + 'a>>;
+
+/// One registered group: the socket name it is served under, its replay
+/// contract and the stream prefixes it reads, and its leased entry points.
+pub struct Group {
+    pub name: &'static str,
+    pub replay: &'static Replay,
+    pub streams: &'static [&'static str],
+    /// Its run, recover, rebuild and retry verbs: `<name>.run` and so on.
+    pub verbs: [&'static str; 4],
+    pub run: for<'a> fn(Endpoints<'a>, &'a str) -> Boxed<'a, Applied>,
+    pub recover: for<'a> fn(Endpoints<'a>, &'a str, Request) -> Boxed<'a, Recovered>,
+    pub retry: for<'a> fn(Endpoints<'a>, &'a str, &'a str) -> Boxed<'a, Retried>,
+}
+
+/// A runner's replay contract: its own, or one context's of a runner that
+/// serves several contexts' groups (the shared platform-policy projection).
+macro_rules! replay_of {
+    ($runner:ident) => {
+        &$runner::REPLAY
+    };
+    ($runner:ident $context:ident) => {
+        &<$runner::$context as $runner::Context>::REPLAY
+    };
+}
+
+macro_rules! groups {
+    ($($name:literal => $runner:ident, $(context: $context:ident,)? streams: $streams:expr;)*) => {
+        pub const GROUPS: &[Group] = &[$({
+            use $runner as runner;
+            fn run<'a>(e: Endpoints<'a>, owner: &'a str) -> Boxed<'a, Applied> {
+                Box::pin(runner::postgres::run_fenced$(::<runner::$context>)?(e, owner))
+            }
+            fn recover<'a>(e: Endpoints<'a>, owner: &'a str, request: Request) -> Boxed<'a, Recovered> {
+                Box::pin(runner::postgres::recover_fenced$(::<runner::$context>)?(e, owner, request))
+            }
+            fn retry<'a>(e: Endpoints<'a>, owner: &'a str, stream: &'a str) -> Boxed<'a, Retried> {
+                Box::pin(runner::postgres::retry_fenced$(::<runner::$context>)?(e, owner, stream))
+            }
+            Group {
+                name: $name,
+                replay: replay_of!(runner $($context)?),
+                streams: $streams,
+                verbs: [
+                    concat!($name, ".run"),
+                    concat!($name, ".recover"),
+                    concat!($name, ".rebuild"),
+                    concat!($name, ".retry"),
+                ],
+                run,
+                recover,
+                retry,
+            }
+        }),*];
+    };
+}
+
+// A name is lowercase letters, digits and single hyphens. `streams` must be the
+// runner's own Projection::STREAM_PREFIXES, or `&[]` for a runner whose
+// subscription reads every stream of its source (it has no prefixes); the worker
+// compares the attested line with its subscription, so a wrong value refuses
+// rather than misapplies. A runner that serves several contexts' groups names
+// the context of each.
+groups! {
+    "allocation" => chase_sets_inventory_channel_allocation_runner,
+        streams: chase_sets_inventory_channel_allocation_runner::STREAM_PREFIXES;
+    "hold" => chase_sets_inventory_hold_runner,
+        streams: chase_sets_inventory_hold_runner::STREAM_PREFIXES;
+    "hold-collision" => chase_sets_inventory_hold_collision_runner,
+        streams: chase_sets_inventory_hold_collision_runner::STREAM_PREFIXES;
+    "item" => chase_sets_inventory_item_runner,
+        streams: chase_sets_inventory_item_runner::STREAM_PREFIXES;
+    "item-ledger" => chase_sets_inventory_item_ledger_runner,
+        streams: chase_sets_inventory_item_ledger_runner::STREAM_PREFIXES;
+    "recovered-item" => chase_sets_inventory_recovered_item_runner,
+        streams: chase_sets_inventory_recovered_item_runner::STREAM_PREFIXES;
+    "reservation" => chase_sets_inventory_reservation_runner,
+        streams: chase_sets_inventory_reservation_runner::STREAM_PREFIXES;
+    "restock-decision" => chase_sets_inventory_restock_decision_runner,
+        streams: chase_sets_inventory_restock_decision_runner::STREAM_PREFIXES;
+    "storage-location" => chase_sets_inventory_storage_location_runner,
+        streams: chase_sets_inventory_storage_location_runner::STREAM_PREFIXES;
+    "turnaround" => chase_sets_inventory_turnaround_runner,
+        streams: chase_sets_inventory_turnaround_runner::STREAM_PREFIXES;
+    "authenticity" => chase_sets_authenticity_case_runner,
+        streams: chase_sets_authenticity_case_runner::STREAM_PREFIXES;
+    "dismissal" => chase_sets_catalog_attention_dismissal_runner,
+        streams: chase_sets_catalog_attention_dismissal_runner::STREAM_PREFIXES;
+    "scope-mapping" => chase_sets_catalog_provider_scope_mapping_runner,
+        streams: chase_sets_catalog_provider_scope_mapping_runner::STREAM_PREFIXES;
+    "cart" => chase_sets_checkout_cart_runner,
+        streams: chase_sets_checkout_cart_runner::STREAM_PREFIXES;
+    "checkout-session" => chase_sets_checkout_session_runner,
+        streams: chase_sets_checkout_session_runner::STREAM_PREFIXES;
+    "shared-page" => chase_sets_collections_saved_list_shared_page_runner,
+        streams: chase_sets_collections_saved_list_shared_page_runner::STREAM_PREFIXES;
+    "api-key" => chase_sets_identity_api_key_runner,
+        streams: chase_sets_identity_api_key_runner::STREAM_PREFIXES;
+    "invitation" => chase_sets_identity_invitation_runner,
+        streams: chase_sets_identity_invitation_runner::STREAM_PREFIXES;
+    "user-preferences" => chase_sets_identity_user_preferences_runner,
+        streams: chase_sets_identity_user_preferences_runner::STREAM_PREFIXES;
+    "shipping-address" => chase_sets_identity_shipping_address_runner,
+        streams: chase_sets_identity_shipping_address_runner::STREAM_PREFIXES;
+    "postage-policy" => chase_sets_ordering_postage_policy_runner,
+        streams: chase_sets_ordering_postage_policy_runner::STREAM_PREFIXES;
+    "economics" => chase_sets_pricing_economics_override_runner,
+        streams: chase_sets_pricing_economics_override_runner::STREAM_PREFIXES;
+    "market-estimate" => chase_sets_pricing_market_estimate_runner,
+        streams: chase_sets_pricing_market_estimate_runner::STREAM_PREFIXES;
+    "repricing-halt" => chase_sets_pricing_repricing_halt_runner,
+        streams: chase_sets_pricing_repricing_halt_runner::STREAM_PREFIXES;
+    "repricing-policy" => chase_sets_pricing_repricing_policy_runner,
+        streams: chase_sets_pricing_repricing_policy_runner::STREAM_PREFIXES;
+    "waitlist" => chase_sets_public_presence_waitlist_runner,
+        streams: chase_sets_public_presence_waitlist_runner::STREAM_PREFIXES;
+    "payout-readiness" => chase_sets_settlement_payout_readiness_runner,
+        streams: chase_sets_settlement_payout_readiness_runner::STREAM_PREFIXES;
+    "auth-account" => chase_sets_auth_identity_account_runner,
+        streams: &[];
+    "auth-invitation" => chase_sets_auth_identity_invitation_runner,
+        streams: &[];
+    "item-facts" => chase_sets_channel_fulfillment_item_facts_runner,
+        streams: &[];
+    "checkout-supply" => chase_sets_checkout_inventory_supply_runner,
+        streams: &[];
+    "checkout-offer" => chase_sets_checkout_offer_standing_runner,
+        streams: &[];
+    "pay-affordance" => chase_sets_checkout_payment_affordance_runner,
+        streams: &[];
+    "payment-summary" => chase_sets_checkout_payment_summary_runner,
+        streams: &[];
+    "list-picker" => chase_sets_collections_saved_list_picker_runner,
+        streams: &[];
+    "saved-list" => chase_sets_collections_saved_list_runner,
+        streams: &[];
+    "terms-account" => chase_sets_commercial_terms_account_runner,
+        streams: &[];
+    "alert-notify" => chase_sets_discovery_product_alert_notification_runner,
+        streams: &[];
+    "alert-page" => chase_sets_discovery_product_alert_page_runner,
+        streams: &[];
+    "listing-photo" => chase_sets_discovery_listing_photo_runner,
+        streams: &[];
+    "fulfill-account" => chase_sets_fulfillment_account_runner,
+        streams: &[];
+    "inv-catalog" => chase_sets_inventory_catalog_item_runner,
+        streams: &[];
+    "cart-catalog" => chase_sets_checkout_catalog_item_runner,
+        streams: &[];
+    "list-catalog" => chase_sets_collections_catalog_product_runner,
+        streams: &[];
+    "listing-catalog" => chase_sets_marketplace_catalog_item_runner,
+        streams: &[];
+    "policy-channels" => chase_sets_platform_policy_projection_runner,
+        context: Channels,
+        streams: &[chase_sets_platform_policy_projection_runner::STREAM_PREFIX];
+    "policy-feedback" => chase_sets_platform_policy_projection_runner,
+        context: CustomerFeedback,
+        streams: &[chase_sets_platform_policy_projection_runner::STREAM_PREFIX];
+    "policy-discovery" => chase_sets_platform_policy_projection_runner,
+        context: Discovery,
+        streams: &[chase_sets_platform_policy_projection_runner::STREAM_PREFIX];
+    "policy-identity" => chase_sets_platform_policy_projection_runner,
+        context: Identity,
+        streams: &[chase_sets_platform_policy_projection_runner::STREAM_PREFIX];
+    "policy-market" => chase_sets_platform_policy_projection_runner,
+        context: Marketplace,
+        streams: &[chase_sets_platform_policy_projection_runner::STREAM_PREFIX];
+    "policy-ordering" => chase_sets_platform_policy_projection_runner,
+        context: Ordering,
+        streams: &[chase_sets_platform_policy_projection_runner::STREAM_PREFIX];
+    "policy-payments" => chase_sets_platform_policy_projection_runner,
+        context: Payments,
+        streams: &[chase_sets_platform_policy_projection_runner::STREAM_PREFIX];
+    "policy-ops" => chase_sets_platform_policy_projection_runner,
+        context: PlatformOperations,
+        streams: &[chase_sets_platform_policy_projection_runner::STREAM_PREFIX];
+    "policy-presence" => chase_sets_platform_policy_projection_runner,
+        context: PublicPresence,
+        streams: &[chase_sets_platform_policy_projection_runner::STREAM_PREFIX];
+    "policy-settle" => chase_sets_platform_policy_projection_runner,
+        context: Settlement,
+        streams: &[chase_sets_platform_policy_projection_runner::STREAM_PREFIX];
+    "turnaround-pub" => chase_sets_inventory_turnaround_publication_runner,
+        streams: &[];
+    "review-account" => chase_sets_marketplace_review_account_runner,
+        streams: &[];
+    "ordering-supply" => chase_sets_ordering_inventory_supply_runner,
+        streams: &[];
+    "ordering-account" => chase_sets_ordering_account_runner,
+        streams: &[];
+    "dispute-evidence" => chase_sets_payments_dispute_evidence_runner,
+        streams: &[];
+    "payment-orders" => chase_sets_payments_order_input_runner,
+        streams: &[];
+    "account-appeal" => chase_sets_account_appeal_runner,
+        streams: &[];
+    "terms-attention" => chase_sets_commercial_terms_attention_runner,
+        streams: &[];
+    "support-orders" => chase_sets_support_order_source_runner,
+        streams: &[];
+    "return-label" => chase_sets_support_return_label_runner,
+        streams: &[];
+    "price-fulfill" => chase_sets_pricing_fulfillment_input_runner,
+        streams: &[];
+    "price-market" => chase_sets_pricing_market_input_runner,
+        streams: &[];
+    "price-orders" => chase_sets_pricing_order_input_runner,
+        streams: &[];
+    "discovery-offer" => chase_sets_discovery_offer_standing_runner,
+        streams: &[];
+}
+
+/// One subscription of a group that reads several sources: its replay contract,
+/// manifest order and stream prefixes (`&[]` when it reads every stream of its
+/// source). The worker compares each with its own subscription.
+pub struct Member {
+    pub replay: &'static Replay,
+    pub order: u32,
+    pub streams: &'static [&'static str],
+}
+
+/// The source endpoints of a multi-source group, one per member in manifest
+/// order; the target and the control plane are the group's.
+pub struct Sources<'a> {
+    pub sources: Vec<Endpoint<'a>>,
+    pub target: Endpoint<'a>,
+    pub control: Endpoint<'a>,
+}
+
+/// One registered group whose subscriptions read several sources under the
+/// group's one lease: its members in manifest order and its leased entry points.
+/// A retry names the member whose stream it retries. A group that reads the
+/// worker's marketplace indexing decision (`CHASE_SETS_MARKETPLACE_INDEXING`)
+/// is served only with that decision, which it attests; every entry point takes
+/// it, and the others ignore it.
+pub struct MultiGroup {
+    pub name: &'static str,
+    pub members: &'static [Member],
+    pub indexing: bool,
+    pub verbs: [&'static str; 4],
+    pub run: for<'a> fn(&'a Sources<'a>, &'a str, bool) -> Boxed<'a, GroupApplied>,
+    pub recover: for<'a> fn(&'a Sources<'a>, &'a str, bool, Request) -> Boxed<'a, GroupRecovered>,
+    pub retry: for<'a> fn(&'a Sources<'a>, &'a str, bool, &'a str, &'a str) -> Boxed<'a, Retried>,
+}
+
+impl MultiGroup {
+    /// The members share the group's target, projection, revision and lease,
+    /// each reads its own source under its own checkpoint, in nondecreasing
+    /// manifest order. None reads the control plane or writes it.
+    pub fn valid(&self) -> bool {
+        let Some(first) = self.members.first() else {
+            return false;
+        };
+        self.members.len() >= 2
+            && self.members.iter().enumerate().all(|(i, m)| {
+                let r = m.replay;
+                r.valid()
+                    && r.target == first.replay.target
+                    && r.projection == first.replay.projection
+                    && r.revision == first.replay.revision
+                    && r.lease == first.replay.lease
+                    && r.source != "control"
+                    && r.target != "control"
+                    && self.members[..i]
+                        .iter()
+                        .all(|e| e.replay.source != r.source && e.replay.checkpoint != r.checkpoint)
+                    && self.members[..i].last().is_none_or(|e| e.order <= m.order)
+            })
+    }
+}
+
+/// The source endpoints a runner names, in member order: a group of another
+/// arity than the registry gives refuses rather than misapplies.
+macro_rules! sources {
+    ($s:expr, [$($source:ident),+]) => {
+        let [$($source),+] = $s.sources.as_slice() else {
+            return Box::pin(async { Err(Error::Identity) });
+        };
+        $(let $source = *$source;)+
+    };
+}
+
+/// A multi-source runner's leased entry point. A runner that takes the indexing
+/// decision names its sources in its own `Sources` struct and takes the
+/// decision after the owner; the others take each source in member order.
+macro_rules! group_call {
+    ($runner:ident, $f:ident, [$($source:ident),+], $s:ident, $owner:ident, $indexing:ident, [] $(, $arg:expr)*) => {{
+        let _ = $indexing;
+        $runner::postgres::$f($($source,)+ $s.target, $s.control, $owner $(, $arg)*)
+    }};
+    ($runner:ident, $f:ident, [$($source:ident),+], $s:ident, $owner:ident, $indexing:ident, [$ty:ident] $(, $arg:expr)*) => {
+        $runner::postgres::$f(
+            $runner::postgres::$ty { $($source),+ },
+            $s.target,
+            $s.control,
+            $owner,
+            $indexing
+            $(, $arg)*
+        )
+    };
+}
+
+macro_rules! multi_groups {
+    ($($name:literal => $runner:ident, sources: [$($source:ident),+], $(indexing: $ty:ident,)? members: [$(($replay:ident, $order:ident, $streams:expr)),+];)*) => {
+        pub const MULTI_GROUPS: &[MultiGroup] = &[$({
+            use $runner as runner;
+            fn run<'a>(s: &'a Sources<'a>, owner: &'a str, indexing: bool) -> Boxed<'a, GroupApplied> {
+                sources!(s, [$($source),+]);
+                Box::pin(group_call!(runner, run_group_fenced, [$($source),+], s, owner, indexing, [$($ty)?]))
+            }
+            fn recover<'a>(s: &'a Sources<'a>, owner: &'a str, indexing: bool, request: Request) -> Boxed<'a, GroupRecovered> {
+                sources!(s, [$($source),+]);
+                Box::pin(group_call!(runner, recover_group_fenced, [$($source),+], s, owner, indexing, [$($ty)?], request))
+            }
+            fn retry<'a>(s: &'a Sources<'a>, owner: &'a str, indexing: bool, checkpoint: &'a str, stream: &'a str) -> Boxed<'a, Retried> {
+                sources!(s, [$($source),+]);
+                Box::pin(group_call!(runner, retry_group_fenced, [$($source),+], s, owner, indexing, [$($ty)?], checkpoint, stream))
+            }
+            const INDEXING: &[&str] = &[$(stringify!($ty))?];
+            MultiGroup {
+                name: $name,
+                members: &[$(Member {
+                    replay: &runner::$replay,
+                    order: runner::$order,
+                    streams: $streams,
+                }),+],
+                indexing: !INDEXING.is_empty(),
+                verbs: [
+                    concat!($name, ".run"),
+                    concat!($name, ".recover"),
+                    concat!($name, ".rebuild"),
+                    concat!($name, ".retry"),
+                ],
+                run,
+                recover,
+                retry,
+            }
+        }),*];
+    };
+}
+
+// The same naming rule as GROUPS, and no name in both registries. Each member is
+// one of the runner's subscriptions, in the order its runner replays them.
+multi_groups! {
+    "affected-line" => chase_sets_support_affected_line_amount_runner,
+        sources: [ordering, payments],
+        members: [(ORDERING, ORDERING_ORDER, &[]), (PAYMENTS, PAYMENTS_ORDER, &[])];
+    "seller-accounts" => chase_sets_checkout_seller_accounts_runner,
+        sources: [identity, marketplace],
+        members: [(IDENTITY, ORDER, &[]), (MARKETPLACE, ORDER, &[])];
+    "sell-list" => chase_sets_checkout_sell_list_runner,
+        sources: [checkout, marketplace, settlement],
+        members: [
+            (CHECKOUT, CHECKOUT_ORDER, &[]),
+            (MARKETPLACE, MARKETPLACE_ORDER, &[]),
+            (SETTLEMENT, SETTLEMENT_ORDER, &[])
+        ];
+    "listing-options" => chase_sets_checkout_listing_options_runner,
+        sources: [catalog, marketplace, ordering],
+        members: [
+            (CATALOG, CATALOG_ORDER, &[]),
+            (MARKETPLACE, MARKETPLACE_ORDER, &[]),
+            (ORDERING, ORDERING_ORDER, &[])
+        ];
+    "payments-risk" => chase_sets_payments_account_risk_runner,
+        sources: [settlement, payments],
+        members: [(SETTLEMENT, SETTLEMENT_ORDER, &[]), (PAYMENTS, PAYMENTS_ORDER, &[])];
+    "support-hold" => chase_sets_settlement_support_hold_runner,
+        sources: [payments, settlement, platform_operations],
+        members: [
+            (PAYMENTS, PAYMENTS_ORDER, &[]),
+            (SETTLEMENT, SETTLEMENT_ORDER, &[]),
+            (SUPPORT, SUPPORT_ORDER, &[])
+        ];
+    "market" => chase_sets_discovery_market_projection_runner,
+        sources: [identity, catalog, inventory, checkout, marketplace, ordering],
+        indexing: Sources,
+        members: [
+            (IDENTITY, IDENTITY_ORDER, &[]),
+            (CATALOG, CATALOG_ORDER, &[]),
+            (INVENTORY, INVENTORY_ORDER, &[]),
+            (CHECKOUT, CHECKOUT_ORDER, &[]),
+            (MARKETPLACE, MARKETPLACE_ORDER, &[]),
+            (ORDERING, ORDERING_ORDER, &[])
+        ];
+}
+
+/// The environment variable that carries a group's indexing decision, `on` or
+/// `off`, beside its socket.
+pub fn indexing_variable(name: &str) -> String {
+    format!(
+        "NATIVE_HOST_{}_INDEXING",
+        name.to_ascii_uppercase().replace('-', "_")
+    )
+}
+
+/// The environment variable that carries a group's socket.
+pub fn socket_variable(name: &str) -> String {
+    format!(
+        "NATIVE_HOST_{}_SOCKET",
+        name.to_ascii_uppercase().replace('-', "_")
+    )
+}
+
+/// A registered name: lowercase ASCII letters and digits in hyphen-separated
+/// words, so it is one fingerprint and owner token. At most 16 bytes: the
+/// longest recovery reply is 109 bytes plus the name, and the worker reads at
+/// most 128.
+pub fn valid_name(name: &str) -> bool {
+    (1..=16).contains(&name.len())
+        && name.split('-').all(|w| {
+            !w.is_empty()
+                && w.bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        })
+}

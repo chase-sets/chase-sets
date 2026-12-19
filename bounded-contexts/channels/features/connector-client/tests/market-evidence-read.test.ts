@@ -356,6 +356,35 @@ describe("seller market evidence claim", () => {
       expect(() => assertConnectorClaim({ marketEvidence, capabilities: ["publish"] })).not.toThrow();
     for (const marketEvidence of [true, "always", null])
       expect(() => assertConnectorClaim({ marketEvidence })).toThrow();
+    for (const buyerMessages of ["required", "granted"])
+      expect(() => assertConnectorClaim({ buyerMessages, capabilities: ["publish"] })).not.toThrow();
+    for (const buyerMessages of [true, "always", null]) expect(() => assertConnectorClaim({ buyerMessages })).toThrow();
+  });
+});
+
+describe("buyer messaging access claim", () => {
+  it("asks an already-paired seller for buyer messaging access on an idle poll", async () => {
+    const f = await coordinatorFixture();
+    const requests: Request[] = [];
+    const coordinator = createConnectorOperationCoordinator({
+      ...f.ports,
+      buyerMessagesAccess: async () => "required",
+      request: async (input) => {
+        requests.push(input);
+        return Response.json(
+          { reservation: null, pollWindowSeconds: 60 },
+          {
+            headers: {
+              "X-Channel-Server-Time": new Date(f.now()).toISOString(),
+              "X-Channel-Buyer-Messages-Access": "required",
+            },
+          },
+        );
+      },
+    });
+    await coordinator.coordinate({ ...f.input, reason: "boot" });
+    expect(await coordinator.coordinate({ ...f.input, reason: "work" })).toMatchObject({ needsHistoryAccess: true });
+    expect(await requests.at(-1)!.json()).toMatchObject({ buyerMessages: "required" });
   });
 });
 
@@ -543,7 +572,7 @@ describe("paired market evidence reads", () => {
 
   it("never sends a market read outside a budget slot", async () => {
     const provider = vi.fn(() => json({ seller: { sellerKey: "private-seller-key" } }));
-    const raw = mutatedStagedImport({ coordinator: [["(send) => send(build())", "() => ports.request(build())"]] });
+    const raw = mutatedStagedImport({ coordinator: [["(send) => send(build(), {", "() => ports.request(build(), {"]] });
     const m = await grantedMarketFixture(provider, raw.createConnectorOperationCoordinator);
     // A raw request is a wiring error: the coordinator fails the pass rather than report a result.
     await expect(m.coordinator.coordinate({ ...m.f.input, reason: "work" })).rejects.toThrow(
@@ -717,7 +746,10 @@ describe("paired market evidence reads", () => {
     const control = await grantedMarketFixture(healthy, heartbeatInSlot().createConnectorOperationCoordinator, options);
     await control.coordinator.coordinate({ ...control.f.input, reason: "work" });
     expect(control.reads).toHaveLength(3);
-    expect(Math.min(...gaps(control.sentAt))).toBeLessThan(10_000);
+    // The budget spaces reads from their actual sends, so a check made inside the slot can no longer
+    // shorten spacing; it only holds the read back for the check's duration.
+    expect(Math.min(...gaps(control.sentAt))).toBeGreaterThanOrEqual(10_000);
+    expect(gaps(control.sentAt)[0]).toBeGreaterThan(gaps(m.sentAt)[0]!);
   });
 
   it("rechecks pairing after the server check and reads nothing once the connector paused during it", async () => {

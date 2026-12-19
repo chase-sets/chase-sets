@@ -351,18 +351,18 @@ variable "database_size" {
 
 variable "staging_database_size" {
   type        = string
-  default     = "db-s-2vcpu-4gb"
-  description = "Staging database cluster size. Staging needs enough server connection capacity for the full-platform managed PgBouncer pool shape."
+  default     = "db-s-6vcpu-16gb"
+  description = "Staging database cluster size. Staging needs enough server connection capacity for the full-platform managed PgBouncer pool shape and provider maintenance headroom."
 }
 
 variable "staging_database_storage_size_mib" {
   type        = number
-  default     = 61440
-  description = "Create-time storage allocation for the staging managed Postgres cluster. Existing clusters ignore drift so the plan-minimum allocation activates only when staging reset recreates Postgres."
+  default     = 296960
+  description = "Minimum storage allocation for staging Postgres. Terraform may increase an existing cluster to this value; it never shrinks storage."
 
   validation {
-    condition     = var.staging_database_storage_size_mib >= 61440
-    error_message = "staging_database_storage_size_mib must be at least 61440 MiB."
+    condition     = var.staging_database_storage_size_mib >= 296960
+    error_message = "staging_database_storage_size_mib must be at least 296960 MiB."
   }
 }
 

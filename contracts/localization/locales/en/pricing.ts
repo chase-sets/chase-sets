@@ -709,6 +709,8 @@ export const pricingEnglishTranslations = {
   "pricing.features.repricingPolicies.ui.activity.column.result": "Result",
   "pricing.features.repricingPolicies.ui.activity.column.anchor": "Anchor",
   "pricing.features.repricingPolicies.ui.activity.column.price": "Price",
+  "pricing.features.repricingPolicies.ui.activity.marketSource.sellerTcgplayer": "Your TCGplayer market reads",
+  "pricing.features.repricingPolicies.ui.activity.marketSource.chaseSets": "Chase Sets market baseline",
   "pricing.features.repricingPolicies.ui.activity.shipping_gain":
     "Estimated {gain} more {source}, just under your {threshold} threshold.",
   "pricing.features.repricingPolicies.ui.activity.shipping_small":
@@ -716,6 +718,15 @@ export const pricingEnglishTranslations = {
   "pricing.features.repricingPolicies.ui.activity.shipping_cost": "after shipping",
   "pricing.features.repricingPolicies.ui.activity.shipping_faster": "overall (sells faster)",
   "pricing.features.repricingPolicies.ui.activity.shipping_both": "overall (lower shipping costs and a faster sale)",
+  "pricing.features.repricingPolicies.ui.activity.shipping_after_snapped":
+    "Priced just under your {threshold} threshold.",
+  "pricing.features.repricingPolicies.ui.activity.shipping_after_snapped_unpriced":
+    "Priced just under your shipping threshold.",
+  "pricing.features.repricingPolicies.ui.activity.shipping_after_kept": "Kept at or above your shipping threshold.",
+  "pricing.features.repricingPolicies.ui.activity.shipping_after_floor":
+    "Your price limits kept it at or above your shipping threshold.",
+  "pricing.features.repricingPolicies.ui.activity.shipping_sold": "{count} sold at {price} since {date}.",
+  "pricing.features.repricingPolicies.ui.activity.shipping_unsold": "None sold at {price} since {date}.",
   "pricing.features.repricingPolicies.ui.policyDetail.shipping.title": "Pricing near a shipping threshold · {summary}",
   "pricing.features.repricingPolicies.ui.policyDetail.shipping.at": "{status}, {threshold} threshold",
   "pricing.features.repricingPolicies.ui.policyDetail.shipping.enabled":

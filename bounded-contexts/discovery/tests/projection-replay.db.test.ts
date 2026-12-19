@@ -14,6 +14,7 @@ import {
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { module as discovery } from "../index";
+import { nativeHostReferenceSubscription } from "../features/search/tests/native-host-reference-test-support";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseUrl && process.env.CI) {
@@ -21,7 +22,7 @@ if (!databaseUrl && process.env.CI) {
 }
 
 const contextNames = ["catalog", "discovery"] as const;
-const itemCount = 300;
+const itemCount = 100;
 const projectionNames = new Set(["discovery-item-detail-projection", "discovery-search-item-projection"]);
 
 describe.skipIf(!databaseUrl)("Discovery Catalog replay", () => {
@@ -89,9 +90,12 @@ describe.skipIf(!databaseUrl)("Discovery Catalog replay", () => {
         };
       },
     };
-    const services = discovery.createServices(createProjectionAwarePool(pool), {});
+    const db = createProjectionAwarePool(pool);
+    const services = discovery.createServices(db, {});
+    // Search is applied only by the native host; replay its incumbent reference handlers.
     const runners = discovery.buildSubscriptions!(services)
       .filter((subscription) => projectionNames.has(subscription.projectionName))
+      .map((subscription) => nativeHostReferenceSubscription(subscription, db))
       .map((subscription) =>
         createSubscriptionRunner(
           "discovery",

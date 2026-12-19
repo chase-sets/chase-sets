@@ -41,7 +41,7 @@ export function createEbaySellerSetupRuntime(deps: {
   const now = deps.now ?? (() => new Date());
   type Target = { accountId: string; connectionId: string };
   return {
-    listingMatches: createEbayListingMatches(deps),
+    ...createEbayListingMatches(deps),
     async load(target: Target) {
       return deps.ebayConnection.withSellerSetupCredential(target, async (db, _envelope, material) => {
         const store = createPostgresEventStore({

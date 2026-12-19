@@ -324,11 +324,11 @@
   isolation: isolate;
   overflow: hidden;
   align-items: center;
-  color: white;
+  color: var(--color-spotlight-foreground);
   min-height: clamp(13rem, 32vw, 22rem);
   padding: clamp(1rem, 4vw, 3rem);
   border-radius: clamp(1.25rem, 2vw, 2rem);
-  background: #291855;
+  background: var(--color-spotlight-background);
 }
 .sky,
 .window::after {
@@ -342,7 +342,12 @@
 .window::after {
   content: "";
   z-index: -1;
-  background: linear-gradient(90deg, #1a0b43e6, #2c1458b8 48%, transparent 73%);
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--color-spotlight-background) 90%, transparent),
+    color-mix(in srgb, var(--color-spotlight-card) 72%, transparent) 48%,
+    transparent 73%
+  );
 }
 .pitch {
   position: relative;
@@ -360,7 +365,7 @@
   font-weight: 600;
 }
 .kicker svg {
-  color: #ffe59b;
+  color: color-mix(in srgb, var(--color-spotlight-foreground) 82%, var(--color-warning));
   fill: currentColor;
 }
 .headline {
@@ -382,96 +387,38 @@
   gap: var(--space-2);
   min-height: var(--control-height);
   border-radius: var(--radius-full);
-  background: white;
-  color: #241633;
-  box-shadow: 0 0.25rem 0.75rem #190e3d40;
+  background: var(--color-spotlight-foreground);
+  color: var(--color-spotlight-background);
+  box-shadow: var(--shadow-md);
   padding: var(--space-2) clamp(0.75rem, 2vw, 1.5rem);
   font-size: clamp(0.8125rem, 1.2vw, 1rem);
   font-weight: 600;
   text-decoration: none;
 }
 .explore:focus-visible {
-  outline-color: white;
+  outline-color: var(--color-spotlight-foreground);
 }
-.fan {
+.window > .spotlight {
   position: absolute;
-  right: 1%;
-  top: 0;
-  height: 100%;
-  width: 43%;
+  inset: 6% 3% 6% auto;
+  width: min(36%, 14rem);
   display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
-  pointer-events: none;
-  filter: drop-shadow(0 1rem 1rem #160b4355);
 }
-.plate {
-  position: absolute;
-  width: min(48%, 12rem);
-  aspect-ratio: 5/7;
-  padding: 2%;
-  border-radius: 7% / 5%;
-  background: linear-gradient(125deg, #fff6ca, #fdaadc 23%, #a6e7ff 58%, #fef6c4 82%, #c7b7ff);
-  box-shadow:
-    inset 0 0 0 2px #fff6,
-    0 0.4rem 1rem #1a0b4366;
-  overflow: hidden;
-}
-.plate:first-child {
-  transform: translate(-48%, 7%) rotate(-19deg);
-}
-.plate:nth-child(2) {
-  transform: translate(48%, 4%) rotate(19deg);
-}
-.plate:last-child {
-  transform: translateY(-4%) rotate(-3deg);
-}
-.plate img,
-.crest {
+.window > .spotlight img {
   display: block;
   width: 100%;
   height: 100%;
-  object-fit: cover;
-  object-position: 72% center;
-  border-radius: 5% / 4%;
+  min-height: 0;
+  object-fit: contain;
 }
-.crest {
-  display: grid;
-  place-items: center;
-  position: relative;
-  background:
-    repeating-radial-gradient(ellipse at center, transparent 0 6%, #f2e4ff2e 6.5% 7%),
-    linear-gradient(145deg, #180e3a, #7552d3 48%, #34215e 70%, #171334);
-  box-shadow: inset 0 0 0 2px #241644;
+.window > .spotlight:focus-visible {
+  outline: 3px solid white;
+  outline-offset: 3px;
 }
-.crest::before {
-  content: "";
-  position: absolute;
-  inset: 7%;
-  border: 1px solid #ffe9a7;
-  border-radius: 50%;
-  transform: rotate(30deg);
-}
-.crest svg {
-  width: 75%;
-  height: auto;
-  filter: drop-shadow(0 3px 3px #181039);
-}
-.plate::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(128deg, transparent 30%, #a2eaff49 40%, #fff8e340 46%, transparent 58%);
-}
-@media (prefers-reduced-motion: no-preference) and (hover: hover) {
-  .plate {
-    transition: rotate var(--motion-settle) var(--motion-ease);
-  }
-  .window:has(.explore:hover) .plate:first-child {
-    rotate: -6deg;
-  }
-  .window:has(.explore:hover) .plate:nth-child(2) {
-    rotate: 6deg;
-  }
+.window:not(:has(.spotlight)) .pitch {
+  width: min(70%, 36rem);
 }
 .promo,
 .banner {
@@ -850,7 +797,7 @@
   height: 82%;
   min-height: 0;
   object-fit: contain;
-  filter: drop-shadow(0 0.375rem 0.45rem #15102640);
+  filter: drop-shadow(0 0.375rem 0.45rem color-mix(in srgb, var(--color-spotlight-background) 70%, transparent));
 }
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
   .card-media img {

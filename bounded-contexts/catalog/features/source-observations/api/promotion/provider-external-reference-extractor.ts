@@ -34,6 +34,8 @@ export function extractCatalogProviderExternalReferences(input: {
   rules: readonly CatalogProviderExternalReferenceRule[];
   payload: JsonValue;
   variant?: Pick<CatalogProviderVariantRule, "pricingKeys" | "sourceKeys" | "variantKey"> | null;
+  /** Language edition of the observed product. Rules limited by languageCodes never apply without it. */
+  languageCode?: string | null;
 }): CatalogProviderExternalReferenceExtractionResult {
   const catalogItemReferences: SourceObservationExternalCatalogItemReference[] = [];
   const productReferences: SourceObservationExternalProductReference[] = [];
@@ -41,6 +43,9 @@ export function extractCatalogProviderExternalReferences(input: {
   const diagnostics: CatalogProviderExternalReferenceExtractionDiagnostic[] = [];
 
   input.rules.forEach((rule, ruleIndex) => {
+    if (!ruleAppliesToLanguage(rule, input.languageCode)) {
+      return;
+    }
     const candidates = referenceCandidatesForRule(rule, input.payload, input.variant ?? null, `rules.${ruleIndex}`);
     if (candidates.length === 0) {
       diagnostics.push({
@@ -217,6 +222,14 @@ function candidatesFromValue(
 
 function idsFromRecord(rule: CatalogProviderExternalReferenceRule, record: JsonObject): readonly string[] {
   return uniqueStrings([...rule.valueKeys, ...rule.recordIdKeys].flatMap((key) => cleanProviderIds(record[key])));
+}
+
+function ruleAppliesToLanguage(rule: CatalogProviderExternalReferenceRule, languageCode: string | null | undefined) {
+  if (rule.languageCodes === undefined) {
+    return true;
+  }
+  const normalized = languageCode?.trim().toLowerCase();
+  return Boolean(normalized) && rule.languageCodes.some((code) => code.trim().toLowerCase() === normalized);
 }
 
 function prefixedExternalKey(prefix: string, value: string): string | null {

@@ -27,6 +27,83 @@ export type ChannelFulfillmentChangePayload = Readonly<{
   changedAt: string;
 }>;
 
+export type ChannelFulfillmentRecordDispatchedPayload = Readonly<{
+  channelFulfillmentRecordId: string;
+  sellerAccountId: string;
+  packageId: string;
+  labelReference: string;
+  trackingIdentifier: string | null;
+  dispatchedAt: string;
+}>;
+
+/** Durable package lifecycle facts. A package is keyed by the postage batch purchase. */
+export type ChannelPackageLifecycleBase = Readonly<{
+  packageId: string;
+  batchId: string;
+  purchaseRecordId: string;
+  sellerAccountId: string;
+  occurredAt: string;
+  packageVersion: number;
+}>;
+
+export type ChannelPackagePackedPayload = ChannelPackageLifecycleBase &
+  Readonly<{
+    mode: "all" | "line";
+    members: readonly Readonly<{
+      recordId: string;
+      externalOrderReference: string;
+      lines: readonly Readonly<{ lineId: string; quantity: number; packedQuantity: number }>[];
+    }>[];
+  }>;
+
+export type ChannelPackageDispatchedPayload = ChannelPackageLifecycleBase &
+  Readonly<{
+    labelReference: string;
+    trackingIdentifier: string | null;
+    /** Optional for historical dispatch facts that predate public tracking URLs. */
+    publicTrackingUrl?: string | null;
+    carrierName: string | null;
+    providerMode: "test" | "production";
+    members: readonly Readonly<{
+      recordId: string;
+      externalOrderReference: string;
+      /** The paired Channels connection that owns this external order. */
+      connectionId?: string;
+      providerKey?: string;
+      kind: "tracking" | "shipped-no-tracking";
+      attemptKey: string;
+      state: "pending" | "not-sent";
+      reason?: string;
+      lines: readonly Readonly<{ lineId: string; packedQuantity: number }>[];
+    }>[];
+  }>;
+
+export type ChannelPackageWriteBackPayload = ChannelPackageLifecycleBase &
+  Readonly<{
+    recordId: string;
+    externalOrderReference: string;
+    labelReference: string;
+    attemptKey: string;
+    kind: "tracking" | "shipped-no-tracking";
+    state: "applied" | "rejected" | "unknown";
+    reason?: string;
+    operationId?: string;
+  }>;
+
+export type ChannelPackageWriteBackRetryQueuedPayload = ChannelPackageLifecycleBase &
+  Readonly<{
+    recordId: string;
+    externalOrderReference: string;
+    labelReference: string;
+    attemptKey: string;
+    kind: "tracking" | "shipped-no-tracking";
+    connectionId: string;
+    providerKey: "tcgplayer";
+    carrierName?: string;
+    trackingIdentifier?: string;
+    publicTrackingUrl?: string | null;
+  }>;
+
 export type FulfillmentShipmentLinePayload = Readonly<{
   lineId: TypedUlid<"spl">;
   orderLineId: string;
@@ -174,11 +251,16 @@ export type FulfillmentEventPayloads = Readonly<{
   "fulfillment.channel-fulfillment-record.created": ChannelFulfillmentRecordCreatedPayload;
   "fulfillment.channel-fulfillment-record.cancelled": ChannelFulfillmentChangePayload;
   "fulfillment.channel-fulfillment-record.provider-change-flagged": ChannelFulfillmentChangePayload;
+  "fulfillment.channel-fulfillment-record.dispatched": ChannelFulfillmentRecordDispatchedPayload;
   "fulfillment.channel-fulfillment-record.quarantined": Readonly<{
     channelFulfillmentRecordId: string;
     quarantinedAt: string;
     reason: "projection-identity-mismatch";
   }>;
+  "fulfillment.channel-package.packed": ChannelPackagePackedPayload;
+  "fulfillment.channel-package.dispatched": ChannelPackageDispatchedPayload;
+  "fulfillment.channel-package.write-back-recorded": ChannelPackageWriteBackPayload;
+  "fulfillment.channel-package.write-back-retry-queued": ChannelPackageWriteBackRetryQueuedPayload;
   "fulfillment.shipment-group.admission-reserved": OrderGroupEventPayloads["fulfillment.shipment-group.admission-reserved"];
   "fulfillment.shipment-group.admission-rejected": OrderGroupEventPayloads["fulfillment.shipment-group.admission-rejected"];
   "fulfillment.shipment-group.admission-committed": OrderGroupEventPayloads["fulfillment.shipment-group.admission-committed"];

@@ -410,6 +410,18 @@ export type SourceObservationIntegrationJobOutcome = Readonly<{
   reapplied: number;
   reason: string | null;
   providerUsageEvidence?: SourceObservationProviderUsageEvidence | null;
+  /** Why an operator-extension child failed, value-free; absent on other jobs. */
+  extensionFailure?: SourceObservationExtensionFailureDetail | null;
+}>;
+
+// The value-free detail an operator-extension child closes with: which path
+// closed it, the extension's closed-set endpoint code and, for a refused
+// sealed-product response, the response shape the extension reported (fixed
+// stages and allowlisted paths with the JSON kind found, never a value).
+export type SourceObservationExtensionFailureDetail = Readonly<{
+  origin: string;
+  endpointCode: string | null;
+  responseShape?: readonly Readonly<{ stage: string; path: string; issue: string; received: string }>[];
 }>;
 
 export type SourceObservationProviderUsageEvidence = Readonly<{
@@ -668,6 +680,8 @@ export type CatalogSyncRunSelectedUnitSnapshot = Readonly<{
   role: CatalogSyncProviderParticipationPreview["units"][number]["role"];
   requirement: CatalogSyncProviderParticipationPreview["units"][number]["requirement"];
   childExecutionScope: SourceObservationIntegrationJobScope;
+  // Absent on runs enqueued before the digest existed.
+  profileContentDigest?: string;
 }>;
 
 export type CatalogSyncRunChildJobLink = Readonly<{

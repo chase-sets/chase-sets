@@ -8,6 +8,10 @@ import { withPgTransaction, type PgTransactionalPool, type PostgresEventStore } 
 import { RowLeaseContendedError, RowLeaseLostError, withRowLease } from "@chase-sets/event-core-postgres/row-lease";
 import { createPostgresDurableJobStore, type DurableJobRecord } from "@chase-sets/platform-runtime/durable-job-store";
 import { createPolicyResolver } from "@chase-sets/platform-policy/resolver";
+import { demandCurvePolicy } from "../../market-estimates/domain/demand-curve-policy";
+import { marketEstimatePolicy } from "../../market-estimates/domain/estimate-policy";
+import { marketStatHygienePolicy } from "../../market-trades/domain/stat-hygiene-policy";
+import { providerObservationPolicy } from "../../price-signals/domain/provider-observation-policy";
 import { moneyToCents } from "@chase-sets/primitives/money";
 import type { EconomicsServices } from "../../economics/api/services";
 import {
@@ -25,7 +29,13 @@ import {
   reserveProductRoundCooldown,
 } from "../read-model/product-round-state";
 import type { RepricingListingEvaluation } from "../domain/evaluate";
-import { planRepricingRound, planRepricingShadows, readsDemandCurve, traceFromEvaluation } from "../domain/round";
+import {
+  planRepricingRound,
+  planRepricingShadows,
+  readsDemandCurve,
+  traceFromEvaluation,
+  withListingSnapshot,
+} from "../domain/round";
 import { createRepricingDryRunServices } from "./dry-run";
 import {
   repricingPolicyEvaluatedEventType,
@@ -48,6 +58,7 @@ import {
   type RepricingRoundInputs,
   type RepricingRoundListing,
 } from "../read-model/queries";
+import type { SellerMarketCurvePolicies } from "../read-model/seller-market-curve";
 
 const REPRICING_EVALUATION_JOB_KIND = "repricing-evaluation";
 const DAILY_SWEEP_NAME = "assigned-products";
@@ -188,6 +199,20 @@ export function createRepricingEngineRuntime(deps: RepricingEngineRuntimeDeps): 
   const policyResolver = createPolicyResolver({ db: deps.db });
   const resolvePolicy = async (): Promise<RepricingEnginePolicyValue> =>
     (await policyResolver.resolvePolicy(repricingEnginePolicy)).value;
+  const resolveSellerMarketPolicies = async (): Promise<SellerMarketCurvePolicies> => {
+    const [demandCurve, marketEstimate, statHygiene, providerObservation] = await Promise.all([
+      policyResolver.resolvePolicy(demandCurvePolicy),
+      policyResolver.resolvePolicy(marketEstimatePolicy),
+      policyResolver.resolvePolicy(marketStatHygienePolicy),
+      policyResolver.resolvePolicy(providerObservationPolicy),
+    ]);
+    return {
+      demandCurve: demandCurve.value,
+      marketEstimate: marketEstimate.value,
+      statHygiene: statHygiene.value,
+      providerObservation: providerObservation.value,
+    };
+  };
 
   async function enqueue(payload: RepricingEvaluationJobPayload, context: EventStoreContext): Promise<boolean> {
     try {
@@ -334,6 +359,7 @@ export function createRepricingEngineRuntime(deps: RepricingEngineRuntimeDeps): 
       candidate: input.candidate,
       capturedAt,
       policy,
+      sellerMarketPolicies: await resolveSellerMarketPolicies(),
       economics: deps.economics,
     });
     return planRepricingRound(round, capturedAt, policy);
@@ -530,6 +556,13 @@ async function executeAdmittedProductRound(
   policy: RepricingEnginePolicyValue,
 ): Promise<RepricingEvaluationJobResult> {
   const nowIso = new Date().toISOString();
+  const sellerPolicyResolver = createPolicyResolver({ db: deps.db });
+  const sellerMarketPolicies: SellerMarketCurvePolicies = {
+    demandCurve: (await sellerPolicyResolver.resolvePolicy(demandCurvePolicy)).value,
+    marketEstimate: (await sellerPolicyResolver.resolvePolicy(marketEstimatePolicy)).value,
+    statHygiene: (await sellerPolicyResolver.resolvePolicy(marketStatHygienePolicy)).value,
+    providerObservation: (await sellerPolicyResolver.resolvePolicy(providerObservationPolicy)).value,
+  };
   const confirmLeaseWithinMarketplaceHandling = async () => {
     try {
       await input.confirmLease?.();
@@ -541,6 +574,7 @@ async function executeAdmittedProductRound(
     product: { catalogItemId: job.payload.catalogItemId, productId: job.payload.productId },
     capturedAt: nowIso,
     policy,
+    sellerMarketPolicies,
     economics: deps.economics,
   });
   // Forecasts are fixed from the curve and the provider weeks as read now; a week's count changes later.
@@ -764,51 +798,65 @@ async function executeAdmittedProductRound(
       );
     }
 
+    const sourceFor = (listingId: string): RepricingPolicyListingTrace["marketSource"] => {
+      const listing = plan.entries.find(({ listing }) => listing.listingId === listingId)?.listing;
+      if (!listing || !readsDemandCurve(listing.rules)) return undefined;
+      if (round.sellerMarketCurves?.has(listingId)) return "seller-tcgplayer";
+      return round.demandCurve ? "chase-sets-baseline" : undefined;
+    };
+    const trace = (
+      evaluation: RepricingListingEvaluation,
+      outcome: RepricingPolicyListingTrace["outcome"],
+      skipReason: RepricingEvaluationSkipReason | null,
+    ) => traceFromEvaluation(evaluation, outcome, skipReason, sourceFor(evaluation.listingId));
     const traces = plan.entries.map(({ listing, evaluation }): RepricingPolicyListingTrace => {
       if (frozenUntil) {
-        return { ...traceFromEvaluation(evaluation, "skipped", "spiral-breaker-frozen"), frozenUntil };
+        return { ...trace(evaluation, "skipped", "spiral-breaker-frozen"), frozenUntil };
       }
       if (evaluation.action === "pause") {
         if (repauseCooldownListingIds.has(listing.listingId)) {
-          return traceFromEvaluation(evaluation, "skipped", "repause-cooldown");
+          return trace(evaluation, "skipped", "repause-cooldown");
         }
-        return traceFromEvaluation(evaluation, "pause-requested", "terminal-pause");
+        return trace(evaluation, "pause-requested", "terminal-pause");
       }
       if (evaluation.action === "notify-only") {
-        return traceFromEvaluation(evaluation, "notify-only", "terminal-notify-only");
+        return trace(evaluation, "notify-only", "terminal-notify-only");
       }
       if (preconditionFailedPolicyIds.has(plan.policyId)) {
-        return traceFromEvaluation(evaluation, "skipped", "policy-precondition-failed");
+        return trace(evaluation, "skipped", "policy-precondition-failed");
       }
       if (evaluation.targetPriceAmount === null) {
-        return traceFromEvaluation(
+        return trace(
           evaluation,
           "skipped",
           (evaluation.skipReason ?? "anchor-chain-exhausted") as RepricingEvaluationSkipReason,
         );
       }
       if (!plan.allowedIds.has(listing.listingId)) {
-        return traceFromEvaluation(evaluation, "skipped", "budget-exhausted");
+        return trace(evaluation, "skipped", "budget-exhausted");
       }
       if (resumeWaitingListingIds.has(listing.listingId)) {
-        return traceFromEvaluation(evaluation, "skipped", "resume-hysteresis");
+        return trace(evaluation, "skipped", "resume-hysteresis");
       }
       const outcome = outcomesByListingId.get(listing.listingId);
       switch (outcome?.outcome) {
         case "applied":
-          return traceFromEvaluation(evaluation, "changed", null);
+          return trace(evaluation, "changed", null);
         case "conflict":
-          return traceFromEvaluation(evaluation, "skipped", "manual-edit-conflict");
+          return trace(evaluation, "skipped", "manual-edit-conflict");
         case "no_op":
-          return traceFromEvaluation(evaluation, "skipped", "domain-no-op");
+          return trace(evaluation, "skipped", "domain-no-op");
         case "error":
         default:
-          return traceFromEvaluation(evaluation, "skipped", "command-error");
+          return trace(evaluation, "skipped", "command-error");
       }
     });
     const evaluatedAt = new Date().toISOString();
-    const forecastsAt = <Price extends EvaluatedPrice>(price: Price) =>
-      withForecasts(forecastKindDefinitions(), price, { pricedAt: evaluatedAt, curve: forecastCurve });
+    const forecastsAt = <Price extends EvaluatedPrice>(price: Price, listingId: string) =>
+      withForecasts(forecastKindDefinitions(), price, {
+        pricedAt: evaluatedAt,
+        curve: round.sellerMarketCurves?.has(listingId) ? null : forecastCurve,
+      });
     const fact: RepricingPolicyEvaluatedEvent = {
       type: repricingPolicyEvaluatedEventType,
       data: {
@@ -824,11 +872,11 @@ async function executeAdmittedProductRound(
         listingsChanged: traces.filter((trace) => trace.outcome === "changed").length,
         listingsSkipped: traces.filter((trace) => trace.outcome !== "changed").length,
         listings: traces.map((trace, index) => {
-          const shadow = shadows.get(trace.listingId)?.map(forecastsAt);
-          const traced = {
-            ...(trace.anchor?.goal ? forecastsAt(trace) : trace),
-            quantity: plan.entries[index]!.listing.quantityCap,
-          };
+          const shadow = shadows.get(trace.listingId)?.map((price) => forecastsAt(price, trace.listingId));
+          const traced = withListingSnapshot(
+            trace.anchor?.goal ? forecastsAt(trace, trace.listingId) : trace,
+            plan.entries[index]!.listing,
+          );
           return shadow ? { ...traced, shadow } : traced;
         }),
         ...goalInputsFor(plan.entries, round),
@@ -947,7 +995,9 @@ function goalInputsFor(
   if (!entries.some(({ listing }) => readsDemandCurve(listing.rules))) return {};
   return {
     goalInputs: {
-      curveVersion: round.demandCurve?.version ?? null,
+      curveVersion: entries.some(({ listing }) => round.sellerMarketCurves?.has(listing.listingId))
+        ? null
+        : (round.demandCurve?.version ?? null),
       economicsResolved: entries.filter(({ listing }) => listing.economics?.availability === "resolved").length,
       economicsUnavailable: entries.filter(({ listing }) => listing.economics?.availability === "unavailable").length,
     },

@@ -311,7 +311,10 @@ export const tcgdexPokemonTcgProviderProfile = {
         providerKey: "tcgplayer",
         target: "catalog-item-reference",
         externalKeyPrefix: "product:",
-        containerKeys: ["ids", "marketplaceIds", "marketplaces", "markets", "pricing", "prices"],
+        // TCGdex names each print's marketplace products in its variant
+        // detail's thirdParty record, including prints it has no TCGplayer
+        // prices for yet.
+        containerKeys: ["ids", "marketplaceIds", "marketplaces", "markets", "pricing", "prices", "thirdParty"],
         valueKeys: [
           "tcgplayer",
           "tcgPlayer",
@@ -321,10 +324,12 @@ export const tcgdexPokemonTcgProviderProfile = {
           "tcgPlayerProductId",
           "tcgplayer_product_id",
         ],
+        // No bare "id": the card record itself is a candidate container, and
+        // its TCGdex card id (shared by every language edition) is not a
+        // TCGplayer product id.
         recordIdKeys: [
           "productId",
           "productID",
-          "id",
           "tcgplayerId",
           "tcgPlayerId",
           "tcgplayerProductId",
@@ -332,12 +337,18 @@ export const tcgdexPokemonTcgProviderProfile = {
         ],
         pricingRootKeys: ["tcgplayer", "tcgPlayer"],
         pricingScope: "by-variant",
+        // A TCGplayer product is one printed product. TCGdex can return the
+        // same pricing block for every language that shares a card id (SV8 is
+        // one id in Japanese and Traditional Chinese), and TCGplayer catalogs
+        // Pokemon only in English and Japanese, so other editions must not
+        // claim those products.
+        languageCodes: ["en", "ja"],
       },
       {
         providerKey: "cardmarket",
         target: "catalog-item-reference",
         externalKeyPrefix: "product:",
-        containerKeys: ["ids", "marketplaceIds", "marketplaces", "markets", "pricing", "prices"],
+        containerKeys: ["ids", "marketplaceIds", "marketplaces", "markets", "pricing", "prices", "thirdParty"],
         valueKeys: [
           "cardmarket",
           "cardMarket",
@@ -348,17 +359,16 @@ export const tcgdexPokemonTcgProviderProfile = {
           "idProduct",
           "id_product",
         ],
-        recordIdKeys: [
-          "idProduct",
-          "productId",
-          "productID",
-          "id",
-          "cardmarketId",
-          "cardMarketId",
-          "cardmarketProductId",
-        ],
+        // No bare "id", as for TCGplayer.
+        recordIdKeys: ["idProduct", "productId", "productID", "cardmarketId", "cardMarketId", "cardmarketProductId"],
         pricingRootKeys: ["cardmarket", "cardMarket"],
         pricingScope: "card",
+        // Same repetition as TCGplayer. Cardmarket sells one international
+        // product per card across European listing languages, and that product
+        // belongs to the English print, so French, German and other TCGdex
+        // editions do not claim it. Japanese prints have their own Cardmarket
+        // products; a Traditional Chinese print must not take them.
+        languageCodes: ["en", "ja"],
       },
     ],
   },

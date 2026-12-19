@@ -6,7 +6,8 @@ use std::{
 
 use catalog_scope_sync_count_quote::{
     AllocationRow, CountAccountSlot, CountUsageReads, PreparationAllocationsQuery,
-    UsageSnapshotQuery, UsageTotals, UsageTotalsQuery, read_retained_count_authority,
+    UsageAuthorityQuery, UsageAuthorityReads, UsageAuthorityRow, UsageHistoryQuery,
+    UsageHistoryRow, UsageTotals, UsageTotalsQuery, read_retained_count_authority,
 };
 use serde::Deserialize;
 use serde_json::{Value, json, value::RawValue};
@@ -27,10 +28,26 @@ struct WireAllocation {
 }
 
 #[derive(Deserialize)]
+struct WireAuthority {
+    payload: Box<RawValue>,
+    folded_through: String,
+}
+
+#[derive(Deserialize)]
+struct WireHistory {
+    history_position: String,
+    payload: Box<RawValue>,
+    recorded_at: String,
+}
+
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Input {
     now_ms: i64,
-    usage: Option<Box<RawValue>>,
+    /// The stored usage authority summary and the history rows after it.
+    authority: Option<WireAuthority>,
+    #[serde(default)]
+    history: Vec<WireHistory>,
     totals: Option<WireTotals>,
     allocations: Vec<WireAllocation>,
     #[serde(default)]
@@ -50,15 +67,35 @@ impl Input {
     }
 }
 
-impl CountUsageReads<&'static str> for Input {
-    async fn retained_usage_snapshot(
+impl UsageAuthorityReads<&'static str> for Input {
+    async fn usage_authority_row(
         &mut self,
-        query: UsageSnapshotQuery<'_>,
-    ) -> Result<Option<Box<RawValue>>, &'static str> {
-        self.record("snapshot", json!(query.bindings()))?;
-        Ok(self.usage.take())
+        query: UsageAuthorityQuery<'_>,
+    ) -> Result<Option<UsageAuthorityRow>, &'static str> {
+        self.record("authority", json!(query.bindings()))?;
+        Ok(self.authority.take().map(|row| UsageAuthorityRow {
+            payload: row.payload,
+            folded_through: row.folded_through,
+        }))
     }
 
+    async fn usage_history_after(
+        &mut self,
+        query: UsageHistoryQuery<'_>,
+    ) -> Result<Vec<UsageHistoryRow>, &'static str> {
+        self.record("history", json!(query.bindings()))?;
+        Ok(std::mem::take(&mut self.history)
+            .into_iter()
+            .map(|row| UsageHistoryRow {
+                history_position: row.history_position,
+                payload: row.payload,
+                recorded_at: row.recorded_at,
+            })
+            .collect())
+    }
+}
+
+impl CountUsageReads<&'static str> for Input {
     async fn retained_usage_totals(
         &mut self,
         query: UsageTotalsQuery<'_>,

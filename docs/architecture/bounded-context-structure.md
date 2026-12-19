@@ -65,7 +65,7 @@ Use this section as the lookup table when `pnpm run check:structure` fails. Each
 | R55 deployable tests and clients | Deployable tests must not depend on bounded-context `./client` surfaces. | Host tests should verify composition, not couple to context browser clients. | Test through route composition or context-owned tests. |
 | R56 runtime script imports | Runtime source cannot import `scripts/`; tests, seeds, configs, and scripts are exempt. | Script helpers are not production API. | Move reusable runtime code into a package, infrastructure, or context support module. |
 | R57 deployable build configs | Deployable Vite/Vitest configs must use `createWorkspaceSourceAliases` and must not hard-code workspace source paths. | Alias behavior should stay centralized. | Replace local alias maps with the shared helper. |
-| R58 web auth wrappers | `deployables/admin-web/app/auth.server.ts` must use `defineAuthHost`. | Auth host behavior should be shared and consistent. | Compose auth through the shared factory. |
+| R58 web auth wrappers | Retired: the React web hosts and their auth wrappers were deleted; the Corten apps compose auth in Rust. | None remain to check. | None. |
 | R59 deployable composition files | API deployables must not keep `src/stack.ts`, `src/seed-stack.ts`, or local `api.server.ts` business helpers. | Stacks are manifest-generated/composed, not hand-maintained per host. | Move behavior into bounded contexts and compose from manifests. |
 | R60 shell navigation modules | Hand-authored bounded-context `shell/nav.ts` modules are retired. | Shell navigation comes from manifest-driven platform runtime composition. | Model navigation through `shellContributions`. |
 | R61 route contribution schema | `deployableContributions` must target known deployables, contain a routes array, and each route needs `routeId`, string `routePath`, `routeType` of `route`/`index`, optional `placement` of `root`/`layout`, and `fileExport` under `./routes/`. | The host router is manifest generated. | Fix the route metadata and point to a context-owned route adapter. |
@@ -234,14 +234,13 @@ Surface meanings:
 - `./web` is deployable-facing shell, layout, provider, and browser-entry code only
 - `./routes/*` is the feature-route surface consumed by manifest-driven deployable composition
 - `./seed-support/*` is seed, bootstrap, and test-only support
-- `./test-support` is one exact slice-local test-helper entry for thin platform-api DB witnesses, not a production contract
+- `./test-support` is one exact slice-local test-helper entry for thin platform-api DB witnesses and the DB-test-only marketplace seed harness, not a production contract
 - `./host-config` is an Auth-specific host integration surface for authentication entry points
 
 Private route and request helpers must stay inside the owning bounded context under explicit support folders, not as ad hoc top-level files.
 
 Deployable browser tests may consume `@chase-sets/<package>/seed-support/<subpath>`
-only from direct or nested `.spec.ts` files under `deployables/admin-web/e2e/` or
-`deployables/corten-pilot/e2e/`. This exception uses the target's actual package
+only from direct or nested `.spec.ts` files under `deployables/corten-pilot/e2e/`. This exception uses the target's actual package
 identity, not its context directory name. Both `context.json` `publicExports`
 and a string `package.json` `exports["./seed-support/*"]` mapping must declare
 the surface, and the mapped target must resolve to an existing module file.
@@ -259,7 +258,9 @@ this does not execute seed or bootstrap code.
 A bounded context may declare one exact `./test-support` package export to an
 existing slice-owned test-helper module. The only new external consumers are
 repository-relative direct or nested `*.db.test.ts` files under
-`deployables/platform-api/__tests__/`. The import must be exactly
+`deployables/platform-api/__tests__/`, and the DB-test-only
+`deployables/marketplace-seed-testing` package: its `index.ts` entry and its
+direct or nested `tests/**/*.test.ts` files. The import must be exactly
 `<actual target packageName>/test-support`. The target package identity,
 `package.json` name and `context.json` packageName must agree; `publicExports`
 must contain `./test-support` and `exports["./test-support"]` must be a literal

@@ -5,6 +5,8 @@ edition = "2024"
 publish = false
 
 [features]
+# Product Measure Publications (`measures`, and `postgres::measures` with native-postgres).
+measures = ["dep:sha2"]
 native-postgres = [
   "dep:chase-sets-managed-postgres",
   "dep:chase-sets-event-core-postgres-read-model",
@@ -12,6 +14,7 @@ native-postgres = [
   "dep:tokio-postgres",
   "dep:tokio",
   "dep:chrono",
+  "dep:bytes",
 ]
 
 [dependencies]
@@ -19,7 +22,11 @@ chase-sets-managed-postgres = { path = "../../event-core-postgres/native", optio
 chase-sets-event-core-postgres-read-model = { path = "../../event-core-postgres/native-read-model", optional = true }
 chase-sets-bounded-context-runtime = { path = "../native" }
 chase-sets-platform-runtime = { path = "../../platform-runtime/native", optional = true }
-serde_json = "1"
+# JSON.parse reads each number as the nearest double; the default parser can miss by one bit.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+ryu-js = "1"
+sha2 = { version = "0.11", optional = true }
 tokio-postgres = { version = "0.7", optional = true, features = ["with-serde_json-1", "with-chrono-0_4"] }
 chrono = { version = "0.4", default-features = false, features = ["std"], optional = true }
 tokio = { version = "1", features = ["rt", "macros", "time"], optional = true }
+bytes = { version = "1", optional = true }

@@ -4,6 +4,7 @@ import {
   createChannelsConnectorLivenessSweepRunners,
   createChannelsEbayCredentialRefreshRunners,
   createChannelsEbaySellerSetupReconciliationRunners,
+  createChannelsEbayListingCheckRunners,
   createChannelsOutboundRunners,
   createChannelsScheduledReconciliationRunners,
 } from "./support/runtime-support/worker-jobs";
@@ -107,12 +108,17 @@ import {
   type PgQueryable,
   type PgTransactionalPool,
 } from "@chase-sets/event-core-postgres";
+import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createEventStoreWakeNotificationConfigForSourceContext } from "@chase-sets/platform-runtime/source-context-wake-registry";
 import contextManifest from "./context.json" with { type: "json" };
 import { buildChannelsApi } from "./api";
 import { createEbayAccountDeletionRuntime } from "./features/ebay-account-deletion/api/runtime";
 import { createEbayConnectionRuntime } from "./features/ebay-connection/api/runtime";
-import { ebayConnectionRetentionSweeps } from "./features/ebay-connection/read-model/retention-policy";
+import {
+  ebayConnectionRetentionSweeps,
+  ebayListingCheckRetention,
+} from "./features/ebay-connection/read-model/retention-policy";
+import { listingCheckMigrations } from "./features/ebay-connection/read-model/listing-checks";
 import { buildSellerMarketEvidenceErasureReactions } from "./features/connector-feed/integrations/seller-market-evidence-erasure";
 import {
   ebayCredentialRefreshSchemaSql,
@@ -176,6 +182,8 @@ import { createOutboundSyncRuntime } from "./features/outbound-sync/api/runtime"
 import { outboundOperationBudgetPolicy } from "./features/outbound-sync/domain/policy";
 import { createChannelListingPublicationOutcomeRecorder } from "./features/outbound-sync/integrations/listing-composition";
 import { outboundSyncSchemaMigrations, outboundSyncSchemaSql } from "./features/outbound-sync/read-model/schema";
+import { buildTrackingWriteBackProjectionHandlers } from "./features/outbound-sync/read-model/tracking-writeback-projection";
+import { outboundWriteBackRetentionExemptions } from "./features/outbound-sync/read-model/retention-policy";
 import { createTcgplayerCsvRuntime } from "./features/tcgplayer-csv/api/runtime";
 import { tcgplayerCompositionProfiles } from "./features/tcgplayer-csv/domain/profile";
 import { createTcgplayerClaimedReservationRunSettlementPort } from "./features/tcgplayer-csv/integrations/outbound-sync-settlement";
@@ -236,6 +244,7 @@ import {
   connectorInboundSchemaSql,
 } from "./features/connector-feed/read-model/inbound-schema";
 import { createConnectorTransport } from "./features/connector-feed/api/transport";
+import type { ChannelSkuReadPort } from "./features/connector-feed/domain/sku-reads";
 import { createStagedImportDispatchPolicyReader } from "./features/connector-feed/api/staged-import-dispatch-policy";
 import { createStagedImportDispatchPolicyRoutes } from "./features/connector-feed/api/staged-import-dispatch-policy-routes";
 import { createConnectorLivenessReader } from "./features/connector-feed/read-model/liveness";
@@ -247,6 +256,7 @@ import { createConnectorTransportRoutes } from "./features/connector-feed/api/tr
 import { connectorTransportPolicy, decodeConnectorPolicy } from "./features/connector-feed/domain/policy";
 import { createTcgplayerOrderRuntime } from "./features/tcgplayer-orders/api/runtime";
 import { createTcgplayerLiveExportSnapshotRuntime } from "./features/live-export-snapshot/api/runtime";
+import type { LiveExportShadowImportPort } from "./features/live-export-snapshot/domain/shadow-import";
 import {
   liveExportSnapshotSchemaSql,
   liveExportSnapshotSchemaMigrations,
@@ -294,6 +304,12 @@ type ChannelsHostPorts = ChannelConnectionHostPorts &
     connectionConsumers?: ConnectionConsumerTopology;
     /** Governed TCGplayer order-pull authority; absent until bound, which denies scheduling. */
     resolveTcgplayerOrderPullAuthority?: () => Promise<unknown>;
+    /** Inventory's channel SKU links; absent, connectors are never asked to read SKUs. */
+    channelSkuReads?: ChannelSkuReadPort;
+    /** Inventory's check of each automatic TCGplayer Live export; absent, exports persist as snapshots only. */
+    liveExportShadowImports?: LiveExportShadowImportPort;
+    /** Inventory's account-scoped legacy cutover fence; absent for contexts without migration. */
+    readInventoryCutoverHold?: (accountId: string) => Promise<Readonly<{ held: boolean; reason: "cutover" | null }>>;
   }>;
 
 const contextModule = defineBoundedContextModule<ChannelsServices, PgTransactionalPool, ChannelsHostPorts>({
@@ -307,6 +323,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
     ...ebayCredentialRefreshSchemaMigrations,
     ...ebaySellerSetupSchemaMigrations,
     ...ebaySellerSetupReconciliationMigrations,
+    ...listingCheckMigrations,
     ...ebayDeletionConsumerSchemaMigrations,
     ...channelListingCompositionSchemaMigrations,
     ...outboundSyncSchemaMigrations,
@@ -330,10 +347,12 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
     ...ebayConnectionRetentionSweeps,
   ],
   retentionExemptions: [
+    ...outboundWriteBackRetentionExemptions,
     ...ebayReceiptCustomRetention,
     ...manualSyncRetentionExemptions,
     ...connectorInboundRetentionExemptions,
     ...fulfillmentObservationRetentionExemptions,
+    ...ebayListingCheckRetention,
   ],
   seedProfiles: ["scenario-seed"],
   seed: (pool, services) => seedManualSyncScenario(pool, services),
@@ -434,6 +453,48 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
         db: pool,
         resolveBudgetPolicy: async () => (await policies.resolvePolicy(outboundOperationBudgetPolicy)).value,
         recordOutcome: createChannelListingPublicationOutcomeRecorder(listingComposition),
+        recordTrackingWriteBackOutcome: async (db, operation, report, at) => {
+          const outcome = report.outcome;
+          const state = outcome.kind === "applied" ? "applied" : outcome.kind === "rejected" ? "rejected" : "unknown";
+          const reason =
+            outcome.kind === "applied"
+              ? outcome.message
+              : outcome.kind === "rejected"
+                ? outcome.reason
+                : outcome.reason;
+          await eventStore.appendToStreamInTransaction(db, {
+            streamId: `channels.tracking-writeback-${operation.operationId}`,
+            expectedVersion: "no_stream",
+            wakeSourceContextName: "channels",
+            context: {
+              tenantId: operation.tenantId as EventStoreContext["tenantId"],
+              audit: {
+                performedByUserId: "usr_channels_worker",
+                forAccountId: operation.sellerAccountId as EventStoreContext["audit"]["forAccountId"],
+              },
+            },
+            events: [
+              {
+                eventType: "channels.tracking-writeback.reported",
+                payload: {
+                  operationId: operation.operationId,
+                  connectionId: operation.connectionId,
+                  sellerAccountId: operation.sellerAccountId,
+                  packageId: operation.packageId,
+                  recordId: operation.recordId,
+                  externalOrderReference: operation.externalOrderReference,
+                  labelReference: operation.payload.labelReference,
+                  attemptKey: operation.payload.attemptKey,
+                  kind:
+                    operation.operationKind === "tcgplayer-ship-without-tracking" ? "shipped-no-tracking" : "tracking",
+                  state,
+                  ...(reason ? { reason } : {}),
+                  occurredAt: at,
+                },
+              },
+            ],
+          });
+        },
         claimedReservationRunSettlement: createTcgplayerClaimedReservationRunSettlementPort(eventStore),
         orderPull: {
           resolveAuthority: ports.resolveTcgplayerOrderPullAuthority ?? (async () => null),
@@ -451,8 +512,14 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
           } catch {
             // A policy this process never loaded and cannot read fails closed as an operator hold.
           }
-          const sources: ("health" | "operator-kill")[] = [];
+          const sources: ("health" | "operator-kill" | "cutover")[] = [];
           if (await readChannelHealthHold(connectionId, db)) sources.push("health");
+          if (ports.readInventoryCutoverHold) {
+            const cutover = await ports.readInventoryCutoverHold(
+              (await readReconciliationConnection(db, connectionId))?.accountId ?? "",
+            );
+            if (cutover.held) sources.push("cutover");
+          }
           if (
             killSwitch === null ||
             killSwitch.heldConnectionIds.includes(connectionId) ||
@@ -563,6 +630,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
         readAdmittedConnectorInboundEvents: createConnectorInboundReader(pool),
         resolveConnectorPolicy: async () =>
           decodeConnectorPolicy((await policies.resolvePolicy(connectorTransportPolicy)).value),
+        ...(ports.liveExportShadowImports ? { shadowImport: ports.liveExportShadowImports } : {}),
       }),
       tcgplayerCsv,
       manualSync,
@@ -578,6 +646,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
           readyToShipCanaryOwnerUserId: ports.readyToShipCanaryOwnerUserId,
           stagedRuns: tcgplayerCsv,
           resolvePolicy: () => policies.resolvePolicy(connectorTransportPolicy),
+          ...(ports.channelSkuReads ? { skuReads: ports.channelSkuReads } : {}),
           eventStore,
         }),
       },
@@ -630,6 +699,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
           ...buildChannelListingStateProjectionHandlers(services.db),
         }),
         "channels.tcgplayer-csv-projection": () => buildTcgplayerCsvProjectionHandlers(services.db),
+        "fulfillment.channel-tracking-writeback": () => buildTrackingWriteBackProjectionHandlers(services.db),
       },
     }),
     ...buildEventReactionsFromManifest({
@@ -662,6 +732,7 @@ export const module = {
     createChannelsConnectorLivenessSweepRunners,
     createChannelsEbayCredentialRefreshRunners,
     createChannelsEbaySellerSetupReconciliationRunners,
+    createChannelsEbayListingCheckRunners,
     createChannelsOutboundRunners,
     createChannelsScheduledReconciliationRunners,
   },

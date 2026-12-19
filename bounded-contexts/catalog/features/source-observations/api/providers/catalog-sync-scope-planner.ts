@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { ProviderSendStoppedError } from "./provider-send-admission";
 import { mapCountCaptureUnits } from "./count-capture-transport";
 import { t } from "../../ui/localization/translator";
@@ -20,6 +21,65 @@ export function catalogSetNamesUnitKeyForProductDomain(productDomain: string): s
   return tcgplayerSetNameUnits.find(
     (unit) => unit.productLineId !== null && unitMatchesProductDomain(unit.unitKey, productDomain),
   )?.unitKey;
+}
+
+export type CatalogSyncProviderProfileUnit = Readonly<{
+  version: CatalogProviderIntegrationProfileVersionRecord;
+  unitKey: CatalogIntegrationUnitKey;
+}>;
+
+/** The profile units available to the planner, retaining inactive versions only when no active
+ * version exists for that unit. */
+export function catalogSyncProviderProfileUnits(
+  providerProfileVersions: readonly CatalogProviderIntegrationProfileVersionRecord[],
+  providerAdapterRegistry?: ProviderAdapterRegistry,
+): readonly CatalogSyncProviderProfileUnit[] {
+  const candidates = providerProfileVersions
+    .filter(
+      (version) =>
+        version.profile.capabilities.includes("source-observation-import") &&
+        (!providerAdapterRegistry ||
+          !declaresNoImportPlanning(providerAdapterRegistry, version.providerKey) ||
+          catalogSetNamesProductLineId(unitKeyForCatalogProviderProfileVersion(version)) !== null ||
+          sealedRequestProductLine(unitKeyForCatalogProviderProfileVersion(version)) !== null),
+    )
+    .map((version) => ({ version, unitKey: unitKeyForCatalogProviderProfileVersion(version) }));
+  const activeUnitKeys = new Set(
+    candidates.filter(({ version }) => isActiveProviderProfileVersion(version)).map(({ unitKey }) => unitKey),
+  );
+  return candidates.filter(
+    ({ version, unitKey }) => isActiveProviderProfileVersion(version) || !activeUnitKeys.has(unitKey),
+  );
+}
+
+export function catalogSyncProviderUnitMatchesScope(
+  version: CatalogProviderIntegrationProfileVersionRecord,
+  unitKey: CatalogIntegrationUnitKey,
+  scope: CatalogSyncScope,
+): boolean {
+  return unitMatchesCatalogSyncScope(version, unitKey, scope);
+}
+
+export function catalogSyncDefaultRequiredProviderUnits(
+  candidates: readonly CatalogSyncProviderProfileUnit[],
+  selectedUnitKeys: ReadonlySet<string> = new Set(),
+  acceptedScopeMappings: readonly CatalogSyncAcceptedScopeMapping[] = [],
+): readonly string[] {
+  const noEquivalentUnitKeys = new Set(
+    acceptedScopeMappings
+      .filter((mapping) => mapping.disposition === "no-equivalent")
+      .map((mapping) => mapping.unitKey),
+  );
+  return [
+    ...new Set(
+      candidates
+        .filter(({ version, unitKey }) => selectedUnitKeys.has(unitKey) || isActiveProviderProfileVersion(version))
+        .filter(({ version, unitKey }) => !noEquivalentUnitKeys.has(unitKey))
+        .filter(({ unitKey }) => catalogSetNamesProductLineId(unitKey) === null)
+        .filter(({ version }) => providerParticipationRole(version) === "primary-source-observation")
+        .map(({ unitKey }) => unitKey),
+    ),
+  ];
 }
 
 export type CatalogSyncScopeReferenceKind = "product-line" | "series" | "expansion" | "set" | "catalog-item";
@@ -50,6 +110,8 @@ export type CatalogSyncAcceptedScopeMapping = Readonly<{
   mappingId: string;
   mappingVersion: string;
   reviewStatus: string;
+  disposition?: "no-equivalent" | null;
+  dispositionReason?: string | null;
   sealedCoordinates?: SealedRequestCoordinates | null;
 }>;
 
@@ -84,6 +146,8 @@ export function catalogSyncAcceptedScopeMappingFromRow(row: {
   mapping_id: string;
   review_status: string;
   updated_at: string;
+  disposition?: "no-equivalent" | null;
+  disposition_reason?: string | null;
 }): CatalogSyncAcceptedScopeMapping {
   return {
     scopeRecordId: row.scope_record_id.trim(),
@@ -97,6 +161,8 @@ export function catalogSyncAcceptedScopeMappingFromRow(row: {
     mappingId: row.mapping_id,
     mappingVersion: row.updated_at,
     reviewStatus: row.review_status,
+    disposition: row.disposition ?? null,
+    dispositionReason: row.disposition_reason ?? null,
   };
 }
 
@@ -133,6 +199,9 @@ export type CatalogSyncProviderParticipationUnit = Readonly<{
   defaultSelected: boolean;
   selected: boolean;
   childExecutionScope: SourceObservationIntegrationJobScope | null;
+  // Digest of the profile content that shapes this unit's observations; see
+  // catalogProviderProfileContentDigest.
+  profileContentDigest?: string;
   planningEvidence?: Readonly<{
     rollout: readonly Readonly<{
       capability: "provider-transport" | "import";
@@ -209,49 +278,44 @@ export async function previewCatalogSyncProviderParticipation(input: {
   const selectedUnitKeys = new Set(scope.providerParticipation?.selectedUnitKeys ?? []);
   const excludedUnitKeys = new Set(scope.providerParticipation?.excludedUnitKeys ?? []);
   const requiredUnitKeys = new Set(scope.providerParticipation?.requiredUnitKeys ?? []);
-  const restrictToExplicitParticipation = selectedUnitKeys.size > 0 || requiredUnitKeys.size > 0;
+  const noEquivalentUnitKeys = new Set(
+    acceptedScopeMappings
+      .filter((mapping) => mapping.disposition === "no-equivalent")
+      .map((mapping) => mapping.unitKey),
+  );
+  const effectiveRequiredUnitKeys = new Set(
+    [...requiredUnitKeys].filter((unitKey) => !noEquivalentUnitKeys.has(unitKey)),
+  );
+  const restrictToExplicitParticipation = selectedUnitKeys.size > 0 || effectiveRequiredUnitKeys.size > 0;
   // An adapter with no import planning cannot enroll a server import. Qualified
   // SetNames units have a separate browser path and never call the adapter.
-  const candidates = input.providerProfileVersions
-    .filter(
-      (version) =>
-        version.profile.capabilities.includes("source-observation-import") &&
-        (!declaresNoImportPlanning(input.providerAdapterRegistry, version.providerKey) ||
-          catalogSetNamesProductLineId(unitKeyForCatalogProviderProfileVersion(version)) !== null ||
-          sealedRequestProductLine(unitKeyForCatalogProviderProfileVersion(version)) !== null),
-    )
-    .map((version) => ({ version, unitKey: unitKeyForCatalogProviderProfileVersion(version) }));
-  const activeUnitKeys = new Set(
-    candidates.filter(({ version }) => isActiveProviderProfileVersion(version)).map(({ unitKey }) => unitKey),
-  );
+  const candidates = catalogSyncProviderProfileUnits(input.providerProfileVersions, input.providerAdapterRegistry);
   // An inactive version is only a blocker when its unit has no active version to plan with.
-  const matchingCandidates = candidates
-    .filter(({ version, unitKey }) => isActiveProviderProfileVersion(version) || !activeUnitKeys.has(unitKey))
-    .filter(({ version, unitKey }) => {
-      if (excludedUnitKeys.has(unitKey)) {
-        return false;
-      }
-      if (requiredUnitKeys.has(unitKey) || selectedUnitKeys.has(unitKey)) {
-        return true;
-      }
-      if (restrictToExplicitParticipation) {
-        return false;
-      }
-      if (catalogSetNamesProductLineId(unitKey) !== null)
-        return scope.reference.kind === "product-line" && unitMatchesProductDomain(unitKey, scope.productDomain);
-      if (sealedRequestProductLine(unitKey) !== null)
-        return (
-          (scope.reference.kind === "set" || scope.reference.kind === "expansion") &&
-          unitMatchesProductDomain(unitKey, scope.productDomain) &&
-          (!scope.productForm || unitMatchesProductForm(unitKey, scope.productForm)) &&
-          acceptedScopeMappings.some((mapping) => mapping.unitKey === unitKey && mapping.sealedCoordinates)
-        );
-      return unitMatchesCatalogSyncScope(version, unitKey, scope);
-    });
+  const matchingCandidates = candidates.filter(({ version, unitKey }) => {
+    if (excludedUnitKeys.has(unitKey)) {
+      return false;
+    }
+    if (requiredUnitKeys.has(unitKey) || selectedUnitKeys.has(unitKey)) {
+      return true;
+    }
+    if (restrictToExplicitParticipation) {
+      return false;
+    }
+    if (catalogSetNamesProductLineId(unitKey) !== null)
+      return scope.reference.kind === "product-line" && unitMatchesProductDomain(unitKey, scope.productDomain);
+    if (sealedRequestProductLine(unitKey) !== null)
+      return (
+        (scope.reference.kind === "set" || scope.reference.kind === "expansion") &&
+        unitMatchesProductDomain(unitKey, scope.productDomain) &&
+        (!scope.productForm || unitMatchesProductForm(unitKey, scope.productForm)) &&
+        acceptedScopeMappings.some((mapping) => mapping.unitKey === unitKey && mapping.sealedCoordinates)
+      );
+    return unitMatchesCatalogSyncScope(version, unitKey, scope);
+  });
 
-  const requiredDefaults = new Set(requiredUnitKeys);
+  const requiredDefaults = new Set(effectiveRequiredUnitKeys);
   const plannedUnitKeys = new Set(matchingCandidates.map((candidate) => candidate.unitKey));
-  const missingRequiredUnitBlockers: CatalogSyncProviderParticipationBlocker[] = [...requiredUnitKeys]
+  const missingRequiredUnitBlockers: CatalogSyncProviderParticipationBlocker[] = [...effectiveRequiredUnitKeys]
     .filter((unitKey) => !plannedUnitKeys.has(unitKey))
     .map((unitKey) => ({
       code: "required-provider-unit-missing",
@@ -266,12 +330,8 @@ export async function previewCatalogSyncProviderParticipation(input: {
       if (!selectedUnitKeys.has(candidate.unitKey) && !isActiveProviderProfileVersion(candidate.version)) {
         continue;
       }
-      if (
-        catalogSetNamesProductLineId(candidate.unitKey) === null &&
-        providerParticipationRole(candidate.version) === "primary-source-observation"
-      ) {
-        requiredDefaults.add(candidate.unitKey);
-      }
+      const defaults = catalogSyncDefaultRequiredProviderUnits([candidate], selectedUnitKeys, acceptedScopeMappings);
+      for (const unitKey of defaults) requiredDefaults.add(unitKey);
     }
   }
 
@@ -337,6 +397,53 @@ export function aggregateCatalogSyncProviderParticipationEstimate(
   };
 }
 
+export function catalogSyncProviderConsumesCredits(providerKey: string): boolean {
+  return providerKey.toLowerCase() === "scrydex";
+}
+
+// A profile can be corrected in place without a profileVersion bump, so the
+// version alone does not say what a settled import produced. This digest
+// covers the profile content that shapes observations and promotion, and
+// leaves out lifecycle, status, display names, fixtures and authoring
+// metadata, which do not change what an import writes.
+export function catalogProviderProfileContentDigest(version: CatalogProviderIntegrationProfileVersionRecord): string {
+  const { status: _status, displayName: _displayName, ...profile } = version.profile;
+  const mapping = version.executableMappingContract;
+  return createHash("sha256")
+    .update(
+      canonicalJson({
+        profile,
+        executableMapping: mapping
+          ? {
+              connector: mapping.connector,
+              sourceObservation: mapping.sourceObservation,
+              normalizedObservation: mapping.normalizedObservation,
+              externalReferences: mapping.externalReferences,
+              referenceHierarchy: mapping.referenceHierarchy,
+              aliasCandidates: mapping.aliasCandidates,
+              duplicatePrevention: mapping.duplicatePrevention,
+              promotionCommandPlan: mapping.promotionCommandPlan,
+            }
+          : null,
+      }),
+    )
+    .digest("hex");
+}
+
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) {
+    return `[${value.map(canonicalJson).join(",")}]`;
+  }
+  if (value && typeof value === "object") {
+    return `{${Object.entries(value)
+      .filter(([, entryValue]) => entryValue !== undefined)
+      .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+      .map(([key, entryValue]) => `${JSON.stringify(key)}:${canonicalJson(entryValue)}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
 function creditConsumingProviderSummaries(
   units: readonly CatalogSyncProviderParticipationUnit[],
 ): CatalogSyncProviderParticipationEstimate["creditConsumingProviders"] {
@@ -345,7 +452,7 @@ function creditConsumingProviderSummaries(
     { providerKey: string; displayName: string; unitKeys: CatalogIntegrationUnitKey[] }
   >();
   for (const unit of units) {
-    if (unit.providerKey.toLowerCase() !== "scrydex") {
+    if (!catalogSyncProviderConsumesCredits(unit.providerKey)) {
       continue;
     }
     const summary = summaries.get(unit.providerKey) ?? {
@@ -405,7 +512,11 @@ async function planProviderUnit(input: {
     productLineId !== null,
     sealed,
   );
-  if (sealed && !coordinates) {
+  const noEquivalent = input.mapping?.disposition === "no-equivalent";
+  if (noEquivalent) {
+    blockers.length = 0;
+  }
+  if (!noEquivalent && sealed && !coordinates) {
     blockers.push({
       code: "sealed-request-coordinates-unavailable",
       severity: "error",
@@ -413,7 +524,12 @@ async function planProviderUnit(input: {
       action: "Refresh set names and review the accepted sealed Provider Scope Mapping.",
     });
   }
-  if (productLineId !== null && input.mapping?.productLineId && input.mapping.productLineId !== String(productLineId)) {
+  if (
+    !noEquivalent &&
+    productLineId !== null &&
+    input.mapping?.productLineId &&
+    input.mapping.productLineId !== String(productLineId)
+  ) {
     blockers.push({
       code: "provider-plan-unavailable",
       severity: "error",
@@ -425,7 +541,9 @@ async function planProviderUnit(input: {
   const rolloutEvidence: Array<
     NonNullable<CatalogSyncProviderParticipationUnit["planningEvidence"]>["rollout"][number]
   > = [];
-  for (const capability of input.includeOperationalGates ? (["provider-transport", "import"] as const) : []) {
+  for (const capability of !noEquivalent && input.includeOperationalGates
+    ? (["provider-transport", "import"] as const)
+    : []) {
     const decision = input.rolloutControlPolicy?.decide({
       capability,
       providerKey: input.version.providerKey,
@@ -455,7 +573,7 @@ async function planProviderUnit(input: {
     credentials: [],
     transport: [],
   };
-  if (productLineId === null && !sealed && !adapter) {
+  if (!noEquivalent && productLineId === null && !sealed && !adapter) {
     blockers.push({
       code: "provider-adapter-missing",
       severity: "error",
@@ -464,12 +582,12 @@ async function planProviderUnit(input: {
       }),
       action: "Register and configure this provider adapter before selecting the unit.",
     });
-  } else if (productLineId === null && !sealed && adapter && input.includeOperationalGates) {
+  } else if (!noEquivalent && productLineId === null && !sealed && adapter && input.includeOperationalGates) {
     readinessEvidence = await appendProviderReadinessBlockers(adapter, input.unitKey, blockers);
   }
 
   const childExecutionScope =
-    blockers.length === 0
+    !noEquivalent && blockers.length === 0
       ? productLineId === null
         ? sealed && coordinates
           ? {
@@ -490,7 +608,7 @@ async function planProviderUnit(input: {
             planningFingerprint: `profile:${input.version.profileVersion}`,
           }
       : null;
-  const selected = input.explicitlySelected || input.required || blockers.length === 0;
+  const selected = noEquivalent ? false : input.explicitlySelected || input.required || blockers.length === 0;
   const estimate =
     childExecutionScope && productLineId !== null
       ? {
@@ -516,11 +634,12 @@ async function planProviderUnit(input: {
         ? input.version.profile.displayName
         : t("catalog.features.sourceObservations.api.catalogSyncScopePlanner.setNamesDisplayName"),
     role: productLineId === null ? providerParticipationRole(input.version) : "reference-data",
-    requirement: input.required ? "required" : "optional",
+    requirement: noEquivalent ? "optional" : input.required ? "required" : "optional",
     eligibility,
-    defaultSelected: eligibility === "eligible",
+    defaultSelected: noEquivalent ? false : eligibility === "eligible",
     selected,
     childExecutionScope,
+    ...(childExecutionScope ? { profileContentDigest: catalogProviderProfileContentDigest(input.version) } : {}),
     planningEvidence: { rollout: rolloutEvidence, ...readinessEvidence },
     estimate: estimate ?? {
       targetCount: null,
@@ -534,7 +653,11 @@ async function planProviderUnit(input: {
       transportSteps: [],
     },
     blockers,
-    explanation: unitExplanation(input.version, input.required, eligibility, blockers),
+    explanation: noEquivalent
+      ? t("catalog.features.sourceObservations.api.catalogSyncScopePlanner.providerScopeMappingNoEquivalent", {
+          reason: input.mapping?.dispositionReason ?? "No equivalent scope exists.",
+        })
+      : unitExplanation(input.version, input.required, eligibility, blockers),
   };
 }
 
