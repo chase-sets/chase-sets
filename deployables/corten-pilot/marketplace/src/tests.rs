@@ -28007,7 +28007,7 @@ fn postage_api(action: &str, body: &str) -> Response {
             let lines = |title: &str| json!([{"itemTitle":title,"quantity":2}]);
             Json(json!({
                 "attempt":"123e4567-e89b-42d3-a456-426614174000","packageCount":2,"labelCount":0,"testLabelCount":1,"labelsReady":false,"omittedCount":0,
-                "sheets":[{"size":"4x6","count":1,"testCount":1}],
+                "sheets":[{"size":"4x6","mode":"test","count":1,"testCount":1},{"size":"4x6","mode":"production","count":1,"testCount":0}],
                 "packages":[
                     {"number":1,"shipTo":to,"shipFrom":from,"state":"bought","labelUrl":"https://labels.test/1.pdf","testLabel":true,"orders":[
                         {"externalOrderReference":"SHOP-51","lines":lines("Charizard ex")},
@@ -28020,7 +28020,11 @@ fn postage_api(action: &str, body: &str) -> Response {
             }))
             .into_response()
         }
-        "labels" if sent["attempt"] == "123e4567-e89b-42d3-a456-426614174000" && sent["size"] == "4x6" => {
+        "labels"
+            if sent["attempt"] == "123e4567-e89b-42d3-a456-426614174000"
+                && sent["size"] == "4x6"
+                && (sent["mode"] == "test" || sent["mode"] == "production") =>
+        {
             ([("content-type", "application/pdf"), ("x-label-count", "1")], "%PDF-1.4 stand-in sheet").into_response()
         }
         "labels" if sent["attempt"] == "123e4567-e89b-42d3-a456-426614174000" => (
@@ -28362,23 +28366,34 @@ async fn printing_a_label_batch_opens_each_label_size_as_one_pdf() {
     let (_, _, page) =
         pilot.send(get(&format!("/account/sales/shipments/postage/documents?batch={batch}"), Some("shipper"))).await;
     let shown = text(&page);
-    assert!(shown.contains("Print 1 4x6 label") && shown.contains("Show each label"), "{shown}");
     assert!(
-        page.contains(&format!("/account/sales/shipments/postage/labels?batch={batch}")) && page.contains("size=4x6"),
+        shown.contains("Print 1 4x6 test label") && shown.contains("Print 1 4x6 live label") && shown.contains("Show each label"),
+        "{shown}"
+    );
+    assert!(
+        page.contains(&format!("/account/sales/shipments/postage/labels?batch={batch}"))
+            && page.contains("size=4x6")
+            && page.contains("mode=test"),
         "{page}"
     );
+    assert!(page.contains("mode=production"), "{page}");
     // Each package's own label stays one click away, under the sheet.
     assert!(page.contains(r#"href="https://labels.test/1.pdf""#), "{page}");
 
     let sheet = |batch: &str, size: &str| {
-        get(&format!("/account/sales/shipments/postage/labels?batch={batch}&size={size}"), Some("shipper"))
+        get(&format!("/account/sales/shipments/postage/labels?batch={batch}&size={size}&mode=test"), Some("shipper"))
     };
     let (status, headers, pdf) = pilot.send(sheet(batch, "4x6")).await;
     assert_eq!(status, StatusCode::OK, "{pdf}");
     assert_eq!(headers["content-type"], "application/pdf");
-    assert_eq!(headers["content-disposition"], r#"inline; filename="labels-4x6.pdf""#);
+    assert_eq!(headers["content-disposition"], r#"inline; filename="labels-4x6-test.pdf""#);
     assert_eq!(headers["cache-control"], "private, no-store");
     assert!(pdf.starts_with("%PDF-"), "{pdf}");
+    let (status, headers, pdf) = pilot
+        .send(get(&format!("/account/sales/shipments/postage/labels?batch={batch}&size=4x6&mode=production"), Some("shipper")))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{pdf}");
+    assert_eq!(headers["content-disposition"], r#"inline; filename="labels-4x6-production.pdf""#);
     let (status, _, none) = pilot.send(sheet(batch, "7x3")).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert!(
@@ -28393,6 +28408,13 @@ async fn printing_a_label_batch_opens_each_label_size_as_one_pdf() {
     assert!(text(&odd).contains("We couldn’t find that batch."), "{odd}");
     let (status, _, missing) = pilot.send(sheet("123e4567-e89b-42d3-a456-426614174999", "4x6")).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{missing}");
+    let (status, _, missing_mode) =
+        pilot.send(get(&format!("/account/sales/shipments/postage/labels?batch={batch}&size=4x6"), Some("shipper"))).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{missing_mode}");
+    let (status, _, unknown_mode) = pilot
+        .send(get(&format!("/account/sales/shipments/postage/labels?batch={batch}&size=4x6&mode=sandbox"), Some("shipper")))
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{unknown_mode}");
 }
 
 /// The Marketplace public projection, deliberately ordered with another seller first.

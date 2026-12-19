@@ -74,9 +74,9 @@ export function mapWaitlistNurtureEmail(
       templateData: {
         headline: "You are on the early access list.",
         intro:
-          "You are on the waitlist. Numbered beta invite waves come next, followed by open signup for everyone. No launch or wave dates are promised.",
+          "You are on the waitlist. Access is by invitation, in numbered beta invite waves. Being on the list does not guarantee an invitation, and no launch or wave dates are promised.",
         founders:
-          "Beta access starts a 60-day window: listings confirmed during that window lock a 0% marketplace sales fee. Your first listing or offer claims a numbered founder badge while one of 500 remains.",
+          "The Founders offer is a draft under review and is not in effect. Joining the waitlist does not come with a discount or a badge. You can read the draft terms at the link below.",
         foundersTermsLink: trackedPublicUrl("/founders", step, "founders_terms"),
         discordInviteLink: trackedPublicUrl(
           `/welcome?signup=${encodeURIComponent(input.signupId)}`,
@@ -98,7 +98,7 @@ export function mapWaitlistNurtureEmail(
         intro:
           "When you confirm a listing, its units keep the fee terms you reviewed. A later schedule change does not replace those locked terms; newly added units lock the terms in effect when they are added.",
         founders:
-          "For an admitted founder, the same rule locks 0% on listings confirmed during the 60-day founders window. Listings confirmed after the window use the standard schedule.",
+          "The Founders offer is a draft under review and is not a current discount. The fee you see before you confirm a listing is the fee that locks.",
         detailsLink: trackedPublicUrl("/sales-fees", step, "sales_fees"),
         referralLink,
       },
@@ -122,12 +122,12 @@ export function mapWaitlistNurtureEmail(
 
   return createTransactionalEmailNotificationMessage({
     ...common,
-    subject: "Get ready for your Chase Sets invite wave",
+    subject: "Get ready for Chase Sets invite waves",
     templateId: "waitlist_nurture_wave_approaching",
     templateData: {
       headline: "Get ready for numbered beta invite waves.",
       intro:
-        "The waitlist comes first, then numbered beta invite waves, then open signup for everyone. No launch or wave dates are promised. Market context is part of the product direction, but per-grade price guides are not a shipped promise. For now, prepare the listing facts the marketplace can use on day one.",
+        "Access is by invitation, in numbered beta invite waves from the waitlist. Being on the list does not guarantee an invitation, and no launch or wave dates are promised. Market context is part of the product direction, but per-grade price guides are not a shipped promise. For now, prepare the listing facts the marketplace can use on day one.",
       checklist:
         "Choose the games you sell; note a realistic inventory-size range; keep a TCGplayer or eBay store link handy; prepare clear front-and-back photos and grading certification details where applicable.",
       detailsLink: welcomeLink,

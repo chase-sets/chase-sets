@@ -92,6 +92,12 @@ infrastructure/**/target
 !bounded-contexts/discovery/features/categories/read-model/category-projection-runner/**/*.rs
 !bounded-contexts/discovery/features/categories/read-model/category-projection-runner/**/Cargo.toml
 !bounded-contexts/discovery/features/categories/read-model/category-projection-runner/**/Cargo.lock
+!bounded-contexts/discovery/features/google-shopping-operations/read-model/feed-row-projection-backend/**/*.rs
+!bounded-contexts/discovery/features/google-shopping-operations/read-model/feed-row-projection-backend/**/Cargo.toml
+!bounded-contexts/discovery/features/google-shopping-operations/read-model/feed-row-projection-backend/**/Cargo.lock
+!bounded-contexts/discovery/features/google-shopping-operations/read-model/feed-row-projection-runner/**/*.rs
+!bounded-contexts/discovery/features/google-shopping-operations/read-model/feed-row-projection-runner/**/Cargo.toml
+!bounded-contexts/discovery/features/google-shopping-operations/read-model/feed-row-projection-runner/**/Cargo.lock
 !bounded-contexts/discovery/features/product-alerts/integrations/notifications/notification-runner/**/*.rs
 !bounded-contexts/discovery/features/product-alerts/integrations/notifications/notification-runner/**/Cargo.toml
 !bounded-contexts/discovery/features/product-alerts/integrations/notifications/notification-runner/**/Cargo.lock
@@ -113,6 +119,9 @@ infrastructure/**/target
 !bounded-contexts/discovery/support/market-support/listing-photo-runner/**/*.rs
 !bounded-contexts/discovery/support/market-support/listing-photo-runner/**/Cargo.toml
 !bounded-contexts/discovery/support/market-support/listing-photo-runner/**/Cargo.lock
+!bounded-contexts/discovery/support/market-support/market-projection-runner/**/*.rs
+!bounded-contexts/discovery/support/market-support/market-projection-runner/**/Cargo.toml
+!bounded-contexts/discovery/support/market-support/market-projection-runner/**/Cargo.lock
 !bounded-contexts/discovery/support/market-support/offer-standing-native/**/*.rs
 !bounded-contexts/discovery/support/market-support/offer-standing-native/**/Cargo.toml
 !bounded-contexts/discovery/support/market-support/offer-standing-native/**/Cargo.lock
@@ -292,6 +301,8 @@ bounded-contexts/collections/features/saved-lists/read-model/shared-page-runner/
 bounded-contexts/commercial-terms/features/resolutions/integrations/account-source/account-runner/**/target
 bounded-contexts/discovery/features/categories/read-model/category-projection-backend/**/target
 bounded-contexts/discovery/features/categories/read-model/category-projection-runner/**/target
+bounded-contexts/discovery/features/google-shopping-operations/read-model/feed-row-projection-backend/**/target
+bounded-contexts/discovery/features/google-shopping-operations/read-model/feed-row-projection-runner/**/target
 bounded-contexts/discovery/features/product-alerts/integrations/notifications/notification-runner/**/target
 bounded-contexts/discovery/features/product-alerts/read-model/alert-page-runner/**/target
 bounded-contexts/discovery/features/saved-list-addition/read-model/saved-list-picker-projection/**/target
@@ -299,6 +310,7 @@ bounded-contexts/discovery/features/saved-list-addition/read-model/saved-list-pi
 bounded-contexts/discovery/features/search/read-model/search-projection-backend/**/target
 bounded-contexts/discovery/features/search/read-model/search-projection-runner/**/target
 bounded-contexts/discovery/support/market-support/listing-photo-runner/**/target
+bounded-contexts/discovery/support/market-support/market-projection-runner/**/target
 bounded-contexts/discovery/support/market-support/offer-standing-native/**/target
 bounded-contexts/discovery/support/market-support/offer-standing-runner/**/target
 bounded-contexts/discovery/support/runtime-support/slug-backend/**/target

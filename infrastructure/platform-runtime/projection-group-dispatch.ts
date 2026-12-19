@@ -12,6 +12,7 @@ import {
 } from "./projection-dispatch";
 import {
   groupHostFingerprint,
+  type GroupHostSetting,
   type GroupProjectionPort,
   type GroupRecoveryReply,
   type HostDatabases,
@@ -53,6 +54,8 @@ export function createGroupProjectionDispatch(
       build: string;
       allowUnversioned?: boolean;
       databases: HostDatabases;
+      /** A setting the group's runner reads, which the host attests (see groupHostFingerprint). */
+      setting?: GroupHostSetting;
     }>;
   }>,
 ) {
@@ -67,7 +70,12 @@ export function createGroupProjectionDispatch(
   if (members.length !== port.members) refuse();
   let fingerprint: string;
   try {
-    fingerprint = groupHostFingerprint({ build: input.host.build, binding, databases: input.host.databases });
+    fingerprint = groupHostFingerprint({
+      build: input.host.build,
+      binding,
+      databases: input.host.databases,
+      ...(input.host.setting === undefined ? {} : { setting: input.host.setting }),
+    });
   } catch {
     refuse();
   }

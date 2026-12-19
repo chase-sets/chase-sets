@@ -212,20 +212,31 @@ export function categoryHostFingerprint(
 }
 
 /**
+ * A setting a multi-source group's runner reads from the worker, which its host
+ * attests so a dispatcher never trusts a pass computed under a different
+ * decision. The market group reads the worker's Marketplace indexing decision.
+ */
+export type GroupHostSetting = "indexing=on" | "indexing=off";
+const GROUP_HOST_SETTINGS: readonly string[] = ["indexing=on", "indexing=off"];
+
+/**
  * The exact fingerprint line a multi-source group's host must attest: the build,
  * the group's target, projection, revision and lease, each member in manifest
  * order (its source, subscription, checkpoint, order, events and any stream
- * prefixes), then the bindings of each source and the target once, in that
- * order, and the control plane.
+ * prefixes), then any group setting the runner's behavior depends on, then the
+ * bindings of each source and the target once, in that order, and the control
+ * plane.
  */
 export function groupHostFingerprint(
   input: Readonly<{
     build: string;
     binding: GroupBinding;
     databases: HostDatabases;
+    setting?: GroupHostSetting;
   }>,
 ) {
-  const { build, binding, databases } = input;
+  const { build, binding, databases, setting } = input;
+  if (setting !== undefined && !GROUP_HOST_SETTINGS.includes(setting)) throw unavailable();
   const members = binding.members;
   const target = binding.targetContextName;
   if (!BUILD.test(build) || members.length < 2 || members.length > 8) throw unavailable();
@@ -278,6 +289,7 @@ export function groupHostFingerprint(
         `events=${[...member.eventTypes].sort().join(",")}`,
         ...(member.streamPrefixes?.length ? [`streams=${member.streamPrefixes.join(",")}`] : []),
       ]),
+      ...(setting === undefined ? [] : [setting]),
       ...contexts.map(named),
       named("control"),
     ].join(" ") + "\n";

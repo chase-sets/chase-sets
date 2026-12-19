@@ -9,8 +9,9 @@ function inviteCount(waveNumber: 1 | 2 | 3) {
 }
 
 /**
- * Public launch copy is undated: waitlist, numbered beta invite waves,
- * then open signup. Waves are gated on operational readiness, never dates.
+ * Public launch copy is undated and invitation-only: the waitlist, then
+ * numbered beta invite waves, with no open-signup promise. Waves are gated on
+ * operational readiness, never dates.
  * Only policy-owned invite counts are interpolated into localized copy.
  */
 export const launchTimeline = {
