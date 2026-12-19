@@ -1680,7 +1680,16 @@ describe("source observation runtime: provider integration jobs", () => {
                 );
               }
             }
-            if (scenario !== "metadata-only" && scenario !== "identical-payload") {
+            if (scenario === "changed-rarity" || scenario === "changed-reference") {
+              // The reviewed decision stands and the scope import completes; reapply carries the change.
+              expect(outcome).toMatchObject({
+                status: "imported",
+                observed: 1,
+                reason: expect.stringContaining("1 reviewed Catalog Merge Candidate kept its decision"),
+              });
+              const oldRow = snapshots.find((row) => row.provider_key === provider)!;
+              expect(storedRows.get(oldRow.observation_id)!.sync_run_id).toBe(syncRunId);
+            } else if (scenario !== "metadata-only" && scenario !== "identical-payload") {
               expect(outcome).toMatchObject({
                 status: "failed",
                 reason: "Terminal Catalog Merge Candidates cannot be changed.",
