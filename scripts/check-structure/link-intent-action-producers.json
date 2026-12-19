@@ -825,7 +825,7 @@
     "classification": "web-only-campaign",
     "reason": "Public Presence-owned waitlist, referral and UTM campaign links remain web-only.",
     "messageTypes": ["`public-presence.waitlist-nurture.${step}` as const"],
-    "sourceDigest": "2b91fd1eb07b42700ff6ba54c5e910b00e509acc7dcb20eca85a3f065c0f0843",
+    "sourceDigest": "ba235efeac9bada760506280c0734e0bba597ca23cac45c20b1b641a4f1e361e",
     "fields": [
       {
         "field": "foundersTermsLink",
