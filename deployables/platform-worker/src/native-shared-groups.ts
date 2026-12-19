@@ -56,6 +56,91 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "inventory-turnaround-projection",
     sourceContextName: "inventory",
   }),
+  authenticity: Object.freeze({
+    targetContextName: "authenticity",
+    projectionName: "authenticity-case-projection",
+    sourceContextName: "authenticity",
+  }),
+  dismissal: Object.freeze({
+    targetContextName: "catalog",
+    projectionName: "catalog-attention-dismissal-projection",
+    sourceContextName: "catalog",
+  }),
+  "scope-mapping": Object.freeze({
+    targetContextName: "catalog",
+    projectionName: "catalog-provider-scope-mapping-projection",
+    sourceContextName: "catalog",
+  }),
+  cart: Object.freeze({
+    targetContextName: "checkout",
+    projectionName: "checkout.cart-projection",
+    sourceContextName: "checkout",
+  }),
+  "checkout-session": Object.freeze({
+    targetContextName: "checkout",
+    projectionName: "checkout.session-projection",
+    sourceContextName: "checkout",
+  }),
+  "shared-page": Object.freeze({
+    targetContextName: "collections",
+    projectionName: "collections.saved-list-shared-page-projection",
+    sourceContextName: "collections",
+  }),
+  "api-key": Object.freeze({
+    targetContextName: "identity",
+    projectionName: "identity-api-key-projection",
+    sourceContextName: "identity",
+  }),
+  invitation: Object.freeze({
+    targetContextName: "identity",
+    projectionName: "identity-invitation-projection",
+    sourceContextName: "identity",
+  }),
+  "user-preferences": Object.freeze({
+    targetContextName: "identity",
+    projectionName: "identity-user-preferences-projection",
+    sourceContextName: "identity",
+  }),
+  "shipping-address": Object.freeze({
+    targetContextName: "identity",
+    projectionName: "identity-shipping-address-projection",
+    sourceContextName: "identity",
+  }),
+  "postage-policy": Object.freeze({
+    targetContextName: "ordering",
+    projectionName: "ordering-postage-policy-projection",
+    sourceContextName: "ordering",
+  }),
+  economics: Object.freeze({
+    targetContextName: "pricing",
+    projectionName: "pricing-economics-overrides-projection",
+    sourceContextName: "pricing",
+  }),
+  "market-estimate": Object.freeze({
+    targetContextName: "pricing",
+    projectionName: "pricing-market-price-estimate-projection",
+    sourceContextName: "pricing",
+  }),
+  "repricing-halt": Object.freeze({
+    targetContextName: "pricing",
+    projectionName: "pricing-repricing-halt-projection",
+    sourceContextName: "pricing",
+  }),
+  "repricing-policy": Object.freeze({
+    targetContextName: "pricing",
+    projectionName: "pricing-repricing-policy-projection",
+    sourceContextName: "pricing",
+  }),
+  waitlist: Object.freeze({
+    targetContextName: "public-presence",
+    projectionName: "public-presence-waitlist-projection",
+    sourceContextName: "public-presence",
+  }),
+  "payout-readiness": Object.freeze({
+    targetContextName: "settlement",
+    projectionName: "settlement-payout-readiness-projection",
+    sourceContextName: "settlement",
+  }),
 } as const);
 
 export type NativeSharedGroupName = keyof typeof NATIVE_SHARED_GROUPS;

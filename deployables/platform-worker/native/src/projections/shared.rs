@@ -78,6 +78,40 @@ groups! {
         streams: chase_sets_inventory_storage_location_runner::STREAM_PREFIXES;
     "turnaround" => chase_sets_inventory_turnaround_runner,
         streams: chase_sets_inventory_turnaround_runner::STREAM_PREFIXES;
+    "authenticity" => chase_sets_authenticity_case_runner,
+        streams: chase_sets_authenticity_case_runner::STREAM_PREFIXES;
+    "dismissal" => chase_sets_catalog_attention_dismissal_runner,
+        streams: chase_sets_catalog_attention_dismissal_runner::STREAM_PREFIXES;
+    "scope-mapping" => chase_sets_catalog_provider_scope_mapping_runner,
+        streams: chase_sets_catalog_provider_scope_mapping_runner::STREAM_PREFIXES;
+    "cart" => chase_sets_checkout_cart_runner,
+        streams: chase_sets_checkout_cart_runner::STREAM_PREFIXES;
+    "checkout-session" => chase_sets_checkout_session_runner,
+        streams: chase_sets_checkout_session_runner::STREAM_PREFIXES;
+    "shared-page" => chase_sets_collections_saved_list_shared_page_runner,
+        streams: chase_sets_collections_saved_list_shared_page_runner::STREAM_PREFIXES;
+    "api-key" => chase_sets_identity_api_key_runner,
+        streams: chase_sets_identity_api_key_runner::STREAM_PREFIXES;
+    "invitation" => chase_sets_identity_invitation_runner,
+        streams: chase_sets_identity_invitation_runner::STREAM_PREFIXES;
+    "user-preferences" => chase_sets_identity_user_preferences_runner,
+        streams: chase_sets_identity_user_preferences_runner::STREAM_PREFIXES;
+    "shipping-address" => chase_sets_identity_shipping_address_runner,
+        streams: chase_sets_identity_shipping_address_runner::STREAM_PREFIXES;
+    "postage-policy" => chase_sets_ordering_postage_policy_runner,
+        streams: chase_sets_ordering_postage_policy_runner::STREAM_PREFIXES;
+    "economics" => chase_sets_pricing_economics_override_runner,
+        streams: chase_sets_pricing_economics_override_runner::STREAM_PREFIXES;
+    "market-estimate" => chase_sets_pricing_market_estimate_runner,
+        streams: chase_sets_pricing_market_estimate_runner::STREAM_PREFIXES;
+    "repricing-halt" => chase_sets_pricing_repricing_halt_runner,
+        streams: chase_sets_pricing_repricing_halt_runner::STREAM_PREFIXES;
+    "repricing-policy" => chase_sets_pricing_repricing_policy_runner,
+        streams: chase_sets_pricing_repricing_policy_runner::STREAM_PREFIXES;
+    "waitlist" => chase_sets_public_presence_waitlist_runner,
+        streams: chase_sets_public_presence_waitlist_runner::STREAM_PREFIXES;
+    "payout-readiness" => chase_sets_settlement_payout_readiness_runner,
+        streams: chase_sets_settlement_payout_readiness_runner::STREAM_PREFIXES;
 }
 
 /// The environment variable that carries a group's socket.
