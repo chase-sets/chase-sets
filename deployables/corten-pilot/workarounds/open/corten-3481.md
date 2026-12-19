@@ -1,0 +1,5 @@
+# [corten-run/corten#3481 A document component cannot draw <html> from a value read for the request (a color-mode cookie), so apps scope it through a tokio task-local](https://github.com/corten-run/corten/issues/3481)
+
+Each app's document draws `<html data-theme>` from the visitor's saved color mode, but a document component only receives `Req`, which carries no cookie or middleware value. [`Appearance`](../../platform/src/session.rs) reads the cookie in a middleware, scopes it to the request future with a `tokio::task_local!` and adds `Vary: cookie` to HTML answers itself; each app's `Layout` reads it with `ColorMode::current()`, and each app's error page scopes it again with `Appearance::error_page`, since an error page renders outside the route's middleware.
+
+When the pinned Corten gives a document a per-request value that it counts for caching and `Vary` and that error pages also carry, move the color mode onto it and delete the task-local, `Appearance::error_page`, the hand-written `Vary` and this entry. Keep the signed-out, signed-in, error page and no-script theme tests passing.

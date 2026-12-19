@@ -272,4 +272,58 @@ describeDb("Source Observation integration scope summaries", () => {
     expect(summaries.rows.map((summary) => summary.expansion_id)).toContain(setId);
     expect(summaries.rows.map((summary) => summary.expansion_id)).not.toContain("Beginner's Edition 2");
   });
+
+  it("keeps only the set's identity in legacy MTGJSON payloads and leaves other rows untouched", async () => {
+    const card = { uuid: "card-269", name: "Academy Ruins", number: "269" };
+    const legacySet = {
+      code: "TSP",
+      name: "Time Spiral",
+      releaseDate: "2006-10-06",
+      baseSetSize: 301,
+      cards: [card],
+      booster: { default: { sheets: {} } },
+      sealedProduct: [{ name: "Time Spiral Booster Box" }],
+    };
+    const insert = (observationId: string, providerKey: string, sourcePayload: unknown) =>
+      pool.query(
+        `INSERT INTO catalog_source_observations (
+           observation_id, provider_key, external_key, source_url, language_code,
+           source_record_hash, observed_at, source_profile_key, source_profile_version,
+           source_mapping_fingerprint, normalized, source_payload
+         ) VALUES ($1, $2, $1, 'https://example.test/' || $1, 'en', 'hash:' || $1, '2026-12-19T00:00:00.000Z',
+                   'profile', '2026.12.19', 'fingerprint:' || $1, '{"kind":"control","name":"Control"}'::jsonb, $3::jsonb)`,
+        [observationId, providerKey, JSON.stringify(sourcePayload)],
+      );
+    await insert("mtgjson-legacy", "mtgjson", { set: legacySet, card, sourceUrl: "https://example.test/TSP.json" });
+    await insert("mtgjson-summarized", "mtgjson", { set: { code: "TSP", name: "Time Spiral" }, card });
+    await insert("mtgjson-no-set", "mtgjson", { card });
+    await insert("tcgdex-control", "tcgdex", { set: { id: "base1", cards: [{ id: "base1-43" }] } });
+    const readPayloads = async () =>
+      (
+        await pool.query<{ observation_id: string; source_payload: unknown; updated_at: unknown }>(
+          `SELECT observation_id, source_payload, updated_at
+             FROM catalog_source_observations
+            WHERE observation_id IN ('mtgjson-legacy', 'mtgjson-summarized', 'mtgjson-no-set', 'tcgdex-control')
+            ORDER BY observation_id`,
+        )
+      ).rows;
+    const before = await readPayloads();
+
+    const migration = catalogSourceObservationSchemaMigrations.find(
+      (candidate) => candidate.migrationId === "20261219_catalog_trim_mtgjson_set_payloads",
+    );
+    expect(migration?.dataStep).toBeTypeOf("function");
+    await migration!.dataStep!(pool);
+    await migration!.dataStep!(pool);
+
+    const after = await readPayloads();
+    expect(after.find((row) => row.observation_id === "mtgjson-legacy")?.source_payload).toEqual({
+      set: { code: "TSP", name: "Time Spiral", releaseDate: "2006-10-06", baseSetSize: 301 },
+      card,
+      sourceUrl: "https://example.test/TSP.json",
+    });
+    expect(after.filter((row) => row.observation_id !== "mtgjson-legacy")).toEqual(
+      before.filter((row) => row.observation_id !== "mtgjson-legacy"),
+    );
+  });
 });
