@@ -47,6 +47,7 @@ describe("release-lag/v1", () => {
   it("rejects malformed identity and counts", () => {
     expect(() => buildReleaseLag({ mainSha: "bad", productionSha: sha("a"), mainEpoch: 1, productionEpoch: 1, driftCommits: 0, isAncestor: true })).toThrow("release-lag-sha-invalid");
     expect(() => buildReleaseLag({ mainSha: sha("a"), productionSha: sha("b"), mainEpoch: 1, productionEpoch: 1, driftCommits: -1, isAncestor: true })).toThrow("release-lag-commit-count-invalid");
+    expect(() => buildReleaseLag({ mainSha: sha("a"), productionSha: sha("b"), mainEpoch: 1, productionEpoch: 1, driftCommits: 0, isAncestor: null })).toThrow("release-lag-ancestry-invalid");
   });
 
   it("is wired into the canonical delivery-health artifact", async () => {

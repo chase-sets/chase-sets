@@ -15,6 +15,7 @@ export function buildReleaseLag({ checkedAt, mainSha, productionSha, mainEpoch, 
     throw new Error("release-lag-time-invalid");
   }
   if (!Number.isSafeInteger(driftCommits) || driftCommits < 0) throw new Error("release-lag-commit-count-invalid");
+  if (typeof isAncestor !== "boolean") throw new Error("release-lag-ancestry-invalid");
   const driftSeconds = Math.max(0, mainEpoch - productionEpoch);
   return {
     schemaVersion: RELEASE_LAG_VERSION,
@@ -49,8 +50,9 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
   let isAncestor = true;
   try {
     git("merge-base", "--is-ancestor", productionSha, mainSha);
-  } catch {
-    isAncestor = false;
+  } catch (error) {
+    if (error.status === 1) isAncestor = false;
+    else throw error;
   }
   const driftCommits = isAncestor ? Number(git("rev-list", "--count", `${productionSha}..${mainSha}`)) : 0;
   const record = buildReleaseLag({ checkedAt, mainSha, productionSha, mainEpoch, productionEpoch, driftCommits, isAncestor });
