@@ -2,6 +2,10 @@ import { randomBytes } from "node:crypto";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
+  createMultiContextTestDatabaseUrls,
+  ensureMultiContextTestDatabases,
+} from "@chase-sets/bounded-context-runtime/test-support";
+import {
   discoverySuggestionReaderSiblingPrivilegesClean,
   discoverySuggestionReaderSiblingsSql,
 } from "./suggestion-reader-sibling-boundary";
@@ -35,7 +39,11 @@ function urlFor(database: string, login?: { user: string; password: string }) {
 }
 
 async function connect(database: string, login?: { user: string; password: string }) {
-  const client = new pg.Client({ connectionString: urlFor(database, login) });
+  return open(urlFor(database, login));
+}
+
+async function open(connectionString: string) {
+  const client = new pg.Client({ connectionString });
   await client.connect();
   return client;
 }
@@ -63,7 +71,10 @@ describeDb("Discovery suggestion reader sibling boundary on PostgreSQL 18", () =
   let largeObject: number;
 
   beforeAll(async () => {
-    admin = await connect(new URL(adminUrl!).pathname.slice(1) || "postgres");
+    // The superuser session that creates the role and siblings runs in this test's own context database.
+    const urls = createMultiContextTestDatabaseUrls(adminUrl!, ["discovery"], "discovery_reader_sibling");
+    await ensureMultiContextTestDatabases(adminUrl!, urls);
+    admin = await open(urls.discovery);
     expect(Number((await admin.query("SHOW server_version_num")).rows[0].server_version_num)).toBeGreaterThanOrEqual(
       180000,
     );
