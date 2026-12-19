@@ -255,8 +255,7 @@ pub struct MultiGroup {
     pub verbs: [&'static str; 4],
     pub run: for<'a> fn(&'a Sources<'a>, &'a str, bool) -> Boxed<'a, GroupApplied>,
     pub recover: for<'a> fn(&'a Sources<'a>, &'a str, bool, Request) -> Boxed<'a, GroupRecovered>,
-    pub retry:
-        for<'a> fn(&'a Sources<'a>, &'a str, bool, &'a str, &'a str) -> Boxed<'a, Retried>,
+    pub retry: for<'a> fn(&'a Sources<'a>, &'a str, bool, &'a str, &'a str) -> Boxed<'a, Retried>,
 }
 
 impl MultiGroup {

@@ -600,7 +600,10 @@ describe("Discovery category host configuration", () => {
     // decision after the members, then each source, Discovery and control.
     const order = ["identity", "catalog", "inventory", "checkout", "marketplace", "ordering", "discovery", "control"];
     const databases = Object.fromEntries(
-      order.map((name) => [name, { database: `${name}_db`, schema: name, role: `${name}_role`, server: "localhost:5433" }]),
+      order.map((name) => [
+        name,
+        { database: `${name}_db`, schema: name, role: `${name}_role`, server: "localhost:5433" },
+      ]),
     );
     const bindings = order.map((name) => `${name}=${name}_db.${name}.${name}_role@localhost:5433`).join(" ");
     const line = groupHostFingerprint({ build: "build-1", binding, databases, setting: "indexing=on" });
@@ -617,9 +620,9 @@ describe("Discovery category host configuration", () => {
     expect(groupHostFingerprint({ build: "build-1", binding, databases })).toBe(line.replace(" indexing=on ", " "));
 
     // Only the market group reads the decision; its host is given it with its socket.
-    expect(Object.keys(NATIVE_SHARED_GROUPS).filter((name) => sharedGroupReadsIndexing(name as NativeSharedGroupName))).toEqual([
-      "market",
-    ]);
+    expect(
+      Object.keys(NATIVE_SHARED_GROUPS).filter((name) => sharedGroupReadsIndexing(name as NativeSharedGroupName)),
+    ).toEqual(["market"]);
     expect(sharedGroupIndexingVariable("market")).toBe("NATIVE_HOST_MARKET_INDEXING");
     const reads = Object.fromEntries(
       ["identity", "inventory", "checkout", "marketplace", "ordering"].map((context) => [
@@ -629,9 +632,18 @@ describe("Discovery category host configuration", () => {
     );
     const targets = categoryHostTargets({ ...urls, ...reads }, false, ["market"]);
     const environment = (indexing?: boolean) =>
-      categoryHostEnvironment("/tmp/x/host.sock", targets, {}, undefined, undefined, undefined, {
-        market: "/tmp/x/group-0.sock",
-      }, indexing);
+      categoryHostEnvironment(
+        "/tmp/x/host.sock",
+        targets,
+        {},
+        undefined,
+        undefined,
+        undefined,
+        {
+          market: "/tmp/x/group-0.sock",
+        },
+        indexing,
+      );
     expect(environment(true)).toMatchObject({
       NATIVE_HOST_MARKET_SOCKET: "/tmp/x/group-0.sock",
       NATIVE_HOST_MARKET_INDEXING: "on",

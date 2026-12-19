@@ -771,9 +771,7 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
           ];
         }),
       ),
-    ) as Readonly<
-      Partial<Record<NativeSharedGroupName, Readonly<{ socket: string; setting?: GroupHostSetting }>>>
-    >,
+    ) as Readonly<Partial<Record<NativeSharedGroupName, Readonly<{ socket: string; setting?: GroupHostSetting }>>>>,
     /** Every database the host binds, by context. */
     databases: Object.freeze(
       Object.fromEntries(Object.entries(targets).map(([context, bound]) => [context, bound!.database])),

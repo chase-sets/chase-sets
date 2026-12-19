@@ -1022,8 +1022,14 @@ fn the_market_group_comes_with_its_indexing_decision_and_attests_it() {
     assert_eq!(
         binding,
         [
-            "identity", "catalog", "inventory", "checkout", "marketplace", "ordering",
-            "discovery", "control"
+            "identity",
+            "catalog",
+            "inventory",
+            "checkout",
+            "marketplace",
+            "ordering",
+            "discovery",
+            "control"
         ]
         .map(|name| format!("{name}={name}_db.{name}.{name}_role@localhost:5433"))
         .join(" ")

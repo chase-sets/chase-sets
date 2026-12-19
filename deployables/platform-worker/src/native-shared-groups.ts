@@ -388,7 +388,14 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
   market: Object.freeze({
     targetContextName: "discovery",
     projectionName: "discovery-market-projection",
-    sourceContextNames: Object.freeze(["identity", "catalog", "inventory", "checkout", "marketplace", "ordering"] as const),
+    sourceContextNames: Object.freeze([
+      "identity",
+      "catalog",
+      "inventory",
+      "checkout",
+      "marketplace",
+      "ordering",
+    ] as const),
     indexing: true,
   }),
 } as const);
