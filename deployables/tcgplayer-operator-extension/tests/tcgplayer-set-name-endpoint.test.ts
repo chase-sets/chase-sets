@@ -123,7 +123,7 @@ describe("sealed search and detail endpoints", () => {
           body: JSON.stringify({
             from: 24,
             size: 24,
-            filters: { term: { productLineName: ["Magic"], setName: ["Synthetic set"] } },
+            filters: { term: { productLineName: ["Magic: The Gathering"], setName: ["Synthetic set"] } },
             sort: { field: "product-sorting-name", order: "asc" },
           }),
           credentials: "omit",
