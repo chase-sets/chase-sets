@@ -605,12 +605,12 @@ it.skipIf(!config)(
         "a=applied 4:4:0 1001:1:0",
         "b-incumbent=2",
         "b-native=applied 6:1:0 1003:1:0",
-        "f-steps=?",
+        "f-steps=reset,completed 6:6:0 1003:3:0",
         "f-incumbent=completed",
         'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
         "f-current=current",
         "f-after=applied 6:0:0 1003:0:0",
-        "g-steps=?",
+        "g-steps=reset,completed 6:6:0 1003:3:0",
         "g-after=applied 6:0:0 1003:0:0",
         "c=applied 7:1:0 1005:2:1",
         "c-retry=still blocked",
@@ -629,8 +629,9 @@ it.skipIf(!config)(
           '["support-affected-line-amount-projection:ordering:v1","ordering.order-ord_o"],' +
           '["support-affected-line-amount-projection:ordering:v1","ordering.order-ord_x"],' +
           '["support-affected-line-amount-projection:payments:v1","payments.payment-pay_5"]]',
-        "h-steps=?",
-        "h-incumbent=?",
+        // The native replay stops at the string order ids; the incumbent at its blocked streams.
+        "h-steps=reset,recovery database error",
+        "h-incumbent=Projection group 'platform-operations.support-affected-line-amount-projection' cannot complete rebuild with blocked streams.",
       ]);
     } finally {
       await closeMultiContextTestPools(pools);
