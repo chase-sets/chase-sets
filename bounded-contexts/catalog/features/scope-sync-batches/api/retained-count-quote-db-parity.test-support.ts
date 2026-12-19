@@ -222,7 +222,7 @@ export async function replayRetainedQuote(
   reads: readonly QuoteRead[],
   run: (expected: QuoteRead) => Promise<readonly WireRow[]>,
 ) {
-  if (!localExecutable(binary) || reads.length > 9) throw new Error("Invalid Catalog quote parity plan.");
+  if (!localExecutable(binary) || reads.length > 10) throw new Error("Invalid Catalog quote parity plan.");
   const child = spawn(binary, [], { env: {}, stdio: ["pipe", "pipe", "ignore"], timeout: 10_000 });
   const closed = new Promise<number | null>((resolve) => {
     child.once("error", () => resolve(null));

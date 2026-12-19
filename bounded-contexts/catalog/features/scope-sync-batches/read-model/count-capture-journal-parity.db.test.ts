@@ -662,7 +662,7 @@ describe.skipIf(config === undefined)("Catalog capture journal same-target parit
         try {
           if (owned)
             await keeper.query(`DROP TABLE catalog_scope_sync_count_capture_history,catalog_scope_sync_count_history,
-            catalog_scope_records,catalog_provider_scope_mappings,catalog_scope_sync_batches,
+            catalog_scope_sync_count_usage_authority,catalog_scope_records,catalog_provider_scope_mappings,catalog_scope_sync_batches,
             catalog_source_observation_integration_durable_jobs,catalog_source_observation_integration_work_units,
             catalog_provider_integration_profile_versions`);
         } finally {
@@ -937,8 +937,8 @@ describe.skipIf(config === undefined)("Catalog capture journal same-target parit
       } finally {
         try {
           if (ownsEvidenceTables)
-            await keeper.query(`DROP TABLE catalog_scope_sync_count_history, catalog_scope_sync_batches,
-            catalog_source_observation_integration_durable_jobs,
+            await keeper.query(`DROP TABLE catalog_scope_sync_count_history, catalog_scope_sync_count_usage_authority,
+            catalog_scope_sync_batches, catalog_source_observation_integration_durable_jobs,
             catalog_source_observation_integration_work_units`);
           if (owned) await keeper.query("DROP TABLE catalog_scope_sync_count_capture_history");
         } finally {
