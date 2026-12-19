@@ -1794,6 +1794,7 @@ export const englishTranslations = {
   "catalog.features.scopeSyncBatches.ui.page.tcgdex.request.limit": "TCGdex request limit",
   "catalog.features.scopeSyncBatches.ui.page.title": "Scope Sync Batches",
   "catalog.features.scopeSyncBatches.ui.page.unavailable": "Unavailable",
+  "catalog.features.scopeSyncBatches.ui.page.unit.reason": "Reason: {reason}",
   "catalog.features.scopeSyncBatches.ui.page.units.caption": "Scope Sync Batch units",
   "catalog.features.sourceObservations.api.adminControlPlaneOverview.job.summary": "{action} job {jobId} is {operatorStatus} ({completed}/{total}).",
   "catalog.features.sourceObservations.api.adminControlPlaneOverview.profile.created": "{displayName} profile {profileVersion} was created.",

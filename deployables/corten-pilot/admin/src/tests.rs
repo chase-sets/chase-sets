@@ -7650,7 +7650,8 @@ fn sync_batch(status: &str) -> Value {
         "counts": { "queued": 0, "running": 1, "completed": 1, "failed": 1, "cancelled": 0 },
         "units": [
             { "scopeRecordId": "scp_paf", "state": "completed", "syncRunId": "run_1", "providerKeys": ["tcgdex"], "attemptCount": 1, "errorMessage": null, "updatedAt": "2026-10-31T12:00:00.000Z" },
-            { "scopeRecordId": "scp_sv1", "state": "failed", "syncRunId": null, "providerKeys": ["scrydex"], "attemptCount": 2, "errorMessage": "x", "updatedAt": "2026-10-31T12:00:00.000Z" }
+            { "scopeRecordId": "scp_sv1", "state": "failed", "syncRunId": null, "providerKeys": ["scrydex"], "attemptCount": 2, "errorMessage": "provider-response-unqualified", "updatedAt": "2026-10-31T12:00:00.000Z" },
+            { "scopeRecordId": "scp_tm1", "state": "running", "syncRunId": "run_2", "providerKeys": ["tcgdex"], "attemptCount": 2, "errorMessage": "earlier-attempt-reason", "updatedAt": "2026-10-31T12:00:00.000Z" }
         ],
     })
 }
@@ -7738,6 +7739,9 @@ async fn the_sync_batch_page_offers_its_forms_to_who_may_write_and_follows_a_run
         "{html}"
     );
     assert!(html.contains(r#"http-equiv="refresh""#) || html.contains("corten-read-again"), "read again while it runs: {html}");
+    // Why the failed unit ended, and no stale reason on one that is running again.
+    assert!(html.contains("Reason: provider-response-unqualified"), "{html}");
+    assert!(!html.contains("earlier-attempt-reason"), "{html}");
 
     // A settled batch: Already settled, nothing to cancel, not read again.
     let (_, _, html) = pilot.send(get("/catalog/scopes/sync-batches?batchId=ssb_done", Some("staff"))).await;
@@ -7754,6 +7758,7 @@ async fn the_sync_batch_page_offers_its_forms_to_who_may_write_and_follows_a_run
             && !html.contains("Retry unit"),
         "{html}"
     );
+    assert!(html.contains("Reason: provider-response-unqualified"), "a viewer still sees why: {html}");
     let (status, _, _) = pilot.send(get("/catalog/scopes/sync-batches?batchId=gone", Some("staff"))).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     let (status, _, _) = pilot.send(get("/catalog/scopes/sync-batches", Some("reader"))).await;
