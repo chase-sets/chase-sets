@@ -147,10 +147,12 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   await source.query(
     "GRANT SELECT ON event_store_events, event_store_events_global_position_seq TO ordering_inventory_supply_source_reader",
   );
-  // A pass upserts and updates account pages; replay-only recovery
+  // A pass upserts and updates items and holds and adds and deletes pending
+  // claims; replay-only recovery
   // truncates nothing. The reset clears the subscription's ledger, checkpoint
   // and marker.
-  await native.query(`GRANT SELECT,INSERT,UPDATE ON ordering_inventory_supply_pages TO ordering_inventory_supply_target_writer;
+  await native.query(`GRANT SELECT,INSERT,UPDATE ON ordering_inventory_item_inputs,ordering_inventory_hold_inputs TO ordering_inventory_supply_target_writer;
+        GRANT SELECT,INSERT,UPDATE,DELETE ON ordering_inventory_pending_hold_claims TO ordering_inventory_supply_target_writer;
         GRANT SELECT,INSERT,UPDATE,DELETE ON event_subscription_applications,event_subscription_checkpoints,event_projection_recovery_markers,event_projection_cascade_progress TO ordering_inventory_supply_target_writer;
         GRANT SELECT,INSERT,UPDATE ON event_projection_poison_events,event_projection_blocked_streams TO ordering_inventory_supply_target_writer;
         GRANT SELECT,INSERT,UPDATE ON event_projection_group_generations,event_projection_group_revisions TO ordering_inventory_supply_target_writer`);
