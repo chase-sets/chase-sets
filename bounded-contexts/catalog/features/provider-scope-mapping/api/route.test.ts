@@ -166,6 +166,7 @@ describe("Provider Scope Mapping review route", () => {
         providers: [
           {
             providerKey: "scrydex",
+            unitKey: "set",
             state: "settled",
             mapping: mapProviderScopeMappingCandidate(mappingRows[0]),
             acceptedMappings: [mappingRows[2], mappingRows[1], mappingRows[0]].map(mapProviderScopeMappingCandidate),

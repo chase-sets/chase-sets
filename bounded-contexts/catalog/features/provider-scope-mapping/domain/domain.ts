@@ -9,6 +9,7 @@ import {
   type ProviderScopeMappingCandidate,
   type ProviderScopeMappingConfidenceTier,
   type ProviderScopeMappingCoordinates,
+  type ProviderScopeMappingDisposition,
   type ProviderScopeMappingIdentity,
   type ProviderScopeMappingProvenance,
   type ProviderScopeMappingReviewStatus,
@@ -37,6 +38,8 @@ export type ProviderScopeMappingState = Readonly<{
   reviewStatus: ProviderScopeMappingReviewStatus | null;
   provenance: ProviderScopeMappingProvenance | null;
   evidence: JsonObject;
+  disposition: ProviderScopeMappingDisposition | null;
+  dispositionReason: string | null;
   lastAudit: ProviderScopeMappingAudit | null;
 }>;
 
@@ -50,6 +53,8 @@ export const initialProviderScopeMappingState: ProviderScopeMappingState = {
   reviewStatus: null,
   provenance: null,
   evidence: {},
+  disposition: null,
+  dispositionReason: null,
   lastAudit: null,
 };
 
@@ -94,6 +99,8 @@ type ProviderScopeMappingProposedData = JsonObject &
     reviewStatus: ProviderScopeMappingReviewStatus;
     provenance: ProviderScopeMappingProvenance;
     evidence: JsonObject;
+    disposition: ProviderScopeMappingDisposition | null;
+    dispositionReason: string | null;
     actor: string;
     policyVersion: string;
   }>;
@@ -169,6 +176,8 @@ export const decideProviderScopeMapping: AggregateDecider<
             reviewStatus: candidate.reviewStatus,
             provenance: candidate.provenance,
             evidence: candidate.evidence,
+            disposition: candidate.disposition,
+            dispositionReason: candidate.dispositionReason,
             actor: command.actor.trim(),
             policyVersion: CATALOG_PROVIDER_SCOPE_MAPPING_POLICY_VERSION,
           },
@@ -265,6 +274,8 @@ export const evolveProviderScopeMapping: AggregateEvolver<ProviderScopeMappingSt
         reviewStatus: event.data.reviewStatus,
         provenance: event.data.provenance,
         evidence: event.data.evidence,
+        disposition: event.data.disposition ?? null,
+        dispositionReason: event.data.dispositionReason ?? null,
         lastAudit: {
           actor: event.data.actor,
           reason: null,
@@ -295,6 +306,8 @@ function isIdenticalProposal(state: ProviderScopeMappingState, candidate: Provid
 
   const proposalMatches =
     state.confidence === candidate.confidence &&
+    state.disposition === candidate.disposition &&
+    state.dispositionReason === candidate.dispositionReason &&
     stableJsonStringify(state.coordinates) === stableJsonStringify(candidate.coordinates) &&
     stableJsonStringify(state.provenance) === stableJsonStringify(candidate.provenance) &&
     stableJsonStringify(state.evidence) === stableJsonStringify(candidate.evidence);
