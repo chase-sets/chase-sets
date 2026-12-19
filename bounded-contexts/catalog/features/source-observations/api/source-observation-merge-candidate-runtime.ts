@@ -61,6 +61,13 @@ import {
   type CatalogMergeCandidateSplitBlocker,
 } from "./promotion/catalog-merge-candidate-review-command-payloads";
 
+/**
+ * The reconciled batch, plus the reviewed candidates an import kept although their members' newer
+ * provider evidence differs from what the reviewer saw.
+ */
+export type CatalogMergeCandidatePersistResult = CatalogMergeCandidateMatchBatch &
+  Readonly<{ reviewedEvidenceChangedCandidateIds: readonly string[] }>;
+
 export type SourceObservationMergeCandidateRuntimeDeps = Readonly<{
   deps: CatalogRuntimeDeps;
   profileVersions: CatalogProviderIntegrationProfileVersionReader;
@@ -120,7 +127,7 @@ export function createSourceObservationMergeCandidateRuntime({
       preserveTerminalProviderReplays?: boolean;
       signal?: AbortSignal;
     }> = {},
-  ): Promise<CatalogMergeCandidateMatchBatch> {
+  ): Promise<CatalogMergeCandidatePersistResult> {
     const { signal } = options;
     signal?.throwIfAborted();
     const addedAt = new Date().toISOString();
@@ -158,7 +165,7 @@ export function createSourceObservationMergeCandidateRuntime({
       generated.candidates.map((candidate) => candidate.snapshot.identity.scopeRecordId),
     );
     if (incomingScopeIds.size === 0) {
-      return generated;
+      return { ...generated, reviewedEvidenceChangedCandidateIds: [] };
     }
     const discoveredCandidateIds = await listCatalogMergeCandidateIdsForScopeRecords(deps.db, [...incomingScopeIds]);
     const generatedCandidateIds = generated.candidates.map((candidate) => candidate.candidateId);
@@ -261,18 +268,23 @@ export function createSourceObservationMergeCandidateRuntime({
     completeGenerated = continueEstablishedCandidateStreams(completeGenerated, loaded, incomingScopeIds);
 
     const preservedIds = new Set<string>();
+    const reviewedEvidenceChangedCandidateIds: string[] = [];
     if (options.preserveTerminalProviderReplays) {
       const candidates = [];
       for (const candidate of completeGenerated.candidates) {
         signal?.throwIfAborted();
         const state = loaded.get(candidate.candidateId)?.state;
-        if (
-          state?.snapshot &&
-          (state.status === "promoted" || state.status === "rejected") &&
-          (await isTerminalProviderReplay(deps.eventStore, state.snapshot, candidate.snapshot, allRows))
-        ) {
+        const replay =
+          state?.snapshot && (state.status === "promoted" || state.status === "rejected")
+            ? await terminalProviderReplay(deps.eventStore, state.snapshot, candidate.snapshot, allRows)
+            : null;
+        if (state?.snapshot && replay !== null) {
           // Keep all reviewed members in the ownership check, including children this turn did not replay.
+          // Newer evidence for the same members does not rewrite a review decision or block the rest of the
+          // scope; it reaches a promoted Catalog Item only through reapply.
+          // Issue: https://github.com/chase-sets/chase-sets/issues/12756
           preservedIds.add(candidate.candidateId);
+          if (replay === "changed-evidence") reviewedEvidenceChangedCandidateIds.push(candidate.candidateId);
           candidates.push({ ...candidate, snapshot: state.snapshot });
         } else {
           candidates.push(candidate);
@@ -435,7 +447,7 @@ export function createSourceObservationMergeCandidateRuntime({
       await commitAtReadVersions([write], context);
     }
 
-    return completeGenerated;
+    return { ...completeGenerated, reviewedEvidenceChangedCandidateIds: reviewedEvidenceChangedCandidateIds.sort() };
   }
 
   function sourceObservationRecordToCandidateRow(observation: SourceObservationRecordInput): SourceObservationListRow {
@@ -1277,15 +1289,21 @@ function sameCandidateSourceMembership(
   });
 }
 
-async function isTerminalProviderReplay(
+/**
+ * Whether an import replays a reviewed candidate's own members: the same identity, and every incoming
+ * member is a reviewed member with the same provider record, profile and mapping. "changed-evidence"
+ * means a member's mapped evidence differs from the revision the reviewer saw. Null is not a replay.
+ */
+async function terminalProviderReplay(
   eventStore: CompleteStreamReader,
   reviewed: CatalogMergeCandidateReviewSnapshot,
   incoming: CatalogMergeCandidateReviewSnapshot,
   rows: ReadonlyMap<string, SourceObservationListRow>,
-): Promise<boolean> {
+): Promise<"unchanged" | "changed-evidence" | null> {
   if (reviewed.identityFingerprint !== incoming.identityFingerprint) {
-    return false;
+    return null;
   }
+  let changed = false;
   const reviewedMembers = new Map(reviewed.membership.map((member) => [member.observationId, member]));
   for (const member of incoming.membership) {
     const prior = reviewedMembers.get(member.observationId);
@@ -1299,16 +1317,19 @@ async function isTerminalProviderReplay(
       prior.sourceProfileVersion !== member.sourceProfileVersion ||
       prior.sourceMappingFingerprint !== member.sourceMappingFingerprint
     ) {
-      return false;
+      return null;
     }
 
     // The hash can include transport metadata and omit mapped evidence. Compare the normalized input instead.
     const reviewedEvidence = await reviewedNormalizedEvidence(eventStore, prior);
-    if (!reviewedEvidence || reviewedEvidence.some((normalized) => !isDeepStrictEqual(normalized, row.normalized))) {
-      return false;
+    if (!reviewedEvidence) {
+      return null;
+    }
+    if (reviewedEvidence.some((normalized) => !isDeepStrictEqual(normalized, row.normalized))) {
+      changed = true;
     }
   }
-  return true;
+  return changed ? "changed-evidence" : "unchanged";
 }
 
 /**
