@@ -384,4 +384,35 @@ describe("buildScopeCoverageMatrix", () => {
 
     expect(matrix.providers).toEqual([]);
   });
+
+  it("adds a required planner unit when a scope has no mapping row", async () => {
+    const scope = {
+      scope_record_id: "ref_yugioh_beginner_edition_2",
+      product_domain: "yugioh" as const,
+      scope_kind: "set" as const,
+      name: "Beginner's Edition 2",
+      official_set_code: null,
+      release_date: null,
+      lifecycle_status: "active" as const,
+    };
+    const matrix = await buildScopeCoverageMatrix({
+      generatedAt: "2026-07-13T00:00:00.000Z",
+      scope,
+      mappingRows: [],
+      requiredProviderUnits: [{ providerKey: "ygoprodeck", unitKey: "ygoprodeck:yugioh:single-card:reference-data" }],
+      loadSyncStatus: async () => ({ totalObservations: 0, promotedObservations: 0 }),
+    });
+
+    expect(matrix.providers).toEqual([
+      {
+        providerKey: "ygoprodeck",
+        unitKey: "ygoprodeck:yugioh:single-card:reference-data",
+        state: "not-offered",
+        mapping: null,
+        acceptedMappings: [],
+        syncedObservations: 0,
+        promotedObservations: 0,
+      },
+    ]);
+  });
 });
