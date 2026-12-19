@@ -234,7 +234,7 @@ pub(crate) async fn labels(
         let bytes = response.bytes().await.map_err(|error| corten::Error::new(error).with_status(StatusCode::BAD_GATEWAY))?;
         let mut kept = HeaderMap::new();
         kept.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/pdf"));
-        let disposition = format!("inline; filename=\"labels-{size}.pdf\"");
+        let disposition = format!("inline; filename=\"labels-{size}-{mode}.pdf\"");
         kept.insert(header::CONTENT_DISPOSITION, HeaderValue::from_str(&disposition).expect("ASCII"));
         kept.insert(header::CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
         return Ok(Relay::new(StatusCode::OK, kept, Body::from(bytes)).into());

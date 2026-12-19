@@ -28378,7 +28378,7 @@ async fn printing_a_label_batch_opens_each_label_size_as_one_pdf() {
     let (status, headers, pdf) = pilot.send(sheet(batch, "4x6")).await;
     assert_eq!(status, StatusCode::OK, "{pdf}");
     assert_eq!(headers["content-type"], "application/pdf");
-    assert_eq!(headers["content-disposition"], r#"inline; filename="labels-4x6.pdf""#);
+    assert_eq!(headers["content-disposition"], r#"inline; filename="labels-4x6-test.pdf""#);
     assert_eq!(headers["cache-control"], "private, no-store");
     assert!(pdf.starts_with("%PDF-"), "{pdf}");
     let (status, _, none) = pilot.send(sheet(batch, "7x3")).await;
