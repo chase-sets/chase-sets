@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/fulfillment/features/shipments/integrations/source/account-runner",
+  "holds": "The Fulfillment account runner holds Fulfillment's account page writes and reads the shared Fact.",
+  "manifest": "a33e5893ec8ec422f0d54501f28fd143e37982b32ed6db826a66403674d5eacd",
+  "consumers": {
+    "examples/fulfillment_account_runner_parity.rs": "8d2d015e527f4406d1a2f071da4f2db4bfed303d68b409870b37c06b05ff0f89",
+    "src/lib.rs": "6378f8986bc4f7d5a1971ee928d99ddc376814f4daadcf98e1304333d3bd1ca2",
+    "src/postgres.rs": "16e1a3e4228646850ac4b0bf962e2ccff5787ac556016f8f9138af99510ca2fc",
+    "src/tests.rs": "642a8d4f5a111be992cd61c04c5a04ab0e9b96a1d547b08e4386c32fcd05fc8f"
+  }
+}
