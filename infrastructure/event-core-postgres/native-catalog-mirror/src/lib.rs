@@ -6,6 +6,7 @@
 use serde_json::{Map, Value, json};
 
 pub mod js;
+pub mod measures;
 pub mod schema;
 pub mod sql;
 #[cfg(test)]

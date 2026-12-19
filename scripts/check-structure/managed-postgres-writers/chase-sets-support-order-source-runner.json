@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/platform-operations/features/support-requests/integrations/source/order-source-runner",
+  "holds": "The support order source runner holds Platform Operations' support order source projection writes and reads the shared Fact.",
+  "manifest": "80fa8e9f9a929bae4404c977e8f588251525cb3ff42bd38d76206773e9a76064",
+  "consumers": {
+    "examples/support_order_source_runner_parity.rs": "e7fd18a74901fb36aaf1f404662a7216c8051966d774a39b80625b433307059d",
+    "src/lib.rs": "8b1460d95e65890c52b55a336079ac8e3b49004e47a80263c82774a6fe0c8bbf",
+    "src/postgres.rs": "c851ba904f9b6e4e07ebe3633030b3dafd8ad8191f77a36a96ff99033c9684d0",
+    "src/tests.rs": "fa5aa99f18b314f5762b1663b1be9cf0cf8b6873a712b41d5d43590ac7d18ea9"
+  }
+}

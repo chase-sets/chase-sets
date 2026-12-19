@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/checkout/features/sell-list/read-model/sell-list-runner",
+  "holds": "The Checkout sell list runner holds Checkout's sell list line, offer and payout readiness page writes under the group's one lease, and reads the shared Fact.",
+  "manifest": "595d9ff9eca19663717b0fb4aa596d19d34e98004f407bd006ed0e9dfe324ad8",
+  "consumers": {
+    "examples/sell_list_runner_parity.rs": "9646a8ac056d4874bccc254ee71387cc1c61dec7522c08c5bfd010aadef3919b",
+    "src/lib.rs": "c8e339f1ab17d2e09c18707cf3a85ac7dab59f199284284541e760ba0156b174",
+    "src/postgres.rs": "1b6a7b10ef4f35a406db1ff630a691b9898725e979224ab022d0d5c40e242890",
+    "src/tests.rs": "5ffa3a9de1f03c6bd6b855a7e2bc0b9c4bc9f14a43d85de7ca62026ea200df93"
+  }
+}

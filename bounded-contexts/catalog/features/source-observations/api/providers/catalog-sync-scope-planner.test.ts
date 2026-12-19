@@ -126,6 +126,53 @@ describe("MTGJSON accepted mapping planning parity", () => {
 });
 
 describe("Pokemon mapping language coordinates", () => {
+  it("leaves an accepted no-equivalent unit unselected without blocking the scope", async () => {
+    const profile = requireProfile("tcgdex", "pokemon-tcg");
+    const unitKey = unitKeyForCatalogProviderProfileVersion(profile);
+    const adapter = createTcgdexProviderAdapter({ loadActiveProfileVersion: async () => profile });
+    const planImport = vi.spyOn(adapter, "planImport");
+    const mapping = catalogSyncAcceptedScopeMappingFromRow({
+      mapping_id: "mapping-no-equivalent",
+      scope_record_id: BASE_SET_SCOPE_RECORD_ID,
+      provider_key: profile.providerKey,
+      unit_key: unitKey,
+      product_line_id: null,
+      series_id: null,
+      set_id: null,
+      set_name: null,
+      language_coordinates: {},
+      review_status: "accepted",
+      updated_at: "2026-10-14T00:00:00.000Z",
+      disposition: "no-equivalent",
+      disposition_reason: "OCG-only set has no equivalent in this provider.",
+    });
+    const preview = await previewCatalogSyncProviderParticipation({
+      scope: pokemonBaseSetScope({ requiredUnitKeys: [unitKey] }),
+      acceptedScopeMappings: [
+        {
+          ...mapping,
+          disposition: "no-equivalent",
+          dispositionReason: "OCG-only set has no equivalent in this provider.",
+        },
+      ],
+      providerProfileVersions: [profile],
+      providerAdapterRegistry: new ProviderAdapterRegistry([adapter]),
+    });
+    expect(preview).toMatchObject({ status: "ready", startAllowed: true, blockers: [] });
+    expect(preview.units).toEqual([
+      expect.objectContaining({
+        unitKey,
+        requirement: "optional",
+        defaultSelected: false,
+        selected: false,
+        childExecutionScope: null,
+        blockers: [],
+      }),
+    ]);
+    expect(preview.units[0]?.explanation).toContain("OCG-only");
+    expect(planImport).not.toHaveBeenCalled();
+  });
+
   it("fails closed for a language-mismatched TCGdex mapping", async () => {
     const profile = requireProfile("tcgdex", "pokemon-tcg");
     const unitKey = unitKeyForCatalogProviderProfileVersion(profile);

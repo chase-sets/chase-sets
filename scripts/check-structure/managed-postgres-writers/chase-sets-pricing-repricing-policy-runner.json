@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/pricing/features/repricing-policies/read-model/repricing-policy-runner",
+  "holds": "The Pricing repricing policy runner holds Pricing's repricing policy insert, its revision and status updates, and reads the shared Fact.",
+  "manifest": "de05a442f8b07e621fcde81caa0fc8dab3043cecc2594003b7694007281bb8a0",
+  "consumers": {
+    "examples/repricing_policy_runner_parity.rs": "cf17d86626611db4916dc5b3ebb23efbd458f4b3e2e8b963d16ba5a6555c812a",
+    "src/lib.rs": "c3f93dcd273bce705a076f568595680bf3697ea19d1171bcf87f6016f135c7cb",
+    "src/postgres.rs": "da800d4b0d711ebc164cb1ece7c6b8749d4fab83cf4c9e45905b5b40cacd1360",
+    "src/tests.rs": "018641113b2511f178f0150ea901468b382eab5c1da09c5a43397a051311a7d5"
+  }
+}

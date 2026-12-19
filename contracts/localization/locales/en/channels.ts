@@ -277,7 +277,7 @@ export const channelsEnglishTranslations = {
   "channels.manualSync.needsReview.action": "Review Staged inventory",
   "channels.manualSync.staged.details": "Why is this waiting?",
   "channels.manualSync.staged.limit":
-    "A Staged read checks at most 512 listings or a 1 MB inventory export. Larger inventories stay held rather than being partially applied.",
+    "A Staged read checks at most 100,000 listings or a 16 MiB inventory export. Larger inventories stay held rather than being partially applied.",
   "channels.manualSync.error.title": "Manual TCGplayer sync is unavailable",
   "channels.manualSync.error.description": "We could not load this connection's manual sync. Try again in a moment.",
   "channels.manualSync.coverage.dark": "Inbound sales visibility is dark",

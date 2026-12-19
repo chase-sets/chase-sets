@@ -1135,12 +1135,16 @@ describe("DB duration command", () => {
 
   it.each([
     ["unknown", 1],
-    ["insufficient-cohort", 1],
+    ["insufficient-cohort", 0],
     ["baseline-pending", 0],
     ["ratified", 0],
     ["insufficient-sample", 0],
   ])("maps CLI state %s to exit %s", (state, code) => {
     expect(dbDurationExitCode(state)).toBe(code);
+  });
+
+  it("keeps recompute insufficiency failing closed", () => {
+    expect(dbDurationExitCode("insufficient-cohort", { recompute: true })).toBe(1);
   });
 });
 
@@ -1299,6 +1303,16 @@ describe("DB duration collection", () => {
     expect(result.reasons).toContain(`DB execution timestamps contradict job: ${data.jobs[0].id}`);
   });
 
+  it("skips an incomplete merge-group run while its DB matrix is still materializing", async () => {
+    const data = source();
+    data.runs[0].status = "in_progress";
+    data.jobs = [];
+    const result = await collectDbDurationJobs({ ...options, fetchImpl: github(data) });
+    expect(result.status).toBe("complete");
+    expect(result.jobs).toEqual([]);
+    expect(result.excluded).toEqual([{ runId: data.runs[0].id, reason: "run-incomplete-db-job-inventory" }]);
+  });
+
   it("ignores removed workspaces but never uses summary eligibleCount as census", () => {
     const data = source();
     const result = classifyDbJob({
@@ -1436,6 +1450,20 @@ describe("DB duration collection", () => {
     const result = await collectDbDurationJobs({ ...options, fetchImpl });
     expect(result).toMatchObject({ status: "unknown", reasons: [reason], jobs: [] });
     expect(fetchImpl.mock.calls.filter(([url]) => url.endsWith("/logs"))).toHaveLength(expected);
+  });
+
+  it("reports a deadline after valid observations as insufficient-cohort", async () => {
+    const data = source(2);
+    let logReads = 0;
+    const fetchImpl = github(data, (suffix) => {
+      if (suffix.endsWith("/logs") && ++logReads > 1)
+        throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+      return undefined;
+    });
+    const result = await collectDbDurationJobs({ ...options, fetchImpl });
+    expect(result.status).toBe("insufficient-cohort");
+    expect(result.jobs.length).toBeGreaterThan(0);
+    expect(dbDurationExitCode("insufficient-cohort")).toBe(0);
   });
 
   it("collects all bounded pages and rejects changed totals", async () => {

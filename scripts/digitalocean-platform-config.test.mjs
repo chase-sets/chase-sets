@@ -4021,6 +4021,10 @@ describe("DigitalOcean platform configuration", () => {
   });
 
   it("captures served-not-public route and invitation-gate smoke evidence", () => {
+    const evidenceInit = workflowStep(
+      platformProductionWorkflow,
+      "Install production DOKS ingress and certificate add-ons",
+    );
     const smoke = workflowStep(platformProductionWorkflow, "Smoke served marketplace invitation gate");
     const productionDeploy = workflowJob(platformProductionWorkflow, "deploy-production");
     const smokeUpload = workflowStep(productionDeploy, "Upload served marketplace smoke evidence");
@@ -4029,6 +4033,8 @@ describe("DigitalOcean platform configuration", () => {
       "if: always() && env.SHOULD_DEPLOY != 'false' && env.TF_VAR_production_marketplace_served == 'true' && env.TF_VAR_production_marketplace_public_enabled != 'true'";
     const evidencePath = "artifacts/release-health/served-marketplace-smoke.json";
     expect(smoke).toContain('base_url="https://marketplace.chasesets.com"');
+    expect(evidenceInit).toContain('result:"incomplete"');
+    expect(evidenceInit).toContain('> "$evidence_path"');
     expect(smoke).toContain('root_status="$(curl');
     expect(smoke).toContain('name="robots"');
     expect(smoke).toContain("noindex,nofollow");
@@ -4898,6 +4904,13 @@ describe("DigitalOcean platform configuration", () => {
     );
     expect(stagingClassificationStep).toContain("artifacts/release-health/staging-terraform-diagnostics.txt");
     expect(stagingWritabilityStep).toContain("id: staging_postgres_writability");
+    expect(stagingWritabilityStep).toContain('if [ ! -s "$ca_path" ]; then');
+    expect(stagingWritabilityStep).toContain(
+      "Staging PostgreSQL CA reconciliation did not produce a non-empty certificate.",
+    );
+    expect(stagingWritabilityStep).toContain(
+      "Staging PostgreSQL writability preflight failed; see staging-postgres-writability.txt.",
+    );
     expect(stagingClassificationStep).toContain(
       "DEPLOY_ROOT_CAUSE_PHASE: ${{ steps.agent_grant_revocation_activation.outcome == 'failure' && 'agent-grant-revocation-activation' || steps.staging_postgres_writability.outcome == 'failure' && 'staging-database-writability' || 'staging-deploy' }}",
     );
@@ -5301,8 +5314,11 @@ cat "$GITHUB_OUTPUT"`,
     const parity = job.steps.filter((step) => step.name === "Test Discovery's Rust suggestion parity");
     expect(parity).toHaveLength(1);
     expect(parity[0].if).toBe("matrix.db-workspace-group == 'discovery-parity'");
+    expect(parity[0]["timeout-minutes"]).toBe(20);
     expect(parity[0]["continue-on-error"]).toBeUndefined();
     expect(parity[0].env.CHANGED_FILES_JSON).toBe("${{ needs['change-scope'].outputs.changed_files_json }}");
+    expect(parity[0].env.CARGO_HTTP_TIMEOUT).toBe("30");
+    expect(parity[0].env.CARGO_NET_RETRY).toBe("2");
     expect(parity[0].run).toContain("node ./scripts/lib/discovery-suggestion-parity-scope.mjs --image");
     expect(parity[0].run).toContain("matches the seeded suggestion HTTP contract");
     const prerequisite = workflowPrerequisite(

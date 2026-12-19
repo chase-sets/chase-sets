@@ -18,6 +18,8 @@ import type { RepricingListingEconomics } from "../domain/evaluate";
 import { REPRICING_ENGINE_LAUNCH_POLICY_VALUE, type RepricingEnginePolicyValue } from "../domain/policy";
 import { readsDemandCurve, requiresGoalEconomics } from "../domain/round";
 import { readShippingEvidencePage } from "../../market-trades/read-model/shipping-evidence";
+import { readSellerMarketEvidence } from "../../price-signals/read-model/seller-market-evidence-queries";
+import { buildSellerMarketCurve, type SellerMarketCurvePolicies, type SellerMarketSource } from "./seller-market-curve";
 
 /** A curve read that throws fails the round; an absent curve never does. */
 export class RepricingDemandCurveReadError extends Error {
@@ -45,6 +47,7 @@ export type RepricingRoundCapture = Readonly<{
   ownAuthority?: RepricingRoundListing;
   capturedAsks?: RepricingRoundInputs["competingAsks"];
   economicsScope?: EconomicsScope;
+  sellerMarketPolicies?: SellerMarketCurvePolicies;
 }>;
 
 export type RepricingRoundListing = Readonly<{
@@ -93,6 +96,8 @@ export type RepricingRoundInputs = Readonly<{
     estimate: Readonly<{ version: number; estimatedAt: string }> | null;
     sale: Readonly<{ orderId: string; lineId: string; updatedAt: string }> | null;
   }>;
+  sellerMarketCurves?: ReadonlyMap<string, DemandCurveWithPoints>;
+  sellerMarketSources?: ReadonlyMap<string, SellerMarketSource>;
 }>;
 
 type ListingRow = Readonly<{
@@ -336,6 +341,121 @@ export async function loadRepricingRoundInputsPage(
       currencyCode: row.currency_code,
       soldAt: row.sold_at,
     };
+  const privateCandidates = [
+    ...listings.rows.map((row) => ({
+      listing_id: row.listing_id,
+      seller_account_id: row.seller_account_id,
+      catalog_catalog_item_id: row.catalog_catalog_item_id,
+      product_id: row.product_id,
+      price_currency_code: row.price_currency_code,
+    })),
+    ...(input.ownAuthority
+      ? [
+          {
+            listing_id: input.ownAuthority.listingId,
+            seller_account_id: input.ownAuthority.sellerAccountId,
+            catalog_catalog_item_id: input.ownAuthority.catalogItemId,
+            product_id: input.ownAuthority.productId,
+            price_currency_code: input.ownAuthority.priceCurrencyCode,
+          },
+        ]
+      : []),
+  ];
+  const curveCandidates = privateCandidates.filter((row) => {
+    const round = rounds.get(
+      repricingProductKey({ catalogItemId: row.catalog_catalog_item_id, productId: row.product_id }),
+    );
+    return (
+      round?.listings.some((listing) => listing.listingId === row.listing_id && readsDemandCurve(listing.rules)) ??
+      false
+    );
+  });
+  const sellerMarketPolicies = input.sellerMarketPolicies;
+  if (sellerMarketPolicies && curveCandidates.length > 0) {
+    const evidenceCache = new Map<string, ReturnType<typeof readSellerMarketEvidence>>();
+    const bindingCache = new Map<
+      string,
+      Promise<{ provider_condition: string; provider_variant: string; provider_language: string } | undefined>
+    >();
+    const privateCurves = await Promise.all(
+      curveCandidates.map(async (row) => {
+        if (!row.price_currency_code) return null;
+        const bindingKey = `${row.catalog_catalog_item_id}:${row.product_id}`;
+        let bindingPromise = bindingCache.get(bindingKey);
+        if (!bindingPromise) {
+          bindingPromise = db
+            .query<{ provider_condition: string; provider_variant: string; provider_language: string }>(
+              `WITH bindings AS (
+                 SELECT provider_condition, provider_variant, provider_language,
+                        MIN(catalog_product_key) AS product_id,
+                        COUNT(DISTINCT catalog_product_key) AS bound_keys,
+                        BOOL_OR(catalog_product_key IS NULL) AS has_unbound
+                   FROM pricing_external_weekly_sale_buckets
+                  WHERE provider_key = 'tcgplayer' AND catalog_item_id = $1
+                    AND week_start >= $2::date AND week_start <= $3::date
+                    AND last_observed_at <= $3::timestamptz
+                  GROUP BY provider_condition, provider_variant, provider_language
+               )
+               SELECT provider_condition, provider_variant, provider_language
+                 FROM bindings
+                WHERE product_id = $4 AND bound_keys = 1 AND NOT has_unbound`,
+              [
+                row.catalog_catalog_item_id,
+                new Date(
+                  Date.parse(input.capturedAt) - sellerMarketPolicies.demandCurve.historyDays * 86_400_000,
+                ).toISOString(),
+                input.capturedAt,
+                row.product_id,
+              ],
+            )
+            .then((result) => (result.rows.length === 1 ? result.rows[0] : undefined));
+          bindingCache.set(bindingKey, bindingPromise);
+        }
+        const tuple = await bindingPromise;
+        if (!tuple) return null;
+        const evidenceKey = `${row.seller_account_id}:${row.catalog_catalog_item_id}:${row.price_currency_code}`;
+        let evidencePromise = evidenceCache.get(evidenceKey);
+        if (!evidencePromise) {
+          evidencePromise = readSellerMarketEvidence(db, {
+            sellerAccountId: row.seller_account_id,
+            catalogItemId: row.catalog_catalog_item_id,
+            currencyCode: row.price_currency_code,
+            since: new Date(
+              Date.parse(input.capturedAt) - sellerMarketPolicies.demandCurve.historyDays * 86_400_000,
+            ).toISOString(),
+            asOf: input.capturedAt,
+          });
+          evidenceCache.set(evidenceKey, evidencePromise);
+        }
+        const evidence = await evidencePromise;
+        const built = buildSellerMarketCurve({
+          evidence,
+          catalogItemId: row.catalog_catalog_item_id,
+          productId: row.product_id,
+          condition: tuple.provider_condition,
+          variant: tuple.provider_variant,
+          language: tuple.provider_language,
+          currencyCode: row.price_currency_code,
+          asOf: input.capturedAt,
+          policies: sellerMarketPolicies,
+        });
+        return built ? { row, built } : null;
+      }),
+    );
+    for (const privateCurve of privateCurves) {
+      if (!privateCurve) continue;
+      const round = rounds.get(
+        repricingProductKey({
+          catalogItemId: privateCurve.row.catalog_catalog_item_id,
+          productId: privateCurve.row.product_id,
+        }),
+      )!;
+      round.sellerMarketCurves ??= new Map();
+      round.sellerMarketSources ??= new Map();
+      round.sellerMarketCurves.set(privateCurve.row.listing_id, privateCurve.built.curve);
+      round.sellerMarketSources.set(privateCurve.row.listing_id, privateCurve.built.source);
+    }
+  }
   if (input.ownAuthority) {
     const sealed = rounds.get(repricingProductKey(input.ownAuthority))!;
     const estimate = estimates.rows[0];
@@ -362,6 +482,8 @@ type PageRound = {
   healthDemandCurve?: NonNullable<RepricingRoundInputs["demandCurve"]>;
   healthEconomics?: Map<string, EconomicsResolution>;
   marketSources?: NonNullable<RepricingRoundInputs["marketSources"]>;
+  sellerMarketCurves?: Map<string, DemandCurveWithPoints>;
+  sellerMarketSources?: Map<string, SellerMarketSource>;
 };
 
 /**

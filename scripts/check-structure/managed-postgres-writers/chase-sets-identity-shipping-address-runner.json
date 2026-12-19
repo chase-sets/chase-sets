@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/identity/features/shipping-addresses/read-model/shipping-address-runner",
+  "holds": "The Identity shipping address runner holds Identity's address upsert, its default, update and archive updates and the truncating reset, and reads the shared Fact.",
+  "manifest": "c78ab0efa5c87dfc7f295dd05dd546b5832f13051b3ae0b5fd2fd32458d3f003",
+  "consumers": {
+    "examples/shipping_address_runner_parity.rs": "528f7b7fc3c128e47e6b29268afcd2cb3282bd9e71758097dccfac9ea438c6a1",
+    "src/lib.rs": "8acc0b77e0ce91e30f1e6b631bbbd4920ce3b1989d7208c4f933259a4fe9e0dd",
+    "src/postgres.rs": "d2827689b4cb3685a32a3218f1ea821e37b8a243f6251c3181f86c7129b90dce",
+    "src/tests.rs": "e2abf59d7f6e8a731a1d156b10da049fc9381f08cc3b9aa2e11e00ef9cc3b72e"
+  }
+}

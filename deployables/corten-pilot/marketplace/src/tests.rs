@@ -16561,8 +16561,8 @@ fn repricing(stand: &Stand, session: &str, method: &Method, uri: &Uri, headers: 
                     "listingId": id, "evaluationId": format!("ev_{id}"), "policyId": "pol_1",
                     "productKey": { "catalogItemId": "ci_1", "productId": "p_1" }, "evaluatedAt": "2026-10-29T08:00:00.000Z",
                     "trace": { "listingId": id, "ruleIndex": 1, "outcome": outcome, "skipReason": skip,
-                               "anchor": { "source": "market-estimate", "stratum": "market-estimate" }, "exhaustedAnchors": [],
-                               "flags": [], "clamps": { "floor": true }, "targetPriceAmount": "9.80", "currentPriceAmount": "10.00" },
+                               "anchor": if id == "lst_4" { Value::Null } else { json!({ "source": "market-estimate", "stratum": "market-estimate" }) }, "exhaustedAnchors": [],
+                               "flags": [], "clamps": { "floor": true }, "marketSource": if id == "lst_2" { "seller-tcgplayer" } else { "chase-sets-baseline" }, "targetPriceAmount": "9.80", "currentPriceAmount": "10.00" },
                     "floorBindingSince": null, "frozenUntil": if frozen > 0 { json!("2026-10-30T08:00:00.000Z") } else { Value::Null },
                     "affectedListingCount": frozen,
                 })
@@ -17321,6 +17321,8 @@ async fn a_policys_page_reads_the_policy_then_its_halt_changes_and_activity() {
         assert!(words.contains(expected), "{expected}: {words}");
     }
     assert!(!words.contains("my own words"), "a pause's reason is the seller's own text and is not shown");
+    assert!(words.contains("Your TCGplayer market reads"), "seller source label: {words}");
+    assert!(words.contains("Chase Sets market baseline"), "baseline source label: {words}");
     assert!(html.contains("/account/desk/repricing/pol_1?after=lst_2"), "the next page");
     assert!(html.contains("/account/desk/repricing/pol_1?filter=floor-binding"), "a filter is an address");
     assert!(
@@ -25266,7 +25268,7 @@ fn manual_sync_api(method: &str, id: &str, rest: &str, query: &str, body: &str) 
             } else if id == "conn_held_basis" {
                 json!({ "kind": "held", "action": "none", "recoveryUrl": null, "holds": [{ "reason": "changed", "heldListings": 2, "summary": "2 listings on hold. The connected seller or listing details changed.", "nextAction": "We'll check again automatically.", "reconnectId": null, "reviewListings": false }] })
             } else if id == "conn_held_overflow" {
-                json!({ "kind": "held", "action": "none", "recoveryUrl": null, "holds": [{ "reason": "overflow", "heldListings": 513, "summary": "All automatic TCGplayer inventory changes are paused. Your TCGplayer inventory is over the current automatic sync limit of 512 listings or a 1 MB inventory export.", "nextAction": "No action is needed.", "reconnectId": null, "reviewListings": false }] })
+                json!({ "kind": "held", "action": "none", "recoveryUrl": null, "holds": [{ "reason": "overflow", "heldListings": 100001, "summary": "All automatic TCGplayer inventory changes are paused. Your TCGplayer inventory is over the automatic sync limit of 100,000 listings or a 16 MiB inventory export.", "nextAction": "No action is needed.", "reconnectId": null, "reviewListings": false }] })
             } else if id == "conn_held_multiple" {
                 json!({ "kind": "held", "action": "none", "recoveryUrl": null, "holds": [{ "reason": "pending", "heldListings": 3, "summary": "3 listings on hold. TCGplayer has pending quantity changes.", "nextAction": "Review pending changes on TCGplayer.", "reconnectId": null, "reviewListings": false }, { "reason": "invalid", "heldListings": 1, "summary": "1 listing on hold. A listing has an invalid price or quantity.", "nextAction": "Check your listing price and quantity.", "reconnectId": null, "reviewListings": true }] })
             } else if id == "conn_held_review_listings" {
@@ -26121,7 +26123,7 @@ async fn a_connections_manual_sync_shows_channels_panel_and_its_writes() {
     assert!(words.contains("Ingest Staged export") && !words.contains("Ingest Live export"), "Channels' actions only: {words}");
     assert!(
         words.contains("Staged: changes were proven")
-            && words.contains("A Staged read checks at most 512 listings or a 1 MB inventory export"),
+            && words.contains("A Staged read checks at most 100,000 listings or a 16 MiB inventory export"),
         "{words}"
     );
     assert!(!html.contains(r#"value="compose""#) && !html.contains(r#"value="release""#));

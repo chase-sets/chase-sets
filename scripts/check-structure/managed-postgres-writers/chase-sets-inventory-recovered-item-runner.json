@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/inventory/features/recovered-items/read-model/recovered-item-runner",
+  "holds": "The recovered item runner holds Inventory's recovered item upsert and updates, audit and value inserts and truncating reset; it reads the shared Fact and each fact's stored actor through the shared handler's source session.",
+  "manifest": "be8786db2b73b2dcbf631da90cad2c23368b350472f44188f0d1a32930b342a8",
+  "consumers": {
+    "examples/recovered_item_runner_parity.rs": "fb7a266f1b7b5fb1ed940438ba8e30d6429ec056fecf8099a8e3b664da85948d",
+    "src/lib.rs": "19d9abff2c349e372fea2f6d16c00ae80ee919f9f3e0ca648df52fb8706b83f4",
+    "src/postgres.rs": "3774f892af03d7b6e13dc61d73b56caaaadf4a2ae4108cf725eda1ed855ca1cc",
+    "src/tests.rs": "93a68216a5b3b14315f9766d4c472eab56a11106f08b17fc61f382605f53619a"
+  }
+}

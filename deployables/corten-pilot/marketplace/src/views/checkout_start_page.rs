@@ -5,6 +5,7 @@
 use corten::prelude::*;
 use platform::{
     numeric_value::MoneyDisplay,
+    surface::{Elevation, Surface},
     theme::gap_2,
     ui::stack::{Gap, Stack as KitStack},
 };
@@ -148,7 +149,11 @@ pub fn CheckoutStartPage<'a>(t: CheckoutMsg, screen: &'a StartScreen) -> impl Re
                         None => {}
                     }
                     if screen.can_continue() {
-                        <section class={Card} aria-labelledby="start-continue">
+                        <section
+                            class={(Card, Surface { elevation: Elevation::Process })}
+                            aria-labelledby="start-continue"
+                            data-surface-role="checkout-entry"
+                        >
                             <h2 id="start-continue" class={PartTitle}>
                                 if screen.who == Who::Guest {
                                     {t.start_guest_checkout_active()}
@@ -181,7 +186,11 @@ pub fn CheckoutStartPage<'a>(t: CheckoutMsg, screen: &'a StartScreen) -> impl Re
                             </form>
                         </section>
                     } else if screen.offer() {
-                        <section class={Card} aria-labelledby="start-register">
+                        <section
+                            class={(Card, Surface { elevation: Elevation::Editorial })}
+                            aria-labelledby="start-register"
+                            data-surface-role="checkout-entry"
+                        >
                             <h2 id="start-register" class={PartTitle}>{t.start_register_to_place_purchase_intent()}</h2>
                             <p class={Muted}>{t.start_registration_purchase_intent_copy()}</p>
                             <p class={(KitStack { gap: Gap::App }, gap_2(), Stack)}>
@@ -190,7 +199,11 @@ pub fn CheckoutStartPage<'a>(t: CheckoutMsg, screen: &'a StartScreen) -> impl Re
                             </p>
                         </section>
                     } else {
-                        <section class={Card} aria-labelledby="start-account">
+                        <section
+                            class={(Card, Surface { elevation: Elevation::Editorial })}
+                            aria-labelledby="start-account"
+                            data-surface-role="checkout-entry"
+                        >
                             <h2 id="start-account" class={PartTitle}>{t.start_account()}</h2>
                             <p class={Muted}>{t.start_sign_in_to_keep_purchases_payments()}</p>
                             <p class={(KitStack { gap: Gap::App }, gap_2(), Stack)}>
@@ -227,7 +240,11 @@ fn RecoveryBanner<'a>(t: CheckoutMsg, kind: Recovery, screen: &'a StartScreen) -
 fn EntrySummary<'a>(t: CheckoutMsg, source: &'a Source) -> impl Render {
     let offer = source.kind == Kind::OfferIntent;
     html! {
-        <section class={Card} aria-labelledby="start-entry">
+        <section
+            class={(Card, Surface { elevation: Elevation::Tinted })}
+            aria-labelledby="start-entry"
+            data-surface-role="checkout-item"
+        >
             <h2 id="start-entry" class={PartTitle}>{title(t, source)}</h2>
             if let Some(subtitle) = source.subtitle() {
                 <p class={Muted}>{subtitle}</p>
@@ -294,7 +311,11 @@ fn Summary<'a>(t: CheckoutMsg, screen: &'a StartScreen) -> impl Render {
         ]
     };
     html! {
-        <aside class={(Card, Aside)} aria-label={t.start_checkout_summary()}>
+        <aside
+            class={(Card, Aside, Surface { elevation: Elevation::Elevated })}
+            aria-label={t.start_checkout_summary()}
+            data-surface-role="checkout-summary"
+        >
             <dl class={Lines}>
                 match source {
                     Some(source) => {

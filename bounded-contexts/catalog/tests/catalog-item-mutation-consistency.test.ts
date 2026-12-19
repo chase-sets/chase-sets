@@ -99,6 +99,7 @@ function createServices(overrides: Partial<CatalogItemServices> = {}): CatalogIt
     commandHandler: async () => {
       throw new Error("command handler not expected");
     },
+    detachPromotionTargetReferences: async () => ({ itemId: "cat_test", detached: [], unlinked: [] }),
     listCatalogItems: async () => ({ items: [], total: 0 }),
     getCatalogItemDetail: async () => null as never,
     getCatalogItemByGtin: async () => null,

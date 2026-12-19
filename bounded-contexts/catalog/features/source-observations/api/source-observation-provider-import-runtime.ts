@@ -452,6 +452,7 @@ export function createSourceObservationProviderImportRuntime({
         observedAt: importObservedAt,
       });
 
+      let reviewedEvidenceChanged = 0;
       if (input.syncRunId && recordedObservations.length > 0) {
         const reconcile = (signal?: AbortSignal) =>
           persistCatalogMergeCandidatesFromObservations(
@@ -459,11 +460,8 @@ export function createSourceObservationProviderImportRuntime({
             input.context,
             { preserveTerminalProviderReplays: true, signal },
           );
-        if (input.runImportSideEffect) {
-          await input.runImportSideEffect(reconcile);
-        } else {
-          await reconcile();
-        }
+        const reconciled = input.runImportSideEffect ? await input.runImportSideEffect(reconcile) : await reconcile();
+        reviewedEvidenceChanged = reconciled.reviewedEvidenceChangedCandidateIds.length;
       }
 
       return {
@@ -477,7 +475,7 @@ export function createSourceObservationProviderImportRuntime({
           payloadFailures.length > 0
             ? payloadFailureReason(payloadFailures, observed, input.providerProfile.displayName)
             : observed > 0
-              ? null
+              ? reviewedEvidenceChangedReason(reviewedEvidenceChanged)
               : `No provider payloads found for ${input.target.name}.`,
         providerUsageEvidence: providerUsageEvidenceFromImportPlan(plan, providerUsageRequestKeys),
       };
@@ -525,6 +523,14 @@ export function createSourceObservationProviderImportRuntime({
     }
 
     return providerAdapterRegistry.require(profileVersion.providerKey);
+  }
+
+  // Reviewed decisions stand; the operator reapplies their Source Observations to update promoted Items.
+  function reviewedEvidenceChangedReason(count: number): string | null {
+    if (count === 0) return null;
+    return count === 1
+      ? "1 reviewed Catalog Merge Candidate kept its decision although its provider evidence changed. Reapply its Source Observations to update a promoted Catalog Item."
+      : `${count} reviewed Catalog Merge Candidates kept their decisions although their provider evidence changed. Reapply their Source Observations to update promoted Catalog Items.`;
   }
 
   function payloadFailureReason(failures: readonly string[], observed: number, providerDisplayName: string): string {

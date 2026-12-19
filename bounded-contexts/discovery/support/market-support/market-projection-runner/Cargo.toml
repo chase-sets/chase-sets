@@ -15,13 +15,12 @@ native-postgres = [
 ]
 
 [dependencies]
-chase-sets-projection-runner = { path = "../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
+chase-sets-projection-runner = { path = "../../../../../infrastructure/bounded-context-runtime/native-projection-runner", features = ["measures"] }
 chase-sets-discovery-projection-slugs = { path = "../../runtime-support/slug-backend" }
 chase-sets-discovery-feed-row-runner = { path = "../../../features/google-shopping-operations/read-model/feed-row-projection-runner" }
 # JSON.parse reads each number as the nearest double; the default parser can miss by one bit.
 # A listing's payload snapshot is stored as its JSON.stringify text, so keys keep insertion order.
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
-sha2 = "0.10"
 bytes = { version = "1", optional = true }
 tokio-postgres = { version = "0.7", optional = true, features = ["with-serde_json-1"] }
 tokio = { version = "1", features = ["rt", "macros", "time"], optional = true }

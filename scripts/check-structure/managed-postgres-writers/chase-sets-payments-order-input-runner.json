@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/payments/features/payments/integrations/order-input/order-input-runner",
+  "holds": "The Payments order input runner holds Payments' order input projection writes and reads the shared Fact.",
+  "manifest": "0a8def3710d8dc5b1cf80ec457907d14a283bb823a715a233d66ca641145954d",
+  "consumers": {
+    "examples/payments_order_input_runner_parity.rs": "55ab90d168ed6ddb5687b836feb032a10148be6c6a8190a36c248376d4fae28e",
+    "src/lib.rs": "4c660b9965014c8c5a854a5759b2a9e2f8e5374db9c91c29b4e6f515b6971159",
+    "src/postgres.rs": "a957145eef9f0357f4a1110e2bb2fa0ebe9d49182f08b7ddff189e8a64a58fc6",
+    "src/tests.rs": "cee20a6690342bd9743e0231328106ede6c34e3d4b72420f8fa95334c786c1eb"
+  }
+}

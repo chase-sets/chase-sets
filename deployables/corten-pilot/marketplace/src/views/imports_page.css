@@ -34,16 +34,25 @@
   padding: var(--space-5);
   padding-right: clamp(7.75rem, 31%, 18rem);
   box-shadow:
-    inset 0 1px 0 #ffffff38,
+    inset 0 1px 0 color-mix(in srgb, var(--color-spotlight-foreground) 22%, transparent),
     var(--shadow-sm);
   background:
-    repeating-radial-gradient(ellipse at 108% 180%, transparent 0 8%, #ffffff0d 8.1% 8.3%),
-    linear-gradient(115deg, #251e54, #4a378f 60%, #8164d2);
-  color: white;
+    repeating-radial-gradient(
+      ellipse at 108% 180%,
+      transparent 0 8%,
+      color-mix(in srgb, var(--color-spotlight-foreground) 6%, transparent) 8.1% 8.3%
+    ),
+    linear-gradient(
+      115deg,
+      var(--color-spotlight-background),
+      color-mix(in srgb, var(--color-primary) 45%, var(--color-spotlight-background)) 60%,
+      color-mix(in srgb, var(--color-primary) 75%, var(--color-spotlight-background))
+    );
+  color: var(--color-spotlight-foreground);
 }
 .heading:has(.sorter) .eyebrow,
 .heading:has(.sorter) .muted {
-  color: #eeeaff;
+  color: color-mix(in srgb, var(--color-spotlight-foreground) 88%, var(--color-primary));
 }
 .sorter {
   width: clamp(8rem, 34%, 16rem);
@@ -52,7 +61,7 @@
   right: 0;
   top: 50%;
   translate: 0 -50%;
-  filter: drop-shadow(0 0.75rem 0.5rem #19103977);
+  filter: drop-shadow(0 0.75rem 0.5rem color-mix(in srgb, var(--color-spotlight-background) 70%, transparent));
   pointer-events: none;
 }
 @media (width < 32rem) {
