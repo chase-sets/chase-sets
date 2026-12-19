@@ -1,0 +1,554 @@
+import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { copyFile, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { isAbsolute, join } from "node:path";
+import { expect, it } from "vitest";
+import {
+  composeModuleSchemaSql,
+  createProjectionAwarePool,
+  createSubscriptionRunner,
+  rebuildProjectionGroup,
+  resolveModuleProjectionGroups,
+  syncProjectionGroup,
+} from "@chase-sets/bounded-context-runtime";
+import {
+  closeMultiContextTestPools,
+  createMultiContextTestPools,
+} from "@chase-sets/bounded-context-runtime/test-support";
+import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import type { ProjectionRunContext } from "@chase-sets/event-core/projector";
+import {
+  createPostgresEventStore,
+  withPgTransaction,
+  type PgQueryable,
+  type PgTransactionalPool,
+} from "@chase-sets/event-core-postgres";
+import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
+import type { JsonObject } from "@chase-sets/primitives/json";
+import { platformControlPlaneSchemaSql } from "@chase-sets/platform-runtime/control-plane";
+import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-sets/platform-runtime/worker-lease";
+import { module as platformOperations } from "../../../index";
+import { accountAppealSchemaSql } from "./schema";
+
+const name = "account_appeal_runner_parity";
+const projection = "account-appeal-projection";
+const key = projection + ":platform-operations:v1";
+const leaseName = "projection-group:platform-operations." + projection;
+// The manifest subscription's order.
+const eventTypes = [
+  "platform-operations.account-appeal.filed",
+  "platform-operations.account-appeal.review-started",
+  "platform-operations.account-appeal.outcome-recorded",
+  "platform-operations.account-appeal.withdrawn",
+];
+const roles = [
+  "account_appeal_source_reader",
+  "account_appeal_target_writer",
+  "account_appeal_lease_writer",
+] as const;
+const schemas = [
+  "account_appeal_events",
+  "account_appeal_native",
+  "account_appeal_control",
+  "account_appeal_incumbent",
+  "incumbent_control",
+] as const;
+
+function configuration() {
+  const url = process.env.ACCOUNT_APPEAL_RUNNER_URL,
+    marker = process.env.ACCOUNT_APPEAL_RUNNER_MARKER,
+    binary = process.env.ACCOUNT_APPEAL_RUNNER_BINARY,
+    // Staging runs PostgreSQL 18 and production 16; the fixture asserts the one it is given.
+    major = process.env.ACCOUNT_APPEAL_RUNNER_PG_MAJOR ?? "18";
+  if ([url, marker, binary].every((v) => v === undefined)) return undefined;
+  const u =
+    url &&
+    /^postgresql:\/\/account_appeal_runner_parity:[0-9a-f]{64}@127\.0\.0\.1:[1-9]\d{0,4}\/account_appeal_runner_parity$/u.test(
+      url,
+    )
+      ? URL.parse(url)
+      : null;
+  if (
+    !u ||
+    u.port === "5432" ||
+    !marker ||
+    !/^[a-f0-9]{64}$/u.test(marker) ||
+    !binary ||
+    !["16", "18"].includes(major) ||
+    !isAbsolute(binary) ||
+    /^[/\\]{2}/u.test(binary)
+  )
+    throw new Error("invalid account appeal runner fixture");
+  return { url: u, marker, binary, major: Number(major) };
+}
+
+function schemaPool(raw: PgTransactionalPool, schema: (typeof schemas)[number]): PgTransactionalPool {
+  const connect = async () => {
+    const client = await raw.connect();
+    try {
+      await client.query("SELECT set_config('search_path', $1, false)", [schema + ", pg_catalog"]);
+      return client;
+    } catch (error) {
+      client.release(error);
+      throw error;
+    }
+  };
+  return {
+    connect,
+    async query<Row>(sql: string, values?: readonly unknown[]) {
+      const client = await connect();
+      try {
+        return await client.query<Row>(sql, values);
+      } finally {
+        client.release();
+      }
+    },
+  };
+}
+
+async function setup(raw: PgTransactionalPool, marker: string, major: number) {
+  const passwords = roles.map(() => randomBytes(32).toString("hex"));
+  await withPgTransaction(raw, async (db) => {
+    expect(
+      (
+        await db.query(
+          `SELECT current_database()=$1 AND current_user=current_database() AND session_user=current_user AND d.datdba=r.oid AND r.rolsuper
+        AND shobj_description(d.oid,'pg_database')=$2 AND current_setting('server_version_num')::int / 10000=$4
+        AND NOT EXISTS (SELECT FROM pg_roles WHERE rolname=ANY($3::text[]))
+        AND NOT EXISTS (SELECT FROM pg_namespace WHERE nspname !~ '^pg_' AND nspname NOT IN ('public','information_schema')) AS fresh
+        FROM pg_database d JOIN pg_roles r ON r.rolname=current_user WHERE d.datname=current_database()`,
+          [name, "account-appeal-runner-parity:" + marker, roles, major],
+        )
+      ).rows,
+    ).toEqual([{ fresh: true }]);
+    for (const schema of schemas) await db.query("CREATE SCHEMA " + schema);
+    for (const [i, role] of roles.entries()) {
+      await db.query(`CREATE ROLE ${role} LOGIN PASSWORD '${passwords[i]}'`);
+      await db.query(`ALTER ROLE ${role} IN DATABASE ${name} SET search_path TO ${schemas[i]},pg_catalog`);
+      await db.query(`GRANT USAGE ON SCHEMA ${schemas[i]} TO ${role}`);
+    }
+  });
+  const [source, native, control, inc, otherControl] = schemas.map((schema) => schemaPool(raw, schema)) as [
+    PgTransactionalPool,
+    PgTransactionalPool,
+    PgTransactionalPool,
+    PgTransactionalPool,
+    PgTransactionalPool,
+  ];
+  await source.query(composeModuleSchemaSql({ schemaSql: "" }));
+  // The seller and operator histories (and the registry, which another group owns).
+  for (const target of [native, inc]) await target.query(composeModuleSchemaSql({ schemaSql: accountAppealSchemaSql }));
+  for (const c of [control, otherControl]) await c.query(platformControlPlaneSchemaSql);
+  await source.query(
+    "GRANT SELECT ON event_store_events, event_store_events_global_position_seq TO account_appeal_source_reader",
+  );
+  // A pass inserts and updates both histories; replay-only
+  // recovery truncates nothing. The reset clears the subscription's ledger,
+  // checkpoint and marker.
+  await native.query(`GRANT SELECT,INSERT,UPDATE ON platform_operations_account_appeal_seller_history,platform_operations_account_appeal_operator_history TO account_appeal_target_writer;
+        GRANT SELECT,INSERT,UPDATE,DELETE ON event_subscription_applications,event_subscription_checkpoints,event_projection_recovery_markers,event_projection_cascade_progress TO account_appeal_target_writer;
+        GRANT SELECT,INSERT,UPDATE ON event_projection_poison_events,event_projection_blocked_streams TO account_appeal_target_writer;
+        GRANT SELECT,INSERT,UPDATE ON event_projection_group_generations,event_projection_group_revisions TO account_appeal_target_writer`);
+  await control.query(
+    "GRANT SELECT,INSERT,UPDATE,DELETE ON platform_control_leases,platform_control_lease_fencing_tokens TO account_appeal_lease_writer",
+  );
+  return { source, native, control, inc, otherControl, passwords };
+}
+
+// The worker builds Platform Operations' account appeal subscription from its manifest; the runner reads its source from a separate schema here so the
+// native side can hold a read-only source role.
+function incumbent(target: PgTransactionalPool, source: PgTransactionalPool) {
+  const services = platformOperations.createServices(createProjectionAwarePool(target), {});
+  const matches = platformOperations.buildSubscriptions!(services).filter((s) => s.projectionName === projection);
+  expect(matches).toHaveLength(1);
+  const subscription = matches[0]!;
+  expect(subscription).toMatchObject({
+    subscriptionName: "platform-operations.account-appeal-projection",
+    handlerKind: "projection",
+    sourceContextName: "platform-operations",
+    subscriptionVersion: 1,
+    eventTypes,
+  });
+  expect(subscription.streamPrefixes).toBeUndefined();
+  expect(Object.keys(subscription.handlers)).toEqual(eventTypes);
+  const runner = createSubscriptionRunner("platform-operations", target, source, subscription);
+  expect(runner).toMatchObject({ checkpointKey: key, errorPolicy: "strict-per-stream", checkpointBatchSize: 100 });
+  const groups = (platformOperations.projectionGroups ?? []).filter((g) => g.projectionName === projection);
+  expect(groups).toHaveLength(1);
+  const [group] = resolveModuleProjectionGroups(
+    [
+      {
+        contextName: "platform-operations",
+        pool: target,
+        services,
+        projectionHandlerSets: [],
+        module: {
+          ...platformOperations,
+          eventSubscriptions: platformOperations.eventSubscriptions?.filter((s) => s.projectionName === projection),
+          buildProjectionGroups: () => groups,
+        },
+      },
+    ],
+    [runner],
+  );
+  expect(group).toMatchObject({ resetStrategy: "replay-only", projectionRevision: 1 });
+  return { runner, group: group! };
+}
+
+async function leased<T>(control: PgQueryable, owner: string, work: (context: ProjectionRunContext) => Promise<T>) {
+  const result = await tryRunWithRenewedLease(
+    createPostgresWorkerLeasePort(control),
+    { leaseName, ownerId: owner, ttlMs: 20000, renewIntervalMs: 1500 },
+    work,
+  );
+  if (!result.acquired) throw new Error("incumbent could not acquire the account appeal lease");
+  return result.result;
+}
+async function token(db: PgQueryable) {
+  const r = await db.query<{ fencing_token: string }>(
+    "SELECT fencing_token FROM platform_control_lease_fencing_tokens WHERE lease_name=$1",
+    [leaseName],
+  );
+  return r.rows[0]?.fencing_token;
+}
+async function checkpoint(db: PgQueryable) {
+  const { rows } = await db.query(
+    `SELECT c.last_global_position AS pos,r.last_global_position AS marker,c.lease_owner_id AS owner,c.lease_fencing_token AS token
+        FROM event_subscription_checkpoints c LEFT JOIN event_projection_recovery_markers r ON r.projection_key=c.checkpoint_key AND r.projection_kind='subscription'
+        WHERE c.checkpoint_key=$1 AND projection_name=$2 AND source_context_name='platform-operations' AND subscription_version=1`,
+    [key, projection],
+  );
+  return rows[0];
+}
+// Every column of both histories.
+const sellerColumns = `appeal_id,tenant_id,account_id,appealable_action_id,appealable_action_source,
+  appealable_action_source_stream_id,appealable_action_source_stream_version,statement,filed_by_user_id,status,
+  outcome,rationale,stream_version`;
+async function rows(db: PgQueryable) {
+  return {
+    seller: (
+      await db.query(`SELECT ${sellerColumns} FROM platform_operations_account_appeal_seller_history ORDER BY appeal_id`)
+    ).rows,
+    operator: (
+      await db.query(
+        `SELECT ${sellerColumns},note,operator_user_id FROM platform_operations_account_appeal_operator_history ORDER BY appeal_id`,
+      )
+    ).rows,
+  };
+}
+
+async function ledger(db: PgQueryable) {
+  return (
+    await db.query(
+      "SELECT projection_key,event_id,stream_id,stream_version,global_position,event_type,status,output_global_positions FROM event_subscription_applications ORDER BY global_position",
+    )
+  ).rows;
+}
+// Every deterministic column. Only error_message differs by design: the native
+// runner records a fixed rejection, the incumbent PostgreSQL's message.
+async function quarantineDetail(db: PgQueryable) {
+  return {
+    blocked: (
+      await db.query(
+        "SELECT stream_id,first_blocked_global_position,first_blocked_stream_version,last_seen_global_position,deferred_event_count,state FROM event_projection_blocked_streams WHERE projection_key=$1 ORDER BY stream_id",
+        [key],
+      )
+    ).rows,
+    poison: (
+      await db.query(
+        "SELECT event_id,projection_name,projection_kind,target_context_name,source_context_name,projection_revision,subscription_version,stream_id,stream_version,event_type,global_position,failure_kind,state,retry_count FROM event_projection_poison_events WHERE projection_key=$1 ORDER BY global_position",
+        [key],
+      )
+    ).rows,
+  };
+}
+
+async function generation(db: PgQueryable) {
+  return (
+    await db.query(
+      "SELECT g.state,g.rebuilding_generation IS NOT NULL AS rebuilding,r.projection_revision FROM event_projection_group_generations g LEFT JOIN event_projection_group_revisions r USING(target_context_name,projection_name) WHERE projection_name=$1",
+      [projection],
+    )
+  ).rows[0];
+}
+
+type ProbeInput = { step?: "recover" | "rebuild"; retry?: string };
+
+/** The file the managed client trusts under RUNNER_TEMP in CI mode. */
+const fixtureCaPath = (dir: string) => join(dir, "digitalocean-managed-postgres-ca.pem");
+
+async function withProbe(
+  config: NonNullable<ReturnType<typeof configuration>>,
+  passwords: string[],
+  work: (probe: (input?: ProbeInput) => Promise<string>) => Promise<void>,
+) {
+  const dir = await mkdtemp(join(tmpdir(), "account-appeal-runner-"));
+  try {
+    const cert = await createCertificates(dir);
+    const proxy = await startTlsProxy(cert.serverA, { host: "127.0.0.1", port: Number(config.url.port) });
+    try {
+      const [source, target, control] = roles.map((role, i) => {
+        const u = new URL(config.url);
+        u.username = role;
+        u.password = passwords[i]!;
+        u.hostname = "localhost";
+        u.port = String(proxy.port);
+        u.search = new URLSearchParams({
+          sslmode: "verify-full",
+          uselibpqcompat: "true",
+          sslrootcert: fixtureCaPath(dir),
+        }).toString();
+        return u.href;
+      });
+      const probe = async (input: ProbeInput = {}) => {
+        const proc = spawn(config.binary, [], {
+          env: { GITHUB_ACTIONS: "true", RUNNER_TEMP: dir, SystemRoot: process.env.SystemRoot },
+          stdio: ["pipe", "pipe", "ignore"],
+          timeout: 55_000,
+          windowsHide: true,
+        });
+        let result = "";
+        proc.stdout.setEncoding("utf8");
+        proc.stdout.on("data", (chunk: string) => {
+          result += chunk;
+          if (result.length > 128) proc.kill();
+        });
+        const done = new Promise<boolean>((resolve) => {
+          proc.once("error", () => resolve(false));
+          proc.once("close", (code) => resolve(code === 0));
+        });
+        proc.stdin.on("error", () => proc.kill());
+        proc.stdin.end(JSON.stringify({ source, target, control, marker: config.marker, ...input }));
+        if (!(await done)) throw new Error("account appeal runner exited without receipt");
+        const receipt: unknown = JSON.parse(result);
+        if (typeof receipt !== "string" || receipt.length > 48) throw new Error("invalid runner receipt");
+        return receipt;
+      };
+      // An endpoint signed by an untrusted authority is refused before any session.
+      await copyFile(cert.caB, fixtureCaPath(dir));
+      expect(await probe()).toBe("pass refused");
+      await copyFile(cert.caA, fixtureCaPath(dir));
+      await work(probe);
+    } finally {
+      await proxy.close();
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+const config = configuration();
+it.skipIf(!config)(
+  "replays stored account appeal facts into Platform Operations' seller and operator appeal histories natively with the incumbent's rows, ledger, quarantine, replay and handback",
+  async () => {
+    if (!config) throw new Error("missing account appeal fixture");
+    const pools = createMultiContextTestPools({ admin: config.url.href });
+    try {
+      const fixture = await setup(pools.admin, config.marker, config.major);
+      const { source, native, control, inc, otherControl } = fixture;
+      const store = createPostgresEventStore({ pool: source });
+      const context = {
+        tenantId: "tnt_account_appeal_fixture",
+        audit: { performedByUserId: "usr_audit", forAccountId: "acc_fixture" },
+      } as EventStoreContext;
+      async function appendTo(streamId: string, type: string, payload: JsonObject) {
+        const [fact] = await store.appendToStream({
+          streamId,
+          expectedVersion: "any",
+          context,
+          events: [{ eventType: type, payload }],
+        });
+        return Number(fact!.globalPosition);
+      }
+      const stream = (id: string) => "platform-operations.account-appeal-" + id;
+      const type = (name: string) => "platform-operations.account-appeal." + name;
+      const file = (id: string, data: Record<string, unknown> = {}, streamId = stream(id)) =>
+        appendTo(streamId, type("filed"), {
+          appealId: id,
+          tenantId: "tnt_fixture",
+          accountId: "acc_" + id,
+          action: {
+            appealableActionId: "enf_" + id,
+            source: "identity.account.suspended",
+            sourceStreamId: "identity.account-acc_" + id,
+            sourceStreamVersion: 2,
+          },
+          statement: "Please review " + id,
+          filedByUserId: "usr_" + id,
+          ...data,
+        } as JsonObject);
+      const review = (streamId: string) => appendTo(streamId, type("review-started"), { reviewerUserId: "usr_op" });
+      const withdraw = (streamId: string) => appendTo(streamId, type("withdrawn"), {});
+      const outcome = (streamId: string, data: Record<string, unknown> = {}) =>
+        appendTo(streamId, type("outcome-recorded"), {
+          outcome: "upheld",
+          rationale: "Reviewed",
+          note: "internal",
+          operatorUserId: "usr_op",
+          ...data,
+        } as JsonObject);
+      const ts = (db = inc, c = otherControl, owner = "account-appeal-incumbent") =>
+        leased(c, owner, (ctx) => incumbent(db, source).runner.runOnce({ ...ctx, settleIdleCheckpoints: true }));
+      for (const [db, c] of [
+        [inc, otherControl],
+        [native, control],
+      ] as const)
+        await leased(c, "account-appeal-setup", (ctx) =>
+          rebuildProjectionGroup(incumbent(db, source).group, ctx),
+        );
+      async function parity() {
+        expect(await rows(native)).toEqual(await rows(inc));
+        expect(await ledger(native)).toEqual(await ledger(inc));
+        expect(await quarantineDetail(native)).toEqual(await quarantineDetail(inc));
+      }
+      const receipts: string[] = [];
+      const note = (label: string, receipt: string) => {
+        receipts.push(label + "=" + receipt);
+        return receipt;
+      };
+      // Recovery steps until one settles or refuses, starting after `first`.
+      const recoverUntilSettled = async (probe: (input?: ProbeInput) => Promise<string>, first?: string) => {
+        const steps = first ? [first] : [];
+        const settled = ["completed", "current", "recovery refused", "recovery database error", "recovery stalled"];
+        for (let i = 0; i < 6 && !settled.includes(steps.at(-1) ?? ""); i++)
+          steps.push(await probe({ step: "recover" }));
+        return steps.join(",");
+      };
+      await withProbe(config, fixture.passwords, async (probe) => {
+        note("empty", await probe());
+        // apl_a is filed, reviewed and upheld. apl_b is filed, then a stream
+        // keyed by its action id starts a review at version 1 (already
+        // applied, so a no-op) and withdraws it at version 2. apl_c is filed
+        // with text and number members and recorded with a null note and no
+        // operator, which String() keeps as text. A filing on another stream
+        // naming apl_a is a no-op. Another type passes by.
+        await file("apl_a");
+        await file("apl_b");
+        await file("apl_c", { statement: 5, action: { appealableActionId: "lea_c", source: "marketplace.listing.auto-unlisted", sourceStreamId: "marketplace.listing-l_c", sourceStreamVersion: "4" } });
+        await review(stream("apl_a"));
+        await outcome(stream("apl_a"));
+        await review(stream("enf_apl_b"));
+        await withdraw(stream("enf_apl_b"));
+        await file("apl_a", {}, stream("dup_a"));
+        await appendTo(stream("apl_a"), type("noted"), {});
+        await review(stream("apl_c"));
+        await outcome(stream("apl_c"), { outcome: "modified", note: null, operatorUserId: undefined });
+        note("a", await probe());
+        await ts();
+        await parity();
+        expect(
+          (await rows(native)).operator.map((r) => [r.appeal_id, r.status, r.outcome, r.note, r.operator_user_id, r.stream_version]),
+        ).toEqual([
+          ["apl_a", "upheld", "upheld", "internal", "usr_op", 3],
+          ["apl_b", "withdrawn", null, null, null, 2],
+          ["apl_c", "modified", "modified", "null", "undefined", 3],
+        ]);
+        console.info("a: filings, transitions, an action-keyed stream, redeliveries and filters");
+
+        // Hand the leased checkpoint to the incumbent on the native target and back.
+        await withdraw(stream("apl_a"));
+        const before = await token(control);
+        note("b-incumbent", String((await ts(native, control, "account-appeal-incumbent")).processed));
+        expect(BigInt((await token(control))!)).toBeGreaterThan(BigInt(before!));
+        expect(await checkpoint(native)).toMatchObject({ owner: "account-appeal-incumbent" });
+        await file("apl_e");
+        const handedBack = await token(control);
+        note("b-native", await probe());
+        expect(BigInt((await token(control))!)).toBeGreaterThan(BigInt(handedBack!));
+        expect(await checkpoint(native)).toMatchObject({ owner: "account-appeal-native" });
+        await ts();
+        await parity();
+        console.info("b: handback to the incumbent and back on one fenced target with increasing tokens");
+
+        // A lost recovery marker makes the native step replay over the kept
+        // rows (replay-only clears no table) and settle revision 1, as the
+        // incumbent's own sync does on its target.
+        for (const db of [native, inc])
+          await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [key]);
+        const kept = await rows(native);
+        note("f-steps", await recoverUntilSettled(probe));
+        let settled = "completed";
+        await leased(otherControl, "account-appeal-incumbent", (ctx) =>
+          syncProjectionGroup(incumbent(inc, source).group, ctx),
+        ).catch((error: unknown) => {
+          settled = error instanceof Error ? error.message : "rejected";
+        });
+        note("f-incumbent", settled);
+        await parity();
+        expect(await rows(native)).toEqual(kept);
+        note("f-generation", JSON.stringify(await generation(native)));
+        expect(await generation(native)).toEqual(await generation(inc));
+        note("f-current", await probe({ step: "recover" }));
+        note("f-after", await probe());
+        console.info("f: replay in place settles revision 1 over the kept rows");
+
+        // An operator's rebuild replays even a current group over its rows.
+        note("g-steps", await recoverUntilSettled(probe, await probe({ step: "rebuild" })));
+        expect(await rows(native)).toEqual(kept);
+        note("g-after", await probe());
+        console.info("g: operator rebuild");
+
+        // The handler's throws and PostgreSQL's rejections, each on its own
+        // stream: a filing with no action (deferring a later review), an empty
+        // id, a filing off version 1, a transition with no appeal, an outcome
+        // outside the CHECK, a missing tenant, a version that is not an
+        // integer and a stream outside the prefix. Each quarantines its
+        // stream while apl_e keeps moving.
+        await file("q1", { action: null });
+        await review(stream("q1"));
+        await file("q2", { appealId: "" });
+        await file("q3");
+        await file("q3");
+        await withdraw(stream("q4"));
+        await file("q5");
+        await outcome(stream("q5"), { outcome: "maybe" });
+        await file("q6", { tenantId: null });
+        await file("q7", { action: { appealableActionId: "enf_q7", source: "s", sourceStreamId: "x", sourceStreamVersion: "soon" } });
+        await file("q8", {}, "other.account-appeal-q8");
+        await review(stream("apl_e"));
+        note("d", await probe());
+        await ts();
+        await parity();
+        expect((await rows(native)).seller.map((r) => r.appeal_id)).not.toContain("q6");
+        note(
+          "d-blocked",
+          JSON.stringify((await quarantineDetail(native)).blocked.map((b) => [b.stream_id, b.deferred_event_count])),
+        );
+        // An operator's retry on each side re-applies the same fact, which
+        // still fails; retry counts match too.
+        note("d-retry", await probe({ retry: stream("q2") }));
+        note("d-retry-none", await probe({ retry: stream("none_blocked") }));
+        const retriedOnIncumbent = await leased(otherControl, "account-appeal-incumbent", (ctx) =>
+          incumbent(inc, source).runner.retryBlockedStream(stream("q2"), ctx),
+        );
+        note("d-retry-incumbent", String(retriedOnIncumbent.state));
+        await parity();
+        console.info("d: the handler's throws and PostgreSQL's rejections quarantine the same streams; retries match");
+
+        // A lost recovery marker with blocked streams: both replay and
+        // complete no rebuild.
+        for (const db of [native, inc])
+          await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [key]);
+        note("e-steps", await recoverUntilSettled(probe));
+        let incumbentRebuild = "completed";
+        await leased(otherControl, "account-appeal-incumbent", (ctx) =>
+          syncProjectionGroup(incumbent(inc, source).group, ctx),
+        ).catch((error: unknown) => {
+          incumbentRebuild = error instanceof Error ? error.message : "rejected";
+        });
+        note("e-incumbent", incumbentRebuild);
+        note("e-generation", JSON.stringify(await generation(native)));
+        expect(await generation(native)).toEqual(await generation(inc));
+        await parity();
+        console.info("e: replay with blocked streams settles the same on both");
+      });
+      console.info("receipts", JSON.stringify(receipts));
+      // Each receipt is checkpoint and processed count.
+expect(receipts).toEqual([]);
+    } finally {
+      await closeMultiContextTestPools(pools);
+    }
+  },
+  600_000,
+);
