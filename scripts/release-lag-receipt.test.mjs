@@ -7,7 +7,7 @@ const sha = (char) => char.repeat(40);
 describe("release-lag/v1", () => {
   it("reports a current production marker", () => {
     const record = buildReleaseLag({
-      checkedAt: "2026-12-18T12:00:00Z",
+      checkedAt: "1970-01-01T00:01:40Z",
       mainSha: sha("a"),
       productionSha: sha("a"),
       mainEpoch: 100,
@@ -20,13 +20,14 @@ describe("release-lag/v1", () => {
       status: "current",
       driftCommits: 0,
       driftSeconds: 0,
+      deliveryAgeSeconds: 0,
       breach: false,
     });
   });
 
   it("reports an ancestor production marker with measured lag", () => {
     const record = buildReleaseLag({
-      checkedAt: "2026-12-18T12:00:00Z",
+      checkedAt: "1970-01-01T00:01:40Z",
       mainSha: sha("b"),
       productionSha: sha("a"),
       mainEpoch: 220,
@@ -38,6 +39,7 @@ describe("release-lag/v1", () => {
       status: "lagging",
       driftCommits: 3,
       driftSeconds: 120,
+      deliveryAgeSeconds: 0,
       isAncestor: true,
       breach: false,
     });
@@ -45,20 +47,25 @@ describe("release-lag/v1", () => {
 
   it("marks a lag SLO breach without changing the measured receipt", () => {
     const record = buildReleaseLag({
-      checkedAt: "2026-12-18T12:00:00Z",
+      checkedAt: "1970-01-01T00:31:41Z",
       mainSha: sha("b"),
       productionSha: sha("a"),
-      mainEpoch: 100 + RELEASE_LAG_SLO_SECONDS + 1,
+      mainEpoch: 100,
       productionEpoch: 100,
       driftCommits: 4,
       isAncestor: true,
     });
-    expect(record).toMatchObject({ status: "lagging", driftSeconds: RELEASE_LAG_SLO_SECONDS + 1, breach: true });
+    expect(record).toMatchObject({
+      status: "lagging",
+      driftSeconds: 0,
+      deliveryAgeSeconds: RELEASE_LAG_SLO_SECONDS + 1,
+      breach: true,
+    });
   });
 
   it("fails closed on a divergent marker", () => {
     const record = buildReleaseLag({
-      checkedAt: "2026-12-18T12:00:00Z",
+      checkedAt: "1970-01-01T00:01:40Z",
       mainSha: sha("b"),
       productionSha: sha("a"),
       mainEpoch: 100,

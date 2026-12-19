@@ -30,8 +30,11 @@ export function buildReleaseLag({
   }
   if (!Number.isSafeInteger(driftCommits) || driftCommits < 0) throw new Error("release-lag-commit-count-invalid");
   if (typeof isAncestor !== "boolean") throw new Error("release-lag-ancestry-invalid");
+  const checkedEpoch = Date.parse(checkedAt);
+  if (!Number.isFinite(checkedEpoch) || checkedEpoch < 0) throw new Error("release-lag-check-time-invalid");
   const driftSeconds = Math.max(0, mainEpoch - productionEpoch);
   const status = mainSha === productionSha ? "current" : isAncestor ? "lagging" : "diverged";
+  const deliveryAgeSeconds = status === "current" ? 0 : Math.max(0, Math.floor(checkedEpoch / 1000) - mainEpoch);
   return {
     schemaVersion: RELEASE_LAG_VERSION,
     checkedAt,
@@ -40,8 +43,9 @@ export function buildReleaseLag({
     isAncestor,
     driftCommits,
     driftSeconds,
+    deliveryAgeSeconds,
     status,
-    breach: status === "diverged" || driftSeconds > RELEASE_LAG_SLO_SECONDS,
+    breach: status === "diverged" || deliveryAgeSeconds > RELEASE_LAG_SLO_SECONDS,
   };
 }
 
@@ -90,7 +94,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
   }
   await writeFile(outPath, `${JSON.stringify(output, null, 2)}\n`);
   if (summaryPath) {
-    const line = `### Main to production\n\n- Status: **${record.status}**\n- Main: \`${record.mainSha}\`\n- Production: \`${record.productionSha}\`\n- Commit lag: **${record.driftCommits}**\n- Age lag: **${record.driftSeconds}s**\n- SLO breach: **${record.breach ? "yes" : "no"}** (30-minute bound)\n`;
+    const line = `### Main to production\n\n- Status: **${record.status}**\n- Main: \`${record.mainSha}\`\n- Production: \`${record.productionSha}\`\n- Commit lag: **${record.driftCommits}**\n- Commit-time drift: **${record.driftSeconds}s**\n- Delivery age: **${record.deliveryAgeSeconds}s**\n- SLO breach: **${record.breach ? "yes" : "no"}** (30-minute bound)\n`;
     await appendFile(summaryPath, `\n${line}`);
   }
 }
