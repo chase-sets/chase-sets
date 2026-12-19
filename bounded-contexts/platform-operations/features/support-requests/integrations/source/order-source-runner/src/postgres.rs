@@ -123,7 +123,13 @@ mod tests {
         assert!(TextBind::accepts(&Type::TIMESTAMPTZ));
         assert!(TextBind::accepts(&Type::NUMERIC));
         assert!(TextBind::accepts(&Type::JSONB));
-        for ty in [Type::JSON, Type::INT4, Type::INT8, Type::TEXT_ARRAY, Type::TIMESTAMP] {
+        for ty in [
+            Type::JSON,
+            Type::INT4,
+            Type::INT8,
+            Type::TEXT_ARRAY,
+            Type::TIMESTAMP,
+        ] {
             assert!(!TextBind::accepts(&ty));
         }
     }

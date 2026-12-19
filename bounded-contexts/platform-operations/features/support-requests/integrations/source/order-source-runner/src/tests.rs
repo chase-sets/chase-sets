@@ -56,7 +56,9 @@ fn upsert(email: Option<&str>, context: Value) -> Step {
 /// The return context's parsed lines, for comparing without key order.
 fn context(data: Value) -> Value {
     match step(CREATED, data) {
-        Step::Run(statement) => serde_json::from_str(statement.values[5].as_deref().unwrap()).unwrap(),
+        Step::Run(statement) => {
+            serde_json::from_str(statement.values[5].as_deref().unwrap()).unwrap()
+        }
         other => panic!("{other:?}"),
     }
 }
@@ -172,7 +174,9 @@ fn the_handlers_are_the_incumbent_text() {
     let end = start + source[start..].find("\n}\n").unwrap();
     assert_eq!(
         &source[start..end],
-        format!("export function buildSupportOrderSourceProjectionHandlers(db: PgQueryable): ProjectorHandlerMap {{\n  return {{\n    \"ordering.order.created\": async (event) => {{\n      const data = event.data as {{\n        orderId: string;\n        buyerAccountId: string;\n        shippingDestinationSnapshot?: {{ email?: string | null }} | null;\n        sellerAccountId: string;\n        totalAmount: string;\n        lines?: Array<{{\n          lineId?: string;\n          listingId?: string;\n          itemTitle?: string;\n          productSummary?: string | null;\n          quantity?: number;\n          gradedCard?: {{\n            gradingCompany?: string;\n            grade?: string;\n            certificationNumber?: string | null;\n          }} | null;\n        }}>;\n      }};\n      const returnContext = (data.lines ?? []).map((line) => ({{\n        lineId: String(line.lineId ?? \"\"),\n        listingId: String(line.listingId ?? \"\"),\n        itemTitle: String(line.itemTitle ?? \"Item\"),\n        productSummary: line.productSummary ?? null,\n        quantity: Math.max(1, Math.trunc(Number(line.quantity ?? 1))),\n        gradedCard: line.gradedCard\n          ? {{\n              gradingCompany: String(line.gradedCard.gradingCompany ?? \"\"),\n              grade: String(line.gradedCard.grade ?? \"\"),\n              certificationNumber: line.gradedCard.certificationNumber ?? null,\n            }}\n          : null,\n      }}));\n\n      await db.query(\n        `{UPSERT}`,\n        [\n          data.orderId,\n          data.buyerAccountId,\n          data.shippingDestinationSnapshot?.email?.trim() || null,\n          data.sellerAccountId,\n          data.totalAmount,\n          JSON.stringify(returnContext),\n        ],\n      );\n    }},\n    \"ordering.order.cancelled\": async (event) => {{\n      const data = event.data as {{\n        orderId: string;\n        cancelledAt: string;\n      }};\n\n      await db.query(\n        `{CANCEL}`,\n        [data.orderId, data.cancelledAt],\n      );\n    }},\n    \"ordering.order.ready-for-fulfillment-recorded\": async (event) => {{\n      const data = event.data as {{\n        orderId: string;\n        readyForFulfillmentAt: string;\n      }};\n\n      await db.query(\n        `{READY_SQL}`,\n        [data.orderId, data.readyForFulfillmentAt],\n      );\n    }},\n  }};")
+        format!(
+            "export function buildSupportOrderSourceProjectionHandlers(db: PgQueryable): ProjectorHandlerMap {{\n  return {{\n    \"ordering.order.created\": async (event) => {{\n      const data = event.data as {{\n        orderId: string;\n        buyerAccountId: string;\n        shippingDestinationSnapshot?: {{ email?: string | null }} | null;\n        sellerAccountId: string;\n        totalAmount: string;\n        lines?: Array<{{\n          lineId?: string;\n          listingId?: string;\n          itemTitle?: string;\n          productSummary?: string | null;\n          quantity?: number;\n          gradedCard?: {{\n            gradingCompany?: string;\n            grade?: string;\n            certificationNumber?: string | null;\n          }} | null;\n        }}>;\n      }};\n      const returnContext = (data.lines ?? []).map((line) => ({{\n        lineId: String(line.lineId ?? \"\"),\n        listingId: String(line.listingId ?? \"\"),\n        itemTitle: String(line.itemTitle ?? \"Item\"),\n        productSummary: line.productSummary ?? null,\n        quantity: Math.max(1, Math.trunc(Number(line.quantity ?? 1))),\n        gradedCard: line.gradedCard\n          ? {{\n              gradingCompany: String(line.gradedCard.gradingCompany ?? \"\"),\n              grade: String(line.gradedCard.grade ?? \"\"),\n              certificationNumber: line.gradedCard.certificationNumber ?? null,\n            }}\n          : null,\n      }}));\n\n      await db.query(\n        `{UPSERT}`,\n        [\n          data.orderId,\n          data.buyerAccountId,\n          data.shippingDestinationSnapshot?.email?.trim() || null,\n          data.sellerAccountId,\n          data.totalAmount,\n          JSON.stringify(returnContext),\n        ],\n      );\n    }},\n    \"ordering.order.cancelled\": async (event) => {{\n      const data = event.data as {{\n        orderId: string;\n        cancelledAt: string;\n      }};\n\n      await db.query(\n        `{CANCEL}`,\n        [data.orderId, data.cancelledAt],\n      );\n    }},\n    \"ordering.order.ready-for-fulfillment-recorded\": async (event) => {{\n      const data = event.data as {{\n        orderId: string;\n        readyForFulfillmentAt: string;\n      }};\n\n      await db.query(\n        `{READY_SQL}`,\n        [data.orderId, data.readyForFulfillmentAt],\n      );\n    }},\n  }};"
+        )
     );
 }
 
@@ -202,13 +206,19 @@ fn a_creation_upserts_the_order_with_its_return_context() {
     // No lines, no destination: an empty context and no email.
     assert_eq!(step(CREATED, order(json!({}))), upsert(None, json!([])));
     assert_eq!(
-        step(CREATED, order(json!({ "lines": null, "shippingDestinationSnapshot": { "email": " \n" } }))),
+        step(
+            CREATED,
+            order(json!({ "lines": null, "shippingDestinationSnapshot": { "email": " \n" } }))
+        ),
         upsert(None, json!([]))
     );
     // A destination that is not an object has no email.
     for destination in [json!("a@b"), json!(5), json!(["a@b"]), json!(null)] {
         assert_eq!(
-            step(CREATED, order(json!({ "shippingDestinationSnapshot": destination }))),
+            step(
+                CREATED,
+                order(json!({ "shippingDestinationSnapshot": destination }))
+            ),
             upsert(None, json!([]))
         );
     }
@@ -240,7 +250,10 @@ fn members_coerce_as_javascript_does() {
         json!({ "gradingCompany": "", "grade": "", "certificationNumber": null })
     );
     for falsy in [json!(0), json!(""), json!(false), json!(null)] {
-        assert_eq!(line(json!({ "gradedCard": falsy }))["gradedCard"], json!(null));
+        assert_eq!(
+            line(json!({ "gradedCard": falsy }))["gradedCard"],
+            json!(null)
+        );
     }
     assert_eq!(
         line(json!({ "gradedCard": [] }))["gradedCard"],
@@ -274,9 +287,16 @@ fn members_coerce_as_javascript_does() {
         (json!([1, 2]), json!(null)),
         (json!({}), json!(null)),
     ] {
-        assert_eq!(line(json!({ "quantity": quantity }))["quantity"], expected, "{quantity}");
+        assert_eq!(
+            line(json!({ "quantity": quantity }))["quantity"],
+            expected,
+            "{quantity}"
+        );
     }
-    let text = match step(CREATED, order(json!({ "lines": [{ "quantity": "12345678901234567890" }] }))) {
+    let text = match step(
+        CREATED,
+        order(json!({ "lines": [{ "quantity": "12345678901234567890" }] })),
+    ) {
         Step::Run(statement) => statement.values[5].clone().unwrap(),
         other => panic!("{other:?}"),
     };
@@ -286,21 +306,33 @@ fn members_coerce_as_javascript_does() {
 #[test]
 fn a_throw_comes_before_any_statement() {
     for lines in [json!("ab"), json!(3), json!({ "map": 1 }), json!(true)] {
-        assert_eq!(step(CREATED, order(json!({ "lines": lines }))), Step::Throw("lines"));
+        assert_eq!(
+            step(CREATED, order(json!({ "lines": lines }))),
+            Step::Throw("lines")
+        );
     }
     assert_eq!(
-        step(CREATED, order(json!({ "lines": [{ "quantity": "0x1ffffffffffffffffff" }, null] }))),
+        step(
+            CREATED,
+            order(json!({ "lines": [{ "quantity": "0x1ffffffffffffffffff" }, null] }))
+        ),
         Step::Throw("line")
     );
     for email in [json!(5), json!(true), json!(["a"]), json!({})] {
         assert_eq!(
-            step(CREATED, order(json!({ "shippingDestinationSnapshot": { "email": email } }))),
+            step(
+                CREATED,
+                order(json!({ "shippingDestinationSnapshot": { "email": email } }))
+            ),
             Step::Throw("email")
         );
     }
     // The context's throw comes before the email's.
     assert_eq!(
-        step(CREATED, order(json!({ "lines": [null], "shippingDestinationSnapshot": { "email": 5 } }))),
+        step(
+            CREATED,
+            order(json!({ "lines": [null], "shippingDestinationSnapshot": { "email": 5 } }))
+        ),
         Step::Throw("line")
     );
 }
@@ -308,7 +340,10 @@ fn a_throw_comes_before_any_statement() {
 #[test]
 fn an_unrendered_value_stalls() {
     assert_eq!(
-        step(CREATED, order(json!({ "lines": [{ "quantity": "0x1ffffffffffffffffff" }] }))),
+        step(
+            CREATED,
+            order(json!({ "lines": [{ "quantity": "0x1ffffffffffffffffff" }] }))
+        ),
         Step::Stall("quantity")
     );
     for (key, stalled) in [
@@ -322,7 +357,10 @@ fn an_unrendered_value_stalls() {
         assert_eq!(step(CREATED, data), Step::Stall(stalled));
     }
     assert_eq!(
-        step(CANCELLED, json!({ "orderId": "o", "cancelledAt": { "at": AT } })),
+        step(
+            CANCELLED,
+            json!({ "orderId": "o", "cancelledAt": { "at": AT } })
+        ),
         Step::Stall("cancelledAt")
     );
 }
@@ -330,12 +368,21 @@ fn an_unrendered_value_stalls() {
 #[test]
 fn status_changes_bind_the_order_and_time() {
     assert_eq!(
-        step(CANCELLED, json!({ "orderId": "ord_1", "cancelledAt": "2026-12-02T00:00:00Z", "reason": "x" })),
-        Step::Run(Statement { sql: CANCEL, values: vec![s("ord_1"), s("2026-12-02T00:00:00Z")] })
+        step(
+            CANCELLED,
+            json!({ "orderId": "ord_1", "cancelledAt": "2026-12-02T00:00:00Z", "reason": "x" })
+        ),
+        Step::Run(Statement {
+            sql: CANCEL,
+            values: vec![s("ord_1"), s("2026-12-02T00:00:00Z")]
+        })
     );
     assert_eq!(
         step(READY, json!({ "orderId": 7 })),
-        Step::Run(Statement { sql: READY_SQL, values: vec![s("7"), None] })
+        Step::Run(Statement {
+            sql: READY_SQL,
+            values: vec![s("7"), None]
+        })
     );
 }
 

@@ -93,8 +93,10 @@ pub fn plan(row: &Fact) -> Result<Option<Step>, NotAnObject> {
         } else {
             (READY_SQL, "readyForFulfillmentAt")
         };
-        return Ok(Some(binds([("orderId", data.get("orderId")), (at, data.get(at))])
-            .map_or_else(Step::Stall, |values| Step::Run(Statement { sql, values }))));
+        return Ok(Some(
+            binds([("orderId", data.get("orderId")), (at, data.get(at))])
+                .map_or_else(Step::Stall, |values| Step::Run(Statement { sql, values })),
+        ));
     }
     // `returnContext` is built before the binds are evaluated.
     let mut wide = false;
@@ -129,18 +131,39 @@ pub fn plan(row: &Fact) -> Result<Option<Step>, NotAnObject> {
                 let card = card.as_object();
                 let field = |key: &str| card.and_then(|c| c.get(key)).filter(|v| !v.is_null());
                 let mut out = Map::new();
-                out.insert("gradingCompany".into(), Value::String(field("gradingCompany").map_or_else(String::new, to_string)));
-                out.insert("grade".into(), Value::String(field("grade").map_or_else(String::new, to_string)));
-                out.insert("certificationNumber".into(), field("certificationNumber").cloned().unwrap_or(Value::Null));
+                out.insert(
+                    "gradingCompany".into(),
+                    Value::String(field("gradingCompany").map_or_else(String::new, to_string)),
+                );
+                out.insert(
+                    "grade".into(),
+                    Value::String(field("grade").map_or_else(String::new, to_string)),
+                );
+                out.insert(
+                    "certificationNumber".into(),
+                    field("certificationNumber").cloned().unwrap_or(Value::Null),
+                );
                 Value::Object(out)
             }
             _ => Value::Null,
         };
         let mut out = Map::new();
-        out.insert("lineId".into(), Value::String(member("lineId").map_or_else(String::new, to_string)));
-        out.insert("listingId".into(), Value::String(member("listingId").map_or_else(String::new, to_string)));
-        out.insert("itemTitle".into(), Value::String(member("itemTitle").map_or_else(|| "Item".to_owned(), to_string)));
-        out.insert("productSummary".into(), member("productSummary").cloned().unwrap_or(Value::Null));
+        out.insert(
+            "lineId".into(),
+            Value::String(member("lineId").map_or_else(String::new, to_string)),
+        );
+        out.insert(
+            "listingId".into(),
+            Value::String(member("listingId").map_or_else(String::new, to_string)),
+        );
+        out.insert(
+            "itemTitle".into(),
+            Value::String(member("itemTitle").map_or_else(|| "Item".to_owned(), to_string)),
+        );
+        out.insert(
+            "productSummary".into(),
+            member("productSummary").cloned().unwrap_or(Value::Null),
+        );
         out.insert("quantity".into(), quantity);
         out.insert("gradedCard".into(), graded);
         context.push(Value::Object(out));
@@ -148,9 +171,15 @@ pub fn plan(row: &Fact) -> Result<Option<Step>, NotAnObject> {
     // `data.shippingDestinationSnapshot?.email?.trim() || null`: only an
     // object destination has an email; a present email that is not a string
     // has no `trim` to call.
-    let email = match data.get("shippingDestinationSnapshot").and_then(Value::as_object).and_then(|d| d.get("email")) {
+    let email = match data
+        .get("shippingDestinationSnapshot")
+        .and_then(Value::as_object)
+        .and_then(|d| d.get("email"))
+    {
         None | Some(Value::Null) => None,
-        Some(Value::String(email)) => Some(js::trim(email)).filter(|e| !e.is_empty()).map(str::to_owned),
+        Some(Value::String(email)) => Some(js::trim(email))
+            .filter(|e| !e.is_empty())
+            .map(str::to_owned),
         Some(_) => return Ok(Some(Step::Throw("email"))),
     };
     if wide {
@@ -172,7 +201,10 @@ pub fn plan(row: &Fact) -> Result<Option<Step>, NotAnObject> {
         Err(member) => return Ok(Some(Step::Stall(member))),
     }
     values.push(Some(js::stringify(&Value::Array(context))));
-    Ok(Some(Step::Run(Statement { sql: UPSERT, values })))
+    Ok(Some(Step::Run(Statement {
+        sql: UPSERT,
+        values,
+    })))
 }
 
 /// The members in bind order, or the first this port does not render.
@@ -206,11 +238,7 @@ pub fn to_string(value: &Value) -> String {
     match value {
         Value::Null => String::new(),
         Value::String(s) => s.clone(),
-        Value::Array(items) => items
-            .iter()
-            .map(to_string)
-            .collect::<Vec<_>>()
-            .join(","),
+        Value::Array(items) => items.iter().map(to_string).collect::<Vec<_>>().join(","),
         Value::Object(_) => "[object Object]".to_owned(),
         value => js::stringify(value),
     }
@@ -271,7 +299,9 @@ pub fn string_to_number(s: &str) -> Result<f64, Wide> {
             }
             // `as f64` rounds a u64 to the nearest double, ties to even, as
             // JavaScript rounds the literal's exact value.
-            return u64::from_str_radix(digits, radix).map(|n| n as f64).map_err(|_| Wide);
+            return u64::from_str_radix(digits, radix)
+                .map(|n| n as f64)
+                .map_err(|_| Wide);
         }
     }
     if decimal_literal(b) {
