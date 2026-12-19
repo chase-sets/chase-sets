@@ -53,10 +53,12 @@ use crate::{
     views,
 };
 
-/// Only anonymous Corten navigations use the short server-side read cache. A document load must
-/// remain authoritative, and a session or authorization header may make the shell viewer-specific.
-fn cacheable_navigation(req: &Req, session: Option<&corten::Caller<Session>>, headers: &HeaderMap) -> bool {
-    req.mode == corten::Mode::Navigation && session.is_none() && !headers.contains_key(header::AUTHORIZATION)
+/// Anonymous requests may reuse only the short-lived public Discovery read models. The page still
+/// renders its own layout for every request; a session or authorization header may make the shell
+/// viewer-specific, so those requests never touch this cache. This also warms the cache on the
+/// first document load, making a later phone-tab navigation reuse the same public inputs.
+fn cacheable_public_read(session: Option<&corten::Caller<Session>>, headers: &HeaderMap) -> bool {
+    session.is_none() && !headers.contains_key(header::AUTHORIZATION)
 }
 
 async fn cached_search(config: &Config, query: &str) -> Result<SearchResults, crate::api::ApiError> {
@@ -825,7 +827,7 @@ async fn show(
     }
     let terms = Terms::read(&raw);
     let caller = config.platform.caller(&headers, config.proto, None);
-    let use_cache = cacheable_navigation(&req, session.as_ref(), &headers);
+    let use_cache = cacheable_public_read(session.as_ref(), &headers);
     // Load more with JavaScript: only the next page, after the rows the page has. The form is on
     // a page whose category is already its slug's path, so nothing is resolved or moved.
     if let Some(script) = req.action()

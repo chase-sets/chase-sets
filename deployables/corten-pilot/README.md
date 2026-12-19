@@ -310,14 +310,16 @@ but keep their own bordered choice rows, which are the design system's `Checkbox
 
 ## Public read reuse
 
-Public browse screens can reuse a short-lived typed read model when the read is anonymous and the
-current request is a Corten navigation. The page is never cached: each request still renders its
-own shell, theme, locale and viewer state. Use `marketplace/src/public_read_cache.rs` for bounded
-in-process storage, cache only successful public Discovery reads, and keep keys tied to the complete
-API query or slug. A session, authorization header, account/cart/checkout data, cookie-sensitive
-read, mutation or document load bypasses the cache. Corten's built-in hover prefetch remains the
-only prefetch mechanism; do not add route-specific speculative fetches. Add a test proving a second
-anonymous navigation reuses the read and an authenticated navigation bypasses it.
+Public browse screens can reuse a short-lived typed read model when the read is anonymous. The page
+is never cached: each request still renders its own shell, theme, locale and viewer state. Use
+`marketplace/src/public_read_cache.rs` for bounded in-process storage, cache only successful public
+Discovery reads, and keep keys tied to the complete API query or slug. A session, authorization
+header, account/cart/checkout data, cookie-sensitive read or mutation bypasses the cache. Both the
+first document and later Corten navigations may warm or consume it, so a phone tab switch does not
+repeat the category and search reads that just rendered Browse. Corten's built-in hover/touch
+prefetch remains the only speculative fetch mechanism; do not add route-specific fetch loops. Add a
+test proving a document warms the read, a navigation reuses it and an authenticated navigation
+bypasses it.
 
 ## Open workarounds
 

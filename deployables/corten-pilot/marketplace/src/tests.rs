@@ -3554,19 +3554,17 @@ async fn a_cold_navigation_keeps_the_same_authenticated_shell_as_a_personalized_
 }
 
 #[tokio::test]
-async fn anonymous_navigation_reuses_public_search_reads_but_a_member_navigation_does_not() {
+async fn anonymous_document_warms_public_search_reads_for_navigation_but_a_member_navigation_does_not() {
     let pilot = Pilot::new().await;
     let uri = "/categories/singles-x1?q=pika";
 
-    let mut first = get(uri, None);
-    first.headers_mut().insert("corten", "nav".parse().unwrap());
-    let (status, _, html) = pilot.send(first).await;
+    let (status, _, html) = pilot.send(get(uri, None)).await;
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains("Singles"), "{html}");
     let initial_reads = exact_read_count(&pilot, "/api/marketplace/categories")
         + exact_read_count(&pilot, "/api/marketplace/categories/singles-x1")
         + prefix_read_count(&pilot, "/api/marketplace/items?");
-    assert_eq!(initial_reads, 3, "anonymous navigation should populate category and result reads");
+    assert_eq!(initial_reads, 3, "anonymous document should populate category and result reads");
 
     let mut second = get(uri, None);
     second.headers_mut().insert("corten", "nav".parse().unwrap());
