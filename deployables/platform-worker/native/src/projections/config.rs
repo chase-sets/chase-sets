@@ -1,7 +1,7 @@
+use crate::shared::{self, GROUPS, Group};
 use chase_sets_discovery_category_runner::postgres::{Endpoint, Endpoints, Error};
 use chase_sets_discovery_saved_list_picker_runner::postgres::Endpoints as PickerEndpoints;
 use chase_sets_discovery_search_runner::postgres::Endpoints as SearchEndpoints;
-use crate::shared::{self, GROUPS, Group};
 use chase_sets_projection_runner::postgres::Endpoints as SharedEndpoints;
 #[cfg(unix)]
 use std::path::{Component, Path, PathBuf};
@@ -290,7 +290,9 @@ impl Config {
         Some(
             named
                 .iter()
-                .map(|(name, t)| format!("{name}={}.{}.{}@{}", t.database, t.schema, t.role, t.server))
+                .map(|(name, t)| {
+                    format!("{name}={}.{}.{}@{}", t.database, t.schema, t.role, t.server)
+                })
                 .collect::<Vec<_>>()
                 .join(" "),
         )
@@ -362,9 +364,7 @@ impl Config {
             discovery, control, ..
         } = self.endpoints();
         Some(PickerEndpoints {
-            collections: self
-                .bound("collections")?
-                .endpoint(self.comment.as_deref()),
+            collections: self.bound("collections")?.endpoint(self.comment.as_deref()),
             discovery,
             control,
         })

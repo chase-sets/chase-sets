@@ -64,7 +64,10 @@ groups! {
 
 /// The environment variable that carries a group's socket.
 pub fn socket_variable(name: &str) -> String {
-    format!("NATIVE_HOST_{}_SOCKET", name.to_ascii_uppercase().replace('-', "_"))
+    format!(
+        "NATIVE_HOST_{}_SOCKET",
+        name.to_ascii_uppercase().replace('-', "_")
+    )
 }
 
 /// The environment prefix of a context's binding: `DISCOVERY_CATEGORY_<CONTEXT>_`.
@@ -79,7 +82,9 @@ pub fn binding_prefix(context: &str) -> String {
 /// words, so it is one fingerprint and owner token.
 pub fn valid_name(name: &str) -> bool {
     (1..=40).contains(&name.len())
-        && name
-            .split('-')
-            .all(|w| !w.is_empty() && w.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()))
+        && name.split('-').all(|w| {
+            !w.is_empty()
+                && w.bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        })
 }
