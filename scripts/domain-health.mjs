@@ -115,8 +115,9 @@ export async function collectDomainHealth({
 }
 
 async function main() {
-  const outPath = process.argv[process.argv.indexOf("--out") + 1];
-  if (!outPath) throw new Error("--out is required");
+  const outIndex = process.argv.indexOf("--out");
+  const outPath = outIndex >= 0 && outIndex + 1 < process.argv.length ? process.argv[outIndex + 1] : undefined;
+  if (!outPath || outPath.startsWith("--")) throw new Error("--out is required");
   const registry = JSON.parse(await readFile(new URL("./environment-hosts.json", import.meta.url), "utf8"));
   const record = await collectDomainHealth({ registry });
   await mkdir(dirname(outPath), { recursive: true });

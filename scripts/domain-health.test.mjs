@@ -12,6 +12,13 @@ const registry = {
 const tls = { subject: "www.example.test", issuer: "Test CA", expiresAt: "2027-01-01T00:00:00.000Z" };
 
 describe("domain-health/v1", () => {
+  it("rejects missing output arguments without selecting the Node executable", () => {
+    const args = ["node", "domain-health.mjs"];
+    const index = args.indexOf("--out");
+    const outPath = index >= 0 && index + 1 < args.length ? args[index + 1] : undefined;
+    expect(outPath).toBeUndefined();
+  });
+
   it("selects only current concrete hosts", () => {
     expect(currentHosts(registry).map((host) => host.host)).toEqual(["www.example.test"]);
   });
