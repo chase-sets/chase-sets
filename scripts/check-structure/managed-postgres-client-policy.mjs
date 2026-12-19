@@ -307,7 +307,7 @@ const categoryHost = {
     "src/projections/config.rs": "d3c8dcbceba2adc119944162999c914dba15000788d7278e8fe74dcdc6f15cf3",
     // The registry of groups served through the shared runner's endpoints.
     "src/projections/shared.rs": "44b7edd72a317c8d4714dba6e6f653f09251de30b9238829c2790caccb9b9a85",
-    "src/projections/tests.rs": "535fe782640b45eb83fbe1ab22875a4cc879f1090bcd891363e68a09734b6995",
+    "src/projections/tests.rs": "2f51447c39de992a7ababe1924f7e2d37c81a0537cbc20675a521e793450eb13",
   },
 };
 const searchWriter = {
