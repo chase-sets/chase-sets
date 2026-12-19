@@ -695,8 +695,8 @@ fn the_allocation_socket_and_its_inventory_binding_come_together() {
         ("DISCOVERY_CATEGORY_COLLECTIONS_SCHEMA", Some("collections")),
     ];
     let all = allocation_config(&others, false).unwrap();
-    assert_eq!(all.search.unwrap().socket, SEARCH_SOCKET);
-    assert_eq!(all.picker.unwrap().socket, PICKER_SOCKET);
+    assert_eq!(all.search.as_ref().unwrap().socket, SEARCH_SOCKET);
+    assert_eq!(all.picker.as_ref().unwrap().socket, PICKER_SOCKET);
     assert_eq!(all.shared_socket("allocation"), Some(ALLOCATION_SOCKET));
     for edits in [
         // Inventory shares a role, or a database and schema, with another target.
