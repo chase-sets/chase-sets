@@ -384,6 +384,13 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "settlement-support-hold-projection",
     sourceContextNames: Object.freeze(["payments", "settlement", "platform-operations"] as const),
   }),
+  // Reads the worker's marketplace indexing decision, which the host attests.
+  market: Object.freeze({
+    targetContextName: "discovery",
+    projectionName: "discovery-market-projection",
+    sourceContextNames: Object.freeze(["identity", "catalog", "inventory", "checkout", "marketplace", "ordering"] as const),
+    indexing: true,
+  }),
 } as const);
 
 export type NativeSharedGroupName = keyof typeof NATIVE_SHARED_GROUPS;
@@ -397,6 +404,19 @@ export function isNativeSharedGroupName(name: string): name is NativeSharedGroup
 export function sharedGroupSources(name: NativeSharedGroupName): readonly string[] {
   const group: NativeSharedGroup = NATIVE_SHARED_GROUPS[name];
   return "sourceContextNames" in group ? group.sourceContextNames : [group.sourceContextName];
+}
+
+/**
+ * Whether a registered group reads the worker's marketplace indexing decision
+ * (CHASE_SETS_MARKETPLACE_INDEXING); the host is given it and attests it.
+ */
+export function sharedGroupReadsIndexing(name: NativeSharedGroupName) {
+  return "indexing" in NATIVE_SHARED_GROUPS[name];
+}
+
+/** The host's environment variable for a group's indexing decision, `on` or `off`. */
+export function sharedGroupIndexingVariable(name: NativeSharedGroupName) {
+  return `NATIVE_HOST_${contextEnvironmentToken(name)}_INDEXING`;
 }
 
 /** Whether a registered group reads several sources through one subscription each. */

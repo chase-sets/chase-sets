@@ -809,6 +809,31 @@ fn each_multi_source_group_binds_its_runners_subscriptions_in_run_order() {
         ])
     );
     assert_eq!(hold::SUPPORT.source, "platform-operations");
+    use chase_sets_discovery_market_projection_runner as market;
+    assert_eq!(
+        members("market"),
+        expect(&[
+            (&market::IDENTITY, market::IDENTITY_ORDER),
+            (&market::CATALOG, market::CATALOG_ORDER),
+            (&market::INVENTORY, market::INVENTORY_ORDER),
+            (&market::CHECKOUT, market::CHECKOUT_ORDER),
+            (&market::MARKETPLACE, market::MARKETPLACE_ORDER),
+            (&market::ORDERING, market::ORDERING_ORDER),
+        ])
+    );
+    // Only the market group reads the indexing decision.
+    assert_eq!(
+        shared::MULTI_GROUPS
+            .iter()
+            .filter(|group| group.indexing)
+            .map(|group| group.name)
+            .collect::<Vec<_>>(),
+        ["market"]
+    );
+    assert_eq!(
+        shared::indexing_variable("market"),
+        "NATIVE_HOST_MARKET_INDEXING"
+    );
     // Each runs its members in strictly the order the worker's group sorts them:
     // by manifest order, then by source.
     for group in shared::MULTI_GROUPS {
@@ -900,6 +925,125 @@ fn registered_multi_source_groups_are_well_formed_and_name_their_own_runner() {
         member(&runner::ORDERING, 71),
         member(&runner::PAYMENTS, 71)
     ]));
+}
+
+#[cfg(unix)]
+const MARKET_SOCKET: &str = "/private/market.sock";
+#[cfg(windows)]
+const MARKET_SOCKET: &str = r"\\.\pipe\chase-sets-test-market";
+
+/// A host with the market group on and its indexing decision: Identity,
+/// Inventory, Checkout, Marketplace and Ordering join Catalog, Discovery and
+/// control, each with a distinct role and schema, with `edits` set or removed.
+fn market_config(edits: &[(&str, Option<&str>)]) -> Option<config::Config> {
+    config::Config::load(|s| {
+        if let Some((_, value)) = edits.iter().find(|(key, _)| *key == s) {
+            return value.map(String::from);
+        }
+        match s {
+            "DISCOVERY_CATEGORY_SOCKET" => return Some(CATEGORY_SOCKET.into()),
+            "NATIVE_HOST_MARKET_SOCKET" => return Some(MARKET_SOCKET.into()),
+            "NATIVE_HOST_MARKET_INDEXING" => return Some("on".into()),
+            _ => {}
+        }
+        let (group, key) = s.strip_prefix("DISCOVERY_CATEGORY_")?.split_once('_')?;
+        if ![
+            "CATALOG",
+            "DISCOVERY",
+            "CONTROL",
+            "IDENTITY",
+            "INVENTORY",
+            "CHECKOUT",
+            "MARKETPLACE",
+            "ORDERING",
+        ]
+        .contains(&group)
+        {
+            return None;
+        }
+        let name = group.to_ascii_lowercase();
+        Some(match key {
+            "URL" => format!("postgresql://{name}_role:fixture@localhost:5433/{name}_db"),
+            "ROLE" => format!("{name}_role"),
+            "DATABASE" => format!("{name}_db"),
+            "SCHEMA" => name,
+            _ => return None,
+        })
+    })
+}
+
+#[test]
+fn the_market_group_comes_with_its_indexing_decision_and_attests_it() {
+    let group = shared::MULTI_GROUPS
+        .iter()
+        .find(|group| group.name == "market")
+        .unwrap();
+    let on = market_config(&[]).unwrap();
+    assert_eq!(on.multi_socket("market"), Some(MARKET_SOCKET));
+    assert!(on.multi.iter().all(|m| m.indexing));
+    // Each member reads its own source in member order, and the group writes
+    // Discovery under its lease on control.
+    let endpoints = on.multi_endpoints(group).unwrap();
+    assert_eq!(
+        endpoints.sources.iter().map(|e| e.role).collect::<Vec<_>>(),
+        [
+            "identity_role",
+            "catalog_role",
+            "inventory_role",
+            "checkout_role",
+            "marketplace_role",
+            "ordering_role"
+        ]
+    );
+    assert_eq!(
+        [endpoints.target.role, endpoints.control.role],
+        ["discovery_role", "control_role"]
+    );
+    let off = market_config(&[("NATIVE_HOST_MARKET_INDEXING", Some("off"))]).unwrap();
+    assert!(off.multi.iter().all(|m| !m.indexing));
+    // The decision is `on` or `off` and comes with the socket only; a group
+    // that does not read it refuses one.
+    for value in ["On", "", "true", " on"] {
+        assert!(
+            market_config(&[("NATIVE_HOST_MARKET_INDEXING", Some(value))]).is_none(),
+            "{value:?}"
+        );
+    }
+    assert!(market_config(&[("NATIVE_HOST_MARKET_INDEXING", None)]).is_none());
+    assert!(market_config(&[("NATIVE_HOST_MARKET_SOCKET", None)]).is_none());
+    assert!(
+        affected_line_config(&[("NATIVE_HOST_AFFECTED_LINE_INDEXING", Some("on"))], false)
+            .is_none()
+    );
+    // The fingerprint attests the decision after the members, before the
+    // bindings: Identity, Catalog, Inventory, Checkout, Marketplace, Ordering,
+    // Discovery and control.
+    let binding = on.multi_binding(group).unwrap();
+    assert_eq!(
+        binding,
+        [
+            "identity", "catalog", "inventory", "checkout", "marketplace", "ordering",
+            "discovery", "control"
+        ]
+        .map(|name| format!("{name}={name}_db.{name}.{name}_role@localhost:5433"))
+        .join(" ")
+    );
+    let line = group_fingerprint("build-1", group.members, Some(true), &binding).unwrap();
+    assert!(line.starts_with(
+        "fingerprint v1 build=build-1 target=discovery \
+         projection=discovery-market-projection@2 \
+         lease=projection-group:discovery.discovery-market-projection \
+         source=identity "
+    ));
+    assert!(line.ends_with(&format!(" indexing=on {binding}\n")));
+    assert_eq!(
+        group_fingerprint("build-1", group.members, Some(false), &binding).unwrap(),
+        line.replace(" indexing=on ", " indexing=off ")
+    );
+    assert_eq!(
+        group_fingerprint("build-1", group.members, None, &binding).unwrap(),
+        line.replace(" indexing=on ", " ")
+    );
 }
 
 #[cfg(unix)]
@@ -998,7 +1142,7 @@ fn the_affected_line_socket_and_its_three_bindings_come_together() {
          control=control_db.control.control_role@localhost:5433"
     );
     // Its fingerprint names the group, each member in order and every binding.
-    let line = group_fingerprint("build-1", group.members, &binding).unwrap();
+    let line = group_fingerprint("build-1", group.members, None, &binding).unwrap();
     assert_eq!(
         line,
         format!(
@@ -1013,8 +1157,8 @@ fn the_affected_line_socket_and_its_three_bindings_come_together() {
              events=payments.payment-created {binding}\n"
         )
     );
-    assert!(group_fingerprint("bad build", group.members, &binding).is_none());
-    assert!(group_fingerprint("build-1", &[], &binding).is_none());
+    assert!(group_fingerprint("bad build", group.members, None, &binding).is_none());
+    assert!(group_fingerprint("build-1", &[], None, &binding).is_none());
     // Without its socket the group is off and none of its bindings is held.
     let keys: Vec<String> = ["ORDERING", "PAYMENTS", "PLATFORM_OPERATIONS"]
         .iter()
