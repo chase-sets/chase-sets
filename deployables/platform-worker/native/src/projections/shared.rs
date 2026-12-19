@@ -218,6 +218,8 @@ groups! {
         streams: &[];
     "price-orders" => chase_sets_pricing_order_input_runner,
         streams: &[];
+    "discovery-offer" => chase_sets_discovery_offer_standing_runner,
+        streams: &[];
 }
 
 /// The environment variable that carries a group's socket.
