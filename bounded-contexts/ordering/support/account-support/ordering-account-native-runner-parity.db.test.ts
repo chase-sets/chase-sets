@@ -42,7 +42,11 @@ const eventTypes = [
   "identity.account.reactivated",
   "identity.account.closed",
 ];
-const roles = ["ordering_account_source_reader", "ordering_account_target_writer", "ordering_account_lease_writer"] as const;
+const roles = [
+  "ordering_account_source_reader",
+  "ordering_account_target_writer",
+  "ordering_account_lease_writer",
+] as const;
 const schemas = [
   "ordering_account_events",
   "ordering_account_native",
@@ -512,7 +516,30 @@ it.skipIf(!config)(
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each receipt is checkpoint and processed count.
-      expect(receipts).toEqual(["PIN"]);
+      expect(receipts).toEqual([
+        "empty=applied 0 0",
+        // The type filter passes over two facts.
+        "a=applied 14 12",
+        "b-incumbent=1",
+        "b-native=applied 16 1",
+        "f-steps=reset,completed",
+        "f-incumbent=completed",
+        'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+        "f-current=current",
+        "f-after=applied 16 0",
+        "g-steps=reset,completed",
+        "g-after=applied 16 0",
+        // Both q1 creations apply (the first with no name), the missing id and the two streams outside the prefix fail, and acc_a's rename applies.
+        "d=applied 22 6",
+        'd-blocked=[["identity.account-q2",0],["identity.accounts-q3",0],["other.account-q4",0]]',
+        "d-retry=still blocked",
+        "d-retry-none=already resolved",
+        "d-retry-incumbent=still-blocked",
+        // Replay stops at the first blocked stream on each side.
+        "e-steps=reset,recovery stalled",
+        "e-incumbent=Projection group 'ordering.ordering-account-projection' cannot complete rebuild with blocked streams.",
+        'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',
+      ]);
     } finally {
       await closeMultiContextTestPools(pools);
     }
