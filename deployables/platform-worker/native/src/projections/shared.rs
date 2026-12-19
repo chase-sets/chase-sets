@@ -71,9 +71,11 @@ pub fn socket_variable(name: &str) -> String {
 }
 
 /// A registered name: lowercase ASCII letters and digits in hyphen-separated
-/// words, so it is one fingerprint and owner token.
+/// words, so it is one fingerprint and owner token. At most 16 bytes: the
+/// longest recovery reply is 109 bytes plus the name, and the worker reads at
+/// most 128.
 pub fn valid_name(name: &str) -> bool {
-    (1..=40).contains(&name.len())
+    (1..=16).contains(&name.len())
         && name.split('-').all(|w| {
             !w.is_empty()
                 && w.bytes()

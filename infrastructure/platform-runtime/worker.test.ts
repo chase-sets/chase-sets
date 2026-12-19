@@ -14,6 +14,7 @@ import {
   createProjectionSocket,
   HOST_CASCADE_BUDGET,
   hostCascadeBudget,
+  hostProjectionName,
   type ProjectionDispatch,
   createDurableJobLaneRunners,
   createWorkerRunnerLeaseName,
@@ -567,6 +568,38 @@ describe("native projection transport", () => {
       expect(() =>
         categoryHostFingerprint({ build: "0123abc", binding, databases, setting: setting as "aliases=on" }),
       ).toThrow("unavailable");
+  });
+  it("accepts the longest recovery reply of the longest group name the host registers", async () => {
+    const name = "abcdefgh-jklmnop";
+    expect(hostProjectionName(name)).toBe(true);
+    expect(hostProjectionName(name + "q")).toBe(false);
+    expect(() => createProjectionSocket("/private/fixture.sock", name + "q")).toThrow("unavailable");
+    const ownerId = `native-${name}-` + "a".repeat(32);
+    const max = "9223372036854775807";
+    const longest = `recovery ${ownerId} ${max} replayed ${max} ${"9".repeat(9)}\n`;
+    expect(longest.length).toBe(125);
+    const writes: string[] = [];
+    const peer = new Duplex({
+      allowHalfOpen: true,
+      read() {},
+      write(chunk: Buffer, _encoding, done) {
+        writes.push(chunk.toString());
+        done();
+      },
+    });
+    const connect = vi.spyOn(net, "createConnection").mockReturnValue(peer as net.Socket);
+    try {
+      const step = createProjectionSocket("/private/fixture.sock", name).recover!(
+        hostLine,
+        new AbortController().signal,
+      );
+      expect(writes).toEqual([`${name}.recover ` + hostLine]);
+      peer.push(longest);
+      peer.push(null);
+      await expect(step).resolves.toMatchObject({ kind: "recovery", ownerId, step: "replayed" });
+    } finally {
+      connect.mockRestore();
+    }
   });
   it("sends each socket only its own run verb and accepts only its own projection's receipt", async () => {
     const search = "native-search-" + "b".repeat(32);

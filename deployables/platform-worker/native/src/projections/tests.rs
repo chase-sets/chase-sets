@@ -569,7 +569,7 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
         shared::socket_variable("payment-summary"),
         "NATIVE_HOST_PAYMENT_SUMMARY_SOCKET"
     );
-    for bad in ["", "-a", "a-", "a--b", "A", "a_b", "a.b", &"a".repeat(41)] {
+    for bad in ["", "-a", "a-", "a--b", "A", "a_b", "a.b", &"a".repeat(17)] {
         assert!(!shared::valid_name(bad), "{bad}");
     }
 }

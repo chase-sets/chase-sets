@@ -85,10 +85,11 @@ const FINGERPRINT = /^fingerprint v1 [\x21-\x7e ]+\n$/u;
 /**
  * The projections the native host serves, each on its own socket: the dedicated
  * Discovery services, and the shared groups registered with the host by name
- * (lowercase letters and digits in hyphen-separated words).
+ * (lowercase letters and digits in hyphen-separated words, at most 16 so the
+ * longest recovery reply, 109 bytes plus the name, fits the 128-byte read).
  */
 export type HostProjection = "category" | "search" | "picker" | (string & {});
-const PROJECTION_NAME = /^(?=.{1,40}$)[a-z0-9]+(?:-[a-z0-9]+)*$/u;
+const PROJECTION_NAME = /^(?=.{1,16}$)[a-z0-9]+(?:-[a-z0-9]+)*$/u;
 
 /** Whether the host could serve a projection under this name. */
 export function hostProjectionName(name: string): name is HostProjection {
