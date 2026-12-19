@@ -60,6 +60,24 @@ macro_rules! groups {
 groups! {
     "allocation" => chase_sets_inventory_channel_allocation_runner,
         streams: chase_sets_inventory_channel_allocation_runner::STREAM_PREFIXES;
+    "hold" => chase_sets_inventory_hold_runner,
+        streams: chase_sets_inventory_hold_runner::STREAM_PREFIXES;
+    "hold-collision" => chase_sets_inventory_hold_collision_runner,
+        streams: chase_sets_inventory_hold_collision_runner::STREAM_PREFIXES;
+    "item" => chase_sets_inventory_item_runner,
+        streams: chase_sets_inventory_item_runner::STREAM_PREFIXES;
+    "item-ledger" => chase_sets_inventory_item_ledger_runner,
+        streams: chase_sets_inventory_item_ledger_runner::STREAM_PREFIXES;
+    "recovered-item" => chase_sets_inventory_recovered_item_runner,
+        streams: chase_sets_inventory_recovered_item_runner::STREAM_PREFIXES;
+    "reservation" => chase_sets_inventory_reservation_runner,
+        streams: chase_sets_inventory_reservation_runner::STREAM_PREFIXES;
+    "restock-decision" => chase_sets_inventory_restock_decision_runner,
+        streams: chase_sets_inventory_restock_decision_runner::STREAM_PREFIXES;
+    "storage-location" => chase_sets_inventory_storage_location_runner,
+        streams: chase_sets_inventory_storage_location_runner::STREAM_PREFIXES;
+    "turnaround" => chase_sets_inventory_turnaround_runner,
+        streams: chase_sets_inventory_turnaround_runner::STREAM_PREFIXES;
 }
 
 /// The environment variable that carries a group's socket.
