@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/payments/features/payments/integrations/dispute-evidence/dispute-evidence-runner",
+  "holds": "The Payments dispute evidence source runner holds Payments' Fulfillment dispute evidence source projection writes and reads the shared Fact.",
+  "manifest": "f106841837d315e0b164340f29e464d7a0b62b94abd5273b688df7070abe93f2",
+  "consumers": {
+    "examples/payments_dispute_evidence_runner_parity.rs": "f947bdff3e1633bed5d143c889c0214f430fbf60c7b4ad3ef343701c022e83ac",
+    "src/lib.rs": "9d7d0bc664cdeee040b0078e2447d41d091d4a15b4dbd8b0da382c1fb1e3711f",
+    "src/postgres.rs": "48cf0c70bb502fb64dd00e2bd3fe9464f55f222a72aae3731917f02fa46ea5da",
+    "src/tests.rs": "45577f1d350b1e8d4e3e33dcceaf6ce2965d7af1a3700b6ede6fef3cf9a8bcaf"
+  }
+}

@@ -227,7 +227,9 @@ async function checkpoint(db: PgQueryable) {
 // the rows compare whole.
 async function rows(db: PgQueryable) {
   return (
-    await db.query<{ r: string }>("SELECT row_to_json(t)::text AS r FROM payments_fulfillment_dispute_evidence_sources t ORDER BY shipment_id")
+    await db.query<{ r: string }>(
+      "SELECT row_to_json(t)::text AS r FROM payments_fulfillment_dispute_evidence_sources t ORDER BY shipment_id",
+    )
   ).rows.map((row) => JSON.parse(row.r) as Record<string, unknown>);
 }
 async function ledger(db: PgQueryable) {
@@ -451,7 +453,9 @@ it.skipIf(!config)(
           ["shp_3", "ord_1", "buy_1", "cancelled", null, false, "ab"],
           ["shp_4", "ord_1", "buy_1", "created", null, null, []],
         ]);
-        console.info("a: upserts, re-creation, statuses, an early update, stringified values, a foreign stream and filters");
+        console.info(
+          "a: upserts, re-creation, statuses, an early update, stringified values, a foreign stream and filters",
+        );
 
         // Hand the leased checkpoint to the incumbent on the native target and back.
         await event("shp_4", "dispatched", { dispatchedAt: "2026-12-04T00:00:00Z" });
@@ -503,7 +507,9 @@ it.skipIf(!config)(
         const unlabelled = (r: Record<string, unknown>) => ({ ...r, carrier_name: null, label_attached_at: null });
         expect(replayed.map(unlabelled)).toEqual(kept.map(unlabelled));
         expect(
-          replayed.filter((r, i) => r.carrier_name !== kept[i]!.carrier_name).map((r) => [r.shipment_id, r.carrier_name]),
+          replayed
+            .filter((r, i) => r.carrier_name !== kept[i]!.carrier_name)
+            .map((r) => [r.shipment_id, r.carrier_name]),
         ).toEqual([["shp_3", "USPS"]]);
         note("f-generation", JSON.stringify(await generation(native)));
         expect(await generation(native)).toEqual(await generation(inc));

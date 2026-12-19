@@ -33,7 +33,10 @@ fn run(sql: &'static str, values: Vec<Option<String>>) -> Step {
 fn the_replay_names_the_incumbent_group() {
     assert!(REPLAY.valid());
     assert_eq!(REPLAY.checkpoint, format!("{PROJECTION}:fulfillment:v1"));
-    assert_eq!(REPLAY.lease, format!("projection-group:payments.{PROJECTION}"));
+    assert_eq!(
+        REPLAY.lease,
+        format!("projection-group:payments.{PROJECTION}")
+    );
 }
 
 /// The replay is the incumbent subscription as Payments' worker graph
@@ -114,7 +117,10 @@ fn the_context_declares_the_subscription_reset_and_table() {
         .collect();
     assert_eq!(subscriptions.len(), 1);
     assert_eq!(subscriptions[0]["sourceContextName"], json!(REPLAY.source));
-    assert_eq!(subscriptions[0]["subscriptionVersion"], json!(REPLAY.version));
+    assert_eq!(
+        subscriptions[0]["subscriptionVersion"],
+        json!(REPLAY.version)
+    );
     assert_eq!(subscriptions[0]["eventTypes"], json!(EVENT_TYPES));
     assert_eq!(
         subscriptions[0]["projectionHandlerSetNames"],
@@ -161,23 +167,43 @@ fn a_creation_upserts_the_shipment_with_its_json() {
         panic!("not run");
     };
     assert_eq!(statement.sql, UPSERT);
-    assert_eq!(statement.values[..4], [s("shp_1"), s("ord_1"), s("buy_1"), s("sel_1")]);
-    let parsed = |i: usize| -> Value { serde_json::from_str(statement.values[i].as_deref().unwrap()).unwrap() };
-    assert_eq!(parsed(4), json!({ "name": "Ada", "postalCode": "78701", "lat": 1.5 }));
+    assert_eq!(
+        statement.values[..4],
+        [s("shp_1"), s("ord_1"), s("buy_1"), s("sel_1")]
+    );
+    let parsed = |i: usize| -> Value {
+        serde_json::from_str(statement.values[i].as_deref().unwrap()).unwrap()
+    };
+    assert_eq!(
+        parsed(4),
+        json!({ "name": "Ada", "postalCode": "78701", "lat": 1.5 })
+    );
     assert!(statement.values[4].as_deref().unwrap().contains(":1.5"));
     assert_eq!(parsed(5), json!([{ "lineId": "l1", "quantity": 2 }]));
     assert_eq!(statement.values[6], s(AT));
     // Missing and null members: JSON null and an empty array, SQL NULL ids.
-    for data in [json!({}), json!({ "shippingDestinationSnapshot": null, "lines": null, "orderId": null })] {
+    for data in [
+        json!({}),
+        json!({ "shippingDestinationSnapshot": null, "lines": null, "orderId": null }),
+    ] {
         assert_eq!(
             step(CREATED, data),
-            run(UPSERT, vec![None, None, None, None, s("null"), s("[]"), None])
+            run(
+                UPSERT,
+                vec![None, None, None, None, s("null"), s("[]"), None]
+            )
         );
     }
     // Any other value renders as JavaScript renders it.
     assert_eq!(
-        step(CREATED, json!({ "shipmentId": 7, "shippingDestinationSnapshot": false, "lines": "ab", "createdAt": true })),
-        run(UPSERT, vec![s("7"), None, None, None, s("false"), s("\"ab\""), s("true")])
+        step(
+            CREATED,
+            json!({ "shipmentId": 7, "shippingDestinationSnapshot": false, "lines": "ab", "createdAt": true })
+        ),
+        run(
+            UPSERT,
+            vec![s("7"), None, None, None, s("false"), s("\"ab\""), s("true")]
+        )
     );
 }
 
@@ -188,10 +214,16 @@ fn status_changes_bind_their_members() {
             LABELLED,
             json!({ "shipmentId": "shp_1", "shippingMethod": "ground", "carrierName": "UPS", "trackingIdentifier": "1Z", "attachedAt": AT })
         ),
-        run(LABEL_SQL, vec![s("shp_1"), s("ground"), s("UPS"), s("1Z"), s(AT)])
+        run(
+            LABEL_SQL,
+            vec![s("shp_1"), s("ground"), s("UPS"), s("1Z"), s(AT)]
+        )
     );
     assert_eq!(
-        step(DISPATCHED, json!({ "shipmentId": "shp_1", "dispatchedAt": AT })),
+        step(
+            DISPATCHED,
+            json!({ "shipmentId": "shp_1", "dispatchedAt": AT })
+        ),
         run(DISPATCH_SQL, vec![s("shp_1"), s(AT)])
     );
     assert_eq!(
@@ -199,18 +231,33 @@ fn status_changes_bind_their_members() {
             DELIVERED,
             json!({ "shipmentId": "shp_1", "orderId": "ord_1", "buyerAccountId": "buy_1", "trackingIdentifier": null, "deliveredAt": AT })
         ),
-        run(DELIVER_SQL, vec![s("shp_1"), s("ord_1"), s("buy_1"), s("null"), None, s(AT)])
+        run(
+            DELIVER_SQL,
+            vec![s("shp_1"), s("ord_1"), s("buy_1"), s("null"), None, s(AT)]
+        )
     );
     assert_eq!(
-        step(DELIVERED, json!({ "shippingDestinationSnapshot": ["a", 1] })),
-        run(DELIVER_SQL, vec![None, None, None, s("[\"a\",1]"), None, None])
+        step(
+            DELIVERED,
+            json!({ "shippingDestinationSnapshot": ["a", 1] })
+        ),
+        run(
+            DELIVER_SQL,
+            vec![None, None, None, s("[\"a\",1]"), None, None]
+        )
     );
     assert_eq!(
-        step(CANCELLED, json!({ "shipmentId": "shp_1", "cancelledAt": AT })),
+        step(
+            CANCELLED,
+            json!({ "shipmentId": "shp_1", "cancelledAt": AT })
+        ),
         run(TERMINAL_SQL, vec![s("shp_1"), s("cancelled"), s(AT)])
     );
     assert_eq!(
-        step(RETURNED, json!({ "shipmentId": "shp_1", "returnedAt": AT, "cancelledAt": "x" })),
+        step(
+            RETURNED,
+            json!({ "shipmentId": "shp_1", "returnedAt": AT, "cancelledAt": "x" })
+        ),
         run(TERMINAL_SQL, vec![s("shp_1"), s("returned"), s(AT)])
     );
 }

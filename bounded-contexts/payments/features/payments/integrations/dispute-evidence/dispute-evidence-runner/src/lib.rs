@@ -16,7 +16,8 @@ mod tests;
 
 pub const SUBSCRIPTION: &str = "payments.fulfillment-dispute-evidence-source-projection";
 pub const PROJECTION: &str = "payments-fulfillment-dispute-evidence-source-projection";
-pub const CHECKPOINT: &str = "payments-fulfillment-dispute-evidence-source-projection:fulfillment:v1";
+pub const CHECKPOINT: &str =
+    "payments-fulfillment-dispute-evidence-source-projection:fulfillment:v1";
 pub const LEASE: &str =
     "projection-group:payments.payments-fulfillment-dispute-evidence-source-projection";
 pub const CREATED: &str = "fulfillment.shipment.created";
@@ -26,7 +27,9 @@ pub const DELIVERED: &str = "fulfillment.shipment.delivered";
 pub const CANCELLED: &str = "fulfillment.shipment.cancelled";
 pub const RETURNED: &str = "fulfillment.shipment.returned";
 /// The manifest subscription's order, which the event page binds.
-pub const EVENT_TYPES: [&str; 6] = [CREATED, LABELLED, DISPATCHED, DELIVERED, CANCELLED, RETURNED];
+pub const EVENT_TYPES: [&str; 6] = [
+    CREATED, LABELLED, DISPATCHED, DELIVERED, CANCELLED, RETURNED,
+];
 /// The group's `ownedTables`. Its reset is replay-only.
 pub const OWNED_TABLES: &[&str] = &["payments_fulfillment_dispute_evidence_sources"];
 
@@ -153,7 +156,8 @@ pub fn plan(row: &Fact) -> Result<Option<Step>, NotAnObject> {
         ),
     };
     Ok(Some(
-        evaluate(data, binds).map_or_else(Step::Stall, |values| Step::Run(Statement { sql, values })),
+        evaluate(data, binds)
+            .map_or_else(Step::Stall, |values| Step::Run(Statement { sql, values })),
     ))
 }
 
