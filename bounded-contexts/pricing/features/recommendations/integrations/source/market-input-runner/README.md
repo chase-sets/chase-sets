@@ -37,8 +37,9 @@ time PostgreSQL cannot parse). The plan is `plan` in `src/lib.rs`; the write
 runs in `src/postgres.rs`.
 
 The group's reset is replay-only, as `context.json` declares. The version
-guards make a replay over the kept rows change nothing. Only this projection
-writes the two tables.
+guards make a replay over the kept rows change nothing. Outside this projection, only
+Pricing's synthetic browser seed for pricing health
+(`pricing-health-browser-seed.ts`) inserts listing inputs directly.
 
 ## Differences from the incumbent
 
