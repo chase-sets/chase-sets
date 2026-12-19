@@ -1235,6 +1235,8 @@ fn MarketSummary<'a>(t: ItemMsg, screen: &'a ItemScreen) -> impl Render {
         MoneyDisplay::Fallback(t.view_market_price_unavailable().to_owned())
     };
     let chosen = screen.chosen();
+    let no_buy_market = !sell && s.active_listing_count == 0;
+    let can_select_options = screen.item.product_schema.as_ref().is_some_and(|schema| !schema.dimensions.is_empty());
     let note = match (chosen.is_empty(), sell, screen.picks.is_empty()) {
         (false, ..) => String::new(),
         (true, true, true) => t.page_all_offers().to_owned(),
@@ -1307,6 +1309,21 @@ fn MarketSummary<'a>(t: ItemMsg, screen: &'a ItemScreen) -> impl Render {
                     </div>
                 }
             </dl>
+            if no_buy_market {
+                <div class={Empty}>
+                    <p class={Strong}>{if screen.complete { t.page_no_active_listings() } else { t.page_choose_options() }}</p>
+                    <p class={Muted}>
+                        {if screen.complete {
+                            t.page_sellers_have_not_published_inventory_for()
+                        } else {
+                            t.route_product_intent_choose_options_guidance()
+                        }}
+                    </p>
+                    if can_select_options {
+                        <p><a href={SelectOptionsId.fragment()}>{t.page_select_options()}</a></p>
+                    }
+                </div>
+            }
         </section>
     }
 }

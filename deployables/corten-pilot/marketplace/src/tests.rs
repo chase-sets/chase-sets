@@ -8043,6 +8043,13 @@ async fn the_mobile_dock_links_to_the_rail_on_each_side_or_to_the_options() {
     let bar = dock(&html);
     assert_eq!(hrefs(&bar, "Select options"), ["#select-options"], "{bar}");
     assert!(!bar.contains("#rail-title"), "{bar}");
+    let summary_start = html.find(r#"id="market-summary""#).expect("the market summary");
+    let summary = &html[summary_start..summary_start + html[summary_start..].find("</section>").unwrap()];
+    assert!(summary.contains("Choose options") && summary.contains(r##"href="#select-options""##), "{summary}");
+    let (_, _, html) = pilot.send(get("/items/unlisted?dimension.dim_form=chc_raw&dimension.dim_condition=chc_nm", None)).await;
+    let summary_start = html.find(r#"id="market-summary""#).expect("the complete market summary");
+    let summary = &html[summary_start..summary_start + html[summary_start..].find("</section>").unwrap()];
+    assert!(summary.contains("No active listings") && summary.contains("Sellers have not published inventory"), "{summary}");
 }
 
 #[tokio::test]
