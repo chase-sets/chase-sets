@@ -584,7 +584,8 @@ it.skipIf(!config)(
         "r-retry-foreign=retry refused",
         "r-retry-incumbent=still-blocked",
         "r-retry-incumbent=still-blocked",
-        // A reset with blocked streams replays but cannot settle on either side.
+        // The native replay stops at the unported bind the incumbent applied on
+        // handback; the incumbent at its blocked streams.
         "h-steps=reset,recovery database error",
         "h-incumbent=Projection group 'payments.payments-account-risk-source-projection' cannot complete rebuild with blocked streams.",
       ]);

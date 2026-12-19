@@ -716,7 +716,8 @@ it.skipIf(!config)(
         "e-retry-incumbent=still-blocked",
         "e-retry-incumbent=still-blocked",
         "e-retry-incumbent=still-blocked",
-        // A reset with blocked streams replays but cannot settle on either side.
+        // The native replay stops at the unported bind the incumbent applied on
+        // handback; the incumbent at its blocked streams.
         "h-steps=reset,recovery database error",
         "h-incumbent=Projection group 'settlement.settlement-support-hold-projection' cannot complete rebuild with blocked streams.",
       ]);
