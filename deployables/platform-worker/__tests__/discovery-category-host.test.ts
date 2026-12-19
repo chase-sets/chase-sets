@@ -372,10 +372,48 @@ describe("Discovery category host configuration", () => {
       }),
     ).toThrow("refused");
     // Every context a registered group binds has its own bootstrap URL setting.
-    expect(NATIVE_HOST_CONTEXTS).toEqual(["collections", "inventory"]);
+    expect(NATIVE_HOST_CONTEXTS).toEqual([
+      "collections",
+      "inventory",
+      "authenticity",
+      "checkout",
+      "identity",
+      "ordering",
+      "pricing",
+      "public-presence",
+      "settlement",
+      "auth",
+      "channels",
+      "marketplace",
+      "payments",
+      "commercial-terms",
+      "fulfillment",
+      "platform-operations",
+    ]);
     expect(loadDiscoveryCategoryHostUrls({ BOOTSTRAP_DATABASE_URL_INVENTORY: ` ${inventory} ` }).inventory).toBe(
       inventory,
     );
+    expect(
+      loadDiscoveryCategoryHostUrls({ BOOTSTRAP_DATABASE_URL_PUBLIC_PRESENCE: inventory })["public-presence"],
+    ).toBe(inventory);
+    // A group binds only its own context: both Checkout groups share Checkout's
+    // binding, and the Catalog groups use the Catalog binding every host holds.
+    const checkout = url("cs_production_checkout", "chase_sets_production_checkout");
+    const checkoutGroups = categoryHostTargets({ ...urls, checkout, inventory }, false, ["cart", "checkout-session"]);
+    expect(Object.keys(checkoutGroups)).toEqual(["catalog", "discovery", "control", "checkout"]);
+    expect(checkoutGroups.checkout?.database.role).toBe("cs_production_checkout");
+    expect(Object.keys(categoryHostTargets(urls, false, ["dismissal", "scope-mapping"]))).toEqual([
+      "catalog",
+      "discovery",
+      "control",
+    ]);
+    expect(() => categoryHostTargets(urls, false, ["cart"])).toThrow("refused");
+    // A cross-context group binds its source and its target: Payments is read,
+    // Checkout written, each under its own role.
+    const payments = url("cs_production_payments", "chase_sets_production_payments");
+    const summary = categoryHostTargets({ ...urls, checkout, payments }, false, ["payment-summary"]);
+    expect(Object.keys(summary)).toEqual(["catalog", "discovery", "control", "payments", "checkout"]);
+    expect(() => categoryHostTargets({ ...urls, checkout }, false, ["payment-summary"])).toThrow("refused");
   });
 
   it("registers the host's shared groups, each a projection its context's worker graph declares", () => {
