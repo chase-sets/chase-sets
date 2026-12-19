@@ -147,7 +147,13 @@ export function createDiscoveryStagingReaderCredentialPorts(
       }
     },
     async openReaderSibling(observed, name) {
-      if (!sibling || !bound(observed) || typeof name !== "string" || !siblingDatabase.test(name) || name === database) {
+      if (
+        !sibling ||
+        !bound(observed) ||
+        typeof name !== "string" ||
+        !siblingDatabase.test(name) ||
+        name === database
+      ) {
         throw new Error("discovery-reader-credential-sibling-refused");
       }
       try {

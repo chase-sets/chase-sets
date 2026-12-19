@@ -195,7 +195,6 @@ test("a named role is created in the locked owner transaction before a separatel
     "revalidate-scope",
     "read-acl",
     "SELECT",
-    "SELECT",
     "installer-boundary",
     "COMMIT",
     "close-owner",

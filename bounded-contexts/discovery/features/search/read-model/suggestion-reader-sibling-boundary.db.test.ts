@@ -50,7 +50,8 @@ async function asReader<T>(database: string, run: (client: pg.Client) => Promise
   }
 }
 
-const clean = (database = sibling) => asReader(database, (client) => discoverySuggestionReaderSiblingPrivilegesClean(client));
+const clean = (database = sibling) =>
+  asReader(database, (client) => discoverySuggestionReaderSiblingPrivilegesClean(client));
 
 async function refused(client: pg.Client, sql: string) {
   await expect(client.query(sql)).rejects.toMatchObject({ code: "42501" });
@@ -93,7 +94,10 @@ describeDb("Discovery suggestion reader sibling boundary on PostgreSQL 18", () =
   });
 
   it("lists the admitted siblings, including postgres and template1, and accepts clean siblings", async () => {
-    const names = await asReader(sibling, async (client) => (await client.query(discoverySuggestionReaderSiblingsSql)).rows[0].names);
+    const names = await asReader(
+      sibling,
+      async (client) => (await client.query(discoverySuggestionReaderSiblingsSql)).rows[0].names,
+    );
     expect(names).toEqual(expect.arrayContaining(["postgres", "template1"]));
     expect(names).not.toContain(sibling);
     expect(names).not.toContain("template0");
@@ -133,7 +137,11 @@ describeDb("Discovery suggestion reader sibling boundary on PostgreSQL 18", () =
       "GRANT EXECUTE ON FUNCTION public.definer_revoked() TO PUBLIC",
       "REVOKE EXECUTE ON FUNCTION public.definer_revoked() FROM PUBLIC",
     ],
-    ["a PUBLIC user mapping", "CREATE USER MAPPING FOR PUBLIC SERVER sibling_server", "DROP USER MAPPING FOR PUBLIC SERVER sibling_server"],
+    [
+      "a PUBLIC user mapping",
+      "CREATE USER MAPPING FOR PUBLIC SERVER sibling_server",
+      "DROP USER MAPPING FOR PUBLIC SERVER sibling_server",
+    ],
     [
       "foreign server USAGE",
       "GRANT USAGE ON FOREIGN SERVER sibling_server TO PUBLIC",
@@ -144,7 +152,11 @@ describeDb("Discovery suggestion reader sibling boundary on PostgreSQL 18", () =
       "GRANT USAGE ON FOREIGN DATA WRAPPER sibling_wrapper TO PUBLIC",
       "REVOKE USAGE ON FOREIGN DATA WRAPPER sibling_wrapper FROM PUBLIC",
     ],
-    ["a table grant", "GRANT SELECT ON public.private_rows TO PUBLIC", "REVOKE SELECT ON public.private_rows FROM PUBLIC"],
+    [
+      "a table grant",
+      "GRANT SELECT ON public.private_rows TO PUBLIC",
+      "REVOKE SELECT ON public.private_rows FROM PUBLIC",
+    ],
     [
       "a column grant",
       "GRANT SELECT (secret) ON public.private_rows TO PUBLIC",

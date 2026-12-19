@@ -76,10 +76,7 @@ SELECT (
 function affirmative(rows: readonly unknown[]): boolean {
   const row = rows.length === 1 ? rows[0] : undefined;
   return (
-    typeof row === "object" &&
-    row !== null &&
-    Object.keys(row).length === 1 &&
-    (row as { ok?: unknown }).ok === true
+    typeof row === "object" && row !== null && Object.keys(row).length === 1 && (row as { ok?: unknown }).ok === true
   );
 }
 
