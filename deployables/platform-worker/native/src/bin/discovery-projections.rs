@@ -57,6 +57,7 @@ const BUILD: &str = match option_env!("CHASE_SETS_BUILD_ID") {
     Some(build) => build,
     None => "unversioned",
 };
+#[cfg(test)]
 type Outcome = Result<Option<Applied>, Error>;
 type RecoveryOutcome = Result<Option<Recovered>, Error>;
 
@@ -94,7 +95,6 @@ enum GroupStepped {
     Recovered(GroupRecovered),
     Retried(Retried),
 }
-type GroupOutcome = Result<Option<GroupApplied>, Error>;
 type GroupStepOutcome = Result<Option<GroupStepped>, Error>;
 
 /// A leased call's reply line, when it ran.
@@ -236,6 +236,7 @@ fn retry_reply(retried: Retried) -> String {
     )
 }
 
+#[cfg(test)]
 fn step_reply(result: StepOutcome) -> String {
     reply(result)
 }
