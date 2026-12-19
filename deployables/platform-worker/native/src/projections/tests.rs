@@ -72,8 +72,8 @@ fn require_three_distinct_complete_identities() {
             return Some("/private/test.sock".into());
         }
         let (group, key) = s.strip_prefix("DISCOVERY_CATEGORY_")?.split_once('_')?;
-        // No picker or allocation: Collections and Inventory stay unset.
-        if group == "COLLECTIONS" || group == "INVENTORY" {
+        // No picker or shared group: only Catalog, Discovery and control are bound.
+        if !["CATALOG", "DISCOVERY", "CONTROL"].contains(&group) {
             return None;
         }
         let name = group.to_ascii_lowercase();
@@ -247,8 +247,8 @@ fn fingerprint_attests_build_replay_contract_and_bindings() {
             return Some(CATEGORY_SOCKET.into());
         }
         let (group, key) = s.strip_prefix("DISCOVERY_CATEGORY_")?.split_once('_')?;
-        // No picker or allocation: Collections and Inventory stay unset.
-        if group == "COLLECTIONS" || group == "INVENTORY" {
+        // No picker or shared group: only Catalog, Discovery and control are bound.
+        if !["CATALOG", "DISCOVERY", "CONTROL"].contains(&group) {
             return None;
         }
         let name = group.to_ascii_lowercase();
@@ -400,8 +400,8 @@ fn picker_config(edits: &[(&str, Option<&str>)], marker: bool) -> Option<config:
             return marker.then(|| "a".repeat(64));
         }
         let (group, key) = s.strip_prefix("DISCOVERY_CATEGORY_")?.split_once('_')?;
-        // No allocation: Inventory stays unset.
-        if group == "INVENTORY" {
+        // No shared group: only the picker's Collections joins Catalog, Discovery and control.
+        if !["CATALOG", "DISCOVERY", "CONTROL", "COLLECTIONS"].contains(&group) {
             return None;
         }
         let name = group.to_ascii_lowercase();
@@ -597,8 +597,8 @@ fn allocation_config(edits: &[(&str, Option<&str>)], marker: bool) -> Option<con
             return marker.then(|| "a".repeat(64));
         }
         let (group, key) = s.strip_prefix("DISCOVERY_CATEGORY_")?.split_once('_')?;
-        // No picker: Collections stays unset.
-        if group == "COLLECTIONS" {
+        // No picker or other group: only the allocation's Inventory joins Catalog, Discovery and control.
+        if !["CATALOG", "DISCOVERY", "CONTROL", "INVENTORY"].contains(&group) {
             return None;
         }
         let name = group.to_ascii_lowercase();
@@ -743,8 +743,456 @@ fn the_allocation_socket_and_its_inventory_binding_come_together() {
 }
 
 #[test]
+fn each_multi_source_group_binds_its_runners_subscriptions_in_run_order() {
+    use chase_sets_projection_runner::Replay;
+    fn group(name: &str) -> &'static shared::MultiGroup {
+        shared::MULTI_GROUPS
+            .iter()
+            .find(|group| group.name == name)
+            .unwrap()
+    }
+    fn members(name: &str) -> Vec<(&'static str, &'static str, u32)> {
+        group(name)
+            .members
+            .iter()
+            .map(|m| (m.replay.source, m.replay.checkpoint, m.order))
+            .collect()
+    }
+    fn expect(replays: &[(&'static Replay, u32)]) -> Vec<(&'static str, &'static str, u32)> {
+        replays
+            .iter()
+            .map(|(r, order)| (r.source, r.checkpoint, *order))
+            .collect()
+    }
+    use chase_sets_checkout_listing_options_runner as options;
+    use chase_sets_checkout_sell_list_runner as sell_list;
+    use chase_sets_checkout_seller_accounts_runner as seller;
+    use chase_sets_payments_account_risk_runner as risk;
+    use chase_sets_settlement_support_hold_runner as hold;
+    assert_eq!(
+        members("seller-accounts"),
+        expect(&[
+            (&seller::IDENTITY, seller::ORDER),
+            (&seller::MARKETPLACE, seller::ORDER)
+        ])
+    );
+    assert_eq!(
+        members("sell-list"),
+        expect(&[
+            (&sell_list::CHECKOUT, sell_list::CHECKOUT_ORDER),
+            (&sell_list::MARKETPLACE, sell_list::MARKETPLACE_ORDER),
+            (&sell_list::SETTLEMENT, sell_list::SETTLEMENT_ORDER),
+        ])
+    );
+    assert_eq!(
+        members("listing-options"),
+        expect(&[
+            (&options::CATALOG, options::CATALOG_ORDER),
+            (&options::MARKETPLACE, options::MARKETPLACE_ORDER),
+            (&options::ORDERING, options::ORDERING_ORDER),
+        ])
+    );
+    assert_eq!(
+        members("payments-risk"),
+        expect(&[
+            (&risk::SETTLEMENT, risk::SETTLEMENT_ORDER),
+            (&risk::PAYMENTS, risk::PAYMENTS_ORDER),
+        ])
+    );
+    // Support's source is Platform Operations; the incumbent runs it last.
+    assert_eq!(
+        members("support-hold"),
+        expect(&[
+            (&hold::PAYMENTS, hold::PAYMENTS_ORDER),
+            (&hold::SETTLEMENT, hold::SETTLEMENT_ORDER),
+            (&hold::SUPPORT, hold::SUPPORT_ORDER),
+        ])
+    );
+    assert_eq!(hold::SUPPORT.source, "platform-operations");
+    // Each runs its members in strictly the order the worker's group sorts them:
+    // by manifest order, then by source.
+    for group in shared::MULTI_GROUPS {
+        assert!(
+            group
+                .members
+                .windows(2)
+                .all(|w| (w[0].order, w[0].replay.source) < (w[1].order, w[1].replay.source)),
+            "{}",
+            group.name
+        );
+    }
+}
+
+/// The registered support affected-line-amount group, which reads Ordering and
+/// Payments.
+fn affected_line_group() -> &'static shared::MultiGroup {
+    shared::MULTI_GROUPS
+        .iter()
+        .find(|group| group.name == "affected-line")
+        .unwrap()
+}
+
+#[test]
+fn registered_multi_source_groups_are_well_formed_and_name_their_own_runner() {
+    use chase_sets_support_affected_line_amount_runner as runner;
+    for (i, group) in shared::MULTI_GROUPS.iter().enumerate() {
+        assert!(shared::valid_name(group.name), "{}", group.name);
+        assert!(!["category", "search", "picker"].contains(&group.name));
+        assert!(shared::GROUPS.iter().all(|other| other.name != group.name));
+        assert!(
+            shared::MULTI_GROUPS[..i]
+                .iter()
+                .all(|other| other.name != group.name)
+        );
+        assert!(group.valid(), "{}", group.name);
+        for member in group.members {
+            assert!(streams_setting(member.streams).is_some(), "{}", group.name);
+        }
+        assert_eq!(
+            group.verbs.map(String::from),
+            ["run", "recover", "rebuild", "retry"].map(|verb| format!("{}.{verb}", group.name))
+        );
+    }
+    let group = affected_line_group();
+    assert_eq!(
+        group
+            .members
+            .iter()
+            .map(|m| (m.replay.checkpoint, m.order))
+            .collect::<Vec<_>>(),
+        [
+            (runner::ORDERING_KEY, runner::ORDERING_ORDER),
+            (runner::PAYMENTS_KEY, runner::PAYMENTS_ORDER)
+        ]
+    );
+    assert_eq!(
+        shared::socket_variable(group.name),
+        "NATIVE_HOST_AFFECTED_LINE_SOCKET"
+    );
+    // A group of one, a repeated source or checkpoint, members out of manifest
+    // order, or members of different groups are refused.
+    let member = |replay: &'static chase_sets_projection_runner::Replay, order| shared::Member {
+        replay,
+        order,
+        streams: &[],
+    };
+    let invalid = |members: Vec<shared::Member>| {
+        !shared::MultiGroup {
+            members: Box::leak(members.into_boxed_slice()),
+            ..*group
+        }
+        .valid()
+    };
+    assert!(invalid(vec![member(&runner::ORDERING, 71)]));
+    assert!(invalid(vec![
+        member(&runner::ORDERING, 71),
+        member(&runner::ORDERING, 72)
+    ]));
+    assert!(invalid(vec![
+        member(&runner::ORDERING, 72),
+        member(&runner::PAYMENTS, 71)
+    ]));
+    assert!(invalid(vec![
+        member(&runner::ORDERING, 71),
+        member(&chase_sets_inventory_channel_allocation_runner::REPLAY, 72)
+    ]));
+    assert!(!invalid(vec![
+        member(&runner::ORDERING, 71),
+        member(&runner::PAYMENTS, 71)
+    ]));
+}
+
+#[cfg(unix)]
+const AFFECTED_LINE_SOCKET: &str = "/private/affected-line.sock";
+#[cfg(windows)]
+const AFFECTED_LINE_SOCKET: &str = r"\\.\pipe\chase-sets-test-affected-line";
+
+/// A host with the affected-line group on: Ordering, Payments and Platform
+/// Operations join Catalog, Discovery and control, each with a distinct role
+/// and schema, with `edits` set or removed.
+fn affected_line_config(edits: &[(&str, Option<&str>)], marker: bool) -> Option<config::Config> {
+    config::Config::load(|s| {
+        if let Some((_, value)) = edits.iter().find(|(key, _)| *key == s) {
+            return value.map(String::from);
+        }
+        if s == "DISCOVERY_CATEGORY_SOCKET" {
+            return Some(CATEGORY_SOCKET.into());
+        }
+        if s == "NATIVE_HOST_AFFECTED_LINE_SOCKET" {
+            return Some(AFFECTED_LINE_SOCKET.into());
+        }
+        if s == "DISCOVERY_CATEGORY_MARKER" {
+            return marker.then(|| "a".repeat(64));
+        }
+        let (group, key) = s.strip_prefix("DISCOVERY_CATEGORY_")?.split_once('_')?;
+        let (group, key) = match (group, key.split_once('_')) {
+            ("PLATFORM", Some(("OPERATIONS", key))) => ("PLATFORM_OPERATIONS", key),
+            _ => (group, key),
+        };
+        if ![
+            "CATALOG",
+            "DISCOVERY",
+            "CONTROL",
+            "ORDERING",
+            "PAYMENTS",
+            "PLATFORM_OPERATIONS",
+        ]
+        .contains(&group)
+        {
+            return None;
+        }
+        let name = group.to_ascii_lowercase();
+        let database = if marker {
+            "category_runner_parity".into()
+        } else {
+            format!("{name}_db")
+        };
+        Some(match key {
+            "URL" => format!("postgresql://{name}_role:fixture@localhost:5433/{database}"),
+            "ROLE" => format!("{name}_role"),
+            "DATABASE" => database,
+            "SCHEMA" => name,
+            _ => return None,
+        })
+    })
+}
+
+#[test]
+fn the_affected_line_socket_and_its_three_bindings_come_together() {
+    let on = affected_line_config(&[], false).unwrap();
+    let group = affected_line_group();
+    assert_eq!(on.multi_socket("affected-line"), Some(AFFECTED_LINE_SOCKET));
+    assert!(on.shared.is_empty() && on.picker.is_none() && on.search.is_none());
+    // Each member reads its own source, both write Platform Operations, and the
+    // group's lease is held on control.
+    let endpoints = on.multi_endpoints(group).unwrap();
+    type Identity<'a> = (&'a str, &'a str, &'a str, Option<&'a str>);
+    fn identity<'a>(e: &chase_sets_projection_runner::postgres::Endpoint<'a>) -> Identity<'a> {
+        (e.role, e.database, e.schema, e.database_comment)
+    }
+    assert_eq!(
+        endpoints.sources.iter().map(identity).collect::<Vec<_>>(),
+        [
+            ("ordering_role", "ordering_db", "ordering", None),
+            ("payments_role", "payments_db", "payments", None),
+        ]
+    );
+    assert_eq!(
+        [identity(&endpoints.target), identity(&endpoints.control)],
+        [
+            (
+                "platform_operations_role",
+                "platform_operations_db",
+                "platform_operations",
+                None
+            ),
+            ("control_role", "control_db", "control", None),
+        ]
+    );
+    let binding = on.multi_binding(group).unwrap();
+    assert_eq!(
+        binding,
+        "ordering=ordering_db.ordering.ordering_role@localhost:5433 \
+         payments=payments_db.payments.payments_role@localhost:5433 \
+         platform-operations=platform_operations_db.platform_operations.platform_operations_role@localhost:5433 \
+         control=control_db.control.control_role@localhost:5433"
+    );
+    // Its fingerprint names the group, each member in order and every binding.
+    let line = group_fingerprint("build-1", group.members, &binding).unwrap();
+    assert_eq!(
+        line,
+        format!(
+            "fingerprint v1 build=build-1 target=platform-operations \
+             projection=support-affected-line-amount-projection@1 \
+             lease=projection-group:platform-operations.support-affected-line-amount-projection \
+             source=ordering subscription=support.affected-line-amount-projection@1 \
+             checkpoint=support-affected-line-amount-projection:ordering:v1 order=71 \
+             events=ordering.order.line-item-amounts-published \
+             source=payments subscription=support.affected-line-amount-projection@1 \
+             checkpoint=support-affected-line-amount-projection:payments:v1 order=72 \
+             events=payments.payment-created {binding}\n"
+        )
+    );
+    assert!(group_fingerprint("bad build", group.members, &binding).is_none());
+    assert!(group_fingerprint("build-1", &[], &binding).is_none());
+    // Without its socket the group is off and none of its bindings is held.
+    let keys: Vec<String> = ["ORDERING", "PAYMENTS", "PLATFORM_OPERATIONS"]
+        .iter()
+        .flat_map(|context| {
+            ["URL", "ROLE", "DATABASE", "SCHEMA"]
+                .map(|key| format!("DISCOVERY_CATEGORY_{context}_{key}"))
+        })
+        .collect();
+    let mut off: Vec<(&str, Option<&str>)> = keys.iter().map(|key| (key.as_str(), None)).collect();
+    off.push(("NATIVE_HOST_AFFECTED_LINE_SOCKET", None));
+    let alone = affected_line_config(&off, false).unwrap();
+    assert!(alone.multi.is_empty());
+    assert!(alone.multi_binding(group).is_none());
+    assert!(alone.multi_endpoints(group).is_none());
+    // The socket without any one of its bindings, or a binding without the
+    // socket, is refused.
+    for key in &keys {
+        assert!(
+            affected_line_config(&[(key, None)], false).is_none(),
+            "{key}"
+        );
+        let mut partial: Vec<_> = keys
+            .iter()
+            .filter(|other| *other != key)
+            .map(|other| (other.as_str(), None))
+            .collect();
+        partial.push(("NATIVE_HOST_AFFECTED_LINE_SOCKET", None));
+        assert!(affected_line_config(&partial, false).is_none(), "{key}");
+    }
+    // Another service's socket, or the parity marker, is refused.
+    assert!(
+        affected_line_config(
+            &[("NATIVE_HOST_AFFECTED_LINE_SOCKET", Some(CATEGORY_SOCKET))],
+            false
+        )
+        .is_none()
+    );
+    assert!(affected_line_config(&[], true).is_none());
+}
+
+#[test]
+fn a_multi_source_retry_frame_names_its_member_and_stream() {
+    let fingerprint = "fingerprint fixture\n";
+    let frame = |rest: &str| format!("affected-line.retry {rest} {fingerprint}");
+    assert_eq!(
+        retry_member(
+            frame("1 6f2d31").as_bytes(),
+            "affected-line.retry",
+            2,
+            fingerprint
+        ),
+        Some((1, "o-1".into()))
+    );
+    assert_eq!(
+        retry_member(
+            frame("0 6f2d31").as_bytes(),
+            "affected-line.retry",
+            2,
+            fingerprint
+        ),
+        Some((0, "o-1".into()))
+    );
+    // A member past the group's, a missing or wide index, or a bad id is refused.
+    for rest in [
+        "2 6f2d31",
+        "6f2d31",
+        "01 6f2d31",
+        "a 6f2d31",
+        "1 6F2D31",
+        "1 ",
+        "1  6f2d31",
+    ] {
+        assert_eq!(
+            retry_member(
+                frame(rest).as_bytes(),
+                "affected-line.retry",
+                2,
+                fingerprint
+            ),
+            None,
+            "{rest}"
+        );
+    }
+    assert_eq!(
+        retry_member(
+            frame("1 6f2d31").as_bytes(),
+            "affected-line.retry",
+            2,
+            "fingerprint other\n"
+        ),
+        None
+    );
+}
+
+#[tokio::test]
+async fn a_multi_source_socket_admits_member_retries_only() {
+    let fingerprint: Arc<str> = Arc::from("fingerprint fixture\n");
+    let verbs = Verbs {
+        recover: "affected-line.recover",
+        rebuild: "affected-line.rebuild",
+        retry: "affected-line.retry",
+        members: 2,
+    };
+    for (frame, expected) in [
+        (
+            "affected-line.retry 1 6f2d31 fingerprint fixture\n",
+            Some(Kind::RetryMember(1, "o-1".into())),
+        ),
+        // The single-member form names no member.
+        ("affected-line.retry 6f2d31 fingerprint fixture\n", None),
+        (
+            "affected-line.recover fingerprint fixture\n",
+            Some(Kind::Recover),
+        ),
+        ("affected-line.run fingerprint fixture\n", Some(Kind::Run)),
+    ] {
+        let (mut a, b) = pair();
+        a.write_all(frame.as_bytes()).await.unwrap();
+        a.shutdown().await.unwrap();
+        let admitted = request(b, "affected-line.run", Some(verbs), fingerprint.clone())
+            .await
+            .map(|(_, kind)| kind);
+        assert_eq!(admitted, expected, "{frame}");
+    }
+}
+
+#[test]
+fn multi_source_replies_name_each_member_that_ran() {
+    let member = |checkpoint, processed| MemberPass {
+        checkpoint_key: "key",
+        checkpoint,
+        processed,
+        blocked: 0,
+    };
+    assert_eq!(
+        reply(Ok(Some(GroupApplied {
+            owner_id: "native-affected-line-0".into(),
+            fencing_token: 9,
+            members: vec![member(41, 3), member(40, 0)],
+        }))),
+        "applied native-affected-line-0 9 2 41 3 40 0\n"
+    );
+    assert_eq!(
+        reply(Ok(Some(GroupApplied {
+            owner_id: "o".into(),
+            fencing_token: 9,
+            members: vec![member(41, 3)],
+        }))),
+        "applied o 9 1 41 3\n"
+    );
+    let recovered = |step| {
+        reply(Ok(Some(GroupStepped::Recovered(GroupRecovered {
+            owner_id: "o".into(),
+            fencing_token: 7,
+            step,
+        }))))
+    };
+    assert_eq!(recovered(GroupRecovery::Current), "recovery o 7 current\n");
+    assert_eq!(recovered(GroupRecovery::Reset), "recovery o 7 reset\n");
+    assert_eq!(
+        recovered(GroupRecovery::Replayed {
+            members: vec![member(41, 300), member(40, 2)]
+        }),
+        "recovery o 7 replayed 2 41 300 40 2\n"
+    );
+    assert_eq!(
+        recovered(GroupRecovery::Completed {
+            members: vec![member(41, 300), member(40, 2)]
+        }),
+        "recovery o 7 completed 2 41 40\n"
+    );
+    assert_eq!(reply::<GroupStepped>(Ok(None)), "contended\n");
+    assert_eq!(reply::<GroupApplied>(Err(Error::Lease)), "failed\n");
+}
+
+#[test]
 fn contention_has_no_applied_receipt() {
-    assert_eq!(reply(Ok(None)), "contended\n");
+    assert_eq!(reply::<Applied>(Ok(None)), "contended\n");
 }
 
 #[cfg(unix)]
@@ -1248,6 +1696,7 @@ async fn each_socket_admits_only_its_own_recovery_step_for_this_host() {
             recover: Box::leak(verb.clone().into_boxed_str()),
             rebuild: Box::leak(rebuild.clone().into_boxed_str()),
             retry: Box::leak(format!("{projection}.retry").into_boxed_str()),
+            members: 1,
         });
         let frames = [
             (
@@ -1415,7 +1864,7 @@ async fn recovery_and_passes_never_share_a_flight_and_keep_arrival_order() {
         order.borrow_mut().push(match step {
             Step::Recover => "recover",
             Step::Rebuild => "rebuild",
-            Step::Retry(_) => "retry",
+            Step::Retry(_) | Step::RetryMember(..) => "retry",
         });
         async move {
             Ok(Some(Stepped::Recovered(Recovered {
@@ -1435,6 +1884,7 @@ async fn recovery_and_passes_never_share_a_flight_and_keep_arrival_order() {
                 recover: "category.recover",
                 rebuild: "category.rebuild",
                 retry: "category.retry",
+                members: 1,
             },
             recover,
         )),
@@ -1572,8 +2022,8 @@ fn a_pipe_endpoint_is_a_lowercase_local_pipe_name() {
                 _ => {}
             }
             let (group, key) = s.strip_prefix("DISCOVERY_CATEGORY_")?.split_once('_')?;
-            // No picker or allocation: Collections and Inventory stay unset.
-            if group == "COLLECTIONS" || group == "INVENTORY" {
+            // No picker or shared group: only Catalog, Discovery and control are bound.
+            if !["CATALOG", "DISCOVERY", "CONTROL"].contains(&group) {
                 return None;
             }
             let name = group.to_ascii_lowercase();

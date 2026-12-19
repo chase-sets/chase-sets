@@ -1,0 +1,153 @@
+import { describe, expect, it } from "vitest";
+import { createCatalogScopeSyncStateRuntime } from "./source-observation-catalog-sync-run-runtime";
+import { catalogSyncRunIdempotencyKey, selectedCatalogSyncRunUnits } from "./source-observation-job-serialization";
+import type { CatalogSyncProviderParticipationPreview } from "./providers/catalog-sync-scope-planner";
+import type {
+  CatalogSyncRunSelectedUnitSnapshot,
+  SourceObservationIntegrationJob,
+} from "./source-observation-runtime-contracts";
+
+const childExecutionScope = {
+  provider: "tcgdex",
+  profileKey: "pokemon-tcg",
+  ingestionUnitKey: "tcgdex-pokemon-card",
+  language: "ja",
+  setId: "SV9",
+  planningFingerprint: "profile:2026.06.03|mapping:map_sv9:2026-12-16T00:00:00.000Z",
+};
+
+function unit(overrides: Partial<CatalogSyncRunSelectedUnitSnapshot> = {}): CatalogSyncRunSelectedUnitSnapshot {
+  return {
+    providerKey: "tcgdex",
+    unitKey: "tcgdex-pokemon-card",
+    profileKey: "pokemon-tcg",
+    profileVersion: "2026.06.03",
+    displayName: "TCGdex",
+    role: "primary-source-observation",
+    requirement: "required",
+    childExecutionScope,
+    profileContentDigest: "corrected",
+    ...overrides,
+  };
+}
+
+const scope = {
+  scopeVersion: "catalog-sync-scope-v2" as const,
+  productDomain: "pokemon",
+  productForm: "single-card",
+  languageCode: "ja",
+  reference: { kind: "expansion" as const, scopeRecordId: "ref_tcgdex_expansion_sv9" },
+  providerParticipation: null,
+};
+
+function runtime(storedChildExecutionScope: Record<string, string>) {
+  const upserts: unknown[][] = [];
+  const db = {
+    async query(sql: string, params: unknown[] = []) {
+      if (sql.includes("INSERT INTO catalog_scope_sync_state")) {
+        upserts.push(params);
+        return { rows: [], rowCount: 1 };
+      }
+      if (sql.includes("FROM catalog_scope_sync_state")) {
+        return {
+          rows: [{ state: "settled", last_job_id: "job_prior", child_execution_scope: storedChildExecutionScope }],
+          rowCount: 1,
+        };
+      }
+      throw new Error(`Unexpected query: ${sql}`);
+    },
+  };
+  const scopeSyncState = createCatalogScopeSyncStateRuntime({
+    deps: { db } as never,
+    profileVersions: {} as never,
+    rolloutControlPolicy: {} as never,
+    providerAdapterRegistry: {} as never,
+    integrationJobStore: { get: async (jobId: string) => ({ jobId, status: "completed" }) } as never,
+    catalogSyncRunStore: {
+      get: async (jobId: string) => ({
+        jobId,
+        jobKind: "catalog-sync-scope",
+        payload: { scope, selectedUnits: [unit()] },
+      }),
+    } as never,
+  });
+  return { scopeSyncState, upserts };
+}
+
+describe("Catalog scope sync fast-forward across profile content corrections", () => {
+  it("fast-forwards a settled unit planned with the same profile content", async () => {
+    const { scopeSyncState } = runtime({ ...childExecutionScope, profileContentDigest: "corrected" });
+
+    await expect(scopeSyncState.resolveCatalogScopeSyncFastForwardJobId("scope", unit())).resolves.toBe("job_prior");
+  });
+
+  it("re-imports a settled unit whose profile was corrected in place under the same version", async () => {
+    const { scopeSyncState } = runtime({ ...childExecutionScope, profileContentDigest: "original" });
+
+    await expect(scopeSyncState.resolveCatalogScopeSyncFastForwardJobId("scope", unit())).resolves.toBeNull();
+  });
+
+  it("re-imports a free provider's row settled before the digest was recorded", async () => {
+    const { scopeSyncState } = runtime(childExecutionScope);
+
+    await expect(scopeSyncState.resolveCatalogScopeSyncFastForwardJobId("scope", unit())).resolves.toBeNull();
+  });
+
+  it("keeps fast-forwarding a credit-consuming provider's row settled before the digest was recorded", async () => {
+    const scrydexScope = { ...childExecutionScope, provider: "scrydex" };
+    const { scopeSyncState } = runtime(scrydexScope);
+
+    await expect(
+      scopeSyncState.resolveCatalogScopeSyncFastForwardJobId(
+        "scope",
+        unit({ providerKey: "scrydex", childExecutionScope: scrydexScope }),
+      ),
+    ).resolves.toBe("job_prior");
+  });
+
+  it("records the planned profile content digest when a child job settles", async () => {
+    const { scopeSyncState, upserts } = runtime(childExecutionScope);
+    const job = {
+      jobId: "job_new",
+      action: "import",
+      syncRunId: "job_run",
+      scope: childExecutionScope,
+      result: null,
+      startedAt: null,
+      completedAt: null,
+    } as unknown as SourceObservationIntegrationJob;
+
+    await scopeSyncState.recordCatalogScopeSyncStateForChildJob({
+      job,
+      status: "completed",
+      errorMessage: null,
+      recordedAt: "2026-12-19T00:00:00.000Z",
+    });
+
+    expect(upserts).toHaveLength(1);
+    expect(JSON.parse(String(upserts[0]?.[11]))).toEqual({ ...childExecutionScope, profileContentDigest: "corrected" });
+  });
+
+  it("carries the digest into the run snapshot so a content change starts a new run", () => {
+    const preview = (digest: string) =>
+      ({
+        scope,
+        units: [
+          {
+            ...unit(),
+            eligibility: "eligible",
+            selected: true,
+            profileContentDigest: digest,
+          },
+        ],
+      }) as unknown as CatalogSyncProviderParticipationPreview;
+    const context = { tenantId: "tenant" } as never;
+    const original = selectedCatalogSyncRunUnits(preview("original"));
+    const corrected = selectedCatalogSyncRunUnits(preview("corrected"));
+
+    expect(corrected[0]?.profileContentDigest).toBe("corrected");
+    expect(catalogSyncRunIdempotencyKey(context, scope, corrected)).not.toBe(
+      catalogSyncRunIdempotencyKey(context, scope, original),
+    );
+  });
+});

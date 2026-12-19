@@ -6,6 +6,7 @@ import {
   scrydexUsageAuthorityView,
   type ScrydexUsageObservation,
 } from "./scrydex-usage-authority";
+import sharedCases from "../read-model/count-quote-backend/tests/usage-authority-cases.json";
 
 const t = (second: number) => new Date(Date.UTC(2026, 11, 15, 12, 0, second)).toISOString();
 const current = { startsAt: "2026-12-01T00:00:00.000Z", endsAt: "2027-01-01T00:00:00.000Z", overageCreditsConsumed: 0 };
@@ -201,5 +202,23 @@ describe("Scrydex usage authority", () => {
   it("round-trips through its retained schema", () => {
     const held = fold([checked(1, 100), 1], [failed, 2]);
     expect(scrydexUsageAuthoritySchema.parse(JSON.parse(JSON.stringify(held)))).toEqual(held);
+  });
+});
+
+describe("the cases shared with the native count quote backend", () => {
+  it("starts from the shared empty authority and closed view", () => {
+    expect(emptyScrydexUsageAuthority).toEqual(sharedCases.initial);
+    expect(scrydexUsageAuthorityView(null)).toEqual(sharedCases.closedNull);
+  });
+
+  it.each(sharedCases.cases)("folds $name as the native port does", ({ steps, authority, view }) => {
+    const folded = steps.reduce(
+      (held, { observation, attemptedAt }) =>
+        foldScrydexUsage(held, observation as ScrydexUsageObservation, attemptedAt),
+      emptyScrydexUsageAuthority,
+    );
+    expect(folded).toEqual(authority);
+    expect(scrydexUsageAuthoritySchema.parse(folded)).toEqual(authority);
+    expect(scrydexUsageAuthorityView(folded)).toEqual(view);
   });
 });

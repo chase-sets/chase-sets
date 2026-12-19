@@ -209,6 +209,11 @@ describe("CatalogItem aggregate", () => {
         externalKey: " product:12345 ",
       });
       const linkedState = givenEvents(createdState(), evolveCatalogItem, linkedEvents as CatalogItemEvent[]);
+      const repeatedEvents = decide(decideCatalogItem, linkedState, {
+        type: "LinkExternalCatalogItemReference" as const,
+        providerKey: "tcgplayer",
+        externalKey: "product:12345",
+      });
       const unlinkedEvents = decide(decideCatalogItem, linkedState, {
         type: "UnlinkExternalCatalogItemReference" as const,
         providerKey: "tcgplayer",
@@ -222,6 +227,7 @@ describe("CatalogItem aggregate", () => {
           externalKey: "product:12345",
         },
       });
+      expect(repeatedEvents).toEqual([]);
       expect(unlinkedEvents[0]).toMatchObject({
         type: "catalog.catalog-item.external-catalog-item-reference-unlinked",
         data: {

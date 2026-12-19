@@ -1,8 +1,8 @@
 //! The leased Discovery market projection: Identity, Catalog, Inventory,
 //! Checkout, Marketplace and Ordering facts into Discovery's market tables,
-//! every subscription under the group's one lease, in manifest order. No
-//! bootstrap, wake, readiness, recovery or blocked-stream retry: the
-//! incumbent's replay-only reset and retry stay those paths, on handback.
+//! every subscription under the group's one lease, in manifest order, with the
+//! group's replay-only reset-and-replay recovery and the operator's
+//! blocked-stream retry of any member. No bootstrap, wake or readiness.
 pub const PROJECTION: &str = "discovery-market-projection";
 pub const LEASE: &str = "projection-group:discovery.discovery-market-projection";
 /// context.json `projectionGroups[].projectionRevision`.

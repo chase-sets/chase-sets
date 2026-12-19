@@ -3,8 +3,10 @@ use catalog_scope_sync_count_quote::{
     OnePieceCardScopeKind, OptionCacheQuery, OptionCacheRow, PREPARATION_ALLOCATIONS_SQL,
     PREPARATION_DEBITS_SQL, PreparationAllocationsQuery, PreparationDebitRow,
     PreparationDebitsQuery, PreparationReads, RetainedDebitQuery, RetainedOnePieceCardPlan,
-    RetainedPlanningError, USAGE_SNAPSHOT_SQL, USAGE_TOTALS_SQL, UsageSnapshotQuery, UsageTotals,
-    UsageTotalsQuery, read_preparation_quote, read_retained_one_piece_card_plan,
+    RetainedPlanningError, USAGE_AUTHORITY_SQL, USAGE_AUTHORITY_UPSERT_SQL, USAGE_HISTORY_SQL,
+    USAGE_TOTALS_SQL, UsageAuthorityQuery, UsageAuthorityReads, UsageAuthorityRow,
+    UsageHistoryQuery, UsageHistoryRow, UsageTotals, UsageTotalsQuery, read_preparation_quote,
+    read_retained_one_piece_card_plan,
 };
 
 use super::*;
@@ -13,10 +15,14 @@ const AT: &str = "1970-01-01T00:45:00.000Z";
 const AFTER_DEBITS: &str = "1970-01-01T00:45:01.000Z";
 const DEBIT_ID: &str = "00000000-0000-4000-8000-000000000002";
 const NULL_HASH: &str = "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b";
+/// An authority holding only a failed read: the shared "failure only" view.
+const CLOSED_EMPTY_HASH: &str = "954c1f6ed6e051755d07181ab5be51a3c78b76ecec73e6747880119a31c76712";
 const EMPTY_HASH: &str = "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945";
+const EMPTY_AUTHORITY: &str = r#"{"period":null,"resetsAt":null,"allowance":null,"remaining":null,"consumed":null,"overage":0,"checkedAt":null,"failedAt":null}"#;
 
 struct Prep {
     reads: Reads,
+    /// One retained usage row after an empty summary; none means no summary.
     usage: Option<Box<RawValue>>,
     totals: Option<UsageTotals>,
     recent: Vec<AllocationRow>,
@@ -156,7 +162,14 @@ fn card_planning_binds_the_owned_current_count_and_consumes_only_retained_select
     assert_eq!(reads.since, [Some(60_000)]);
     assert_eq!(
         reads.reads.calls,
-        ["usage", "totals", "recent", "card-cache", "card-count"]
+        [
+            "usage",
+            "usage-history",
+            "totals",
+            "recent",
+            "card-cache",
+            "card-count"
+        ]
     );
 }
 
@@ -200,7 +213,10 @@ fn card_planning_refuses_foreign_missing_or_outdated_evidence_and_low_headroom()
             .unwrap()
             .is_none()
     );
-    assert_eq!(failed.reads.calls, ["usage", "totals", "recent"]);
+    assert_eq!(
+        failed.reads.calls,
+        ["usage", "usage-history", "totals", "recent"]
+    );
 
     let mut invalid = card_reads();
     let target = OnePieceCardPlanningTarget {
@@ -243,15 +259,38 @@ impl RetainedQuoteReads for Prep {
     }
 }
 
-impl PreparationReads for Prep {
-    async fn usage_snapshot(
+impl UsageAuthorityReads<&'static str> for Prep {
+    async fn usage_authority_row(
         &mut self,
-        query: UsageSnapshotQuery<'_>,
-    ) -> Result<Option<Box<RawValue>>, Self::Error> {
+        query: UsageAuthorityQuery<'_>,
+    ) -> Result<Option<UsageAuthorityRow>, &'static str> {
         self.reads.calls.push("usage");
         assert_eq!(query.bindings(), [SLOT]);
-        Ok(self.usage.take())
+        Ok(self.usage.as_ref().map(|_| UsageAuthorityRow {
+            payload: RawValue::from_string(EMPTY_AUTHORITY.to_owned()).unwrap(),
+            folded_through: "0".to_owned(),
+        }))
     }
+    async fn usage_history_after(
+        &mut self,
+        query: UsageHistoryQuery<'_>,
+    ) -> Result<Vec<UsageHistoryRow>, &'static str> {
+        self.reads.calls.push("usage-history");
+        assert_eq!(query.bindings(), [SLOT, "0"]);
+        Ok(self
+            .usage
+            .take()
+            .map(|payload| UsageHistoryRow {
+                history_position: "1".to_owned(),
+                payload,
+                recorded_at: "1970-01-01T00:30:00.000Z".to_owned(),
+            })
+            .into_iter()
+            .collect())
+    }
+}
+
+impl PreparationReads for Prep {
     async fn usage_totals(
         &mut self,
         query: UsageTotalsQuery<'_>,
@@ -349,7 +388,8 @@ fn ledger_statements_match_the_incumbent_sql() {
     let normalize = |sql: &str| sql.split_whitespace().collect::<Vec<_>>().join(" ");
     let incumbent = normalize(incumbent);
     for sql in [
-        USAGE_SNAPSHOT_SQL,
+        USAGE_AUTHORITY_SQL,
+        USAGE_HISTORY_SQL,
         USAGE_TOTALS_SQL,
         PREPARATION_ALLOCATIONS_SQL,
         PREPARATION_DEBITS_SQL,
@@ -357,6 +397,11 @@ fn ledger_statements_match_the_incumbent_sql() {
         assert!(sql.starts_with("SELECT"));
         assert!(incumbent.contains(&normalize(sql)), "{sql}");
     }
+    assert!(
+        USAGE_AUTHORITY_UPSERT_SQL
+            .starts_with("INSERT INTO catalog_scope_sync_count_usage_authority ")
+    );
+    assert!(incumbent.contains(&normalize(USAGE_AUTHORITY_UPSERT_SQL)));
 }
 
 #[test]
@@ -470,6 +515,7 @@ fn stale_valid_usage_still_binds_the_lag_window_and_corrupt_usage_does_not() {
     assert_eq!(actual["currentAuthority"]["state"], "unknown");
     assert_ne!(actual["currentAuthority"]["usageFingerprint"], NULL_HASH);
 
+    // An unreadable row is a failed read: it closes the authority without a check.
     let mut invalid = usage();
     invalid["billingPeriod"]["unexpected"] = json!(true);
     let mut f = Prep {
@@ -478,7 +524,12 @@ fn stale_valid_usage_still_binds_the_lag_window_and_corrupt_usage_does_not() {
     };
     let actual = prepare(&mut f, "staging").unwrap();
     assert_eq!(f.since, [None]);
-    assert_eq!(actual["currentAuthority"]["usageFingerprint"], NULL_HASH);
+    assert_eq!(actual["currentAuthority"]["state"], "unknown");
+    assert_eq!(actual["currentAuthority"]["usageObservedAt"], Value::Null);
+    assert_eq!(
+        actual["currentAuthority"]["usageFingerprint"],
+        CLOSED_EMPTY_HASH
+    );
 }
 
 #[test]

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { ProviderSendStoppedError } from "./provider-send-admission";
 import { mapCountCaptureUnits } from "./count-capture-transport";
 import { t } from "../../ui/localization/translator";
@@ -198,6 +199,9 @@ export type CatalogSyncProviderParticipationUnit = Readonly<{
   defaultSelected: boolean;
   selected: boolean;
   childExecutionScope: SourceObservationIntegrationJobScope | null;
+  // Digest of the profile content that shapes this unit's observations; see
+  // catalogProviderProfileContentDigest.
+  profileContentDigest?: string;
   planningEvidence?: Readonly<{
     rollout: readonly Readonly<{
       capability: "provider-transport" | "import";
@@ -393,6 +397,53 @@ export function aggregateCatalogSyncProviderParticipationEstimate(
   };
 }
 
+export function catalogSyncProviderConsumesCredits(providerKey: string): boolean {
+  return providerKey.toLowerCase() === "scrydex";
+}
+
+// A profile can be corrected in place without a profileVersion bump, so the
+// version alone does not say what a settled import produced. This digest
+// covers the profile content that shapes observations and promotion, and
+// leaves out lifecycle, status, display names, fixtures and authoring
+// metadata, which do not change what an import writes.
+export function catalogProviderProfileContentDigest(version: CatalogProviderIntegrationProfileVersionRecord): string {
+  const { status: _status, displayName: _displayName, ...profile } = version.profile;
+  const mapping = version.executableMappingContract;
+  return createHash("sha256")
+    .update(
+      canonicalJson({
+        profile,
+        executableMapping: mapping
+          ? {
+              connector: mapping.connector,
+              sourceObservation: mapping.sourceObservation,
+              normalizedObservation: mapping.normalizedObservation,
+              externalReferences: mapping.externalReferences,
+              referenceHierarchy: mapping.referenceHierarchy,
+              aliasCandidates: mapping.aliasCandidates,
+              duplicatePrevention: mapping.duplicatePrevention,
+              promotionCommandPlan: mapping.promotionCommandPlan,
+            }
+          : null,
+      }),
+    )
+    .digest("hex");
+}
+
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) {
+    return `[${value.map(canonicalJson).join(",")}]`;
+  }
+  if (value && typeof value === "object") {
+    return `{${Object.entries(value)
+      .filter(([, entryValue]) => entryValue !== undefined)
+      .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+      .map(([key, entryValue]) => `${JSON.stringify(key)}:${canonicalJson(entryValue)}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
 function creditConsumingProviderSummaries(
   units: readonly CatalogSyncProviderParticipationUnit[],
 ): CatalogSyncProviderParticipationEstimate["creditConsumingProviders"] {
@@ -401,7 +452,7 @@ function creditConsumingProviderSummaries(
     { providerKey: string; displayName: string; unitKeys: CatalogIntegrationUnitKey[] }
   >();
   for (const unit of units) {
-    if (unit.providerKey.toLowerCase() !== "scrydex") {
+    if (!catalogSyncProviderConsumesCredits(unit.providerKey)) {
       continue;
     }
     const summary = summaries.get(unit.providerKey) ?? {
@@ -588,6 +639,7 @@ async function planProviderUnit(input: {
     defaultSelected: noEquivalent ? false : eligibility === "eligible",
     selected,
     childExecutionScope,
+    ...(childExecutionScope ? { profileContentDigest: catalogProviderProfileContentDigest(input.version) } : {}),
     planningEvidence: { rollout: rolloutEvidence, ...readinessEvidence },
     estimate: estimate ?? {
       targetCount: null,

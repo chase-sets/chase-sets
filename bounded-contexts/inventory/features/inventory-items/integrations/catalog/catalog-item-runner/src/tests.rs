@@ -272,7 +272,8 @@ fn blueprint_facts_write_and_refresh_their_items() {
         ops(
             DIMENSIONS_SET_EVENT,
             stream,
-            json!({"dimensionRules": [{"dimensionId": "d", "required": true, "n": 1.0}]})
+            // Keys in lexical order, so either serde_json build agrees; the column is jsonb.
+            json!({"dimensionRules": [{"dimensionId": "d", "n": 1.0, "required": true}]})
         )[0],
         Op::Write(
             BLUEPRINT_RULES,

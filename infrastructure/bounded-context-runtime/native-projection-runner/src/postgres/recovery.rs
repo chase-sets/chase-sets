@@ -68,13 +68,15 @@ pub async fn recover_fenced<P: Projection>(
                     step,
                 }))
             };
-            let (step, started_at) = match prepare(&projection, &session, active, token, request)
-                .await
-            {
-                Ok(prepared) => prepared,
-                Err(Error::Drain) => return WorkerLeaseWork::DrainUnconfirmed(Err(Error::Drain)),
-                Err(e) => return WorkerLeaseWork::Drained(Err(e)),
-            };
+            let reset = async |handler: &mut Handler<'_>| projection.reset(handler).await;
+            let (step, started_at) =
+                match prepare(&[config], &session, active, token, request, reset).await {
+                    Ok(prepared) => prepared,
+                    Err(Error::Drain) => {
+                        return WorkerLeaseWork::DrainUnconfirmed(Err(Error::Drain));
+                    }
+                    Err(e) => return WorkerLeaseWork::Drained(Err(e)),
+                };
             let generation = match step {
                 Step::Current => return done(Recovery::Current),
                 Step::Reset => return done(Recovery::Reset),
@@ -111,7 +113,7 @@ pub async fn recover_fenced<P: Projection>(
                     };
                     total = total.saturating_add(processed);
                     if idle {
-                        target.settle_rebuild().await?;
+                        target.settle_rebuild(&[config.checkpoint]).await?;
                         return Ok(Recovery::Completed { checkpoint });
                     }
                     let elapsed = started.elapsed();
@@ -136,18 +138,24 @@ pub async fn recover_fenced<P: Projection>(
     .await
 }
 
-/// Reads the locked generation row, revision and recovery marker, and performs
-/// a reset in the same transaction when one is due. Returns the step and the
-/// generation row's start time, which fences a replay on this one rebuild. Every other step leaves the
+/// Reads the locked generation row, revision and each subscription's recovery
+/// marker (`configs`, one per subscription of the group, the first naming the
+/// group), and performs a reset in the same transaction when one is due: any
+/// subscription needing recovery resets the whole group, as the incumbent's
+/// group status does. Returns the step and the generation row's start time,
+/// which fences a replay on this one rebuild. Every other step leaves the
 /// database unchanged. `Error::Drain` means the outcome is uncertain.
-async fn prepare<P: Projection>(
-    projection: &P,
+pub(super) async fn prepare(
+    configs: &[crate::Replay],
     session: &Session,
     active: &dyn Fn() -> bool,
     token: i64,
     request: Request,
+    group_reset: impl AsyncFnOnce(&mut Handler<'_>) -> Result<(), Error>,
 ) -> Result<(Step, Option<String>), Error> {
-    let config = P::REPLAY;
+    let Some(&config) = configs.first() else {
+        return Err(Error::Identity);
+    };
     let client = session.db.client();
     if !active() {
         return Err(Error::Lease);
@@ -182,24 +190,29 @@ async fn prepare<P: Projection>(
             .map(|row| row.try_get(0))
             .transpose()
             .map_err(|_| Error::Recovery)?;
-        lease()?;
-        let recovery_required =
-            load_checkpoint_recovery_state(config.checkpoint, async |sql, key| {
-                client
-                    .query_opt(sql, &[&key])
-                    .await
-                    .map_err(|_| Error::Recovery)?
-                    .map(|r| {
-                        Ok::<_, Error>(CheckpointRecoveryRow {
-                            last_global_position: r.try_get(0).map_err(|_| Error::Recovery)?,
-                            recovery_global_position: r.try_get(1).map_err(|_| Error::Recovery)?,
+        let mut recovery_required = false;
+        for member in configs {
+            lease()?;
+            recovery_required |=
+                load_checkpoint_recovery_state(member.checkpoint, async |sql, key| {
+                    client
+                        .query_opt(sql, &[&key])
+                        .await
+                        .map_err(|_| Error::Recovery)?
+                        .map(|r| {
+                            Ok::<_, Error>(CheckpointRecoveryRow {
+                                last_global_position: r.try_get(0).map_err(|_| Error::Recovery)?,
+                                recovery_global_position: r
+                                    .try_get(1)
+                                    .map_err(|_| Error::Recovery)?,
+                            })
                         })
-                    })
-                    .transpose()
-            })
-            .await
-            .map_err(|_| Error::Recovery)?
-            .recovery_required;
+                        .transpose()
+                })
+                .await
+                .map_err(|_| Error::Recovery)?
+                .recovery_required;
+        }
         let started_at = generation.as_ref().and_then(|g| g.started_at.clone());
         // An operator's rebuild resets a group that is serving. One already
         // rebuilding continues as a recovery would, so a repeated request never
@@ -215,7 +228,7 @@ async fn prepare<P: Projection>(
             recovery_required || rebuild,
         );
         if step == Step::Reset {
-            reset(projection, session, active, &lease, token).await?;
+            reset(configs, session, active, &lease, token, group_reset).await?;
         }
         Ok((step, started_at))
     }
@@ -238,21 +251,22 @@ async fn prepare<P: Projection>(
     r
 }
 
-/// The incumbent's `resetProjectionGroup` for a group with one subscription:
-/// start the rebuilding generation, run the group's own reset (`group.reset`),
-/// then `deleteSubscriptionCheckpoint`. A checkpoint a newer fence wrote stays
-/// and refuses the reset.
-async fn reset<P: Projection>(
-    projection: &P,
+/// The incumbent's `resetProjectionGroup`: start the rebuilding generation,
+/// run the group's own reset (`group.reset`) once, then reset each
+/// subscription in manifest order (`deleteSubscriptionCheckpoint` and the rest
+/// of `runner.reset`). A checkpoint a newer fence wrote stays and refuses the
+/// reset.
+async fn reset(
+    configs: &[crate::Replay],
     session: &Session,
     active: &dyn Fn() -> bool,
     lease: &impl Fn() -> Result<(), Error>,
     token: i64,
+    group_reset: impl AsyncFnOnce(&mut Handler<'_>) -> Result<(), Error>,
 ) -> Result<(), Error> {
-    let config = P::REPLAY;
+    let config = configs.first().copied().ok_or(Error::Identity)?;
     let client = session.db.client();
     let revision = i32::try_from(config.revision).map_err(|_| Error::Identity)?;
-    let key = config.checkpoint;
     let fence = Some(token);
     lease()?;
     client
@@ -271,11 +285,24 @@ async fn reset<P: Projection>(
     // so an overrun rolls back and releases the lease instead of reaching the
     // host's request limit.
     let deadline = Some(Instant::now() + config.pass_timeout);
-    projection
-        .reset(&mut Handler::new(
-            client, active, deadline, "", &config, false,
-        ))
-        .await?;
+    group_reset(&mut Handler::new(
+        client, active, deadline, "", &config, false,
+    ))
+    .await?;
+    for member in configs {
+        clear(client, lease, member.checkpoint, fence).await?;
+    }
+    lease()
+}
+
+/// One subscription's part of the reset: its checkpoint, ledger, recovery
+/// marker, cascade progress and open errors.
+async fn clear(
+    client: &tokio_postgres::Client,
+    lease: &impl Fn() -> Result<(), Error>,
+    key: &str,
+    fence: Option<i64>,
+) -> Result<(), Error> {
     lease()?;
     client
         .execute(recovery::DELETE_CHECKPOINT, &[&key, &fence])

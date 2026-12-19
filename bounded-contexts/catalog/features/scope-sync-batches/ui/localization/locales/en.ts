@@ -83,6 +83,7 @@ export const catalogScopeSyncBatchesEnglishTranslations = {
   "catalog.features.scopeSyncBatches.ui.page.confirm.and.enqueue": "Confirm and enqueue",
   "catalog.features.scopeSyncBatches.ui.page.state": "State",
   "catalog.features.scopeSyncBatches.ui.page.attempts": "Attempts",
+  "catalog.features.scopeSyncBatches.ui.page.unit.reason": "Reason: {reason}",
   "catalog.features.scopeSyncBatches.ui.page.recovery": "Recovery",
   "catalog.features.scopeSyncBatches.ui.page.retry.unit": "Retry unit",
   "catalog.features.scopeSyncBatches.ui.page.batch.progress": "Batch progress",

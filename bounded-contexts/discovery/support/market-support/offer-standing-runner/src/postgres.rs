@@ -1,10 +1,10 @@
-use crate::REPLAY;
+use crate::{OWNED_TABLES, REPLAY, TRUNCATE};
 use chase_sets_discovery_offer_standing::{
     Effect, Event, Failure, StandingTransaction, Timing, project,
 };
 pub use chase_sets_projection_runner::postgres::{
     Applied, BlockedStreamRetried, BlockedStreamRetryState, Endpoint, Endpoints, Error, Receipt,
-    Retried, STREAM_ID_LIMIT, StillBlocked,
+    Recovered, Recovery, Request, Retried, STREAM_ID_LIMIT, StillBlocked,
 };
 use chase_sets_projection_runner::{
     Fact, Replay,
@@ -13,6 +13,7 @@ use chase_sets_projection_runner::{
         realtime::{self, Patch},
         row::node_row,
     },
+    recovery::Reset,
 };
 use serde_json::Value;
 use tokio_postgres::types::{ToSql, Type};
@@ -29,6 +30,16 @@ pub async fn run_fenced(endpoints: Endpoints<'_>, owner: &str) -> Result<Option<
     postgres::run_fenced(Standing, endpoints, owner).await
 }
 
+/// One leased step of the group's truncating reset and replay (see the shared
+/// runner's `recover_fenced`).
+pub async fn recover_fenced(
+    endpoints: Endpoints<'_>,
+    owner: &str,
+    request: Request,
+) -> Result<Option<Recovered>, Error> {
+    postgres::recover_fenced(Standing, endpoints, owner, request).await
+}
+
 /// An operator's retry of one blocked stream (see `retry_fenced`).
 pub async fn retry_fenced(
     endpoints: Endpoints<'_>,
@@ -42,6 +53,14 @@ struct Standing;
 
 impl Projection for Standing {
     const REPLAY: Replay = REPLAY;
+    // context.json: the group resets by truncating its owned table. The
+    // realtime outbox is not owned: a replay rewrites the same rows (keyed by
+    // position and patch key) and sends their wake hints again, as the
+    // incumbent's rebuild does.
+    const RESET: Option<Reset> = Some(Reset::TruncateOwnedTables);
+    async fn reset(&self, handler: &mut Handler<'_>) -> Result<(), Error> {
+        postgres::truncate_owned_tables(handler, TRUNCATE, OWNED_TABLES).await
+    }
     async fn apply(&self, handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
         let event = Event {
             event_type: row.kind.clone(),

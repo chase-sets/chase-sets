@@ -304,7 +304,9 @@ fn list_facts_bind_their_members_position_and_version() {
 
 #[test]
 fn line_facts_write_then_refresh_the_membership() {
-    let product = json!({ "catalogItemId": "cat_1", "productId": "prd_1", "selectedOptions": [{ "b": 1.50, "a": "\u{e9}" }] });
+    // Keys in lexical order: the text is the same with or without serde_json's
+    // preserve_order, and selected_options is jsonb.
+    let product = json!({ "catalogItemId": "cat_1", "productId": "prd_1", "selectedOptions": [{ "a": "\u{e9}", "b": 1.50 }] });
     assert_eq!(
         writes(
             LINE_ADDED,

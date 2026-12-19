@@ -1,4 +1,4 @@
-use crate::{EVENT_TYPES, REPLAY};
+use crate::{EVENT_TYPES, OWNED_TABLES, REPLAY, TRUNCATE};
 use chase_sets_projection_runner::Cascades;
 use serde_json::{Value, json};
 
@@ -51,6 +51,10 @@ fn replays_the_incumbent_subscription() {
     };
     assert_eq!(group["sourceContextNames"], json!([REPLAY.source]));
     assert!(group["projectionRevision"].is_null());
-    // The runner has no reset; the incumbent's truncation stays the recovery.
     assert_eq!(group["resetStrategy"], json!("truncate-owned-tables"));
+    assert_eq!(group["ownedTables"], json!(OWNED_TABLES));
+    assert_eq!(
+        TRUNCATE,
+        format!("TRUNCATE TABLE {}", OWNED_TABLES.join(", "))
+    );
 }

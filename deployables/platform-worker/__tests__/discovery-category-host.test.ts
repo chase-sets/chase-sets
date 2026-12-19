@@ -5,7 +5,13 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import ts from "@chase-sets/typescript-compiler-api";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { categoryHostFingerprint, HOST_CASCADE_BUDGET, hostCascadeBudget } from "@chase-sets/platform-runtime/worker";
+import {
+  categoryHostFingerprint,
+  HOST_CASCADE_BUDGET,
+  groupHostFingerprint,
+  hostCascadeBudget,
+  type ProjectionBinding,
+} from "@chase-sets/platform-runtime/worker";
 import {
   discoveryNativeHostRequired,
   loadDiscoveryCategoryHostMode,
@@ -31,6 +37,7 @@ import {
   DISCOVERY_SEARCH_PROJECTION_BINDING,
   DISCOVERY_PICKER_PROJECTION_BINDING,
   sharedGroupBinding,
+  sharedGroupMultiBinding,
   HOST_TURN_WAIT_MS,
   hostPassTimingObserver,
   SLOW_HOST_PASS_MS,
@@ -42,7 +49,14 @@ import {
   startDiscoveryCategoryNative,
 } from "../src/discovery-category-host";
 import { loadDiscoveryPickerHostMode, loadDiscoverySearchHostMode } from "../src/config";
-import { loadNativeProjectionGroups, NATIVE_HOST_CONTEXTS, NATIVE_SHARED_GROUPS } from "../src/native-shared-groups";
+import {
+  isMultiSourceGroup,
+  loadNativeProjectionGroups,
+  NATIVE_HOST_CONTEXTS,
+  NATIVE_SHARED_GROUPS,
+  sharedGroupSources,
+  type NativeSharedGroupName,
+} from "../src/native-shared-groups";
 
 const url = (role: string, db: string, host = "private-db.example.ondigitalocean.com:25060") =>
   `postgresql://${role}:s3cret-value@${host}/${db}?sslmode=verify-full&sslrootcert=/var/run/ca.crt`;
@@ -372,17 +386,68 @@ describe("Discovery category host configuration", () => {
       }),
     ).toThrow("refused");
     // Every context a registered group binds has its own bootstrap URL setting.
-    expect(NATIVE_HOST_CONTEXTS).toEqual(["collections", "inventory"]);
+    expect(NATIVE_HOST_CONTEXTS).toEqual([
+      "collections",
+      "inventory",
+      "authenticity",
+      "checkout",
+      "identity",
+      "ordering",
+      "pricing",
+      "public-presence",
+      "settlement",
+      "auth",
+      "channels",
+      "marketplace",
+      "payments",
+      "commercial-terms",
+      "fulfillment",
+      "customer-feedback",
+      "platform-operations",
+    ]);
     expect(loadDiscoveryCategoryHostUrls({ BOOTSTRAP_DATABASE_URL_INVENTORY: ` ${inventory} ` }).inventory).toBe(
       inventory,
     );
+    expect(
+      loadDiscoveryCategoryHostUrls({ BOOTSTRAP_DATABASE_URL_PUBLIC_PRESENCE: inventory })["public-presence"],
+    ).toBe(inventory);
+    // A group binds only its own context: both Checkout groups share Checkout's
+    // binding, and the Catalog groups use the Catalog binding every host holds.
+    const checkout = url("cs_production_checkout", "chase_sets_production_checkout");
+    const checkoutGroups = categoryHostTargets({ ...urls, checkout, inventory }, false, ["cart", "checkout-session"]);
+    expect(Object.keys(checkoutGroups)).toEqual(["catalog", "discovery", "control", "checkout"]);
+    expect(checkoutGroups.checkout?.database.role).toBe("cs_production_checkout");
+    expect(Object.keys(categoryHostTargets(urls, false, ["dismissal", "scope-mapping"]))).toEqual([
+      "catalog",
+      "discovery",
+      "control",
+    ]);
+    expect(() => categoryHostTargets(urls, false, ["cart"])).toThrow("refused");
+    // A cross-context group binds its source and its target: Payments is read,
+    // Checkout written, each under its own role.
+    const payments = url("cs_production_payments", "chase_sets_production_payments");
+    const summary = categoryHostTargets({ ...urls, checkout, payments }, false, ["payment-summary"]);
+    expect(Object.keys(summary)).toEqual(["catalog", "discovery", "control", "payments", "checkout"]);
+    expect(() => categoryHostTargets({ ...urls, checkout }, false, ["payment-summary"])).toThrow("refused");
   });
 
   it("registers the host's shared groups, each a projection its context's worker graph declares", () => {
     const shared = readFileSync(new URL("../native/src/projections/shared.rs", import.meta.url), "utf8");
-    const invocation = shared.slice(shared.indexOf("\ngroups! {"));
-    const host = [...invocation.matchAll(/^ {4}"([a-z0-9-]+)" => ([a-z0-9_]+),$/gmu)].map((match) => match[1]);
-    expect(host).toEqual(Object.keys(NATIVE_SHARED_GROUPS));
+    const singles = shared.slice(shared.indexOf("\ngroups! {"), shared.indexOf("\nmulti_groups! {"));
+    const multis = shared.slice(shared.indexOf("\nmulti_groups! {"));
+    const entry = /^ {4}"([a-z0-9-]+)" => ([a-z0-9_]+),$/gmu;
+    const single = [...singles.matchAll(entry)].map((match) => match[1]!);
+    // Each multi-source entry names its sources in binding order.
+    const multi = [...multis.matchAll(/^ {4}"([a-z0-9-]+)" => [a-z0-9_]+,\n {8}sources: \[([a-z_, ]+)\],$/gmu)].map(
+      (match) => [match[1]!, match[2]!.split(", ").map((source) => source.replaceAll("_", "-"))] as const,
+    );
+    expect(multi.length).toBeGreaterThan(0);
+    expect([...single, ...multi.map(([name]) => name)]).toEqual(Object.keys(NATIVE_SHARED_GROUPS));
+    for (const name of single) expect(isMultiSourceGroup(name as NativeSharedGroupName), name).toBe(false);
+    for (const [name, sources] of multi) {
+      expect(isMultiSourceGroup(name as NativeSharedGroupName), name).toBe(true);
+      expect(sharedGroupSources(name as NativeSharedGroupName), name).toEqual(sources);
+    }
     for (const [name, group] of Object.entries(NATIVE_SHARED_GROUPS)) {
       const graph = JSON.parse(
         readFileSync(
@@ -393,15 +458,108 @@ describe("Discovery category host configuration", () => {
           "utf8",
         ),
       ) as { runners: Array<Record<string, unknown>> };
-      const runners = graph.runners.filter(
-        (runner) =>
-          runner.projectionName === group.projectionName && runner.targetContextName === group.targetContextName,
-      );
-      expect(runners, name).toHaveLength(1);
-      expect(runners[0]!.sourceContextName, name).toBe(group.sourceContextName);
+      // The contract lists runners by checkpoint; a group runs them as sortSubscriptionRunners
+      // orders them, by order and then source.
+      const runners = graph.runners
+        .filter(
+          (runner) =>
+            runner.projectionName === group.projectionName && runner.targetContextName === group.targetContextName,
+        )
+        .sort(
+          (a, b) =>
+            (a.order as number) - (b.order as number) ||
+            (a.sourceContextName as string).localeCompare(b.sourceContextName as string),
+        );
+      // One runner per source, in the host's binding order, which is the group's run order.
+      const sources = sharedGroupSources(name as NativeSharedGroupName);
+      expect(
+        runners.map((runner) => runner.sourceContextName),
+        name,
+      ).toEqual(sources);
       // The contract renders an absent value this way: a shared group does not cascade.
-      expect(runners[0]!.projectionCascadeChunkSize, name).toBe("<undefined>");
+      for (const runner of runners) expect(runner.projectionCascadeChunkSize, name).toBe("<undefined>");
     }
+  });
+
+  it("binds a multi-source group's members to its worker graph's subscriptions, in order", () => {
+    const graph = JSON.parse(
+      readFileSync(
+        new URL("../../../bounded-contexts/platform-operations/tests/worker-graph.contract.json", import.meta.url),
+        "utf8",
+      ),
+    ) as { runners: Array<Record<string, unknown> & { projectionName?: string; eventTypes: string[] }> };
+    const runners = graph.runners.filter((r) => r.projectionName === "support-affected-line-amount-projection");
+    expect(runners).toHaveLength(2);
+    const member = (runner: (typeof runners)[number]): ProjectionBinding => ({
+      targetContextName: "platform-operations",
+      projectionName: "support-affected-line-amount-projection",
+      projectionRevision: 1,
+      subscriptionName: runner.subscriptionName as string,
+      sourceContextName: runner.sourceContextName as string,
+      subscriptionVersion: runner.subscriptionVersion as number,
+      checkpointKey: runner.checkpointKey as string,
+      order: runner.order as number,
+      eventTypes: runner.eventTypes,
+    });
+    const members = runners.map(member);
+    type Group = Record<string, unknown> & { subscriptionRunners: unknown[] };
+    const group = (bindings: readonly ProjectionBinding[]) =>
+      ({
+        ...(projectionGroup(bindings[0]!) as Group),
+        sourceContextNames: bindings.map((b) => b.sourceContextName),
+        subscriptionRunners: bindings.map((b) => (projectionGroup(b) as Group).subscriptionRunners[0]),
+      }) as never;
+    const binding = sharedGroupMultiBinding([categoryGroup(), group(members)], "affected-line");
+    expect(binding).toEqual({
+      targetContextName: "platform-operations",
+      projectionName: "support-affected-line-amount-projection",
+      projectionRevision: 1,
+      members,
+    });
+    // The worker's line for this binding is byte for byte the one the host's own
+    // test pins (native/src/projections/tests.rs), with the same databases.
+    const rust = readFileSync(new URL("../native/src/projections/tests.rs", import.meta.url), "utf8");
+    const literal = (start: string) => {
+      const found = new RegExp(`"(${start}[^"]*)"`, "u").exec(rust);
+      expect(found, start).not.toBeNull();
+      return found![1]!.replace(/\\\n\s*/gu, "");
+    };
+    const bindings = literal("ordering=ordering_db");
+    const expected = literal("fingerprint v1 build=build-1 target=platform-operations").replace(
+      "{binding}\\n",
+      `${bindings}\n`,
+    );
+    const database = (context: string) => {
+      const name = context.replaceAll("-", "_");
+      return { database: `${name}_db`, schema: name, role: `${name}_role`, server: "localhost:5433" };
+    };
+    expect(
+      groupHostFingerprint({
+        build: "build-1",
+        binding,
+        databases: {
+          discovery: database("discovery"),
+          control: database("control"),
+          ordering: database("ordering"),
+          payments: database("payments"),
+          "platform-operations": database("platform-operations"),
+        },
+      }),
+    ).toBe(expected);
+    // A single-source binding refuses it, and it refuses a single-source group.
+    expect(() => sharedGroupBinding([group(members)], "affected-line")).toThrow("binding refused");
+    expect(() => sharedGroupMultiBinding([projectionGroup(ALLOCATION_BINDING)], "allocation")).toThrow(
+      "binding refused",
+    );
+    // Members out of the registered order, missing, cascading or duplicated are refused.
+    for (const groups of [
+      [group([...members].reverse())],
+      [group([members[0]!])],
+      [group([members[0]!, { ...members[1]!, cascadeBudget: 10 }])],
+      [group(members), group(members)],
+      [group([members[0]!, { ...members[1]!, sourceContextName: "checkout" }])],
+    ])
+      expect(() => sharedGroupMultiBinding(groups, "affected-line")).toThrow("binding refused");
   });
 
   it("binds the allocation dispatcher to the allocation group the Inventory worker graph declares", () => {
