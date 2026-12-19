@@ -3,6 +3,7 @@ import type { FulfillmentApiEnv } from "../../../api";
 import { weighedOunces } from "../domain/postage";
 import { t } from "../ui/localization/translator";
 import { labelSheetSizes, type LabelSheetSize } from "./label-sheets";
+import type { PostageProviderMode } from "@chase-sets/postage-labels";
 import type { createChannelPostage } from "./postage";
 
 type Postage = ReturnType<typeof createChannelPostage>;
@@ -11,6 +12,7 @@ const recordId = /^cfr_[a-f0-9]{64}$/;
 const attemptId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const digestValue = /^[a-f0-9]{64}$/;
 const cursorValue = /^[a-f0-9]{128}$/;
+const postageModes = ["test", "production"] as const satisfies readonly PostageProviderMode[];
 
 function body(input: unknown, keys: readonly string[]): Record<string, unknown> | null {
   if (!input || typeof input !== "object" || Array.isArray(input)) return null;
@@ -233,21 +235,23 @@ export function createChannelPostageRoutes(postage: Postage | undefined) {
   app.post("/labels", async (c) => {
     const scope = writer(c);
     if (!scope) return c.json({ error: { code: "authorization_forbidden" } }, 403);
-    const input = body(await c.req.json().catch(() => null), ["attempt", "size"]);
+    const input = body(await c.req.json().catch(() => null), ["attempt", "size", "mode"]);
     if (
       !input ||
       typeof input.attempt !== "string" ||
       !attemptId.test(input.attempt) ||
-      !labelSheetSizes.includes(input.size as LabelSheetSize)
+      !labelSheetSizes.includes(input.size as LabelSheetSize) ||
+      !postageModes.includes(input.mode as PostageProviderMode)
     )
       return c.json({ error: { code: "validation_failed" } }, 400);
     const size = input.size as LabelSheetSize;
-    const result = await postage!.labels(scope.actor, scope.context, input.attempt, size);
+    const mode = input.mode as PostageProviderMode | undefined;
+    const result = await postage!.labels(scope.actor, scope.context, input.attempt, size, mode);
     if (!result) return c.json({ error: { code: "not_found" } }, 404);
     if ("error" in result) return failure(c, result.error);
     return c.body(new Uint8Array(result.pdf), 200, {
       "Content-Type": "application/pdf",
-      "Content-Disposition": `inline; filename="labels-${size}.pdf"`,
+      "Content-Disposition": `inline; filename="labels-${size}-${mode}.pdf"`,
       "X-Label-Count": String(result.count),
     });
   });

@@ -71,11 +71,17 @@ pub fn BatchDocumentsPage<'a>(t: Pilot, documents: &'a Documents, format: Format
                             for sheet in &documents.sheets {
                                 <a
                                     class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}}
-                                    href={url::PostageLabels{batch:Some(&documents.attempt),size:Some(&sheet.size)}}
+                                    href={url::PostageLabels{batch:Some(&documents.attempt),size:Some(&sheet.size),mode:Some(&sheet.mode)}}
                                     target="_blank"
                                     rel="noopener"
                                 >
-                                    {t.postage_docs_sheet(pilot::PostageDocsSheet{count:sheet.count,size:&sheet.size})}
+                                    if sheet.mode == "test" {
+                                        {t.postage_docs_sheet_test(pilot::PostageDocsSheetTest { count: sheet.count, size: &sheet.size })}
+                                    } else if sheet.mode == "production" {
+                                        {t.postage_docs_sheet_production(pilot::PostageDocsSheetProduction { count: sheet.count, size: &sheet.size })}
+                                    } else {
+                                        {t.postage_docs_sheet(pilot::PostageDocsSheet { count: sheet.count, size: &sheet.size })}
+                                    }
                                 </a>
                             }
                         </div>

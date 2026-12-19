@@ -6,7 +6,7 @@
 //! | Route | Answers |
 //! |---|---|
 //! | `GET /account/sales/shipments/postage/documents?batch=..&format=..` | the documents, or 404 for a batch the seller cannot see |
-//! | `GET /account/sales/shipments/postage/labels?batch=..&size=..` | the batch's bought labels of that size as one PDF, or a page saying why not |
+//! | `GET /account/sales/shipments/postage/labels?batch=..&size=..&mode=..` | the batch's bought labels of that size and provider mode as one PDF, or a page saying why not |
 use corten::{
     PageOr, Relay,
     http::{Body, HeaderMap, HeaderValue, StatusCode, header},
@@ -91,7 +91,13 @@ pub struct Slip {
 #[serde(rename_all = "camelCase")]
 pub struct Sheet {
     pub size: String,
+    #[serde(default = "default_sheet_mode")]
+    pub mode: String,
     pub count: u64,
+}
+
+fn default_sheet_mode() -> String {
+    "test".to_owned()
 }
 
 #[derive(Deserialize)]
@@ -212,14 +218,16 @@ pub(crate) async fn labels(
     let t: Pilot = req.t();
     let attempt = route.batch.filter(|attempt| attempt_id(attempt));
     let size = route.size.and_then(|size| SIZES.into_iter().find(|known| *known == size));
+    let mode = route.mode.and_then(|mode| ["test", "production"].into_iter().find(|known| *known == mode));
     let (Some(attempt), Some(size)) = (attempt, size) else {
         return Ok(refused(&req, &viewer, StatusCode::NOT_FOUND, t.postage_batch_missing())?.into());
     };
+    let body = mode.map_or_else(|| json!({ "attempt": attempt, "size": size }), |mode| json!({ "attempt": attempt, "size": size, "mode": mode }));
     let caller = config.platform.caller(&headers, config.proto, None);
     let sent = caller
         .request(Method::POST, &format!("{ROOT}/labels"), "fulfillment")
         .timeout(WAIT)
-        .json(&json!({ "attempt": attempt, "size": size }))
+        .json(&body)
         .send()
         .await;
     let Ok(response) = sent else {

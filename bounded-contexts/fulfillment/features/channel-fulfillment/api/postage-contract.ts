@@ -1,4 +1,4 @@
-import type { BoughtPostageLabel, PostageLabelProvider } from "@chase-sets/postage-labels";
+import type { BoughtPostageLabel, PostageLabelProvider, PostageProviderMode } from "@chase-sets/postage-labels";
 import type { ChannelPostageService, NotBoughtReason, PackageState } from "../domain/postage";
 import type { LabelSheetSize } from "./label-sheets";
 
@@ -202,7 +202,14 @@ export type PackageSlip = Readonly<{
 }>;
 
 /** One label size's printable sheet: how many bought labels it holds, test labels included. */
-export type LabelSheetSummary = Readonly<{ size: LabelSheetSize; count: number; testCount: number }>;
+/** A printable sheet is split by both paper stock and provider mode. A test label must never be
+ * mixed into a production sheet when a batch was resumed across a provider-mode change. */
+export type LabelSheetSummary = Readonly<{
+  size: LabelSheetSize;
+  mode: PostageProviderMode;
+  count: number;
+  testCount: number;
+}>;
 
 /**
  * A confirmed batch's documents in package order: a slip for every package whose orders can still
@@ -221,7 +228,7 @@ export type PostageDocuments = Readonly<{
   /** Packages whose orders can no longer be read, so they have no slip here. */
   omittedCount: number;
   packages: readonly PackageSlip[];
-  /** The bought labels as one PDF per label size, in package order; sizes with none are left out. */
+  /** The bought labels as one PDF per size and provider mode, in package order; empty groups are left out. */
   sheets: readonly LabelSheetSummary[];
 }>;
 

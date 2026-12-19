@@ -1475,6 +1475,12 @@ describe("combined packages and batch documents", () => {
     const mixed = (await postage.documents(actor, context, preview.attempt)) as PostageDocuments;
     expect(mixed).toMatchObject({ labelCount: 1, testLabelCount: 1, labelsReady: false });
     expect(mixed.packages[0]).not.toHaveProperty("testLabel");
+    expect(mixed.sheets).toEqual([
+      { size: "4x6", mode: "test", count: 1, testCount: 1 },
+      { size: "7x3", mode: "production", count: 1, testCount: 0 },
+    ]);
+    expect(await postage.labels(actor, context, preview.attempt, "4x6", "production")).toEqual({ error: "no_labels" });
+    expect(await postage.labels(actor, context, preview.attempt, "7x3", "production")).toMatchObject({ count: 1 });
   });
 
   it("keeps each package in the seller's selection order when one order ships apart", async () => {
@@ -1832,8 +1838,8 @@ describe("weighed packages and label sheets", () => {
     expect(provider.charges).toHaveLength(3);
     const documents = (await postage.documents(actor, context, batch.attempt)) as PostageDocuments;
     expect(documents.sheets).toEqual([
-      { size: "4x6", count: 2, testCount: 2 },
-      { size: "7x3", count: 1, testCount: 1 },
+      { size: "4x6", mode: "test", count: 2, testCount: 2 },
+      { size: "7x3", mode: "test", count: 1, testCount: 1 },
     ]);
     expect(documents.packages.map((slip) => slip.labelSize)).toEqual(["4x6", "7x3", "4x6"]);
   });
@@ -1929,16 +1935,17 @@ describe("weighed packages and label sheets", () => {
       weights: { [id]: 1120 },
     });
     expect(await bought.json()).toMatchObject({ boughtCount: 1 });
-    const sheet = await post("/labels", { attempt: preview.attempt, size: "4x6" });
+    const sheet = await post("/labels", { attempt: preview.attempt, size: "4x6", mode: "test" });
     expect(sheet.status).toBe(200);
     expect(sheet.headers.get("content-type")).toBe("application/pdf");
-    expect(sheet.headers.get("content-disposition")).toBe('inline; filename="labels-4x6.pdf"');
+    expect(sheet.headers.get("content-disposition")).toBe('inline; filename="labels-4x6-test.pdf"');
     expect(sheet.headers.get("cache-control")).toBe("private, no-store");
     expect((await PDFDocument.load(new Uint8Array(await sheet.arrayBuffer()))).getPageCount()).toBe(1);
-    const none = await post("/labels", { attempt: preview.attempt, size: "7x3" });
+    const none = await post("/labels", { attempt: preview.attempt, size: "7x3", mode: "test" });
     expect(none.status).toBe(404);
     expect(await none.json()).toMatchObject({ error: { code: "no_labels" } });
-    expect((await post("/labels", { attempt: preview.attempt, size: "8x11" })).status).toBe(400);
-    expect((await post("/labels", { attempt: randomUUID(), size: "4x6" })).status).toBe(404);
+    expect((await post("/labels", { attempt: preview.attempt, size: "8x11", mode: "test" })).status).toBe(400);
+    expect((await post("/labels", { attempt: randomUUID(), size: "4x6", mode: "test" })).status).toBe(404);
+    expect((await post("/labels", { attempt: preview.attempt, size: "4x6", mode: "sandbox" })).status).toBe(400);
   });
 });

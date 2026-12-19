@@ -28364,14 +28364,16 @@ async fn printing_a_label_batch_opens_each_label_size_as_one_pdf() {
     let shown = text(&page);
     assert!(shown.contains("Print 1 4x6 label") && shown.contains("Show each label"), "{shown}");
     assert!(
-        page.contains(&format!("/account/sales/shipments/postage/labels?batch={batch}")) && page.contains("size=4x6"),
+        page.contains(&format!("/account/sales/shipments/postage/labels?batch={batch}"))
+            && page.contains("size=4x6")
+            && page.contains("mode=test"),
         "{page}"
     );
     // Each package's own label stays one click away, under the sheet.
     assert!(page.contains(r#"href="https://labels.test/1.pdf""#), "{page}");
 
     let sheet = |batch: &str, size: &str| {
-        get(&format!("/account/sales/shipments/postage/labels?batch={batch}&size={size}"), Some("shipper"))
+        get(&format!("/account/sales/shipments/postage/labels?batch={batch}&size={size}&mode=test"), Some("shipper"))
     };
     let (status, headers, pdf) = pilot.send(sheet(batch, "4x6")).await;
     assert_eq!(status, StatusCode::OK, "{pdf}");
