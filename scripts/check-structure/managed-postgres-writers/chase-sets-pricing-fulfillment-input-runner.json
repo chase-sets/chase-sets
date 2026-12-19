@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/pricing/features/recommendations/integrations/source/fulfillment-input-runner",
+  "holds": "The Pricing fulfillment input runner holds Pricing's fulfillment signal line projection writes and reads the shared Fact.",
+  "manifest": "e6408d1891fd6d5a0d7d8c221dc446bd30cede1a3a9f2367bb8f3211079f5977",
+  "consumers": {
+    "examples/pricing_fulfillment_input_runner_parity.rs": "0745dbacbb6f51a486525cf2fb3200a02780a6d3903ba406e7e111026c9ddcd0",
+    "src/lib.rs": "f2415da874a964a5ce94856ad772a2179a4a7a734c793ca1c48f96781f91ced9",
+    "src/postgres.rs": "fadb0768ccebea0053532ad442881c1b78f99fbfc5623992cb3392b0094b1a4a",
+    "src/tests.rs": "dafac0613cd74829ddd98672b2b04eb10802d03c11e90d08ac6d53315ec66d28"
+  }
+}
