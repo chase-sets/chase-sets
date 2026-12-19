@@ -100,6 +100,8 @@ pub fn plan(row: &Fact) -> Result<Option<Vec<Step>>, NotAnObject> {
                 sql: DELETE,
                 values: order,
             }));
+            // A line that reads no member: a primitive, an array or a code point.
+            let empty = Map::new();
             // `for (const line of data.lines)`: an array's elements, a
             // string's code points (each reads no member), anything else
             // throws.
@@ -113,12 +115,12 @@ pub fn plan(row: &Fact) -> Result<Option<Vec<Step>>, NotAnObject> {
                                 break;
                             }
                             Value::Object(line) => lines.push(Some(line)),
-                            _ => lines.push(Some(&EMPTY)),
+                            _ => lines.push(Some(&empty)),
                         }
                     }
                     lines
                 }
-                Some(Value::String(s)) => s.chars().map(|_| Some(&EMPTY)).collect(),
+                Some(Value::String(s)) => s.chars().map(|_| Some(&empty)).collect(),
                 _ => {
                     steps.push(Step::Throw("lines"));
                     return Ok(Some(steps));
@@ -169,8 +171,6 @@ pub fn plan(row: &Fact) -> Result<Option<Vec<Step>>, NotAnObject> {
     }
     Ok(Some(steps))
 }
-
-static EMPTY: Map<String, Value> = Map::new();
 
 /// The members in bind order, or a stall step at the first this port does
 /// not render.
