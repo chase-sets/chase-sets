@@ -28,7 +28,7 @@ import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgr
 import type { JsonObject } from "@chase-sets/primitives/json";
 import { platformControlPlaneSchemaSql } from "@chase-sets/platform-runtime/control-plane";
 import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-sets/platform-runtime/worker-lease";
-import { module as orderingModule } from "../../../../../index";
+import { module as orderingModule } from "../../../../index";
 
 const name = "ordering_inventory_supply_runner_parity";
 const projectionName = "ordering-inventory-supply-input-projection";
