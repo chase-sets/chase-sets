@@ -10,6 +10,7 @@ import {
   createSubscriptionRunner,
   rebuildProjectionGroup,
   resolveModuleProjectionGroups,
+  syncProjectionGroup,
 } from "@chase-sets/bounded-context-runtime";
 import {
   closeMultiContextTestPools,
@@ -158,7 +159,7 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   // A pass upserts and updates the group's own tables, reads the supply the
   // inventory group keeps, and stages and purges Product Measure parts. It
   // neither deletes nor truncates its own rows.
-  await native.query(`GRANT SELECT,INSERT,UPDATE ON ${owned.join(",")} TO options_target_writer;
+  await native.query(`GRANT SELECT,INSERT,UPDATE,TRUNCATE ON ${owned.join(",")} TO options_target_writer;
         GRANT SELECT ON checkout_supply_items,checkout_supply_holds TO options_target_writer;
         GRANT SELECT,INSERT,UPDATE,DELETE ON event_projection_measure_publication_parts TO options_target_writer;
         GRANT SELECT,INSERT,UPDATE,DELETE ON event_subscription_applications,event_subscription_checkpoints,event_projection_recovery_markers,event_projection_cascade_progress TO options_target_writer;
@@ -297,10 +298,21 @@ function measure(
   } as ProductMeasureSnapshot;
 }
 
+async function generation(db: PgQueryable) {
+  return (
+    await db.query(
+      "SELECT g.state,g.rebuilding_generation IS NOT NULL AS rebuilding,r.projection_revision FROM event_projection_group_generations g LEFT JOIN event_projection_group_revisions r USING(target_context_name,projection_name) WHERE projection_name=$1",
+      [projection],
+    )
+  ).rows[0];
+}
+
+type ProbeInput = { step?: "recover" | "rebuild"; retry?: string; checkpoint?: string };
+
 async function withProbe(
   config: NonNullable<ReturnType<typeof configuration>>,
   passwords: string[],
-  work: (probe: () => Promise<string>) => Promise<void>,
+  work: (probe: (input?: ProbeInput) => Promise<string>) => Promise<void>,
 ) {
   const dir = await mkdtemp(join(tmpdir(), "listing-options-runner-"));
   try {
@@ -320,7 +332,7 @@ async function withProbe(
         }).toString();
         return u.href;
       });
-      const probe = async () => {
+      const probe = async (input: ProbeInput = {}) => {
         const proc = spawn(config.binary, [], {
           env: { GITHUB_ACTIONS: "true", RUNNER_TEMP: dir, SystemRoot: process.env.SystemRoot },
           stdio: ["pipe", "pipe", "ignore"],
@@ -338,7 +350,9 @@ async function withProbe(
           proc.once("close", (code) => resolve(code === 0));
         });
         proc.stdin.on("error", () => proc.kill());
-        proc.stdin.end(JSON.stringify({ catalog, marketplace, ordering, target, control, marker: config.marker }));
+        proc.stdin.end(
+          JSON.stringify({ catalog, marketplace, ordering, target, control, marker: config.marker, ...input }),
+        );
         if (!(await done)) throw new Error("listing options runner exited without receipt");
         const receipt: unknown = JSON.parse(result);
         if (typeof receipt !== "string" || receipt.length > 64) throw new Error("invalid runner receipt");
@@ -436,6 +450,23 @@ it.skipIf(!config)(
       const note = (label: string, receipt: string) => {
         receipts.push(label + "=" + receipt);
         return receipt;
+      };
+      // Recovery steps until one settles or refuses, starting after `first`.
+      const recoverUntilSettled = async (probe: (input?: ProbeInput) => Promise<string>, first?: string) => {
+        const steps = first ? [first] : [];
+        const settled = (step: string) =>
+          step === "current" || step.startsWith("completed") || step.startsWith("recovery ");
+        for (let i = 0; i < 6 && !settled(steps.at(-1) ?? ""); i++) steps.push(await probe({ step: "recover" }));
+        return steps.join(",");
+      };
+      const incumbentSync = async () => {
+        let settled = "completed";
+        await leased(otherControl, "options-incumbent", (ctx) =>
+          syncProjectionGroup(incumbent(inc, sources), ctx),
+        ).catch((error: unknown) => {
+          settled = error instanceof Error ? error.message : "rejected";
+        });
+        return settled;
       };
       await withProbe(config, fixture.passwords, async (probe) => {
         note("empty", await probe());
@@ -594,6 +625,30 @@ it.skipIf(!config)(
         await parity();
         console.info("c: handback to the incumbent and back on one fenced target");
 
+        // A lost recovery marker on one member makes the native step clear the
+        // staged measure parts, truncate the group's tables and replay all three
+        // subscriptions to the incumbent's rows and parts, then settle revision 3,
+        // as the incumbent's own sync does.
+        for (const db of [native, inc])
+          await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [keys[2]]);
+        note("x-steps", await recoverUntilSettled(probe));
+        note("x-incumbent", await incumbentSync());
+        await parity();
+        note("x-generation", JSON.stringify(await generation(native)));
+        expect(await generation(native)).toEqual(await generation(inc));
+        note("x-current", await probe({ step: "recover" }));
+        note("x-after", await probe());
+        console.info("x: one member's lost marker truncates and replays the whole group to the incumbent's rows");
+
+        // An operator's rebuild truncates and replays even a current group, as the
+        // incumbent's rebuild does.
+        note("y-steps", await recoverUntilSettled(probe, await probe({ step: "rebuild" })));
+        await leased(otherControl, "options-incumbent", (ctx) => rebuildProjectionGroup(incumbent(inc, sources), ctx));
+        await parity();
+        expect(await generation(native)).toEqual(await generation(inc));
+        note("y-after", await probe());
+        console.info("y: an operator rebuild truncates and replays all three subscriptions");
+
         // An object bound as text, a stored loose photo an edit matches, and
         // an array bound into a text compare: the incumbent applies them; the
         // native group stalls without writing until a handback applies them.
@@ -665,6 +720,45 @@ it.skipIf(!config)(
           ),
         );
         console.info("e, f: throws and rejections quarantine the same streams; blocked orders halt later members");
+
+        // An operator's retry of a blocked stream of the Catalog and Marketplace
+        // members re-applies the same fact, which still fails; retry counts
+        // match. A stream with nothing blocked, and a checkpoint outside the
+        // group, too.
+        const blocked = [
+          ["catalog.product-measures-cat_c", keys[0]],
+          ["marketplace.listing-lst_1", keys[1]],
+        ] as const;
+        for (const [stream, key] of blocked) note("r-retry", await probe({ retry: stream, checkpoint: key }));
+        note("r-retry-none", await probe({ retry: "marketplace.listing-lst_2", checkpoint: keys[1] }));
+        note(
+          "r-retry-foreign",
+          await probe({ retry: "marketplace.listing-lst_1", checkpoint: "other:marketplace:v2" }),
+        );
+        for (const [stream, key] of blocked)
+          note(
+            "r-retry-incumbent",
+            (
+              await leased(otherControl, "options-incumbent", (ctx) =>
+                incumbent(inc, sources)
+                  .subscriptionRunners.find((r) => r.checkpointKey === key)!
+                  .retryBlockedStream(stream, ctx),
+              )
+            ).state,
+          );
+        await parity();
+        console.info("r: member retries match the incumbent's");
+
+        // A lost marker with blocked streams, and binds only the incumbent
+        // applies: both truncate and replay, and neither completes the rebuild.
+        for (const db of [native, inc])
+          await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [keys[0]]);
+        note("h-steps", await recoverUntilSettled(probe));
+        note("h-incumbent", await incumbentSync());
+        const stalledGeneration = { state: "rebuilding", rebuilding: true, projection_revision: 3 };
+        expect(await generation(native)).toEqual(stalledGeneration);
+        expect(await generation(inc)).toEqual(stalledGeneration);
+        console.info("h: a reset with blocked streams leaves both rebuilds unfinished");
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each member's receipt is checkpoint:processed:blocked, Catalog, Marketplace then Ordering.
@@ -674,6 +768,15 @@ it.skipIf(!config)(
         "b=applied 5:5:0 1022:0:0 2003:0:0",
         "c-incumbent=3",
         "c-native=applied 7:1:0 1024:1:0 2005:1:0",
+        // A lost marker truncates and replays all three members in one step and
+        // settles, as the incumbent's sync does; an operator rebuild does the same.
+        "x-steps=reset,completed 7:7:0 1024:24:0 2005:5:0",
+        "x-incumbent=completed",
+        'x-generation={"state":"active","rebuilding":false,"projection_revision":3}',
+        "x-current=current",
+        "x-after=applied 7:0:0 1024:0:0 2005:0:0",
+        "y-steps=reset,completed 7:7:0 1024:24:0 2005:5:0",
+        "y-after=applied 7:0:0 1024:0:0 2005:0:0",
         "d-object=page refused",
         "d-object-incumbent=1",
         "d-spread=page refused",
@@ -687,6 +790,17 @@ it.skipIf(!config)(
         "f=applied 9:2:1",
         "f-resume=applied 9:0:1",
         'f-blocked=[["catalog","catalog.product-measures-cat_c",0],["marketplace","marketplace.listing-lst_1",1],["marketplace","marketplace.listing-lst_3",0],["marketplace","marketplace.listing-lst_bad",0],["marketplace","marketplace.listings-lst_1",0]]',
+        // Retrying a blocked stream on each member re-applies its fact, which still fails.
+        "r-retry=still blocked",
+        "r-retry=still blocked",
+        "r-retry-none=already resolved",
+        "r-retry-foreign=retry refused",
+        "r-retry-incumbent=still-blocked",
+        "r-retry-incumbent=still-blocked",
+        // The native replay stops at the unported bind the incumbent applied on
+        // handback; the incumbent at its blocked streams.
+        "h-steps=reset,recovery database error",
+        "h-incumbent=Projection group 'checkout.checkout-marketplace-listing-options-projection' cannot complete rebuild with blocked streams.",
       ]);
     } finally {
       await closeMultiContextTestPools(pools);

@@ -3,9 +3,9 @@
   "holds": "Binds the Payments account risk source group's two subscriptions to the shared group runner.",
   "manifest": "d9e12be09d99e4c7f4f669c08595db7d19570b15cbed7e64e24eaa90af9a26dd",
   "consumers": {
-    "examples/payments_account_risk_runner_parity.rs": "e7a45889ea700f25fb788245dd8a5f8d57c360d8b6f1a6881fb70c740968719f",
-    "src/lib.rs": "877e1ec6b5932347fd2b95d1faa88ff3a5f02a1e47a670cdfa0369380d38a78a",
-    "src/postgres.rs": "d7db333b1d1ebb7995599eb9cc40724a8a9a7aca86b7e983b1f2887becb58f34",
+    "examples/payments_account_risk_runner_parity.rs": "554d5632847d7e4f56f5567796c121ac6738a8bd0f998428f93a0c2d993e6097",
+    "src/lib.rs": "c1984024bd7cfa7d8a70f0718cb8b38f20582f06bb402216c6b66fbb005bf4da",
+    "src/postgres.rs": "6e86bbb0df901fc263916af5f70d8809e2ab566aa5a8d8629de45f027e4b8154",
     "src/tests.rs": "e515d8d13766795b6f076d884fd38ce650ac52402aaec8761238e7c9fd2c47cf"
   }
 }

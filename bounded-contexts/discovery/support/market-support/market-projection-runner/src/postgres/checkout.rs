@@ -2,6 +2,7 @@
 use super::bind::{Bind, execute};
 use crate::decode::{self, field};
 use crate::{CHECKOUT, CHECKOUT_ORDER};
+use chase_sets_projection_runner::recovery::Reset;
 use chase_sets_projection_runner::{
     Fact, Replay, js,
     postgres::{Error, Handler, Projection},
@@ -81,6 +82,7 @@ pub struct Checkout;
 impl Projection for Checkout {
     const REPLAY: Replay = CHECKOUT;
     const ORDER: u32 = CHECKOUT_ORDER;
+    const RESET: Option<Reset> = Some(Reset::ReplayOnly);
     async fn apply(&self, handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
         let data = &row.payload;
         let recorded = || Bind::text(&row.recorded_at);

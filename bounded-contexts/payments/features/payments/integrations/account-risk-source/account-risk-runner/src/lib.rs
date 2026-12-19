@@ -1,8 +1,8 @@
 //! The leased Payments account risk source group: Settlement's payout review
 //! hold facts and Payments' own fraud facts into `payments_account_risk_sources`,
-//! both subscriptions under the group's one lease. No bootstrap, wake,
-//! readiness, recovery or blocked-stream retry: the incumbent's replay-only
-//! reset and retry stay those paths, on handback.
+//! both subscriptions under the group's one lease, with the group's replay-only
+//! reset-and-replay recovery and the operator's blocked-stream retry of either
+//! member. No bootstrap, wake or readiness.
 pub const SUBSCRIPTION: &str = "payments.account-risk-source-projection";
 pub const PROJECTION: &str = "payments-account-risk-source-projection";
 pub const LEASE: &str = "projection-group:payments.payments-account-risk-source-projection";

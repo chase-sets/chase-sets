@@ -4,10 +4,14 @@ use crate::{
     SETTLEMENT_ORDER, SUPPORT, SUPPORT_ORDER, Stop, plan,
 };
 use bytes::BytesMut;
-pub use chase_sets_projection_runner::postgres::{Endpoint, Error, GroupApplied, MemberPass};
+pub use chase_sets_projection_runner::postgres::{
+    BlockedStreamRetried, BlockedStreamRetryState, Endpoint, Error, GroupApplied, GroupRecovered,
+    GroupRecovery, MemberPass, Request, Retried, STREAM_ID_LIMIT, StillBlocked,
+};
 use chase_sets_projection_runner::{
     Fact, Replay,
     postgres::{self, Handler, Projection},
+    recovery::Reset,
 };
 use tokio_postgres::types::{Format, IsNull, ToSql, Type, to_sql_checked};
 
@@ -29,6 +33,53 @@ pub async fn run_group_fenced(
         target,
         control,
         owner,
+    )
+    .await
+}
+
+/// One leased step of the group's replay-only reset and replay over all three
+/// subscriptions (see the shared runner's `recover_group_fenced`).
+pub async fn recover_group_fenced(
+    payments: Endpoint<'_>,
+    settlement: Endpoint<'_>,
+    support: Endpoint<'_>,
+    target: Endpoint<'_>,
+    control: Endpoint<'_>,
+    owner: &str,
+    request: Request,
+) -> Result<Option<GroupRecovered>, Error> {
+    postgres::recover_group_fenced(
+        (Fraud, Coverage, Support),
+        &[payments, settlement, support],
+        target,
+        control,
+        owner,
+        request,
+    )
+    .await
+}
+
+/// An operator's retry of one blocked stream of the member whose checkpoint is
+/// `checkpoint` (see the shared runner's `retry_group_fenced`).
+#[allow(clippy::too_many_arguments)]
+pub async fn retry_group_fenced(
+    payments: Endpoint<'_>,
+    settlement: Endpoint<'_>,
+    support: Endpoint<'_>,
+    target: Endpoint<'_>,
+    control: Endpoint<'_>,
+    owner: &str,
+    checkpoint: &str,
+    stream: &str,
+) -> Result<Option<Retried>, Error> {
+    postgres::retry_group_fenced(
+        (Fraud, Coverage, Support),
+        &[payments, settlement, support],
+        target,
+        control,
+        owner,
+        checkpoint,
+        stream,
     )
     .await
 }
@@ -135,6 +186,8 @@ struct Fraud;
 impl Projection for Fraud {
     const REPLAY: Replay = PAYMENTS;
     const ORDER: u32 = PAYMENTS_ORDER;
+    // context.json: the group resets by replay alone, over all three subscriptions.
+    const RESET: Option<Reset> = Some(Reset::ReplayOnly);
     async fn apply(&self, handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
         apply(handler, row).await
     }
@@ -144,6 +197,7 @@ struct Coverage;
 impl Projection for Coverage {
     const REPLAY: Replay = SETTLEMENT;
     const ORDER: u32 = SETTLEMENT_ORDER;
+    const RESET: Option<Reset> = Some(Reset::ReplayOnly);
     async fn apply(&self, handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
         apply(handler, row).await
     }
@@ -153,6 +207,7 @@ struct Support;
 impl Projection for Support {
     const REPLAY: Replay = SUPPORT;
     const ORDER: u32 = SUPPORT_ORDER;
+    const RESET: Option<Reset> = Some(Reset::ReplayOnly);
     async fn apply(&self, handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
         apply(handler, row).await
     }

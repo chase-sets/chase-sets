@@ -1,6 +1,9 @@
 //! The incumbent's handlers (market-support `projection.ts`), one member per
 //! subscription, on the group's handler transactions.
-pub use chase_sets_projection_runner::postgres::{Endpoint, Error, GroupApplied, MemberPass};
+pub use chase_sets_projection_runner::postgres::{
+    BlockedStreamRetried, BlockedStreamRetryState, Endpoint, Error, GroupApplied, GroupRecovered,
+    GroupRecovery, MemberPass, Request, Retried, STREAM_ID_LIMIT, StillBlocked,
+};
 use std::{future::Future, pin::Pin};
 
 mod bind;
@@ -75,6 +78,85 @@ pub fn run_group_fenced<'a>(
         );
         chase_sets_projection_runner::postgres::run_group_fenced(
             members, &sources, target, control, owner,
+        )
+        .await
+    })
+}
+impl<'a> Sources<'a> {
+    fn ordered(self) -> [Endpoint<'a>; 6] {
+        [
+            self.identity,
+            self.catalog,
+            self.inventory,
+            self.checkout,
+            self.marketplace,
+            self.ordering,
+        ]
+    }
+}
+
+/// One leased step of the group's replay-only reset and replay over all six
+/// subscriptions (see the shared runner's `recover_group_fenced`). Boxed, as
+/// `run_group_fenced` is.
+pub fn recover_group_fenced<'a>(
+    sources: Sources<'a>,
+    target: Endpoint<'a>,
+    control: Endpoint<'a>,
+    owner: &'a str,
+    indexing: bool,
+    request: Request,
+) -> Pin<Box<dyn Future<Output = Result<Option<GroupRecovered>, Error>> + 'a>> {
+    Box::pin(async move {
+        let members = (
+            Identity,
+            Catalog { indexing },
+            Inventory { indexing },
+            Checkout,
+            Marketplace { indexing },
+            Ordering,
+        );
+        chase_sets_projection_runner::postgres::recover_group_fenced(
+            members,
+            &sources.ordered(),
+            target,
+            control,
+            owner,
+            request,
+        )
+        .await
+    })
+}
+
+/// An operator's retry of one blocked stream of the member whose checkpoint is
+/// checkpoint (see the shared runner's `retry_group_fenced`). Boxed, as
+/// `run_group_fenced` is.
+#[allow(clippy::too_many_arguments)]
+pub fn retry_group_fenced<'a>(
+    sources: Sources<'a>,
+    target: Endpoint<'a>,
+    control: Endpoint<'a>,
+    owner: &'a str,
+    indexing: bool,
+    checkpoint: &'a str,
+    stream: &'a str,
+) -> Pin<Box<dyn Future<Output = Result<Option<Retried>, Error>> + 'a>> {
+    Box::pin(async move {
+        let members = (
+            Identity,
+            Catalog { indexing },
+            Inventory { indexing },
+            Checkout,
+            Marketplace { indexing },
+            Ordering,
+        );
+        chase_sets_projection_runner::postgres::retry_group_fenced(
+            members,
+            &sources.ordered(),
+            target,
+            control,
+            owner,
+            checkpoint,
+            stream,
         )
         .await
     })
