@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/collections/features/saved-lists/read-model/picker-runner",
+  "holds": "Binds the Collections Saved List picker subscription to the shared runner.",
+  "manifest": "8d35ecce2dd0e7e5714ff2373bad05f3eac87822a8c563e3e6cc5043f16245d1",
+  "consumers": {
+    "examples/collections_picker_runner_parity.rs": "502a5712d88a12b6d9261da35905d3ae05c3c76f2898a0f2c42e53cdc8d5f08a",
+    "src/lib.rs": "12d80f7cc22faa062b68d9e9f3024480850514afa539d0e99fdabae92e5eb5b0",
+    "src/postgres.rs": "7c384fdb192def95178fdfad4bddb64765099c07cd67fa987198c4268632adc3",
+    "src/tests.rs": "96aa35fb786a1ef2b2ff5be88724c556eeaa0786c00ea25a1ac3d77be56b0dae"
+  }
+}
