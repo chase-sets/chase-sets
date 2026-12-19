@@ -41,7 +41,10 @@ fn created(over: Value) -> Value {
 fn the_replay_names_the_incumbent_group() {
     assert!(REPLAY.valid());
     assert_eq!(REPLAY.checkpoint, format!("{PROJECTION}:ordering:v1"));
-    assert_eq!(REPLAY.lease, format!("projection-group:ordering.{PROJECTION}"));
+    assert_eq!(
+        REPLAY.lease,
+        format!("projection-group:ordering.{PROJECTION}")
+    );
 }
 
 /// The replay is the incumbent subscription as Ordering's worker graph
@@ -128,7 +131,11 @@ fn the_statements_and_binds_are_the_incumbent_text() {
         (ACTIVATE_SQL, 1),
         (RETIRE_SQL, 1),
     ] {
-        assert_eq!(incumbent.matches(&format!("`{sql}`")).count(), count, "{sql}");
+        assert_eq!(
+            incumbent.matches(&format!("`{sql}`")).count(),
+            count,
+            "{sql}"
+        );
     }
     assert_eq!(incumbent.matches(".query").count(), 7);
     assert_eq!(incumbent.matches("await insertHistory(db, {").count(), 4);
@@ -150,10 +157,12 @@ fn the_statements_and_binds_are_the_incumbent_text() {
 
 #[test]
 fn a_creation_upserts_the_page_then_appends_draft_history() {
-    let Some(Plan::Write([page, history])) = plan(&fact(CREATED, created(json!({})))).unwrap() else {
+    let Some(Plan::Write([page, history])) = plan(&fact(CREATED, created(json!({})))).unwrap()
+    else {
         panic!("write");
     };
-    let payload = s(r#"{"policyVersion":"2026-12","parcelOunces":1,"flags":["fragile"]}"#);
+    // Keys in serde_json's order; the jsonb cast orders them either way.
+    let payload = s(r#"{"flags":["fragile"],"parcelOunces":1,"policyVersion":"2026-12"}"#);
     assert_eq!(page.sql, UPSERT_SQL);
     assert_eq!(
         page.values,
@@ -205,8 +214,14 @@ fn a_revision_updates_the_page_and_records_draft_history_whatever_its_status() {
 
 #[test]
 fn transitions_update_the_page_and_build_history_from_the_row_read() {
-    let data = json!({"policyId": "pol_1", "activatedByUserId": "usr_3", "activationReason": "launch"});
-    let Some(Plan::Transition { policy, update, history }) = plan(&fact(ACTIVATED, data)).unwrap() else {
+    let data =
+        json!({"policyId": "pol_1", "activatedByUserId": "usr_3", "activationReason": "launch"});
+    let Some(Plan::Transition {
+        policy,
+        update,
+        history,
+    }) = plan(&fact(ACTIVATED, data)).unwrap()
+    else {
         panic!("transition");
     };
     assert_eq!(policy, s("pol_1"));
@@ -236,7 +251,10 @@ fn transitions_update_the_page_and_build_history_from_the_row_read() {
     );
 
     let data = json!({"policyId": "pol_1", "retiredByUserId": "usr_4"});
-    let Some(Plan::Transition { update, history, .. }) = plan(&fact(RETIRED, data)).unwrap() else {
+    let Some(Plan::Transition {
+        update, history, ..
+    }) = plan(&fact(RETIRED, data)).unwrap()
+    else {
         panic!("transition");
     };
     assert_eq!(update.sql, RETIRE_SQL);
@@ -253,7 +271,10 @@ fn transitions_update_the_page_and_build_history_from_the_row_read() {
 #[test]
 fn binds_follow_node_postgres_and_refusals_follow_the_incumbent() {
     // Another type, or any type outside the four, writes nothing.
-    assert_eq!(plan(&fact("ordering.postage-policy.cloned", json!({}))), Ok(None));
+    assert_eq!(
+        plan(&fact("ordering.postage-policy.cloned", json!({}))),
+        Ok(None)
+    );
     // A non-object payload never reaches a handler: the group stalls.
     assert_eq!(plan(&fact(CREATED, json!("x"))), Err(Stop::Data));
     assert_eq!(plan(&fact(ACTIVATED, json!([1]))), Err(Stop::Data));
@@ -269,7 +290,9 @@ fn binds_follow_node_postgres_and_refusals_follow_the_incumbent() {
     // has no version (PostgreSQL then refuses the NOT NULL column).
     let Some(Plan::Write([page, _])) = plan(&fact(
         CREATED,
-        created(json!({"label": 1e21, "status": true, "createdByUserId": {"id": 1.50}, "payload": [1]})),
+        created(
+            json!({"label": 1e21, "status": true, "createdByUserId": {"id": 1.50}, "payload": [1]}),
+        ),
     ))
     .unwrap() else {
         panic!("write");
@@ -285,12 +308,18 @@ fn binds_follow_node_postgres_and_refusals_follow_the_incumbent() {
         Err(Stop::Bind("label"))
     );
     assert_eq!(
-        plan(&fact(CREATED, created(json!({"payload": {"policyVersion": []}})))),
+        plan(&fact(
+            CREATED,
+            created(json!({"payload": {"policyVersion": []}}))
+        )),
         Err(Stop::Bind("policyVersion"))
     );
     let row = |v: Value| match plan(&fact(RETIRED, json!({"policyId": "p"}))).unwrap() {
         Some(Plan::Transition { history, .. }) => history.history(&v, None, None),
         _ => panic!("transition"),
     };
-    assert_eq!(row(json!({"policyVersion": ["a"]})), Err(Stop::Bind("policyVersion")));
+    assert_eq!(
+        row(json!({"policyVersion": ["a"]})),
+        Err(Stop::Bind("policyVersion"))
+    );
 }

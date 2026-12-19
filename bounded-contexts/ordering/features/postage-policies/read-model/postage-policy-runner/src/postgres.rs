@@ -153,7 +153,10 @@ mod tests {
     fn a_bind_is_sent_as_text_or_null() {
         let mut out = BytesMut::new();
         let bind = TextBind(Some("2026-12-01T00:00:00.000Z"));
-        assert!(matches!(bind.encode_format(&Type::TIMESTAMPTZ), Format::Text));
+        assert!(matches!(
+            bind.encode_format(&Type::TIMESTAMPTZ),
+            Format::Text
+        ));
         assert!(matches!(
             bind.to_sql(&Type::TIMESTAMPTZ, &mut out),
             Ok(IsNull::No)
@@ -166,7 +169,13 @@ mod tests {
         for ty in [Type::TEXT, Type::JSONB, Type::TIMESTAMPTZ] {
             assert!(TextBind::accepts(&ty));
         }
-        for ty in [Type::BOOL, Type::INT8, Type::INT4, Type::TEXT_ARRAY, Type::TIMESTAMP] {
+        for ty in [
+            Type::BOOL,
+            Type::INT8,
+            Type::INT4,
+            Type::TEXT_ARRAY,
+            Type::TIMESTAMP,
+        ] {
             assert!(!TextBind::accepts(&ty));
         }
     }

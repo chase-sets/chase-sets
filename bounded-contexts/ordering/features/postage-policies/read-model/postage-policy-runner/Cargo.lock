@@ -123,14 +123,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "chase-sets-platform-runtime"
-version = "0.1.0"
-dependencies = [
- "serde_json",
- "time",
-]
-
-[[package]]
 name = "chase-sets-ordering-postage-policy-runner"
 version = "0.1.0"
 dependencies = [
@@ -140,6 +132,14 @@ dependencies = [
  "tokio",
  "tokio-postgres",
  "url",
+]
+
+[[package]]
+name = "chase-sets-platform-runtime"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "time",
 ]
 
 [[package]]

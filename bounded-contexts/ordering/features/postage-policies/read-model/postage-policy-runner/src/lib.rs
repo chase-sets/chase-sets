@@ -26,7 +26,10 @@ pub const EVENT_TYPES: [&str; 4] = [ACTIVATED, CREATED, RETIRED, REVISED];
 /// The handler set's default `streamPrefixes`: the context's own streams.
 pub const STREAM_PREFIXES: &[&str] = &["ordering."];
 /// The group's `ownedTables`. Its reset is replay-only.
-pub const OWNED_TABLES: &[&str] = &["ordering_postage_policy_pages", "ordering_postage_policy_history"];
+pub const OWNED_TABLES: &[&str] = &[
+    "ordering_postage_policy_pages",
+    "ordering_postage_policy_history",
+];
 
 pub const REPLAY: Replay = Replay {
     subscription: SUBSCRIPTION,
@@ -280,7 +283,12 @@ pub fn plan(row: &Fact) -> Result<Option<Plan>, Stop> {
         }
     };
     let (event_type, actor, reason, status) = if activated {
-        ("activated", "activatedByUserId", "activationReason", "active")
+        (
+            "activated",
+            "activatedByUserId",
+            "activationReason",
+            "active",
+        )
     } else {
         ("retired", "retiredByUserId", "retirementReason", "retired")
     };
