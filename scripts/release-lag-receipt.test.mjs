@@ -124,6 +124,7 @@ describe("release-lag/v1", () => {
     expect(workflow).toContain("node scripts/release-lag-receipt.mjs");
     expect(workflow).toContain("--out artifacts/release-health/delivery-health/delivery-health.json");
     expect(workflow).toContain("Enforce main-to-production lag SLO");
-    expect(workflow).toContain(".releaseLag.breach");
+    expect(workflow).toContain(".releaseLag.breach == false");
+    expect(workflow).toContain("missing, invalid, or exceeded");
   });
 });
