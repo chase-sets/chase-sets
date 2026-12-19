@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/catalog/features/attention-queue/read-model/attention-dismissal-runner",
+  "holds": "The Catalog attention dismissal runner holds Catalog's parked item upsert and delete and the truncating reset, and reads the shared Fact.",
+  "manifest": "c6c31faad3be5b3cb63ccf25181c3002bad6144e26b1927f742b49afc7f187d2",
+  "consumers": {
+    "examples/attention_dismissal_runner_parity.rs": "807430cf5f7c5a0f063479d6b3badc3ea31c8852e33663761935e3a6b72cc99e",
+    "src/lib.rs": "1c5fc8b1e6cf119a40b2996ff7af10b74005a3c5ab42d24048fa4ade275984d9",
+    "src/postgres.rs": "8de2d08f03c32afe0b2c08fdd17f905188867b5a033578e4718ebfbed5ab0d8a",
+    "src/tests.rs": "ce347598bb77988c26482c97684c1d191531e3791868c90f46e6820491996b18"
+  }
+}
