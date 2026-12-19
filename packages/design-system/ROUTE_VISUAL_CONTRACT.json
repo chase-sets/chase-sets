@@ -1,0 +1,22 @@
+{
+  "contract": "ink-and-foil-route-visual-reference",
+  "schemaVersion": 1,
+  "viewports": [
+    { "name": "phone-compact", "width": 320, "height": 640 },
+    { "name": "phone", "width": 390, "height": 844 },
+    { "name": "tablet", "width": 768, "height": 1024 },
+    { "name": "desktop", "width": 1280, "height": 900 }
+  ],
+  "themes": ["light", "dark"],
+  "motion": ["normal", "reduced"],
+  "forcedColors": ["none", "active"],
+  "routes": [
+    { "name": "landing", "path": "/", "surfaceRole": "editorial" },
+    { "name": "browse", "path": "/search", "surfaceRole": "spotlight" },
+    { "name": "buy-cart", "path": "/account/cart", "surfaceRole": "cart-overview" },
+    { "name": "item-detail", "path": "/items/:slug", "surfaceRole": "item-detail" },
+    { "name": "seller-inventory", "path": "/account/inventory", "surfaceRole": "inventory-list" },
+    { "name": "seller-listings", "path": "/account/listings", "surfaceRole": "seller-listings" },
+    { "name": "checkout", "path": "/account/checkout", "surfaceRole": "checkout-workflow" }
+  ]
+}

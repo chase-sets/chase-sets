@@ -4898,6 +4898,13 @@ describe("DigitalOcean platform configuration", () => {
     );
     expect(stagingClassificationStep).toContain("artifacts/release-health/staging-terraform-diagnostics.txt");
     expect(stagingWritabilityStep).toContain("id: staging_postgres_writability");
+    expect(stagingWritabilityStep).toContain('if [ ! -s "$ca_path" ]; then');
+    expect(stagingWritabilityStep).toContain(
+      "Staging PostgreSQL CA reconciliation did not produce a non-empty certificate.",
+    );
+    expect(stagingWritabilityStep).toContain(
+      "Staging PostgreSQL writability preflight failed; see staging-postgres-writability.txt.",
+    );
     expect(stagingClassificationStep).toContain(
       "DEPLOY_ROOT_CAUSE_PHASE: ${{ steps.agent_grant_revocation_activation.outcome == 'failure' && 'agent-grant-revocation-activation' || steps.staging_postgres_writability.outcome == 'failure' && 'staging-database-writability' || 'staging-deploy' }}",
     );
@@ -5303,6 +5310,8 @@ cat "$GITHUB_OUTPUT"`,
     expect(parity[0].if).toBe("matrix.db-workspace-group == 'discovery-parity'");
     expect(parity[0]["continue-on-error"]).toBeUndefined();
     expect(parity[0].env.CHANGED_FILES_JSON).toBe("${{ needs['change-scope'].outputs.changed_files_json }}");
+    expect(parity[0].env.CARGO_HTTP_TIMEOUT).toBe("30");
+    expect(parity[0].env.CARGO_NET_RETRY).toBe("2");
     expect(parity[0].run).toContain("node ./scripts/lib/discovery-suggestion-parity-scope.mjs --image");
     expect(parity[0].run).toContain("matches the seeded suggestion HTTP contract");
     const prerequisite = workflowPrerequisite(

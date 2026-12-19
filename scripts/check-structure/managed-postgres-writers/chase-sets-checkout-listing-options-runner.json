@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/checkout/features/cart/integrations/marketplace/listing-options-runner",
+  "holds": "The Checkout listing options runner holds Checkout's seller option and seller availability writes, the supply recompute and Product Measure staging under its checkpoint key, and reads the shared Fact.",
+  "manifest": "de3396b7539ae034b41bb477670382fef40c58a2f6637a8cf9afd6fd24edc765",
+  "consumers": {
+    "examples/listing_options_runner_parity.rs": "de86d127ef30c5023902db2488487649ddd19cc8b82db16358566cc61fdaba9b",
+    "src/lib.rs": "fedcb96cecf0f05359ef258653af1b65e6e5c06b805c4904c5616e1860ea3b4b",
+    "src/postgres.rs": "37fbadb3b3722ce8858a9c2ed9cd9399dcada8daddf0b3dd9f43ab6f9ba9b8e1",
+    "src/tests.rs": "34d52b72800a70c533dbac0c522f85bf68d4ed030d4bec33dd482eea38225432"
+  }
+}

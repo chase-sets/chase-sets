@@ -17,6 +17,11 @@ The consumer executes them on its own bound session.
   JavaScript reads the parsed `jsonb`).
 - `src/schema.rs` rebuilds `buildVersionSchema`'s product schema from the
   rows the consumer reads.
+- `src/measures.rs` reads Product Measure Publications as
+  `@chase-sets/product-measures` does (`contracts/product-measures/publication.ts`):
+  the part and completion checks, the stream identity check and the assembly
+  of staged parts, digest included. It is the same module the Discovery market
+  runner carries; that runner moves onto this one in a follow-up.
 - `src/js.rs` copies the shared projection runner's `JSON.stringify` and
   `trim`, which this pure crate cannot depend on; each consumer's tests check
   that the two agree.

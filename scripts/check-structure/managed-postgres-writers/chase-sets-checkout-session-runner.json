@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/checkout/features/sessions/read-model/session-runner",
+  "holds": "The Checkout session runner holds Checkout's session page writes and the truncating reset, and reads the shared Fact.",
+  "manifest": "9e4bc0d4a5882a7bbc7482dec6e4e4d75e799dce63f66c3ca51edcfc9eee60d6",
+  "consumers": {
+    "examples/session_runner_parity.rs": "d89102c1e9c283cac63899ddbba7cfe31f0f8aef6f2f6dfe38f9f9c7b74e584d",
+    "src/lib.rs": "fee59747986f070eaf1e894ecf4457b959831cb57c22fb6f9816ea2adbc65568",
+    "src/postgres.rs": "94b168d71ca5dd70142abf17d55ddcf82ac611d1926b8f2ce2a42736eaa439cc",
+    "src/tests.rs": "aeb8f0120090a3e59bb8ccd0b0cd87ce27b6d41429d6f14e222a953d0f647ead"
+  }
+}

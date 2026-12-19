@@ -15,6 +15,7 @@
     "deployables/*"
   ],
   "scripts": {
+    "check:route-visual-contract": "node scripts/check-route-visual-contract.mjs",
     "env:sync": "node ./scripts/local-env.mjs sync",
     "env:pull": "node ./scripts/local-env.mjs pull",
     "env:push": "node ./scripts/local-env.mjs push",
