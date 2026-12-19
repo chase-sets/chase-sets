@@ -1,0 +1,99 @@
+import {
+  createOperatorBackground,
+  createSetNamesObservationDispatcher,
+  type OperatorAdapters,
+} from "@chase-sets/catalog/client";
+import {
+  fetchTcgplayerSetNames,
+  createTcgplayerSealedFetch,
+} from "../../tcgplayer-operator-extension/src/tcgplayer-set-name-endpoint";
+import { composeConnectorBackground } from "./compose";
+import { connectorExecutors } from "./executors";
+import { chromeStorage } from "./adapters/chrome-storage";
+import { connectorHostRegistry } from "./host-registry";
+import { operatorExtensionId } from "../../tcgplayer-operator-extension/src/manifest-contract";
+import { createServiceWorkerKeepAlive } from "../../tcgplayer-operator-extension/src/service-worker-keep-alive";
+
+const observationAlarm = "catalog-observation-poll";
+const platformAdminOrigins = new Set(["https://admin.staging.chasesets.com", "https://admin.chasesets.com"]);
+
+const composed = composeConnectorBackground({
+  executors: connectorExecutors,
+  extensionId: operatorExtensionId,
+  redirectUri: `https://${operatorExtensionId}.chromiumapp.org/ucp/oauth/callback`,
+});
+const { background, scheduler } = composed;
+const connectorRequest = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+  const request = new Request(input, init);
+  const url = new URL(request.url);
+  const host = url.hostname.endsWith(".tcgplayer.com") ? url.hostname.slice(0, -".tcgplayer.com".length) : null;
+  if (!host || !["mp-search-api", "mpapi", "infinite-api", "mpgateway"].includes(host)) return fetch(input, init);
+  const signal = request.signal;
+  return scheduler.run("platform", "catalog", host, signal, (forward) => forward(request));
+};
+const dispatchSetNames = createSetNamesObservationDispatcher((productLineId) =>
+  fetchTcgplayerSetNames(productLineId, connectorRequest),
+);
+const adapters: OperatorAdapters = {
+  storage: {
+    trust: () => chrome.storage.local.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" }),
+    async read(key) {
+      return (await chrome.storage.local.get(key))[key];
+    },
+    async write(key, value) {
+      await chrome.storage.local.set({ [key]: value });
+    },
+  },
+  async badge(required) {
+    await chrome.action.setBadgeText({ text: required ? "!" : "" });
+  },
+  fetch: connectorRequest,
+  dispatchObservationRequest: (_environment, request, post) => dispatchSetNames(request, post),
+  setNames: (productLineId) => fetchTcgplayerSetNames(productLineId, connectorRequest),
+  sealedProducts: createTcgplayerSealedFetch(connectorRequest),
+  keepAlive: createServiceWorkerKeepAlive(() => chrome.runtime.getPlatformInfo()),
+};
+const operator = createOperatorBackground(adapters);
+void background.boot();
+
+async function ensureObservationAlarm() {
+  if (!(await chrome.alarms.get(observationAlarm)))
+    await chrome.alarms.create(observationAlarm, { periodInMinutes: 5 });
+}
+const restoreObservationAlarm = () => void ensureObservationAlarm().catch(() => undefined);
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === observationAlarm) void operator.pollObservations();
+});
+chrome.runtime.onInstalled.addListener(restoreObservationAlarm);
+chrome.runtime.onStartup.addListener(restoreObservationAlarm);
+restoreObservationAlarm();
+chrome.runtime.onMessage.addListener((message: unknown, sender, respond) => {
+  const attribution = { id: sender.id, url: sender.url, origin: sender.origin, hasTab: sender.tab !== undefined };
+  void operator
+    .receiveSetNames(message, attribution, chrome.runtime.id)
+    .then(async (result) => result ?? operator.receive(message, attribution, chrome.runtime.id))
+    .then(respond);
+  return true;
+});
+chrome.runtime.onMessageExternal.addListener((message: unknown, sender, respond) => {
+  if (sender.origin && !platformAdminOrigins.has(sender.origin)) {
+    respond({ outcome: "refused" });
+    return true;
+  }
+  void operator
+    .receiveHandoff(
+      message,
+      {
+        id: sender.id,
+        url: sender.url,
+        origin: sender.origin,
+        frameId: sender.frameId,
+        hasTab: sender.tab !== undefined,
+      },
+      chrome.runtime.id,
+    )
+    .then(respond);
+  return true;
+});
+
+export { background, operator };

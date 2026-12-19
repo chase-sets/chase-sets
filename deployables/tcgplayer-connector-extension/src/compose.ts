@@ -19,7 +19,13 @@ import { connectorHostRegistry } from "./host-registry";
 
 export function composeConnectorBackground({
   executors: register,
-}: Readonly<{ executors: (ports: ConnectorExecutorPorts) => readonly ConnectorExecutor[] }>) {
+  extensionId,
+  redirectUri,
+}: Readonly<{
+  executors: (ports: ConnectorExecutorPorts) => readonly ConnectorExecutor[];
+  extensionId?: string;
+  redirectUri?: string;
+}>) {
   const session = chromeSession();
   const alarms = chromeAlarms();
   const database = chromeIndexedDB();
@@ -90,10 +96,12 @@ export function composeConnectorBackground({
     transport: {
       platformOrigin,
       clientId: import.meta.env.VITE_CONNECTOR_CLIENT_ID,
+      ...(extensionId ? { extensionId } : {}),
+      ...(redirectUri ? { redirectUri } : {}),
       request,
       coordinate: coordinator.coordinate,
     },
     clock,
   });
-  return { background, retentionStore };
+  return { background, retentionStore, scheduler };
 }
