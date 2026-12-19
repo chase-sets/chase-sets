@@ -341,14 +341,15 @@ fn fingerprint_attests_build_replay_contract_and_bindings() {
          control=control_db.control.control_role@localhost:5433\n"
     );
     // The allocation attests Inventory, its source and target, and control.
+    let group = allocation_group();
     let allocation_binding = allocation_config(&[], false)
         .unwrap()
-        .allocation_binding()
+        .shared_binding(group)
         .unwrap();
     let allocation = fingerprint(
         "0123abc",
-        &chase_sets_inventory_channel_allocation_runner::REPLAY,
-        &streams_setting(chase_sets_inventory_channel_allocation_runner::STREAM_PREFIXES).unwrap(),
+        group.replay,
+        &streams_setting(group.streams).unwrap(),
         &allocation_binding,
     )
     .unwrap();
@@ -528,6 +529,51 @@ fn the_picker_socket_and_its_collections_binding_come_together() {
     assert!(picker_config(&[], true).is_none());
 }
 
+/// The registered Inventory channel allocation group.
+fn allocation_group() -> &'static shared::Group {
+    shared::GROUPS
+        .iter()
+        .find(|group| group.name == "allocation")
+        .unwrap()
+}
+
+#[test]
+fn registered_groups_are_well_formed_and_name_their_own_runner() {
+    let names: Vec<_> = shared::GROUPS.iter().map(|group| group.name).collect();
+    for (i, group) in shared::GROUPS.iter().enumerate() {
+        assert!(shared::valid_name(group.name), "{}", group.name);
+        assert!(!["category", "search", "picker"].contains(&group.name));
+        assert!(!names[..i].contains(&group.name), "{}", group.name);
+        assert!(group.replay.valid(), "{}", group.name);
+        assert!(![group.replay.source, group.replay.target].contains(&"control"));
+        assert!(streams_setting(group.streams).is_some(), "{}", group.name);
+        assert_eq!(
+            group.verbs.map(String::from),
+            ["run", "recover", "rebuild", "retry"].map(|verb| format!("{}.{verb}", group.name))
+        );
+    }
+    let allocation = allocation_group();
+    assert_eq!(
+        allocation.replay.subscription,
+        chase_sets_inventory_channel_allocation_runner::REPLAY.subscription
+    );
+    assert_eq!(
+        allocation.streams,
+        chase_sets_inventory_channel_allocation_runner::STREAM_PREFIXES
+    );
+    assert_eq!(
+        shared::socket_variable("allocation"),
+        "NATIVE_HOST_ALLOCATION_SOCKET"
+    );
+    assert_eq!(
+        shared::socket_variable("payment-summary"),
+        "NATIVE_HOST_PAYMENT_SUMMARY_SOCKET"
+    );
+    for bad in ["", "-a", "a-", "a--b", "A", "a_b", "a.b", &"a".repeat(41)] {
+        assert!(!shared::valid_name(bad), "{bad}");
+    }
+}
+
 #[cfg(unix)]
 const ALLOCATION_SOCKET: &str = "/private/allocation.sock";
 #[cfg(windows)]
@@ -544,7 +590,7 @@ fn allocation_config(edits: &[(&str, Option<&str>)], marker: bool) -> Option<con
         if s == "DISCOVERY_CATEGORY_SOCKET" {
             return Some(CATEGORY_SOCKET.into());
         }
-        if s == "INVENTORY_ALLOCATION_SOCKET" {
+        if s == "NATIVE_HOST_ALLOCATION_SOCKET" {
             return Some(ALLOCATION_SOCKET.into());
         }
         if s == "DISCOVERY_CATEGORY_MARKER" {
@@ -574,11 +620,12 @@ fn allocation_config(edits: &[(&str, Option<&str>)], marker: bool) -> Option<con
 #[test]
 fn the_allocation_socket_and_its_inventory_binding_come_together() {
     let on = allocation_config(&[], false).unwrap();
-    assert_eq!(on.allocation.as_ref().unwrap().socket, ALLOCATION_SOCKET);
+    let group = allocation_group();
+    assert_eq!(on.shared_socket("allocation"), Some(ALLOCATION_SOCKET));
     assert!(on.picker.is_none() && on.search.is_none());
     // Inventory is read and written under the Inventory role and the lease held
     // on control under its own.
-    let endpoints = on.allocation_endpoints().unwrap();
+    let endpoints = on.shared_endpoints(group).unwrap();
     assert_eq!(
         [&endpoints.source, &endpoints.target, &endpoints.control].map(|e| (
             e.role,
@@ -593,7 +640,7 @@ fn the_allocation_socket_and_its_inventory_binding_come_together() {
         ]
     );
     assert_eq!(
-        on.allocation_binding().unwrap(),
+        on.shared_binding(group).unwrap(),
         "inventory=inventory_db.inventory.inventory_role@localhost:5433 \
          control=control_db.control.control_role@localhost:5433"
     );
@@ -611,11 +658,11 @@ fn the_allocation_socket_and_its_inventory_binding_come_together() {
     // Neither is the category host alone.
     let off = KEYS.map(|key| (key, None));
     let mut neither = off.to_vec();
-    neither.push(("INVENTORY_ALLOCATION_SOCKET", None));
+    neither.push(("NATIVE_HOST_ALLOCATION_SOCKET", None));
     let alone = allocation_config(&neither, false).unwrap();
-    assert!(alone.allocation.is_none());
-    assert!(alone.allocation_binding().is_none());
-    assert!(alone.allocation_endpoints().is_none());
+    assert!(alone.shared.is_empty());
+    assert!(alone.shared_binding(group).is_none());
+    assert!(alone.shared_endpoints(group).is_none());
     // One without the other, or a partial binding, is refused.
     assert!(allocation_config(&off, false).is_none());
     for key in KEYS {
@@ -625,7 +672,7 @@ fn the_allocation_socket_and_its_inventory_binding_come_together() {
             .filter(|other| **other != key)
             .map(|other| (*other, None))
             .collect();
-        partial.push(("INVENTORY_ALLOCATION_SOCKET", None));
+        partial.push(("NATIVE_HOST_ALLOCATION_SOCKET", None));
         assert!(allocation_config(&partial, false).is_none(), "{key}");
     }
     // Beside search and the picker, each on its own socket and binding.
@@ -650,7 +697,7 @@ fn the_allocation_socket_and_its_inventory_binding_come_together() {
     let all = allocation_config(&others, false).unwrap();
     assert_eq!(all.search.unwrap().socket, SEARCH_SOCKET);
     assert_eq!(all.picker.unwrap().socket, PICKER_SOCKET);
-    assert_eq!(all.allocation.unwrap().socket, ALLOCATION_SOCKET);
+    assert_eq!(all.shared_socket("allocation"), Some(ALLOCATION_SOCKET));
     for edits in [
         // Inventory shares a role, or a database and schema, with another target.
         &[
@@ -677,18 +724,18 @@ fn the_allocation_socket_and_its_inventory_binding_come_together() {
             Some("postgresql://catalog_role:fixture@localhost:5433/inventory_db"),
         )],
         // The allocation socket is another service's, or not a private endpoint.
-        &[("INVENTORY_ALLOCATION_SOCKET", Some(CATEGORY_SOCKET))],
+        &[("NATIVE_HOST_ALLOCATION_SOCKET", Some(CATEGORY_SOCKET))],
         &[
             ("DISCOVERY_SEARCH_SOCKET", Some(SEARCH_SOCKET)),
             ("DISCOVERY_SEARCH_ALIASES", Some("on")),
-            ("INVENTORY_ALLOCATION_SOCKET", Some(SEARCH_SOCKET)),
+            ("NATIVE_HOST_ALLOCATION_SOCKET", Some(SEARCH_SOCKET)),
         ],
-        &[("INVENTORY_ALLOCATION_SOCKET", Some("relative.sock"))],
+        &[("NATIVE_HOST_ALLOCATION_SOCKET", Some("relative.sock"))],
     ] {
         assert!(allocation_config(edits, false).is_none(), "{edits:?}");
     }
     let mut on_picker_socket = others.to_vec();
-    on_picker_socket.push(("INVENTORY_ALLOCATION_SOCKET", Some(PICKER_SOCKET)));
+    on_picker_socket.push(("NATIVE_HOST_ALLOCATION_SOCKET", Some(PICKER_SOCKET)));
     assert!(allocation_config(&on_picker_socket, false).is_none());
     // The parity marker binds the category fixture's database only.
     assert!(allocation_config(&neither, true).is_some());
