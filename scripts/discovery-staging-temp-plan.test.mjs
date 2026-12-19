@@ -382,7 +382,13 @@ function fixture(options = {}) {
       const target = new URL(url);
       assert.equal(target.hostname, tfState.resources[0].instances[0].attributes.host);
       assert.equal(target.port, "25060");
-      assert.equal(target.pathname, `/${database}`);
+      const siblings = options.readerSiblings ?? ["defaultdb", "postgres"];
+      const name = target.pathname.slice(1);
+      if (target.username === discoveryStagingReaderRole) {
+        assert.ok(name === database || siblings.includes(name));
+      } else {
+        assert.equal(name, database);
+      }
       if (target.username === discoveryStagingReaderRole) {
         assert.equal(pgOptions.application_name, "discovery-staging-reader-login-proof");
         assert.equal(pgOptions.options, "-c default_transaction_read_only=on -c search_path=pg_catalog,pg_temp");
@@ -397,8 +403,23 @@ function fixture(options = {}) {
           async connect() {
             calls.push("reader-connect");
           },
-          async query(query) {
-            assert.match(query, /NOT EXISTS.*SELECT 1 FROM pg_catalog.pg_database/s);
+          async query(query, values) {
+            if (name !== database) {
+              if (query.includes("pg_stat_ssl")) {
+                assert.deepEqual(values, [name]);
+                calls.push(`sibling-session:${name}`);
+                return { rows: [{ ok: true }] };
+              }
+              assert.match(query, /pg_user_mappings/);
+              calls.push(`sibling-policy:${name}`);
+              return { rows: [{ ok: options.siblingPrivilege !== name }] };
+            }
+            if (query.includes("array_agg")) {
+              calls.push("reader-siblings");
+              return { rows: [{ names: siblings }] };
+            }
+            assert.match(query, /pg_stat_ssl/);
+            assert.doesNotMatch(query, /pg_database/);
             calls.push("reader-policy");
             return { rows: [{ ok: options.failure !== "reader" }] };
           },
@@ -452,9 +473,9 @@ function fixture(options = {}) {
                 rows: [
                   {
                     siblingDatabases: 2,
-                    publicConnect: options.publicSibling ? 1 : 0,
+                    publicConnect: options.publicSibling || options.publicSiblingCreate ? 1 : 0,
                     publicConnectAndTemporary: 0,
-                    publicConnectAndCreate: 0,
+                    publicConnectAndCreate: options.publicSiblingCreate ? 1 : 0,
                   },
                 ],
               };
@@ -468,7 +489,7 @@ function fixture(options = {}) {
                 ]);
                 return { rows: [{ ok: !options.installerDenied }] };
               }
-              return { rows: [{ ok: !query.startsWith("SELECT NOT EXISTS") || !options.lateSibling }] };
+              return { rows: [{ ok: true }] };
             }
             if (query.startsWith("CREATE ROLE ")) {
               assert.match(query, / PASSWORD 'SCRAM-SHA-256\$/);
@@ -524,13 +545,32 @@ test("protected reader provisioning writes one staging Secret before the SQL rol
   assert.ok(f.calls.indexOf("secret-create") < f.calls.indexOf("CREATE"));
   assert.ok(f.calls.indexOf("COMMIT") < f.calls.indexOf("reader-connect"));
   assert.equal(f.calls.filter((call) => call === "workloads").length, 3);
-  assert.deepEqual(f.calls.slice(-4), ["reader-connect", "reader-policy", "reader-close", "cleanup"]);
+  assert.deepEqual(f.calls.slice(f.calls.indexOf("reader-connect")), [
+    "reader-connect",
+    "reader-policy",
+    "reader-siblings",
+    ...["defaultdb", "postgres"].flatMap((name) => [
+      "create-client",
+      "reader-connect",
+      `sibling-session:${name}`,
+      `sibling-policy:${name}`,
+      "reader-close",
+    ]),
+    "reader-close",
+    "cleanup",
+  ]);
   assert.ok(!JSON.stringify(receipt).includes(f.secret()));
+});
+
+test("protected reader provisioning admits a PUBLIC CONNECT sibling and checks it as the reader", async () => {
+  const f = fixture({ provisioning: true, publicSibling: true });
+  assert.equal((await f.run()).outcome, "provisioned");
+  assert.ok(f.calls.includes("sibling-policy:postgres"));
 });
 
 test("an acknowledged Secret reserves the operation even if the SQL role rolls back", async () => {
   const reservations = new Set();
-  const first = fixture({ provisioning: true, lateSibling: true, reservations });
+  const first = fixture({ provisioning: true, installerDenied: true, reservations });
   assert.equal((await first.run()).outcome, "credential-reconciliation-required");
   assert.equal(first.sql.at(-1), "ROLLBACK");
   assert.deepEqual([...reservations], [credentialRevision]);
@@ -676,18 +716,12 @@ test("reader provision workflow exposes one protected first-attempt staging job 
 });
 
 test.each([
-  [{ publicSibling: true }, "refused", "sibling-public-connect", "not-attempted", "ROLLBACK"],
+  [{ publicSiblingCreate: true }, "refused", "sibling-public-create", "not-attempted", "ROLLBACK"],
   [{ failure: "secret" }, "credential-reconciliation-required", "role-create-refused", "unconfirmed", "ROLLBACK"],
-  [
-    { lateSibling: true },
-    "credential-reconciliation-required",
-    "reader-sibling-connect-refused",
-    "confirmed",
-    "ROLLBACK",
-  ],
   [{ installerDenied: true }, "credential-reconciliation-required", "reader-boundary-refused", "confirmed", "ROLLBACK"],
   [{ failure: "commit" }, "uncertain", "commit-unconfirmed", "confirmed", "COMMIT"],
   [{ failure: "reader" }, "committed-unverified", "reader-login-unconfirmed", "confirmed", "COMMIT"],
+  [{ siblingPrivilege: "postgres" }, "committed-unverified", "reader-sibling-privilege-refused", "confirmed", "COMMIT"],
   [{ failure: "cleanup" }, "committed-unverified", "cleanup-unconfirmed", "confirmed", "COMMIT"],
 ])(
   "protected reader provisioning retains the exact failure boundary (%j)",

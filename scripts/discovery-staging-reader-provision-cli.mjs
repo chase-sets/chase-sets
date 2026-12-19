@@ -150,6 +150,7 @@ export async function runProtectedDiscoveryReaderProvision(argv, env, dependenci
             createReaderRole: ports.createReaderRole,
             revalidateScope,
             openReader: ports.openReader,
+            openReaderSibling: ports.openReaderSibling,
           });
         } finally {
           credential = ports.secretReceipt();

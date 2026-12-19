@@ -23,8 +23,17 @@ const target = {
 const runnerCaPath = "/runner/verified-ca.crt";
 const podCaPath = "/var/run/secrets/chase-sets/managed-postgres/ca.crt";
 
-function fixture({ changedAck, loseSecret, loseRole, loseReader, roleCommand = "CREATE", ...overrides } = {}) {
+function fixture({
+  changedAck,
+  loseSecret,
+  loseRole,
+  loseReader,
+  loseSibling,
+  roleCommand = "CREATE",
+  ...overrides
+} = {}) {
   const trace = [];
+  const siblingUrls = [];
   let secretUrl;
   const client = {
     async query(sql) {
@@ -42,7 +51,15 @@ function fixture({ changedAck, loseSecret, loseRole, loseReader, roleCommand = "
       return { command: roleCommand };
     },
   };
-  const reader = {};
+  const reader = {
+    async query(sql) {
+      trace.push(`reader-query:${sql}`);
+      return { rows: [] };
+    },
+    async end() {
+      trace.push("close-reader");
+    },
+  };
   const ports = createDiscoveryStagingReaderCredentialPorts(
     { scope, target, runnerCaPath, ...overrides },
     {
@@ -64,9 +81,15 @@ function fixture({ changedAck, loseSecret, loseRole, loseReader, roleCommand = "
         };
       },
       async connectReader(url) {
-        trace.push("open-reader");
         const local = new URL(url);
         assert.ok(local.searchParams.get("sslrootcert") === runnerCaPath);
+        if (local.pathname !== `/${target.database}`) {
+          trace.push(`open-sibling:${local.pathname.slice(1)}`);
+          siblingUrls.push(local);
+          if (loseSibling) throw new Error(url);
+          return { name: local.pathname.slice(1) };
+        }
+        trace.push("open-reader");
         if (loseReader) throw new Error(url);
         local.searchParams.set("sslrootcert", podCaPath);
         assert.ok(local.toString() === secretUrl);
@@ -79,6 +102,7 @@ function fixture({ changedAck, loseSecret, loseRole, loseReader, roleCommand = "
     client,
     reader,
     trace,
+    siblingUrls,
     secretUrl: () => new URL(secretUrl),
     create: () => ports.createReaderRole(client, discoveryStagingReaderRole, scope.credentialRevision),
     login: () => ports.openReader(scope),
@@ -103,8 +127,11 @@ test("seals the dedicated TLS URL before CREATE ROLE and verifies with the same 
     sslrootcert: podCaPath,
     uselibpqcompat: "true",
   });
-  assert.deepEqual(await f.login(), {
-    client: f.reader,
+  const opened = await f.login();
+  await opened.client.query("SELECT 1");
+  assert.deepEqual(f.trace.at(-1), "reader-query:SELECT 1");
+  assert.deepEqual(opened, {
+    client: { query: opened.client.query, end: opened.client.end },
     target: {
       environment: "staging",
       stateKey: "landing/staging.tfstate",
@@ -118,7 +145,62 @@ test("seals the dedicated TLS URL before CREATE ROLE and verifies with the same 
   });
   await assert.rejects(f.login(), { message: "discovery-reader-credential-login-refused" });
   await assert.rejects(f.create(), { message: "discovery-reader-credential-create-refused" });
-  assert.deepEqual(f.trace, ["create-secret", "create-role", "open-reader"]);
+  assert.deepEqual(f.trace, ["create-secret", "create-role", "open-reader", "reader-query:SELECT 1"]);
+});
+
+test("opens sibling sessions with the same login only while the Discovery reader session is open", async () => {
+  const f = fixture();
+  await assert.rejects(f.ports.openReaderSibling(scope, "postgres"), {
+    message: "discovery-reader-credential-sibling-refused",
+  });
+  await f.create();
+  await assert.rejects(f.ports.openReaderSibling(scope, "postgres"), {
+    message: "discovery-reader-credential-sibling-refused",
+  });
+  const opened = await f.login();
+  const sibling = await f.ports.openReaderSibling(scope, "postgres");
+  assert.deepEqual(sibling, {
+    client: { name: "postgres" },
+    target: { ...opened.target, database: "postgres" },
+  });
+  assert.ok(Object.isFrozen(sibling.target));
+  const [url] = f.siblingUrls;
+  const secret = f.secretUrl();
+  assert.equal(url.username, discoveryStagingReaderRole);
+  assert.equal(url.password, secret.password);
+  assert.equal(url.host, secret.host);
+  assert.deepEqual(Object.fromEntries(url.searchParams), {
+    sslmode: "verify-full",
+    sslrootcert: runnerCaPath,
+    uselibpqcompat: "true",
+  });
+  for (const [observed, name] of [
+    [scope, "chase_sets_staging_discovery"],
+    [scope, "Postgres"],
+    [scope, "postgres?sslmode=disable"],
+    [scope, "a".repeat(64)],
+    [scope, undefined],
+    [{ ...scope, credentialRevision: "other-revision" }, "template1"],
+    [{ ...scope, scopeRevision: "b".repeat(64) }, "template1"],
+  ]) {
+    await assert.rejects(f.ports.openReaderSibling(observed, name), {
+      message: "discovery-reader-credential-sibling-refused",
+    });
+  }
+  await opened.client.end();
+  await assert.rejects(f.ports.openReaderSibling(scope, "template1"), {
+    message: "discovery-reader-credential-sibling-refused",
+  });
+  assert.deepEqual(f.trace, ["create-secret", "create-role", "open-reader", "open-sibling:postgres", "close-reader"]);
+});
+
+test("a failed sibling connection reports a fixed reason without connector text", async () => {
+  const f = fixture({ loseSibling: true });
+  await f.create();
+  await f.login();
+  await assert.rejects(f.ports.openReaderSibling(scope, "template1"), {
+    message: "discovery-reader-credential-sibling-unconfirmed",
+  });
 });
 
 test.each([

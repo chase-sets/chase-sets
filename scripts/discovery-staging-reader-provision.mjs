@@ -1,4 +1,8 @@
 import { requireRestrictedDiscoverySuggestionReader } from "../bounded-contexts/discovery/features/search/read-model/suggestion-reader-owner-install.ts";
+import {
+  readDiscoverySuggestionReaderSiblings,
+  requireDiscoverySuggestionReaderSiblingBoundary,
+} from "../bounded-contexts/discovery/features/search/read-model/suggestion-reader-sibling-boundary.ts";
 import { readDiscoveryStagingReaderSiblingAcl } from "./discovery-staging-reader-sibling-acl.mjs";
 
 const database = "chase_sets_staging_discovery";
@@ -9,13 +13,6 @@ const clusterId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u;
 const credentialName = /^discovery-suggestion-reader-[a-f0-9]{16}$/u;
 
 export const discoveryStagingReaderRole = "cs_staging_discovery_suggestion_reader";
-
-const noSiblingConnect = (principal) => `NOT EXISTS (
-    SELECT 1 FROM pg_catalog.pg_database d
-    WHERE d.datallowconn AND d.datname <> current_database()
-      AND pg_catalog.has_database_privilege(${principal}, d.oid, 'CONNECT')
-  )`;
-const readerSiblingIsolation = `SELECT ${noSiblingConnect("$1::name")} AS ok`;
 
 const adminSession = `SELECT (
   current_database() = '${database}' AND NOT pg_is_in_recovery()
@@ -35,7 +32,6 @@ const readerSession = `SELECT (
   AND has_schema_privilege(session_user, 'public', 'USAGE')
   AND NOT has_schema_privilege(session_user, 'public', 'CREATE')
   AND NOT has_table_privilege(session_user, 'public.discovery_search_items', 'SELECT')
-  AND ${noSiblingConnect("session_user")}
 ) AS ok`;
 
 const lockSql = "SELECT pg_try_advisory_xact_lock(hashtextextended($1::text, 0)) AS ok";
@@ -84,7 +80,7 @@ function targetAclRefusal(observation) {
  */
 export async function provisionDiscoveryStagingReader(
   input,
-  { openOwner, readAcl, createReaderRole, revalidateScope, openReader },
+  { openOwner, readAcl, createReaderRole, revalidateScope, openReader, openReaderSibling },
 ) {
   const { approvedClusterId, scopeRevision, credentialRevision } = input ?? {};
   if (
@@ -132,10 +128,13 @@ export async function provisionDiscoveryStagingReader(
       throw new Error();
     }
 
+    // Sibling admission through PUBLIC CONNECT is accepted (runbook "Staging isolation boundary");
+    // what the reader may do there is proved as the reader after COMMIT.
     reason = "sibling-acl-unknown";
     const sibling = await readDiscoveryStagingReaderSiblingAcl(client);
-    if (sibling.outcome === "public-connect-present") reason = "sibling-public-connect";
-    if (sibling.outcome !== "no-public-connect") throw new Error();
+    if (!["public-connect-present", "no-public-connect"].includes(sibling.outcome)) throw new Error();
+    reason = "sibling-public-create";
+    if (sibling.counts.publicConnectAndCreate !== 0) throw new Error();
 
     reason = "role-create-refused";
     await createReaderRole(client, discoveryStagingReaderRole, scope.credentialRevision);
@@ -152,8 +151,6 @@ export async function provisionDiscoveryStagingReader(
       !sameSharedAcl(before, after)
     )
       throw new Error();
-    reason = "reader-sibling-connect-refused";
-    if (!affirmative(await client.query(readerSiblingIsolation, [discoveryStagingReaderRole]))) throw new Error();
     reason = "reader-boundary-refused";
     await requireRestrictedDiscoverySuggestionReader(client);
 
@@ -183,16 +180,42 @@ export async function provisionDiscoveryStagingReader(
 
   let reader;
   let verified = false;
+  reason = "reader-login-unconfirmed";
   try {
     const opened = await openReader(scope);
     reader = opened?.client;
-    verified =
-      !!reader &&
-      matchesTarget(opened.target, scope) &&
-      opened.target.credentialRevision === scope.credentialRevision &&
-      affirmative(await reader.query(readerSession));
+    if (
+      !reader ||
+      !matchesTarget(opened.target, scope) ||
+      opened.target.credentialRevision !== scope.credentialRevision ||
+      !affirmative(await reader.query(readerSession))
+    )
+      throw new Error();
+    // Before any view exists: every sibling the reader is admitted to must give it nothing
+    // beyond the accepted residuals. One the check cannot inspect is a refusal.
+    reason = "reader-sibling-privilege-refused";
+    const siblings = await readDiscoverySuggestionReaderSiblings(reader);
+    if (!siblings) throw new Error();
+    for (const name of siblings) {
+      let session;
+      try {
+        const admitted = await openReaderSibling(scope, name);
+        session = admitted?.client;
+        if (
+          !session ||
+          !matchesTarget({ ...admitted.target, database }, scope) ||
+          admitted.target.database !== name ||
+          admitted.target.credentialRevision !== scope.credentialRevision
+        )
+          throw new Error();
+        await requireDiscoverySuggestionReaderSiblingBoundary(session, name);
+      } finally {
+        await session?.end();
+      }
+    }
+    verified = true;
   } catch {
-    // COMMIT was acknowledged. A login failure does not permit another provisioning attempt.
+    // COMMIT was acknowledged. A failed check does not permit another provisioning attempt.
   } finally {
     try {
       await reader?.end();
@@ -200,5 +223,5 @@ export async function provisionDiscoveryStagingReader(
       verified = false;
     }
   }
-  return verified ? receipt("provisioned", null) : receipt("committed-unverified", "reader-login-unconfirmed");
+  return verified ? receipt("provisioned", null) : receipt("committed-unverified", reason);
 }
