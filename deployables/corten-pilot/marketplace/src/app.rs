@@ -70,8 +70,9 @@ use corten::{
 };
 
 use crate::{
-    api::{ApiError, Platform},
+    api::{ApiError, Platform, SearchCategory, SearchResults},
     auth::Viewer,
+    public_read_cache::PublicReadCache,
     text::Pilot,
     views,
 };
@@ -141,6 +142,10 @@ pub struct Config {
     /// email (`GUEST_PAYMENT_CLAIM_LOCAL_RECOVERY_TOKEN_ENABLED`: `1`, `true`, `yes` or `on`, never where
     /// `NODE_ENV` or `DEPLOYMENT_ENVIRONMENT` is `production`, as marketplace decides).
     pub claim_token_entry: bool,
+    /// Short-lived anonymous Discovery read models. These never hold page markup or account data.
+    pub search_results_cache: PublicReadCache<SearchResults>,
+    pub search_categories_cache: PublicReadCache<Vec<SearchCategory>>,
+    pub search_category_cache: PublicReadCache<Option<SearchCategory>>,
 }
 
 impl Config {
@@ -158,6 +163,9 @@ impl Config {
                 std::env::var("GUEST_PAYMENT_CLAIM_LOCAL_RECOVERY_TOKEN_ENABLED").ok().as_deref(),
                 [std::env::var("NODE_ENV").ok(), std::env::var("DEPLOYMENT_ENVIRONMENT").ok()],
             ),
+            search_results_cache: PublicReadCache::default(),
+            search_categories_cache: PublicReadCache::default(),
+            search_category_cache: PublicReadCache::default(),
         }
     }
 

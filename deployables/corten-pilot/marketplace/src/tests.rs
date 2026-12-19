@@ -3404,6 +3404,9 @@ impl Pilot {
             stripe_publishable_key: Some("pk_stand_in_pilot".into()),
             indexing: true,
             claim_token_entry: false,
+            search_results_cache: Default::default(),
+            search_categories_cache: Default::default(),
+            search_category_cache: Default::default(),
         };
         (stand, config)
     }
@@ -3548,6 +3551,40 @@ async fn a_cold_navigation_keeps_the_same_authenticated_shell_as_a_personalized_
     assert!(html.contains(r#"data-theme="dark""#));
     let key = html.split_once(r#"name="corten-shell" content=""#).unwrap().1.split('"').next().unwrap();
     assert_eq!(headers["corten-shell"], key);
+}
+
+#[tokio::test]
+async fn anonymous_navigation_reuses_public_search_reads_but_a_member_navigation_does_not() {
+    let pilot = Pilot::new().await;
+    let uri = "/categories/singles-x1?q=pika";
+
+    let mut first = get(uri, None);
+    first.headers_mut().insert("corten", "nav".parse().unwrap());
+    let (status, _, html) = pilot.send(first).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("Singles"), "{html}");
+    let initial_reads = exact_read_count(&pilot, "/api/marketplace/categories")
+        + exact_read_count(&pilot, "/api/marketplace/categories/singles-x1")
+        + prefix_read_count(&pilot, "/api/marketplace/items?");
+    assert_eq!(initial_reads, 3, "anonymous navigation should populate category and result reads");
+
+    let mut second = get(uri, None);
+    second.headers_mut().insert("corten", "nav".parse().unwrap());
+    let (status, _, _) = pilot.send(second).await;
+    assert_eq!(status, StatusCode::OK);
+    let cached_reads = exact_read_count(&pilot, "/api/marketplace/categories")
+        + exact_read_count(&pilot, "/api/marketplace/categories/singles-x1")
+        + prefix_read_count(&pilot, "/api/marketplace/items?");
+    assert_eq!(cached_reads, initial_reads, "the second anonymous navigation should use cached public reads");
+
+    let mut member = get(uri, Some("buyer"));
+    member.headers_mut().insert("corten", "nav".parse().unwrap());
+    let (status, _, _) = pilot.send(member).await;
+    assert_eq!(status, StatusCode::OK);
+    let fresh_reads = exact_read_count(&pilot, "/api/marketplace/categories")
+        + exact_read_count(&pilot, "/api/marketplace/categories/singles-x1")
+        + prefix_read_count(&pilot, "/api/marketplace/items?");
+    assert!(fresh_reads > cached_reads, "member navigation must not consume the anonymous cache");
 }
 
 #[tokio::test]
@@ -14244,6 +14281,16 @@ const LISTINGS: &str = "/account/listings";
 fn list_calls(pilot: &Pilot, path: &str) -> Vec<String> {
     let calls = pilot.stand.calls.lock().unwrap();
     calls.iter().filter(|c| c.path.starts_with(path)).map(|c| format!("{} {} {}", c.method, c.path, c.body)).collect()
+}
+
+fn exact_read_count(pilot: &Pilot, path: &str) -> usize {
+    let calls = pilot.stand.calls.lock().unwrap();
+    calls.iter().filter(|call| call.method == Method::GET && call.path == path).count()
+}
+
+fn prefix_read_count(pilot: &Pilot, prefix: &str) -> usize {
+    let calls = pilot.stand.calls.lock().unwrap();
+    calls.iter().filter(|call| call.method == Method::GET && call.path.starts_with(prefix)).count()
 }
 
 /// The Listing changes the pilot asked Marketplace to prepare, as it sent them.

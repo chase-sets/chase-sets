@@ -60,6 +60,7 @@ mod picks;
 mod postage;
 mod pricing_health;
 mod public_listing;
+mod public_read_cache;
 mod recommendations;
 mod recovery;
 mod register;

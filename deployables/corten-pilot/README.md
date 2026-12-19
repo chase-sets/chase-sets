@@ -308,6 +308,17 @@ but keep their own bordered choice rows, which are the design system's `Checkbox
 5. A rule the pilot needs but marketplace computes in its web layer is copied into the pilot with
    a comment linking the Chase Sets issue that asks the API to own it.
 
+## Public read reuse
+
+Public browse screens can reuse a short-lived typed read model when the read is anonymous and the
+current request is a Corten navigation. The page is never cached: each request still renders its
+own shell, theme, locale and viewer state. Use `marketplace/src/public_read_cache.rs` for bounded
+in-process storage, cache only successful public Discovery reads, and keep keys tied to the complete
+API query or slug. A session, authorization header, account/cart/checkout data, cookie-sensitive
+read, mutation or document load bypasses the cache. Corten's built-in hover prefetch remains the
+only prefetch mechanism; do not add route-specific speculative fetches. Add a test proving a second
+anonymous navigation reuses the read and an authenticated navigation bypasses it.
+
 ## Open workarounds
 
 Each workaround is one file in [workarounds/](workarounds/), named for its issue
