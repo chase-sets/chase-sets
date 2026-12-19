@@ -237,7 +237,7 @@ async function checkpoint(db: PgQueryable) {
 async function rows(db: PgQueryable) {
   return (
     await db.query(
-      "SELECT mapping_id,scope_record_id,provider_key,unit_key,product_line_id,series_id,set_id,set_name,language_coordinates::text AS language_coordinates,confidence,review_status,provenance::text AS provenance,evidence::text AS evidence,last_actor,last_reason,policy_version,proposed_at::text AS proposed_at,reviewed_at::text AS reviewed_at,updated_at::text AS updated_at FROM catalog_provider_scope_mappings ORDER BY mapping_id",
+      "SELECT mapping_id,scope_record_id,provider_key,unit_key,product_line_id,series_id,set_id,set_name,language_coordinates::text AS language_coordinates,confidence,review_status,provenance::text AS provenance,evidence::text AS evidence,disposition,disposition_reason,last_actor,last_reason,policy_version,proposed_at::text AS proposed_at,reviewed_at::text AS reviewed_at,updated_at::text AS updated_at FROM catalog_provider_scope_mappings ORDER BY mapping_id",
     )
   ).rows;
 }
@@ -439,7 +439,7 @@ it.skipIf(!config)(
         note("empty", await probe());
         // Proposals reviewed each way, an auto-accepted proposal, a proposal
         // re-proposed after review, scalars bound as text, coordinates with
-        // only a language string, a review of an unknown
+        // only a language string, a no-equivalent disposition, a review of an unknown
         // mapping, a proposal on another Catalog stream, a fact outside the
         // prefix and another type.
         await proposed("map_a");
@@ -451,7 +451,11 @@ it.skipIf(!config)(
         await proposed("map_a", { policyVersion: "v9", provenance: null });
         await proposed("map_d", { coordinates: { language: "en" }, unitKey: 7, actor: true });
         await reviewed("accepted", "map_x");
-        await proposed("map_e", {}, "catalog.scope-record-scope_e");
+        await proposed(
+          "map_e",
+          { disposition: "no-equivalent", dispositionReason: "No equivalent set" },
+          "catalog.scope-record-scope_e",
+        );
         await proposed("map_z", {}, "catalogs.provider-scope-mapping-map_z");
         await appendTo(stream("map_a"), "catalog.provider-scope-mapping.viewed", { mappingId: "map_a" });
         note("a", await probe());
@@ -468,6 +472,8 @@ it.skipIf(!config)(
         expect(a[0]).toMatchObject({ policy_version: "v9", provenance: "null" });
         expect(a[3]).toMatchObject({ unit_key: "7", product_line_id: null, set_name: null });
         expect(JSON.parse(String(a[1]!.evidence))).toEqual({ score: 0.5, notes: ["a"] });
+        expect(a[0]).toMatchObject({ disposition: null, disposition_reason: null });
+        expect(a[4]).toMatchObject({ disposition: "no-equivalent", disposition_reason: "No equivalent set" });
         console.info("a: proposals, reviews, auto-acceptance, re-proposal, scalars, unknown mapping and filters");
 
         // Hand the leased checkpoint to the incumbent on the native target and back.
