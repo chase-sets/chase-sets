@@ -23,22 +23,33 @@ pub struct Group {
     pub retry: for<'a> fn(Endpoints<'a>, &'a str, &'a str) -> Boxed<'a, Retried>,
 }
 
+/// A runner's replay contract: its own, or one context's of a runner that
+/// serves several contexts' groups (the shared platform-policy projection).
+macro_rules! replay_of {
+    ($runner:ident) => {
+        &$runner::REPLAY
+    };
+    ($runner:ident $context:ident) => {
+        &<$runner::$context as $runner::Context>::REPLAY
+    };
+}
+
 macro_rules! groups {
-    ($($name:literal => $runner:ident, streams: $streams:expr;)*) => {
+    ($($name:literal => $runner:ident, $(context: $context:ident,)? streams: $streams:expr;)*) => {
         pub const GROUPS: &[Group] = &[$({
             use $runner as runner;
             fn run<'a>(e: Endpoints<'a>, owner: &'a str) -> Boxed<'a, Applied> {
-                Box::pin(runner::postgres::run_fenced(e, owner))
+                Box::pin(runner::postgres::run_fenced$(::<runner::$context>)?(e, owner))
             }
             fn recover<'a>(e: Endpoints<'a>, owner: &'a str, request: Request) -> Boxed<'a, Recovered> {
-                Box::pin(runner::postgres::recover_fenced(e, owner, request))
+                Box::pin(runner::postgres::recover_fenced$(::<runner::$context>)?(e, owner, request))
             }
             fn retry<'a>(e: Endpoints<'a>, owner: &'a str, stream: &'a str) -> Boxed<'a, Retried> {
-                Box::pin(runner::postgres::retry_fenced(e, owner, stream))
+                Box::pin(runner::postgres::retry_fenced$(::<runner::$context>)?(e, owner, stream))
             }
             Group {
                 name: $name,
-                replay: &runner::REPLAY,
+                replay: replay_of!(runner $($context)?),
                 streams: $streams,
                 verbs: [
                     concat!($name, ".run"),
@@ -58,7 +69,8 @@ macro_rules! groups {
 // runner's own Projection::STREAM_PREFIXES, or `&[]` for a runner whose
 // subscription reads every stream of its source (it has no prefixes); the worker
 // compares the attested line with its subscription, so a wrong value refuses
-// rather than misapplies.
+// rather than misapplies. A runner that serves several contexts' groups names
+// the context of each.
 groups! {
     "allocation" => chase_sets_inventory_channel_allocation_runner,
         streams: chase_sets_inventory_channel_allocation_runner::STREAM_PREFIXES;
@@ -144,6 +156,42 @@ groups! {
         streams: &[];
     "inv-catalog" => chase_sets_inventory_catalog_item_runner,
         streams: &[];
+    "cart-catalog" => chase_sets_checkout_catalog_item_runner,
+        streams: &[];
+    "list-catalog" => chase_sets_collections_catalog_product_runner,
+        streams: &[];
+    "listing-catalog" => chase_sets_marketplace_catalog_item_runner,
+        streams: &[];
+    "policy-channels" => chase_sets_platform_policy_projection_runner,
+        context: Channels,
+        streams: &[chase_sets_platform_policy_projection_runner::STREAM_PREFIX];
+    "policy-feedback" => chase_sets_platform_policy_projection_runner,
+        context: CustomerFeedback,
+        streams: &[chase_sets_platform_policy_projection_runner::STREAM_PREFIX];
+    "policy-discovery" => chase_sets_platform_policy_projection_runner,
+        context: Discovery,
+        streams: &[chase_sets_platform_policy_projection_runner::STREAM_PREFIX];
+    "policy-identity" => chase_sets_platform_policy_projection_runner,
+        context: Identity,
+        streams: &[chase_sets_platform_policy_projection_runner::STREAM_PREFIX];
+    "policy-market" => chase_sets_platform_policy_projection_runner,
+        context: Marketplace,
+        streams: &[chase_sets_platform_policy_projection_runner::STREAM_PREFIX];
+    "policy-ordering" => chase_sets_platform_policy_projection_runner,
+        context: Ordering,
+        streams: &[chase_sets_platform_policy_projection_runner::STREAM_PREFIX];
+    "policy-payments" => chase_sets_platform_policy_projection_runner,
+        context: Payments,
+        streams: &[chase_sets_platform_policy_projection_runner::STREAM_PREFIX];
+    "policy-ops" => chase_sets_platform_policy_projection_runner,
+        context: PlatformOperations,
+        streams: &[chase_sets_platform_policy_projection_runner::STREAM_PREFIX];
+    "policy-presence" => chase_sets_platform_policy_projection_runner,
+        context: PublicPresence,
+        streams: &[chase_sets_platform_policy_projection_runner::STREAM_PREFIX];
+    "policy-settle" => chase_sets_platform_policy_projection_runner,
+        context: Settlement,
+        streams: &[chase_sets_platform_policy_projection_runner::STREAM_PREFIX];
     "turnaround-pub" => chase_sets_inventory_turnaround_publication_runner,
         streams: &[];
     "review-account" => chase_sets_marketplace_review_account_runner,

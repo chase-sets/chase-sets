@@ -216,6 +216,71 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "inventory-catalog-item-projection",
     sourceContextName: "catalog",
   }),
+  "cart-catalog": Object.freeze({
+    targetContextName: "checkout",
+    projectionName: "checkout-catalog-item-projection",
+    sourceContextName: "catalog",
+  }),
+  "list-catalog": Object.freeze({
+    targetContextName: "collections",
+    projectionName: "collections-catalog-product-projection",
+    sourceContextName: "catalog",
+  }),
+  "listing-catalog": Object.freeze({
+    targetContextName: "marketplace",
+    projectionName: "marketplace-catalog-item-projection",
+    sourceContextName: "catalog",
+  }),
+  "policy-channels": Object.freeze({
+    targetContextName: "channels",
+    projectionName: "platform-policy-document-projection",
+    sourceContextName: "channels",
+  }),
+  "policy-feedback": Object.freeze({
+    targetContextName: "customer-feedback",
+    projectionName: "platform-policy-document-projection",
+    sourceContextName: "customer-feedback",
+  }),
+  "policy-discovery": Object.freeze({
+    targetContextName: "discovery",
+    projectionName: "platform-policy-document-projection",
+    sourceContextName: "discovery",
+  }),
+  "policy-identity": Object.freeze({
+    targetContextName: "identity",
+    projectionName: "platform-policy-document-projection",
+    sourceContextName: "identity",
+  }),
+  "policy-market": Object.freeze({
+    targetContextName: "marketplace",
+    projectionName: "platform-policy-document-projection",
+    sourceContextName: "marketplace",
+  }),
+  "policy-ordering": Object.freeze({
+    targetContextName: "ordering",
+    projectionName: "platform-policy-document-projection",
+    sourceContextName: "ordering",
+  }),
+  "policy-payments": Object.freeze({
+    targetContextName: "payments",
+    projectionName: "platform-policy-document-projection",
+    sourceContextName: "payments",
+  }),
+  "policy-ops": Object.freeze({
+    targetContextName: "platform-operations",
+    projectionName: "platform-policy-document-projection",
+    sourceContextName: "platform-operations",
+  }),
+  "policy-presence": Object.freeze({
+    targetContextName: "public-presence",
+    projectionName: "platform-policy-document-projection",
+    sourceContextName: "public-presence",
+  }),
+  "policy-settle": Object.freeze({
+    targetContextName: "settlement",
+    projectionName: "platform-policy-document-projection",
+    sourceContextName: "settlement",
+  }),
   "turnaround-pub": Object.freeze({
     targetContextName: "inventory",
     projectionName: "inventory-turnaround-publication-projection",

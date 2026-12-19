@@ -177,6 +177,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-catalog-mirror"
+version = "0.1.0"
+dependencies = [
+ "ryu-js",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "chase-sets-catalog-provider-scope-mapping-runner"
 version = "0.1.0"
 dependencies = [
@@ -206,6 +215,19 @@ dependencies = [
  "bytes",
  "chase-sets-projection-runner",
  "ryu-js",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-checkout-catalog-item-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-catalog-mirror",
+ "chase-sets-projection-runner",
  "serde_json",
  "tokio",
  "tokio-postgres",
@@ -269,6 +291,19 @@ name = "chase-sets-checkout-session-runner"
 version = "0.1.0"
 dependencies = [
  "bytes",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-collections-catalog-product-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-catalog-mirror",
  "chase-sets-projection-runner",
  "serde_json",
  "tokio",
@@ -707,6 +742,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-marketplace-catalog-item-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-catalog-mirror",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-marketplace-review-account-runner"
 version = "0.1.0"
 dependencies = [
@@ -780,6 +828,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-platform-policy-projection-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-bounded-context-runtime",
+ "chase-sets-projection-runner",
+ "ryu-js",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-platform-runtime"
 version = "0.1.0"
 dependencies = [
@@ -800,11 +862,13 @@ dependencies = [
  "chase-sets-catalog-provider-scope-mapping-runner",
  "chase-sets-channel-fulfillment-item-facts-runner",
  "chase-sets-checkout-cart-runner",
+ "chase-sets-checkout-catalog-item-runner",
  "chase-sets-checkout-inventory-supply-runner",
  "chase-sets-checkout-offer-standing-runner",
  "chase-sets-checkout-payment-affordance-runner",
  "chase-sets-checkout-payment-summary-runner",
  "chase-sets-checkout-session-runner",
+ "chase-sets-collections-catalog-product-runner",
  "chase-sets-collections-saved-list-picker-runner",
  "chase-sets-collections-saved-list-runner",
  "chase-sets-collections-saved-list-shared-page-runner",
@@ -835,12 +899,14 @@ dependencies = [
  "chase-sets-inventory-storage-location-runner",
  "chase-sets-inventory-turnaround-publication-runner",
  "chase-sets-inventory-turnaround-runner",
+ "chase-sets-marketplace-catalog-item-runner",
  "chase-sets-marketplace-review-account-runner",
  "chase-sets-ordering-account-runner",
  "chase-sets-ordering-inventory-supply-runner",
  "chase-sets-ordering-postage-policy-runner",
  "chase-sets-payments-dispute-evidence-runner",
  "chase-sets-payments-order-input-runner",
+ "chase-sets-platform-policy-projection-runner",
  "chase-sets-platform-runtime",
  "chase-sets-pricing-economics-override-runner",
  "chase-sets-pricing-fulfillment-input-runner",

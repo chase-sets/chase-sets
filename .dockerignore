@@ -41,6 +41,9 @@ infrastructure/**/target
 !bounded-contexts/channels/features/order-fulfillment-observations/read-model/item-facts-runner/**/*.rs
 !bounded-contexts/channels/features/order-fulfillment-observations/read-model/item-facts-runner/**/Cargo.toml
 !bounded-contexts/channels/features/order-fulfillment-observations/read-model/item-facts-runner/**/Cargo.lock
+!bounded-contexts/checkout/features/cart/integrations/catalog/catalog-item-runner/**/*.rs
+!bounded-contexts/checkout/features/cart/integrations/catalog/catalog-item-runner/**/Cargo.toml
+!bounded-contexts/checkout/features/cart/integrations/catalog/catalog-item-runner/**/Cargo.lock
 !bounded-contexts/checkout/features/cart/integrations/inventory/inventory-supply-runner/**/*.rs
 !bounded-contexts/checkout/features/cart/integrations/inventory/inventory-supply-runner/**/Cargo.toml
 !bounded-contexts/checkout/features/cart/integrations/inventory/inventory-supply-runner/**/Cargo.lock
@@ -59,6 +62,9 @@ infrastructure/**/target
 !bounded-contexts/checkout/features/sessions/read-model/session-runner/**/*.rs
 !bounded-contexts/checkout/features/sessions/read-model/session-runner/**/Cargo.toml
 !bounded-contexts/checkout/features/sessions/read-model/session-runner/**/Cargo.lock
+!bounded-contexts/collections/features/saved-lists/integrations/catalog/catalog-product-runner/**/*.rs
+!bounded-contexts/collections/features/saved-lists/integrations/catalog/catalog-product-runner/**/Cargo.toml
+!bounded-contexts/collections/features/saved-lists/integrations/catalog/catalog-product-runner/**/Cargo.lock
 !bounded-contexts/collections/features/saved-lists/read-model/picker-runner/**/*.rs
 !bounded-contexts/collections/features/saved-lists/read-model/picker-runner/**/Cargo.toml
 !bounded-contexts/collections/features/saved-lists/read-model/picker-runner/**/Cargo.lock
@@ -158,6 +164,9 @@ infrastructure/**/target
 !bounded-contexts/inventory/features/turnaround/read-model/turnaround-runner/**/*.rs
 !bounded-contexts/inventory/features/turnaround/read-model/turnaround-runner/**/Cargo.toml
 !bounded-contexts/inventory/features/turnaround/read-model/turnaround-runner/**/Cargo.lock
+!bounded-contexts/marketplace/features/listings/integrations/supply/catalog-item-runner/**/*.rs
+!bounded-contexts/marketplace/features/listings/integrations/supply/catalog-item-runner/**/Cargo.toml
+!bounded-contexts/marketplace/features/listings/integrations/supply/catalog-item-runner/**/Cargo.lock
 !bounded-contexts/marketplace/features/reviews/integrations/source/review-account-runner/**/*.rs
 !bounded-contexts/marketplace/features/reviews/integrations/source/review-account-runner/**/Cargo.toml
 !bounded-contexts/marketplace/features/reviews/integrations/source/review-account-runner/**/Cargo.lock
@@ -224,9 +233,15 @@ infrastructure/**/target
 !infrastructure/event-core-postgres/native/**/*.rs
 !infrastructure/event-core-postgres/native/**/Cargo.toml
 !infrastructure/event-core-postgres/native/**/Cargo.lock
+!infrastructure/event-core-postgres/native-catalog-mirror/**/*.rs
+!infrastructure/event-core-postgres/native-catalog-mirror/**/Cargo.toml
+!infrastructure/event-core-postgres/native-catalog-mirror/**/Cargo.lock
 !infrastructure/event-core-postgres/native-read-model/**/*.rs
 !infrastructure/event-core-postgres/native-read-model/**/Cargo.toml
 !infrastructure/event-core-postgres/native-read-model/**/Cargo.lock
+!infrastructure/platform-policy/native-projection-runner/**/*.rs
+!infrastructure/platform-policy/native-projection-runner/**/Cargo.toml
+!infrastructure/platform-policy/native-projection-runner/**/Cargo.lock
 !infrastructure/platform-runtime/native/**/*.rs
 !infrastructure/platform-runtime/native/**/Cargo.toml
 !infrastructure/platform-runtime/native/**/Cargo.lock
@@ -236,12 +251,14 @@ bounded-contexts/authenticity/features/cases/read-model/authenticity-case-runner
 bounded-contexts/catalog/features/attention-queue/read-model/attention-dismissal-runner/**/target
 bounded-contexts/catalog/features/provider-scope-mapping/read-model/provider-scope-mapping-runner/**/target
 bounded-contexts/channels/features/order-fulfillment-observations/read-model/item-facts-runner/**/target
+bounded-contexts/checkout/features/cart/integrations/catalog/catalog-item-runner/**/target
 bounded-contexts/checkout/features/cart/integrations/inventory/inventory-supply-runner/**/target
 bounded-contexts/checkout/features/cart/read-model/cart-runner/**/target
 bounded-contexts/checkout/features/sell-list/integrations/marketplace/offer-standing-runner/**/target
 bounded-contexts/checkout/features/sessions/integrations/payments/payment-affordance-runner/**/target
 bounded-contexts/checkout/features/sessions/integrations/payments/payment-summary-runner/**/target
 bounded-contexts/checkout/features/sessions/read-model/session-runner/**/target
+bounded-contexts/collections/features/saved-lists/integrations/catalog/catalog-product-runner/**/target
 bounded-contexts/collections/features/saved-lists/read-model/picker-runner/**/target
 bounded-contexts/collections/features/saved-lists/read-model/saved-list-runner/**/target
 bounded-contexts/collections/features/saved-lists/read-model/shared-page-runner/**/target
@@ -275,6 +292,7 @@ bounded-contexts/inventory/features/restock-decisions/read-model/restock-decisio
 bounded-contexts/inventory/features/storage-locations/read-model/storage-location-runner/**/target
 bounded-contexts/inventory/features/turnaround/read-model/turnaround-publication-runner/**/target
 bounded-contexts/inventory/features/turnaround/read-model/turnaround-runner/**/target
+bounded-contexts/marketplace/features/listings/integrations/supply/catalog-item-runner/**/target
 bounded-contexts/marketplace/features/reviews/integrations/source/review-account-runner/**/target
 bounded-contexts/ordering/features/orders/integrations/supply/inventory-supply-runner/**/target
 bounded-contexts/ordering/features/postage-policies/read-model/postage-policy-runner/**/target
@@ -297,7 +315,9 @@ bounded-contexts/settlement/features/payout-readiness/read-model/payout-readines
 infrastructure/bounded-context-runtime/native/**/target
 infrastructure/bounded-context-runtime/native-projection-runner/**/target
 infrastructure/event-core-postgres/native/**/target
+infrastructure/event-core-postgres/native-catalog-mirror/**/target
 infrastructure/event-core-postgres/native-read-model/**/target
+infrastructure/platform-policy/native-projection-runner/**/target
 infrastructure/platform-runtime/native/**/target
 deployables/platform-worker/native/**/target
 # The Corten pilot is built into its own images (Dockerfile.corten-*), not this one. The Privacy
