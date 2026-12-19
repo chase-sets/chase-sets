@@ -21,6 +21,7 @@ import {
   sealedShapeLimits,
   sealedShapeStages,
 } from "../../../operator-session/domain/extension/sealed-products/response-shape";
+import { sealedAnswerEndpointCodes } from "../../../operator-session/domain/extension/sealed-products/answer-contract";
 
 export type CatalogIntegrationControlPlaneOverview = Readonly<{
   generatedAt: string;
@@ -625,7 +626,7 @@ function extensionDiagnosticsFor(
   if (extensionFailureOrigins.has(detail.origin)) {
     lines.push(detail.origin);
   }
-  if (detail.endpointCode && /^[a-z][a-z-]{0,39}$/.test(detail.endpointCode)) {
+  if (detail.endpointCode && (sealedAnswerEndpointCodes as readonly string[]).includes(detail.endpointCode)) {
     lines.push(`endpoint ${detail.endpointCode}`);
   }
   for (const issue of (detail.responseShape ?? []).slice(0, sealedShapeLimits.maxIssues)) {

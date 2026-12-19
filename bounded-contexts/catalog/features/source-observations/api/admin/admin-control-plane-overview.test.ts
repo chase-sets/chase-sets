@@ -246,6 +246,10 @@ describe("Catalog integration control-plane overview", () => {
         ],
       })?.extensionDiagnostics,
     ).toEqual(["detail setName invalid_value (string)"]);
+    // A lowercase code outside the answer contract's closed list is dropped too.
+    expect(resultFor({ origin: "extension-reported", endpointCode: "secret-token" })?.extensionDiagnostics).toEqual([
+      "extension-reported",
+    ]);
 
     // Jobs that recorded no detail keep their summary unchanged.
     expect(resultFor(undefined)).not.toHaveProperty("extensionDiagnostics");
