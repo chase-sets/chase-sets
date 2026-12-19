@@ -386,7 +386,10 @@ describe("Discovery category host configuration", () => {
     for (const [name, group] of Object.entries(NATIVE_SHARED_GROUPS)) {
       const graph = JSON.parse(
         readFileSync(
-          new URL(`../../../bounded-contexts/${group.targetContextName}/tests/worker-graph.contract.json`, import.meta.url),
+          new URL(
+            `../../../bounded-contexts/${group.targetContextName}/tests/worker-graph.contract.json`,
+            import.meta.url,
+          ),
           "utf8",
         ),
       ) as { runners: Array<Record<string, unknown>> };
