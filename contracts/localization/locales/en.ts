@@ -1810,6 +1810,7 @@ export const englishTranslations = {
   "catalog.features.sourceObservations.api.catalogSyncScopePlanner.productFormMismatch": "{unitKey} does not match the {productForm} Catalog product form.",
   "catalog.features.sourceObservations.api.catalogSyncScopePlanner.providerAdapterMissing": "No provider adapter is registered for {providerKey}.",
   "catalog.features.sourceObservations.api.catalogSyncScopePlanner.providerScopeMappingMissing": "{unitKey} has no accepted provider scope mapping supplying its {coordinate} coordinate for this Catalog scope.",
+  "catalog.features.sourceObservations.api.catalogSyncScopePlanner.providerScopeMappingNoEquivalent": "This provider unit has no equivalent for this Catalog scope: {reason}",
   "catalog.features.sourceObservations.api.catalogSyncScopePlanner.referenceUnsupported": "{unitKey} does not support {referenceKind} source-scope planning.",
   "catalog.features.sourceObservations.api.catalogSyncScopePlanner.requiredUnitMissing": "{unitKey} was required for this Catalog scope but no provider profile unit is available.",
   "catalog.features.sourceObservations.api.catalogSyncScopePlanner.sealedCoordinatesUnavailable": "The accepted sealed mapping does not resolve to one qualified TCGplayer set.",

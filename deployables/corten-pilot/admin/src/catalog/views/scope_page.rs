@@ -588,7 +588,13 @@ fn CoverageRowView<'a>(t: Cat, row: &'a CoverageRow, action: &'a str, manage: bo
         <tr>
             <td data-label={t.coverage_provider()}>{&row.provider_key}</td>
             <td data-label={t.coverage_coverage()}><TonePill text={&row.state} tone={coverage_tone(&row.state)} /></td>
-            <td data-label={t.coverage_confidence()}>{mapping.map_or("\u{2014}", |m| m.confidence.as_str())}</td>
+            <td data-label={t.coverage_confidence()}>
+                {mapping.map_or("\u{2014}", |m| match m.disposition.as_deref() {
+                    Some("no-equivalent") => t.coverage_disposition_no_equivalent(),
+                    Some(disposition) => disposition,
+                    None => m.confidence.as_str(),
+                })}
+            </td>
             <td data-label={t.coverage_synced_observations()}>{row.synced_observations.to_string()}</td>
             <td data-label={t.coverage_settled_observations()}>{row.promoted_observations.to_string()}</td>
             <td class={(!commands).then_some(Blank)}>
@@ -654,6 +660,8 @@ static BLANK: ProposeInput = ProposeInput {
     set_name: String::new(),
     confidence: String::new(),
     accept: String::new(),
+    disposition: String::new(),
+    disposition_reason: String::new(),
 };
 
 /// Propose mapping: a provider's unit for this scope, by its set id or name, at a confidence;
@@ -680,6 +688,21 @@ fn ProposeDialog<'a>(t: Cat, p: Pilot, action: &'a str, back: Option<&'a (Propos
             <form method="post" action={action} class={Propose}>
                 if let Some(message) = message.filter(|m| !m.is_empty()) {
                     <p class={FormError} role="alert">{message}</p>
+                }
+                <label class={Field}>
+                    <span class={Label}>{t.coverage_disposition()}</span>
+                    <select name={f.disposition}>
+                        <option value="" selected={input.disposition.is_empty()}>{t.coverage_disposition_mapping()}</option>
+                        <option value="no-equivalent" selected={input.disposition == "no-equivalent"}>
+                            {t.coverage_disposition_no_equivalent()}
+                        </option>
+                    </select>
+                </label>
+                if input.disposition == "no-equivalent" {
+                    <label class={Field}>
+                        <span class={Label}>{t.coverage_disposition_reason()}</span>
+                        <input type="text" name={f.disposition_reason} value={&input.disposition_reason} required>
+                    </label>
                 }
                 <label class={Field}>
                     <span class={Label}>{t.coverage_provider_key()}</span>

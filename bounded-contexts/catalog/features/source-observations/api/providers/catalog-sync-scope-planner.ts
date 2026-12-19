@@ -50,6 +50,8 @@ export type CatalogSyncAcceptedScopeMapping = Readonly<{
   mappingId: string;
   mappingVersion: string;
   reviewStatus: string;
+  disposition?: "no-equivalent" | null;
+  dispositionReason?: string | null;
   sealedCoordinates?: SealedRequestCoordinates | null;
 }>;
 
@@ -84,6 +86,8 @@ export function catalogSyncAcceptedScopeMappingFromRow(row: {
   mapping_id: string;
   review_status: string;
   updated_at: string;
+  disposition?: "no-equivalent" | null;
+  disposition_reason?: string | null;
 }): CatalogSyncAcceptedScopeMapping {
   return {
     scopeRecordId: row.scope_record_id.trim(),
@@ -97,6 +101,8 @@ export function catalogSyncAcceptedScopeMappingFromRow(row: {
     mappingId: row.mapping_id,
     mappingVersion: row.updated_at,
     reviewStatus: row.review_status,
+    disposition: row.disposition ?? null,
+    dispositionReason: row.disposition_reason ?? null,
   };
 }
 
@@ -209,7 +215,15 @@ export async function previewCatalogSyncProviderParticipation(input: {
   const selectedUnitKeys = new Set(scope.providerParticipation?.selectedUnitKeys ?? []);
   const excludedUnitKeys = new Set(scope.providerParticipation?.excludedUnitKeys ?? []);
   const requiredUnitKeys = new Set(scope.providerParticipation?.requiredUnitKeys ?? []);
-  const restrictToExplicitParticipation = selectedUnitKeys.size > 0 || requiredUnitKeys.size > 0;
+  const noEquivalentUnitKeys = new Set(
+    acceptedScopeMappings
+      .filter((mapping) => mapping.disposition === "no-equivalent")
+      .map((mapping) => mapping.unitKey),
+  );
+  const effectiveRequiredUnitKeys = new Set(
+    [...requiredUnitKeys].filter((unitKey) => !noEquivalentUnitKeys.has(unitKey)),
+  );
+  const restrictToExplicitParticipation = selectedUnitKeys.size > 0 || effectiveRequiredUnitKeys.size > 0;
   // An adapter with no import planning cannot enroll a server import. Qualified
   // SetNames units have a separate browser path and never call the adapter.
   const candidates = input.providerProfileVersions
@@ -249,9 +263,9 @@ export async function previewCatalogSyncProviderParticipation(input: {
       return unitMatchesCatalogSyncScope(version, unitKey, scope);
     });
 
-  const requiredDefaults = new Set(requiredUnitKeys);
+  const requiredDefaults = new Set(effectiveRequiredUnitKeys);
   const plannedUnitKeys = new Set(matchingCandidates.map((candidate) => candidate.unitKey));
-  const missingRequiredUnitBlockers: CatalogSyncProviderParticipationBlocker[] = [...requiredUnitKeys]
+  const missingRequiredUnitBlockers: CatalogSyncProviderParticipationBlocker[] = [...effectiveRequiredUnitKeys]
     .filter((unitKey) => !plannedUnitKeys.has(unitKey))
     .map((unitKey) => ({
       code: "required-provider-unit-missing",
@@ -267,6 +281,12 @@ export async function previewCatalogSyncProviderParticipation(input: {
         continue;
       }
       if (
+        !acceptedScopeMappings.some(
+          (mapping) =>
+            mapping.providerKey === candidate.version.providerKey &&
+            mapping.unitKey === candidate.unitKey &&
+            mapping.disposition === "no-equivalent",
+        ) &&
         catalogSetNamesProductLineId(candidate.unitKey) === null &&
         providerParticipationRole(candidate.version) === "primary-source-observation"
       ) {
@@ -405,7 +425,11 @@ async function planProviderUnit(input: {
     productLineId !== null,
     sealed,
   );
-  if (sealed && !coordinates) {
+  const noEquivalent = input.mapping?.disposition === "no-equivalent";
+  if (noEquivalent) {
+    blockers.length = 0;
+  }
+  if (!noEquivalent && sealed && !coordinates) {
     blockers.push({
       code: "sealed-request-coordinates-unavailable",
       severity: "error",
@@ -413,7 +437,12 @@ async function planProviderUnit(input: {
       action: "Refresh set names and review the accepted sealed Provider Scope Mapping.",
     });
   }
-  if (productLineId !== null && input.mapping?.productLineId && input.mapping.productLineId !== String(productLineId)) {
+  if (
+    !noEquivalent &&
+    productLineId !== null &&
+    input.mapping?.productLineId &&
+    input.mapping.productLineId !== String(productLineId)
+  ) {
     blockers.push({
       code: "provider-plan-unavailable",
       severity: "error",
@@ -425,7 +454,9 @@ async function planProviderUnit(input: {
   const rolloutEvidence: Array<
     NonNullable<CatalogSyncProviderParticipationUnit["planningEvidence"]>["rollout"][number]
   > = [];
-  for (const capability of input.includeOperationalGates ? (["provider-transport", "import"] as const) : []) {
+  for (const capability of !noEquivalent && input.includeOperationalGates
+    ? (["provider-transport", "import"] as const)
+    : []) {
     const decision = input.rolloutControlPolicy?.decide({
       capability,
       providerKey: input.version.providerKey,
@@ -455,7 +486,7 @@ async function planProviderUnit(input: {
     credentials: [],
     transport: [],
   };
-  if (productLineId === null && !sealed && !adapter) {
+  if (!noEquivalent && productLineId === null && !sealed && !adapter) {
     blockers.push({
       code: "provider-adapter-missing",
       severity: "error",
@@ -464,12 +495,12 @@ async function planProviderUnit(input: {
       }),
       action: "Register and configure this provider adapter before selecting the unit.",
     });
-  } else if (productLineId === null && !sealed && adapter && input.includeOperationalGates) {
+  } else if (!noEquivalent && productLineId === null && !sealed && adapter && input.includeOperationalGates) {
     readinessEvidence = await appendProviderReadinessBlockers(adapter, input.unitKey, blockers);
   }
 
   const childExecutionScope =
-    blockers.length === 0
+    !noEquivalent && blockers.length === 0
       ? productLineId === null
         ? sealed && coordinates
           ? {
@@ -490,7 +521,7 @@ async function planProviderUnit(input: {
             planningFingerprint: `profile:${input.version.profileVersion}`,
           }
       : null;
-  const selected = input.explicitlySelected || input.required || blockers.length === 0;
+  const selected = noEquivalent ? false : input.explicitlySelected || input.required || blockers.length === 0;
   const estimate =
     childExecutionScope && productLineId !== null
       ? {
@@ -516,9 +547,9 @@ async function planProviderUnit(input: {
         ? input.version.profile.displayName
         : t("catalog.features.sourceObservations.api.catalogSyncScopePlanner.setNamesDisplayName"),
     role: productLineId === null ? providerParticipationRole(input.version) : "reference-data",
-    requirement: input.required ? "required" : "optional",
+    requirement: noEquivalent ? "optional" : input.required ? "required" : "optional",
     eligibility,
-    defaultSelected: eligibility === "eligible",
+    defaultSelected: noEquivalent ? false : eligibility === "eligible",
     selected,
     childExecutionScope,
     planningEvidence: { rollout: rolloutEvidence, ...readinessEvidence },
@@ -534,7 +565,11 @@ async function planProviderUnit(input: {
       transportSteps: [],
     },
     blockers,
-    explanation: unitExplanation(input.version, input.required, eligibility, blockers),
+    explanation: noEquivalent
+      ? t("catalog.features.sourceObservations.api.catalogSyncScopePlanner.providerScopeMappingNoEquivalent", {
+          reason: input.mapping?.dispositionReason ?? "No equivalent scope exists.",
+        })
+      : unitExplanation(input.version, input.required, eligibility, blockers),
   };
 }
 

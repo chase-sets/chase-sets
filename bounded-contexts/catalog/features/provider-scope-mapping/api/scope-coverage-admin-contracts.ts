@@ -12,6 +12,7 @@ import type {
   ProviderScopeMappingCoordinates,
   ProviderScopeMappingProvenance,
   ProviderScopeMappingReviewStatus,
+  ProviderScopeMappingDisposition,
 } from "../domain/mapping";
 
 // ---------------------------------------------------------------------------
@@ -42,6 +43,8 @@ export type ProviderScopeMappingCandidateSummary = Readonly<{
   reviewStatus: ProviderScopeMappingReviewStatus;
   provenance: ProviderScopeMappingProvenance;
   evidence: JsonObject;
+  disposition: ProviderScopeMappingDisposition | null;
+  dispositionReason: string | null;
   highConfidence: boolean;
   reviewable: boolean;
   lastActor: string | null;
@@ -69,6 +72,8 @@ export function mapProviderScopeMappingCandidate(row: ProviderScopeMappingRow): 
     reviewStatus: row.review_status,
     provenance: readProvenance(row.provenance),
     evidence: readJsonObject(row.evidence),
+    disposition: row.disposition ?? null,
+    dispositionReason: row.disposition_reason ?? null,
     highConfidence: HIGH_CONFIDENCE_TIERS.includes(confidence),
     reviewable: row.review_status === "proposed",
     lastActor: row.last_actor,

@@ -5664,6 +5664,35 @@ async fn a_scopes_coverage_writes_send_the_commands_and_redirect_with_the_toast(
 }
 
 #[tokio::test]
+async fn a_scope_can_propose_and_accept_a_no_equivalent_mapping_without_set_coordinates() {
+    let pilot = Pilot::new().await;
+    let (status, headers, _) = pilot
+        .send(post(
+            "/catalog/scopes/scp_paf/coverage/propose",
+            "provider_key=ygoprodeck&unit_key=card&disposition=no-equivalent&disposition_reason=OCG-only+set&accept=1",
+            false,
+        ))
+        .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert!(headers[header::LOCATION].to_str().unwrap().starts_with("/catalog/scopes/scp_paf?afterWrite="));
+    let writes = pilot.catalog_writes();
+    assert_eq!(writes.len(), 1);
+    let body: Value = serde_json::from_str(&writes[0].body).unwrap();
+    assert_eq!(
+        body,
+        json!({
+            "scopeRecordId": "scp_paf",
+            "providerKey": "ygoprodeck",
+            "unitKey": "card",
+            "confidence": "manual",
+            "autoAccept": true,
+            "disposition": "no-equivalent",
+            "dispositionReason": "OCG-only set",
+        })
+    );
+}
+
+#[tokio::test]
 async fn the_unmapped_scope_inbox_lists_what_waits_and_filters_by_domain() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get("/catalog/scope-coverage", Some("staff"))).await;

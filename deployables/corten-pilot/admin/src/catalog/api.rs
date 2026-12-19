@@ -234,6 +234,10 @@ pub struct CoverageRow {
 pub struct CoverageMapping {
     pub mapping_id: String,
     pub confidence: String,
+    #[serde(default)]
+    pub disposition: Option<String>,
+    #[serde(default)]
+    pub disposition_reason: Option<String>,
 }
 
 /// The alias review read model (`CatalogAliasReviewReadModel`): the candidates, and the counts and
