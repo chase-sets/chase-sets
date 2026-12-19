@@ -1,0 +1,65 @@
+name: Platform Production Marker Recovery Receipt
+
+on:
+  workflow_run:
+    workflows: ["Platform Deploy"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      source_run_id:
+        description: Exact failed Platform Deploy run to inspect.
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: platform-production-marker-recovery-receipt-${{ github.event.workflow_run.id || inputs.source_run_id }}
+  cancel-in-progress: false
+
+jobs:
+  receipt:
+    name: Publish Production Marker Recovery Receipt
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'failure'
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          fetch-depth: 1
+
+      - name: Write workflow event for manual inspection
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${SOURCE_RUN_ID}" > "$RUNNER_TEMP/platform-marker-recovery-event.json"
+          node -e 'const fs=require("fs"); const p=process.argv[1]; const run=JSON.parse(fs.readFileSync(p)); fs.writeFileSync(p, JSON.stringify({workflow_run:run}));' "$RUNNER_TEMP/platform-marker-recovery-event.json"
+
+      - name: Write workflow event
+        if: github.event_name == 'workflow_run'
+        env:
+          EVENT_PATH: ${{ github.event_path }}
+        run: cp "$EVENT_PATH" "$RUNNER_TEMP/platform-marker-recovery-event.json"
+
+      - name: Build receipt
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_EVENT_PATH: ${{ runner.temp }}/platform-marker-recovery-event.json
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/production-marker-recovery
+          node scripts/production-marker-recovery-receipt.mjs --out artifacts/production-marker-recovery/receipt.json
+
+      - name: Upload receipt
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: production-marker-recovery-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/production-marker-recovery/receipt.json
+          if-no-files-found: error
+          retention-days: 90
