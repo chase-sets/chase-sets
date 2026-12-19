@@ -1,6 +1,6 @@
 import { IDBFactory } from "fake-indexeddb";
 import { describe, expect, it, vi } from "vitest";
-import { createTcgplayerScheduler } from "../domain/tcgplayer-scheduler";
+import { createTcgplayerScheduler, retryAfterSeconds } from "../domain/tcgplayer-scheduler";
 
 const signal = new AbortController().signal;
 
@@ -97,6 +97,49 @@ describe("extension-wide TCGplayer scheduler", () => {
     await scheduler.run("seller", "orders", "store", signal, (forward) => forward(requestFor("store")));
     await scheduler.run("seller", "orders", "store", signal, (forward) => forward(requestFor("store")));
     expect(f.now()).toBeGreaterThanOrEqual(2_000);
+  });
+
+  it("keeps Retry-After HTTP dates on server time and permits only the registered store stand-in", async () => {
+    const f = fixture();
+    const scheduler = createTcgplayerScheduler({
+      indexedDB: f.indexedDB,
+      now: f.now,
+      wait: f.wait,
+      storeStandIn: "http://127.0.0.1:46175",
+      request: f.request,
+    });
+    expect(retryAfterSeconds("Tue, 15 Dec 2026 12:05:00 GMT", Date.parse("Tue, 15 Dec 2026 12:00:00 GMT"))).toBe(300);
+    await scheduler.run("seller", "orders", "store", signal, (forward) =>
+      forward(new Request("http://127.0.0.1:46175/export")),
+    );
+    await expect(
+      scheduler.run("seller", "orders", "store", signal, (forward) =>
+        forward(new Request("http://127.0.0.1:46174/export")),
+      ),
+    ).rejects.toThrow("provider-origin-refused");
+    expect(f.starts).toEqual(["127.0.0.1"]);
+  });
+
+  it("honors abort while queued and persists only logical lane state", async () => {
+    const f = fixture();
+    const scheduler = f.scheduler();
+    await scheduler.run("seller", "orders", "mpapi", signal, (forward) => forward(request("mpapi")));
+    const abort = new AbortController();
+    const pending = scheduler.run("seller", "orders", "mpapi", abort.signal, (forward) => forward(request("mpapi")));
+    abort.abort(new Error("caller cancelled"));
+    await expect(pending).rejects.toThrow("caller cancelled");
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const open = f.indexedDB.open("tcgplayer-extension-scheduler", 1);
+      open.onsuccess = () => resolve(open.result);
+      open.onerror = () => reject(open.error);
+    });
+    const row = await new Promise<unknown>((resolve, reject) => {
+      const request = db.transaction("state").objectStore("state").get("platform");
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    db.close();
+    expect(JSON.stringify(row)).not.toMatch(/tcgplayer\.com|export|caller cancelled/);
   });
 });
 

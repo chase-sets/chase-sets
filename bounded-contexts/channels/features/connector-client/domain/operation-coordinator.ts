@@ -8,8 +8,7 @@ import { parseHistoryWork, readHistory, type HistoryCache } from "./history-read
 import { admittedSkuRead, readSkus } from "./sku-read";
 import type { ConnectorRequestOptions } from "./connector-background-contract";
 import { parseSkuReadClaim, skuReadLeaseSeconds } from "../../connector-feed/domain/sku-reads";
-import { createProviderBudget, ProviderCoolingDown } from "./provider-budget";
-import type { createTcgplayerScheduler } from "./tcgplayer-scheduler";
+import { TcgplayerCoolingDown, type createTcgplayerScheduler } from "./tcgplayer-scheduler";
 import { readSellerMarketEvidence } from "./market-evidence-read";
 import { createServerAuthorityFence, ServerAuthorityRefused } from "./server-authority-fence";
 import { parseSellerMarketEvidenceWork } from "../../connector-feed/domain/seller-market-evidence-work";
@@ -102,8 +101,8 @@ type Ports = Readonly<{
   request(request: Request, options?: ConnectorRequestOptions): Promise<Response>;
   clock: Readonly<{ now(): number; monotonic?(): number }>;
   wait?(ms: number, signal: AbortSignal): Promise<void>;
-  /** The extension-wide host scheduler. Tests and older profiles may omit it. */
-  scheduler?: ReturnType<typeof createTcgplayerScheduler>;
+  /** The extension-wide host scheduler. Every connector profile uses this shared scheduler. */
+  scheduler: ReturnType<typeof createTcgplayerScheduler>;
 }>;
 
 /** The held reason of a run-less staged-import outcome, or null. */
@@ -267,16 +266,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
               (ports.clock.monotonic?.() ?? platformClock.received.monotonic) - platformClock.received.monotonic,
             ))
       : ports.clock.now();
-  const budget =
-    transport.scheduler ??
-    createProviderBudget({
-      indexedDB: ports.indexedDB,
-      storeStandIn: ports.storeStandIn,
-      now: () => ports.clock.now(),
-      serverNow,
-      wait,
-      request: transport.request,
-    });
+  const budget = transport.scheduler;
   function serverTime(response: Response) {
     const value = response.headers.get("X-Channel-Server-Time");
     if (value && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value) return value;
@@ -781,7 +771,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
           } catch (error) {
             // Another browser worker can install a cooldown between the preflight
             // and the debit. No provider read left this worker in that case.
-            if (!(error instanceof ProviderCoolingDown)) throw error;
+            if (!(error instanceof TcgplayerCoolingDown)) throw error;
             await complete(false);
             throw new RecoveryBudgetExpired("stale-fence");
           }

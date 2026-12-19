@@ -11,7 +11,7 @@ import { parseSellerMarketEvidenceWork } from "../../connector-feed/domain/selle
 import { assertConnectorClaim } from "../../connector-feed/domain/transport";
 import { coordinatorFixture } from "./coordinator-test-support";
 import { createConnectorOperationCoordinator } from "../domain/operation-coordinator";
-import { createProviderBudget } from "../domain/provider-budget";
+import { createTcgplayerScheduler } from "../domain/tcgplayer-scheduler";
 import { mutatedStagedImport } from "./coordinator-mutation-support";
 
 // The exact hosts the market read targets, so a look-alike host never counts as a provider read.
@@ -534,7 +534,7 @@ describe("paired market evidence reads", () => {
         return Response.json({}, { status: 202 });
       },
     });
-    const budget = createProviderBudget({ indexedDB: f.indexedDB, now: f.now, wait: async () => {} });
+    const budget = createTcgplayerScheduler({ indexedDB: f.indexedDB, now: f.now, wait: async () => {} });
     const ready = (endpoints: Parameters<typeof budget.ready>[1]) => budget.ready(f.input.connectionId, endpoints);
     return { f, issued, coordinator, platform, reads, sentAt, claimTimes, ready };
   }

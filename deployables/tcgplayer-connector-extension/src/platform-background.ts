@@ -54,6 +54,9 @@ const adapters: OperatorAdapters = {
   keepAlive: createServiceWorkerKeepAlive(() => chrome.runtime.getPlatformInfo()),
 };
 const operator = createOperatorBackground(adapters);
+// This profile replaces the separately packaged operator extension in place. It keeps the
+// operator storage boundary, so version-1 grants are read by the same Catalog background;
+// unsupported records remain Update required through the existing fail-closed reader.
 void background.boot();
 
 async function ensureObservationAlarm() {

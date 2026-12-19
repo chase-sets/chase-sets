@@ -3,7 +3,7 @@ import { coordinatorFixture } from "./coordinator-test-support";
 import { createConnectorOperationCoordinator } from "../domain/operation-coordinator";
 import { admittedSkuRead, readSkus, retryAfterSeconds } from "../domain/sku-read";
 import type { ConnectorRequestOptions } from "../domain/connector-background-contract";
-import { createProviderBudget } from "../domain/provider-budget";
+import { createTcgplayerScheduler } from "../domain/tcgplayer-scheduler";
 import { mutatedStagedImport } from "./coordinator-mutation-support";
 import { changeProviderBudget } from "../integrations/connector-indexeddb";
 
@@ -521,7 +521,7 @@ describe("paired SKU reads", () => {
   it("holds SKU reads while another read of the same TCGplayer host cools down", async () => {
     const { f, coordinator, requests } = await fixture("granted", () => Response.json(detail));
     // Market listings share the product detail's host; a throttle there limits the host.
-    await createProviderBudget({ indexedDB: f.indexedDB, now: f.now, wait: async () => {} }).run(
+    await createTcgplayerScheduler({ indexedDB: f.indexedDB, now: f.now, wait: async () => {} }).run(
       f.input.connectionId,
       "market",
       "listings",

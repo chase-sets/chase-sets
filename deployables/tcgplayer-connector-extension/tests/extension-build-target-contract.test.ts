@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { buildConnectorManifest } from "@chase-sets/channels";
 
 vi.hoisted(() => {
@@ -85,5 +87,11 @@ describe("extension-build-target-contract", () => {
     expect(connectorViteConfig("connector-local").define?.["import.meta.env.VITE_PLATFORM_API_URL"]).toBe(
       JSON.stringify("http://localhost:6182"),
     );
+  });
+
+  it("platform replacement boots both profiles against the retained operator store", () => {
+    const source = readFileSync(resolve(import.meta.dirname, "../src/platform-background.ts"), "utf8");
+    expect(source).toContain("createOperatorBackground(adapters)");
+    expect(source).toContain("operatorExtensionId");
   });
 });

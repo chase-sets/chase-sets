@@ -16,6 +16,7 @@ export type TcgplayerWork = "seller" | "catalog";
 export type TcgplayerSchedulerLane = "orders" | "readback" | "history" | "skus" | "market" | "catalog";
 
 export type TcgplayerSchedulerRequest = (request: Request, options?: ConnectorRequestOptions) => Promise<Response>;
+export type TcgplayerProviderRequest = TcgplayerSchedulerRequest;
 
 type Cooldown = { due: number; setAt?: number };
 type Reservation = { token: string; until: number };
@@ -54,6 +55,7 @@ const stateKey = "platform";
 const maxCooldown = 3_600_000;
 const maxInFlight = 60_000;
 const poll = 1_000;
+const normalizedResponses = new WeakMap<Response, number | null>();
 /** Initial values combine the founder app's AIMD model with Catalog production's
  * 200 ms / floor 200 / concurrency 2 / 30 s max source-observation lanes. */
 export const tcgplayerLaneDefaults: Readonly<
@@ -240,7 +242,6 @@ export function createTcgplayerScheduler(ports: Ports) {
   const queues: Job[] = [];
   const waiting = new Set<Job>();
   let pumping = false;
-  const normalized = new WeakMap<Response, number | null>();
   const serverNow = ports.serverNow ?? ports.now;
   const endpointReady = (lane: LaneState, now: number) => (lane.cooldown?.due ?? 0) <= now;
 
@@ -317,7 +318,7 @@ export function createTcgplayerScheduler(ports: Ports) {
           },
         });
         const retry = retryAfterSeconds(result.headers.get("retry-after"), serverNow());
-        normalized.set(result, retry);
+        normalizedResponses.set(result, retry);
         return result;
       });
       completed = true;
@@ -340,7 +341,7 @@ export function createTcgplayerScheduler(ports: Ports) {
         lane.inFlight = lane.inFlight.filter((entry) => entry.token !== token);
         if (sentAt !== undefined) lane.next = Math.max(lane.next, sentAt + lane.delay);
         if (!wrongOrigin && !unsent && !job.signal.aborted && sentAt !== undefined && completed) {
-          if (failed) rateLimit(lane, host, now, response ? (normalized.get(response) ?? null) : null);
+          if (failed) rateLimit(lane, host, now, response ? (normalizedResponses.get(response) ?? null) : null);
           else successful(lane);
         }
         return { state, result: undefined };
@@ -430,4 +431,9 @@ export function retryAfterSeconds(header: string | null, serverNow: number): num
   if (/^\d+$/.test(text)) return Math.min(Number(text), Number.MAX_SAFE_INTEGER);
   const until = Date.parse(text);
   return text && Number.isFinite(until) ? Math.max(0, Math.ceil((until - serverNow) / 1000)) : null;
+}
+
+/** Retry-After recorded for a response by the scheduler, if it reached the provider. */
+export function schedulerRetryAfterSeconds(response: Response): number | null | undefined {
+  return normalizedResponses.has(response) ? normalizedResponses.get(response)! : undefined;
 }

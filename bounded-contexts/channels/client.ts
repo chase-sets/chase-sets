@@ -25,12 +25,14 @@ export { buildConnectorManifest } from "./features/connector-client/domain/conne
 export { createConnectorOperationCoordinator } from "./features/connector-client/domain/operation-coordinator";
 export {
   createTcgplayerScheduler,
+    schedulerRetryAfterSeconds,
   tcgplayerLaneDefaults,
   tcgplayerHosts,
   TcgplayerCoolingDown,
   type TcgplayerHost,
   type TcgplayerSchedulerLane,
   type TcgplayerSchedulerRequest,
+    type TcgplayerProviderRequest,
   type TcgplayerWork,
 } from "./features/connector-client/domain/tcgplayer-scheduler";
 export { measureStagedExportOnce } from "./features/connector-client/domain/staged-export-measurement";

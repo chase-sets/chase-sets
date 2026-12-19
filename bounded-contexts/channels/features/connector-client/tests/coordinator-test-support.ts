@@ -1,6 +1,7 @@
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { vi } from "vitest";
 import { createConnectorOperationCoordinator } from "../domain/operation-coordinator";
+import { createTcgplayerScheduler } from "../domain/tcgplayer-scheduler";
 import {
   browserPayloadDigest,
   type ConnectorExecutor,
@@ -113,12 +114,21 @@ export async function coordinatorFixture(
       headers: request.headers.get("X-Channel-Server-Time") === "requested" ? headers : {},
     });
   });
+  const scheduler = createTcgplayerScheduler({
+    indexedDB,
+    now: () => now,
+    wait: async (ms) => {
+      now += ms;
+    },
+    request,
+  });
   const ports = {
     indexedDB,
     keyRange: IDBKeyRange,
     executors: [executor],
     platformOrigin: "https://synthetic.invalid",
     request,
+    scheduler,
     clock: { now: () => now },
   };
   const input = { connectionId: claim.connectionId, accessToken: "SYNTHETIC_TOKEN", authority: async () => authority };

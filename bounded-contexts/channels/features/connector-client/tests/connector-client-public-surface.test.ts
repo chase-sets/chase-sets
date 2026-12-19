@@ -117,10 +117,12 @@ describe("connector-client-public-surface", () => {
       "TcgplayerHost",
       "TcgplayerSchedulerLane",
       "TcgplayerSchedulerRequest",
+      "TcgplayerProviderRequest",
       "TcgplayerWork",
       "createTcgplayerScheduler",
       "tcgplayerHosts",
       "tcgplayerLaneDefaults",
+      "schedulerRetryAfterSeconds",
     ].sort();
     expect(exports(source)).toEqual(expected);
     expect(exports(`${source}\nexport { reducer } from './private';`)).not.toEqual(expected);
