@@ -38,7 +38,10 @@ if (contract.evidence?.captureScript !== "deployables/corten-pilot/scripts/smoke
   fail("evidence must name the maintained marketplace capture script");
 if (contract.evidence?.referenceDirectory !== "artifacts/corten-pilot")
   fail("evidence must name the maintained reference directory");
-if (JSON.stringify(contract.evidence?.requiredDimensions) !== JSON.stringify(["viewport", "theme", "motion", "forcedColors", "state"]))
+if (
+  JSON.stringify(contract.evidence?.requiredDimensions) !==
+  JSON.stringify(["viewport", "theme", "motion", "forcedColors", "state"])
+)
   fail("evidence must require every visual dimension");
 if (
   JSON.stringify(contract.viewports.map(({ name, width, height }) => [name, width, height])) !==

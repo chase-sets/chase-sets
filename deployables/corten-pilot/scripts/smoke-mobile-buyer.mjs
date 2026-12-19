@@ -1262,7 +1262,10 @@ try {
     await expect(page.locator("#search-filter-trigger")).toBeVisible();
     await visit(page, "/items/luna-plush");
     await expect(page.getByRole("heading", { name: "Luna plush", exact: true })).toBeVisible();
-    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), "forced-colors item detail overflow");
+    assert(
+      await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
+      "forced-colors item detail overflow",
+    );
     await page.context().close();
     console.log("Buyer forced colors: browse and item detail passed");
   }
