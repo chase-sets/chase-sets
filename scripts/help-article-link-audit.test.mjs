@@ -129,7 +129,7 @@ describe("help article link audit", () => {
 
   it("audits every article and compiled link in the real tracked catalog", () => {
     const counts = audit(source, inventory);
-    assert.deepEqual(counts, { scannedArticles: 17, totalArticles: 17, scannedLinks: 70, totalLinks: 70 });
+    assert.deepEqual(counts, { scannedArticles: 17, totalArticles: 17, scannedLinks: 72, totalLinks: 72 });
   });
 
   it("rejects the historical seller-migration /compare#calculator defect", () => {
@@ -180,7 +180,7 @@ describe("help article link audit", () => {
     "/help/selling?view=all#top",
   ]) {
     it(`classifies the pathname without discarding diagnostic query/hash: ${href}`, () => {
-      assert.equal(audit(replaceHref("seller-migration-tcgplayer-ebay", href), inventory).scannedLinks, 70);
+      assert.equal(audit(replaceHref("seller-migration-tcgplayer-ebay", href), inventory).scannedLinks, 72);
     });
   }
 });

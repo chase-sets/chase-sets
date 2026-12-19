@@ -2,7 +2,7 @@
 slug: sales-fees
 path: /sales-fees
 title: Marketplace sales, payout, and checkout fees
-description: See the live standard sales-fee, payout-fee, and checkout-fee schedules, listing-time fee locks, and the founders window.
+description: See the live standard sales-fee, payout-fee, and checkout-fee schedules, listing-time fee locks, and the draft Founders offer.
 audience: seller
 category: selling
 reviewedAt: "2026-07-14"
@@ -22,9 +22,9 @@ promiseTable:
   - claim: The per-item fee cap is re-audited when settlement credits the seller.
     issues: ["#4099"]
     tests: ["bounded-contexts/settlement/features/wallets/integrations/payment-source/payment-source-projection.test.ts"]
-  - claim: "Every account admitted to beta pays a 0% marketplace sales fee for 60 days from the start of its beta access. The 500 cap applies only to numbered founder badges: an account's first listing or submitted offer claims a badge while numbers remain."
-    issues: ["#4068"]
-    tests: ["bounded-contexts/identity/features/founders-cohort/domain/domain.test.ts", "bounded-contexts/commercial-terms/features/agreements/integrations/identity/founders-window-reaction.test.ts"]
+  - claim: "The Founders offer is a draft awaiting counsel review and is not presented as in effect. The draft proposes a 60-day 0% marketplace sales fee window from the start of beta access and a 500 cap on numbered founder badges."
+    issues: ["#4068", "#12783"]
+    tests: ["bounded-contexts/public-presence/features/policies/domain/founders-offer-terms.test.ts", "bounded-contexts/identity/features/founders-cohort/domain/domain.test.ts", "bounded-contexts/commercial-terms/features/agreements/integrations/identity/founders-window-reaction.test.ts"]
   - claim: Beta access uses three numbered invite waves with ratified capacities and explicit wave-one qualification.
     issues: ["#3955"]
     tests: ["bounded-contexts/public-presence/features/waitlist/domain/wave-policy.test.ts"]
@@ -41,15 +41,15 @@ Confirming a listing locks the fee terms you saw — the rate, the fixed amount,
 
 The lock covers the formula, not a frozen dollar figure: if you edit the item price later, the fee is recomputed from your locked terms, never from a newer schedule. Units you add when restocking lock at the schedule in effect at that time, so one listing can carry tranches at different locked terms. The same locked formula is re-applied when the order is placed, and settlement re-audits the fee — including the per-item cap — before crediting your sale proceeds.
 
-## Founders window
+## Founders offer (draft)
 
-Every account admitted to beta pays a 0% marketplace sales fee for 60 days from the start of its beta access. The 500 cap applies only to numbered founder badges: an account's first listing or submitted offer claims a badge while numbers remain. Listings confirmed inside the window lock the 0% rate exactly like any other locked rate. After the window ends, new listings lock at the standard schedule.
+The Founders offer is a draft under review. It is not in effect, and nothing on this page promises a discount, a badge, or an invitation.
 
-Founders also join the founders-circle Discord and help shape seller tools such as bulk listing, pricing, fulfillment, fee locks, and offers. The first 500 accounts to list or make an offer claim a numbered founder badge, publicly displayed.
+The [draft terms](/founders) describe what is proposed: a 60-day window with a 0% marketplace sales fee that would start with an account's beta access, and up to 500 numbered founder badges claimed by an account's first listing or submitted offer. The standard schedule above is the published schedule, and you always see the fee that applies before you confirm a listing.
 
 ## Beta invite waves
 
-Join the waitlist first. Beta access is then admitted in three numbered waves, followed by open signup for everyone. No launch or wave dates are promised:
+Access is by invitation. Join the waitlist to request early access. Beta access is admitted in three numbered waves, and joining the waitlist does not guarantee an invitation. No launch or wave dates are promised:
 
 - Wave 1: 100 invites
 - Wave 2: 250 invites
@@ -58,8 +58,6 @@ Join the waitlist first. Beta access is then admitted in three numbered waves, f
 A qualified seller signup chooses Sell or Buy and sell, names at least one supported game, and selects an inventory-size range. Wave 1 requires at least 500 total signups, 50 qualified sellers, and at least five qualified sellers for each of the five supported games. It prioritizes those qualified sellers and then the highest-intent buyers.
 
 Wave 2 prioritizes qualified sellers with a live TCGplayer or eBay store link and referral-queue leaders. Wave 3 continues from the referral queue. Later waves open only while checkout failures stay below 2%, projections remain near real time, and support load stays within a solo operator's capacity.
-
-An invite starts the 60-day founders window, but it does not claim a founder number. The first listing or offer claims the next number while one of the 500 remains.
 
 ## Checkout processing fees
 
@@ -77,7 +75,7 @@ The published payout-fee policy's standard components are {{policy:settlement.pa
 
 Every order includes Order Protection. Each order contributes 1% of the item subtotal to the protection reserve, rounded up to the nearest cent. The seller-funded shipping allowance funds Order Protection first and shipping second; any remaining combined overflow appears to the buyer only as one Shipping amount. There is never a separate buyer-facing protection fee.
 
-Founders' 0% Marketplace Sales Fee applies only to the sales fee. It does not reduce or remove the 1% Order Protection contribution.
+The draft Founders offer concerns only the Marketplace Sales Fee. It would not reduce or remove the 1% Order Protection contribution.
 
 For how the allowance and protection interact with your payout, see [Getting paid](/help/selling/getting-paid). For how protection works for buyers, see [Order protection](/help/buying/order-protection).
 
