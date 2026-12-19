@@ -512,7 +512,8 @@ it.skipIf(!config)(
 
         // A lost recovery marker makes the native step truncate and replay to
         // the incumbent's rows, then settle revision 1, as the incumbent's own
-        // sync does on its target. The replay records its offer patches again
+        // sync does on its target. The replay rewrites the same outbox rows
+        // (keyed by position and patch key) and sends their wake hints again,
         // on both. A stray row on each side shows the truncate ran.
         for (const db of [native, inc]) {
           await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [key]);
@@ -524,11 +525,11 @@ it.skipIf(!config)(
         note("f-steps", await recoverUntilSettled(probe));
         const fNative = await drainWakes();
         let settled = "completed";
-        await leased(otherControl, "standing-incumbent", (ctx) => syncProjectionGroup(incumbent(inc, source).group, ctx)).catch(
-          (error: unknown) => {
-            settled = error instanceof Error ? error.message : "rejected";
-          },
-        );
+        await leased(otherControl, "standing-incumbent", (ctx) =>
+          syncProjectionGroup(incumbent(inc, source).group, ctx),
+        ).catch((error: unknown) => {
+          settled = error instanceof Error ? error.message : "rejected";
+        });
         note("f-incumbent", settled);
         expect(await drainWakes()).toEqual(fNative);
         note("f-wakes", String(fNative.length));
@@ -547,7 +548,9 @@ it.skipIf(!config)(
         const kept = await standing(native);
         note("g-steps", await recoverUntilSettled(probe, await probe({ step: "rebuild" })));
         const gNative = await drainWakes();
-        await leased(otherControl, "standing-incumbent", (ctx) => rebuildProjectionGroup(incumbent(inc, source).group, ctx));
+        await leased(otherControl, "standing-incumbent", (ctx) =>
+          rebuildProjectionGroup(incumbent(inc, source).group, ctx),
+        );
         expect(await drainWakes()).toEqual(gNative);
         expect(await standing(native)).toEqual(kept);
         await parity();
@@ -622,8 +625,8 @@ it.skipIf(!config)(
         "b-native=applied 9 1",
         "f-steps=reset,completed",
         "f-incumbent=completed",
-        "f-wakes=?",
-        "f-replayed-patches=?",
+        "f-wakes=8",
+        "f-replayed-patches=0",
         'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
         "f-current=current",
         "f-after=applied 9 0",

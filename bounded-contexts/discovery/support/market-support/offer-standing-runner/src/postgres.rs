@@ -54,7 +54,8 @@ struct Standing;
 impl Projection for Standing {
     const REPLAY: Replay = REPLAY;
     // context.json: the group resets by truncating its owned table. The
-    // realtime outbox is not owned: a replay records its patches again, as the
+    // realtime outbox is not owned: a replay rewrites the same rows (keyed by
+    // position and patch key) and sends their wake hints again, as the
     // incumbent's rebuild does.
     const RESET: Option<Reset> = Some(Reset::TruncateOwnedTables);
     async fn reset(&self, handler: &mut Handler<'_>) -> Result<(), Error> {
