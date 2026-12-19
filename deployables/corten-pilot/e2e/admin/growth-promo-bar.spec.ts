@@ -5,10 +5,13 @@ import {
   expectPageOk,
   skipDeployedAdminE2e,
   onCortenAdmin,
+  DEPLOYED_ADMIN_WRITES_SKIP_REASON,
+  skipDeployedAdminWrites,
 } from "./support/admin-e2e";
 
 test.describe("growth admin promo bar", () => {
   test("operator creates and activates a promo bar message @admin-growth", async ({ page }) => {
+    test.skip(skipDeployedAdminWrites, DEPLOYED_ADMIN_WRITES_SKIP_REASON);
     test.skip(
       onCortenAdmin,
       'the Corten form wraps Tone\'s select inside its label, so an exact "Tone" label match also takes in the selected option',

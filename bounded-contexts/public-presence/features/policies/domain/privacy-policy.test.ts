@@ -187,11 +187,17 @@ describe("Privacy Policy candidate", () => {
     expect(privacyPilotEvidencedFacts.map((fact) => fact.factId).sort()).toEqual([
       "cache-storage-admin-pwa",
       "cache-storage-marketplace-pwa",
+      "cookie-corten-notice",
+      "cookie-corten-zone",
       "provider-loader-connect-js-notification-banner",
       "provider-loader-connect-js-payout-setup-page",
       "provider-loader-stripe-js-confirmation-card",
       "provider-loader-stripe-js-deferred-payment",
       "provider-loader-stripe-js-setup-card",
+      "web-storage-corten-notice",
+      "web-storage-recent-searches",
+      "web-storage-registration-method",
+      "web-storage-shipment-recovery",
     ]);
     for (const fact of privacyPilotEvidencedFacts) {
       for (const { ref, token } of fact.evidence) {
@@ -280,13 +286,13 @@ describe("Privacy Policy candidate", () => {
 describe(
   "Privacy Policy one-variable controls",
   () => {
-    it("removing the revocation attempt key reds only its Web Storage disclosure", () => {
+    it("removing the chosen sign-up method key reds only its pilot-evidenced Web Storage disclosure", () => {
       const mutant = withSection("cookies-and-analytics", (text) =>
-        text.replace("agent-grant-revocation:", "connected-agent attempt"),
+        text.replace("chase-sets:registration-chosen", "a sign-up key"),
       );
       expectSoleViolation(
         evaluate(mutant),
-        /does not disclose 'agent-grant-revocation:' required by binding 'web-storage-agent-grant-revocation'\./,
+        /does not disclose 'chase-sets:registration-chosen' required by binding 'web-storage-registration-method'\./,
       );
     });
 
@@ -300,16 +306,13 @@ describe(
       );
     });
 
-    it("control 2: removing exactly discovery.search.loader-cache.v1 reds only that Web Storage binding", () => {
+    it("control 2: removing exactly the corten-zone cookie reds only that pilot-evidenced cookie binding", () => {
       const mutant = withSection("cookies-and-analytics", (text) =>
-        text.replace(
-          "and discovery.search.loader-cache.v1 holds a bounded, time-limited set of search responses keyed by the search URL that produced them.",
-          "and a further bounded cache holds recent search responses.",
-        ),
+        text.replace("The corten-zone cookie holds", "Another cookie holds"),
       );
       expectSoleViolation(
         evaluate(mutant),
-        /does not disclose 'discovery\.search\.loader-cache\.v1' required by binding 'web-storage-search-loader-cache'\./,
+        /does not disclose 'corten-zone' required by binding 'cookie-corten-zone'\./,
       );
     });
 

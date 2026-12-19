@@ -25,7 +25,6 @@
   "bounded-contexts/discovery/features/product-alerts/integrations/notifications/notification-projector.ts": 1,
   "bounded-contexts/discovery/features/saved-list-addition/integrations/collections/projection.ts": 7,
   "bounded-contexts/discovery/features/search/read-model/projection.ts": 28,
-  "bounded-contexts/discovery/features/search/ui/search-loader-cache.ts": 1,
   "bounded-contexts/discovery/support/market-support/projection.ts": 43,
   "bounded-contexts/fulfillment/features/shipments/integrations/source/source-projection.ts": 9,
   "bounded-contexts/identity/features/founders-cohort/integrations/marketplace/founder-claim-reaction.ts": 2,

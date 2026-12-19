@@ -4,8 +4,15 @@ import { tcgplayerSetNameUnits } from "../set-names/contract";
 export const sealedProductLines = () =>
   tcgplayerSetNameUnits.flatMap((unit) => {
     const game = unit.unitKey.split(":")[1];
+    // The provider's own product line names, as its search and product detail responses report them.
     const name =
-      game === "mtg" ? "Magic" : game === "pokemon" ? "Pokemon" : game === "lorcana" ? "Disney Lorcana" : null;
+      game === "mtg"
+        ? "Magic: The Gathering"
+        : game === "pokemon"
+          ? "Pokemon"
+          : game === "lorcana"
+            ? "Disney Lorcana"
+            : null;
     return name === null || unit.productLineId === null ? [] : [{ id: unit.productLineId, name }];
   });
 export const sealedRequestMaxProducts = 12_000;
