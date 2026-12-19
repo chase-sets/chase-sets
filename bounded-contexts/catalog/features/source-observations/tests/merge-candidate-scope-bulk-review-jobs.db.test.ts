@@ -976,6 +976,9 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
     } as typeof store;
     const exclusion = createPostgresPromotionTargetExclusion({ pool, eventStore: store });
     const promotionTargetExclusion: PromotionTargetExclusion = {
+      detach: async () => {
+        throw new Error("Synthetic promotion target exclusion does not detach references");
+      },
       async acquire(request) {
         const session = await exclusion.acquire(request);
         let committed = 0;
