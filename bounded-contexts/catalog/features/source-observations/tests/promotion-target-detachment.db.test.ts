@@ -1,0 +1,133 @@
+import { describe, expect, it } from "vitest";
+import { createPostgresEventStore } from "@chase-sets/event-core-postgres";
+import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
+import {
+  createMultiContextTestDatabaseUrls,
+  createMultiContextTestPools,
+  ensureMultiContextTestDatabases,
+} from "@chase-sets/bounded-context-runtime/test-support";
+import type { CatalogServices } from "../../../support/authoring-support/services";
+import { seedContext as context } from "../../../support/seed-support/context";
+import { promotionTargetBindingStream } from "../api/promotion/promotion-target-identity";
+import { usePromotionTargetExclusionFixture } from "./promotion-target-exclusion-fixture";
+
+const baseUrl = process.env.TEST_DATABASE_URL;
+if (!baseUrl && process.env.CI)
+  throw new Error("TEST_DATABASE_URL is required for promotion target detachment DB proof.");
+const describeDb = baseUrl ? describe : describe.skip;
+
+describeDb("promotion target detachment", () => {
+  let services: CatalogServices;
+  let pool: PgTransactionalPool;
+  const { boundary } = usePromotionTargetExclusionFixture(
+    async () => {
+      const urls = createMultiContextTestDatabaseUrls(baseUrl!, ["catalog"], "promotion_target_detachment");
+      await ensureMultiContextTestDatabases(baseUrl!, urls);
+      return createMultiContextTestPools(urls).catalog;
+    },
+    (fresh) => {
+      pool = fresh.pool;
+      services = fresh.services;
+    },
+  );
+
+  async function createItem(itemId: string, title: string) {
+    await services.items.commandHandler({
+      streamId: `catalog.item-${itemId}`,
+      command: {
+        type: "CreateCatalogItem",
+        itemId,
+        languageCode: "en",
+        title: { defaultLocale: "en", values: { en: title } },
+      },
+      context,
+    });
+  }
+
+  async function linkItem(itemId: string, key: { level: "item"; providerKey: string; externalKey: string }) {
+    await services.items.commandHandler({
+      streamId: `catalog.item-${itemId}`,
+      command: { type: "LinkExternalCatalogItemReference", ...key },
+      context,
+    });
+  }
+
+  it("detaches A and allows a later candidate B to acquire the same key", async () => {
+    const key = { level: "item" as const, providerKey: "synthetic", externalKey: "product:detach" };
+    await createItem("cat_detach_a", "Detach A");
+    await linkItem("cat_detach_a", key);
+    await boundary().acquire({
+      keys: [key],
+      additionalTargetIds: ["cat_detach_a"],
+      context,
+      validateAuthority: async () => undefined,
+      selectTarget: async () => "cat_detach_a",
+    });
+    await boundary().detach({ itemId: "cat_detach_a", references: [key], context });
+    const released = await readCompleteStream(createPostgresEventStore({ pool }), {
+      streamId: promotionTargetBindingStream(key),
+    });
+    expect(released.at(-1)?.eventType).toBe("catalog.promotion-target.released");
+    await expect(
+      boundary().acquire({
+        keys: [key],
+        additionalTargetIds: ["cat_detach_b"],
+        context,
+        validateAuthority: async () => undefined,
+        selectTarget: async () => "cat_detach_b",
+      }),
+    ).resolves.toMatchObject({ targetId: "cat_detach_b" });
+  });
+
+  it("refuses when the binding belongs to another Item", async () => {
+    const key = { level: "item" as const, providerKey: "synthetic", externalKey: "product:other-owner" };
+    await createItem("cat_detach_owner", "Owner");
+    await createItem("cat_detach_wrong", "Wrong Item");
+    await linkItem("cat_detach_owner", key);
+    await boundary().acquire({
+      keys: [key],
+      additionalTargetIds: ["cat_detach_owner"],
+      context,
+      validateAuthority: async () => undefined,
+      selectTarget: async () => "cat_detach_owner",
+    });
+
+    await expect(boundary().detach({ itemId: "cat_detach_wrong", references: [key], context })).rejects.toThrow(
+      "promotion-target-detach-bound-elsewhere",
+    );
+  });
+
+  it("refuses a binding whose execution batches are not complete on the Item", async () => {
+    const key = { level: "item" as const, providerKey: "synthetic", externalKey: "product:mid-execution" };
+    await createItem("cat_detach_execution", "Mid execution");
+    await linkItem("cat_detach_execution", key);
+    const eventStore = createPostgresEventStore({ pool });
+    await eventStore.appendToStream({
+      streamId: promotionTargetBindingStream(key),
+      expectedVersion: "no_stream",
+      context,
+      events: [
+        {
+          eventType: "catalog.promotion-target.bound",
+          payload: {
+            version: 2,
+            key,
+            targetId: "cat_detach_execution",
+            operationId: "mid-execution",
+            generation: 1,
+            execution: {
+              planFingerprint: "a".repeat(64),
+              baselineVersion: 2,
+              batches: [[{ eventType: "catalog.catalog-item.external-catalog-item-reference-linked", payload: {} }]],
+            },
+          },
+        },
+      ],
+    });
+
+    await expect(boundary().detach({ itemId: "cat_detach_execution", references: [key], context })).rejects.toThrow(
+      "promotion-target-detach-execution-incomplete",
+    );
+  });
+});
