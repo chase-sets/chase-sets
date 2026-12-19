@@ -13,7 +13,7 @@ const axe = createRequire(evidence.resolve("@axe-core/playwright"))("axe-core");
 const errors = [];
 const violations = [];
 
-async function open(javaScriptEnabled, reducedMotion, theme) {
+async function open(javaScriptEnabled, reducedMotion, theme, forcedColors = "none") {
   const context = await browser.newContext({
     baseURL: origin,
     viewport: { width: 390, height: 844 },
@@ -21,6 +21,7 @@ async function open(javaScriptEnabled, reducedMotion, theme) {
     hasTouch: true,
     javaScriptEnabled,
     reducedMotion,
+    forcedColors,
     colorScheme: theme === "dark" ? "light" : "dark",
     serviceWorkers: "block",
   });
@@ -49,6 +50,7 @@ async function open(javaScriptEnabled, reducedMotion, theme) {
   const page = await context.newPage();
   page.setDefaultTimeout(7000);
   page.on("pageerror", (error) => errors.push(error.message));
+  assert.equal(await page.evaluate(() => matchMedia("(forced-colors: active)").matches), forcedColors === "active");
   return page;
 }
 
@@ -1251,6 +1253,21 @@ try {
     await expect(rail.locator("[data-fee]")).toHaveText("$18.83");
     await page.context().close();
     console.log("Buyer mobile:", theme, motion, js ? "touch and keyboard" : "no script");
+  }
+  {
+    const page = await open(true, "reduce", "light", "active");
+    await visit(page, "/search?q=pika");
+    await expect(page.locator("main")).toBeVisible();
+    await expect(page.locator("#search-words")).toBeVisible();
+    await expect(page.locator("#search-filter-trigger")).toBeVisible();
+    await visit(page, "/items/luna-plush");
+    await expect(page.getByRole("heading", { name: "Luna plush", exact: true })).toBeVisible();
+    assert(
+      await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
+      "forced-colors item detail overflow",
+    );
+    await page.context().close();
+    console.log("Buyer forced colors: browse and item detail passed");
   }
   assert.deepEqual(errors, []);
   assert.deepEqual(violations, []);
