@@ -20,7 +20,7 @@ export function currentHosts(registry) {
 
 export async function probeTls(host, { timeoutMs = 10000, tlsConnect = tls.connect } = {}) {
   return await new Promise((resolveProbe, reject) => {
-    const socket = tlsConnect({ host, servername: host, port: 443, rejectUnauthorized: false });
+    const socket = tlsConnect({ host, servername: host, port: 443 });
     const finish = (error, result) => {
       socket.destroy();
       if (error) reject(error);
@@ -79,7 +79,7 @@ export async function probeHost(
 function probeHttp(host, { timeoutMs }) {
   return new Promise((resolveProbe, reject) => {
     const request = https.request(
-      { host, servername: host, port: 443, path: "/", method: "GET", rejectUnauthorized: false, timeout: timeoutMs },
+      { host, servername: host, port: 443, path: "/", method: "GET", timeout: timeoutMs },
       (response) => {
         response.resume();
         resolveProbe({ status: response.statusCode ?? 0 });
