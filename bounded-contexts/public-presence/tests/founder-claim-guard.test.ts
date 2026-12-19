@@ -55,12 +55,13 @@ describe("founder badge permanence claim guard", () => {
   it("keeps the real scan live with non-trivial source counts", () => {
     const corpus = collectFounderClaimCorpus(founderClaimTranslations, helpArticleSources, publicPolicyRegistry);
     // #8503 trimmed the landing founders offer to title, description and the
-    // terms link, so the founder locale corpus is the three retained
-    // `home.foundersOffer.*` keys plus the /founders info namespaces.
-    expect(corpus.localeEntries.length).toBeGreaterThanOrEqual(5);
+    // terms link, and #12783 removed the unrendered sales-fees founders card, so
+    // the founder locale corpus is the three retained `home.foundersOffer.*`
+    // keys plus the /founders page eyebrow.
+    expect(corpus.localeEntries.length).toBeGreaterThanOrEqual(4);
     expect(corpus.helpArticles.length).toBeGreaterThanOrEqual(2);
     expect(corpus.registeredArtifacts.length).toBeGreaterThanOrEqual(6);
-    expect(corpus.localeEntries).toHaveLength(6);
+    expect(corpus.localeEntries).toHaveLength(4);
     expect(corpus.localeEntries.map((entry) => entry.id)).toEqual(
       expect.arrayContaining([
         "publicPresence.home.foundersOffer.title",
