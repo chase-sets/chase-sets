@@ -129,9 +129,11 @@ Accepted residuals, shared with every context login on the cluster:
 
 1. LISTEN and NOTIFY have no per-channel ACL. Any admitted session can listen
    on any channel of a database it can connect to. Notification payloads on
-   this cluster must therefore carry no customer or credential data, only
-   wake-up identifiers; a change that puts such data in a payload needs its own
-   boundary first.
+   this cluster must therefore carry only wake metadata (context, stream
+   category, positions, event types and topic names, which can include opaque
+   account identifiers), never customer content or credentials. The current
+   event-store and realtime outbox wake envelopes meet this; a change that puts
+   content in a payload needs its own boundary first.
 2. PUBLIC TEMP in siblings lets the session create session-local temporary
    objects. This is a resource exposure, not a data exposure, and the
    schema-qualified reader SQL is not subject to temporary-name shadowing.
