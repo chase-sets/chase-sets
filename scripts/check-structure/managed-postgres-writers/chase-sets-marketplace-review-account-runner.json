@@ -1,0 +1,12 @@
+{
+  "dir": "bounded-contexts/marketplace/features/reviews/integrations/source/review-account-runner",
+  "holds": "The Marketplace review account source runner holds Marketplace's review account source writes and reads the shared Fact.",
+  "manifest": "b15099e8d5a4d258686d4e23e9f80cb3953928e2c57b66133232865473c8cb26",
+  "consumers": {
+    "examples/review_account_runner_parity.rs": "77f1f1936d9b5a5ab254f78821239385394ec5bd41665d7344d72e7e49873c19",
+    "src/lib.rs": "94da49931e5d77c91ffc2e4d2c7ac7b04b4e109582ca16fe1a1b9a2f24aceceb",
+    "src/postgres.rs": "b9d8bd80a451b973629666d9da6e59b852caf35eb4c71ae50106a68193461e4b",
+    "src/slug.rs": "39ad327f32b012f894a27984232d297f9065233fef2063582854d4bc07c88685",
+    "src/tests.rs": "2d7493f6eca3b2cddf07b89b4af4857e8ddec027778c3312d5da75d46c284b55"
+  }
+}
