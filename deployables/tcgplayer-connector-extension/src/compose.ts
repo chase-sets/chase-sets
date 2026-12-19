@@ -3,6 +3,7 @@ import {
   createConnectorBackground,
   createConnectorOperationCoordinator,
   createConnectorRetentionStore,
+  createTcgplayerScheduler,
   type ConnectorExecutor,
   type ConnectorExecutorPorts,
 } from "@chase-sets/channels/client";
@@ -46,6 +47,25 @@ export function composeConnectorBackground({
     scheduleDeadline: (when) => alarms.create("connector-retention-deadline", { when }),
   });
   const executors = register({ retentionStore, clock, messageAccess: messaging.access });
+  const scheduler = createTcgplayerScheduler({
+    ...database,
+    now: clock.now,
+    storeStandIn: connectorHostRegistry.find(({ origin }) => origin.startsWith("http://127.0.0.1:"))?.origin,
+    request,
+    wait: (ms, signal) =>
+      new Promise<void>((resolve, reject) => {
+        if (signal.aborted) return reject(signal.reason);
+        const timer = setTimeout(resolve, ms);
+        signal.addEventListener(
+          "abort",
+          () => {
+            clearTimeout(timer);
+            reject(signal.reason);
+          },
+          { once: true },
+        );
+      }),
+  });
   const coordinator = createConnectorOperationCoordinator({
     ...database,
     executors,
@@ -57,6 +77,7 @@ export function composeConnectorBackground({
     skuAccess: skuReads.access,
     marketEvidenceAccess: readAccess.access,
     buyerMessagesAccess: messaging.access,
+    scheduler,
   });
   const background = createConnectorBackground({
     storage: chromeStorage(),
