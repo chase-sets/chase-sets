@@ -16,6 +16,13 @@ import {
   evolveCatalogMergeCandidate,
   initialCatalogMergeCandidateState,
 } from "../domain/catalog-merge-candidate";
+import {
+  decideCatalogItem,
+  evolveCatalogItem,
+  initialCatalogItemState,
+  type CatalogItemEvent,
+  type CatalogItemState,
+} from "../../catalog-items/domain/domain";
 import type {
   CatalogMergeCandidateEvent,
   CatalogMergeCandidateReviewSnapshot,
@@ -1925,11 +1932,20 @@ describe("YGOPRODeck per-print re-key against reviewed whole-set candidates (#12
     harness.rows.splice(0, harness.rows.length, next);
     await recordSourceObservation(harness, next);
 
-    const linked: unknown[] = [];
+    const linked: CatalogItemEvent[] = [];
+    let itemState: CatalogItemState = { ...initialCatalogItemState, id: "cat_reviewed_victorious" };
     const result = await runtime.persistCatalogMergeCandidatesFromObservations([next], context, {
       preserveTerminalProviderReplays: true,
       onReviewedCatalogItemReferenceRefresh: async (refresh) => {
-        linked.push(refresh);
+        for (const reference of refresh.references) {
+          const events = decideCatalogItem(itemState, {
+            type: "LinkExternalCatalogItemReference",
+            providerKey: reference.providerKey,
+            externalKey: reference.externalKey,
+          });
+          linked.push(...events);
+          itemState = events.reduce(evolveCatalogItem, itemState);
+        }
       },
     });
 
@@ -1940,10 +1956,27 @@ describe("YGOPRODeck per-print re-key against reviewed whole-set candidates (#12
         references: [{ providerKey: "cardmarket", externalKey: "product:660213" }],
       },
     ]);
-    expect(linked).toEqual(result.reviewedCatalogItemReferenceRefreshes);
+    expect(linked).toHaveLength(1);
     expect(
       harness.states().find((state) => state.id === candidateId)!.snapshot!.proposedExternalCatalogItemReferences,
     ).toEqual([{ providerKey: "tcgplayer", externalKey: "product:107009" }]);
+
+    await recordSourceObservation(harness, next);
+    await runtime.persistCatalogMergeCandidatesFromObservations([next], context, {
+      preserveTerminalProviderReplays: true,
+      onReviewedCatalogItemReferenceRefresh: async (refresh) => {
+        for (const reference of refresh.references) {
+          const events = decideCatalogItem(itemState, {
+            type: "LinkExternalCatalogItemReference",
+            providerKey: reference.providerKey,
+            externalKey: reference.externalKey,
+          });
+          linked.push(...events);
+          itemState = events.reduce(evolveCatalogItem, itemState);
+        }
+      },
+    });
+    expect(linked).toHaveLength(1);
   });
 
   it("waits to link additive references until a candidate promotion is applied", async () => {

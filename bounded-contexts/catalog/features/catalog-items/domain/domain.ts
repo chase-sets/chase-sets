@@ -758,6 +758,14 @@ export const decideCatalogItem: AggregateDecider<CatalogItemState, CatalogItemCo
       requireCreatedItem(state);
       assertCatalogItemCanBeModified(state);
       const reference = normalizeExternalCatalogItemReference(command);
+      if (
+        state.externalCatalogItemReferences.some(
+          (existing) =>
+            existing.providerKey === reference.providerKey && existing.externalKey === reference.externalKey,
+        )
+      ) {
+        return [];
+      }
 
       return [
         {
