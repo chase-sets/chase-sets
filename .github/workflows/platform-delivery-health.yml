@@ -69,7 +69,7 @@ jobs:
         if: steps.collect.outcome == 'success'
         run: |
           set -euo pipefail
-          if ! jq -e '.releaseLag.breach == false' artifacts/release-health/delivery-health/delivery-health.json >/dev/null; then
+          if ! jq -e 'type == "object" and (.releaseLag | type == "object") and (.releaseLag.breach | type == "boolean") and (.releaseLag.breach == false)' artifacts/release-health/delivery-health/delivery-health.json >/dev/null; then
             echo "Main-to-production lag receipt is missing, invalid, or exceeded the 30-minute bound; see the release-lag receipt." >&2
             exit 1
           fi
