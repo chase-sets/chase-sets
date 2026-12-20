@@ -47,11 +47,7 @@ const eventTypes = [
   "identity.user.suspended",
   "identity.user.reactivated",
 ];
-const roles = [
-  "auth_user_source_reader",
-  "auth_user_target_writer",
-  "auth_user_lease_writer",
-] as const;
+const roles = ["auth_user_source_reader", "auth_user_target_writer", "auth_user_lease_writer"] as const;
 const schemas = [
   "auth_user_events",
   "auth_user_native",
@@ -420,19 +416,31 @@ it.skipIf(!config)(
         // without a time, repeated and missing auth methods and passkeys,
         // and a relinked, a second and a conflicting social login.
         await created("usr_a", { primaryEmail: " Ann@X.io " });
-        await on("usr_a", "contact-method-added", { contactMethodId: "c_a2", contactMethodType: "email", value: "ANN@x.io " });
+        await on("usr_a", "contact-method-added", {
+          contactMethodId: "c_a2",
+          contactMethodType: "email",
+          value: "ANN@x.io ",
+        });
         await on("usr_a", "contact-method-added", {
           contactMethodId: "c_a3",
           contactMethodType: "phone",
           value: "1 (555) 000-1111",
         });
-        await on("usr_a", "contact-method-verified", { contactMethodId: "c_a2", verifiedAt: "2026-12-02T00:00:00.000Z" });
+        await on("usr_a", "contact-method-verified", {
+          contactMethodId: "c_a2",
+          verifiedAt: "2026-12-02T00:00:00.000Z",
+        });
         await on("usr_a", "contact-method-verified", { contactMethodId: "c_a3" });
         for (const authMethod of ["password", "passkey", "password", undefined])
           await on("usr_a", "auth-method-enabled", authMethod === undefined ? {} : { authMethod });
         for (const credentialId of ["pk2", "pk1", "pk2"]) await on("usr_a", "passkey-registered", { credentialId });
         await link("usr_a", { providerName: "google", providerSubject: "s1", email: " A@x.io" });
-        await link("usr_a", { providerName: "google", providerSubject: "s1", email: "B@x.io", linkedAt: "2026-12-04T00:00:00.000Z" });
+        await link("usr_a", {
+          providerName: "google",
+          providerSubject: "s1",
+          email: "B@x.io",
+          linkedAt: "2026-12-04T00:00:00.000Z",
+        });
         await link("usr_a", { providerName: "github", providerSubject: "s2", email: "g@x.io" });
         await link("usr_a", { providerName: "google", providerSubject: "dup", email: "d@x.io" });
         // usr_b: a verified primary phone method, a password, a profile
@@ -454,9 +462,17 @@ it.skipIf(!config)(
         // usr_c: an empty primary email, a number for its name, then an
         // added email that takes over registration's lookup.
         await created("usr_c", { primaryEmail: "", displayName: 7 });
-        await on("usr_c", "contact-method-added", { contactMethodId: "c_c1", contactMethodType: "email", value: "Shared@X.io" });
+        await on("usr_c", "contact-method-added", {
+          contactMethodId: "c_c1",
+          contactMethodType: "email",
+          value: "Shared@X.io",
+        });
         // Updates of an unknown user touch nothing, and other types pass by.
-        await on("usr_missing", "contact-method-added", { contactMethodId: "c_m", contactMethodType: "email", value: "m@x.io" });
+        await on("usr_missing", "contact-method-added", {
+          contactMethodId: "c_m",
+          contactMethodType: "email",
+          value: "m@x.io",
+        });
         await on("usr_missing", "suspended", {});
         await on("usr_a", "auth-method-disabled", { authMethod: "password" });
         await appendTo("identity.account-acc_a", "identity.account.created", { accountId: "acc_a" });
@@ -480,9 +496,13 @@ it.skipIf(!config)(
           '["pk1", "pk2"]',
         ]);
         expect(
-          (JSON.parse(String(usrA.social_login_links)) as { providerName: string; providerSubject: string; email: string }[]).map(
-            (l) => [l.providerName, l.providerSubject, l.email],
-          ),
+          (
+            JSON.parse(String(usrA.social_login_links)) as {
+              providerName: string;
+              providerSubject: string;
+              email: string;
+            }[]
+          ).map((l) => [l.providerName, l.providerSubject, l.email]),
         ).toEqual([
           ["github", "s2", "g@x.io"],
           ["google", "dup", "d@x.io"],
