@@ -258,8 +258,8 @@ function liveStockValues(
   const retained = !hasTcgplayerLiveColumns(row.values);
   if (retained && (row.values.pendingQuantityDelta === undefined || row.values.tcgplayerSku === undefined)) return null;
   const columns = new Map(Object.entries(row.values).map(([key, text]) => [normalizeHeader(key), text.trim()]));
-  const tcgplayerId =
-    columns.get("tcgplayercustomlistingid") ?? columns.get("tcgplayerid") ?? columns.get("tcgplayersku") ?? "";
+  const tcgplayerCustomListingId = columns.get("tcgplayercustomlistingid") || "";
+  const tcgplayerId = tcgplayerCustomListingId || columns.get("tcgplayerid") || columns.get("tcgplayersku") || "";
   if (isTcgplayerCustomListingId(tcgplayerId)) {
     const title = columns.get("productname") || columns.get("title") || "";
     const setName = columns.get("setname") ?? "";

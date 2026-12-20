@@ -4,6 +4,7 @@ import {
   type ChannelExportSchemaPin,
   type ChannelExportSurface,
   type ParsedTcgplayerExport,
+  type TcgplayerExportParseDiagnostics,
   type TcgplayerExportIngestLimits,
   type TcgplayerExportParseResult,
   type TcgplayerParsedExportRow,
@@ -31,6 +32,18 @@ export function parseTcgplayerFullExport(
   }>,
   limits: TcgplayerExportIngestLimits,
 ): TcgplayerExportParseResult {
+  const diagnostics = parseTcgplayerFullExportWithDiagnostics(input, limits);
+  return "parsed" in diagnostics ? diagnostics.parsed : diagnostics;
+}
+
+export function parseTcgplayerFullExportWithDiagnostics(
+  input: Readonly<{
+    csv: string;
+    surface: ChannelExportSurface;
+    pinnedSchema?: ChannelExportSchemaPin | null;
+  }>,
+  limits: TcgplayerExportIngestLimits,
+): TcgplayerExportParseDiagnostics | Readonly<{ kind: "refused"; reason: TcgplayerRowRefusalReason }> {
   try {
     assertTcgplayerExportIngestLimits(limits);
     assertParseInput(input);
@@ -97,7 +110,7 @@ export function parseTcgplayerFullExport(
     completeness: "unverified",
     rows,
   };
-  return { ...parsed, customListingRowCount };
+  return { parsed, customListingRowCount };
 }
 
 export function serializeCsv(header: readonly string[], rows: readonly Readonly<Record<string, string>>[]): string {

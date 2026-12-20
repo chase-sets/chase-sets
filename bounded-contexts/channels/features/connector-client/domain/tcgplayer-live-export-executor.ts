@@ -194,9 +194,8 @@ export function createTcgplayerLiveExportExecutor(ports: Ports): ConnectorExecut
     )
       return terminal("parse-refused");
     if (parsed.parsedRowCount > limits.maxRecords) return terminal("cap-exceeded");
-    const { customListingRowCount: _customListingRowCount, ...wireParsed } = parsed;
     const snapshot: DerivedTcgplayerSnapshot = {
-      parsed: { ...wireParsed, surface: "live" },
+      parsed: { ...parsed, surface: "live" },
       fileSha256: handoff.fileSha256,
       capturedAt: handoff.downloadedAt,
     };

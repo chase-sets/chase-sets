@@ -139,7 +139,6 @@ describe("manual-sync runtime binding", () => {
       header: ["TCGplayer Id", "Total Quantity", "Add to Quantity", "TCG Marketplace Price"],
       conditionColumn: "absent" as const,
       parsedRowCount: 1,
-      customListingRowCount: 0,
       completeness: "unverified" as const,
       rows: [
         {

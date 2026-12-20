@@ -170,6 +170,23 @@ describe("inventory import source adapters", () => {
     });
   });
 
+  it("falls back to TCGplayer Id when an empty custom-listing column is present", () => {
+    const rows = tcgplayerCsvImportAdapter.normalize({
+      csvText:
+        "TCGplayer Custom Listing Id,TCGplayer Id,Product Name,Set Name,Condition,Total Quantity,TCG Marketplace Price\n,C-12345,Pikachu,Jungle,Near Mint,2,1.25",
+      quantityMode: "replace",
+      defaultStorageLocationId: "loc_1",
+    });
+
+    expect(rows[0]).toMatchObject({
+      values: {
+        importSkipReason: "Custom TCGplayer listings have no TCGplayer SKU to link.",
+        tcgplayerCustomListingId: "C-12345",
+      },
+      externalReferences: [],
+    });
+  });
+
   it("keeps TCGplayer product id as an ordered fallback when the row also has a SKU", () => {
     const rows = tcgplayerCsvImportAdapter.normalize({
       csvText:

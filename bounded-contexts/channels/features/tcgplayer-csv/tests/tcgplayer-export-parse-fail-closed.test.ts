@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { formatTcgplayerMinorUnits, parseTcgplayerFullExport, parseTcgplayerMoneyToMinorUnits } from "../domain/csv";
+import {
+  formatTcgplayerMinorUnits,
+  parseTcgplayerFullExport,
+  parseTcgplayerFullExportWithDiagnostics,
+  parseTcgplayerMoneyToMinorUnits,
+} from "../domain/csv";
 import { tcgplayerLiveExportHeader } from "../domain/profile";
 import { tcgplayerRowRefusalReasons } from "../domain/contracts";
 
@@ -81,8 +86,11 @@ describe("tcgplayer-export-parse-fail-closed", () => {
     expect(parseTcgplayerFullExport({ csv, surface: "staged" }, { maxRecords: 10 })).toMatchObject({
       kind: "parsed",
       parsedRowCount: 1,
-      customListingRowCount: 2,
       rows: [{ externalKey: "product:12345" }],
+    });
+    expect(parseTcgplayerFullExportWithDiagnostics({ csv, surface: "staged" }, { maxRecords: 10 })).toEqual({
+      parsed: expect.objectContaining({ parsedRowCount: 1 }),
+      customListingRowCount: 2,
     });
     expect(
       parseTcgplayerFullExport(

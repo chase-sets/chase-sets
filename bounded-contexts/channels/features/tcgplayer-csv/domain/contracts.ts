@@ -72,12 +72,14 @@ export type ParsedTcgplayerExport = Readonly<{
   rows: readonly TcgplayerParsedExportRow[];
 }>;
 
-export type ParsedTcgplayerExportWithCustomListings = ParsedTcgplayerExport &
-  Readonly<{ customListingRowCount: number }>;
-
 export type TcgplayerExportParseResult =
-  | ParsedTcgplayerExportWithCustomListings
+  | ParsedTcgplayerExport
   | Readonly<{ kind: "refused"; reason: TcgplayerRowRefusalReason }>;
+
+export type TcgplayerExportParseDiagnostics = Readonly<{
+  parsed: ParsedTcgplayerExport;
+  customListingRowCount: number;
+}>;
 
 export type ChannelInventorySnapshot = Readonly<{
   snapshotId: string;

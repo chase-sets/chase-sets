@@ -43,7 +43,6 @@ describeDb("live-export-snapshot manual golden parity", () => {
         header,
         conditionColumn: "absent",
         parsedRowCount: 1,
-        customListingRowCount: 0,
         completeness: "unverified",
         rows: [
           {
@@ -142,7 +141,7 @@ describeDb("live-export-snapshot manual golden parity", () => {
       capturedAt: at,
       capturedAtSource: "ingest",
     });
-    expect(result).toMatchObject({ kind: "parsed", parsedRowCount: 1, customListingRowCount: 1 });
+    expect(result).toMatchObject({ kind: "parsed", parsedRowCount: 1 });
     const read = await services.tcgplayerCsv.readLatestSnapshotRows({ connectionId, surface: "live", maxRows: 10 });
     if (!read) {
       throw new Error("expected the mixed custom-row snapshot to be readable");
