@@ -233,6 +233,8 @@ groups! {
         streams: &[];
     "price-inventory" => chase_sets_pricing_inventory_input_runner,
         streams: &[];
+    "price-catalog" => chase_sets_pricing_catalog_input_runner,
+        streams: &[];
     "discovery-offer" => chase_sets_discovery_offer_standing_runner,
         streams: &[];
     "identity-account" => chase_sets_identity_account_runner,
@@ -247,6 +249,8 @@ groups! {
         streams: chase_sets_identity_membership_runner::STREAM_PREFIXES;
     "identity-user" => chase_sets_identity_user_runner,
         streams: chase_sets_identity_user_runner::STREAM_PREFIXES;
+    "auth-session" => chase_sets_auth_session_runner,
+        streams: chase_sets_auth_session_runner::STREAM_PREFIXES;
 }
 
 /// One subscription of a group that reads several sources: its replay contract,
