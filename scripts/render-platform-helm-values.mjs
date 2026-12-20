@@ -242,7 +242,9 @@ export const doksStagingNativeProjectionGroups = [
   "turnaround",
 ];
 export const doksStagingWorkerNativeGroupsEnv = doksWorkerAllocationHostEnv.map((entry) =>
-  entry.name === "WORKER_NATIVE_PROJECTION_GROUPS" ? { ...entry, value: doksStagingNativeProjectionGroups.join(",") } : entry,
+  entry.name === "WORKER_NATIVE_PROJECTION_GROUPS"
+    ? { ...entry, value: doksStagingNativeProjectionGroups.join(",") }
+    : entry,
 );
 
 // The worker drains its relay, push dispatcher, runner loops and dispatch pump
