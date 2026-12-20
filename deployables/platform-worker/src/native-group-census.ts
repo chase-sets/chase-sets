@@ -17,14 +17,13 @@ import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import pg from "pg";
 import { bootstrapContextDatabase, composeModuleSchemaSql } from "@chase-sets/bounded-context-runtime";
 import { createPgPool, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
-import { managedPostgresRunnerCaFileName } from "@chase-sets/event-core-postgres/pool";
+import { admitPostgresClientConnection, managedPostgresRunnerCaFileName } from "@chase-sets/event-core-postgres/pool";
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
 import { bootstrapPlatformControlPlane } from "@chase-sets/platform-runtime/control-plane";
 import { workerContextRegistry } from "./context-registry";
@@ -85,17 +84,20 @@ export function planCensus(names: readonly string[], indexing: string | undefine
 /** A deployed context URL as the host would verify it, re-pointed at the census CA bundle. */
 export function censusSourceUrl(raw: string | undefined, managedCa: string, bundle: string): string {
   if (!raw || !/^[\x21-\x7e]+$/u.test(raw)) throw new Error("A source context URL is missing.");
+  // The managed client's own admission decides the URL is verified against the exported CA.
+  let verified = false;
+  try {
+    verified =
+      basename(managedCa) === managedPostgresRunnerCaFileName &&
+      admitPostgresClientConnection(raw, { GITHUB_ACTIONS: "true", RUNNER_TEMP: dirname(managedCa) }).transport ===
+        "verified-managed";
+  } catch {
+    verified = false;
+  }
   const url = new URL(raw);
-  const params = url.searchParams;
-  if (
-    !["postgres:", "postgresql:"].includes(url.protocol) ||
-    params.get("sslmode") !== "verify-full" ||
-    params.get("uselibpqcompat") !== "true" ||
-    params.get("sslrootcert") !== managedCa ||
-    [...params.keys()].length !== 3
-  )
+  if (!verified || [...url.searchParams.keys()].length !== 3)
     throw new Error("A source context URL is not a verified managed URL.");
-  params.set("sslrootcert", bundle);
+  url.searchParams.set("sslrootcert", bundle);
   return url.href;
 }
 
@@ -150,24 +152,24 @@ export function parseBinaryReport(text: string, plan: CensusPlan): readonly Grou
 
 const identifier = /^[a-z][a-z0-9_]{0,62}$/u;
 
-async function withClient<T>(url: URL | string, work: (client: pg.Client) => Promise<T>) {
-  const client = new pg.Client({ connectionString: url.toString() });
-  await client.connect();
+function poolFor(url: string, max = 2) {
+  return createPgPool(url, { max }) as PgTransactionalPool & { end: () => Promise<void> };
+}
+
+/** One loopback session through the managed client seam. */
+async function withClient<T>(url: URL | string, work: (db: PgTransactionalPool) => Promise<T>) {
+  const pool = poolFor(url.toString(), 1);
   try {
-    return await work(client);
+    return await work(pool);
   } finally {
-    await client.end();
+    await pool.end();
   }
 }
 
-function poolFor(url: string) {
-  return createPgPool(url, { max: 2 }) as PgTransactionalPool & { end: () => Promise<void> };
-}
-
 /** A fresh login role owning a fresh database of the same name, on the disposable server. */
-async function createOwnedDatabase(admin: pg.Client, name: string) {
+async function createOwnedDatabase(admin: PgTransactionalPool, name: string) {
   if (!identifier.test(name)) throw new Error("invalid disposable name");
-  const existing = await admin.query(
+  const existing = await admin.query<{ taken: boolean }>(
     "SELECT EXISTS (SELECT FROM pg_roles WHERE rolname=$1) OR EXISTS (SELECT FROM pg_database WHERE datname=$1) AS taken",
     [name],
   );

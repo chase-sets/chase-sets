@@ -1,10 +1,10 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
-import pg from "pg";
 import { expect, it } from "vitest";
 import { composeModuleSchemaSql } from "@chase-sets/bounded-context-runtime";
 import { createPgPool, createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { managedPostgresRunnerCaFileName } from "@chase-sets/event-core-postgres/pool";
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
 import { runNativeGroupCensus } from "../src/native-group-census";
 
@@ -29,13 +29,12 @@ function configuration() {
   return { url: u, marker, binary };
 }
 
-async function query<Row extends pg.QueryResultRow>(url: URL | string, sql: string, values: unknown[] = []) {
-  const client = new pg.Client({ connectionString: url.toString() });
-  await client.connect();
+async function query<Row = Record<string, unknown>>(url: URL | string, sql: string, values: unknown[] = []) {
+  const pool = createPgPool(url.toString(), { max: 1 }) as PgTransactionalPool & { end(): Promise<void> };
   try {
-    return (await client.query<Row>(sql, values)).rows;
+    return (await pool.query<Row>(sql, values)).rows;
   } finally {
-    await client.end();
+    await pool.end();
   }
 }
 
@@ -126,7 +125,7 @@ it.skipIf(!config)(
       const certificates = await createCertificates(dir);
       const proxy = await startTlsProxy(certificates.serverB, { host: "127.0.0.1", port: Number(admin.port) });
       try {
-        const managedCa = join(dir, "managed", "ca.pem");
+        const managedCa = join(dir, "managed", managedPostgresRunnerCaFileName);
         await mkdir(join(dir, "managed"));
         await writeFile(managedCa, await readFile(certificates.caB, "utf8"));
         const sourceUrl = new URL(sourcePlain.href);
