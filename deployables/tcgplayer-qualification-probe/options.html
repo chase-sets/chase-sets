@@ -1,0 +1,29 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>Staged import qualification probe</title>
+<style>
+  body {
+    font: 14px system-ui;
+    max-width: 42rem;
+    margin: 2rem auto;
+  }
+  button {
+    margin: 0.3rem;
+    padding: 0.5rem 1rem;
+  }
+  pre {
+    white-space: pre-wrap;
+    background: #f4f4f4;
+    padding: 1rem;
+    min-height: 5rem;
+  }
+</style>
+<h1>Founder qualification probe</h1>
+<p>
+  This load-unpacked probe records only form keys, response metadata, closed JSON shapes and UTC timing. It never stores
+  values, cookies, headers or bodies.
+</p>
+<button id="start">Attach to active store tab</button><button id="stop">Stop and detach</button
+><button id="download">Download closed receipt</button>
+<pre id="status">Stopped</pre>
+<script type="module" src="options.js"></script>

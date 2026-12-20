@@ -1,0 +1,94 @@
+import { describe, expect, it } from "vitest";
+import { tcgplayerStagedImportCandidateClassification } from "../../../bounded-contexts/channels/features/connector-client/domain/tcgplayer-staged-import-classification";
+import { captureDigest, decodeCaptureReceipt, qualificationFromCapture, type CaptureReceipt } from "../src/capture";
+
+const fields = (hop: "initialize" | "upload" | "finalize") =>
+  tcgplayerStagedImportCandidateClassification[hop].map((field) => field.key);
+function receipt(): CaptureReceipt {
+  const ack = (hop: "initialize" | "upload" | "finalize", continuation = false) => ({
+    hop,
+    fields: continuation ? [...fields(hop), "stagedPricingUploadId"] : fields(hop),
+    status: 200,
+    contentType: "application/json",
+    byteSize: 200,
+    shape: {
+      kind: "top-level" as const,
+      fields: (continuation ? [...fields(hop), "stagedPricingUploadId"] : fields(hop)).map((key) => ({
+        key,
+        value:
+          continuation && key === "stagedPricingUploadId"
+            ? { kind: "continuation" as const }
+            : { kind: "literal" as const, value: true as const },
+      })),
+    },
+    startedAt: "2026-12-19T10:00:00.000Z",
+    completedAt: "2026-12-19T10:00:01.000Z",
+  });
+  return {
+    schemaVersion: 1,
+    kind: "tcgplayer-staged-import-capture",
+    providerBuild: "founder-build-1",
+    capturedAt: "2026-12-19T10:00:00.000Z",
+    pageOrigin: {
+      host: "store.tcgplayer.com",
+      forms: ["initialize", "upload", "finalize"].map((hop) => ({
+        hop: hop as "initialize" | "upload" | "finalize",
+        fields: fields(hop as "initialize" | "upload" | "finalize"),
+      })),
+    },
+    hops: [
+      {
+        hop: "priorRead",
+        fields: [],
+        status: 200,
+        contentType: "text/csv",
+        byteSize: 400,
+        shape: null,
+        startedAt: "2026-12-19T10:00:00.000Z",
+        completedAt: "2026-12-19T10:00:01.000Z",
+      },
+      ack("initialize", true),
+      ack("upload"),
+      ack("finalize"),
+      {
+        hop: "finalRead",
+        fields: [],
+        status: 200,
+        contentType: "text/csv",
+        byteSize: 400,
+        shape: null,
+        startedAt: "2026-12-19T10:00:04.000Z",
+        completedAt: "2026-12-19T10:00:05.000Z",
+      },
+    ],
+    continuation: { field: "stagedPricingUploadId", type: "url-safe-token" },
+    readbackHeader: ["TCGplayer Id", "Total Quantity", "Add to Quantity", "TCG Marketplace Price"],
+  };
+}
+describe("staged-import qualification capture", () => {
+  it("converts a closed receipt and records its sanitized digest", () => {
+    const input = receipt();
+    const result = qualificationFromCapture(input, "2026-12-19T10:01:00.000Z");
+    expect(result.source).toBe("founder-session");
+    expect(result.captureDigest).toBe(captureDigest(decodeCaptureReceipt(input)));
+    expect(
+      result.acknowledgement.initialize.fields.find((field) => field.key === "stagedPricingUploadId")?.value,
+    ).toEqual({ kind: "continuation" });
+    expect(result.hops.initialize.maximumDurationMs).toBe(2000);
+  });
+  it("refuses unknown form fields, value-shaped data and credential-shaped keys", () => {
+    const unknown = structuredClone(receipt()) as any;
+    unknown.pageOrigin.forms[1].fields.push("data[n][unknown]");
+    expect(() => qualificationFromCapture(unknown)).toThrow(/field-mapping/);
+    const value = structuredClone(receipt()) as any;
+    value.hops[1].shape = { kind: "object", fields: [] };
+    expect(() => qualificationFromCapture(value)).toThrow(/shape/);
+    const secret = structuredClone(receipt()) as any;
+    secret.hops[1].shape.fields[0].key = "session-key";
+    expect(() => qualificationFromCapture(secret)).toThrow(/field/);
+  });
+  it("rejects unknown receipt members before hashing", () => {
+    const extra = { ...receipt(), unexpected: true };
+    expect(() => decodeCaptureReceipt(extra)).toThrow(/record/);
+  });
+});
