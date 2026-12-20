@@ -4551,6 +4551,15 @@ jobs:
 
           node ./scripts/production-release-marker.mjs reconcile
           unset PRODUCTION_MARKER_PUSH_TOKEN
+          mkdir -p artifacts/release-health
+          rollback_failure_receipt="artifacts/release-health/production-rollback-target-failure.json"
+          write_rollback_failure_receipt() {
+            if [ ! -s "$rollback_failure_receipt" ]; then
+              printf '%s\n' '{"schemaVersion":"platform-deploy-step-failure/v1","phase":"production-marker","message":"rollback target capture failed before mutation"}' > "$rollback_failure_receipt"
+            fi
+          }
+          trap write_rollback_failure_receipt EXIT
+
           git fetch origin production --tags
           last_known_good_commit="$(git rev-parse origin/production)"
           release_tag="$(
@@ -4560,6 +4569,7 @@ jobs:
           )"
           if [ -z "$release_tag" ]; then
             echo "Production marker ${last_known_good_commit} has no release-* tag; refusing mutation without rollback identity." >&2
+            printf '%s\n' '{"schemaVersion":"platform-deploy-step-failure/v1","phase":"production-marker","message":"production marker has no release tag"}' > "$rollback_failure_receipt"
             exit 1
           fi
 
@@ -4581,9 +4591,9 @@ jobs:
           rollback_index_path="${RUNNER_TEMP}/production-rollback-index.json"
           printf '%s' "$rollback_index_json" > "$rollback_index_path"
 
-          mkdir -p artifacts/release-health
           target_path="artifacts/release-health/production-rollback-target.json"
-          node ./scripts/platform-kubernetes-deployment.mjs capture-rollback-target \
+          rollback_capture_error_path="${RUNNER_TEMP}/production-rollback-target-error.txt"
+          if ! node ./scripts/platform-kubernetes-deployment.mjs capture-rollback-target \
             --registry-name="$registry_name" \
             --repository="$PLATFORM_IMAGE_REPOSITORY" \
             --tag="$last_known_good_commit" \
@@ -4595,7 +4605,16 @@ jobs:
             --namespace="$CHASE_SETS_KUBERNETES_NAMESPACE" \
             --release="$CHASE_SETS_HELM_RELEASE" \
             --out="$target_path" \
-            --github-output="$GITHUB_OUTPUT"
+            --github-output="$GITHUB_OUTPUT" 2>"$rollback_capture_error_path"; then
+            if grep -Eqi 'does not match captured rollback identity|production marker.*mismatch|rollback identity.*mismatch' "$rollback_capture_error_path"; then
+              echo "Production rollback target capture refused: rollback identity mismatch." >&2
+              printf '%s\n' '{"schemaVersion":"platform-deploy-step-failure/v1","phase":"production-marker","message":"rollback identity mismatch"}' > "$rollback_failure_receipt"
+            else
+              echo "Production rollback target capture failed; refusing production mutation." >&2
+              printf '%s\n' '{"schemaVersion":"platform-deploy-step-failure/v1","phase":"production-marker","message":"rollback target capture failed"}' > "$rollback_failure_receipt"
+            fi
+            exit 1
+          fi
 
           image_exists=true
 
@@ -4606,6 +4625,8 @@ jobs:
               smoke_verified=true
             fi
           fi
+
+          trap - EXIT
 
           {
             echo "image_exists=${image_exists}"
@@ -5673,6 +5694,7 @@ jobs:
             --diagnostics artifacts/release-health/production-kubernetes-deploy-diagnostics.json \
             --diagnostics artifacts/release-health/production-readiness-gate.json \
             --diagnostics artifacts/release-health/production-rollback.json \
+            --diagnostics artifacts/release-health/production-rollback-target-failure.json \
             --diagnostics artifacts/release-health/production-kubernetes-deploy-attempts.json \
             --diagnostics artifacts/release-health/registry-gc-gate.json \
             --diagnostics artifacts/release-health/registry-gc-probe.json \
@@ -5783,6 +5805,7 @@ jobs:
             artifacts/release-health/production-readiness-gate.json
             artifacts/release-health/production-rollback.json
             artifacts/release-health/production-rollback-target.json
+            artifacts/release-health/production-rollback-target-failure.json
             artifacts/release-health/production-rollback-readiness.json
             artifacts/release-health/production-kubernetes-deploy-diagnostics.json
             artifacts/release-health/production-kubernetes-deployment-transition.json

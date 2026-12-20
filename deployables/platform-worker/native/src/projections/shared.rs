@@ -137,6 +137,8 @@ groups! {
         streams: chase_sets_settlement_payout_readiness_runner::STREAM_PREFIXES;
     "auth-account" => chase_sets_auth_identity_account_runner,
         streams: &[];
+    "auth-capability" => chase_sets_auth_identity_account_capability_runner,
+        streams: &[];
     "auth-invitation" => chase_sets_auth_identity_invitation_runner,
         streams: &[];
     "auth-membership" => chase_sets_auth_identity_membership_runner,
@@ -425,6 +427,13 @@ multi_groups! {
             (CHECKOUT, CHECKOUT_ORDER, &[]),
             (MARKETPLACE, MARKETPLACE_ORDER, &[]),
             (ORDERING, ORDERING_ORDER, &[])
+        ];
+    "ship-evidence" => chase_sets_pricing_shipping_evidence_runner,
+        sources: [ordering, payments, fulfillment],
+        members: [
+            (ORDERING, ORDERING_ORDER, &[]),
+            (PAYMENTS, PAYMENTS_ORDER, &[]),
+            (FULFILLMENT, FULFILLMENT_ORDER, &[])
         ];
 }
 

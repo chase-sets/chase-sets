@@ -821,6 +821,15 @@ fn each_multi_source_group_binds_its_runners_subscriptions_in_run_order() {
             (&market::ORDERING, market::ORDERING_ORDER),
         ])
     );
+    use chase_sets_pricing_shipping_evidence_runner as evidence;
+    assert_eq!(
+        members("ship-evidence"),
+        expect(&[
+            (&evidence::ORDERING, evidence::ORDERING_ORDER),
+            (&evidence::PAYMENTS, evidence::PAYMENTS_ORDER),
+            (&evidence::FULFILLMENT, evidence::FULFILLMENT_ORDER),
+        ])
+    );
     // Only the market group reads the indexing decision.
     assert_eq!(
         shared::MULTI_GROUPS

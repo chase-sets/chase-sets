@@ -408,6 +408,7 @@ export function classifyDeploymentRootCause(input = {}) {
     /projection.{0,80}(?:convergence|checkpoint|freshness).{0,80}(?:timed out|timeout|failed)|blocking verification/i;
   const productionMarkerIdentityPattern =
     /Helm revision.{0,120}does not match captured rollback identity|production marker.{0,120}(?:mismatch|does not match)|rollback identity.{0,120}(?:mismatch|does not match)/i;
+  const productionMarkerReleaseTagPattern = /production marker.{0,120}(?:has no release tag|no release-\* tag)/i;
 
   if (input.superseded === true || /superseded-pre-mutation/.test(phaseHint)) {
     return rootCauseRecord("superseded-pre-mutation", input, steps, text);
@@ -494,6 +495,13 @@ export function classifyDeploymentRootCause(input = {}) {
     );
   }
   const productionMarkerPhase = /^(?:production-deploy|production-verification|production-marker)$/.test(phaseHint);
+  if (productionMarkerPhase && productionMarkerReleaseTagPattern.test(allText)) {
+    return rootCauseRecord("production-marker-identity-mismatch", input, steps, text, {
+      providerReason: "production marker has no release tag",
+      phase: "production-marker",
+      affectedComponent: "production-marker",
+    });
+  }
   if (productionMarkerPhase && productionMarkerIdentityPattern.test(allText)) {
     return rootCauseRecord(
       "production-marker-identity-mismatch",
