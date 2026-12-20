@@ -46,6 +46,10 @@ runs:
 
     - name: Rust toolchain and the Corten CLI at the pinned revision
       shell: bash
+      env:
+        # Bound a transient GitHub fetch outage; do not let cargo install consume the whole job.
+        CARGO_HTTP_TIMEOUT: "30"
+        CARGO_NET_RETRY: "2"
       working-directory: deployables/corten-pilot
       run: |
         set -euo pipefail
@@ -56,7 +60,7 @@ runs:
         test -n "$git" && test -n "$rev"
         # Skipped when the cached binary was built from the same revision (cargo's install records
         # are cached with it).
-        cargo install --locked --git "$git" --rev "$rev" corten-cli
+        timeout --signal=TERM --kill-after=30s 10m cargo install --locked --git "$git" --rev "$rev" corten-cli
 
     - name: corten check (cargo fmt, corten fmt, clippy -D warnings, the scripts' types, tests)
       shell: bash
