@@ -17,12 +17,12 @@ static environment-topology guard verifies that the rendered block below is exac
 | `doks.chasesets.com` | current | production | diagnostic | A6 |
 | `grafana.chasesets.com` | current | production | service | A10 |
 | `marketplace.chasesets.com` | current | production | application | A3 |
-| `marketplace.doks.chasesets.com` | current | production | diagnostic | A6 |
 | `otel.chasesets.com` | current | production | service | A10 |
 | `prometheus.chasesets.com` | current | production | service | A10 |
 | `www.chasesets.com` | current | production | application | A3 |
 | `www.doks.chasesets.com` | current | production | diagnostic | A6 |
 | `api.chasesets.com` | reserved | production | application | Future public API and provider callbacks; docs/architecture/environment-domain-names.md#api-hosts |
+| `marketplace.doks.chasesets.com` | reserved | production | diagnostic | production_marketplace_public_enabled; Terraform creates this diagnostic alias only when the public marketplace proof posture is enabled. |
 | `admin-corten.staging.chasesets.com` | current | staging | application | A3 |
 | `admin.doks.staging.chasesets.com` | current | staging | diagnostic | A6 |
 | `admin.staging.chasesets.com` | current | staging | application | A3 |
