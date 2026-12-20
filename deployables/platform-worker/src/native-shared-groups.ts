@@ -154,6 +154,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "auth-identity-invitation-projection",
     sourceContextName: "identity",
   }),
+  "auth-membership": Object.freeze({
+    targetContextName: "auth",
+    projectionName: "auth-identity-membership-projection",
+    sourceContextName: "identity",
+  }),
   "item-facts": Object.freeze({
     targetContextName: "channels",
     projectionName: "channel-fulfillment-item-facts",
@@ -367,6 +372,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
   "consent-state": Object.freeze({
     targetContextName: "identity",
     projectionName: "identity-consent-current-state-projection",
+    sourceContextName: "identity",
+  }),
+  "identity-membership": Object.freeze({
+    targetContextName: "identity",
+    projectionName: "identity-membership-projection",
     sourceContextName: "identity",
   }),
   "affected-line": Object.freeze({
