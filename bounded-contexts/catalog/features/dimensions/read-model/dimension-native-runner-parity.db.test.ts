@@ -544,9 +544,37 @@ it.skipIf(!config)(
         note("a", await probe());
         await ts();
         await parity();
-        console.info("a-rows", JSON.stringify((await rows(native)).map(({ updated_at, ...r }) => r)));
-        console.info("a-options", JSON.stringify(await options(native)));
-        console.info("a-outbox", (await outbox(native)).length);
+        expect(
+          (await rows(native)).map((r) => [r.dimension_id, r.key, r.name, r.description, r.value_kind, r.option_matching, r.status]),
+        ).toEqual([
+          // A value kind without option matching keeps the stored matching.
+          ["c_a", "7", "Finish", "", "ordered", "exact", "archived"],
+          // An omitted value kind keeps the kind and resets the matching.
+          ["c_b", "key_c_b", "B", "About c_b", "ordered", "exact", "draft"],
+          ["c_c", "key_c_c", "Name c_c", "About c_c", "ordered", "nearest", "draft"],
+          ["c_d", "key_d2", "Name c_d", "About c_d", "unordered", "exact", "active"],
+        ]);
+        expect((await rows(native)).find((r) => r.dimension_id === "c_a")?.name_i18n).toBe(
+          '{"values": {"en": "Finish", "fr-CA": "Fini"}, "defaultLocale": "en"}',
+        );
+        // The reorder sets each listed option's place; a revision without
+        // applicability keeps it.
+        expect(
+          (await options(native)).map((o) => [o.option_id, o.code, o.label, o.display_order, o.numeric_value, o.status, o.applies_when]),
+        ).toEqual([
+          ["o1", "holo2", "Holo 2", 1, "2", "active", '[{"optionIds": ["x"], "dimensionId": "d2"}]'],
+          ["o2", "foil", "Foil 2", 2, "3", "active", "[]"],
+          ["o3", "7", "Three", 0, "10.250", "deprecated", "[]"],
+        ]);
+        // One invalidation per handled fact, on the one admin topic.
+        const outboxKeys = (await outbox(native)).map((o) => o.patch_key);
+        expect(outboxKeys).toHaveLength(27);
+        expect(new Set(outboxKeys)).toEqual(
+          new Set(["c_a", "c_b", "c_c", "c_missing", "c_d"].map((id) => "dimensions:" + stream(id))),
+        );
+        expect(await heads(native)).toMatchObject([
+          { topic: "catalog:admin:dimensions", patch_key: "dimensions:catalog.dimension-c_d" },
+        ]);
         console.info("a: lifecycle, options, unknown dimensions and filters, with their invalidations");
 
         // Hand the leased checkpoint to the incumbent on the native target and back.
@@ -708,4 +736,32 @@ it.skipIf(!config)(
   600_000,
 );
 
-const RECEIPTS: string[] = [];
+const RECEIPTS = [
+  "empty=applied 0 0",
+  "a=applied 29 27",
+  "b-incumbent=1",
+  "b-native=applied 31 1",
+  "f-steps=reset,completed",
+  "f-incumbent=completed",
+  "f-generation={\"state\":\"active\",\"rebuilding\":false,\"projection_revision\":1}",
+  "f-current=current",
+  "f-after=applied 31 0",
+  "g-steps=reset,completed",
+  "g-after=applied 31 0",
+  "d=applied 42 11",
+  "d-blocked=[[\"catalog.dimension-q1\",1],[\"catalog.dimension-q2\",0],[\"catalog.dimension-q4\",0],[\"catalog.dimension-q5\",0],[\"catalog.dimension-q6\",0],[\"catalog.dimension-q7\",0],[\"catalog.dimensionx-q3\",0]]",
+  "d-retry=still blocked",
+  "d-retry-none=already resolved",
+  "d-retry-incumbent=still-blocked",
+  "c-native=page refused",
+  "c-incumbent=1",
+  "c-resume=applied 43 0",
+  "o-native=page refused",
+  "o-incumbent=1",
+  "o-resume=applied 44 0",
+  "u-native=page refused",
+  "u-incumbent=1",
+  "u-resume=applied 45 0",
+  "e-steps=reset,recovery database error",
+  "e-incumbent=Projection group 'catalog.catalog-dimension-projection' cannot complete rebuild with blocked streams.",
+];
