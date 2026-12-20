@@ -36,8 +36,9 @@
 <h2>One compensation batch</h2>
 <p>
   Run this once, after the canary import has been made in the attached store tab. It reads Staged, sends one initialize,
-  upload and finalize that return the two canary rows to the baseline, and reads Staged again: five requests, one minute
-  apart. It cannot be run a second time.
+  upload and finalize that return the two canary rows to the baseline, and reads Staged again: five requests, at least
+  one minute apart. A Staged read may take up to three minutes. A stop at or before the first Staged read has sent
+  nothing and can be run again from this page; any later stop is final and the batch cannot be run a second time.
 </p>
 <label
   >Private baseline export, taken before the canary <input id="baseline" type="file" accept=".csv,text/csv"

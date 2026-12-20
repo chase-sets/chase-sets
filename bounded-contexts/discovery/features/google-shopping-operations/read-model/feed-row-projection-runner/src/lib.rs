@@ -18,10 +18,10 @@ use chase_sets_projection_runner::{Cascades, Replay};
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::time::Duration;
 
-/// The incumbent declares no batch or cascade sizes, so it checkpoints every
-/// 100 events and refreshes every listing of an item in one handler call. This
-/// runner refreshes at most one 500-listing budget per transaction and pass
-/// instead (see the README's handback section).
+/// The incumbent checkpoints every 100 events and declares the same 500-listing
+/// cascade chunk, so both writers refresh at most one budget of an item's
+/// listings per event and pass, under the same cursor (see the README's
+/// handback section).
 pub const REPLAY: Replay = Replay {
     subscription: SUBSCRIPTION,
     projection: PROJECTION,

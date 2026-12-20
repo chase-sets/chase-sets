@@ -24,16 +24,15 @@ fn binds_the_registered_manifest_and_checkpoint() {
     assert_eq!(sub["projectionName"], REPLAY.projection);
     assert_eq!(sub["subscriptionVersion"], REPLAY.version);
     assert_eq!(sub["eventTypes"], json!(EVENT_TYPES.as_slice()));
-    // The incumbent's defaults: batches and checkpoints of 100 and no declared
-    // cascade chunk, so it refreshes an item's listings in one handler call.
-    for absent in [
-        "batchSize",
-        "checkpointBatchSize",
-        "projectionCascadeChunkSize",
-        "streamPrefixes",
-        "handlerKind",
-        "inlineApply",
-    ] {
+    // The incumbent reads batches of 100 by default and declares checkpoints of
+    // 100 with the same 500-listing cascade chunk as this runner. Declaring both
+    // bounds its cascades in multi-event batches too, so both writers refresh one
+    // budget of an item's listings per event under the same cursor.
+    assert_eq!(
+        sub["checkpointBatchSize"],
+        json!(REPLAY.checkpoint_stride.get())
+    );
+    for absent in ["batchSize", "streamPrefixes", "handlerKind", "inlineApply"] {
         assert!(sub.get(absent).is_none(), "{absent}");
     }
     assert_eq!(REPLAY.checkpoint_stride.get(), 100);
@@ -41,6 +40,7 @@ fn binds_the_registered_manifest_and_checkpoint() {
         panic!("unbounded")
     };
     assert_eq!(budget.get(), 500);
+    assert_eq!(sub["projectionCascadeChunkSize"], json!(budget.get()));
     assert!(group.get("projectionRevision").is_none());
     assert_eq!(REPLAY.revision, 1);
     assert_eq!(group["resetStrategy"], "replay-only");
