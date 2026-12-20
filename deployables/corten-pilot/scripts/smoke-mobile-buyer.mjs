@@ -495,6 +495,16 @@ async function inspectCart(page, js, theme) {
   await toggle.press("Space");
   await expect(reputation).toBeVisible();
   await expect(lower).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const remove = first.getByRole("button", { name: "Remove", exact: true });
+  await remove.focus();
+  await expect(remove).toBeFocused();
+  const stickyBar = await bar.boundingBox();
+  const nav = await page.locator(".market-nav__phone").boundingBox();
+  assert(
+    stickyBar && nav && stickyBar.y + stickyBar.height <= nav.y,
+    "focused cart action remains above phone navigation",
+  );
 }
 
 async function deliveredCart(page, js, theme) {
