@@ -590,7 +590,7 @@ describe("bracketed staged import through the real coordinator", () => {
     ]);
   });
 
-  it("releases an already-satisfied batch unchanged, without a write, a publication result or a run", async () => {
+  it("holds an already-satisfied batch for the satisfied backoff, without a write, a publication result or a run", async () => {
     provider.state.rows[0]!["Total Quantity"] = "1";
     provider.state.rows[0]!["TCG Marketplace Price"] = "1.00";
     const f = await executorFixture(origin, provider);
@@ -602,13 +602,15 @@ describe("bracketed staged import through the real coordinator", () => {
     expect(f.settle).not.toHaveBeenCalled();
     // A Staged observation is not publication: nothing reports applied, so no listing state moves.
     expect(f.reports.some((report) => report.includes('"applied"'))).toBe(false);
-    const reports = f.reports.filter((report) => report.includes('"released"'));
+    // Not a bare release, which the server re-queues at once and would spend a Staged read every cycle.
+    expect(f.reports.some((report) => report.includes('"released"'))).toBe(false);
+    const reports = f.reports.filter((report) => report.includes('"staged-satisfied"'));
     expect(reports).toHaveLength(1);
     const body = JSON.parse(reports[0]!);
     expect(body.runSettlement).toBeUndefined();
     expect(body.outcomes.map((item: { outcome: unknown }) => item.outcome)).toEqual([
-      { kind: "abandoned", reason: "released" },
-      { kind: "abandoned", reason: "released" },
+      { kind: "abandoned", reason: "staged-satisfied" },
+      { kind: "abandoned", reason: "staged-satisfied" },
     ]);
     const journal = await f.journal.read(f.input.connectionId);
     expect(journal.reservations[0]!.stagedImport).toMatchObject({ state: "released", requestIndex: 0 });
@@ -1112,55 +1114,76 @@ describe("bracketed staged import through the real coordinator", () => {
     },
   );
 
-  it("refuses a release from a staged executor that composed no basis of its own", async () => {
-    provider.state.rows[0]!["Total Quantity"] = "1";
-    provider.state.rows[0]!["TCG Marketplace Price"] = "1.00";
+  it.each(["released", "staged-satisfied"] as const)(
+    "refuses a %s result from a staged executor that composed no basis of its own",
+    async (reason) => {
+      provider.state.rows[0]!["Total Quantity"] = "1";
+      provider.state.rows[0]!["TCG Marketplace Price"] = "1.00";
+      const f = await executorFixture(origin, provider);
+      // No basis reader: the executor declares zero rows itself, with no coordinator-composed basis.
+      const forger = {
+        ...f.executor,
+        stagedBasis: undefined,
+        prepare: (unit: Parameters<Executor["prepare"]>[0]) =>
+          f.executor.prepare(unit, {
+            connectionId: unit.reservation.connectionId,
+            pairingId: unit.reservation.pairingId!,
+            reservationId: unit.reservation.reservationId,
+            batchDigest: "0".repeat(64),
+            composedRows: [],
+            members: unit.members.map((member) => ({
+              operationId: member.operationId,
+              attemptId: member.attemptId,
+              claimGeneration: member.claimGeneration,
+              desiredStateSequence: "desiredStateSequence" in member ? member.desiredStateSequence : 0,
+              payloadDigest: member.payloadDigest,
+              externalListingId: "invented",
+              targetQuantity: 1,
+              targetPriceAmountMinor: 100,
+              externalKey: "product:999",
+              basisTotalQuantity: 1,
+              basisPriceAmountMinor: 100,
+              csvRow: null,
+            })),
+          }),
+      };
+      f.ports.executors.splice(0, f.ports.executors.length, {
+        ...forger,
+        dispatchOnce: async (unit) => ({
+          outcomes: unit.members.map((member) => {
+            if (!("desiredStateSequence" in member)) throw new Error("listing-only");
+            return {
+              operationId: member.operationId,
+              attemptId: member.attemptId,
+              claimGeneration: member.claimGeneration,
+              desiredStateSequence: member.desiredStateSequence,
+              outcome: { kind: "abandoned", reason },
+            } as const;
+          }),
+        }),
+      });
+      expect((await f.run()).outcome).toBe("unknown");
+      expect(provider.state.log).toEqual([]);
+      expect(f.reports.some((report) => report.includes(`"${reason}"`))).toBe(false);
+    },
+  );
+
+  it("refuses a satisfied result for a batch whose own basis composed rows", async () => {
     const f = await executorFixture(origin, provider);
-    // No basis reader: the executor declares zero rows itself, with no coordinator-composed basis.
-    const forger = {
-      ...f.executor,
-      stagedBasis: undefined,
-      prepare: (unit: Parameters<Executor["prepare"]>[0]) =>
-        f.executor.prepare(unit, {
-          connectionId: unit.reservation.connectionId,
-          pairingId: unit.reservation.pairingId!,
-          reservationId: unit.reservation.reservationId,
-          batchDigest: "0".repeat(64),
-          composedRows: [],
-          members: unit.members.map((member) => ({
-            operationId: member.operationId,
-            attemptId: member.attemptId,
-            claimGeneration: member.claimGeneration,
-            desiredStateSequence: "desiredStateSequence" in member ? member.desiredStateSequence : 0,
-            payloadDigest: member.payloadDigest,
-            externalListingId: "invented",
-            targetQuantity: 1,
-            targetPriceAmountMinor: 100,
-            externalKey: "product:999",
-            basisTotalQuantity: 1,
-            basisPriceAmountMinor: 100,
-            csvRow: null,
-          })),
-        }),
-    };
-    f.ports.executors.splice(0, f.ports.executors.length, {
-      ...forger,
-      dispatchOnce: async (unit) => ({
-        outcomes: unit.members.map((member) => {
-          if (!("desiredStateSequence" in member)) throw new Error("listing-only");
-          return {
-            operationId: member.operationId,
-            attemptId: member.attemptId,
-            claimGeneration: member.claimGeneration,
-            desiredStateSequence: member.desiredStateSequence,
-            outcome: { kind: "abandoned", reason: "released" },
-          } as const;
-        }),
+    replaceDispatch(f, async (unit) => ({
+      outcomes: unit.members.map((member) => {
+        if (!("desiredStateSequence" in member)) throw new Error("listing-only");
+        return {
+          operationId: member.operationId,
+          attemptId: member.attemptId,
+          claimGeneration: member.claimGeneration,
+          desiredStateSequence: member.desiredStateSequence,
+          outcome: { kind: "abandoned", reason: "staged-satisfied" },
+        } as const;
       }),
-    });
+    }));
     expect((await f.run()).outcome).toBe("unknown");
-    expect(provider.state.log).toEqual([]);
-    expect(f.reports.some((report) => report.includes('"released"'))).toBe(false);
+    expect(f.reports.some((report) => report.includes('"staged-satisfied"'))).toBe(false);
   });
 
   it("refuses forged run-less applied outcomes for a batch that composed nothing", async () => {
