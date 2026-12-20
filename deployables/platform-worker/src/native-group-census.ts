@@ -220,7 +220,7 @@ async function runBinary(binary: string, runnerTemp: string, input: unknown, tim
 async function targetCounts(target: URL) {
   return withClient(target, async (db) => ({
     ledger: (
-      await db.query(
+      await db.query<{ key: string; status: string; events: number }>(
         "SELECT projection_key AS key, status, count(*)::int AS events FROM event_subscription_applications GROUP BY 1,2 ORDER BY 1,2",
       )
     ).rows,
@@ -240,7 +240,7 @@ async function targetCounts(target: URL) {
       )
     ).rows,
     generations: (
-      await db.query(
+      await db.query<{ projection: string; state: string; rebuilding: boolean; revision: number | null }>(
         "SELECT g.projection_name AS projection, g.state, g.rebuilding_generation IS NOT NULL AS rebuilding, r.projection_revision AS revision FROM event_projection_group_generations g LEFT JOIN event_projection_group_revisions r USING (target_context_name, projection_name) ORDER BY 1",
       )
     ).rows,
@@ -347,10 +347,8 @@ export async function runNativeGroupCensus(options: CensusOptions) {
       groups.every((g) => g.outcome === "completed") &&
       counts.blocked.length === 0 &&
       counts.poison.length === 0 &&
-      counts.ledger.every((row: { status: string }) => row.status === "applied") &&
-      counts.generations.every(
-        (row: { state: string; rebuilding: boolean }) => row.state === "active" && !row.rebuilding,
-      );
+      counts.ledger.every((row) => row.status === "applied") &&
+      counts.generations.every((row) => row.state === "active" && !row.rebuilding);
     const record = {
       version: NATIVE_GROUP_CENSUS_VERSION,
       environment: options.environment,
