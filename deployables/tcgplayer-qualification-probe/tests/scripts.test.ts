@@ -6,7 +6,8 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 const run = promisify(execFile);
 const header = "TCGplayer Id,Total Quantity,Add to Quantity,TCG Marketplace Price,TCG Market Price\r\n";
-const row = (id, qty, add, price, market = "9.99") => `${id},${qty},${add},${price},${market}\r\n`;
+const row = (id: string, qty: string, add: string, price: string, market = "9.99") =>
+  `${id},${qty},${add},${price},${market}\r\n`;
 describe("canary comparison and restore guards", () => {
   it("compares only canary seller values and ignores market drift", async () => {
     const dir = await mkdtemp(join(tmpdir(), "probe-compare-"));
