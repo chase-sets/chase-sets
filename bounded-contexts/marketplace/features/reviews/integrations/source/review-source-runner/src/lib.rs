@@ -140,6 +140,25 @@ pub const OWNED_TABLES: [(&str, &str); 3] = [
     ),
 ];
 
+/// Every table the groups write: the four sources and the shared
+/// eligibility pages.
+pub const WRITTEN_TABLES: [&str; 5] = [
+    "marketplace_review_order_sources",
+    "marketplace_review_shipment_sources",
+    "marketplace_review_support_request_sources",
+    "marketplace_review_remedy_sources",
+    "marketplace_review_eligibility_pages",
+];
+
+/// The written tables whose `review_opportunity_changed` trigger marks the
+/// order in `OPPORTUNITY_WORK` in the same statement, with the writer's
+/// privileges, so the runner's role needs that table too.
+pub const TRIGGERED_TABLES: [&str; 2] = [
+    "marketplace_review_order_sources",
+    "marketplace_review_eligibility_pages",
+];
+pub const OPPORTUNITY_WORK: &str = "marketplace_review_opportunity_work";
+
 /// The two directions a support request can hold.
 pub const DIRECTIONS: [&str; 2] = ["buyer-to-seller", "seller-to-buyer"];
 

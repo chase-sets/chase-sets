@@ -1061,3 +1061,38 @@ fn display_references_match_the_incumbent() {
         assert_eq!(display_reference(id), expected, "{id}");
     }
 }
+
+/// The trigger the incumbent's schema puts on the written tables is the one
+/// this crate declares, so a new trigger cannot become an unreviewed write.
+#[test]
+fn the_opportunity_work_trigger_covers_the_declared_tables() {
+    let schema = include_str!("../../../opportunity-publication/schema.ts");
+    let list = schema
+        .split_once("export const reviewOpportunityPublicationTriggersSql = [")
+        .and_then(|(_, rest)| rest.split_once(']'))
+        .map(|(list, _)| list)
+        .unwrap();
+    let triggered: Vec<&str> = list
+        .split(',')
+        .map(|item| item.trim().trim_matches('"'))
+        .filter(|item| !item.is_empty())
+        .collect();
+    let written: Vec<&str> = WRITTEN_TABLES
+        .iter()
+        .copied()
+        .filter(|table| triggered.contains(table))
+        .collect();
+    assert_eq!(written, TRIGGERED_TABLES);
+    assert!(schema.contains(&format!(
+        "  INSERT INTO {OPPORTUNITY_WORK} (order_id) VALUES (changed_order_id)"
+    )));
+    for table in TRIGGERED_TABLES {
+        assert!(schema.contains(&format!(
+            "CREATE TRIGGER review_opportunity_changed AFTER INSERT OR UPDATE OR DELETE ON ${{table}}"
+        )) && triggered.contains(&table));
+    }
+    // Every written table is one a group owns or the shared pages.
+    for (_, table) in OWNED_TABLES {
+        assert!(WRITTEN_TABLES.contains(&table));
+    }
+}
