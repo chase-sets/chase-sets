@@ -426,6 +426,13 @@ multi_groups! {
             (MARKETPLACE, MARKETPLACE_ORDER, &[]),
             (ORDERING, ORDERING_ORDER, &[])
         ];
+    "ship-evidence" => chase_sets_pricing_shipping_evidence_runner,
+        sources: [ordering, payments, fulfillment],
+        members: [
+            (ORDERING, ORDERING_ORDER, &[]),
+            (PAYMENTS, PAYMENTS_ORDER, &[]),
+            (FULFILLMENT, FULFILLMENT_ORDER, &[])
+        ];
 }
 
 /// The environment variable that carries a group's indexing decision, `on` or

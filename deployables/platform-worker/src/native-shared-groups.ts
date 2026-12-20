@@ -448,6 +448,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     ] as const),
     indexing: true,
   }),
+  "ship-evidence": Object.freeze({
+    targetContextName: "pricing",
+    projectionName: "pricing-shipping-evidence-projection",
+    sourceContextNames: Object.freeze(["ordering", "payments", "fulfillment"] as const),
+  }),
 } as const);
 
 export type NativeSharedGroupName = keyof typeof NATIVE_SHARED_GROUPS;
