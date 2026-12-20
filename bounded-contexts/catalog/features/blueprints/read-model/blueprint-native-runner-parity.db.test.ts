@@ -562,6 +562,10 @@ it.skipIf(!config)(
         note("f-incumbent", settled);
         await parity();
         const replayed = await rows(native);
+        const components = (all: Awaited<ReturnType<typeof rows>>, id: string) =>
+          all.find((r) => r.blueprint_id === id)?.component_ids;
+        expect(components(replayed, "b_a")).toBe('["cmp_2", "cmp_2"]');
+        expect(components(replayed, "b_b")).toBe('["cmp_x", null, "cmp_x", null]');
         note("f-generation", JSON.stringify(await generation(native)));
         expect(await generation(native)).toEqual(await generation(inc));
         note("f-current", await probe({ step: "recover" }));
@@ -577,6 +581,7 @@ it.skipIf(!config)(
         );
         await parity();
         expect((await rows(native)).map((r) => r.blueprint_id)).toEqual(replayed.map((r) => r.blueprint_id));
+        expect(components(await rows(native), "b_a")).toBe('["cmp_2", "cmp_2", "cmp_2"]');
         console.info("g: operator rebuild");
 
         // The handlers' throws and PostgreSQL's rejections, each on its own

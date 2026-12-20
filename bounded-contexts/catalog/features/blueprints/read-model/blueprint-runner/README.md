@@ -63,7 +63,10 @@ incumbent, a replayed component attachment appends again.
   outside ASCII stalls the group without writing rather than being applied.
   The incumbent's page read refuses the first itself. It applies the arrays
   and objects (an object as `JSON.stringify` in its jsonb key order, which
-  this port does not reproduce), so the group needs a handback to pass them.
+  this port does not reproduce), so the group needs a handback to pass them. A non-ASCII localized key that
+  JavaScript does not case-map into a valid tag makes `normalizeLocaleCode`
+  throw instead, so after the handback the incumbent quarantines that stream
+  itself.
 
 ## Evidence and cutover
 
