@@ -58,7 +58,8 @@ event and persists again, so the rows converge.
   literal, or the object's `JSON.stringify` text in its jsonb key order.
   Inventory writes none.
 - `Date.parse` in V8 accepts a day past the month's end (the 30th of
-  February) and the hour 24, rolling them into the next month or day. The
+  February) and exactly `24:00:00` with an all-zero fraction, rolling them
+  into the next month or day. Any other hour 24 is `NaN` in V8. The
   occurrence comparison then uses the rolled time. This port refuses to
   guess and stalls the group on such a time; Inventory's commands write
   neither. Out-of-range fields `Date.parse` refuses throw on both sides.

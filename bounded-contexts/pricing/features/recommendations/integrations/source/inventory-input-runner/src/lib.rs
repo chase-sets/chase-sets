@@ -430,7 +430,8 @@ pub fn plan(row: &Fact, audit_account: Option<&str>) -> Result<Option<Vec<Step>>
 /// not positive, which records no lot.
 fn lot(row: &Fact, data: &Map<String, Value>, created: bool) -> Option<Step> {
     let throw = |reason| Some(Step::Throw(reason));
-    if row.version < 1 {
+    // `Number.isSafeInteger(streamVersion) && streamVersion >= 1`.
+    if row.version < 1 || row.version > MAX_SAFE_INTEGER {
         return throw("streamVersion");
     }
     if !identity(Some(&Value::String(row.id.clone()))) {
@@ -536,8 +537,9 @@ fn occurrence(
 /// Economics' `requireRfc3339Instant`, returning `Date.parse`'s milliseconds.
 /// The text must be a timezone-bearing RFC 3339 instant; V8 then refuses an
 /// out-of-range field, which throws. It normalizes a day past the month's end
-/// and the hour 24 into the next day or month; this port does not reproduce
-/// that and stalls instead.
+/// and exactly `24:00:00` (every fraction digit zero) into the next day or
+/// month; this port does not reproduce that and stalls instead. Any other hour
+/// 24 is NaN in V8 and throws here too.
 fn instant(value: Option<&Value>) -> Result<i64, Step> {
     let throw = Err(Step::Throw("instant"));
     let Some(Value::String(text)) = value else {
@@ -571,6 +573,7 @@ fn instant(value: Option<&Value>) -> Result<i64, Step> {
     }
     let mut at = 19;
     let mut millis = 0;
+    let mut fraction_zero = true;
     if b.get(at) == Some(&b'.') {
         let count = b[at + 1..]
             .iter()
@@ -579,6 +582,7 @@ fn instant(value: Option<&Value>) -> Result<i64, Step> {
         if !(1..=9).contains(&count) {
             return throw;
         }
+        fraction_zero = b[at + 1..at + 1 + count].iter().all(|d| *d == b'0');
         // V8 keeps the first three digits.
         for i in 0..3 {
             millis = millis * 10
@@ -610,6 +614,9 @@ fn instant(value: Option<&Value>) -> Result<i64, Step> {
     {
         return throw;
     }
+    if hour == 24 && (minute != 0 || second != 0 || !fraction_zero) {
+        return throw;
+    }
     if hour == 24 || day > days_in_month(year, month) {
         return Err(Step::Stall("normalized instant"));
     }
@@ -638,6 +645,9 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
 }
 
 /// `Number.isSafeInteger` of a JSON number, as `JSON.parse` reads it.
+/// `Number.MAX_SAFE_INTEGER`.
+const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
+
 fn safe_integer(value: Option<&Value>) -> Option<i64> {
     let n = value?.as_number()?.as_f64()?;
     (n.is_finite() && n.fract() == 0.0 && n.abs() <= 9_007_199_254_740_991.0).then_some(n as i64)

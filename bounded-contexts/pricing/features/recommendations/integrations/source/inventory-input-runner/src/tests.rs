@@ -443,6 +443,22 @@ fn economics_throws_after_the_input_row() {
 }
 
 #[test]
+fn a_lot_requires_a_safe_integer_stream_version() {
+    let data = created(json!({}));
+    for (version, refused) in [(0, true), (1, false), (MAX_SAFE_INTEGER, false), (MAX_SAFE_INTEGER + 1, true)] {
+        let mut row = fact(CREATED, data.clone());
+        row.version = version;
+        let planned = plan(&row, None).unwrap().unwrap();
+        assert_eq!(planned.len(), 2, "{version}");
+        assert_eq!(
+            planned[1] == Step::Throw("streamVersion"),
+            refused,
+            "{version}"
+        );
+    }
+}
+
+#[test]
 fn an_adjustment_records_a_lot_only_when_positive() {
     let adjust = |delta: Value| json!({"itemId": "itm_1", "quantityDelta": delta});
     let row = |delta: &str| run(ITEM_ADJUST, vec![s("itm_1"), s(delta), s(AT), s("2")]);
@@ -685,6 +701,11 @@ fn instants_match_date_parse() {
         "2026-01-01T23:59:60Z",
         "2026-01-01T00:00:00+24:00",
         "2026-01-01T00:00:00+00:60",
+        // V8 rolls over only exactly 24:00:00.
+        "2026-01-01T24:00:01Z",
+        "2026-01-01T24:01:00Z",
+        "2026-01-01T24:00:00.001Z",
+        "2026-01-01T24:00:00.000000001Z",
         // The pattern refuses these.
         "2026-01-01T00:00:00",
         "2026-01-01T00:00:00.Z",
@@ -711,6 +732,8 @@ fn instants_match_date_parse() {
         "2026-02-29T00:00:00Z",
         "2026-04-31T00:00:00Z",
         "2026-01-01T24:00:00Z",
+        "2026-01-01T24:00:00.000000000Z",
+        "2026-01-01T24:00:00+02:00",
     ] {
         assert_eq!(
             instant(Some(&json!(text))),
