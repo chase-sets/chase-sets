@@ -29,7 +29,8 @@ pub struct Group {
 /// A runner's replay contract: its own, one context's of a runner that serves
 /// several contexts' groups (the shared platform-policy projection), or one
 /// named contract of a runner that selects its group by value (Identity's
-/// consent runner).
+/// consent runner), or the contract a runner reports for the group it selects
+/// (the seller metrics runner), so the attested contract is the one it runs.
 macro_rules! replay_of {
     ($runner:ident) => {
         &$runner::REPLAY
@@ -40,24 +41,27 @@ macro_rules! replay_of {
     ($runner:ident $context:ident) => {
         &<$runner::$context as $runner::Context>::REPLAY
     };
+    ($runner:ident selects $select:ident) => {
+        $runner::postgres::replay($runner::Group::$select)
+    };
 }
 
 macro_rules! groups {
-    ($($name:literal => $runner:ident, $(context: $context:ident,)? $(group: $group:ident, replay: $replay:ident,)? streams: $streams:expr;)*) => {
+    ($($name:literal => $runner:ident, $(context: $context:ident,)? $(group: $group:ident, replay: $replay:ident,)? $(selects: $select:ident,)? streams: $streams:expr;)*) => {
         pub const GROUPS: &[Group] = &[$({
             use $runner as runner;
             fn run<'a>(e: Endpoints<'a>, owner: &'a str) -> Boxed<'a, Applied> {
-                Box::pin(runner::postgres::run_fenced$(::<runner::$context>)?($(runner::Group::$group,)? e, owner))
+                Box::pin(runner::postgres::run_fenced$(::<runner::$context>)?($(runner::Group::$group,)? $(runner::Group::$select,)? e, owner))
             }
             fn recover<'a>(e: Endpoints<'a>, owner: &'a str, request: Request) -> Boxed<'a, Recovered> {
-                Box::pin(runner::postgres::recover_fenced$(::<runner::$context>)?($(runner::Group::$group,)? e, owner, request))
+                Box::pin(runner::postgres::recover_fenced$(::<runner::$context>)?($(runner::Group::$group,)? $(runner::Group::$select,)? e, owner, request))
             }
             fn retry<'a>(e: Endpoints<'a>, owner: &'a str, stream: &'a str) -> Boxed<'a, Retried> {
-                Box::pin(runner::postgres::retry_fenced$(::<runner::$context>)?($(runner::Group::$group,)? e, owner, stream))
+                Box::pin(runner::postgres::retry_fenced$(::<runner::$context>)?($(runner::Group::$group,)? $(runner::Group::$select,)? e, owner, stream))
             }
             Group {
                 name: $name,
-                replay: replay_of!(runner $($context)? $(replay $replay)?),
+                replay: replay_of!(runner $($context)? $(replay $replay)? $(selects $select)?),
                 streams: $streams,
                 verbs: [
                     concat!($name, ".run"),
@@ -212,13 +216,13 @@ groups! {
     "review-account" => chase_sets_marketplace_review_account_runner,
         streams: &[];
     "metrics-orders" => chase_sets_marketplace_seller_metrics_runner,
-        group: Orders, replay: ORDER_REPLAY,
+        selects: Orders,
         streams: &[];
     "metrics-ships" => chase_sets_marketplace_seller_metrics_runner,
-        group: Shipments, replay: SHIPMENT_REPLAY,
+        selects: Shipments,
         streams: &[];
     "metrics-support" => chase_sets_marketplace_seller_metrics_runner,
-        group: Support, replay: SUPPORT_REPLAY,
+        selects: Support,
         streams: &[];
     "ordering-supply" => chase_sets_ordering_inventory_supply_runner,
         streams: &[];
