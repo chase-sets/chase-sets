@@ -245,6 +245,10 @@ export async function collectSealedProducts(input: {
         publish();
         return { receipt, details };
       }
+      if (page.results.length !== Math.min(24, total)) {
+        publish();
+        return { receipt, details };
+      }
       for (const product of page.results) {
         sawSearchHits = true;
         firstHit ??= product;

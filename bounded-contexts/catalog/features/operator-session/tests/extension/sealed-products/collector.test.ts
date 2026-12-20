@@ -88,13 +88,17 @@ describe("sealed product collector", () => {
   ])("never completes the %s bypass mutant with a sealed product still unread", async (mutation) => {
     const request = vi.fn<SealedFetch>(async (request) => {
       if (request.endpoint !== "search") throw new Error("detail-must-not-run");
-      if (mutation === "cap") return response(page(0, sealedCollectionLimits.maxProducts + 1));
-      if (request.from === 0) return response(page(0, 49));
-      const body = page(24, 49);
+      if (!request.productTypeName) return response(page(0, 49));
+      const body = page(request.from, 49, 49);
+      body.results[0]!.aggregations!.productTypeName = [
+        { value: "Sealed Products", urlValue: "sealed-products", count: 49, isActive: false },
+      ];
       if (mutation === "missing") throw new Error("missing");
-      if (mutation === "short") body.results[0]!.results.pop();
-      if (mutation === "duplicate") body.results[0]!.results = page(0, 49).results[0]!.results;
-      if (mutation === "partial-duplicate") body.results[0]!.results[0] = page(0, 49).results[0]!.results[0]!;
+      if (mutation === "short" && request.from === 24) body.results[0]!.results.pop();
+      if (mutation === "duplicate" && request.from === 24)
+        body.results[0]!.results[0] = page(0, 49, 49).results[0]!.results[0]!;
+      if (mutation === "partial-duplicate" && request.from === 24)
+        body.results[0]!.results[0] = page(0, 49, 49).results[0]!.results[0]!;
       if (mutation === "drift") body.results[0]!.totalResults++;
       if (mutation === "errors") return response({ ...body, errors: ["private"] });
       if (mutation === "type") return response({ errors: [], results: [{ ...body.results[0], totalResults: "49" }] });
@@ -177,12 +181,27 @@ describe("sealed product collector", () => {
     expect(result.receipt.verdict).toBe("unqualified");
     expect(result.details).toEqual([]);
   });
-  it("stops at the page cap even when fallback is needed", async () => {
-    const request = vi.fn<SealedFetch>(async (request) =>
-      response(request.endpoint === "search" ? page(request.from, 12_000, -1) : null),
-    );
-    expect((await collectSealedProducts({ selection: selection(), request })).receipt.verdict).toBe("complete");
-    expect(request).toHaveBeenCalledTimes(2);
+  it("stops at the page cap during facet paging", async () => {
+    const request = vi.fn<SealedFetch>(async (request) => {
+      if (request.endpoint !== "search") return response(null);
+      const body = page(request.from, 12_000, 12_000);
+      body.results[0]!.aggregations!.productTypeName = [
+        { value: "Sealed Products", urlValue: "sealed-products", count: 12_000, isActive: false },
+      ];
+      return response(body);
+    });
+    expect((await collectSealedProducts({ selection: selection(), request })).receipt.verdict).toBe("incomplete");
+    expect(request).toHaveBeenCalledTimes(500);
+  });
+  it("refuses an incomplete unfiltered page zero", async () => {
+    const body = page(0, 300);
+    body.results[0]!.results.splice(3);
+    body.results[0]!.aggregations!.productTypeName = [
+      { value: "Cards", urlValue: "cards", count: 300, isActive: false },
+    ];
+    const result = await collectSealedProducts({ selection: selection(), request: async () => response(body) });
+    expect(result.receipt.verdict).toBe("incomplete");
+    expect(result.details).toEqual([]);
   });
   it("never completes when retained detail bytes hit cap+1", async () => {
     const request = vi.fn<SealedFetch>(async (request) =>
