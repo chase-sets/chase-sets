@@ -170,6 +170,14 @@ A native development stack also hands the host the Saved List picker group (`WOR
 
 The Saved List picker group (`saved-list-picker`) still has its TypeScript runner and moves to the host only where `WORKER_DISCOVERY_PICKER_HOST=native` (default `off`). A deployed worker with that setting that refuses the picker alone at boot (a Collections URL it cannot accept, or a picker dispatcher that refuses) logs `discovery-picker-host.boot_refused`, keeps category and search native and leaves the picker group on TypeScript; its status reports `discoveryPickerHost` with `"fallback": true`. A Collections credential the host cannot verify fails the host's first verification instead, so the worker fails its startup as for any other binding the host cannot verify. To hand the picker back, set `WORKER_DISCOVERY_PICKER_HOST=off` (with `kubectl set env` and a values change, as above); category and search stay native. While the picker is native, its crash recovery, rebuilds and blocked-stream retries run on the host with `picker.recover`, `picker.rebuild` and `picker.retry`, as described for natively hosted groups below, with no TypeScript fallback: a failed native step fails the recovery or operation and is retried. A picker group whose recovery keeps failing (`discovery-picker-host.recovery_failed`) is repaired by handing it back this way and letting its TypeScript runner recover it.
 
+After each deploy that hands the picker to the host or changes it, check by hand and record the result on the cutover issue. A quiet fallback to TypeScript looks healthy from the release, so these checks are the only evidence the picker moved:
+
+1. The category host checks above still pass: the picker shares the host and its admission, so a host that stops also stops category and search passes on that worker.
+2. Logs carry no `discovery-picker-host.boot_refused`, `discovery-picker-host.pass_unconfirmed` or `discovery-picker-host.drain_unconfirmed`.
+3. `/internal/workers/status` reports `discoveryPickerHost` as `{ "mode": "native" }`. `"fallback": true` means the picker stayed on TypeScript; treat it as a failed smoke.
+4. In the control database the `discovery-saved-list-picker-projection` status snapshot is owned by a `native-picker-…` owner, and in the Discovery database the checkpoint `discovery-saved-list-picker-projection:collections:v1` keeps advancing.
+5. After a handback, the owner becomes a `platform-worker-…` owner and the same checkpoint keeps advancing.
+
 Do not roll the worker back to an image from before the startup admission gate while a native host may still be draining; that image starts workers without waiting for the admission. A production cutover keeps the TypeScript path through one verified release after the canary before it is removed.
 
 ### Native Discovery Search
