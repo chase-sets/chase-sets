@@ -162,6 +162,8 @@ pub fn plan<'q>(
                           c.last_stream_version::integer AS last_stream_version,
                           c.applied_catalog_item_id,
                           c.applied_mode,
+                          c.application_approval_version::integer AS application_approval_version,
+                          c.application_plan_fingerprint,
                           COALESCE(m.observation_count, 0)::integer AS observation_count,
                           COALESCE(m.membership_json, '[]'::jsonb) AS membership_json
                    FROM catalog_merge_candidates c

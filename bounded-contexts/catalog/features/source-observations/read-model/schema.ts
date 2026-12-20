@@ -244,7 +244,8 @@ const catalogMergeCandidateStreamVersionBackfillSql = `UPDATE catalog_merge_cand
 
 // A candidate's completed application (`catalog.merge-candidate.promotion-applied`):
 // the Catalog Item it produced. Rows projected before the columns existed take it
-// from their own stream; a stream records at most one application.
+// from their own stream. A stream records at most one application; should it
+// ever hold more, the latest one wins, as it would on replay.
 const catalogMergeCandidateApplicationColumnsSql = `ALTER TABLE catalog_merge_candidates
   ADD COLUMN IF NOT EXISTS applied_catalog_item_id text NULL,
   ADD COLUMN IF NOT EXISTS applied_mode text NULL,
@@ -256,9 +257,11 @@ const catalogMergeCandidateApplicationBackfillSql = `UPDATE catalog_merge_candid
        applied_mode = e.payload->>'appliedMode',
        application_approval_version = (e.payload->>'approvalVersion')::bigint,
        application_plan_fingerprint = e.payload->>'planFingerprint'
-  FROM event_store_events AS e
- WHERE e.event_type = 'catalog.merge-candidate.promotion-applied'
-   AND e.stream_id = 'catalog.merge-candidate-' || c.candidate_id
+  FROM (SELECT DISTINCT ON (stream_id) stream_id, payload
+          FROM event_store_events
+         WHERE event_type = 'catalog.merge-candidate.promotion-applied'
+         ORDER BY stream_id, stream_version DESC) AS e
+ WHERE e.stream_id = 'catalog.merge-candidate-' || c.candidate_id
    AND c.applied_catalog_item_id IS NULL;`;
 
 const catalogMergeCandidateScopeIdentityV2WipeSql = `DELETE FROM catalog_merge_candidate_observations;

@@ -454,6 +454,8 @@ export type WholeGameProjectedApplication = Readonly<{
   candidate_id: string;
   applied_catalog_item_id?: string | null;
   applied_mode?: string | null;
+  application_approval_version?: number | null;
+  application_plan_fingerprint?: string | null;
 }>;
 
 /**
@@ -515,26 +517,45 @@ export function promotedCatalogItems(
       applications.set(outcome.candidateId, identity);
     }
   }
-  const resolved = new Map<string, Readonly<{ catalogItemId: string; mode: string }>>(
-    [...applications].map(([candidateId, identity]) => [
-      candidateId,
-      { catalogItemId: identity.catalogItemId, mode: identity.mode },
-    ]),
-  );
+  const resolved = new Map(applications);
+  const absent = (value: unknown) => value === null || value === undefined;
   for (const row of projected) {
-    if (row.applied_catalog_item_id === null || row.applied_catalog_item_id === undefined) continue;
+    const facts = [
+      row.applied_catalog_item_id,
+      row.applied_mode,
+      row.application_approval_version,
+      row.application_plan_fingerprint,
+    ];
+    // A candidate promoted before applications were recorded has none of the facts.
+    if (facts.every(absent)) continue;
     if (
       typeof row.candidate_id !== "string" ||
       !row.candidate_id ||
       typeof row.applied_catalog_item_id !== "string" ||
       !row.applied_catalog_item_id ||
-      !["create", "refresh", "link-existing"].includes(row.applied_mode ?? "")
+      !["create", "refresh", "link-existing"].includes(row.applied_mode ?? "") ||
+      !Number.isSafeInteger(row.application_approval_version) ||
+      (row.application_approval_version as number) <= 0 ||
+      typeof row.application_plan_fingerprint !== "string" ||
+      !row.application_plan_fingerprint
     )
       throw new WholeGameRehearsalRefusal("promoted-catalog-item-unresolved");
+    const identity = {
+      catalogItemId: row.applied_catalog_item_id,
+      mode: row.applied_mode as string,
+      approvalVersion: row.application_approval_version as number,
+      fingerprint: row.application_plan_fingerprint,
+    };
     const reported = resolved.get(row.candidate_id);
-    if (reported && (reported.catalogItemId !== row.applied_catalog_item_id || reported.mode !== row.applied_mode))
+    if (
+      reported &&
+      (reported.catalogItemId !== identity.catalogItemId ||
+        reported.mode !== identity.mode ||
+        reported.approvalVersion !== identity.approvalVersion ||
+        reported.fingerprint !== identity.fingerprint)
+    )
       throw new WholeGameRehearsalRefusal("promoted-catalog-item-unresolved");
-    resolved.set(row.candidate_id, { catalogItemId: row.applied_catalog_item_id, mode: row.applied_mode! });
+    resolved.set(row.candidate_id, identity);
   }
   return {
     catalogItemIds: [...new Set([...resolved.values()].map((identity) => identity.catalogItemId))].sort(),

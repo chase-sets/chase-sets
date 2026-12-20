@@ -8199,6 +8199,8 @@ async function readProjectedApplications(
         candidate_id: candidate.candidate_id,
         applied_catalog_item_id: candidate.applied_catalog_item_id ?? null,
         applied_mode: candidate.applied_mode ?? null,
+        application_approval_version: candidate.application_approval_version ?? null,
+        application_plan_fingerprint: candidate.application_plan_fingerprint ?? null,
       });
     }
     offset += result.items.length;

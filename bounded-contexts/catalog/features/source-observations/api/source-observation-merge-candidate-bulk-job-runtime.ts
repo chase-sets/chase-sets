@@ -865,7 +865,13 @@ export function withProjectedCatalogMergeCandidateApplications(
       planFingerprint: row.planFingerprint,
     };
     const reported = applied.get(row.candidateId);
-    if (reported && JSON.stringify(reported) !== JSON.stringify(facts))
+    if (
+      reported &&
+      (reported.catalogItemId !== facts.catalogItemId ||
+        reported.appliedMode !== facts.appliedMode ||
+        reported.approvalVersion !== facts.approvalVersion ||
+        reported.planFingerprint !== facts.planFingerprint)
+    )
       throw new CatalogMergeCandidateProjectedApplicationError(
         row.candidateId,
         "projected application disagrees with its job report",
