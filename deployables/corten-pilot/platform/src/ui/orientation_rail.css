@@ -76,6 +76,37 @@
   font-weight: 600;
   text-underline-offset: 0.24em;
 }
+@media (max-width: 30rem) {
+  .orientation-rail {
+    gap: var(--space-2);
+    padding: var(--space-3);
+  }
+  .orientation-choices {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--space-1);
+  }
+  .orientation-choice {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    padding: var(--space-2);
+  }
+  .orientation-choice > svg {
+    margin-top: 0;
+  }
+  .orientation-choice p {
+    display: none;
+  }
+  .orientation-choice h3 {
+    font-size: 0.75rem;
+    line-height: 1.2;
+  }
+  .orientation-action {
+    min-height: 0;
+    margin-top: 0;
+    font-size: 0.75rem;
+  }
+}
 @media (--md) {
   .orientation-rail {
     grid-template-columns: minmax(12rem, 0.32fr) minmax(0, 1fr);
