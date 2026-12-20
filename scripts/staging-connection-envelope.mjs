@@ -289,7 +289,7 @@ export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd(), op
       ) &&
       // And every shared group, single- or multi-source.
       categoryHostSource.includes(
-        "port: admittedHostPort( timedHostPort( createProjectionSocket(() => served.socket, name), observe, ), input.admission, ),",
+        "port: admittedHostPort( timedHostPort( createProjectionSocket(() => served.socket, name, binding.cascadeBudget ?? 0), observe, ), input.admission, ),",
       ) &&
       categoryHostSource.includes(
         "port: admittedGroupPort( timedGroupPort( createGroupProjectionSocket(() => served.socket, name, binding.members.length), observe, ), input.admission, ),",
