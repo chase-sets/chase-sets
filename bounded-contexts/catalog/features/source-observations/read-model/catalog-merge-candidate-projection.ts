@@ -225,6 +225,29 @@ export function buildCatalogMergeCandidateProjectionHandlers(db: PgQueryable): P
         streamVersion: event.streamVersion,
       });
     },
+    // The completed application is the durable record of which Catalog Item a
+    // promoted candidate produced. Readers must not depend on retained bulk jobs
+    // for it: completed job records are age-swept.
+    "catalog.merge-candidate.promotion-applied": async (event) => {
+      const data = event.data as {
+        candidateId?: string;
+        catalogItemId: string;
+        appliedMode: string;
+        approvalVersion: number;
+        planFingerprint: string;
+      };
+      const candidateId = candidateIdFromEvent(data, event.streamId);
+
+      await db.query(
+        `UPDATE catalog_merge_candidates
+         SET applied_catalog_item_id = $2,
+             applied_mode = $3,
+             application_approval_version = $4,
+             application_plan_fingerprint = $5
+         WHERE candidate_id = $1`,
+        [candidateId, data.catalogItemId, data.appliedMode, data.approvalVersion, data.planFingerprint],
+      );
+    },
     "catalog.merge-candidate.deferred": async (event) => {
       const data = event.data as {
         candidateId?: string;

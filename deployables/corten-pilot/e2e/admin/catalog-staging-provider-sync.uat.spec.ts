@@ -118,6 +118,7 @@ import {
   type WholeGameScopeProgress,
   type WholeGameSettleInput,
   type WholeGameStartInput,
+  type WholeGameProjectedApplication,
 } from "./support/whole-game-rehearsal";
 
 // Intentionally typed here; paired contract tests in scripts/catalog-admin-origin-generate-receipt.test.mjs pin drift.
@@ -7976,7 +7977,11 @@ async function wholeGameSettle(
         )),
       );
     }
-    const promoted = promotedCatalogItems(jobs);
+    const projected: WholeGameProjectedApplication[] = [];
+    for (const scopeRecordId of new Set(step.scopeRecordIds)) {
+      projected.push(...(await readProjectedApplications(page, scopeRecordId, runtime)));
+    }
+    const promoted = promotedCatalogItems(jobs, projected);
     counts.promotedOutcomes = promoted.promotedOutcomes;
     counts.promotedWithoutCatalogItem = promoted.promotedWithoutCatalogItem;
     if (counts.promotedWithoutCatalogItem > 0) throw new WholeGameRehearsalRefusal("promoted-catalog-item-unresolved");
@@ -8158,6 +8163,50 @@ async function readReadyCandidateCount(
     if (offset > total || (offset < total && result.items.length === 0))
       throw new WholeGameRehearsalRefusal("ready-candidates-incomplete");
     if (offset === total) return remaining;
+  }
+}
+
+// Every promoted candidate's projected application in the scope. Completed
+// promote jobs are age-swept, so these are what keep an application's Catalog
+// Item publishable after the job that reported it is gone.
+async function readProjectedApplications(
+  page: Page,
+  scopeRecordId: string,
+  runtime?: WholeGameRuntime,
+): Promise<readonly WholeGameProjectedApplication[]> {
+  const rows = new Map<string, WholeGameProjectedApplication>();
+  let total: number | undefined;
+  for (let offset = 0; ; ) {
+    const result = await readWholeGameJson<{
+      total: number;
+      items: readonly (WholeGameProjectedApplication & { scope_record_id?: string })[];
+    }>(
+      page,
+      `/api/catalog/source-observations/merge-candidates?${wholeGameQuery({ scopeRecordId, status: "promoted", limit: "100", offset: String(offset) })}`,
+      runtime,
+    );
+    if (!Number.isSafeInteger(result.total) || result.total < 0 || (total !== undefined && total !== result.total))
+      throw new WholeGameRehearsalRefusal("promoted-candidates-incomplete");
+    total = result.total;
+    for (const candidate of result.items) {
+      if (
+        !candidate.candidate_id ||
+        rows.has(candidate.candidate_id) ||
+        (candidate.scope_record_id !== undefined && candidate.scope_record_id !== scopeRecordId)
+      )
+        throw new WholeGameRehearsalRefusal("promoted-candidates-incomplete");
+      rows.set(candidate.candidate_id, {
+        candidate_id: candidate.candidate_id,
+        applied_catalog_item_id: candidate.applied_catalog_item_id ?? null,
+        applied_mode: candidate.applied_mode ?? null,
+        application_approval_version: candidate.application_approval_version ?? null,
+        application_plan_fingerprint: candidate.application_plan_fingerprint ?? null,
+      });
+    }
+    offset += result.items.length;
+    if (offset > total || (offset < total && result.items.length === 0))
+      throw new WholeGameRehearsalRefusal("promoted-candidates-incomplete");
+    if (offset === total) return [...rows.values()];
   }
 }
 

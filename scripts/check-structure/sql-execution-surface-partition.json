@@ -585,6 +585,7 @@
     "deployables/platform-api/src/listing-target-authority.ts",
     "deployables/platform-api/src/preview-postgres.ts",
     "deployables/platform-api/src/representative-commerce-state.ts",
+    "deployables/platform-worker/src/native-group-census.ts",
     "infrastructure/bounded-context-runtime/projection-groups.ts",
     "infrastructure/bounded-context-runtime/projection-transactions.ts",
     "infrastructure/bounded-context-runtime/schema.ts",

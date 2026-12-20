@@ -8,6 +8,7 @@ import {
   candidateJobRowToCatalogMergeCandidateBulkJob,
   catalogMergeCandidatePromotionApplicationJobKind,
   reconcileCatalogMergeCandidateApplications,
+  withProjectedCatalogMergeCandidateApplications,
   type CatalogMergeCandidateApplicationReconciliation,
 } from "../../source-observations/api/source-observation-merge-candidate-bulk-job-runtime";
 import {
@@ -589,6 +590,8 @@ async function queryProviderAgreement(tx: PgQueryable, scopeRecordIds: readonly 
 
 // Read the complete scope history, not a recent-job window or work-unit
 // count. The producer's reader owns version validation and retry identity.
+// Completed jobs are age-swept, so each candidate's projected
+// `promotion-applied` fact also counts; it must agree with any retained report.
 async function queryCandidateApplications(
   tx: PgQueryable,
   scopeRecordIds: readonly string[],
@@ -603,7 +606,31 @@ async function queryCandidateApplications(
       ORDER BY completed_at ASC, job_id ASC`,
     [scopeRecordIds, ["merge-candidate-promote", catalogMergeCandidatePromotionApplicationJobKind]],
   );
-  return reconcileCatalogMergeCandidateApplications(jobs.rows.map(candidateJobRowToCatalogMergeCandidateBulkJob));
+  const projected = await tx.query<{
+    candidate_id: string;
+    applied_catalog_item_id: string;
+    applied_mode: string;
+    application_approval_version: number | string;
+    application_plan_fingerprint: string;
+  }>(
+    `SELECT candidate_id, applied_catalog_item_id, applied_mode,
+            application_approval_version, application_plan_fingerprint
+       FROM catalog_merge_candidates
+      WHERE scope_record_id = ANY($1::text[])
+        AND applied_catalog_item_id IS NOT NULL
+      ORDER BY candidate_id ASC`,
+    [scopeRecordIds],
+  );
+  return withProjectedCatalogMergeCandidateApplications(
+    reconcileCatalogMergeCandidateApplications(jobs.rows.map(candidateJobRowToCatalogMergeCandidateBulkJob)),
+    projected.rows.map((row) => ({
+      candidateId: row.candidate_id,
+      catalogItemId: row.applied_catalog_item_id,
+      appliedMode: row.applied_mode,
+      approvalVersion: Number(row.application_approval_version),
+      planFingerprint: row.application_plan_fingerprint,
+    })),
+  );
 }
 
 async function queryPromotionOutcomes(

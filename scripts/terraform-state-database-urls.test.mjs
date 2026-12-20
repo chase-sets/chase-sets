@@ -1086,6 +1086,7 @@ describe("Terraform state database URL export", () => {
       "discovery-suggestion-staging-owner.yml",
       "inventory-channel-allocation-decode-census.yml",
       "marketplace-provider-proof-status.yml",
+      "native-group-census.yml",
       "platform-discovery-reader-preflight.yml",
       "platform-policy-decode-census.yml",
       "platform-postgres-growth-evidence.yml",
@@ -1118,7 +1119,7 @@ describe("Terraform state database URL export", () => {
         count + (source.match(/uses: \.\/\.github\/actions\/export-managed-postgres-authority/g) ?? []).length,
       0,
     );
-    expect(invocationCount).toBe(32);
+    expect(invocationCount).toBe(33);
     const expectedAuthorityCalls = [
       [
         "catalog-completion-manifest.yml",
@@ -1244,6 +1245,14 @@ describe("Terraform state database URL export", () => {
         "inventory-channel-allocation-decode-census.yml",
         "census",
         "Export inventory database URL and TLS trust",
+        "url-export",
+        "direct",
+        undefined,
+      ],
+      [
+        "native-group-census.yml",
+        "census",
+        "Export source database URLs and TLS trust",
         "url-export",
         "direct",
         undefined,
@@ -1385,7 +1394,7 @@ describe("Terraform state database URL export", () => {
           .map((step) => ({ name, jobName, step, key: [name, jobName, step.name ?? step.id].join("|") })),
       );
     });
-    expect(authorityCalls).toHaveLength(32);
+    expect(authorityCalls).toHaveLength(33);
     expect(authorityCalls.map(({ key }) => key).sort()).toEqual(
       expectedAuthorityCalls.map(([name, jobName, stepName]) => [name, jobName, stepName].join("|")).sort(),
     );
