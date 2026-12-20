@@ -1,4 +1,7 @@
-use crate::{PROJECTION, REPLAY, STREAM_PREFIXES, Statement, Stop, admin_topic, catalog_topic, invalidation, plan};
+use crate::{
+    PROJECTION, REPLAY, STREAM_PREFIXES, Statement, Stop, admin_topic, catalog_topic, invalidation,
+    plan,
+};
 use bytes::BytesMut;
 pub use chase_sets_projection_runner::postgres::{
     Applied, BlockedStreamRetried, BlockedStreamRetryState, Endpoint, Endpoints, Error, Receipt,
@@ -98,9 +101,7 @@ impl ToSql for TextBind<'_> {
 fn stopped(stop: Stop) -> Error {
     match stop {
         Stop::Poison => Error::Handler,
-        Stop::Data | Stop::ArrayBind(_) | Stop::ObjectBind(_) | Stop::ForeignLocale => {
-            Error::State
-        }
+        Stop::Data | Stop::ArrayBind(_) | Stop::ObjectBind(_) | Stop::ForeignLocale => Error::State,
     }
 }
 
@@ -174,7 +175,13 @@ mod tests {
         for ty in FIELD_PARAMS.iter().chain(&STATUS_PARAMS) {
             assert!(TextBind::accepts(ty));
         }
-        for ty in [Type::INT4, Type::INT8, Type::JSON, Type::TEXT_ARRAY, Type::TIMESTAMP] {
+        for ty in [
+            Type::INT4,
+            Type::INT8,
+            Type::JSON,
+            Type::TEXT_ARRAY,
+            Type::TIMESTAMP,
+        ] {
             assert!(!TextBind::accepts(&ty));
         }
     }

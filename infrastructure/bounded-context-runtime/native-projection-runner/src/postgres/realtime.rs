@@ -320,7 +320,10 @@ mod tests {
         ] {
             assert!(!valid_topic(invalid, platform_topic), "{invalid}");
         }
-        assert!(!valid_topic(&format!("item:{}", "a".repeat(129)), platform_topic));
+        assert!(!valid_topic(
+            &format!("item:{}", "a".repeat(129)),
+            platform_topic
+        ));
         // The length limit applies before any caller's policy.
         let any: TopicPolicy = |_| true;
         assert!(valid_topic(&"x".repeat(MAX_TOPIC_LENGTH), any));

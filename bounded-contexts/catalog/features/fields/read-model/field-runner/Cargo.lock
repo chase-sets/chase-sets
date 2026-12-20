@@ -108,7 +108,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "chase-sets-catalog-attention-dismissal-runner"
+name = "chase-sets-catalog-field-runner"
 version = "0.1.0"
 dependencies = [
  "bytes",

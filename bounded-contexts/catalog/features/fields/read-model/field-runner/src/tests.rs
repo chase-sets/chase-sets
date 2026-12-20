@@ -296,14 +296,8 @@ fn the_incumbents_throws_quarantine_before_any_stall() {
 
 #[test]
 fn shapes_this_port_does_not_build_stall() {
-    assert_eq!(
-        planned(CREATED, STREAM, json!("text")),
-        Err(Stop::Data)
-    );
-    assert_eq!(
-        planned(ACTIVATED, STREAM, json!([1])),
-        Err(Stop::Data)
-    );
+    assert_eq!(planned(CREATED, STREAM, json!("text")), Err(Stop::Data));
+    assert_eq!(planned(ACTIVATED, STREAM, json!([1])), Err(Stop::Data));
     assert_eq!(
         planned(CREATED, STREAM, with("key", Some(json!(["a"])))),
         Err(Stop::ArrayBind("key"))
@@ -352,7 +346,8 @@ fn the_invalidation_is_the_wrappers_patch() {
     );
     let (key, _) = invalidation(&fact(CREATED, "", json!({})));
     assert_eq!(key, format!("fields:{CREATED}"));
-    let wrapper = include_str!("../../../../../support/projection-support/realtime-invalidation.ts");
+    let wrapper =
+        include_str!("../../../../../support/projection-support/realtime-invalidation.ts");
     for line in [
         "const id = event.streamId || eventType;",
         "const topics = [catalogRealtimeTopics.adminSurface(input.surface)];",
@@ -387,7 +382,9 @@ fn the_topic_policy_is_catalogs_manifest() {
             .collect::<String>()
     );
     assert!(topics.contains(&listed), "{listed}");
-    assert!(topics.contains("adminSurface: (surface: CatalogAdminRealtimeSurface) => `catalog:admin:${surface}`,"));
+    assert!(topics.contains(
+        "adminSurface: (surface: CatalogAdminRealtimeSurface) => `catalog:admin:${surface}`,"
+    ));
     assert!(catalog_topic(&admin_topic()));
     for surface in ADMIN_SURFACES {
         assert!(catalog_topic(&format!("catalog:admin:{surface}")));
