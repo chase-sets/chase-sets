@@ -819,6 +819,6 @@ async function reconcileRequiredBootstrapState(
   }
 
   await syncLocalProjectionGroups(context, { signal }, runWithLease);
-  await reconcile(context.pool, context.services, options);
+  await runWithLocalProjectionLeases(runWithLease, signal, () => reconcile(context.pool, context.services, options));
   await syncLocalProjectionGroups(context, { signal }, runWithLease);
 }

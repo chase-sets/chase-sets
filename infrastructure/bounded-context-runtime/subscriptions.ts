@@ -1977,8 +1977,9 @@ async function withLocalProjectionLeases<T>(
 ): Promise<T> {
   const scope = context === undefined ? localProjectionLeaseScope.getStore() : undefined;
   if (!scope) return work(() => context);
-  // Take leases in one global order so two scoped seeds cannot wait on each other. A nested drain
-  // reuses the leases its enclosing one already holds instead of waiting on itself.
+  // Take leases in sorted key order so two scoped seeds cannot wait on each other. A nested drain
+  // reuses the leases its enclosing one already holds instead of waiting on itself; it may take a
+  // further group that sorts before a held one, the one exception to that order.
   const groups = [...new Map(runners.map((runner) => [localProjectionGroupKey(runner), runner])).entries()]
     .filter(([key]) => !scope.held.has(key))
     .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
@@ -2061,7 +2062,9 @@ export async function retryLocalProjectionBlockedStream(
     createLocalProjectionSubscription(contextName, projectionHandlerSet, 0),
   );
 
-  return runner.retryBlockedStream(streamId, context);
+  return withLocalProjectionLeases([runner], context, (contextFor) =>
+    runner.retryBlockedStream(streamId, contextFor(runner)),
+  );
 }
 
 export async function drainContextProcesses(
