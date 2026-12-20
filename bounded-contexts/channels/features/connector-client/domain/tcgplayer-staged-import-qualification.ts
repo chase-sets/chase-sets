@@ -28,9 +28,10 @@ export type TcgplayerStagedImportQualification = Readonly<{
   /** Page-origin field classification of the three mutation forms, founder-session only. */
   classification: TcgplayerStagedImportFieldClassification;
   /**
-   * Local admission limit for each worker hop, set from the elapsed times one session measured plus
-   * reviewed headroom. It is not a provider-wide maximum; a slower hop stops as unknown. The request
-   * floor still separates every start.
+   * Local admission limit for each worker hop, set from the elapsed times one session measured. It is not a
+   * provider-wide maximum. A slower write stops as unknown. A Staged read may also use time the reservation
+   * can spare, up to `stagedImportReadCeilingMs`, because one measurement understates TCGplayer's slow export
+   * (issue https://github.com/chase-sets/chase-sets/issues/12625). The request floor still separates every start.
    */
   hops: Readonly<Record<TcgplayerStagedImportHop, Readonly<{ maximumDurationMs: number }>>>;
   /** The only response each mutation hop may return to continue; anything else is outcome-unknown. */
