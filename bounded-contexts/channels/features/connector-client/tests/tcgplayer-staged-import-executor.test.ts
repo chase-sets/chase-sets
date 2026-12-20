@@ -119,11 +119,19 @@ describe("staged-import qualification gate", () => {
   });
   const ack = syntheticQualification().acknowledgement;
 
-  it("has no recorded qualification, so no seller extension can build the executor", () => {
-    expect(recordedTcgplayerStagedImportQualification).toBeNull();
-    expect(() =>
-      createTcgplayerStagedImportExecutor({ basis, clock: { now: Date.now }, settle: syntheticSettle }),
-    ).toThrow("staged-import-qualification-qualification-unrecorded");
+  it("records a qualification without a live Staged read authority, so no seller extension can build the executor", () => {
+    expect(decodeTcgplayerStagedImportQualification(recordedTcgplayerStagedImportQualification)).toMatchObject({
+      source: "founder-session",
+    });
+    for (const providerOrigin of [undefined, "https://store.tcgplayer.com"])
+      expect(() =>
+        createTcgplayerStagedImportExecutor({
+          basis,
+          clock: { now: Date.now },
+          settle: syntheticSettle,
+          providerOrigin,
+        }),
+      ).toThrow("staged-import-qualification-read-authority-unobserved");
   });
 
   it("never lets a supplied record stand in for the recorded one on the qualified host", () => {

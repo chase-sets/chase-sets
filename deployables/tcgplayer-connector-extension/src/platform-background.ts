@@ -3,11 +3,7 @@ import {
   createSetNamesObservationDispatcher,
   type OperatorAdapters,
 } from "@chase-sets/catalog/client";
-import {
-  createPlatformKeepAlive,
-  createTcgplayerSealedFetch,
-  fetchTcgplayerSetNames,
-} from "./platform-operator-transport";
+import { createTcgplayerSealedFetch, fetchTcgplayerSetNames } from "./platform-operator-transport";
 import { composeConnectorBackground } from "./compose";
 import { connectorExecutors } from "./executors";
 import { chromeStorage } from "./adapters/chrome-storage";
@@ -22,7 +18,7 @@ const composed = composeConnectorBackground({
   extensionId: operatorExtensionId,
   redirectUri: `https://${operatorExtensionId}.chromiumapp.org/ucp/oauth/callback`,
 });
-const { background, scheduler } = composed;
+const { background, scheduler, keepAlive } = composed;
 const connectorRequest = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
   const request = new Request(input, init);
   const url = new URL(request.url);
@@ -63,7 +59,8 @@ const adapters: OperatorAdapters = {
   dispatchObservationRequest: (_environment, request, post) => dispatchSetNames(request, post),
   setNames: (productLineId) => fetchTcgplayerSetNames(productLineId, connectorRequest),
   sealedProducts: createTcgplayerSealedFetch(connectorRequest),
-  keepAlive: createPlatformKeepAlive(() => chrome.runtime.getPlatformInfo()),
+  // The same keepalive the connector's staged imports hold, so one timer serves both.
+  keepAlive,
 };
 const operator = createOperatorBackground(adapters);
 // This profile replaces the separately packaged operator extension in place. It keeps the
