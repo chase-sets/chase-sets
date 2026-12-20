@@ -68,7 +68,7 @@ async function expectHero(page: Page, cdp: CDPSession, main: Locator) {
   const foil = headline.locator(":scope > span").filter({ hasText: /^chasing$/ });
   await expectPaintedFont(cdp, headline, "display");
   await expectPaintedFont(cdp, foil, "display");
-  await expectPaintedFont(cdp, main.getByText("Marketplace", { exact: true }), "body");
+  await expectPaintedFont(cdp, main.locator("p.search-page__kicker"), "body");
 
   for (const theme of themes) {
     await page.emulateMedia({ colorScheme: theme.mode, forcedColors: "none" });
