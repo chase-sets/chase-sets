@@ -209,6 +209,15 @@ export const doksWorkerCategoryHostEnv = [
 // stream retries of search also run on the host.
 export const doksWorkerSearchHostEnv = [{ name: "WORKER_DISCOVERY_SEARCH_HOST", value: "native" }];
 
+// Staging also hands the Discovery Saved List picker projection to the native
+// host. Its passes run in the same host under the same admission, so they open
+// no sessions beyond one admitted holder's three, but the host binds a fourth
+// database: Collections, on its direct app-role URL.
+export const doksWorkerPickerHostEnv = [
+  { name: "WORKER_DISCOVERY_PICKER_HOST", value: "native" },
+  { name: "BOOTSTRAP_DATABASE_URL_COLLECTIONS", secret: true, secretKey: "BOOTSTRAP_DATABASE_URL_COLLECTIONS" },
+];
+
 // The worker drains its relay, push dispatcher, runner loops and dispatch pump
 // before the native host gets its own 85 s drain. The grace covers that sequence
 // in practice rather than Kubernetes' 30 s default; a worst case of every step
@@ -436,13 +445,17 @@ export function buildPlatformHelmValues(options = {}) {
       env: [
         ...(components["platform-worker"].env ?? []).filter(
           (entry) =>
-            ![...doksStagingWorkerScalerEnv, ...doksWorkerCategoryHostEnv, ...doksWorkerSearchHostEnv].some(
-              (stagingEntry) => stagingEntry.name === entry.name,
-            ),
+            ![
+              ...doksStagingWorkerScalerEnv,
+              ...doksWorkerCategoryHostEnv,
+              ...doksWorkerSearchHostEnv,
+              ...doksWorkerPickerHostEnv,
+            ].some((stagingEntry) => stagingEntry.name === entry.name),
         ),
         ...doksStagingWorkerScalerEnv,
         ...doksWorkerCategoryHostEnv,
         ...doksWorkerSearchHostEnv,
+        ...doksWorkerPickerHostEnv,
       ],
     };
   }
