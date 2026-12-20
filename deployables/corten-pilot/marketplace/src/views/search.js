@@ -53,7 +53,7 @@ export function resultFocus(results, signal) {
           if (!(link instanceof HTMLAnchorElement) || link.href !== href) continue;
           if (document.activeElement !== document.body && document.activeElement !== link) return;
           link.focus({ preventScroll: true });
-          link.scrollIntoView({ block: "nearest", inline: "nearest" });
+          link.scrollIntoView({ block: "center", inline: "nearest" });
           const bounds = link.getBoundingClientRect();
           if (bounds.bottom > 0 && bounds.top < innerHeight) return;
           break;
