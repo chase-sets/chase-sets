@@ -674,7 +674,35 @@ describe("native projection transport", () => {
       }
     }
   });
-  it("refuses to send a run frame that is not one fingerprint line", async () => {
+  it("bounds a shared group's receipt by the cascade budget its dispatcher passes", async () => {
+    const detail = "native-item-detail-" + "e".repeat(32);
+    for (const [budget, receipt, accepted] of [
+      [500, "1000 600", true],
+      [500, "1000 601", false],
+      [500, "0 500", true],
+      [500, "0 501", false],
+      [0, "200 100", true],
+      [0, "200 101", false],
+    ] as const) {
+      const { connect, peer } = socket();
+      try {
+        const pass = createProjectionSocket("/private/fixture.sock", "item-detail", budget).run(
+          hostLine,
+          new AbortController().signal,
+        );
+        peer.push(`applied ${detail} 2 ${receipt}\n`);
+        peer.push(null);
+        if (accepted) await expect(pass, receipt).resolves.toMatchObject({ kind: "applied" });
+        else await expect(pass, receipt).rejects.toThrow("unavailable");
+      } finally {
+        connect.mockRestore();
+      }
+    }
+    for (const budget of [-1, 1.5, 1_001, Number.NaN])
+      expect(() => createProjectionSocket("/private/fixture.sock", "item-detail", budget), String(budget)).toThrow(
+        "unavailable",
+      );
+  });  it("refuses to send a run frame that is not one fingerprint line", async () => {
     const { connect, writes, port } = socket();
     try {
       for (const bad of [
