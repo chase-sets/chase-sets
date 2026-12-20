@@ -73,8 +73,9 @@ export type TcgplayerStagedImportAcknowledgement = Readonly<{
   fields: readonly Readonly<{ key: string; value: TcgplayerStagedImportAcknowledgementValue }>[];
 }>;
 
-// v2: rows numbered from zero, ProductConditionId is the SKU and every hop says type=Pricing.
-export const tcgplayerStagedImportGrammarVersion = "TcgplayerStagedImportGrammar/v2";
+// v3: rows numbered from one, ProductConditionId is the SKU and every hop says type=Pricing.
+// v2 numbered rows from zero; the founder session refused it before sending anything.
+export const tcgplayerStagedImportGrammarVersion = "TcgplayerStagedImportGrammar/v3";
 export const tcgplayerStagedImportAcknowledgementMaxBytes = 65_536;
 /** Longest continuation any admitted type can carry; request sizes are checked with it before any write. */
 export const tcgplayerStagedImportContinuationMaxLength = 128;

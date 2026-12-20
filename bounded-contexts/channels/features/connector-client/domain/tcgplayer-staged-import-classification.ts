@@ -192,10 +192,11 @@ export const tcgplayerStagedImportCandidateClassification: TcgplayerStagedImport
   observedInputClasses: [...observedInputClasses],
   initialize: [derived("filename", "batch-file-name"), constant("type", "Pricing")],
   upload: [
-    // The page numbers its rows from zero, and its ProductConditionId is the
-    // SKU, which the staged export calls "TCGplayer Id". Founder session run 3
-    // refused the earlier guesses (the Id column, the Condition text and a
-    // "csv" type) before anything was sent. The candidate remains a hypothesis
+    // The page numbers its rows from one (its import worker counts each row
+    // before building it), and its ProductConditionId is the SKU, which the
+    // staged export calls "TCGplayer Id". Founder sessions refused the earlier
+    // guesses (the Id column, the Condition text, a "csv" type and rows
+    // numbered from zero) before anything was sent. The candidate remains a hypothesis
     // until a founder session qualifies it.
     derived("data[n][Id]", "composed-row-index"),
     reference("data[n][ProductConditionId]", "TCGplayer Id"),

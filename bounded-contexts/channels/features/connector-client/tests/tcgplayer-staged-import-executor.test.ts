@@ -146,9 +146,11 @@ describe("staged-import qualification gate", () => {
       "founder-session-required",
     ],
     ["a non-founder source", { source: "candidate-unverified" }, "founder-session-required"],
-    ["a changed grammar version", { grammarVersion: "TcgplayerStagedImportGrammar/v3" }, "grammar-version-changed"],
-    // v1 mapped Id, ProductConditionId and type differently; its records must not qualify v2 bodies.
+    ["a changed grammar version", { grammarVersion: "TcgplayerStagedImportGrammar/v4" }, "grammar-version-changed"],
+    // v1 mapped Id, ProductConditionId and type differently; its records must not qualify v3 bodies.
     ["a v1 grammar record", { grammarVersion: "TcgplayerStagedImportGrammar/v1" }, "grammar-version-changed"],
+    // v2 numbered rows from zero; its records must not qualify v3 bodies either.
+    ["a v2 grammar record", { grammarVersion: "TcgplayerStagedImportGrammar/v2" }, "grammar-version-changed"],
     ["an unknown field", { observedRetryAfter: "seconds" }, "invalid-record"],
     ["a missing hop timing", { hops: { priorRead: { maximumDurationMs: 1 } } }, "invalid-record"],
     [
@@ -313,7 +315,7 @@ describe("bracketed staged import through the real coordinator", () => {
     ]);
     // Bodies come from the founder classification; only the composed row is sent, with the continuation.
     const upload = provider.state.uploads[0]!;
-    expect(upload.get("data[0][Id]")).toBe("0");
+    expect(upload.get("data[0][Id]")).toBe("1");
     expect(upload.get("data[0][ProductConditionId]")).toBe("101");
     expect(upload.get("data[0][AddToQuantity]")).toBe("-2");
     expect(upload.get("data[0][MyPrice]")).toBe("1.00");

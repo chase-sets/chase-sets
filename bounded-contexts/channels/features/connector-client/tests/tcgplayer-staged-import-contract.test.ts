@@ -94,16 +94,17 @@ describe("tcgplayer-staged-import-classification-contract", () => {
   });
 
   it("sends the founder automation app's values for the fields both send", () => {
-    // Values from the founder app's working staged import (seller_portal.rs): rows are numbered from
-    // zero, ProductConditionId is the SKU, and every hop says type=Pricing. The app sends a subset of
-    // the page's fields; the candidate keeps the page's full key list, which the probe compares exactly.
+    // Values from the founder app's working staged import (seller_portal.rs): ProductConditionId is the
+    // SKU and every hop says type=Pricing. The app numbers rows from zero, but the pricing page numbers
+    // them from one (founder session run 4 refused zero), and the probe compares the page exactly. The
+    // app sends a subset of the page's fields; the candidate keeps the page's full key list.
     const envelope = buildTcgplayerStagedImportEnvelope({
       classification: tcgplayerStagedImportCandidateClassification,
       composedRows: [row, { ...row, "TCGplayer Id": "1002", "Add to Quantity": "-1", "TCG Marketplace Price": "0.27" }],
       continuation,
     });
     const upload = new URLSearchParams(envelope.upload);
-    expect([upload.get("data[0][Id]"), upload.get("data[1][Id]")]).toEqual(["0", "1"]);
+    expect([upload.get("data[0][Id]"), upload.get("data[1][Id]")]).toEqual(["1", "2"]);
     expect([upload.get("data[0][ProductConditionId]"), upload.get("data[1][ProductConditionId]")]).toEqual([
       "1001",
       "1002",
@@ -158,7 +159,7 @@ describe("tcgplayer-staged-import-builder-isolation", () => {
                 : field.class.derivation === "batch-file-name"
                   ? continuation.batchFileName
                   : field.class.derivation === "composed-row-index"
-                    ? String(index)
+                    ? String(index! + 1)
                     : String(rows.length);
           }
         };
