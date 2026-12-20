@@ -36,31 +36,27 @@ async fn probe(data: Value) -> Option<String> {
     }
     let comment = format!("pricing-shipping-evidence-runner-parity:{marker}");
     // Each member reads its own source schema through its own role.
-    let sources = || {
-        Some(Sources {
-            ordering: endpoint(
-                &data,
-                "ordering",
-                "shipping_ordering_events",
-                "shipping_ordering_reader",
-                &comment,
-            )?,
-            payments: endpoint(
-                &data,
-                "payments",
-                "shipping_payments_events",
-                "shipping_payments_reader",
-                &comment,
-            )?,
-            fulfillment: endpoint(
-                &data,
-                "fulfillment",
-                "shipping_fulfillment_events",
-                "shipping_fulfillment_reader",
-                &comment,
-            )?,
-        })
-    };
+    let ordering = endpoint(
+        &data,
+        "ordering",
+        "shipping_ordering_events",
+        "shipping_ordering_reader",
+        &comment,
+    )?;
+    let payments = endpoint(
+        &data,
+        "payments",
+        "shipping_payments_events",
+        "shipping_payments_reader",
+        &comment,
+    )?;
+    let fulfillment = endpoint(
+        &data,
+        "fulfillment",
+        "shipping_fulfillment_events",
+        "shipping_fulfillment_reader",
+        &comment,
+    )?;
     let target = endpoint(
         &data,
         "target",
@@ -75,7 +71,6 @@ async fn probe(data: Value) -> Option<String> {
         "shipping_lease_writer",
         &comment,
     )?;
-    let sources = sources()?;
     let owner = "shipping-native";
     let members = |members: Vec<MemberPass>| {
         members
@@ -86,7 +81,7 @@ async fn probe(data: Value) -> Option<String> {
     if let Some(stream) = data.get("retry").and_then(Value::as_str) {
         let checkpoint = data.get("checkpoint")?.as_str()?;
         let receipt =
-            match retry_group_fenced(sources, target, control, owner, checkpoint, stream).await {
+            match retry_group_fenced(ordering, payments, fulfillment, target, control, owner, checkpoint, stream).await {
                 Ok(None) => "contended",
                 Ok(Some(Retried { retry, .. })) => match retry.state {
                     BlockedStreamRetryState::Resolved => "resolved",
@@ -104,7 +99,7 @@ async fn probe(data: Value) -> Option<String> {
     };
     if let Some(request) = request {
         return Some(
-            match recover_group_fenced(sources, target, control, owner, request).await {
+            match recover_group_fenced(ordering, payments, fulfillment, target, control, owner, request).await {
                 Ok(None) => "contended".into(),
                 Ok(Some(GroupRecovered { step, .. })) => match step {
                     GroupRecovery::Current => "current".into(),
@@ -120,7 +115,7 @@ async fn probe(data: Value) -> Option<String> {
         );
     }
     Some(
-        match run_group_fenced(sources, target, control, owner).await {
+        match run_group_fenced(ordering, payments, fulfillment, target, control, owner).await {
             Ok(None) => "contended".into(),
             Ok(Some(GroupApplied { members: m, .. })) => format!("applied{}", members(m)),
             Err(Error::Generation) => "generation refused".into(),

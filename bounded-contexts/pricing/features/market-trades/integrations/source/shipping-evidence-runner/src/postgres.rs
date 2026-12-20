@@ -14,31 +14,21 @@ use chase_sets_projection_runner::{
 };
 use tokio_postgres::types::{Format, IsNull, ToSql, Type, to_sql_checked};
 
-/// Each member's source endpoint, in the group's order.
-pub struct Sources<'a> {
-    pub ordering: Endpoint<'a>,
-    pub payments: Endpoint<'a>,
-    pub fulfillment: Endpoint<'a>,
-}
-
-impl<'a> Sources<'a> {
-    fn ordered(self) -> [Endpoint<'a>; 3] {
-        [self.ordering, self.payments, self.fulfillment]
-    }
-}
 
 /// Ordering, Payments, then Fulfillment under the group lease, each from its
 /// own source endpoint. None means contention. The result is returned only
 /// once the drain and the lease release are confirmed.
 pub async fn run_group_fenced(
-    sources: Sources<'_>,
+    ordering: Endpoint<'_>,
+    payments: Endpoint<'_>,
+    fulfillment: Endpoint<'_>,
     target: Endpoint<'_>,
     control: Endpoint<'_>,
     owner: &str,
 ) -> Result<Option<GroupApplied>, Error> {
     postgres::run_group_fenced(
         (Orders, Payments, Shipments),
-        &sources.ordered(),
+        &[ordering, payments, fulfillment],
         target,
         control,
         owner,
@@ -49,7 +39,9 @@ pub async fn run_group_fenced(
 /// One leased step of the group's replay-only reset and replay over all three
 /// subscriptions (see the shared runner's `recover_group_fenced`).
 pub async fn recover_group_fenced(
-    sources: Sources<'_>,
+    ordering: Endpoint<'_>,
+    payments: Endpoint<'_>,
+    fulfillment: Endpoint<'_>,
     target: Endpoint<'_>,
     control: Endpoint<'_>,
     owner: &str,
@@ -57,7 +49,7 @@ pub async fn recover_group_fenced(
 ) -> Result<Option<GroupRecovered>, Error> {
     postgres::recover_group_fenced(
         (Orders, Payments, Shipments),
-        &sources.ordered(),
+        &[ordering, payments, fulfillment],
         target,
         control,
         owner,
@@ -69,7 +61,9 @@ pub async fn recover_group_fenced(
 /// An operator's retry of one blocked stream of the member whose checkpoint is
 /// `checkpoint` (see the shared runner's `retry_group_fenced`).
 pub async fn retry_group_fenced(
-    sources: Sources<'_>,
+    ordering: Endpoint<'_>,
+    payments: Endpoint<'_>,
+    fulfillment: Endpoint<'_>,
     target: Endpoint<'_>,
     control: Endpoint<'_>,
     owner: &str,
@@ -78,7 +72,7 @@ pub async fn retry_group_fenced(
 ) -> Result<Option<Retried>, Error> {
     postgres::retry_group_fenced(
         (Orders, Payments, Shipments),
-        &sources.ordered(),
+        &[ordering, payments, fulfillment],
         target,
         control,
         owner,
