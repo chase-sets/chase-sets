@@ -65,3 +65,8 @@ category, numbers bound as text, handback in both directions, replay in
 place, operator rebuild, the throws and PostgreSQL rejections with retries,
 and the stalls. Before wiring, census the stored category facts for the
 stalling shapes above: one such fact stalls the group until a handback.
+
+Catalog's admin projections wait on this group through
+`afterCatalogSourceProjections`, which reads its checkpoint, recovery marker,
+ledger and blocked streams before building a page. The parity test therefore
+compares the checkpoint position and recovery marker on both sides too.
