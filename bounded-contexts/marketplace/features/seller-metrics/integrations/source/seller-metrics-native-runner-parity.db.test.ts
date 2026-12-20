@@ -504,6 +504,11 @@ it.skipIf(!config)(
           null,
         );
         await order("created", "ord_5", { sellerAccountId: "acc_1" });
+        // An empty seller is stored and refreshed on creation, but a later
+        // fact that reads it back skips the refresh, as the incumbent's
+        // truthiness check does.
+        await order("created", "ord_e", { sellerAccountId: "" });
+        await order("cancelled", "ord_e", { cancelledAt: at(-1), reason: "seller-cancelled" });
         await shipment("dispatched", "shp_1", { dispatchedAt: at(-2, 3) });
         await resolved("sr_5", {
           orderId: "ord_5",
