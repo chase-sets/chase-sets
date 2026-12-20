@@ -511,6 +511,7 @@ it.skipIf(!config)(
 
         // Hand the group's leased checkpoints to the incumbent on the native target and back.
         await order("created", "ord_5", { orderId: "ord_5", sellerAccountId: "acc_5", lines: [{}] });
+        await payment("disputed", "pay_4", { orderIds: ["ord_5"] });
         await shipment("cancelled", "shp_6", { shipmentId: "shp_6" });
         note("b-incumbent", String((await ts(native, control, "shipping-incumbent")).processed));
         // The incumbent target takes the same batch, so both apply the sources' facts in the same interleaving.
