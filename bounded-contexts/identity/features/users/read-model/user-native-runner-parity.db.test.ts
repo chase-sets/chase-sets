@@ -51,13 +51,7 @@ const eventTypes = [
   "identity.user.suspended",
 ];
 const roles = ["user_source_reader", "user_target_writer", "user_lease_writer"] as const;
-const schemas = [
-  "user_events",
-  "user_native",
-  "user_control",
-  "user_incumbent",
-  "incumbent_control",
-] as const;
+const schemas = ["user_events", "user_native", "user_control", "user_incumbent", "incumbent_control"] as const;
 
 function configuration() {
   const url = process.env.IDENTITY_USER_RUNNER_URL,
@@ -67,10 +61,7 @@ function configuration() {
     major = process.env.IDENTITY_USER_RUNNER_PG_MAJOR ?? "18";
   if ([url, marker, binary].every((v) => v === undefined)) return undefined;
   const u =
-    url &&
-    /^postgresql:\/\/user_runner_parity:[0-9a-f]{64}@127\.0\.0\.1:[1-9]\d{0,4}\/user_runner_parity$/u.test(
-      url,
-    )
+    url && /^postgresql:\/\/user_runner_parity:[0-9a-f]{64}@127\.0\.0\.1:[1-9]\d{0,4}\/user_runner_parity$/u.test(url)
       ? URL.parse(url)
       : null;
   if (
@@ -246,22 +237,22 @@ async function rows(db: PgQueryable) {
   return {
     users: (
       await db.query(
-        "SELECT user_id,display_name,given_name,family_name,primary_email,status,contact_methods::text AS contact_methods,auth_methods::text AS auth_methods,password_credential_id,passkey_credential_ids::text AS passkey_credential_ids,social_login_links::text AS social_login_links,updated_at::text AS updated_at FROM identity_users ORDER BY user_id COLLATE \"C\"",
+        'SELECT user_id,display_name,given_name,family_name,primary_email,status,contact_methods::text AS contact_methods,auth_methods::text AS auth_methods,password_credential_id,passkey_credential_ids::text AS passkey_credential_ids,social_login_links::text AS social_login_links,updated_at::text AS updated_at FROM identity_users ORDER BY user_id COLLATE "C"',
       )
     ).rows,
     emails: (
       await db.query(
-        "SELECT email,user_id,contact_method_id,is_verified,updated_at::text AS updated_at FROM identity_user_emails ORDER BY email COLLATE \"C\"",
+        'SELECT email,user_id,contact_method_id,is_verified,updated_at::text AS updated_at FROM identity_user_emails ORDER BY email COLLATE "C"',
       )
     ).rows,
     phones: (
       await db.query(
-        "SELECT phone,user_id,contact_method_id,is_verified,updated_at::text AS updated_at FROM identity_user_phones ORDER BY phone COLLATE \"C\"",
+        'SELECT phone,user_id,contact_method_id,is_verified,updated_at::text AS updated_at FROM identity_user_phones ORDER BY phone COLLATE "C"',
       )
     ).rows,
     links: (
       await db.query(
-        "SELECT provider_name,provider_subject,user_id,email,linked_at::text AS linked_at,updated_at::text AS updated_at FROM identity_user_social_login_links ORDER BY provider_name COLLATE \"C\",provider_subject COLLATE \"C\"",
+        'SELECT provider_name,provider_subject,user_id,email,linked_at::text AS linked_at,updated_at::text AS updated_at FROM identity_user_social_login_links ORDER BY provider_name COLLATE "C",provider_subject COLLATE "C"',
       )
     ).rows,
   };
@@ -401,7 +392,12 @@ it.skipIf(!config)(
       const on = (userId: string, type: string, payload: Record<string, unknown> = {}, streamId = stream(userId)) =>
         appendTo(streamId, "identity.user." + type, payload as JsonObject);
       const created = (userId: string, payload: Record<string, unknown> = {}, streamId = stream(userId)) =>
-        on(userId, "created", { userId, displayName: "User " + userId, givenName: "G", familyName: "F", ...payload }, streamId);
+        on(
+          userId,
+          "created",
+          { userId, displayName: "User " + userId, givenName: "G", familyName: "F", ...payload },
+          streamId,
+        );
       const ts = (db = inc, c = otherControl, owner = "user-incumbent") =>
         leased(c, owner, (ctx) => incumbent(db, source).runner.runOnce({ ...ctx, settleIdleCheckpoints: true }));
       for (const [db, c] of [
@@ -452,7 +448,12 @@ it.skipIf(!config)(
           await created("usr_1", { primaryEmail: " Ann@X.co " });
           await created("usr_2", {
             primaryEmail: "b@x.co",
-            primaryContactMethod: { contactMethodId: "cm_p2", type: "phone", value: "(555) 123-4567", verifiedAt: null },
+            primaryContactMethod: {
+              contactMethodId: "cm_p2",
+              type: "phone",
+              value: "(555) 123-4567",
+              verifiedAt: null,
+            },
           });
           await created("usr_3", { primaryEmail: null });
           await created("usr_c");
@@ -465,7 +466,11 @@ it.skipIf(!config)(
           });
           await on("usr_1", "contact-method-verified", { contactMethodId: "usr_1-primary-email", verifiedAt: at });
           await on("usr_2", "contact-method-verified", { contactMethodId: "cm_p2" });
-          await on("usr_2", "contact-method-added", { contactMethodId: "cm_3", contactMethodType: "email", value: "ANN@x.co" });
+          await on("usr_2", "contact-method-added", {
+            contactMethodId: "cm_3",
+            contactMethodType: "email",
+            value: "ANN@x.co",
+          });
           for (const authMethod of ["password", "passkey", "magic-link", "password", "social-login"])
             await on("usr_1", "auth-method-enabled", { authMethod });
           await on("usr_1", "auth-method-disabled", { authMethod: "magic-link" });
@@ -486,7 +491,11 @@ it.skipIf(!config)(
           await on("usr_1", "social-login-linked", link("google", "sub-a", "a@x.co"));
           await on("usr_1", "social-login-linked", link("google", "Sub-B", "new@x.co", "2026-12-02T10:00:00.000Z"));
           await on("usr_2", "social-login-linked", link("google", "Sub-B", "b@x.co"));
-          await on("usr_x", "contact-method-added", { contactMethodId: "cm_x", contactMethodType: "email", value: "x@x.co" });
+          await on("usr_x", "contact-method-added", {
+            contactMethodId: "cm_x",
+            contactMethodType: "email",
+            value: "x@x.co",
+          });
           await created("usr_g", {}, "identity.account-acc_1");
           await created("usr_z", {}, "identitys.user-usr_z");
           await on("usr_1", "viewed", { displayName: "x" });
@@ -573,16 +582,15 @@ it.skipIf(!config)(
           );
           note("f-steps", await recoverUntilSettled(probe));
           let settled = "completed";
-          await leased(otherControl, "user-incumbent", (ctx) => syncProjectionGroup(incumbent(inc, source).group, ctx)).catch(
-            (error: unknown) => {
-              settled = error instanceof Error ? error.message : "rejected";
-            },
-          );
+          await leased(otherControl, "user-incumbent", (ctx) =>
+            syncProjectionGroup(incumbent(inc, source).group, ctx),
+          ).catch((error: unknown) => {
+            settled = error instanceof Error ? error.message : "rejected";
+          });
           note("f-incumbent", settled);
           await parity();
           const replayed = await rows(native);
-          for (const table of Object.values(replayed))
-            expect(JSON.stringify(table)).not.toContain("usr_stray");
+          for (const table of Object.values(replayed)) expect(JSON.stringify(table)).not.toContain("usr_stray");
           note("f-generation", JSON.stringify(await generation(native)));
           expect(await generation(native)).toEqual(await generation(inc));
           note("f-current", await probe({ step: "recover" }));
@@ -653,7 +661,12 @@ it.skipIf(!config)(
               "usr_o",
               { password_credential_id: '{"k":"v"}' },
             ],
-            ["p", () => on("usr_3", "passkey-registered", { credentialId: 5 }), "usr_3", { passkey_credential_ids: "[5]" }],
+            [
+              "p",
+              () => on("usr_3", "passkey-registered", { credentialId: 5 }),
+              "usr_3",
+              { passkey_credential_ids: "[5]" },
+            ],
           ] as const;
           for (const [label, append, userId, stored] of cases) {
             const ledgerBefore = await ledger(native);
@@ -741,7 +754,8 @@ it.skipIf(!config)(
         "p-resume=applied 47 0",
         "e-steps=reset,recovery database error",
         "e-incumbent=Projection group 'identity.identity-user-projection' cannot complete rebuild with blocked streams.",
-      ]);    } finally {
+      ]);
+    } finally {
       warn.mockRestore();
       await closeMultiContextTestPools(pools);
     }
