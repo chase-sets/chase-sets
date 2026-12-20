@@ -219,10 +219,7 @@ async function seller(width, theme, js, forcedColors = "none") {
   const page = await context.newPage();
   page.setDefaultTimeout(8000);
   page.on("pageerror", (err) => errors.push(err.message));
-  assert.equal(
-    await page.evaluate(() => matchMedia("(forced-colors: active)").matches),
-    forcedColors === "active",
-  );
+  assert.equal(await page.evaluate(() => matchMedia("(forced-colors: active)").matches), forcedColors === "active");
   const commands = [];
   page.on("request", (request) => {
     if (request.method() === "POST" && request.url().startsWith(origin + imports))
