@@ -107,7 +107,7 @@ const stopped = (reason, hop, sent) =>
     lastHop: hop,
     outcome: sent ? "outcome-unknown" : "refused",
     mutationSent: sent ? "yes" : "no",
-    stop: !sent && (hop === null || hop === "priorRead") ? "retryable" : "latched",
+    stop: sent === false && (hop === null || hop === "priorRead") ? "retryable" : "latched",
   });
 const persist = (value) => chrome.storage.local.set({ [LATCH_KEY]: value });
 const latchReady = (async () => {
@@ -118,18 +118,29 @@ const latchReady = (async () => {
       batch = "complete";
       return;
     }
-    const record = saved.state === "stopped" ? saved.record : null;
     const hops = ["priorRead", ...mutationHopNames, "finalRead"];
+    const knownHop = (hop) => hop === null || hops.includes(hop);
+    const beforeMutation = (hop) => hop === null || hop === "priorRead";
+    const record = saved.state === "stopped" && saved.record && typeof saved.record === "object" ? saved.record : null;
+    // A stored stop is read back only when every field is exact: mutationSent "no" only at or before the prior
+    // read. Anything else, like a worker that ended mid-batch, counts as sent and latches as batch-interrupted.
     stopRecord =
       record &&
-      /^[a-z][A-Za-z0-9-]{0,63}$/.test(String(record.reason)) &&
-      (record.lastHop === null || hops.includes(record.lastHop))
+      typeof record.reason === "string" &&
+      /^[a-z][A-Za-z0-9-]{0,63}$/.test(record.reason) &&
+      knownHop(record.lastHop) &&
+      (record.mutationSent === "yes" || (record.mutationSent === "no" && beforeMutation(record.lastHop)))
         ? stopped(record.reason, record.lastHop, record.mutationSent === "yes")
-        : // The worker ended while a batch was running. A hop that was never confirmed as unsent counts as sent.
-          stopped(
+        : stopped(
             "batch-interrupted",
-            hops.includes(saved.lastHop) ? saved.lastHop : null,
-            saved.mutationSent !== false,
+            saved.state === "running" && knownHop(saved.lastHop) ? saved.lastHop : null,
+            // Unsent only when the running latch names the prior read or no hop and says exactly false.
+            !(
+              saved.state === "running" &&
+              saved.mutationSent === false &&
+              knownHop(saved.lastHop) &&
+              beforeMutation(saved.lastHop)
+            ),
           );
     batch = stopRecord.stop === "retryable" ? "idle" : "stopped";
     // When the last read started is not known, a full floor runs from now before the next one.

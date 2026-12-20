@@ -1565,6 +1565,69 @@ describe("worker-origin run-batch against a loopback portal", () => {
     expect(s.portal.seen).toEqual([]);
   });
 
+  const priorReadStop = { reason: "priorRead-timed-out", lastHop: "priorRead", mutationSent: "no", stop: "retryable" };
+  it.each([
+    ["a stopped record without mutationSent", { ...priorReadStop, mutationSent: undefined }, "stopped", null],
+    ["a stopped record with mutationSent true", { ...priorReadStop, mutationSent: true }, "stopped", null],
+    ["a stopped record with mutationSent false", { ...priorReadStop, mutationSent: false }, "stopped", null],
+    ["a stopped record with mutationSent maybe", { ...priorReadStop, mutationSent: "maybe" }, "stopped", null],
+    ["a stopped record with mutationSent 0", { ...priorReadStop, mutationSent: 0 }, "stopped", null],
+    ["a stopped record with mutationSent null", { ...priorReadStop, mutationSent: null }, "stopped", null],
+    ["a stopped record at an unknown hop", { ...priorReadStop, lastHop: "Harness" }, "stopped", null],
+    ["a stopped record without lastHop", { ...priorReadStop, lastHop: undefined }, "stopped", null],
+    ["a stopped record unsent at upload", { ...priorReadStop, lastHop: "upload" }, "stopped", null],
+    [
+      "a stopped record whose reason is not text",
+      { ...priorReadStop, reason: ["priorRead-timed-out"] },
+      "stopped",
+      null,
+    ],
+    ["a stopped state with no record", undefined, "stopped", null],
+    ["a stopped state whose record is text", "priorRead-timed-out", "stopped", null],
+    ["a running record with mutationSent true", { lastHop: "priorRead", mutationSent: true }, "running", "priorRead"],
+    ["a running record with mutationSent no", { lastHop: "priorRead", mutationSent: "no" }, "running", "priorRead"],
+    ["a running record with mutationSent 0", { lastHop: null, mutationSent: 0 }, "running", null],
+    ["a running record at an unknown hop", { lastHop: "Harness", mutationSent: false }, "running", null],
+    ["a running record without lastHop", { mutationSent: false }, "running", null],
+    ["a running record unsent at upload", { lastHop: "upload", mutationSent: false }, "running", "upload"],
+    ["an unknown state that says unsent", { lastHop: null, mutationSent: false }, "paused", null],
+  ] as const)(
+    "latches %s as an interrupted batch with the mutation counted as sent",
+    async (_label, fields, state, lastHop) => {
+      const saved =
+        state === "stopped" ? { state, ...(fields === undefined ? {} : { record: fields }) } : { state, ...fields };
+      const storage: Storage = { data: { [LATCH_KEY]: saved }, failGet: false, failSet: false };
+      const s = await armed({ storage });
+      const record = {
+        state: "stopped",
+        reason: "batch-interrupted",
+        lastHop,
+        outcome: "outcome-unknown",
+        mutationSent: "yes",
+        stop: "latched",
+      };
+      expect(await s.worker.send("status")).toMatchObject({ batch: "stopped", stop: record });
+      expect(await s.worker.runBatch()).toEqual(record);
+      await settle();
+      expect(s.portal.seen).toEqual([]);
+    },
+  );
+
+  it("reads back a stored stop that says exactly yes as latched, keeping its reason", async () => {
+    const saved = { state: "stopped", record: { ...priorReadStop, mutationSent: "yes" } };
+    const s = await armed({ storage: { data: { [LATCH_KEY]: saved }, failGet: false, failSet: false } });
+    const record = {
+      ...priorReadStop,
+      state: "stopped",
+      outcome: "outcome-unknown",
+      mutationSent: "yes",
+      stop: "latched",
+    };
+    expect(await s.worker.runBatch()).toEqual(record);
+    await settle();
+    expect(s.portal.seen).toEqual([]);
+  });
+
   it.each([
     ["before any request", { state: "running", lastHop: null, mutationSent: false }, null],
     ["during the prior read", { state: "running", lastHop: "priorRead", mutationSent: false }, "priorRead"],
