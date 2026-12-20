@@ -408,7 +408,8 @@ fn an_option_label_falls_back_to_its_labels_array() {
         "x",
         { "locale": 1, "value": "y" },
     ]);
-    let expected = json!({ "defaultLocale": "en", "values": { "en": "Holo", "fr-CA": "Brillant" } });
+    let expected =
+        json!({ "defaultLocale": "en", "values": { "en": "Holo", "fr-CA": "Brillant" } });
     assert_eq!(jsonb(&label(json!({ "labels": labels }))), expected);
     // `label ?? labels`: null falls back, anything else is the label.
     assert_eq!(
@@ -439,7 +440,10 @@ fn an_option_label_falls_back_to_its_labels_array() {
 
 #[test]
 fn a_reorder_writes_each_index_in_order() {
-    let statements = writes(OPTIONS_REORDERED, json!({ "optionIds": ["b", "a", 7, null] }));
+    let statements = writes(
+        OPTIONS_REORDERED,
+        json!({ "optionIds": ["b", "a", 7, null] }),
+    );
     let expected: Vec<Statement> = [s("b"), s("a"), s("7"), None]
         .into_iter()
         .enumerate()
@@ -452,7 +456,10 @@ fn a_reorder_writes_each_index_in_order() {
     // An empty list, a number, a boolean or an object without a length
     // writes nothing; the patch is still recorded.
     for ids in [json!([]), json!(3), json!(true), json!({ "0": "a" })] {
-        assert_eq!(writes(OPTIONS_REORDERED, json!({ "optionIds": ids })), vec![]);
+        assert_eq!(
+            writes(OPTIONS_REORDERED, json!({ "optionIds": ids })),
+            vec![]
+        );
     }
     // A string indexes its UTF-16 code units.
     let ids: Vec<Option<String>> = writes(OPTIONS_REORDERED, json!({ "optionIds": "aé🎴" }))
@@ -465,7 +472,11 @@ fn a_reorder_writes_each_index_in_order() {
         assert_eq!(planned(OPTIONS_REORDERED, STREAM, data), Err(Stop::Poison));
     }
     assert_eq!(
-        planned(OPTIONS_REORDERED, STREAM, json!({ "optionIds": { "length": 1 } })),
+        planned(
+            OPTIONS_REORDERED,
+            STREAM,
+            json!({ "optionIds": { "length": 1 } })
+        ),
         Err(Stop::ObjectBind("optionIds"))
     );
     assert_eq!(

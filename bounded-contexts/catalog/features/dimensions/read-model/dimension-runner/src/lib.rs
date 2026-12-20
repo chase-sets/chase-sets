@@ -154,7 +154,11 @@ pub fn bind(value: Option<&Value>, name: &'static str) -> Result<Option<String>,
 }
 
 /// `value ?? fallback` bound: undefined and null take the fallback.
-fn bind_or(value: Option<&Value>, name: &'static str, fallback: &str) -> Result<Option<String>, Stop> {
+fn bind_or(
+    value: Option<&Value>,
+    name: &'static str,
+    fallback: &str,
+) -> Result<Option<String>, Stop> {
     match value {
         None | Some(Value::Null) => Ok(Some(fallback.to_owned())),
         given => bind(given, name),
@@ -187,7 +191,9 @@ pub fn reordered(value: Option<&Value>) -> Result<Vec<Option<String>>, Stop> {
             })
             .collect()),
         Some(Value::Bool(_) | Value::Number(_)) => Ok(Vec::new()),
-        Some(Value::Object(map)) if map.contains_key("length") => Err(Stop::ObjectBind("optionIds")),
+        Some(Value::Object(map)) if map.contains_key("length") => {
+            Err(Stop::ObjectBind("optionIds"))
+        }
         Some(Value::Object(_)) => Ok(Vec::new()),
     }
 }
