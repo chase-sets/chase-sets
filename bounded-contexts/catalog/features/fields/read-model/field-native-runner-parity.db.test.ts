@@ -592,7 +592,10 @@ it.skipIf(!config)(
         console.info("c, o: array and object binds stall the native group; the incumbent applies them on handback");
 
         // A lost recovery marker with blocked streams and the stalled facts in
-        // the history: both replay and complete no rebuild.
+        // the history: both replay and complete no rebuild. The native replay
+        // stops at the first stalled fact, so it leaves the stalled fields as
+        // the handback wrote them and does not re-record their invalidations;
+        // the topic head's time is the last replayed fact's on each side.
         for (const db of [native, inc])
           await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [key]);
         note("e-steps", await recoverUntilSettled(probe));
@@ -603,13 +606,20 @@ it.skipIf(!config)(
           incumbentRebuild = error instanceof Error ? error.message : "rejected";
         });
         note("e-incumbent", incumbentRebuild);
-        note("e-generation", JSON.stringify(await generation(native)));
-        expect(await generation(native)).toEqual(await generation(inc));
-        await parity();
-        console.info("e: replay with blocked streams settles the same on both");
+        const stalledGeneration = { state: "rebuilding", rebuilding: true, projection_revision: 1 };
+        expect(await generation(native)).toEqual(stalledGeneration);
+        expect(await generation(inc)).toEqual(stalledGeneration);
+        expect(await rows(native)).toEqual(await rows(inc));
+        expect(await outbox(native)).toEqual(await outbox(inc));
+        const head = async (db: PgQueryable) =>
+          (await heads(db)).map(({ topic, position, patch_key }) => ({ topic, position, patch_key }));
+        expect(await head(native)).toEqual(await head(inc));
+        // Each side took one operator retry above, so retry counts match too.
+        expect(await quarantineDetail(native)).toEqual(await quarantineDetail(inc));
+        console.info("e: replay with blocked streams stalls the rebuild on both");
       });
       console.info("receipts", JSON.stringify(receipts));
-      // Each receipt is checkpoint and processed count.
+      // Each receipt is checkpoint and processed count; a refused page is a stall.
       expect(receipts).toEqual(RECEIPTS);
     } finally {
       await closeMultiContextTestPools(pools);
@@ -618,4 +628,31 @@ it.skipIf(!config)(
   600_000,
 );
 
-const RECEIPTS: string[] = [];
+const RECEIPTS = [
+  "empty=applied 0 0",
+  // The stream and type filters pass over two facts.
+  "a=applied 10 8",
+  "b-incumbent=1",
+  "b-native=applied 12 1",
+  "f-steps=reset,completed",
+  "f-incumbent=completed",
+  'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+  "f-current=current",
+  "f-after=applied 12 0",
+  "g-steps=reset,completed",
+  "g-after=applied 12 0",
+  // Three throws, three rejections, the configuration q1 defers and f_b's change.
+  "d=applied 20 8",
+  'd-blocked=[["catalog.field-q1",1],["catalog.field-q2",0],["catalog.field-q4",0],["catalog.field-q5",0],["catalog.field-q6",0],["catalog.fieldx-q3",0]]',
+  "d-retry=still blocked",
+  "d-retry-none=already resolved",
+  "d-retry-incumbent=still-blocked",
+  "c-native=page refused",
+  "c-incumbent=1",
+  "c-resume=applied 21 0",
+  "o-native=page refused",
+  "o-incumbent=1",
+  "o-resume=applied 22 0",
+  "e-steps=reset,recovery database error",
+  "e-incumbent=Projection group 'catalog.catalog-field-projection' cannot complete rebuild with blocked streams.",
+];
