@@ -65,7 +65,8 @@ function fieldValue(
       if (field.class.derivation === "batch-file-name") return connectorValue(continuation.batchFileName);
       if (field.class.derivation === "composed-row-index") {
         if (index === null) throw new TcgplayerStagedImportEnvelopeError("classification-unavailable");
-        return String(index);
+        // The pricing page's import worker counts rows before building each one, so they start at 1.
+        return String(index + 1);
       }
       return String(count);
   }
