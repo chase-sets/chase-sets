@@ -363,7 +363,17 @@ async function itemDetail(page, js, theme, forcedColors = "none") {
   );
   if (forcedColors === "active") {
     const focusTarget = page.locator('#item-dock a:visible, [aria-label="Choose market intent"] a:visible').first();
-    await focusTarget.focus();
+    await page.evaluate(() => document.activeElement?.blur());
+    let keyboardFocused = false;
+    for (let attempt = 0; attempt < 40; attempt++) {
+      await page.keyboard.press("Tab");
+      if (await focusTarget.evaluate((element) => document.activeElement === element)) {
+        keyboardFocused = true;
+        break;
+      }
+    }
+    assert(keyboardFocused, "item detail intent control receives keyboard focus");
+    assert(await focusTarget.evaluate((element) => element.matches(":focus-visible")), "item detail focus is keyboard-visible");
     const focusStyle = await focusTarget.evaluate((element) => {
       const style = getComputedStyle(element);
       return { outlineStyle: style.outlineStyle, outlineWidth: style.outlineWidth };
