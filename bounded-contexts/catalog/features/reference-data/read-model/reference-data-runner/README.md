@@ -49,7 +49,7 @@ no row but still records its patch, as the incumbent does.
 The incumbent's throws quarantine the stream on both sides: a stream outside
 its family's prefix for every handler but created, and a localized text key
 `normalizeLocaleCode` refuses. So do PostgreSQL's rejections (a NULL id, key
-or type key, a type key another type holds, a type and key another record
+or type key, a key another type holds, a type and key another record
 holds). Each throw is checked before any bind this port stalls on, as the
 incumbent throws before node-postgres binds.
 
@@ -60,7 +60,10 @@ nothing: a recovery or rebuild re-applies every fact over the kept rows and
 rewrites the same outbox rows. For each stream that starts with its creation,
 every write is an upsert or an update to the fact's values, so the parity test
 shows a replay restoring rows changed out of band and both sides settling the
-same generation.
+same generation. That holds only while no key has moved between rows: if a
+type or record gives up a key another later takes, a replay of its creation
+hits the unique key and both sides quarantine the stream, so the generation
+cannot settle. The census below must check for moved keys too.
 
 ## Differences from the incumbent
 
@@ -89,12 +92,16 @@ stream, handback in both directions, replay in place and operator rebuild over
 rows changed out of band, the throws and PostgreSQL rejections (including a
 held key) with retries, and the stalls. It passes on PostgreSQL 18 and 16.
 Before wiring, census the stored reference data facts for the stalling shapes
-above: one such fact stalls the group until a handback.
+above, and for a type key or record type and key held by two streams in turn:
+one such fact stalls the group until a handback.
 
 No admin page projection waits on this group (`afterCatalogSourceProjections`
 lists only blueprints, categories, components, dimensions and fields).
 Catalog's integration seed drains it in process with the other authoring
-projections (`support/authoring-support/seed.ts`), and the reference type
+projections (`support/authoring-support/seed.ts`, and again through the
+representative catalog replay in
+`features/source-observations/api/seeding/representative-catalog-replay.ts`),
+and the reference type
 reconcile retries its blocked streams through the TypeScript runner
 (`features/reference-data/api/seed.ts`). Wiring must leave both to the host,
 as the runbook describes for the Discovery category group's seed drains.
