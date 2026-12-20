@@ -102,7 +102,9 @@ async fn apply(handler: &mut Handler<'_>, step: Step) -> Result<(), Error> {
         // Both return without a sync when no row, or an empty order id, is read.
         Then::Delivered { shipment, at } => {
             match first_text(&run(handler, DELIVERED_ORDER_SQL, &[shipment]).await?)? {
-                Some(order) if !order.is_empty() => sync(handler, Some(&order), at.as_deref()).await,
+                Some(order) if !order.is_empty() => {
+                    sync(handler, Some(&order), at.as_deref()).await
+                }
                 _ => Ok(()),
             }
         }
@@ -117,7 +119,8 @@ async fn apply(handler: &mut Handler<'_>, step: Step) -> Result<(), Error> {
 
 fn first_text(rows: &[Row]) -> Result<Option<String>, Error> {
     rows.first().map_or(Ok(None), |row| {
-        row.try_get::<_, Option<String>>(0).map_err(|_| Error::State)
+        row.try_get::<_, Option<String>>(0)
+            .map_err(|_| Error::State)
     })
 }
 
@@ -126,7 +129,11 @@ fn get<'a, T: tokio_postgres::types::FromSql<'a>>(row: &'a Row, column: &str) ->
 }
 
 /// `syncReviewEligibilityForOrder(db, order, at, notify)`.
-async fn sync(handler: &mut Handler<'_>, order: Option<&str>, at: Option<&str>) -> Result<(), Error> {
+async fn sync(
+    handler: &mut Handler<'_>,
+    order: Option<&str>,
+    at: Option<&str>,
+) -> Result<(), Error> {
     let key = [order.map(str::to_owned)];
     let rows = run(handler, ORDER_READ_SQL, &key).await?;
     let Some(row) = rows.first() else {
@@ -148,7 +155,9 @@ async fn sync(handler: &mut Handler<'_>, order: Option<&str>, at: Option<&str>) 
         if let (Some(remedy_id), Some(kind)) = (&remedy_id, &kind)
             && remedy::REMEDY_KINDS.contains(&kind.as_str())
             && (!remedy_id.starts_with("rmd_")
-                || coverage_id.as_deref().is_some_and(|c| !c.starts_with("cov_")))
+                || coverage_id
+                    .as_deref()
+                    .is_some_and(|c| !c.starts_with("cov_")))
         {
             remedy_throws = true;
         }
@@ -173,8 +182,28 @@ async fn sync(handler: &mut Handler<'_>, order: Option<&str>, at: Option<&str>) 
     let is_held = |d: &str| held.iter().any(|h| h == d);
     let held_buyer = is_held("buyer-to-seller");
     let held_seller = is_held("seller-to-buyer");
-    apply_direction(handler, order, &buyer, &seller, Role::Buyer, decision.buyer_to_seller, held_buyer, at).await?;
-    apply_direction(handler, order, &seller, &buyer, Role::Seller, decision.seller_to_buyer, held_seller, at).await
+    apply_direction(
+        handler,
+        order,
+        &buyer,
+        &seller,
+        Role::Buyer,
+        decision.buyer_to_seller,
+        held_buyer,
+        at,
+    )
+    .await?;
+    apply_direction(
+        handler,
+        order,
+        &seller,
+        &buyer,
+        Role::Seller,
+        decision.seller_to_buyer,
+        held_seller,
+        at,
+    )
+    .await
 }
 
 fn clock(row: &Row) -> Result<Clock, Error> {
@@ -215,7 +244,8 @@ async fn apply_direction(
         .first()
         .map(clock)
         .transpose()?;
-    let next = eligibility::transition(existing.as_ref(), &eligible_at, held, at).map_err(refused)?;
+    let next =
+        eligibility::transition(existing.as_ref(), &eligible_at, held, at).map_err(refused)?;
     let new_grant = existing.is_none() && next.submission_state == "allowed";
     let values = [
         s(order),
@@ -343,7 +373,10 @@ mod tests {
     fn a_bind_is_sent_as_text_or_null() {
         let mut out = BytesMut::new();
         let bind = TextBind(Some("{\"buyer-to-seller\"}"));
-        assert!(matches!(bind.encode_format(&Type::TEXT_ARRAY), Format::Text));
+        assert!(matches!(
+            bind.encode_format(&Type::TEXT_ARRAY),
+            Format::Text
+        ));
         assert!(matches!(
             bind.to_sql(&Type::TEXT_ARRAY, &mut out),
             Ok(IsNull::No)
@@ -353,10 +386,22 @@ mod tests {
             TextBind(None).to_sql(&Type::TEXT, &mut out),
             Ok(IsNull::Yes)
         ));
-        for ty in [Type::TEXT, Type::TIMESTAMPTZ, Type::INT4, Type::INT8, Type::TEXT_ARRAY] {
+        for ty in [
+            Type::TEXT,
+            Type::TIMESTAMPTZ,
+            Type::INT4,
+            Type::INT8,
+            Type::TEXT_ARRAY,
+        ] {
             assert!(TextBind::accepts(&ty));
         }
-        for ty in [Type::JSONB, Type::NUMERIC, Type::TIMESTAMP, Type::BOOL, Type::INT4_ARRAY] {
+        for ty in [
+            Type::JSONB,
+            Type::NUMERIC,
+            Type::TIMESTAMP,
+            Type::BOOL,
+            Type::INT4_ARRAY,
+        ] {
             assert!(!TextBind::accepts(&ty));
         }
     }

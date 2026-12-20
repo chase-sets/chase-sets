@@ -314,7 +314,8 @@ pub const ELIGIBILITY_DELETE_SQL: &str = r#"DELETE FROM marketplace_review_eligi
        AND author_account_id = $2
        AND subject_account_id = $3"#;
 
-pub const SUBJECT_READ_SQL: &str = r#"SELECT display_name FROM marketplace_review_account_sources WHERE account_id = $1"#;
+pub const SUBJECT_READ_SQL: &str =
+    r#"SELECT display_name FROM marketplace_review_account_sources WHERE account_id = $1"#;
 
 pub const DELIVERED_ORDER_SQL: &str = r#"SELECT order_id
          FROM marketplace_review_shipment_sources

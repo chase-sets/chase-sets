@@ -131,9 +131,8 @@ pub fn message(
     });
     let title = TITLE.replace("{orderReference}", &reference);
     let body = BODY.replace("{subjectLabel}", subject);
-    let idempotency_key = format!(
-        "notifications:marketplace:review_opportunity:{order_id}:{author}:{armed_at}"
-    );
+    let idempotency_key =
+        format!("notifications:marketplace:review_opportunity:{order_id}:{author}:{armed_at}");
     let correlation_id = format!("marketplace-review-eligibility:{order_id}:{author}:{armed_at}");
     let web = object(&[
         ("channel", text("web")),
@@ -177,7 +176,11 @@ pub fn message(
             "channels",
             format!(
                 "[{}]",
-                channels.iter().map(|(_, j)| j.as_str()).collect::<Vec<_>>().join(",")
+                channels
+                    .iter()
+                    .map(|(_, j)| j.as_str())
+                    .collect::<Vec<_>>()
+                    .join(",")
             ),
         ),
         ("idempotencyKey", text(&idempotency_key)),

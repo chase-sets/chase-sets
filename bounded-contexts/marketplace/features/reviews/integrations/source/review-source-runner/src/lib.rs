@@ -126,9 +126,18 @@ pub const SUPPORT_REPLAY: Replay = replay(
 
 /// Each group's `ownedTables`. Every reset is replay-only.
 pub const OWNED_TABLES: [(&str, &str); 3] = [
-    ("marketplace-review-order-source-projection", "marketplace_review_order_sources"),
-    ("marketplace-review-shipment-source-projection", "marketplace_review_shipment_sources"),
-    ("marketplace-review-support-source-projection", "marketplace_review_eligibility_pages"),
+    (
+        "marketplace-review-order-source-projection",
+        "marketplace_review_order_sources",
+    ),
+    (
+        "marketplace-review-shipment-source-projection",
+        "marketplace_review_shipment_sources",
+    ),
+    (
+        "marketplace-review-support-source-projection",
+        "marketplace_review_eligibility_pages",
+    ),
 ];
 
 /// The two directions a support request can hold.
@@ -165,7 +174,10 @@ pub enum Then {
         at: Option<String>,
     },
     /// The remedy's request's order, then the sync at the remedy time.
-    Remedy { support: String, at: String },
+    Remedy {
+        support: String,
+        at: String,
+    },
 }
 
 #[derive(Debug, PartialEq, Eq)]

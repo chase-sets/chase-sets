@@ -85,13 +85,19 @@ pub fn cents(value: Option<&Value>) -> Option<u64> {
     if whole.len() > 12 {
         return None;
     }
-    let whole: u64 = if whole.is_empty() { 0 } else { whole.parse().ok()? };
+    let whole: u64 = if whole.is_empty() {
+        0
+    } else {
+        whole.parse().ok()?
+    };
     let fraction: u64 = format!("{fraction:0<2}").parse().ok()?;
     Some(whole * 100 + fraction).filter(|c| *c <= MONEY_MAX_CENTS)
 }
 
 fn one_of(value: Option<&Value>, list: &[&str]) -> bool {
-    value.and_then(Value::as_str).is_some_and(|v| list.contains(&v))
+    value
+        .and_then(Value::as_str)
+        .is_some_and(|v| list.contains(&v))
 }
 
 /// The payload's checks in the incumbent's terms, or the refusal.
@@ -105,8 +111,8 @@ pub fn normalize(data: &Map<String, Value>) -> Result<Remedy, Refused> {
     let support_request_id = non_empty(data.get("supportRequestId"));
     let remedy_id = non_empty(data.get("remedyId"));
     let idempotency_ok = non_empty(data.get("idempotencyKey")).is_some();
-    let causation_ok = member(data, "causationId").is_none()
-        || non_empty(data.get("causationId")).is_some();
+    let causation_ok =
+        member(data, "causationId").is_none() || non_empty(data.get("causationId")).is_some();
     let policy_ok = non_empty(data.get("policyVersion")).is_some();
     let occurred_at = non_empty(data.get("occurredAt"));
     let occurred = occurred_at.as_deref().map(time::parse);

@@ -11,7 +11,14 @@ pub const REVIEW_WINDOW_DAYS: i64 = 60;
 /// `REVIEW_RESUME_MINIMUM_DAYS` in milliseconds.
 pub const RESUME_MINIMUM_MS: i64 = 14 * 86_400_000;
 /// `ResolvedResponsibility`.
-pub const RESPONSIBILITIES: [&str; 6] = ["seller", "buyer", "carrier", "platform", "shared", "undetermined"];
+pub const RESPONSIBILITIES: [&str; 6] = [
+    "seller",
+    "buyer",
+    "carrier",
+    "platform",
+    "shared",
+    "undetermined",
+];
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Refused {
@@ -174,7 +181,11 @@ pub fn transition(
     let Some(existing) = existing else {
         let deadline = time::add_days(ms(eligible_at)?, REVIEW_WINDOW_DAYS);
         let remaining = (deadline - now).max(0);
-        let fresh = |state: &str, hold: Option<String>, paused: Option<i64>, cycle| -> Result<Clock, Refused> {
+        let fresh = |state: &str,
+                     hold: Option<String>,
+                     paused: Option<i64>,
+                     cycle|
+         -> Result<Clock, Refused> {
             Ok(Clock {
                 eligible_at: eligible_at.to_owned(),
                 effective_deadline_at: iso(deadline)?,
@@ -189,7 +200,12 @@ pub fn transition(
         return if held && remaining > 0 {
             fresh("held", Some(transitioned_at.to_owned()), Some(remaining), 1)
         } else {
-            fresh(if remaining == 0 { "expired" } else { "allowed" }, None, None, 0)
+            fresh(
+                if remaining == 0 { "expired" } else { "allowed" },
+                None,
+                None,
+                0,
+            )
         };
     };
     if existing

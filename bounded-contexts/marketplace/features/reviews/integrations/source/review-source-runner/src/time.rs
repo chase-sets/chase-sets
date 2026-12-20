@@ -50,8 +50,8 @@ fn civil_from_days(days: i64) -> (i64, i64, i64) {
 
 /// `Date.parse`. Evaluated: `YYYY-MM-DD`, then `T`, `t` or a space, then
 /// `HH:MM:SS` with an optional fraction of one to nine digits (V8 keeps the
-/// first three), then `Z` or `z` after `T`/`t`, or a `+`/`-` offset of `HH`,
-/// `HH:MM` or `HHMM` after any separator. Years 1000-9999, real calendar
+/// first three), then `Z` or `z` after `T`/`t`, or a `+`/`-` offset: `HH:MM`
+/// after any separator, `HH` or `HHMM` after the space only. Years 1000-9999, real calendar
 /// days and hours below 24 only. NaN: the empty or blank text and the
 /// infinities PostgreSQL renders. Everything else is `Unknown`.
 pub fn parse(text: &str) -> Parsed {
@@ -89,12 +89,20 @@ fn parse_known(text: &str) -> Option<i64> {
     let mut at = 19;
     let mut millis = 0;
     if b.get(at) == Some(&b'.') {
-        let count = b[at + 1..].iter().take_while(|c| c.is_ascii_digit()).count();
+        let count = b[at + 1..]
+            .iter()
+            .take_while(|c| c.is_ascii_digit())
+            .count();
         if !(1..=9).contains(&count) {
             return None;
         }
         for i in 0..3 {
-            millis = millis * 10 + if i < count { i64::from(b[at + 1 + i] - b'0') } else { 0 };
+            millis = millis * 10
+                + if i < count {
+                    i64::from(b[at + 1 + i] - b'0')
+                } else {
+                    0
+                };
         }
         at += 1 + count;
     }
@@ -121,9 +129,7 @@ fn parse_known(text: &str) -> Option<i64> {
         _ => return None,
     };
     let days = days_from_civil(year, month, day);
-    Some(
-        days * MS_PER_DAY + ((hour * 60 + minute - offset_minutes) * 60 + second) * 1000 + millis,
-    )
+    Some(days * MS_PER_DAY + ((hour * 60 + minute - offset_minutes) * 60 + second) * 1000 + millis)
 }
 
 /// `new Date(ms).toISOString()` for years 0-9999; `None` beyond, where it
@@ -177,13 +183,17 @@ mod tests {
             ("2026-02-29 10:00:00+00", Parsed::Unknown),
             ("2026-12-01t10:00:00+05:30", Parsed::Ms(1796099400000)),
             ("2026-12-01T10:00:00.5+05:30", Parsed::Ms(1796099400500)),
-            ("2026-12-01 10:00:00.123456789+00", Parsed::Ms(1796119200123)),
+            (
+                "2026-12-01 10:00:00.123456789+00",
+                Parsed::Ms(1796119200123),
+            ),
             ("1970-01-01T00:00:00.000Z", Parsed::Ms(0)),
             ("", Parsed::NaN),
             ("  ", Parsed::NaN),
             ("infinity", Parsed::NaN),
             ("-infinity", Parsed::NaN),
-            // V8 rolls these over or reads them through its legacy parser.
+            // V8 accepts these (rolling over, reading local time or through its
+            // legacy parser); outside the evaluated subset, so refused.
             ("2026-02-30T10:00:00Z", Parsed::Unknown),
             ("2026-12-01T24:00:00Z", Parsed::Unknown),
             ("2026-12-01 10:00:00+24", Parsed::Unknown),
@@ -205,10 +215,16 @@ mod tests {
 
     #[test]
     fn renders_and_adds_days_as_javascript_does() {
-        assert_eq!(iso(1796119200123).as_deref(), Some("2026-12-01T10:00:00.123Z"));
+        assert_eq!(
+            iso(1796119200123).as_deref(),
+            Some("2026-12-01T10:00:00.123Z")
+        );
         assert_eq!(iso(0).as_deref(), Some("1970-01-01T00:00:00.000Z"));
         assert_eq!(iso(-1).as_deref(), Some("1969-12-31T23:59:59.999Z"));
-        assert_eq!(iso(253402300799999).as_deref(), Some("9999-12-31T23:59:59.999Z"));
+        assert_eq!(
+            iso(253402300799999).as_deref(),
+            Some("9999-12-31T23:59:59.999Z")
+        );
         assert_eq!(iso(253402300800000), None);
         // 2024-03-01T10:00:00.000Z plus the 60-day review window.
         assert_eq!(
