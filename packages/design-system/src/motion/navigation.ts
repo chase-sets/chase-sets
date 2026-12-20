@@ -60,6 +60,8 @@ function schedule(frames: number, callback: () => void): () => void {
  * Shared scroll ownership for routed documents. The caller owns the route key and
  * navigation type; this hook owns the window history position and never guesses from
  * a pathname. Use it once at the document shell, not inside a list or panel.
+ * The contract also makes the browser's history restoration mode explicit while the
+ * shell is mounted, so a router and the browser cannot restore different positions.
  */
 export function useNavigationScroll({
   locationKey,

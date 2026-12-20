@@ -6,8 +6,8 @@ This index is generated from the root `@chase-sets/design-system` export surface
 
 Export retention and removal rules live in [EXPORT_POLICY.md](EXPORT_POLICY.md). Zero-consumer entries are not silently approved: each one has a review condition in the audit allowlist.
 
-- Runtime exports indexed: 320
-- Source modules covered: 124
+- Runtime exports indexed: 322
+- Source modules covered: 125
 - Example consumers scan: production files under `bounded-contexts/` and `deployables/`, excluding tests
 
 | Component/export | Module | One-line purpose | Example consumer file |
@@ -190,6 +190,7 @@ Export retention and removal rules live in [EXPORT_POLICY.md](EXPORT_POLICY.md).
 | `PageHeader` | `packages/design-system/src/patterns/app-shells/page-layouts.tsx` | Page Header is a reusable workflow pattern; its typed props and module contract define composition, focus ownership, and state behavior. | `bounded-contexts/auth/features/registration/ui/guest-payment-claim-error-boundary.tsx` |
 | `PageSection` | `packages/design-system/src/patterns/app-shells/page-layouts.tsx` | Page Section is a reusable workflow pattern; its typed props and module contract define composition, focus ownership, and state behavior. | `bounded-contexts/auth/features/registration/ui/guest-payment-claim-error-boundary.tsx` |
 | `PageStepper` | `packages/design-system/src/components/actions/page-stepper.tsx` | Page Stepper is a shared interface component; its typed props and module contract define composition, focus ownership, and state behavior. | `bounded-contexts/checkout/features/sessions/ui/checkout-page.tsx` |
+| `PageTransition` | `packages/design-system/src/motion/primitives.tsx` | A route-level motion boundary. | `No production consumer yet.` |
 | `Pagination` | `packages/design-system/src/components/actions/pagination.tsx` | Pagination is a shared interface component; its typed props and module contract define composition, focus ownership, and state behavior. | `bounded-contexts/inventory/features/inventory-items/ui/inventory-item-list-page.tsx` |
 | `PasswordInput` | `packages/design-system/src/components/forms/password-input.tsx` | Password Input is a shared interface component; its typed props and module contract define composition, focus ownership, and state behavior. | `bounded-contexts/auth/features/invitation-acceptance/ui/invitation-acceptance-page.tsx` |
 | `PaymentRecoveryPanel` | `packages/design-system/src/components/checkout/marketplace.tsx` | Payment Recovery Panel is a shared interface component; its typed props and module contract define composition, focus ownership, and state behavior. | `bounded-contexts/auth/features/registration/ui/guest-payment-claim-error-boundary.tsx` |
@@ -307,6 +308,7 @@ Export retention and removal rules live in [EXPORT_POLICY.md](EXPORT_POLICY.md).
 | `useFormContext` | `packages/design-system/src/components/forms/form.tsx` | use Form Context is a shared interface component; its typed props and module contract define composition, focus ownership, and state behavior. | `No production consumer yet.` |
 | `useFormState` | `packages/design-system/src/components/forms/form-state.ts` | use Form State is a shared interface component; its typed props and module contract define composition, focus ownership, and state behavior. | `No production consumer yet.` |
 | `useMediaQuery` | `packages/design-system/src/hooks/use-media-query.ts` | use Media Query is a shared interface component; its typed props and module contract define composition, focus ownership, and state behavior. | `No production consumer yet.` |
+| `useNavigationScroll` | `packages/design-system/src/motion/navigation.ts` | Shared scroll ownership for routed documents. | `No production consumer yet.` |
 | `usePortalRoots` | `packages/design-system/src/theme/provider.tsx` | use Portal Roots is a theme and token API; its typed props and module contract define composition, focus ownership, and state behavior. | `No production consumer yet.` |
 | `useReducedMotion` | `packages/design-system/src/theme/provider.tsx` | use Reduced Motion is a theme and token API; its typed props and module contract define composition, focus ownership, and state behavior. | `No production consumer yet.` |
 | `useToast` | `packages/design-system/src/components/feedback/toast.tsx` | use Toast is a shared interface component; its typed props and module contract define composition, focus ownership, and state behavior. | `No production consumer yet.` |
