@@ -234,7 +234,9 @@ fn the_statements_are_the_incumbent_text() {
     for (sql, binds) in [
         (
             ITEM_INSERT,
-            vec!["[data.itemId,data.accountId,data.catalogItemId,data.productId,data.totalQuantity,data.acquisitionCostAmount??null,data.acquisitionCostCurrencyCode??null,event.timing.recordedAt,event.streamVersion,],"],
+            vec![
+                "[data.itemId,data.accountId,data.catalogItemId,data.productId,data.totalQuantity,data.acquisitionCostAmount??null,data.acquisitionCostCurrencyCode??null,event.timing.recordedAt,event.streamVersion,],",
+            ],
         ),
         (
             ITEM_ADJUST,
@@ -242,7 +244,9 @@ fn the_statements_are_the_incumbent_text() {
         ),
         (
             HOLD_INSERT,
-            vec!["[data.holdId,data.itemId,data.accountId,data.quantity,event.timing.recordedAt,event.streamVersion],"],
+            vec![
+                "[data.holdId,data.itemId,data.accountId,data.quantity,event.timing.recordedAt,event.streamVersion],",
+            ],
         ),
         (
             HOLD_TOUCH,
@@ -250,7 +254,9 @@ fn the_statements_are_the_incumbent_text() {
         ),
         (
             HOLD_TERMINAL,
-            vec!["[params.holdId,params.status,params.releasedAt,params.recordedAt,params.streamVersion],"],
+            vec![
+                "[params.holdId,params.status,params.releasedAt,params.recordedAt,params.streamVersion],",
+            ],
         ),
     ] {
         assert_eq!(bind_lists(inputs, sql), binds, "{sql}");
@@ -284,14 +290,19 @@ fn the_statements_are_the_incumbent_text() {
         );
     }
 
-    let own = include_str!("../../../../../own-sale-observations/integrations/inventory/projection.ts");
+    let own =
+        include_str!("../../../../../own-sale-observations/integrations/inventory/projection.ts");
     assert_eq!(
         bind_lists(own, EXTERNAL_SALE_INSERT),
-        ["[event.id,accountId,event.data.inventoryItemId,event.data.saleKey.providerKey,event.data.requestedQuantity,event.data.result.appliedQuantity,event.data.unitPriceAmount??null,event.data.currencyCode??null,event.data.shippingCollectedAmount??null,event.data.channelFeeAmount??null,event.data.soldAt??null,event.timing.recordedAt,],"]
+        [
+            "[event.id,accountId,event.data.inventoryItemId,event.data.saleKey.providerKey,event.data.requestedQuantity,event.data.result.appliedQuantity,event.data.unitPriceAmount??null,event.data.currencyCode??null,event.data.shippingCollectedAmount??null,event.data.channelFeeAmount??null,event.data.soldAt??null,event.timing.recordedAt,],"
+        ]
     );
     assert_eq!(
         bind_lists(own, OFFLINE_SALE_INSERT),
-        ["[event.id,accountId,event.data.itemId,event.data.channel,event.data.quantity,event.data.salePriceAmount,event.timing.recordedAt,],"]
+        [
+            "[event.id,accountId,event.data.itemId,event.data.channel,event.data.quantity,event.data.salePriceAmount,event.timing.recordedAt,],"
+        ]
     );
     assert_eq!(
         own.matches("const accountId = requireAccountId(event.data.accountId, event.type);")
@@ -313,11 +324,15 @@ fn the_statements_are_the_incumbent_text() {
         include_str!("../../../../../economics/integrations/inventory/acquisition-projection.ts");
     assert_eq!(
         bind_lists(economics, LOT_ADJUSTED),
-        ["[itemId,event.streamVersion,quantity,occurrence.kind,columns[0],columns[1],eventId,recordedAt],"]
+        [
+            "[itemId,event.streamVersion,quantity,occurrence.kind,columns[0],columns[1],eventId,recordedAt],"
+        ]
     );
     assert_eq!(
         bind_lists(economics, LOT_CREATED),
-        ["[input.accountId,input.itemId,input.streamVersion,input.quantity,input.occurrence.kind,input.acquiredAt,input.occurrenceSource,input.eventId,input.recordedAt,],"]
+        [
+            "[input.accountId,input.itemId,input.streamVersion,input.quantity,input.occurrence.kind,input.acquiredAt,input.occurrenceSource,input.eventId,input.recordedAt,],"
+        ]
     );
     for check in [
         "  if (!outcome || outcome.binding_count !== \"1\") {",
@@ -354,7 +369,9 @@ fn a_created_item_writes_its_input_then_its_lot() {
     );
     // Absent costs bind null; a float that is an integer renders as one.
     let mut data = created(json!({"totalQuantity": 4.0}));
-    data.as_object_mut().unwrap().remove("acquisitionCostAmount");
+    data.as_object_mut()
+        .unwrap()
+        .remove("acquisitionCostAmount");
     data["acquisitionCostCurrencyCode"] = Value::Null;
     let Step::Run(Statement { values, .. }) = &steps(CREATED, data.clone())[0] else {
         panic!("insert");
@@ -369,23 +386,54 @@ fn economics_throws_after_the_input_row() {
         (json!({"totalQuantity": 0}), "totalQuantity"),
         (json!({"totalQuantity": "3"}), "totalQuantity"),
         (json!({"totalQuantity": 1.5}), "totalQuantity"),
-        (json!({"totalQuantity": 9_007_199_254_740_992_u64}), "totalQuantity"),
+        (
+            json!({"totalQuantity": 9_007_199_254_740_992_u64}),
+            "totalQuantity",
+        ),
         (json!({"accountId": " acc_1"}), "accountId"),
         (json!({"accountId": ""}), "accountId"),
         (json!({"accountId": 7}), "accountId"),
-        (json!({"acquisitionOccurrence": null}), "acquisitionOccurrence"),
-        (json!({"acquisitionOccurrence": "unknown"}), "acquisitionOccurrence"),
-        (json!({"acquisitionOccurrence": {"kind": "unknown", "source": "x"}}), "acquisitionOccurrence keys"),
-        (json!({"acquisitionOccurrence": {"kind": "maybe"}}), "acquisitionOccurrence kind"),
-        (json!({"acquisitionOccurrence": {"kind": "occurred", "occurredAt": "2026-11-30T00:00:00Z"}}), "acquisitionOccurrence keys"),
-        (json!({"acquisitionOccurrence": {"kind": "occurred", "occurredAt": "2026-11-30", "source": "seller-supplied"}}), "instant"),
-        (json!({"acquisitionOccurrence": {"kind": "occurred", "occurredAt": "2026-12-01T00:00:00.001Z", "source": "seller-supplied"}}), "acquisitionOccurrence later than the command"),
-        (json!({"acquisitionOccurrence": {"kind": "occurred", "occurredAt": "2026-11-30T00:00:00Z", "source": "guess"}}), "acquisitionOccurrence source"),
+        (
+            json!({"acquisitionOccurrence": null}),
+            "acquisitionOccurrence",
+        ),
+        (
+            json!({"acquisitionOccurrence": "unknown"}),
+            "acquisitionOccurrence",
+        ),
+        (
+            json!({"acquisitionOccurrence": {"kind": "unknown", "source": "x"}}),
+            "acquisitionOccurrence keys",
+        ),
+        (
+            json!({"acquisitionOccurrence": {"kind": "maybe"}}),
+            "acquisitionOccurrence kind",
+        ),
+        (
+            json!({"acquisitionOccurrence": {"kind": "occurred", "occurredAt": "2026-11-30T00:00:00Z"}}),
+            "acquisitionOccurrence keys",
+        ),
+        (
+            json!({"acquisitionOccurrence": {"kind": "occurred", "occurredAt": "2026-11-30", "source": "seller-supplied"}}),
+            "instant",
+        ),
+        (
+            json!({"acquisitionOccurrence": {"kind": "occurred", "occurredAt": "2026-12-01T00:00:00.001Z", "source": "seller-supplied"}}),
+            "acquisitionOccurrence later than the command",
+        ),
+        (
+            json!({"acquisitionOccurrence": {"kind": "occurred", "occurredAt": "2026-11-30T00:00:00Z", "source": "guess"}}),
+            "acquisitionOccurrence source",
+        ),
     ] {
         let planned = steps(CREATED, created(extra.clone()));
         // The input row binds the members as they are, then Economics throws.
         assert_eq!(planned.len(), 2, "{extra}");
-        assert!(matches!(&planned[0], Step::Run(s) if s.sql == ITEM_INSERT), "{extra}");        assert_eq!(planned[1], Step::Throw(reason), "{extra}");
+        assert!(
+            matches!(&planned[0], Step::Run(s) if s.sql == ITEM_INSERT),
+            "{extra}"
+        );
+        assert_eq!(planned[1], Step::Throw(reason), "{extra}");
     }
     // An item id the identity check refuses: bound as is, then thrown on.
     assert_eq!(
@@ -435,17 +483,35 @@ fn holds_follow_the_incumbent() {
         );
     }
     assert_eq!(
-        steps(HOLD_RELEASED, json!({"holdId": "h_1", "releasedAt": "2026-12-02T00:00:00Z"})),
+        steps(
+            HOLD_RELEASED,
+            json!({"holdId": "h_1", "releasedAt": "2026-12-02T00:00:00Z"})
+        ),
         [run(
             HOLD_TERMINAL,
-            vec![s("h_1"), s("released"), s("2026-12-02T00:00:00Z"), s(AT), s("2")]
+            vec![
+                s("h_1"),
+                s("released"),
+                s("2026-12-02T00:00:00Z"),
+                s(AT),
+                s("2")
+            ]
         )]
     );
     assert_eq!(
-        steps(HOLD_EXPIRED, json!({"holdId": "h_1", "expiredAt": "2026-12-03T00:00:00Z", "releasedAt": "x"})),
+        steps(
+            HOLD_EXPIRED,
+            json!({"holdId": "h_1", "expiredAt": "2026-12-03T00:00:00Z", "releasedAt": "x"})
+        ),
         [run(
             HOLD_TERMINAL,
-            vec![s("h_1"), s("expired"), s("2026-12-03T00:00:00Z"), s(AT), s("2")]
+            vec![
+                s("h_1"),
+                s("expired"),
+                s("2026-12-03T00:00:00Z"),
+                s(AT),
+                s("2")
+            ]
         )]
     );
     assert_eq!(
@@ -491,10 +557,16 @@ fn an_external_sale_reads_nested_members_before_binding() {
             ],
         )
     };
-    assert_eq!(steps(EXTERNAL_SALE, sale(json!({}))), [insert(s("ebay"), s("1"))]);
+    assert_eq!(
+        steps(EXTERNAL_SALE, sale(json!({}))),
+        [insert(s("ebay"), s("1"))]
+    );
     // A primitive or array parent has no member; null or absent throws.
     assert_eq!(
-        steps(EXTERNAL_SALE, sale(json!({"saleKey": "ebay", "result": [1]}))),
+        steps(
+            EXTERNAL_SALE,
+            sale(json!({"saleKey": "ebay", "result": [1]}))
+        ),
         [insert(None, None)]
     );
     for extra in [json!({"saleKey": null}), json!({"result": null})] {
@@ -505,7 +577,10 @@ fn an_external_sale_reads_nested_members_before_binding() {
     }
     let mut missing = sale(json!({}));
     missing.as_object_mut().unwrap().remove("result");
-    assert_eq!(steps(EXTERNAL_SALE, missing), [Step::Throw("member of null")]);
+    assert_eq!(
+        steps(EXTERNAL_SALE, missing),
+        [Step::Throw("member of null")]
+    );
     for account in [json!(" \u{feff}"), json!(null), json!(3)] {
         assert_eq!(
             steps(EXTERNAL_SALE, sale(json!({"accountId": account}))),
@@ -519,32 +594,50 @@ fn an_external_sale_reads_nested_members_before_binding() {
     ));
     // A member throw precedes a stall on an earlier member's bind.
     assert_eq!(
-        steps(EXTERNAL_SALE, sale(json!({"inventoryItemId": {}, "saleKey": null}))),
+        steps(
+            EXTERNAL_SALE,
+            sale(json!({"inventoryItemId": {}, "saleKey": null}))
+        ),
         [Step::Throw("member of null")]
     );
     assert_eq!(
-        steps(EXTERNAL_SALE, sale(json!({"saleKey": {"providerKey": ["a"]}}))),
+        steps(
+            EXTERNAL_SALE,
+            sale(json!({"saleKey": {"providerKey": ["a"]}}))
+        ),
         [Step::Stall("providerKey")]
     );
 }
 
 #[test]
 fn an_offline_sale_binds_the_stored_audit_account() {
-    let data = json!({"itemId": "itm_1", "channel": "card-show", "quantity": 1, "salePriceAmount": 3});
+    let data =
+        json!({"itemId": "itm_1", "channel": "card-show", "quantity": 1, "salePriceAmount": 3});
     let row = fact(OFFLINE_SALE, data.clone());
     assert_eq!(plan(&row, None).unwrap().unwrap(), [Step::Stall("audit")]);
     assert_eq!(
         plan(&row, Some("acc_9")).unwrap().unwrap(),
         [run(
             OFFLINE_SALE_INSERT,
-            vec![s("evt_1"), s("acc_9"), s("itm_1"), s("card-show"), s("1"), s("3"), s(AT)]
+            vec![
+                s("evt_1"),
+                s("acc_9"),
+                s("itm_1"),
+                s("card-show"),
+                s("1"),
+                s("3"),
+                s(AT)
+            ]
         )]
     );
     assert_eq!(
         plan(&row, Some("  ")).unwrap().unwrap(),
         [Step::Throw("forAccountId")]
     );
-    let object = fact(OFFLINE_SALE, json!({"itemId": "itm_1", "channel": {"k": 1}}));
+    let object = fact(
+        OFFLINE_SALE,
+        json!({"itemId": "itm_1", "channel": {"k": 1}}),
+    );
     assert_eq!(
         plan(&object, Some("acc_9")).unwrap().unwrap(),
         [Step::Stall("channel")]
@@ -553,9 +646,15 @@ fn an_offline_sale_binds_the_stored_audit_account() {
 
 #[test]
 fn other_types_and_non_objects() {
-    assert_eq!(plan(&fact("inventory.item.renamed", json!({})), None), Ok(None));
+    assert_eq!(
+        plan(&fact("inventory.item.renamed", json!({})), None),
+        Ok(None)
+    );
     assert_eq!(plan(&fact(CREATED, json!([])), None), Err(NotAnObject));
-    assert_eq!(plan(&fact(OFFLINE_SALE, json!("x")), Some("a")), Err(NotAnObject));
+    assert_eq!(
+        plan(&fact(OFFLINE_SALE, json!("x")), Some("a")),
+        Err(NotAnObject)
+    );
 }
 
 /// `Date.parse` in Node for each accepted text.
@@ -597,7 +696,11 @@ fn instants_match_date_parse() {
         " 2026-01-01T00:00:00Z",
         "２026-01-01T00:00:00Z",
     ] {
-        assert_eq!(instant(Some(&json!(text))), Err(Step::Throw("instant")), "{text}");
+        assert_eq!(
+            instant(Some(&json!(text))),
+            Err(Step::Throw("instant")),
+            "{text}"
+        );
     }
     for value in [json!(null), json!(1), json!("")] {
         assert_eq!(instant(Some(&value)), Err(Step::Throw("instant")));

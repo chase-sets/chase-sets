@@ -138,7 +138,11 @@ async fn prepare(handler: &mut Handler<'_>, planned: &Statement) -> Result<PgSta
 }
 
 fn binds(planned: &Statement) -> Vec<TextBind<'_>> {
-    planned.values.iter().map(|v| TextBind(v.as_deref())).collect()
+    planned
+        .values
+        .iter()
+        .map(|v| TextBind(v.as_deref()))
+        .collect()
 }
 
 fn refs<'a>(binds: &'a [TextBind<'_>]) -> Vec<&'a (dyn ToSql + Sync)> {

@@ -313,9 +313,11 @@ pub fn plan(row: &Fact, audit_account: Option<&str>) -> Result<Option<Vec<Step>>
             }
         }
         HOLD_PLACED => {
-            if let Some(mut values) =
-                binds(data, &["holdId", "itemId", "accountId", "quantity"], &mut steps)
-            {
+            if let Some(mut values) = binds(
+                data,
+                &["holdId", "itemId", "accountId", "quantity"],
+                &mut steps,
+            ) {
                 values.extend([recorded, version]);
                 steps.push(Step::Run(Statement {
                     sql: HOLD_INSERT,
@@ -373,7 +375,10 @@ pub fn plan(row: &Fact, audit_account: Option<&str>) -> Result<Option<Vec<Step>>
                 ("appliedQuantity", applied),
                 ("unitPriceAmount", data.get("unitPriceAmount")),
                 ("currencyCode", data.get("currencyCode")),
-                ("shippingCollectedAmount", data.get("shippingCollectedAmount")),
+                (
+                    "shippingCollectedAmount",
+                    data.get("shippingCollectedAmount"),
+                ),
                 ("channelFeeAmount", data.get("channelFeeAmount")),
                 ("soldAt", data.get("soldAt")),
             ];
@@ -402,9 +407,11 @@ pub fn plan(row: &Fact, audit_account: Option<&str>) -> Result<Option<Vec<Step>>
                 steps.push(Step::Throw("forAccountId"));
                 return Ok(Some(steps));
             }
-            if let Some(read) =
-                binds(data, &["itemId", "channel", "quantity", "salePriceAmount"], &mut steps)
-            {
+            if let Some(read) = binds(
+                data,
+                &["itemId", "channel", "quantity", "salePriceAmount"],
+                &mut steps,
+            ) {
                 let mut values = vec![Some(row.id.clone()), Some(account.to_owned())];
                 values.extend(read);
                 values.push(recorded);
@@ -539,10 +546,9 @@ fn instant(value: Option<&Value>) -> Result<i64, Step> {
     let b = text.as_bytes();
     let digits = |range: std::ops::Range<usize>| -> Option<i64> {
         let part = b.get(range)?;
-        part.iter().all(u8::is_ascii_digit).then(|| {
-            part.iter()
-                .fold(0i64, |n, d| n * 10 + i64::from(d - b'0'))
-        })
+        part.iter()
+            .all(u8::is_ascii_digit)
+            .then(|| part.iter().fold(0i64, |n, d| n * 10 + i64::from(d - b'0')))
     };
     // ^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$
     let (Some(year), Some(month), Some(day), Some(hour), Some(minute), Some(second)) = (
@@ -566,13 +572,19 @@ fn instant(value: Option<&Value>) -> Result<i64, Step> {
     let mut at = 19;
     let mut millis = 0;
     if b.get(at) == Some(&b'.') {
-        let count = b[at + 1..].iter().take_while(|c| c.is_ascii_digit()).count();
+        let count = b[at + 1..]
+            .iter()
+            .take_while(|c| c.is_ascii_digit())
+            .count();
         if !(1..=9).contains(&count) {
             return throw;
         }
         // V8 keeps the first three digits.
         for i in 0..3 {
-            millis = millis * 10 + b.get(at + 1 + i).filter(|_| i < count).map_or(0, |d| i64::from(d - b'0'));
+            millis = millis * 10
+                + b.get(at + 1 + i)
+                    .filter(|_| i < count)
+                    .map_or(0, |d| i64::from(d - b'0'));
         }
         at += 1 + count;
     }
@@ -590,7 +602,12 @@ fn instant(value: Option<&Value>) -> Result<i64, Step> {
         }
         _ => return throw,
     };
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 24 || minute > 59 || second > 59 {
+    if !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || hour > 24
+        || minute > 59
+        || second > 59
+    {
         return throw;
     }
     if hour == 24 || day > days_in_month(year, month) {
