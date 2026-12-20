@@ -140,7 +140,7 @@ export function parseBinaryReport(text: string, plan: CensusPlan): readonly Grou
       !count(entry.steps) ||
       !count(entry.processed) ||
       (entry.checkpoints !== undefined &&
-        (!Array.isArray(entry.checkpoints) || !entry.checkpoints.every((c) => Number.isSafeInteger(c)))) ||
+        (!Array.isArray(entry.checkpoints) || !entry.checkpoints.every((c) => count(c)))) ||
       !keys.every((key) => allowed.includes(key))
     )
       throw new Error("The census binary returned an unexpected group entry.");
@@ -295,14 +295,19 @@ export async function runNativeGroupCensus(options: CensusOptions) {
     }
     // The binary verifies every session as a deployed host does: the managed CA
     // for the deployed sources and a run-local CA for the loopback terminator.
-    const certificates = await createCertificates(dir);
+    const tlsDir = join(dir, "tls");
+    await mkdir(tlsDir, { mode: 0o700 });
+    const certificates = await createCertificates(tlsDir);
     proxy = await startTlsProxy(certificates.serverA, { host: admin.hostname, port: Number(admin.port || "5432") });
+    // The terminator holds its key in memory; no run-local private key outlives its start.
+    const runCa = await readFile(certificates.caA, "utf8");
+    await rm(tlsDir, { recursive: true, force: true });
     const runnerTemp = join(dir, "runner");
     await mkdir(runnerTemp, { mode: 0o700 });
     const bundle = join(runnerTemp, managedPostgresRunnerCaFileName);
     await writeFile(
       bundle,
-      (await readFile(managedCa, "utf8")).trimEnd() + "\n" + (await readFile(certificates.caA, "utf8")),
+      (await readFile(managedCa, "utf8")).trimEnd() + "\n" + runCa,
       {
         mode: 0o600,
       },
@@ -344,7 +349,10 @@ export async function runNativeGroupCensus(options: CensusOptions) {
       groups.every((g) => g.outcome === "completed") &&
       counts.blocked.length === 0 &&
       counts.poison.length === 0 &&
-      counts.ledger.every((row: { status: string }) => row.status === "applied");
+      counts.ledger.every((row: { status: string }) => row.status === "applied") &&
+      counts.generations.every(
+        (row: { state: string; rebuilding: boolean }) => row.state === "active" && !row.rebuilding,
+      );
     const record = {
       version: NATIVE_GROUP_CENSUS_VERSION,
       environment: options.environment,

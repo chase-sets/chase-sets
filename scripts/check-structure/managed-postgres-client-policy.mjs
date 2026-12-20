@@ -303,7 +303,7 @@ const categoryWriter = {
 };
 const categoryHost = {
   dir: "deployables/platform-worker/native",
-  manifest: "e1a46cd5ae0b0f9dcaef29057abbb050f0806be2eb90c815f47b7f097bc148ab",
+  manifest: "7abc5c9dca96205e80e2829fa11920d2a8563e76f650bffa61bcf80cb797e7cc",
   consumers: {
     "src/bin/discovery-projections.rs": "7bec8ab5e8d52157f0de3db077f94578b7270242c4160e888870b15d6138efb8",
     "src/projections/config.rs": "24c17ee172a35de692ecd40b399a27cba8bac2a8247184f963171124b5e2406f",

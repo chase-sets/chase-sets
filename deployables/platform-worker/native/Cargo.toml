@@ -18,7 +18,7 @@ discovery-projections = ["dep:chase-sets-account-appeal-runner", "dep:chase-sets
 name = "discovery-projections"
 required-features = ["discovery-projections"]
 
-# An offline, read-only census tool (scripts/native-group-census.ts); never in an image.
+# An offline, read-only census tool (deployables/platform-worker/src/native-group-census.ts); never in an image.
 [[bin]]
 name = "native-group-census"
 required-features = ["discovery-projections"]

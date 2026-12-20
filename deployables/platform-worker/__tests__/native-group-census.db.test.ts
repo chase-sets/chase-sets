@@ -102,6 +102,17 @@ it.skipIf(!config)(
       await append("inv_a", set("inv_a", { mode: "partitioned", partitions: [{ channel: "ebay", quantity: 2 }] }));
       await append("inv_a", set("inv_a"));
       await append("inv_b", set("inv_b"));
+      // Source rows are visible only to a read-only transaction, so a census
+      // whose source sessions were not made read-only would see no facts.
+      const sourceAdmin = new URL(admin.href);
+      sourceAdmin.pathname = "/" + SOURCE;
+      const readOnlyReads = async (on: boolean) =>
+        query(
+          sourceAdmin,
+          on
+            ? "ALTER TABLE event_store_events ENABLE ROW LEVEL SECURITY; ALTER TABLE event_store_events FORCE ROW LEVEL SECURITY; DROP POLICY IF EXISTS census_read_only ON event_store_events; CREATE POLICY census_read_only ON event_store_events FOR SELECT USING (current_setting('transaction_read_only') = 'on')"
+            : "ALTER TABLE event_store_events NO FORCE ROW LEVEL SECURITY",
+        );
       const stored = async () =>
         (
           await source!.query<{ n: string; head: string }>(
@@ -140,6 +151,7 @@ it.skipIf(!config)(
             timeoutMs: 120_000,
           });
 
+        await readOnlyReads(true);
         const clean = await census(join(dir, "clean.json"));
         expect(clean).toMatchObject({
           version: "native-group-census/v1",
@@ -170,6 +182,7 @@ it.skipIf(!config)(
         for (const secret of [password, "localhost:", "inv_a", "acc_seller", "tnt_census_fixture", dir])
           expect(written).not.toContain(secret);
         // The source was only read, and the census refuses a server it already used.
+        await readOnlyReads(false);
         expect(await stored()).toEqual(before);
         await expect(census(join(dir, "again.json"))).rejects.toThrow("not fresh");
 
@@ -177,6 +190,7 @@ it.skipIf(!config)(
         await dropCensusDatabases(admin);
         await append("inv_c", set("inv_c", { mode: "bogus" }));
         await append("inv_c", set("inv_c"));
+        await readOnlyReads(true);
         const review = await census(join(dir, "review.json"));
         expect(review).toMatchObject({
           result: "review",
