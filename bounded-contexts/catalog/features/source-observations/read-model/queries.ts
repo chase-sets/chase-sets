@@ -102,6 +102,12 @@ export type CatalogMergeCandidateListRow = Readonly<{
   // The candidate's stream version the row shows: an update or split names it as the one the
   // operator saw, and the Catalog API refuses it once the candidate has moved on.
   last_stream_version: number;
+  // The candidate's completed application, when it has one: the Catalog Item it produced
+  // and how. Durable, unlike the age-swept bulk job that reported it.
+  applied_catalog_item_id?: string | null;
+  applied_mode?: string | null;
+  application_approval_version?: number | null;
+  application_plan_fingerprint?: string | null;
   observation_count: number;
 }>;
 
@@ -312,6 +318,10 @@ export async function listCatalogMergeCandidates(
                           ${catalogIsoUtcTimestamp("c.updated_at", "updated_at")},
                           ${catalogIsoUtcTimestamp("c.stale_at", "stale_at")},
                           c.last_stream_version::integer AS last_stream_version,
+                          c.applied_catalog_item_id,
+                          c.applied_mode,
+                          c.application_approval_version::integer AS application_approval_version,
+                          c.application_plan_fingerprint,
                           COALESCE(m.observation_count, 0)::integer AS observation_count,
                           COALESCE(m.membership_json, '[]'::jsonb) AS membership_json
                    FROM catalog_merge_candidates c

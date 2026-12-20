@@ -1087,8 +1087,15 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
         const itemLengthAtCrash = (await readItem(expectedTarget)).history.length;
         expect(interrupted.applied).toBe(point === "e" || completesWithoutCrash ? 1 : 0);
         const incompleteReport = await completionFacts();
-        if (completesWithoutCrash) {
-          expect(incompleteReport.manifest.promotions).toEqual({ create: 0, update: 1, ignore: 0, defer: 0 });
+        if (completesWithoutCrash || point === "e") {
+          // The candidate's `promotion-applied` fact is durable, so the report
+          // counts the application before the job records its outcome.
+          expect(incompleteReport.manifest.promotions).toEqual({
+            create: mode === "create" ? 1 : 0,
+            update: mode === "create" ? 0 : 1,
+            ignore: 0,
+            defer: 0,
+          });
           expect(incompleteReport.unknownFacts).toEqual([]);
         } else {
           expect(incompleteReport.manifest.promotions).toEqual({ create: 0, update: 0, ignore: 0, defer: 0 });
@@ -1147,6 +1154,23 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
         expect(await itemCreations()).toBe(mode === "create" ? 1 : creationsBefore);
         expect((await candidateEvents(candidateId)).applied).toBe(1);
         expect((await completionFacts()).manifest.promotions).toEqual(appliedReport.manifest.promotions);
+
+        // Retention sweeps completed jobs; the candidate's projected application
+        // still proves the item it applied.
+        const swept = await services.sourceObservations.pruneSourceObservationJobRetention!({
+          completedBefore: new Date(Date.now() + 60_000),
+          limit: 5_000,
+        });
+        expect(swept.bulkReviewJobs).toBeGreaterThanOrEqual(2);
+        await expect(requireJob(services.sourceObservations, job.jobId)).rejects.toThrow("was not found");
+        const afterSweep = await completionFacts();
+        expect(afterSweep.manifest.promotions).toEqual(appliedReport.manifest.promotions);
+        expect(afterSweep.unknownFacts).toEqual([]);
+        const projected = await pool.query<{ applied_catalog_item_id: string; applied_mode: string }>(
+          "SELECT applied_catalog_item_id, applied_mode FROM catalog_merge_candidates WHERE candidate_id = $1",
+          [candidateId],
+        );
+        expect(projected.rows).toEqual([{ applied_catalog_item_id: expectedTarget, applied_mode: mode }]);
       },
     );
   });
