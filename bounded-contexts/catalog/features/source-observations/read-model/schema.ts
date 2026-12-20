@@ -242,6 +242,25 @@ const catalogMergeCandidateStreamVersionBackfillSql = `UPDATE catalog_merge_cand
  WHERE s.stream_id = 'catalog.merge-candidate-' || c.candidate_id
    AND c.last_stream_version = 0;`;
 
+// A candidate's completed application (`catalog.merge-candidate.promotion-applied`):
+// the Catalog Item it produced. Rows projected before the columns existed take it
+// from their own stream; a stream records at most one application.
+const catalogMergeCandidateApplicationColumnsSql = `ALTER TABLE catalog_merge_candidates
+  ADD COLUMN IF NOT EXISTS applied_catalog_item_id text NULL,
+  ADD COLUMN IF NOT EXISTS applied_mode text NULL,
+  ADD COLUMN IF NOT EXISTS application_approval_version bigint NULL,
+  ADD COLUMN IF NOT EXISTS application_plan_fingerprint text NULL;`;
+
+const catalogMergeCandidateApplicationBackfillSql = `UPDATE catalog_merge_candidates AS c
+   SET applied_catalog_item_id = e.payload->>'catalogItemId',
+       applied_mode = e.payload->>'appliedMode',
+       application_approval_version = (e.payload->>'approvalVersion')::bigint,
+       application_plan_fingerprint = e.payload->>'planFingerprint'
+  FROM event_store_events AS e
+ WHERE e.event_type = 'catalog.merge-candidate.promotion-applied'
+   AND e.stream_id = 'catalog.merge-candidate-' || c.candidate_id
+   AND c.applied_catalog_item_id IS NULL;`;
+
 const catalogMergeCandidateScopeIdentityV2WipeSql = `DELETE FROM catalog_merge_candidate_observations;
 DELETE FROM catalog_merge_candidates;
 DELETE FROM event_store_streams
@@ -425,6 +444,10 @@ CREATE TABLE IF NOT EXISTS catalog_merge_candidates (
   updated_at timestamptz NOT NULL DEFAULT now(),
   stale_at timestamptz NULL,
   last_stream_version bigint NOT NULL DEFAULT 0,
+  applied_catalog_item_id text NULL,
+  applied_mode text NULL,
+  application_approval_version bigint NULL,
+  application_plan_fingerprint text NULL,
   CONSTRAINT catalog_merge_candidates_status_check
     CHECK (status IN ('ready', 'has-conflicts', 'stale', 'deferred', 'rejected', 'promoted')),
   CONSTRAINT catalog_merge_candidates_promotion_intent_check
@@ -453,7 +476,11 @@ ALTER TABLE catalog_merge_candidates
   ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NULL DEFAULT now(),
   ADD COLUMN IF NOT EXISTS updated_at timestamptz NOT NULL DEFAULT now(),
   ADD COLUMN IF NOT EXISTS stale_at timestamptz NULL,
-  ADD COLUMN IF NOT EXISTS last_stream_version bigint NOT NULL DEFAULT 0;
+  ADD COLUMN IF NOT EXISTS last_stream_version bigint NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS applied_catalog_item_id text NULL,
+  ADD COLUMN IF NOT EXISTS applied_mode text NULL,
+  ADD COLUMN IF NOT EXISTS application_approval_version bigint NULL,
+  ADD COLUMN IF NOT EXISTS application_plan_fingerprint text NULL;
 
 ALTER TABLE catalog_merge_candidates
   ALTER COLUMN identity_fingerprint DROP DEFAULT,
@@ -866,5 +893,15 @@ END $$;`,
       "Keep only the set's identity in MTGJSON Source Observation payloads recorded with the whole set file.",
     dataStep: trimLegacyMtgjsonSetPayloadRows,
     statements: [],
+  },
+  {
+    migrationId: "20261220_catalog_merge_candidate_promotion_application",
+    description:
+      "Record each Catalog Merge Candidate's completed application so readers never depend on age-swept bulk job records.",
+    statements: [
+      "SET LOCAL lock_timeout = '5s';",
+      catalogMergeCandidateApplicationColumnsSql,
+      catalogMergeCandidateApplicationBackfillSql,
+    ],
   },
 ];

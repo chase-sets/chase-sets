@@ -160,6 +160,8 @@ pub fn plan<'q>(
                           to_char(c.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_at,
                           to_char(c.stale_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS stale_at,
                           c.last_stream_version::integer AS last_stream_version,
+                          c.applied_catalog_item_id,
+                          c.applied_mode,
                           COALESCE(m.observation_count, 0)::integer AS observation_count,
                           COALESCE(m.membership_json, '[]'::jsonb) AS membership_json
                    FROM catalog_merge_candidates c

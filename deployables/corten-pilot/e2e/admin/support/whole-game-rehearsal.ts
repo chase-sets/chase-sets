@@ -449,7 +449,22 @@ export type WholeGamePromotedItems = Readonly<{
   promotedWithoutCatalogItem: number;
 }>;
 
-export function promotedCatalogItems(jobs: readonly WholeGamePromoteJob[]): WholeGamePromotedItems {
+/** One promoted candidate's projected application, as the merge-candidate list reports it. */
+export type WholeGameProjectedApplication = Readonly<{
+  candidate_id: string;
+  applied_catalog_item_id?: string | null;
+  applied_mode?: string | null;
+}>;
+
+/**
+ * Applications come from completed promote jobs and, because completed jobs
+ * are age-swept, from each promoted candidate's projected application. A
+ * projected application must agree with any retained report of it.
+ */
+export function promotedCatalogItems(
+  jobs: readonly WholeGamePromoteJob[],
+  projected: readonly WholeGameProjectedApplication[] = [],
+): WholeGamePromotedItems {
   const applications = new Map<
     string,
     Readonly<{ catalogItemId: string; mode: string; approvalVersion: number; fingerprint: string }>
@@ -500,15 +515,34 @@ export function promotedCatalogItems(jobs: readonly WholeGamePromoteJob[]): Whol
       applications.set(outcome.candidateId, identity);
     }
   }
+  const resolved = new Map<string, Readonly<{ catalogItemId: string; mode: string }>>(
+    [...applications].map(([candidateId, identity]) => [
+      candidateId,
+      { catalogItemId: identity.catalogItemId, mode: identity.mode },
+    ]),
+  );
+  for (const row of projected) {
+    if (row.applied_catalog_item_id === null || row.applied_catalog_item_id === undefined) continue;
+    if (
+      typeof row.candidate_id !== "string" ||
+      !row.candidate_id ||
+      typeof row.applied_catalog_item_id !== "string" ||
+      !row.applied_catalog_item_id ||
+      !["create", "refresh", "link-existing"].includes(row.applied_mode ?? "")
+    )
+      throw new WholeGameRehearsalRefusal("promoted-catalog-item-unresolved");
+    const reported = resolved.get(row.candidate_id);
+    if (reported && (reported.catalogItemId !== row.applied_catalog_item_id || reported.mode !== row.applied_mode))
+      throw new WholeGameRehearsalRefusal("promoted-catalog-item-unresolved");
+    resolved.set(row.candidate_id, { catalogItemId: row.applied_catalog_item_id, mode: row.applied_mode! });
+  }
   return {
-    catalogItemIds: [...new Set([...applications.values()].map((identity) => identity.catalogItemId))].sort(),
+    catalogItemIds: [...new Set([...resolved.values()].map((identity) => identity.catalogItemId))].sort(),
     createdCatalogItemIds: new Set(
-      [...applications.values()]
-        .filter((identity) => identity.mode === "create")
-        .map((identity) => identity.catalogItemId),
+      [...resolved.values()].filter((identity) => identity.mode === "create").map((identity) => identity.catalogItemId),
     ),
-    promotedOutcomes: applications.size,
-    promotedWithoutCatalogItem: [...legacyApprovals].filter((candidateId) => !applications.has(candidateId)).length,
+    promotedOutcomes: resolved.size,
+    promotedWithoutCatalogItem: [...legacyApprovals].filter((candidateId) => !resolved.has(candidateId)).length,
   };
 }
 
