@@ -128,9 +128,17 @@ function snapshot(headers: string[], rows: ImportCsvRow[]): LedgerChunk {
     throw new LedgerInputError(1, "portal-header");
   if (!rows.length) throw new LedgerInputError(1, "portal-empty");
   const ids = new Set<string>();
-  const records = rows.map(({ values, rowNumber }) =>
-    checked(rowNumber, "portal-row", () => {
+  const records: LedgerRow[] = [];
+  for (const { values, rowNumber } of rows) {
+    const record = checked(rowNumber, "portal-row", () => {
       const stock = normalizeTcgplayerExportRow(values);
+      if (stock.kind === "custom") {
+        // Custom Portal rows have no provider SKU. They remain part of the source file's
+        // input but are intentionally absent from the immutable stock ledger records.
+        if (ids.has(stock.id)) throw new LedgerInputError(rowNumber, "duplicate");
+        ids.add(stock.id);
+        return null;
+      }
       if (stock.kind === "refused" || stock.sku.id.length > 32) invalid();
       const id = stock.sku.id;
       if (ids.has(id)) throw new LedgerInputError(rowNumber, "duplicate");
@@ -158,8 +166,9 @@ function snapshot(headers: string[], rows: ImportCsvRow[]): LedgerChunk {
         cost: null,
         occurredAt: null,
       };
-    }),
-  );
+    });
+    if (record) records.push(record);
+  }
   return {
     run: {
       source: tcgplayerFilePrefix + ledgerDigest(records),

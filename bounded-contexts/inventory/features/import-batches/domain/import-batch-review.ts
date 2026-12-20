@@ -17,10 +17,12 @@ export type ImportBatchReviewRow = Readonly<{
   resolutionStatus: "native" | "resolved" | "unresolved";
   productId: string | null;
   committedAt: string | null;
+  importSkipReason?: string | null;
 }>;
 
 export function importRowNeedsSeller(row: ImportBatchReviewRow): boolean {
   return (
+    !row.importSkipReason &&
     row.status === "rejected" &&
     row.committedAt === null &&
     (row.sourceKey === "saved-list" || row.resolutionStatus === "unresolved" || row.productId === null)

@@ -1,4 +1,7 @@
-import { normalizeTcgplayerExportRow } from "@chase-sets/tcgplayer-market-observations/live-export";
+import {
+  isTcgplayerCustomListingId,
+  normalizeTcgplayerExportRow,
+} from "@chase-sets/tcgplayer-market-observations/live-export";
 import { InventoryDomainError } from "../../../support/runtime-support/common";
 import { parseImportCsv, type ImportCsvRow } from "./csv";
 import {
@@ -247,14 +250,40 @@ export function hasTcgplayerLiveColumns(values: Readonly<Record<string, string>>
   return Object.keys(values).some((key) => ["tcgplayerid", "addtoquantity"].includes(normalizeHeader(key)));
 }
 
-function liveStockValues(row: ImportCsvRow, defaultStorageLocationId?: string | null) {
+function liveStockValues(
+  row: ImportCsvRow,
+  defaultStorageLocationId?: string | null,
+): Readonly<Record<string, string>> | null {
   // Manual review re-enters the adapter with only the safe, normalized fields.
   const retained = !hasTcgplayerLiveColumns(row.values);
   if (retained && (row.values.pendingQuantityDelta === undefined || row.values.tcgplayerSku === undefined)) return null;
   const columns = new Map(Object.entries(row.values).map(([key, text]) => [normalizeHeader(key), text.trim()]));
+  const tcgplayerCustomListingId = columns.get("tcgplayercustomlistingid") || "";
+  const tcgplayerId = tcgplayerCustomListingId || columns.get("tcgplayerid") || columns.get("tcgplayersku") || "";
+  if (isTcgplayerCustomListingId(tcgplayerId)) {
+    const title = columns.get("productname") || columns.get("title") || "";
+    const setName = columns.get("setname") ?? "";
+    const label = [tcgplayerId, title, setName].filter(Boolean).join(" | ");
+    return {
+      tcgplayerCustomListingId: tcgplayerId,
+      tcgplayerSku: "",
+      tcgplayerProductId: "",
+      storageLocationId: columns.get("storagelocationid") || clean(defaultStorageLocationId),
+      totalQuantity: "0",
+      sourceQuantity: "0",
+      pendingQuantityDelta: "0",
+      lowPriceAmount: "",
+      marketPriceAmount: "",
+      askingPriceAmount: "",
+      sourcePriceAmount: "",
+      condition: columns.get("condition") ?? "",
+      rowNote: `Not imported: custom TCGplayer listing ${label} has no TCGplayer SKU to link.`,
+      importSkipReason: "Custom TCGplayer listings have no TCGplayer SKU to link.",
+    };
+  }
   const stock = normalizeTcgplayerExportRow(
     {
-      "TCGplayer Id": columns.get("tcgplayerid") ?? columns.get("tcgplayersku") ?? "",
+      "TCGplayer Id": tcgplayerId,
       "Total Quantity": columns.get("totalquantity") ?? "",
       "Add to Quantity": columns.get("addtoquantity") ?? columns.get("pendingquantitydelta") ?? "0",
       "TCG Low Price": columns.get("tcglowprice") ?? columns.get("lowpriceamount") ?? "",
@@ -265,6 +294,8 @@ function liveStockValues(row: ImportCsvRow, defaultStorageLocationId?: string | 
   );
   if (stock.kind === "refused")
     throw new InventoryDomainError(`Invalid TCGplayer Live stock row ${row.rowNumber}: ${stock.reason}.`);
+  if (stock.kind === "custom")
+    throw new InventoryDomainError(`Invalid TCGplayer Live stock row ${row.rowNumber}: custom listing.`);
   const title = columns.get("productname") || columns.get("title") || "";
   const setName = columns.get("setname") ?? "";
   const condition = columns.get("condition") ?? "";

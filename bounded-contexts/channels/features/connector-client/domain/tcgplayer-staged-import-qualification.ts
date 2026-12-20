@@ -73,13 +73,14 @@ export type TcgplayerStagedImportAcknowledgement = Readonly<{
   fields: readonly Readonly<{ key: string; value: TcgplayerStagedImportAcknowledgementValue }>[];
 }>;
 
-export const tcgplayerStagedImportGrammarVersion = "TcgplayerStagedImportGrammar/v1";
+// v2: rows numbered from zero, ProductConditionId is the SKU and every hop says type=Pricing.
+export const tcgplayerStagedImportGrammarVersion = "TcgplayerStagedImportGrammar/v2";
 export const tcgplayerStagedImportAcknowledgementMaxBytes = 65_536;
 /** Longest continuation any admitted type can carry; request sizes are checked with it before any write. */
 export const tcgplayerStagedImportContinuationMaxLength = 128;
 
 /**
- * The exact form-field mapping grammar v1 admits. The founder session must observe these keys with
+ * The exact form-field mapping the current grammar version admits. The founder session must observe these keys with
  * these classes, in this order; anything else (an unknown key, a different source column or an
  * invented constant) needs a new grammar version in its own reviewed change.
  */

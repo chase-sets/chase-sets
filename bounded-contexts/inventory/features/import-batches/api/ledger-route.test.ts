@@ -77,6 +77,17 @@ describe("switching inventory tools", () => {
     expect(() => parseLedger(file.replace("4.2600", "4.261"))).toThrow();
     expect(() => parseLedger(ledgerHeader + "\n" + row.replace("my-shop", imported.run.source))).toThrow();
   });
+
+  it("excludes custom portal listings from the immutable ledger while retaining numeric stock", () => {
+    const custom = portalRow.replace("12345,", "C-12345,");
+    const imported = parseLedger([portalHeader, portalRow, custom].join("\n"));
+    expect(imported.records).toHaveLength(1);
+    expect(imported.records[0]?.sku).toBe("12345");
+    expect(imported.run.records).toBe(1);
+    expect(() => parseLedger([portalHeader, custom, custom].join("\n"))).toThrow(
+      expect.objectContaining({ reason: "duplicate" }),
+    );
+  });
   it("accepts an unedited portal file larger than a ledger part and preserves unpriced stock", () => {
     const rows = Array.from({ length: 1001 }, (_, i) =>
       portalRow.replace("12345,", String(i + 1) + ",").replace("4.2600", ""),

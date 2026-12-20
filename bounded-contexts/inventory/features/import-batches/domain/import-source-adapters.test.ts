@@ -126,6 +126,31 @@ describe("inventory import source adapters", () => {
     });
   });
 
+  it("keeps custom TCGplayer listings as explicit rejected-row evidence instead of aborting the import", () => {
+    const rows = tcgplayerCsvImportAdapter.normalize({
+      csvText: [
+        "TCGplayer Id,Product Name,Set Name,Condition,Total Quantity,TCG Marketplace Price",
+        "12345,Charizard,Base Set,Near Mint,3,12.50",
+        "C-12345,Custom Bundle,Founder Lot,Near Mint,2,99.00",
+      ].join("\n"),
+      quantityMode: "replace",
+      defaultStorageLocationId: "loc_1",
+    });
+
+    expect(rows).toHaveLength(2);
+    expect(rows[1]).toMatchObject({
+      rowNumber: 3,
+      values: {
+        importSkipReason: "Custom TCGplayer listings have no TCGplayer SKU to link.",
+        tcgplayerCustomListingId: "C-12345",
+        rowNote:
+          "Not imported: custom TCGplayer listing C-12345 | Custom Bundle | Founder Lot has no TCGplayer SKU to link.",
+        pendingQuantityDelta: "0",
+      },
+      externalReferences: [],
+    });
+  });
+
   it("normalizes app-style product id rows and signed add quantities", () => {
     const rows = tcgplayerCsvImportAdapter.normalize({
       csvText: "ProductId,Name,Qty,Price\n12345,Pikachu,-2,1.25",
@@ -142,6 +167,23 @@ describe("inventory import source adapters", () => {
         totalQuantity: "-2",
         listingQuantityCap: "",
       },
+    });
+  });
+
+  it("falls back to TCGplayer Id when an empty custom-listing column is present", () => {
+    const rows = tcgplayerCsvImportAdapter.normalize({
+      csvText:
+        "TCGplayer Custom Listing Id,TCGplayer Id,Product Name,Set Name,Condition,Total Quantity,TCG Marketplace Price\n,C-12345,Pikachu,Jungle,Near Mint,2,1.25",
+      quantityMode: "replace",
+      defaultStorageLocationId: "loc_1",
+    });
+
+    expect(rows[0]).toMatchObject({
+      values: {
+        importSkipReason: "Custom TCGplayer listings have no TCGplayer SKU to link.",
+        tcgplayerCustomListingId: "C-12345",
+      },
+      externalReferences: [],
     });
   });
 
