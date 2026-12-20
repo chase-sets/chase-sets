@@ -235,10 +235,13 @@ fn ListFrame<'a, C: Render>(
     let pages = (total.max(1) as u32).div_ceil(read.limit.max(1));
     let previous = (read.offset > 0).then(|| at(&read.at(read.offset.saturating_sub(read.limit))));
     let next = (u64::from(read.offset + read.limit) < total).then(|| at(&read.at(read.offset + read.limit)));
-    let filtered = !read.search.is_empty() || read.status.is_some();
+    let filtered = !read.search.is_empty() || read.status.is_some() || read.account.is_some();
     html! {
         <h1 class={PageTitle}>{words.title}</h1>
         <form class={(Card, Filters)} method="get" action={&clear} aria-label={words.filters}>
+            if let Some(account) = &read.account {
+                <input type="hidden" name={f.account} value={account}>
+            }
             <label class={Filter}>
                 <span class={Label}>{words.search}</span>
                 <input type="search" name={f.search} value={&read.search} placeholder={words.placeholder}>
@@ -264,6 +267,9 @@ fn ListFrame<'a, C: Render>(
                 }
                 if let Some(chip) = &words.status_chip {
                     <li class={Chip}>{chip}</li>
+                }
+                if let Some(account) = &read.account {
+                    <li class={Chip}>{p.access_account_chip(account)}</li>
                 }
                 <li><a class={Open} href={&clear}>{words.clear}</a></li>
             </ul>

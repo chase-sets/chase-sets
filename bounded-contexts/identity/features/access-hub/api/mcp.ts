@@ -1,7 +1,12 @@
 import type { ResolvedActor } from "@chase-sets/platform-runtime/auth";
-import { readMcpTypedIdArgument, type McpResourceHandler, type McpToolHandler } from "@chase-sets/platform-runtime/mcp";
+import {
+  readMcpStringArgument,
+  readMcpTypedIdArgument,
+  type McpResourceHandler,
+  type McpToolHandler,
+} from "@chase-sets/platform-runtime/mcp";
 import { PLATFORM_ADMIN_ROLE_KEY } from "../../../support/runtime-support/common";
-import type { AccessHubServices } from "./runtime";
+import { accountAccessHubFocus, type AccessHubServices } from "./runtime";
 
 export type AccessHubMcpHandlers = Readonly<{
   toolHandlers: Readonly<Record<string, McpToolHandler>>;
@@ -25,7 +30,16 @@ export function createAccessHubMcpHandlers(services: AccessHubServices): AccessH
     const scopedActor = requireOperator(actor);
     const accountId = readMcpTypedIdArgument(args, "accountId", "acc");
     requireAccountAccess(scopedActor, accountId);
-    const hub = await services.getAccount(accountId);
+    const focus = accountAccessHubFocus(
+      {
+        userId: readMcpStringArgument(args, "userId"),
+        membershipId: readMcpStringArgument(args, "membershipId"),
+        invitationId: readMcpStringArgument(args, "invitationId"),
+        apiKeyId: readMcpStringArgument(args, "apiKeyId"),
+      },
+      scopedActor.userId,
+    );
+    const hub = await services.getAccount(accountId, focus);
     if (!hub) throw new Error("Account not found.");
     return hub;
   };
