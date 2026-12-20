@@ -362,7 +362,10 @@ pub fn normalize_phone(value: &str) -> String {
     }
 }
 
-X: clear the user's email lookups and upsert one
+/// A lookup's method type, its delete and upsert, and its normalizer.
+type Lookup = (&'static str, &'static str, &'static str, fn(&str) -> String);
+
+/// `syncContactMethodLookups`: clear the user's email lookups and upsert one
 /// per email method, then the same for phones. A method is one when it is an
 /// object whose `type` is that string; its `value` must be a string, which
 /// the incumbent trims (or throws on).
