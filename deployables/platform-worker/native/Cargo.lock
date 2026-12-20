@@ -1147,6 +1147,7 @@ dependencies = [
  "chase-sets-commercial-terms-account-runner",
  "chase-sets-commercial-terms-attention-runner",
  "chase-sets-discovery-category-runner",
+ "chase-sets-discovery-feed-row-runner",
  "chase-sets-discovery-item-detail-runner",
  "chase-sets-discovery-listing-photo-runner",
  "chase-sets-discovery-market-projection-runner",

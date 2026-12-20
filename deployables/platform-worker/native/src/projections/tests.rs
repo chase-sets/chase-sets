@@ -906,6 +906,112 @@ fn each_multi_source_group_binds_its_runners_subscriptions_in_run_order() {
     }
 }
 
+#[cfg(unix)]
+const FEED_ROW_SOCKET: &str = "/private/feed-row.sock";
+#[cfg(windows)]
+const FEED_ROW_SOCKET: &str = r"\\.\pipe\chase-sets-test-feed-row";
+
+/// A host with the Google Shopping feed-row group on and its indexing decision.
+/// It reads Catalog and writes Discovery, both of which every host binds.
+fn feed_row_config(edits: &[(&str, Option<&str>)]) -> Option<config::Config> {
+    config::Config::load(|s| {
+        if let Some((_, value)) = edits.iter().find(|(key, _)| *key == s) {
+            return value.map(String::from);
+        }
+        match s {
+            "DISCOVERY_CATEGORY_SOCKET" => return Some(CATEGORY_SOCKET.into()),
+            "NATIVE_HOST_FEED_ROW_SOCKET" => return Some(FEED_ROW_SOCKET.into()),
+            "NATIVE_HOST_FEED_ROW_INDEXING" => return Some("on".into()),
+            _ => {}
+        }
+        let (group, key) = s.strip_prefix("DISCOVERY_CATEGORY_")?.split_once('_')?;
+        if !["CATALOG", "DISCOVERY", "CONTROL"].contains(&group) {
+            return None;
+        }
+        let name = group.to_ascii_lowercase();
+        Some(match key {
+            "URL" => format!("postgresql://{name}_role:fixture@localhost:5433/{name}_db"),
+            "ROLE" => format!("{name}_role"),
+            "DATABASE" => format!("{name}_db"),
+            "SCHEMA" => name,
+            _ => return None,
+        })
+    })
+}
+
+#[test]
+fn the_feed_row_group_comes_with_its_indexing_decision_and_attests_it() {
+    use chase_sets_discovery_feed_row_runner as runner;
+    // Of the single-source groups, only the feed-row group reads the decision.
+    assert_eq!(
+        shared::GROUPS
+            .iter()
+            .filter(|group| group.indexing)
+            .map(|group| group.name)
+            .collect::<Vec<_>>(),
+        ["feed-row"]
+    );
+    let group = shared::GROUPS
+        .iter()
+        .find(|group| group.name == "feed-row")
+        .unwrap();
+    assert_eq!(group.replay.subscription, runner::REPLAY.subscription);
+    assert_eq!(group.replay.checkpoint, runner::KEY);
+    assert!(group.streams.is_empty());
+    assert_eq!(
+        shared::indexing_variable(group.name),
+        "NATIVE_HOST_FEED_ROW_INDEXING"
+    );
+    let on = feed_row_config(&[]).unwrap();
+    assert_eq!(on.shared_socket("feed-row"), Some(FEED_ROW_SOCKET));
+    assert!(on.shared.iter().all(|s| s.indexing));
+    let off = feed_row_config(&[("NATIVE_HOST_FEED_ROW_INDEXING", Some("off"))]).unwrap();
+    assert!(off.shared.iter().all(|s| !s.indexing));
+    // The decision is `on` or `off` and comes with the socket only; a group
+    // that does not read it refuses one.
+    for value in ["On", "", "true", " on"] {
+        assert!(
+            feed_row_config(&[("NATIVE_HOST_FEED_ROW_INDEXING", Some(value))]).is_none(),
+            "{value:?}"
+        );
+    }
+    assert!(feed_row_config(&[("NATIVE_HOST_FEED_ROW_INDEXING", None)]).is_none());
+    assert!(feed_row_config(&[("NATIVE_HOST_FEED_ROW_SOCKET", None)]).is_none());
+    assert!(allocation_config(&[("NATIVE_HOST_ALLOCATION_INDEXING", Some("on"))], false).is_none());
+    // The fingerprint attests the decision after the events, before the
+    // bindings: Catalog, Discovery and control.
+    assert_eq!(shared_setting(group, true).unwrap(), "indexing=on ");
+    assert_eq!(shared_setting(group, false).unwrap(), "indexing=off ");
+    assert_eq!(
+        shared_setting(allocation_group(), true).unwrap(),
+        streams_setting(allocation_group().streams).unwrap()
+    );
+    let binding = on.shared_binding(group).unwrap();
+    assert_eq!(
+        binding,
+        ["catalog", "discovery", "control"]
+            .map(|name| format!("{name}={name}_db.{name}.{name}_role@localhost:5433"))
+            .join(" ")
+    );
+    let line = fingerprint(
+        "build-1",
+        group.replay,
+        &shared_setting(group, true).unwrap(),
+        &binding,
+    )
+    .unwrap();
+    assert!(line.starts_with(
+        "fingerprint v1 build=build-1 source=catalog target=discovery \
+         subscription=discovery.catalog-google-shopping-feed-row-projection@2 \
+         projection=discovery-google-shopping-feed-row-projection@1 \
+         checkpoint=discovery-google-shopping-feed-row-projection:catalog:v2 \
+         lease=projection-group:discovery.discovery-google-shopping-feed-row-projection \
+         events="
+    ));
+    assert!(line.ends_with(&format!(" indexing=on {binding}\n")));
+    assert!(line.len() <= FINGERPRINT_LIMIT);
+}
+
 /// The registered support affected-line-amount group, which reads Ordering and
 /// Payments.
 fn affected_line_group() -> &'static shared::MultiGroup {

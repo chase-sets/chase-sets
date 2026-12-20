@@ -469,8 +469,9 @@ const discoveryCategory = await startDiscoveryCategoryNative({
   // binding the contexts it reads and writes. A dispatcher that refuses at boot
   // leaves that group on TypeScript.
   ...(config.nativeProjectionGroups.length > 0 ? { shared: config.nativeProjectionGroups } : {}),
-  // The marketplace indexing decision this worker's TypeScript market projection
-  // would apply; the market group's host is given it and attests it.
+  // The marketplace indexing decision this worker's TypeScript market and feed
+  // row projections would apply; the host of each group that reads it is given
+  // it and attests it.
   indexing: isGoogleShoppingMarketplaceIndexingEnabled(),
 });
 const discoveryCategoryDispatch = discoveryCategory.state === "native" ? discoveryCategory.dispatch : undefined;

@@ -25,6 +25,18 @@ pub struct Endpoints<'a> {
     pub control: Endpoint<'a>,
 }
 
+/// The native host serves this group through the shared runner's endpoints:
+/// Catalog is its source and Discovery its target.
+impl<'a> From<postgres::Endpoints<'a>> for Endpoints<'a> {
+    fn from(endpoints: postgres::Endpoints<'a>) -> Self {
+        Self {
+            catalog: endpoints.source,
+            discovery: endpoints.target,
+            control: endpoints.control,
+        }
+    }
+}
+
 impl<'a> From<Endpoints<'a>> for postgres::Endpoints<'a> {
     fn from(endpoints: Endpoints<'a>) -> Self {
         Self {
