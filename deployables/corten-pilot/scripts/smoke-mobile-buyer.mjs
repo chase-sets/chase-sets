@@ -373,7 +373,10 @@ async function itemDetail(page, js, theme, forcedColors = "none") {
       }
     }
     assert(keyboardFocused, "item detail intent control receives keyboard focus");
-    assert(await focusTarget.evaluate((element) => element.matches(":focus-visible")), "item detail focus is keyboard-visible");
+    assert(
+      await focusTarget.evaluate((element) => element.matches(":focus-visible")),
+      "item detail focus is keyboard-visible",
+    );
     const focusStyle = await focusTarget.evaluate((element) => {
       const style = getComputedStyle(element);
       return { outlineStyle: style.outlineStyle, outlineWidth: style.outlineWidth };
