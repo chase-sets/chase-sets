@@ -226,6 +226,25 @@ export const doksWorkerAllocationHostEnv = [
   { name: "BOOTSTRAP_DATABASE_URL_INVENTORY", secret: true, secretKey: "BOOTSTRAP_DATABASE_URL_INVENTORY" },
 ];
 
+// Staging also hands Inventory's other registered single-source groups to the host on the same Inventory
+// binding. Their read-only censuses came back clean in staging and production on 2026-12-20 (#13128).
+// Parents come before the groups whose rows reference them.
+export const doksStagingNativeProjectionGroups = [
+  "allocation",
+  "storage-location",
+  "item",
+  "item-ledger",
+  "hold",
+  "hold-collision",
+  "restock-decision",
+  "recovered-item",
+  "reservation",
+  "turnaround",
+];
+export const doksStagingWorkerNativeGroupsEnv = doksWorkerAllocationHostEnv.map((entry) =>
+  entry.name === "WORKER_NATIVE_PROJECTION_GROUPS" ? { ...entry, value: doksStagingNativeProjectionGroups.join(",") } : entry,
+);
+
 // The worker drains its relay, push dispatcher, runner loops and dispatch pump
 // before the native host gets its own 85 s drain. The grace covers that sequence
 // in practice rather than Kubernetes' 30 s default; a worst case of every step
@@ -463,14 +482,14 @@ export function buildPlatformHelmValues(options = {}) {
               ...doksWorkerCategoryHostEnv,
               ...doksWorkerSearchHostEnv,
               ...doksWorkerPickerHostEnv,
-              ...doksWorkerAllocationHostEnv,
+              ...doksStagingWorkerNativeGroupsEnv,
             ].some((stagingEntry) => stagingEntry.name === entry.name),
         ),
         ...doksStagingWorkerScalerEnv,
         ...doksWorkerCategoryHostEnv,
         ...doksWorkerSearchHostEnv,
         ...doksWorkerPickerHostEnv,
-        ...doksWorkerAllocationHostEnv,
+        ...doksStagingWorkerNativeGroupsEnv,
       ],
     };
   }

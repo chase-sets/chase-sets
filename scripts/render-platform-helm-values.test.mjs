@@ -19,6 +19,8 @@ import {
   doksWorkerSearchHostEnv,
   doksWorkerPickerHostEnv,
   doksWorkerAllocationHostEnv,
+  doksStagingNativeProjectionGroups,
+  doksStagingWorkerNativeGroupsEnv,
   doksWorkerCategoryHostEnv,
   doksStagingWorkerEnvOverrides,
   doksStagingWorkerScalerAutoscaling,
@@ -675,8 +677,19 @@ describe("render platform Helm values", () => {
       ...doksWorkerCategoryHostEnv,
       ...doksWorkerSearchHostEnv,
       ...doksWorkerPickerHostEnv,
-      ...doksWorkerAllocationHostEnv,
+      ...doksStagingWorkerNativeGroupsEnv,
     ]);
+    // Staging lists the allocation group and Inventory's other censused single-source groups, parents first,
+    // on the same Inventory binding; production lists the allocation group alone.
+    expect(doksStagingWorkerNativeGroupsEnv).toEqual([
+      {
+        name: "WORKER_NATIVE_PROJECTION_GROUPS",
+        value:
+          "allocation,storage-location,item,item-ledger,hold,hold-collision,restock-decision,recovered-item,reservation,turnaround",
+      },
+      { name: "BOOTSTRAP_DATABASE_URL_INVENTORY", secret: true, secretKey: "BOOTSTRAP_DATABASE_URL_INVENTORY" },
+    ]);
+    expect(new Set(doksStagingNativeProjectionGroups).size).toBe(doksStagingNativeProjectionGroups.length);
     // Staging and production hand the Inventory allocation to the host, binding Inventory directly.
     expect(doksWorkerAllocationHostEnv).toEqual([
       { name: "WORKER_NATIVE_PROJECTION_GROUPS", value: "allocation" },
