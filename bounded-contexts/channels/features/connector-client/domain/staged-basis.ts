@@ -8,6 +8,7 @@ import { formatTcgplayerMinorUnits } from "../../tcgplayer-csv/domain/csv";
 import { closedRecord } from "./extension-records";
 import type { OperationUnit } from "./operation-protocol";
 import {
+  isTcgplayerStagedSkuRowId,
   readStagedExport,
   preflightTcgplayerStagedImport,
   tcgplayerStagedImportReadbackLimits as limits,
@@ -288,6 +289,8 @@ async function compose(
     }
   >();
   for (const record of pre.rows) {
+    // A row the import cannot address by SKU is never a target; it stays in the readback for the bracket.
+    if (!isTcgplayerStagedSkuRowId(record.id)) continue;
     const referenceColumns = { ...record.sellerColumns, ...record.marketColumns };
     const stock = normalizeTcgplayerExportRow(referenceColumns);
     if (stock.kind !== "observed") return incomplete();

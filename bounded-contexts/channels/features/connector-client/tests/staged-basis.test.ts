@@ -311,6 +311,16 @@ describe("automatic Staged reservation preparation", () => {
     expect(f.dispatchOnce).toHaveBeenCalledOnce();
     expect(JSON.stringify([f.reports, await f.journal.read(f.input.connectionId)])).not.toContain("private-sentinel");
   });
+  it("composes around a seller's C- row instead of holding the export as incomplete", async () => {
+    const f = await fixture([...records, "C-4242,Near Mint,seller-photo-listing,0,0,3.00"]);
+    expect(await f.run()).toMatchObject({ outcome: "ok" });
+    expect(f.proof.expectedRows).toBe(3);
+    expect(f.prepare.mock.calls[0]![1]!.composedRows).toEqual([
+      expect.objectContaining({ "TCGplayer Id": "101", "Add to Quantity": "-2" }),
+    ]);
+    expect(f.dispatchOnce).toHaveBeenCalledOnce();
+    expect(calls).toEqual(["GET|/basis||"]);
+  });
   it("composes the same basis and delta against a 5,000-row export", async () => {
     const largeRows = [
       ...records,
