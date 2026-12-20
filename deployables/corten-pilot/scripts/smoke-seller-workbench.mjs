@@ -17,12 +17,13 @@ const workspace = ["Shipping", "Inventory", "Listings", "Sales", "Browse"];
 const batch = imports + "/imb_1";
 const item = "/account/inventory/items/inv_1";
 
-async function capture(page, name, theme) {
+async function capture(page, name, theme, forcedColors = "none") {
   await page.evaluate(() => document.fonts.ready);
   const width = page.viewportSize().width;
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
   assert.ok(overflow <= 1, name + " overflows by " + overflow + "px at " + width);
-  const file = new URL(`../../../artifacts/corten-pilot/shop-${name}-${theme}-${width}.png`, import.meta.url);
+  const suffix = forcedColors === "active" ? "-forced" : "";
+  const file = new URL(`../../../artifacts/corten-pilot/shop-${name}-${theme}-${width}${suffix}.png`, import.meta.url);
   await page.screenshot({ path: fileURLToPath(file), animations: "disabled" });
 }
 
@@ -197,7 +198,7 @@ async function expectReviewHeading(region) {
     .toBe(true);
 }
 
-async function seller(width, theme, js) {
+async function seller(width, theme, js, forcedColors = "none") {
   const context = await browser.newContext({
     baseURL: origin,
     viewport: { width, height: width < 600 ? 844 : 920 },
@@ -206,6 +207,7 @@ async function seller(width, theme, js) {
     colorScheme: theme === "dark" ? "light" : "dark",
     javaScriptEnabled: js,
     reducedMotion: theme === "light" ? "reduce" : "no-preference",
+    forcedColors,
     serviceWorkers: "block",
   });
   await context.addCookies([{ name: "chase_sets_color_mode", value: theme, url: origin, httpOnly: true }]);
@@ -217,12 +219,22 @@ async function seller(width, theme, js) {
   const page = await context.newPage();
   page.setDefaultTimeout(8000);
   page.on("pageerror", (err) => errors.push(err.message));
+  assert.equal(await page.evaluate(() => matchMedia("(forced-colors: active)").matches), forcedColors === "active");
   const commands = [];
   page.on("request", (request) => {
     if (request.method() === "POST" && request.url().startsWith(origin + imports))
       commands.push(new URL(request.url()).pathname);
   });
   await reviewListings(page, account, width, theme, js);
+  if (forcedColors === "active") {
+    const focusTarget = page.getByRole("button", { name: "Yes, all raw cards", exact: true });
+    await expect(focusTarget).toBeVisible();
+    await focusTarget.focus();
+    await expect(focusTarget).toBeFocused();
+    await expect(focusTarget).toHaveCSS("outline-style", /^(?!none$)/);
+    await expect(focusTarget).toHaveCSS("outline-width", /^(?!0px$)/);
+    await capture(page, "review", theme, forcedColors);
+  }
   await visit(page, "/account/inventory/locations");
   await checkSectionPanel(page, "Create Location");
   await checkSectionPanel(page, "Current Locations");
@@ -564,6 +576,7 @@ async function liveListingFocus() {
 try {
   await liveListingFocus();
   await seller(390, "dark", false);
+  await seller(390, "dark", true, "active");
   for (const width of [390, 1280, 320, 768]) {
     for (const theme of ["dark", "light"]) await seller(width, theme, true);
   }
