@@ -695,4 +695,32 @@ it.skipIf(!config)(
   600_000,
 );
 
-const RECEIPTS: string[] = [];
+const RECEIPTS = [
+  "empty=applied 0 0",
+  "a=applied 27 25",
+  "b-incumbent=1",
+  "b-native=applied 29 1",
+  "f-steps=reset,completed",
+  "f-incumbent=completed",
+  "f-generation={\"state\":\"active\",\"rebuilding\":false,\"projection_revision\":1}",
+  "f-current=current",
+  "f-after=applied 29 0",
+  "g-steps=reset,completed",
+  "g-after=applied 29 0",
+  "d=applied 37 8",
+  "d-blocked=[[\"catalog.component-q1\",1],[\"catalog.component-q2\",0],[\"catalog.component-q4\",0],[\"catalog.component-q5\",0],[\"catalog.componentx-q3\",0]]",
+  "d-retry=still blocked",
+  "d-retry-none=already resolved",
+  "d-retry-incumbent=still-blocked",
+  "c-native=page refused",
+  "c-incumbent=1",
+  "c-resume=applied 38 0",
+  "o-native=page refused",
+  "o-incumbent=1",
+  "o-resume=applied 39 0",
+  "u-native=page refused",
+  "u-incumbent=1",
+  "u-resume=applied 40 0",
+  "e-steps=reset,recovery database error",
+  "e-incumbent=Projection group 'catalog.catalog-component-projection' cannot complete rebuild with blocked streams.",
+];
