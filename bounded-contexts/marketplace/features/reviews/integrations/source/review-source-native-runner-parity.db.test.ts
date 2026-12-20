@@ -290,7 +290,8 @@ async function rows(db: PgQueryable) {
     )
   ).rows.map((r) => r.row);
   return all;
-}async function ledger(db: PgQueryable) {
+}
+async function ledger(db: PgQueryable) {
   return (
     await db.query(
       "SELECT projection_key,event_id,stream_id,stream_version,global_position,event_type,status,output_global_positions FROM event_subscription_applications ORDER BY projection_key,global_position",
@@ -448,7 +449,12 @@ it.skipIf(!config)(
           occurredAt: at(0),
           coverageId: "cov_" + id,
           remedy: { kind: "partial-refund", amount: "10.5", currencyCode: "USD" },
-          allocation: { sellerFundedAmount: "4.50", platformFundedAmount: "6", currencyCode: "USD", fundingKind: "split" },
+          allocation: {
+            sellerFundedAmount: "4.50",
+            platformFundedAmount: "6",
+            currencyCode: "USD",
+            fundingKind: "split",
+          },
           returnDirective: "no-return",
           refundTrigger: "immediate",
           reasonCode: "r",
@@ -462,7 +468,9 @@ it.skipIf(!config)(
           [inc, otherControl],
           [native, control],
         ] as const)
-          await leased(c, g, "review-source-setup", (ctx) => rebuildProjectionGroup(incumbent(db, source, g).group, ctx));
+          await leased(c, g, "review-source-setup", (ctx) =>
+            rebuildProjectionGroup(incumbent(db, source, g).group, ctx),
+          );
       // Account names the opportunity notifications carry; acc_s2 and acc_b2 have none.
       for (const db of [native, inc])
         await db.query(
@@ -535,7 +543,11 @@ it.skipIf(!config)(
         await created("ord_3", "acc_b3", "acc_s1", "cy@example.test");
         await order("cancelled", "ord_3", { cancelledAt: at(-3) });
         await support("opened", "sr_3", { orderId: "ord_3", openedAt: at(-3) });
-        await resolved("sr_3", "ord_3", { resolutionType: "cancel-order", responsibility: "seller", resolvedAt: at(-2) });
+        await resolved("sr_3", "ord_3", {
+          resolutionType: "cancel-order",
+          responsibility: "seller",
+          resolvedAt: at(-2),
+        });
         await created("ord_4", "acc_b1", "acc_s1");
         await delivered("shp_4", "ord_4", at(-2));
         await support("opened", "sr_4", {
@@ -545,7 +557,9 @@ it.skipIf(!config)(
         });
         await delivered("shp_5", "ord_5", at(-1));
         await shipment("delivered", "shp_missing", { deliveredAt: at(-1) });
-        await appendTo("support.support-request-sr_9", "support.support-request.message-added", { supportRequestId: "sr_9" });
+        await appendTo("support.support-request-sr_9", "support.support-request.message-added", {
+          supportRequestId: "sr_9",
+        });
         await round("a", probe);
         note("a-pages", JSON.stringify(await pages()));
         note("a-notified", JSON.stringify(await notified()));
