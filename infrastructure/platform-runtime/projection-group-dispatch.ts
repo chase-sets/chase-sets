@@ -7,6 +7,7 @@ import {
   ProjectionDispatchRecoveryRequiredError,
   projectionRecoveryOwned,
   raceAbort,
+  writerReceiptCurrent,
   type GroupBinding,
   type ProjectionBinding,
 } from "./projection-dispatch";
@@ -231,8 +232,7 @@ export function createGroupProjectionDispatch(
         if (
           !status.initialized ||
           !writer ||
-          writer.position !== writer.marker ||
-          writer.position !== status.lastGlobalPosition
+          !writerReceiptCurrent(writer, status.lastGlobalPosition)
         )
           refuse();
       }
