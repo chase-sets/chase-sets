@@ -497,13 +497,40 @@ it.skipIf(!config)(
           postageProviderLabelId: "lbl_shp_5",
           refundStatus: "submitted",
         });
+        // Untyped shapes read as JavaScript reads them: a numeric seller, a
+        // string's length and code points, mixed capture ids, array and object
+        // subjects bound by node-postgres, and package members by index.
+        await order("created", "ord_20", { orderId: ["ord_20", null, 'q"\\'], sellerAccountId: 7, lines: "ab" });
+        await payment("refunded", "pay_20", { orderIds: "ab" });
+        await payment("captured", "pay_21", {
+          orderIds: [2, 2.0, "2"],
+          processorName: "stripe",
+          currencyCode: "usd",
+          sellerPayouts: [
+            { orderId: 2, sellerAccountId: "acc_n" },
+            { orderId: "2", sellerAccountId: "acc_s" },
+          ],
+        });
+        await shipment("created", "shp_20", {
+          orderId: { b: 1, "10": 2 },
+          shipmentId: "shp_20",
+          shippingPlanSnapshot: { packageCount: 1, packages: "p" },
+          lines: [],
+        });
+        await shipment("created", "shp_21", {
+          orderId: "ord_21",
+          shipmentId: "shp_21",
+          shippingPlanSnapshot: { packageCount: 1, packages: { length: 1, "0": { packageId: "pkg_o" } } },
+          lines: [],
+        });
         note("a", await probe());
         await ts();
         await parity();
         const a = await rows(native);
-        expect(a).toHaveLength(21);
+        expect(a).toHaveLength(27);
         const facts = a.map((r) => JSON.parse(r.fact as string) as { kind: string });
         expect(facts.filter((f) => f.kind === "payout")).toEqual([
+          { kind: "payout", seller: "acc_n", currency: "USD", shipping: -1 },
           { kind: "payout", seller: "acc_1", currency: "USD", shipping: 399 },
           { kind: "payout", seller: "acc_2", currency: "USD", shipping: -1 },
         ]);
@@ -571,12 +598,17 @@ it.skipIf(!config)(
         await parity();
         console.info("c: Fulfillment's rejection and throws quarantine the same streams");
 
-        // A capture whose order ids are a string stalls Payments after
-        // Ordering committed its page; the lease is released and the
-        // incumbent applies it on handback.
+        // A capture's currency outside ASCII stalls Payments after Ordering
+        // committed its page; the lease is released and the incumbent applies
+        // it on handback.
         const before = await checkpoints(native);
         await order("cancelled", "ord_10", { orderId: "ord_10" });
-        await payment("captured", "pay_10", { orderIds: "ord_10", processorName: "stripe" });
+        await payment("captured", "pay_10", {
+          orderIds: ["ord_10"],
+          processorName: "stripe",
+          currencyCode: "\uFB00",
+          sellerPayouts: [{ orderId: "ord_10", sellerAccountId: "acc_10" }],
+        });
         await shipment("cancelled", "shp_11", { shipmentId: "shp_11" });
         note("d-stall", await probe());
         const stalled = await checkpoints(native);

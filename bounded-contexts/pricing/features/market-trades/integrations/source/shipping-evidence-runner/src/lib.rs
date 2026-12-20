@@ -186,16 +186,98 @@ pub fn label_key(label: &str) -> String {
         .collect()
 }
 
-/// node-postgres's `prepareValue` for the subject: NULL, a string itself, or a
-/// number or boolean's text. An array or object is not ported.
-fn subject(value: Option<&Value>) -> Result<Option<String>, Halt> {
-    Ok(match value {
+/// node-postgres's `prepareValue` for the subject: NULL for null or
+/// undefined, a string itself, a number or boolean's text, an object's
+/// `JSON.stringify` and an array the literal `arrayString` writes.
+fn subject(value: Option<&Value>) -> Option<String> {
+    match value.map(js_key_order) {
         None | Some(Value::Null) => None,
-        Some(Value::String(s)) => Some(s.clone()),
+        Some(Value::String(s)) => Some(s),
         Some(Value::Bool(b)) => Some(b.to_string()),
-        Some(n @ Value::Number(_)) => Some(js::stringify(n)),
-        Some(Value::Array(_) | Value::Object(_)) => return Err(Halt::Stall("subject")),
-    })
+        Some(v @ (Value::Number(_) | Value::Object(_))) => Some(js::stringify(&v)),
+        Some(Value::Array(items)) => Some(array_string(&items)),
+    }
+}
+
+/// A parsed value with each object's members in JavaScript's own-key order:
+/// array-index keys ascending, then the rest in payload order.
+fn js_key_order(value: &Value) -> Value {
+    fn index(key: &str) -> Option<u32> {
+        let canonical = key == "0" || (!key.starts_with('0') && key.bytes().all(|b| b.is_ascii_digit()));
+        key.parse::<u32>().ok().filter(|n| canonical && *n < u32::MAX)
+    }
+    match value {
+        Value::Array(items) => Value::Array(items.iter().map(js_key_order).collect()),
+        Value::Object(fields) => {
+            let mut indexed: Vec<(u32, &String, &Value)> = Vec::new();
+            let mut named = Vec::new();
+            for (key, item) in fields {
+                match index(key) {
+                    Some(n) => indexed.push((n, key, item)),
+                    None => named.push((key, item)),
+                }
+            }
+            indexed.sort_by_key(|(n, _, _)| *n);
+            Value::Object(
+                indexed
+                    .into_iter()
+                    .map(|(_, k, v)| (k, v))
+                    .chain(named)
+                    .map(|(k, v)| (k.clone(), js_key_order(v)))
+                    .collect(),
+            )
+        }
+        other => other.clone(),
+    }
+}
+
+/// node-postgres's `arrayString`: NULL for null, a nested array in braces, and
+/// any other element its `prepareValue` text, quoted with backslash escapes.
+fn array_string(items: &[Value]) -> String {
+    let mut out = String::from("{");
+    for (i, item) in items.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        match item {
+            Value::Null => out.push_str("NULL"),
+            Value::Array(nested) => out.push_str(&array_string(nested)),
+            Value::String(s) => escape_element(s, &mut out),
+            Value::Bool(b) => escape_element(&b.to_string(), &mut out),
+            other => escape_element(&js::stringify(other), &mut out),
+        }
+    }
+    out.push('}');
+    out
+}
+
+fn escape_element(text: &str, out: &mut String) {
+    out.push('"');
+    out.push_str(&text.replace('\\', "\\\\").replace('"', "\\\""));
+    out.push('"');
+}
+
+/// What `for...of` and `new Set` iterate: an array's elements or a string's
+/// code points (payload text is well formed, so its chars). None for a value
+/// that is not iterable.
+fn iterate(value: Option<&Value>) -> Option<Vec<Value>> {
+    match value {
+        Some(Value::Array(items)) => Some(items.clone()),
+        Some(Value::String(s)) => Some(s.chars().map(|c| Value::String(c.into())).collect()),
+        _ => None,
+    }
+}
+
+/// `SameValueZero`, and `===` (no NaN is parsed), between parsed values:
+/// arrays and objects are distinct references.
+fn same_value_zero(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::String(x), Value::String(y)) => x == y,
+        (Value::Number(x), Value::Number(y)) => x.as_f64() == y.as_f64(),
+        (Value::Bool(x), Value::Bool(y)) => x == y,
+        (Value::Null, Value::Null) => true,
+        _ => false,
+    }
 }
 
 /// An object literal's members in order; `JSON.stringify` drops undefined.
@@ -217,16 +299,16 @@ fn raw(data: &Map<String, Value>, key: &str) -> Option<Value> {
 }
 
 /// `record(event, subject, fact)`, its subject read after the fact is built.
-fn record(fact: &Fact, subject_value: Option<&Value>, body: Value) -> Result<Statement, Halt> {
-    Ok(Statement {
+fn record(fact: &Fact, subject_value: Option<&Value>, body: Value) -> Statement {
+    Statement {
         sql: RECORD_SQL,
         values: vec![
-            subject(subject_value)?,
+            subject(subject_value),
             Some(fact.id.clone()),
             Some(js::stringify(&body)),
             Some(fact.recorded_at.clone()),
         ],
-    })
+    }
 }
 
 /// `event.streamVersion`, a JavaScript number; beyond the safe integers it
@@ -246,15 +328,17 @@ fn order_created(fact: &Fact, data: &Map<String, Value>) -> Result<Vec<Statement
     if !truthy(seller) {
         return Ok(vec![]);
     }
-    if !matches!(seller, Some(Value::String(_))) {
-        return Err(Halt::Stall("sellerAccountId"));
-    }
+    // `data.lines?.length`: an array's length, a string's UTF-16 length, an
+    // object's own `length` member; nothing else has one.
     let lines = match data.get("lines") {
-        None | Some(Value::Null | Value::Bool(_) | Value::Number(_)) => return Ok(vec![]),
-        Some(Value::Array(lines)) if lines.is_empty() => return Ok(vec![]),
-        Some(Value::Array(lines)) => lines.len(),
-        Some(_) => return Err(Halt::Stall("lines")),
+        Some(Value::Array(lines)) => Some(Value::from(lines.len())),
+        Some(Value::String(s)) => Some(Value::from(js::length(s))),
+        Some(Value::Object(lines)) => raw(lines, "length"),
+        _ => None,
     };
+    if !truthy(lines.as_ref()) {
+        return Ok(vec![]);
+    }
     let body = object([
         ("kind", kind("order")),
         ("seller", seller.cloned()),
@@ -269,34 +353,30 @@ fn order_created(fact: &Fact, data: &Map<String, Value>) -> Result<Vec<Statement
                 "shippingChargeAmount",
             )?),
         ),
-        ("lines", Some(Value::from(lines))),
+        ("lines", lines),
     ]);
-    Ok(vec![record(fact, data.get("orderId"), body)?])
+    Ok(vec![record(fact, data.get("orderId"), body)])
 }
 
 fn payment_captured(fact: &Fact, data: &Map<String, Value>) -> Result<Vec<Statement>, Halt> {
-    // `new Set(data.orderIds)`: nothing for null or undefined, a string's
-    // characters, a throw for anything not iterable.
-    let mut ids: Vec<&str> = Vec::new();
+    // `new Set(data.orderIds)`: nothing for null or undefined, the distinct
+    // members of an iterable in first-seen order, a throw for anything else.
+    let mut ids: Vec<Value> = Vec::new();
     match data.get("orderIds") {
         None | Some(Value::Null) => {}
-        Some(Value::Array(items)) => {
-            for item in items {
-                let Value::String(id) = item else {
-                    return Err(Halt::Stall("orderIds"));
-                };
-                if !ids.contains(&id.as_str()) {
-                    ids.push(id);
+        value => {
+            for item in iterate(value).ok_or(Halt::Throw("orderIds"))? {
+                if !ids.iter().any(|id| same_value_zero(id, &item)) {
+                    ids.push(item);
                 }
             }
         }
-        Some(Value::String(_)) => return Err(Halt::Stall("orderIds")),
-        Some(_) => return Err(Halt::Throw("orderIds")),
     }
     let mut statements = Vec::new();
     for id in ids {
         // `data.sellerPayouts?.filter((p) => p.orderId === orderId)`: a null
-        // element or a value without `filter` throws.
+        // element or a value without `filter` throws; only an object's
+        // `orderId` can equal a member.
         let payouts: Vec<&Map<String, Value>> = match data.get("sellerPayouts") {
             None | Some(Value::Null) => continue,
             Some(Value::Array(items)) => {
@@ -305,7 +385,7 @@ fn payment_captured(fact: &Fact, data: &Map<String, Value>) -> Result<Vec<Statem
                     match item {
                         Value::Null => return Err(Halt::Throw("sellerPayouts")),
                         Value::Object(p)
-                            if p.get("orderId").and_then(Value::as_str) == Some(id) =>
+                            if p.get("orderId").is_some_and(|o| same_value_zero(o, &id)) =>
                         {
                             matched.push(p);
                         }
@@ -337,21 +417,19 @@ fn payment_captured(fact: &Fact, data: &Map<String, Value>) -> Result<Vec<Statem
                 )?),
             ),
         ]);
-        statements.push(record(fact, Some(&Value::String(id.to_owned())), body)?);
+        statements.push(record(fact, Some(&id), body));
     }
     Ok(statements)
 }
 
-/// `for (const orderId of data.orderIds)`: each order excluded in turn.
+/// `for (const orderId of data.orderIds)`: each member excluded in turn, or a
+/// throw for a value that is not iterable.
 fn payment_excluded(fact: &Fact, data: &Map<String, Value>) -> Result<Vec<Statement>, Halt> {
-    match data.get("orderIds") {
-        Some(Value::Array(items)) => items
-            .iter()
-            .map(|id| record(fact, Some(id), object([("kind", kind("excluded"))])))
-            .collect(),
-        Some(Value::String(_)) => Err(Halt::Stall("orderIds")),
-        _ => Err(Halt::Throw("orderIds")),
-    }
+    let ids = iterate(data.get("orderIds")).ok_or(Halt::Throw("orderIds"))?;
+    Ok(ids
+        .iter()
+        .map(|id| record(fact, Some(id), object([("kind", kind("excluded"))])))
+        .collect())
 }
 
 fn shipment_created(fact: &Fact, data: &Map<String, Value>) -> Result<Vec<Statement>, Halt> {
@@ -360,15 +438,23 @@ fn shipment_created(fact: &Fact, data: &Map<String, Value>) -> Result<Vec<Statem
         Some(Value::Object(plan))
             if plan.get("packageCount").and_then(Value::as_f64) == Some(1.0) =>
         {
-            match plan.get("packages") {
+            // `packages.length === 1`, then `packages[0]`: an array's first
+            // element, a one-unit string itself, an object's `0` member.
+            let first = match plan.get("packages") {
                 None | Some(Value::Null) => return Err(Halt::Throw("packages")),
-                Some(Value::Array(packages)) if packages.len() == 1 => match &packages[0] {
-                    Value::Null => return Err(Halt::Throw("packages")),
-                    Value::Object(package) => raw(package, "packageId"),
-                    _ => None,
-                },
-                Some(Value::Array(_) | Value::Bool(_) | Value::Number(_)) => Some(Value::Null),
-                Some(_) => return Err(Halt::Stall("packages")),
+                Some(Value::Array(packages)) => (packages.len() == 1).then(|| packages.first().cloned()),
+                Some(Value::String(s)) => (js::length(s) == 1).then(|| Some(Value::String(s.clone()))),
+                Some(Value::Object(packages)) => packages
+                    .get("length")
+                    .is_some_and(|l| l.as_f64() == Some(1.0))
+                    .then(|| raw(packages, "0")),
+                Some(Value::Bool(_) | Value::Number(_)) => None,
+            };
+            match first {
+                None => Some(Value::Null),
+                Some(None | Some(Value::Null)) => return Err(Halt::Throw("packages")),
+                Some(Some(Value::Object(package))) => raw(&package, "packageId"),
+                Some(Some(_)) => None,
             }
         }
         _ => Some(Value::Null),
@@ -395,7 +481,7 @@ fn shipment_created(fact: &Fact, data: &Map<String, Value>) -> Result<Vec<Statem
         ("packageId", package_id),
         ("members", Some(Value::Array(members))),
     ]);
-    Ok(vec![record(fact, data.get("orderId"), body)?])
+    Ok(vec![record(fact, data.get("orderId"), body)])
 }
 
 fn label_attached(fact: &Fact, data: &Map<String, Value>) -> Result<Vec<Statement>, Halt> {
@@ -424,7 +510,7 @@ fn label_attached(fact: &Fact, data: &Map<String, Value>) -> Result<Vec<Statemen
             ("shipmentId", shipment.cloned()),
         ]),
     };
-    Ok(vec![record(fact, shipment, body)?])
+    Ok(vec![record(fact, shipment, body)])
 }
 
 fn label_refund(fact: &Fact, data: &Map<String, Value>) -> Result<Vec<Statement>, Halt> {
@@ -443,7 +529,7 @@ fn label_refund(fact: &Fact, data: &Map<String, Value>) -> Result<Vec<Statement>
             ("shipmentId", shipment.cloned()),
         ]),
     };
-    Ok(vec![record(fact, shipment, body)?])
+    Ok(vec![record(fact, shipment, body)])
 }
 
 /// The incumbent's handler for a fact of this group, as a plan, or None for a
@@ -462,16 +548,15 @@ pub fn plan(fact: &Fact) -> Option<Step> {
     let shipment = data.get("shipmentId");
     let planned = match kind_name {
         ORDER_CREATED => order_created(fact, data),
-        ORDER_CANCELLED => record(
+        ORDER_CANCELLED => Ok(vec![record(
             fact,
             data.get("orderId"),
             object([("kind", kind("excluded"))]),
-        )
-        .map(|s| vec![s]),
+        )]),
         PAYMENT_CAPTURED => payment_captured(fact, data),
         PAYMENT_REFUNDED | PAYMENT_DISPUTED => payment_excluded(fact, data),
         SHIPMENT_CREATED => shipment_created(fact, data),
-        PACKAGE_PREPARED => record(
+        PACKAGE_PREPARED => Ok(vec![record(
             fact,
             shipment,
             object([
@@ -479,19 +564,17 @@ pub fn plan(fact: &Fact) -> Option<Step> {
                 ("shipmentId", shipment.cloned()),
                 ("count", raw(data, "packageCount")),
             ]),
-        )
-        .map(|s| vec![s]),
-        SHIPMENT_CANCELLED => record(
+        )]),
+        SHIPMENT_CANCELLED => Ok(vec![record(
             fact,
             shipment,
             object([
                 ("kind", kind("excluded")),
                 ("shipmentId", shipment.cloned()),
             ]),
-        )
-        .map(|s| vec![s]),
-        LABEL_VOIDED => stream_version(fact).and_then(|version| {
-            record(
+        )]),
+        LABEL_VOIDED => stream_version(fact).map(|version| {
+            vec![record(
                 fact,
                 shipment,
                 object([
@@ -499,8 +582,7 @@ pub fn plan(fact: &Fact) -> Option<Step> {
                     ("shipmentId", shipment.cloned()),
                     ("version", Some(version)),
                 ]),
-            )
-            .map(|s| vec![s])
+            )]
         }),
         LABEL_ATTACHED => label_attached(fact, data),
         _ => label_refund(fact, data),

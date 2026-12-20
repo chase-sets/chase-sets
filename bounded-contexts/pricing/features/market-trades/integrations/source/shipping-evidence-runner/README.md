@@ -56,12 +56,16 @@ on both sides. The plan is `plan` in `src/lib.rs`; the statements run in
   on handback, leaves the rebuild unfinished.
 - A payload that is not an object stalls the member without writing, as the
   incumbent's page read refuses it itself.
-- These stall the member rather than guess JavaScript's reading: a truthy seller
-  on an order that is not a string; order lines, capture order ids, refund or
-  dispute order ids, or plan packages given as a string or a non-array object;
-  capture order ids that are not all strings; a subject bound as an array or
-  object; a currency outside ASCII; and a stream version beyond JavaScript's
-  safe integers. None of the sources writes these.
+- Untyped members read as JavaScript reads them: any truthy seller is
+  recorded as it is; `length` is an array's, a string's UTF-16 length or an
+  object's own member; `new Set` and `for...of` iterate a string's code points
+  and keep values by SameValueZero; a payout matches its order by `===`;
+  `packages[0]` is an array's element, a one-unit string or an object's `0`
+  member; and a subject binds as node-postgres's `prepareValue` writes it (an
+  array literal, or an object's `JSON.stringify` with array-index keys first).
+- These stall the member rather than model JavaScript further: a currency
+  outside ASCII (`toUpperCase`'s full case mapping) and a stream version
+  beyond JavaScript's safe integers. None of the sources writes these.
 
 ## Evidence and cutover
 
@@ -75,6 +79,8 @@ renders it), all three checkpoints, the ledger and quarantine through:
   repeated, unpaid, doubly paid and non-Stripe captures, number order ids,
   one-package and odd shipment plans, production, test and object label amounts
   and settled and pending label refunds
+- untyped shapes: a numeric seller, string lines and refund ids, mixed capture
+  ids, array and object subjects, and string and object plan packages
 - handback in both directions
 - PostgreSQL's rejection and the incumbent's throws on each member, deferred
   later facts, a rejection after an earlier write of the same fact, and blocked

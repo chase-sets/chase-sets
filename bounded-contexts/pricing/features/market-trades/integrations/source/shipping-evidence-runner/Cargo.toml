@@ -10,7 +10,8 @@ native-postgres = ["chase-sets-projection-runner/native-postgres", "dep:bytes", 
 [dependencies]
 chase-sets-projection-runner = { path = "../../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
 # JSON.parse reads each number as the nearest double; the default parser can miss by one bit.
-serde_json = { version = "1", features = ["float_roundtrip"] }
+# An object subject binds as JSON.stringify writes it, in the payload's key order.
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 # The label key, as `labelKey` hashes it.
 sha2 = "0.11"
 bytes = { version = "1", optional = true }
