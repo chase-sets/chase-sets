@@ -675,7 +675,7 @@ describe("Staging PostgreSQL capacity", () => {
       expect(accepts(filter, rejected)).toBe(false);
   });
 
-  it.each(["success", "apply", "output", "invalid-id", "read", "shape", "stale"])(
+  it.each(["success", "transient", "apply", "output", "invalid-id", "read", "shape", "stale"])(
     "runs the staging apply shell with a stubbed %s path",
     (scenario) => {
       const bash =
@@ -696,10 +696,18 @@ describe("Staging PostgreSQL capacity", () => {
         }
         doctl() {
           [[ "$*" == "databases get $EXPECTED_ID --output json" ]] || return 2
+          if [[ -f provider-call-count ]]; then count=$(cat provider-call-count); else count=0; fi
+          echo $((count + 1)) > provider-call-count
           echo called > provider-called
-          echo "$LIVE"
+          if [[ $SCENARIO == transient && ! -f provider-first-read ]]; then
+            echo called > provider-first-read
+            echo "$STALE_LIVE"
+          else
+            echo "$LIVE"
+          fi
           [[ $SCENARIO != read ]]
         }
+        sleep() { :; }
       `;
         const live =
           scenario === "shape"
@@ -710,6 +718,7 @@ describe("Staging PostgreSQL capacity", () => {
                 status: "online",
                 storage_size_mib: scenario === "stale" ? 143360 : 296960,
               };
+        const staleLive = { ...after, num_nodes: 1, status: "online", storage_size_mib: 143360 };
         const result = spawnSync(bash, ["-c", stubs + apply], {
           cwd: dir,
           encoding: "utf8",
@@ -718,10 +727,18 @@ describe("Staging PostgreSQL capacity", () => {
             SCENARIO: scenario,
             EXPECTED_ID: before.id,
             LIVE: scenario === "shape" ? "{}" : JSON.stringify([live]),
+            STALE_LIVE: JSON.stringify([staleLive]),
           },
         });
-        expect(result.status, result.stderr).toBe(scenario === "success" ? 0 : 1);
-        expect(existsSync(join(dir, "provider-called"))).toBe(["success", "read", "shape", "stale"].includes(scenario));
+        expect(result.status, result.stderr).toBe(["success", "transient"].includes(scenario) ? 0 : 1);
+        expect(existsSync(join(dir, "provider-called"))).toBe(
+          ["success", "transient", "read", "shape", "stale"].includes(scenario),
+        );
+        if (["success", "transient", "stale"].includes(scenario)) {
+          expect(Number.parseInt(readFileSync(join(dir, "provider-call-count"), "utf8"), 10)).toBe(
+            scenario === "transient" ? 2 : scenario === "stale" ? 5 : 1,
+          );
+        }
         expect(result.stdout + result.stderr).not.toContain(before.id);
         const expectedReason = {
           "invalid-id": "terraform-output",
