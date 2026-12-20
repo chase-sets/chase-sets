@@ -252,8 +252,15 @@ fn absent_texts_and_scalars_bind_as_the_incumbent_sends_them() {
     assert_eq!(v[6], None);
     // An order PostgreSQL cannot read as an integer fails on both sides.
     assert_eq!(v[7], s("1.5"));
-    for (order, text) in [(json!(true), "true"), (json!(1e21), "1e+21"), (json!(-0.0), "0")] {
-        assert_eq!(write(CREATED, with("displayOrder", Some(order))).values[7], s(text));
+    for (order, text) in [
+        (json!(true), "true"),
+        (json!(1e21), "1e+21"),
+        (json!(-0.0), "0"),
+    ] {
+        assert_eq!(
+            write(CREATED, with("displayOrder", Some(order))).values[7],
+            s(text)
+        );
     }
     // A missing id or order binds NULL, which PostgreSQL also refuses.
     assert_eq!(write(CREATED, with("categoryId", None)).values[0], None);
@@ -325,5 +332,8 @@ fn shapes_this_port_does_not_build_stall() {
         ),
         Err(Stop::ForeignLocale)
     );
-    assert_eq!(planned("catalog.category.viewed", STREAM, json!(1)), Ok(None));
+    assert_eq!(
+        planned("catalog.category.viewed", STREAM, json!(1)),
+        Ok(None)
+    );
 }

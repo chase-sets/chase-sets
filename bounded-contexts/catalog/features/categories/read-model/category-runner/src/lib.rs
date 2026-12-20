@@ -66,8 +66,7 @@ pub const REVISED_SQL: &str = r#"UPDATE catalog_categories
          WHERE category_id = $1"#;
 pub const PUBLISHED_SQL: &str =
     r#"UPDATE catalog_categories SET status = 'active', updated_at = $2 WHERE category_id = $1"#;
-pub const DEPRECATED_SQL: &str =
-    r#"UPDATE catalog_categories SET status = 'deprecated', updated_at = $2 WHERE category_id = $1"#;
+pub const DEPRECATED_SQL: &str = r#"UPDATE catalog_categories SET status = 'deprecated', updated_at = $2 WHERE category_id = $1"#;
 pub const ARCHIVED_SQL: &str =
     r#"UPDATE catalog_categories SET status = 'archived', updated_at = $2 WHERE category_id = $1"#;
 
