@@ -197,6 +197,43 @@ describeDb("staged-import-floor-policy-production", () => {
     await h.pause();
     expect(await holds()).toEqual([]);
   });
+  it("checks an already-satisfied batch again only after an hour or a newer desire, without a seller hold", async () => {
+    await h.enqueue("satisfied-listing");
+    const claim = async (): Promise<ClaimedOperationReservation | null> =>
+      (await (await h.request("claim", { capabilities: ["publish"] })).json()).reservation;
+    const work = await claim();
+    expect(work!.operations).toHaveLength(1);
+    const report = {
+      reservationId: work!.reservationId,
+      outcomes: work!.operations.map((member) => ({
+        operationId: member.operationId,
+        attemptId: member.attemptId,
+        claimGeneration: member.claimGeneration,
+        desiredStateSequence: member.desiredStateSequence,
+        outcome: { kind: "abandoned", reason: "staged-satisfied" },
+      })),
+    };
+    expect((await h.request("report", report)).status).toBe(200);
+    const row = async () =>
+      (
+        await h.db.query<{ staged_hold_count: number; minutes: number; last_rejection_code: string | null }>(
+          `SELECT staged_hold_count, last_rejection_code,
+             round(extract(epoch from next_attempt_at - $2::timestamptz) / 60)::int AS minutes
+           FROM channel_outbound_operations WHERE connection_id=$1 AND listing_id='satisfied-listing'`,
+          [target.connectionId, new Date().toISOString()],
+        )
+      ).rows[0];
+    expect(await row()).toEqual({ staged_hold_count: 1, last_rejection_code: "staged-satisfied", minutes: 60 });
+    // Not re-claimed at once, and never shown to the seller or sent to a connector as a hold.
+    const empty = await h.request("claim", { capabilities: ["publish"] });
+    expect((await empty.json()).reservation).toBeNull();
+    expect(empty.headers.get("X-Channel-Inventory-Hold")).toBe("none");
+    expect(await h.services.outboundSync.readInventorySyncHolds(target.accountId)).toEqual([]);
+    // A newer desire resets the wait.
+    await h.enqueue("satisfied-listing", 2);
+    expect(await row()).toMatchObject({ staged_hold_count: 0, last_rejection_code: null, minutes: 0 });
+    expect((await claim())!.operations.map((member) => member.listingId)).toEqual(["satisfied-listing"]);
+  });
   it("only releases the recovered sign-in or connector session, not unrelated backoffs", async () => {
     await h.enqueue("expired");
     await h.enqueue("signed-out");
