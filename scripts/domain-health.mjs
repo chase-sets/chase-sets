@@ -22,6 +22,11 @@ export function isBlockingHost(hostRecord) {
   return hostRecord.class === "application" || hostRecord.class === "service";
 }
 
+export function isBlockingFailure(result) {
+  if (isBlockingHost(result)) return true;
+  return !(result.class === "diagnostic" && result.errorCode === "DEPTH_ZERO_SELF_SIGNED_CERT");
+}
+
 export async function probeTls(host, { timeoutMs = 10000, tlsConnect = tls.connect } = {}) {
   return await new Promise((resolveProbe, reject) => {
     const socket = tlsConnect({ host, servername: host, port: 443 });
@@ -114,7 +119,7 @@ export async function collectDomainHealth({
     results.push(...batch);
   }
   const failed = results.filter((result) => result.status !== "healthy");
-  const blockingFailed = results.filter((result) => result.status !== "healthy" && isBlockingHost(result));
+  const blockingFailed = results.filter((result) => result.status !== "healthy" && isBlockingFailure(result));
   return {
     schemaVersion: DOMAIN_HEALTH_VERSION,
     checkedAt,
