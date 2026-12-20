@@ -1087,8 +1087,15 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
         const itemLengthAtCrash = (await readItem(expectedTarget)).history.length;
         expect(interrupted.applied).toBe(point === "e" || completesWithoutCrash ? 1 : 0);
         const incompleteReport = await completionFacts();
-        if (completesWithoutCrash) {
-          expect(incompleteReport.manifest.promotions).toEqual({ create: 0, update: 1, ignore: 0, defer: 0 });
+        if (completesWithoutCrash || point === "e") {
+          // The candidate's `promotion-applied` fact is durable, so the report
+          // counts the application before the job records its outcome.
+          expect(incompleteReport.manifest.promotions).toEqual({
+            create: mode === "create" ? 1 : 0,
+            update: mode === "create" ? 0 : 1,
+            ignore: 0,
+            defer: 0,
+          });
           expect(incompleteReport.unknownFacts).toEqual([]);
         } else {
           expect(incompleteReport.manifest.promotions).toEqual({ create: 0, update: 0, ignore: 0, defer: 0 });
