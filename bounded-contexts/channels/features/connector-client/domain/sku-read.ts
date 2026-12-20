@@ -1,6 +1,6 @@
 import { tcgplayerSkuFactsFromProductDetail } from "@chase-sets/tcgplayer-market-observations/sku-facts";
 import type { SkuReadAdmission, SkuReadClaim, SkuReadOutcome } from "../../connector-feed/domain/sku-reads";
-import { budgetedRetryAfterSeconds, retryAfterSeconds as parseRetryAfter } from "./provider-budget";
+import { retryAfterSeconds as parseRetryAfter, schedulerRetryAfterSeconds } from "./tcgplayer-scheduler";
 
 type Ports = {
   /**
@@ -99,7 +99,7 @@ async function readDetail(productId: string, expiresAt: number, ports: Ports): P
   if (response.status === 429 || response.status === 503) {
     // Report the delta the provider budget kept for this throttle, so the server and the
     // connector back off alike; read it here only if the budget never saw the response.
-    const kept = budgetedRetryAfterSeconds(response);
+    const kept = schedulerRetryAfterSeconds(response);
     throw new Throttled(
       reportable(kept !== undefined ? kept : parseRetryAfter(response.headers.get("retry-after"), ports.retryNow())),
     );

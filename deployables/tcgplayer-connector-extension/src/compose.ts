@@ -3,6 +3,7 @@ import {
   createConnectorBackground,
   createConnectorOperationCoordinator,
   createConnectorRetentionStore,
+  createTcgplayerScheduler,
   type ConnectorExecutor,
   type ConnectorExecutorPorts,
 } from "@chase-sets/channels/client";
@@ -18,7 +19,13 @@ import { connectorHostRegistry } from "./host-registry";
 
 export function composeConnectorBackground({
   executors: register,
-}: Readonly<{ executors: (ports: ConnectorExecutorPorts) => readonly ConnectorExecutor[] }>) {
+  extensionId,
+  redirectUri,
+}: Readonly<{
+  executors: (ports: ConnectorExecutorPorts) => readonly ConnectorExecutor[];
+  extensionId?: string;
+  redirectUri?: string;
+}>) {
   const session = chromeSession();
   const alarms = chromeAlarms();
   const database = chromeIndexedDB();
@@ -46,6 +53,12 @@ export function composeConnectorBackground({
     scheduleDeadline: (when) => alarms.create("connector-retention-deadline", { when }),
   });
   const executors = register({ retentionStore, clock, messageAccess: messaging.access });
+  const scheduler = createTcgplayerScheduler({
+    ...database,
+    now: clock.now,
+    storeStandIn: connectorHostRegistry.find(({ origin }) => origin.startsWith("http://127.0.0.1:"))?.origin,
+    request,
+  });
   const coordinator = createConnectorOperationCoordinator({
     ...database,
     executors,
@@ -57,6 +70,7 @@ export function composeConnectorBackground({
     skuAccess: skuReads.access,
     marketEvidenceAccess: readAccess.access,
     buyerMessagesAccess: messaging.access,
+    scheduler,
   });
   const background = createConnectorBackground({
     storage: chromeStorage(),
@@ -69,10 +83,12 @@ export function composeConnectorBackground({
     transport: {
       platformOrigin,
       clientId: import.meta.env.VITE_CONNECTOR_CLIENT_ID,
+      ...(extensionId ? { extensionId } : {}),
+      ...(redirectUri ? { redirectUri } : {}),
       request,
       coordinate: coordinator.coordinate,
     },
     clock,
   });
-  return { background, retentionStore };
+  return { background, retentionStore, scheduler };
 }

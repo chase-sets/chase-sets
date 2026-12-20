@@ -40,13 +40,15 @@ const pairingStates = ["unpaired", "re-pair-required", "revoked"];
 
 export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
   const origin = new URL(ports.transport.platformOrigin);
+  const extensionId = ports.transport.extensionId ?? TCGPLAYER_CONNECTOR_EXTENSION_ID;
+  const redirectUri = ports.transport.redirectUri ?? TCGPLAYER_CONNECTOR_REDIRECT_URI;
   if (
     origin.origin !== ports.transport.platformOrigin ||
     origin.username ||
     origin.password ||
     (origin.protocol !== "https:" &&
       !(origin.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(origin.hostname))) ||
-    ports.runtime.id !== TCGPLAYER_CONNECTOR_EXTENSION_ID
+    ports.runtime.id !== extensionId
   )
     throw new Error("connector-configuration-refused");
   const custody = createExtensionCredentialCustody({ local: ports.storage, session: ports.session });
@@ -323,7 +325,7 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
       const query = new URLSearchParams({
         response_type: "code",
         client_id: ports.transport.clientId,
-        redirect_uri: TCGPLAYER_CONNECTOR_REDIRECT_URI,
+        redirect_uri: redirectUri,
         code_challenge: pending.session.challenge,
         code_challenge_method: "S256",
         state: pending.session.state,
@@ -337,12 +339,12 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
         const session = parsePairingSession((await ports.session.get([pairingSessionKey]))[pairingSessionKey]);
         if (session.state !== pending.session.state || session.verifier !== pending.session.verifier)
           throw new Error("pairing-refused");
-        const code = pairingCode(callback, session, ports.clock.now());
+        const code = pairingCode(callback, session, ports.clock.now(), redirectUri);
         await ports.session.remove([pairingSessionKey]);
         return {
           grant_type: "authorization_code",
           client_id: ports.transport.clientId,
-          redirect_uri: TCGPLAYER_CONNECTOR_REDIRECT_URI,
+          redirect_uri: redirectUri,
           code,
           code_verifier: session.verifier,
         };
@@ -684,5 +686,5 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
   });
   ports.alarms.onAlarm(alarm);
   ports.action.onClicked(actionClick);
-  return { boot, status };
+  return { boot, status, command };
 }

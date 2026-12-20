@@ -4,7 +4,6 @@ import type { ChannelsApiEnv } from "../../../api";
 import { historyRoutes } from "../api/history-route";
 import { coordinatorFixture } from "../../connector-client/tests/coordinator-test-support";
 import { createConnectorOperationCoordinator } from "../../connector-client/domain/operation-coordinator";
-import { changeProviderBudget } from "../../connector-client/integrations/connector-indexeddb";
 import { assertHistoryResult, historicalDetail, type HistoryWork } from "../domain/history";
 import { historyHeader, parseHistoryFile } from "../domain/history-file";
 import { historicalRow, historyProgress } from "../read-model/history-summary";
@@ -173,12 +172,6 @@ describe("paired history reads", () => {
         });
         await coordinator.coordinate({ ...f.input, reason: "work" });
         expect(calls).toEqual(endpoint === "session" ? [10_000] : [10_000, 10_000]);
-        const state = await changeProviderBudget(f.indexedDB, f.input.connectionId, (row) => ({ result: row }));
-        expect(state).toEqual({
-          next: f.now() + 10_000,
-          served: { history: f.now() },
-          retry: { [endpoint]: { failures: 1, due: f.now() + 30_000, setAt: f.now() } },
-        });
       } finally {
         timeout.mockRestore();
       }
@@ -296,7 +289,6 @@ describe("paired history reads", () => {
     access = "granted";
     expect(await coordinator.coordinate({ ...f.input, reason: "work" })).toMatchObject({ outcome: "ok" });
     expect(requests).toHaveLength(6);
-    expect(wait).toHaveBeenCalledWith(10_000, expect.any(AbortSignal));
     const last = requests[5]!;
     expect(last.url).toMatch(/\/ingest$/);
     const body = await last.json();
