@@ -54,6 +54,7 @@ import {
   loadNativeProjectionGroups,
   NATIVE_HOST_CONTEXTS,
   NATIVE_SHARED_GROUPS,
+  sharedGroupCascadeBudget,
   sharedGroupIndexingVariable,
   sharedGroupReadsIndexing,
   sharedGroupSources,
@@ -478,8 +479,10 @@ describe("Discovery category host configuration", () => {
         runners.map((runner) => runner.sourceContextName),
         name,
       ).toEqual(sources);
-      // The contract renders an absent value this way: a shared group does not cascade.
-      for (const runner of runners) expect(runner.projectionCascadeChunkSize, name).toBe("<undefined>");
+      // A shared group cascades only by its registered budget; the contract renders an absent value
+      // this way.
+      const budget = sharedGroupCascadeBudget(name as NativeSharedGroupName) ?? "<undefined>";
+      for (const runner of runners) expect(runner.projectionCascadeChunkSize, name).toBe(budget);
     }
   });
 
@@ -665,6 +668,54 @@ describe("Discovery category host configuration", () => {
     expect(Object.keys(allocation).filter((name) => name.endsWith("_INDEXING"))).toEqual([]);
   });
 
+  it("binds the item-detail group with the cascade budget its worker graph and runner declare", () => {
+    const graph = JSON.parse(
+      readFileSync(
+        new URL("../../../bounded-contexts/discovery/tests/worker-graph.contract.json", import.meta.url),
+        "utf8",
+      ),
+    ) as { runners: Array<Record<string, unknown> & { projectionName?: string; eventTypes: string[] }> };
+    const runners = graph.runners.filter((r) => r.projectionName === "discovery-item-detail-projection");
+    expect(runners).toHaveLength(1);
+    const runner = runners[0]!;
+    const budget = sharedGroupCascadeBudget("item-detail");
+    expect(budget).toBe(500);
+    expect(runner.projectionCascadeChunkSize).toBe(budget);
+    // The native runner refreshes the same chunk per pass.
+    const runnerSource = readFileSync(
+      new URL(
+        "../../../bounded-contexts/discovery/features/item-detail/read-model/item-detail-runner/src/lib.rs",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    expect(runnerSource).toContain(`pub const BUDGET: u32 = ${budget};`);
+    // No other group declares a budget.
+    expect(
+      (Object.keys(NATIVE_SHARED_GROUPS) as NativeSharedGroupName[]).filter(
+        (name) => sharedGroupCascadeBudget(name) !== undefined,
+      ),
+    ).toEqual(["item-detail"]);
+    const b: ProjectionBinding = Object.freeze({
+      targetContextName: "discovery",
+      projectionName: "discovery-item-detail-projection",
+      projectionRevision: 1,
+      subscriptionName: runner.subscriptionName as string,
+      sourceContextName: "catalog",
+      subscriptionVersion: runner.subscriptionVersion as number,
+      checkpointKey: runner.checkpointKey as string,
+      order: runner.order as number,
+      cascadeBudget: 500,
+      eventTypes: Object.freeze([...runner.eventTypes]),
+    });
+    expect(sharedGroupBinding([categoryGroup(), projectionGroup(b)], "item-detail")).toEqual(b);
+    // A subscription whose chunk differs from the registered budget is refused, as is
+    // a cascading subscription for a group that registers none.
+    for (const cascadeBudget of [undefined, 10, 501])
+      expect(() => sharedGroupBinding([projectionGroup({ ...b, cascadeBudget })], "item-detail")).toThrow(
+        "binding refused",
+      );
+  });
   it("binds the allocation dispatcher to the allocation group the Inventory worker graph declares", () => {
     const graph = JSON.parse(
       readFileSync(
@@ -3057,7 +3108,7 @@ describe("platform-worker category host wiring", () => {
       'port: admittedHostPort( timedHostPort( createProjectionSocket(() => picker.socket, "picker"), observe, ), input.admission, ),',
     );
     expect(host).toContain(
-      "port: admittedHostPort( timedHostPort( createProjectionSocket(() => served.socket, name), observe, ), input.admission, ),",
+      "port: admittedHostPort( timedHostPort( createProjectionSocket(() => served.socket, name, binding.cascadeBudget ?? 0), observe, ), input.admission, ),",
     );
     expect(host).toContain(
       "const launch = { ...input.launch, ...(input.search ? { search: input.search } : {}), ...(picker ? { picker: true } : {}), ...(shared.length > 0 ? { shared } : {}), ...(input.indexing === undefined ? {} : { indexing: input.indexing }), ...(input.local ? { local: input.local } : {}), };",

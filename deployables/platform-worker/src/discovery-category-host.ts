@@ -9,6 +9,7 @@ import {
   contextEnvironmentToken,
   hostContexts,
   isMultiSourceGroup,
+  sharedGroupCascadeBudget,
   isNativeSharedGroupName,
   NATIVE_SHARED_GROUPS,
   sharedGroupIndexingVariable,
@@ -170,7 +171,8 @@ export const DISCOVERY_PICKER_PROJECTION_BINDING: ProjectionBinding = Object.fre
  * host attests its runner's replay contract (revision, subscription, checkpoint,
  * events and streams) in its fingerprint, so a subscription that drifted from
  * the native runner refuses rather than misapplies. A shared group reads its one
- * registered source through one subscription and does not cascade.
+ * registered source through one subscription, and cascades only by the budget
+ * its registry entry declares, which the subscription's chunk size must equal.
  */
 export function sharedGroupBinding(
   projectionGroups: readonly ContextProjectionGroup[],
@@ -179,6 +181,7 @@ export function sharedGroupBinding(
   const registered = NATIVE_SHARED_GROUPS[name];
   const sources = sharedGroupSources(name);
   const source = sources.length === 1 ? sources[0] : undefined;
+  const cascadeBudget = sharedGroupCascadeBudget(name);
   const found = projectionGroups.filter(
     (group) =>
       group.targetContextName === registered.targetContextName && group.projectionName === registered.projectionName,
@@ -194,7 +197,7 @@ export function sharedGroupBinding(
     subscription.sourceContextName !== source ||
     subscription.targetContextName !== registered.targetContextName ||
     subscription.projectionName !== registered.projectionName ||
-    subscription.projectionCascadeChunkSize !== undefined ||
+    subscription.projectionCascadeChunkSize !== cascadeBudget ||
     !subscription.eventTypes?.length
   )
     throw new Error("Native shared group binding refused.");
@@ -207,6 +210,7 @@ export function sharedGroupBinding(
     subscriptionVersion: subscription.subscriptionVersion,
     checkpointKey: subscription.checkpointKey,
     order: subscription.order,
+    ...(cascadeBudget === undefined ? {} : { cascadeBudget }),
     eventTypes: Object.freeze([...subscription.eventTypes]),
     ...(subscription.streamPrefixes ? { streamPrefixes: Object.freeze([...subscription.streamPrefixes]) } : {}),
   });
@@ -1044,7 +1048,7 @@ export function createSharedGroupDispatch(
     binding,
     port: admittedHostPort(
       timedHostPort(
-        createProjectionSocket(() => served.socket, name),
+        createProjectionSocket(() => served.socket, name, binding.cascadeBudget ?? 0),
         observe,
       ),
       input.admission,
@@ -1722,7 +1726,7 @@ export async function startDiscoveryCategoryNative(
         // runner keeps its TypeScript runner rather than stalling every pass.
         const socket = isMultiSourceGroup(name)
           ? createGroupProjectionSocket(() => served!.socket, name, sharedGroupSources(name).length)
-          : createProjectionSocket(() => served!.socket, name);
+          : createProjectionSocket(() => served!.socket, name, sharedGroupCascadeBudget(name) ?? 0);
         const attested = await socket.attest(AbortSignal.timeout(SHARED_ATTEST_TIMEOUT_MS));
         if (attested !== dispatch.fingerprint) throw new Error("Native group attestation refused.");
         sharedDispatches[name] = dispatch;

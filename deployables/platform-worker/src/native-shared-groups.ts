@@ -6,7 +6,9 @@
  * worker's own subscription, and the host's fingerprint must attest the same.
  * A group that reads several sources (one subscription per source, sharing one
  * target, checkpoint table and lease) lists them in `sourceContextNames`, in the
- * order the host's registry (`multi_groups!`) binds them.
+ * order the host's registry (`multi_groups!`) binds them. A single-source group
+ * whose runner refreshes a bounded cascade declares that budget in
+ * `cascadeBudget`, which its worker subscription's chunk size must equal.
  */
 export const NATIVE_SHARED_GROUPS = Object.freeze({
   allocation: Object.freeze({
@@ -394,6 +396,13 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "discovery.offer-standing-projection",
     sourceContextName: "marketplace",
   }),
+  // Catalog into Discovery; its runner refreshes at most one 500-item cascade per pass.
+  "item-detail": Object.freeze({
+    targetContextName: "discovery",
+    projectionName: "discovery-item-detail-projection",
+    sourceContextName: "catalog",
+    cascadeBudget: 500,
+  }),
   "identity-account": Object.freeze({
     targetContextName: "identity",
     projectionName: "identity-account-projection",
@@ -504,6 +513,12 @@ export function sharedGroupReadsIndexing(name: NativeSharedGroupName) {
 /** The host's environment variable for a group's indexing decision, `on` or `off`. */
 export function sharedGroupIndexingVariable(name: NativeSharedGroupName) {
   return `NATIVE_HOST_${contextEnvironmentToken(name)}_INDEXING`;
+}
+
+/** The cascade budget a registered single-source group declares, if it cascades. */
+export function sharedGroupCascadeBudget(name: NativeSharedGroupName): number | undefined {
+  const group: NativeSharedGroup = NATIVE_SHARED_GROUPS[name];
+  return "cascadeBudget" in group ? group.cascadeBudget : undefined;
 }
 
 /** Whether a registered group reads several sources through one subscription each. */
