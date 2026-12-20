@@ -445,7 +445,12 @@ fn economics_throws_after_the_input_row() {
 #[test]
 fn a_lot_requires_a_safe_integer_stream_version() {
     let data = created(json!({}));
-    for (version, refused) in [(0, true), (1, false), (MAX_SAFE_INTEGER, false), (MAX_SAFE_INTEGER + 1, true)] {
+    for (version, refused) in [
+        (0, true),
+        (1, false),
+        (MAX_SAFE_INTEGER, false),
+        (MAX_SAFE_INTEGER + 1, true),
+    ] {
         let mut row = fact(CREATED, data.clone());
         row.version = version;
         let planned = plan(&row, None).unwrap().unwrap();
