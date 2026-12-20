@@ -122,7 +122,10 @@ function expectFencedByOwnGroup(writes: readonly FencedWrite[], projections: rea
     const forProjection = writes.filter((write) => write.projection === projection);
     expect(forProjection.length, projection).toBeGreaterThan(0);
     expect(forProjection.every((write) => write.held)).toBe(true);
-    expect(forProjection.some((write) => write.owners.includes(own.ownerId)), projection).toBe(true);
+    expect(
+      forProjection.some((write) => write.owners.includes(own.ownerId)),
+      projection,
+    ).toBe(true);
     for (const write of forProjection) {
       expect(write.owners.filter((owner) => owner !== own.ownerId)).toEqual([]);
       expect(write.tokens.filter((token) => token !== own.fencingToken)).toEqual([]);
