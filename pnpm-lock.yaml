@@ -154,8 +154,8 @@ importers:
         specifier: ^13.3.2
         version: 13.3.2
       hono:
-        specifier: ^4.13.13
-        version: 4.13.13
+        specifier: ^4.13.16
+        version: 4.13.16
     devDependencies:
       '@chase-sets/payments':
         specifier: workspace:*
@@ -188,8 +188,8 @@ importers:
         specifier: workspace:*
         version: link:../../contracts/primitives
       hono:
-        specifier: ^4.13.13
-        version: 4.13.13
+        specifier: ^4.13.16
+        version: 4.13.16
 
   bounded-contexts/catalog:
     dependencies:
@@ -242,8 +242,8 @@ importers:
         specifier: workspace:*
         version: link:../../contracts/tcgplayer-market-observations
       hono:
-        specifier: ^4.13.13
-        version: 4.13.13
+        specifier: ^4.13.16
+        version: 4.13.16
       react:
         specifier: ^19.2.6
         version: 19.2.6
@@ -317,8 +317,8 @@ importers:
         specifier: workspace:*
         version: link:../../contracts/tcgplayer-market-observations
       hono:
-        specifier: ^4.13.13
-        version: 4.13.13
+        specifier: ^4.13.16
+        version: 4.13.16
       react:
         specifier: ^19.2.4
         version: 19.2.6
@@ -408,8 +408,8 @@ importers:
         specifier: workspace:*
         version: link:../settlement
       hono:
-        specifier: ^4.13.13
-        version: 4.13.13
+        specifier: ^4.13.16
+        version: 4.13.16
     devDependencies:
       vitest:
         specifier: ^4.1.4
@@ -448,8 +448,8 @@ importers:
         specifier: workspace:*
         version: link:../../contracts/primitives
       hono:
-        specifier: ^4.13.13
-        version: 4.13.13
+        specifier: ^4.13.16
+        version: 4.13.16
       react:
         specifier: ^19.2.5
         version: 19.2.6
@@ -509,8 +509,8 @@ importers:
         specifier: workspace:*
         version: link:../public-presence
       hono:
-        specifier: ^4.13.13
-        version: 4.13.13
+        specifier: ^4.13.16
+        version: 4.13.16
     devDependencies:
       vitest:
         specifier: ^4.1.4
@@ -555,8 +555,8 @@ importers:
         specifier: workspace:*
         version: link:../../contracts/primitives
       hono:
-        specifier: ^4.13.13
-        version: 4.13.13
+        specifier: ^4.13.16
+        version: 4.13.16
       react:
         specifier: ^19.2.5
         version: 19.2.6
@@ -633,8 +633,8 @@ importers:
         specifier: workspace:*
         version: link:../../contracts/product-measures
       hono:
-        specifier: ^4.13.13
-        version: 4.13.13
+        specifier: ^4.13.16
+        version: 4.13.16
     devDependencies:
       '@chase-sets/catalog':
         specifier: workspace:*
@@ -706,8 +706,8 @@ importers:
         specifier: workspace:*
         version: link:../../contracts/seller-attention-queue
       hono:
-        specifier: ^4.13.13
-        version: 4.13.13
+        specifier: ^4.13.16
+        version: 4.13.16
       pdf-lib:
         specifier: 1.17.1
         version: 1.17.1
@@ -761,8 +761,8 @@ importers:
         specifier: workspace:*
         version: link:../../contracts/public-docs
       hono:
-        specifier: ^4.13.13
-        version: 4.13.13
+        specifier: ^4.13.16
+        version: 4.13.16
     devDependencies:
       '@chase-sets/typescript-compiler-api':
         specifier: workspace:*
@@ -822,8 +822,8 @@ importers:
         specifier: workspace:*
         version: link:../../contracts/tcgplayer-market-observations
       hono:
-        specifier: ^4.13.13
-        version: 4.13.13
+        specifier: ^4.13.16
+        version: 4.13.16
     devDependencies:
       '@chase-sets/catalog':
         specifier: workspace:*
@@ -901,8 +901,8 @@ importers:
         specifier: workspace:*
         version: link:../../contracts/seller-desk
       hono:
-        specifier: ^4.13.13
-        version: 4.13.13
+        specifier: ^4.13.16
+        version: 4.13.16
       sharp:
         specifier: ^0.35.5
         version: 0.35.5(@types/node@25.6.2)
@@ -989,8 +989,8 @@ importers:
         specifier: workspace:*
         version: link:../../infrastructure/web-notifications
       hono:
-        specifier: ^4.13.13
-        version: 4.13.13
+        specifier: ^4.13.16
+        version: 4.13.16
       react:
         specifier: ^19.2.5
         version: 19.2.6
@@ -1068,8 +1068,8 @@ importers:
         specifier: workspace:*
         version: link:../../contracts/product-measures
       hono:
-        specifier: ^4.13.13
-        version: 4.13.13
+        specifier: ^4.13.16
+        version: 4.13.16
     devDependencies:
       vitest:
         specifier: ^4.1.4
@@ -1138,8 +1138,8 @@ importers:
         specifier: 10.3.0
         version: 10.3.0
       hono:
-        specifier: ^4.13.13
-        version: 4.13.13
+        specifier: ^4.13.16
+        version: 4.13.16
       zod:
         specifier: ^4.6.6
         version: 4.6.7
@@ -1223,8 +1223,8 @@ importers:
         specifier: workspace:*
         version: link:../settlement
       hono:
-        specifier: ^4.13.13
-        version: 4.13.13
+        specifier: ^4.13.16
+        version: 4.13.16
       react:
         specifier: ^19.2.5
         version: 19.2.6
@@ -1314,8 +1314,8 @@ importers:
         specifier: workspace:*
         version: link:../../contracts/tcgplayer-market-observations
       hono:
-        specifier: ^4.13.13
-        version: 4.13.13
+        specifier: ^4.13.16
+        version: 4.13.16
       zod:
         specifier: ^4.6.6
         version: 4.6.7
@@ -1369,8 +1369,8 @@ importers:
         specifier: workspace:*
         version: link:../../contracts/public-docs
       hono:
-        specifier: ^4.13.13
-        version: 4.13.13
+        specifier: ^4.13.16
+        version: 4.13.16
       react:
         specifier: ^19.2.5
         version: 19.2.6
@@ -1478,8 +1478,8 @@ importers:
         specifier: 3.4.5
         version: 3.4.5
       hono:
-        specifier: ^4.13.13
-        version: 4.13.13
+        specifier: ^4.13.16
+        version: 4.13.16
     devDependencies:
       '@chase-sets/fulfillment':
         specifier: workspace:*
@@ -1962,10 +1962,10 @@ importers:
         version: link:../../packages/typescript-compiler-api
       '@hono/node-server':
         specifier: ^2.1.3
-        version: 2.1.6(hono@4.13.13)
+        version: 2.1.6(hono@4.13.16)
       hono:
-        specifier: ^4.13.13
-        version: 4.13.13
+        specifier: ^4.13.16
+        version: 4.13.16
       pg:
         specifier: ^8.20.0
         version: 8.20.0
@@ -2083,10 +2083,10 @@ importers:
         version: link:../../infrastructure/web-notifications
       '@hono/node-server':
         specifier: ^2.1.3
-        version: 2.1.6(hono@4.13.13)
+        version: 2.1.6(hono@4.13.16)
       hono:
-        specifier: ^4.13.13
-        version: 4.13.13
+        specifier: ^4.13.16
+        version: 4.13.16
       pg:
         specifier: ^8.20.0
         version: 8.20.0
@@ -2132,8 +2132,8 @@ importers:
         specifier: ^0.8.3
         version: 0.8.3
       hono:
-        specifier: ^4.13.13
-        version: 4.13.13
+        specifier: ^4.13.16
+        version: 4.13.16
       typescript:
         specifier: ^7.0.0
         version: 7.0.2
@@ -2215,8 +2215,8 @@ importers:
         specifier: workspace:*
         version: link:../observability
       hono:
-        specifier: ^4.13.13
-        version: 4.13.13
+        specifier: ^4.13.16
+        version: 4.13.16
     devDependencies:
       '@opentelemetry/api':
         specifier: ^1.9.0
@@ -2407,8 +2407,8 @@ importers:
         specifier: ^4.22.3
         version: 4.22.3
       hono:
-        specifier: ^4.13.13
-        version: 4.13.13
+        specifier: ^4.13.16
+        version: 4.13.16
       isbot:
         specifier: ^5
         version: 5.1.40
@@ -2790,6 +2790,10 @@ packages:
     peerDependencies:
       playwright-core: '>= 1.0.0'
 
+  '@babel/code-frame@7.29.20':
+    resolution: {integrity: sha512-ftjFDL2cqMzvvK/x59SijatQjZM4E3T3bPdE7SyLerjEKvoVwQ6KZHGNqadPM75GWCIWNf6oH5HhF+0zP1bVIA==}
+    engines: {node: '>=6.9.0'}
+
   '@babel/code-frame@7.29.7':
     resolution: {integrity: sha512-Aup7aUOfpbAUg2ROOJN6Iw5f9DMBlzu0mIkm/malLQFN/YQgO48wCj0Kxa3sEHJvPVFg7siR+qRInwXd2qhQKw==}
     engines: {node: '>=6.9.0'}
@@ -2860,6 +2864,10 @@ packages:
     resolution: {integrity: sha512-Pb5ijPrZ89GDH8223L4UP8i6QApWxs04RbPQJTeWDV0/keR2E36MeKnyr6LYmUUvqRRI+Iv87SuF1W6ErINzYw==}
     engines: {node: '>=6.9.0'}
 
+  '@babel/helper-validator-identifier@7.29.20':
+    resolution: {integrity: sha512-k1kpe/n+l8pQW3pgxjRZQbnesfk1DSQpVV7pQ98VEe0EtK4LD79cFg576z6epzA/5WsKv5Gm866TD2tkH2+kvA==}
+    engines: {node: '>=6.9.0'}
+
   '@babel/helper-validator-identifier@7.29.7':
     resolution: {integrity: sha512-qehxGkRj55h/ff8EMaJ+cYhyaKlHIxqYDn682wQD7RNp9UujOQsHog2uS0r2vzr4pW+sXf90NeeayjcNaX3fFg==}
     engines: {node: '>=6.9.0'}
@@ -2911,8 +2919,8 @@ packages:
     resolution: {integrity: sha512-NpugTzbKgGrNe45Ui32cN8vCFFMxVtP/9rtfwv0nP5FRDAjvYBxJcLVpYA9mr1jxP6cnIT7x9LUzuDTbWYYNRA==}
     engines: {node: '>=6.9.0'}
 
-  '@babel/runtime@7.29.13':
-    resolution: {integrity: sha512-v+oN26xP4YIlQsbQ/CbTH1WG5m/l/DjKKZNy/Kp3f/AFvbgt7Em/D0FeMM3O2hX0YzeN2M16W8lOpyhIkfCBcQ==}
+  '@babel/runtime@7.29.20':
+    resolution: {integrity: sha512-Q7uQeXR2XfuvErVZpkPQR71QDIuQ7jNCDgERD8JWLWyREcNj3MGHnt8DMstJPlCnwx5SwNcDsg7ZB/5GqcW+LQ==}
     engines: {node: '>=6.9.0'}
 
   '@babel/template@7.29.7':
@@ -5471,8 +5479,12 @@ packages:
     resolution: {integrity: sha512-ej4AhfhfL2Q2zpMmLo7U1Uv9+PyhIZpgQLGT1F9miIGmiCJIoCgSmczFdrc97mWT4kVY72KA+WnnhJ5pghSvSg==}
     engines: {node: '>= 0.4'}
 
-  hono@4.13.13:
-    resolution: {integrity: sha512-CQ46U0ZkAGmbT/4UxdzzGJpacP2IeKgY4a5/tOI9AABbpOMfK739wfDXmv1usCk+3RkKj1hQy4/fjhiwa2xlrA==}
+  hono@4.13.16:
+    resolution: {integrity: sha512-AOLOEhvrV+iH92xXCnFr/5+3KjPKcI3xP63XJtX5spAnkznPdHijlIsUTpi7/9EhWqrTCekw5c5zh1K+YsVw7A==}
+    engines: {node: '>=16.9.0'}
+
+  hono@4.13.27:
+    resolution: {integrity: sha512-5C6wX4P3eIpQpE7bLNu5ED904q9OrKPP4DkXBlu/PAW20332ttTi/bbZF9j5PC60g7jkSxe6BOzkB6XLciq2mQ==}
     engines: {node: '>=16.9.0'}
 
   html-encoding-sniffer@6.0.0:
@@ -7038,6 +7050,12 @@ snapshots:
       axe-core: 4.13.0
       playwright-core: 1.60.0
 
+  '@babel/code-frame@7.29.20':
+    dependencies:
+      '@babel/helper-validator-identifier': 7.29.20
+      js-tokens: 4.0.0
+      picocolors: 1.1.1
+
   '@babel/code-frame@7.29.7':
     dependencies:
       '@babel/helper-validator-identifier': 7.29.7
@@ -7148,6 +7166,8 @@ snapshots:
 
   '@babel/helper-string-parser@7.29.7': {}
 
+  '@babel/helper-validator-identifier@7.29.20': {}
+
   '@babel/helper-validator-identifier@7.29.7': {}
 
   '@babel/helper-validator-option@7.29.7': {}
@@ -7203,7 +7223,7 @@ snapshots:
 
   '@babel/runtime@7.29.10': {}
 
-  '@babel/runtime@7.29.13': {}
+  '@babel/runtime@7.29.20': {}
 
   '@babel/template@7.29.7':
     dependencies:
@@ -7403,9 +7423,13 @@ snapshots:
 
   '@hexagon/base64@1.1.28': {}
 
-  '@hono/node-server@2.1.6(hono@4.13.13)':
+  '@hono/node-server@2.1.6(hono@4.13.16)':
     dependencies:
-      hono: 4.13.13
+      hono: 4.13.16
+
+  '@hono/node-server@2.1.6(hono@4.13.27)':
+    dependencies:
+      hono: 4.13.27
 
   '@img/colour@1.1.0': {}
 
@@ -7549,7 +7573,7 @@ snapshots:
 
   '@modelcontextprotocol/sdk@1.32.1(zod@4.6.7)':
     dependencies:
-      '@hono/node-server': 2.1.6(hono@4.13.13)
+      '@hono/node-server': 2.1.6(hono@4.13.27)
       ajv: 8.20.0
       ajv-formats: 3.0.1(ajv@8.20.0)
       content-type: 1.0.5
@@ -7559,7 +7583,7 @@ snapshots:
       eventsource-parser: 3.1.0
       express: 5.3.0
       express-rate-limit: 8.5.2(express@5.3.0)
-      hono: 4.13.13
+      hono: 4.13.27
       jose: 6.2.3
       json-schema-typed: 8.0.2
       pkce-challenge: 5.0.1
@@ -8909,8 +8933,8 @@ snapshots:
 
   '@testing-library/dom@10.4.1':
     dependencies:
-      '@babel/code-frame': 7.29.7
-      '@babel/runtime': 7.29.13
+      '@babel/code-frame': 7.29.20
+      '@babel/runtime': 7.29.20
       '@types/aria-query': 5.0.4
       aria-query: 5.3.0
       dom-accessibility-api: 0.5.16
@@ -9730,7 +9754,9 @@ snapshots:
     dependencies:
       function-bind: 1.1.2
 
-  hono@4.13.13: {}
+  hono@4.13.16: {}
+
+  hono@4.13.27: {}
 
   html-encoding-sniffer@6.0.0:
     dependencies:

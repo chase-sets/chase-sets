@@ -45,7 +45,7 @@
     "@chase-sets/primitives": "workspace:*",
     "@chase-sets/provider-webhook-inbox": "workspace:*",
     "@stripe/connect-js": "3.4.5",
-    "hono": "^4.13.13"
+    "hono": "^4.13.16"
   },
   "devDependencies": {
     "@chase-sets/fulfillment": "workspace:*",
