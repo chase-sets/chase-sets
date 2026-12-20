@@ -76,6 +76,8 @@ jobs:
           [ "$deployment_required" = true ] || [ "$deployment_required" = false ]
           export RELEASE_DEPLOYMENT_REQUIRED="$deployment_required"
           main_sha="$(git rev-parse refs/remotes/origin/main)"
+          # The jq program intentionally receives the SHA through --arg, not shell expansion.
+          # shellcheck disable=SC2016
           release_active="$(gh api \
             "repos/${GITHUB_REPOSITORY}/actions/workflows/platform-production.yml/runs?per_page=100" \
             --jq --arg sha "$main_sha" \
