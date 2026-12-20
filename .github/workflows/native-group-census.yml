@@ -1,0 +1,216 @@
+name: Native Group Census
+
+# Read-only shadow census before a native projection group is enabled on a
+# deployed environment. It rebuilds the named registered groups from the start
+# of the environment's stored facts into a disposable target and control plane
+# on this job's own PostgreSQL service, running the same native runner code the
+# worker's host serves, and counts how each rebuild ended. The deployed context
+# databases are only read: every source session is made read-only for its whole
+# life before it is opened, and only the contexts the named groups read are
+# exported. The artifact carries counts keyed by projection name only; no URL,
+# payload or stream, event or item identifier leaves the run, and the disposable
+# databases end with the job.
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Deployed environment whose stored facts are read.
+        required: true
+        default: staging
+        type: choice
+        options:
+          - staging
+          - production
+      groups:
+        description: Comma-separated registered native groups that write one target context, for example "allocation,hold".
+        required: true
+        type: string
+      indexing:
+        description: The marketplace indexing decision, only for groups that read it.
+        required: true
+        default: none
+        type: choice
+        options:
+          - none
+          - "on"
+          - "off"
+      confirm:
+        description: Type "rebuild native groups from stored facts into a disposable target" to confirm read-only inspection.
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: native-group-census-${{ inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  refuse-unconfirmed:
+    name: Refuse An Unconfirmed Census
+    runs-on: ubuntu-latest
+    if: inputs.confirm != 'rebuild native groups from stored facts into a disposable target'
+    steps:
+      - name: Refuse an unconfirmed census
+        run: |
+          echo "Confirmation text did not match exactly; expected \"rebuild native groups from stored facts into a disposable target\"." >&2
+          exit 1
+
+  census:
+    name: Census Native Groups Against Stored Facts
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    # A mistyped dispatch never reaches the environment or its secrets.
+    needs: refuse-unconfirmed
+    if: always() && needs.refuse-unconfirmed.result == 'skipped' && inputs.confirm == 'rebuild native groups from stored facts into a disposable target'
+    environment: ${{ inputs.environment }}
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: ghcr.io/chase-sets/ci-mirror-pgvector-18:pg18@sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d postgres"
+          --health-interval 10s
+          --health-retries 5
+    env:
+      TARGET_ENVIRONMENT: ${{ inputs.environment }}
+      CENSUS_GROUPS: ${{ inputs.groups }}
+      CENSUS_INDEXING: ${{ inputs.indexing }}
+      CENSUS_DIR: artifacts/native-group-census
+      TF_IN_AUTOMATION: "true"
+      TF_INPUT: "false"
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-pnpm-workspace
+        with:
+          install: true
+
+      # Validates the groups and names the contexts they read before any authority exists.
+      - name: Plan the census
+        id: plan
+        run: |
+          set -euo pipefail
+          args=(--plan --groups "$CENSUS_GROUPS")
+          if [ "$CENSUS_INDEXING" != "none" ]; then
+            args+=(--indexing "$CENSUS_INDEXING")
+          fi
+          contexts=$(pnpm --silent --filter @chase-sets/app-platform-worker exec tsx src/native-group-census.ts "${args[@]}")
+          if ! [[ "$contexts" =~ ^[a-z][a-z-]*(,[a-z][a-z-]*)*$ ]]; then
+            echo "The census plan named no source contexts." >&2
+            exit 1
+          fi
+          echo "contexts=$contexts" >> "$GITHUB_OUTPUT"
+
+      # Built before any database authority exists in the job; never published as an image.
+      - name: Build the census binary
+        run: |
+          set -euo pipefail
+          target="$RUNNER_TEMP/native-group-census"
+          cargo build --locked --release --manifest-path deployables/platform-worker/native/Cargo.toml \
+            --target-dir "$target" --features discovery-projections --bin native-group-census
+          binary="$target/release/native-group-census"
+          [[ -x "$binary" ]] || {
+            echo "The census binary was not built." >&2
+            exit 1
+          }
+          echo "CENSUS_BINARY=$binary" >> "$GITHUB_ENV"
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_wrapper: false
+        env:
+          NODE_OPTIONS: --no-deprecation
+
+      - name: Export source database URLs and TLS trust
+        uses: ./.github/actions/export-managed-postgres-authority
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
+          DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+        with:
+          environment: ${{ env.TARGET_ENVIRONMENT }}
+          contexts: ${{ steps.plan.outputs.contexts }}
+          connection-mode: direct
+
+      - name: Require the managed Postgres CA
+        run: |
+          set -euo pipefail
+          if [ -z "${PGSSLROOTCERT:-}" ] || [ ! -s "$PGSSLROOTCERT" ]; then
+            echo "managed-postgres-ca-missing: the managed Postgres CA was not exported." >&2
+            exit 1
+          fi
+
+      - name: Run the census
+        id: census
+        env:
+          CENSUS_DISPOSABLE_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres
+        run: |
+          set -euo pipefail
+          mkdir -p "$CENSUS_DIR"
+          args=(--environment "$TARGET_ENVIRONMENT" --groups "$CENSUS_GROUPS" --binary "$CENSUS_BINARY" --out "$GITHUB_WORKSPACE/$CENSUS_DIR/native-group-census.json")
+          if [ "$CENSUS_INDEXING" != "none" ]; then
+            args+=(--indexing "$CENSUS_INDEXING")
+          fi
+          set +e
+          pnpm --silent --filter @chase-sets/app-platform-worker exec tsx src/native-group-census.ts "${args[@]}"
+          status=$?
+          set -e
+          if [ "$status" -eq 0 ]; then
+            echo "result=clean" >> "$GITHUB_OUTPUT"
+          elif [ "$status" -eq 2 ]; then
+            echo "result=review" >> "$GITHUB_OUTPUT"
+          else
+            echo "result=failure" >> "$GITHUB_OUTPUT"
+            exit "$status"
+          fi
+
+      - name: Remove managed Postgres CA
+        if: ${{ always() }}
+        run: |
+          set -euo pipefail
+          if [ -n "${PGSSLROOTCERT:-}" ]; then
+            rm -f -- "$PGSSLROOTCERT"
+          fi
+
+      - name: Summarize the census
+        if: ${{ always() && steps.census.outcome != 'skipped' }}
+        run: |
+          set -euo pipefail
+          record="$CENSUS_DIR/native-group-census.json"
+          if [ ! -f "$record" ]; then
+            echo "No native group census was written." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          node - "$record" >> "$GITHUB_STEP_SUMMARY" <<'NODE'
+          const fs = require("node:fs");
+          const record = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+          console.log("## Native Group Census");
+          console.log("");
+          console.log(`- Environment: ${record.environment}; target context: ${record.target}; disposable PostgreSQL ${record.disposablePostgres}`);
+          console.log(`- Result: ${record.result}`);
+          for (const g of record.groups) {
+            console.log(`- ${g.group}: ${g.outcome}${g.error ? ` (${g.error})` : ""} after ${g.steps} steps, ${g.processed} facts`);
+          }
+          for (const row of record.blocked) console.log(`- Blocked ${row.key} ${row.state}: ${row.streams} streams, ${row.deferred} deferred`);
+          for (const row of record.poison) console.log(`- Poison ${row.key} ${row.failure_kind} ${row.event_type}: ${row.events}`);
+          for (const row of record.ledger.filter((r) => r.status !== "applied")) console.log(`- Ledger ${row.key} ${row.status}: ${row.events}`);
+          NODE
+
+      - name: Upload the census
+        if: ${{ always() && steps.census.outcome != 'skipped' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: native-group-census-${{ inputs.environment }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/native-group-census/native-group-census.json
+          if-no-files-found: error
+          retention-days: 90

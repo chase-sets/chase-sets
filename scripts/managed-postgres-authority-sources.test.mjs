@@ -204,6 +204,14 @@ const inventoryChannelAllocationDecodeCensusDelta = [
   secretName,
   purpose: "managed-postgres-boundary",
 }));
+// The read-only native group census exports only the context database URLs its planned groups read, behind its confirmation job.
+const nativeGroupCensusDelta = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"].map((secretName) => ({
+  file: ".github/workflows/native-group-census.yml",
+  jobId: "census",
+  stepAnchor: "uses:./.github/actions/export-managed-postgres-authority",
+  secretName,
+  purpose: "managed-postgres-boundary",
+}));
 // The read-only Discovery offer-standing decode census exports only the Marketplace and Discovery database URLs, behind its confirmation job.
 const discoveryOfferStandingDecodeCensusDelta = [
   "DIGITALOCEAN_ACCESS_TOKEN",
@@ -1570,6 +1578,7 @@ describe("managed Postgres authority source generator", () => {
         .concat(supportAffectedLineDecodeCensusDelta)
         .concat(platformPolicyDecodeCensusDelta)
         .concat(discoveryMarketDecodeCensusDelta)
+        .concat(nativeGroupCensusDelta)
         .concat(advisoryMarketplaceAdminFallbackDelta)
         .concat(advisoryMarketplaceAdminFallbackDelta)
         .map(applyPreviewNativeHostStepInsertions),
