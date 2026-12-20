@@ -1,7 +1,7 @@
 use crate::{
-    PROJECTION, RECORD_CREATED_SQL, RECORD_REVISED_SQL, RECORD_STATUS_SQL, REPLAY,
-    STREAM_PREFIXES, Statement, Stop, TYPE_CREATED_SQL, TYPE_REVISED_SQL, TYPE_STATUS_SQL,
-    catalog_topic, invalidation, plan,
+    PROJECTION, RECORD_CREATED_SQL, RECORD_REVISED_SQL, RECORD_STATUS_SQL, REPLAY, STREAM_PREFIXES,
+    Statement, Stop, TYPE_CREATED_SQL, TYPE_REVISED_SQL, TYPE_STATUS_SQL, catalog_topic,
+    invalidation, plan,
 };
 use bytes::BytesMut;
 pub use chase_sets_projection_runner::postgres::{

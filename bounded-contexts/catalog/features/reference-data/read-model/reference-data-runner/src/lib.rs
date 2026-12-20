@@ -242,7 +242,11 @@ pub fn plan_data(
             } else {
                 TYPE_STATUS_SQL
             },
-            values: vec![Some(stream_id(kind, stream)?), Some(status.to_owned()), at()],
+            values: vec![
+                Some(stream_id(kind, stream)?),
+                Some(status.to_owned()),
+                at(),
+            ],
         });
     }
     let created = kind == TYPE_CREATED || kind == RECORD_CREATED;

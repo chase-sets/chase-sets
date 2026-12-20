@@ -164,7 +164,8 @@ fn the_runtime_builds_a_local_replay_group() {
         3
     );
     for (family, surface) in [("type", TYPE_SURFACE), ("record", RECORD_SURFACE)] {
-        let mut wrapped = String::from("        ...withCatalogAdminRealtimeInvalidation(\n          {\n");
+        let mut wrapped =
+            String::from("        ...withCatalogAdminRealtimeInvalidation(\n          {\n");
         for action in ["created", "revised", "published", "deprecated", "archived"] {
             wrapped.push_str(&format!(
                 "            \"catalog.reference-{family}.{action}\": projectionHandlers[\"catalog.reference-{family}.{action}\"],\n"
@@ -192,9 +193,12 @@ fn the_statements_are_the_incumbent_text() {
         assert_eq!(incumbent.matches(&format!("`{sql}`")).count(), 1, "{sql}");
     }
     assert_eq!(incumbent.matches("db.query(").count(), 6);
-    assert!(incumbent.contains(r#"const REFERENCE_TYPE_STREAM_PREFIX = "catalog.reference-type-";"#));
     assert!(
-        incumbent.contains(r#"const REFERENCE_RECORD_STREAM_PREFIX = "catalog.reference-record-";"#)
+        incumbent.contains(r#"const REFERENCE_TYPE_STREAM_PREFIX = "catalog.reference-type-";"#)
+    );
+    assert!(
+        incumbent
+            .contains(r#"const REFERENCE_RECORD_STREAM_PREFIX = "catalog.reference-record-";"#)
     );
     let texts = "          JSON.stringify(nameI18n),
           resolveLocalizedTextMap(nameI18n),
@@ -212,7 +216,9 @@ fn the_statements_are_the_incumbent_text() {
                 + "          JSON.stringify(isRecord(attributes) ? attributes : {}),\n          JSON.stringify(Array.isArray(relationships) ? relationships : []),\n          event.timing.recordedAt,\n"
         };
         assert_eq!(
-            incumbent.matches(&format!("          {id},\n{tail}")).count(),
+            incumbent
+                .matches(&format!("          {id},\n{tail}"))
+                .count(),
             count,
             "{id}"
         );
@@ -274,13 +280,27 @@ fn a_type_upserts_and_updates_its_texts_and_attribute_keys() {
     assert_eq!(v[7], s(AT));
     assert_eq!(v.len(), 8);
     // The revision takes its id from the stream.
-    let statement = write(TYPE_REVISED, TYPE_STREAM, with(type_payload(), "referenceTypeId", Some(json!("x"))));
+    let statement = write(
+        TYPE_REVISED,
+        TYPE_STREAM,
+        with(type_payload(), "referenceTypeId", Some(json!("x"))),
+    );
     assert_eq!(statement.sql, TYPE_REVISED_SQL);
     assert_eq!(statement.values[0], s("rt_1"));
     assert_eq!(statement.values.len(), 8);
     // Anything but an array is the empty list.
-    for keys in [None, Some(Value::Null), Some(json!("code")), Some(json!({ "a": 1 }))] {
-        let v = write(TYPE_CREATED, TYPE_STREAM, with(type_payload(), "attributeKeys", keys)).values;
+    for keys in [
+        None,
+        Some(Value::Null),
+        Some(json!("code")),
+        Some(json!({ "a": 1 })),
+    ] {
+        let v = write(
+            TYPE_CREATED,
+            TYPE_STREAM,
+            with(type_payload(), "attributeKeys", keys),
+        )
+        .values;
         assert_eq!(v[6], s("[]"));
     }
 }
@@ -299,20 +319,39 @@ fn a_record_upserts_and_updates_its_attributes_and_relationships() {
     assert_eq!(jsonb(&v[8]), json!([{ "type": "game", "key": "mtg" }]));
     assert_eq!(v[9], s(AT));
     assert_eq!(v.len(), 10);
-    let statement = write(RECORD_REVISED, RECORD_STREAM, with(record_payload(), "referenceRecordId", None));
+    let statement = write(
+        RECORD_REVISED,
+        RECORD_STREAM,
+        with(record_payload(), "referenceRecordId", None),
+    );
     assert_eq!(statement.sql, RECORD_REVISED_SQL);
     assert_eq!(statement.values[0], s("rr_1"));
     // Anything but an object is the empty record; anything but an array the
     // empty list.
     for other in [None, Some(Value::Null), Some(json!([1])), Some(json!("x"))] {
-        let v = write(RECORD_CREATED, RECORD_STREAM, with(record_payload(), "attributes", other.clone())).values;
+        let v = write(
+            RECORD_CREATED,
+            RECORD_STREAM,
+            with(record_payload(), "attributes", other.clone()),
+        )
+        .values;
         assert_eq!(v[7], s("{}"));
         if other != Some(json!([1])) {
-            let v = write(RECORD_CREATED, RECORD_STREAM, with(record_payload(), "relationships", other)).values;
+            let v = write(
+                RECORD_CREATED,
+                RECORD_STREAM,
+                with(record_payload(), "relationships", other),
+            )
+            .values;
             assert_eq!(v[8], s("[]"));
         }
     }
-    let v = write(RECORD_CREATED, RECORD_STREAM, with(record_payload(), "relationships", Some(json!({ "a": 1 })))).values;
+    let v = write(
+        RECORD_CREATED,
+        RECORD_STREAM,
+        with(record_payload(), "relationships", Some(json!({ "a": 1 }))),
+    )
+    .values;
     assert_eq!(v[8], s("[]"));
 }
 
@@ -336,8 +375,15 @@ fn a_status_change_updates_by_stream_id() {
         (RECORD_DEPRECATED, "deprecated"),
         (RECORD_ARCHIVED, "archived"),
     ] {
-        let stream = if is_record(kind) { RECORD_STREAM } else { TYPE_STREAM };
-        assert_eq!(write(kind, stream, json!({ "status": "x" })).values[1], s(status));
+        let stream = if is_record(kind) {
+            RECORD_STREAM
+        } else {
+            TYPE_STREAM
+        };
+        assert_eq!(
+            write(kind, stream, json!({ "status": "x" })).values[1],
+            s(status)
+        );
     }
 }
 
@@ -352,10 +398,31 @@ fn absent_texts_and_scalars_bind_as_the_incumbent_sends_them() {
     assert_eq!((jsonb(&v[4]), v[5].clone()), (empty, s("")));
     assert_eq!(v[1], s("7"));
     // A missing id or type key binds NULL, which PostgreSQL refuses.
-    assert_eq!(write(TYPE_CREATED, TYPE_STREAM, with(type_payload(), "referenceTypeId", None)).values[0], None);
-    let v = write(RECORD_CREATED, RECORD_STREAM, with(record_payload(), "typeKey", Some(json!(true)))).values;
+    assert_eq!(
+        write(
+            TYPE_CREATED,
+            TYPE_STREAM,
+            with(type_payload(), "referenceTypeId", None)
+        )
+        .values[0],
+        None
+    );
+    let v = write(
+        RECORD_CREATED,
+        RECORD_STREAM,
+        with(record_payload(), "typeKey", Some(json!(true))),
+    )
+    .values;
     assert_eq!(v[1], s("true"));
-    assert_eq!(write(RECORD_CREATED, RECORD_STREAM, with(record_payload(), "typeKey", None)).values[1], None);
+    assert_eq!(
+        write(
+            RECORD_CREATED,
+            RECORD_STREAM,
+            with(record_payload(), "typeKey", None)
+        )
+        .values[1],
+        None
+    );
 }
 
 #[test]
@@ -367,7 +434,11 @@ fn the_incumbents_throws_quarantine_before_any_stall() {
         .into_iter()
         .filter(|k| *k != TYPE_CREATED && *k != RECORD_CREATED)
     {
-        let wrong = if is_record(kind) { TYPE_STREAM } else { RECORD_STREAM };
+        let wrong = if is_record(kind) {
+            TYPE_STREAM
+        } else {
+            RECORD_STREAM
+        };
         let mut data = record_payload();
         data["key"] = json!(["x"]);
         assert_eq!(planned(kind, wrong, data), Err(Stop::Poison), "{kind}");
@@ -375,7 +446,11 @@ fn the_incumbents_throws_quarantine_before_any_stall() {
     assert!(planned(TYPE_CREATED, RECORD_STREAM, type_payload()).is_ok());
     assert!(planned(RECORD_CREATED, "other", record_payload()).is_ok());
     // A localized key normalizeLocaleCode throws on, even beside a stall.
-    let mut data = with(type_payload(), "name", Some(json!({ "values": { "english": "Set", "é": "x" } })));
+    let mut data = with(
+        type_payload(),
+        "name",
+        Some(json!({ "values": { "english": "Set", "é": "x" } })),
+    );
     data["key"] = json!({ "a": 1 });
     assert_eq!(planned(TYPE_CREATED, TYPE_STREAM, data), Err(Stop::Poison));
     // Across the two maps, in either order.
@@ -388,7 +463,11 @@ fn the_incumbents_throws_quarantine_before_any_stall() {
         (RECORD_REVISED, RECORD_STREAM, record_payload()),
     ] {
         assert_eq!(
-            planned(kind, stream, with(payload.clone(), "name", Some(foreign.clone()))),
+            planned(
+                kind,
+                stream,
+                with(payload.clone(), "name", Some(foreign.clone()))
+            ),
             Err(Stop::ForeignLocale)
         );
         let mut data = with(payload.clone(), "name", Some(foreign.clone()));
@@ -402,25 +481,54 @@ fn the_incumbents_throws_quarantine_before_any_stall() {
 
 #[test]
 fn shapes_this_port_does_not_build_stall() {
-    assert_eq!(planned(TYPE_CREATED, TYPE_STREAM, json!("text")), Err(Stop::Data));
-    assert_eq!(planned(RECORD_ARCHIVED, RECORD_STREAM, json!([1])), Err(Stop::Data));
     assert_eq!(
-        planned(TYPE_CREATED, TYPE_STREAM, with(type_payload(), "key", Some(json!(["a"])))),
+        planned(TYPE_CREATED, TYPE_STREAM, json!("text")),
+        Err(Stop::Data)
+    );
+    assert_eq!(
+        planned(RECORD_ARCHIVED, RECORD_STREAM, json!([1])),
+        Err(Stop::Data)
+    );
+    assert_eq!(
+        planned(
+            TYPE_CREATED,
+            TYPE_STREAM,
+            with(type_payload(), "key", Some(json!(["a"])))
+        ),
         Err(Stop::ArrayBind("key"))
     );
     assert_eq!(
-        planned(RECORD_REVISED, RECORD_STREAM, with(record_payload(), "typeKey", Some(json!({ "a": 1 })))),
+        planned(
+            RECORD_REVISED,
+            RECORD_STREAM,
+            with(record_payload(), "typeKey", Some(json!({ "a": 1 })))
+        ),
         Err(Stop::ObjectBind("typeKey"))
     );
     assert_eq!(
-        planned(RECORD_CREATED, RECORD_STREAM, with(record_payload(), "referenceRecordId", Some(json!(["a"])))),
+        planned(
+            RECORD_CREATED,
+            RECORD_STREAM,
+            with(record_payload(), "referenceRecordId", Some(json!(["a"])))
+        ),
         Err(Stop::ArrayBind("referenceRecordId"))
     );
     assert_eq!(
-        planned(TYPE_REVISED, TYPE_STREAM, with(type_payload(), "name", Some(json!({ "values": { "ß-x": "a" } })))),
+        planned(
+            TYPE_REVISED,
+            TYPE_STREAM,
+            with(
+                type_payload(),
+                "name",
+                Some(json!({ "values": { "ß-x": "a" } }))
+            )
+        ),
         Err(Stop::ForeignLocale)
     );
-    assert_eq!(planned("catalog.reference-type.viewed", TYPE_STREAM, json!(1)), Ok(None));
+    assert_eq!(
+        planned("catalog.reference-type.viewed", TYPE_STREAM, json!(1)),
+        Ok(None)
+    );
 }
 
 #[test]
