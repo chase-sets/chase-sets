@@ -680,14 +680,17 @@ describe("render platform Helm values", () => {
       ...doksStagingWorkerNativeGroupsEnv,
     ]);
     // Staging lists the allocation group and Inventory's other censused single-source groups, parents first,
-    // on the same Inventory binding; production lists the allocation group alone.
+    // on the same Inventory binding, then Identity's censused groups on a direct Identity binding and Catalog's on
+    // the Catalog binding the host always has; production
+    // lists the allocation group alone.
     expect(doksStagingWorkerNativeGroupsEnv).toEqual([
       {
         name: "WORKER_NATIVE_PROJECTION_GROUPS",
         value:
-          "allocation,storage-location,item,item-ledger,hold,hold-collision,restock-decision,recovered-item,reservation,turnaround",
+          "allocation,storage-location,item,item-ledger,hold,hold-collision,restock-decision,recovered-item,reservation,turnaround,identity-user,identity-account,membership,invitation,api-key,user-preferences,shipping-address,consent,consent-state,catalog-category,catalog-field,scope-mapping,dismissal",
       },
       { name: "BOOTSTRAP_DATABASE_URL_INVENTORY", secret: true, secretKey: "BOOTSTRAP_DATABASE_URL_INVENTORY" },
+      { name: "BOOTSTRAP_DATABASE_URL_IDENTITY", secret: true, secretKey: "BOOTSTRAP_DATABASE_URL_IDENTITY" },
     ]);
     expect(new Set(doksStagingNativeProjectionGroups).size).toBe(doksStagingNativeProjectionGroups.length);
     // Staging and production hand the Inventory allocation to the host, binding Inventory directly.
