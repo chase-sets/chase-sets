@@ -47,8 +47,9 @@ generated contract the incumbent imports. The help article generator
 (`compile:help-articles`) writes the same bytes to
 `src/help-article-policy-citations.txt`, and `src/citations.rs` compiles that
 mirror in and reads its literal, so a regenerated list ships with the next build
-for both runners and the host image reads nothing outside this crate. The
-generator's `--check` and a crate test both fail if the mirror drifts. The reader accepts only the generator's shape: arrays,
+for both runners and the host image reads nothing outside this crate.
+`doc-review-citation-mirror.test.ts` (Platform Operations' unit tests), the
+generator's `--check` and a crate test each fail if the mirror drifts. The reader accepts only the generator's shape: arrays,
 objects with exactly the five known fields, and single- or double-quoted
 strings with JSON's escapes. `\u` escapes are read as UTF-16 code units, so
 surrogate pairs decode to their character. A lone surrogate becomes U+FFFD, as

@@ -4,10 +4,10 @@
 //! help article generator mirrors that file byte for byte into
 //! `src/help-article-policy-citations.txt`, which is compiled into this crate,
 //! so a regenerated list ships with the next build exactly as it does for the
-//! incumbent, and the host image needs nothing outside the crate. Its literal is read with a
-//! small JavaScript literal reader (arrays, objects with identifier or quoted
-//! keys, single- or double-quoted strings, trailing commas); anything else is
-//! refused and the member stalls rather than guess.
+//! incumbent, and the host image needs nothing outside the crate. Its literal
+//! is read with a small JavaScript literal reader (arrays, objects with
+//! identifier or quoted keys, single- or double-quoted strings, trailing
+//! commas); anything else is refused and the member stalls rather than guess.
 //!
 //! A string is JavaScript's UTF-16 text. A `\u` escape of a surrogate pair is
 //! its character. A lone surrogate, which `JSON.stringify` escapes, cannot be
