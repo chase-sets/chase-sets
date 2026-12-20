@@ -35,6 +35,7 @@ const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 // reviewing this census rather than silently bypassing the typed creators.
 const reviewedSites = {
   ".github/actions/report-scheduled-workflow-alert/action.yml": 1,
+  ".github/workflows/platform-delivery-health.yml": 1,
   ".github/workflows/platform-ephemeral-verification.yml": 3,
   ".github/workflows/platform-merge-gate-verification.yml": 2,
   ".github/workflows/platform-merge-qualification-observer.yml": 4,
