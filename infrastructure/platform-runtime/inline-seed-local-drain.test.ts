@@ -34,10 +34,10 @@ const extra = "alpha-seed-extra";
 const viewKey = `alpha.${view}`;
 const extraKey = `alpha.${extra}`;
 // Each group's lease context carries its own owner and fencing token, so a write fenced by the
-// wrong group's context is visible in its parameters.
+// wrong group's context is visible in its parameters. Tokens are far above any test position or version.
 const leaseIdentity: Readonly<Record<string, Readonly<{ ownerId: string; fencingToken: string }>>> = {
-  [viewKey]: { ownerId: "seed-owner-view", fencingToken: "11" },
-  [extraKey]: { ownerId: "seed-owner-extra", fencingToken: "22" },
+  [viewKey]: { ownerId: "seed-owner-view", fencingToken: "9000000011" },
+  [extraKey]: { ownerId: "seed-owner-extra", fencingToken: "9000000022" },
 };
 const checkpointKeys = {
   [view]: localProjectionCheckpointKey("alpha", view),
