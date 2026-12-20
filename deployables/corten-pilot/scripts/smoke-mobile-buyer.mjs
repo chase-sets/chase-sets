@@ -346,7 +346,7 @@ async function listingEvidence(page, js, theme) {
 }
 
 // Inspect the product detail surface itself, not only the links that lead to it.
-async function itemDetail(page, js, theme) {
+async function itemDetail(page, js, theme, forcedColors = "none") {
   await visit(page, "/items/charizard?dimension.dim_form=chc_graded&dimension.dim_grade=chc_grade_7");
   const detail = page.locator('[data-surface-role="item-detail"]');
   const title = page.getByRole("heading", { level: 1 });
@@ -356,6 +356,34 @@ async function itemDetail(page, js, theme) {
   await expect(page.getByRole("navigation", { name: "Choose market intent" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Market book", exact: true })).toBeVisible();
   await expect(page.locator("#similar-items")).toBeVisible();
+  assert.equal(
+    await page.evaluate(() => matchMedia("(forced-colors: active)").matches),
+    forcedColors === "active",
+    "item detail forced-colors mode",
+  );
+  if (forcedColors === "active") {
+    const focusTarget = page.locator('#item-dock a:visible, [aria-label="Choose market intent"] a:visible').first();
+    await page.evaluate(() => document.activeElement?.blur());
+    let keyboardFocused = false;
+    for (let attempt = 0; attempt < 40; attempt++) {
+      await page.keyboard.press("Tab");
+      if (await focusTarget.evaluate((element) => document.activeElement === element)) {
+        keyboardFocused = true;
+        break;
+      }
+    }
+    assert(keyboardFocused, "item detail intent control receives keyboard focus");
+    assert(
+      await focusTarget.evaluate((element) => element.matches(":focus-visible")),
+      "item detail focus is keyboard-visible",
+    );
+    const focusStyle = await focusTarget.evaluate((element) => {
+      const style = getComputedStyle(element);
+      return { outlineStyle: style.outlineStyle, outlineWidth: style.outlineWidth };
+    });
+    assert.notEqual(focusStyle.outlineStyle, "none", "item detail keeps a visible forced-colors focus outline");
+    assert(Number.parseFloat(focusStyle.outlineWidth) > 0, "item detail forced-colors focus outline has width");
+  }
 
   for (const [width, height] of [
     [320, 640],
@@ -386,7 +414,8 @@ async function itemDetail(page, js, theme) {
     }
     if (js && (width === 390 || width === 1280)) {
       await auditPanel(page, detail, "Item detail " + width, theme);
-      await capture(page, width === 390 ? "item-detail" : "item-detail-wide", theme);
+      const suffix = forcedColors === "active" ? "-forced" : "";
+      await capture(page, width === 390 ? "item-detail" + suffix : "item-detail-wide" + suffix, theme);
     }
   }
 }
@@ -1307,14 +1336,9 @@ try {
     await expect(page.locator("main")).toBeVisible();
     await expect(page.locator("#search-words")).toBeVisible();
     await expect(page.locator("#search-filter-trigger")).toBeVisible();
-    await visit(page, "/items/luna-plush");
-    await expect(page.getByRole("heading", { name: "Luna plush", exact: true })).toBeVisible();
-    assert(
-      await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
-      "forced-colors item detail overflow",
-    );
+    await itemDetail(page, true, "light", "active");
     await page.context().close();
-    console.log("Buyer forced colors: browse and item detail passed");
+    console.log("Buyer forced colors: browse and item detail focus passed");
   }
   assert.deepEqual(errors, []);
   assert.deepEqual(violations, []);
