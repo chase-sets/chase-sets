@@ -11,6 +11,7 @@ import {
   outboundClaimantKinds,
   outboundOperationKinds,
   stagedHoldReasons,
+  stagedSatisfiedReason,
   type ClaimedOperationClaimant,
   type ClaimedOperationOutcome,
   type EnqueueOutboundOperation,
@@ -139,7 +140,7 @@ export function assertClaimedOperationOutcome(value: unknown): asserts value is 
       closed(outcome, ["kind", "reason"], "outcome");
       if (
         typeof outcome.reason !== "string" ||
-        (!["released", "superseded-basis", "claimant-cancelled"].includes(outcome.reason) &&
+        (!["released", "superseded-basis", "claimant-cancelled", stagedSatisfiedReason].includes(outcome.reason) &&
           !stagedHoldReasons.some((reason) => outcome.reason === `staged-${reason}`))
       )
         invalid("abandonment reason is invalid.");

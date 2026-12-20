@@ -1,6 +1,10 @@
 import { parseTcgplayerMoneyToMinorUnits } from "@chase-sets/tcgplayer-market-observations/live-export";
 import { StagedImportDispatchError } from "../../connector-feed/domain/staged-import-dispatch-policy";
-import type { ClaimedOperationOutcome, StagedHoldReason } from "../../outbound-sync/domain/contracts";
+import {
+  stagedSatisfiedReason,
+  type ClaimedOperationOutcome,
+  type StagedHoldReason,
+} from "../../outbound-sync/domain/contracts";
 import { tcgplayerExternalListingId } from "../../tcgplayer-csv/domain/composition";
 import {
   refuse,
@@ -211,11 +215,12 @@ export function tcgplayerStagedImportHoldResult(
 
 /**
  * Staged already shows every target, so nothing is sent. A Staged observation is not a publication
- * result, so the members are released unchanged (no listing state moves) until a Staged-only
- * outcome exists. Issue: https://github.com/chase-sets/chase-sets/issues/12495
+ * result, so no listing state moves; the members wait under the server's satisfied backoff rather
+ * than being released for an immediate re-claim that would spend another Staged read.
+ * Issue: https://github.com/chase-sets/chase-sets/issues/12625
  */
 function nothingToStageResult(unit: OperationUnit): ExecutorResult {
-  return listingOutcomes(unit, () => ({ kind: "abandoned", reason: "released" }));
+  return listingOutcomes(unit, () => ({ kind: "abandoned", reason: stagedSatisfiedReason }));
 }
 
 /**

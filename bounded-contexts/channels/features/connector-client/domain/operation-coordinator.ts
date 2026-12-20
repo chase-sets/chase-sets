@@ -15,6 +15,7 @@ import { parseSellerMarketEvidenceWork } from "../../connector-feed/domain/selle
 import { createSellerSignIn, type SellerSignInPass } from "./seller-sign-in";
 import {
   stagedHoldReasons,
+  stagedSatisfiedReason,
   type StagedHoldReason,
   type ClaimedOperationReservation,
   type ClaimedSubjectOperation,
@@ -114,18 +115,20 @@ function stagedHoldOf(item: ExecutorResult["outcomes"][number]): StagedHoldReaso
 
 /**
  * A staged-import result that binds no run: every member held before any write, or every member
- * released unchanged because the coordinator's own basis needed no write. It never reports a
- * publication result; anything else needs a run settlement.
+ * left unchanged because the coordinator's own basis needed no write (`staged-satisfied`, or
+ * `released` from a receipt captured by an earlier build). It never reports a publication result;
+ * anything else needs a run settlement.
  */
 function runlessStagedResult(result: ExecutorResult): "hold" | "released" | null {
   if (result.runSettlement || !result.outcomes.length) return null;
   if (result.outcomes.every((item) => stagedHoldOf(item) !== null)) return "hold";
-  if (
-    result.outcomes.every(
-      (item) => !("operationKind" in item) && item.outcome.kind === "abandoned" && item.outcome.reason === "released",
+  for (const reason of ["released", stagedSatisfiedReason] as const)
+    if (
+      result.outcomes.every(
+        (item) => !("operationKind" in item) && item.outcome.kind === "abandoned" && item.outcome.reason === reason,
+      )
     )
-  )
-    return "released";
+      return "released";
   return null;
 }
 

@@ -289,6 +289,13 @@ export const stagedHoldReasons = [
   "lease",
 ] as const;
 export type StagedHoldReason = (typeof stagedHoldReasons)[number];
+/**
+ * Staged already showed every target, so nothing was sent. A Staged observation is not a Live result,
+ * so the members wait and are checked again later instead of being re-claimed at once. It is not a
+ * seller hold: no action is needed and it is never reported to a connector as one.
+ * Issue: https://github.com/chase-sets/chase-sets/issues/12625
+ */
+export const stagedSatisfiedReason = "staged-satisfied";
 export const connectionWideStagedHolds: readonly StagedHoldReason[] = [
   "overflow",
   "pending",
@@ -308,7 +315,12 @@ export type ClaimedOperationOutcome = Readonly<{
     | Readonly<{ kind: "outcome-unknown" }>
     | Readonly<{
         kind: "abandoned";
-        reason: "released" | "superseded-basis" | "claimant-cancelled" | `staged-${StagedHoldReason}`;
+        reason:
+          | "released"
+          | "superseded-basis"
+          | "claimant-cancelled"
+          | typeof stagedSatisfiedReason
+          | `staged-${StagedHoldReason}`;
       }>;
 }>;
 
