@@ -569,6 +569,21 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
         shared::socket_variable("payment-summary"),
         "NATIVE_HOST_PAYMENT_SUMMARY_SOCKET"
     );
+    // The seller metrics runner selects its group by value: each registered
+    // name carries that group's own replay contract.
+    use chase_sets_marketplace_seller_metrics_runner as metrics;
+    // The registry attests the replay its selected group runs, so a name bound
+    // to the wrong group fails here.
+    for (name, replay) in [
+        ("metrics-orders", &metrics::ORDER_REPLAY),
+        ("metrics-ships", &metrics::SHIPMENT_REPLAY),
+        ("metrics-support", &metrics::SUPPORT_REPLAY),
+    ] {
+        let group = shared::GROUPS.iter().find(|g| g.name == name).unwrap();
+        assert_eq!(group.replay.subscription, replay.subscription, "{name}");
+        assert_eq!(group.replay.checkpoint, replay.checkpoint, "{name}");
+        assert_eq!(group.replay.lease, replay.lease, "{name}");
+    }
     for bad in ["", "-a", "a-", "a--b", "A", "a_b", "a.b", &"a".repeat(17)] {
         assert!(!shared::valid_name(bad), "{bad}");
     }
@@ -828,6 +843,14 @@ fn each_multi_source_group_binds_its_runners_subscriptions_in_run_order() {
             (&evidence::ORDERING, evidence::ORDERING_ORDER),
             (&evidence::PAYMENTS, evidence::PAYMENTS_ORDER),
             (&evidence::FULFILLMENT, evidence::FULFILLMENT_ORDER),
+        ])
+    );
+    use chase_sets_public_doc_review_runner as doc_review;
+    assert_eq!(
+        members("doc-review"),
+        expect(&[
+            (&doc_review::POLICIES, doc_review::POLICIES_ORDER),
+            (&doc_review::REVIEWS, doc_review::REVIEWS_ORDER),
         ])
     );
     // Only the market group reads the indexing decision.
