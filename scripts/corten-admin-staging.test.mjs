@@ -41,8 +41,8 @@ describe("Corten admin staging deployment", () => {
     const expected = {
       // These production branches exclude staging-only recovery without changing Deploy Production.
       // The marker and deploy notifier also reject recovery digests outside staging-only mode.
-      "reconcile-production-marker": "0530daae1637ad55a11029efe99eb2438540d388a90083a19aab8c9173100fbf",
-      "reconcile-managed-postgres-ca-production": "eba297932f903ce3467f939ea998a906985c6005ad57d1f825375d8c25d09b99",
+      "reconcile-production-marker": "7de5bb7ca1c6180b3d3731f68d95adae2a215a03592a899668a0ed24400f9d87",
+      "reconcile-managed-postgres-ca-production": "328b885a727a8346c1d3d50e8f96e70d62a823efb5dc438ee365405e6f1057e2",
       // Moved for the production admin and public switches (PRODUCTION_ADMIN_APP, PRODUCTION_PUBLIC_APP), the staged Corten
       // images and best-effort PROXIES, then for retiring marketplace-web: no PRODUCTION_MARKETPLACE_APP, and the
       // marketplace signed-in smoke runs whenever production serves a marketplace.
