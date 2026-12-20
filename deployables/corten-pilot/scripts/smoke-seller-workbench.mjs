@@ -198,6 +198,34 @@ async function expectReviewHeading(region) {
     .toBe(true);
 }
 
+async function sellerStateEvidence(page, account, theme, js) {
+  await account("empty_shop");
+  await visit(page, "/account/listings");
+  await expect(page.getByRole("main").locator("h1")).toHaveCount(1);
+  await expect(page.getByText("No listings yet", { exact: true })).toBeVisible();
+  await expect(page.locator('input[name="listingIds"]')).toHaveCount(0);
+  await expect(page.locator('form#bulk-form, form#bulk-form-id')).toHaveCount(0);
+  if (js) await capture(page, "listings-empty", theme);
+
+  await account("stock_dark");
+  await visit(page, "/account/inventory/locations");
+  await expect(page.getByRole("main").locator("h1")).toHaveCount(1);
+  await expect(
+    page.getByText("Storage locations are temporarily unavailable. Reload this page in a moment.", { exact: true }),
+  ).toBeVisible();
+  if (js) await capture(page, "locations-error", theme);
+
+  await account("batches_dark");
+  await visit(page, imports);
+  await expect(page.getByRole("main").locator("h1")).toHaveCount(1);
+  await expect(
+    page.getByText("Recent imports are temporarily unavailable. Reload this page in a moment.", { exact: true }),
+  ).toBeVisible();
+  if (js) await capture(page, "imports-error", theme);
+
+  await account("seller");
+}
+
 async function seller(width, theme, js, forcedColors = "none") {
   const context = await browser.newContext({
     baseURL: origin,
@@ -240,6 +268,9 @@ async function seller(width, theme, js, forcedColors = "none") {
     await expect(focusTarget).toHaveCSS("outline-style", /^(?!none$)/);
     await expect(focusTarget).toHaveCSS("outline-width", /^(?!0px$)/);
     await capture(page, "review", theme, forcedColors);
+  }
+  if (js && width === 390 && theme === "dark" && forcedColors === "none") {
+    await sellerStateEvidence(page, account, theme, js);
   }
   await visit(page, "/account/inventory/locations");
   await checkSectionPanel(page, "Create Location");
