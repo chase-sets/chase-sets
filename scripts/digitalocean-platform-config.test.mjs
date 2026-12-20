@@ -3874,7 +3874,7 @@ describe("DigitalOcean platform configuration", () => {
       ],
       [
         "deploy-production",
-        "Configure production Kubernetes context for revocation prepare",
+        "Configure production marker recovery context",
         "Prepare production Agent Grant revocation before Terraform refresh",
       ],
     ]) {
@@ -3884,7 +3884,6 @@ describe("DigitalOcean platform configuration", () => {
       expect(indexOf(prepareName)).toBeGreaterThan(indexOf(contextName));
       expect(indexOf("Terraform plan")).toBeGreaterThan(indexOf(prepareName));
     }
-    expect(platformProductionWorkflow).not.toContain("Configure production marker recovery context");
   });
 
   it("serves the proof marketplace without reading public-launch approvals", () => {
