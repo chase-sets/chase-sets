@@ -513,7 +513,9 @@ fn an_order_records_its_seller_money_and_line_count() {
         ),
     ] {
         assert_eq!(
-            one(ORDER_CANCELLED, json!({ "orderId": subject })).0.as_deref(),
+            one(ORDER_CANCELLED, json!({ "orderId": subject }))
+                .0
+                .as_deref(),
             Some(bound),
             "{subject}"
         );

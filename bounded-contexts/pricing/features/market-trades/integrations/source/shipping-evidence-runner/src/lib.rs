@@ -203,8 +203,11 @@ fn subject(value: Option<&Value>) -> Option<String> {
 /// array-index keys ascending, then the rest in payload order.
 fn js_key_order(value: &Value) -> Value {
     fn index(key: &str) -> Option<u32> {
-        let canonical = key == "0" || (!key.starts_with('0') && key.bytes().all(|b| b.is_ascii_digit()));
-        key.parse::<u32>().ok().filter(|n| canonical && *n < u32::MAX)
+        let canonical =
+            key == "0" || (!key.starts_with('0') && key.bytes().all(|b| b.is_ascii_digit()));
+        key.parse::<u32>()
+            .ok()
+            .filter(|n| canonical && *n < u32::MAX)
     }
     match value {
         Value::Array(items) => Value::Array(items.iter().map(js_key_order).collect()),
@@ -442,8 +445,12 @@ fn shipment_created(fact: &Fact, data: &Map<String, Value>) -> Result<Vec<Statem
             // element, a one-unit string itself, an object's `0` member.
             let first = match plan.get("packages") {
                 None | Some(Value::Null) => return Err(Halt::Throw("packages")),
-                Some(Value::Array(packages)) => (packages.len() == 1).then(|| packages.first().cloned()),
-                Some(Value::String(s)) => (js::length(s) == 1).then(|| Some(Value::String(s.clone()))),
+                Some(Value::Array(packages)) => {
+                    (packages.len() == 1).then(|| packages.first().cloned())
+                }
+                Some(Value::String(s)) => {
+                    (js::length(s) == 1).then(|| Some(Value::String(s.clone())))
+                }
                 Some(Value::Object(packages)) => packages
                     .get("length")
                     .is_some_and(|l| l.as_f64() == Some(1.0))
