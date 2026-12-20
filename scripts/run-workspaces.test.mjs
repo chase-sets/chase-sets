@@ -1491,8 +1491,9 @@ describe("closed duration scheduling contracts", () => {
     expect(new Set(registryKeys)).toEqual(new Set(eligibleKeys));
     // @chase-sets/app-public-web's and @chase-sets/app-admin-web's hints and two replay observations each left
     // with those deployables.
-    expect(unitEntries).toHaveLength(65);
-    expect(replay.observations).toHaveLength(86);
+    // @chase-sets/tcgplayer-qualification-probe added one unit hint.
+    expect(unitEntries).toHaveLength(66);
+    expect(replay.observations).toHaveLength(87);
   });
 
   it("derives every checked-in duration hint from the authoritative observations", () => {

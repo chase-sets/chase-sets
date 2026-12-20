@@ -1,0 +1,50 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>Staged import qualification probe</title>
+<style>
+  body {
+    font: 14px system-ui;
+    max-width: 42rem;
+    margin: 2rem auto;
+  }
+  button {
+    margin: 0.3rem;
+    padding: 0.5rem 1rem;
+  }
+  label {
+    display: block;
+    margin: 0.6rem 0.3rem;
+  }
+  pre {
+    white-space: pre-wrap;
+    background: #f4f4f4;
+    padding: 1rem;
+    min-height: 5rem;
+  }
+</style>
+<h1>Founder qualification probe</h1>
+<p>
+  This load-unpacked probe records only form keys, response metadata, closed JSON shapes and UTC timing. It never stores
+  values, cookies, headers or bodies.
+</p>
+<p>
+  Keep this page open in its own tab from attaching until the batch result appears. Closing or reloading it stops a
+  running batch and ends the request in flight.
+</p>
+<button id="start">Attach to the store tab</button><button id="stop">Stop and detach</button
+><button id="download">Download closed receipt</button>
+<h2>One compensation batch</h2>
+<p>
+  Run this once, after the canary import has been made in the attached store tab. It reads Staged, sends one initialize,
+  upload and finalize that return the two canary rows to the baseline, and reads Staged again: five requests, one minute
+  apart. It cannot be run a second time.
+</p>
+<label
+  >Private baseline export, taken before the canary <input id="baseline" type="file" accept=".csv,text/csv"
+/></label>
+<label
+  >Type RUN ONE BATCH to confirm <input id="confirmation" type="text" autocomplete="off" spellcheck="false"
+/></label>
+<button id="run" disabled>Run the one batch</button>
+<pre id="status">Stopped</pre>
+<script type="module" src="options.js"></script>

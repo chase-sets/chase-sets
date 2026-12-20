@@ -25,7 +25,20 @@ export { buildConnectorManifest } from "./features/connector-client/domain/conne
 export { createConnectorOperationCoordinator } from "./features/connector-client/domain/operation-coordinator";
 export { createTcgplayerScheduler } from "./features/connector-client/domain/tcgplayer-scheduler";
 export { measureStagedExportOnce } from "./features/connector-client/domain/staged-export-measurement";
-export { stagedImportMembershipDigest } from "./features/connector-client/domain/staged-import-dispatch";
+export {
+  stagedImportMembershipDigest,
+  stagedImportQualifiedReadPath,
+} from "./features/connector-client/domain/staged-import-dispatch";
+export {
+  decodeTcgplayerStagedImportQualification,
+  tcgplayerStagedImportGrammarVersion,
+} from "./features/connector-client/domain/tcgplayer-staged-import-qualification";
+export type {
+  TcgplayerStagedImportAcknowledgementValue,
+  TcgplayerStagedImportQualification,
+} from "./features/connector-client/domain/tcgplayer-staged-import-qualification";
+// The qualified acknowledgement check, shared with the founder's one-session qualification probe.
+export { acknowledge as acknowledgeTcgplayerStagedImportHop } from "./features/connector-client/domain/tcgplayer-staged-import-executor";
 export type {
   StagedImportSend,
   StagedImportPreparation,
