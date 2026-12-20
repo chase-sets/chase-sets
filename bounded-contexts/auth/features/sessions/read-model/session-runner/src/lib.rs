@@ -186,7 +186,11 @@ pub fn plan_data(
         }
         _ => {
             let session_id = Some(stream_key()?);
-            let status = if kind == REVOKED { "revoked" } else { "expired" };
+            let status = if kind == REVOKED {
+                "revoked"
+            } else {
+                "expired"
+            };
             let values = vec![Some(status.to_owned()), recorded(), session_id];
             vec![
                 Statement {
