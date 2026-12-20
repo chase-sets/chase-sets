@@ -597,6 +597,19 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
         category.streams,
         chase_sets_catalog_category_runner::STREAM_PREFIXES
     );
+    // So does the Catalog field group.
+    let field = shared::GROUPS
+        .iter()
+        .find(|g| g.name == "catalog-field")
+        .unwrap();
+    assert_eq!(
+        field.replay.subscription,
+        chase_sets_catalog_field_runner::REPLAY.subscription
+    );
+    assert_eq!(
+        field.streams,
+        chase_sets_catalog_field_runner::STREAM_PREFIXES
+    );
     for bad in ["", "-a", "a-", "a--b", "A", "a_b", "a.b", &"a".repeat(17)] {
         assert!(!shared::valid_name(bad), "{bad}");
     }
