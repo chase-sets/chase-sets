@@ -154,6 +154,14 @@ describe("sealed product collector", () => {
     expect(result.receipt.verdict).toBe("unqualified");
     expect(result.details).toEqual([]);
   });
+  it("refuses zero results with nonzero facet counts", async () => {
+    const body = page(0, 0);
+    body.results[0]!.aggregations!.productTypeName = [
+      { value: "Sealed Products", urlValue: "sealed-products", count: 1, isActive: false },
+    ];
+    const result = await collectSealedProducts({ selection: selection(), request: async () => response(body) });
+    expect(result.receipt.verdict).toBe("unqualified");
+  });
   it("refuses when a filtered facet reports a different total than its facet count", async () => {
     const request = vi.fn<SealedFetch>(async (request) =>
       response(request.endpoint === "search" && request.productTypeName ? page(0, 2, 1) : page(0, 1)),

@@ -218,7 +218,7 @@ export async function collectSealedProducts(input: {
         return { receipt, details };
       }
       const facetTotal = facets.reduce((sum, facet) => sum + facet.count, 0);
-      if (facetTotal !== page.totalResults && page.totalResults !== 0) {
+      if (facetTotal !== page.totalResults && !(page.totalResults === 0 && facets.length === 0)) {
         receipt.requests.at(-1)!.code = "invalid-response";
         receipt.shape = [
           {
