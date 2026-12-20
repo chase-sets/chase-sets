@@ -10,16 +10,33 @@ import { detail, product, response, selection } from "./fixture";
 
 const observedAt = "2026-12-16T00:00:00.000Z";
 
-// Synthetic values in the value-free shape TCGplayer returned for a Magic sealed
-// search on 2026-12-16: rarityName absent, customAttributes.number and
-// customAttributes.cardType null.
+// Synthetic values in the value-free shape TCGplayer returned for a Magic
+// search on 2026-12-19: summaries carry sealed:false and productTypeId:0;
+// the Sealed Products facet identifies which detail requests to make.
 function observedSummary(productId: number, sealed: boolean): Record<string, unknown> {
   const { rarityName: _rarity, ...rest } = product(productId, sealed);
   return { ...rest, customAttributes: { number: null, releaseDate: "2000-01-01", cardType: null } };
 }
 const observedPage = (summaries = [observedSummary(1, true)]) => ({
   errors: [],
-  results: [{ totalResults: summaries.length, resultId: "synthetic", results: summaries }],
+  results: [
+    {
+      totalResults: summaries.length,
+      resultId: "synthetic",
+      aggregations: {
+        productTypeName: [
+          { value: "Cards", urlValue: "cards", count: Math.max(0, summaries.length - 1), isActive: false },
+          {
+            value: "Sealed Products",
+            urlValue: "sealed-products",
+            count: Math.min(1, summaries.length),
+            isActive: false,
+          },
+        ],
+      },
+      results: summaries,
+    },
+  ],
 });
 // The detail shape is not yet observed; the same three fields may be absent or null.
 const rarityVariants = [
@@ -38,7 +55,15 @@ function observedDetail(productId: number, rarity: null | undefined): Record<str
 const fetchFor =
   (search: unknown, body: (productId: number) => unknown): SealedFetch =>
   async (request) =>
-    response(request.endpoint === "search" ? search : body(request.productId));
+    response(
+      request.endpoint === "search"
+        ? request.productTypeName
+          ? observedPage([
+              (search as { results: { results: Record<string, unknown>[] }[] }).results[0]!.results.at(-1)!,
+            ])
+          : search
+        : body(request.productId),
+    );
 
 async function collect(search: unknown, body: (productId: number) => unknown = (id) => observedDetail(id, undefined)) {
   return collectSealedProducts({ selection: selection(), request: fetchFor(search, body) });
@@ -49,7 +74,7 @@ describe("observed sealed shape", () => {
     const { receipt, details } = await collect(observedPage([observedSummary(1, false), observedSummary(2, true)]));
     expect(receipt.verdict).toBe("complete");
     expect(receipt.shape).toBeUndefined();
-    expect(receipt.requests.map((request) => request.code)).toEqual([undefined, undefined]);
+    expect(receipt.requests.map((request) => request.code)).toEqual([undefined, undefined, undefined]);
     expect(details.map((entry) => (entry as { productId: number }).productId)).toEqual([2]);
   });
 

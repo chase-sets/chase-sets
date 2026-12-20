@@ -12,7 +12,8 @@ export function isSealedRequestMessage(value: unknown): value is SealedRequestMe
       request.productId <= 2_147_483_647
     );
   return (
-    closed(request, ["endpoint", "productLineId", "setName", "from", "includeProductLine"]) &&
+    (closed(request, ["endpoint", "productLineId", "setName", "from", "includeProductLine"]) ||
+      closed(request, ["endpoint", "productLineId", "setName", "from", "includeProductLine", "productTypeName"])) &&
     request.endpoint === "search" &&
     sealedProductLines().some((line) => line.id === request.productLineId) &&
     typeof request.setName === "string" &&
@@ -21,6 +22,10 @@ export function isSealedRequestMessage(value: unknown): value is SealedRequestMe
     safeInteger(request.from) &&
     request.from < 12_000 &&
     request.from % 24 === 0 &&
-    typeof request.includeProductLine === "boolean"
+    typeof request.includeProductLine === "boolean" &&
+    (!Object.hasOwn(request, "productTypeName") ||
+      (typeof request.productTypeName === "string" &&
+        request.productTypeName.length > 0 &&
+        request.productTypeName.length <= 256))
   );
 }
