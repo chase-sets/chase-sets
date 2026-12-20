@@ -178,6 +178,14 @@ After each deploy that hands the picker to the host or changes it, check by hand
 4. In the control database the `discovery-saved-list-picker-projection` status snapshot is owned by a `native-picker-…` owner, and in the Discovery database the checkpoint `discovery-saved-list-picker-projection:collections:v1` keeps advancing.
 5. After a handback, the owner becomes a `platform-worker-…` owner and the same checkpoint keeps advancing.
 
+The staging worker also lists the Inventory channel allocation group (`WORKER_NATIVE_PROJECTION_GROUPS=allocation`, rendered from `doksWorkerAllocationHostEnv`). The read-only decode census of stored `inventory.channel-stock-allocation.set` facts found none in staging or production on 2026-12-18, so no stored fact stalls it. After each deploy that hands it to the host or changes it, check the same way and record the result on the cutover issue:
+
+1. The category host checks above still pass.
+2. Logs carry no `discovery-allocation-host.boot_refused`, `discovery-allocation-host.pass_unconfirmed` or `discovery-allocation-host.drain_unconfirmed`.
+3. `/internal/workers/status` reports `nativeProjectionGroups.allocation` as `{ "mode": "native" }`. `"fallback": true` means the group stayed on TypeScript; treat it as a failed smoke.
+4. In the control database the `inventory-channel-stock-allocation-projection` status snapshot is owned by a `native-allocation-…` owner, and in the Inventory database the checkpoint `inventory-channel-stock-allocation-projection:inventory:v1` keeps advancing as allocations are set.
+5. To hand it back, remove `allocation` from `WORKER_NATIVE_PROJECTION_GROUPS` as described above; the owner becomes a `platform-worker-…` owner and the checkpoint keeps advancing.
+
 Do not roll the worker back to an image from before the startup admission gate while a native host may still be draining; that image starts workers without waiting for the admission. A production cutover keeps the TypeScript path through one verified release after the canary before it is removed.
 
 ### Native Discovery Search
