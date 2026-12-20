@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { IDBObjectStore } from "fake-indexeddb";
 import { createConnectorOperationCoordinator } from "../domain/operation-coordinator";
 import type { ConnectorExecutor, OperationUnit } from "../domain/operation-protocol";
+import { stagedImportReadCeilingMs } from "../domain/staged-import-fit";
 import { mutatedStagedImport } from "./coordinator-mutation-support";
 import { floorFixture, hop, stagedOrigin, validationRejectedResult } from "./staged-import-floor-test-support";
 
@@ -33,7 +34,8 @@ async function fixture(durations = [1000, 1000]) {
       if (failures.report) return new Response(null, { status: 500 });
     }
     const response = await request(req);
-    if (failures.overrun && new URL(req.url).origin === stagedOrigin) f.advance(1);
+    // The first hop is a Staged read, which may use spare time up to the read ceiling; this one overruns it.
+    if (failures.overrun && new URL(req.url).origin === stagedOrigin) f.advance(stagedImportReadCeilingMs);
     return response;
   };
   const claim = (id: string) => ({

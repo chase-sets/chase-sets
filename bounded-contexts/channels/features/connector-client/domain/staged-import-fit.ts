@@ -93,6 +93,24 @@ function positiveDuration(value: unknown) {
     throw new StagedImportDispatchError("staged-import-fit-refused");
 }
 
+/**
+ * The longest one Staged read may run. TCGplayer's Staged export has been observed to take about two
+ * minutes, longer than the single measurement a qualification records.
+ * Issue: https://github.com/chase-sets/chase-sets/issues/12625
+ */
+export const stagedImportReadCeilingMs = 180_000;
+
+/**
+ * The time one Staged read may take: its qualified bound, extended by `spareMs` (time the reservation's fit
+ * does not otherwise need) up to the read ceiling. It is never shorter than the qualified bound, so a plan
+ * that fits keeps fitting, and it never applies to a write, whose bound stays exactly as qualified.
+ */
+export function stagedImportReadBound(qualifiedMs: number, spareMs: number): number {
+  positiveDuration(qualifiedMs);
+  if (!(spareMs > 0)) return qualifiedMs;
+  return Math.max(qualifiedMs, Math.min(stagedImportReadCeilingMs, qualifiedMs + Math.floor(spareMs)));
+}
+
 export function stagedImportProtocolCost(
   intervalMs: number,
   durations: readonly number[],

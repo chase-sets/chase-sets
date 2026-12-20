@@ -12,7 +12,7 @@ import { chromeSession } from "./adapters/chrome-session";
 import { chromeAlarms } from "./adapters/chrome-alarms";
 import { chromeIdentity } from "./adapters/chrome-identity";
 import { chromeAction, optionalHosts } from "./adapters/chrome-action";
-import { chromeRuntime } from "./adapters/chrome-runtime";
+import { chromeKeepAlive, chromeRuntime } from "./adapters/chrome-runtime";
 import { chromeIndexedDB } from "./adapters/chrome-indexeddb";
 import { connectorTransport } from "./adapters/connector-transport";
 import { connectorHostRegistry } from "./host-registry";
@@ -53,6 +53,8 @@ export function composeConnectorBackground({
     scheduleDeadline: (when) => alarms.create("connector-retention-deadline", { when }),
   });
   const executors = register({ retentionStore, clock, messageAccess: messaging.access });
+  // One per worker: the seller profile's staged imports and the platform profile's operator polls share it.
+  const keepAlive = chromeKeepAlive();
   const scheduler = createTcgplayerScheduler({
     ...database,
     now: clock.now,
@@ -66,6 +68,7 @@ export function composeConnectorBackground({
     storeStandIn: connectorHostRegistry.find(({ origin }) => origin.startsWith("http://127.0.0.1:"))?.origin,
     request,
     clock,
+    keepAlive,
     historyAccess: orders.access,
     skuAccess: skuReads.access,
     marketEvidenceAccess: readAccess.access,
@@ -90,5 +93,5 @@ export function composeConnectorBackground({
     },
     clock,
   });
-  return { background, retentionStore, scheduler };
+  return { background, retentionStore, scheduler, keepAlive };
 }

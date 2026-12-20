@@ -8,11 +8,17 @@ import {
   type TcgplayerStagedImportExpectedState,
 } from "./tcgplayer-staged-import-readback-verdict";
 import { isLiveExportAuthorityRequest } from "./live-export-authority";
+import { tcgplayerLaneDefaults } from "./tcgplayer-scheduler";
 import {
   isTcgplayerLiveMoveExpectedState,
   type TcgplayerLiveMoveExpectedState,
 } from "./tcgplayer-live-move-readback-verdict";
-import { assertStagedImportFit, decodeStagedImportCapturePlan, stagedImportProtocolCost } from "./staged-import-fit";
+import {
+  assertStagedImportFit,
+  decodeStagedImportCapturePlan,
+  stagedImportProtocolCost,
+  stagedImportReadBound,
+} from "./staged-import-fit";
 import {
   decodeStagedImportDispatchPolicyResponse,
   StagedImportDispatchError,
@@ -604,14 +610,14 @@ export async function prepareStagedImportDispatch(
     )
       throw new StagedImportDispatchError("staged-import-policy-unavailable");
   }
-  function fit(wait: number, currentReadComplete = false) {
+  function fitInput(wait: number, currentReadComplete: boolean) {
     const now = clock();
     const remainingRequests = plan.requests.slice(sent);
     const overhead =
       Math.max(0, remainingRequests.length - Number(currentReadComplete)) * plan.platformReadMs +
       plan.parsingMs +
       plan.reportMs;
-    assertStagedImportFit({
+    return {
       costMs: stagedImportProtocolCost(
         policy.policy.value.minimumRequestStartIntervalSeconds * 1000,
         remainingRequests.map((hop) => hop.maximumDurationMs),
@@ -626,7 +632,27 @@ export async function prepareStagedImportDispatch(
         policy.policy.effectiveUntil === null
           ? Infinity
           : Date.parse(policy.policy.effectiveUntil) - Date.parse(policy.policy.resolvedAt) - (now - policyStarted),
-    });
+    };
+  }
+  function fit(wait: number, currentReadComplete = false) {
+    assertStagedImportFit(fitInput(wait, currentReadComplete));
+  }
+  /**
+   * Time the reservation can spare beyond the remaining plan, measured as the hop about to start would be.
+   * It keeps in reserve what follows a long read but is not charged by the hop's own fit: one platform round
+   * trip (the bind or the move admission), this read's parse, and the store lane's longest spacing, which the
+   * shared scheduler applies after a request outlives its in-flight window.
+   * Issue: https://github.com/chase-sets/chase-sets/issues/12625
+   */
+  function spareMs() {
+    const input = fitInput(0, true);
+    return (
+      Math.min(input.remainingMs, input.dispatchDeadlineMs, input.policyRemainingMs - 1) -
+      input.costMs -
+      plan.platformReadMs -
+      plan.parsingMs -
+      tcgplayerLaneDefaults.store.maxDelay
+    );
   }
   let policy = await freshPolicy();
   fresh();
@@ -716,6 +742,7 @@ export async function prepareStagedImportDispatch(
         if (wait) await ports.wait(wait, signal);
         if (clock() < eligible) throw new StagedImportDispatchError("staged-import-fit-refused");
         let actualStart!: number;
+        let boundMs = hop.maximumDurationMs;
         let combined!: AbortSignal;
         const admitted = AbortSignal.any([signal, request.signal]);
         const prepare = async () => {
@@ -731,10 +758,12 @@ export async function prepareStagedImportDispatch(
           fresh();
           fit(0, true);
           actualStart = clock();
+          // A Staged read may run into time the reservation can spare; every other hop keeps its qualified bound.
+          if (kind === "read") boundMs = stagedImportReadBound(hop.maximumDurationMs, spareMs());
           startedAt = actualStart;
           sent += 1;
           if (write) writes += 1;
-          const timeout = AbortSignal.timeout(hop.maximumDurationMs);
+          const timeout = AbortSignal.timeout(boundMs);
           combined = AbortSignal.any([admitted, timeout]);
         };
         const response = await ports.provider(admitted, prepare, (send) =>
@@ -780,7 +809,7 @@ export async function prepareStagedImportDispatch(
           ]),
         );
         const completion = clock();
-        if (combined.aborted || completion - actualStart > hop.maximumDurationMs || !(await ports.fence()))
+        if (combined.aborted || completion - actualStart > boundMs || !(await ports.fence()))
           throw new StagedImportDispatchError("staged-import-outcome-unknown");
         timing = {
           ...timing,
@@ -1163,10 +1192,13 @@ export function createStagedImportReconciliationRead(
         });
       let policy = await readPolicy();
       const intervalMs = policy.policy.value.minimumRequestStartIntervalSeconds * 1000;
-      deadlineMs = Math.min(
-        600_000,
-        intervalMs + hop.maximumDurationMs + 2 * hop.platformReadMs + hop.parsingMs + hop.reportMs,
-      );
+      const aroundMs = 2 * hop.platformReadMs + hop.parsingMs + hop.reportMs;
+      // A Staged read gets the bracket's read headroom inside the same 600-second envelope; a Live read after a
+      // journaled move keeps its qualified bound. Issue: https://github.com/chase-sets/chase-sets/issues/12625
+      const readMs = liveMove
+        ? hop.maximumDurationMs
+        : stagedImportReadBound(hop.maximumDurationMs, 600_000 - intervalMs - aroundMs - hop.maximumDurationMs);
+      deadlineMs = Math.min(600_000, intervalMs + readMs + aroundMs);
       const fit = (wait: number, policyRead: boolean) => {
         const now = clock();
         const elapsed = now - policyStarted;
@@ -1179,7 +1211,7 @@ export function createStagedImportReconciliationRead(
         assertStagedImportFit({
           costMs: stagedImportProtocolCost(
             intervalMs,
-            [hop.maximumDurationMs],
+            [readMs],
             wait,
             (policyRead ? hop.platformReadMs : 0) + hop.parsingMs + hop.reportMs,
           ),
@@ -1237,7 +1269,7 @@ export function createStagedImportReconciliationRead(
         fit(0, false);
         actualStart = clock();
         sent = true;
-        combined = AbortSignal.any([admitted, AbortSignal.timeout(hop.maximumDurationMs)]);
+        combined = AbortSignal.any([admitted, AbortSignal.timeout(readMs)]);
       };
       const complete = async (completion: number) => {
         timing = {
@@ -1290,7 +1322,7 @@ export function createStagedImportReconciliationRead(
           ]),
         );
         const completion = clock();
-        if (combined.aborted || completion - actualStart > hop.maximumDurationMs || !(await ports.fence()))
+        if (combined.aborted || completion - actualStart > readMs || !(await ports.fence()))
           throw new StagedImportDispatchError("staged-import-outcome-unknown");
         await complete(completion);
         return response;
