@@ -39,12 +39,11 @@ the parser refuses and PostgreSQL's rejections (a NOT NULL, timestamp or
 founder number failure). The plan is `plan` in `src/lib.rs`; the badge read
 and write run in `src/postgres.rs`.
 
-The reset is the group's `truncate-owned-tables` over its two tables, through
-the shared runner's `truncate_owned_tables`; a foreign key into either from
-outside the group refuses it. The second table,
-`identity_account_display_name_reservations`, is written by registration,
-not by this projection, so a reset on either side empties it and no replay
-restores it. This port keeps the incumbent's reset rather than change it.
+The reset is the group's `truncate-owned-tables` over its one table, through
+the shared runner's `truncate_owned_tables`; a foreign key into it from
+outside the group refuses it. Registration's
+`identity_account_display_name_reservations` is not the projection's output
+and no replay restores it, so neither reset touches it.
 
 ## Differences from the incumbent
 
@@ -67,7 +66,7 @@ quarantine through creation, profile updates, enforcement with and without a
 reference, legacy status facts, the founders window, badge assignment and
 removal over a stored set with unknown and repeated keys, an unknown account,
 numbers and booleans bound as text, a stream outside the account prefix,
-handback in both directions, truncate and replay (which empties the
+handback in both directions, truncate and replay (which keeps the
 reservations on both sides), operator rebuild, PostgreSQL rejections and
 retries, a refused enforcement, and the stalls. Before wiring, census the
 stored account facts for the stalling shapes above: one such fact stalls the

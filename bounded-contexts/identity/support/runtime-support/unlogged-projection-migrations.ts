@@ -6,7 +6,6 @@ export const identityUnloggedProjectionSchemaMigrations: readonly BcSchemaMigrat
     description: "Store replayable Identity projections as unlogged tables.",
     statements: [
       "SET lock_timeout = '5s';",
-      "ALTER TABLE identity_account_display_name_reservations SET UNLOGGED;",
       "ALTER TABLE identity_accounts SET UNLOGGED;",
       "ALTER TABLE identity_api_key_lookup SET UNLOGGED;",
       "ALTER TABLE identity_api_keys SET UNLOGGED;",

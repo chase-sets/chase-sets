@@ -79,18 +79,33 @@ export type PromotionTargetDiscovery = Readonly<{
   bindings: ReadonlyMap<string, PromotionTargetBinding | null>;
 }>;
 
-function isLatestReleaseForTargets(
+/**
+ * Whether the key's most recent binding event that involves one of these
+ * targets is a release. A later binding to an unrelated target (for example a
+ * candidate's own allocated target left by an attempt that failed after it
+ * acquired) does not restore the released source's claim; a later binding back
+ * to one of its targets does.
+ */
+function isReleasedFromTargets(
   key: PromotionTargetKey,
   targetIds: ReadonlySet<string>,
   histories: ReadonlyMap<string, readonly StoredEvent[]>,
 ): boolean {
-  const latest = histories.get(promotionTargetBindingStream(key))?.at(-1);
-  if (!latest || latest.eventType !== "catalog.promotion-target.released") return false;
-  const release = promotionTargetReleaseSchema.parse(latest.payload);
-  return (
-    promotionTargetKeyIdentity(release.key) === promotionTargetKeyIdentity(key) &&
-    targetIds.has(release.previousTargetId)
-  );
+  const history = histories.get(promotionTargetBindingStream(key)) ?? [];
+  const identity = promotionTargetKeyIdentity(key);
+  for (let index = history.length - 1; index >= 0; index--) {
+    const event = history[index]!;
+    if (event.eventType === "catalog.promotion-target.released") {
+      const release = promotionTargetReleaseSchema.parse(event.payload);
+      if (promotionTargetKeyIdentity(release.key) !== identity) return false;
+      if (targetIds.has(release.previousTargetId)) return true;
+    } else if (event.eventType === "catalog.promotion-target.bound") {
+      const binding = promotionTargetBindingSchema.parse(event.payload);
+      if (promotionTargetKeyIdentity(binding.key) !== identity) return false;
+      if (targetIds.has(binding.targetId)) return false;
+    } else return false;
+  }
+  return false;
 }
 
 function validatePromotionTargetEvent(
@@ -264,13 +279,13 @@ export async function discoverPromotionTargets(input: {
         }
         const locatedBy = sourceLocatedBy.get(streamId) ?? new Set<string>();
         // A source remains guarded evidence, but a source reached only through
-        // references released from all of its known targets is no longer an
-        // ownership candidate for a later acquisition.
+        // references released from all of its known targets, and not bound back
+        // to any of them since, is no longer an ownership candidate.
         const excluded =
           locatedBy.size > 0 &&
           [...locatedBy].every((identity) => {
             const key = keys.get(identity);
-            return key !== undefined && isLatestReleaseForTargets(key, targets, histories);
+            return key !== undefined && isReleasedFromTargets(key, targets, histories);
           });
         if (excluded) {
           excludedSources.set(streamId, { id, source, targets });
@@ -325,7 +340,7 @@ export async function discoverPromotionTargets(input: {
         locatedBy.size > 0 &&
         [...locatedBy].every((identity) => {
           const key = keys.get(identity);
-          return key !== undefined && isLatestReleaseForTargets(key, excluded.targets, histories);
+          return key !== undefined && isReleasedFromTargets(key, excluded.targets, histories);
         });
       if (!stillExcluded) {
         admitSource(streamId, excluded.id, excluded.source);
@@ -346,7 +361,7 @@ export async function discoverPromotionTargets(input: {
     if (!current) {
       // A canonical release supersedes an old raw-key stream. Do not let the
       // retained v1 history resurrect ownership after an operator detach.
-      if (isLatestReleaseForTargets(binding.key, new Set([binding.targetId]), histories)) continue;
+      if (isReleasedFromTargets(binding.key, new Set([binding.targetId]), histories)) continue;
       bindings.set(identity, binding);
       continue;
     }
