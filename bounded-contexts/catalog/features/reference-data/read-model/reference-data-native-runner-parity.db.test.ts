@@ -513,10 +513,39 @@ it.skipIf(!config)(
         note("a", await probe());
         await ts();
         await parity();
-        console.info("a-rows", JSON.stringify((await rows(native)).map(({ updated_at, ...r }) => r)));
-        console.info("a-records", JSON.stringify((await records(native)).map(({ updated_at, ...r }) => r)));
-        console.info("a-outbox", JSON.stringify((await outbox(native)).map((o) => o.patch_key)));
-        console.info("a-heads", JSON.stringify(await heads(native)));
+        // Attribute keys that are not an array are the empty list.
+        expect((await rows(native)).map((r) => [r.reference_type_id, r.key, r.name, r.description, r.attribute_keys, r.status])).toEqual([
+          ["c_a", "7", "Set", "", "[]", "archived"],
+          ["c_b", "key_c_b", "Name c_b", "About c_b", '[{"k": 1}, null]', "draft"],
+          ["c_d", "key_d2", "Name c_d", "About c_d", "[]", "active"],
+        ]);
+        expect((await rows(native)).find((r) => r.reference_type_id === "c_a")?.name_i18n).toBe(
+          '{"values": {"en": "Set", "fr-CA": "Série"}, "defaultLocale": "en"}',
+        );
+        // Attributes that are not an object and relationships that are not an
+        // array are empty; a second creation keeps the status.
+        expect(
+          (await records(native)).map((r) => [r.reference_record_id, r.type_key, r.key, r.name, r.attributes, r.relationships, r.status]),
+        ).toEqual([
+          ["r_a", "series", "8", "Name r_a", "{}", "[]", "active"],
+          ["r_b", "set", "key_r_b", "B2", "{}", "[]", "deprecated"],
+          ["r_c", "set", "key_r_c", "Name r_c", "{}", "[]", "draft"],
+        ]);
+        // One invalidation per handled fact, on its family's admin topic; a
+        // record created under a type stream invalidates the records surface.
+        const outboxKeys = (await outbox(native)).map((o) => o.patch_key);
+        expect(outboxKeys).toHaveLength(20);
+        expect(new Set(outboxKeys)).toEqual(
+          new Set([
+            ...["c_a", "c_b", "c_missing", "c_d"].map((id) => "reference-types:" + stream(id)),
+            ...["r_a", "r_b", "r_missing"].map((id) => "reference-records:" + recordStream(id)),
+            "reference-records:" + stream("r_c"),
+          ]),
+        );
+        expect(await heads(native)).toMatchObject([
+          { topic: "catalog:admin:reference-records", patch_key: "reference-records:" + stream("r_c") },
+          { topic: "catalog:admin:reference-types", patch_key: "reference-types:" + stream("c_d") },
+        ]);
         console.info("a: lifecycle, attributes, unknown types and records and filters, with their invalidations");
 
         // Hand the leased checkpoint to the incumbent on the native target and back.
@@ -578,7 +607,7 @@ it.skipIf(!config)(
         await revise("q1");
         await create("q2", { name: { values: { english: "x" } } });
         await revise("q3", {}, "catalog.reference-typex-q3");
-        await create("q4", { key: "key_c_b" });
+        await create("q4", { key: "set_b" });
         await create("q5", { referenceTypeId: undefined });
         await createRecord("q6", { typeKey: undefined });
         await change("c_b", "deprecated");
