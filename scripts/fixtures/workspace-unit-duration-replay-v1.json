@@ -29,6 +29,15 @@
       "observedDurationMs": 2562
     },
     {
+      "runId": 50581558598,
+      "runAttempt": 1,
+      "jobId": 156075751828,
+      "invocation": "test--exclude-test-profile=db",
+      "workspace": "@chase-sets/tcgplayer-qualification-probe",
+      "script": "test",
+      "observedDurationMs": 15859
+    },
+    {
       "runId": 37457120754,
       "runAttempt": 1,
       "jobId": 112247581049,
