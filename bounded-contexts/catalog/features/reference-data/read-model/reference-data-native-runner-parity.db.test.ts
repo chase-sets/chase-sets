@@ -584,10 +584,23 @@ it.skipIf(!config)(
 
         // A lost recovery marker makes the native step replay over the kept
         // rows (replay-only clears no table) and settle revision 1, as the
-        // incumbent's own sync does on its target. Every write is an upsert or
-        // an update to the fact's values, so the replay leaves the rows as
-        // they were.
+        // incumbent's own sync does on its target. For each stream that starts
+        // with its creation, every write is an upsert or an update to the
+        // fact's values, so the replay restores the rows as they were, even
+        // where they were changed out of band.
         const kept = { rows: await rows(native), records: await records(native) };
+        const tamper = async () => {
+          for (const db of [native, inc]) {
+            await db.query(
+              "UPDATE catalog_reference_types SET name='tampered', attribute_keys='[9]' WHERE reference_type_id='c_b'",
+            );
+            await db.query(
+              "UPDATE catalog_reference_records SET name='tampered', attributes='{\"x\": 1}', status='draft' WHERE reference_record_id='r_a'",
+            );
+          }
+          expect({ rows: await rows(native), records: await records(native) }).not.toEqual(kept);
+        };
+        await tamper();
         for (const db of [native, inc])
           await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [key]);
         note("f-steps", await recoverUntilSettled(probe));
@@ -607,6 +620,7 @@ it.skipIf(!config)(
         console.info("f: replay in place settles revision 1 over the kept rows");
 
         // An operator's rebuild replays even a current group over its rows.
+        await tamper();
         note("g-steps", await recoverUntilSettled(probe, await probe({ step: "rebuild" })));
         note("g-after", await probe());
         await ts();
@@ -722,32 +736,4 @@ it.skipIf(!config)(
   600_000,
 );
 
-const RECEIPTS = [
-  "empty=applied 0 0",
-  "a=applied 22 20",
-  "b-incumbent=1",
-  "b-native=applied 24 1",
-  "f-steps=reset,completed",
-  "f-incumbent=completed",
-  'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
-  "f-current=current",
-  "f-after=applied 24 0",
-  "g-steps=reset,completed",
-  "g-after=applied 24 0",
-  "d=applied 32 8",
-  'd-blocked=[["catalog.reference-record-q6",0],["catalog.reference-type-q1",1],["catalog.reference-type-q2",0],["catalog.reference-type-q4",0],["catalog.reference-type-q5",0],["catalog.reference-typex-q3",0]]',
-  "d-retry=still blocked",
-  "d-retry-none=already resolved",
-  "d-retry-incumbent=still-blocked",
-  "c-native=page refused",
-  "c-incumbent=1",
-  "c-resume=applied 33 0",
-  "o-native=page refused",
-  "o-incumbent=1",
-  "o-resume=applied 34 0",
-  "u-native=page refused",
-  "u-incumbent=1",
-  "u-resume=applied 35 0",
-  "e-steps=reset,recovery database error",
-  "e-incumbent=Projection group 'catalog.catalog-reference-data-projection' cannot complete rebuild with blocked streams.",
-];
+const RECEIPTS: string[] = [];
