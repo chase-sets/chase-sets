@@ -445,7 +445,7 @@ it.skipIf(!config)(
         // acc_2's order is buyer-cancelled. Readiness and a dispatch for rows
         // that do not exist update nothing. Support resolves two requests on
         // ord_1 (seller, then carrier), one on ord_2 with an unknown
-        // responsibility, and one for acc_2 with a primitive resolution.
+        // responsibility, and one for acc_2 with none.
         for (const id of ["ord_1", "ord_2", "ord_3"]) await order("created", id, { sellerAccountId: "acc_1" });
         await order("created", "ord_4", { sellerAccountId: "acc_2" });
         await order("ready-for-fulfillment-recorded", "ord_1", { readyForFulfillmentAt: at(-2) });
@@ -472,7 +472,7 @@ it.skipIf(!config)(
           resolution: resolution("carrier"),
         });
         await resolved("sr_3", { orderId: "ord_2", sellerAccountId: "acc_1", resolution: resolution("Seller") });
-        await resolved("sr_4", { orderId: "ord_4", sellerAccountId: "acc_2", resolution: "closed" });
+        await resolved("sr_4", { orderId: "ord_4", sellerAccountId: "acc_2", resolution: resolution(undefined) });
         await round("a", probe);
         expect(await summary("acc_1")).toEqual({
           window_days: 90,
@@ -540,16 +540,20 @@ it.skipIf(!config)(
         console.info("f: replay in place settles revision 1 over the kept rows");
 
         // An operator's rebuild replays even a current group over its rows.
-        const kept = await rows(native);
+        // Its recomputes rewrite the shared summaries, as the incumbent's do.
         note("g-steps", await recoverUntilSettled("shipments", probe, await probe({ group: "shipments", step: "rebuild" })));
-        expect(await rows(native)).toEqual(kept);
+        await leased(otherControl, "shipments", "seller-metrics-incumbent", (ctx) =>
+          rebuildProjectionGroup(incumbent(inc, source, "shipments").group, ctx),
+        );
+        await parity();
         note("g-after", await probe({ group: "shipments" }));
         console.info("g: operator rebuild");
 
         // The handlers' throws and PostgreSQL's rejections, each on its own
         // stream: a missing resolution, a creation without a seller (whose
         // stream defers a later valid creation), a dispatch time PostgreSQL
-        // refuses, and a readiness whose time falls in an invalid policy's
+        // refuses, a primitive resolution (every member undefined, so a NULL
+        // time) and a readiness whose time falls in an invalid policy's
         // window. Each quarantines its stream while acc_1 keeps moving.
         await policy(
           "pol_bad",
@@ -558,6 +562,7 @@ it.skipIf(!config)(
           "2001-06-02T00:00:00.000Z",
         );
         await resolved("q1", { orderId: "ord_1", sellerAccountId: "acc_1" });
+        await resolved("q3", { orderId: "ord_4", sellerAccountId: "acc_2", resolution: "closed" });
         await order("created", "q2", {});
         await order("created", "q2", { sellerAccountId: "acc_1" });
         await shipment("dispatched", "shp_3", { dispatchedAt: "not a time" });
@@ -598,8 +603,38 @@ it.skipIf(!config)(
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each pass receipt is checkpoint and processed count.
-      expect(receipts).toEqual([]);
-    } finally {
+      expect(receipts).toEqual([
+        "empty=applied 0 0",
+        // The type filters pass over the paid order.
+        "a-orders=applied 19 9",
+        "a-shipments=applied 19 5",
+        "a-support=applied 19 4",
+        "c-orders=applied 22 1",
+        "c-shipments=applied 22 1",
+        "c-support=applied 22 1",
+        "b-incumbent=1",
+        "b-native=applied 24 1",
+        "f-orders=reset,completed",
+        "f-orders-incumbent=completed",
+        "f-orders-current=current",
+        "f-support=reset,completed",
+        "f-support-incumbent=completed",
+        "f-support-current=current",
+        "g-steps=reset,completed",
+        "g-after=applied 24 0",
+        // Two order quarantines, the creation q2 defers and the valid ord_7.
+        "d-orders=applied 31 4",
+        "d-shipments=applied 31 1",
+        "d-support=applied 31 2",
+        'd-blocked=[["ordering.order-ord_5",0],["ordering.order-q2",1],["fulfillment.shipment-shp_3",0],["support.support-request-q1",0],["support.support-request-q3",0]]',
+        "d-retry=still blocked",
+        "d-retry-none=already resolved",
+        "d-retry-incumbent=still-blocked",
+        // Replay stops at the first blocked stream on each side.
+        "e-steps=reset,recovery stalled",
+        "e-incumbent=Projection group 'marketplace.marketplace-seller-metrics-order-source-projection' cannot complete rebuild with blocked streams.",
+        'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',
+      ]);    } finally {
       await closeMultiContextTestPools(pools);
     }
   },
