@@ -313,18 +313,25 @@ if (mode === "hang") {
   const progress = (entry) => appendFileSync(process.env.PLAYWRIGHT_PROGRESS_FILE, JSON.stringify(entry) + "\n");
   const keys = "deployables/corten-pilot/e2e/admin/access-api-keys.spec.ts";
   const sessions = "deployables/corten-pilot/e2e/admin/access-sessions.spec.ts";
-  progress({ event: "begin", file: keys, line: 20, title: "API keys > lists keys", retry: 0 });
-  progress({ event: "end", file: keys, line: 20, title: "API keys > lists keys", retry: 0, status: "passed", durationMs: 2400 });
+  const at = (id, file, line, title) => ({ id, file, line, title });
+  progress({ event: "begin", ...at("a1-lists", keys, 20, "API keys > lists keys"), retry: 0 });
+  progress({ event: "end", ...at("a1-lists", keys, 20, "API keys > lists keys"), retry: 0, status: "passed", durationMs: 2400 });
   for (const retry of [0, 1, 2]) {
-    progress({ event: "begin", file: keys, line: 30, title: "API keys > revokes a key", retry });
-    progress({ event: "end", file: keys, line: 30, title: "API keys > revokes a key", retry, status: "timedOut", durationMs: 30000 });
+    progress({ event: "begin", ...at("a1-revokes", keys, 30, "API keys > revokes a key"), retry });
+    progress({ event: "end", ...at("a1-revokes", keys, 30, "API keys > revokes a key"), retry, status: "timedOut", durationMs: 30000 });
   }
-  progress({ event: "begin", file: marker + ".ts", line: 1, title: marker, retry: 0 });
+  progress({ event: "begin", ...at("a1-unlisted", marker + ".ts", 1, marker), retry: 0 });
   // A title is never printed, even for a listed spec: it could carry workflow commands or page text.
-  progress({ event: "begin", file: keys, line: 40, title: "\n::error::" + marker, retry: 0 });
-  progress({ event: "end", file: keys, line: 40, title: "\n::error::" + marker, retry: 0, status: "failed", durationMs: 1000 });
+  progress({ event: "begin", ...at("a1-hostile", keys, 40, "\n::error::" + marker), retry: 0 });
+  progress({ event: "end", ...at("a1-hostile", keys, 40, "\n::error::" + marker), retry: 0, status: "failed", durationMs: 1000 });
+  // Two tests generated at one source line stay apart by id: one finished, one still running.
+  progress({ event: "begin", ...at("a1-loop-a", keys, 50, "API keys > variant a"), retry: 0 });
+  progress({ event: "end", ...at("a1-loop-a", keys, 50, "API keys > variant a"), retry: 0, status: "passed", durationMs: 500 });
+  progress({ event: "begin", ...at("a1-loop-b", keys, 50, "API keys > variant b"), retry: 0 });
+  // An entry without a usable id is ignored.
+  progress({ event: "end", ...at("bad id\n" + marker, keys, 50, "x"), retry: 0, status: "failed", durationMs: 1 });
   appendFileSync(process.env.PLAYWRIGHT_PROGRESS_FILE, "{not json " + marker + "\n");
-  progress({ event: "begin", file: sessions, line: 12, title: "Sessions > signs out other devices", retry: 0 });
+  progress({ event: "begin", ...at("a1-sessions", sessions, 12, "Sessions > signs out other devices"), retry: 0 });
 }
 if (mode === "hang") setInterval(() => {}, 1000);
 if (mode === "hang") await new Promise(() => {});
@@ -8137,7 +8144,11 @@ cat "$GITHUB_OUTPUT"`,
     expect(result.status).toBe(1);
     expect(result.calls.map(([system]) => system)).toEqual(["corten-marketplace", "corten-admin", "corten-public"]);
     expect(result.output).toContain("corten-admin: no Playwright report");
-    expect(result.output).toContain("  before it ended: 3 finished (1 passed, 2 not passed, 0 skipped)");
+    expect(result.output).toContain("  before it ended: 4 finished (2 passed, 2 not passed, 0 skipped)");
+    expect(result.output).toContain(
+      "  unfinished deployables/corten-pilot/e2e/admin/access-api-keys.spec.ts:50: attempt 1 was running",
+    );
+    expect(result.output).not.toContain("a1-");
     expect(result.output).toContain(
       "  not passed deployables/corten-pilot/e2e/admin/access-api-keys.spec.ts:30: timedOut after 3 attempt(s), 90s",
     );

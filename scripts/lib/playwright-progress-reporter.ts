@@ -36,6 +36,8 @@ export default class ProgressReporter implements Reporter {
 
   private identity(test: TestCase) {
     return {
+      // Playwright's opaque test id tells apart tests generated at one source line; it is never printed.
+      id: test.id,
       file: relative(this.rootDir, test.location.file).replaceAll("\\", "/"),
       line: test.location.line,
     };

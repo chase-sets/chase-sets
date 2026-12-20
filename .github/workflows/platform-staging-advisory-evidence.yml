@@ -623,11 +623,16 @@ jobs:
                   continue;
                 }
                 if (!knownSpecs.has(entry?.file) || !Number.isSafeInteger(entry?.line)) continue;
-                const key = `${entry.file}:${entry.line}`;
+                // Tests generated at one source line share it, so the opaque test id keys them; it is never printed.
+                if (typeof entry.id !== "string" || !/^[A-Za-z0-9_-]{1,128}$/u.test(entry.id)) continue;
+                const key = entry.id;
+                const where = `${entry.file}:${entry.line}`;
                 const attempts = (Number.isSafeInteger(entry.retry) ? entry.retry : 0) + 1;
-                if (entry.event === "begin") tests.set(key, { attempts, status: null, ms: tests.get(key)?.ms ?? 0 });
-                else if (entry.event === "end" && tests.has(key))
+                if (entry.event === "begin")
+                  tests.set(key, { where, attempts, status: null, ms: tests.get(key)?.ms ?? 0 });
+                else if (entry.event === "end" && tests.get(key)?.where === where)
                   tests.set(key, {
+                    where,
                     attempts,
                     status: statuses.has(entry.status) ? entry.status : "unknown",
                     ms: (tests.get(key).ms ?? 0) + (Number.isFinite(entry.durationMs) ? entry.durationMs : 0),
@@ -638,7 +643,8 @@ jobs:
               lines.push(
                 `  before it ended: ${ended.length} finished (${tally("passed")} passed, ${ended.length - tally("passed") - tally("skipped")} not passed, ${tally("skipped")} skipped)`,
               );
-              for (const [key, test] of tests) {
+              for (const test of tests.values()) {
+                const key = test.where;
                 const seconds = Math.round(test.ms / 1000);
                 if (test.status === null) lines.push(`  unfinished ${key}: attempt ${test.attempts} was running`);
                 else if (test.status !== "passed" && test.status !== "skipped")
