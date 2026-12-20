@@ -1,0 +1,280 @@
+//! Read-only shadow census for a native projection cutover: rebuilds the named
+//! registered groups from the start of a deployed environment's stored facts
+//! into a disposable target and control plane, with the same runner code the
+//! host serves, and reports how each rebuild ended. Every source session is
+//! read-only for its whole life (`read_only_sources`), so the deployed
+//! environment is only read. stdin carries one JSON document:
+//! `{"groups": [...], "sources": {context: url}, "target": url, "control": url,
+//! "indexing": bool?, "stepLimit": n?}`. stdout carries one JSON document with
+//! each group's outcome, step count, processed events and checkpoints. No URL,
+//! payload, stream or event identifier is ever written.
+// The host's registry; this tool uses only each group's replay contract and recovery.
+#[allow(dead_code)]
+#[path = "../projections/shared.rs"]
+mod shared;
+
+use chase_sets_projection_runner::postgres::{
+    Endpoint, Endpoints, Error, GroupRecovered, GroupRecovery, Recovered, Recovery, Request,
+    read_only_sources,
+};
+use serde_json::{Map, Value, json};
+use shared::{GROUPS, Group, MULTI_GROUPS, MultiGroup, Sources};
+use std::io::{self, Read, Write};
+use std::process::ExitCode;
+use url::Url;
+
+const INPUT_LIMIT: u64 = 64 * 1024;
+const OWNER: &str = "native-census";
+/// The schema every deployed context role writes (the worker's host targets).
+const SCHEMA: &str = "public";
+const DEFAULT_STEP_LIMIT: u64 = 100_000;
+
+/// A context URL's endpoint: its role and database, as the host derives them.
+struct Binding {
+    url: String,
+    role: String,
+    database: String,
+}
+
+impl Binding {
+    fn parse(value: &Value) -> Option<Self> {
+        let url = value.as_str()?;
+        let parsed = Url::parse(url).ok()?;
+        let role = parsed.username();
+        let database = parsed.path().strip_prefix('/')?;
+        let plain = |s: &str| {
+            !s.is_empty()
+                && s.len() <= 63
+                && s.bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+        };
+        (plain(role) && plain(database)).then(|| Binding {
+            url: url.to_owned(),
+            role: role.to_owned(),
+            database: database.to_owned(),
+        })
+    }
+
+    fn endpoint(&self) -> Endpoint<'_> {
+        Endpoint {
+            url: &self.url,
+            database: &self.database,
+            role: &self.role,
+            schema: SCHEMA,
+            database_comment: None,
+        }
+    }
+}
+
+enum Selected {
+    Single(&'static Group),
+    Multi(&'static MultiGroup),
+}
+
+impl Selected {
+    fn find(name: &str) -> Option<Self> {
+        GROUPS
+            .iter()
+            .find(|g| g.name == name)
+            .map(Selected::Single)
+            .or_else(|| {
+                MULTI_GROUPS
+                    .iter()
+                    .find(|g| g.name == name)
+                    .map(Selected::Multi)
+            })
+    }
+    fn target(&self) -> Option<&'static str> {
+        match self {
+            Selected::Single(g) => Some(g.replay.target),
+            Selected::Multi(g) => g.members.first().map(|m| m.replay.target),
+        }
+    }
+    fn sources(&self) -> Vec<&'static str> {
+        match self {
+            Selected::Single(g) => vec![g.replay.source],
+            Selected::Multi(g) => g.members.iter().map(|m| m.replay.source).collect(),
+        }
+    }
+}
+
+/// One step's progress: whether the rebuild finished, and the events it applied.
+enum Progress {
+    Done(Vec<i64>),
+    More(u64),
+}
+
+fn single_step(step: Recovered) -> Progress {
+    match step.step {
+        Recovery::Current => Progress::Done(vec![]),
+        Recovery::Completed { checkpoint } => Progress::Done(vec![checkpoint]),
+        Recovery::Reset => Progress::More(0),
+        Recovery::Replayed { processed, .. } => Progress::More(processed),
+    }
+}
+
+fn group_step(step: GroupRecovered) -> Progress {
+    match step.step {
+        GroupRecovery::Current => Progress::Done(vec![]),
+        GroupRecovery::Completed { members } => {
+            Progress::Done(members.iter().map(|m| m.checkpoint).collect())
+        }
+        GroupRecovery::Reset => Progress::More(0),
+        GroupRecovery::Replayed { members } => {
+            Progress::More(members.iter().map(|m| m.processed).sum())
+        }
+    }
+}
+
+fn error_name(error: Error) -> &'static str {
+    match error {
+        Error::Identity => "identity",
+        Error::Session => "session",
+        Error::Lease => "lease",
+        Error::Source => "source",
+        Error::Generation => "generation",
+        Error::Recovery => "recovery",
+        Error::State => "stalled",
+        Error::Handler => "handler",
+        Error::TransactionBudget => "transaction-budget",
+        Error::Database => "database",
+        Error::Cursor => "cursor",
+        Error::Drain => "drain",
+    }
+}
+
+async fn census(input: Value) -> Option<Value> {
+    let names: Vec<&str> = input
+        .get("groups")?
+        .as_array()?
+        .iter()
+        .map(Value::as_str)
+        .collect::<Option<_>>()?;
+    if names.is_empty() || names.len() > 32 {
+        return None;
+    }
+    let selected: Vec<Selected> = names
+        .iter()
+        .map(|name| Selected::find(name))
+        .collect::<Option<_>>()?;
+    // One disposable target holds one context's read model.
+    let target_context = selected.first()?.target()?;
+    if selected.iter().any(|s| s.target() != Some(target_context)) {
+        return None;
+    }
+    let sources = input.get("sources")?.as_object()?;
+    let mut bound: Vec<(&str, Binding)> = Vec::new();
+    for (context, url) in sources {
+        bound.push((context.as_str(), Binding::parse(url)?));
+    }
+    let source = |context: &str| bound.iter().find(|(c, _)| *c == context).map(|(_, b)| b);
+    for s in &selected {
+        if s.sources().iter().any(|c| source(c).is_none()) {
+            return None;
+        }
+    }
+    let target = Binding::parse(input.get("target")?)?;
+    let control = Binding::parse(input.get("control")?)?;
+    let indexing = match input.get("indexing") {
+        None => None,
+        Some(v) => Some(v.as_bool()?),
+    };
+    let limit = match input.get("stepLimit") {
+        None => DEFAULT_STEP_LIMIT,
+        Some(v) => v
+            .as_u64()
+            .filter(|n| (1..=DEFAULT_STEP_LIMIT).contains(n))?,
+    };
+    // Before any session: every source session from here on refuses writes.
+    read_only_sources();
+    let mut results = Vec::new();
+    for (name, group) in names.iter().zip(&selected) {
+        let mut request = Request::Rebuild;
+        let mut steps = 0u64;
+        let mut processed = 0u64;
+        let mut entry = Map::new();
+        entry.insert("group".into(), json!(name));
+        let outcome = loop {
+            if steps == limit {
+                break json!({"outcome": "step-limit"});
+            }
+            steps += 1;
+            let step = match group {
+                Selected::Single(g) => {
+                    let endpoints = Endpoints {
+                        source: source(g.replay.source)?.endpoint(),
+                        target: target.endpoint(),
+                        control: control.endpoint(),
+                    };
+                    (g.recover)(endpoints, OWNER, request)
+                        .await
+                        .map(|r| r.map(single_step))
+                }
+                Selected::Multi(g) => {
+                    // A group that reads the indexing decision runs only with one.
+                    let decision = match (g.indexing, indexing) {
+                        (true, Some(d)) => d,
+                        (true, None) => break json!({"outcome": "indexing-required"}),
+                        (false, _) => false,
+                    };
+                    let endpoints = Sources {
+                        sources: g
+                            .members
+                            .iter()
+                            .map(|m| source(m.replay.source).map(Binding::endpoint))
+                            .collect::<Option<_>>()?,
+                        target: target.endpoint(),
+                        control: control.endpoint(),
+                    };
+                    (g.recover)(&endpoints, OWNER, decision, request)
+                        .await
+                        .map(|r| r.map(group_step))
+                }
+            };
+            match step {
+                Ok(None) => break json!({"outcome": "contended"}),
+                Ok(Some(Progress::Done(checkpoints))) => {
+                    break json!({"outcome": "completed", "checkpoints": checkpoints});
+                }
+                Ok(Some(Progress::More(n))) => {
+                    processed = processed.saturating_add(n);
+                    request = Request::Recover;
+                }
+                Err(error) => break json!({"outcome": "failed", "error": error_name(error)}),
+            }
+        };
+        if let Value::Object(fields) = outcome {
+            entry.extend(fields);
+        }
+        entry.insert("steps".into(), json!(steps));
+        entry.insert("processed".into(), json!(processed));
+        results.push(Value::Object(entry));
+    }
+    Some(json!({"target": target_context, "groups": results}))
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> ExitCode {
+    std::panic::set_hook(Box::new(|_| {}));
+    let mut input = Vec::new();
+    if io::stdin()
+        .take(INPUT_LIMIT + 1)
+        .read_to_end(&mut input)
+        .is_err()
+        || input.len() as u64 > INPUT_LIMIT
+    {
+        return ExitCode::FAILURE;
+    }
+    let Ok(value) = serde_json::from_slice::<Value>(&input) else {
+        return ExitCode::FAILURE;
+    };
+    drop(input);
+    let Some(report) = census(value).await else {
+        return ExitCode::from(2);
+    };
+    let mut out = io::stdout().lock();
+    if serde_json::to_writer(&mut out, &report).is_err() || out.write_all(b"\n").is_err() {
+        return ExitCode::FAILURE;
+    }
+    ExitCode::SUCCESS
+}

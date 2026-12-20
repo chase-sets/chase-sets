@@ -46,6 +46,8 @@ function applicationOutcome(
 // SYNTHETIC read-only adapter controls, not application execution or DB proof.
 async function readFacts(input: {
   outcomes?: readonly CatalogMergeCandidateBulkUnitResult[];
+  // Applications the candidate projection records, whatever jobs are retained.
+  projected?: readonly Readonly<Record<string, unknown>>[];
   legacy?: boolean;
   candidateCount?: number;
   failedUnitCodes?: readonly (string | null)[];
@@ -96,6 +98,8 @@ async function readFacts(input: {
             updated_at: at,
           },
         ];
+      } else if (sql.includes("FROM catalog_merge_candidates") && sql.includes("applied_catalog_item_id IS NOT NULL")) {
+        rows = [...(input.projected ?? [])];
       } else if (sql.includes("FROM catalog_merge_candidates") && sql.includes("GROUP BY status")) {
         rows = [{ status: "promoted", promotion_intent: "create-catalog-item", total: input.candidateCount ?? 1 }];
       } else if (sql.includes("FROM catalog_merge_candidates")) {
@@ -188,6 +192,41 @@ describe("completed candidate application counting (synthetic adapter)", () => {
     await expect(
       readFacts({ outcomes: [{ ...applicationOutcome("synthetic_candidate_0", "create"), appliedMode: null }] }),
     ).rejects.toThrow("malformed");
+  });
+
+  it("counts a projected application whose reporting job was age-swept", async () => {
+    const facts = await readFacts({
+      legacy: true,
+      outcomes: [],
+      projected: [
+        {
+          candidate_id: "synthetic_candidate_0",
+          applied_catalog_item_id: "synthetic_item_synthetic_candidate_0",
+          applied_mode: "create",
+          application_approval_version: "2",
+          application_plan_fingerprint: "synthetic_plan_synthetic_candidate_0",
+        },
+      ],
+    });
+    expect(facts.manifest.promotions).toEqual({ create: 1, update: 0, ignore: 0, defer: 0 });
+    expect(facts.unknownFacts).toEqual([]);
+  });
+
+  it("refuses a projected application that disagrees with a retained report", async () => {
+    await expect(
+      readFacts({
+        outcomes: [applicationOutcome("synthetic_candidate_0", "create")],
+        projected: [
+          {
+            candidate_id: "synthetic_candidate_0",
+            applied_catalog_item_id: "synthetic_other_item",
+            applied_mode: "create",
+            application_approval_version: 2,
+            application_plan_fingerprint: "synthetic_plan_synthetic_candidate_0",
+          },
+        ],
+      }),
+    ).rejects.toThrow("disagrees with its job report");
   });
 
   it("refuses conflicting recovered applications", async () => {

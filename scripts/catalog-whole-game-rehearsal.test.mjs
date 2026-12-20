@@ -177,7 +177,13 @@ describe("restart-safe scope convergence", () => {
       },
       waitForPromoteJob: async () => null,
     });
-    const declarations = ["wholeGameSettle", "wholeGameQuery", "promoteJobsPath", "readReadyCandidateCount"]
+    const declarations = [
+      "wholeGameSettle",
+      "wholeGameQuery",
+      "promoteJobsPath",
+      "readReadyCandidateCount",
+      "readProjectedApplications",
+    ]
       .map((name) => journeyFunction(name).getText(journeySource))
       .join("\n");
     vm.runInContext(ts.transpile(declarations, { target: ts.ScriptTarget.ES2022 }), context);
@@ -620,6 +626,54 @@ describe("amended AC3 completed application history", () => {
   });
 });
 
+describe("projected applications outlive their age-swept promote jobs", () => {
+  const projected = (candidate_id, applied_catalog_item_id, applied_mode = "create", overrides = {}) =>
+    applied_catalog_item_id === null
+      ? { candidate_id, applied_catalog_item_id: null, applied_mode: null, ...overrides }
+      : {
+          candidate_id,
+          applied_catalog_item_id,
+          applied_mode,
+          application_approval_version: 2,
+          application_plan_fingerprint: "sha256:approved-plan",
+          ...overrides,
+        };
+
+  it("counts a projected application whose job is gone, once, and resolves its legacy approval", () => {
+    const legacy = promoteJob("legacy", [{ candidateId: "swept", status: "promoted", catalogItemId: null }]);
+    const current = promoteJob("current", [applied("kept", "kept-item")], { promotionApplicationVersion: 1 });
+    expect(
+      promotedCatalogItems(
+        [legacy, current],
+        [projected("swept", "swept-item"), projected("kept", "kept-item"), projected("unapplied", null)],
+      ),
+    ).toEqual({
+      catalogItemIds: ["kept-item", "swept-item"],
+      createdCatalogItemIds: new Set(["kept-item", "swept-item"]),
+      promotedOutcomes: 2,
+      promotedWithoutCatalogItem: 0,
+    });
+  });
+
+  it.each([
+    projected("kept", "other-item"),
+    projected("kept", "kept-item", "refresh"),
+    projected("kept", "kept-item", "invented"),
+    projected("", "kept-item"),
+    projected("other", ""),
+    projected("kept", "kept-item", "create", { application_approval_version: 3 }),
+    projected("kept", "kept-item", "create", { application_plan_fingerprint: "sha256:other-plan" }),
+    projected("other", "other-item", "create", { application_approval_version: null }),
+    projected("other", "other-item", "create", { application_approval_version: 0 }),
+    projected("other", "other-item", "create", { application_plan_fingerprint: "" }),
+    projected("other", null, null, { applied_mode: "create" }),
+    projected("other", null, null, { application_plan_fingerprint: "sha256:approved-plan" }),
+  ])("refuses a projected application that disagrees with a report or is malformed %j", (row) => {
+    const current = promoteJob("current", [applied("kept", "kept-item")], { promotionApplicationVersion: 1 });
+    expect(() => promotedCatalogItems([current], [row])).toThrow(/promoted-catalog-item-unresolved/);
+  });
+});
+
 describe("AC7 exact staging admission", () => {
   const workflow = parse(
     readFileSync(new URL("../.github/workflows/catalog-staging-provider-uat.yml", import.meta.url), "utf8"),
@@ -734,6 +788,7 @@ describe("AC8 bounded complete reads", () => {
     lateReads = 0,
     failedJob,
     receiptPath,
+    projected = [],
   } = {}) {
     const file = readFileSync(
       new URL("../deployables/corten-pilot/e2e/admin/catalog-staging-provider-sync.uat.spec.ts", import.meta.url),
@@ -747,12 +802,13 @@ describe("AC8 bounded complete reads", () => {
       "readPromotedCatalogItem",
       "readPublishedCatalogItem",
       "readReadyCandidateCount",
+      "readProjectedApplications",
       "runWholeGameJourney",
       "wholeGameRunIdentity",
       "writeWholeGameReceipt",
     ]);
     const functions = source.statements.filter((node) => ts.isFunctionDeclaration(node) && names.has(node.name?.text));
-    expect(functions).toHaveLength(9);
+    expect(functions).toHaveLength(10);
     const declarations = functions.map((node) => node.getText(source)).join("\n");
     const jobs = [
       promoteJob(
@@ -787,6 +843,8 @@ describe("AC8 bounded complete reads", () => {
     const read = async (_page, path) =>
       rehearsal.readBeforeWholeGameDeadline(deadline, async () => {
         reads.push(path);
+        if (path.includes("merge-candidates?") && path.includes("status=promoted") && projected.length > 0)
+          return { total: projected.length, items: projected };
         if (path.includes("merge-candidates?"))
           return { total: ready.length, items: ready.map((item) => ({ updated_at: "2026-11-11T12:00:00Z", ...item })) };
         if (path.includes("bulk-jobs/active")) {
@@ -1108,6 +1166,28 @@ describe("AC8 bounded complete reads", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+  it("actual settle publishes a projected application's draft after its promote job was age-swept", async () => {
+    const probe = settleProbe({
+      itemCount: 0,
+      projected: [
+        {
+          candidate_id: "swept",
+          applied_catalog_item_id: "item-swept",
+          applied_mode: "create",
+          application_approval_version: 2,
+          application_plan_fingerprint: "sha256:approved-plan",
+        },
+      ],
+      initialDrafts: ["item-swept"],
+    });
+    expect(await probe.run(1000)).toMatchObject({
+      state: "settled",
+      settle: { promotedOutcomes: 1, published: 1, draftsRemaining: 0 },
+    });
+    expect(probe.publish.mock.calls.map(([, items]) => items.map(({ catalogItemId }) => catalogItemId))).toEqual([
+      ["item-swept"],
+    ]);
   });
   it("actual settle refuses a promoted draft it did not create without submitting publication", async () => {
     const probe = settleProbe({

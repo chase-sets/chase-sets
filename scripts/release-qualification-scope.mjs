@@ -299,6 +299,7 @@ export const releaseQualificationScopeRegistry = Object.freeze({
     "issue-form-labels.yml": "ci",
     "marketplace-easypost-refund-event-replay.yml": "release",
     "marketplace-provider-proof-status.yml": "ci",
+    "native-group-census.yml": "ci",
     "platform-catalog-assets-apply.yml": "release",
     "platform-catalog-assets-state-repair.yml": "release",
     "platform-seed-packs-apply.yml": "release",

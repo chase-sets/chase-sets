@@ -214,6 +214,21 @@ for (const theme of ["light", "dark"]) {
         ),
         `${label}: motion preference is ${reducedMotion}`,
       );
+      if (forcedColors === "active") {
+        const focusTarget = page.locator("main a:visible, main button:visible").first();
+        check((await focusTarget.count()) === 1, `${label}: support has a keyboard action`);
+        await focusTarget.focus();
+        check(
+          await focusTarget.evaluate((el) => document.activeElement === el),
+          `${label}: support action receives focus`,
+        );
+        const focusStyle = await focusTarget.evaluate((el) => {
+          const style = getComputedStyle(el);
+          return { outlineStyle: style.outlineStyle, outlineWidth: style.outlineWidth };
+        });
+        check(focusStyle.outlineStyle !== "none", `${label}: support focus outline is visible`);
+        check(Number.parseFloat(focusStyle.outlineWidth) > 0, `${label}: support focus outline has width`);
+      }
       await inspectPhone(page, problems, label);
       await page.screenshot({
         path: `../../artifacts/corten-pilot/support-${theme}-${reducedMotion === "reduce" ? "reduced" : "normal"}-${forcedColors === "active" ? "forced" : "normal"}-390.png`,
