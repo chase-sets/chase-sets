@@ -44,18 +44,27 @@ export type TcgplayerStagedImportQualification = Readonly<{
 export type TcgplayerStagedImportHop = "priorRead" | "initialize" | "upload" | "finalize" | "finalRead";
 export type TcgplayerStagedImportMutationHop = "initialize" | "upload" | "finalize";
 export type TcgplayerStagedImportContinuationType = "positive-integer" | "uuid" | "url-safe-token";
-/** A positive acknowledgement field holds exactly one observed value; a variable value cannot be admitted. */
+/**
+ * A positive acknowledgement field is declared by key and class; no value is ever recorded. A literal,
+ * an empty array and an empty string hold exactly the one observed value. Three classes are bounded
+ * variables the executor checks at run time: the initialize continuation, an opaque identifier a later
+ * hop returns (a non-blank string or a positive integer) and a count (an integer of at least zero).
+ * Free text, objects and non-empty lists cannot be declared, so a response that carries one never matches.
+ */
 export type TcgplayerStagedImportAcknowledgementValue =
   | Readonly<{ kind: "literal"; value: true | false | null }>
   | Readonly<{ kind: "empty-array" }>
   | Readonly<{ kind: "empty-string" }>
-  | Readonly<{ kind: "continuation" }>;
+  | Readonly<{ kind: "continuation" }>
+  | Readonly<{ kind: "opaque-id" }>
+  | Readonly<{ kind: "non-negative-integer" }>;
 /**
  * The bounded positive acknowledgement: one status, a JSON object of at most maxBytes whose top-level
- * keys are exactly these fields (no key twice), each holding its observed value. maxBytes is a local
+ * keys are exactly these fields (no key twice), each holding its observed value or class. maxBytes is a local
  * admission limit derived from the body sizes one session measured, not a provider maximum; a larger
  * body stops as unknown. Unobserved response shapes stay unknown. An error body (for example a false
- * success flag or a non-empty error list) never matches, even with the same status and MIME type.
+ * success flag or a non-empty error list) never matches, even with the same status and MIME type: a
+ * success flag can only be declared as the literal true.
  */
 export type TcgplayerStagedImportAcknowledgement = Readonly<{
   status: number;
@@ -164,7 +173,13 @@ function decodeAcknowledgementValue(value: unknown): TcgplayerStagedImportAcknow
     if (row.value !== true && row.value !== false && row.value !== null) invalid();
     return Object.freeze({ kind: "literal", value: row.value as true | false | null });
   }
-  if (kind === "empty-array" || kind === "empty-string" || kind === "continuation") {
+  if (
+    kind === "empty-array" ||
+    kind === "empty-string" ||
+    kind === "continuation" ||
+    kind === "opaque-id" ||
+    kind === "non-negative-integer"
+  ) {
     record(value, ["kind"]);
     return Object.freeze({ kind });
   }
@@ -196,7 +211,10 @@ function decodeAcknowledgement(input: unknown, continuationField: string | null)
     const key = text(row.key, 128);
     if (keys.has(key)) invalid();
     keys.add(key);
-    return Object.freeze({ key, value: decodeAcknowledgementValue(row.value) });
+    const declared = decodeAcknowledgementValue(row.value);
+    // A success flag admits the next hop only when it is true; no other class or literal may stand in for it.
+    if (/^success$/i.test(key) && !(declared.kind === "literal" && declared.value === true)) invalid();
+    return Object.freeze({ key, value: declared });
   });
   // Initialize carries the continuation exactly once, in the qualified field; no other hop carries one.
   const carriers = fields.filter((item) => item.value.kind === "continuation");

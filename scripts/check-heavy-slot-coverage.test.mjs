@@ -76,6 +76,7 @@ test("derives every heavy artifact entry point and requires a reachable guard ac
     "deployables/agent-apps/vitest.config.ts",
     "deployables/platform-api/vitest.config.ts",
     "deployables/tcgplayer-operator-extension/vitest.config.ts",
+    "deployables/tcgplayer-qualification-probe/vitest.config.ts",
     "playwright.config.ts",
     "scripts/browser-e2e-probe.mjs",
     // The handoff command performs two connector builds and therefore uses build admission.
@@ -98,8 +99,8 @@ test("derives every heavy artifact entry point and requires a reachable guard ac
     "vitest.scripts.config.mjs",
   ];
   // public-web's vitest config left with that deployable; admin-web's vitest config and its React Router build
-  // wrapper left with admin-web.
-  assert.equal(result.entrypoints.length, 86);
+  // wrapper left with admin-web. The qualification probe added its Vitest config.
+  assert.equal(result.entrypoints.length, 87);
   assert.equal(result.entrypoints.includes("scripts/typecheck-changed.mjs"), false);
   assert.deepEqual(
     expectedEntrypoints.filter((entrypoint) => !result.entrypoints.includes(entrypoint)),

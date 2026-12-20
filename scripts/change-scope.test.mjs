@@ -1904,6 +1904,7 @@ const schedulerVocabularyLookalikePaths = [
 // Accepted inventory delta removes @chase-sets/app-marketplace-web with the deleted marketplace-web deployable.
 // Accepted inventory delta removes @chase-sets/app-public-web with the deleted public-web deployable.
 // Accepted inventory delta removes @chase-sets/app-admin-web with the deleted admin-web deployable.
+// Accepted inventory delta adds @chase-sets/tcgplayer-qualification-probe, the one-session staged-import probe.
 const baseCapturedSchedulerFanoutWorkspaces = [
   "@chase-sets/app-agent-apps",
   "@chase-sets/app-platform-api",
@@ -1976,6 +1977,7 @@ const baseCapturedSchedulerFanoutWorkspaces = [
   "@chase-sets/stripe-connect",
   "@chase-sets/stripe-payments",
   "@chase-sets/tcgplayer-market-observations",
+  "@chase-sets/tcgplayer-qualification-probe",
   "@chase-sets/twilio-messaging",
   "@chase-sets/typescript-compiler-api",
   "@chase-sets/web-notifications",

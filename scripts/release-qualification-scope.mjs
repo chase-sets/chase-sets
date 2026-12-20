@@ -114,6 +114,8 @@ export const releaseQualificationScopeRegistry = Object.freeze({
     "platform-worker": "runtime",
     "tcgplayer-connector-extension": "runtime",
     "tcgplayer-operator-extension": "runtime",
+    // Loaded unpacked by the founder for one qualification session; never deployed.
+    "tcgplayer-qualification-probe": "runtime",
   }),
 
   // Infrastructure workspaces/roots by directory name under infrastructure/.
