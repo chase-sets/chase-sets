@@ -108,7 +108,7 @@ export function useNavigationScroll({
 
     if (mode === "none" || navigationType === "replace" || navigationType === "reload") return;
 
-    const target = navigationType === "pop" ? positions.current.get(locationKey) : { x: 0, y: 0 };
+    const target = mode === "top" || navigationType !== "pop" ? { x: 0, y: 0 } : positions.current.get(locationKey);
     if (!target) return;
 
     cancelRestore.current = schedule(settleFrames, () => {

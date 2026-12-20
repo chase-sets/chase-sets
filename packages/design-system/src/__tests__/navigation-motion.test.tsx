@@ -45,6 +45,17 @@ describe("useNavigationScroll", () => {
     expect(scrollTo).not.toHaveBeenCalled();
   });
 
+  it("honors top mode even when returning through history", () => {
+    const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+    Object.defineProperty(window, "scrollY", { configurable: true, value: 420 });
+    const { rerender } = render(<Harness locationKey="home" navigationType="push" settleFrames={0} />);
+
+    act(() => rerender(<Harness locationKey="detail" navigationType="push" settleFrames={0} />));
+    act(() => rerender(<Harness locationKey="home" navigationType="pop" mode="top" settleFrames={0} />));
+
+    expect(scrollTo).toHaveBeenLastCalledWith({ left: 0, top: 0, behavior: "auto" });
+  });
+
   it("takes explicit ownership of browser history restoration while mounted", () => {
     const previous = window.history.scrollRestoration;
     const { unmount } = render(<Harness locationKey="home" />);
