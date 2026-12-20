@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/identity/features/memberships/read-model/membership-runner",
+  "holds": "The Identity membership runner holds Identity's membership and per-user mirror upserts, its membership updates and reads and the truncating reset, and reads the shared Fact.",
+  "manifest": "61a4607ebab593d9b5d94d7ba15ce0eb32e3191616d6b42b9bbda8a95dfa0cf8",
+  "consumers": {
+    "examples/membership_runner_parity.rs": "0014ac4fb588468eff7eac8847d80bc4ff6699bbaebc8aca825a4b0cdbab7d7c",
+    "src/lib.rs": "0315c78636eb84d2f02be509087a6da7665f2a6d5885780c7e7c1800a0bf72ec",
+    "src/postgres.rs": "38e8d73b42f8c7f9966e54066eb2eb5e382869fdfc970d39eada9188e78749ab",
+    "src/tests.rs": "44276a1538d6be419b6d4336f94e06fbe77b7b85c9252ecc46e031ad99591428"
+  }
+}

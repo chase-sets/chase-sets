@@ -12,7 +12,7 @@ const fetcher: typeof fetch = (input, init) => globalThis.fetch(input, init);
 
 const adapters: OperatorAdapters = {
   storage: {
-    trust: () => chrome.storage.local.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" }),
+    restrictToTrustedContexts: () => chrome.storage.local.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" }),
     async read(key) {
       return (await chrome.storage.local.get(key))[key];
     },

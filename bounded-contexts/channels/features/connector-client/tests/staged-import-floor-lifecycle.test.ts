@@ -46,8 +46,8 @@ describe("synthetic staged-import floor lifecycle", () => {
   it("long requests delay the next start until completion, never overlap or catch up", async () => {
     const f = await floorFixture([70000, 1000, 1000]);
     await createConnectorOperationCoordinator(f.ports).coordinate(f.input);
-    expect(f.starts).toEqual([60000, 130000, 190000]);
-    expect(f.completions).toEqual([130000, 131000, 191000]);
+    expect(f.starts).toEqual([60000, 140000, 200000]);
+    expect(f.completions).toEqual([130000, 141000, 201000]);
   });
   it("absent capture-derived plan disables dispatch before all sends", async () => {
     const f = await floorFixture();
