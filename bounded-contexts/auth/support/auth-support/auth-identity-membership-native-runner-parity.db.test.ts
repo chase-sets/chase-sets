@@ -41,7 +41,11 @@ const eventTypes = [
   "identity.membership.revoked",
   "identity.membership.reinstated",
 ];
-const roles = ["auth_membership_source_reader", "auth_membership_target_writer", "auth_membership_lease_writer"] as const;
+const roles = [
+  "auth_membership_source_reader",
+  "auth_membership_target_writer",
+  "auth_membership_lease_writer",
+] as const;
 const schemas = [
   "auth_membership_events",
   "auth_membership_native",
@@ -432,7 +436,9 @@ it.skipIf(!config)(
           "[]",
         ]);
         expect(afterA.memberships[0]!.role_permissions).toContain('"memberships.manage"');
-        console.info("a: grants over a mirror row, role changes before and after grants, statuses, scalars and filters");
+        console.info(
+          "a: grants over a mirror row, role changes before and after grants, statuses, scalars and filters",
+        );
 
         // Hand the leased checkpoint to the incumbent on the native target and back.
         await roleChanged("mem_c", { roleKey: "viewer" });
