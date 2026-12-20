@@ -318,12 +318,40 @@ fn the_citation_reader_reads_prettier_literals_and_refuses_the_rest() {
         article(r#"slug: "a", locale: "en", title: "t", href: "/a", citedPolicies: "p""#),
         article(r#"slug: `a`, locale: "en", title: "t", href: "/a", citedPolicies: ["p"]"#),
         article(r#"slug: "a\x41", locale: "en", title: "t", href: "/a", citedPolicies: ["p"]"#),
-        article(r#"slug: "\ud800", locale: "en", title: "t", href: "/a", citedPolicies: ["p"]"#),
+        article(r#"slug: "\u12g4", locale: "en", title: "t", href: "/a", citedPolicies: ["p"]"#),
+        article(r#"slug: "\u+123", locale: "en", title: "t", href: "/a", citedPolicies: ["p"]"#),
         "[".to_owned(),
         "[{ slug \"a\" }]".to_owned(),
     ] {
         assert!(read(&refused).is_err(), "{refused}");
     }
+    // JSON.stringify escapes a lone surrogate; a pair is its character.
+    // node-postgres sends a lone surrogate's text as U+FFFD, and a cited policy
+    // holding one can equal no stored key.
+    assert_eq!(
+        read(
+            r#"[{ slug: "a\ud83d\ude00", locale: "en", title: "x\ud800y\udc00", href: "/\ud83d\ude00", citedPolicies: ["p\udfff", "q", "\ud83d\ude00"] }]"#
+        ),
+        Ok(vec![Article {
+            slug: "a\u{1f600}".into(),
+            locale: "en".into(),
+            title: "x\u{fffd}y\u{fffd}".into(),
+            href: "/\u{1f600}".into(),
+            cited_policies: vec!["q".into(), "\u{1f600}".into()],
+        }])
+    );
+    assert_eq!(
+        read(r#"[{ slug: "a", locale: "en", title: "t", href: "/a", citedPolicies: ["\ud800"] }]"#)
+            .unwrap()[0]
+            .cited_policies,
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        read(r#"[{ slug: "a", locale: "en", title: "\ufffd", href: "/a", citedPolicies: ["\ufffd"] }]"#)
+            .unwrap()[0]
+            .cited_policies,
+        vec!["\u{fffd}".to_owned()]
+    );
     assert!(citations::read("export const other = [];").is_err());
     assert!(
         citations::read("export const publicHelpArticlePolicyCitations = [] as const;\n").is_err()

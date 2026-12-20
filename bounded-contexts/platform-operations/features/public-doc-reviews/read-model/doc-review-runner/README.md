@@ -36,9 +36,10 @@ Values are bound as node-postgres's `prepareValue` sends them: NULL for null or
 undefined, a string as itself, a number or boolean as its text, an array as
 the literal `arrayString` writes, and an object as its `JSON.stringify` text
 with array-index keys first. PostgreSQL's rejections (a missing document id, a
-confirmation time that is not a time, no time for a page that matches)
-quarantine the stream on both sides. The plan is `plan` in `src/lib.rs`; the statements run in
-`src/postgres.rs`.
+confirmation time that is not a time) quarantine the stream on both sides. A
+confirmation without a time confirms a matching page with a NULL
+`reviewed_at` on both sides. The plan is `plan` in `src/lib.rs`; the statements
+run in `src/postgres.rs`.
 
 The citation list is `publicHelpArticlePolicyCitations` in
 `contracts/public-docs/generated/help-article-policy-citations.ts`, the
@@ -46,8 +47,11 @@ generated contract the incumbent imports. `src/citations.rs` compiles that
 file in and reads its literal, so a regenerated list ships with the next build
 for both runners. The reader accepts only the generator's shape: arrays,
 objects with exactly the five known fields, and single- or double-quoted
-strings with JSON's escapes. An image that hosts this runner must include that
-file in its build context.
+strings with JSON's escapes. `\u` escapes are read as UTF-16 code units, so
+surrogate pairs decode to their character. A lone surrogate becomes U+FFFD, as
+Node's UTF-8 encoding sends it; a cited policy containing one is dropped,
+because no stored `policyKey` can equal it. An image that hosts this runner
+must include that file in its build context.
 
 ## Differences from the incumbent
 

@@ -6,6 +6,12 @@
 //! small JavaScript literal reader (arrays, objects with identifier or quoted
 //! keys, single- or double-quoted strings, trailing commas); anything else is
 //! refused and the member stalls rather than guess.
+//!
+//! A string is JavaScript's UTF-16 text. A `\u` escape of a surrogate pair is
+//! its character. A lone surrogate, which `JSON.stringify` escapes, cannot be
+//! Rust text: in an article's texts it is U+FFFD, the bytes node-postgres
+//! sends for it, and a cited policy holding one is dropped, since no stored
+//! policy key (jsonb refuses lone surrogates) can equal it by `===`.
 use std::sync::LazyLock;
 
 const SOURCE: &str = include_str!(
@@ -33,7 +39,8 @@ pub fn articles() -> Result<&'static [Article], &'static str> {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Literal {
-    Text(String),
+    /// The text with any lone surrogate as U+FFFD, and whether it had one.
+    Text(String, bool),
     List(Vec<Literal>),
     Record(Vec<(String, Literal)>),
 }
@@ -59,19 +66,22 @@ fn article(item: Literal) -> Result<Article, &'static str> {
         return Err("article");
     };
     let text = |name: &str| match fields.iter().find(|(k, _)| k == name) {
-        Some((_, Literal::Text(s))) => Ok(s.clone()),
+        Some((_, Literal::Text(s, _))) => Ok(s.clone()),
         _ => Err("article field"),
     };
-    let cited_policies = match fields.iter().find(|(k, _)| k == "citedPolicies") {
-        Some((_, Literal::List(items))) => items
-            .iter()
-            .map(|p| match p {
-                Literal::Text(s) => Ok(s.clone()),
-                _ => Err("cited policy"),
-            })
-            .collect::<Result<_, _>>()?,
+    let mut cited_policies = Vec::new();
+    match fields.iter().find(|(k, _)| k == "citedPolicies") {
+        Some((_, Literal::List(items))) => {
+            for p in items {
+                match p {
+                    Literal::Text(s, false) => cited_policies.push(s.clone()),
+                    Literal::Text(_, true) => {}
+                    _ => return Err("cited policy"),
+                }
+            }
+        }
         _ => return Err("cited policies"),
-    };
+    }
     // A field the incumbent does not read would still be a contract change
     // worth reviewing, so only the five known fields are accepted.
     if fields.len() != 5 {
@@ -156,7 +166,7 @@ impl Reader<'_> {
                     }
                 }
             }
-            Some(q @ ('"' | '\'')) => self.string(q).map(Literal::Text),
+            Some(q @ ('"' | '\'')) => self.string(q).map(|(s, lone)| Literal::Text(s, lone)),
             _ => Err("value"),
         }
     }
@@ -164,7 +174,7 @@ impl Reader<'_> {
     fn key(&mut self) -> Result<String, &'static str> {
         self.skip_space();
         match self.peek() {
-            Some(q @ ('"' | '\'')) => self.string(q),
+            Some(q @ ('"' | '\'')) => self.string(q).map(|(s, _)| s),
             _ => {
                 let rest = &self.text[self.at..];
                 let len = rest
@@ -179,41 +189,56 @@ impl Reader<'_> {
         }
     }
 
-    fn string(&mut self, quote: char) -> Result<String, &'static str> {
+    /// A quoted string as its UTF-16 code units, decoded: surrogate pairs to
+    /// their character, a lone surrogate to U+FFFD with the flag set.
+    fn string(&mut self, quote: char) -> Result<(String, bool), &'static str> {
         self.at += 1;
-        let mut out = String::new();
+        let mut units: Vec<u16> = Vec::new();
+        fn push(units: &mut Vec<u16>, c: char) {
+            units.extend_from_slice(c.encode_utf16(&mut [0; 2]));
+        }
         let mut chars = self.text[self.at..].char_indices();
         while let Some((i, c)) = chars.next() {
             match c {
                 c if c == quote => {
                     self.at += i + 1;
-                    return Ok(out);
+                    let mut lone = false;
+                    let text = char::decode_utf16(units.iter().copied())
+                        .map(|unit| {
+                            unit.unwrap_or_else(|_| {
+                                lone = true;
+                                char::REPLACEMENT_CHARACTER
+                            })
+                        })
+                        .collect();
+                    return Ok((text, lone));
                 }
                 '\n' | '\r' => return Err("string line"),
                 '\\' => {
                     let (_, e) = chars.next().ok_or("escape")?;
                     match e {
-                        '\\' | '\'' | '"' | '/' => out.push(e),
-                        'n' => out.push('\n'),
-                        't' => out.push('\t'),
-                        'r' => out.push('\r'),
-                        'b' => out.push('\u{8}'),
-                        'f' => out.push('\u{c}'),
-                        // Prettier keeps JSON.stringify's escapes; a lone
-                        // surrogate is not text this port can hold.
+                        '\\' | '\'' | '"' | '/' => push(&mut units, e),
+                        'n' => push(&mut units, '\n'),
+                        't' => push(&mut units, '\t'),
+                        'r' => push(&mut units, '\r'),
+                        'b' => push(&mut units, '\u{8}'),
+                        'f' => push(&mut units, '\u{c}'),
+                        // Prettier keeps JSON.stringify's escapes, one UTF-16
+                        // code unit each.
                         'u' => {
                             let hex: String = (0..4)
                                 .map(|_| chars.next().map(|(_, h)| h))
                                 .collect::<Option<_>>()
                                 .ok_or("unicode escape")?;
-                            let unit =
-                                u32::from_str_radix(&hex, 16).map_err(|_| "unicode escape")?;
-                            out.push(char::from_u32(unit).ok_or("surrogate")?);
+                            if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                                return Err("unicode escape");
+                            }
+                            units.push(u16::from_str_radix(&hex, 16).map_err(|_| "unicode escape")?);
                         }
                         _ => return Err("escape"),
                     }
                 }
-                c => out.push(c),
+                c => push(&mut units, c),
             }
         }
         Err("string end")
