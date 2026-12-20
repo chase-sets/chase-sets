@@ -394,7 +394,7 @@ pub fn SearchPage<'a>(req: &'a Req, t: SearchMsg, i: ItemMsg, p: Pilot, screen: 
 /// or personalization claims.
 #[component(css = SearchPage)]
 fn DiscoveryOrientation(t: SearchMsg) -> impl Render {
-    let choices = [
+    let choices = vec![
         OrientationPath {
             glyph: platform::glyphs::SEARCH,
             label: t.page_marketplace(),

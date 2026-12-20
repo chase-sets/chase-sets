@@ -22,7 +22,7 @@ pub fn OrientationRail<'a>(
     eyebrow: &'a str,
     title: &'a str,
     description: &'a str,
-    choices: [OrientationPath<'a>; 3],
+    choices: Vec<OrientationPath<'a>>,
 ) -> impl Render {
     html! {
         <section class={OrientationRail} aria-labelledby={title_id}>

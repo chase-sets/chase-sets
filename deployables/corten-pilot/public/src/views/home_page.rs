@@ -164,7 +164,7 @@ fn Hero<'a>(req: &'a Req, t: HomeMsg, p: Pilot, screen: &'a Screen, prints: &'a 
 /// next step without guessing whether the page is for buying, selling, or prelaunch discovery.
 #[component(css = HomePage)]
 fn StartHere(t: HomeMsg, search: &str, seller: &str) -> impl Render {
-    let choices = [
+    let choices = vec![
         OrientationPath {
             glyph: glyphs::TAG,
             label: t.waitlist_hero_intent_buy(),
