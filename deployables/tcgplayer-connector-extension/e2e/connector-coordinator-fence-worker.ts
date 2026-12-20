@@ -1,4 +1,8 @@
-import { createConnectorOperationCoordinator, type ConnectorExecutor } from "@chase-sets/channels/client";
+import {
+  createConnectorOperationCoordinator,
+  createTcgplayerScheduler,
+  type ConnectorExecutor,
+} from "@chase-sets/channels/client";
 import { connectorTransport } from "../src/adapters/connector-transport";
 import { syntheticExecutor } from "../__tests__/harness/executors.harness";
 import { connectorHostRegistry, platformOrigin } from "../__tests__/harness/origins";
@@ -41,6 +45,7 @@ self.onmessage = async ({ data }) => {
     executors: [executor],
     platformOrigin,
     request,
+    scheduler: createTcgplayerScheduler({ indexedDB, now: () => clock ?? Date.now(), wait: async () => {}, request }),
     clock: { now: () => clock ?? Date.now() },
   });
   const result = await coordinator.coordinate({

@@ -54,7 +54,7 @@ function harness(initial: OperatorRecord = { ...emptyOperatorRecord("staging"), 
     createOperatorBackground({
       fetch,
       dispatchObservationRequest: dispatch,
-      storage: { trust: async () => {}, read: async (key) => stored.get(key), write },
+      storage: { restrictToTrustedContexts: async () => {}, read: async (key) => stored.get(key), write },
       badge,
       keepAlive,
     });

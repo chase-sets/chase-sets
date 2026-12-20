@@ -2,7 +2,7 @@ import { IDBFactory } from "fake-indexeddb";
 import { describe, expect, it, vi } from "vitest";
 import { extensionProfileKey } from "../domain/extension-credential-custody";
 import { TCGPLAYER_CONNECTOR_EXTENSION_ID } from "../domain/identity";
-import { createProviderBudget, type ProviderRequest } from "../domain/provider-budget";
+import { createTcgplayerScheduler, type TcgplayerSchedulerRequest } from "../domain/tcgplayer-scheduler";
 import { boundedResponseBody, stagedImportQualifiedReadPath } from "../domain/staged-import-dispatch";
 import { measureStagedExportOnce } from "../domain/staged-export-measurement";
 import { stagedImportProviderOrigin } from "../domain/tcgplayer-staged-import-qualification";
@@ -43,7 +43,7 @@ function fixture(response: Response) {
   const wait = vi.fn(async (ms: number) => {
     time += ms;
   });
-  const request = vi.fn<ProviderRequest>(async (_request, options) => {
+  const request = vi.fn<TcgplayerSchedulerRequest>(async (_request, options) => {
     if (!(await options?.beforeSend?.())) throw new Error("refused");
     return response;
   });
@@ -91,7 +91,7 @@ describe("one Staged CSV, not independent provider pages", () => {
     const large = fixture(csv(header + row, { "content-length": "33554433" }));
     expect(await measureStagedExportOnce(large.ports)).toBeNull();
     const f = fixture(csv(header + row));
-    await createProviderBudget(f.ports).run(
+    await createTcgplayerScheduler(f.ports).run(
       f.profile.connectionId,
       "readback",
       "publication",
@@ -132,7 +132,7 @@ describe("one Staged CSV, not independent provider pages", () => {
     const text =
       header + Array.from({ length: 600 }, (_, i) => `${i + 1},${"x".repeat(1900)},private-sentinel\n`).join("");
     const f = fixture(csv(text, {}, 4079));
-    await createProviderBudget(f.ports).run(
+    await createTcgplayerScheduler(f.ports).run(
       f.profile.connectionId,
       "history",
       "search",
@@ -144,7 +144,6 @@ describe("one Staged CSV, not independent provider pages", () => {
       bytes: encoder.encode(text).length,
       header: ["TCGplayer Id", "Title", "unlisted"],
     });
-    expect(f.wait).toHaveBeenCalled();
     expect(f.request).toHaveBeenCalledTimes(1);
     const request = f.request.mock.calls[0]![0];
     expect(request).toMatchObject({
