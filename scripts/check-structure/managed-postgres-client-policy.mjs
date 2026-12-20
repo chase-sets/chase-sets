@@ -303,15 +303,15 @@ const categoryWriter = {
 };
 const categoryHost = {
   dir: "deployables/platform-worker/native",
-  manifest: "e0a9cd232bb7b81f93aa275172e3ec33965e7cf5f114965ff151e0321c6cfe8e",
+  manifest: "b1dc8af35f9aa92125ef00cf79df92cc71403d23dd367721648c8f243be0d0d9",
   consumers: {
-    "src/bin/discovery-projections.rs": "7bec8ab5e8d52157f0de3db077f94578b7270242c4160e888870b15d6138efb8",
-    "src/projections/config.rs": "24c17ee172a35de692ecd40b399a27cba8bac2a8247184f963171124b5e2406f",
+    "src/bin/discovery-projections.rs": "fcad5996b76e9d646b133e4c5a0235830ae3bccf881dbfe16c911887b726071a",
+    "src/projections/config.rs": "d8223300605091f1a1fc2f22794c7c3ff3dd979a31b5ffa62393a8da936f5d4f",
     // The registry of groups served through the shared runner's endpoints.
-    "src/projections/shared.rs": "cbf15b3c4db1be4fa39da5e6a22559a2451f73ff548f695231be2175a6f4fcb7",
-    "src/projections/tests.rs": "e074811d51ddfb1dc327627abfe7106078718cf51c8209dc97b87a4e3c7e2bc1",
+    "src/projections/shared.rs": "13340fac8e7cc662c0c8fa94990f5ff147e81d3178d41ab8885939230d49dcb2",
+    "src/projections/tests.rs": "ac0a7d8d4ff7b4db7c054c16f5c134cde1777fcf71ab7d4ea9ee37a4ba9e69c6",
     // Rebuilds registered groups from a deployed environment's read-only sources into a disposable target.
-    "src/bin/native-group-census.rs": "49d6f057b4187326dc7b8906cfb29065187f0291cdbf0eb01d0c17fe157a7b5d",
+    "src/bin/native-group-census.rs": "6a844adf7d175f129e760a726ba15021c86b39faf0b8502e9ab08bf73bec8102",
   },
 };
 const searchWriter = {
@@ -402,7 +402,7 @@ const feedRowWriter = {
     "examples/feed_row_decode_census.rs": "bfb0d6f4bd87a1af2644abdf655ee62416e37b6097dd054172454e0f51194b8b",
     "src/envelope.rs": "4a71124ee82744dbb3f7727725d79dea7e304d8cee4cb5bab7bc4ec2da553dfd",
     "src/lib.rs": "41be2d484101d1e1ffc4834e9bb31a1db92afbed35643c79f2ace45c5a71da31",
-    "src/postgres.rs": "a319443154bb3bfab8b2f8527d618ae0801e64a26f01af96927c1b185b46207d",
+    "src/postgres.rs": "ee3a08f0e622340da26099ac0fc2c34d726f3f26213bcb6234612c640e2f251e",
     "src/postgres/statements.rs": "67905bf95df65768f357269dbe45f0d35b43ec1a739bf3b7dbcd30e9f60b8d6c",
   },
 };
