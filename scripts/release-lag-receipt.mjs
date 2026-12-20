@@ -17,6 +17,7 @@ export function buildReleaseLag({
   driftCommits,
   isAncestor,
   deploymentRequired = true,
+  releaseActive = false,
 }) {
   if (!/^\b[0-9a-f]{40}\b$/.test(mainSha) || !/^\b[0-9a-f]{40}\b$/.test(productionSha)) {
     throw new Error("release-lag-sha-invalid");
@@ -32,6 +33,7 @@ export function buildReleaseLag({
   if (!Number.isSafeInteger(driftCommits) || driftCommits < 0) throw new Error("release-lag-commit-count-invalid");
   if (typeof isAncestor !== "boolean") throw new Error("release-lag-ancestry-invalid");
   if (typeof deploymentRequired !== "boolean") throw new Error("release-lag-deployment-scope-invalid");
+  if (typeof releaseActive !== "boolean") throw new Error("release-lag-active-release-invalid");
   const checkedEpoch = Date.parse(checkedAt);
   if (!Number.isFinite(checkedEpoch) || checkedEpoch < 0) throw new Error("release-lag-check-time-invalid");
   const driftSeconds = Math.max(0, mainEpoch - productionEpoch);
@@ -48,7 +50,9 @@ export function buildReleaseLag({
     deliveryAgeSeconds,
     status,
     deploymentRequired,
-    breach: status === "diverged" || (deploymentRequired && deliveryAgeSeconds > RELEASE_LAG_SLO_SECONDS),
+    releaseActive,
+    breach:
+      status === "diverged" || (deploymentRequired && !releaseActive && deliveryAgeSeconds > RELEASE_LAG_SLO_SECONDS),
   };
 }
 
@@ -80,6 +84,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
   const mainEpoch = Number(git("show", "-s", "--format=%ct", mainSha));
   const productionEpoch = Number(git("show", "-s", "--format=%ct", productionSha));
   const deploymentRequired = normalizeBoolean(process.env.RELEASE_DEPLOYMENT_REQUIRED ?? "true");
+  const releaseActive = normalizeBoolean(process.env.RELEASE_ACTIVE ?? "false");
   let isAncestor = true;
   try {
     git("merge-base", "--is-ancestor", productionSha, mainSha);
@@ -97,6 +102,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
     driftCommits,
     isAncestor,
     deploymentRequired,
+    releaseActive,
   });
   await mkdir(dirname(outPath), { recursive: true });
   let output = record;
@@ -108,7 +114,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
   }
   await writeFile(outPath, `${JSON.stringify(output, null, 2)}\n`);
   if (summaryPath) {
-    const line = `### Main to production\n\n- Status: **${record.status}**\n- Main: \`${record.mainSha}\`\n- Production: \`${record.productionSha}\`\n- Commit lag: **${record.driftCommits}**\n- Commit-time drift: **${record.driftSeconds}s**\n- Delivery age: **${record.deliveryAgeSeconds}s**\n- Deployment required: **${record.deploymentRequired ? "yes" : "no"}**\n- SLO breach: **${record.breach ? "yes" : "no"}** (30-minute bound for deployable changes)\n`;
+    const line = `### Main to production\n\n- Status: **${record.status}**\n- Main: \`${record.mainSha}\`\n- Production: \`${record.productionSha}\`\n- Commit lag: **${record.driftCommits}**\n- Commit-time drift: **${record.driftSeconds}s**\n- Delivery age: **${record.deliveryAgeSeconds}s**\n- Deployment required: **${record.deploymentRequired ? "yes" : "no"}**\n- Matching release active: **${record.releaseActive ? "yes" : "no"}**\n- SLO breach: **${record.breach ? "yes" : "no"}** (30-minute bound for deployable changes)\n`;
     await appendFile(summaryPath, `\n${line}`);
   }
 }
