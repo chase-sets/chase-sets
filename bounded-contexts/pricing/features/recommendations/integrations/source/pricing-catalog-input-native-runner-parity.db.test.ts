@@ -591,7 +591,8 @@ it.skipIf(!config)(
         note("d", await probe());
         await ts();
         await parity();
-        expect((await rows(native)).items.find((r) => r.catalog_item_id === "ci_a")?.category_ids).toEqual([
+        // DISTINCT leaves the set's order to the planner; both sides agree above.
+        expect([...(await rows(native)).items.find((r) => r.catalog_item_id === "ci_a")!.category_ids].sort()).toEqual([
           "cat_a",
           "cat_c",
         ]);
