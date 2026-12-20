@@ -8595,14 +8595,23 @@ async fn a_category_page_searches_in_it_and_the_landing_offers_categories() {
     assert!(html.contains(r#"id="marketplace-orientation-rail-title""#), "discovery uses the shared orientation rail: {html}");
     assert!(html.contains("Browse categories"), "discovery orientation has a clear title: {html}");
     assert!(html.contains(r#"data-cta="discovery_orientation_browse""#), "discovery orientation keeps the browse path: {html}");
-    assert!(html.contains(r#"href="/search" data-cta="discovery_orientation_browse""#), "the typed public browse route is present: {html}");
-    assert!(!html.contains(r#"href="/search" data-no-prefetch data-cta="discovery_orientation_browse""#), "the typed public browse route keeps Corten prefetch enabled: {html}");
+    assert!(
+        html.contains(r#"href="/search" data-cta="discovery_orientation_browse""#),
+        "the typed public browse route is present: {html}"
+    );
+    assert!(
+        !html.contains(r#"href="/search" data-no-prefetch data-cta="discovery_orientation_browse""#),
+        "the typed public browse route keeps Corten prefetch enabled: {html}"
+    );
     assert!(
         html.contains(r#"data-cta="discovery_orientation_categories""#),
         "discovery orientation keeps the category path: {html}"
     );
     assert!(html.contains(r#"data-cta="discovery_orientation_save""#), "discovery orientation keeps the save path: {html}");
-    assert!(html.contains("href=\"#discovery-categories\" data-cta=\"discovery_orientation_categories\""), "category orientation lands on a real anchor: {html}");
+    assert!(
+        html.contains("href=\"#discovery-categories\" data-cta=\"discovery_orientation_categories\""),
+        "category orientation lands on a real anchor: {html}"
+    );
     let chip = html
         .split_once(r#"<a class="search-page__chip" href="/categories/singles-x1">"#)
         .and_then(|(_, rest)| rest.split_once("</a>"))
