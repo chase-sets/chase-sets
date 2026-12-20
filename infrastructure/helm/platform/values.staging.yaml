@@ -903,6 +903,11 @@ components:
       - name: "BOOTSTRAP_DATABASE_URL_COLLECTIONS"
         secret: true
         secretKey: "BOOTSTRAP_DATABASE_URL_COLLECTIONS"
+      - name: "WORKER_NATIVE_PROJECTION_GROUPS"
+        value: "allocation"
+      - name: "BOOTSTRAP_DATABASE_URL_INVENTORY"
+        secret: true
+        secretKey: "BOOTSTRAP_DATABASE_URL_INVENTORY"
     envOverrides:
       DATABASE_POOL_MAX: "12"
       WORKER_PROJECTION_MAX_CONCURRENT_RUNNERS: "4"

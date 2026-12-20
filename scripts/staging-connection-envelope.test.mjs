@@ -70,6 +70,9 @@ const incumbent = () => ({
   ...fourGiB(),
   nativeCategoryHost: false,
   productionNativeCategoryHost: false,
+  // Without the host no worker hands it a shared group.
+  nativeProjectionGroups: "",
+  productionNativeProjectionGroups: "",
   workerTerminationGraceSeconds: 30,
   productionWorkerTerminationGraceSeconds: 30,
 });
@@ -377,8 +380,8 @@ describe("staging aggregate direct backend envelope", () => {
 
   it("counts an admitted host pass by the widest shared group each worker hands the host", () => {
     const input = loadStagingConnectionEnvelopeInputs();
-    // Read from the rendered worker values; neither environment lists a group today.
-    expect(input.nativeProjectionGroups).toBe("");
+    // Read from the rendered worker values: staging lists the single-source allocation group.
+    expect(input.nativeProjectionGroups).toBe("allocation");
     expect(input.productionNativeProjectionGroups).toBe("");
     // Category, search, picker and a single-source group: a source, the target and control.
     expect(nativeHostPassSessions("", true)).toBe(3);
