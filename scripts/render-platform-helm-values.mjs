@@ -227,9 +227,10 @@ export const doksWorkerAllocationHostEnv = [
 ];
 
 // Staging also hands Inventory's other registered single-source groups to the host on the same Inventory
-// binding, Identity's single-source groups on a direct Identity binding, and Catalog's single-source groups
-// on the Catalog binding the host always has. Their read-only censuses came
-// back clean in staging and production on 2026-12-20. Inventory's parents come before the groups whose rows
+// binding, Identity's single-source groups on a direct Identity binding, Catalog's single-source groups
+// on the Catalog binding the host always has, and Discovery's Google Shopping feed rows (from Catalog into
+// Discovery, both bindings the host always has). Their read-only censuses came back clean in staging and
+// production on 2026-12-20. Inventory's parents come before the groups whose rows
 // reference them; no Identity read model references another group's table.
 export const doksStagingNativeProjectionGroups = [
   "allocation",
@@ -255,6 +256,7 @@ export const doksStagingNativeProjectionGroups = [
   "catalog-field",
   "scope-mapping",
   "dismissal",
+  "feed-row",
 ];
 export const doksStagingWorkerNativeGroupsEnv = [
   ...doksWorkerAllocationHostEnv.map((entry) =>
