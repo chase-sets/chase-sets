@@ -45,7 +45,8 @@ impl Binding {
         let plain = |s: &str| {
             !s.is_empty()
                 && s.len() <= 63
-                && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+                && s.bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
         };
         (plain(role) && plain(database)).then(|| Binding {
             url: url.to_owned(),
@@ -76,7 +77,12 @@ impl Selected {
             .iter()
             .find(|g| g.name == name)
             .map(Selected::Single)
-            .or_else(|| MULTI_GROUPS.iter().find(|g| g.name == name).map(Selected::Multi))
+            .or_else(|| {
+                MULTI_GROUPS
+                    .iter()
+                    .find(|g| g.name == name)
+                    .map(Selected::Multi)
+            })
     }
     fn target(&self) -> Option<&'static str> {
         match self {
@@ -175,7 +181,9 @@ async fn census(input: Value) -> Option<Value> {
     };
     let limit = match input.get("stepLimit") {
         None => DEFAULT_STEP_LIMIT,
-        Some(v) => v.as_u64().filter(|n| (1..=DEFAULT_STEP_LIMIT).contains(n))?,
+        Some(v) => v
+            .as_u64()
+            .filter(|n| (1..=DEFAULT_STEP_LIMIT).contains(n))?,
     };
     // Before any session: every source session from here on refuses writes.
     read_only_sources();
