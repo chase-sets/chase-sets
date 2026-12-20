@@ -590,7 +590,9 @@ it.skipIf(!config)(
         );
         await parity();
         expect((await rows(native)).map((r) => r.component_id)).toEqual(replayed.map((r) => r.component_id));
-        expect(fieldRules(await rows(native), "c_a")).toBe('[{"fieldId": "fld_2"}, {"fieldId": "fld_2"}, {"fieldId": "fld_2"}]');
+        expect(fieldRules(await rows(native), "c_a")).toBe(
+          '[{"fieldId": "fld_2"}, {"fieldId": "fld_2"}, {"fieldId": "fld_2"}]',
+        );
         console.info("g: operator rebuild");
 
         // The handlers' throws and PostgreSQL's rejections, each on its own
@@ -702,13 +704,13 @@ const RECEIPTS = [
   "b-native=applied 29 1",
   "f-steps=reset,completed",
   "f-incumbent=completed",
-  "f-generation={\"state\":\"active\",\"rebuilding\":false,\"projection_revision\":1}",
+  'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
   "f-current=current",
   "f-after=applied 29 0",
   "g-steps=reset,completed",
   "g-after=applied 29 0",
   "d=applied 37 8",
-  "d-blocked=[[\"catalog.component-q1\",1],[\"catalog.component-q2\",0],[\"catalog.component-q4\",0],[\"catalog.component-q5\",0],[\"catalog.componentx-q3\",0]]",
+  'd-blocked=[["catalog.component-q1",1],["catalog.component-q2",0],["catalog.component-q4",0],["catalog.component-q5",0],["catalog.componentx-q3",0]]',
   "d-retry=still blocked",
   "d-retry-none=already resolved",
   "d-retry-incumbent=still-blocked",
