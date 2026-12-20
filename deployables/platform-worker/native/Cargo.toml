@@ -18,6 +18,11 @@ discovery-projections = ["dep:chase-sets-account-appeal-runner", "dep:chase-sets
 name = "discovery-projections"
 required-features = ["discovery-projections"]
 
+# An offline, read-only census tool (scripts/native-group-census.ts); never in an image.
+[[bin]]
+name = "native-group-census"
+required-features = ["discovery-projections"]
+
 [dependencies]
 chase-sets-account-appeal-runner = { path = "../../../bounded-contexts/platform-operations/features/account-appeals/read-model/appeal-runner", features = ["native-postgres"], optional = true }
 chase-sets-auth-identity-account-capability-runner = { path = "../../../bounded-contexts/auth/support/auth-support/identity-account-capability-runner", features = ["native-postgres"], optional = true }

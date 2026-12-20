@@ -1,0 +1,380 @@
+/**
+ * Read-only shadow census for a native projection cutover. It rebuilds the
+ * named registered groups from the start of a deployed environment's stored
+ * facts into a disposable target and control plane on a loopback PostgreSQL,
+ * running the same native runner code the host serves (the
+ * `native-group-census` binary), then counts how each rebuild ended: completed,
+ * stalled on a shape the port does not build, or quarantined streams. The
+ * deployed environment is only read: the binary makes every source session
+ * read-only for its whole life before opening any. Only counts keyed by
+ * projection name leave the run; no URL, payload or identifier is written.
+ *
+ * Run from a workflow job that exports the source contexts' direct URLs
+ * (`DATABASE_URL_<CONTEXT>`) and the managed CA (`PGSSLROOTCERT`), with a
+ * loopback superuser URL for the disposable PostgreSQL (`CENSUS_DISPOSABLE_URL`).
+ */
+import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, isAbsolute, join } from "node:path";
+import process from "node:process";
+import { pathToFileURL } from "node:url";
+import { parseArgs } from "node:util";
+import pg from "pg";
+import { bootstrapContextDatabase, composeModuleSchemaSql } from "@chase-sets/bounded-context-runtime";
+import { managedPostgresRunnerCaFileName } from "@chase-sets/event-core-postgres/pool";
+import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
+import { bootstrapPlatformControlPlane } from "@chase-sets/platform-runtime/control-plane";
+import { workerContextRegistry } from "./context-registry";
+import {
+  NATIVE_SHARED_GROUPS,
+  contextEnvironmentToken,
+  isNativeSharedGroupName,
+  sharedGroupReadsIndexing,
+  sharedGroupSources,
+  type NativeSharedGroupName,
+} from "./native-shared-groups";
+
+export const NATIVE_GROUP_CENSUS_VERSION = "native-group-census/v1";
+const TARGET_ROLE = "native_census_target";
+const CONTROL_ROLE = "native_census_control";
+const REPORT_LIMIT = 1 << 20;
+const OUTCOMES = new Set(["completed", "failed", "contended", "step-limit", "indexing-required"]);
+const ERRORS = new Set([
+  "identity",
+  "session",
+  "lease",
+  "source",
+  "generation",
+  "recovery",
+  "stalled",
+  "handler",
+  "transaction-budget",
+  "database",
+  "cursor",
+  "drain",
+]);
+
+export type CensusPlan = Readonly<{
+  groups: readonly NativeSharedGroupName[];
+  target: string;
+  sources: readonly string[];
+  indexing: boolean | undefined;
+}>;
+
+/** The groups in order: registered, distinct, one target context, and the indexing decision only where read. */
+export function planCensus(names: readonly string[], indexing: string | undefined): CensusPlan {
+  if (names.length === 0 || names.length > 32) throw new Error("Name between 1 and 32 groups.");
+  for (const [i, name] of names.entries()) {
+    if (!isNativeSharedGroupName(name) || names.indexOf(name) !== i)
+      throw new Error("Groups must be registered native groups, each once.");
+  }
+  const groups = names as NativeSharedGroupName[];
+  const target = NATIVE_SHARED_GROUPS[groups[0]!].targetContextName;
+  if (groups.some((name) => NATIVE_SHARED_GROUPS[name].targetContextName !== target))
+    throw new Error("Every group must write the same target context.");
+  const sources = [...new Set(groups.flatMap((name) => sharedGroupSources(name)))];
+  if (sources.includes("control") || target === "control") throw new Error("The control plane is never a source.");
+  const reads = groups.some((name) => sharedGroupReadsIndexing(name));
+  if (indexing !== undefined && !["on", "off"].includes(indexing)) throw new Error("Indexing is on or off.");
+  if (reads !== (indexing !== undefined)) throw new Error("Give the indexing decision exactly when a group reads it.");
+  return Object.freeze({ groups, target, sources, indexing: indexing === undefined ? undefined : indexing === "on" });
+}
+
+/** A deployed context URL as the host would verify it, re-pointed at the census CA bundle. */
+export function censusSourceUrl(raw: string | undefined, managedCa: string, bundle: string): string {
+  if (!raw || !/^[\x21-\x7e]+$/u.test(raw)) throw new Error("A source context URL is missing.");
+  const url = new URL(raw);
+  const params = url.searchParams;
+  if (
+    !["postgres:", "postgresql:"].includes(url.protocol) ||
+    params.get("sslmode") !== "verify-full" ||
+    params.get("uselibpqcompat") !== "true" ||
+    params.get("sslrootcert") !== managedCa ||
+    [...params.keys()].length !== 3
+  )
+    throw new Error("A source context URL is not a verified managed URL.");
+  params.set("sslrootcert", bundle);
+  return url.href;
+}
+
+/** A loopback superuser URL for the disposable PostgreSQL; nothing else is accepted. */
+export function disposableUrl(raw: string | undefined): URL {
+  const url = raw ? URL.parse(raw) : null;
+  if (!url || !["postgres:", "postgresql:"].includes(url.protocol) || !["127.0.0.1", "localhost"].includes(url.hostname))
+    throw new Error("CENSUS_DISPOSABLE_URL must name a loopback PostgreSQL.");
+  return url;
+}
+
+type GroupReport = Readonly<{
+  group: string;
+  outcome: string;
+  error?: string;
+  steps: number;
+  processed: number;
+  checkpoints?: readonly number[];
+}>;
+
+/** The binary's report, accepted only in its closed shape. */
+export function parseBinaryReport(text: string, plan: CensusPlan): readonly GroupReport[] {
+  const report: unknown = JSON.parse(text);
+  const shape = report as { target?: unknown; groups?: unknown };
+  if (!report || typeof report !== "object" || shape.target !== plan.target || !Array.isArray(shape.groups))
+    throw new Error("The census binary returned an unexpected report.");
+  const count = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+  const groups = shape.groups as Record<string, unknown>[];
+  if (groups.length !== plan.groups.length) throw new Error("The census binary skipped a group.");
+  return groups.map((entry, i) => {
+    const keys = Object.keys(entry).sort();
+    const allowed = ["checkpoints", "error", "group", "outcome", "processed", "steps"];
+    if (
+      entry.group !== plan.groups[i] ||
+      !OUTCOMES.has(entry.outcome as string) ||
+      (entry.error !== undefined && !ERRORS.has(entry.error as string)) ||
+      (entry.outcome === "failed") !== (entry.error !== undefined) ||
+      !count(entry.steps) ||
+      !count(entry.processed) ||
+      (entry.checkpoints !== undefined &&
+        (!Array.isArray(entry.checkpoints) || !entry.checkpoints.every((c) => Number.isSafeInteger(c)))) ||
+      !keys.every((key) => allowed.includes(key))
+    )
+      throw new Error("The census binary returned an unexpected group entry.");
+    return entry as GroupReport;
+  });
+}
+
+const identifier = /^[a-z][a-z0-9_]{0,62}$/u;
+
+async function withClient<T>(url: URL | string, work: (client: pg.Client) => Promise<T>) {
+  const client = new pg.Client({ connectionString: url.toString() });
+  await client.connect();
+  try {
+    return await work(client);
+  } finally {
+    await client.end();
+  }
+}
+
+function poolFor(url: string) {
+  return new pg.Pool({ connectionString: url, max: 2 });
+}
+
+/** A fresh login role owning a fresh database of the same name, on the disposable server. */
+async function createOwnedDatabase(admin: pg.Client, name: string) {
+  if (!identifier.test(name)) throw new Error("invalid disposable name");
+  const existing = await admin.query(
+    "SELECT EXISTS (SELECT FROM pg_roles WHERE rolname=$1) OR EXISTS (SELECT FROM pg_database WHERE datname=$1) AS taken",
+    [name],
+  );
+  if (existing.rows[0]?.taken) throw new Error("The disposable PostgreSQL is not fresh.");
+  const password = randomBytes(32).toString("hex");
+  await admin.query(`CREATE ROLE ${name} LOGIN PASSWORD '${password}'`);
+  await admin.query(`CREATE DATABASE ${name} OWNER ${name}`);
+  return password;
+}
+
+/** The census role's own login on the disposable server, to its database of the same name. */
+function loginUrl(base: URL, role: string, password: string) {
+  const url = new URL(base.href);
+  url.username = role;
+  url.password = password;
+  url.pathname = "/" + role;
+  url.search = "";
+  return url;
+}
+
+async function runBinary(binary: string, runnerTemp: string, input: unknown, timeoutMs: number) {
+  const proc = spawn(binary, [], {
+    // The binary trusts only the bundle under this RUNNER_TEMP; nothing else is inherited.
+    env: { GITHUB_ACTIONS: "true", RUNNER_TEMP: runnerTemp },
+    stdio: ["pipe", "pipe", "ignore"],
+    timeout: timeoutMs,
+    windowsHide: true,
+  });
+  let out = "";
+  proc.stdout.setEncoding("utf8");
+  proc.stdout.on("data", (chunk: string) => {
+    out += chunk;
+    if (out.length > REPORT_LIMIT) proc.kill();
+  });
+  const code = new Promise<number | null>((resolve) => {
+    proc.once("error", () => resolve(null));
+    proc.once("close", (status) => resolve(status));
+  });
+  proc.stdin.on("error", () => proc.kill());
+  proc.stdin.end(JSON.stringify(input));
+  const status = await code;
+  if (status !== 0) throw new Error(`The census binary exited without a report (${status === 2 ? "input refused" : "failed"}).`);
+  return out;
+}
+
+/** Counts by projection name from the disposable target: no stream, event or row identifiers. */
+async function targetCounts(target: URL) {
+  return withClient(target, async (db) => ({
+    ledger: (
+      await db.query(
+        "SELECT projection_key AS key, status, count(*)::int AS events FROM event_subscription_applications GROUP BY 1,2 ORDER BY 1,2",
+      )
+    ).rows,
+    blocked: (
+      await db.query(
+        "SELECT projection_key AS key, state, count(*)::int AS streams, sum(deferred_event_count)::int AS deferred FROM event_projection_blocked_streams GROUP BY 1,2 ORDER BY 1,2",
+      )
+    ).rows,
+    poison: (
+      await db.query(
+        "SELECT projection_key AS key, failure_kind, event_type, count(*)::int AS events FROM event_projection_poison_events GROUP BY 1,2,3 ORDER BY 1,2,3",
+      )
+    ).rows,
+    checkpoints: (
+      await db.query(
+        "SELECT checkpoint_key AS key, last_global_position::text AS position FROM event_subscription_checkpoints ORDER BY 1",
+      )
+    ).rows,
+    generations: (
+      await db.query(
+        "SELECT g.projection_name AS projection, g.state, g.rebuilding_generation IS NOT NULL AS rebuilding, r.projection_revision AS revision FROM event_projection_group_generations g LEFT JOIN event_projection_group_revisions r USING (target_context_name, projection_name) ORDER BY 1",
+      )
+    ).rows,
+  }));
+}
+
+export type CensusOptions = Readonly<{
+  environment: string;
+  groups: readonly string[];
+  indexing?: string;
+  binary: string;
+  out: string;
+  env: Readonly<Record<string, string | undefined>>;
+  timeoutMs?: number;
+}>;
+
+export async function runNativeGroupCensus(options: CensusOptions) {
+  if (!["staging", "production", "test"].includes(options.environment)) throw new Error("Unknown environment.");
+  if (!isAbsolute(options.binary) || /^[/\\]{2}/u.test(options.binary)) throw new Error("The binary path must be local and absolute.");
+  const plan = planCensus(options.groups, options.indexing);
+  const managedCa = options.env.PGSSLROOTCERT;
+  if (!managedCa || !isAbsolute(managedCa)) throw new Error("The managed Postgres CA was not exported.");
+  const admin = disposableUrl(options.env.CENSUS_DISPOSABLE_URL);
+  const entry = workerContextRegistry.find((context) => context.contextName === plan.target);
+  if (!entry) throw new Error("The target context is not a worker context.");
+  const dir = await mkdtemp(join(tmpdir(), "native-group-census-"));
+  let proxy: Awaited<ReturnType<typeof startTlsProxy>> | undefined;
+  try {
+    const passwords = await withClient(admin, async (db) => ({
+      target: await createOwnedDatabase(db, TARGET_ROLE),
+      control: await createOwnedDatabase(db, CONTROL_ROLE),
+    }));
+    const target = loginUrl(admin, TARGET_ROLE, passwords.target);
+    const control = loginUrl(admin, CONTROL_ROLE, passwords.control);
+    // Extensions the target schema names need the server's superuser; the rest belongs to the census role.
+    const schema = composeModuleSchemaSql(entry.module);
+    const extensions = [...schema.matchAll(/CREATE EXTENSION IF NOT EXISTS ([a-z_]+)/gu)].map((m) => m[1]!);
+    const adminOnTarget = new URL(admin.href);
+    adminOnTarget.pathname = "/" + TARGET_ROLE;
+    await withClient(adminOnTarget, async (db) => {
+      for (const name of new Set(extensions)) await db.query(`CREATE EXTENSION IF NOT EXISTS ${name}`);
+    });
+    for (const [url, bootstrap] of [
+      [target, (pool: pg.Pool) => bootstrapContextDatabase(entry.module, pool)],
+      [control, (pool: pg.Pool) => bootstrapPlatformControlPlane(pool)],
+    ] as const) {
+      const pool = poolFor(url.href);
+      try {
+        await bootstrap(pool);
+      } finally {
+        await pool.end();
+      }
+    }
+    // The binary verifies every session as a deployed host does: the managed CA
+    // for the deployed sources and a run-local CA for the loopback terminator.
+    const certificates = await createCertificates(dir);
+    proxy = await startTlsProxy(certificates.serverA, { host: admin.hostname, port: Number(admin.port || "5432") });
+    const runnerTemp = join(dir, "runner");
+    await mkdir(runnerTemp, { mode: 0o700 });
+    const bundle = join(runnerTemp, managedPostgresRunnerCaFileName);
+    await writeFile(bundle, (await readFile(managedCa, "utf8")).trimEnd() + "\n" + (await readFile(certificates.caA, "utf8")), {
+      mode: 0o600,
+    });
+    const port = String(proxy.port);
+    const verified = (url: URL) => {
+      const tls = new URL(url.href);
+      tls.hostname = "localhost";
+      tls.port = port;
+      tls.search = new URLSearchParams({ sslmode: "verify-full", uselibpqcompat: "true", sslrootcert: bundle }).toString();
+      return tls.href;
+    };
+    const input = {
+      groups: plan.groups,
+      sources: Object.fromEntries(
+        plan.sources.map((context) => [
+          context,
+          censusSourceUrl(options.env[`DATABASE_URL_${contextEnvironmentToken(context)}`], managedCa, bundle),
+        ]),
+      ),
+      target: verified(target),
+      control: verified(control),
+      ...(plan.indexing === undefined ? {} : { indexing: plan.indexing }),
+    };
+    const groups = parseBinaryReport(await runBinary(options.binary, runnerTemp, input, options.timeoutMs ?? 50 * 60_000), plan);
+    const counts = await targetCounts(target);
+    const postgres = await withClient(target, async (db) => (await db.query("SHOW server_version_num")).rows[0]?.server_version_num);
+    const clean =
+      groups.every((g) => g.outcome === "completed") &&
+      counts.blocked.length === 0 &&
+      counts.poison.length === 0 &&
+      counts.ledger.every((row: { status: string }) => row.status === "applied");
+    const record = {
+      version: NATIVE_GROUP_CENSUS_VERSION,
+      environment: options.environment,
+      target: plan.target,
+      sources: plan.sources,
+      disposablePostgres: String(postgres),
+      result: clean ? "clean" : "review",
+      groups,
+      ...counts,
+    };
+    await mkdir(dirname(options.out), { recursive: true });
+    await writeFile(options.out, JSON.stringify(record, null, 2) + "\n");
+    return record;
+  } finally {
+    await proxy?.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+async function main() {
+  const { values } = parseArgs({
+    options: {
+      environment: { type: "string" },
+      groups: { type: "string" },
+      indexing: { type: "string" },
+      binary: { type: "string" },
+      out: { type: "string" },
+    },
+    strict: true,
+  });
+  if (!values.environment || !values.groups || !values.binary || !values.out)
+    throw new Error("Usage: --environment <staging|production> --groups a,b --binary <path> --out <file> [--indexing on|off]");
+  const record = await runNativeGroupCensus({
+    environment: values.environment,
+    groups: values.groups.split(",").map((name) => name.trim()),
+    indexing: values.indexing,
+    binary: values.binary,
+    out: values.out,
+    env: process.env,
+  });
+  return record.result === "clean" ? 0 : 2;
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  main().then(
+    (code) => process.exit(code),
+    (error: unknown) => {
+      // Never echo a URL or driver detail: only our own messages are printed.
+      console.error(error instanceof Error && /^[A-Z][\w ,.'()<>|-]*$/u.test(error.message) ? error.message : "Census failed.");
+      process.exit(1);
+    },
+  );
+}
