@@ -1055,7 +1055,7 @@ describe("worker-origin run-batch against a loopback portal", () => {
     const s = await armed();
     expect((await s.worker.runBatch()).state).toBe("batch-complete");
     const upload = new URLSearchParams(s.portal.of("upload")[0]!.body);
-    expect([0, 1].map((index) => upload.get(`data[${index}][Id]`))).toEqual(["0", "1"]);
+    expect([0, 1].map((index) => upload.get(`data[${index}][Id]`))).toEqual(["1", "2"]);
     expect([0, 1].map((index) => upload.get(`data[${index}][ProductConditionId]`))).toEqual(marked);
     // Not a second forward canary: the pending -1 is cancelled and the price is the baseline's.
     expect([0, 1].map((index) => upload.get(`data[${index}][AddToQuantity]`))).toEqual(["1", "1"]);
@@ -1187,8 +1187,14 @@ describe("worker-origin run-batch against a loopback portal", () => {
     ],
     [
       "a field held another column than the candidate maps",
-      // Run 3's mistake in reverse: the page numbering its rows by SKU instead of from zero.
+      // Run 3's mistake in reverse: the page numbering its rows by SKU instead of from one.
       [editForm("upload", (form) => marked.forEach((id, index) => form.set(`data[${index}][Id]`, id)))],
+      { reason: "page-origin-values-mismatch", fields: ["data[n][Id]"] },
+    ],
+    [
+      "the page numbered its rows from zero",
+      // Run 4's mistake in reverse: the candidate numbered from zero while the page counts from one.
+      [editForm("upload", (form) => marked.forEach((_id, index) => form.set(`data[${index}][Id]`, String(index))))],
       { reason: "page-origin-values-mismatch", fields: ["data[n][Id]"] },
     ],
     [
