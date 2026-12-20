@@ -948,6 +948,34 @@ export function createInventoryImportRowValidator(deps: Pick<InventoryImportBatc
   ): Promise<ValidatedImportRow> {
     const errors: string[] = [];
     const values = row.values;
+    const importSkipReason = clean(values.importSkipReason);
+    if (importSkipReason) {
+      return {
+        status: "rejected",
+        externalReference: null,
+        rowFingerprint: row.rowFingerprint,
+        quantityMode,
+        quantityDelta: null,
+        setQuantity: null,
+        sourcePriceAmount: null,
+        resolutionStatus: "unresolved",
+        catalogItemId: null,
+        productId: null,
+        selectedOptions: [],
+        storageLocationId: clean(values.storageLocationId) || null,
+        totalQuantity: 0,
+        acquisitionOccurredAt: null,
+        acquisitionCostAmount: null,
+        acquisitionCostCurrencyCode: null,
+        sellerSku: null,
+        listingPriceAmount: null,
+        listingPriceCurrencyCode: null,
+        listingQuantityCap: null,
+        rowNote: clean(values.rowNote),
+        validationErrors: [importSkipReason],
+        heldReason: null,
+      };
+    }
     const externalReferences = normalizeExternalReferences(row);
     let externalReference = externalReferences[0] ?? null;
     let catalogItemId = clean(values.catalogItemId ?? row.rawRow.catalogItemId);

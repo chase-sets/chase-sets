@@ -126,6 +126,29 @@ describe("inventory import source adapters", () => {
     });
   });
 
+  it("keeps custom TCGplayer listings as explicit rejected-row evidence instead of aborting the import", () => {
+    const rows = tcgplayerCsvImportAdapter.normalize({
+      csvText: [
+        "TCGplayer Id,Product Name,Set Name,Condition,Total Quantity,TCG Marketplace Price",
+        "12345,Charizard,Base Set,Near Mint,3,12.50",
+        "C-12345,Custom Bundle,Founder Lot,Near Mint,2,99.00",
+      ].join("\n"),
+      quantityMode: "replace",
+      defaultStorageLocationId: "loc_1",
+    });
+
+    expect(rows).toHaveLength(2);
+    expect(rows[1]).toMatchObject({
+      rowNumber: 3,
+      values: {
+        importSkipReason: "Custom TCGplayer listings have no TCGplayer SKU to link.",
+        rowNote: "Not imported: custom TCGplayer listings have no TCGplayer SKU to link.",
+        pendingQuantityDelta: "0",
+      },
+      externalReferences: [],
+    });
+  });
+
   it("normalizes app-style product id rows and signed add quantities", () => {
     const rows = tcgplayerCsvImportAdapter.normalize({
       csvText: "ProductId,Name,Qty,Price\n12345,Pikachu,-2,1.25",

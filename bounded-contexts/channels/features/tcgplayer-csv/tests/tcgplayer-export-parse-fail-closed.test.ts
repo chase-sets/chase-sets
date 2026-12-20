@@ -71,6 +71,40 @@ describe("tcgplayer-export-parse-fail-closed", () => {
     });
   });
 
+  it("skips custom listing rows, reports their count, and refuses duplicate custom ids", () => {
+    const csv = [
+      stagedHeader.join(","),
+      "12345,Near Mint,4,0,4.26",
+      "C-12345,Near Mint,2,0,2.00",
+      "C-67890,Lightly Played,1,0,1.00",
+    ].join("\n");
+    expect(parseTcgplayerFullExport({ csv, surface: "staged" }, { maxRecords: 10 })).toMatchObject({
+      kind: "parsed",
+      parsedRowCount: 3,
+      customListingRowCount: 2,
+      rows: [{ externalKey: "product:12345" }],
+    });
+    expect(
+      parseTcgplayerFullExport(
+        {
+          csv: [stagedHeader.join(","), "C-12345,Near Mint,1,0,1.00", "C-12345,Near Mint,2,0,2.00"].join("\n"),
+          surface: "staged",
+        },
+        { maxRecords: 10 },
+      ),
+    ).toEqual({ kind: "refused", reason: "duplicate-row-identity" });
+  });
+
+  it("accepts an export made entirely of custom listings without inventing SKU rows", () => {
+    const csv = [stagedHeader.join(","), "C-12345,Near Mint,1,0,1.00"].join("\n");
+    expect(parseTcgplayerFullExport({ csv, surface: "staged" }, { maxRecords: 10 })).toMatchObject({
+      kind: "parsed",
+      parsedRowCount: 1,
+      customListingRowCount: 1,
+      rows: [],
+    });
+  });
+
   it("refuses a later Staged header drift without re-pinning", () => {
     const csv = `${stagedHeader.join(",")}\n90000001,Near Mint,1,0,1.00`;
     expect(

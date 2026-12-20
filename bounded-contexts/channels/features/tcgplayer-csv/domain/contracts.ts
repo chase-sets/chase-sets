@@ -68,6 +68,7 @@ export type ParsedTcgplayerExport = Readonly<{
   header: readonly string[];
   conditionColumn: "present" | "absent";
   parsedRowCount: number;
+  customListingRowCount: number;
   completeness: "unverified";
   rows: readonly TcgplayerParsedExportRow[];
 }>;

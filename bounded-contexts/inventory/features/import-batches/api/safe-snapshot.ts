@@ -25,6 +25,7 @@ const valueKeys = new Set([
   "listingPriceCurrencyCode",
   "listingQuantityCap",
   "rowNote",
+  "importSkipReason",
   "sourceListId",
   "sourceListVersion",
   "sourceLineId",
@@ -213,7 +214,9 @@ function safeValues(value: unknown): Readonly<Record<string, string>> {
 }
 
 function safeRow(row: NormalizedInventoryImportRow): NormalizedInventoryImportRow {
-  const live = row.externalReference?.providerKey === "tcgplayer" && row.values.pendingQuantityDelta !== undefined;
+  const live =
+    row.values.pendingQuantityDelta !== undefined &&
+    (row.externalReference?.providerKey === "tcgplayer" || row.values.importSkipReason !== undefined);
   const values = Object.fromEntries(
     Object.entries({ ...row.rawRow, ...row.values })
       .filter(([key]) => isValueKey(key, live))

@@ -42,6 +42,7 @@ describeDb("live-export-snapshot manual golden parity", () => {
         header,
         conditionColumn: "absent",
         parsedRowCount: 1,
+        customListingRowCount: 0,
         completeness: "unverified",
         rows: [
           {

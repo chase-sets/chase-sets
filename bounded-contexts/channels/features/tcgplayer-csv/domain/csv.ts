@@ -57,11 +57,18 @@ export function parseTcgplayerFullExport(
   }
   const rows: TcgplayerParsedExportRow[] = [];
   const identities = new Set<string>();
+  let customListingRowCount = 0;
   for (const [index, fields] of records.entries()) {
     if (fields.length !== header.length) return { kind: "refused", reason: "row-width-mismatch" };
     const columns = Object.fromEntries(header.map((column, index) => [column, fields[index]!]));
     const stock = normalizeTcgplayerExportRow(columns);
     if (stock.kind === "refused") return stock;
+    if (stock.kind === "custom") {
+      if (identities.has(`custom:${stock.id}`)) return { kind: "refused", reason: "duplicate-row-identity" };
+      identities.add(`custom:${stock.id}`);
+      customListingRowCount += 1;
+      continue;
+    }
     const conditionText = columns.Condition || null;
     // Historical Channels keys encode the SKU, not a Catalog product reference.
     const externalKey = `product:${stock.sku.id}`;
@@ -86,6 +93,7 @@ export function parseTcgplayerFullExport(
     header,
     conditionColumn,
     parsedRowCount: rows.length,
+    customListingRowCount,
     completeness: "unverified",
     rows,
   };
