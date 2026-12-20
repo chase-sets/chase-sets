@@ -301,7 +301,7 @@ it.each([
       expect(
         send.mock.calls.map(([request]) => [request.method, new URL(request.url).search, [...request.headers]]),
       ).toEqual([
-      ["GET", "?q=ignored&limit=1", [["accept", "application/json"]]],
+        ["GET", "?q=ignored&limit=1", [["accept", "application/json"]]],
         ["GET", "?q=ember&limit=2", [["accept", "application/json"]]],
         ["GET", "?q=ember&limit=8", [["accept", "application/json"]]],
         ["GET", "?q=ember&limit=8", [["accept", "application/json"]]],
