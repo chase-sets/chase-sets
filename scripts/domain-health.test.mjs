@@ -74,7 +74,15 @@ describe("domain-health/v1", () => {
 
   it("does not block delivery on a diagnostic-only failure", async () => {
     const diagnosticRegistry = {
-      hosts: [{ host: "doks.example.test", status: "current", environment: "production", class: "diagnostic", templated: false }],
+      hosts: [
+        {
+          host: "doks.example.test",
+          status: "current",
+          environment: "production",
+          class: "diagnostic",
+          templated: false,
+        },
+      ],
     };
     const record = await collectDomainHealth({
       registry: diagnosticRegistry,
