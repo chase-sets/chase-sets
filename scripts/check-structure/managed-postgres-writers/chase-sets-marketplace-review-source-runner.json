@@ -10,7 +10,7 @@
     "src/postgres.rs": "02320481a8bfc47abda24e1afc6d8e07f54ec45005cecbf28d3e9f2d5df402ac",
     "src/remedy.rs": "0d6fd41badcee5630fcf5c749536c0123e230c24086416e7d0036cefac17150c",
     "src/sql.rs": "17fccefcd15ab7e0f3a554376016e0b41be650369f155a068588832499bc47e3",
-    "src/tests.rs": "2e2cb4b1dba5690ff3a4fa90ff5ce47da0e97b5cf7a8ddd6538dbf628bffa5bf",
+    "src/tests.rs": "517aa032f1ab13f7349209f7a0d8bbd77cecdb7031335a2a1c3d87d806775628",
     "src/time.rs": "515fd4f818dedb5956e8869132858e697c9c2674385648a9b9189632359cc46d"
   }
 }
