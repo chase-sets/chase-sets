@@ -170,6 +170,18 @@ async function assertCheckoutRouteWidths(page) {
   await page.setViewportSize(original);
 }
 
+async function assertCheckoutForcedColors(page, actionName) {
+  assert(await page.evaluate(() => matchMedia("(forced-colors: active)").matches), "checkout forced-colors mode");
+  const action = page.getByRole("main").locator("button, a").filter({ hasText: actionName }).first();
+  await action.focus();
+  const focusStyle = await action.evaluate((el) => {
+    const style = getComputedStyle(el);
+    return { outlineStyle: style.outlineStyle, outlineWidth: style.outlineWidth };
+  });
+  assert.notEqual(focusStyle.outlineStyle, "none", "checkout keeps a visible forced-colors focus outline");
+  assert(Number.parseFloat(focusStyle.outlineWidth) > 0, "checkout forced-colors focus outline has width");
+}
+
 async function storefront(page, js, theme) {
   await visit(page, "/");
   await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
@@ -1125,12 +1137,13 @@ async function reviewMatches(js, theme) {
   await page.context().close();
 }
 
-async function checkoutAwaitingQuote(js, theme) {
-  const page = await open(js, "reduce", theme);
+async function checkoutAwaitingQuote(js, theme, forcedColors = "none") {
+  const page = await open(js, "reduce", theme, forcedColors);
   await page.context().addCookies([{ name: "chase_sets_session", value: "wallet_unread", url: origin }]);
   await visit(page, "/checkout/buy/session/chk_1");
   await assertCheckoutRouteFrame(page, "Update totals");
   await assertCheckoutRouteWidths(page);
+  if (forcedColors === "active") await assertCheckoutForcedColors(page, "Update totals");
   const bar = page.locator(".checkout-page__bar");
   const summary = page.locator(".checkout-page__mobile-summary");
   await expect(page.locator('[data-commit="pay"]')).toHaveCount(0);
@@ -1147,13 +1160,14 @@ async function checkoutAwaitingQuote(js, theme) {
   await page.context().close();
 }
 
-async function checkoutRecordedPayment(js, theme) {
-  const page = await open(js, "reduce", theme);
+async function checkoutRecordedPayment(js, theme, forcedColors = "none") {
+  const page = await open(js, "reduce", theme, forcedColors);
   await page.context().addCookies([{ name: "chase_sets_session", value: "payer", url: origin }]);
   // A different payment method in the URL must not reprice an existing payment.
   await visit(page, "/checkout/buy/session/chk_paid?paymentMethodCategory=bank-account");
   await assertCheckoutRouteFrame(page, "Continue to payment");
   await assertCheckoutRouteWidths(page);
+  if (forcedColors === "active") await assertCheckoutForcedColors(page, "Continue to payment");
   const summary = page.locator(".checkout-page__mobile-summary");
   await expect(summary.locator("summary")).toContainText("$638.83");
   await summary.locator("summary").tap();
@@ -1183,8 +1197,10 @@ async function checkoutRecordedPayment(js, theme) {
 try {
   await checkoutRecordedPayment(true, "dark");
   await checkoutRecordedPayment(false, "light");
+  await checkoutRecordedPayment(true, "dark", "active");
   await checkoutAwaitingQuote(true, "dark");
   await checkoutAwaitingQuote(false, "light");
+  await checkoutAwaitingQuote(true, "dark", "active");
   await reviewMatches(false, "dark");
   await reviewMatches(true, "dark");
   await reviewMatches(true, "light");
