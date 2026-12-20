@@ -605,7 +605,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-identity-account-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-identity-api-key-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-identity-consent-runner"
 version = "0.1.0"
 dependencies = [
  "bytes",
@@ -995,7 +1019,9 @@ dependencies = [
  "chase-sets-discovery-search-runner",
  "chase-sets-event-core-postgres-read-model",
  "chase-sets-fulfillment-account-runner",
+ "chase-sets-identity-account-runner",
  "chase-sets-identity-api-key-runner",
+ "chase-sets-identity-consent-runner",
  "chase-sets-identity-founders-cohort-worker",
  "chase-sets-identity-invitation-runner",
  "chase-sets-identity-shipping-address-runner",

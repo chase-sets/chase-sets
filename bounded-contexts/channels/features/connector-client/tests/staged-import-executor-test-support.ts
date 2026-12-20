@@ -3,6 +3,7 @@ import { vi } from "vitest";
 import { tcgplayerExternalListingId } from "../../tcgplayer-csv/domain/composition";
 import { tcgplayerLiveExportHeader } from "../../tcgplayer-csv/domain/profile";
 import { createConnectorOperationCoordinator } from "../domain/operation-coordinator";
+import { createTcgplayerScheduler } from "../domain/tcgplayer-scheduler";
 import { browserPayloadDigest, type ExecutorResult, type OperationUnit } from "../domain/operation-protocol";
 import { stagedImportBoundRunId } from "../domain/staged-import-dispatch";
 import { tcgplayerStagedImportCandidateClassification } from "../domain/tcgplayer-staged-import-classification";
@@ -441,8 +442,15 @@ export async function executorFixture(
     }
     return f.request(req);
   });
+  const scheduler = createTcgplayerScheduler({
+    indexedDB: f.indexedDB,
+    now: f.now,
+    storeStandIn: origin,
+    wait: async (ms) => f.setNow(f.now() + ms),
+    request,
+  });
   // The stand-in portal is registered as the store's loopback origin, as the extension composition registers it.
-  const ports = { ...f.ports, request, executors: [executor], storeStandIn: origin };
+  const ports = { ...f.ports, request, executors: [executor], storeStandIn: origin, scheduler };
   return {
     ...f,
     provider,

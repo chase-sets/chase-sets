@@ -9,6 +9,7 @@ const database = "chase_sets_staging_discovery";
 const namespace = "chase-sets-platform";
 const secretKey = "DISCOVERY_SUGGESTION_DATABASE_URL";
 const credentialName = /^discovery-suggestion-reader-[a-f0-9]{16}$/u;
+const siblingDatabase = /^[a-z_][a-z0-9_]{0,62}$/u;
 const managedHost = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+db\.ondigitalocean\.com$/u;
 
 // The protected caller supplies verified staging bindings, a create-only Secret port
@@ -58,8 +59,14 @@ export function createDiscoveryStagingReaderCredentialPorts(
     credentialRevision,
   });
   let started = false;
+  let sibling;
   let readerUrl;
+  let siblingLogin;
   let secretReceipt;
+  const bound = (observed) =>
+    observed?.approvedClusterId === approvedClusterId &&
+    observed.scopeRevision === scopeRevision &&
+    observed.credentialRevision === credentialRevision;
 
   return {
     secretReceipt: () => secretReceipt,
@@ -101,26 +108,58 @@ export function createDiscoveryStagingReaderCredentialPorts(
         );
         if (result?.command !== "CREATE") throw new Error();
         readerUrl = managedPostgresDirectConnectionUrl(connection, runnerCaPath);
+        siblingLogin = connection;
       } catch {
         // An immutable Secret may exist even when its creation or the role transaction is unconfirmed.
         throw new Error("discovery-reader-credential-create-unconfirmed");
       }
     },
     async openReader(observed) {
-      if (
-        !readerUrl ||
-        observed?.approvedClusterId !== approvedClusterId ||
-        observed.scopeRevision !== scopeRevision ||
-        observed.credentialRevision !== credentialRevision
-      ) {
+      if (!readerUrl || !bound(observed)) {
         throw new Error("discovery-reader-credential-login-refused");
       }
       const url = readerUrl;
       readerUrl = undefined;
       try {
-        return { client: await connectReader(url), target: readerTarget };
+        const client = await connectReader(url);
+        const login = siblingLogin;
+        let open = true;
+        // Sibling sessions for the boundary check exist only while this Discovery session is open.
+        sibling = async (name) => {
+          if (!open) throw new Error();
+          return connectReader(managedPostgresDirectConnectionUrl({ ...login, database: name }, runnerCaPath));
+        };
+        return {
+          client: {
+            query: (...args) => client.query(...args),
+            async end() {
+              open = false;
+              sibling = undefined;
+              await client.end();
+            },
+          },
+          target: readerTarget,
+        };
       } catch {
         throw new Error("discovery-reader-credential-login-unconfirmed");
+      } finally {
+        siblingLogin = undefined;
+      }
+    },
+    async openReaderSibling(observed, name) {
+      if (
+        !sibling ||
+        !bound(observed) ||
+        typeof name !== "string" ||
+        !siblingDatabase.test(name) ||
+        name === database
+      ) {
+        throw new Error("discovery-reader-credential-sibling-refused");
+      }
+      try {
+        return { client: await sibling(name), target: Object.freeze({ ...readerTarget, database: name }) };
+      } catch {
+        throw new Error("discovery-reader-credential-sibling-unconfirmed");
       }
     },
   };

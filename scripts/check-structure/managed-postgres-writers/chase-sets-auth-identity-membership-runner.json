@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/auth/support/auth-support/identity-membership-runner",
+  "holds": "The Auth identity membership runner holds Auth's identity membership and per-user mirror upserts, its membership updates and reads, and reads the shared Fact.",
+  "manifest": "8bf8632170c5855f5d1acafaaada52554dae1595b4eabbf61d4ea7ad2269de4f",
+  "consumers": {
+    "examples/auth_membership_runner_parity.rs": "096746c17f37ad1201449e1e6a7e195f5aab5fd1b7f5dd76c2498ece212f77fe",
+    "src/lib.rs": "ae32d67e0fe5de6617d7fc4293defc0e39bf818ecc111dcf927e4a4ea302bf38",
+    "src/postgres.rs": "6b0e46129677ff8ed458441816abe9310045d8f13cd8c1a7139ea8425a334f14",
+    "src/tests.rs": "630cabb67353d0bccf0a4a28dd9e7faf543576d39140e1fc6d017f24778c6558"
+  }
+}
