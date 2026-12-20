@@ -35,9 +35,9 @@ and quarantine. Each fact becomes the statements of the incumbent
 Values are bound as node-postgres's `prepareValue` sends them: NULL for null or
 undefined, a string as itself, a number or boolean as its text, an array as
 the literal `arrayString` writes, and an object as its `JSON.stringify` text
-with array-index keys first. PostgreSQL's rejections (a missing document id,
-an invalid confirmation time on a page that matches) quarantine the stream on
-both sides. The plan is `plan` in `src/lib.rs`; the statements run in
+with array-index keys first. PostgreSQL's rejections (a missing document id, a
+confirmation time that is not a time, no time for a page that matches)
+quarantine the stream on both sides. The plan is `plan` in `src/lib.rs`; the statements run in
 `src/postgres.rs`.
 
 The citation list is `publicHelpArticlePolicyCitations` in
