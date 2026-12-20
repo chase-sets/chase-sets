@@ -31,7 +31,7 @@ use crate::{
     saving,
     search::{
         Activity, CURSOR, Filter, HomeShelf, Kind, MOST_SHOWN, PAGE_SIZE, Place, RELEVANCE, SearchScreen, Terms, TermsQuery,
-        category_href,
+        category_destination, category_href,
     },
     text::{ItemMsg, Pilot, SearchMsg},
     views::{BulkCartSheet, SaveDialog},
@@ -566,7 +566,7 @@ fn Hero<'a>(req: &'a Req, t: SearchMsg, screen: &'a SearchScreen) -> impl Render
     };
     let foil = headline.match_indices(FOIL_WORD).count() == 1;
     let terms = &screen.terms;
-    let newest = url::Search { terms: Terms { sort: "newest".to_owned(), ..Terms::default() } }.href();
+    let newest = url::Search { terms: Terms { sort: "newest".to_owned(), ..Terms::default() } };
     let featured = screen
         .shelf
         .as_ref()
@@ -577,21 +577,21 @@ fn Hero<'a>(req: &'a Req, t: SearchMsg, screen: &'a SearchScreen) -> impl Render
         .find_map(|item| {
             let card = &item.card;
             let image = spotlight(card, crate::app::marketplace_origin())?;
-            let href = url::Item { slug: &card.slug, state: Address::default(), after: Default::default() }.href();
+            let href = url::Item { slug: &card.slug, state: Address::default(), after: Default::default() };
             Some((href, &card.title, image))
         });
     html! {
         <div class={Hero}>
             <ul id="discovery-categories" class={Chips} aria-label={t.page_browse_categories()}>
                 <li>
-                    <a class={Chip} href={&category_href("", terms)} aria-current={screen.category.is_empty().then_some("true")}>
+                    <a class={Chip} href={&category_destination("", terms)} aria-current={screen.category.is_empty().then_some("true")}>
                         <platform::ui::icon::Icon glyph={platform::glyphs::GRID} />
                         {t.page_all()}
                     </a>
                 </li>
                 for category in screen.categories.iter().take(FEATURED) {
                     <li>
-                        <a class={Chip} href={&category_href(&category.slug, terms)}>
+                        <a class={Chip} href={&category_destination(&category.slug, terms)}>
                             <platform::ui::icon::Icon glyph={platform::glyphs::TAG} />
                             {&category.name}
                         </a>
@@ -681,7 +681,7 @@ fn Filters<'a>(t: SearchMsg, screen: &'a SearchScreen, facets: &'a [Facet], summ
                     <p class={Muted}>{t.page_mobile_categories_description()}</p>
                     <ul class={Choices}>
                         <li>
-                            <a href={&category_href("", terms)} aria-current={screen.category.is_empty().then_some("page")}>
+                            <a href={&category_destination("", terms)} aria-current={screen.category.is_empty().then_some("page")}>
                                 {t.page_all_categories()}
                             </a>
                         </li>
@@ -846,7 +846,7 @@ fn CategoryChoice<'a>(
 ) -> impl Render {
     html! {
         <li data-waits={waits}>
-            <a href={&category_href(&category.slug, terms)} aria-current={current.then_some("page")}>
+            <a href={&category_destination(&category.slug, terms)} aria-current={current.then_some("page")}>
                 {t.page_category_count_label(crate::text::search_msg::PageCategoryCountLabel { category: &category.name, count })}
             </a>
         </li>
@@ -941,7 +941,7 @@ fn NoResults<'a>(t: SearchMsg, screen: &'a SearchScreen) -> impl Render {
                 <ul class={Chips}>
                     for category in screen.categories.iter().take(FEATURED).take(3) {
                         <li>
-                            <a class={Chip} href={&url::Category { slug: &category.slug, terms: Terms::default() }.href()}>
+                            <a class={Chip} href={&category_destination(&category.slug, &Terms::default())}>
                                 {&category.name}
                             </a>
                         </li>
@@ -984,7 +984,7 @@ fn NoResults<'a>(t: SearchMsg, screen: &'a SearchScreen) -> impl Render {
 /// lowest price and a link to it.
 #[component(css = SearchPage)]
 fn Shelf<'a>(t: SearchMsg, shelf: &'a HomeShelf) -> impl Render {
-    let newest = url::Search { terms: Terms { sort: "newest".to_owned(), ..Terms::default() } }.href();
+    let newest = url::Search { terms: Terms { sort: "newest".to_owned(), ..Terms::default() } };
     html! {
         if !shelf.arrivals.is_empty() {
             <section class={ShelfSection} aria-labelledby="home-arrivals-heading">
@@ -1015,7 +1015,7 @@ fn Shelf<'a>(t: SearchMsg, shelf: &'a HomeShelf) -> impl Render {
                                 <p class={Description}>{description}</p>
                             }
                             <p class={Muted}>{t.home_item_count(category.item_count)}</p>
-                            <a class={Secondary} href={&url::Category { slug: &category.slug, terms: Terms::default() }.href()}>
+                            <a class={Secondary} href={&category_destination(&category.slug, &Terms::default())}>
                                 {t.home_browse_category(&category.name)}
                             </a>
                         </li>
@@ -1043,7 +1043,7 @@ pub fn ItemCards<'a>(t: SearchMsg, items: &'a [SearchItem], action: &'a str, fro
 fn ItemCard<'a>(t: SearchMsg, item: &'a SearchItem, index: usize, action: &'a str, from: Option<&'a str>) -> impl Render {
     let card = &item.card;
     let slug = if card.slug.is_empty() { card.catalog_item_id.as_str() } else { card.slug.as_str() };
-    let href = url::Item { slug, state: Address::default(), after: Default::default() }.href();
+    let href = url::Item { slug, state: Address::default(), after: Default::default() };
     let identity = identity(t, card);
     let image = similar_image(card);
     let price = item
@@ -1199,7 +1199,7 @@ pub fn ResultCard<'a>(
     from: &'a str,
 ) -> impl Render {
     let card = &item.card;
-    let href = market_href(item, terms, Market::Buy);
+    let href = market_route(item, terms, Market::Buy);
     let identity = identity(t, card);
     let image = similar_image(card);
     let cue = item.language_code.as_deref().filter(|c| !c.is_empty() && *c != "en").map(|c| language(t, c));
@@ -1290,8 +1290,11 @@ pub fn ResultMarket<'a>(t: SearchMsg, i: ItemMsg, item: &'a SearchItem, terms: &
         .as_ref()
         .filter(|_| listings > 0)
         .and_then(|m| Some(display_money(t, m.lowest_price_amount.as_deref()?, m.lowest_price_currency_code.as_deref()?)));
-    let (buy, sell, watch) =
-        (market_href(item, terms, Market::Buy), market_href(item, terms, Market::Sell), market_href(item, terms, Market::Watch));
+    let (buy, sell, watch) = (
+        market_route(item, terms, Market::Buy),
+        market_route(item, terms, Market::Sell),
+        market_route(item, terms, Market::Watch),
+    );
     html! {
         <div id={ResultMarketId(&card.catalog_item_id)} class={MarketPart}>
             if let Some(price) = &price {
@@ -1331,12 +1334,12 @@ fn SaveItem<'a>(i: ItemMsg, identity: &'a str, action: &'a str, address: &'a [(S
 }
 
 /// The item's page in `market`, with the search's option filters (the card's links).
-fn market_href(item: &SearchItem, terms: &Terms, market: Market) -> String {
+fn market_route<'a>(item: &'a SearchItem, terms: &Terms, market: Market) -> url::Item<'a> {
     let card = &item.card;
     let slug = if card.slug.is_empty() { card.catalog_item_id.as_str() } else { card.slug.as_str() };
     let options = terms.dimensions();
     let state = Address { market, filtered: !options.is_empty(), options, ..Address::default() };
-    url::Item { slug, state, after: Default::default() }.href()
+    url::Item { slug, state, after: Default::default() }
 }
 
 /// How a card names its item to a screen reader: its title, with its subtitle when it has one.

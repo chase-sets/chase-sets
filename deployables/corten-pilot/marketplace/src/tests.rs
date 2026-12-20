@@ -8588,6 +8588,8 @@ async fn a_category_page_searches_in_it_and_the_landing_offers_categories() {
     assert!(html.contains("Search results in Singles"), "{html}");
     assert!(html.contains(r#"<form id="search-form" class="#) && html.contains(r#"action="/categories/singles-x1""#), "{html}");
     assert!(html.contains(r#"aria-current="page">Singles (7)"#), "{html}");
+    assert!(html.contains(r#"href="/items/card-1"#), "category result links keep their typed route: {html}");
+    assert!(!html.contains(r#"href="/items/card-1" data-no-prefetch"#), "category result links keep prefetch enabled: {html}");
     // `/search` with nothing asked is the landing: the headline, and the categories as chips.
     let (status, _, html) = pilot.send(get("/search", None)).await;
     assert_eq!(status, StatusCode::OK);
@@ -8636,11 +8638,20 @@ async fn the_home_page_shows_the_featured_categories_and_the_newest_items_until_
     assert!(html.contains(">Featured categories</h2>"), "{html}");
     assert!(html.contains(">Raw and graded single cards.</p>") && html.contains(">12 items</p>"), "{html}");
     assert!(html.contains(r#"href="/categories/singles-x1">Browse Singles</a>"#), "{html}");
+    assert!(
+        !html.contains(r#"href="/categories/singles-x1" data-no-prefetch"#),
+        "home category links keep Corten prefetch enabled: {html}"
+    );
     assert!(html.contains(">New arrivals</h2>"), "{html}");
     assert!(html.contains(r#"href="/search?sort=newest">Browse all new arrivals</a>"#), "{html}");
+    assert!(
+        !html.contains(r#"href="/search?sort=newest" data-no-prefetch"#),
+        "home shelf links keep Corten prefetch enabled: {html}"
+    );
     assert_eq!(html.matches(">View item</a>").count(), 3, "{html}");
     assert_eq!(html.matches("Default product image").count(), 6, "missing catalog art has an intentional label: {html}");
     assert!(html.contains(r#"href="/items/card-1">View item</a>"#), "{html}");
+    assert!(!html.contains(r#"href="/items/card-1" data-no-prefetch"#), "home item cards keep Corten prefetch enabled: {html}");
     // The shelf is in place of the results, and the address it stands for is the search's.
     assert!(!html.contains(r#"<li id="result-"#), "{html}");
     assert!(html.contains(r#"<link rel="canonical" href="http://localhost:7753/search" "#), "{html}");
