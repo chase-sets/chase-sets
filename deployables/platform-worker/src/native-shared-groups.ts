@@ -374,7 +374,7 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "identity-consent-current-state-projection",
     sourceContextName: "identity",
   }),
-  "identity-membership": Object.freeze({
+  membership: Object.freeze({
     targetContextName: "identity",
     projectionName: "identity-membership-projection",
     sourceContextName: "identity",

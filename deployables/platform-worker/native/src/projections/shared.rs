@@ -239,7 +239,7 @@ groups! {
     "consent-state" => chase_sets_identity_consent_runner,
         group: CurrentState, replay: CURRENT_REPLAY,
         streams: chase_sets_identity_consent_runner::STREAM_PREFIXES;
-    "identity-membership" => chase_sets_identity_membership_runner,
+    "membership" => chase_sets_identity_membership_runner,
         streams: chase_sets_identity_membership_runner::STREAM_PREFIXES;
 }
 
