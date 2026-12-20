@@ -218,7 +218,7 @@ fn resolve_mirrors_the_localization_contract() {
   return value.values[requestedLocale] ?? value.values[value.defaultLocale] ?? value.values.en ?? "";
 }"#
     ));
-    assert!(core.contains(r#"export const defaultLocale = "en";"#));
+    assert!(core.contains(r#"export const defaultLocale: SupportedLocale = "en";"#));
 }
 
 #[test]
