@@ -80,16 +80,26 @@ async fn probe(data: Value) -> Option<String> {
     };
     if let Some(stream) = data.get("retry").and_then(Value::as_str) {
         let checkpoint = data.get("checkpoint")?.as_str()?;
-        let receipt =
-            match retry_group_fenced(ordering, payments, fulfillment, target, control, owner, checkpoint, stream).await {
-                Ok(None) => "contended",
-                Ok(Some(Retried { retry, .. })) => match retry.state {
-                    BlockedStreamRetryState::Resolved => "resolved",
-                    BlockedStreamRetryState::AlreadyResolved => "already resolved",
-                    BlockedStreamRetryState::StillBlocked(_) => "still blocked",
-                },
-                Err(_) => "retry refused",
-            };
+        let receipt = match retry_group_fenced(
+            ordering,
+            payments,
+            fulfillment,
+            target,
+            control,
+            owner,
+            checkpoint,
+            stream,
+        )
+        .await
+        {
+            Ok(None) => "contended",
+            Ok(Some(Retried { retry, .. })) => match retry.state {
+                BlockedStreamRetryState::Resolved => "resolved",
+                BlockedStreamRetryState::AlreadyResolved => "already resolved",
+                BlockedStreamRetryState::StillBlocked(_) => "still blocked",
+            },
+            Err(_) => "retry refused",
+        };
         return Some(receipt.into());
     }
     let request = match data.get("step").and_then(Value::as_str) {
@@ -99,7 +109,17 @@ async fn probe(data: Value) -> Option<String> {
     };
     if let Some(request) = request {
         return Some(
-            match recover_group_fenced(ordering, payments, fulfillment, target, control, owner, request).await {
+            match recover_group_fenced(
+                ordering,
+                payments,
+                fulfillment,
+                target,
+                control,
+                owner,
+                request,
+            )
+            .await
+            {
                 Ok(None) => "contended".into(),
                 Ok(Some(GroupRecovered { step, .. })) => match step {
                     GroupRecovery::Current => "current".into(),

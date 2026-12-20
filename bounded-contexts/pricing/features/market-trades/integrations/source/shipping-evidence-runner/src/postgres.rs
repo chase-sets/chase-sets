@@ -14,7 +14,6 @@ use chase_sets_projection_runner::{
 };
 use tokio_postgres::types::{Format, IsNull, ToSql, Type, to_sql_checked};
 
-
 /// Ordering, Payments, then Fulfillment under the group lease, each from its
 /// own source endpoint. None means contention. The result is returned only
 /// once the drain and the lease release are confirmed.
@@ -60,6 +59,7 @@ pub async fn recover_group_fenced(
 
 /// An operator's retry of one blocked stream of the member whose checkpoint is
 /// `checkpoint` (see the shared runner's `retry_group_fenced`).
+#[allow(clippy::too_many_arguments)]
 pub async fn retry_group_fenced(
     ordering: Endpoint<'_>,
     payments: Endpoint<'_>,
