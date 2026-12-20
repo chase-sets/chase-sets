@@ -644,6 +644,19 @@ async fn the_home_page_draws_the_waitlists_landing_with_a_private_theme() {
     );
     assert!(page.contains(r#"href="https://marketplace.chasesets.com/search""#));
     assert!(page.contains(r#"href="https://marketplace.chasesets.com/account/sales""#));
+    assert!(page.contains(r#"id="start-here-title""#), "the first-visit orientation rail is present: {page}");
+    assert!(page.contains("What comes first for you?"), "the orientation rail names the visitor's intent: {page}");
+    assert_eq!(
+        page.matches(r#"class="home-page__orientation-card""#).count(),
+        3,
+        "the rail has buy, sell and early-access paths: {page}"
+    );
+    assert!(page.contains(r#"href="https://marketplace.chasesets.com/search""#), "buy path stays invite-aware: {page}");
+    assert!(page.contains(r#"href="https://marketplace.chasesets.com/account/sales""#), "sell path stays invite-aware: {page}");
+    assert!(
+        page.contains(r##"href="#waitlist-form" data-cta="orientation_early_access""##),
+        "early-access path returns to the form: {page}"
+    );
     assert!(page.contains("What’s coming at launch"));
     for label in ["Trading card singles", "Graded cards", "Sealed products", "Booster boxes and collection boxes"] {
         assert!(page.contains(label), "missing launch category: {label}");

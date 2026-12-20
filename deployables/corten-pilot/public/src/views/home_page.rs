@@ -133,13 +133,9 @@ fn Hero<'a>(req: &'a Req, t: HomeMsg, p: Pilot, screen: &'a Screen, prints: &'a 
                 <Collection req={req} t={t} origin={origin} prints={prints} campaign={screen.landing.game} />
                 <div class={Access}>
                     <SignupPanel t={t} screen={screen} panel={Panel::Hero} />
-                    <div class={Destinations}>
-                        <span>{t.home_collection_invited()}</span>
-                        <a class={Shop} href={&search}>{t.home_collection_search()}</a>
-                        <a class={Shop} href={&seller}>{t.home_collection_seller()}</a>
-                    </div>
                 </div>
             </div>
+            <StartHere t={t} search={&search} seller={&seller} />
             <div class={Examples}>
                 <p class={Eyebrow} id="collection-examples">{t.home_collection_browse()}</p>
                 <ul class={Shelf} aria-labelledby="collection-examples">
@@ -159,6 +155,59 @@ fn Hero<'a>(req: &'a Req, t: HomeMsg, p: Pilot, screen: &'a Screen, prints: &'a 
                 <HeroCopy t={t} p={p} variant={Variant::SellerFirst} shown={variant == Variant::SellerFirst} />
                 <HeroCopy t={t} p={p} variant={Variant::BuyerFirst} shown={variant == Variant::BuyerFirst} />
             </div>
+        </section>
+    }
+}
+
+/// A first-visit orientation rail: visitors can choose a useful next step without guessing
+/// whether the page is for buying, selling, or prelaunch discovery.
+#[component(css = HomePage)]
+fn StartHere(t: HomeMsg, search: &str, seller: &str) -> impl Render {
+    let waitlist = format!("#{HERO_FORM}");
+    let choices = [
+        (
+            glyphs::TAG,
+            t.waitlist_hero_intent_buy(),
+            t.home_buyer_hero_description(),
+            t.home_collection_search(),
+            search.to_owned(),
+            false,
+        ),
+        (
+            glyphs::STORE,
+            t.waitlist_hero_intent_sell(),
+            t.home_collection_seller_plan(),
+            t.home_collection_seller(),
+            seller.to_owned(),
+            false,
+        ),
+        (glyphs::STAR, t.waitlist_hero_intent_both(), t.waitlist_compact_description(), t.waitlist_form_title(), waitlist, true),
+    ];
+    html! {
+        <section class={Orientation} aria-labelledby="start-here-title">
+            <div class={OrientationHead}>
+                <p class={Eyebrow}>{t.home_collection_invited()}</p>
+                <h2 id="start-here-title">{t.waitlist_hero_intent_label()}</h2>
+                <p>{t.home_collection_browse()}</p>
+            </div>
+            <ul class={OrientationGrid}>
+                for (glyph, label, detail, action, href, early_access) in choices {
+                    <li class={OrientationCard}>
+                        <KitIcon glyph={glyph} />
+                        <div>
+                            <h3>{label}</h3>
+                            <p>{detail}</p>
+                            <a
+                                class={(Shop, OrientationAction)}
+                                href={href}
+                                data-cta={early_access.then_some("orientation_early_access")}
+                            >
+                                {action}
+                            </a>
+                        </div>
+                    </li>
+                }
+            </ul>
         </section>
     }
 }
