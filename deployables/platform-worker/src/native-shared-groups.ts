@@ -321,6 +321,23 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "marketplace-review-account-source-projection",
     sourceContextName: "identity",
   }),
+  // The review source groups: Ordering, Fulfillment and Platform Operations
+  // (support requests) into Marketplace's review eligibility pages.
+  "review-orders": Object.freeze({
+    targetContextName: "marketplace",
+    projectionName: "marketplace-review-order-source-projection",
+    sourceContextName: "ordering",
+  }),
+  "review-ships": Object.freeze({
+    targetContextName: "marketplace",
+    projectionName: "marketplace-review-shipment-source-projection",
+    sourceContextName: "fulfillment",
+  }),
+  "review-support": Object.freeze({
+    targetContextName: "marketplace",
+    projectionName: "marketplace-review-support-source-projection",
+    sourceContextName: "platform-operations",
+  }),
   "metrics-orders": Object.freeze({
     targetContextName: "marketplace",
     projectionName: "marketplace-seller-metrics-order-source-projection",

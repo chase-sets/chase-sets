@@ -259,6 +259,15 @@ groups! {
         streams: &[];
     "review-account" => chase_sets_marketplace_review_account_runner,
         streams: &[];
+    "review-orders" => chase_sets_marketplace_review_source_runner,
+        group: Orders, replay: ORDER_REPLAY,
+        streams: &[];
+    "review-ships" => chase_sets_marketplace_review_source_runner,
+        group: Shipments, replay: SHIPMENT_REPLAY,
+        streams: &[];
+    "review-support" => chase_sets_marketplace_review_source_runner,
+        group: Support, replay: SUPPORT_REPLAY,
+        streams: &[];
     "metrics-orders" => chase_sets_marketplace_seller_metrics_runner,
         selects: Orders,
         streams: &[];

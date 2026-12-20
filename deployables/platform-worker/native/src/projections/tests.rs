@@ -610,6 +610,21 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
         field.streams,
         chase_sets_catalog_field_runner::STREAM_PREFIXES
     );
+    // The review source groups each select their own replay contract by value.
+    {
+        use chase_sets_marketplace_review_source_runner as review;
+        for (name, replay) in [
+            ("review-orders", &review::ORDER_REPLAY),
+            ("review-ships", &review::SHIPMENT_REPLAY),
+            ("review-support", &review::SUPPORT_REPLAY),
+        ] {
+            let group = shared::GROUPS.iter().find(|g| g.name == name).unwrap();
+            assert!(std::ptr::eq(group.replay, replay), "{name}");
+            assert_eq!(group.replay.target, "marketplace", "{name}");
+            assert!(group.streams.is_empty(), "{name}");
+            assert!(!group.indexing, "{name}");
+        }
+    }
     for bad in ["", "-a", "a-", "a--b", "A", "a_b", "a.b", &"a".repeat(17)] {
         assert!(!shared::valid_name(bad), "{bad}");
     }
