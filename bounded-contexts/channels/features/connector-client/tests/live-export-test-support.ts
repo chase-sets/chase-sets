@@ -17,6 +17,7 @@ import * as authority from "../domain/live-export-authority";
 import * as execution from "../domain/live-export-execution";
 import * as handoff from "../domain/live-export-handoff";
 import { createConnectorOperationCoordinator } from "../domain/operation-coordinator";
+import { createTcgplayerScheduler } from "../domain/tcgplayer-scheduler";
 import * as protocol from "../domain/operation-protocol";
 import { browserPayloadDigest, type ConnectorExecutor } from "../domain/operation-protocol";
 import * as rawExportRecord from "../domain/raw-export-record";
@@ -230,6 +231,15 @@ export async function liveExportFixture(options: Options = {}) {
   const registered = options.wrap ? options.wrap(executor) : executor;
   const executors: ConnectorExecutor[] =
     options.advertise === false ? [{ ...registered, accepts: [["publish", "draft"]] }] : [registered];
+  const scheduler = createTcgplayerScheduler({
+    indexedDB,
+    now: () => now,
+    storeStandIn: providerOrigin,
+    wait: async (ms) => {
+      now += ms;
+    },
+    request,
+  });
   const coordinator = (create = options.coordinator ?? createConnectorOperationCoordinator) =>
     create({
       indexedDB,
@@ -239,6 +249,7 @@ export async function liveExportFixture(options: Options = {}) {
       storeStandIn: providerOrigin,
       request,
       clock,
+      scheduler,
     });
   return {
     indexedDB,

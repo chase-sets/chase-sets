@@ -2103,6 +2103,9 @@ importers:
 
   deployables/tcgplayer-connector-extension:
     dependencies:
+      '@chase-sets/catalog':
+        specifier: workspace:*
+        version: link:../../bounded-contexts/catalog
       '@chase-sets/channels':
         specifier: workspace:*
         version: link:../../bounded-contexts/channels
