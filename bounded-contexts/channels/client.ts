@@ -23,18 +23,7 @@ export type {
 export { createConnectorBackground } from "./features/connector-client/domain/connector-background";
 export { buildConnectorManifest } from "./features/connector-client/domain/connector-manifest";
 export { createConnectorOperationCoordinator } from "./features/connector-client/domain/operation-coordinator";
-export {
-  createTcgplayerScheduler,
-  schedulerRetryAfterSeconds,
-  tcgplayerLaneDefaults,
-  tcgplayerHosts,
-  TcgplayerCoolingDown,
-  type TcgplayerHost,
-  type TcgplayerSchedulerLane,
-  type TcgplayerSchedulerRequest,
-  type TcgplayerProviderRequest,
-  type TcgplayerWork,
-} from "./features/connector-client/domain/tcgplayer-scheduler";
+export { createTcgplayerScheduler } from "./features/connector-client/domain/tcgplayer-scheduler";
 export { measureStagedExportOnce } from "./features/connector-client/domain/staged-export-measurement";
 export { stagedImportMembershipDigest } from "./features/connector-client/domain/staged-import-dispatch";
 export type {
