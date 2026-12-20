@@ -6,7 +6,8 @@
   "scripts": {
     "build": "node ./build.mjs",
     "typecheck": "tsc -p ./tsconfig.json --noEmit",
-    "test": "vitest run --config ./vitest.config.ts"
+    "test": "vitest run --config ./vitest.config.ts",
+    "convert": "node --import tsx capture-to-qualification.mjs"
   },
   "devDependencies": {
     "@types/node": "^24.19.1",
