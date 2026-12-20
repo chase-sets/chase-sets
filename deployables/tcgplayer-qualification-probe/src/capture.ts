@@ -27,6 +27,7 @@ export type CaptureHop = Readonly<{
   contentType: string | null;
   byteSize: number;
   shape: Readonly<{ kind: "top-level"; fields: readonly CaptureField[] }> | null;
+  durationMs: number;
   startedAt: string;
   completedAt: string;
 }>;
@@ -42,6 +43,7 @@ export type CaptureReceipt = Readonly<{
   hops: readonly CaptureHop[];
   continuation: null | Readonly<{ field: string; type: "positive-integer" | "uuid" | "url-safe-token" }>;
   readbackHeader: readonly string[];
+  readbackDigest: Readonly<{ priorRead: string; finalRead: string }>;
 }>;
 
 function fail(message: string): never {
@@ -108,6 +110,7 @@ function decodeHop(value: unknown, expectedHop: (typeof allHops)[number]): Captu
     "status",
     "contentType",
     "byteSize",
+    "durationMs",
     "shape",
     "startedAt",
     "completedAt",
@@ -119,6 +122,13 @@ function decodeHop(value: unknown, expectedHop: (typeof allHops)[number]): Captu
     fail("status");
   const contentType = row.contentType === null ? null : text(row.contentType, 128).toLowerCase();
   const byteSize = nonnegative(row.byteSize);
+  if (
+    typeof row.durationMs !== "number" ||
+    !Number.isSafeInteger(row.durationMs) ||
+    row.durationMs < 1 ||
+    row.durationMs > 600_000
+  )
+    fail("timing");
   const shape =
     row.shape === null
       ? null
@@ -136,6 +146,7 @@ function decodeHop(value: unknown, expectedHop: (typeof allHops)[number]): Captu
     status,
     contentType,
     byteSize,
+    durationMs: row.durationMs,
     shape,
     startedAt,
     completedAt,
@@ -153,6 +164,7 @@ export function decodeCaptureReceipt(input: unknown): CaptureReceipt {
     "hops",
     "continuation",
     "readbackHeader",
+    "readbackDigest",
   ]);
   if (row.schemaVersion !== 1 || row.kind !== "tcgplayer-staged-import-capture") fail("version");
   const providerBuild = text(row.providerBuild, 256);
@@ -177,6 +189,10 @@ export function decodeCaptureReceipt(input: unknown): CaptureReceipt {
     fail("header");
   const readbackHeader = row.readbackHeader.map((column) => text(column, 128));
   if (new Set(readbackHeader).size !== readbackHeader.length) fail("header");
+  const digest = object(row.readbackDigest, ["priorRead", "finalRead"]);
+  const priorRead = text(digest.priorRead, 64);
+  const finalRead = text(digest.finalRead, 64);
+  if (!/^[a-f0-9]{64}$/.test(priorRead) || !/^[a-f0-9]{64}$/.test(finalRead)) fail("digest");
   return Object.freeze({
     schemaVersion: 1,
     kind: "tcgplayer-staged-import-capture",
@@ -186,6 +202,7 @@ export function decodeCaptureReceipt(input: unknown): CaptureReceipt {
     hops: Object.freeze(hops),
     continuation,
     readbackHeader: Object.freeze(readbackHeader),
+    readbackDigest: Object.freeze({ priorRead, finalRead }),
   });
 }
 
@@ -223,9 +240,8 @@ function mapAcknowledgement(hop: CaptureHop, continuationField: string | null) {
   };
 }
 function elapsedLimit(hop: CaptureHop): number {
-  const elapsed = Date.parse(hop.completedAt) - Date.parse(hop.startedAt);
-  if (!Number.isSafeInteger(elapsed) || elapsed < 0) fail("timing");
-  return Math.min(600_000, Math.max(1, elapsed + 1000));
+  if (!Number.isSafeInteger(hop.durationMs) || hop.durationMs < 1 || hop.durationMs > 600_000) fail("timing");
+  return hop.durationMs;
 }
 function sameKeys(actual: readonly string[], expected: readonly TcgplayerStagedImportField[]) {
   return actual.length === expected.length && actual.every((key, index) => key === expected[index]!.key);

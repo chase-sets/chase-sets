@@ -11,6 +11,7 @@ function receipt(): CaptureReceipt {
     status: 200,
     contentType: "application/json",
     byteSize: 200,
+    durationMs: 1000,
     shape: {
       kind: "top-level" as const,
       fields: (continuation ? [...fields(hop), "stagedPricingUploadId"] : fields(hop)).map((key) => ({
@@ -43,6 +44,7 @@ function receipt(): CaptureReceipt {
         status: 200,
         contentType: "text/csv",
         byteSize: 400,
+        durationMs: 1000,
         shape: null,
         startedAt: "2026-12-19T10:00:00.000Z",
         completedAt: "2026-12-19T10:00:01.000Z",
@@ -56,6 +58,7 @@ function receipt(): CaptureReceipt {
         status: 200,
         contentType: "text/csv",
         byteSize: 400,
+        durationMs: 1000,
         shape: null,
         startedAt: "2026-12-19T10:00:04.000Z",
         completedAt: "2026-12-19T10:00:05.000Z",
@@ -63,6 +66,7 @@ function receipt(): CaptureReceipt {
     ],
     continuation: { field: "stagedPricingUploadId", type: "url-safe-token" },
     readbackHeader: ["TCGplayer Id", "Total Quantity", "Add to Quantity", "TCG Marketplace Price"],
+    readbackDigest: { priorRead: "a".repeat(64), finalRead: "b".repeat(64) },
   };
 }
 describe("staged-import qualification capture", () => {
@@ -74,7 +78,7 @@ describe("staged-import qualification capture", () => {
     expect(
       result.acknowledgement.initialize.fields.find((field) => field.key === "stagedPricingUploadId")?.value,
     ).toEqual({ kind: "continuation" });
-    expect(result.hops.initialize.maximumDurationMs).toBe(2000);
+    expect(result.hops.initialize.maximumDurationMs).toBe(1000);
   });
   it("refuses unknown form fields, value-shaped data and credential-shaped keys", () => {
     const unknown = structuredClone(receipt()) as any;

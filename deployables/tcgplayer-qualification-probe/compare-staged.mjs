@@ -1,16 +1,19 @@
 #!/usr/bin/env node
 import { readCsv } from "./src/csv.ts";
-const [leftFile, rightFile] = process.argv.slice(2);
-if (!leftFile || !rightFile) throw new Error("usage: compare-staged.mjs baseline.csv current.csv");
-const left = await readCsv(leftFile),
-  right = await readCsv(rightFile);
-const normalize = (table) =>
-  JSON.stringify({
-    header: table.header,
-    rows: [...table.rows]
-      .sort((a, b) => String(a["TCGplayer Id"]).localeCompare(String(b["TCGplayer Id"])))
-      .map((row) => table.header.map((column) => row[column] ?? "")),
-  });
-const equal = normalize(left) === normalize(right);
-console.log(`equal=${equal ? "yes" : "no"}; baselineRows=${left.rows.length}; currentRows=${right.rows.length}`);
+const [baselineFile, currentFile, canaryFile] = process.argv.slice(2);
+if (!baselineFile || !currentFile || !canaryFile)
+  throw new Error("usage: compare-staged.mjs baseline.csv current.csv canary.csv");
+const baseline = await readCsv(baselineFile),
+  current = await readCsv(currentFile),
+  canary = await readCsv(canaryFile);
+const ids = [...new Set(canary.rows.map((row) => row["TCGplayer Id"]))];
+const byId = (table, id) => table.rows.find((row) => row["TCGplayer Id"] === id);
+const values = (table, id) => {
+  const row = byId(table, id);
+  return row ? [row["Total Quantity"], row["Add to Quantity"], row["TCG Marketplace Price"]] : null;
+};
+const equal = ids.every((id) => JSON.stringify(values(baseline, id)) === JSON.stringify(values(current, id)));
+console.log(
+  `equal=${equal ? "yes" : "no"}; canaryRows=${ids.length}; baselineRows=${baseline.rows.length}; currentRows=${current.rows.length}`,
+);
 if (!equal) process.exitCode = 2;
