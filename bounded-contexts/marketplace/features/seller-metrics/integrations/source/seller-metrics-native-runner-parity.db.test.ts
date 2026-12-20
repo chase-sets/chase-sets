@@ -251,9 +251,9 @@ async function checkpoint(db: PgQueryable, g: Group) {
 async function rows(db: PgQueryable) {
   const all: Record<string, unknown[]> = {};
   for (const table of tables)
-    all[table] = (await db.query(`SELECT to_jsonb(t)::text AS row FROM ${table} t ORDER BY 1`)).rows.map(
-      (r: { row: string }) => r.row,
-    );
+    all[table] = (
+      await db.query<{ row: string }>(`SELECT to_jsonb(t)::text AS row FROM ${table} t ORDER BY 1`)
+    ).rows.map((r) => r.row);
   return all;
 }
 async function ledger(db: PgQueryable) {
@@ -377,11 +377,15 @@ it.skipIf(!config)(
         return Number(fact!.globalPosition);
       }
       // Times relative to the stored recording time, which the creation uses.
-      const at = (days: number, hours = 0) => new Date(Date.now() + days * 86_400_000 + hours * 3_600_000).toISOString();
+      const at = (days: number, hours = 0) =>
+        new Date(Date.now() + days * 86_400_000 + hours * 3_600_000).toISOString();
       const order = (kind: string, id: string, data: Record<string, unknown>) =>
         appendTo("ordering.order-" + id, "ordering.order." + kind, { orderId: id, ...data } as JsonObject);
       const shipment = (kind: string, id: string, data: Record<string, unknown>) =>
-        appendTo("fulfillment.shipment-" + id, "fulfillment.shipment." + kind, { shipmentId: id, ...data } as JsonObject);
+        appendTo("fulfillment.shipment-" + id, "fulfillment.shipment." + kind, {
+          shipmentId: id,
+          ...data,
+        } as JsonObject);
       const resolved = (id: string, data: Record<string, unknown>) =>
         appendTo("support.support-request-" + id, "support.support-request.resolved", {
           supportRequestId: id,
@@ -395,7 +399,9 @@ it.skipIf(!config)(
           [inc, otherControl],
           [native, control],
         ] as const)
-          await leased(c, g, "seller-metrics-setup", (ctx) => rebuildProjectionGroup(incumbent(db, source, g).group, ctx));
+          await leased(c, g, "seller-metrics-setup", (ctx) =>
+            rebuildProjectionGroup(incumbent(db, source, g).group, ctx),
+          );
       async function parity() {
         expect(await rows(native)).toEqual(await rows(inc));
         expect(await ledger(native)).toEqual(await ledger(inc));
@@ -499,7 +505,11 @@ it.skipIf(!config)(
         );
         await order("created", "ord_5", { sellerAccountId: "acc_1" });
         await shipment("dispatched", "shp_1", { dispatchedAt: at(-2, 3) });
-        await resolved("sr_5", { orderId: "ord_5", sellerAccountId: "acc_1", resolution: resolution("seller", at(-10)) });
+        await resolved("sr_5", {
+          orderId: "ord_5",
+          sellerAccountId: "acc_1",
+          resolution: resolution("seller", at(-10)),
+        });
         await round("c", probe);
         expect(await summary("acc_1")).toMatchObject({ window_days: 7, shipments_on_time_count: 0 });
         console.info("c: an active policy's window and dispatch allowance");
@@ -541,7 +551,10 @@ it.skipIf(!config)(
 
         // An operator's rebuild replays even a current group over its rows.
         // Its recomputes rewrite the shared summaries, as the incumbent's do.
-        note("g-steps", await recoverUntilSettled("shipments", probe, await probe({ group: "shipments", step: "rebuild" })));
+        note(
+          "g-steps",
+          await recoverUntilSettled("shipments", probe, await probe({ group: "shipments", step: "rebuild" })),
+        );
         await leased(otherControl, "shipments", "seller-metrics-incumbent", (ctx) =>
           rebuildProjectionGroup(incumbent(inc, source, "shipments").group, ctx),
         );
@@ -634,7 +647,8 @@ it.skipIf(!config)(
         "e-steps=reset,recovery stalled",
         "e-incumbent=Projection group 'marketplace.marketplace-seller-metrics-order-source-projection' cannot complete rebuild with blocked streams.",
         'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',
-      ]);    } finally {
+      ]);
+    } finally {
       await closeMultiContextTestPools(pools);
     }
   },
