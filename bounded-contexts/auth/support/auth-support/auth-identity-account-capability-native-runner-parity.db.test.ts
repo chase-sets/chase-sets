@@ -526,4 +526,27 @@ it.skipIf(!config)(
   600_000,
 );
 
-const RECEIPTS: string[] = [];
+const RECEIPTS = [
+  "empty=applied 0 0",
+  // The type filter passes over one fact.
+  "a=applied 8 7",
+  "b-incumbent=1",
+  "b-native=applied 10 1",
+  "f-steps=reset,completed",
+  "f-incumbent=completed",
+  'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+  "f-current=current",
+  "f-after=applied 10 0",
+  "g-steps=reset,completed",
+  "g-after=applied 10 0",
+  // Five throws and one rejection, the grant q1 defers and a1's revision.
+  "d=applied 18 8",
+  'd-blocked=[["identity.account-capability-q1",1],["identity.account-capability-q2",0],["identity.account-capability-q3",0],["identity.account-capability-q4",0],["identity.account-capability-q5",0],["identity.account-capability-q6",0]]',
+  "d-retry=still blocked",
+  "d-retry-none=already resolved",
+  "d-retry-incumbent=still-blocked",
+  // Replay stops at the first blocked stream on each side.
+  "e-steps=reset,recovery stalled",
+  "e-incumbent=Projection group 'auth.auth-identity-account-capability-projection' cannot complete rebuild with blocked streams.",
+  'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',
+];
