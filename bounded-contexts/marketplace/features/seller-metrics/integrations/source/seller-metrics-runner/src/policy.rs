@@ -139,7 +139,10 @@ pub fn instant(text: &str) -> Option<i64> {
     let mut at = 19;
     let mut millis = 0;
     if b.get(at) == Some(&b'.') {
-        let count = b[at + 1..].iter().take_while(|c| c.is_ascii_digit()).count();
+        let count = b[at + 1..]
+            .iter()
+            .take_while(|c| c.is_ascii_digit())
+            .count();
         if !(1..=9).contains(&count) {
             return None;
         }
@@ -158,7 +161,11 @@ pub fn instant(text: &str) -> Option<i64> {
             if h > 23 || m > 59 {
                 return None;
             }
-            if *sign == b'+' { h * 60 + m } else { -(h * 60 + m) }
+            if *sign == b'+' {
+                h * 60 + m
+            } else {
+                -(h * 60 + m)
+            }
         }
         _ => return None,
     };

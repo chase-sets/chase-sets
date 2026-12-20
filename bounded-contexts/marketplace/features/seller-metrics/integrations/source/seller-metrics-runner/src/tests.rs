@@ -29,7 +29,10 @@ fn an_order_creation_upserts_and_refreshes_its_seller_at_the_recorded_time() {
     .unwrap()
     .unwrap();
     assert_eq!(step.sql, ORDER_CREATED_SQL);
-    assert_eq!(step.values, [s("ord_1"), s("acc_1"), s("2026-12-01T10:00:00.000Z")]);
+    assert_eq!(
+        step.values,
+        [s("ord_1"), s("acc_1"), s("2026-12-01T10:00:00.000Z")]
+    );
     assert_eq!(step.refresh, Refresh::Seller(s("acc_1")));
     assert_eq!(step.now.string.as_deref(), Some("2026-12-01T10:00:00.000Z"));
 }
@@ -257,7 +260,10 @@ fn decoding_follows_number_coercion_in_field_order() {
     assert_eq!(with("windowDays", json!(30.5)), Outcome::Throw);
     assert_eq!(with("windowDays", Value::Null), Outcome::Throw);
     // Number(true) is 1, in range for the display count and dispatch hours.
-    assert!(matches!(with("minDisplayOrderCount", json!(true)), Outcome::Value(_)));
+    assert!(matches!(
+        with("minDisplayOrderCount", json!(true)),
+        Outcome::Value(_)
+    ));
     assert_eq!(
         with("dispatchWindowHours", json!(true)),
         Outcome::Value(Policy {
@@ -278,7 +284,10 @@ fn decoding_follows_number_coercion_in_field_order() {
     both["dispatchWindowHours"] = json!(0);
     assert_eq!(decode(both), Outcome::Unknown);
     let mut missing = valid(30);
-    missing.as_object_mut().unwrap().remove("minDisplayOrderCount");
+    missing
+        .as_object_mut()
+        .unwrap()
+        .remove("minDisplayOrderCount");
     assert_eq!(decode(missing), Outcome::Throw);
     assert_eq!(decode(json!([1])), Outcome::Throw);
 }

@@ -4,7 +4,6 @@ use crate::{
     SHIPMENT_REPLAY, SUMMARY_SQL, SUPPORT_COUNTS_SQL, SUPPORT_REPLAY, Step, Stop, plan, summary,
 };
 use bytes::BytesMut;
-use chrono::{DateTime, Datelike, Utc};
 pub use chase_sets_projection_runner::postgres::{
     Applied, BlockedStreamRetried, BlockedStreamRetryState, Endpoint, Endpoints, Error, Receipt,
     Recovered, Recovery, Request, Retried, STREAM_ID_LIMIT, StillBlocked,
@@ -14,6 +13,7 @@ use chase_sets_projection_runner::{
     postgres::{self, Handler, Projection},
     recovery::Reset,
 };
+use chrono::{DateTime, Datelike, Utc};
 use tokio_postgres::Row;
 use tokio_postgres::types::{Format, IsNull, Json, ToSql, Type, to_sql_checked};
 
@@ -99,7 +99,9 @@ async fn apply(handler: &mut Handler<'_>, step: Step) -> Result<(), Error> {
         Refresh::Seller(seller) => seller,
         Refresh::Returned => match rows.first() {
             None => return Ok(()),
-            Some(row) => row.try_get::<_, Option<String>>(0).map_err(|_| Error::State)?,
+            Some(row) => row
+                .try_get::<_, Option<String>>(0)
+                .map_err(|_| Error::State)?,
         },
     };
     // A NULL seller or time fails the NOT NULL write above on both sides.
@@ -111,7 +113,12 @@ async fn apply(handler: &mut Handler<'_>, step: Step) -> Result<(), Error> {
 }
 
 /// `refreshSellerBehavioralMetrics(db, seller, now, resolvePolicy)`.
-async fn refresh(handler: &mut Handler<'_>, seller: &str, now: &str, at_ms: Option<i64>) -> Result<(), Error> {
+async fn refresh(
+    handler: &mut Handler<'_>,
+    seller: &str,
+    now: &str,
+    at_ms: Option<i64>,
+) -> Result<(), Error> {
     let key = Some(policy::POLICY_KEY.to_owned());
     let candidates = run(handler, policy::ACTIVE_SQL, &[key])
         .await?
@@ -131,11 +138,26 @@ async fn refresh(handler: &mut Handler<'_>, seller: &str, now: &str, at_ms: Opti
     let orders = run(
         handler,
         ORDER_COUNTS_SQL,
-        &[text(seller), text(now), days.clone(), text(SELLER_CANCELLED)],
+        &[
+            text(seller),
+            text(now),
+            days.clone(),
+            text(SELLER_CANCELLED),
+        ],
     )
     .await?;
-    let shipments = run(handler, SHIPMENT_COUNTS_SQL, &[text(seller), text(now), days.clone(), hours]).await?;
-    let support = run(handler, SUPPORT_COUNTS_SQL, &[text(seller), text(now), days]).await?;
+    let shipments = run(
+        handler,
+        SHIPMENT_COUNTS_SQL,
+        &[text(seller), text(now), days.clone(), hours],
+    )
+    .await?;
+    let support = run(
+        handler,
+        SUPPORT_COUNTS_SQL,
+        &[text(seller), text(now), days],
+    )
+    .await?;
     let int = |rows: &[Row], i: usize| -> Result<i32, Error> {
         rows.first()
             .ok_or(Error::State)?
@@ -161,10 +183,21 @@ async fn refresh(handler: &mut Handler<'_>, seller: &str, now: &str, at_ms: Opti
 /// `toISOString()`, which keeps whole milliseconds. Years outside 100-9999,
 /// which postgres-date and `toISOString` treat specially, are not rendered.
 fn candidate(row: &Row) -> Result<Candidate, Error> {
-    let millis = |at: DateTime<Utc>| (100..=9999).contains(&at.year()).then(|| at.timestamp_millis());
-    let value = row.try_get::<_, Json<serde_json::Value>>(0).map_err(|_| Error::State)?.0;
-    let from = row.try_get::<_, DateTime<Utc>>(1).map_err(|_| Error::State)?;
-    let until = row.try_get::<_, Option<DateTime<Utc>>>(2).map_err(|_| Error::State)?;
+    let millis = |at: DateTime<Utc>| {
+        (100..=9999)
+            .contains(&at.year())
+            .then(|| at.timestamp_millis())
+    };
+    let value = row
+        .try_get::<_, Json<serde_json::Value>>(0)
+        .map_err(|_| Error::State)?
+        .0;
+    let from = row
+        .try_get::<_, DateTime<Utc>>(1)
+        .map_err(|_| Error::State)?;
+    let until = row
+        .try_get::<_, Option<DateTime<Utc>>>(2)
+        .map_err(|_| Error::State)?;
     Ok(Candidate {
         value,
         from_ms: millis(from),
@@ -185,7 +218,10 @@ struct TextBind<'a>(Option<&'a str>);
 
 impl ToSql for TextBind<'_> {
     fn accepts(ty: &Type) -> bool {
-        matches!(*ty, Type::TEXT | Type::TIMESTAMPTZ | Type::INT4 | Type::NUMERIC)
+        matches!(
+            *ty,
+            Type::TEXT | Type::TIMESTAMPTZ | Type::INT4 | Type::NUMERIC
+        )
     }
     fn encode_format(&self, _: &Type) -> Format {
         Format::Text
@@ -203,7 +239,11 @@ impl ToSql for TextBind<'_> {
 }
 
 /// Runs one fixed statement, refusing a placeholder of another type.
-async fn run(handler: &mut Handler<'_>, sql: &'static str, values: &[Option<String>]) -> Result<Vec<Row>, Error> {
+async fn run(
+    handler: &mut Handler<'_>,
+    sql: &'static str,
+    values: &[Option<String>],
+) -> Result<Vec<Row>, Error> {
     let stmt = handler.prepare(sql).await?;
     if stmt.params().len() != values.len() || !stmt.params().iter().all(TextBind::accepts) {
         return Err(Error::State);
@@ -222,13 +262,25 @@ mod tests {
         let mut out = BytesMut::new();
         let bind = TextBind(Some("0.0313"));
         assert!(matches!(bind.encode_format(&Type::NUMERIC), Format::Text));
-        assert!(matches!(bind.to_sql(&Type::NUMERIC, &mut out), Ok(IsNull::No)));
+        assert!(matches!(
+            bind.to_sql(&Type::NUMERIC, &mut out),
+            Ok(IsNull::No)
+        ));
         assert_eq!(&out[..], b"0.0313");
-        assert!(matches!(TextBind(None).to_sql(&Type::TEXT, &mut out), Ok(IsNull::Yes)));
+        assert!(matches!(
+            TextBind(None).to_sql(&Type::TEXT, &mut out),
+            Ok(IsNull::Yes)
+        ));
         for ty in [Type::TEXT, Type::TIMESTAMPTZ, Type::INT4, Type::NUMERIC] {
             assert!(TextBind::accepts(&ty));
         }
-        for ty in [Type::JSONB, Type::INT8, Type::TEXT_ARRAY, Type::TIMESTAMP, Type::BOOL] {
+        for ty in [
+            Type::JSONB,
+            Type::INT8,
+            Type::TEXT_ARRAY,
+            Type::TIMESTAMP,
+            Type::BOOL,
+        ] {
             assert!(!TextBind::accepts(&ty));
         }
     }

@@ -413,7 +413,12 @@ pub struct Counts {
 
 /// The summary upsert's thirteen values, or `None` where the incumbent throws
 /// on its double-count guard.
-pub fn summary(seller: &str, window_days: i64, counts: &Counts, now: &str) -> Option<Vec<Option<String>>> {
+pub fn summary(
+    seller: &str,
+    window_days: i64,
+    counts: &Counts,
+    now: &str,
+) -> Option<Vec<Option<String>>> {
     if counts.seller_responsible_orders > counts.resolved_orders {
         return None;
     }
@@ -445,7 +450,7 @@ pub fn rate(numerator: i32, denominator: i32) -> Option<String> {
 /// the integer n nearest to x * 10^4 on the double's exact value, the larger
 /// on a tie, written with four fraction digits.
 pub fn to_fixed_4(x: f64) -> String {
-    debug_assert!(x.is_finite() && x >= 0.0 && x < 1e21);
+    debug_assert!((0.0..1e21).contains(&x));
     let bits = x.to_bits();
     let exponent = ((bits >> 52) & 0x7ff) as i32;
     let fraction = bits & ((1 << 52) - 1);
