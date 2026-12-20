@@ -387,12 +387,12 @@ it.skipIf(!config)(
         audit: { performedByUserId: "usr_audit", forAccountId: "acc_fixture" },
       } as EventStoreContext;
       async function appendTo(streamId: string, type: string, payload: JsonObject) {
-        const [fact] = await store
-          .appendToStream({ streamId, expectedVersion: "any", context, events: [{ eventType: type, payload }] })
-          .catch((error: unknown) => {
-            console.error("DEBUG append", type, (error as { cause?: unknown }).cause, (error as { details?: unknown }).details);
-            throw error;
-          });
+        const [fact] = await store.appendToStream({
+          streamId,
+          expectedVersion: "any",
+          context,
+          events: [{ eventType: type, payload }],
+        });
         return Number(fact!.globalPosition);
       }
       const category = (id: string, type: string, data: Record<string, unknown> = {}, streamId = "catalog.category-" + id) =>
@@ -630,7 +630,29 @@ it.skipIf(!config)(
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each receipt is checkpoint and processed count.
-      expect(receipts).toEqual([]);
+      expect(receipts).toEqual([
+        "empty=applied 0 0",
+        // The type filter passes over one fact.
+        "a=applied 33 32",
+        "b-incumbent=1",
+        "b-native=applied 35 1",
+        "f-steps=reset,completed",
+        "f-incumbent=completed",
+        'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+        "f-current=current",
+        "f-after=applied 35 0",
+        "g-steps=reset,completed",
+        "g-after=applied 35 0",
+        // Six throws and rejections, the fact q1 defers and ci_a's category.
+        "d=applied 43 8",
+        'd-blocked=[["catalog.category-q5",0],["catalog.cat-q1",1],["catalog.item-q2",0],["catalog.item-q3",0],["catalog.item-q4",0],["catalog.reference-record-q6",0]]',
+        "d-retry=still blocked",
+        "d-retry-none=already resolved",
+        "d-retry-incumbent=still-blocked",
+        "e-steps=reset,recovery stalled",
+        "e-incumbent=Projection group 'pricing.pricing-catalog-input-projection' cannot complete rebuild with blocked streams.",
+        'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',
+      ]);
     } finally {
       await closeMultiContextTestPools(pools);
     }
