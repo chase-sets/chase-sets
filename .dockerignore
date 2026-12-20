@@ -47,6 +47,9 @@ infrastructure/**/target
 !bounded-contexts/catalog/features/attention-queue/read-model/attention-dismissal-runner/**/*.rs
 !bounded-contexts/catalog/features/attention-queue/read-model/attention-dismissal-runner/**/Cargo.toml
 !bounded-contexts/catalog/features/attention-queue/read-model/attention-dismissal-runner/**/Cargo.lock
+!bounded-contexts/catalog/features/categories/read-model/category-runner/**/*.rs
+!bounded-contexts/catalog/features/categories/read-model/category-runner/**/Cargo.toml
+!bounded-contexts/catalog/features/categories/read-model/category-runner/**/Cargo.lock
 !bounded-contexts/catalog/features/provider-scope-mapping/read-model/provider-scope-mapping-runner/**/*.rs
 !bounded-contexts/catalog/features/provider-scope-mapping/read-model/provider-scope-mapping-runner/**/Cargo.toml
 !bounded-contexts/catalog/features/provider-scope-mapping/read-model/provider-scope-mapping-runner/**/Cargo.lock
@@ -330,6 +333,7 @@ bounded-contexts/auth/support/auth-support/identity-membership-runner/**/target
 bounded-contexts/auth/support/auth-support/identity-user-runner/**/target
 bounded-contexts/authenticity/features/cases/read-model/authenticity-case-runner/**/target
 bounded-contexts/catalog/features/attention-queue/read-model/attention-dismissal-runner/**/target
+bounded-contexts/catalog/features/categories/read-model/category-runner/**/target
 bounded-contexts/catalog/features/provider-scope-mapping/read-model/provider-scope-mapping-runner/**/target
 bounded-contexts/channels/features/order-fulfillment-observations/read-model/item-facts-runner/**/target
 bounded-contexts/checkout/features/cart/integrations/catalog/catalog-item-runner/**/target

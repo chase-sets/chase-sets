@@ -584,6 +584,19 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
         assert_eq!(group.replay.checkpoint, replay.checkpoint, "{name}");
         assert_eq!(group.replay.lease, replay.lease, "{name}");
     }
+    // The Catalog category group runs its own runner's contract and prefixes.
+    let category = shared::GROUPS
+        .iter()
+        .find(|g| g.name == "catalog-category")
+        .unwrap();
+    assert_eq!(
+        category.replay.subscription,
+        chase_sets_catalog_category_runner::REPLAY.subscription
+    );
+    assert_eq!(
+        category.streams,
+        chase_sets_catalog_category_runner::STREAM_PREFIXES
+    );
     for bad in ["", "-a", "a-", "a--b", "A", "a_b", "a.b", &"a".repeat(17)] {
         assert!(!shared::valid_name(bad), "{bad}");
     }
