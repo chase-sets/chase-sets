@@ -81,7 +81,7 @@ describe("domain-health/v1", () => {
     });
   });
 
-  it("does not block delivery on a diagnostic-only failure", async () => {
+  it("blocks an unknown diagnostic failure", async () => {
     const diagnosticRegistry = {
       hosts: [
         {
