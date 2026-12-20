@@ -148,7 +148,10 @@ async function assertCheckoutRouteFrame(page, actionName) {
   await expect(page.locator("main")).toHaveCount(1);
   await expect(page.locator("main h1")).toHaveCount(1);
   await expect(page.locator("main h1")).toBeVisible();
-  assert((await page.getByRole("main").getByText(actionName, { exact: true }).count()) > 0, `${actionName} action missing`);
+  assert(
+    (await page.getByRole("main").getByText(actionName, { exact: true }).count()) > 0,
+    `${actionName} action missing`,
+  );
   assert(
     await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
     "checkout route overflow",
