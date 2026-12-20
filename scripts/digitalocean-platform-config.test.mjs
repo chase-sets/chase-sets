@@ -320,6 +320,9 @@ if (mode === "hang") {
     progress({ event: "end", file: keys, line: 30, title: "API keys > revokes a key", retry, status: "timedOut", durationMs: 30000 });
   }
   progress({ event: "begin", file: marker + ".ts", line: 1, title: marker, retry: 0 });
+  // A title is never printed, even for a listed spec: it could carry workflow commands or page text.
+  progress({ event: "begin", file: keys, line: 40, title: "\n::error::" + marker, retry: 0 });
+  progress({ event: "end", file: keys, line: 40, title: "\n::error::" + marker, retry: 0, status: "failed", durationMs: 1000 });
   appendFileSync(process.env.PLAYWRIGHT_PROGRESS_FILE, "{not json " + marker + "\n");
   progress({ event: "begin", file: sessions, line: 12, title: "Sessions > signs out other devices", retry: 0 });
 }
@@ -8134,14 +8137,18 @@ cat "$GITHUB_OUTPUT"`,
     expect(result.status).toBe(1);
     expect(result.calls.map(([system]) => system)).toEqual(["corten-marketplace", "corten-admin", "corten-public"]);
     expect(result.output).toContain("corten-admin: no Playwright report");
-    expect(result.output).toContain("  before it ended: 2 finished (1 passed, 1 not passed, 0 skipped)");
+    expect(result.output).toContain("  before it ended: 3 finished (1 passed, 2 not passed, 0 skipped)");
     expect(result.output).toContain(
-      "  not passed deployables/corten-pilot/e2e/admin/access-api-keys.spec.ts:30 API keys > revokes a key: timedOut after 3 attempt(s), 90s",
+      "  not passed deployables/corten-pilot/e2e/admin/access-api-keys.spec.ts:30: timedOut after 3 attempt(s), 90s",
     );
     expect(result.output).toContain(
-      "  unfinished deployables/corten-pilot/e2e/admin/access-sessions.spec.ts:12 Sessions > signs out other devices: attempt 1 was running",
+      "  not passed deployables/corten-pilot/e2e/admin/access-api-keys.spec.ts:40: failed after 1 attempt(s), 1s",
     );
-    expect(result.output).not.toContain("lists keys");
+    expect(result.output).toContain(
+      "  unfinished deployables/corten-pilot/e2e/admin/access-sessions.spec.ts:12: attempt 1 was running",
+    );
+    expect(result.output).not.toContain("API keys");
+    expect(result.output).not.toContain("Sessions >");
     expect(result.output).not.toContain("SYNTHETIC_MARKER");
     expect(result.output).toContain("corten-public: 1 passed, 0 failed, 0 flaky, 0 skipped in 4s");
     expect(result.output).not.toContain("did not start");

@@ -610,7 +610,7 @@ jobs:
             if (!existsSync(reportPath)) {
               lines.push(`${system}: no Playwright report; the run ended before reporting (deadline, setup failure or crash).`);
               // The progress lines name what finished and what was still running when the run ended. Only the
-              // list's own spec files, fixed statuses and whole-second durations are printed.
+              // list's own spec files and lines, fixed statuses and whole-second durations are printed; never a title.
               const knownSpecs = new Set(specs);
               const statuses = new Set(["passed", "failed", "timedOut", "skipped", "interrupted"]);
               const tests = new Map();
@@ -623,7 +623,7 @@ jobs:
                   continue;
                 }
                 if (!knownSpecs.has(entry?.file) || !Number.isSafeInteger(entry?.line)) continue;
-                const key = `${entry.file}:${entry.line} ${String(entry.title)}`;
+                const key = `${entry.file}:${entry.line}`;
                 const attempts = (Number.isSafeInteger(entry.retry) ? entry.retry : 0) + 1;
                 if (entry.event === "begin") tests.set(key, { attempts, status: null, ms: tests.get(key)?.ms ?? 0 });
                 else if (entry.event === "end" && tests.has(key))

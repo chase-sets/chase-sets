@@ -5,7 +5,7 @@ import type { FullConfig, Reporter, TestCase, TestResult } from "@playwright/tes
 /**
  * Appends one JSON line as each test attempt begins and ends, to PLAYWRIGHT_PROGRESS_FILE, so a run that is
  * stopped before Playwright writes its report still shows which tests finished and which was running.
- * Lines carry the spec file, line, titles, attempt, status and duration only: never error text, output or
+ * Lines carry the spec file, line, attempt, status and duration only: never titles, error text, output or
  * attachments. Writes are synchronous so a killed run keeps every line written before the kill.
  */
 export default class ProgressReporter implements Reporter {
@@ -38,7 +38,6 @@ export default class ProgressReporter implements Reporter {
     return {
       file: relative(this.rootDir, test.location.file).replaceAll("\\", "/"),
       line: test.location.line,
-      title: test.titlePath().slice(3).join(" > "),
     };
   }
 
