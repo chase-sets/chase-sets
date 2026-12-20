@@ -6,7 +6,7 @@
     "examples/seller_metrics_runner_parity.rs": "418b0a0c2575ed119853c6eb8ed8892514e37483fb9d4d8d5f50726b7b754945",
     "src/lib.rs": "ebae5dc187c0946469f6fd615592347159ef42370bfae18585520898fb827242",
     "src/policy.rs": "7c07b1d97c962c7e088621c4b39e2ddc8f0430aac04a4b36c0a4b8d7726c1882",
-    "src/postgres.rs": "3add1d326b37ab6002c2ad44d03e07c66f9276553f20dd421acb6e1dc5c3a8bb",
+    "src/postgres.rs": "a55a2c77f17bffb8757e1c7b63565a57e247e511216d573aff1dff7b04acdc93",
     "src/tests.rs": "b7fb9a89850c568c0d8ee3954e9579c114fd40b29c2639c85282dcb8c91b2381"
   }
 }

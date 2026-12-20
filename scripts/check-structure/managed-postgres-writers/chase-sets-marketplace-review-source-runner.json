@@ -1,0 +1,16 @@
+{
+  "dir": "bounded-contexts/marketplace/features/reviews/integrations/source/review-source-runner",
+  "holds": "The Marketplace review source runner holds Marketplace's review order, shipment, support request and remedy source, eligibility page and review opportunity notification writes, the opportunity work its triggers mark, and reads the shared Fact and Marketplace's review account sources.",
+  "manifest": "e5db368876834c24466ec849548d1ca32161a6be7b096ee62a5cfa60106d46c7",
+  "consumers": {
+    "examples/review_source_runner_parity.rs": "220444d1d12f08e06ed6aeb42d893f9aaa67f4a84e6899ca1fca1f10afb149af",
+    "src/eligibility.rs": "d169072d1dd86cb9b1b05cfeedacabfb4f76b3a2d6479b61e679295571110c92",
+    "src/lib.rs": "cad697908bf328fecd33cc0bee9e9e516274d2aa716de7f1d269852c789a1b6f",
+    "src/notify.rs": "601450962c97b948c5a8d3b9870bc254c223f242c485611aa0aa69ab2fdc182b",
+    "src/postgres.rs": "02320481a8bfc47abda24e1afc6d8e07f54ec45005cecbf28d3e9f2d5df402ac",
+    "src/remedy.rs": "0d6fd41badcee5630fcf5c749536c0123e230c24086416e7d0036cefac17150c",
+    "src/sql.rs": "17fccefcd15ab7e0f3a554376016e0b41be650369f155a068588832499bc47e3",
+    "src/tests.rs": "bfa9b8f680269cdf6e9f91ad06a15d5d6bad5bcf164190899388bfcd75ab1b0b",
+    "src/time.rs": "515fd4f818dedb5956e8869132858e697c9c2674385648a9b9189632359cc46d"
+  }
+}

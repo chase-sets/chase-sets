@@ -311,6 +311,21 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "marketplace-review-account-source-projection",
     sourceContextName: "identity",
   }),
+  "metrics-orders": Object.freeze({
+    targetContextName: "marketplace",
+    projectionName: "marketplace-seller-metrics-order-source-projection",
+    sourceContextName: "ordering",
+  }),
+  "metrics-ships": Object.freeze({
+    targetContextName: "marketplace",
+    projectionName: "marketplace-seller-metrics-shipment-source-projection",
+    sourceContextName: "fulfillment",
+  }),
+  "metrics-support": Object.freeze({
+    targetContextName: "marketplace",
+    projectionName: "marketplace-seller-metrics-support-source-projection",
+    sourceContextName: "platform-operations",
+  }),
   "ordering-supply": Object.freeze({
     targetContextName: "ordering",
     projectionName: "ordering-inventory-supply-input-projection",
@@ -466,6 +481,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     targetContextName: "pricing",
     projectionName: "pricing-shipping-evidence-projection",
     sourceContextNames: Object.freeze(["ordering", "payments", "fulfillment"] as const),
+  }),
+  "doc-review": Object.freeze({
+    targetContextName: "platform-operations",
+    projectionName: "public-doc-review-queue-projection",
+    sourceContextNames: Object.freeze(["commercial-terms", "platform-operations"] as const),
   }),
 } as const);
 

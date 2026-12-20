@@ -17,6 +17,7 @@ import {
   doksStagingApiOverrides,
   doksStagingWorkerAutoscaling,
   doksWorkerSearchHostEnv,
+  doksWorkerPickerHostEnv,
   doksWorkerCategoryHostEnv,
   doksStagingWorkerEnvOverrides,
   doksStagingWorkerScalerAutoscaling,
@@ -666,13 +667,20 @@ describe("render platform Helm values", () => {
     };
 
     // The overlay replaces the worker env list, so it keeps every base entry and adds the scaler value
-    // and the native category host's selector and direct bindings, then hands search to the same host.
+    // and the native category host's selector and direct bindings, then hands search and the Saved List picker to the same host.
     expect(stagingWorker.env).toEqual([
       ...baselineWorker.env,
       scalerEntry,
       ...doksWorkerCategoryHostEnv,
       ...doksWorkerSearchHostEnv,
+      ...doksWorkerPickerHostEnv,
     ]);
+    // Only staging hands the Saved List picker to the host, binding Collections directly.
+    expect(doksWorkerPickerHostEnv).toEqual([
+      { name: "WORKER_DISCOVERY_PICKER_HOST", value: "native" },
+      { name: "BOOTSTRAP_DATABASE_URL_COLLECTIONS", secret: true, secretKey: "BOOTSTRAP_DATABASE_URL_COLLECTIONS" },
+    ]);
+    expect(baselineWorker.env.some((entry) => entry.name === "WORKER_DISCOVERY_PICKER_HOST")).toBe(false);
     expect(doksWorkerSearchHostEnv).toEqual([{ name: "WORKER_DISCOVERY_SEARCH_HOST", value: "native" }]);
     expect(baselineWorker.env.some((entry) => entry.name === "WORKER_DISCOVERY_SEARCH_HOST")).toBe(false);
     expect(doksWorkerCategoryHostEnv).toEqual([
