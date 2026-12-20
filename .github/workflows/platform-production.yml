@@ -602,6 +602,7 @@ jobs:
 
       - uses: digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f # v2.5.2
         with:
+          version: 2.19.0
           token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
       - uses: ./.github/actions/production-marker-recovery-context
         with:
@@ -773,6 +774,7 @@ jobs:
         env:
           NODE_OPTIONS: --no-deprecation
         with:
+          version: 2.19.0
           token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
 
       - name: Build release image
@@ -998,6 +1000,7 @@ jobs:
         env:
           NODE_OPTIONS: --no-deprecation
         with:
+          version: 2.19.0
           token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
 
       - name: Admit the Corten pilot image write
@@ -1163,6 +1166,7 @@ jobs:
 
       - uses: digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f # v2.5.2
         with:
+          version: 2.19.0
           token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
 
       - name: Configure managed Postgres CA reconciliation Kubernetes context
@@ -1378,6 +1382,7 @@ jobs:
 
       - uses: digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f # v2.5.2
         with:
+          version: 2.19.0
           token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
 
       - name: Configure managed Postgres CA reconciliation Kubernetes context
@@ -1742,6 +1747,7 @@ jobs:
           TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           NODE_OPTIONS: --no-deprecation
         with:
+          version: 2.19.0
           token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
 
       - name: Package staged doctl binary
@@ -2101,11 +2107,11 @@ jobs:
                     end' "$provider_json")"; then
                 capacity_reason="provider-shape"
               fi
-              if [[ "$capacity_reason" == "ok" || ( "$capacity_reason" != "status" && "$capacity_reason" != "storage" ) || "$capacity_attempt" -ge 4 ]]; then
+              if [[ "$capacity_reason" == "ok" || ( "$capacity_reason" != "status" && "$capacity_reason" != "storage" ) || "$capacity_attempt" -ge 9 ]]; then
                 break
               fi
               capacity_attempt=$((capacity_attempt + 1))
-              echo "Staging database capacity is settling; retrying provider check (attempt $((capacity_attempt + 1))/5)." >&2
+              echo "Staging database capacity is settling; retrying provider check (attempt $((capacity_attempt + 1))/10)." >&2
               sleep 15
             done
             rm -f "$provider_json"
