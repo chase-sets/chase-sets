@@ -1,8 +1,10 @@
 //! The help articles that cite platform policies, read from the generated
 //! contract the incumbent imports (`publicHelpArticlePolicyCitations` in
 //! `contracts/public-docs/generated/help-article-policy-citations.ts`). The
-//! file is compiled into this crate, so a regenerated list ships with the next
-//! build exactly as it does for the incumbent. Its literal is read with a
+//! help article generator mirrors that file byte for byte into
+//! `src/help-article-policy-citations.txt`, which is compiled into this crate,
+//! so a regenerated list ships with the next build exactly as it does for the
+//! incumbent, and the host image needs nothing outside the crate. Its literal is read with a
 //! small JavaScript literal reader (arrays, objects with identifier or quoted
 //! keys, single- or double-quoted strings, trailing commas); anything else is
 //! refused and the member stalls rather than guess.
@@ -14,9 +16,7 @@
 //! policy key (jsonb refuses lone surrogates) can equal it by `===`.
 use std::sync::LazyLock;
 
-const SOURCE: &str = include_str!(
-    "../../../../../../../contracts/public-docs/generated/help-article-policy-citations.ts"
-);
+const SOURCE: &str = include_str!("help-article-policy-citations.txt");
 const BINDING: &str = "export const publicHelpArticlePolicyCitations = ";
 const SUFFIX: &str = " as const satisfies readonly PublicHelpArticlePolicyCitation[];";
 

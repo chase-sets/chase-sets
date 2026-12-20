@@ -256,6 +256,8 @@ fn the_compiled_citations_read_in_full() {
     let source = include_str!(
         "../../../../../../../contracts/public-docs/generated/help-article-policy-citations.ts"
     );
+    // The compiled mirror is the contract, byte for byte.
+    assert_eq!(include_str!("help-article-policy-citations.txt"), source);
     let all = articles().unwrap();
     assert!(!all.is_empty());
     assert_eq!(all.len(), source.matches("    slug: ").count());
