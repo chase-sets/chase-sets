@@ -379,7 +379,7 @@ function readbackMembers(run: StagedBasisRun): TcgplayerStagedImportReadbackMemb
  * bound, exactly its top-level keys, each holding the observed value. Returns the continuation when
  * the hop carries one. Anything else, including an error body with the same status, is unknown.
  */
-async function acknowledge(
+export async function acknowledge(
   response: Response,
   expected: TcgplayerStagedImportAcknowledgement,
   continuationType: TcgplayerStagedImportQualification["continuation"]["type"],
