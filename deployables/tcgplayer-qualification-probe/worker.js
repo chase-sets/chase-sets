@@ -95,8 +95,9 @@ async function onEvent(source, method, params) {
   }
   const record = requests.get(params.requestId);
   if (!record) return;
-  if (method === "Network.responseReceived") await captureResponse(params.requestId, record, params);
+  if (method === "Network.responseReceived") record.responseParams = params;
   if (method === "Network.loadingFinished") {
+    if (record.responseParams) await captureResponse(params.requestId, record, record.responseParams);
     const finishedAt = now();
     addHop({
       hop: record.hop,
