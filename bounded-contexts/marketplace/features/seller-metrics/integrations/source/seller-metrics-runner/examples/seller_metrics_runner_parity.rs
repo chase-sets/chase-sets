@@ -1,4 +1,5 @@
 //! Marked loopback fixture only. Never return connection fields, payloads or diagnostics.
+use chase_sets_marketplace_seller_metrics_runner::Group;
 use chase_sets_marketplace_seller_metrics_runner::postgres::*;
 use serde_json::Value;
 use std::io::{self, Read, Write};

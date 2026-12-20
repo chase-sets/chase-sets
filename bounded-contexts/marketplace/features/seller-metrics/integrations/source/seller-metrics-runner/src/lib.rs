@@ -16,6 +16,15 @@ pub mod postgres;
 #[cfg(test)]
 mod tests;
 
+/// One of the three seller-metrics source groups, which the native host and
+/// the leased entry points select by value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Group {
+    Orders,
+    Shipments,
+    Support,
+}
+
 pub const ORDER_CREATED: &str = "ordering.order.created";
 pub const ORDER_CANCELLED: &str = "ordering.order.cancelled";
 pub const ORDER_READY: &str = "ordering.order.ready-for-fulfillment-recorded";

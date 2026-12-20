@@ -1,6 +1,6 @@
 use crate::policy::{self, Candidate, Outcome};
 use crate::{
-    Counts, ORDER_COUNTS_SQL, ORDER_REPLAY, Refresh, SELLER_CANCELLED, SHIPMENT_COUNTS_SQL,
+    Counts, Group, ORDER_COUNTS_SQL, ORDER_REPLAY, Refresh, SELLER_CANCELLED, SHIPMENT_COUNTS_SQL,
     SHIPMENT_REPLAY, SUMMARY_SQL, SUPPORT_COUNTS_SQL, SUPPORT_REPLAY, Step, Stop, plan, summary,
 };
 use bytes::BytesMut;
@@ -16,14 +16,6 @@ use chase_sets_projection_runner::{
 use chrono::{DateTime, Datelike, Utc};
 use tokio_postgres::Row;
 use tokio_postgres::types::{Format, IsNull, Json, ToSql, Type, to_sql_checked};
-
-/// One of the three seller-metrics source groups.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Group {
-    Orders,
-    Shipments,
-    Support,
-}
 
 macro_rules! entry_points {
     ($($group:ident => $projection:ident),*) => {
