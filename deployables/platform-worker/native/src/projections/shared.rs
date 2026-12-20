@@ -237,8 +237,6 @@ groups! {
     "consent-state" => chase_sets_identity_consent_runner,
         group: CurrentState, replay: CURRENT_REPLAY,
         streams: chase_sets_identity_consent_runner::STREAM_PREFIXES;
-    "item-detail" => chase_sets_discovery_item_detail_runner,
-        streams: &[];
 }
 
 /// One subscription of a group that reads several sources: its replay contract,

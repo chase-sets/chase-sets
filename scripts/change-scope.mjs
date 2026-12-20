@@ -276,7 +276,6 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/discovery/features/categories/read-model/category-projection-runner",
   "bounded-contexts/discovery/features/google-shopping-operations/read-model/feed-row-projection-backend",
   "bounded-contexts/discovery/features/google-shopping-operations/read-model/feed-row-projection-runner",
-  "bounded-contexts/discovery/features/item-detail/read-model/item-detail-runner",
   "bounded-contexts/discovery/features/product-alerts/integrations/notifications/notification-runner",
   "bounded-contexts/discovery/features/product-alerts/read-model/alert-page-runner",
   "bounded-contexts/discovery/features/saved-list-addition/read-model/saved-list-picker-projection",
