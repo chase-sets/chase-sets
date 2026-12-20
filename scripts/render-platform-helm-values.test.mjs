@@ -658,7 +658,7 @@ describe("render platform Helm values", () => {
     expect(scaledObjectTemplate).toContain("toYaml $trigger.metadata");
   });
 
-  it("renders the scaler value and native search host onto the staging worker only and the native category host onto both", () => {
+  it("renders the scaler value onto the staging worker only and the native category, search, picker and allocation hosts onto staging and production", () => {
     const baselineWorker = buildPlatformHelmValues({ repoRoot }).components["platform-worker"];
     const stagingWorker = buildPlatformHelmStagingValues().components["platform-worker"];
     const scalerEntry = {
@@ -677,13 +677,13 @@ describe("render platform Helm values", () => {
       ...doksWorkerPickerHostEnv,
       ...doksWorkerAllocationHostEnv,
     ]);
-    // Only staging hands the Inventory allocation to the host, binding Inventory directly.
+    // Staging and production hand the Inventory allocation to the host, binding Inventory directly.
     expect(doksWorkerAllocationHostEnv).toEqual([
       { name: "WORKER_NATIVE_PROJECTION_GROUPS", value: "allocation" },
       { name: "BOOTSTRAP_DATABASE_URL_INVENTORY", secret: true, secretKey: "BOOTSTRAP_DATABASE_URL_INVENTORY" },
     ]);
     expect(baselineWorker.env.some((entry) => entry.name === "WORKER_NATIVE_PROJECTION_GROUPS")).toBe(false);
-    // Only staging hands the Saved List picker to the host, binding Collections directly.
+    // Staging and production hand the Saved List picker to the host, binding Collections directly.
     expect(doksWorkerPickerHostEnv).toEqual([
       { name: "WORKER_DISCOVERY_PICKER_HOST", value: "native" },
       { name: "BOOTSTRAP_DATABASE_URL_COLLECTIONS", secret: true, secretKey: "BOOTSTRAP_DATABASE_URL_COLLECTIONS" },
@@ -707,7 +707,13 @@ describe("render platform Helm values", () => {
       ...baselineWorker.env,
       ...doksWorkerCategoryHostEnv,
       ...doksWorkerSearchHostEnv,
+      ...doksWorkerPickerHostEnv,
+      ...doksWorkerAllocationHostEnv,
     ]);
+    // Preview releases keep the picker and allocation groups on the TypeScript runtime.
+    const previewWorkerEnv = buildPlatformHelmPreviewValues().components["platform-worker"].env;
+    expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_DISCOVERY_PICKER_HOST")).toBe(false);
+    expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_NATIVE_PROJECTION_GROUPS")).toBe(false);
     expect(baselineWorker.env.some((entry) => entry.name === platformWorkSignalScalerDatabaseUrlKey)).toBe(false);
     expect(JSON.stringify(buildPlatformHelmProductionValues())).not.toContain(platformWorkSignalScalerDatabaseUrlKey);
     expect(readChartFiles(["values.yaml"])[0]).not.toContain(platformWorkSignalScalerDatabaseUrlKey);
