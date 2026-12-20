@@ -469,8 +469,8 @@ it.skipIf(!config)(
         await status("t_a", "published");
         await status("t_a", "deprecated");
         await status("t_a", "archived");
-        await revise("t_new");
-        await create("t_c", { target: { kind: "category", id: 12 } });
+        await revise("t_new", { target: { kind: "category", id: 12 } });
+        await create("t_c");
         await status("t_c", "published");
         await create("t_c", { description: ["x"] });
         await create("t_z", {}, "catalogs.display-template-t_z");
@@ -503,7 +503,7 @@ it.skipIf(!config)(
             "About t_new",
             "draft",
             "category",
-            "cat_t_new",
+            "12",
             1,
             "{{name}}",
             null,
