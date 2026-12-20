@@ -27,6 +27,7 @@ pub mod input_group;
 pub mod meter;
 pub mod motion;
 pub mod nav_bar;
+pub mod orientation;
 pub mod pagination;
 pub mod popover;
 pub mod progress;
@@ -70,7 +71,9 @@ pub const COMPONENTS: &[Component] = &[
     meter::Meter,
     motion::Motion,
     motion::gesture::COMPONENT,
+    motion::page::COMPONENT,
     nav_bar::NavBar,
+    orientation::OrientationRail,
     pagination::Pagination,
     popover::Popover,
     progress::Progress,
