@@ -345,6 +345,52 @@ async function listingEvidence(page, js, theme) {
   await expect(page.getByRole("link", { name: "Check seller photos" })).toBeVisible();
 }
 
+// Inspect the product detail surface itself, not only the links that lead to it.
+async function itemDetail(page, js, theme) {
+  await visit(page, "/items/charizard?dimension.dim_form=chc_graded&dimension.dim_grade=chc_grade_7");
+  const detail = page.locator('[data-surface-role="item-detail"]');
+  const title = page.getByRole("heading", { level: 1 });
+  const dock = page.locator("#item-dock");
+  await expect(detail).toHaveCount(1);
+  await expect(title).toContainText("Charizard");
+  await expect(page.getByRole("navigation", { name: "Choose market intent" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Market book", exact: true })).toBeVisible();
+  await expect(page.locator("#similar-items")).toBeVisible();
+
+  for (const [width, height] of [
+    [320, 640],
+    [390, 844],
+    [768, 1024],
+    [1280, 900],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    assert(
+      await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
+      "item detail overflow at " + width,
+    );
+    const controls = page.locator(
+      '#item-dock a:visible, #item-dock button:visible, [aria-label="Choose market intent"] a:visible, .market-col button:visible',
+    );
+    for (const control of await controls.all()) {
+      const box = await control.boundingBox();
+      if (box && box.width > 0 && box.height > 0) {
+        assert(box.height >= 40 && box.width >= 40, "item detail control is too small at " + width);
+      }
+    }
+    if (width < 1280) {
+      await expect(dock).toBeVisible();
+      await expect(dock.locator("a, button").first()).toBeInViewport({ ratio: 1 });
+    } else {
+      await expect(dock).toBeHidden();
+    }
+    if (js && (width === 390 || width === 1280)) {
+      await auditPanel(page, detail, "Item detail " + width, theme);
+      await capture(page, width === 390 ? "item-detail" : "item-detail-wide", theme);
+    }
+  }
+}
+
 // Exercise the rendered forms against the loopback readiness and session APIs only.
 async function inspectCart(page, js, theme) {
   const first = page.locator("[data-cart-line]").first();
@@ -1085,6 +1131,7 @@ try {
   ]) {
     const page = await open(js, motion, theme);
     await listingEvidence(page, js, theme);
+    await itemDetail(page, js, theme);
     await storefront(page, js, theme);
     await visit(page, "/search?q=pika");
     const trigger = page.locator("#search-filter-trigger");

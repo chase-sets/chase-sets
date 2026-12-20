@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/identity/features/users/read-model/user-runner",
+  "holds": "The Identity user runner holds Identity's user upsert, its profile, contact method, auth method, credential, passkey, social link and status updates and reads, the email and phone lookup deletes and upserts, the social login view upsert and owner read, and the truncating reset, and reads the shared Fact.",
+  "manifest": "2abb77009533623232dd703e6980eaa266c4eb591b9eda2a4ecd40313d7edd5a",
+  "consumers": {
+    "examples/user_runner_parity.rs": "c6bb4b68824e4b56a8a81eb646d150d3a35ebc40e3acb1613d5a786c073858e1",
+    "src/lib.rs": "8a632a0a82ac1c6fbd0b09173d45a3272377767ae7ef8969fa8f68dcbbf4059b",
+    "src/postgres.rs": "40aeed69b149a8bd540aaf0e4856de49ec93502e3dfdd42af7fa1f02e86d1d27",
+    "src/tests.rs": "5c6c14eed32f97048826e2abaacf232151411994e5a83f946fc5318984a48df0"
+  }
+}

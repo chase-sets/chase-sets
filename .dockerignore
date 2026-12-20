@@ -29,6 +29,9 @@ infrastructure/**/target
 !bounded-contexts/auth/support/auth-support/identity-invitation-runner/**/*.rs
 !bounded-contexts/auth/support/auth-support/identity-invitation-runner/**/Cargo.toml
 !bounded-contexts/auth/support/auth-support/identity-invitation-runner/**/Cargo.lock
+!bounded-contexts/auth/support/auth-support/identity-membership-runner/**/*.rs
+!bounded-contexts/auth/support/auth-support/identity-membership-runner/**/Cargo.toml
+!bounded-contexts/auth/support/auth-support/identity-membership-runner/**/Cargo.lock
 !bounded-contexts/authenticity/features/cases/read-model/authenticity-case-runner/**/*.rs
 !bounded-contexts/authenticity/features/cases/read-model/authenticity-case-runner/**/Cargo.toml
 !bounded-contexts/authenticity/features/cases/read-model/authenticity-case-runner/**/Cargo.lock
@@ -149,6 +152,9 @@ infrastructure/**/target
 !bounded-contexts/identity/features/invitations/read-model/invitation-runner/**/*.rs
 !bounded-contexts/identity/features/invitations/read-model/invitation-runner/**/Cargo.toml
 !bounded-contexts/identity/features/invitations/read-model/invitation-runner/**/Cargo.lock
+!bounded-contexts/identity/features/memberships/read-model/membership-runner/**/*.rs
+!bounded-contexts/identity/features/memberships/read-model/membership-runner/**/Cargo.toml
+!bounded-contexts/identity/features/memberships/read-model/membership-runner/**/Cargo.lock
 !bounded-contexts/identity/features/preferences/read-model/user-preferences-runner/**/*.rs
 !bounded-contexts/identity/features/preferences/read-model/user-preferences-runner/**/Cargo.toml
 !bounded-contexts/identity/features/preferences/read-model/user-preferences-runner/**/Cargo.lock
@@ -286,6 +292,7 @@ infrastructure/**/target
 !infrastructure/platform-runtime/native/**/Cargo.lock
 bounded-contexts/auth/support/auth-support/identity-account-runner/**/target
 bounded-contexts/auth/support/auth-support/identity-invitation-runner/**/target
+bounded-contexts/auth/support/auth-support/identity-membership-runner/**/target
 bounded-contexts/authenticity/features/cases/read-model/authenticity-case-runner/**/target
 bounded-contexts/catalog/features/attention-queue/read-model/attention-dismissal-runner/**/target
 bounded-contexts/catalog/features/provider-scope-mapping/read-model/provider-scope-mapping-runner/**/target
@@ -326,6 +333,7 @@ bounded-contexts/identity/features/api-keys/read-model/api-key-runner/**/target
 bounded-contexts/identity/features/consents/read-model/consent-runner/**/target
 bounded-contexts/identity/features/founders-cohort/read-model/founders-cohort-worker/**/target
 bounded-contexts/identity/features/invitations/read-model/invitation-runner/**/target
+bounded-contexts/identity/features/memberships/read-model/membership-runner/**/target
 bounded-contexts/identity/features/preferences/read-model/user-preferences-runner/**/target
 bounded-contexts/identity/features/shipping-addresses/read-model/shipping-address-runner/**/target
 bounded-contexts/inventory/features/channel-allocations/read-model/channel-allocation-projection/**/target
