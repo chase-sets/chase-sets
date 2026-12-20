@@ -21,8 +21,8 @@ undefined and null as NULL.
 - `catalog.dimension.revised` updates its key and texts by the id in its
   stream (`catalog.dimension-<id>`), binding an omitted value kind or option
   matching as NULL. The update keeps the stored value kind then, and resets
-  the option matching to `exact` unless the revision names one or an ordered
-  value kind.
+  the option matching to `exact` unless the revision names one or a value
+  kind other than `unordered`.
 - `option-added` upserts the option by dimension and option id, and
   `option-revised` updates it, both with `coerceDimensionOptionLabel(label ??
   labels)`, the order (an integer) and the numeric value. Its applicability is
