@@ -174,7 +174,7 @@ describeDb("durable Scope Sync set-name requests", () => {
         const dispatch = createSetNamesObservationDispatcher(collect);
         const worker = createOperatorBackground({
           storage: {
-            trust: async () => {},
+            restrictToTrustedContexts: async () => {},
             read: async (key) =>
               key === operatorRecordKey("staging")
                 ? { ...emptyOperatorRecord("staging"), grant: secret, state: "idle" }

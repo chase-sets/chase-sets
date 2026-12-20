@@ -30,6 +30,7 @@ describe("connector-coordinator-migration-and-day-after", () => {
         "raw-exports",
         "replay-receipts",
         "reservations",
+        "scheduler-state",
       ]);
       db.close();
       expect(await createOperationJournal(indexedDB, IDBKeyRange).read("connection-1")).toEqual({

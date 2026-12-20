@@ -1,0 +1,180 @@
+import {
+  createOperatorBackground,
+  createSetNamesObservationDispatcher,
+  type OperatorAdapters,
+} from "@chase-sets/catalog/client";
+import {
+  createPlatformKeepAlive,
+  createTcgplayerSealedFetch,
+  fetchTcgplayerSetNames,
+} from "./platform-operator-transport";
+import { composeConnectorBackground } from "./compose";
+import { connectorExecutors } from "./executors";
+import { chromeStorage } from "./adapters/chrome-storage";
+import { connectorHostRegistry } from "./host-registry";
+const operatorExtensionId = "ghemdloifdkoadnapmigabiekchlholm";
+
+const observationAlarm = "catalog-observation-poll";
+const platformAdminOrigins = new Set(["https://admin.staging.chasesets.com", "https://admin.chasesets.com"]);
+
+const composed = composeConnectorBackground({
+  executors: connectorExecutors,
+  extensionId: operatorExtensionId,
+  redirectUri: `https://${operatorExtensionId}.chromiumapp.org/ucp/oauth/callback`,
+});
+const { background, scheduler } = composed;
+const connectorRequest = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+  const request = new Request(input, init);
+  const url = new URL(request.url);
+  const host = url.hostname.split(".").length > 2 ? url.hostname.split(".")[0]! : null;
+  const providerHost = host !== null || url.hostname.split(".").length === 2;
+  if (!providerHost) return fetch(input, init);
+  if (!host || !(["mp-search-api", "mpapi", "infinite-api", "mpgateway"] as readonly string[]).includes(host))
+    throw new Error("platform-tcgplayer-host-refused");
+  const signal = request.signal;
+  return scheduler.run(
+    "platform",
+    "catalog",
+    host,
+    signal,
+    (forward) => forward(request),
+    undefined,
+    (providerRequest, options) =>
+      fetch(providerRequest, { ...options, credentials: "omit", redirect: "error", cache: "no-store" }),
+  );
+};
+const dispatchSetNames = createSetNamesObservationDispatcher((productLineId) =>
+  fetchTcgplayerSetNames(productLineId, connectorRequest),
+);
+const adapters: OperatorAdapters = {
+  storage: {
+    restrictToTrustedContexts: () => chrome.storage.local.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" }),
+    async read(key) {
+      return (await chrome.storage.local.get(key))[key];
+    },
+    async write(key, value) {
+      await chrome.storage.local.set({ [key]: value });
+    },
+  },
+  async badge(required) {
+    await chrome.action.setBadgeText({ text: required ? "!" : "" });
+  },
+  fetch: connectorRequest,
+  dispatchObservationRequest: (_environment, request, post) => dispatchSetNames(request, post),
+  setNames: (productLineId) => fetchTcgplayerSetNames(productLineId, connectorRequest),
+  sealedProducts: createTcgplayerSealedFetch(connectorRequest),
+  keepAlive: createPlatformKeepAlive(() => chrome.runtime.getPlatformInfo()),
+};
+const operator = createOperatorBackground(adapters);
+// This profile replaces the separately packaged operator extension in place. It keeps the
+// operator storage boundary, so version-1 grants are read by the same Catalog background;
+// unsupported records remain Update required through the existing fail-closed reader.
+void background.boot();
+
+chrome.runtime.onMessage.addListener((message: unknown, sender, respond) => {
+  if (
+    !message ||
+    typeof message !== "object" ||
+    !("type" in message) ||
+    message.type !== "connector-status" ||
+    sender.id !== chrome.runtime.id ||
+    sender.url !== `chrome-extension://${chrome.runtime.id}/popup.html` ||
+    sender.origin !== `chrome-extension://${chrome.runtime.id}` ||
+    sender.tab
+  )
+    return false;
+  void background.status().then((status) => respond({ ok: true, status }));
+  return true;
+});
+
+chrome.runtime.onMessage.addListener((message: unknown, sender, respond) => {
+  if (
+    !message ||
+    typeof message !== "object" ||
+    !("type" in message) ||
+    message.type !== "request-optional-hosts" ||
+    sender.id !== chrome.runtime.id ||
+    sender.url !== `chrome-extension://${chrome.runtime.id}/popup.html` ||
+    sender.origin !== `chrome-extension://${chrome.runtime.id}` ||
+    sender.tab
+  )
+    return false;
+  void chrome.permissions
+    .request({
+      origins: [
+        "https://sp-api.tcgplayer.com/*",
+        "https://order-management-api.tcgplayer.com/*",
+        "https://messages-api.tcgplayer.com/*",
+        "https://store.tcgplayer.com/*",
+      ],
+    })
+    .then((granted) => respond({ ok: granted }));
+  return true;
+});
+
+chrome.runtime.onMessage.addListener((message: unknown, sender, respond) => {
+  if (
+    !message ||
+    typeof message !== "object" ||
+    !("type" in message) ||
+    message.type !== "start-pairing" ||
+    sender.id !== chrome.runtime.id ||
+    sender.url !== `chrome-extension://${chrome.runtime.id}/popup.html` ||
+    sender.origin !== `chrome-extension://${chrome.runtime.id}` ||
+    sender.tab
+  )
+    return false;
+  void background.command({ type: "start-pairing" }).then((status) => respond({ ok: true, status }));
+  return true;
+});
+
+async function ensureObservationAlarm() {
+  if (!(await chrome.alarms.get(observationAlarm)))
+    await chrome.alarms.create(observationAlarm, { periodInMinutes: 5 });
+}
+const restoreObservationAlarm = () => void ensureObservationAlarm().catch(() => undefined);
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === observationAlarm) void operator.pollObservations();
+});
+chrome.runtime.onInstalled.addListener(restoreObservationAlarm);
+chrome.runtime.onStartup.addListener(restoreObservationAlarm);
+restoreObservationAlarm();
+chrome.runtime.onMessage.addListener((message: unknown, sender, respond) => {
+  if (
+    message &&
+    typeof message === "object" &&
+    "type" in message &&
+    (message.type === "connector-status" ||
+      message.type === "start-pairing" ||
+      message.type === "request-optional-hosts")
+  )
+    return false;
+  const attribution = { id: sender.id, url: sender.url, origin: sender.origin, hasTab: sender.tab !== undefined };
+  void operator
+    .receiveSetNames(message, attribution, chrome.runtime.id)
+    .then(async (result) => result ?? operator.receive(message, attribution, chrome.runtime.id))
+    .then(respond);
+  return true;
+});
+chrome.runtime.onMessageExternal.addListener((message: unknown, sender, respond) => {
+  if (sender.origin && !platformAdminOrigins.has(sender.origin)) {
+    respond({ outcome: "refused" });
+    return true;
+  }
+  void operator
+    .receiveHandoff(
+      message,
+      {
+        id: sender.id,
+        url: sender.url,
+        origin: sender.origin,
+        frameId: sender.frameId,
+        hasTab: sender.tab !== undefined,
+      },
+      chrome.runtime.id,
+    )
+    .then(respond);
+  return true;
+});
+
+export { background, operator };

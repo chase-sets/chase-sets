@@ -63,6 +63,8 @@ import {
   readReadyChannelPickSales,
 } from "@chase-sets/channels/server";
 import { TCGPLAYER_CONNECTOR_REDIRECT_URI } from "@chase-sets/channels";
+const TCGPLAYER_OPERATOR_CONNECTOR_REDIRECT_URI =
+  "https://ghemdloifdkoadnapmigabiekchlholm.chromiumapp.org/ucp/oauth/callback";
 import {
   createIdentityOperatorAuthority,
   createIdentityTermsAcceptanceResolver,
@@ -584,7 +586,7 @@ export function createPlatformApiHost(
       ),
       readyToShipCanaryOwnerUserId: process.env.CHANNELS_READY_TO_SHIP_CANARY_OWNER_USER_ID,
       connectorOAuth: createMountedConnectorOAuthService(() => runtime?.services.auth, {
-        connectorRedirectUris: [TCGPLAYER_CONNECTOR_REDIRECT_URI],
+        connectorRedirectUris: [TCGPLAYER_CONNECTOR_REDIRECT_URI, TCGPLAYER_OPERATOR_CONNECTOR_REDIRECT_URI],
       }),
       ...(pricingHostPorts
         ? {

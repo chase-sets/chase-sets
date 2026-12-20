@@ -53,6 +53,9 @@ export type ConnectorBackgroundPorts = Readonly<{
   transport: Readonly<{
     platformOrigin: string;
     clientId: string;
+    /** Platform profile may reuse a separately pinned extension identity; seller defaults remain unchanged. */
+    extensionId?: string;
+    redirectUri?: string;
     request(request: Request, options?: ConnectorRequestOptions): Promise<Response>;
     coordinate?(input: CoordinatorInput): Promise<CoordinatorResult>;
   }>;
