@@ -351,12 +351,7 @@ it.skipIf(!config)(
       }
       const stream = (id: string) => "identity.account-capability-" + id;
       // A well-formed assignment of the stored event's tenant, overridden per case.
-      const assign = (
-        kind: "granted" | "revoked",
-        id: string,
-        data: Record<string, unknown>,
-        tenantId = tenant,
-      ) =>
+      const assign = (kind: "granted" | "revoked", id: string, data: Record<string, unknown>, tenantId = tenant) =>
         appendTo(
           stream(id),
           "identity.account-capability." + kind,
@@ -413,7 +408,9 @@ it.skipIf(!config)(
         note("a", await probe());
         await ts();
         await parity();
-        expect((await rows(native)).map((r) => [r.tenant_id, r.capability_key, r.assignment_id, r.version, r.status])).toEqual([
+        expect(
+          (await rows(native)).map((r) => [r.tenant_id, r.capability_key, r.assignment_id, r.version, r.status]),
+        ).toEqual([
           [tenant, "seller.bulk-import", "asg_a2", 1073741824, "granted"],
           [tenant, "support.evidence.any-case", "asg_regrant", 3, "granted"],
           [otherTenant, "support.evidence.any-case", "asg_t2", 1, "granted"],
