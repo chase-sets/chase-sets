@@ -1141,6 +1141,7 @@ dependencies = [
  "chase-sets-pricing-repricing-policy-runner",
  "chase-sets-pricing-shipping-evidence-runner",
  "chase-sets-projection-runner",
+ "chase-sets-public-doc-review-runner",
  "chase-sets-public-presence-waitlist-runner",
  "chase-sets-settlement-payout-readiness-runner",
  "chase-sets-settlement-support-hold-runner",
@@ -1293,6 +1294,18 @@ dependencies = [
  "sha2 0.11.3",
  "tokio",
  "tokio-postgres",
+]
+
+[[package]]
+name = "chase-sets-public-doc-review-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
 ]
 
 [[package]]
