@@ -175,7 +175,7 @@ for (const viewport of [
   await page.goto(`${base}/account/support/${cases[0]}`);
   await page.waitForFunction(() => /** @type {any} */ (window).__hydratedAt > 0);
   if (viewport.width < 600) await inspectPhone(page, problems, viewport.name);
-  check(await page.locator("main h1").count() === 1, `${viewport.name}: one support landmark`);
+  check((await page.locator("main h1").count()) === 1, `${viewport.name}: one support landmark`);
   check(problems.length === 0, `${viewport.name}: no console errors (${problems.join(" | ")})`);
   await page.screenshot({
     path: `../../artifacts/corten-pilot/support-${viewport.name}.png`,
