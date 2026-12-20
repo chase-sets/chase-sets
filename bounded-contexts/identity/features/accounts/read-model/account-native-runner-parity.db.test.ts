@@ -554,7 +554,12 @@ it.skipIf(!config)(
         const replayed = await rows(native);
         expect(replayed.accounts.map((r) => r.account_id)).not.toContain("acc_stray");
         expect(replayed.reservations).toEqual([
-          { display_name_key: "display acc_a", account_id: "acc_a", display_name: "Display acc_a", operation_key: "op_1" },
+          {
+            display_name_key: "display acc_a",
+            account_id: "acc_a",
+            display_name: "Display acc_a",
+            operation_key: "op_1",
+          },
         ]);
         note("f-generation", JSON.stringify(await generation(native)));
         expect(await generation(native)).toEqual(await generation(inc));
