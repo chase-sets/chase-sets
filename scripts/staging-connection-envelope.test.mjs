@@ -380,9 +380,9 @@ describe("staging aggregate direct backend envelope", () => {
 
   it("counts an admitted host pass by the widest shared group each worker hands the host", () => {
     const input = loadStagingConnectionEnvelopeInputs();
-    // Read from the rendered worker values: staging lists the single-source allocation group.
+    // Read from the rendered worker values: both environments list the single-source allocation group.
     expect(input.nativeProjectionGroups).toBe("allocation");
-    expect(input.productionNativeProjectionGroups).toBe("");
+    expect(input.productionNativeProjectionGroups).toBe("allocation");
     // Category, search, picker and a single-source group: a source, the target and control.
     expect(nativeHostPassSessions("", true)).toBe(3);
     expect(nativeHostPassSessions("allocation", true)).toBe(3);

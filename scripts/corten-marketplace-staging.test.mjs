@@ -50,7 +50,7 @@ describe("Corten marketplace staging, first slice", () => {
       // Then for the native Discovery category host: the production worker gets its env and a 180 s grace.
       // Then for removing admin-web from the base values: production no longer needs to disable it.
       // Then for the native Discovery search host: the production worker gets WORKER_DISCOVERY_SEARCH_HOST=native.
-      "values.production.yaml": "7903530c03e0ba623f0729f81bb7c212730580d9b0637cf3838f958714ff0215",
+      "values.production.yaml": "ea749af55daca0ba8cf7cd2e82571557c9aecf26324ad9c0e522f784c2645af5",
     })) {
       expect(
         createHash("sha256")
