@@ -93,6 +93,7 @@ describe("tcgplayer-live-export-handoff-schema closed state-discriminated shape"
     ["null", null],
     ["a string", "3"],
     ["a fraction", 2.5],
+    ["zero", 0],
     ["a negative", -1],
     ["over maxRecords", limits.maxRecords + 1],
     ["an unsafe integer", Number.MAX_SAFE_INTEGER + 1],
@@ -290,12 +291,12 @@ describe("tcgplayer-live-export-handoff-schema persistence", () => {
       "dispatched",
       (post: Record<string, unknown>): void => void delete post.parsedRowCount,
     ],
+    ["a count-bearing planned", "planned", (post: Record<string, unknown>): void => void (post.parsedRowCount = 3)],
     [
       "a zero-count captured202",
       "captured202",
       (post: Record<string, unknown>): void => void (post.parsedRowCount = 0),
     ],
-    ["a count-bearing planned", "planned", (post: Record<string, unknown>): void => void (post.parsedRowCount = 3)],
   ] as const)(
     "%s persisted record is refused with no fetch, post, report or fabricated completion",
     async (_name, state, mutate) => {

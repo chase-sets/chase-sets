@@ -37,6 +37,7 @@ const valueKeys = new Set([
 const liveEvidenceKeys = new Set([
   "tcgplayerSku",
   "tcgplayerProductId",
+  "tcgplayerCustomListingId",
   "pendingQuantityDelta",
   "lowPriceAmount",
   "marketPriceAmount",

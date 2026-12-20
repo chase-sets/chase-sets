@@ -68,13 +68,15 @@ export type ParsedTcgplayerExport = Readonly<{
   header: readonly string[];
   conditionColumn: "present" | "absent";
   parsedRowCount: number;
-  customListingRowCount: number;
   completeness: "unverified";
   rows: readonly TcgplayerParsedExportRow[];
 }>;
 
+export type ParsedTcgplayerExportWithCustomListings = ParsedTcgplayerExport &
+  Readonly<{ customListingRowCount: number }>;
+
 export type TcgplayerExportParseResult =
-  | ParsedTcgplayerExport
+  | ParsedTcgplayerExportWithCustomListings
   | Readonly<{ kind: "refused"; reason: TcgplayerRowRefusalReason }>;
 
 export type ChannelInventorySnapshot = Readonly<{

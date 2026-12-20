@@ -258,9 +258,14 @@ function liveStockValues(
   const retained = !hasTcgplayerLiveColumns(row.values);
   if (retained && (row.values.pendingQuantityDelta === undefined || row.values.tcgplayerSku === undefined)) return null;
   const columns = new Map(Object.entries(row.values).map(([key, text]) => [normalizeHeader(key), text.trim()]));
-  const tcgplayerId = columns.get("tcgplayerid") ?? columns.get("tcgplayersku") ?? "";
+  const tcgplayerId =
+    columns.get("tcgplayercustomlistingid") ?? columns.get("tcgplayerid") ?? columns.get("tcgplayersku") ?? "";
   if (isTcgplayerCustomListingId(tcgplayerId)) {
+    const title = columns.get("productname") || columns.get("title") || "";
+    const setName = columns.get("setname") ?? "";
+    const label = [tcgplayerId, title, setName].filter(Boolean).join(" | ");
     return {
+      tcgplayerCustomListingId: tcgplayerId,
       tcgplayerSku: "",
       tcgplayerProductId: "",
       storageLocationId: columns.get("storagelocationid") || clean(defaultStorageLocationId),
@@ -272,7 +277,7 @@ function liveStockValues(
       askingPriceAmount: "",
       sourcePriceAmount: "",
       condition: columns.get("condition") ?? "",
-      rowNote: "Not imported: custom TCGplayer listings have no TCGplayer SKU to link.",
+      rowNote: `Not imported: custom TCGplayer listing ${label} has no TCGplayer SKU to link.`,
       importSkipReason: "Custom TCGplayer listings have no TCGplayer SKU to link.",
     };
   }

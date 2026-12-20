@@ -142,7 +142,9 @@ describe("inventory import source adapters", () => {
       rowNumber: 3,
       values: {
         importSkipReason: "Custom TCGplayer listings have no TCGplayer SKU to link.",
-        rowNote: "Not imported: custom TCGplayer listings have no TCGplayer SKU to link.",
+        tcgplayerCustomListingId: "C-12345",
+        rowNote:
+          "Not imported: custom TCGplayer listing C-12345 | Custom Bundle | Founder Lot has no TCGplayer SKU to link.",
         pendingQuantityDelta: "0",
       },
       externalReferences: [],

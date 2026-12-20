@@ -80,7 +80,7 @@ describe("tcgplayer-export-parse-fail-closed", () => {
     ].join("\n");
     expect(parseTcgplayerFullExport({ csv, surface: "staged" }, { maxRecords: 10 })).toMatchObject({
       kind: "parsed",
-      parsedRowCount: 3,
+      parsedRowCount: 1,
       customListingRowCount: 2,
       rows: [{ externalKey: "product:12345" }],
     });
@@ -95,13 +95,11 @@ describe("tcgplayer-export-parse-fail-closed", () => {
     ).toEqual({ kind: "refused", reason: "duplicate-row-identity" });
   });
 
-  it("accepts an export made entirely of custom listings without inventing SKU rows", () => {
+  it("refuses an export made entirely of custom listings as empty", () => {
     const csv = [stagedHeader.join(","), "C-12345,Near Mint,1,0,1.00"].join("\n");
-    expect(parseTcgplayerFullExport({ csv, surface: "staged" }, { maxRecords: 10 })).toMatchObject({
-      kind: "parsed",
-      parsedRowCount: 1,
-      customListingRowCount: 1,
-      rows: [],
+    expect(parseTcgplayerFullExport({ csv, surface: "staged" }, { maxRecords: 10 })).toEqual({
+      kind: "refused",
+      reason: "empty-export",
     });
   });
 

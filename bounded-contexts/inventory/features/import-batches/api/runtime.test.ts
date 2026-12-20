@@ -775,7 +775,8 @@ function addAccountSkuMapping(
 
 describe("inventory import batch runtime", () => {
   it("records a custom TCGplayer listing as a rejected row without aborting numeric rows", async () => {
-    const batch = await runtime(dbWithLocations()).createBatch(
+    const services = runtime(dbWithLocations());
+    const batch = await services.createBatch(
       {
         accountId: "acc_1" as AccountId,
         sourceKey: "tcgplayer-csv",
@@ -793,6 +794,21 @@ describe("inventory import batch runtime", () => {
     expect(batch.rows.find((row) => row.row_number === 3)?.validation_errors).toEqual([
       "Custom TCGplayer listings have no TCGplayer SKU to link.",
     ]);
+    const customRow = batch.rows.find((row) => row.row_number === 3)!;
+    await expect(
+      services.resolveRow(
+        {
+          accountId: "acc_1" as AccountId,
+          batchId: batch.batch_id,
+          rowId: customRow.row_id,
+          ...rowFacts(batch, customRow.row_id),
+          catalogItemId: "cat_reviewed",
+          storageLocationId: "loc_active",
+          selectedOptions: [{ dimensionId: "condition", optionId: "near_mint" }],
+        },
+        context,
+      ),
+    ).rejects.toThrow("Custom TCGplayer listings have no TCGplayer SKU to link and cannot be manually resolved.");
   });
 
   it.each([

@@ -87,17 +87,17 @@ export function parseTcgplayerFullExport(
       rowNumber: index + 2,
     });
   }
+  if (rows.length === 0) return { kind: "refused", reason: "empty-export" };
   const parsed: ParsedTcgplayerExport = {
     kind: "parsed",
     surface: input.surface,
     header,
     conditionColumn,
-    parsedRowCount: records.length,
-    customListingRowCount,
+    parsedRowCount: rows.length,
     completeness: "unverified",
     rows,
   };
-  return parsed;
+  return { ...parsed, customListingRowCount };
 }
 
 export function serializeCsv(header: readonly string[], rows: readonly Readonly<Record<string, string>>[]): string {

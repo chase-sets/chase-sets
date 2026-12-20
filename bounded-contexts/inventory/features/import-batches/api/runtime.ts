@@ -1354,6 +1354,11 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
       storageLocationId: string;
     }>,
   ): NormalizedInventoryImportRow {
+    if (row.raw_row.importSkipReason) {
+      throw new InventoryDomainError(
+        "Custom TCGplayer listings have no TCGplayer SKU to link and cannot be manually resolved.",
+      );
+    }
     const [normalizedRow] = getInventoryImportSourceAdapter(batch.source_key).normalize({
       parsedRows: [{ rowNumber: row.row_number, values: row.raw_row }],
       quantityMode: row.quantity_mode,

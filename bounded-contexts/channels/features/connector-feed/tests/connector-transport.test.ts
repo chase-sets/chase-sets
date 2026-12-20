@@ -35,7 +35,8 @@ function snapshot() {
     tcgplayerLiveExportHeader.join(",") + "\n" + tcgplayerLiveExportHeader.map((key) => values[key] ?? "").join(",");
   const parsed = parseTcgplayerFullExport({ surface: "live", csv }, { maxRecords: 100 });
   if (parsed.kind !== "parsed") throw new Error("invalid-test-snapshot");
-  return { parsed, fileSha256: "a".repeat(64), capturedAt: "2026-10-07T12:00:00Z" };
+  const { customListingRowCount: _customListingRowCount, ...wireParsed } = parsed;
+  return { parsed: wireParsed, fileSha256: "a".repeat(64), capturedAt: "2026-10-07T12:00:00Z" };
 }
 
 describe("connector-settlement-wire-contract client graph", () => {
@@ -285,7 +286,33 @@ describe("connector-policy-manual-ingest-parity", () => {
 });
 
 describe("connector-feed-malformed-payload", () => {
-  it("accepts the real pure parser result without changing it", () => {
+  it("keeps custom-row counts parser-local so mixed snapshots remain complete on the wire", () => {
+    const csv = [
+      tcgplayerLiveExportHeader.join(","),
+      tcgplayerLiveExportHeader
+        .map((key) => (key === "TCGplayer Id" ? "123" : key === "Total Quantity" ? "2" : "0"))
+        .join(","),
+      tcgplayerLiveExportHeader
+        .map((key) => (key === "TCGplayer Id" ? "C-123" : key === "Total Quantity" ? "1" : "0"))
+        .join(","),
+    ].join("\n");
+    const parsed = parseTcgplayerFullExport({ surface: "live", csv }, { maxRecords: 10 });
+    if (parsed.kind !== "parsed") throw new Error("mixed export refused");
+    expect(parsed).toMatchObject({
+      parsedRowCount: 1,
+      customListingRowCount: 1,
+      rows: [{ externalKey: "product:123" }],
+    });
+    const { customListingRowCount: _customListingRowCount, ...wireParsed } = parsed;
+    expect(() =>
+      assertDerivedTcgplayerSnapshot(
+        { parsed: wireParsed, fileSha256: "a".repeat(64), capturedAt: "2026-10-07T12:00:00Z" },
+        { maxBytes: manualSyncIngestContract.maxBytes, maxRecords: 10 },
+      ),
+    ).not.toThrow();
+  });
+
+  it("accepts the old wire shape without a parser-local custom row count", () => {
     const payload = snapshot();
     const before = JSON.stringify(payload);
     assertDerivedTcgplayerSnapshot(payload, { maxBytes: manualSyncIngestContract.maxBytes, maxRecords: 1 });

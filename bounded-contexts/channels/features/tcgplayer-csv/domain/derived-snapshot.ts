@@ -44,7 +44,6 @@ export function assertDerivedTcgplayerSnapshot(
       header: true,
       conditionColumn: true,
       parsedRowCount: true,
-      customListingRowCount: true,
       completeness: true,
       rows: true,
     } satisfies Record<keyof ParsedTcgplayerExport, true>),
@@ -62,10 +61,7 @@ export function assertDerivedTcgplayerSnapshot(
     !Number.isSafeInteger(parsed.parsedRowCount) ||
     Number(parsed.parsedRowCount) < 1 ||
     Number(parsed.parsedRowCount) > limits.maxRecords ||
-    parsed.rows.length + Number(parsed.customListingRowCount) !== parsed.parsedRowCount ||
-    !Number.isSafeInteger(parsed.customListingRowCount) ||
-    Number(parsed.customListingRowCount) < 0 ||
-    Number(parsed.customListingRowCount) > limits.maxRecords
+    parsed.rows.length !== parsed.parsedRowCount
   )
     invalid();
   const identities = new Set<string>();

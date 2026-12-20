@@ -44,7 +44,8 @@ async function measured(f: Fixture, csv: string) {
   const parsed = parseTcgplayerFullExport({ csv, surface: "live" }, { maxRecords: f.limits.maxRecords });
   if (parsed.kind !== "parsed") throw new Error("fixture-csv-refused");
   const fileSha256 = await sha256(csv);
-  const payload = { parsed, fileSha256, capturedAt: new Date(f.now()).toISOString() };
+  const { customListingRowCount: _customListingRowCount, ...wireParsed } = parsed;
+  const payload = { parsed: wireParsed, fileSha256, capturedAt: new Date(f.now()).toISOString() };
   const externalReference = await liveExportExternalReference(
     connectionId,
     deriveLiveExportId(connectionId, 1),
