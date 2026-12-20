@@ -1,0 +1,12 @@
+{
+  "dir": "bounded-contexts/catalog/features/categories/read-model/category-runner",
+  "holds": "The Catalog category runner holds Catalog's category upsert and updates, and reads the shared Fact.",
+  "manifest": "086cac35f2980613e8b43cff1915c963f8164664a8610ad1b116fbc7a58e8069",
+  "consumers": {
+    "examples/catalog_category_runner_parity.rs": "fe55af333c20742baaee2ee9281547b83a04193228ef0eb5c8097c01b5046fab",
+    "src/lib.rs": "c2c4418e2f515ba029b4aa09bfb84c148e6d4466b0d656fc0679ef62ebc9c9e2",
+    "src/postgres.rs": "8466a28a7f3b45de9b25c8daa902ad0645f4a780857a9dedd852d848927ec374",
+    "src/tests.rs": "76c8ed1b14ec0aad35bdb14f17f52f62fec1a563daa8735bff3f357a6d5157d8",
+    "src/text.rs": "14ba4cd79d3e9e9f7dd83840ac9973953f9bc3879d34cff746b09e5d8fa88fd6"
+  }
+}
