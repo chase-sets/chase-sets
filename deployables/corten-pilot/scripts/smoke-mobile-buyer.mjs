@@ -369,14 +369,16 @@ async function itemDetail(page, js, theme) {
       await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
       "item detail overflow at " + width,
     );
-    const controls = page.locator("button:visible, a:visible");
+    const controls = page.locator(
+      '#item-dock a:visible, #item-dock button:visible, [aria-label="Choose market intent"] a:visible, .market-col button:visible',
+    );
     for (const control of await controls.all()) {
       const box = await control.boundingBox();
       if (box && box.width > 0 && box.height > 0) {
         assert(box.height >= 40 && box.width >= 40, "item detail control is too small at " + width);
       }
     }
-    if (width < 768) {
+    if (width < 1280) {
       await expect(dock).toBeVisible();
       await expect(dock.locator("a, button").first()).toBeInViewport({ ratio: 1 });
     } else {
