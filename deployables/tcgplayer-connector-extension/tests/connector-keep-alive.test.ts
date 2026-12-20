@@ -12,7 +12,6 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
-  vi.doUnmock("@chase-sets/channels/client");
   vi.resetModules();
 });
 
@@ -67,21 +66,10 @@ describe("the worker keepalive", () => {
     release();
   });
 
-  it("is one instance per composed worker, handed to the operation coordinator and returned for operator polls", async () => {
+  // The coordinator's use of this same instance during a Staged dispatch is observed on the production path in
+  // staged-import-floor-binding.test.ts and pinned in extension-deterministic-build-and-thin-root.test.ts.
+  it("is one instance per composed worker, returned for operator polls", async () => {
     vi.resetModules();
-    let coordinatorPorts: { keepAlive?: () => () => void } | undefined;
-    vi.doMock("@chase-sets/channels/client", async (original) => {
-      const actual = await original<typeof import("@chase-sets/channels/client")>();
-      return {
-        ...actual,
-        createConnectorOperationCoordinator: (
-          ports: Parameters<typeof actual.createConnectorOperationCoordinator>[0],
-        ) => {
-          coordinatorPorts = ports;
-          return actual.createConnectorOperationCoordinator(ports);
-        },
-      };
-    });
     const fixture = chromeFixture();
     const getPlatformInfo = vi.fn(async () => ({}));
     vi.stubGlobal("chrome", { ...fixture.chrome, runtime: { ...fixture.chrome.runtime, getPlatformInfo } });
@@ -91,8 +79,6 @@ describe("the worker keepalive", () => {
     vi.stubEnv("VITE_CONNECTOR_CLIENT_ID", "synthetic-client");
     const { composeConnectorBackground } = await import("../src/compose");
     const composed = composeConnectorBackground({ executors: () => [] });
-    expect(coordinatorPorts?.keepAlive).toBeTypeOf("function");
-    expect(coordinatorPorts!.keepAlive).toBe(composed.keepAlive);
     vi.useFakeTimers();
     const release = composed.keepAlive();
     await vi.advanceTimersByTimeAsync(20_000);
