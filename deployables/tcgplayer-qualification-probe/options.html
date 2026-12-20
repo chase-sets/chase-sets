@@ -51,8 +51,8 @@
 <p>
   This run sends no write and needs neither the canary nor the debugger. It reads the seller identity, reads Staged once
   and compares it with the page export chosen here, then reads the seller identity again: three requests, at least one
-  minute apart. A stop before the first read has sent nothing and can be run again from this page; any later stop is
-  final. The receipt records only closed classes, never the seller, cookies, header values, file names or rows.
+  minute apart. It never writes, so any stop can be run again from this page; the next read still waits a minute after
+  the last one. The receipt records only closed classes, never the seller, cookies, header values, file names or rows.
 </p>
 <label
   >Fresh page export from Export From Staged <input id="readOnlyBaseline" type="file" accept=".csv,text/csv"

@@ -82,9 +82,11 @@ let runPort = null;
 // The request in flight, so Stop, a detached debugger or a closed options page can end it.
 let inFlight = null;
 let latchFailed = false;
-// The read-only run: idle -> running -> complete | stopped, or back to idle after a stop before any read was
-// sent. It never sends a mutation and has its own latch, so it neither needs nor spends the batch.
+// The read-only run: idle -> running -> complete, or back to idle after any stop. It can never send a write,
+// so no stop is final and it may be run again; its own latch only keeps the floor across a worker restart
+// and holds the batch off while it runs. It neither needs nor spends the batch.
 let readOnly = "idle";
+let readOnlyLatchFailed = false;
 let readOnlyStop = null;
 let readSent = false;
 let readOnlyLastHop = null;
@@ -129,7 +131,7 @@ const stopped = (reason, hop, sent) =>
     mutationSent: sent ? "yes" : "no",
     stop: sent === false && (hop === null || hop === "priorRead") ? "retryable" : "latched",
   });
-/** A read-only stop before any read left the worker is retryable; once a read may have been sent it latches. */
+/** Every read-only stop is retryable, a floor after the last request; readSent says whether a read left. */
 const readOnlyStopped = (reason, hop, sent) =>
   Object.freeze({
     state: "stopped",
@@ -138,7 +140,7 @@ const readOnlyStopped = (reason, hop, sent) =>
     lastHop: hop,
     readSent: sent ? "yes" : "no",
     mutationSent: "no",
-    stop: sent ? "latched" : "retryable",
+    stop: "retryable",
   });
 const persist = (value) => chrome.storage.local.set({ [LATCH_KEY]: value });
 const persistReadOnly = (value) => chrome.storage.local.set({ [READ_ONLY_LATCH_KEY]: value });
@@ -185,14 +187,18 @@ const readOnlyLatchReady = (async () => {
   try {
     const saved = (await chrome.storage.local.get(READ_ONLY_LATCH_KEY))?.[READ_ONLY_LATCH_KEY];
     if (!saved) return;
+    // Any stored record may follow a read sent just before the restart, and the monotonic clock did not
+    // survive it, so the next request waits a whole floor from now.
+    lastWorkerStart = clock.monotonic();
     if (saved.state === "complete") {
       readOnly = "complete";
       return;
     }
     const knownHop = (hop) => hop === null || readOnlyHopNames.includes(hop);
     const record = saved.state === "stopped" && saved.record && typeof saved.record === "object" ? saved.record : null;
-    // As for the batch, a stored stop is read back only when every field is exact, and readSent "no" only
-    // with no hop. Anything else, like a worker that ended mid-run, counts as sent and latches.
+    // A stored stop is read back only when every field is exact, and readSent "no" only with no hop. Anything
+    // else, like a worker that ended mid-run, is reported as run-interrupted with a read possibly sent. Either
+    // way the run stays retryable: it never wrote.
     readOnlyStop =
       record &&
       record.run === "read-only" &&
@@ -206,9 +212,9 @@ const readOnlyLatchReady = (async () => {
             saved.state === "running" && knownHop(saved.lastHop) ? saved.lastHop : null,
             !(saved.state === "running" && saved.readSent === false && saved.lastHop === null),
           );
-    readOnly = readOnlyStop.stop === "retryable" ? "idle" : "stopped";
   } catch {
-    latchFailed = true;
+    // Only the read-only run depends on its own latch; the batch keeps reading just its own.
+    readOnlyLatchFailed = true;
   }
 })();
 const latchReady = Promise.all([batchLatchReady, readOnlyLatchReady]);
@@ -933,14 +939,14 @@ async function sendReadOnly(baseline) {
  */
 async function runReadOnly(message, port) {
   await latchReady;
-  if (latchFailed) throw new Error("latch-unavailable");
-  if (readOnly === "stopped") return readOnlyStop;
+  // Without either latch the floor since the last request is unknown, so nothing is sent.
+  if (latchFailed || readOnlyLatchFailed) throw new Error("latch-unavailable");
   if (readOnly === "running") throw new Error("read-only-in-progress");
-  if (readOnly === "complete") throw new Error("read-only-already-run");
   if (batch === "running") throw new Error("batch-in-progress");
   if (!port || !ports.has(port)) throw new Error("options-page-required");
   if (message?.confirmation !== READ_ONLY_CONFIRMATION) throw new Error("confirmation-required");
   const baseline = readPageBaseline(message?.baseline);
+  const previousReadOnly = readOnly;
   readOnly = "running";
   runPort = port;
   abortReason = null;
@@ -952,7 +958,7 @@ async function runReadOnly(message, port) {
   try {
     await persistReadOnly({ state: "running", lastHop: null, readSent: false });
   } catch {
-    readOnly = "idle";
+    readOnly = previousReadOnly;
     throw new Error("latch-unavailable");
   }
   if (!ports.has(port)) abort("options-page-closed");
@@ -967,9 +973,9 @@ async function runReadOnly(message, port) {
     await persistReadOnly({ state: "complete" }).catch(() => {});
     return result;
   } catch (error) {
-    // Once a read may have left the worker, any stop latches; a stop before that may be run again.
+    // No read-only stop is final: the next run waits out the floor from the last request it sent.
     readOnlyStop = readOnlyStopped(closedReason(error, "read-only-failed"), readOnlyLastHop, readSent);
-    readOnly = readOnlyStop.stop === "retryable" ? "idle" : "stopped";
+    readOnly = "idle";
     await persistReadOnly({ state: "stopped", record: readOnlyStop }).catch(() => {});
     return readOnlyStop;
   } finally {

@@ -229,7 +229,7 @@ function fakeClock() {
 }
 
 type Continuation = Readonly<{ field: string; value: string | number }>;
-type Storage = { data: Record<string, unknown>; failGet: boolean; failSet: boolean };
+type Storage = { data: Record<string, unknown>; failGet: boolean; failSet: boolean; failGetKeys?: readonly string[] };
 type Options = Readonly<{
   header?: readonly string[];
   continuation?: Continuation;
@@ -367,7 +367,7 @@ function chromeStub(storage: Storage, tabs: readonly unknown[]) {
     storage: {
       local: {
         get: async (key: string) => {
-          if (storage.failGet) throw new Error("storage read failed for Harness");
+          if (storage.failGet || storage.failGetKeys?.includes(key)) throw new Error("storage read failed for Harness");
           return key in storage.data ? { [key]: structuredClone(storage.data[key]) } : {};
         },
         set: async (items: Record<string, unknown>) => {
@@ -727,7 +727,7 @@ describe("worker-origin run-batch against a loopback portal", () => {
     }
     expect(html).toContain(`Type ${CONFIRMATION} to confirm`);
     expect(html).toContain(`Type ${READ_ONLY_CONFIRMATION} to confirm`);
-    expect(html).toContain("A stop before the first read has sent nothing and can be run again from this page");
+    expect(html).toContain("It never writes, so any stop can be run again from this page");
     // The identity read is the seller connector's own, on the one identity host the manifest grants.
     expect(worker).toContain(`const IDENTITY_HOST = "${identityHost}";`);
     expect(worker).toContain(`const IDENTITY_PATH = "${identityPath}";`);
@@ -1868,7 +1868,7 @@ describe("read-only run against a loopback portal", () => {
     run: "read-only",
     ...stop,
     mutationSent: "no",
-    stop: stop.readSent === "yes" ? "latched" : "retryable",
+    stop: "retryable",
   });
   /** Staged as the page export shows it, so the read equals the operator's baseline. */
   const pageReplies = { priorRead: staged(baselineRows) } as const;
@@ -1904,23 +1904,45 @@ describe("read-only run against a loopback portal", () => {
     pageRows: 4,
     equalsPageExport: "yes",
   };
-  /** The run stopped once a read was sent: latched here and in a fresh worker, and nothing more is sent. */
-  async function expectReadOnlyLatched(s: Scenario, result: unknown, stop: ReadOnlyStop, sent: readonly string[]) {
+  /** A run that is admitted again sends its first read no sooner than a floor after `since`. */
+  async function expectRunsAgain(s: Scenario, worker: Scenario["worker"], since: number) {
+    const before = s.portal.seen.length;
+    const again = await worker.runReadOnly();
+    expect(again.state === "read-only-complete" || again.run === "read-only").toBe(true);
+    expect(s.portal.seen.length).toBeGreaterThan(before);
+    expect(s.portal.seen[before]!.startedMono - since).toBeGreaterThanOrEqual(FLOOR_MS);
+    expectReadsOnly(s);
+  }
+  /**
+   * The run stopped and, having never written, stays retryable: in this worker the next read waits a floor
+   * after the last one, and a fresh worker on the same storage waits a whole floor from loading. The batch
+   * latch is never written.
+   */
+  async function expectReadOnlyRetryable(
+    s: Scenario,
+    result: unknown,
+    stop: ReadOnlyStop,
+    sent: readonly string[],
+    rerun = true,
+  ) {
     const record = readOnlyRecord(stop);
-    expect(record.stop).toBe("latched");
     expect(result).toEqual(record);
     expect(s.portal.hops()).toEqual(sent);
     expect(s.time.repeats.every((repeat) => !repeat.active)).toBe(true);
-    expect(await s.worker.runReadOnly()).toEqual(record);
-    expect(await s.worker.send("status")).toMatchObject({ readOnly: "stopped", readOnlyStop: record, batch: "idle" });
+    expect(await s.worker.send("status")).toMatchObject({ readOnly: "idle", readOnlyStop: record, batch: "idle" });
     expect(s.storage.data).toEqual({ [READ_ONLY_LATCH_KEY]: { state: "stopped", record } });
     const receipt = (await s.worker.send("read-only-receipt")).receipt;
-    const fresh = await s.reload();
-    expect(await fresh.runReadOnly()).toEqual(record);
-    await settle();
-    expect(s.portal.hops()).toEqual(sent);
-    expectReadsOnly(s);
     expect(JSON.stringify([result, receipt, s.storage.data])).not.toMatch(privateValues);
+    expectReadsOnly(s);
+    if (rerun) await expectRunsAgain(s, s.worker, s.portal.seen.at(-1)!.startedMono);
+    const fresh = await s.reload();
+    const loadedAt = s.time.mono;
+    // The in-worker rerun may itself have completed; either way the fresh worker is not held.
+    const freshStatus = await fresh.send("status");
+    expect(freshStatus).toMatchObject({ batch: "idle" });
+    expect(rerun ? ["idle", "complete"] : ["idle"]).toContain(freshStatus.readOnly);
+    if (rerun) await expectRunsAgain(s, fresh, loadedAt);
+    expect(s.storage.data).not.toHaveProperty(LATCH_KEY);
     return receipt;
   }
 
@@ -1961,12 +1983,15 @@ describe("read-only run against a loopback portal", () => {
     expect((await s.worker.send("read-only-receipt")).receipt).toEqual(result.receipt);
     expect(await s.worker.send("status")).toMatchObject({ readOnly: "complete", batch: "idle", hops: 0 });
     expect(JSON.stringify([result, s.storage.data])).not.toMatch(privateValues);
-    // One read-only run per install, in this worker and after a restart.
-    expect(await s.worker.runReadOnly()).toEqual({ state: "stopped", reason: "read-only-already-run" });
+    // It may be run again, a floor after the last read in this worker and a whole floor after a restart.
+    await expectRunsAgain(s, s.worker, s.portal.seen.at(-1)!.startedMono);
+    expect(s.portal.seen).toHaveLength(6);
     const fresh = await s.reload();
-    expect(await fresh.runReadOnly()).toEqual({ state: "stopped", reason: "read-only-already-run" });
-    await settle();
-    expect(s.portal.seen).toHaveLength(3);
+    const loadedAt = s.time.mono;
+    expect(await fresh.send("status")).toMatchObject({ readOnly: "complete" });
+    await expectRunsAgain(s, fresh, loadedAt);
+    expect(s.portal.seen).toHaveLength(9);
+    expect(s.storage.data).toEqual({ [READ_ONLY_LATCH_KEY]: { state: "complete" } });
   });
 
   const withHeaders =
@@ -2169,10 +2194,10 @@ describe("read-only run against a loopback portal", () => {
       },
       { equalsPageExport: "yes" },
     ],
-  ] as const)("stops on %s and latches", async (_label, options, stop, sent, identity, stagedRead) => {
+  ] as const)("stops on %s and stays retryable", async (_label, options, stop, sent, identity, stagedRead) => {
     const s = await readOnlyScenario(options as Options);
     const result = await s.worker.runReadOnly();
-    const receipt = (await expectReadOnlyLatched(s, result, stop, sent)) as unknown as Record<string, unknown>;
+    const receipt = (await expectReadOnlyRetryable(s, result, stop, sent)) as unknown as Record<string, unknown>;
     if (identity) expect(receipt.identity).toEqual(identity);
     if (stagedRead) expect(receipt.stagedRead).toMatchObject(stagedRead);
     else expect(receipt.stagedRead).toBeNull();
@@ -2183,7 +2208,7 @@ describe("read-only run against a loopback portal", () => {
   it.each([
     ["identityBefore", "identity", ["identity"]],
     ["stagedRead", "priorRead", ["identity", "priorRead"]],
-  ] as const)("ends a %s that never answers at its time limit and latches", async (hop, portalHop, sent) => {
+  ] as const)("ends a %s that never answers at its time limit and stays retryable", async (hop, portalHop, sent) => {
     let s!: Scenario;
     const expire = () => setTimeout(() => s.time.expire(), 20);
     s = await readOnlyScenario(
@@ -2192,21 +2217,31 @@ describe("read-only run against a loopback portal", () => {
         : { replies: { priorRead: hung }, during: { priorRead: expire } },
     );
     const result = await s.worker.runReadOnly();
-    await expectReadOnlyLatched(s, result, { reason: `${hop}-timed-out`, lastHop: hop, readSent: "yes" }, sent);
     expect(s.time.deadlines.at(-1)).toMatchObject({ ms: hop === "stagedRead" ? 180_000 : 20_000, fired: true });
+    // The portal keeps hanging and expiring, so a rerun would only repeat this stop.
+    await expectReadOnlyRetryable(
+      s,
+      result,
+      { reason: `${hop}-timed-out`, lastHop: hop, readSent: "yes" },
+      sent,
+      false,
+    );
   });
 
-  it("ends a hung Staged read when Stop is pressed, and latches", async () => {
+  it("ends a hung Staged read when Stop is pressed, and stays retryable", async () => {
     let s!: Scenario;
     s = await readOnlyScenario({
       replies: { priorRead: hung },
       during: { priorRead: () => setTimeout(() => void s.worker.send("stop"), 20) },
     });
     const result = await s.worker.runReadOnly();
-    await expectReadOnlyLatched(s, result, { reason: "stopped-by-operator", lastHop: "stagedRead", readSent: "yes" }, [
-      "identity",
-      "priorRead",
-    ]);
+    await expectReadOnlyRetryable(
+      s,
+      result,
+      { reason: "stopped-by-operator", lastHop: "stagedRead", readSent: "yes" },
+      ["identity", "priorRead"],
+      false,
+    );
   });
 
   it("stops before any read when the options page closes during the first floor wait, and may run again", async () => {
@@ -2269,20 +2304,51 @@ describe("read-only run against a loopback portal", () => {
       { state: "running", lastHop: "initialize", readSent: false },
       readOnlyRecord({ reason: "run-interrupted", lastHop: null, readSent: "yes" }),
     ],
-  ] as const)("restores a worker that ended %s fail-closed", async (_label, saved, record) => {
-    const storage: Storage = { data: { [READ_ONLY_LATCH_KEY]: saved }, failGet: false, failSet: false };
-    const s = await readOnlyScenario({ storage });
-    const status = await s.worker.send("status");
-    expect(status).toMatchObject({ readOnly: record.stop === "retryable" ? "idle" : "stopped", readOnlyStop: record });
-    const result = await s.worker.runReadOnly();
-    if (record.stop === "latched") {
-      expect(result).toEqual(record);
-      await settle();
-      expect(s.portal.seen).toEqual([]);
-    } else {
+    [
+      "with a record that is not an object",
+      { state: "stopped", record: "junk" },
+      readOnlyRecord({ reason: "run-interrupted", lastHop: null, readSent: "yes" }),
+    ],
+    [
+      "with an unknown state",
+      { state: 42 },
+      readOnlyRecord({ reason: "run-interrupted", lastHop: null, readSent: "yes" }),
+    ],
+    [
+      "with a reason outside the closed vocabulary",
+      { state: "stopped", record: { run: "read-only", reason: "Harness Secret", lastHop: null, readSent: "yes" } },
+      readOnlyRecord({ reason: "run-interrupted", lastHop: null, readSent: "yes" }),
+    ],
+    ["after a complete run", { state: "complete" }, null],
+  ] as const)(
+    "restores a worker that ended %s as retryable, a whole floor after loading",
+    async (_label, saved, record) => {
+      const storage: Storage = { data: { [READ_ONLY_LATCH_KEY]: saved }, failGet: false, failSet: false };
+      const s = await readOnlyScenario({ storage });
+      const loadedAt = s.time.mono;
+      const status = await s.worker.send("status");
+      if (record) expect(status).toMatchObject({ readOnly: "idle", readOnlyStop: record });
+      else expect(status).toMatchObject({ readOnly: "complete" });
+      expect(JSON.stringify(status)).not.toMatch(privateValues);
+      const result = await s.worker.runReadOnly();
       expect(result.state).toBe("read-only-complete");
+      expect(s.portal.seen[0]!.startedMono - loadedAt).toBeGreaterThanOrEqual(FLOOR_MS);
       expectReadsOnly(s);
-    }
+      // A read-only record, valid or not, never touches the batch.
+      expect(s.storage.data).toEqual({ [READ_ONLY_LATCH_KEY]: { state: "complete" } });
+      expect(await s.worker.send("status")).toMatchObject({ batch: "idle" });
+    },
+  );
+
+  it("refuses the read-only run, but not the batch, when its own latch cannot be read", async () => {
+    const storage: Storage = { data: {}, failGet: false, failSet: false, failGetKeys: [READ_ONLY_LATCH_KEY] };
+    const s = await armed({ storage, replies: pageReplies });
+    expect(await s.worker.runReadOnly()).toEqual({ state: "stopped", reason: "latch-unavailable" });
+    await settle();
+    expect(s.portal.seen).toEqual([]);
+    expect(s.storage.data).toEqual({});
+    const batch = await armed({ storage: { ...storage, data: {} } });
+    expect((await batch.worker.runBatch()).state).toBe("batch-complete");
   });
 
   it.each([
