@@ -584,7 +584,11 @@ fn Hero<'a>(req: &'a Req, t: SearchMsg, screen: &'a SearchScreen) -> impl Render
         <div class={Hero}>
             <ul id="discovery-categories" class={Chips} aria-label={t.page_browse_categories()}>
                 <li>
-                    <a class={Chip} href={&category_destination("", terms)} aria-current={screen.category.is_empty().then_some("true")}>
+                    <a
+                        class={Chip}
+                        href={&category_destination("", terms)}
+                        aria-current={screen.category.is_empty().then_some("true")}
+                    >
                         <platform::ui::icon::Icon glyph={platform::glyphs::GRID} />
                         {t.page_all()}
                     </a>
@@ -681,7 +685,10 @@ fn Filters<'a>(t: SearchMsg, screen: &'a SearchScreen, facets: &'a [Facet], summ
                     <p class={Muted}>{t.page_mobile_categories_description()}</p>
                     <ul class={Choices}>
                         <li>
-                            <a href={&category_destination("", terms)} aria-current={screen.category.is_empty().then_some("page")}>
+                            <a
+                                href={&category_destination("", terms)}
+                                aria-current={screen.category.is_empty().then_some("page")}
+                            >
                                 {t.page_all_categories()}
                             </a>
                         </li>
