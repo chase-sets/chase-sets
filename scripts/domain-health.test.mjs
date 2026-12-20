@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { collectDomainHealth, currentHosts, outputPathFromArgs, probeHost } from "./domain-health.mjs";
+import { collectDomainHealth, currentHosts, isBlockingHost, outputPathFromArgs, probeHost } from "./domain-health.mjs";
 
 const registry = {
   hosts: [
@@ -21,6 +21,12 @@ describe("domain-health/v1", () => {
 
   it("selects only current concrete hosts", () => {
     expect(currentHosts(registry).map((host) => host.host)).toEqual(["www.example.test"]);
+  });
+
+  it("blocks application and service hosts but keeps diagnostics observable", () => {
+    expect(isBlockingHost({ class: "application" })).toBe(true);
+    expect(isBlockingHost({ class: "service" })).toBe(true);
+    expect(isBlockingHost({ class: "diagnostic" })).toBe(false);
   });
 
   it("treats protected 401 and 403 responses as reachable", async () => {
@@ -57,6 +63,23 @@ describe("domain-health/v1", () => {
       registry,
       probe: async (host) => ({ host: host.host, status: "healthy" }),
     });
-    expect(record).toMatchObject({ schemaVersion: "domain-health/v1", hostCount: 1, healthyCount: 1, failedCount: 0 });
+    expect(record).toMatchObject({
+      schemaVersion: "domain-health/v1",
+      hostCount: 1,
+      healthyCount: 1,
+      failedCount: 0,
+      blockingFailedCount: 0,
+    });
+  });
+
+  it("does not block delivery on a diagnostic-only failure", async () => {
+    const diagnosticRegistry = {
+      hosts: [{ host: "doks.example.test", status: "current", environment: "production", class: "diagnostic", templated: false }],
+    };
+    const record = await collectDomainHealth({
+      registry: diagnosticRegistry,
+      probe: async (host) => ({ host: host.host, class: host.class, status: "failed" }),
+    });
+    expect(record).toMatchObject({ hostCount: 1, healthyCount: 0, failedCount: 1, blockingFailedCount: 0 });
   });
 });
