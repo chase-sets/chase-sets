@@ -81,6 +81,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "catalog-category-projection",
     sourceContextName: "catalog",
   }),
+  "catalog-field": Object.freeze({
+    targetContextName: "catalog",
+    projectionName: "catalog-field-projection",
+    sourceContextName: "catalog",
+  }),
   cart: Object.freeze({
     targetContextName: "checkout",
     projectionName: "checkout.cart-projection",

@@ -260,6 +260,7 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/authenticity/features/cases/read-model/authenticity-case-runner",
   "bounded-contexts/catalog/features/attention-queue/read-model/attention-dismissal-runner",
   "bounded-contexts/catalog/features/categories/read-model/category-runner",
+  "bounded-contexts/catalog/features/fields/read-model/field-runner",
   "bounded-contexts/catalog/features/provider-scope-mapping/read-model/provider-scope-mapping-runner",
   "bounded-contexts/channels/features/order-fulfillment-observations/read-model/item-facts-runner",
   "bounded-contexts/checkout/features/cart/integrations/catalog/catalog-item-runner",
