@@ -702,7 +702,8 @@ describe("native projection transport", () => {
       expect(() => createProjectionSocket("/private/fixture.sock", "item-detail", budget), String(budget)).toThrow(
         "unavailable",
       );
-  });  it("refuses to send a run frame that is not one fingerprint line", async () => {
+  });
+  it("refuses to send a run frame that is not one fingerprint line", async () => {
     const { connect, writes, port } = socket();
     try {
       for (const bad of [
