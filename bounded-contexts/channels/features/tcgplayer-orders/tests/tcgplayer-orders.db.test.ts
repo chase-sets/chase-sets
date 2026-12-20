@@ -33,6 +33,7 @@ import {
 } from "../domain/contracts";
 import { admitConnectorInbound, createConnectorInboundReader } from "../../connector-feed/read-model/inbound";
 import { tcgplayerExternalListingId } from "../../tcgplayer-csv/domain/composition";
+import { createTcgplayerScheduler } from "../../connector-client/domain/tcgplayer-scheduler";
 import { resolveTcgplayerOrderSaleTarget } from "../../reconciliation/read-model/sale-target";
 import { readConnectionAttention } from "../../connection-attention/read-model/query";
 import { createChannelProviderRegistry } from "../../publication-port/api/registry";
@@ -445,6 +446,7 @@ describeDb("TCGplayer connector sale interpretation", () => {
           platformOrigin: "https://canary-loopback.invalid",
           clock: { now: () => Date.now() },
           request,
+          scheduler: createTcgplayerScheduler({ indexedDB, now: () => Date.now(), wait: async () => {}, request }),
         }).coordinate({
           connectionId: "connection-1",
           accessToken: first.token,

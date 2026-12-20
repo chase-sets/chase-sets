@@ -8,6 +8,7 @@ describe("extension-scaffold-manifest-and-scripts", () => {
   it("retains the registered scripts without a DB-profile-only unit alias", () => {
     expect(JSON.parse(read("package.json")).scripts).toEqual({
       build: "vite build --mode connector-local --configLoader runner",
+      "build:platform": "vite build --mode platform-local --configLoader runner",
       "build:handoff": "node ../../scripts/build-connector-extension-handoff.mjs",
       typecheck: "node ../../scripts/verify-typecheck.mjs --workspace=@chase-sets/app-tcgplayer-connector-extension",
       test: "vitest run --config ./vitest.config.ts",
