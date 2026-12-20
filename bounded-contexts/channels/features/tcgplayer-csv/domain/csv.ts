@@ -92,7 +92,7 @@ export function parseTcgplayerFullExport(
     surface: input.surface,
     header,
     conditionColumn,
-    parsedRowCount: rows.length,
+    parsedRowCount: records.length,
     customListingRowCount,
     completeness: "unverified",
     rows,
