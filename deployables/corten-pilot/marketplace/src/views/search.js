@@ -47,6 +47,7 @@ export function resultFocus(results, signal) {
     () => {
       if (signal.aborted || nav.currentEntry !== currentEntry || document.activeElement !== document.body) return;
       let attempts = 0;
+      let visibleFrames = 0;
       const reveal = () => {
         if (signal.aborted || nav.currentEntry !== currentEntry || attempts++ >= 30) return;
         for (const link of results.querySelectorAll("h3 a")) {
@@ -55,7 +56,11 @@ export function resultFocus(results, signal) {
           link.focus({ preventScroll: true });
           link.scrollIntoView({ block: "center", inline: "nearest" });
           const bounds = link.getBoundingClientRect();
-          if (bounds.bottom > 0 && bounds.top < innerHeight) return;
+          if (bounds.bottom > 0 && bounds.top < innerHeight) {
+            if (++visibleFrames >= 2) return;
+          } else {
+            visibleFrames = 0;
+          }
           break;
         }
         requestAnimationFrame(reveal);
