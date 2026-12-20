@@ -394,8 +394,8 @@ it.skipIf(!config)(
         appendTo(hold(id), "inventory.hold.placed", { holdId: id, itemId, accountId: "acc_1", quantity } as JsonObject);
       const holdEvent = (id: string, type: string, data: Record<string, unknown> = {}) =>
         appendTo(hold(id), "inventory.hold." + type, { holdId: id, ...data } as JsonObject);
-      const externalSale = (id: string, itemId: string, data: Record<string, unknown> = {}) =>
-        appendTo(item(itemId), "inventory.external-channel-sale.recorded", {
+      const externalSale = (id: string, itemId: string, data: Record<string, unknown> = {}, streamId = item(itemId)) =>
+        appendTo(streamId, "inventory.external-channel-sale.recorded", {
           accountId: "acc_1",
           inventoryItemId: itemId,
           saleKey: { providerKey: "ebay", externalSaleId: id },
@@ -405,9 +405,14 @@ it.skipIf(!config)(
           currencyCode: "usd",
           ...data,
         } as JsonObject);
-      const offlineSale = (itemId: string, data: Record<string, unknown> = {}, forAccountId = "acc_1") =>
+      const offlineSale = (
+        itemId: string,
+        data: Record<string, unknown> = {},
+        forAccountId = "acc_1",
+        streamId = item(itemId),
+      ) =>
         appendTo(
-          item(itemId),
+          streamId,
           "inventory.item.offline-sale-recorded",
           { itemId, channel: "card-show", quantity: 1, salePriceAmount: 3, ...data } as JsonObject,
           forAccountId,
@@ -544,15 +549,22 @@ it.skipIf(!config)(
         await adjusted("q2", 1);
         await created("q3", occurred("2999-01-01T00:00:00Z"));
         await created("itm_a", { totalQuantity: 5 }, item("q4"));
-        await externalSale("s3", "itm_a", { saleKey: null });
-        await offlineSale("itm_a", { channel: "flea-market" });
+        await externalSale("s3", "itm_a", { saleKey: null }, item("q5"));
+        await offlineSale("itm_a", { channel: "flea-market" }, "acc_1", item("q6"));
         await placed("q7", "itm_a", -1);
-        await offlineSale("itm_c", {}, " ");
+        await offlineSale("itm_c", {}, " ", item("q8"));
         await adjusted("itm_a", 1);
         note("d", await probe());
         await ts();
         await parity();
-        expect((await rows(native)).items.map((r) => r.item_id)).not.toContain("q1");
+        const d = await rows(native);
+        expect(d.items.map((r) => r.item_id)).not.toContain("q1");
+        // itm_a's later adjustment applied: its lot and quantity moved.
+        expect(d.lots.filter((l) => l.inventory_item_id === "itm_a").map((l) => [l.event_stream_version, l.quantity])).toEqual([
+          [1, 3],
+          [2, 2],
+          [6, 1],
+        ]);
         note(
           "d-blocked",
           JSON.stringify((await quarantineDetail(native)).blocked.map((b) => [b.stream_id, b.deferred_event_count])),
@@ -584,7 +596,8 @@ it.skipIf(!config)(
         expect(await generation(native)).toEqual(await generation(inc));
         await parity();
         console.info("e: replay with blocked streams settles the same on both");
-      });      console.info("receipts", JSON.stringify(receipts));
+      });
+      console.info("receipts", JSON.stringify(receipts));
       // Each receipt is checkpoint and processed count.
       expect(receipts).toEqual([
         "PIN",
