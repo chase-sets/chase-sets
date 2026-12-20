@@ -262,6 +262,10 @@ fn constants_and_templates_are_the_incumbent_text() {
     let common = include_str!("../../../../domain/common.ts");
     let clock = include_str!("../../../../domain/review-clock.ts");
     let locale = include_str!("../../../localization/locales/en.ts");
+    // The incumbent's `t()` reads the aggregated catalog, not the feature file.
+    let catalog =
+        include_str!("../../../../../../../../contracts/localization/locales/en.ts");
+    let key = "reputation.features.reviews.integrations.notifications.notificationIntents.reviewOpportunity";
     let coverage =
         include_str!("../../../../../../../../contracts/primitives/platform-coverage.ts");
     let money = include_str!("../../../../../../../../contracts/primitives/money.ts");
@@ -285,6 +289,8 @@ fn constants_and_templates_are_the_incumbent_text() {
         ),
         (locale, format!("    {:?},", notify::TITLE)),
         (locale, format!("    {:?},", notify::BODY)),
+        (catalog, format!("  \"{key}.title\": {:?},", notify::TITLE)),
+        (catalog, format!("  \"{key}.body\": {:?},", notify::BODY)),
         (
             coverage,
             format!(

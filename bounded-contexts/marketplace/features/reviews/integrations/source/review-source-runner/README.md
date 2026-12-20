@@ -48,9 +48,12 @@ incumbent's does; `TRIGGERED_TABLES` pins the trigger's table list.
 
 A missing or null `resolution`, a `reviewDirections` that is neither an array
 nor absent, a remedy the normalizer refuses, a remedy id or coverage id
-without its prefix, and a time `Date.parse` reads as NaN (including
-PostgreSQL's `infinity`) throw and quarantine the stream, as do PostgreSQL's
-rejections. The plan is `plan` in `src/lib.rs`, the decision and clock in
+without its prefix, and a blank time or PostgreSQL's `infinity` or
+`-infinity` (which `Date.parse` reads as NaN) throw and quarantine the stream,
+as do PostgreSQL's rejections. Any other time the evaluated subset does not
+recognise, including other forms `Date.parse` reads as NaN (such as a 60th
+second) and resumed deadlines past year 9999, stalls the pass as described
+below rather than quarantining. The plan is `plan` in `src/lib.rs`, the decision and clock in
 `src/eligibility.rs`, the time forms in `src/time.rs` and the writes in
 `src/postgres.rs`.
 
