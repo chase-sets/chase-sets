@@ -329,11 +329,11 @@ describe("render platform Helm values", () => {
     const base = buildPlatformHelmValues({ repoRoot });
     const value = (overlay, component) => {
       const override = overlay?.components?.[component];
-      return (
-        override?.envOverrides?.CHASE_SETS_MARKETPLACE_INDEXING ??
-        override?.env?.find((entry) => entry.name === "CHASE_SETS_MARKETPLACE_INDEXING")?.value ??
-        base.components[component].env.find((entry) => entry.name === "CHASE_SETS_MARKETPLACE_INDEXING")?.value
-      );
+      const find = (env) => env.find((entry) => entry.name === "CHASE_SETS_MARKETPLACE_INDEXING")?.value;
+      // Helm replaces an overlay's env list, so an overlay list alone decides.
+      if (override?.envOverrides?.CHASE_SETS_MARKETPLACE_INDEXING !== undefined)
+        return override.envOverrides.CHASE_SETS_MARKETPLACE_INDEXING;
+      return override?.env ? find(override.env) : find(base.components[component].env);
     };
     for (const overlay of [undefined, buildPlatformHelmStagingValues(), buildPlatformHelmProductionValues()]) {
       expect(value(overlay, "platform-worker")).toBe("false");
