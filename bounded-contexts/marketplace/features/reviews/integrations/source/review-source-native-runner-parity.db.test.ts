@@ -179,12 +179,15 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
     "GRANT SELECT ON event_store_events, event_store_events_global_position_seq TO review_source_reader",
   );
   // A pass upserts the sources, rewrites or deletes eligibility pages, reads
-  // the account names and enqueues opportunity notifications; replay-only
+  // the account names and enqueues opportunity notifications. The order
+  // source and eligibility page triggers mark the order's opportunity work
+  // in the same statement, with the writer's privileges; replay-only
   // recovery truncates nothing. The reset clears the subscription's ledger,
   // checkpoint and marker.
   await native.query(`GRANT SELECT,INSERT,UPDATE ON ${tables.slice(0, 4).join(",")} TO review_source_target_writer;
         GRANT SELECT,INSERT,UPDATE,DELETE ON marketplace_review_eligibility_pages TO review_source_target_writer;
         GRANT SELECT ON marketplace_review_account_sources TO review_source_target_writer;
+        GRANT SELECT,INSERT,UPDATE ON marketplace_review_opportunity_work TO review_source_target_writer;
         GRANT SELECT,INSERT,UPDATE ON notification_outbox TO review_source_target_writer;
         GRANT USAGE ON SEQUENCE notification_outbox_outbox_id_seq TO review_source_target_writer;
         GRANT SELECT,INSERT,UPDATE,DELETE ON event_subscription_applications,event_subscription_checkpoints,event_projection_recovery_markers,event_projection_cascade_progress TO review_source_target_writer;
@@ -268,8 +271,8 @@ async function checkpoint(db: PgQueryable, g: Group) {
   return rows[0];
 }
 // Every column of every table the groups write, times as the server renders
-// them, and each notification without its row id or the wall-clock times the
-// outbox stamps on enqueue.
+// them, and each notification and opportunity work row without its row id or
+// the wall-clock times the outbox and trigger stamp.
 async function rows(db: PgQueryable) {
   const all: Record<string, unknown[]> = {};
   for (const table of tables)
@@ -279,6 +282,11 @@ async function rows(db: PgQueryable) {
   all.notification_outbox = (
     await db.query<{ row: string }>(
       "SELECT (to_jsonb(t) - 'outbox_id' - 'created_at' - 'updated_at' - 'next_attempt_at')::text AS row FROM notification_outbox t ORDER BY 1",
+    )
+  ).rows.map((r) => r.row);
+  all.marketplace_review_opportunity_work = (
+    await db.query<{ row: string }>(
+      "SELECT (to_jsonb(t) - 'updated_at')::text AS row FROM marketplace_review_opportunity_work t ORDER BY 1",
     )
   ).rows.map((r) => r.row);
   return all;
