@@ -240,7 +240,7 @@ fn the_role_grants_are_the_auth_declaration() {
 
 #[test]
 fn a_grant_upserts_the_membership_and_its_mirror() {
-    let plan = planned(
+    let granted = planned(
         GRANTED,
         json!({"membershipId": "mem_2", "userId": "usr_1", "accountId": "acc_1", "roleKey": "viewer"}),
     );
@@ -254,7 +254,7 @@ fn a_grant_upserts_the_membership_and_its_mirror() {
         s(AT),
     ];
     assert_eq!(
-        plan,
+        granted,
         Plan {
             read: None,
             writes: vec![
