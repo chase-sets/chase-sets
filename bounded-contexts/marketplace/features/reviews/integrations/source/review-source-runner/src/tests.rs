@@ -31,6 +31,16 @@ fn planned(kind: &str, payload: Value) -> Step {
 /// and context declare it, so a change there fails here.
 #[test]
 fn the_replays_match_the_worker_graph_and_context() {
+    // Each group's entry points run the projection holding that group's
+    // contract, so a host attesting `postgres::replay` attests what it runs.
+    for (group, replay) in [
+        (Group::Orders, &ORDER_REPLAY),
+        (Group::Shipments, &SHIPMENT_REPLAY),
+        (Group::Support, &SUPPORT_REPLAY),
+    ] {
+        assert_eq!(postgres::replay(group).checkpoint, replay.checkpoint);
+        assert_eq!(postgres::replay(group).subscription, replay.subscription);
+    }
     let contract: Value = serde_json::from_str(include_str!(
         "../../../../../../tests/worker-graph.contract.json"
     ))

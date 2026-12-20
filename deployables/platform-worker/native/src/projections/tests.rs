@@ -610,7 +610,9 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
         field.streams,
         chase_sets_catalog_field_runner::STREAM_PREFIXES
     );
-    // The review source groups each select their own replay contract by value.
+    // The review source groups select their group by value and attest the
+    // replay that group's entry points run, so a name bound to the wrong group
+    // fails here.
     {
         use chase_sets_marketplace_review_source_runner as review;
         for (name, replay) in [
