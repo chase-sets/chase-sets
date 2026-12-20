@@ -395,8 +395,12 @@ it.skipIf(!config)(
         });
         return Number(fact!.globalPosition);
       }
-      const category = (id: string, type: string, data: Record<string, unknown> = {}, streamId = "catalog.category-" + id) =>
-        appendTo(streamId, "catalog.category." + type, data as JsonObject);
+      const category = (
+        id: string,
+        type: string,
+        data: Record<string, unknown> = {},
+        streamId = "catalog.category-" + id,
+      ) => appendTo(streamId, "catalog.category." + type, data as JsonObject);
       const item = (id: string, type: string, data: Record<string, unknown> = {}, streamId = "catalog.item-" + id) =>
         appendTo(streamId, "catalog.catalog-item." + type, data as JsonObject);
       const reference = (
@@ -411,7 +415,9 @@ it.skipIf(!config)(
         [inc, otherControl],
         [native, control],
       ] as const)
-        await leased(c, "pricing-catalog-input-setup", (ctx) => rebuildProjectionGroup(incumbent(db, source).group, ctx));
+        await leased(c, "pricing-catalog-input-setup", (ctx) =>
+          rebuildProjectionGroup(incumbent(db, source).group, ctx),
+        );
       async function parity() {
         expect(await rows(native)).toEqual(await rows(inc));
         expect(await ledger(native)).toEqual(await ledger(inc));
@@ -450,7 +456,11 @@ it.skipIf(!config)(
         await category("cat_b", "created", { categoryId: "cat_b", name: "Magic" });
         await category("cat_b", "deprecated");
         await category("cat_c", "archived");
-        await reference("ref_line", "created", { typeKey: "product-line", name: "Scarlet & Violet", relationships: [] });
+        await reference("ref_line", "created", {
+          typeKey: "product-line",
+          name: "Scarlet & Violet",
+          relationships: [],
+        });
         await reference("ref_set", "created", {
           typeKey: "set",
           name: { values: { en: "Obsidian Flames" } },
@@ -524,7 +534,11 @@ it.skipIf(!config)(
         console.info("a: categories, references, product lines, items and external references");
 
         // Hand the leased checkpoint to the incumbent on the native target and back.
-        await item("ci_c", "display-identity-resolved", { catalogItemId: "ci_c", title: "Booster Box", subtitle: "Sealed" });
+        await item("ci_c", "display-identity-resolved", {
+          catalogItemId: "ci_c",
+          title: "Booster Box",
+          subtitle: "Sealed",
+        });
         const before = await token(control);
         note("b-incumbent", String((await ts(native, control, "pricing-catalog-input-incumbent")).processed));
         expect(BigInt((await token(control))!)).toBeGreaterThan(BigInt(before!));
@@ -592,7 +606,8 @@ it.skipIf(!config)(
         await ts();
         await parity();
         // DISTINCT leaves the set's order to the planner; both sides agree above.
-        expect([...(await rows(native)).items.find((r) => r.catalog_item_id === "ci_a")!.category_ids].sort()).toEqual([
+        const categories = (await rows(native)).items.find((r) => r.catalog_item_id === "ci_a")!.category_ids as string[];
+        expect([...categories].sort()).toEqual([
           "cat_a",
           "cat_c",
         ]);
@@ -609,7 +624,9 @@ it.skipIf(!config)(
         );
         note("d-retry-incumbent", String(retriedOnIncumbent.state));
         await parity();
-        console.info("d: the incumbent's throws and PostgreSQL's rejections quarantine the same streams; retries match");
+        console.info(
+          "d: the incumbent's throws and PostgreSQL's rejections quarantine the same streams; retries match",
+        );
 
         // A lost recovery marker with blocked streams: both replay and
         // complete no rebuild.
