@@ -19,6 +19,11 @@ use tokio_postgres::types::{Format, IsNull, Json, ToSql, Type, to_sql_checked};
 
 macro_rules! entry_points {
     ($($group:ident => $projection:ident),*) => {
+        /// The replay contract the group's entry points run, from the same
+        /// mapping they dispatch on, so a host can attest exactly what it runs.
+        pub const fn replay(group: Group) -> &'static Replay {
+            match group { $(Group::$group => &<$projection as Projection>::REPLAY),* }
+        }
         pub async fn run_once(group: Group, endpoints: Endpoints<'_>, owner: &str) -> Result<Receipt, Error> {
             match group { $(Group::$group => postgres::run_once($projection, endpoints, owner).await),* }
         }

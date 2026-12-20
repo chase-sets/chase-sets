@@ -218,6 +218,9 @@ infrastructure/**/target
 !bounded-contexts/marketplace/features/reviews/integrations/source/review-account-runner/**/*.rs
 !bounded-contexts/marketplace/features/reviews/integrations/source/review-account-runner/**/Cargo.toml
 !bounded-contexts/marketplace/features/reviews/integrations/source/review-account-runner/**/Cargo.lock
+!bounded-contexts/marketplace/features/seller-metrics/integrations/source/seller-metrics-runner/**/*.rs
+!bounded-contexts/marketplace/features/seller-metrics/integrations/source/seller-metrics-runner/**/Cargo.toml
+!bounded-contexts/marketplace/features/seller-metrics/integrations/source/seller-metrics-runner/**/Cargo.lock
 !bounded-contexts/ordering/features/orders/integrations/supply/inventory-supply-runner/**/*.rs
 !bounded-contexts/ordering/features/orders/integrations/supply/inventory-supply-runner/**/Cargo.toml
 !bounded-contexts/ordering/features/orders/integrations/supply/inventory-supply-runner/**/Cargo.lock
@@ -239,6 +242,11 @@ infrastructure/**/target
 !bounded-contexts/platform-operations/features/account-appeals/read-model/appeal-runner/**/*.rs
 !bounded-contexts/platform-operations/features/account-appeals/read-model/appeal-runner/**/Cargo.toml
 !bounded-contexts/platform-operations/features/account-appeals/read-model/appeal-runner/**/Cargo.lock
+!bounded-contexts/platform-operations/features/public-doc-reviews/read-model/doc-review-runner/**/*.rs
+!bounded-contexts/platform-operations/features/public-doc-reviews/read-model/doc-review-runner/**/Cargo.toml
+!bounded-contexts/platform-operations/features/public-doc-reviews/read-model/doc-review-runner/**/Cargo.lock
+# The help article citations src/citations.rs compiles in. Nothing above excludes them today; this keeps a wider exclusion from dropping them.
+!bounded-contexts/platform-operations/features/public-doc-reviews/read-model/doc-review-runner/src/help-article-policy-citations.txt
 !bounded-contexts/platform-operations/features/commercial-terms-attention/read-model/attention-runner/**/*.rs
 !bounded-contexts/platform-operations/features/commercial-terms-attention/read-model/attention-runner/**/Cargo.toml
 !bounded-contexts/platform-operations/features/commercial-terms-attention/read-model/attention-runner/**/Cargo.lock
@@ -376,6 +384,7 @@ bounded-contexts/inventory/features/turnaround/read-model/turnaround-publication
 bounded-contexts/inventory/features/turnaround/read-model/turnaround-runner/**/target
 bounded-contexts/marketplace/features/listings/integrations/supply/catalog-item-runner/**/target
 bounded-contexts/marketplace/features/reviews/integrations/source/review-account-runner/**/target
+bounded-contexts/marketplace/features/seller-metrics/integrations/source/seller-metrics-runner/**/target
 bounded-contexts/ordering/features/orders/integrations/supply/inventory-supply-runner/**/target
 bounded-contexts/ordering/features/postage-policies/read-model/postage-policy-runner/**/target
 bounded-contexts/ordering/support/account-support/account-runner/**/target
@@ -383,6 +392,7 @@ bounded-contexts/payments/features/payments/integrations/account-risk-source/acc
 bounded-contexts/payments/features/payments/integrations/dispute-evidence/dispute-evidence-runner/**/target
 bounded-contexts/payments/features/payments/integrations/order-input/order-input-runner/**/target
 bounded-contexts/platform-operations/features/account-appeals/read-model/appeal-runner/**/target
+bounded-contexts/platform-operations/features/public-doc-reviews/read-model/doc-review-runner/**/target
 bounded-contexts/platform-operations/features/commercial-terms-attention/read-model/attention-runner/**/target
 bounded-contexts/platform-operations/features/support-requests/integrations/source/affected-line-amount-runner/**/target
 bounded-contexts/platform-operations/features/support-requests/integrations/source/order-source-runner/**/target

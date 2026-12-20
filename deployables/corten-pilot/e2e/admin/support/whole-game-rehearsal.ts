@@ -3,7 +3,11 @@
 // journeys make from what the UI and its admin API reads return, so the
 // decisions stay pure and are pinned by scripts/catalog-whole-game-rehearsal.test.mjs.
 // It must not import Playwright or any bounded-context runtime.
-import type { CatalogMergeCandidateApplicationDiagnosticCode, CatalogServices } from "@chase-sets/catalog/server";
+import type {
+  CatalogItemPublicationReasonCode,
+  CatalogMergeCandidateApplicationDiagnosticCode,
+  CatalogServices,
+} from "@chase-sets/catalog/server";
 
 const displayIdentityFailureCode = "promotion-plan-blocked:display-identity-unresolvable";
 
@@ -510,6 +514,30 @@ export function promotedCatalogItems(jobs: readonly WholeGamePromoteJob[]): Whol
 
 export type WholeGamePublishDraft = Readonly<{ catalogItemId: string; blueprintId: string }>;
 
+// Keep this support module independent from Catalog runtime values while making
+// the receipt's blocked-draft breakdown fail closed if the runtime union changes.
+export const wholeGamePublishReasonCodes = [
+  "display-identity-degraded",
+  "display-identity-unavailable",
+  "display-identity-outdated",
+  "publication-precondition",
+] as const satisfies readonly CatalogItemPublicationReasonCode[];
+type WholeGamePublishReasonCodeMissingFromCopy = Exclude<
+  CatalogItemPublicationReasonCode,
+  (typeof wholeGamePublishReasonCodes)[number]
+>;
+const wholeGamePublishReasonCodeCopyIsComplete: [WholeGamePublishReasonCodeMissingFromCopy] extends [never]
+  ? true
+  : false = true;
+export type WholeGamePublishReasonCode = (typeof wholeGamePublishReasonCodes)[number];
+const wholeGamePublishReasonCodeSet = new Set<unknown>(
+  wholeGamePublishReasonCodeCopyIsComplete ? wholeGamePublishReasonCodes : [],
+);
+
+function isWholeGamePublishReasonCode(value: unknown): value is WholeGamePublishReasonCode {
+  return wholeGamePublishReasonCodeSet.has(value);
+}
+
 // AC4 — the publish guard reads the complete preview response, not the rendered rows.
 export type WholeGamePublishPreview = Readonly<{
   item_ids: readonly string[];
@@ -518,6 +546,8 @@ export type WholeGamePublishPreview = Readonly<{
     catalog_item_id: string;
     blueprint_id: string | null;
     status: string;
+    outcome: "ready" | "blocked";
+    reason_code: WholeGamePublishReasonCode | null;
     source_providers?: readonly string[];
   }>[];
 }>;
@@ -544,6 +574,17 @@ export function assertPublishPreviewGuard(
       throw new WholeGameRehearsalRefusal(`publish-preview-row-${index + 1}-foreign-blueprint`);
     }
     if (candidate.status !== "draft") throw new WholeGameRehearsalRefusal(`publish-preview-row-${index + 1}-not-draft`);
+    if (candidate.outcome === "ready") {
+      if (candidate.reason_code !== null) {
+        throw new WholeGameRehearsalRefusal(`publish-preview-row-${index + 1}-reason-code-mismatch`);
+      }
+    } else if (candidate.outcome === "blocked") {
+      if (!isWholeGamePublishReasonCode(candidate.reason_code)) {
+        throw new WholeGameRehearsalRefusal(`publish-preview-row-${index + 1}-reason-code-unknown`);
+      }
+    } else {
+      throw new WholeGameRehearsalRefusal(`publish-preview-row-${index + 1}-outcome-unknown`);
+    }
   });
 }
 
@@ -638,7 +679,7 @@ export type WholeGameReceipt = Readonly<{
   runId: string;
   runAttempt: string;
   batchId: string | null;
-  state: "previewed" | "confirmed" | "running" | "cancelled" | "settled" | "failed";
+  state: "previewed" | "confirmed" | "running" | "cancelled" | "settled" | "blocked" | "failed";
   promotionFailure?: WholeGamePromotionFailure;
   preview: Readonly<{
     planFingerprint: string;
@@ -664,6 +705,8 @@ export type WholeGameReceipt = Readonly<{
     published: number;
     readyRemaining: number;
     draftsRemaining: number | null;
+    draftsBlocked: number | null;
+    draftsBlockedByReasonCode: Readonly<Record<WholeGamePublishReasonCode, number>> | null;
     scopeProgress?: readonly WholeGameScopeProgress[];
   }> | null;
 }>;
@@ -695,6 +738,8 @@ const settleCountKeys = [
   "published",
   "readyRemaining",
   "draftsRemaining",
+  "draftsBlocked",
+  "draftsBlockedByReasonCode",
 ];
 const settleKeys = ["batchStatus", "units", "resumed", ...settleCountKeys];
 const scopeProgressKeys = [
@@ -719,7 +764,7 @@ const batchStatuses: readonly WholeGameBatchStatus[] = [
   "partial",
   "failed",
 ];
-const receiptStates = ["previewed", "confirmed", "running", "cancelled", "settled", "failed"];
+const receiptStates = ["previewed", "confirmed", "running", "cancelled", "settled", "blocked", "failed"];
 
 /** Returns every schema violation; an empty list is the only publishable receipt. */
 export function validateWholeGameReceipt(value: unknown): readonly string[] {
@@ -852,8 +897,37 @@ export function validateWholeGameReceipt(value: unknown): readonly string[] {
       const units = record(settle.units, "settle.units", unitStates, errors);
       if (units) for (const state of unitStates) if (!count(units[state])) errors.push(`settle.units.${state}`);
       for (const key of settleCountKeys) {
-        if (key === "draftsRemaining" && settle[key] === null) continue;
+        if (key === "draftsBlockedByReasonCode") continue;
+        if ((key === "draftsRemaining" || key === "draftsBlocked") && settle[key] === null) continue;
         if (!count(settle[key])) errors.push(`settle.${key}`);
+      }
+      if ((settle.draftsRemaining === null) !== (settle.draftsBlocked === null)) {
+        errors.push("settle.draftsBlocked-nullability");
+      }
+      const blockedByReasonCode = settle.draftsBlockedByReasonCode as Record<
+        WholeGamePublishReasonCode,
+        unknown
+      > | null;
+      if (blockedByReasonCode === null) {
+        if (settle.draftsBlocked !== null) errors.push("settle.draftsBlockedByReasonCode");
+      } else {
+        if (settle.draftsBlocked === null) errors.push("settle.draftsBlocked-nullability");
+        const expectedCodes = [...wholeGamePublishReasonCodes].sort();
+        if (
+          typeof blockedByReasonCode !== "object" ||
+          Array.isArray(blockedByReasonCode) ||
+          Object.keys(blockedByReasonCode).sort().join("\u0000") !== expectedCodes.join("\u0000")
+        ) {
+          errors.push("settle.draftsBlockedByReasonCode.keys");
+        } else {
+          let blockedTotal = 0;
+          for (const code of wholeGamePublishReasonCodes) {
+            if (!count(blockedByReasonCode[code])) errors.push(`settle.draftsBlockedByReasonCode.${code}`);
+            else blockedTotal += blockedByReasonCode[code] as number;
+          }
+          if (count(settle.draftsBlocked) && blockedTotal !== settle.draftsBlocked)
+            errors.push("settle.draftsBlockedByReasonCode.total");
+        }
       }
       if (hasProgress) {
         if (!Array.isArray(settle.scopeProgress)) errors.push("settle.scopeProgress");
@@ -890,9 +964,24 @@ export function validateWholeGameReceipt(value: unknown): readonly string[] {
       !settle ||
       settle.readyRemaining !== 0 ||
       settle.draftsRemaining !== 0 ||
+      settle.draftsBlocked !== 0 ||
       settle.promotedWithoutCatalogItem !== 0
     ) {
       errors.push("settled-with-remaining-work");
+    }
+  }
+  if (receipt.state === "blocked") {
+    if (receipt.journeyScope !== "full-game-settle") errors.push("blocked-state-journey");
+    const settle = receipt.settle as Record<string, unknown> | null;
+    if (
+      !settle ||
+      settle.readyRemaining !== 0 ||
+      settle.draftsRemaining !== 0 ||
+      typeof settle.draftsBlocked !== "number" ||
+      settle.draftsBlocked <= 0 ||
+      settle.promotedWithoutCatalogItem !== 0
+    ) {
+      errors.push("blocked-without-terminal-blocks");
     }
   }
   // These diagnostics already scanned their untrusted strings. Their known schema

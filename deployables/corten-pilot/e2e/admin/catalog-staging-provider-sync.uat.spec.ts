@@ -105,6 +105,7 @@ import {
   wholeGameReceiptPath,
   wholeGameReceiptSchemaVersion,
   wholeGamePromotionFailure,
+  wholeGamePublishReasonCodes,
   type WholeGameBatchView,
   type WholeGameJobPage,
   type WholeGameJourneyScope,
@@ -112,6 +113,7 @@ import {
   type WholeGamePromoteJob,
   type WholeGamePublishDraft,
   type WholeGamePublishPreview,
+  type WholeGamePublishReasonCode,
   type WholeGameReceipt,
   type WholeGameScopeProgress,
   type WholeGameSettleInput,
@@ -7379,6 +7381,13 @@ type WholeGameSettleCounts = {
   >]: NonNullable<WholeGameReceipt["settle"]>[Key];
 };
 
+type WholeGamePublishClassification = Readonly<{
+  preview: WholeGamePublishPreview;
+  readyDrafts: readonly WholeGamePublishDraft[];
+  blockedCount: number;
+  blockedByReasonCode: Readonly<Record<WholeGamePublishReasonCode, number>>;
+}>;
+
 function isWholeGameJourneyScope(scope: string): scope is WholeGameJourneyScope {
   return (wholeGameJourneyScopes as readonly string[]).includes(scope);
 }
@@ -7821,6 +7830,8 @@ async function wholeGameSettle(
     published: 0,
     readyRemaining: 0,
     draftsRemaining: null,
+    draftsBlocked: null,
+    draftsBlockedByReasonCode: null,
   };
   let resumed = false;
   const scopeProgress: WholeGameScopeProgress[] = [];
@@ -7983,16 +7994,35 @@ async function wholeGameSettle(
     }
     counts.blueprints = blueprintIds.size;
     counts.draftsRemaining = draftsRemaining;
+    counts.draftsBlocked = 0;
+    counts.draftsBlockedByReasonCode = emptyWholeGameBlockedReasonCounts();
     // Keep Corten's form-encoded GET preview below ordinary request-line limits (232 IDs will not fit).
     const publishBatchSize = 40;
-    // Retain the receipt field name for existing readers; it now counts explicit-ID selections.
-    counts.publishFilters = Math.ceil(createdDrafts.length / publishBatchSize);
+    // Preview and submit each batch in order. Publication-precondition blocks
+    // are withheld; display-identity blocks remain submitted because the
+    // Catalog command can repair those states.
     for (let offset = 0; offset < createdDrafts.length; offset += publishBatchSize) {
       const drafts = createdDrafts.slice(offset, offset + publishBatchSize);
-      const jobId = await publishThroughCatalogItems(page, drafts, runtime);
+      const classification = await previewWholeGameCatalogItems(page, drafts, runtime);
       counts.publishPreviewed += 1;
+      counts.draftsBlocked = (counts.draftsBlocked ?? 0) + classification.blockedCount;
+      const blockedByReasonCode: Record<WholeGamePublishReasonCode, number> =
+        counts.draftsBlockedByReasonCode ?? emptyWholeGameBlockedReasonCounts();
+      for (const reasonCode of wholeGamePublishReasonCodes) {
+        blockedByReasonCode[reasonCode] += classification.blockedByReasonCode[reasonCode];
+      }
+      counts.draftsBlockedByReasonCode = blockedByReasonCode;
+      counts.draftsRemaining! -= classification.blockedCount;
+      if (classification.readyDrafts.length === 0) continue;
+      // Retain the receipt field name for existing readers; it counts explicit-ID publish selections.
+      counts.publishFilters += 1;
+      const jobId = await submitWholeGamePublish(
+        page,
+        classification.readyDrafts.map((draft) => draft.catalogItemId),
+        runtime,
+      );
       await waitForWholeGamePublishJob(page, jobId, runtime);
-      for (const { catalogItemId } of drafts) {
+      for (const { catalogItemId } of classification.readyDrafts) {
         const item = await readPublishedCatalogItem(page, catalogItemId, runtime);
         if (item.status !== "active") throw new WholeGameRehearsalRefusal("promoted-draft-not-published");
         counts.published += 1;
@@ -8009,7 +8039,15 @@ async function wholeGameSettle(
         runtime,
       );
     }
-    return receipt(counts.readyRemaining === 0 && counts.draftsRemaining === 0 ? "settled" : "running");
+    if (counts.readyRemaining === 0 && counts.draftsRemaining === 0 && counts.draftsBlocked === 0) {
+      return receipt("settled");
+    }
+    if (counts.readyRemaining === 0 && counts.draftsRemaining === 0 && (counts.draftsBlocked ?? 0) > 0) {
+      const blockedReceipt = receipt("blocked");
+      receiptSink(blockedReceipt);
+      throw new WholeGameRehearsalRefusal("promoted-drafts-blocked");
+    }
+    return receipt("running");
   } catch (error) {
     if (
       error instanceof WholeGameDeadlineReached ||
@@ -8214,6 +8252,16 @@ async function publishThroughCatalogItems(
   drafts: readonly WholeGamePublishDraft[],
   runtime?: WholeGameRuntime,
 ): Promise<string> {
+  const classification = await previewWholeGameCatalogItems(page, drafts, runtime);
+  if (classification.blockedCount > 0) throw new WholeGameRehearsalRefusal("publish-preview-blocked");
+  return submitWholeGamePublish(page, classification.preview.item_ids, runtime);
+}
+
+async function previewWholeGameCatalogItems(
+  page: Page,
+  drafts: readonly WholeGamePublishDraft[],
+  runtime?: WholeGameRuntime,
+): Promise<WholeGamePublishClassification> {
   await gotoWholeGamePage(page, "/catalog/catalog-items?status=draft", runtime);
   const preview = await postWholeGamePublish<WholeGamePublishPreview>(
     page,
@@ -8222,9 +8270,42 @@ async function publishThroughCatalogItems(
     runtime,
   );
   assertPublishPreviewGuard(preview, drafts);
-  if (await isCortenAdminPage(page)) return publishThroughCortenItems(page, preview.item_ids, runtime);
+  const byId = new Map(drafts.map((draft) => [draft.catalogItemId, draft]));
+  const readyDrafts: WholeGamePublishDraft[] = [];
+  const blockedByReasonCode = emptyWholeGameBlockedReasonCounts();
+  let blockedCount = 0;
+  for (const candidate of preview.candidates) {
+    if (candidate.outcome === "ready" || candidate.reason_code !== "publication-precondition") {
+      readyDrafts.push(byId.get(candidate.catalog_item_id)!);
+    } else {
+      blockedCount += 1;
+      blockedByReasonCode[candidate.reason_code] += 1;
+    }
+  }
+  return {
+    preview,
+    readyDrafts,
+    blockedCount,
+    blockedByReasonCode,
+  };
+}
+
+function emptyWholeGameBlockedReasonCounts(): Record<WholeGamePublishReasonCode, number> {
+  return Object.fromEntries(wholeGamePublishReasonCodes.map((code) => [code, 0])) as Record<
+    WholeGamePublishReasonCode,
+    number
+  >;
+}
+
+async function submitWholeGamePublish(
+  page: Page,
+  itemIds: readonly string[],
+  runtime?: WholeGameRuntime,
+): Promise<string> {
+  if (itemIds.length === 0) throw new WholeGameRehearsalRefusal("publish-empty-ready-selection");
+  if (await isCortenAdminPage(page)) return publishThroughCortenItems(page, itemIds, runtime);
   // The React list can select only rendered rows. Use its existing API with the guarded IDs.
-  const job = await postWholeGamePublish<{ jobId: string }>(page, "confirm", { itemIds: preview.item_ids }, runtime);
+  const job = await postWholeGamePublish<{ jobId: string }>(page, "confirm", { itemIds }, runtime);
   if (typeof job.jobId !== "string" || !job.jobId) throw new WholeGameRehearsalRefusal("publish-job-not-observed");
   return job.jobId;
 }
@@ -8512,6 +8593,8 @@ function fixturePublishPreview(
     catalog_item_id: `item-${index + 1}`,
     blueprint_id: "blueprint-1",
     status: "draft",
+    outcome: "ready" as const,
+    reason_code: null,
     source_providers: ["scrydex"],
     ...mutate(index),
   }));
@@ -8523,7 +8606,12 @@ function fixturePublishDrafts(preview: WholeGamePublishPreview): WholeGamePublis
 }
 
 const fixtureRun: WholeGameRunIdentity = { sha: "a".repeat(40), runId: "9220", runAttempt: "1" };
-const fixtureReceiptSink: WholeGameReceiptSink = () => {};
+const fixtureReceiptSink: WholeGameReceiptSink & { lastReceipt: WholeGameReceipt | null } = Object.assign(
+  (receipt: WholeGameReceipt) => {
+    fixtureReceiptSink.lastReceipt = receipt;
+  },
+  { lastReceipt: null as WholeGameReceipt | null },
+);
 const fixtureRuntime = (): WholeGameRuntime => ({ deadlineAt: Date.now() + 60_000, pollMs: 10 });
 
 const fixtureAppliedOutcome = (candidateId = "candidate-create", itemId = "created-item") => ({
@@ -9620,6 +9708,21 @@ test.describe("catalog whole-game rehearsal journeys", () => {
     expect(at.searchParams.get("job")).toBe("job-publish");
   });
 
+  test("Corten admin: display-identity blocks remain in the submitted selection", async ({ page }) => {
+    const preview = fixturePublishPreview(2, (index) =>
+      index === 1 ? { outcome: "blocked", reason_code: "display-identity-unavailable" } : {},
+    );
+    const calls = await serveCortenPublishFixture(page, preview, preview.item_ids);
+    await expect(publishThroughCatalogItems(page, fixturePublishDrafts(preview), fixtureRuntime())).resolves.toBe(
+      "job-publish",
+    );
+    const confirms = calls.filter((call) => call.startsWith("POST /catalog/catalog-items/bulk/confirm"));
+    expect(confirms).toHaveLength(1);
+    expect(new URLSearchParams(confirms[0]!.slice(confirms[0]!.lastIndexOf(" ") + 1)).getAll("ids")).toEqual(
+      preview.item_ids,
+    );
+  });
+
   test("Corten admin: publish refuses before confirm when the guard or the pilot's selection disagrees", async ({
     page,
   }) => {
@@ -9741,6 +9844,124 @@ test.describe("catalog whole-game rehearsal journeys", () => {
       "/api/catalog/items/bulk-publish/preview",
       "/catalog/catalog-items/bulk/confirm",
     ]);
+  });
+
+  test("Corten settle skips blocked publication candidates, writes a blocked receipt, then refuses", async ({
+    page,
+  }) => {
+    const readyId = "synthetic_ready_draft";
+    const blockedId = "synthetic_blocked_draft";
+    const items = new Map([
+      [readyId, "draft"],
+      [blockedId, "draft"],
+    ]);
+    const batch = fixtureBatch({ units: [{ scopeRecordId: "scope-1", state: "completed", providerKeys: ["tcgdex"] }] });
+    const promotedJob = {
+      jobId: "synthetic_promotion",
+      kind: "merge-candidate-promote" as const,
+      scopeRecordId: "scope-1",
+      status: "completed" as const,
+      promotionApplicationVersion: 1 as const,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      result: {
+        promoted: 2,
+        outcomes: [
+          fixtureAppliedOutcome("ready-candidate", readyId),
+          fixtureAppliedOutcome("blocked-candidate", blockedId),
+        ],
+      },
+    };
+    const checkpoint = {
+      ...promotedJob,
+      jobId: "synthetic_checkpoint",
+      createdAt: "2026-01-01T00:01:00.000Z",
+      result: { promoted: 0, outcomes: [] },
+    };
+    fixtureReceiptSink.lastReceipt = null;
+    const calls = await serveWholeGameFixture(page, (request) => {
+      if (request.path === "/catalog/scopes/sync-batches") return { html: fixtureBatchSection(batch), corten: true };
+      if (request.path === "/api/catalog/scope-sync-batches/batch-requested") return { json: batch };
+      if (request.path === "/api/catalog/source-observations/bulk-jobs/active") {
+        return { json: { items: request.search.get("status") === "completed" ? [checkpoint, promotedJob] : [] } };
+      }
+      if (request.path === "/api/catalog/source-observations/merge-candidates")
+        return { json: { items: [], total: 0 } };
+      if (request.path === "/api/catalog/items/bulk-publish/preview") {
+        return {
+          json: {
+            item_ids: [readyId, blockedId],
+            total: 2,
+            candidates: [
+              {
+                catalog_item_id: readyId,
+                blueprint_id: "blueprint-1",
+                status: "draft",
+                outcome: "ready",
+                reason_code: null,
+              },
+              {
+                catalog_item_id: blockedId,
+                blueprint_id: "blueprint-1",
+                status: "draft",
+                outcome: "blocked",
+                reason_code: "publication-precondition",
+              },
+            ],
+          },
+        };
+      }
+      if (request.path.startsWith("/api/catalog/items/")) {
+        const id = request.path.split("/").at(-1)!;
+        return { json: { catalog_item_id: id, blueprint_id: "blueprint-1", status: items.get(id) } };
+      }
+      if (request.path === "/catalog/catalog-items") return { html: "<h1>Catalog Items</h1>", corten: true };
+      if (request.path === "/catalog/catalog-items/bulk") {
+        const ids = request.search.getAll("ids");
+        expect(ids).toEqual([readyId]);
+        return {
+          html: `<form method="post" action="/catalog/catalog-items/bulk/confirm"><input type="hidden" name="action" value="publish"><input type="hidden" name="mode" value="ids"><input type="hidden" name="ids" value="${readyId}"><button type="submit">Publish or recheck items</button></form>`,
+          corten: true,
+        };
+      }
+      if (request.path === "/catalog/catalog-items/bulk/confirm") {
+        expect(new URLSearchParams(request.body).getAll("ids")).toEqual([readyId]);
+        items.set(readyId, "active");
+        return {
+          html: '<script>history.replaceState(null, "", "/catalog/catalog-items?job=synthetic_publish")</script>',
+          corten: true,
+        };
+      }
+      if (request.path === "/api/catalog/bulk-authoring-jobs/synthetic_publish")
+        return { json: fixtureCompletedPublish("synthetic_publish") };
+      return undefined;
+    });
+    const input = { batchId: batch.batchId, retryFailed: false, resumeCancelled: false };
+    await expect(wholeGameSettle(page, input, fixtureRun, fixtureRuntime(), fixtureReceiptSink)).rejects.toMatchObject({
+      code: "promoted-drafts-blocked",
+    });
+    const blockedReceipt = fixtureReceiptSink.lastReceipt;
+    expect(blockedReceipt).not.toBeNull();
+    expect(blockedReceipt).toMatchObject({
+      state: "blocked",
+      settle: {
+        publishPreviewed: 1,
+        publishFilters: 1,
+        published: 1,
+        draftsRemaining: 0,
+        draftsBlocked: 1,
+        draftsBlockedByReasonCode: {
+          "display-identity-degraded": 0,
+          "display-identity-unavailable": 0,
+          "display-identity-outdated": 0,
+          "publication-precondition": 1,
+        },
+      },
+    });
+    expect(validateWholeGameReceipt(blockedReceipt)).toEqual([]);
+    expect(items.get(readyId)).toBe("active");
+    expect(items.get(blockedId)).toBe("draft");
+    expect(calls.filter((call) => call.startsWith("POST /catalog/catalog-items/bulk/confirm"))).toHaveLength(1);
+    expect(calls.some((call) => call.includes(`ids=${blockedId}`) && call.includes("bulk/confirm"))).toBe(false);
   });
 
   test("AC2 settle retries only the requested batch's failed unit and refuses a different batch_id", async ({
