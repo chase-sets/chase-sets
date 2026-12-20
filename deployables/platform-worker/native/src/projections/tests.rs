@@ -830,6 +830,14 @@ fn each_multi_source_group_binds_its_runners_subscriptions_in_run_order() {
             (&evidence::FULFILLMENT, evidence::FULFILLMENT_ORDER),
         ])
     );
+    use chase_sets_public_doc_review_runner as doc_review;
+    assert_eq!(
+        members("doc-review"),
+        expect(&[
+            (&doc_review::POLICIES, doc_review::POLICIES_ORDER),
+            (&doc_review::REVIEWS, doc_review::REVIEWS_ORDER),
+        ])
+    );
     // Only the market group reads the indexing decision.
     assert_eq!(
         shared::MULTI_GROUPS

@@ -435,6 +435,9 @@ multi_groups! {
             (PAYMENTS, PAYMENTS_ORDER, &[]),
             (FULFILLMENT, FULFILLMENT_ORDER, &[])
         ];
+    "doc-review" => chase_sets_public_doc_review_runner,
+        sources: [commercial_terms, platform_operations],
+        members: [(POLICIES, POLICIES_ORDER, &[]), (REVIEWS, REVIEWS_ORDER, &[])];
 }
 
 /// The environment variable that carries a group's indexing decision, `on` or
