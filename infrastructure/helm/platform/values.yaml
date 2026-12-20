@@ -874,6 +874,8 @@ components:
         value: ""
       - name: "CATALOG_INTEGRATION_YUGIOH_PRODUCTION_SIGNOFF_REFERENCE"
         value: ""
+      - name: "CHASE_SETS_MARKETPLACE_INDEXING"
+        value: "false"
       - name: "CHASE_SETS_RUNTIME_PROFILE"
         value: "public"
       - name: "DATABASE_POOL_CONNECTION_TIMEOUT_MS"

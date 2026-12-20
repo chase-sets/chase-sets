@@ -322,6 +322,25 @@ describe("render platform Helm values", () => {
       );
     }
   });
+  it("gives the bootstrap Jobs the worker's marketplace indexing decision in every environment", () => {
+    // The scenario seed drains Discovery's feed-row and market projections with
+    // the platform-bootstrap environment while the worker (or its native host) is
+    // quiesced; an unset value reads as indexing on, so both must carry the same one.
+    const base = buildPlatformHelmValues({ repoRoot });
+    const value = (overlay, component) => {
+      const override = overlay?.components?.[component];
+      return (
+        override?.envOverrides?.CHASE_SETS_MARKETPLACE_INDEXING ??
+        override?.env?.find((entry) => entry.name === "CHASE_SETS_MARKETPLACE_INDEXING")?.value ??
+        base.components[component].env.find((entry) => entry.name === "CHASE_SETS_MARKETPLACE_INDEXING")?.value
+      );
+    };
+    for (const overlay of [undefined, buildPlatformHelmStagingValues(), buildPlatformHelmProductionValues()]) {
+      expect(value(overlay, "platform-worker")).toBe("false");
+      expect(value(overlay, "platform-bootstrap")).toBe(value(overlay, "platform-worker"));
+    }
+  });
+
   it("keeps generated values current", () => {
     expect(() => syncPlatformHelmValues({ repoRoot, check: true })).not.toThrow();
   });
