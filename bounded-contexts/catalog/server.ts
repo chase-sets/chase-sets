@@ -71,6 +71,7 @@ export type {
 } from "./features/source-observations/ui/contracts";
 export type { CatalogBulkReviewJob } from "./support/shell-support/api/client";
 export type { CatalogItemDetail } from "./features/catalog-items/ui/contracts";
+export type { CatalogItemPublicationReasonCode } from "./features/catalog-items/api/runtime";
 export { createCatalogProviderConnectionsReadSource } from "./features/source-observations/api/admin/provider-connections-read-source";
 export { readCatalogProviderReadiness } from "./support/authoring-support/services";
 export type { CatalogServices } from "./support/authoring-support/services";
