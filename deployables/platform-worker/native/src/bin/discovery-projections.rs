@@ -457,9 +457,6 @@ fn search_setting(aliases: bool) -> &'static str {
     }
 }
 
-/// The stream prefixes a runner reads, which the host attests as a setting since
-/// they change which facts a pass applies: `streams=<prefix>,... `, or nothing
-/// for a runner that reads every stream of its source.
 /// A shared group's setting: its stream prefixes, then the indexing decision of
 /// a group that reads it, as the worker's single-source fingerprint orders them.
 fn shared_setting(group: &shared::Group, indexing: bool) -> Option<String> {
@@ -474,6 +471,9 @@ fn shared_setting(group: &shared::Group, indexing: bool) -> Option<String> {
     Some(setting)
 }
 
+/// The stream prefixes a runner reads, which the host attests as a setting since
+/// they change which facts a pass applies: `streams=<prefix>,... `, or nothing
+/// for a runner that reads every stream of its source.
 fn streams_setting(prefixes: &[&str]) -> Option<String> {
     if prefixes.is_empty() {
         return Some(String::new());

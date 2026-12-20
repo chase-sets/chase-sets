@@ -24,12 +24,16 @@ fn binds_the_registered_manifest_and_checkpoint() {
     assert_eq!(sub["projectionName"], REPLAY.projection);
     assert_eq!(sub["subscriptionVersion"], REPLAY.version);
     assert_eq!(sub["eventTypes"], json!(EVENT_TYPES.as_slice()));
-    // The incumbent's defaults: batches and checkpoints of 100. It declares the
-    // same 500-listing cascade chunk as this runner, so both refresh one budget
-    // of an item's listings per pass under the same cursor.
+    // The incumbent reads batches of 100 by default and declares checkpoints of
+    // 100 with the same 500-listing cascade chunk as this runner. Declaring both
+    // bounds its cascades in multi-event batches too, so both writers refresh one
+    // budget of an item's listings per event under the same cursor.
+    assert_eq!(
+        sub["checkpointBatchSize"],
+        json!(REPLAY.checkpoint_stride.get())
+    );
     for absent in [
         "batchSize",
-        "checkpointBatchSize",
         "streamPrefixes",
         "handlerKind",
         "inlineApply",

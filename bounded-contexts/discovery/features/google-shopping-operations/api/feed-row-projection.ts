@@ -154,7 +154,7 @@ export async function refreshGoogleShoppingFeedRowsForCatalogItem(
   options: GoogleShoppingRefreshOptions,
 ): Promise<number> {
   const result = await db.query<{ listing_id: string }>(
-    "SELECT listing_id FROM discovery_market_listings WHERE catalog_catalog_item_id = $1",
+    'SELECT listing_id FROM discovery_market_listings WHERE catalog_catalog_item_id = $1 ORDER BY listing_id COLLATE "C"',
     [catalogItemId],
   );
   let visited = 0;

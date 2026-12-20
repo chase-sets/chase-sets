@@ -402,6 +402,19 @@ it.skipIf(!config)(
             )
           ).rows[0]!.n,
         );
+      // Every write sets updated_at to its transaction's now(), so the big
+      // item's rows newer than a clock reading are the listings refreshed since.
+      const clock = async (db: PgQueryable) =>
+        (await db.query<{ t: string }>("SELECT clock_timestamp()::text AS t")).rows[0]!.t;
+      const bigRefreshedSince = async (db: PgQueryable, since: string) =>
+        Number(
+          (
+            await db.query<{ n: number }>(
+              "SELECT count(*)::int AS n FROM discovery_google_shopping_feed_rows WHERE catalog_catalog_item_id='item_big' AND updated_at > $1::timestamptz",
+              [since],
+            )
+          ).rows[0]!.n,
+        );
 
       await withProbe(config, fixture.passwords, async (probe) => {
         expect(await probe({ checkpoint: 0, processed: 0 })).toBe("matched");
@@ -491,8 +504,9 @@ it.skipIf(!config)(
         console.info("b: a cascade that does not fit the rest of a pass waits whole for the next");
 
         // Hand the lease to the incumbent part-way through a native cascade on
-        // the native target: it resumes from the native cursor with the claim
-        // still started, refreshes only the last listing and completes the claim.
+        // the native target, with the handed event alone in its pass: it resumes
+        // from the native cursor with the claim still started, refreshes only the
+        // last listing and completes the claim. Batched and reverse handbacks follow.
         const handed = await item("item_big", "metadata-revised");
         const handedPartial = await probe({});
         expect(handedPartial).toBe("applied " + queued.position + " 500");
@@ -515,6 +529,44 @@ it.skipIf(!config)(
         await ts();
         await parity();
         console.info("c: handback mid-cascade to the incumbent and back on one fenced target");
+
+        // A handed event batched with a later fact: the incumbent declares its
+        // checkpoint batch, so each event of the batch gets a cascade controller.
+        // It resumes from the native cursor, refreshes only the last listing,
+        // applies the later fact and clears the cursor.
+        const beforeBatch = head;
+        const batched = await item("item_big", "metadata-revised");
+        expect(await probe({})).toBe("applied " + beforeBatch + " 500");
+        expect(await cursors(native)).toEqual([
+          { projection_key: key, event_id: batched.eventId, cascade_ordinal: 0, cursor_id: "big-500", completed: false },
+        ]);
+        const follower = await item("item_a", "metadata-revised");
+        const batchStart = await clock(native);
+        await ts(native, control, "feed-incumbent");
+        expect(await bigRefreshedSince(native, batchStart)).toBe(1);
+        expect(await cursors(native)).toEqual([]);
+        expect(await checkpoint(native)).toMatchObject({ pos: String(follower.position), owner: "feed-incumbent" });
+        await tsDrain();
+        await parity();
+        console.info("c: a handed event batched with a later fact resumes from the native cursor");
+
+        // The reverse: the incumbent stops part-way through a cascade and the
+        // native pass resumes from the incumbent's cursor and claim.
+        const beforeIncumbent = head;
+        const stopped = await item("item_big", "metadata-revised");
+        expect((await ts(native, control, "feed-incumbent")).processed).toBe(500);
+        expect(await cursors(native)).toEqual([
+          { projection_key: key, event_id: stopped.eventId, cascade_ordinal: 0, cursor_id: "big-500", completed: false },
+        ]);
+        expect(await checkpoint(native)).toMatchObject({ pos: String(beforeIncumbent), owner: "feed-incumbent" });
+        const resumeStart = await clock(native);
+        expect(await probe({})).toBe("applied " + stopped.position + " 1");
+        expect(await bigRefreshedSince(native, resumeStart)).toBe(1);
+        expect(await cursors(native)).toEqual([]);
+        expect(await checkpoint(native)).toMatchObject({ pos: String(stopped.position), owner: "feed-row-native" });
+        await tsDrain();
+        await parity();
+        console.info("c: a handback mid-cascade from the incumbent resumes natively from its cursor");
 
         // A lost recovery marker makes the native step reset and replay the
         // group into the incumbent's rows, then settle revision 1.

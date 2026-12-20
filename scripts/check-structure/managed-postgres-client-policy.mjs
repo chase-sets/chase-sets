@@ -305,7 +305,7 @@ const categoryHost = {
   dir: "deployables/platform-worker/native",
   manifest: "b1dc8af35f9aa92125ef00cf79df92cc71403d23dd367721648c8f243be0d0d9",
   consumers: {
-    "src/bin/discovery-projections.rs": "fcad5996b76e9d646b133e4c5a0235830ae3bccf881dbfe16c911887b726071a",
+    "src/bin/discovery-projections.rs": "41728971adffc9cf1c60c94951fa4c8574073cd3f767df2e41d4fbce406108c5",
     "src/projections/config.rs": "d8223300605091f1a1fc2f22794c7c3ff3dd979a31b5ffa62393a8da936f5d4f",
     // The registry of groups served through the shared runner's endpoints.
     "src/projections/shared.rs": "13340fac8e7cc662c0c8fa94990f5ff147e81d3178d41ab8885939230d49dcb2",
@@ -401,7 +401,7 @@ const feedRowWriter = {
     // The read-only decode census plans facts, builds rows and opens no session.
     "examples/feed_row_decode_census.rs": "bfb0d6f4bd87a1af2644abdf655ee62416e37b6097dd054172454e0f51194b8b",
     "src/envelope.rs": "4a71124ee82744dbb3f7727725d79dea7e304d8cee4cb5bab7bc4ec2da553dfd",
-    "src/lib.rs": "41be2d484101d1e1ffc4834e9bb31a1db92afbed35643c79f2ace45c5a71da31",
+    "src/lib.rs": "8356b3db893eb9544f6b0c202884c15b3eef6e5e88a8bb583fc532e49350c3dd",
     "src/postgres.rs": "ee3a08f0e622340da26099ac0fc2c34d726f3f26213bcb6234612c640e2f251e",
     "src/postgres/statements.rs": "67905bf95df65768f357269dbe45f0d35b43ec1a739bf3b7dbcd30e9f60b8d6c",
   },

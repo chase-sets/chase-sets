@@ -20,19 +20,27 @@ the group lease. `retry_fenced` is the operator retry of one blocked stream.
 ## Differences from the incumbent
 
 - **Bounded cascade.** The incumbent now declares the same 500-listing
-  cascade chunk (`projectionCascadeChunkSize`) and refreshes an item's
-  listings through `runBoundedProjectionCascade`, so both keep the 100-event
-  stride and refresh at most one 500-listing budget per transaction and pass,
-  in listing id order, under one cursor site. A partial chunk commits the
-  started claim and the saved cursor without advancing past the event; the
-  next pass, of either writer, continues after the cursor. The incumbent
-  compares ids as JavaScript strings and this runner as `COLLATE "C"`; they
-  agree for the ASCII listing ids Marketplace issues. Without a cascade
-  controller (a TypeScript rebuild or retry) the incumbent refreshes every
-  listing of the item at once.
+  cascade chunk (`projectionCascadeChunkSize`) with an explicit
+  `checkpointBatchSize` of 100, and refreshes an item's listings through
+  `runBoundedProjectionCascade`. Declaring both gives every event a cascade
+  controller, in a multi-event batch too: the incumbent tries the batch and,
+  if a cascade does not fit, retries it in per-event transactions. Both
+  writers keep the 100-event stride and refresh at most one 500-listing budget
+  of an item per event and pass, in listing id order, under one cursor site.
+  The native runner shares one budget across a pass; the incumbent gives each
+  event its own. A partial chunk commits the started claim and the saved
+  cursor without advancing past the event; the next pass, of either writer,
+  continues after the cursor. The incumbent compares ids as JavaScript
+  strings and this runner as `COLLATE "C"`; they agree for the ASCII listing
+  ids Marketplace issues. Without a cascade controller (a TypeScript rebuild)
+  the incumbent refreshes every listing of the item at once. Declaring the
+  batch size also enables the runtime's transaction-budget poison escalation
+  for this subscription, as for the other bounded-cascade subscriptions.
 - **Handback.** If the lease moves to the other writer part-way through a
-  cascade, it resumes from the saved cursor with the claim still started,
-  refreshes the rest and completes the claim, which clears the cursor.
+  cascade, in either direction, it resumes from the saved cursor with the
+  claim still started, refreshes the rest and completes the claim, which
+  clears the cursor. The incumbent does this whether the handed event is
+  alone in its pass or batched with later facts.
 - **Limits.** 5-second statements, 8-second idle transactions and a 40-second
   pass, as the other native Discovery runners use, not the incumbent's.
 - **Decoding.** The runner decodes the facts columns as node-postgres returns
@@ -58,8 +66,9 @@ They do not establish database parity. The opt-in
 [`feed-row-native-runner-parity.db.test.ts`](../feed-row-native-runner-parity.db.test.ts)
 compares feed rows, sync requests, claims, quarantine and recovery with the
 real TypeScript subscription over every subscribed fact, a 501-listing cascade
-in two native passes, a handback part-way through a cascade to the incumbent
-and back, lost-marker recovery, indexing off, and a builder throw that
+in two native passes, handbacks part-way through a cascade in both
+directions (including one where the handed event shares the incumbent's batch
+with a later fact), lost-marker recovery, indexing off, and a builder throw that
 quarantines one stream while another keeps moving. A skipped test is not a
 handback receipt.
 
