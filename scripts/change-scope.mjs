@@ -253,6 +253,7 @@ const dockerPatterns = [/^Dockerfile$/, /^deployables\/[^/]+\/Dockerfile$/];
 export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/auth/support/auth-support/identity-account-runner",
   "bounded-contexts/auth/support/auth-support/identity-invitation-runner",
+  "bounded-contexts/auth/support/auth-support/identity-membership-runner",
   "bounded-contexts/authenticity/features/cases/read-model/authenticity-case-runner",
   "bounded-contexts/catalog/features/attention-queue/read-model/attention-dismissal-runner",
   "bounded-contexts/catalog/features/provider-scope-mapping/read-model/provider-scope-mapping-runner",
@@ -293,6 +294,7 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/identity/features/consents/read-model/consent-runner",
   "bounded-contexts/identity/features/founders-cohort/read-model/founders-cohort-worker",
   "bounded-contexts/identity/features/invitations/read-model/invitation-runner",
+  "bounded-contexts/identity/features/memberships/read-model/membership-runner",
   "bounded-contexts/identity/features/preferences/read-model/user-preferences-runner",
   "bounded-contexts/identity/features/shipping-addresses/read-model/shipping-address-runner",
   "bounded-contexts/inventory/features/channel-allocations/read-model/channel-allocation-projection",
