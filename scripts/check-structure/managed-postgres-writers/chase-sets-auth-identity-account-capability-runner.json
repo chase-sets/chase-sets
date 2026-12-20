@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/auth/support/auth-support/identity-account-capability-runner",
+  "holds": "The Auth account capability runner holds Auth's account capability assignment upserts, and reads the shared Fact and its stored tenant.",
+  "manifest": "b384bcdb64a602316aac2bffe5650569b435e4ab52f02d34d99efce9d2a97602",
+  "consumers": {
+    "examples/auth_account_capability_runner_parity.rs": "bd94f5f7d64791103e6cc69ce0d9d59f3aeba5b3365cd7a45c3a79357f647e37",
+    "src/lib.rs": "329dec87e7eeb574a6e0552a1ec4de06c733ada8d4cbc763f789522e4b2e42f0",
+    "src/postgres.rs": "b2b1c1a944f6fee7502768c3024ff4ae461472dbaab50f81d67af675a50d192e",
+    "src/tests.rs": "8668de4b86e5588732203eba4aa0a5afe4ad9e0e17b4a24ee80295cc95797f68"
+  }
+}
