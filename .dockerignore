@@ -218,6 +218,9 @@ infrastructure/**/target
 !bounded-contexts/marketplace/features/reviews/integrations/source/review-account-runner/**/*.rs
 !bounded-contexts/marketplace/features/reviews/integrations/source/review-account-runner/**/Cargo.toml
 !bounded-contexts/marketplace/features/reviews/integrations/source/review-account-runner/**/Cargo.lock
+!bounded-contexts/marketplace/features/seller-metrics/integrations/source/seller-metrics-runner/**/*.rs
+!bounded-contexts/marketplace/features/seller-metrics/integrations/source/seller-metrics-runner/**/Cargo.toml
+!bounded-contexts/marketplace/features/seller-metrics/integrations/source/seller-metrics-runner/**/Cargo.lock
 !bounded-contexts/ordering/features/orders/integrations/supply/inventory-supply-runner/**/*.rs
 !bounded-contexts/ordering/features/orders/integrations/supply/inventory-supply-runner/**/Cargo.toml
 !bounded-contexts/ordering/features/orders/integrations/supply/inventory-supply-runner/**/Cargo.lock
@@ -381,6 +384,7 @@ bounded-contexts/inventory/features/turnaround/read-model/turnaround-publication
 bounded-contexts/inventory/features/turnaround/read-model/turnaround-runner/**/target
 bounded-contexts/marketplace/features/listings/integrations/supply/catalog-item-runner/**/target
 bounded-contexts/marketplace/features/reviews/integrations/source/review-account-runner/**/target
+bounded-contexts/marketplace/features/seller-metrics/integrations/source/seller-metrics-runner/**/target
 bounded-contexts/ordering/features/orders/integrations/supply/inventory-supply-runner/**/target
 bounded-contexts/ordering/features/postage-policies/read-model/postage-policy-runner/**/target
 bounded-contexts/ordering/support/account-support/account-runner/**/target
