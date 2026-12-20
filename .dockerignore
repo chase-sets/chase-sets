@@ -134,9 +134,15 @@ infrastructure/**/target
 !bounded-contexts/fulfillment/features/shipments/integrations/source/account-runner/**/*.rs
 !bounded-contexts/fulfillment/features/shipments/integrations/source/account-runner/**/Cargo.toml
 !bounded-contexts/fulfillment/features/shipments/integrations/source/account-runner/**/Cargo.lock
+!bounded-contexts/identity/features/accounts/read-model/account-runner/**/*.rs
+!bounded-contexts/identity/features/accounts/read-model/account-runner/**/Cargo.toml
+!bounded-contexts/identity/features/accounts/read-model/account-runner/**/Cargo.lock
 !bounded-contexts/identity/features/api-keys/read-model/api-key-runner/**/*.rs
 !bounded-contexts/identity/features/api-keys/read-model/api-key-runner/**/Cargo.toml
 !bounded-contexts/identity/features/api-keys/read-model/api-key-runner/**/Cargo.lock
+!bounded-contexts/identity/features/consents/read-model/consent-runner/**/*.rs
+!bounded-contexts/identity/features/consents/read-model/consent-runner/**/Cargo.toml
+!bounded-contexts/identity/features/consents/read-model/consent-runner/**/Cargo.lock
 !bounded-contexts/identity/features/founders-cohort/read-model/founders-cohort-worker/**/*.rs
 !bounded-contexts/identity/features/founders-cohort/read-model/founders-cohort-worker/**/Cargo.toml
 !bounded-contexts/identity/features/founders-cohort/read-model/founders-cohort-worker/**/Cargo.lock
@@ -315,7 +321,9 @@ bounded-contexts/discovery/support/market-support/offer-standing-native/**/targe
 bounded-contexts/discovery/support/market-support/offer-standing-runner/**/target
 bounded-contexts/discovery/support/runtime-support/slug-backend/**/target
 bounded-contexts/fulfillment/features/shipments/integrations/source/account-runner/**/target
+bounded-contexts/identity/features/accounts/read-model/account-runner/**/target
 bounded-contexts/identity/features/api-keys/read-model/api-key-runner/**/target
+bounded-contexts/identity/features/consents/read-model/consent-runner/**/target
 bounded-contexts/identity/features/founders-cohort/read-model/founders-cohort-worker/**/target
 bounded-contexts/identity/features/invitations/read-model/invitation-runner/**/target
 bounded-contexts/identity/features/preferences/read-model/user-preferences-runner/**/target
