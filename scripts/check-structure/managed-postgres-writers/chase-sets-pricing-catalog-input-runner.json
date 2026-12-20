@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/pricing/features/recommendations/integrations/source/catalog-input-runner",
+  "holds": "The Pricing catalog input runner holds Pricing's catalog item, category, reference input and reference record upserts and updates, its product line refresh, and the external catalog item and product reference upserts and deletes, and reads the shared Fact.",
+  "manifest": "8b5219641b1ea6e7c661690714e93f13e48d3a9b13c2b3374c0e3e5d3c996fc5",
+  "consumers": {
+    "examples/pricing_catalog_input_runner_parity.rs": "e7f0118e4cba9f88d7205daea401cfc36827677cee9fdca84fe797e587cf6f91",
+    "src/lib.rs": "3eb16e6b3d0c60dde9e4a2ea4570298cb0e5f1133a9f0165fdd614b772e53250",
+    "src/postgres.rs": "b60ac877f57b0a5faccdcb39a9951605cc4a229104706b572d3e0ae69f4593b5",
+    "src/tests.rs": "ea03f3b96c318f3e6c04268c93b1616336050edc59870c25819d15122a615fe1"
+  }
+}
