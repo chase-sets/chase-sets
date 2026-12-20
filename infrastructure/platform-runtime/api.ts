@@ -8,6 +8,7 @@ import {
   resolveModuleApiMounts,
   resolveModuleProjectionGroups,
   resolveModuleSubscriptions,
+  runWithLocalProjectionLeases,
   seedApiModuleIfEmpty,
   seedProfilesOverlap,
   syncContextProjectionGroups,
@@ -788,10 +789,13 @@ async function seedApiModuleForHostBootstrap(
     return;
   }
 
-  await seedApiModuleIfEmpty(context.module, context.pool, context.services, {
-    ...options,
-    ...(options.disposableRepresentativeCatalogReplay && context.contextName === "catalog" ? { signal } : {}),
-  });
+  // A context seed that drains or rebuilds its own projections does so under each group's lease.
+  await runWithLocalProjectionLeases(runWithLease, signal, () =>
+    seedApiModuleIfEmpty(context.module, context.pool, context.services, {
+      ...options,
+      ...(options.disposableRepresentativeCatalogReplay && context.contextName === "catalog" ? { signal } : {}),
+    }),
+  );
   if (
     context.mountRole === "active" &&
     shouldRunContextSeed(context, options) &&
@@ -815,6 +819,6 @@ async function reconcileRequiredBootstrapState(
   }
 
   await syncLocalProjectionGroups(context, { signal }, runWithLease);
-  await reconcile(context.pool, context.services, options);
+  await runWithLocalProjectionLeases(runWithLease, signal, () => reconcile(context.pool, context.services, options));
   await syncLocalProjectionGroups(context, { signal }, runWithLease);
 }

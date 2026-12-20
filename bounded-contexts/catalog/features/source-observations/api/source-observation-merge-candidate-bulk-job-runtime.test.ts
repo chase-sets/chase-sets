@@ -6,6 +6,7 @@ import {
   reconcileCatalogMergeCandidateApplications,
   summarizeCatalogMergeCandidateBulkOutcomes,
   toCatalogMergeCandidateBulkJob,
+  withProjectedCatalogMergeCandidateApplications,
   type SourceObservationMergeCandidateBulkJobRuntimeDeps,
 } from "./source-observation-merge-candidate-bulk-job-runtime";
 import type { CatalogMergeCandidateAppliedMode } from "../domain/catalog-merge-candidate";
@@ -513,5 +514,62 @@ describe("candidate promotion application versioning", () => {
       ),
     ];
     expect(() => reconcileCatalogMergeCandidateApplications(conflicting)).toThrow("conflicting applications");
+  });
+
+  it("counts projected applications whose reporting job was age-swept, and refuses disagreement", () => {
+    const fingerprint = `sha256:${"c".repeat(64)}`;
+    const reported = {
+      applied: new Map([
+        [
+          "cand_kept",
+          {
+            catalogItemId: "cat_kept",
+            appliedMode: "create" as const,
+            approvalVersion: 2,
+            planFingerprint: fingerprint,
+          },
+        ],
+      ]),
+      approvalOnly: new Set(["cand_swept"]),
+    };
+    const projected = (candidateId: string, overrides: Record<string, unknown> = {}) => ({
+      candidateId,
+      catalogItemId: `cat_${candidateId.slice("cand_".length)}`,
+      appliedMode: "create",
+      approvalVersion: 2,
+      planFingerprint: fingerprint,
+      ...overrides,
+    });
+    const merged = withProjectedCatalogMergeCandidateApplications(reported, [
+      projected("cand_kept"),
+      projected("cand_swept"),
+    ]);
+    expect([...merged.applied.keys()].sort()).toEqual(["cand_kept", "cand_swept"]);
+    expect(merged.applied.get("cand_swept")).toEqual({
+      catalogItemId: "cat_swept",
+      appliedMode: "create",
+      approvalVersion: 2,
+      planFingerprint: fingerprint,
+    });
+    expect([...merged.approvalOnly]).toEqual([]);
+
+    for (const disagreement of [
+      { catalogItemId: "cat_other" },
+      { appliedMode: "refresh" },
+      { approvalVersion: 3 },
+      { planFingerprint: "sha256:other" },
+    ])
+      expect(() =>
+        withProjectedCatalogMergeCandidateApplications(reported, [projected("cand_kept", disagreement)]),
+      ).toThrow("disagrees with its job report");
+    for (const malformed of [
+      { catalogItemId: "" },
+      { appliedMode: "invented" },
+      { approvalVersion: 0 },
+      { planFingerprint: "" },
+    ])
+      expect(() =>
+        withProjectedCatalogMergeCandidateApplications(reported, [projected("cand_new", malformed)]),
+      ).toThrow("malformed projected application");
   });
 });

@@ -153,6 +153,19 @@ async function expectAccountRouteReady(page: Page, route: AccountRoute) {
     .toBe(true);
 }
 
+// The signed-in account's own permissions, as the marketplace host resolves its session.
+async function accountPermissions(page: Page): Promise<readonly string[]> {
+  const origin = new URL(page.url()).origin;
+  const response = await page.request.get(`${origin}/api/auth/session`);
+  expect(response.status(), "the signed-in marketplace session should resolve").toBe(200);
+  const body = (await response.json()) as { actor?: { permissions?: unknown } };
+  const permissions = body.actor?.permissions;
+  if (!Array.isArray(permissions)) {
+    throw new Error("The signed-in marketplace session did not resolve its permissions.");
+  }
+  return permissions.filter((permission): permission is string => typeof permission === "string");
+}
+
 function marketplaceAccountFor(testInfo: TestInfo) {
   if (configuredMarketplaceAccount.email) {
     if (!configuredMarketplaceAccount.password) {
@@ -727,7 +740,16 @@ test.describe("marketplace critical flows", () => {
     await authenticateAccount(page, testInfo);
 
     await expectAccountRouteReady(page, accountCriticalRoutes[0]);
-    await expectAccountRouteReady(page, accountCriticalRoutes[2]);
+    // A synthetic account always sells. A configured deployed account, such as the staging platform admin
+    // fallback, may not: the listings page refuses it with 403, so it is checked only when the account can view it.
+    if (!configuredMarketplaceAccount.email || (await accountPermissions(page)).includes("listings.view")) {
+      await expectAccountRouteReady(page, accountCriticalRoutes[2]);
+    } else {
+      testInfo.annotations.push({
+        type: "seller-listings",
+        description: "not checked: the configured account cannot view listings",
+      });
+    }
   });
 
   test("seller add/remove receipt redirects keep Sell List and Desk current @marketplace-checkout", async ({

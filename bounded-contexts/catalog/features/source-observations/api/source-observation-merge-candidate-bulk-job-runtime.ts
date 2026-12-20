@@ -829,6 +829,68 @@ export function reconcileCatalogMergeCandidateApplications(
   return { applied, approvalOnly: new Set([...legacyPromoted].filter((candidateId) => !applied.has(candidateId))) };
 }
 
+export type ProjectedCatalogMergeCandidateApplication = Readonly<{
+  candidateId: string;
+  catalogItemId: string;
+  appliedMode: string;
+  approvalVersion: number;
+  planFingerprint: string;
+}>;
+
+/**
+ * Add the applications the candidate projection records to a job-history
+ * reconciliation. Completed bulk jobs are age-swept, so an application whose
+ * reporting job is gone is still counted from the candidate's own
+ * `promotion-applied` fact. A projected application that disagrees with a
+ * retained job's report, or is malformed, fails closed.
+ */
+export function withProjectedCatalogMergeCandidateApplications(
+  reconciliation: CatalogMergeCandidateApplicationReconciliation,
+  projected: readonly ProjectedCatalogMergeCandidateApplication[],
+): CatalogMergeCandidateApplicationReconciliation {
+  const applied = new Map(reconciliation.applied);
+  for (const row of projected) {
+    if (
+      !row.catalogItemId ||
+      !catalogMergeCandidateAppliedModes.includes(row.appliedMode as CatalogMergeCandidateAppliedMode) ||
+      !Number.isSafeInteger(row.approvalVersion) ||
+      row.approvalVersion <= 0 ||
+      !row.planFingerprint
+    )
+      throw new CatalogMergeCandidateProjectedApplicationError(row.candidateId, "malformed projected application");
+    const facts = {
+      catalogItemId: row.catalogItemId,
+      appliedMode: row.appliedMode as CatalogMergeCandidateAppliedMode,
+      approvalVersion: row.approvalVersion,
+      planFingerprint: row.planFingerprint,
+    };
+    const reported = applied.get(row.candidateId);
+    if (
+      reported &&
+      (reported.catalogItemId !== facts.catalogItemId ||
+        reported.appliedMode !== facts.appliedMode ||
+        reported.approvalVersion !== facts.approvalVersion ||
+        reported.planFingerprint !== facts.planFingerprint)
+    )
+      throw new CatalogMergeCandidateProjectedApplicationError(
+        row.candidateId,
+        "projected application disagrees with its job report",
+      );
+    applied.set(row.candidateId, facts);
+  }
+  return {
+    applied,
+    approvalOnly: new Set([...reconciliation.approvalOnly].filter((candidateId) => !applied.has(candidateId))),
+  };
+}
+
+export class CatalogMergeCandidateProjectedApplicationError extends Error {
+  constructor(candidateId: string, detail: string) {
+    super(`Catalog Merge Candidate ${candidateId}: ${detail}`);
+    this.name = "CatalogMergeCandidateProjectedApplicationError";
+  }
+}
+
 export function bulkJobReasonMarker(jobId: string): string {
   return `(bulk job ${jobId})`;
 }
