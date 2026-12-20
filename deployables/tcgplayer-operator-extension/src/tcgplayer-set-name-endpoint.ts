@@ -63,6 +63,7 @@ export function createTcgplayerSealedFetch(fetcher: typeof fetch = globalThis.fe
                 term: {
                   ...(request.includeProductLine ? { productLineName: [line.name] } : {}),
                   setName: [request.setName],
+                  ...(request.productTypeName ? { productTypeName: [request.productTypeName] } : {}),
                 },
               },
               sort: { field: "product-sorting-name", order: "asc" },

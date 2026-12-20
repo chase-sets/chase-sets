@@ -156,6 +156,20 @@ function idOf(value: unknown): string | null {
   return /^\d+$/.test(id) ? id : null;
 }
 
+/**
+ * A Staged export names most rows by their numeric TCGplayer SKU, but sellers can also hold rows whose
+ * id is `C-` and digits. Those rows are seller stock the import grammar cannot address by SKU, so they
+ * are never members, yet they stay in every row set, id digest and drift comparison like any other row.
+ */
+export function isTcgplayerStagedSkuRowId(id: string): boolean {
+  return /^\d+$/.test(id);
+}
+
+function rowIdOf(value: unknown): string | null {
+  if (typeof value === "string" && /^C-\d+$/.test(value)) return value;
+  return idOf(value);
+}
+
 function decodeStringRecord(value: unknown, stripMarket: boolean): Readonly<Record<string, string>> | null {
   if (!isRecord(value)) return null;
   const columns: Record<string, string> = {};
@@ -174,7 +188,7 @@ function decodeRows(rows: unknown, maxRows: number): readonly TcgplayerStagedImp
   const decoded: TcgplayerStagedImportReadbackRow[] = [];
   for (const value of rows) {
     if (!isRecord(value) || !exactKeys(value, ["id", "sellerColumns"], ["marketColumns"])) return null;
-    const id = idOf(value.id);
+    const id = rowIdOf(value.id);
     const sellerColumns = decodeStringRecord(value.sellerColumns, true);
     const market = value.marketColumns === undefined ? {} : decodeStringRecord(value.marketColumns, false);
     if (!id || !sellerColumns || !market || ids.has(id)) return null;
@@ -255,7 +269,7 @@ function stagedCsv(maxRows: number, expected: readonly string[] | undefined, ret
     }
     if (ids.size >= maxRows) throw new ExportOverflow();
     if (fields.length !== header.length) invalid();
-    const id = idOf(fields[idIndex]);
+    const id = rowIdOf(fields[idIndex]);
     if (!id || (!retain && id.length > 64) || ids.has(id)) invalid();
     ids.add(id);
     if (!retain) return;

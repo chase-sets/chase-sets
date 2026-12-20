@@ -11,7 +11,14 @@ import {
 export { sealedProductLines } from "./contract";
 export type SealedSelection = { productLineId: number; setId: number; setName: string };
 export type SealedRequest =
-  | { endpoint: "search"; productLineId: number; setName: string; from: number; includeProductLine: boolean }
+  | {
+      endpoint: "search";
+      productLineId: number;
+      setName: string;
+      from: number;
+      includeProductLine: boolean;
+      productTypeName?: string;
+    }
   | { endpoint: "detail"; productId: number };
 export type SealedFetch = (request: SealedRequest) => Promise<SealedRequestResult>;
 export type SealedReceipt = {
@@ -45,12 +52,13 @@ export const newSealedReceipt = (): SealedReceipt => ({
   verdict: "incomplete",
 });
 const id = z.number().int().min(1).max(2_147_483_647);
+const maxFacetValues = 32;
 const summary = z.object({
   productId: id,
   productName: z.string(),
   productLineId: id,
   productLineName: z.string(),
-  productTypeName: z.string().optional(),
+  productTypeId: z.number().int().nonnegative().max(2_147_483_647).optional(),
   setId: id,
   setName: z.string(),
   setUrlName: z.string(),
@@ -64,6 +72,19 @@ const summary = z.object({
     cardType: z.array(z.string()).nullish(),
   }),
 });
+const aggregation = z.object({
+  productTypeName: z
+    .array(
+      z.object({
+        value: z.string().min(1).max(256),
+        count: z.number().int().nonnegative(),
+        urlValue: z.string(),
+        isActive: z.boolean(),
+      }),
+    )
+    .max(maxFacetValues)
+    .optional(),
+});
 const search = z.object({
   errors: z.array(z.unknown()).length(0),
   results: z
@@ -72,6 +93,7 @@ const search = z.object({
         results: z.array(summary).max(24),
         totalResults: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
         resultId: z.string(),
+        aggregations: aggregation.optional(),
       }),
     )
     .length(1),
@@ -80,6 +102,7 @@ const search = z.object({
 export { search as sealedSearchResponse };
 export const sealedCollectionLimits = {
   maxPages: 500,
+  maxFacetValues,
   maxProducts: sealedRequestMaxProducts,
   maxDetailBytes: 16 * 1024 * 1024,
 } as const;
@@ -151,8 +174,9 @@ export async function collectSealedProducts(input: {
   for (const includeProductLine of [true, false]) {
     const unique = new Set<number>();
     const candidates = new Set<number>();
+    let facetValues: { value: string; count: number }[] | undefined;
     let total: number | null = null;
-    for (let pageNumber = 0; ; pageNumber++) {
+    for (;;) {
       if (receipt.pages >= sealedCollectionLimits.maxPages) {
         publish();
         return { receipt, details };
@@ -161,7 +185,7 @@ export async function collectSealedProducts(input: {
         endpoint: "search",
         productLineId: line.id,
         setName: input.selection.setName,
-        from: pageNumber * 24,
+        from: 0,
         includeProductLine,
       });
       if (!result) {
@@ -178,6 +202,40 @@ export async function collectSealedProducts(input: {
         return { receipt, details };
       }
       const page = parsed.data.results[0]!;
+      const facets = page.aggregations?.productTypeName;
+      if (!facets) {
+        receipt.requests.at(-1)!.code = "invalid-response";
+        receipt.shape = [
+          {
+            stage: "search",
+            path: "results[].aggregations.productTypeName",
+            issue: "invalid_value",
+            received: sealedShapeKind(page.aggregations?.productTypeName),
+          },
+        ];
+        receipt.verdict = "unqualified";
+        publish();
+        return { receipt, details };
+      }
+      const facetTotal = facets.reduce((sum, facet) => sum + facet.count, 0);
+      if (facetTotal !== page.totalResults && !(page.totalResults === 0 && facets.length === 0)) {
+        receipt.requests.at(-1)!.code = "invalid-response";
+        receipt.shape = [
+          {
+            stage: "search",
+            path: "results[].aggregations.productTypeName",
+            issue: "invalid_value",
+            received: "array",
+          },
+        ];
+        receipt.verdict = "unqualified";
+        publish();
+        return { receipt, details };
+      }
+      facetValues = facets
+        .filter(({ value }) => value !== "Cards")
+        .filter((facet, index, values) => values.findIndex(({ value }) => value === facet.value) === index)
+        .map(({ value, count }) => ({ value, count }));
       receipt.pages++;
       if (total === null) {
         total = page.totalResults;
@@ -187,7 +245,10 @@ export async function collectSealedProducts(input: {
         publish();
         return { receipt, details };
       }
-      const previous = unique.size;
+      if (page.results.length !== Math.min(24, total)) {
+        publish();
+        return { receipt, details };
+      }
       for (const product of page.results) {
         sawSearchHits = true;
         firstHit ??= product;
@@ -200,19 +261,89 @@ export async function collectSealedProducts(input: {
           product.setName === input.selection.setName
         ) {
           sawExactSet = true;
-          if (product.sealed || /sealed|booster|bundle|deck/i.test(product.productTypeName ?? ""))
-            candidates.add(product.productId);
         }
       }
       receipt.summaries = unique.size;
       publish();
-      if (
-        unique.size - previous !== page.results.length ||
-        unique.size > total ||
-        (unique.size < total && (page.results.length < 24 || previous === unique.size))
-      )
-        return { receipt, details };
-      if (unique.size === total) break;
+      break;
+    }
+    for (const facet of facetValues ?? []) {
+      const filtered = new Set<number>();
+      let filteredTotal: number | null = null;
+      for (let filteredPage = 0; ; filteredPage++) {
+        if (receipt.pages >= sealedCollectionLimits.maxPages) {
+          publish();
+          return { receipt, details };
+        }
+        const result = await request({
+          endpoint: "search",
+          productLineId: line.id,
+          setName: input.selection.setName,
+          from: filteredPage * 24,
+          includeProductLine,
+          productTypeName: facet.value,
+        });
+        if (!result) {
+          receipt.verdict = "unqualified";
+          publish();
+          return { receipt, details };
+        }
+        const parsed = search.safeParse(result.body);
+        if (!parsed.success) {
+          receipt.requests.at(-1)!.code = "invalid-response";
+          receipt.shape = describeSealedShape("search", result.body, parsed.error);
+          receipt.verdict = "unqualified";
+          publish();
+          return { receipt, details };
+        }
+        const page = parsed.data.results[0]!;
+        receipt.pages++;
+        filteredTotal ??= page.totalResults;
+        if (filteredPage === 0 && filteredTotal !== facet.count) {
+          receipt.requests.at(-1)!.code = "invalid-response";
+          receipt.shape = [
+            {
+              stage: "search",
+              path: "results[].totalResults",
+              issue: "invalid_value",
+              received: "number",
+            },
+          ];
+          receipt.verdict = "unqualified";
+          publish();
+          return { receipt, details };
+        }
+        if (page.totalResults !== filteredTotal || filteredTotal > sealedCollectionLimits.maxProducts) {
+          publish();
+          return { receipt, details };
+        }
+        const previous = filtered.size;
+        for (const product of page.results) {
+          sawSearchHits = true;
+          firstHit ??= product;
+          for (const key of sealedSearchIdentityKeys) if (product[key] === expected[key]) matched.add(key);
+          filtered.add(product.productId);
+          unique.add(product.productId);
+          if (
+            product.productLineId === line.id &&
+            product.productLineName === line.name &&
+            product.setId === input.selection.setId &&
+            product.setName === input.selection.setName
+          ) {
+            sawExactSet = true;
+            candidates.add(product.productId);
+          }
+        }
+        receipt.summaries = unique.size;
+        publish();
+        if (
+          filtered.size - previous !== page.results.length ||
+          filtered.size > filteredTotal ||
+          (filtered.size < filteredTotal && (page.results.length < 24 || previous === filtered.size))
+        )
+          return { receipt, details };
+        if (filtered.size === filteredTotal) break;
+      }
     }
     receipt.sealedCandidates = candidates.size;
     if (candidates.size === 0 && includeProductLine) continue;

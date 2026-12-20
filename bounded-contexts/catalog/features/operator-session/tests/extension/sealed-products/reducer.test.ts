@@ -164,9 +164,15 @@ describe("sealed product reduction and run", () => {
                   {
                     totalResults: 25,
                     resultId: "synthetic",
+                    aggregations: {
+                      productTypeName: [
+                        { value: "Sealed Products", urlValue: "sealed-products", count: 25, isActive: false },
+                      ],
+                    },
                     results: Array.from({ length: request.from === 0 ? 24 : 1 }, (_, index) => ({
                       ...detail(),
                       productId: request.from + index + 1,
+                      productTypeId: 0,
                       setUrlName: "synthetic",
                     })),
                   },

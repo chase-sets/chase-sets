@@ -1624,6 +1624,11 @@ describe("shared CI gate plan", () => {
     expect(action).toContain("        corten check 2>&1 | tee corten-check.log\n");
     expect(action).toContain('        ! grep -q "were not type-checked" corten-check.log\n');
     expect(action).toContain('cargo install --locked --git "$git" --rev "$rev" corten-cli');
+    expect(action).toContain(
+      '        timeout --signal=TERM --kill-after=30s 10m cargo install --locked --git "$git" --rev "$rev" corten-cli\n',
+    );
+    expect(action).toContain('        CARGO_HTTP_TIMEOUT: "30"\n');
+    expect(action).toContain('        CARGO_NET_RETRY: "2"\n');
     expect(action).toContain("run: node --import=tsx deployables/corten-pilot/scripts/export.mjs --check");
     // The advisory check skips pull requests that touch only these pilot-specific inputs.
     for (const ignored of [

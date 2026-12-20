@@ -6528,6 +6528,35 @@ async fn an_access_records_address_opens_the_team_tab_with_that_records_detail()
     assert_eq!(paths, ["/api/identity/access-hub/accounts/acc_1"; 2], "the record's key is not sent to Identity");
 }
 
+/// A membership whose role staff cannot grant shows that role as the current, unsubmittable choice,
+/// so pressing Change Role without picking one never moves it to the first grantable role.
+#[tokio::test]
+async fn a_non_grantable_role_is_shown_but_never_submitted() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get("/access/accounts/acc_1?tab=team&membership=mem_1", Some("access-admin"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains(r#"<option value="custom-auditor" selected disabled>"#), "{html}");
+    assert!(!html.contains(r#"<option value="owner" selected>"#), "{html}");
+
+    for body in [
+        "intent=change-membership-role&membershipId=mem_1",
+        "intent=change-membership-role&membershipId=mem_1&roleKey=custom-auditor",
+        "intent=change-membership-role&membershipId=mem_1&roleKey=platform-admin",
+    ] {
+        let (status, _, _) = pilot.send(post_as("access-admin", "/access/accounts/acc_1", body, false)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    }
+    let writes = pilot.calls_to("/api/identity/").into_iter().filter(|c| c.method != Method::GET).count();
+    assert_eq!(writes, 0, "a non-grantable role is refused before Identity");
+
+    let body = "intent=change-membership-role&membershipId=mem_1&roleKey=manager";
+    let (status, _, _) = pilot.send(post_as("access-admin", "/access/accounts/acc_1", body, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let puts: Vec<String> =
+        pilot.calls_to("/api/identity/").into_iter().filter(|c| c.method == Method::PUT).map(|c| c.path).collect();
+    assert_eq!(puts, ["/api/identity/memberships/mem_1/role"]);
+}
+
 #[tokio::test]
 async fn a_workspace_form_writes_to_identity_and_reads_the_page_after_it() {
     let pilot = Pilot::new().await;
