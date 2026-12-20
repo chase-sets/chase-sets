@@ -219,6 +219,22 @@ async function workerRequest(phase, body, continuationField = null) {
   const field = strings[0]?.[0] || null;
   const shape = closedShape(text, field);
   if (!shape) throw new Error("ack-shape-refused");
+  const product = await import("./product-runtime.js");
+  const candidate = {
+    status: response.status,
+    contentType: "application/json",
+    maxBytes: 65_536,
+    fields: shape.fields,
+  };
+  try {
+    await product.acknowledge(
+      response.clone(),
+      candidate,
+      phase === "initialize" ? continuationType(continuation) || "url-safe-token" : "url-safe-token",
+    );
+  } catch {
+    throw new Error("product-acknowledgement-refused");
+  }
   const continuation = strings[0]?.[1];
   return {
     response,
