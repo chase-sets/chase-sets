@@ -52,7 +52,6 @@ pub use status_badge::StatusBadge;
 pub const COMPONENTS: &[Component] = &[
     theme::TOKENS,
     platform::ui::motion::Motion,
-    platform::ui::motion::PageTransition {},
     platform::ui::motion::page::COMPONENT,
     platform::ui::appearance::AppearanceSheet,
     platform::ui::appearance::handlers::COMPONENT,
