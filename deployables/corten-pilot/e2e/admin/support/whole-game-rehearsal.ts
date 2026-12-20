@@ -3,7 +3,11 @@
 // journeys make from what the UI and its admin API reads return, so the
 // decisions stay pure and are pinned by scripts/catalog-whole-game-rehearsal.test.mjs.
 // It must not import Playwright or any bounded-context runtime.
-import type { CatalogMergeCandidateApplicationDiagnosticCode, CatalogServices } from "@chase-sets/catalog/server";
+import type {
+  CatalogItemPublicationReasonCode,
+  CatalogMergeCandidateApplicationDiagnosticCode,
+  CatalogServices,
+} from "@chase-sets/catalog/server";
 
 const displayIdentityFailureCode = "promotion-plan-blocked:display-identity-unresolvable";
 
@@ -510,16 +514,25 @@ export function promotedCatalogItems(jobs: readonly WholeGamePromoteJob[]): Whol
 
 export type WholeGamePublishDraft = Readonly<{ catalogItemId: string; blueprintId: string }>;
 
-// Keep this support module independent from Catalog runtime imports while making
+// Keep this support module independent from Catalog runtime values while making
 // the receipt's blocked-draft breakdown fail closed if the runtime union changes.
 export const wholeGamePublishReasonCodes = [
   "display-identity-degraded",
   "display-identity-unavailable",
   "display-identity-outdated",
   "publication-precondition",
-] as const;
+] as const satisfies readonly CatalogItemPublicationReasonCode[];
+type WholeGamePublishReasonCodeMissingFromCopy = Exclude<
+  CatalogItemPublicationReasonCode,
+  (typeof wholeGamePublishReasonCodes)[number]
+>;
+const wholeGamePublishReasonCodeCopyIsComplete: [WholeGamePublishReasonCodeMissingFromCopy] extends [never]
+  ? true
+  : false = true;
 export type WholeGamePublishReasonCode = (typeof wholeGamePublishReasonCodes)[number];
-const wholeGamePublishReasonCodeSet = new Set<unknown>(wholeGamePublishReasonCodes);
+const wholeGamePublishReasonCodeSet = new Set<unknown>(
+  wholeGamePublishReasonCodeCopyIsComplete ? wholeGamePublishReasonCodes : [],
+);
 
 function isWholeGamePublishReasonCode(value: unknown): value is WholeGamePublishReasonCode {
   return wholeGamePublishReasonCodeSet.has(value);
@@ -898,9 +911,9 @@ export function validateWholeGameReceipt(value: unknown): readonly string[] {
       if (blockedByReasonCode === null) {
         if (settle.draftsBlocked !== null) errors.push("settle.draftsBlockedByReasonCode");
       } else {
+        if (settle.draftsBlocked === null) errors.push("settle.draftsBlocked-nullability");
         const expectedCodes = [...wholeGamePublishReasonCodes].sort();
         if (
-          blockedByReasonCode === null ||
           typeof blockedByReasonCode !== "object" ||
           Array.isArray(blockedByReasonCode) ||
           Object.keys(blockedByReasonCode).sort().join("\u0000") !== expectedCodes.join("\u0000")
@@ -958,6 +971,7 @@ export function validateWholeGameReceipt(value: unknown): readonly string[] {
     }
   }
   if (receipt.state === "blocked") {
+    if (receipt.journeyScope !== "full-game-settle") errors.push("blocked-state-journey");
     const settle = receipt.settle as Record<string, unknown> | null;
     if (
       !settle ||

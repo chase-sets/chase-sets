@@ -7998,13 +7998,12 @@ async function wholeGameSettle(
     counts.draftsBlockedByReasonCode = emptyWholeGameBlockedReasonCounts();
     // Keep Corten's form-encoded GET preview below ordinary request-line limits (232 IDs will not fit).
     const publishBatchSize = 40;
-    // Classify every created draft before submitting any publication command. A
-    // blocked item is evidence, not a candidate for the mutating publish path.
-    const publishPlans: WholeGamePublishClassification[] = [];
+    // Preview and submit each batch in order. Publication-precondition blocks
+    // are withheld; display-identity blocks remain submitted because the
+    // Catalog command can repair those states.
     for (let offset = 0; offset < createdDrafts.length; offset += publishBatchSize) {
       const drafts = createdDrafts.slice(offset, offset + publishBatchSize);
       const classification = await previewWholeGameCatalogItems(page, drafts, runtime);
-      publishPlans.push(classification);
       counts.publishPreviewed += 1;
       counts.draftsBlocked = (counts.draftsBlocked ?? 0) + classification.blockedCount;
       const blockedByReasonCode: Record<WholeGamePublishReasonCode, number> =
@@ -8014,18 +8013,16 @@ async function wholeGameSettle(
       }
       counts.draftsBlockedByReasonCode = blockedByReasonCode;
       counts.draftsRemaining! -= classification.blockedCount;
-    }
-    for (const { readyDrafts, preview } of publishPlans) {
-      if (readyDrafts.length === 0) continue;
+      if (classification.readyDrafts.length === 0) continue;
       // Retain the receipt field name for existing readers; it counts explicit-ID publish selections.
       counts.publishFilters += 1;
       const jobId = await submitWholeGamePublish(
         page,
-        preview.item_ids.filter((id) => readyDrafts.some((draft) => draft.catalogItemId === id)),
+        classification.readyDrafts.map((draft) => draft.catalogItemId),
         runtime,
       );
       await waitForWholeGamePublishJob(page, jobId, runtime);
-      for (const { catalogItemId } of readyDrafts) {
+      for (const { catalogItemId } of classification.readyDrafts) {
         const item = await readPublishedCatalogItem(page, catalogItemId, runtime);
         if (item.status !== "active") throw new WholeGameRehearsalRefusal("promoted-draft-not-published");
         counts.published += 1;
@@ -8260,11 +8257,11 @@ async function publishThroughCatalogItems(
   return submitWholeGamePublish(page, classification.preview.item_ids, runtime);
 }
 
-const previewWholeGameCatalogItems = async (
+async function previewWholeGameCatalogItems(
   page: Page,
   drafts: readonly WholeGamePublishDraft[],
   runtime?: WholeGameRuntime,
-): Promise<WholeGamePublishClassification> => {
+): Promise<WholeGamePublishClassification> {
   await gotoWholeGamePage(page, "/catalog/catalog-items?status=draft", runtime);
   const preview = await postWholeGamePublish<WholeGamePublishPreview>(
     page,
@@ -8276,17 +8273,22 @@ const previewWholeGameCatalogItems = async (
   const byId = new Map(drafts.map((draft) => [draft.catalogItemId, draft]));
   const readyDrafts: WholeGamePublishDraft[] = [];
   const blockedByReasonCode = emptyWholeGameBlockedReasonCounts();
+  let blockedCount = 0;
   for (const candidate of preview.candidates) {
-    if (candidate.outcome === "ready") readyDrafts.push(byId.get(candidate.catalog_item_id)!);
-    else blockedByReasonCode[candidate.reason_code!] += 1;
+    if (candidate.outcome === "ready" || candidate.reason_code !== "publication-precondition") {
+      readyDrafts.push(byId.get(candidate.catalog_item_id)!);
+    } else {
+      blockedCount += 1;
+      blockedByReasonCode[candidate.reason_code] += 1;
+    }
   }
   return {
     preview,
     readyDrafts,
-    blockedCount: preview.candidates.length - readyDrafts.length,
+    blockedCount,
     blockedByReasonCode,
   };
-};
+}
 
 function emptyWholeGameBlockedReasonCounts(): Record<WholeGamePublishReasonCode, number> {
   return Object.fromEntries(wholeGamePublishReasonCodes.map((code) => [code, 0])) as Record<
@@ -8295,18 +8297,18 @@ function emptyWholeGameBlockedReasonCounts(): Record<WholeGamePublishReasonCode,
   >;
 }
 
-const submitWholeGamePublish = async (
+async function submitWholeGamePublish(
   page: Page,
   itemIds: readonly string[],
   runtime?: WholeGameRuntime,
-): Promise<string> => {
+): Promise<string> {
   if (itemIds.length === 0) throw new WholeGameRehearsalRefusal("publish-empty-ready-selection");
   if (await isCortenAdminPage(page)) return publishThroughCortenItems(page, itemIds, runtime);
   // The React list can select only rendered rows. Use its existing API with the guarded IDs.
   const job = await postWholeGamePublish<{ jobId: string }>(page, "confirm", { itemIds }, runtime);
   if (typeof job.jobId !== "string" || !job.jobId) throw new WholeGameRehearsalRefusal("publish-job-not-observed");
   return job.jobId;
-};
+}
 
 // The pilot's server-rendered confirm form must carry exactly the fully guarded preview IDs.
 async function publishThroughCortenItems(
@@ -9704,6 +9706,21 @@ test.describe("catalog whole-game rehearsal journeys", () => {
     const at = new URL(page.url());
     expect(at.pathname).toBe("/catalog/catalog-items");
     expect(at.searchParams.get("job")).toBe("job-publish");
+  });
+
+  test("Corten admin: display-identity blocks remain in the submitted selection", async ({ page }) => {
+    const preview = fixturePublishPreview(2, (index) =>
+      index === 1 ? { outcome: "blocked", reason_code: "display-identity-unavailable" } : {},
+    );
+    const calls = await serveCortenPublishFixture(page, preview, preview.item_ids);
+    await expect(publishThroughCatalogItems(page, fixturePublishDrafts(preview), fixtureRuntime())).resolves.toBe(
+      "job-publish",
+    );
+    const confirms = calls.filter((call) => call.startsWith("POST /catalog/catalog-items/bulk/confirm"));
+    expect(confirms).toHaveLength(1);
+    expect(new URLSearchParams(confirms[0]!.slice(confirms[0]!.lastIndexOf(" ") + 1)).getAll("ids")).toEqual(
+      preview.item_ids,
+    );
   });
 
   test("Corten admin: publish refuses before confirm when the guard or the pilot's selection disagrees", async ({

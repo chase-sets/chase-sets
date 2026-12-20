@@ -383,7 +383,13 @@ describe("whole-game repair regressions", () => {
   it("uses the Corten admin's declared routes for every whole-game page", () => {
     const routes = cortenAdminRoutePaths();
     const paths = [];
-    for (const name of ["wholeGameSettle", "submitPromoteAllReady", "publishThroughCatalogItems"]) {
+    for (const name of [
+      "wholeGameSettle",
+      "submitPromoteAllReady",
+      "publishThroughCatalogItems",
+      "previewWholeGameCatalogItems",
+      "submitWholeGamePublish",
+    ]) {
       const visit = (node) => {
         const address = ts.isTemplateExpression(node) ? node.head.text : ts.isStringLiteralLike(node) ? node.text : "";
         if (address.startsWith("/")) {
@@ -394,8 +400,7 @@ describe("whole-game repair regressions", () => {
       };
       visit(journeyFunction(name));
     }
-    expect(paths).toEqual(["/catalog/scopes/sync-batches", "/catalog/scopes/:id"]);
-    expect(journeySource.getText()).toContain('"/catalog/catalog-items?status=draft"');
+    expect(paths).toEqual(["/catalog/scopes/sync-batches", "/catalog/scopes/:id", "/catalog/catalog-items"]);
     for (const path of paths) expect(routes.has(path), path).toBe(true);
   });
 
@@ -822,7 +827,6 @@ describe("AC8 bounded complete reads", () => {
       submitPromoteAllReady: async () => "zero",
       waitForPromoteJob: async () => failedJob ?? zeroJob,
       readWholeGameJson: read,
-      publishThroughCatalogItems: publish,
       previewWholeGameCatalogItems: async (_page, drafts) => ({
         preview: {
           item_ids: drafts.map(({ catalogItemId }) => catalogItemId),
@@ -1775,6 +1779,14 @@ describe("AC4 publish preview guard", () => {
     expect(guard({ ...previewOf(25), total: 40 })).toBe("publish-preview-incomplete");
     expect(guard({ ...previewOf(25), item_ids: previewOf(24).item_ids })).toBe("publish-preview-incomplete");
   });
+
+  it.each([
+    ["reason-code-mismatch", (index) => (index === 0 ? { reason_code: "publication-precondition" } : {})],
+    ["reason-code-unknown", (index) => (index === 0 ? { outcome: "blocked", reason_code: "unknown-code" } : {})],
+    ["outcome-unknown", (index) => (index === 0 ? { outcome: "skipped" } : {})],
+  ])("refuses %s in a publish preview", (code, mutate) => {
+    expect(guard(previewOf(1, mutate), draftSelection(1))).toBe(`publish-preview-row-1-${code}`);
+  });
 });
 
 describe("AC5 support-safe receipt schema", () => {
@@ -1960,6 +1972,46 @@ describe("AC5 support-safe receipt schema", () => {
         settle: { ...blocked.settle, draftsBlocked: 3 },
       }),
     ).toContain("settle.draftsBlockedByReasonCode.total");
+  });
+
+  it("rejects invalid blocked terminal state and count combinations", () => {
+    const blocked = receipt({
+      state: "blocked",
+      settle: {
+        ...receipt().settle,
+        draftsRemaining: 0,
+        draftsBlocked: 1,
+        draftsBlockedByReasonCode: {
+          "display-identity-degraded": 0,
+          "display-identity-unavailable": 0,
+          "display-identity-outdated": 0,
+          "publication-precondition": 1,
+        },
+      },
+    });
+    expect(validateWholeGameReceipt({ ...blocked, journeyScope: "full-game-start" })).toContain(
+      "blocked-state-journey",
+    );
+    expect(validateWholeGameReceipt({ ...blocked, state: "settled" })).toContain("settled-with-remaining-work");
+    expect(
+      validateWholeGameReceipt({
+        ...blocked,
+        settle: { ...blocked.settle, draftsBlocked: null },
+      }),
+    ).toContain("settle.draftsBlocked-nullability");
+    expect(
+      validateWholeGameReceipt({
+        ...blocked,
+        settle: { ...blocked.settle, draftsBlockedByReasonCode: null },
+      }),
+    ).toContain("settle.draftsBlockedByReasonCode");
+    expect(
+      validateWholeGameReceipt({
+        ...blocked,
+        state: "blocked",
+        settle: { ...blocked.settle, readyRemaining: 1 },
+      }),
+    ).toContain("blocked-without-terminal-blocks");
   });
 
   it("rejects unsafe text, unknown fields and a settled claim with remaining work", () => {
