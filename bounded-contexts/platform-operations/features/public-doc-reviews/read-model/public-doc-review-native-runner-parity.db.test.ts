@@ -577,4 +577,37 @@ it.skipIf(!config)(
 
 // Each member's receipt is checkpoint:processed:blocked, Commercial Terms then Platform Operations; their positions
 // start at 1 and 1001, so each checkpoint shows the source its member read.
-const RECEIPTS: string[] = [];
+const RECEIPTS = [
+  "empty=applied 0:0:0 0:0:0",
+  // Every cited policy's revision, the uncited and non-string keys and the odd documents, then two confirmations
+  // that match no page; the creation is filtered out.
+  "a=applied 15:14:0 1002:2:0",
+  "a2=applied 15:0:0 1003:1:0",
+  // Pages flagged and the distinct revisions they name.
+  "a-pages=18:8",
+  "b-incumbent=2",
+  "b-native=applied 17:1:0 1005:1:0",
+  // A lost marker resets and replays both members in one step and settles, as the incumbent's sync does; an
+  // operator rebuild does the same.
+  "f-steps=reset,completed 17:16:0 1005:5:0",
+  "f-incumbent=completed",
+  "f-current=current",
+  "f-after=applied 17:0:0 1005:0:0",
+  "g-steps=reset,completed 17:16:0 1005:5:0",
+  "g-after=applied 17:0:0 1005:0:0",
+  // The confirmation time that is not a time blocks its stream and defers its later fact.
+  "c=applied 18:1:0 1007:2:1",
+  // The revision without a document blocks its stream and halts Platform Operations before c7.
+  "e=applied 21:3:1",
+  'e-blocked=[["platform-policy.document-pol_e",1],["platform-operations.public-doc-review-c6",1]]',
+  // Retrying a blocked stream on each member re-applies its fact, which still fails.
+  "r-retry=still blocked",
+  "r-retry=still blocked",
+  "r-retry-none=already resolved",
+  "r-retry-foreign=retry refused",
+  "r-retry-incumbent=still-blocked",
+  "r-retry-incumbent=still-blocked",
+  // The native replay stops at the blocked revision; the incumbent at its blocked streams.
+  "h-steps=reset,recovery stalled",
+  "h-incumbent=Projection group 'platform-operations.public-doc-review-queue-projection' cannot complete rebuild with blocked streams.",
+];
