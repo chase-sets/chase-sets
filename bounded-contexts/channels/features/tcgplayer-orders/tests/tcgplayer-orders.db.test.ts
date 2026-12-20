@@ -25,9 +25,12 @@ import { buildChannelsApi, type ChannelsApiEnv } from "../../../api";
 import { historyHeader } from "../domain/history-file";
 import { createTcgplayerOrderRuntime } from "../api/runtime";
 import { claimHistory, recordHistory, settleHistory } from "../read-model/history";
+import { setSaleAbsorption } from "../read-model/absorption";
+import type { HistoricalOrder } from "../domain/history";
 import { historySummary } from "../read-model/history-summary";
 import {
   composeTcgplayerOrderInbound,
+  historyAbsorptionPullId,
   type TcgplayerOrderObservation,
   type TcgplayerOrderRecord,
 } from "../domain/contracts";
@@ -324,6 +327,257 @@ describeDb("TCGplayer connector sale interpretation", () => {
     await recordHistory(db, scope.accountId, history, at(60), crypto.randomUUID());
     expect((await historySummary(db, scope.accountId, 0)).count).toBe(0);
     expect(await sales()).toHaveLength(1);
+  });
+  it("history-absorption: a never-enabled connection stays history only, then records each sale from the cutoff exactly once", async () => {
+    const at = historyClock(4 * 3_600_000);
+    const early = soldOrder("EARLY", at(-60));
+    // Never enabled: details are history only, as before automatic sales existed.
+    let { end } = await readHistory(at, 0, [early, soldOrder("FIRST", at(30))]);
+    expect(await historyObservations()).toEqual([]);
+    await runtime().interpretConnection("connection-1");
+    expect(await sales()).toHaveLength(0);
+    expect(await enableAutomaticSales(at(600))).toEqual({
+      kind: "state",
+      state: { enabled: true, absorbFrom: at(600).toISOString(), snapshotCapturedAt: null, revision: 1 },
+    });
+    // Sold exactly at the cutoff is absorbed; everything sold before it stays history only.
+    const sold = soldOrder("SOLD", at(600));
+    ({ end } = await readHistory(at, end + 3601, [early, soldOrder("FIRST", at(30)), sold]));
+    expect(await historyObservations()).toEqual([{ order_reference: "SOLD", sequence: 0, state: "pending" }]);
+    await runtime().interpretConnection("connection-1");
+    expect((await sales()).map((sale) => sale.payload)).toMatchObject([
+      { requestedQuantity: 2, soldAt: at(600).toISOString() },
+    ]);
+    expect(await historyObservations()).toEqual([{ order_reference: "SOLD", sequence: 0, state: "completed" }]);
+    expect(await openOrderAttention()).toEqual([]);
+    // The history class has no pull summary and is never reconciled as a pull.
+    expect(await pulls()).toEqual([]);
+    expect((await pools.channels.query("SELECT 1 FROM channel_order_history")).rows).toHaveLength(3);
+    const before = await effects();
+    await runtime().interpretConnection("connection-1");
+    expect(await effects()).toEqual(before);
+    // An identical re-read, even with a later lifecycle status and fees, writes nothing.
+    await readHistory(at, end + 3601, [early, { ...sold, status: "shipped", fees: 250 }]);
+    await runtime().interpretConnection("connection-1");
+    expect(await effects()).toEqual(before);
+    expect(await sales()).toHaveLength(1);
+  });
+  it("history-absorption: orders inside the snapshot capture interval raise attention and never record a sale", async () => {
+    const at = historyClock(2 * 3_600_000);
+    await seedLiveSnapshot(1, at(-1800), "connector-captured");
+    // An ingestion clock is not capture evidence, even on the newest generation.
+    await seedLiveSnapshot(2, at(-10), "ingest");
+    // Before automatic sales are on, the connector reads three details as history only.
+    const earlier = [
+      soldOrder("BEFORE", at(-1800 - 361)),
+      soldOrder("EDGE", at(-1800 - 360)),
+      soldOrder("INSIDE", at(-700)),
+    ];
+    const unchanged = "c".repeat(64);
+    const first = await readHistory(at, -600, earlier, unchanged);
+    expect(first.read).toEqual(["BEFORE", "EDGE", "INSIDE"]);
+    expect(await historyObservations()).toEqual([]);
+    expect(await enableAutomaticSales(at(0))).toMatchObject({
+      state: { absorbFrom: at(0).toISOString(), snapshotCapturedAt: at(-1800).toISOString() },
+    });
+    // Turning sales on sends the details already read from the interval on through one more read,
+    // although their summaries did not change. The order before the interval is not read again.
+    const second = await readHistory(at, first.end + 3601, [...earlier, soldOrder("AFTER", at(0))], unchanged);
+    expect(second.read).toEqual(["AFTER", "EDGE", "INSIDE"]);
+    expect((await historyObservations()).map((row) => row.order_reference)).toEqual(["AFTER", "EDGE", "INSIDE"]);
+    await runtime().interpretConnection("connection-1");
+    expect((await sales()).map((sale) => sale.payload.soldAt)).toEqual([at(0).toISOString()]);
+    expect(await openOrderAttention()).toEqual([
+      { order_reference: "EDGE", reason: "tcgplayer-order-in-snapshot-interval" },
+      { order_reference: "INSIDE", reason: "tcgplayer-order-in-snapshot-interval" },
+    ]);
+    expect(
+      (await readConnectionAttention(pools.channels, { accountId: "account-1" }))[0]?.orders?.items.map((item) => [
+        item.externalOrderReference,
+        item.reason,
+      ]),
+    ).toEqual([
+      ["EDGE", "tcgplayer-order-in-snapshot-interval"],
+      ["INSIDE", "tcgplayer-order-in-snapshot-interval"],
+    ]);
+    expect((await historyObservations()).every((row) => row.state === "completed")).toBe(true);
+    const before = await effects();
+    await runtime().interpretConnection("connection-1");
+    expect(await effects()).toEqual(before);
+    // Turning sales off and on again moves the cutoff later; the interval orders still never sell.
+    await withPgTransaction(pools.channels, (tx) =>
+      setSaleAbsorption(tx, { accountId: "account-1", connectionId: "connection-1", enabled: false }, at(4000)),
+    );
+    await enableAutomaticSales(at(4100));
+    const third = await readHistory(at, second.end + 3601, [...earlier, soldOrder("AFTER", at(0))], unchanged);
+    expect(third.read).toEqual(["AFTER", "EDGE", "INSIDE"]);
+    await runtime().interpretConnection("connection-1");
+    expect(await effects()).toEqual(before);
+    expect(await sales()).toHaveLength(1);
+  });
+  it("history-absorption: a first-seen cancelled order records nothing; cancelled after its sale raises attention without restock", async () => {
+    const at = historyClock(2 * 3_600_000);
+    await enableAutomaticSales(at(0));
+    const gone = soldOrder("GONE", at(5), { status: "cancelled", refund: 2000 });
+    const kept = soldOrder("KEPT", at(5));
+    const { end } = await readHistory(at, 10, [gone, kept]);
+    expect(await historyObservations()).toEqual([{ order_reference: "KEPT", sequence: 0, state: "pending" }]);
+    // An admitted pull record that is already cancelled consumes no stock either.
+    await admit({ ...order, orderNumber: "PULL-GONE", soldAt: at(5).toISOString(), cancelled: true });
+    await runtime().interpretConnection("connection-1");
+    expect(await sales()).toHaveLength(1);
+    expect(await openOrderAttention()).toEqual([]);
+    const inventory = await inventoryEvents();
+    await readHistory(at, end + 3601, [gone, { ...kept, status: "cancelled", refund: 2000 }]);
+    expect(await historyObservations()).toEqual([
+      { order_reference: "KEPT", sequence: 0, state: "completed" },
+      { order_reference: "KEPT", sequence: 1, state: "pending" },
+    ]);
+    await runtime().interpretConnection("connection-1");
+    expect(await openOrderAttention()).toEqual([{ order_reference: "KEPT", reason: "tcgplayer-order-cancelled" }]);
+    // The sale stays and Inventory is not reversed: the seller decides what to do with the stock.
+    expect(await inventoryEvents()).toEqual(inventory);
+    expect((await historyObservations()).every((row) => row.state === "completed")).toBe(true);
+    const before = await effects();
+    await runtime().interpretConnection("connection-1");
+    expect(await effects()).toEqual(before);
+  });
+  it("history-absorption: a changed re-read keeps the first sale behind a gap with attention; repeated SKU rows are one summed sale", async () => {
+    const at = historyClock(2 * 3_600_000);
+    await enableAutomaticSales(at(0));
+    const [line] = order.lines;
+    const split = soldOrder("CHANGED", at(5), { lines: [{ ...line!, quantity: 1 }, line!] });
+    let { end } = await readHistory(at, 10, [split]);
+    await runtime().interpretConnection("connection-1");
+    expect((await sales()).map((sale) => sale.payload.requestedQuantity)).toEqual([3]);
+    ({ end } = await readHistory(at, end + 3601, [{ ...split, lines: [{ ...line!, quantity: 4 }] }]));
+    await runtime().interpretConnection("connection-1");
+    expect(await historyObservations()).toEqual([
+      { order_reference: "CHANGED", sequence: 0, state: "completed" },
+      { order_reference: "CHANGED", sequence: 1, state: "gap" },
+    ]);
+    expect(await openOrderAttention()).toEqual([
+      { order_reference: "CHANGED", reason: "tcgplayer-order-recording-refused" },
+    ]);
+    expect((await sales()).map((sale) => sale.payload.requestedQuantity)).toEqual([3]);
+    const attention = (await effects())[0]!.attention;
+    await runtime().interpretConnection("connection-1");
+    expect((await effects())[0]!.attention).toEqual(attention);
+    // The order reads as first recorded again, now as one row: a third read that settles the gap.
+    await readHistory(at, end + 3601, [{ ...split, lines: [{ ...line!, quantity: 3 }] }]);
+    await runtime().interpretConnection("connection-1");
+    expect((await historyObservations()).map((row) => [row.sequence, row.state])).toEqual([
+      [0, "completed"],
+      [1, "completed"],
+      [2, "completed"],
+    ]);
+    expect(await openOrderAttention()).toEqual([]);
+    expect((await sales()).map((sale) => sale.payload.requestedQuantity)).toEqual([3]);
+  });
+  it("history-absorption: an unmapped SKU waits as a gap with attention and records once after it is linked", async () => {
+    const at = historyClock(2 * 3_600_000);
+    await enableAutomaticSales(at(0));
+    const unmapped = soldOrder("UNMAPPED", at(5), { lines: [{ ...order.lines[0]!, skuId: "103" }] });
+    const { end } = await readHistory(at, 10, [unmapped]);
+    await runtime().interpretConnection("connection-1");
+    expect(await sales()).toHaveLength(0);
+    expect(await historyObservations()).toEqual([{ order_reference: "UNMAPPED", sequence: 0, state: "gap" }]);
+    expect(await openOrderAttention()).toEqual([{ order_reference: "UNMAPPED", reason: "tcgplayer-order-unmapped" }]);
+    await link("103", "Near Mint");
+    await runtime().interpretConnection("connection-1");
+    expect(await sales()).toHaveLength(1);
+    expect(await openOrderAttention()).toEqual([]);
+    await readHistory(at, end + 3601, [unmapped]);
+    await runtime().interpretConnection("connection-1");
+    expect(await historyObservations()).toEqual([{ order_reference: "UNMAPPED", sequence: 0, state: "completed" }]);
+    expect(await sales()).toHaveLength(1);
+  });
+  it("history-absorption: a scan restarted after a lost detail lease resumes the unread order and a rescan records nothing twice", async () => {
+    const at = historyClock(2 * 3_600_000);
+    const db = pools.channels;
+    await enableAutomaticSales(at(0));
+    const claim = (seconds: number) =>
+      withPgTransaction(db, (tx) => claimHistory(tx, historyScope, "granted", at(seconds)));
+    const settle = (lease: string, seconds: number, result: Parameters<typeof settleHistory>[3]) =>
+      withPgTransaction(db, (tx) => settleHistory(tx, historyScope, lease, result, at(seconds)));
+    const detail = (orderNumber: string) =>
+      ({ kind: "detail", seller: historySeller, order: soldOrder(orderNumber, at(5)) }) as const;
+    const page = (await claim(10))!;
+    await settle(page.lease, 22, { kind: "page", seller: historySeller, references: ["A", "B"], total: 2 });
+    const first = (await claim(33))!;
+    expect(first.orderNumber).toBe("A");
+    await settle(first.lease, 45, detail("A"));
+    await runtime().interpretConnection("connection-1");
+    expect(await sales()).toHaveLength(1);
+    // The connector takes B and never reports: its lease and the provider cooldown both run out.
+    const lost = (await claim(56))!;
+    expect(lost.orderNumber).toBe("B");
+    expect(await claim(57)).toBeNull();
+    await expect(settle(lost.lease, 150, detail("B"))).rejects.toThrow("conflict");
+    expect((await historyObservations()).map((row) => row.order_reference)).toEqual(["A"]);
+    const resumed = (await claim(207))!;
+    expect(resumed).toMatchObject({ orderNumber: "B", scanId: lost.scanId });
+    await settle(resumed.lease, 219, detail("B"));
+    await runtime().interpretConnection("connection-1");
+    expect(await sales()).toHaveLength(2);
+    const before = await effects();
+    // The next scan lists both orders without signatures, so both details are read again.
+    await readHistory(at, 219 + 3601, [soldOrder("A", at(5)), soldOrder("B", at(5))]);
+    await runtime().interpretConnection("connection-1");
+    expect(await effects()).toEqual(before);
+    expect(await sales()).toHaveLength(2);
+  });
+  it("history-absorption: an admitted connector record cannot claim the history class", async () => {
+    await enableAutomaticSales(new Date(Date.parse(order.soldAt) - 1000));
+    await admit({ ...order, pullId: historyAbsorptionPullId });
+    await runtime().interpretConnection("connection-1");
+    expect(await observations()).toEqual([{ state: "invalid" }]);
+    expect(await sales()).toHaveLength(0);
+  });
+  it("history-absorption: the automatic-sales switch returns the committed cutoff through the real Channels route", async () => {
+    const { services } = await canaryConnector();
+    const app = new Hono<ChannelsApiEnv>();
+    const actor = { accountId: "account-1", permissions: ["channels.view", "channels.manage", "orders.view"] };
+    app.use("*", async (c, next) => {
+      c.set("actor", actor);
+      await next();
+    });
+    app.route("/api/channels", buildChannelsApi(services));
+    const url = (connectionId: string) => `/api/channels/connections/${connectionId}/automatic-sales`;
+    const post = (enabled: boolean, connectionId = "connection-1") =>
+      app.request(url(connectionId), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled }),
+      });
+    const off = { enabled: false, absorbFrom: null, snapshotCapturedAt: null, revision: 0 };
+    expect(await (await app.request(url("connection-1"))).json()).toEqual(off);
+    expect((await post(true)).status).toBe(403);
+    actor.permissions.push("orders.manage");
+    const started = Date.now();
+    const on = (await (await post(true)).json()) as { absorbFrom: string };
+    expect(on).toMatchObject({ enabled: true, snapshotCapturedAt: null, revision: 1 });
+    expect(Date.parse(on.absorbFrom)).toBeGreaterThanOrEqual(started);
+    expect(Date.parse(on.absorbFrom)).toBeLessThanOrEqual(Date.now());
+    // Repeating the command returns the same committed cutoff instead of moving it forward.
+    expect(await (await post(true)).json()).toEqual(on);
+    expect(await (await app.request(url("connection-1"))).json()).toEqual(on);
+    expect((await post(true, "connection-unknown")).status).toBe(404);
+    await seedScheduledConnection("connection-2");
+    await pools.channels.query(
+      "UPDATE channel_connections SET status='disconnected' WHERE connection_id='connection-2'",
+    );
+    const refused = await post(true, "connection-2");
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toEqual({ error: { code: "connection-not-active" } });
+    actor.accountId = "account-2";
+    expect((await app.request(url("connection-1"))).status).toBe(404);
+    expect((await post(false)).status).toBe(404);
+    actor.accountId = "account-1";
+    expect(await (await post(false)).json()).toEqual({ ...off, revision: 2 });
+    expect((await pools.channels.query("SELECT connection_id FROM channel_order_absorption")).rows).toEqual([
+      { connection_id: "connection-1" },
+    ]);
   });
   it("claims one exact founder page, survives lost post/report, and commits stock and sale economics exactly once", async () => {
     const startedAt = Date.now();
@@ -1569,6 +1823,115 @@ async function canaryConnector() {
     };
   }
   return { services, pair, start, actor };
+}
+
+const historyScope = { accountId: "account-1", connectionId: "connection-1", pairingId: "pair-1" };
+const historySeller = "a".repeat(64);
+/** Scan seconds on a clock that starts in the recent past, so absorbed sales are not backdated. */
+function historyClock(agoMs: number) {
+  const base = Math.floor((Date.now() - agoMs) / 1000) * 1000;
+  return (seconds: number) => new Date(base + seconds * 1000);
+}
+function soldOrder(orderNumber: string, soldAt: Date, overrides: Partial<HistoricalOrder> = {}): HistoricalOrder {
+  return {
+    orderNumber,
+    soldAt: soldAt.toISOString(),
+    status: "ready",
+    lines: order.lines,
+    gross: 2000,
+    fees: null,
+    shipping: null,
+    refund: null,
+    ...overrides,
+  };
+}
+function enableAutomaticSales(now: Date) {
+  return withPgTransaction(pools.channels, (tx) =>
+    setSaleAbsorption(tx, { accountId: "account-1", connectionId: "connection-1", enabled: true }, now),
+  );
+}
+/**
+ * One whole order-history scan: the roster page, then every detail the scan asks for. A summary
+ * signature lets the scan skip details it already read, as the seller's connector reports them.
+ */
+async function readHistory(
+  at: (seconds: number) => Date,
+  start: number,
+  orders: readonly HistoricalOrder[],
+  signature: string | null = null,
+) {
+  const db = pools.channels;
+  const claim = (seconds: number) =>
+    withPgTransaction(db, (tx) => claimHistory(tx, historyScope, "granted", at(seconds)));
+  const page = (await claim(start))!;
+  expect(page).toMatchObject({ orderNumber: null, offset: 0 });
+  await withPgTransaction(db, (tx) =>
+    settleHistory(
+      tx,
+      historyScope,
+      page.lease,
+      {
+        kind: "page",
+        seller: historySeller,
+        references: orders.map((detail) => detail.orderNumber),
+        total: orders.length,
+        ...(signature === null ? {} : { signatures: orders.map(() => signature) }),
+      },
+      at(start + 12),
+    ),
+  );
+  const read: string[] = [];
+  let seconds = start;
+  for (let work = await claim(seconds + 23); work; work = await claim(seconds + 23)) {
+    seconds += 23;
+    const { lease, orderNumber } = work;
+    const detail = orders.find((candidate) => candidate.orderNumber === orderNumber)!;
+    await withPgTransaction(db, (tx) =>
+      settleHistory(
+        tx,
+        historyScope,
+        lease,
+        { kind: "detail", seller: historySeller, order: detail },
+        at(seconds + 12),
+      ),
+    );
+    read.push(detail.orderNumber);
+  }
+  expect((await db.query("SELECT status FROM channel_order_history_scans")).rows).toEqual([{ status: "sampled" }]);
+  return { end: seconds + 12, read };
+}
+async function historyObservations() {
+  return (
+    await pools.channels.query<{ order_reference: string; sequence: number; state: string }>(
+      `SELECT order_reference,sequence::integer AS sequence,state FROM channel_order_observations
+       WHERE pull_id=$1 ORDER BY order_reference,sequence`,
+      [historyAbsorptionPullId],
+    )
+  ).rows;
+}
+async function openOrderAttention() {
+  return (
+    await pools.channels.query<{ order_reference: string; reason: string }>(
+      `SELECT order_reference,reason FROM channel_order_attention WHERE resolved_at IS NULL
+       ORDER BY order_reference,reason`,
+    )
+  ).rows;
+}
+async function inventoryEvents() {
+  return (
+    await pools.inventory.query<{ event_type: string; payload: unknown }>(
+      `SELECT event_type,payload FROM event_store_events ORDER BY global_position`,
+    )
+  ).rows;
+}
+async function seedLiveSnapshot(generation: number, capturedAt: Date, source: "connector-captured" | "ingest") {
+  await pools.channels.query(
+    `INSERT INTO channel_inventory_snapshots
+      (snapshot_id,snapshot_generation,connection_id,provider_key,surface,parsed_row_count,completeness,
+        ingested_at,captured_at,captured_at_source)
+     VALUES ($1,$2,'connection-1','tcgplayer','live',1,'unverified',$3,$3,$4)`,
+    [`cisn_absorption_${generation}`, generation, capturedAt, source],
+  );
 }
 
 function recorder() {

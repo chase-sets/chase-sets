@@ -3,6 +3,7 @@ import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { ConnectorPairingError } from "../../connector-feed/domain/contracts";
 import { changeDispatchWindow } from "../../connector-feed/read-model/dispatch-window";
 import { historyPageSize, type HistoricalOrder, type HistoryResult, type HistoryWork } from "../domain/history";
+import { absorbHistoricalOrder } from "./absorption";
 import { bindTcgplayerSeller, lockTcgplayerSellerAccount, readTcgplayerSellerBinding } from "./seller-binding";
 
 type Scope = { connectionId: string; accountId: string; pairingId: string };
@@ -181,15 +182,16 @@ export async function settleHistory(db: PgQueryable, scope: Scope, lease: string
     if (!listing || scan.requested_order) throw new ConnectorPairingError("conflict");
     // Freeze a roster before fetching any details. Offsets and totalOrders are
     // traversal hints, never coverage evidence. Overlaps are a union, not a count.
+    // Orders that already recorded a sale stay on the roster: a changed summary, such as a
+    // cancellation, is the only signal that their detail must be read again.
     const rows = new Map(result.references.map((ref, index) => [ref, result.signatures?.[index] ?? null]));
     await db.query(
       `INSERT INTO channel_order_history_members AS m (connection_id,scan_id,order_number,signature)
        SELECT $1,$2,r.ref,r.sig FROM unnest($3::text[],$4::text[]) AS r(ref,sig)
-       WHERE NOT EXISTS(SELECT 1 FROM channel_order_observations live WHERE live.account_id=$5 AND live.order_reference=r.ref)
        ON CONFLICT(connection_id,order_number) DO UPDATE SET
          scan_id=$2,signature=EXCLUDED.signature,missing=false,failures=0,
          checked=COALESCE(m.recorded_signature=EXCLUDED.signature,false)`,
-      [...key, [...rows.keys()], [...rows.values()], accountId],
+      [...key, [...rows.keys()], [...rows.values()]],
     );
     const size = result.references.length;
     listing = size > 0 && offset + size < result.total;
@@ -213,6 +215,9 @@ export async function settleHistory(db: PgQueryable, scope: Scope, lease: string
       throw new ConnectorPairingError("conflict");
     if (result.kind === "detail") {
       await recordHistory(db, accountId, result.order, now, scan.scan_id);
+      // History is always kept. The connection's cutoff alone decides whether the detail also
+      // becomes a sale observation, in this same transaction as its roster mark.
+      await absorbHistoricalOrder(db, scope, result.order, now);
       checked++;
     }
     await db.query(

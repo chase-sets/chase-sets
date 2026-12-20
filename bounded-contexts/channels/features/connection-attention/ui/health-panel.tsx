@@ -209,5 +209,6 @@ const orderReasonKeys = {
   "tcgplayer-order-identity-ambiguous": "channels.attention.orderIdentityAmbiguous",
   "tcgplayer-order-recording-refused": "channels.attention.orderRecordingRefused",
   "tcgplayer-order-cancelled": "channels.attention.orderCancelled",
+  "tcgplayer-order-in-snapshot-interval": "channels.attention.orderInSnapshotInterval",
   "backdated-sale": "channels.attention.orderBackdated",
 } as const;

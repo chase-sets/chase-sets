@@ -180,6 +180,7 @@
     "bounded-contexts/channels/features/tcgplayer-csv/read-model/projection.ts",
     "bounded-contexts/channels/features/tcgplayer-csv/read-model/queries.ts",
     "bounded-contexts/channels/features/tcgplayer-orders/api/runtime.ts",
+    "bounded-contexts/channels/features/tcgplayer-orders/read-model/absorption.ts",
     "bounded-contexts/channels/features/tcgplayer-orders/read-model/history-summary.ts",
     "bounded-contexts/channels/features/tcgplayer-orders/read-model/history.ts",
     "bounded-contexts/channels/features/tcgplayer-orders/read-model/recorded-facts.ts",
