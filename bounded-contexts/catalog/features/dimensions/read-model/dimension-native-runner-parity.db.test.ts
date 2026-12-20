@@ -545,7 +545,15 @@ it.skipIf(!config)(
         await ts();
         await parity();
         expect(
-          (await rows(native)).map((r) => [r.dimension_id, r.key, r.name, r.description, r.value_kind, r.option_matching, r.status]),
+          (await rows(native)).map((r) => [
+            r.dimension_id,
+            r.key,
+            r.name,
+            r.description,
+            r.value_kind,
+            r.option_matching,
+            r.status,
+          ]),
         ).toEqual([
           // A value kind without option matching keeps the stored matching.
           ["c_a", "7", "Finish", "", "ordered", "exact", "archived"],
@@ -560,7 +568,15 @@ it.skipIf(!config)(
         // The reorder sets each listed option's place; a revision without
         // applicability keeps it.
         expect(
-          (await options(native)).map((o) => [o.option_id, o.code, o.label, o.display_order, o.numeric_value, o.status, o.applies_when]),
+          (await options(native)).map((o) => [
+            o.option_id,
+            o.code,
+            o.label,
+            o.display_order,
+            o.numeric_value,
+            o.status,
+            o.applies_when,
+          ]),
         ).toEqual([
           ["o1", "holo2", "Holo 2", 1, "2", "active", '[{"optionIds": ["x"], "dimensionId": "d2"}]'],
           ["o2", "foil", "Foil 2", 2, "3", "active", "[]"],
@@ -743,13 +759,13 @@ const RECEIPTS = [
   "b-native=applied 31 1",
   "f-steps=reset,completed",
   "f-incumbent=completed",
-  "f-generation={\"state\":\"active\",\"rebuilding\":false,\"projection_revision\":1}",
+  'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
   "f-current=current",
   "f-after=applied 31 0",
   "g-steps=reset,completed",
   "g-after=applied 31 0",
   "d=applied 42 11",
-  "d-blocked=[[\"catalog.dimension-q1\",1],[\"catalog.dimension-q2\",0],[\"catalog.dimension-q4\",0],[\"catalog.dimension-q5\",0],[\"catalog.dimension-q6\",0],[\"catalog.dimension-q7\",0],[\"catalog.dimensionx-q3\",0]]",
+  'd-blocked=[["catalog.dimension-q1",1],["catalog.dimension-q2",0],["catalog.dimension-q4",0],["catalog.dimension-q5",0],["catalog.dimension-q6",0],["catalog.dimension-q7",0],["catalog.dimensionx-q3",0]]',
   "d-retry=still blocked",
   "d-retry-none=already resolved",
   "d-retry-incumbent=still-blocked",
