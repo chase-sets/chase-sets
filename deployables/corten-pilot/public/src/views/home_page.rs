@@ -170,7 +170,7 @@ fn StartHere(t: HomeMsg, search: &str, seller: &str) -> impl Render {
             label: t.waitlist_hero_intent_buy(),
             detail: t.home_buyer_hero_description(),
             action: t.home_collection_search(),
-            href: search,
+            destination: platform::ui::orientation::OrientationDestination::Raw(search),
             cta: None,
         },
         OrientationPath {
@@ -178,7 +178,7 @@ fn StartHere(t: HomeMsg, search: &str, seller: &str) -> impl Render {
             label: t.waitlist_hero_intent_sell(),
             detail: t.home_collection_seller_plan(),
             action: t.home_collection_seller(),
-            href: seller,
+            destination: platform::ui::orientation::OrientationDestination::Raw(seller),
             cta: None,
         },
         OrientationPath {
@@ -186,7 +186,7 @@ fn StartHere(t: HomeMsg, search: &str, seller: &str) -> impl Render {
             label: t.waitlist_hero_intent_both(),
             detail: t.waitlist_compact_description(),
             action: t.waitlist_form_title(),
-            href: "#waitlist-form",
+            destination: platform::ui::orientation::OrientationDestination::Raw("#waitlist-form"),
             cta: Some("orientation_early_access"),
         },
     ];

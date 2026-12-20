@@ -13,7 +13,7 @@ use platform::{
     ui::{
         icon::Icon,
         input::Input,
-        orientation::{OrientationPath, OrientationRail},
+        orientation::{OrientationDestination, OrientationPath, OrientationRail},
         visually_hidden::VisuallyHidden,
     },
 };
@@ -394,13 +394,14 @@ pub fn SearchPage<'a>(req: &'a Req, t: SearchMsg, i: ItemMsg, p: Pilot, screen: 
 /// or personalization claims.
 #[component(css = SearchPage)]
 fn DiscoveryOrientation(t: SearchMsg) -> impl Render {
+    let browse = url::Search { terms: Terms::default() };
     let choices = vec![
         OrientationPath {
             glyph: platform::glyphs::SEARCH,
             label: t.page_marketplace(),
             detail: t.page_search_live_supply_compare_active_markets(),
             action: t.page_all(),
-            href: "/search",
+            destination: OrientationDestination::Href(Box::new(browse)),
             cta: Some("discovery_orientation_browse"),
         },
         OrientationPath {
@@ -408,7 +409,7 @@ fn DiscoveryOrientation(t: SearchMsg) -> impl Render {
             label: t.home_featured_categories(),
             detail: t.home_featured_categories_description(),
             action: t.page_browse_categories(),
-            href: "#search-results-heading",
+            destination: OrientationDestination::Raw("#discovery-categories"),
             cta: Some("discovery_orientation_categories"),
         },
         OrientationPath {
@@ -416,7 +417,9 @@ fn DiscoveryOrientation(t: SearchMsg) -> impl Render {
             label: t.page_save_this_search(),
             detail: t.page_saved_search_recovery_description(),
             action: t.page_save_search(),
-            href: SAVED_SEARCH,
+            // Account-specific settings stay a normal link so discovery never speculates about a
+            // visitor's private notification center.
+            destination: OrientationDestination::Raw(SAVED_SEARCH),
             cta: Some("discovery_orientation_save"),
         },
     ];
@@ -579,7 +582,7 @@ fn Hero<'a>(req: &'a Req, t: SearchMsg, screen: &'a SearchScreen) -> impl Render
         });
     html! {
         <div class={Hero}>
-            <ul class={Chips} aria-label={t.page_browse_categories()}>
+            <ul id="discovery-categories" class={Chips} aria-label={t.page_browse_categories()}>
                 <li>
                     <a class={Chip} href={&category_href("", terms)} aria-current={screen.category.is_empty().then_some("true")}>
                         <platform::ui::icon::Icon glyph={platform::glyphs::GRID} />
