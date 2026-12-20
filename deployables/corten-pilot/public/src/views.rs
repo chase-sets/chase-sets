@@ -125,7 +125,10 @@ pub fn Layout<'a, T: Render, H: Render, C: Render>(req: &'a Req, title: T, head:
                 <script type="module" src={req.asset(crate::app::Static::APP_JS)}></script>
             </head>
             <body class={theme::PageCanvas {}}>
-                <main class={platform::ui::motion::PageTransition} on:connect={platform::ui::motion::page::mount(target, signal)}>
+                <main
+                    class={platform::ui::motion::PageTransition {}}
+                    on:connect={platform::ui::motion::page::mount(target, signal)}
+                >
                     {children}
                 </main>
                 <Toasts>
@@ -191,7 +194,7 @@ pub fn HomeLayout<'a, T: Render, H: Render, C: Render>(
                     </div>
                     <div page id={HomeNavId}><home_page::HomeNav t={t} /></div>
                     <main
-                        class={(Main, platform::ui::motion::PageTransition)}
+                        class={(Main, platform::ui::motion::PageTransition {})}
                         id={MainContentId}
                         on:connect={platform::ui::motion::page::mount(target, signal)}
                     >

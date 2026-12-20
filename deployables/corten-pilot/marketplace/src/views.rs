@@ -603,7 +603,7 @@ pub fn Frame<'a, H: Render, C: Render>(
                     <MarketNav p={p} req={req} viewer={viewer} />
                 }
                 <main
-                    class={platform::ui::motion::PageTransition}
+                    class={platform::ui::motion::PageTransition {}}
                     id={MainContentId}
                     tabindex="-1"
                     on:connect={platform::ui::motion::page::mount(target, signal)}

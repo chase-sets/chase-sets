@@ -242,7 +242,7 @@ fn Frame<'a, H: Render, T: Render, C: Render>(
                         }
                     </div>
                     <main
-                        class={(Main, platform::ui::motion::PageTransition)}
+                        class={(Main, platform::ui::motion::PageTransition {})}
                         id={MainContentId}
                         tabindex="-1"
                         on:connect={platform::ui::motion::page::mount(target, signal)}
