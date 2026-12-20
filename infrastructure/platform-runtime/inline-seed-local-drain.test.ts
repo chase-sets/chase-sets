@@ -74,7 +74,9 @@ async function seedAlphaWith(seed: (state: Harness, pool: PgTransactionalPool) =
     schemaBootstrapLockAcquisition: heldBootstrapLock(false),
     projectionGroupLeasePort: state.port,
   });
-  const seedLeases = state.leaseCalls.filter((call) => call.startsWith("seed:alpha "));
+  // Alpha's own bootstrap reconcile also leases alpha-items in this substep; keep only the seed's groups.
+  const seedLeases = state.leaseCalls.filter((call) => call.includes(" alpha.alpha-seed-"));
+  expect(seedLeases.every((call) => call.startsWith("seed:alpha "))).toBe(true);
   return { state, writes, seedLeases };
 }
 
