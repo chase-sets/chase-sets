@@ -25,7 +25,10 @@ export const page = (from: number, totalResults: number, sealedId = totalResults
       aggregations: {
         productTypeName:
           sealedId > 0
-            ? [{ value: "Sealed Products", urlValue: "sealed-products", count: 1, isActive: false }]
+            ? [
+                { value: "Cards", urlValue: "cards", count: Math.max(0, totalResults - 1), isActive: false },
+                { value: "Sealed Products", urlValue: "sealed-products", count: 1, isActive: false },
+              ]
             : [{ value: "Cards", urlValue: "cards", count: totalResults, isActive: false }],
       },
       results: Array.from({ length: Math.min(24, totalResults - from) }, (_, index) =>

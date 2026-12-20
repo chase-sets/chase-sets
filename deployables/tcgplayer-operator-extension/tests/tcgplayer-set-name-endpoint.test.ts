@@ -254,6 +254,9 @@ describe("sealed search and detail endpoints", () => {
     { ...search, from: -1 },
     { ...search, from: 12_000 },
     { ...search, setName: "" },
+    { ...search, productTypeName: "" },
+    { ...search, productTypeName: "x".repeat(257) },
+    { ...search, productTypeName: null },
     { endpoint: "detail", productId: 0 },
     { endpoint: "detail", productId: 2_147_483_648 },
   ])("refuses invalid request %j without fetch", async (request) => {

@@ -40,7 +40,7 @@ describe("sealed product collector", () => {
     expect(request).toHaveBeenCalledOnce();
   });
 
-  it("reconciles three pages, finding the only sealed product beyond page two", async () => {
+  it("uses the sealed facet to find a product without sweeping card pages", async () => {
     const request = vi.fn<SealedFetch>(async (request) =>
       response(
         request.endpoint === "search"
@@ -54,21 +54,23 @@ describe("sealed product collector", () => {
     expect(receipt).toMatchObject({
       verdict: "complete",
       totalResults: 49,
-      pages: 4,
-      summaries: 49,
+      pages: 2,
+      summaries: 24,
       sealedCandidates: 1,
     });
     expect(details).toHaveLength(1);
-    expect(request.mock.calls.map(([request]) => request.endpoint)).toEqual([
-      "search",
-      "search",
-      "search",
-      "search",
-      "detail",
-    ]);
+    expect(request.mock.calls.map(([request]) => request.endpoint)).toEqual(["search", "search", "detail"]);
+    expect(
+      request.mock.calls
+        .map(([request]) => (request.endpoint === "search" ? request.productTypeName : undefined))
+        .filter((value) => value !== undefined),
+    ).toEqual(["Sealed Products"]);
+    expect(
+      request.mock.calls.some(([request]) => request.endpoint === "search" && request.productTypeName === "Cards"),
+    ).toBe(false);
     expect(JSON.stringify(receipt)).not.toContain(selection().setName);
     expect(receipt.requests.map((request) => Object.keys(request))).toEqual(
-      Array(5).fill(["endpoint", "status", "contentClass", "bytes"]),
+      Array(3).fill(["endpoint", "status", "contentClass", "bytes"]),
     );
   });
   it.each([
@@ -125,8 +127,8 @@ describe("sealed product collector", () => {
     ).toEqual([true, false]);
   });
   it("refuses a set when the provider omits the product-type facet", async () => {
-    const body = page(0, 1);
-    delete body.results[0]!.aggregations;
+    const { aggregations: _aggregations, ...resultPage } = page(0, 1).results[0]!;
+    const body = { ...page(0, 1), results: [resultPage] };
     const result = await collectSealedProducts({ selection: selection(), request: async () => response(body) });
     expect(result.receipt.verdict).toBe("unqualified");
     expect(result.receipt.shape).toEqual([
@@ -137,6 +139,28 @@ describe("sealed product collector", () => {
         received: "missing",
       },
     ]);
+  });
+  it("refuses a facet list whose counts do not cover the unfiltered total", async () => {
+    const body = page(0, 1);
+    body.results[0]!.aggregations!.productTypeName![1]!.count = 0;
+    const result = await collectSealedProducts({ selection: selection(), request: async () => response(body) });
+    expect(result.receipt.verdict).toBe("unqualified");
+    expect(result.receipt.shape?.[0]?.path).toBe("results[].aggregations.productTypeName");
+  });
+  it("refuses a nonempty unfiltered set with no product-type facets", async () => {
+    const body = page(0, 1);
+    body.results[0]!.aggregations!.productTypeName = [];
+    const result = await collectSealedProducts({ selection: selection(), request: async () => response(body) });
+    expect(result.receipt.verdict).toBe("unqualified");
+    expect(result.details).toEqual([]);
+  });
+  it("refuses when a filtered facet reports a different total than its facet count", async () => {
+    const request = vi.fn<SealedFetch>(async (request) =>
+      response(request.endpoint === "search" && request.productTypeName ? page(0, 2, 1) : page(0, 1)),
+    );
+    const result = await collectSealedProducts({ selection: selection(), request });
+    expect(result.receipt.verdict).toBe("unqualified");
+    expect(result.details).toEqual([]);
   });
   it("does not verify an empty set when search results only identify another set", async () => {
     const body = page(0, 1);
@@ -149,8 +173,8 @@ describe("sealed product collector", () => {
     const request = vi.fn<SealedFetch>(async (request) =>
       response(request.endpoint === "search" ? page(request.from, 12_000, -1) : null),
     );
-    expect((await collectSealedProducts({ selection: selection(), request })).receipt.verdict).toBe("incomplete");
-    expect(request).toHaveBeenCalledTimes(500);
+    expect((await collectSealedProducts({ selection: selection(), request })).receipt.verdict).toBe("complete");
+    expect(request).toHaveBeenCalledTimes(2);
   });
   it("never completes when retained detail bytes hit cap+1", async () => {
     const request = vi.fn<SealedFetch>(async (request) =>

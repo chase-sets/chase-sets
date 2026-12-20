@@ -25,7 +25,13 @@ const observedPage = (summaries = [observedSummary(1, true)]) => ({
       resultId: "synthetic",
       aggregations: {
         productTypeName: [
-          { value: "Sealed Products", urlValue: "sealed-products", count: summaries.length, isActive: false },
+          { value: "Cards", urlValue: "cards", count: Math.max(0, summaries.length - 1), isActive: false },
+          {
+            value: "Sealed Products",
+            urlValue: "sealed-products",
+            count: Math.min(1, summaries.length),
+            isActive: false,
+          },
         ],
       },
       results: summaries,
