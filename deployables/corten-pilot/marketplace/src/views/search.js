@@ -45,7 +45,7 @@ export function resultFocus(results, signal) {
   opened.delete(currentEntry);
   transition.finished.then(
     () => {
-      if (signal.aborted || nav.currentEntry !== currentEntry || document.activeElement !== document.body) return;
+      if (signal.aborted || nav.currentEntry !== currentEntry) return;
       let attempts = 0;
       let visibleFrames = 0;
       const reveal = () => {
