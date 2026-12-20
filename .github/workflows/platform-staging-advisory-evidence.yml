@@ -582,17 +582,20 @@ jobs:
           mkdir -p "$reports_dir"
           failed_lists=()
           run_kept_specs() {
-            local system="$1" project="$2" budget report
+            local system="$1" project="$2" budget report progress
             shift 2
             budget="${list_budget_seconds[$system]}"
             report="${reports_dir}/${system}.json"
+            progress="${reports_dir}/${system}.progress.jsonl"
             echo "::group::Staging ${system} kept specs"
             if ! CHASE_SETS_BROWSER_E2E_SYSTEM="$system" PLAYWRIGHT_JSON_OUTPUT_FILE="$report" \
+              PLAYWRIGHT_PROGRESS_FILE="$progress" \
               timeout --kill-after=10s "${budget}s" \
-              pnpm exec playwright test "$@" --project="$project" --reporter=json >/dev/null 2>&1; then
+              pnpm exec playwright test "$@" --project="$project" \
+              --reporter=json,./scripts/lib/playwright-progress-reporter.ts >/dev/null 2>&1; then
               failed_lists+=("$system")
             fi
-            print_kept_spec_report "$system" "$report" "$@" 2>/dev/null ||
+            print_kept_spec_report "$system" "$report" "$progress" "$@" 2>/dev/null ||
               echo "${system}: the Playwright report was unreadable; details withheld."
             echo "::endgroup::"
           }
@@ -601,11 +604,47 @@ jobs:
           import { existsSync, readFileSync } from "node:fs";
           import { relative } from "node:path";
 
-          const [system, reportPath, ...specs] = process.argv.slice(2);
+          const [system, reportPath, progressPath, ...specs] = process.argv.slice(2);
           const lines = [];
           try {
             if (!existsSync(reportPath)) {
               lines.push(`${system}: no Playwright report; the run ended before reporting (deadline, setup failure or crash).`);
+              // The progress lines name what finished and what was still running when the run ended. Only the
+              // list's own spec files, fixed statuses and whole-second durations are printed.
+              const knownSpecs = new Set(specs);
+              const statuses = new Set(["passed", "failed", "timedOut", "skipped", "interrupted"]);
+              const tests = new Map();
+              const entries = existsSync(progressPath) ? readFileSync(progressPath, "utf8").split("\n") : [];
+              for (const text of entries) {
+                let entry;
+                try {
+                  entry = JSON.parse(text);
+                } catch {
+                  continue;
+                }
+                if (!knownSpecs.has(entry?.file) || !Number.isSafeInteger(entry?.line)) continue;
+                const key = `${entry.file}:${entry.line} ${String(entry.title)}`;
+                const attempts = (Number.isSafeInteger(entry.retry) ? entry.retry : 0) + 1;
+                if (entry.event === "begin") tests.set(key, { attempts, status: null, ms: tests.get(key)?.ms ?? 0 });
+                else if (entry.event === "end" && tests.has(key))
+                  tests.set(key, {
+                    attempts,
+                    status: statuses.has(entry.status) ? entry.status : "unknown",
+                    ms: (tests.get(key).ms ?? 0) + (Number.isFinite(entry.durationMs) ? entry.durationMs : 0),
+                  });
+              }
+              const ended = [...tests.values()].filter((test) => test.status !== null);
+              const tally = (status) => ended.filter((test) => test.status === status).length;
+              lines.push(
+                `  before it ended: ${ended.length} finished (${tally("passed")} passed, ${ended.length - tally("passed") - tally("skipped")} not passed, ${tally("skipped")} skipped)`,
+              );
+              for (const [key, test] of tests) {
+                const seconds = Math.round(test.ms / 1000);
+                if (test.status === null) lines.push(`  unfinished ${key}: attempt ${test.attempts} was running`);
+                else if (test.status !== "passed" && test.status !== "skipped")
+                  lines.push(`  not passed ${key}: ${test.status} after ${test.attempts} attempt(s), ${seconds}s`);
+                else if (seconds >= 60) lines.push(`  slow ${key}: ${test.status} in ${seconds}s`);
+              }
             } else {
               const report = JSON.parse(readFileSync(reportPath, "utf8"));
               const knownSpecs = new Set(specs);
