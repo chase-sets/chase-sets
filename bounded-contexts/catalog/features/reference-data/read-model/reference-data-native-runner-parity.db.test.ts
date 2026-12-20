@@ -442,7 +442,9 @@ it.skipIf(!config)(
         [inc, otherControl],
         [native, control],
       ] as const)
-        await leased(c, "catalog-reference-data-setup", (ctx) => rebuildProjectionGroup(incumbent(db, source).group, ctx));
+        await leased(c, "catalog-reference-data-setup", (ctx) =>
+          rebuildProjectionGroup(incumbent(db, source).group, ctx),
+        );
       async function parity() {
         expect(await rows(native)).toEqual(await rows(inc));
         expect(await records(native)).toEqual(await records(inc));
@@ -514,7 +516,16 @@ it.skipIf(!config)(
         await ts();
         await parity();
         // Attribute keys that are not an array are the empty list.
-        expect((await rows(native)).map((r) => [r.reference_type_id, r.key, r.name, r.description, r.attribute_keys, r.status])).toEqual([
+        expect(
+          (await rows(native)).map((r) => [
+            r.reference_type_id,
+            r.key,
+            r.name,
+            r.description,
+            r.attribute_keys,
+            r.status,
+          ]),
+        ).toEqual([
           ["c_a", "7", "Set", "", "[]", "archived"],
           ["c_b", "key_c_b", "Name c_b", "About c_b", '[{"k": 1}, null]', "draft"],
           ["c_d", "key_d2", "Name c_d", "About c_d", "[]", "active"],
@@ -525,7 +536,15 @@ it.skipIf(!config)(
         // Attributes that are not an object and relationships that are not an
         // array are empty; a second creation keeps the status.
         expect(
-          (await records(native)).map((r) => [r.reference_record_id, r.type_key, r.key, r.name, r.attributes, r.relationships, r.status]),
+          (await records(native)).map((r) => [
+            r.reference_record_id,
+            r.type_key,
+            r.key,
+            r.name,
+            r.attributes,
+            r.relationships,
+            r.status,
+          ]),
         ).toEqual([
           ["r_a", "series", "8", "Name r_a", "{}", "[]", "active"],
           ["r_b", "set", "key_r_b", "B2", "{}", "[]", "deprecated"],
@@ -710,13 +729,13 @@ const RECEIPTS = [
   "b-native=applied 24 1",
   "f-steps=reset,completed",
   "f-incumbent=completed",
-  "f-generation={\"state\":\"active\",\"rebuilding\":false,\"projection_revision\":1}",
+  'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
   "f-current=current",
   "f-after=applied 24 0",
   "g-steps=reset,completed",
   "g-after=applied 24 0",
   "d=applied 32 8",
-  "d-blocked=[[\"catalog.reference-record-q6\",0],[\"catalog.reference-type-q1\",1],[\"catalog.reference-type-q2\",0],[\"catalog.reference-type-q4\",0],[\"catalog.reference-type-q5\",0],[\"catalog.reference-typex-q3\",0]]",
+  'd-blocked=[["catalog.reference-record-q6",0],["catalog.reference-type-q1",1],["catalog.reference-type-q2",0],["catalog.reference-type-q4",0],["catalog.reference-type-q5",0],["catalog.reference-typex-q3",0]]',
   "d-retry=still blocked",
   "d-retry-none=already resolved",
   "d-retry-incumbent=still-blocked",
