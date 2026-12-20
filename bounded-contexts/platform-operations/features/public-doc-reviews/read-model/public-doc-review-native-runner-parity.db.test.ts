@@ -297,9 +297,7 @@ async function withProbe(
           proc.once("close", (code) => resolve(code === 0));
         });
         proc.stdin.on("error", () => proc.kill());
-        proc.stdin.end(
-          JSON.stringify({ policies, reviews, target, control, marker: config.marker, ...input }),
-        );
+        proc.stdin.end(JSON.stringify({ policies, reviews, target, control, marker: config.marker, ...input }));
         if (!(await done)) throw new Error("public doc review runner exited without receipt");
         const receipt: unknown = JSON.parse(result);
         if (typeof receipt !== "string" || receipt.length > 96) throw new Error("invalid runner receipt");
@@ -360,7 +358,11 @@ it.skipIf(!config)(
       const article = publicHelpArticlePolicyCitations[0]!;
       const policy = article.citedPolicies[0]!;
       const eventIds = async (db: PgQueryable) =>
-        (await db.query<{ id: string }>("SELECT DISTINCT policy_revision_event_id AS id FROM platform_operations_public_doc_review_queue_pages")).rows.length;
+        (
+          await db.query<{ id: string }>(
+            "SELECT DISTINCT policy_revision_event_id AS id FROM platform_operations_public_doc_review_queue_pages",
+          )
+        ).rows.length;
       const ts = (db = inc, c = otherControl, owner = "doc-review-incumbent") =>
         leased(c, owner, (ctx) =>
           createProjectionGroupWorkerRunner(incumbent(db, sources)).runOnce({ ...ctx, settleIdleCheckpoints: true }),
@@ -416,8 +418,12 @@ it.skipIf(!config)(
         await revise("pol_y", { documentId: "pol_y", policyKey: [policy] });
         await revise("pol_z", { documentId: "pol_z", policyKey: null });
         await revise("pol_n", { documentId: 12.5, policyKey: policy });
-        await revise("pol_a", { documentId: ["a\"b", null], policyKey: cited[1]! });
-        await revise("pol_o", { documentId: { b: 1, "10": 2 }, policyKey: cited[2] ?? policy }, "platform-policy.document.created");
+        await revise("pol_a", { documentId: ['a"b', null], policyKey: cited[1]! });
+        await revise(
+          "pol_o",
+          { documentId: { b: 1, "10": 2 }, policyKey: cited[2] ?? policy },
+          "platform-policy.document.created",
+        );
         await revise("pol_o", { documentId: { b: 1, "10": 2 }, policyKey: cited[2] ?? policy });
         await confirm("c1", {
           locale: article.locale,
@@ -467,7 +473,10 @@ it.skipIf(!config)(
         await confirm("c4", { locale: "en", articleSlug: "x", policyKey: "y", policyRevisionEventId: "z" });
         note("b-incumbent", String((await ts(native, control, "doc-review-incumbent")).processed));
         await ts();
-        expect((await checkpoints(native)).map((c) => c.owner)).toEqual(["doc-review-incumbent", "doc-review-incumbent"]);
+        expect((await checkpoints(native)).map((c) => c.owner)).toEqual([
+          "doc-review-incumbent",
+          "doc-review-incumbent",
+        ]);
         await revise("pol_h", { documentId: "pol_h", policyKey: cited[1]! });
         await confirm("c5", { locale: "en", articleSlug: "x", policyKey: "y", policyRevisionEventId: "z" });
         note("b-native", await probe());
@@ -491,7 +500,9 @@ it.skipIf(!config)(
 
         // An operator's rebuild resets even a current group and replays it, as the incumbent's rebuild does.
         note("g-steps", await recoverUntilSettled(probe, await probe({ step: "rebuild" })));
-        await leased(otherControl, "doc-review-incumbent", (ctx) => rebuildProjectionGroup(incumbent(inc, sources), ctx));
+        await leased(otherControl, "doc-review-incumbent", (ctx) =>
+          rebuildProjectionGroup(incumbent(inc, sources), ctx),
+        );
         await parity();
         expect(await generation(native)).toEqual(await generation(inc));
         note("g-after", await probe());
@@ -540,7 +551,10 @@ it.skipIf(!config)(
         ] as const;
         for (const [stream, key] of blocked) note("r-retry", await probe({ retry: stream, checkpoint: key }));
         note("r-retry-none", await probe({ retry: "platform-policy.document-pol_h", checkpoint: keys[0] }));
-        note("r-retry-foreign", await probe({ retry: "platform-policy.document-pol_e", checkpoint: "other:commercial-terms:v1" }));
+        note(
+          "r-retry-foreign",
+          await probe({ retry: "platform-policy.document-pol_e", checkpoint: "other:commercial-terms:v1" }),
+        );
         for (const [stream, key] of blocked)
           note(
             "r-retry-incumbent",
