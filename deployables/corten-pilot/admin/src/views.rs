@@ -241,7 +241,14 @@ fn Frame<'a, H: Render, T: Render, C: Render>(
                             <SectionNav p={p} req={req} viewer={viewer} />
                         }
                     </div>
-                    <main class={(Main, platform::ui::motion::PageTransition)} id={MainContentId} tabindex="-1" on:connect={platform::ui::motion::page::mount(target, signal)}>{children}</main>
+                    <main
+                        class={(Main, platform::ui::motion::PageTransition)}
+                        id={MainContentId}
+                        tabindex="-1"
+                        on:connect={platform::ui::motion::page::mount(target, signal)}
+                    >
+                        {children}
+                    </main>
                 </div>
                 {toaster}
             </body>

@@ -602,7 +602,14 @@ pub fn Frame<'a, H: Render, C: Render>(
                 if shell {
                     <MarketNav p={p} req={req} viewer={viewer} />
                 }
-                <main class={platform::ui::motion::PageTransition} id={MainContentId} tabindex="-1" on:connect={platform::ui::motion::page::mount(target, signal)}>{children}</main>
+                <main
+                    class={platform::ui::motion::PageTransition}
+                    id={MainContentId}
+                    tabindex="-1"
+                    on:connect={platform::ui::motion::page::mount(target, signal)}
+                >
+                    {children}
+                </main>
                 if shell {
                     <MarketPhoneNav p={p} req={req} viewer={viewer} />
                 }
