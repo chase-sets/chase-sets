@@ -65,6 +65,16 @@ jobs:
             --github-summary "$GITHUB_STEP_SUMMARY" \
             --update-issues true
           git fetch --no-tags --prune origin main production
+          scope_output="$RUNNER_TEMP/release-deployment-scope.out"
+          scope_files="$RUNNER_TEMP/release-deployment-scope.files"
+          node scripts/release-deployment-scope.mjs \
+            --event-name workflow_dispatch \
+            --release-commit "$(git rev-parse refs/remotes/origin/main)" \
+            --github-output "$scope_output" \
+            --changed-files-out "$scope_files"
+          deployment_required="$(sed -n 's/^deploy=//p' "$scope_output")"
+          [ "$deployment_required" = true ] || [ "$deployment_required" = false ]
+          export RELEASE_DEPLOYMENT_REQUIRED="$deployment_required"
           node scripts/release-lag-receipt.mjs \
             --out artifacts/release-health/delivery-health/delivery-health.json \
             --summary "$GITHUB_STEP_SUMMARY"

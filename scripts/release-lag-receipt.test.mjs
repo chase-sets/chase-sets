@@ -76,6 +76,25 @@ describe("release-lag/v1", () => {
     expect(record).toMatchObject({ deliveryAgeSeconds: RELEASE_LAG_SLO_SECONDS, breach: false });
   });
 
+  it("does not breach on an old non-deployable main tip", () => {
+    const record = buildReleaseLag({
+      checkedAt: "1970-01-01T01:31:40Z",
+      mainSha: sha("b"),
+      productionSha: sha("a"),
+      mainEpoch: 100,
+      productionEpoch: 100,
+      driftCommits: 2,
+      isAncestor: true,
+      deploymentRequired: false,
+    });
+    expect(record).toMatchObject({
+      status: "lagging",
+      deploymentRequired: false,
+      deliveryAgeSeconds: 5400,
+      breach: false,
+    });
+  });
+
   it("fails closed on a divergent marker", () => {
     const record = buildReleaseLag({
       checkedAt: "1970-01-01T00:01:40Z",
@@ -137,6 +156,18 @@ describe("release-lag/v1", () => {
         isAncestor: true,
       }),
     ).toThrow("release-lag-check-time-invalid");
+    expect(() =>
+      buildReleaseLag({
+        checkedAt: "1970-01-01T00:00:01Z",
+        mainSha: sha("a"),
+        productionSha: sha("a"),
+        mainEpoch: 1,
+        productionEpoch: 1,
+        driftCommits: 0,
+        isAncestor: true,
+        deploymentRequired: "false",
+      }),
+    ).toThrow("release-lag-deployment-scope-invalid");
   });
 
   it("is wired into the canonical delivery-health artifact", async () => {
@@ -149,6 +180,7 @@ describe("release-lag/v1", () => {
     expect(workflow).toContain('workflows: ["Platform Deploy"]');
     expect(workflow).toContain("types: [completed]");
     expect(workflow).toContain("node scripts/release-lag-receipt.mjs");
+    expect(workflow).toContain("node scripts/release-deployment-scope.mjs");
     expect(workflow).toContain("--out artifacts/release-health/delivery-health/delivery-health.json");
     expect(workflow).toContain("Enforce main-to-production lag SLO");
     expect(workflow).toContain(
