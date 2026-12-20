@@ -227,6 +227,11 @@ async function checkpoint(db: PgQueryable) {
   );
   return rows[0];
 }
+// The checkpoint position and recovery marker, without the lease owner and token.
+async function progress(db: PgQueryable) {
+  const { pos, marker } = (await checkpoint(db)) ?? {};
+  return { pos, marker };
+}
 // Timestamps as the server renders them; jsonb as its normalized text.
 async function rows(db: PgQueryable) {
   return (
@@ -406,6 +411,9 @@ it.skipIf(!config)(
         await leased(c, "catalog-field-setup", (ctx) => rebuildProjectionGroup(incumbent(db, source).group, ctx));
       async function parity() {
         expect(await rows(native)).toEqual(await rows(inc));
+        // Catalog's admin projections gate on this checkpoint and its recovery
+        // marker (afterCatalogSourceProjections), so both sides must agree.
+        expect(await progress(native)).toEqual(await progress(inc));
         expect(await outbox(native)).toEqual(await outbox(inc));
         expect(await heads(native)).toEqual(await heads(inc));
         expect(await ledger(native)).toEqual(await ledger(inc));
