@@ -1,0 +1,12 @@
+{
+  "dir": "bounded-contexts/catalog/features/fields/read-model/field-runner",
+  "holds": "The Catalog field runner holds Catalog's field upsert and updates and their admin realtime invalidations, and reads the shared Fact.",
+  "manifest": "55dd8406658b58c145c5c2fa559eac4e95f70b662603da71a12cfd42485bafcf",
+  "consumers": {
+    "examples/catalog_field_runner_parity.rs": "5414af44a2722d1fb64b6ecaec33879e2d97975c6aa60a1f3edecb7c5a5ca376",
+    "src/lib.rs": "4a64ab9c974e36f8964f310ee8e6369aa9ae1e6eaa8a1a0e5e3cab18de21ae16",
+    "src/postgres.rs": "54ed79f125a802a019437c35a510ec5e33559d5852c14c0dafdf2b61fc3692c0",
+    "src/tests.rs": "b8b12417d81b2754143f4b3667f4dbd319d168605c51d7a14110b0526d875feb",
+    "src/text.rs": "14ba4cd79d3e9e9f7dd83840ac9973953f9bc3879d34cff746b09e5d8fa88fd6"
+  }
+}
