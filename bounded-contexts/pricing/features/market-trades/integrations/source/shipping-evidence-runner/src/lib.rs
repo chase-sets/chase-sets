@@ -137,7 +137,11 @@ fn money_cents(text: &str) -> Option<i64> {
     if whole.len() > 10 {
         return None;
     }
-    let whole: i64 = if whole.is_empty() { 0 } else { whole.parse().ok()? };
+    let whole: i64 = if whole.is_empty() {
+        0
+    } else {
+        whole.parse().ok()?
+    };
     let fraction: i64 = format!("{fraction:0<2}").parse().ok()?;
     let cents = whole * 100 + fraction;
     (cents <= 999_999_999_999).then_some(cents)
@@ -176,7 +180,10 @@ fn label(data: &Map<String, Value>) -> Result<Option<&str>, Halt> {
 
 /// `labelKey`: hex SHA-256 of the trimmed label's UTF-8.
 pub fn label_key(label: &str) -> String {
-    Sha256::digest(label).iter().map(|b| format!("{b:02x}")).collect()
+    Sha256::digest(label)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 /// node-postgres's `prepareValue` for the subject: NULL, a string itself, or a
@@ -251,10 +258,16 @@ fn order_created(fact: &Fact, data: &Map<String, Value>) -> Result<Vec<Statement
     let body = object([
         ("kind", kind("order")),
         ("seller", seller.cloned()),
-        ("subtotal", Some(cents(data.get("itemSubtotalAmount"), "itemSubtotalAmount")?)),
+        (
+            "subtotal",
+            Some(cents(data.get("itemSubtotalAmount"), "itemSubtotalAmount")?),
+        ),
         (
             "buyerShipping",
-            Some(cents(data.get("shippingChargeAmount"), "shippingChargeAmount")?),
+            Some(cents(
+                data.get("shippingChargeAmount"),
+                "shippingChargeAmount",
+            )?),
         ),
         ("lines", Some(Value::from(lines))),
     ]);
@@ -291,7 +304,9 @@ fn payment_captured(fact: &Fact, data: &Map<String, Value>) -> Result<Vec<Statem
                 for item in items {
                     match item {
                         Value::Null => return Err(Halt::Throw("sellerPayouts")),
-                        Value::Object(p) if p.get("orderId").and_then(Value::as_str) == Some(id) => {
+                        Value::Object(p)
+                            if p.get("orderId").and_then(Value::as_str) == Some(id) =>
+                        {
                             matched.push(p);
                         }
                         _ => {}
@@ -310,7 +325,10 @@ fn payment_captured(fact: &Fact, data: &Map<String, Value>) -> Result<Vec<Statem
         let body = object([
             ("kind", kind("payout")),
             ("seller", raw(payout, "sellerAccountId")),
-            ("currency", Some(upper(data.get("currencyCode"), "currencyCode")?)),
+            (
+                "currency",
+                Some(upper(data.get("currencyCode"), "currencyCode")?),
+            ),
             (
                 "shipping",
                 Some(cents(
@@ -395,10 +413,16 @@ fn label_attached(fact: &Fact, data: &Map<String, Value>) -> Result<Vec<Statemen
                 ("shipmentId", shipment.cloned()),
                 ("label", Some(Value::String(label_key(label)))),
                 ("cents", raw(data, "postageAmountCents")),
-                ("currency", Some(upper(data.get("postageCurrency"), "postageCurrency")?)),
+                (
+                    "currency",
+                    Some(upper(data.get("postageCurrency"), "postageCurrency")?),
+                ),
             ])
         }
-        _ => object([("kind", kind("excluded")), ("shipmentId", shipment.cloned())]),
+        _ => object([
+            ("kind", kind("excluded")),
+            ("shipmentId", shipment.cloned()),
+        ]),
     };
     Ok(vec![record(fact, shipment, body)?])
 }
@@ -414,7 +438,10 @@ fn label_refund(fact: &Fact, data: &Map<String, Value>) -> Result<Vec<Statement>
             ("label", Some(Value::String(label_key(label)))),
             ("refunded", Some(Value::Bool(status == Some("refunded")))),
         ]),
-        _ => object([("kind", kind("excluded")), ("shipmentId", shipment.cloned())]),
+        _ => object([
+            ("kind", kind("excluded")),
+            ("shipmentId", shipment.cloned()),
+        ]),
     };
     Ok(vec![record(fact, shipment, body)?])
 }
@@ -435,8 +462,12 @@ pub fn plan(fact: &Fact) -> Option<Step> {
     let shipment = data.get("shipmentId");
     let planned = match kind_name {
         ORDER_CREATED => order_created(fact, data),
-        ORDER_CANCELLED => record(fact, data.get("orderId"), object([("kind", kind("excluded"))]))
-            .map(|s| vec![s]),
+        ORDER_CANCELLED => record(
+            fact,
+            data.get("orderId"),
+            object([("kind", kind("excluded"))]),
+        )
+        .map(|s| vec![s]),
         PAYMENT_CAPTURED => payment_captured(fact, data),
         PAYMENT_REFUNDED | PAYMENT_DISPUTED => payment_excluded(fact, data),
         SHIPMENT_CREATED => shipment_created(fact, data),
@@ -453,7 +484,10 @@ pub fn plan(fact: &Fact) -> Option<Step> {
         SHIPMENT_CANCELLED => record(
             fact,
             shipment,
-            object([("kind", kind("excluded")), ("shipmentId", shipment.cloned())]),
+            object([
+                ("kind", kind("excluded")),
+                ("shipmentId", shipment.cloned()),
+            ]),
         )
         .map(|s| vec![s]),
         LABEL_VOIDED => stream_version(fact).and_then(|version| {

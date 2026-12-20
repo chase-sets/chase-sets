@@ -80,8 +80,14 @@ fn replays_all_three_incumbent_subscriptions_in_manifest_order() {
     ] {
         let s = runner(&contract, &replay);
         assert!(replay.valid());
-        assert_eq!(replay.lease, format!("projection-group:pricing.{PROJECTION}"));
-        assert_eq!(replay.checkpoint, format!("{PROJECTION}:{}:v1", replay.source));
+        assert_eq!(
+            replay.lease,
+            format!("projection-group:pricing.{PROJECTION}")
+        );
+        assert_eq!(
+            replay.checkpoint,
+            format!("{PROJECTION}:{}:v1", replay.source)
+        );
         assert_eq!(s["subscriptionName"], json!(replay.subscription));
         assert_eq!(s["handlerKind"], json!("projection"));
         assert_eq!(s["targetContextName"], json!(replay.target));
@@ -158,14 +164,22 @@ fn the_context_declares_the_group_reset_and_table() {
         assert_eq!(s["eventTypes"], json!(events));
         assert!(s.get("sourceContextMount").is_none());
         assert!(s.get("streamPrefixes").is_none());
-        assert!(s.get("filterToEventTypes").is_none());
+        // Each member registers only its own types from the one handler map.
+        assert_eq!(s["filterToEventTypes"], json!(true));
     }
     let index = include_str!("../../../../../../index.ts");
-    assert_eq!(index.matches("    const shipping = shippingEvidenceHandlers(services.db);\n").count(), 1);
+    assert_eq!(
+        index
+            .matches("    const shipping = shippingEvidenceHandlers(services.db);\n")
+            .count(),
+        1
+    );
     for source in ["ordering", "payments", "fulfillment"] {
         assert_eq!(
             index
-                .matches(&format!("        \"{source}.{PROJECTION}\": () => shipping,\n"))
+                .matches(&format!(
+                    "          \"{source}.{PROJECTION}\": () => shipping,\n"
+                ))
                 .count(),
             1,
             "{source}"
@@ -417,7 +431,11 @@ fn an_order_records_its_seller_money_and_line_count() {
     ] {
         let mut skipped = order.clone();
         skipped[field] = value.clone();
-        assert_eq!(step(ORDER_CREATED, skipped), Step::Run(vec![]), "{field} {value}");
+        assert_eq!(
+            step(ORDER_CREATED, skipped),
+            Step::Run(vec![]),
+            "{field} {value}"
+        );
     }
     let mut no_lines = order.clone();
     no_lines.as_object_mut().unwrap().remove("lines");
@@ -431,8 +449,16 @@ fn an_order_records_its_seller_money_and_line_count() {
         ("sellerAccountId", json!(7), Step::Stall("sellerAccountId")),
         ("lines", json!("abc"), Step::Stall("lines")),
         ("lines", json!({ "length": 2 }), Step::Stall("lines")),
-        ("itemSubtotalAmount", json!(12), Step::Throw("itemSubtotalAmount")),
-        ("shippingChargeAmount", json!(["1"]), Step::Throw("shippingChargeAmount")),
+        (
+            "itemSubtotalAmount",
+            json!(12),
+            Step::Throw("itemSubtotalAmount"),
+        ),
+        (
+            "shippingChargeAmount",
+            json!(["1"]),
+            Step::Throw("shippingChargeAmount"),
+        ),
         ("orderId", json!(["ord_1"]), Step::Stall("subject")),
     ] {
         let mut changed = order.clone();
@@ -443,7 +469,10 @@ fn an_order_records_its_seller_money_and_line_count() {
     let mut first = order.clone();
     first["orderId"] = json!({});
     first["itemSubtotalAmount"] = json!(1);
-    assert_eq!(step(ORDER_CREATED, first), Step::Throw("itemSubtotalAmount"));
+    assert_eq!(
+        step(ORDER_CREATED, first),
+        Step::Throw("itemSubtotalAmount")
+    );
     assert_eq!(
         one(ORDER_CANCELLED, json!({ "orderId": 12 })),
         (s("12"), json!({ "kind": "excluded" }))
@@ -497,11 +526,19 @@ fn a_capture_records_each_order_with_one_stripe_payout() {
         ("orderIds", json!(["ord_1", 2]), Step::Stall("orderIds")),
         ("orderIds", json!({}), Step::Throw("orderIds")),
         ("orderIds", json!(3), Step::Throw("orderIds")),
-        ("sellerPayouts", json!({ "orderId": "ord_1" }), Step::Throw("sellerPayouts")),
+        (
+            "sellerPayouts",
+            json!({ "orderId": "ord_1" }),
+            Step::Throw("sellerPayouts"),
+        ),
         ("sellerPayouts", json!([null]), Step::Throw("sellerPayouts")),
         ("currencyCode", json!(null), Step::Throw("currencyCode")),
         ("currencyCode", json!(840), Step::Throw("currencyCode")),
-        ("currencyCode", json!("\u{fb00}"), Step::Stall("currencyCode")),
+        (
+            "currencyCode",
+            json!("\u{fb00}"),
+            Step::Stall("currencyCode"),
+        ),
     ] {
         let mut changed = capture.clone();
         changed[field] = value.clone();
@@ -509,7 +546,10 @@ fn a_capture_records_each_order_with_one_stripe_payout() {
     }
     let mut money = capture.clone();
     money["sellerPayouts"][0]["sellerShippingPayoutAmount"] = json!(3.99);
-    assert_eq!(step(PAYMENT_CAPTURED, money), Step::Throw("sellerShippingPayoutAmount"));
+    assert_eq!(
+        step(PAYMENT_CAPTURED, money),
+        Step::Throw("sellerShippingPayoutAmount")
+    );
 }
 
 #[test]
@@ -574,18 +614,48 @@ fn a_shipment_records_its_package_and_members() {
     };
     assert_eq!(id(json!(null)), Some(json!(null)));
     assert_eq!(id(json!([])), Some(json!(null)));
-    assert_eq!(id(json!({ "packageCount": 2, "packages": [{ "packageId": "p" }] })), Some(json!(null)));
-    assert_eq!(id(json!({ "packageCount": "1", "packages": [{ "packageId": "p" }] })), Some(json!(null)));
-    assert_eq!(id(json!({ "packageCount": 1.0, "packages": [{ "packageId": 5 }] })), Some(json!(5)));
-    assert_eq!(id(json!({ "packageCount": 1, "packages": [{}, {}] })), Some(json!(null)));
-    assert_eq!(id(json!({ "packageCount": 1, "packages": 1 })), Some(json!(null)));
+    assert_eq!(
+        id(json!({ "packageCount": 2, "packages": [{ "packageId": "p" }] })),
+        Some(json!(null))
+    );
+    assert_eq!(
+        id(json!({ "packageCount": "1", "packages": [{ "packageId": "p" }] })),
+        Some(json!(null))
+    );
+    assert_eq!(
+        id(json!({ "packageCount": 1.0, "packages": [{ "packageId": 5 }] })),
+        Some(json!(5))
+    );
+    assert_eq!(
+        id(json!({ "packageCount": 1, "packages": [{}, {}] })),
+        Some(json!(null))
+    );
+    assert_eq!(
+        id(json!({ "packageCount": 1, "packages": 1 })),
+        Some(json!(null))
+    );
     assert_eq!(id(json!({ "packageCount": 1, "packages": [{}] })), None);
     assert_eq!(id(json!({ "packageCount": 1, "packages": ["p"] })), None);
-    assert_eq!(id(json!({ "packageCount": 1, "packages": [{ "packageId": null }] })), Some(json!(null)));
-    assert_eq!(package(json!({ "packageCount": 1 })), Step::Throw("packages"));
-    assert_eq!(package(json!({ "packageCount": 1, "packages": [null] })), Step::Throw("packages"));
-    assert_eq!(package(json!({ "packageCount": 1, "packages": "p" })), Step::Stall("packages"));
-    assert_eq!(package(json!({ "packageCount": 1, "packages": { "length": 1 } })), Step::Stall("packages"));
+    assert_eq!(
+        id(json!({ "packageCount": 1, "packages": [{ "packageId": null }] })),
+        Some(json!(null))
+    );
+    assert_eq!(
+        package(json!({ "packageCount": 1 })),
+        Step::Throw("packages")
+    );
+    assert_eq!(
+        package(json!({ "packageCount": 1, "packages": [null] })),
+        Step::Throw("packages")
+    );
+    assert_eq!(
+        package(json!({ "packageCount": 1, "packages": "p" })),
+        Step::Stall("packages")
+    );
+    assert_eq!(
+        package(json!({ "packageCount": 1, "packages": { "length": 1 } })),
+        Step::Stall("packages")
+    );
     for (lines, halt) in [
         (json!(null), Step::Throw("lines")),
         (json!("l1"), Step::Throw("lines")),
@@ -600,27 +670,45 @@ fn a_shipment_records_its_package_and_members() {
     for key in ["lines", "sellerAccountId", "shipmentId"] {
         missing.as_object_mut().unwrap().remove(key);
     }
-    assert_eq!(step(SHIPMENT_CREATED, missing.clone()), Step::Throw("lines"));
+    assert_eq!(
+        step(SHIPMENT_CREATED, missing.clone()),
+        Step::Throw("lines")
+    );
     missing["lines"] = json!([]);
     assert_eq!(
         one(SHIPMENT_CREATED, missing),
-        (s("ord_1"), json!({ "kind": "package", "packageId": "pkg_1", "members": [] }))
+        (
+            s("ord_1"),
+            json!({ "kind": "package", "packageId": "pkg_1", "members": [] })
+        )
     );
 }
 
 #[test]
 fn shipment_facts_record_against_the_shipment() {
     assert_eq!(
-        one(PACKAGE_PREPARED, json!({ "shipmentId": "shp_1", "packageCount": 2 })),
-        (s("shp_1"), json!({ "kind": "count", "shipmentId": "shp_1", "count": 2 }))
+        one(
+            PACKAGE_PREPARED,
+            json!({ "shipmentId": "shp_1", "packageCount": 2 })
+        ),
+        (
+            s("shp_1"),
+            json!({ "kind": "count", "shipmentId": "shp_1", "count": 2 })
+        )
     );
     assert_eq!(
         one(PACKAGE_PREPARED, json!({ "shipmentId": "shp_1" })),
-        (s("shp_1"), json!({ "kind": "count", "shipmentId": "shp_1" }))
+        (
+            s("shp_1"),
+            json!({ "kind": "count", "shipmentId": "shp_1" })
+        )
     );
     assert_eq!(
         one(SHIPMENT_CANCELLED, json!({ "shipmentId": "shp_1" })),
-        (s("shp_1"), json!({ "kind": "excluded", "shipmentId": "shp_1" }))
+        (
+            s("shp_1"),
+            json!({ "kind": "excluded", "shipmentId": "shp_1" })
+        )
     );
     assert_eq!(
         one(SHIPMENT_CANCELLED, json!({})),
@@ -628,7 +716,10 @@ fn shipment_facts_record_against_the_shipment() {
     );
     assert_eq!(
         one(LABEL_VOIDED, json!({ "shipmentId": "shp_1" })),
-        (s("shp_1"), json!({ "kind": "void", "shipmentId": "shp_1", "version": 4 }))
+        (
+            s("shp_1"),
+            json!({ "kind": "void", "shipmentId": "shp_1", "version": 4 })
+        )
     );
     let mut far = fact(LABEL_VOIDED, json!({ "shipmentId": "shp_1" }));
     far.version = 1 << 53;
@@ -671,7 +762,10 @@ fn a_production_label_records_its_hashed_key_and_postage() {
             })
         )
     );
-    let excluded = (s("shp_1"), json!({ "kind": "excluded", "shipmentId": "shp_1" }));
+    let excluded = (
+        s("shp_1"),
+        json!({ "kind": "excluded", "shipmentId": "shp_1" }),
+    );
     for (field, value) in [
         ("postageProviderLabelId", json!("  ")),
         ("postageProviderLabelId", json!(null)),
@@ -689,10 +783,26 @@ fn a_production_label_records_its_hashed_key_and_postage() {
     odd["postageAmountCents"] = json!("6.12");
     assert_eq!(one(LABEL_ATTACHED, odd).1["cents"], json!("6.12"));
     for (field, value, halt) in [
-        ("postageProviderLabelId", json!(7), Step::Throw("postageProviderLabelId")),
-        ("postageProviderLabelId", json!({}), Step::Throw("postageProviderLabelId")),
-        ("postageCurrency", json!(true), Step::Throw("postageCurrency")),
-        ("postageCurrency", json!("\u{df}"), Step::Stall("postageCurrency")),
+        (
+            "postageProviderLabelId",
+            json!(7),
+            Step::Throw("postageProviderLabelId"),
+        ),
+        (
+            "postageProviderLabelId",
+            json!({}),
+            Step::Throw("postageProviderLabelId"),
+        ),
+        (
+            "postageCurrency",
+            json!(true),
+            Step::Throw("postageCurrency"),
+        ),
+        (
+            "postageCurrency",
+            json!("\u{df}"),
+            Step::Stall("postageCurrency"),
+        ),
     ] {
         let mut changed = label.clone();
         changed[field] = value.clone();
@@ -700,16 +810,17 @@ fn a_production_label_records_its_hashed_key_and_postage() {
     }
     // A label that is not text throws even when the fact would be excluded.
     assert_eq!(
-        step(LABEL_ATTACHED, json!({ "shipmentId": "shp_1", "postageProviderLabelId": 1 })),
+        step(
+            LABEL_ATTACHED,
+            json!({ "shipmentId": "shp_1", "postageProviderLabelId": 1 })
+        ),
         Step::Throw("postageProviderLabelId")
     );
 }
 
 #[test]
 fn a_settled_label_refund_records_whether_it_was_refunded() {
-    let refund = |status: Value| {
-        json!({ "shipmentId": "shp_1", "postageProviderLabelId": "lbl_1", "refundStatus": status })
-    };
+    let refund = |status: Value| json!({ "shipmentId": "shp_1", "postageProviderLabelId": "lbl_1", "refundStatus": status });
     for (status, refunded) in [("refunded", true), ("rejected", false)] {
         assert_eq!(
             one(LABEL_REFUND, refund(json!(status))),
@@ -719,14 +830,25 @@ fn a_settled_label_refund_records_whether_it_was_refunded() {
             )
         );
     }
-    for status in [json!("submitted"), json!("Refunded"), json!(null), json!(["refunded"])] {
+    for status in [
+        json!("submitted"),
+        json!("Refunded"),
+        json!(null),
+        json!(["refunded"]),
+    ] {
         assert_eq!(
             one(LABEL_REFUND, refund(status)),
-            (s("shp_1"), json!({ "kind": "excluded", "shipmentId": "shp_1" }))
+            (
+                s("shp_1"),
+                json!({ "kind": "excluded", "shipmentId": "shp_1" })
+            )
         );
     }
     assert_eq!(
-        step(LABEL_REFUND, json!({ "shipmentId": "shp_1", "postageProviderLabelId": [] })),
+        step(
+            LABEL_REFUND,
+            json!({ "shipmentId": "shp_1", "postageProviderLabelId": [] })
+        ),
         Step::Throw("postageProviderLabelId")
     );
 }
@@ -742,6 +864,15 @@ fn a_non_object_payload_stalls() {
 
 #[test]
 fn other_types_pass_by() {
-    assert_eq!(plan(&fact("ordering.order.ready-for-fulfillment-recorded", json!({}))), None);
-    assert_eq!(plan(&fact("fulfillment.shipment.delivered", json!({}))), None);
+    assert_eq!(
+        plan(&fact(
+            "ordering.order.ready-for-fulfillment-recorded",
+            json!({})
+        )),
+        None
+    );
+    assert_eq!(
+        plan(&fact("fulfillment.shipment.delivered", json!({}))),
+        None
+    );
 }
