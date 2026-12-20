@@ -46,6 +46,11 @@ runs:
 
     - name: Rust toolchain and the Corten CLI at the pinned revision
       shell: bash
+      timeout-minutes: 10
+      env:
+        # Bound a transient GitHub fetch outage; do not let cargo install consume the whole job.
+        CARGO_HTTP_TIMEOUT: "30"
+        CARGO_NET_RETRY: "2"
       working-directory: deployables/corten-pilot
       run: |
         set -euo pipefail
