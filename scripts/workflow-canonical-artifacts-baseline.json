@@ -154,13 +154,6 @@
       "observed": true
     },
     {
-      "workflowFile": ".github/workflows/platform-delivery-health.yml",
-      "outPath": "artifacts/release-health/delivery-health/delivery-health.json",
-      "uploadPath": "artifacts/release-health/delivery-health/",
-      "kind": "directory-masks-missing-payload",
-      "observed": true
-    },
-    {
       "workflowFile": ".github/workflows/platform-digitalocean-drift-digest.yml",
       "outPath": "artifacts/release-health/digitalocean-drift-digest.json",
       "uploadPath": "artifacts/release-health/digitalocean-drift-digest.json",
