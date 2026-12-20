@@ -89,11 +89,17 @@ async fn apply(handler: &mut Handler<'_>, step: Step) -> Result<(), Error> {
     let seller = match step.refresh {
         Refresh::None => return Ok(()),
         Refresh::Seller(seller) => seller,
+        // The incumbent refreshes a seller read back from the row only when it
+        // is truthy: no row, NULL and the empty string all skip it.
         Refresh::Returned => match rows.first() {
             None => return Ok(()),
-            Some(row) => row
+            Some(row) => match row
                 .try_get::<_, Option<String>>(0)
-                .map_err(|_| Error::State)?,
+                .map_err(|_| Error::State)?
+            {
+                Some(seller) if !seller.is_empty() => Some(seller),
+                _ => return Ok(()),
+            },
         },
     };
     // A NULL seller or time fails the NOT NULL write above on both sides.
