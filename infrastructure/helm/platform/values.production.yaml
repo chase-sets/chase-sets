@@ -544,3 +544,13 @@ components:
         secretKey: "BOOTSTRAP_PLATFORM_CONTROL_DATABASE_URL"
       - name: "WORKER_DISCOVERY_SEARCH_HOST"
         value: "native"
+      - name: "WORKER_DISCOVERY_PICKER_HOST"
+        value: "native"
+      - name: "BOOTSTRAP_DATABASE_URL_COLLECTIONS"
+        secret: true
+        secretKey: "BOOTSTRAP_DATABASE_URL_COLLECTIONS"
+      - name: "WORKER_NATIVE_PROJECTION_GROUPS"
+        value: "allocation"
+      - name: "BOOTSTRAP_DATABASE_URL_INVENTORY"
+        secret: true
+        secretKey: "BOOTSTRAP_DATABASE_URL_INVENTORY"
