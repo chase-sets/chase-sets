@@ -1,0 +1,184 @@
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { isAbsolute, join } from "node:path";
+import pg from "pg";
+import { expect, it } from "vitest";
+import { composeModuleSchemaSql } from "@chase-sets/bounded-context-runtime";
+import { createPgPool, createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
+import { runNativeGroupCensus } from "../src/native-group-census";
+
+// A disposable PostgreSQL server owned by this fixture: its superuser login
+// database carries the marker, and nothing the census creates exists yet.
+const SOURCE = "census_inventory";
+const CENSUS = ["native_census_target", "native_census_control"];
+type Append = Parameters<ReturnType<typeof createPostgresEventStore>["appendToStream"]>[0];
+type JsonObject = Append["events"][number]["payload"];
+
+function configuration() {
+  const url = process.env.NATIVE_GROUP_CENSUS_FIXTURE_URL,
+    marker = process.env.NATIVE_GROUP_CENSUS_FIXTURE_MARKER,
+    binary = process.env.NATIVE_GROUP_CENSUS_BINARY;
+  if ([url, marker, binary].every((v) => v === undefined)) return undefined;
+  const u =
+    url &&
+    /^postgresql:\/\/native_group_census:[0-9a-f]{64}@127\.0\.0\.1:[1-9]\d{0,4}\/native_group_census$/u.test(url)
+      ? URL.parse(url)
+      : null;
+  if (!u || u.port === "5432" || !marker || !/^[a-f0-9]{64}$/u.test(marker) || !binary || !isAbsolute(binary))
+    throw new Error("invalid native group census fixture");
+  return { url: u, marker, binary };
+}
+
+async function query<Row extends pg.QueryResultRow>(url: URL | string, sql: string, values: unknown[] = []) {
+  const client = new pg.Client({ connectionString: url.toString() });
+  await client.connect();
+  try {
+    return (await client.query<Row>(sql, values)).rows;
+  } finally {
+    await client.end();
+  }
+}
+
+async function dropCensusDatabases(admin: URL) {
+  for (const name of CENSUS) {
+    await query(admin, `DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+    await query(admin, `DROP ROLE IF EXISTS ${name}`);
+  }
+}
+
+const config = configuration();
+it.skipIf(!config)(
+  "censuses a group from a deployed environment's verified, read-only source into a disposable target",
+  async () => {
+    if (!config) throw new Error("missing census fixture");
+    const admin = config.url;
+    expect(
+      await query(
+        admin,
+        `SELECT r.rolsuper AND shobj_description(d.oid,'pg_database')=$1
+          AND NOT EXISTS (SELECT FROM pg_roles WHERE rolname=ANY($2::text[]))
+          AND NOT EXISTS (SELECT FROM pg_database WHERE datname=ANY($2::text[])) AS fresh
+         FROM pg_database d JOIN pg_roles r ON r.rolname=current_user WHERE d.datname=current_database()`,
+        ["native-group-census:" + config.marker, [SOURCE, ...CENSUS]],
+      ),
+    ).toEqual([{ fresh: true }]);
+    const password = (await query<{ p: string }>(admin, "SELECT md5(random()::text) || md5(random()::text) AS p"))[0]!.p;
+    await query(admin, `CREATE ROLE ${SOURCE} LOGIN PASSWORD '${password}'`);
+    await query(admin, `CREATE DATABASE ${SOURCE} OWNER ${SOURCE}`);
+    const sourcePlain = new URL(admin.href);
+    sourcePlain.username = SOURCE;
+    sourcePlain.password = password;
+    sourcePlain.pathname = "/" + SOURCE;
+    const dir = await mkdtemp(join(tmpdir(), "native-group-census-fixture-"));
+    let source: (PgTransactionalPool & { end(): Promise<void> }) | undefined;
+    try {
+      source = createPgPool(sourcePlain.href, { max: 2 }) as PgTransactionalPool & { end(): Promise<void> };
+      // The deployed Inventory context's event store, appended as the domain does.
+      await source.query(composeModuleSchemaSql({ schemaSql: "" }));
+      const store = createPostgresEventStore({ pool: source });
+      const context = {
+        tenantId: "tnt_census_fixture",
+        audit: { performedByUserId: "usr_audit", forAccountId: "acc_fixture" },
+      } as Append["context"];
+      const set = (item: string, extra: JsonObject = {}): JsonObject => ({
+        accountId: "acc_seller",
+        inventoryItemId: item,
+        mode: "shared-pool",
+        partitions: [],
+        setAt: "2026-12-01T00:00:00.000Z",
+        ...extra,
+      });
+      let head = 0;
+      const append = async (item: string, payload: JsonObject) => {
+        const [fact] = await store.appendToStream({
+          streamId: "inventory.channel-stock-allocation-" + item,
+          expectedVersion: "any",
+          context,
+          events: [{ eventType: "inventory.channel-stock-allocation.set", payload }],
+        });
+        head = Number(fact!.globalPosition);
+      };
+      await append("inv_a", set("inv_a", { mode: "partitioned", partitions: [{ channel: "ebay", quantity: 2 }] }));
+      await append("inv_a", set("inv_a"));
+      await append("inv_b", set("inv_b"));
+      const stored = async () =>
+        (await source!.query<{ n: string; head: string }>("SELECT count(*) AS n, max(global_position) AS head FROM event_store_events"))
+          .rows[0];
+      const before = await stored();
+
+      // The deployed source is reached only as a host reaches it: verify-full
+      // under the managed CA, here a second authority behind its own terminator.
+      const certificates = await createCertificates(dir);
+      const proxy = await startTlsProxy(certificates.serverB, { host: "127.0.0.1", port: Number(admin.port) });
+      try {
+        const managedCa = join(dir, "managed", "ca.pem");
+        await mkdir(join(dir, "managed"));
+        await writeFile(managedCa, await readFile(certificates.caB, "utf8"));
+        const sourceUrl = new URL(sourcePlain.href);
+        sourceUrl.hostname = "localhost";
+        sourceUrl.port = String(proxy.port);
+        sourceUrl.search = new URLSearchParams({ sslmode: "verify-full", uselibpqcompat: "true", sslrootcert: managedCa }).toString();
+        const census = (out: string) =>
+          runNativeGroupCensus({
+            environment: "test",
+            groups: ["allocation"],
+            binary: config.binary,
+            out,
+            env: { DATABASE_URL_INVENTORY: sourceUrl.href, PGSSLROOTCERT: managedCa, CENSUS_DISPOSABLE_URL: admin.href },
+            timeoutMs: 120_000,
+          });
+
+        const clean = await census(join(dir, "clean.json"));
+        expect(clean).toMatchObject({
+          version: "native-group-census/v1",
+          environment: "test",
+          target: "inventory",
+          sources: ["inventory"],
+          result: "clean",
+          groups: [{ group: "allocation", outcome: "completed" }],
+          blocked: [],
+          poison: [],
+          ledger: [{ key: "inventory-channel-stock-allocation-projection:inventory:v1", status: "applied", events: 3 }],
+          generations: [
+            { projection: "inventory-channel-stock-allocation-projection", state: "active", rebuilding: false, revision: 1 },
+          ],
+        });
+        expect(clean.checkpoints).toContainEqual({
+          key: "inventory-channel-stock-allocation-projection:inventory:v1",
+          position: String(head),
+        });
+        // The record is what the workflow uploads: counts only, never a URL or identifier.
+        const written = await readFile(join(dir, "clean.json"), "utf8");
+        expect(JSON.parse(written)).toEqual(clean);
+        for (const secret of [password, "localhost:", "inv_a", "acc_seller", "tnt_census_fixture", dir])
+          expect(written).not.toContain(secret);
+        // The source was only read, and the census refuses a server it already used.
+        expect(await stored()).toEqual(before);
+        await expect(census(join(dir, "again.json"))).rejects.toThrow("not fresh");
+
+        // A mode outside the CHECK quarantines its stream: the census asks for review.
+        await dropCensusDatabases(admin);
+        await append("inv_c", set("inv_c", { mode: "bogus" }));
+        await append("inv_c", set("inv_c"));
+        const review = await census(join(dir, "review.json"));
+        expect(review).toMatchObject({
+          result: "review",
+          groups: [{ group: "allocation" }],
+          blocked: [{ key: "inventory-channel-stock-allocation-projection:inventory:v1", state: "blocked", streams: 1, deferred: 1 }],
+        });
+        expect(review.poison).toHaveLength(1);
+        expect(JSON.stringify(review)).not.toContain("inv_c");
+      } finally {
+        await proxy.close();
+      }
+    } finally {
+      await source?.end();
+      await dropCensusDatabases(admin);
+      await query(admin, `DROP DATABASE IF EXISTS ${SOURCE} WITH (FORCE)`);
+      await query(admin, `DROP ROLE IF EXISTS ${SOURCE}`);
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+  300_000,
+);

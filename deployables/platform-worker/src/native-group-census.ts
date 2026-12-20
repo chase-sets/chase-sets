@@ -23,6 +23,7 @@ import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import pg from "pg";
 import { bootstrapContextDatabase, composeModuleSchemaSql } from "@chase-sets/bounded-context-runtime";
+import { createPgPool, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { managedPostgresRunnerCaFileName } from "@chase-sets/event-core-postgres/pool";
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
 import { bootstrapPlatformControlPlane } from "@chase-sets/platform-runtime/control-plane";
@@ -75,7 +76,6 @@ export function planCensus(names: readonly string[], indexing: string | undefine
   if (groups.some((name) => NATIVE_SHARED_GROUPS[name].targetContextName !== target))
     throw new Error("Every group must write the same target context.");
   const sources = [...new Set(groups.flatMap((name) => sharedGroupSources(name)))];
-  if (sources.includes("control") || target === "control") throw new Error("The control plane is never a source.");
   const reads = groups.some((name) => sharedGroupReadsIndexing(name));
   if (indexing !== undefined && !["on", "off"].includes(indexing)) throw new Error("Indexing is on or off.");
   if (reads !== (indexing !== undefined)) throw new Error("Give the indexing decision exactly when a group reads it.");
@@ -157,7 +157,7 @@ async function withClient<T>(url: URL | string, work: (client: pg.Client) => Pro
 }
 
 function poolFor(url: string) {
-  return new pg.Pool({ connectionString: url, max: 2 });
+  return createPgPool(url, { max: 2 }) as PgTransactionalPool & { end: () => Promise<void> };
 }
 
 /** A fresh login role owning a fresh database of the same name, on the disposable server. */
@@ -277,8 +277,8 @@ export async function runNativeGroupCensus(options: CensusOptions) {
       for (const name of new Set(extensions)) await db.query(`CREATE EXTENSION IF NOT EXISTS ${name}`);
     });
     for (const [url, bootstrap] of [
-      [target, (pool: pg.Pool) => bootstrapContextDatabase(entry.module, pool)],
-      [control, (pool: pg.Pool) => bootstrapPlatformControlPlane(pool)],
+      [target, (pool: PgTransactionalPool) => bootstrapContextDatabase(entry.module, pool)],
+      [control, (pool: PgTransactionalPool) => bootstrapPlatformControlPlane(pool)],
     ] as const) {
       const pool = poolFor(url.href);
       try {
@@ -344,6 +344,10 @@ export async function runNativeGroupCensus(options: CensusOptions) {
   }
 }
 
+function splitGroups(list: string) {
+  return list.split(",").map((name) => name.trim());
+}
+
 async function main() {
   const { values } = parseArgs({
     options: {
@@ -352,14 +356,22 @@ async function main() {
       indexing: { type: "string" },
       binary: { type: "string" },
       out: { type: "string" },
+      plan: { type: "boolean" },
     },
     strict: true,
   });
+  if (values.plan) {
+    // Before any authority exists: validate the groups and name the contexts to export.
+    if (!values.groups) throw new Error("Usage: --plan --groups a,b [--indexing on|off]");
+    const plan = planCensus(splitGroups(values.groups), values.indexing);
+    process.stdout.write(plan.sources.join(",") + "\n");
+    return 0;
+  }
   if (!values.environment || !values.groups || !values.binary || !values.out)
     throw new Error("Usage: --environment <staging|production> --groups a,b --binary <path> --out <file> [--indexing on|off]");
   const record = await runNativeGroupCensus({
     environment: values.environment,
-    groups: values.groups.split(",").map((name) => name.trim()),
+    groups: splitGroups(values.groups),
     indexing: values.indexing,
     binary: values.binary,
     out: values.out,
