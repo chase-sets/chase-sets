@@ -18,6 +18,15 @@ const citationContractFile = resolve(
   "generated",
   "help-article-policy-citations.ts",
 );
+// The native public doc review runner compiles the same contract from inside its own crate, which is
+// all its image build can read, so the contract is mirrored there byte for byte.
+const citationMirrorFile = resolve(
+  integrationsDirectory,
+  "../../../../..",
+  "bounded-contexts/platform-operations/features/public-doc-reviews/read-model/doc-review-runner",
+  "src",
+  "help-article-policy-citations.txt",
+);
 const validAudiences = new Set(["buyer", "seller", "developer"]);
 const validCategories = new Set(["getting-started", "buying", "selling"]);
 const validClaimCategories = new Set(["protection", "fees", "payouts", "shipping"]);
@@ -408,9 +417,11 @@ export async function compileRepositoryCorpus() {
 
 async function main() {
   const articles = await compileRepositoryCorpus();
+  const citations = await renderCitationContract(articles);
   const outputs = [
     { file: generatedFile, content: await renderGeneratedManifest(articles) },
-    { file: citationContractFile, content: await renderCitationContract(articles) },
+    { file: citationContractFile, content: citations },
+    { file: citationMirrorFile, content: citations },
   ];
   if (process.argv.includes("--check")) {
     for (const output of outputs) {
