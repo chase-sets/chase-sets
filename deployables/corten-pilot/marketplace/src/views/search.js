@@ -45,13 +45,27 @@ export function resultFocus(results, signal) {
   opened.delete(currentEntry);
   transition.finished.then(
     () => {
-      if (signal.aborted || nav.currentEntry !== currentEntry || document.activeElement !== document.body) return;
-      for (const link of results.querySelectorAll("h3 a")) {
-        if (!(link instanceof HTMLAnchorElement) || link.href !== href) continue;
-        const bounds = link.getBoundingClientRect();
-        if (bounds.bottom > 0 && bounds.top < innerHeight) link.focus({ preventScroll: true });
-        return;
-      }
+      if (signal.aborted || nav.currentEntry !== currentEntry) return;
+      let attempts = 0;
+      let visibleFrames = 0;
+      const reveal = () => {
+        if (signal.aborted || nav.currentEntry !== currentEntry || attempts++ >= 30) return;
+        for (const link of results.querySelectorAll("h3 a")) {
+          if (!(link instanceof HTMLAnchorElement) || link.href !== href) continue;
+          if (document.activeElement !== document.body && document.activeElement !== link) return;
+          link.focus({ preventScroll: true });
+          link.scrollIntoView({ block: "center", inline: "nearest" });
+          const bounds = link.getBoundingClientRect();
+          if (bounds.bottom > 0 && bounds.top < innerHeight) {
+            if (++visibleFrames >= 2) return;
+          } else {
+            visibleFrames = 0;
+          }
+          break;
+        }
+        requestAnimationFrame(reveal);
+      };
+      setTimeout(reveal, 0);
     },
     () => {},
   );

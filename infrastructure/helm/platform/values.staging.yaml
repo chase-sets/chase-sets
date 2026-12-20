@@ -898,6 +898,11 @@ components:
         secretKey: "BOOTSTRAP_PLATFORM_CONTROL_DATABASE_URL"
       - name: "WORKER_DISCOVERY_SEARCH_HOST"
         value: "native"
+      - name: "WORKER_DISCOVERY_PICKER_HOST"
+        value: "native"
+      - name: "BOOTSTRAP_DATABASE_URL_COLLECTIONS"
+        secret: true
+        secretKey: "BOOTSTRAP_DATABASE_URL_COLLECTIONS"
     envOverrides:
       DATABASE_POOL_MAX: "12"
       WORKER_PROJECTION_MAX_CONCURRENT_RUNNERS: "4"
