@@ -1,11 +1,13 @@
 # Google Shopping feed-row projection runner
 
-Unwired. The opt-in `native-postgres` feature runs one leased pass of
+Registered with the native host as `feed-row`, off unless the worker lists it
+in `WORKER_NATIVE_PROJECTION_GROUPS` (the host is then given the worker's
+indexing decision and attests it). The opt-in `native-postgres` feature runs one leased pass of
 `discovery.catalog-google-shopping-feed-row-projection` (Catalog to Discovery,
 revision 1, checkpoint `discovery-google-shopping-feed-row-projection:catalog:v2`)
 with the [backend](../feed-row-projection-backend/README.md). The caller
-supplies the worker's `CHASE_SETS_MARKETPLACE_INDEXING` decision. No worker,
-host, grant, readiness, wake or deploy change selects it yet.
+supplies the worker's `CHASE_SETS_MARKETPLACE_INDEXING` decision. No
+environment lists it yet.
 
 The shared runner owns the sessions, lease, transaction, application ledger
 and quarantine. The backend is synchronous and chooses each statement from the
@@ -17,16 +19,20 @@ the group lease. `retry_fenced` is the operator retry of one blocked stream.
 
 ## Differences from the incumbent
 
-- **Bounded cascade.** The incumbent declares no batch or cascade sizes. It
-  checkpoints every 100 events and refreshes every listing of an item in one
-  handler call. This runner keeps the 100-event stride but refreshes at most
-  one 500-listing budget per transaction and pass. A partial chunk commits the
+- **Bounded cascade.** The incumbent now declares the same 500-listing
+  cascade chunk (`projectionCascadeChunkSize`) and refreshes an item's
+  listings through `runBoundedProjectionCascade`, so both keep the 100-event
+  stride and refresh at most one 500-listing budget per transaction and pass,
+  in listing id order, under one cursor site. A partial chunk commits the
   started claim and the saved cursor without advancing past the event; the
-  next pass continues after the cursor.
-- **Handback.** If the lease moves to the incumbent part-way through a native
-  cascade, the incumbent re-applies the whole event. Its row upserts and sync
-  request merges are idempotent, so the result matches, and it completes the
-  claim and clears the native cascade cursor.
+  next pass, of either writer, continues after the cursor. The incumbent
+  compares ids as JavaScript strings and this runner as `COLLATE "C"`; they
+  agree for the ASCII listing ids Marketplace issues. Without a cascade
+  controller (a TypeScript rebuild or retry) the incumbent refreshes every
+  listing of the item at once.
+- **Handback.** If the lease moves to the other writer part-way through a
+  cascade, it resumes from the saved cursor with the claim still started,
+  refreshes the rest and completes the claim, which clears the cursor.
 - **Limits.** 5-second statements, 8-second idle transactions and a 40-second
   pass, as the other native Discovery runners use, not the incumbent's.
 - **Decoding.** The runner decodes the facts columns as node-postgres returns
