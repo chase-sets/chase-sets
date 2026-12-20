@@ -190,7 +190,9 @@ fn the_statements_are_the_incumbent_text() {
     );
     for status in ["active", "deprecated", "archived"] {
         assert_eq!(
-            incumbent.matches(&format!("        \"{status}\",\n")).count(),
+            incumbent
+                .matches(&format!("        \"{status}\",\n"))
+                .count(),
             1,
             "{status}"
         );
@@ -202,7 +204,9 @@ fn the_statements_are_the_incumbent_text() {
 #[test]
 fn resolve_mirrors_the_localization_contract() {
     let common = include_str!("../../../../../support/runtime-support/common.ts");
-    assert!(common.contains("  resolveLocalizedTextMap,\n  type LocalizedTextMap,\n} from \"@chase-sets/localization\";"));
+    assert!(common.contains(
+        "  resolveLocalizedTextMap,\n  type LocalizedTextMap,\n} from \"@chase-sets/localization\";"
+    ));
     let core = include_str!("../../../../../../../contracts/localization/core.ts");
     assert!(core.contains(
         r#"export function resolveLocalizedTextMap(
@@ -270,7 +274,10 @@ fn a_status_change_updates_by_stream_id() {
             Err(Stop::Poison)
         );
     }
-    assert_eq!(planned("catalog.display-template.viewed", STREAM, json!({})), Ok(None));
+    assert_eq!(
+        planned("catalog.display-template.viewed", STREAM, json!({})),
+        Ok(None)
+    );
     assert_eq!(planned(PUBLISHED, STREAM, json!("x")), Err(Stop::Data));
 }
 
@@ -290,14 +297,24 @@ fn a_global_target_drops_its_id_and_absent_members_bind_null() {
         assert_eq!((v[6].clone(), v[7].clone()), (None, None));
     }
     let mut data = payload();
-    for member in ["key", "priority", "titleTemplate", "subtitleTemplate", "requiredFieldKeys", "description"] {
+    for member in [
+        "key",
+        "priority",
+        "titleTemplate",
+        "subtitleTemplate",
+        "requiredFieldKeys",
+        "description",
+    ] {
         data.as_object_mut().unwrap().remove(member);
     }
     let v = write(CREATED, data).values;
     assert_eq!(v[1], None);
     assert_eq!(v[4], None);
     assert_eq!(v[5], s(""));
-    assert_eq!((v[8].clone(), v[9].clone(), v[10].clone()), (None, None, None));
+    assert_eq!(
+        (v[8].clone(), v[9].clone(), v[10].clone()),
+        (None, None, None)
+    );
     assert_eq!(v[11], s("[]"));
     let v = write(CREATED, with("requiredFieldKeys", Some(Value::Null))).values;
     assert_eq!(v[11], s("[]"));
@@ -331,10 +348,20 @@ fn scalars_bind_as_the_incumbent_sends_them() {
 fn resolve_follows_the_lookup_order() {
     let r = |value: Value| resolve(Some(&value), "name");
     assert_eq!(resolve(None, "name"), Ok(s("")));
-    for falsy in [Value::Null, json!(false), json!(""), json!(0), json!(-0.0), json!([1])] {
+    for falsy in [
+        Value::Null,
+        json!(false),
+        json!(""),
+        json!(0),
+        json!(-0.0),
+        json!([1]),
+    ] {
         assert_eq!(r(falsy.clone()), Ok(s("")), "{falsy}");
     }
-    assert_eq!(r(json!({ "values": { "en": "Hi", "fr": "Salut" } })), Ok(s("Hi")));
+    assert_eq!(
+        r(json!({ "values": { "en": "Hi", "fr": "Salut" } })),
+        Ok(s("Hi"))
+    );
     // English, then the map's default locale, else empty; nulls fall through.
     assert_eq!(
         r(json!({ "defaultLocale": "fr", "values": { "en": null, "fr": "Salut" } })),
@@ -347,8 +374,14 @@ fn resolve_follows_the_lookup_order() {
     assert_eq!(r(json!({ "values": { "en": 5 } })), Ok(s("5")));
     assert_eq!(r(json!({ "values": { "en": false } })), Ok(s("false")));
     assert_eq!(r(json!({ "values": { "en": "" } })), Ok(s("")));
-    assert_eq!(r(json!({ "values": { "en": [1] } })), Err(Stop::ArrayBind("name")));
-    assert_eq!(r(json!({ "values": { "en": {} } })), Err(Stop::ObjectBind("name")));
+    assert_eq!(
+        r(json!({ "values": { "en": [1] } })),
+        Err(Stop::ArrayBind("name"))
+    );
+    assert_eq!(
+        r(json!({ "values": { "en": {} } })),
+        Err(Stop::ObjectBind("name"))
+    );
     // An own "__proto__" member is found as stored.
     assert_eq!(
         r(json!({ "defaultLocale": "__proto__", "values": { "__proto__": "P" } })),
@@ -359,7 +392,13 @@ fn resolve_follows_the_lookup_order() {
 #[test]
 fn the_incumbents_throws_quarantine_before_any_stall() {
     // A truthy value without `values`, or with null or absent `values`.
-    for name in [json!("Plain"), json!(3), json!(true), json!({}), json!({ "values": null })] {
+    for name in [
+        json!("Plain"),
+        json!(3),
+        json!(true),
+        json!({}),
+        json!({ "values": null }),
+    ] {
         assert_eq!(
             planned(CREATED, STREAM, with("name", Some(name.clone()))),
             Err(Stop::Poison),
@@ -371,7 +410,10 @@ fn the_incumbents_throws_quarantine_before_any_stall() {
         Err(Stop::Poison)
     );
     for target in [None, Some(Value::Null)] {
-        assert_eq!(planned(CREATED, STREAM, with("target", target)), Err(Stop::Poison));
+        assert_eq!(
+            planned(CREATED, STREAM, with("target", target)),
+            Err(Stop::Poison)
+        );
     }
     // A stall earlier in the bind list does not hide a later throw.
     let mut data = with("key", Some(json!(["k"])));
@@ -386,13 +428,33 @@ fn shapes_this_port_does_not_build_stall() {
     for (member, value, stop) in [
         ("key", json!(["k"]), Stop::ArrayBind("key")),
         ("priority", json!({ "n": 1 }), Stop::ObjectBind("priority")),
-        ("displayTemplateId", json!(["dt"]), Stop::ArrayBind("displayTemplateId")),
-        ("titleTemplate", json!({}), Stop::ObjectBind("titleTemplate")),
+        (
+            "displayTemplateId",
+            json!(["dt"]),
+            Stop::ArrayBind("displayTemplateId"),
+        ),
+        (
+            "titleTemplate",
+            json!({}),
+            Stop::ObjectBind("titleTemplate"),
+        ),
         ("name", json!({ "values": "text" }), Stop::Lookup("name")),
         ("name", json!({ "values": ["a"] }), Stop::Lookup("name")),
-        ("name", json!({ "values": {}, "defaultLocale": 1 }), Stop::Lookup("name")),
-        ("name", json!({ "values": {}, "defaultLocale": "toString" }), Stop::Lookup("name")),
-        ("description", json!({ "values": 2 }), Stop::Lookup("description")),
+        (
+            "name",
+            json!({ "values": {}, "defaultLocale": 1 }),
+            Stop::Lookup("name"),
+        ),
+        (
+            "name",
+            json!({ "values": {}, "defaultLocale": "toString" }),
+            Stop::Lookup("name"),
+        ),
+        (
+            "description",
+            json!({ "values": 2 }),
+            Stop::Lookup("description"),
+        ),
     ] {
         assert_eq!(
             planned(CREATED, STREAM, with(member, Some(value.clone()))),
@@ -401,11 +463,19 @@ fn shapes_this_port_does_not_build_stall() {
         );
     }
     assert_eq!(
-        planned(CREATED, STREAM, with("target", Some(json!({ "kind": ["x"] })))),
+        planned(
+            CREATED,
+            STREAM,
+            with("target", Some(json!({ "kind": ["x"] })))
+        ),
         Err(Stop::ArrayBind("target.kind"))
     );
     assert_eq!(
-        planned(CREATED, STREAM, with("target", Some(json!({ "kind": "category", "id": {} })))),
+        planned(
+            CREATED,
+            STREAM,
+            with("target", Some(json!({ "kind": "category", "id": {} })))
+        ),
         Err(Stop::ObjectBind("target.id"))
     );
 }
