@@ -1,19 +1,20 @@
 #!/usr/bin/env node
-import { readCsv } from "./src/csv.ts";
+import { canaryIdsOf, compareStaged, readStagedExport } from "./src/staged-export.ts";
 const [baselineFile, currentFile, canaryFile] = process.argv.slice(2);
 if (!baselineFile || !currentFile || !canaryFile)
-  throw new Error("usage: compare-staged.mjs baseline.csv current.csv canary.csv");
-const baseline = await readCsv(baselineFile),
-  current = await readCsv(currentFile),
-  canary = await readCsv(canaryFile);
-const ids = [...new Set(canary.rows.map((row) => row["TCGplayer Id"]))];
-const byId = (table, id) => table.rows.find((row) => row["TCGplayer Id"] === id);
-const values = (table, id) => {
-  const row = byId(table, id);
-  return row ? [row["Total Quantity"], row["Add to Quantity"], row["TCG Marketplace Price"]] : null;
-};
-const equal = ids.every((id) => JSON.stringify(values(baseline, id)) === JSON.stringify(values(current, id)));
+  throw new Error("usage: node --import tsx compare-staged.mjs baseline.csv current.csv canary.csv");
+const baseline = await readStagedExport(baselineFile),
+  current = await readStagedExport(currentFile);
+const ids = canaryIdsOf(await readStagedExport(canaryFile));
+// Every seller column of every row must be the baseline's; only the provider's market columns may drift.
+const result = compareStaged(baseline, current, ids);
+const equal =
+  !result.headerChanged &&
+  result.rowsAddedOrMissing === 0 &&
+  result.otherRowsDiffering === 0 &&
+  result.canaryRowsOtherColumns === 0 &&
+  result.canaryRowsDiffering.length === 0;
 console.log(
-  `equal=${equal ? "yes" : "no"}; canaryRows=${ids.length}; baselineRows=${baseline.rows.length}; currentRows=${current.rows.length}`,
+  `equal=${equal ? "yes" : "no"}; canaryRows=${ids.length}; baselineRows=${baseline.rows.size}; currentRows=${current.rows.size}; canaryRowsDiffering=${result.canaryRowsDiffering.length}; canaryRowsOtherColumns=${result.canaryRowsOtherColumns}; otherRowsDiffering=${result.otherRowsDiffering}; rowsAddedOrMissing=${result.rowsAddedOrMissing}; headerChanged=${result.headerChanged ? "yes" : "no"}`,
 );
 if (!equal) process.exitCode = 2;

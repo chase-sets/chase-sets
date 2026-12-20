@@ -1,4 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { execFile } from "node:child_process";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { describe, expect, it, vi } from "vitest";
 import { tcgplayerStagedImportCandidateClassification } from "../../../bounded-contexts/channels/features/connector-client/domain/tcgplayer-staged-import-classification";
 import { captureDigest, decodeCaptureReceipt, qualificationFromCapture, type CaptureReceipt } from "../src/capture";
 
@@ -28,7 +34,7 @@ function receipt(): CaptureReceipt {
   return {
     schemaVersion: 1,
     kind: "tcgplayer-staged-import-capture",
-    providerBuild: "founder-build-1",
+    providerBuild: null,
     capturedAt: "2026-12-19T10:00:00.000Z",
     pageOrigin: {
       host: "store.tcgplayer.com",
@@ -133,6 +139,64 @@ describe("staged-import qualification capture", () => {
     const secret = structuredClone(receipt()) as any;
     secret.hops[1].fields[0] = "session-key";
     expect(() => qualificationFromCapture(secret)).toThrow(/field/);
+  });
+  it("records the receipt's own capture time unless a later time is stated, and never reads the clock", () => {
+    vi.useFakeTimers({ now: Date.parse("2031-03-04T05:06:07.000Z") });
+    try {
+      const first = qualificationFromCapture(receipt());
+      expect(first.recordedAt).toBe("2026-12-19T10:00:00.000Z");
+      vi.setSystemTime(Date.parse("2032-01-01T00:00:00.000Z"));
+      // The same receipt converts to the same qualification whenever and wherever it is converted.
+      expect(qualificationFromCapture(receipt())).toEqual(first);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(qualificationFromCapture(receipt(), "2026-12-19T10:01:00.000Z").recordedAt).toBe("2026-12-19T10:01:00.000Z");
+    // A stated time before the capture, or one that is not a UTC instant, is refused.
+    expect(() => qualificationFromCapture(receipt(), "2026-12-19T09:59:59.999Z")).toThrow(/recorded-at/);
+    for (const stated of ["", "yesterday", "2026-12-19T10:01:00+01:00", "2026-12-19 10:01:00"])
+      expect(() => qualificationFromCapture(receipt(), stated)).toThrow(/qualification-capture-/);
+  });
+  it("states that no provider build was observed and refuses a receipt that names one", () => {
+    expect(qualificationFromCapture(receipt()).providerBuild).toBe("unobserved");
+    for (const named of ["worker-origin-observed", "founder-build-1", "unknown", "", undefined]) {
+      const input = structuredClone(receipt()) as any;
+      input.providerBuild = named;
+      expect(() => decodeCaptureReceipt(input)).toThrow(/provider-build/);
+    }
+    const absent = structuredClone(receipt()) as any;
+    delete absent.providerBuild;
+    expect(() => decodeCaptureReceipt(absent)).toThrow(/record/);
+  });
+  it("converts from the command line without a stated time, and with one", async () => {
+    const run = promisify(execFile);
+    const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+    const dir = await mkdtemp(join(tmpdir(), "probe-convert-"));
+    const convert = (...args: string[]) =>
+      run(process.execPath, ["--import", "tsx", "capture-to-qualification.mjs", ...args], { cwd: packageRoot });
+    try {
+      await writeFile(join(dir, "capture.json"), JSON.stringify(receipt()));
+      const plain = await convert(join(dir, "capture.json"), join(dir, "a.json"));
+      expect(plain.stdout).toContain("recordedAt=2026-12-19T10:00:00.000Z; recordedAtSource=receipt-captured-at; ");
+      expect(plain.stdout).toContain("providerBuild=unobserved; review=required");
+      const written = JSON.parse(await readFile(join(dir, "a.json"), "utf8"));
+      expect(written).toEqual(JSON.parse(JSON.stringify(qualificationFromCapture(receipt()))));
+      const stated = await convert(
+        join(dir, "capture.json"),
+        join(dir, "b.json"),
+        "--recorded-at",
+        "2026-12-19T10:05:00.000Z",
+      );
+      expect(stated.stdout).toContain("recordedAt=2026-12-19T10:05:00.000Z; recordedAtSource=stated; ");
+      expect(JSON.parse(await readFile(join(dir, "b.json"), "utf8")).recordedAt).toBe("2026-12-19T10:05:00.000Z");
+      await expect(convert(join(dir, "capture.json"), join(dir, "c.json"), "--recorded-at")).rejects.toBeTruthy();
+      await expect(
+        convert(join(dir, "capture.json"), join(dir, "c.json"), "--recorded-at", "2026-12-19T09:00:00.000Z"),
+      ).rejects.toBeTruthy();
+      await expect(readFile(join(dir, "c.json"), "utf8")).rejects.toBeTruthy();
+    } finally {
+      if (dir.startsWith(tmpdir())) await rm(dir, { recursive: true, force: true });
+    }
   });
   it("rejects unknown receipt members before hashing", () => {
     const extra = { ...receipt(), unexpected: true };

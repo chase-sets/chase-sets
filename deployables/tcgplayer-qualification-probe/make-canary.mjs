@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { preferredOrFirstTwo, readCsv, strictPrice, strictUploadPrice, writeCsv } from "./src/csv.ts";
 const [input, output] = process.argv.slice(2);
-if (!input || !output) throw new Error("usage: make-canary.mjs baseline.csv canary.csv");
+if (!input || !output) throw new Error("usage: node --import tsx make-canary.mjs baseline.csv canary.csv");
 const table = await readCsv(input);
 const selected = preferredOrFirstTwo(table);
 if (selected.length !== 2) throw new Error("canary-needs-two-eligible-rows");

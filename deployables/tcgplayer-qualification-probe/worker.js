@@ -11,6 +11,10 @@ const PATHS = Object.freeze({
 });
 const mutationHopNames = ["initialize", "upload", "finalize"];
 const SPACING_MS = 60_000;
+// Every worker request is bounded from its start to the last byte of its answer. Chrome ends an extension
+// service worker whose fetch has had no response for 30 seconds, so both limits sit below that: a Staged
+// read returns the whole export, an acknowledgement is one small JSON body.
+const HOP_TIMEOUT_MS = Object.freeze({ read: 25_000, mutation: 20_000 });
 // The operator types this phrase on the options page before the one batch may start.
 const CONFIRMATION = "RUN ONE BATCH";
 const OPTIONS_PORT = "qualification-probe-options";
@@ -28,6 +32,11 @@ const clock = harness?.clock ?? {
   wall: () => Date.now(),
   monotonic: () => performance.now(),
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  // Arms a deadline and returns the function that disarms it.
+  timer: (ms, fire) => {
+    const id = setTimeout(fire, ms);
+    return () => clearTimeout(id);
+  },
 };
 let target = null;
 let attached = false;
@@ -48,13 +57,16 @@ let abortReason = null;
 let aborted = new Promise(() => {});
 let wakeAbort = () => {};
 let batchPort = null;
+// The request in flight, so Stop, a detached debugger or a closed options page can end it.
+let inFlight = null;
 let latchFailed = false;
 const ports = new Set();
 const now = () => new Date(clock.wall()).toISOString();
 const emptyReceipt = () => ({
   schemaVersion: 1,
   kind: "tcgplayer-staged-import-capture",
-  providerBuild: "unknown",
+  // Nothing the worker may read names the portal's build, so none is recorded.
+  providerBuild: null,
   capturedAt: now(),
   pageOrigin: { host: "store.tcgplayer.com", forms: [] },
   hops: [],
@@ -211,7 +223,7 @@ function onEvent(source, method, params) {
     if (!hop) return;
     if (batch !== "idle") {
       // Once the batch has started the page must stay idle; an import from it is interference, not evidence.
-      abort("page-activity-during-batch");
+      abort("page-activity-during-batch", false);
       return;
     }
     const contentType = params.request?.headers?.["Content-Type"] || params.request?.headers?.["content-type"] || "";
@@ -262,11 +274,16 @@ async function start() {
   attached = true;
   return { state: "capturing", tabId: target.tabId };
 }
-/** Stops a running batch before its next request. A request already in flight finishes and is recorded. */
-function abort(reason) {
-  if (batch !== "running" || abortReason) return;
-  abortReason = reason;
+/**
+ * Stops a running batch: no later request starts. Stop, a detached debugger and a closed options page also
+ * end the request in flight, which may be hung; a mutation ended that way has an unknown outcome. Page
+ * activity leaves the request in flight to finish within its own time limit.
+ */
+function abort(reason, endInFlight = true) {
+  if (batch !== "running") return;
+  abortReason ??= reason;
   wakeAbort();
+  if (endInFlight) inFlight?.abort();
 }
 async function stop() {
   abort("stopped-by-operator");
@@ -275,22 +292,8 @@ async function stop() {
   requests.clear();
   return { state: "stopped" };
 }
-function minorPrice(value) {
-  if (!/^\d+(?:\.\d{1,4})?$/.test(value) || /[^0]/.test((value.split(".")[1] || "").slice(2)))
-    throw new Error("price-invalid");
-  const [whole, fraction = ""] = value.split(".");
-  return Number(whole) * 100 + Number(fraction.padEnd(2, "0").slice(0, 2));
-}
-function minorOrNull(value) {
-  try {
-    return minorPrice(value ?? "");
-  } catch {
-    return null;
-  }
-}
-function price(minor) {
-  return `${Math.floor(minor / 100)}.${String(minor % 100).padStart(2, "0")}`;
-}
+// Price reading and the seller-column comparison are the bundled ones the closing scripts also use.
+const { strictPrice: minorPrice, strictUploadPrice: price, minorOrNull, sellerEqual } = product;
 const flat = (row) => ({ ...row.marketColumns, ...row.sellerColumns, "TCGplayer Id": row.id });
 const headerOf = (text) => text.slice(0, text.indexOf("\n")).replace(/\r$/, "").split(",");
 /** The canary rule of make-canary.mjs: both preferred rows when eligible, otherwise the first two eligible rows. */
@@ -303,18 +306,6 @@ function markedRows(rows) {
   );
   const preferred = ["8527463", "8527473"].map((id) => eligible.find((row) => row.id === id)).filter(Boolean);
   return preferred.length === 2 ? preferred : eligible.slice(0, 2);
-}
-/** Seller columns agree, with prices compared as exact cents because exports write four decimal places. */
-function sellerEqual(a, b, skip = []) {
-  for (const key of new Set([...Object.keys(a), ...Object.keys(b)])) {
-    if (skip.includes(key)) continue;
-    if (key === PRICE) {
-      const left = minorOrNull(a[key]);
-      const right = minorOrNull(b[key]);
-      if (left === null || right === null ? a[key] !== b[key] : left !== right) return false;
-    } else if (a[key] !== b[key]) return false;
-  }
-  return true;
 }
 /** The founder's private baseline export, taken before the canary. It is held only for this batch. */
 function readBaseline(text) {
@@ -465,19 +456,33 @@ async function workerRequest(phase, body, issued = null) {
   lastHop = phase;
   if (!read) mutationSent = true;
   let response, forProduct, bytes;
+  const controller = new AbortController();
+  let timedOut = false;
+  const disarm = clock.timer(HOP_TIMEOUT_MS[read ? "read" : "mutation"], () => {
+    timedOut = true;
+    controller.abort();
+  });
+  inFlight = controller;
   try {
     response = await fetch(`${workerOrigin}${read ? WORKER_READ_PATH : PATHS[phase]}`, {
       method: read ? "GET" : "POST",
       ...(body === undefined ? {} : { body, headers: { "Content-Type": "application/x-www-form-urlencoded" } }),
       credentials: "include",
       redirect: "error",
+      signal: controller.signal,
     });
     // The product matcher reads the body itself, so it gets its own copy before this one is consumed.
     forProduct = read ? null : response.clone();
     bytes = new Uint8Array(await response.arrayBuffer());
   } catch {
-    // A refused redirect, a reset and a lost body all land here. The failure's own text never leaves.
-    throw new Error(`${phase}-transport-failed`);
+    // A refused redirect, a reset, a lost body, the time limit and a stop all land here. The failure's own
+    // text never leaves. A mutation that ends this way was sent, so the batch records its outcome as unknown.
+    throw new Error(
+      timedOut ? `${phase}-timed-out` : controller.signal.aborted ? abortReason : `${phase}-transport-failed`,
+    );
+  } finally {
+    disarm();
+    inFlight = null;
   }
   // Every answered hop is recorded as it completes, so a stopped batch still leaves what it observed.
   const hop = {
@@ -557,7 +562,6 @@ async function sendBatch(baseline) {
   receipt.readbackDigest = { priorRead: r0.digest, finalRead: r4.digest };
   // The batch is complete only when the final read shows every seller value back at the baseline.
   assertRestored(baseline, product.parseTcgplayerStagedImportReadback(r4.text, { expectedHeader: readbackHeader }));
-  receipt.providerBuild = "worker-origin-observed";
   return {
     state: "batch-complete",
     restored: "yes",

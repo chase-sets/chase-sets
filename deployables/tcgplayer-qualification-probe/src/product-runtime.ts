@@ -15,6 +15,7 @@ export {
   preflightTcgplayerStagedImport,
   deriveTcgplayerStagedImportReadbackVerdict,
 };
+export { minorOrNull, sellerEqual, strictPrice, strictUploadPrice } from "./staged-rows";
 export const founderClassification = Object.freeze({
   ...tcgplayerStagedImportCandidateClassification,
   source: "founder-session" as const,

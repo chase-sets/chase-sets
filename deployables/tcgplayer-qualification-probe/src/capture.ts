@@ -43,7 +43,8 @@ export type CaptureHop = Readonly<{
 export type CaptureReceipt = Readonly<{
   schemaVersion: 1;
   kind: "tcgplayer-staged-import-capture";
-  providerBuild: string;
+  /** The worker can read nothing that names the portal's build, so the receipt states that none was observed. */
+  providerBuild: null;
   capturedAt: string;
   pageOrigin: Readonly<{
     host: "store.tcgplayer.com";
@@ -184,7 +185,8 @@ export function decodeCaptureReceipt(input: unknown): CaptureReceipt {
     "readbackDigest",
   ]);
   if (row.schemaVersion !== 1 || row.kind !== "tcgplayer-staged-import-capture") fail("version");
-  const providerBuild = text(row.providerBuild, 256);
+  // A build identifier nobody observed is not accepted from the file either.
+  if (row.providerBuild !== null) fail("provider-build");
   const capturedAt = instant(row.capturedAt);
   const origin = object(row.pageOrigin, ["host", "forms"]);
   if (origin.host !== "store.tcgplayer.com" || !Array.isArray(origin.forms) || origin.forms.length !== 3)
@@ -213,7 +215,7 @@ export function decodeCaptureReceipt(input: unknown): CaptureReceipt {
   return Object.freeze({
     schemaVersion: 1,
     kind: "tcgplayer-staged-import-capture",
-    providerBuild,
+    providerBuild: null,
     capturedAt,
     pageOrigin: Object.freeze({ host: "store.tcgplayer.com", forms: Object.freeze(forms) }),
     hops: Object.freeze(hops),
@@ -264,12 +266,24 @@ function sameKeys(actual: readonly string[], expected: readonly TcgplayerStagedI
   return actual.length === expected.length && actual.every((key, index) => key === expected[index]!.key);
 }
 
-/** Convert a sanitized receipt to the exact founder qualification, and re-decode it before returning. */
+/**
+ * What a qualification from this probe carries as its provider build: the capture observed none. The
+ * reviewer of the qualification sees this word instead of an identifier nobody read.
+ */
+export const unobservedProviderBuild = "unobserved";
+
+/**
+ * Convert a sanitized receipt to the exact founder qualification, and re-decode it before returning. The
+ * result depends on the receipt and the stated time alone: without one it is the receipt's own capture
+ * time, never the clock of the machine that converts it.
+ */
 export function qualificationFromCapture(
   input: unknown,
-  recordedAt = new Date().toISOString(),
+  statedRecordedAt?: string,
 ): TcgplayerStagedImportQualification {
   const receipt = decodeCaptureReceipt(input);
+  const recordedAt = statedRecordedAt === undefined ? receipt.capturedAt : instant(statedRecordedAt);
+  if (Date.parse(recordedAt) < Date.parse(receipt.capturedAt)) fail("recorded-at");
   const expected = tcgplayerStagedImportCandidateClassification;
   for (const form of receipt.pageOrigin.forms) {
     const mapping = expected[form.hop];
@@ -290,7 +304,7 @@ export function qualificationFromCapture(
     schemaVersion: 1 as const,
     grammarVersion: tcgplayerStagedImportGrammarVersion,
     source: "founder-session" as const,
-    providerBuild: receipt.providerBuild,
+    providerBuild: unobservedProviderBuild,
     recordedAt,
     captureDigest: captureDigest(receipt),
     classification: { ...expected, source: "founder-session" as const },

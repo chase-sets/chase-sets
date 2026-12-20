@@ -135,6 +135,15 @@ const redirect =
 const lost: Reply = (_res, req) => {
   req.socket.destroy();
 };
+/** The request arrived whole and no response byte ever follows; the connection stays open. */
+const hung: Reply = () => {};
+/** The response starts and then stalls: headers and half a body, with the connection left open. */
+const stalled =
+  (contentType: string): Reply =>
+  (res) => {
+    res.writeHead(200, { "Content-Type": contentType, "Content-Length": 4096 });
+    res.write(contentType === "application/json" ? '{"success":' : "TCGplayer Id,");
+  };
 /** Headers and half an acknowledgement arrive, then the connection resets. */
 const resetMidBody: Reply = (res, req) => {
   res.writeHead(200, { "Content-Type": "application/json", "Content-Length": 4096 });
@@ -150,18 +159,43 @@ type Seen = Readonly<{
   body: string;
   startedMono: number;
 }>;
+type Deadline = { ms: number; armed: boolean; fired: boolean; fire: () => void };
 type ClockState = {
   mono: number;
   sleeps: number[];
   wakeEarlyOnceMs: number;
   duringSleep: null | (() => unknown);
+  /** Every per-request deadline the worker armed, in order. */
+  deadlines: Deadline[];
+  /** The time limit of the request in flight runs out. */
+  expire: () => void;
 };
 const wallBase = Date.UTC(2026, 11, 20, 15, 0, 0);
 const firstStart = 250_000;
 const iso = (mono: number) => new Date(wallBase + mono).toISOString();
 function fakeClock() {
-  const state: ClockState = { mono: firstStart, sleeps: [], wakeEarlyOnceMs: 0, duringSleep: null };
+  const state: ClockState = {
+    mono: firstStart,
+    sleeps: [],
+    wakeEarlyOnceMs: 0,
+    duringSleep: null,
+    deadlines: [],
+    expire: () => {
+      const armed = state.deadlines.filter((deadline) => deadline.armed);
+      if (armed.length !== 1) throw new Error(`expected one armed deadline, found ${armed.length}`);
+      state.mono += armed[0]!.ms;
+      armed[0]!.fired = true;
+      armed[0]!.fire();
+    },
+  };
   const clock = {
+    timer: (ms: number, fire: () => void) => {
+      const deadline: Deadline = { ms, armed: true, fired: false, fire };
+      state.deadlines.push(deadline);
+      return () => {
+        deadline.armed = false;
+      };
+    },
     wall: () => wallBase + state.mono,
     monotonic: () => state.mono,
     sleep: async (ms: number) => {
@@ -611,6 +645,15 @@ describe("worker-origin run-batch against a loopback portal", () => {
       const previous = s.portal.of(mutationHops[mutationHops.indexOf(hop) - 1]!)[0]!;
       expect(s.portal.of(hop)[0]!.startedMono - previous.startedMono).toBeGreaterThanOrEqual(FLOOR_MS);
     }
+    // Every request ran under its own time limit, a read's or an acknowledgement's, and none ran out.
+    expect(s.time.deadlines).toEqual(
+      [25_000, 20_000, 20_000, 20_000, 25_000].map((ms) => ({
+        ms,
+        armed: false,
+        fired: false,
+        fire: expect.any(Function),
+      })),
+    );
     // Each wait is the floor less the time the previous hop already took.
     expect(s.time.sleeps).toEqual(
       (["priorRead", "initialize", "upload", "finalize"] as const).map((hop) => FLOOR_MS - defaultLatency[hop]),
@@ -866,6 +909,8 @@ describe("worker-origin run-batch against a loopback portal", () => {
         );
 
       expect(receipt.capturedAt).toBe(iso(firstStart));
+      // The worker read nothing that names the portal's build, and says so instead of naming one.
+      expect(receipt.providerBuild).toBeNull();
       expect(receipt.hops.map((hop: { hop: Hop }) => hop.hop)).toEqual(hops);
       for (const [index, hop] of hops.entries()) {
         const start = firstStart + index * FLOOR_MS;
@@ -893,6 +938,9 @@ describe("worker-origin run-batch against a loopback portal", () => {
       expect(decodeCaptureReceipt(receipt)).toEqual(receipt);
       const qualification = qualificationFromCapture(receipt, "2026-12-20T16:00:00.000Z");
       expect(qualification.continuation).toEqual({ kind: "json-field", field: continuation.field, type });
+      expect(qualification.providerBuild).toBe("unobserved");
+      // With no stated time the qualification carries the worker's own capture time.
+      expect(qualificationFromCapture(receipt).recordedAt).toBe(iso(firstStart));
       expect(qualification.readbackHeader).toEqual(columns);
       expect(qualification.hops).toEqual(
         Object.fromEntries(hops.map((hop) => [hop, { maximumDurationMs: defaultLatency[hop] }])),
@@ -1226,12 +1274,13 @@ describe("worker-origin run-batch against a loopback portal", () => {
       await settle();
       status = await s.worker.send("status");
     }
-    // The initialize already in flight finished and is recorded; upload was never sent.
+    // The initialize in flight was ended, so its outcome is unknown; upload was never sent.
     await expectLatchedStop(
       s,
       status.stop,
       { reason: "options-page-closed", lastHop: "initialize", outcome: "outcome-unknown", mutationSent: "yes" },
       through("initialize"),
+      before("initialize"),
     );
   });
 
@@ -1246,16 +1295,94 @@ describe("worker-origin run-batch against a loopback portal", () => {
     ],
     ["Stop is pressed during finalize", "finalize", (s: Scenario) => s.worker.send("stop"), "stopped-by-operator"],
   ] as const)(
-    "lets the request in flight finish, records it and sends nothing more when %s",
+    "ends the request in flight, counts a mutation as sent and sends nothing more when %s",
     async (_label, hop, interrupt, reason) => {
       let s!: Scenario;
+      // The portal would have answered; the request is ended first and its answer is never read.
       s = await armed({ during: { [hop]: () => interrupt(s) } });
       const result = await s.worker.runBatch();
-      await expectLatchedStop(s, result, { reason, lastHop: hop, ...afterMutation(hop) }, through(hop));
-      const recorded = (await s.worker.send("receipt")).receipt.hops.at(-1);
-      expect(recorded).toMatchObject({ hop, status: 200, durationMs: defaultLatency[hop] });
+      await expectLatchedStop(s, result, { reason, lastHop: hop, ...afterMutation(hop) }, through(hop), before(hop));
+      expect(s.portal.of(hop)).toHaveLength(1);
     },
   );
+
+  const interrupts = {
+    "Stop is pressed": ["stopped-by-operator", (s: Scenario) => s.worker.send("stop")],
+    "the debugger detaches": ["debugger-detached", (s: Scenario) => s.worker.detach()],
+  } as const;
+  it.each([
+    ["prior read that never answers", "priorRead", hung, "Stop is pressed"],
+    ["prior read that never answers", "priorRead", hung, "the debugger detaches"],
+    ["prior read whose body stalls", "priorRead", stalled("text/csv"), "Stop is pressed"],
+    ["initialize that never answers", "initialize", hung, "Stop is pressed"],
+    ["upload that never answers", "upload", hung, "Stop is pressed"],
+    ["upload that never answers", "upload", hung, "the debugger detaches"],
+    ["finalize whose body stalls", "finalize", stalled("application/json"), "Stop is pressed"],
+    ["final read that never answers", "finalRead", hung, "Stop is pressed"],
+  ] as const)("ends a %s when %s, latches STOP and sends nothing more", async (_label, hop, reply, how) => {
+    let s!: Scenario;
+    const [reason, interrupt] = interrupts[how];
+    s = await armed({ replies: { [hop]: reply }, during: { [hop]: () => setTimeout(() => interrupt(s), 20) } });
+    const result = await s.worker.runBatch();
+    await expectLatchedStop(s, result, { reason, lastHop: hop, ...afterMutation(hop) }, through(hop), before(hop));
+    // The deadline of the ended request is disarmed and never fired.
+    expect(s.time.deadlines.at(-1)).toMatchObject({ armed: false, fired: false });
+  });
+
+  it("ends a hung upload when the options page closes", async () => {
+    let port!: ReturnType<Scenario["worker"]["connect"]>;
+    const s = await armed({ replies: { upload: hung }, during: { upload: () => setTimeout(() => port.close(), 20) } });
+    port = s.worker.connect();
+    port.send({ type: "run-batch", confirmation: CONFIRMATION, baseline: baselineCsv });
+    let status = await s.worker.send("status");
+    for (let tries = 0; status.batch !== "stopped" && tries < 100; tries += 1) {
+      await settle();
+      status = await s.worker.send("status");
+    }
+    await expectLatchedStop(
+      s,
+      status.stop,
+      { reason: "options-page-closed", lastHop: "upload", outcome: "outcome-unknown", mutationSent: "yes" },
+      through("upload"),
+      before("upload"),
+    );
+  });
+
+  it.each([
+    ["prior read that never answers", "priorRead", hung, 25_000],
+    ["prior read whose body stalls", "priorRead", stalled("text/csv"), 25_000],
+    ["initialize that never answers", "initialize", hung, 20_000],
+    ["upload that never answers", "upload", hung, 20_000],
+    ["upload whose body stalls", "upload", stalled("application/json"), 20_000],
+    ["finalize that never answers", "finalize", hung, 20_000],
+    ["final read that never answers", "finalRead", hung, 25_000],
+  ] as const)("ends a %s at its time limit, latches STOP and sends nothing more", async (_label, hop, reply, limit) => {
+    let s!: Scenario;
+    s = await armed({ replies: { [hop]: reply }, during: { [hop]: () => setTimeout(() => s.time.expire(), 20) } });
+    const result = await s.worker.runBatch();
+    await expectLatchedStop(
+      s,
+      result,
+      { reason: `${hop}-timed-out`, lastHop: hop, ...afterMutation(hop) },
+      through(hop),
+      before(hop),
+    );
+    expect(s.time.deadlines.at(-1)).toEqual({ ms: limit, armed: false, fired: true, fire: expect.any(Function) });
+    expect(s.portal.of(hop)).toHaveLength(1);
+  });
+
+  it("lets the request in flight finish within its limit when the page starts an import, then stops", async () => {
+    let s!: Scenario;
+    s = await armed({ during: { finalize: () => s.worker.pageOriginCanary() } });
+    const result = await s.worker.runBatch();
+    await expectLatchedStop(
+      s,
+      result,
+      { reason: "page-activity-during-batch", lastHop: "finalize", outcome: "outcome-unknown", mutationSent: "yes" },
+      through("finalize"),
+    );
+    expect((await s.worker.send("receipt")).receipt.hops.at(-1)).toMatchObject({ hop: "finalize", status: 200 });
+  });
 
   it("stops during a floor wait without sending the request the wait was for", async () => {
     const s = await armed();

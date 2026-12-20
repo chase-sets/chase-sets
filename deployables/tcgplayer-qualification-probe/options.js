@@ -16,7 +16,7 @@ port.onMessage.addListener((message) => {
 port.onDisconnect.addListener(() => {
   port = null;
   run.disabled = true;
-  render("The worker connection closed. A running batch has stopped before its next request. Reload this page.");
+  render("The worker connection closed. A running batch has stopped. Reload this page.");
 });
 setInterval(() => {
   try {

@@ -1,65 +1,72 @@
 #!/usr/bin/env node
+import { createHash } from "node:crypto";
 import { access, readFile, writeFile } from "node:fs/promises";
-import { readCsv, strictPrice, strictUploadPrice, writeCsv } from "./src/csv.ts";
+import { dirname, join, resolve } from "node:path";
+import { writeCsv } from "./src/csv.ts";
+import { canaryIdsOf, compareStaged, readStagedExport } from "./src/staged-export.ts";
+import { ADD, PRICE, TOTAL, strictPrice, strictUploadPrice } from "./src/staged-rows.ts";
 const [baselineFile, currentFile, canaryFile, outputFile] = process.argv.slice(2);
 if (!baselineFile || !currentFile || !canaryFile || !outputFile)
-  throw new Error("usage: make-restore.mjs baseline.csv current.csv canary.csv restore.csv");
-const marker = `${outputFile}.used`;
+  throw new Error("usage: node --import tsx make-restore.mjs baseline.csv current.csv canary.csv restore.csv");
+const refuse = (reason) => {
+  console.log(`restore=refused; reason=${reason}`);
+  process.exit(2);
+};
+const baseline = await readStagedExport(baselineFile),
+  current = await readStagedExport(currentFile);
+const ids = canaryIdsOf(await readStagedExport(canaryFile));
+// At most one restore per baseline and pair of canary rows. The marker is named for the baseline's bytes and
+// those two rows and sits beside the baseline, so the output path and the baseline's file name do not matter.
+const identity = createHash("sha256")
+  .update(await readFile(baselineFile))
+  .update(`\n${[...ids].sort().join(",")}`)
+  .digest("hex");
+const marker = join(dirname(resolve(baselineFile)), `staged-restore-${identity}.used`);
 try {
   await access(marker);
-  console.log("restore=refused; reason=one-shot-marker-present");
-  process.exitCode = 2;
-  process.exit();
+  refuse("one-shot-marker-present");
 } catch {}
-const baseline = await readCsv(baselineFile),
-  current = await readCsv(currentFile),
-  canary = await readCsv(canaryFile);
-const ids = new Set(canary.rows.map((row) => row["TCGplayer Id"]));
-const currentById = new Map(current.rows.map((row) => [row["TCGplayer Id"], row]));
-const baselineById = new Map(baseline.rows.map((row) => [row["TCGplayer Id"], row]));
-const differing = new Set(
-  [...baselineById.keys(), ...currentById.keys()].filter(
-    (id) =>
-      JSON.stringify([baselineById.get(id)?.["Total Quantity"], baselineById.get(id)?.["TCG Marketplace Price"]]) !==
-      JSON.stringify([currentById.get(id)?.["Total Quantity"], currentById.get(id)?.["TCG Marketplace Price"]]),
-  ),
-);
-if ([...differing].some((id) => !ids.has(id))) {
-  console.log("restore=refused; reason=non-canary-row-diff");
-  process.exitCode = 2;
-  process.exit();
-}
-const changed = [];
-for (const id of ids) {
-  const source = baselineById.get(id),
-    target = currentById.get(id);
-  if (!source || !target) {
-    console.log("restore=refused; reason=missing-canary-row");
-    process.exitCode = 2;
-    process.exit();
+// Any difference the canary does not explain is refused: a restore must never write over an unrelated change.
+const result = compareStaged(baseline, current, ids);
+if (result.headerChanged) refuse("header-changed");
+if (result.rowsAddedOrMissing) refuse("rows-added-or-missing");
+if (result.otherRowsDiffering) refuse("non-canary-row-diff");
+if (result.canaryRowsOtherColumns) refuse("canary-row-unrelated-column-diff");
+const rows = [];
+for (const id of result.canaryRowsDiffering) {
+  const source = baseline.rows.get(id),
+    target = current.rows.get(id);
+  const before = source.sellerColumns[TOTAL],
+    after = target.sellerColumns[TOTAL];
+  if (!/^\d+$/.test(before) || !/^\d+$/.test(after)) refuse("quantity-not-nonnegative");
+  let price;
+  try {
+    price = strictUploadPrice(strictPrice(source.sellerColumns[PRICE]));
+    // A pending delta with the baseline's total and price is not something a quantity delta can undo.
+    if (before === after && strictPrice(target.sellerColumns[PRICE]) === strictPrice(source.sellerColumns[PRICE]))
+      refuse("pending-delta-unexplained");
+  } catch {
+    refuse("price-invalid");
   }
-  if (
-    source["Total Quantity"] === target["Total Quantity"] &&
-    source["TCG Marketplace Price"] === target["TCG Marketplace Price"]
-  )
-    continue;
-  if (!/^\d+$/.test(source["Total Quantity"]) || !/^\d+$/.test(target["Total Quantity"])) {
-    console.log("restore=refused; reason=quantity-not-nonnegative");
-    process.exitCode = 2;
-    process.exit();
-  }
-  changed.push(
+  // The row is the baseline's own, not the current one: only the delta and the two-place price are derived.
+  rows.push(
     Object.freeze({
-      ...target,
-      "Add to Quantity": String(Number(source["Total Quantity"]) - Number(target["Total Quantity"])),
-      "TCG Marketplace Price": strictUploadPrice(strictPrice(source["TCG Marketplace Price"])),
+      ...source.marketColumns,
+      ...source.sellerColumns,
+      [ADD]: String(Number(before) - Number(after)),
+      [PRICE]: price,
     }),
   );
 }
-await writeFile(marker, "one-shot restore marker\n", "utf8");
-if (!changed.length) {
+if (!rows.length) {
   console.log("restore=not-needed");
   process.exit();
 }
-await writeCsv(outputFile, { header: baseline.header, rows: changed });
-console.log(`restore=written; rows=${changed.length}; prices=strict-two-place; source=read-derived`);
+try {
+  // Created exclusively, so two runs started together cannot both write a restore.
+  await writeFile(marker, "one-shot restore marker\n", { encoding: "utf8", flag: "wx" });
+} catch {
+  refuse("one-shot-marker-present");
+}
+await writeCsv(outputFile, { header: baseline.header, rows });
+console.log(`restore=written; rows=${rows.length}; values=baseline; prices=strict-two-place`);

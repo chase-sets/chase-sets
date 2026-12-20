@@ -1,4 +1,7 @@
 import { readFile, writeFile } from "node:fs/promises";
+import { strictPrice, strictUploadPrice } from "./staged-rows";
+
+export { strictPrice, strictUploadPrice };
 
 export type CsvRow = Readonly<Record<string, string>>;
 export type CsvTable = Readonly<{ header: readonly string[]; rows: readonly CsvRow[] }>;
@@ -55,18 +58,6 @@ export async function writeCsv(file: string, table: CsvTable): Promise<void> {
     `${[table.header.map(csvCell).join(","), ...table.rows.map((row) => table.header.map((column) => csvCell(row[column] ?? "")).join(","))].join("\r\n")}\r\n`,
     "utf8",
   );
-}
-export function strictPrice(value: string): number {
-  if (!/^\d+(?:\.\d{1,4})?$/.test(value)) throw new Error("price-invalid");
-  const [whole, fraction = ""] = value.split(".");
-  if (fraction.length > 2 && /[^0]/.test(fraction.slice(2))) throw new Error("price-sub-cent");
-  const minor = Number(whole) * 100 + Number(fraction.padEnd(2, "0").slice(0, 2));
-  if (!Number.isSafeInteger(minor) || minor < 0) throw new Error("price-invalid");
-  return minor;
-}
-export function strictUploadPrice(minor: number): string {
-  if (!Number.isSafeInteger(minor) || minor < 0) throw new Error("price-invalid");
-  return `${Math.floor(minor / 100)}.${String(minor % 100).padStart(2, "0")}`;
 }
 export function eligibleRows(table: CsvTable): readonly CsvRow[] {
   return table.rows.filter((row) => {
