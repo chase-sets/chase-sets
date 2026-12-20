@@ -142,14 +142,16 @@ pub const PROFILE_SQL: &str = r#"UPDATE identity_users
              updated_at = $5
          WHERE user_id = $1"#;
 /// The contact method handlers' read of the stored methods.
-pub const CONTACT_METHODS_READ_SQL: &str = r#"SELECT contact_methods FROM identity_users WHERE user_id = $1"#;
+pub const CONTACT_METHODS_READ_SQL: &str =
+    r#"SELECT contact_methods FROM identity_users WHERE user_id = $1"#;
 /// The contact method handlers' write of the changed methods.
 pub const CONTACT_METHODS_SQL: &str = r#"UPDATE identity_users
          SET contact_methods = $2::jsonb,
              updated_at = $3
          WHERE user_id = $1"#;
 /// The auth method handlers' read of the stored methods.
-pub const AUTH_METHODS_READ_SQL: &str = r#"SELECT auth_methods FROM identity_users WHERE user_id = $1"#;
+pub const AUTH_METHODS_READ_SQL: &str =
+    r#"SELECT auth_methods FROM identity_users WHERE user_id = $1"#;
 /// The auth method handlers' write of the changed methods.
 pub const AUTH_METHODS_SQL: &str = r#"UPDATE identity_users
          SET auth_methods = $2::jsonb,
@@ -161,14 +163,16 @@ pub const PASSWORD_SQL: &str = r#"UPDATE identity_users
              updated_at = $3
          WHERE user_id = $1"#;
 /// The passkey handler's read of the stored credential ids.
-pub const PASSKEYS_READ_SQL: &str = r#"SELECT passkey_credential_ids FROM identity_users WHERE user_id = $1"#;
+pub const PASSKEYS_READ_SQL: &str =
+    r#"SELECT passkey_credential_ids FROM identity_users WHERE user_id = $1"#;
 /// The passkey handler's write of the changed credential ids.
 pub const PASSKEYS_SQL: &str = r#"UPDATE identity_users
          SET passkey_credential_ids = $2::jsonb,
              updated_at = $3
          WHERE user_id = $1"#;
 /// The social login handler's read of the stored links.
-pub const LINKS_READ_SQL: &str = r#"SELECT social_login_links FROM identity_users WHERE user_id = $1"#;
+pub const LINKS_READ_SQL: &str =
+    r#"SELECT social_login_links FROM identity_users WHERE user_id = $1"#;
 /// The social login handler's write of the changed links.
 pub const LINKS_SQL: &str = r#"UPDATE identity_users
          SET social_login_links = $2::jsonb,
@@ -358,7 +362,7 @@ pub fn normalize_phone(value: &str) -> String {
     }
 }
 
-/// `syncContactMethodLookups`: clear the user's email lookups and upsert one
+X: clear the user's email lookups and upsert one
 /// per email method, then the same for phones. A method is one when it is an
 /// object whose `type` is that string; its `value` must be a string, which
 /// the incumbent trims (or throws on).
@@ -367,7 +371,7 @@ pub fn lookup_writes(
     methods: &[Value],
     recorded_at: &str,
 ) -> Result<Vec<Statement>, Stop> {
-    let lookups: [(&str, &'static str, &'static str, fn(&str) -> String); 2] = [
+    let lookups: [Lookup; 2] = [
         ("email", EMAIL_DELETE_SQL, EMAIL_SQL, normalize_email),
         ("phone", PHONE_DELETE_SQL, PHONE_SQL, normalize_phone),
     ];
@@ -555,10 +559,7 @@ fn write(sql: &'static str, values: Vec<Option<String>>) -> Step {
     Step::Write(Statement { sql, values })
 }
 
-fn string_member(
-    data: &Map<String, Value>,
-    name: &'static str,
-) -> Result<String, Stop> {
+fn string_member(data: &Map<String, Value>, name: &'static str) -> Result<String, Stop> {
     match data.get(name) {
         Some(Value::String(s)) => Ok(s.clone()),
         _ => Err(Stop::Shape(name)),
@@ -670,7 +671,11 @@ pub fn plan_data(
                 ),
                 AUTH_METHOD_DISABLED => (
                     List::AuthMethods,
-                    Sorted::Remove(data.get("authMethod").and_then(Value::as_str).map(str::to_owned)),
+                    Sorted::Remove(
+                        data.get("authMethod")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned),
+                    ),
                 ),
                 _ => (
                     List::Passkeys,

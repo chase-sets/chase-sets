@@ -1,8 +1,8 @@
 use crate::{
     AUTH_METHODS_READ_SQL, AUTH_METHODS_SQL, CONTACT_METHODS_READ_SQL, CONTACT_METHODS_SQL,
-    LINK_OWNER_SQL, LINK_VIEW_SQL, LINKS_READ_SQL, LINKS_SQL, List, OWNED_TABLES, PASSKEYS_READ_SQL,
-    PASSKEYS_SQL, REPLAY, STREAM_PREFIXES, Statement, Step, Stop, TRUNCATE, conflict_signal,
-    contacts_after, links_after, lookup_writes, plan, sorted_after,
+    LINK_OWNER_SQL, LINK_VIEW_SQL, LINKS_READ_SQL, LINKS_SQL, List, OWNED_TABLES,
+    PASSKEYS_READ_SQL, PASSKEYS_SQL, REPLAY, STREAM_PREFIXES, Statement, Step, Stop, TRUNCATE,
+    conflict_signal, contacts_after, links_after, lookup_writes, plan, sorted_after,
 };
 use bytes::BytesMut;
 pub use chase_sets_projection_runner::postgres::{
@@ -130,12 +130,23 @@ impl Projection for Users {
                     recorded_at,
                     change,
                 } => {
-                    let stored =
-                        read(handler, CONTACT_METHODS_READ_SQL, &user_id, "contact_methods").await?;
+                    let stored = read(
+                        handler,
+                        CONTACT_METHODS_READ_SQL,
+                        &user_id,
+                        "contact_methods",
+                    )
+                    .await?;
                     let methods = contacts_after(stored.as_ref(), &change).map_err(stopped)?;
                     let text = js::stringify(&Value::Array(methods.clone()));
-                    run(handler, &update(CONTACT_METHODS_SQL, &user_id, text, &recorded_at)).await?;
-                    for statement in lookup_writes(&user_id, &methods, &recorded_at).map_err(stopped)? {
+                    run(
+                        handler,
+                        &update(CONTACT_METHODS_SQL, &user_id, text, &recorded_at),
+                    )
+                    .await?;
+                    for statement in
+                        lookup_writes(&user_id, &methods, &recorded_at).map_err(stopped)?
+                    {
                         run(handler, &statement).await?;
                     }
                 }
@@ -146,7 +157,9 @@ impl Projection for Users {
                     change,
                 } => {
                     let (read_sql, sql, column) = match list {
-                        List::AuthMethods => (AUTH_METHODS_READ_SQL, AUTH_METHODS_SQL, "auth_methods"),
+                        List::AuthMethods => {
+                            (AUTH_METHODS_READ_SQL, AUTH_METHODS_SQL, "auth_methods")
+                        }
                         List::Passkeys => {
                             (PASSKEYS_READ_SQL, PASSKEYS_SQL, "passkey_credential_ids")
                         }
@@ -169,7 +182,8 @@ impl Projection for Users {
                     email,
                     linked_at,
                 } => {
-                    let stored = read(handler, LINKS_READ_SQL, &user_id, "social_login_links").await?;
+                    let stored =
+                        read(handler, LINKS_READ_SQL, &user_id, "social_login_links").await?;
                     let collator = collator()?;
                     let links = links_after(
                         stored.as_ref(),
@@ -197,7 +211,10 @@ impl Projection for Users {
                         // kept and the conflict is signalled, never halted on.
                         let owner = Statement {
                             sql: LINK_OWNER_SQL,
-                            values: vec![Some(provider_name.clone()), Some(provider_subject.clone())],
+                            values: vec![
+                                Some(provider_name.clone()),
+                                Some(provider_subject.clone()),
+                            ],
                         };
                         let owners = run(handler, &owner)
                             .await?

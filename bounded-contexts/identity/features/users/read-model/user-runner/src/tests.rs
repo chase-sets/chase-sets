@@ -167,7 +167,11 @@ fn the_statements_are_the_incumbent_text() {
         (SUSPENDED_SQL, 1),
         (REACTIVATED_SQL, 1),
     ] {
-        assert_eq!(incumbent.matches(&format!("`{sql}`")).count(), count, "{sql}");
+        assert_eq!(
+            incumbent.matches(&format!("`{sql}`")).count(),
+            count,
+            "{sql}"
+        );
     }
     assert_eq!(incumbent.matches("db.query").count(), 23);
     assert_eq!(
@@ -177,32 +181,95 @@ fn the_statements_are_the_incumbent_text() {
         1
     );
     for (binds, count) in [
-        ("[normalizeEmail(method.value), userId, method.contactMethodId, method.verifiedAt !== null, updatedAt],", 1),
-        ("[normalizePhoneNumber(method.value), userId, method.contactMethodId, method.verifiedAt !== null, updatedAt],", 1),
-        (r#"for (const method of contactMethods.filter((value) => value.type === "email")) {"#, 1),
-        (r#"for (const method of contactMethods.filter((value) => value.type === "phone")) {"#, 1),
-        ("await syncUserEmailLookups(db, userId, contactMethods, updatedAt);\n  await syncUserPhoneLookups(db, userId, contactMethods, updatedAt);", 1),
+        (
+            "[normalizeEmail(method.value), userId, method.contactMethodId, method.verifiedAt !== null, updatedAt],",
+            1,
+        ),
+        (
+            "[normalizePhoneNumber(method.value), userId, method.contactMethodId, method.verifiedAt !== null, updatedAt],",
+            1,
+        ),
+        (
+            r#"for (const method of contactMethods.filter((value) => value.type === "email")) {"#,
+            1,
+        ),
+        (
+            r#"for (const method of contactMethods.filter((value) => value.type === "phone")) {"#,
+            1,
+        ),
+        (
+            "await syncUserEmailLookups(db, userId, contactMethods, updatedAt);\n  await syncUserPhoneLookups(db, userId, contactMethods, updatedAt);",
+            1,
+        ),
         ("contactMethodId: `${userId}-primary-email`,", 1),
-        ("const contactMethods = primaryContactMethod\n        ? [primaryContactMethod]\n        : primaryEmail", 1),
-        ("JSON.stringify(contactMethods),\n          event.timing.recordedAt,", 1),
-        ("[userId, displayName, givenName, familyName, event.timing.recordedAt],", 1),
-        ("[userId, JSON.stringify(contactMethods), event.timing.recordedAt],", 2),
-        ("await syncContactMethodLookups(db, userId, contactMethods, event.timing.recordedAt);", 3),
-        ("[userId, JSON.stringify(authMethods), event.timing.recordedAt],", 2),
+        (
+            "const contactMethods = primaryContactMethod\n        ? [primaryContactMethod]\n        : primaryEmail",
+            1,
+        ),
+        (
+            "JSON.stringify(contactMethods),\n          event.timing.recordedAt,",
+            1,
+        ),
+        (
+            "[userId, displayName, givenName, familyName, event.timing.recordedAt],",
+            1,
+        ),
+        (
+            "[userId, JSON.stringify(contactMethods), event.timing.recordedAt],",
+            2,
+        ),
+        (
+            "await syncContactMethodLookups(db, userId, contactMethods, event.timing.recordedAt);",
+            3,
+        ),
+        (
+            "[userId, JSON.stringify(authMethods), event.timing.recordedAt],",
+            2,
+        ),
         ("].sort((left, right) => left.localeCompare(right));", 2),
         (".sort((left, right) => left.localeCompare(right));", 3),
-        ("method.contactMethodId === (event.data as { contactMethodId: string }).contactMethodId", 1),
-        ("verifiedAt: (event.data as { verifiedAt: string }).verifiedAt,", 1),
-        (".filter((authMethod) => authMethod !== (event.data as { authMethod: string }).authMethod)", 1),
-        ("[userId, (event.data as { credentialId: string }).credentialId, event.timing.recordedAt],", 1),
-        ("[userId, JSON.stringify(passkeys), event.timing.recordedAt],", 1),
-        ("currentLink.providerName !== link.providerName || currentLink.providerSubject !== link.providerSubject,", 1),
-        ("`${left.providerName}:${left.providerSubject}`.localeCompare(`${right.providerName}:${right.providerSubject}`),", 1),
-        ("[userId, JSON.stringify(links), event.timing.recordedAt],", 1),
-        ("normalizeEmail(link.email),\n          link.linkedAt,\n          event.timing.recordedAt,", 1),
+        (
+            "method.contactMethodId === (event.data as { contactMethodId: string }).contactMethodId",
+            1,
+        ),
+        (
+            "verifiedAt: (event.data as { verifiedAt: string }).verifiedAt,",
+            1,
+        ),
+        (
+            ".filter((authMethod) => authMethod !== (event.data as { authMethod: string }).authMethod)",
+            1,
+        ),
+        (
+            "[userId, (event.data as { credentialId: string }).credentialId, event.timing.recordedAt],",
+            1,
+        ),
+        (
+            "[userId, JSON.stringify(passkeys), event.timing.recordedAt],",
+            1,
+        ),
+        (
+            "currentLink.providerName !== link.providerName || currentLink.providerSubject !== link.providerSubject,",
+            1,
+        ),
+        (
+            "`${left.providerName}:${left.providerSubject}`.localeCompare(`${right.providerName}:${right.providerSubject}`),",
+            1,
+        ),
+        (
+            "[userId, JSON.stringify(links), event.timing.recordedAt],",
+            1,
+        ),
+        (
+            "normalizeEmail(link.email),\n          link.linkedAt,\n          event.timing.recordedAt,",
+            1,
+        ),
         ("if (kept.rows.length === 0) {", 1),
         ("[link.providerName, link.providerSubject],", 1),
-        ("userIds: [...owner.rows.map((row) => row.user_id), userId],", 1),
+        (
+            "userIds: [...owner.rows.map((row) => row.user_id), userId],",
+            1,
+        ),
         ("[userId, event.timing.recordedAt],", 2),
     ] {
         assert_eq!(incumbent.matches(binds).count(), count, "{binds}");
@@ -257,7 +324,10 @@ fn the_helpers_are_the_incumbent_text() {
 
 #[test]
 fn normalizes_emails_and_phones_as_javascript_does() {
-    assert_eq!(normalize_email("\u{feff} Ann@Example.COM\n"), "ann@example.com");
+    assert_eq!(
+        normalize_email("\u{feff} Ann@Example.COM\n"),
+        "ann@example.com"
+    );
     assert_eq!(normalize_email("\u{85}A"), "\u{85}a");
     assert_eq!(normalize_email("ΣΑΣ"), "σας");
     for (input, expected) in [
@@ -291,7 +361,17 @@ fn reads_truthiness_as_javascript_does() {
 
 #[test]
 fn sorts_as_the_worker_locale_compares() {
-    let stored = json!(["passkey_B", "Passkey-a", "pass", "password", "Zeta", "alpha", "_x", "-y", "10"]);
+    let stored = json!([
+        "passkey_B",
+        "Passkey-a",
+        "pass",
+        "password",
+        "Zeta",
+        "alpha",
+        "_x",
+        "-y",
+        "10"
+    ]);
     let next = sorted_after(
         Some(&stored),
         "passkey_credential_ids",
@@ -302,7 +382,18 @@ fn sorts_as_the_worker_locale_compares() {
     // As Node 24 orders them with `localeCompare` in en-US.
     assert_eq!(
         next,
-        ["_x", "-y", "10", "9", "alpha", "pass", "passkey_B", "Passkey-a", "password", "Zeta"]
+        [
+            "_x",
+            "-y",
+            "10",
+            "9",
+            "alpha",
+            "pass",
+            "passkey_B",
+            "Passkey-a",
+            "password",
+            "Zeta"
+        ]
     );
     let enabled = sorted_after(
         Some(&json!(["sms-code", "password", "password"])),
@@ -323,13 +414,23 @@ fn sorts_as_the_worker_locale_compares() {
     let none = sorted_after(None, "auth_methods", &Sorted::Remove(None), &collate).unwrap();
     assert!(none.is_empty());
     assert_eq!(
-        sorted_after(Some(&Value::Null), "auth_methods", &Sorted::Add("passkey".into()), &collate)
-            .unwrap(),
+        sorted_after(
+            Some(&Value::Null),
+            "auth_methods",
+            &Sorted::Add("passkey".into()),
+            &collate
+        )
+        .unwrap(),
         ["passkey"]
     );
     for stored in [json!({}), json!("password"), json!(["password", 1])] {
         assert_eq!(
-            sorted_after(Some(&stored), "auth_methods", &Sorted::Add("passkey".into()), &collate),
+            sorted_after(
+                Some(&stored),
+                "auth_methods",
+                &Sorted::Add("passkey".into()),
+                &collate
+            ),
             Err(Stop::Stored("auth_methods"))
         );
     }
@@ -394,12 +495,18 @@ fn syncs_lookups_for_email_and_phone_methods() {
     assert_eq!(
         lookup_writes("usr_1", &methods, AT).unwrap(),
         [
-            Statement { sql: EMAIL_DELETE_SQL, values: vec![s("usr_1")] },
+            Statement {
+                sql: EMAIL_DELETE_SQL,
+                values: vec![s("usr_1")]
+            },
             Statement {
                 sql: EMAIL_SQL,
                 values: vec![s("a@x.co"), s("usr_1"), s("cm_1"), s("false"), s(AT)],
             },
-            Statement { sql: PHONE_DELETE_SQL, values: vec![s("usr_1")] },
+            Statement {
+                sql: PHONE_DELETE_SQL,
+                values: vec![s("usr_1")]
+            },
             Statement {
                 sql: PHONE_SQL,
                 values: vec![s("+15551234567"), s("usr_1"), s("7"), s("true"), s(AT)],
@@ -415,7 +522,11 @@ fn syncs_lookups_for_email_and_phone_methods() {
         Err(Stop::Poison("value"))
     );
     assert_eq!(
-        lookup_writes("usr_1", &[json!({"type": "email", "value": "a", "contactMethodId": ["x"]})], AT),
+        lookup_writes(
+            "usr_1",
+            &[json!({"type": "email", "value": "a", "contactMethodId": ["x"]})],
+            AT
+        ),
         Err(Stop::ArrayBind("contactMethodId"))
     );
 }
@@ -431,12 +542,26 @@ fn plans_a_created_user_with_its_lookups() {
         [
             written(
                 CREATED_SQL,
-                vec![s("usr_1"), s("Ann"), s("A"), s("N"), s("Ann@X.co"), s(methods), s(AT)]
+                vec![
+                    s("usr_1"),
+                    s("Ann"),
+                    s("A"),
+                    s("N"),
+                    s("Ann@X.co"),
+                    s(methods),
+                    s(AT)
+                ]
             ),
             written(EMAIL_DELETE_SQL, vec![s("usr_1")]),
             written(
                 EMAIL_SQL,
-                vec![s("ann@x.co"), s("usr_1"), s("usr_1-primary-email"), s("false"), s(AT)]
+                vec![
+                    s("ann@x.co"),
+                    s("usr_1"),
+                    s("usr_1-primary-email"),
+                    s("false"),
+                    s(AT)
+                ]
             ),
             written(PHONE_DELETE_SQL, vec![s("usr_1")]),
         ]
@@ -457,28 +582,45 @@ fn plans_a_created_user_with_its_lookups() {
                 None,
                 None,
                 s("a@x.co"),
-                s(r#"[{"contactMethodId":"cm_p","type":"phone","value":"5551234567","verifiedAt":"2026-12-01T00:00:00.000Z"}]"#),
+                s(
+                    r#"[{"contactMethodId":"cm_p","type":"phone","value":"5551234567","verifiedAt":"2026-12-01T00:00:00.000Z"}]"#
+                ),
                 s(AT),
             ]
         )
     );
     assert_eq!(
         steps[3],
-        written(PHONE_SQL, vec![s("+15551234567"), s("usr_1"), s("cm_p"), s("true"), s(AT)])
+        written(
+            PHONE_SQL,
+            vec![s("+15551234567"), s("usr_1"), s("cm_p"), s("true"), s(AT)]
+        )
     );
     let bare = planned(
         CREATED,
         json!({"userId": "usr_1", "displayName": "Ann", "primaryEmail": "", "primaryContactMethod": 0}),
     );
-    assert_eq!(bare[0], written(CREATED_SQL, vec![s("usr_1"), s("Ann"), None, None, s(""), s("[]"), s(AT)]));
+    assert_eq!(
+        bare[0],
+        written(
+            CREATED_SQL,
+            vec![s("usr_1"), s("Ann"), None, None, s(""), s("[]"), s(AT)]
+        )
+    );
     assert_eq!(bare.len(), 3);
-    assert_eq!(refused(CREATED, json!({"userId": 7})), Stop::Shape("userId"));
+    assert_eq!(
+        refused(CREATED, json!({"userId": 7})),
+        Stop::Shape("userId")
+    );
     assert_eq!(
         refused(CREATED, json!({"userId": "usr_1", "primaryEmail": 5})),
         Stop::Poison("value")
     );
     assert_eq!(
-        refused(CREATED, json!({"userId": "usr_1", "displayName": {"en": "x"}})),
+        refused(
+            CREATED,
+            json!({"userId": "usr_1", "displayName": {"en": "x"}})
+        ),
         Stop::ObjectBind("displayName")
     );
 }
@@ -486,15 +628,26 @@ fn plans_a_created_user_with_its_lookups() {
 #[test]
 fn plans_the_stream_handlers() {
     assert_eq!(
-        planned(PROFILE_UPDATED, json!({"displayName": "B", "givenName": 1, "familyName": true})),
-        [written(PROFILE_SQL, vec![s("usr_1"), s("B"), s("1"), s("true"), s(AT)])]
+        planned(
+            PROFILE_UPDATED,
+            json!({"displayName": "B", "givenName": 1, "familyName": true})
+        ),
+        [written(
+            PROFILE_SQL,
+            vec![s("usr_1"), s("B"), s("1"), s("true"), s(AT)]
+        )]
     );
     assert_eq!(
-        planned(CONTACT_METHOD_ADDED, json!({"contactMethodId": "cm_2", "contactMethodType": "phone", "value": "555"})),
+        planned(
+            CONTACT_METHOD_ADDED,
+            json!({"contactMethodId": "cm_2", "contactMethodType": "phone", "value": "555"})
+        ),
         [Step::Contacts {
             user_id: "usr_1".into(),
             recorded_at: AT.into(),
-            change: Contact::Add(object(json!({"contactMethodId": "cm_2", "type": "phone", "value": "555", "verifiedAt": null}))),
+            change: Contact::Add(object(
+                json!({"contactMethodId": "cm_2", "type": "phone", "value": "555", "verifiedAt": null})
+            )),
         }]
     );
     assert_eq!(
@@ -510,7 +663,10 @@ fn plans_the_stream_handlers() {
         [Step::Contacts {
             user_id: "usr_1".into(),
             recorded_at: AT.into(),
-            change: Contact::Verify { id: "cm_2".into(), verified_at: None },
+            change: Contact::Verify {
+                id: "cm_2".into(),
+                verified_at: None
+            },
         }]
     );
     assert_eq!(
@@ -526,7 +682,10 @@ fn plans_the_stream_handlers() {
             change: Sorted::Remove(None),
         }]
     );
-    assert_eq!(refused(AUTH_METHOD_ENABLED, json!({})), Stop::Shape("authMethod"));
+    assert_eq!(
+        refused(AUTH_METHOD_ENABLED, json!({})),
+        Stop::Shape("authMethod")
+    );
     assert_eq!(
         planned(PASSKEY_REGISTERED, json!({"credentialId": "Cred-1"})),
         [Step::Sorted {
@@ -540,8 +699,14 @@ fn plans_the_stream_handlers() {
         planned(PASSWORD_CREDENTIAL_ATTACHED, json!({})),
         [written(PASSWORD_SQL, vec![s("usr_1"), None, s(AT)])]
     );
-    assert_eq!(planned(SUSPENDED, json!({})), [written(SUSPENDED_SQL, vec![s("usr_1"), s(AT)])]);
-    assert_eq!(planned(REACTIVATED, json!({"x": 1})), [written(REACTIVATED_SQL, vec![s("usr_1"), s(AT)])]);
+    assert_eq!(
+        planned(SUSPENDED, json!({})),
+        [written(SUSPENDED_SQL, vec![s("usr_1"), s(AT)])]
+    );
+    assert_eq!(
+        planned(REACTIVATED, json!({"x": 1})),
+        [written(REACTIVATED_SQL, vec![s("usr_1"), s(AT)])]
+    );
     let mut outside = fact(SUSPENDED, json!({}));
     outside.stream = "identity.users-usr_1".into();
     assert_eq!(plan(&outside), Err(Stop::Poison("streamId")));
@@ -565,11 +730,17 @@ fn plans_and_sorts_social_links() {
         }]
     );
     assert_eq!(
-        refused(SOCIAL_LOGIN_LINKED, json!({"providerName": "google", "providerSubject": "s"})),
+        refused(
+            SOCIAL_LOGIN_LINKED,
+            json!({"providerName": "google", "providerSubject": "s"})
+        ),
         Stop::Poison("email")
     );
     assert_eq!(
-        refused(SOCIAL_LOGIN_LINKED, json!({"providerName": "google", "providerSubject": 1, "email": "a"})),
+        refused(
+            SOCIAL_LOGIN_LINKED,
+            json!({"providerName": "google", "providerSubject": 1, "email": "a"})
+        ),
         Stop::Shape("providerSubject")
     );
     let stored = json!([
@@ -578,17 +749,43 @@ fn plans_and_sorts_social_links() {
         {"providerName": "facebook", "providerSubject": "z", "email": "z"},
         {"providerName": "google", "providerSubject": "a", "email": "a"},
     ]);
-    let links = links_after(Some(&stored), &object(link.clone()), "google", "Sub-1", &collate).unwrap();
+    let links = links_after(
+        Some(&stored),
+        &object(link.clone()),
+        "google",
+        "Sub-1",
+        &collate,
+    )
+    .unwrap();
     let keys: Vec<String> = links
         .iter()
-        .map(|l| format!("{}:{}", l["providerName"].as_str().unwrap(), l["providerSubject"].as_str().unwrap()))
+        .map(|l| {
+            format!(
+                "{}:{}",
+                l["providerName"].as_str().unwrap(),
+                l["providerSubject"].as_str().unwrap()
+            )
+        })
         .collect();
     assert_eq!(keys, ["facebook:z", "google:a", "google:B", "google:Sub-1"]);
     assert_eq!(links[3], link);
-    assert_eq!(js::stringify(&links[3]).matches(r#""extra":1.5"#).count(), 1);
-    for stored in [json!([null]), json!([{"providerName": "google"}]), json!("x")] {
+    assert_eq!(
+        js::stringify(&links[3]).matches(r#""extra":1.5"#).count(),
+        1
+    );
+    for stored in [
+        json!([null]),
+        json!([{"providerName": "google"}]),
+        json!("x"),
+    ] {
         assert_eq!(
-            links_after(Some(&stored), &object(link.clone()), "google", "Sub-1", &collate),
+            links_after(
+                Some(&stored),
+                &object(link.clone()),
+                "google",
+                "Sub-1",
+                &collate
+            ),
             Err(Stop::Stored("social_login_links"))
         );
     }
