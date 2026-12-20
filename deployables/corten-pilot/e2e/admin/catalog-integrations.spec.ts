@@ -7,6 +7,7 @@ import {
   expectVisibleText,
   skipDeployedAdminE2e,
   onCortenAdmin,
+  onDeployedAdmin,
 } from "./support/admin-e2e";
 import { logSeedContractGap } from "./support/seed-contract-gap";
 
@@ -927,6 +928,13 @@ test.describe.serial("catalog admin integrations", () => {
     // wait on the seeded row's visible status and accessible actions. This is the
     // user-visible convergence boundary: only after the promoted row renders do we
     // inspect the action forms' exact row identity. The test never submits a command.
+    if (onDeployedAdmin) {
+      logSeedContractGap(
+        "Reapply/Replay row controls read the local seed's promoted Pikachu observation (tcgdex_en_base2_60), " +
+          "which a deployed catalog does not carry; only the import-job recovery controls are checked there.",
+      );
+      return;
+    }
     await expectPageOk(page, "/catalog/integrations?providerKey=tcgdex&filter.status=promoted");
     await openWorkbenchStage(page, "Review changes", "review-changes");
     const reviewTable = page.getByRole("table", { name: "Source Observation review" });

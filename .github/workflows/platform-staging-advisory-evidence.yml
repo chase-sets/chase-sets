@@ -28,7 +28,7 @@ jobs:
   staging-advisory-evidence:
     name: Staging Advisory Evidence
     runs-on: ubuntu-24.04
-    timeout-minutes: 100
+    timeout-minutes: 106
     environment: staging
     outputs:
       scenario_seed_error: ${{ steps.summarize.outputs.scenario_seed_error }}
@@ -505,7 +505,7 @@ jobs:
         id: marketplace_e2e
         if: steps.advisory_preflight.outcome == 'success' && steps.scenario_seed.outcome == 'success' && steps.await_scenario_seed.outcome == 'success'
         continue-on-error: true
-        timeout-minutes: 10
+        timeout-minutes: 16
         working-directory: infrastructure/digitalocean/platform
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
@@ -546,16 +546,17 @@ jobs:
           # Corten serves all three staging hosts, so each host runs the same kept spec list as its Corten
           # browser gate in platform-pr.yml, under that gate's system flag; marketplace-web and admin-web
           # contracts are skipped or not run there. Every list runs even when an earlier one fails.
-          # The lists share one deadline inside the step's 10 minutes, so an overrun list is stopped with
-          # time left to report what failed instead of the step timing out silently.
+          # Each list has its own time budget, so an overrun list is stopped with time left to report what
+          # failed, and cannot use up the time of the lists after it. The native wait (at most 135s) and the
+          # three budgets (180s, 420s and 120s, each plus a 10s kill grace) fit inside the step's 16 minutes.
           # Staging pages show live values (an admin spec shows a freshly created API key before revoking it, and
           # builds locators from it), so nothing Playwright prints reaches this log: its output streams are
           # discarded and each list writes a JSON report to its own file. A reader then prints only repo-derived
           # metadata (counts, failed spec lines, projects, titles, statuses) plus a fixed error category, and an
           # error location only when it is one of the list's own spec files. Any reader failure prints a fixed line.
-          lists_deadline=$(( $(date +%s) + 540 ))
+          declare -A list_budget_seconds=([corten-marketplace]=180 [corten-admin]=420 [corten-public]=120)
           # The scenario seed leaves the native Discovery host's groups to the host. Wait, bounded and
-          # inside the lists' shared deadline, for its category and search groups to report caught up
+          # before the lists' budgets start, for its category and search groups to report caught up
           # before the lists search the seeded items. The gate checks its budget between polls, so a hard
           # timeout bounds a hung request. It exits 0 when its budget runs out and nonzero only when it
           # cannot run; the hard timeout ends it with 124 (or 137 after the kill grace), reported as not
@@ -581,23 +582,18 @@ jobs:
           mkdir -p "$reports_dir"
           failed_lists=()
           run_kept_specs() {
-            local system="$1" project="$2" remaining report
+            local system="$1" project="$2" budget report
             shift 2
+            budget="${list_budget_seconds[$system]}"
             report="${reports_dir}/${system}.json"
             echo "::group::Staging ${system} kept specs"
-            remaining=$(( lists_deadline - $(date +%s) ))
-            if [ "$remaining" -le 0 ]; then
-              echo "Staging ${system} kept specs did not start: the shared deadline had passed." >&2
+            if ! CHASE_SETS_BROWSER_E2E_SYSTEM="$system" PLAYWRIGHT_JSON_OUTPUT_FILE="$report" \
+              timeout --kill-after=10s "${budget}s" \
+              pnpm exec playwright test "$@" --project="$project" --reporter=json >/dev/null 2>&1; then
               failed_lists+=("$system")
-            else
-              if ! CHASE_SETS_BROWSER_E2E_SYSTEM="$system" PLAYWRIGHT_JSON_OUTPUT_FILE="$report" \
-                timeout --kill-after=10s "${remaining}s" \
-                pnpm exec playwright test "$@" --project="$project" --reporter=json >/dev/null 2>&1; then
-                failed_lists+=("$system")
-              fi
-              print_kept_spec_report "$system" "$report" "$@" 2>/dev/null ||
-                echo "${system}: the Playwright report was unreadable; details withheld."
             fi
+            print_kept_spec_report "$system" "$report" "$@" 2>/dev/null ||
+              echo "${system}: the Playwright report was unreadable; details withheld."
             echo "::endgroup::"
           }
           print_kept_spec_report() {
