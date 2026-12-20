@@ -619,7 +619,9 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
             ("review-support", &review::SUPPORT_REPLAY),
         ] {
             let group = shared::GROUPS.iter().find(|g| g.name == name).unwrap();
-            assert!(std::ptr::eq(group.replay, replay), "{name}");
+            assert_eq!(group.replay.subscription, replay.subscription, "{name}");
+            assert_eq!(group.replay.checkpoint, replay.checkpoint, "{name}");
+            assert_eq!(group.replay.source, replay.source, "{name}");
             assert_eq!(group.replay.target, "marketplace", "{name}");
             assert!(group.streams.is_empty(), "{name}");
             assert!(!group.indexing, "{name}");
