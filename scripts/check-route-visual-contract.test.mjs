@@ -30,4 +30,13 @@ describe("route visual contract", () => {
       "deployables/corten-pilot/scripts/smoke-market-support.mjs",
     ]);
   });
+
+  it("requires every route to declare its rendered interaction assertions", () => {
+    const contract = JSON.parse(
+      readFileSync(path.resolve("packages/design-system/ROUTE_VISUAL_CONTRACT.json"), "utf8"),
+    );
+    for (const route of contract.routes) {
+      expect(route.assertions).toEqual(["landmark", "focus", "overflow", "actions", "states"]);
+    }
+  });
 });
