@@ -305,13 +305,9 @@ export async function runNativeGroupCensus(options: CensusOptions) {
     const runnerTemp = join(dir, "runner");
     await mkdir(runnerTemp, { mode: 0o700 });
     const bundle = join(runnerTemp, managedPostgresRunnerCaFileName);
-    await writeFile(
-      bundle,
-      (await readFile(managedCa, "utf8")).trimEnd() + "\n" + runCa,
-      {
-        mode: 0o600,
-      },
-    );
+    await writeFile(bundle, (await readFile(managedCa, "utf8")).trimEnd() + "\n" + runCa, {
+      mode: 0o600,
+    });
     const port = String(proxy.port);
     const verified = (url: URL) => {
       const tls = new URL(url.href);
