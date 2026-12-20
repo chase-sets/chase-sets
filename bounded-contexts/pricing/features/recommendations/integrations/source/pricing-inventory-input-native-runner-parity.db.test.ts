@@ -426,7 +426,9 @@ it.skipIf(!config)(
         [inc, otherControl],
         [native, control],
       ] as const)
-        await leased(c, "pricing-inventory-input-setup", (ctx) => rebuildProjectionGroup(incumbent(db, source).group, ctx));
+        await leased(c, "pricing-inventory-input-setup", (ctx) =>
+          rebuildProjectionGroup(incumbent(db, source).group, ctx),
+        );
       async function parity() {
         expect(await rows(native)).toEqual(await rows(inc));
         expect(await ledger(native)).toEqual(await ledger(inc));
@@ -456,7 +458,11 @@ it.skipIf(!config)(
         // arrives before its placement. Two external sales (one for an item
         // Pricing never saw, binding no catalog item) and an offline sale under
         // a different audit account. Another Inventory type passes by.
-        await created("itm_a", { acquisitionCostAmount: "1.255", acquisitionCostCurrencyCode: "usd", ...occurred("2026-11-30T10:00:00.12345+02:00") });
+        await created("itm_a", {
+          acquisitionCostAmount: "1.255",
+          acquisitionCostCurrencyCode: "usd",
+          ...occurred("2026-11-30T10:00:00.12345+02:00"),
+        });
         await created("itm_b");
         await created("itm_c", { totalQuantity: 2.0, acquisitionOccurrence: { kind: "unknown" } });
         await adjusted("itm_a", 2);
@@ -470,7 +476,11 @@ it.skipIf(!config)(
         await holdEvent("h3", "released", { releasedAt: "2026-12-02T11:00:00Z" });
         await placed("h3", "itm_b", "3");
         await holdEvent("h3", "expired", { expiredAt: "2026-12-03T09:30:00+02:00" });
-        await externalSale("s1", "itm_a", { soldAt: "2026-12-01T12:00:00Z", shippingCollectedAmount: 1.5, channelFeeAmount: "0.30" });
+        await externalSale("s1", "itm_a", {
+          soldAt: "2026-12-01T12:00:00Z",
+          shippingCollectedAmount: 1.5,
+          channelFeeAmount: "0.30",
+        });
         await externalSale("s2", "itm_unknown", { unitPriceAmount: null, currencyCode: undefined });
         await offlineSale("itm_b", {}, "acc_offline");
         await appendTo(item("itm_a"), "inventory.item.renamed", { itemId: "itm_a" });
@@ -478,13 +488,15 @@ it.skipIf(!config)(
         await ts();
         await parity();
         const a = await rows(native);
-        expect(a.lots.map((l) => [l.inventory_item_id, l.event_stream_version, l.quantity, l.occurrence_kind])).toEqual([
-          ["itm_a", 1, 3, "occurred"],
-          ["itm_a", 2, 2, "unknown"],
-          ["itm_b", 1, 3, "unknown"],
-          ["itm_c", 1, 2, "unknown"],
-          ["itm_c", 2, 1, "occurred"],
-        ]);
+        expect(a.lots.map((l) => [l.inventory_item_id, l.event_stream_version, l.quantity, l.occurrence_kind])).toEqual(
+          [
+            ["itm_a", 1, 3, "occurred"],
+            ["itm_a", 2, 2, "unknown"],
+            ["itm_b", 1, 3, "unknown"],
+            ["itm_c", 1, 2, "unknown"],
+            ["itm_c", 2, 1, "occurred"],
+          ],
+        );
         expect(a.sales.map((s) => [s.seller_account_id, s.source, s.catalog_catalog_item_id])).toEqual([
           ["acc_1", "external-channel", "ci_itm_a"],
           ["acc_1", "external-channel", null],
@@ -560,7 +572,9 @@ it.skipIf(!config)(
         const d = await rows(native);
         expect(d.items.map((r) => r.item_id)).not.toContain("q1");
         // itm_a's later adjustment applied: its lot and quantity moved.
-        expect(d.lots.filter((l) => l.inventory_item_id === "itm_a").map((l) => [l.event_stream_version, l.quantity])).toEqual([
+        expect(
+          d.lots.filter((l) => l.inventory_item_id === "itm_a").map((l) => [l.event_stream_version, l.quantity]),
+        ).toEqual([
           [1, 3],
           [2, 2],
           [6, 1],
@@ -620,7 +634,8 @@ it.skipIf(!config)(
         "d-retry-incumbent=still-blocked",
         "e-steps=reset,recovery stalled",
         "e-incumbent=Projection group 'pricing.pricing-inventory-input-projection' cannot complete rebuild with blocked streams.",
-        'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',      ]);
+        'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',
+      ]);
     } finally {
       await closeMultiContextTestPools(pools);
     }
