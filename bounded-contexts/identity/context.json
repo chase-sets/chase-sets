@@ -72,7 +72,7 @@
     {
       "projectionName": "identity-account-projection",
       "sourceContextNames": ["identity"],
-      "ownedTables": ["identity_accounts", "identity_account_display_name_reservations"],
+      "ownedTables": ["identity_accounts"],
       "requiredDuringBootstrap": true,
       "resetStrategy": "truncate-owned-tables"
     },

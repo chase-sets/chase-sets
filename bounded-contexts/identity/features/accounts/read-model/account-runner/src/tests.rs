@@ -109,8 +109,8 @@ fn the_replay_matches_the_worker_graph_contract() {
     assert_eq!(handlers, EVENT_TYPES);
 }
 
-/// Identity declares a truncating group over both tables, with no revision
-/// of its own; its handler set is the account module's own.
+/// Identity declares a truncating group over the accounts table alone, with no
+/// revision of its own; its handler set is the account module's own.
 #[test]
 fn the_context_declares_the_reset_and_tables() {
     let context: Value = serde_json::from_str(include_str!("../../../../../context.json")).unwrap();

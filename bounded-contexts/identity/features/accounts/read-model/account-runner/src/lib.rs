@@ -41,14 +41,10 @@ pub const STREAM_PREFIXES: &[&str] = &["identity."];
 /// The handlers' `STREAM_PREFIX`, which `extractIdFromStreamId` strips.
 pub const ACCOUNT_STREAM_PREFIX: &str = "identity.account-";
 /// The group's `ownedTables`, and the incumbent's default reset over them.
-/// The reservations are written by registration, not this projection; the
-/// incumbent's reset truncates them all the same (see the README).
-pub const OWNED_TABLES: &[&str] = &[
-    "identity_accounts",
-    "identity_account_display_name_reservations",
-];
-pub const TRUNCATE: &str =
-    "TRUNCATE TABLE identity_accounts, identity_account_display_name_reservations";
+/// Registration's display-name reservations are not among them (see the
+/// README).
+pub const OWNED_TABLES: &[&str] = &["identity_accounts"];
+pub const TRUNCATE: &str = "TRUNCATE TABLE identity_accounts";
 /// `accountBadgeKeys`, which is also their `localeCompare` order.
 pub const BADGE_KEYS: [&str; 3] = ["founding-account", "manual-payout-review", "trusted-seller"];
 pub const FOUNDING_ACCOUNT: &str = "founding-account";

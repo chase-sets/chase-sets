@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/auth/features/sessions/read-model/session-runner",
+  "holds": "The Auth session runner holds Auth's session upsert, its account and status updates of the sessions and their lookup and the truncating reset, and reads the shared Fact.",
+  "manifest": "fa46777c17048966e9163384c2a6901648e2699b27bdcc84382e7822daa83228",
+  "consumers": {
+    "examples/auth_session_runner_parity.rs": "444906d9f6c6e19d3c9e11781d8dc00ae31e9f9c555c3ca549edd76954ea19b4",
+    "src/lib.rs": "c343a2190288b3b66ac3a3a6d3186d1a4d69e62891df0f7001aeecb8730031ba",
+    "src/postgres.rs": "1d48517fd953319a8aa9b4b48f1ca6e2e41f7b0948a06c46e3ad76df07c335a9",
+    "src/tests.rs": "63b560098ec0016cc44c4b123217770047269bb8f8c0fcd80b8b6743e878d4bc"
+  }
+}

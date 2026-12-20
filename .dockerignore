@@ -32,6 +32,9 @@ infrastructure/**/target
 !bounded-contexts/auth/support/auth-support/identity-membership-runner/**/*.rs
 !bounded-contexts/auth/support/auth-support/identity-membership-runner/**/Cargo.toml
 !bounded-contexts/auth/support/auth-support/identity-membership-runner/**/Cargo.lock
+!bounded-contexts/auth/support/auth-support/identity-user-runner/**/*.rs
+!bounded-contexts/auth/support/auth-support/identity-user-runner/**/Cargo.toml
+!bounded-contexts/auth/support/auth-support/identity-user-runner/**/Cargo.lock
 !bounded-contexts/authenticity/features/cases/read-model/authenticity-case-runner/**/*.rs
 !bounded-contexts/authenticity/features/cases/read-model/authenticity-case-runner/**/Cargo.toml
 !bounded-contexts/authenticity/features/cases/read-model/authenticity-case-runner/**/Cargo.lock
@@ -161,6 +164,9 @@ infrastructure/**/target
 !bounded-contexts/identity/features/shipping-addresses/read-model/shipping-address-runner/**/*.rs
 !bounded-contexts/identity/features/shipping-addresses/read-model/shipping-address-runner/**/Cargo.toml
 !bounded-contexts/identity/features/shipping-addresses/read-model/shipping-address-runner/**/Cargo.lock
+!bounded-contexts/identity/features/users/read-model/user-runner/**/*.rs
+!bounded-contexts/identity/features/users/read-model/user-runner/**/Cargo.toml
+!bounded-contexts/identity/features/users/read-model/user-runner/**/Cargo.lock
 !bounded-contexts/inventory/features/channel-allocations/read-model/channel-allocation-projection/**/*.rs
 !bounded-contexts/inventory/features/channel-allocations/read-model/channel-allocation-projection/**/Cargo.toml
 !bounded-contexts/inventory/features/channel-allocations/read-model/channel-allocation-projection/**/Cargo.lock
@@ -248,6 +254,9 @@ infrastructure/**/target
 !bounded-contexts/pricing/features/recommendations/integrations/source/fulfillment-input-runner/**/*.rs
 !bounded-contexts/pricing/features/recommendations/integrations/source/fulfillment-input-runner/**/Cargo.toml
 !bounded-contexts/pricing/features/recommendations/integrations/source/fulfillment-input-runner/**/Cargo.lock
+!bounded-contexts/pricing/features/recommendations/integrations/source/inventory-input-runner/**/*.rs
+!bounded-contexts/pricing/features/recommendations/integrations/source/inventory-input-runner/**/Cargo.toml
+!bounded-contexts/pricing/features/recommendations/integrations/source/inventory-input-runner/**/Cargo.lock
 !bounded-contexts/pricing/features/recommendations/integrations/source/market-input-runner/**/*.rs
 !bounded-contexts/pricing/features/recommendations/integrations/source/market-input-runner/**/Cargo.toml
 !bounded-contexts/pricing/features/recommendations/integrations/source/market-input-runner/**/Cargo.lock
@@ -293,6 +302,7 @@ infrastructure/**/target
 bounded-contexts/auth/support/auth-support/identity-account-runner/**/target
 bounded-contexts/auth/support/auth-support/identity-invitation-runner/**/target
 bounded-contexts/auth/support/auth-support/identity-membership-runner/**/target
+bounded-contexts/auth/support/auth-support/identity-user-runner/**/target
 bounded-contexts/authenticity/features/cases/read-model/authenticity-case-runner/**/target
 bounded-contexts/catalog/features/attention-queue/read-model/attention-dismissal-runner/**/target
 bounded-contexts/catalog/features/provider-scope-mapping/read-model/provider-scope-mapping-runner/**/target
@@ -336,6 +346,7 @@ bounded-contexts/identity/features/invitations/read-model/invitation-runner/**/t
 bounded-contexts/identity/features/memberships/read-model/membership-runner/**/target
 bounded-contexts/identity/features/preferences/read-model/user-preferences-runner/**/target
 bounded-contexts/identity/features/shipping-addresses/read-model/shipping-address-runner/**/target
+bounded-contexts/identity/features/users/read-model/user-runner/**/target
 bounded-contexts/inventory/features/channel-allocations/read-model/channel-allocation-projection/**/target
 bounded-contexts/inventory/features/channel-allocations/read-model/channel-allocation-runner/**/target
 bounded-contexts/inventory/features/hold-collisions/read-model/hold-collision-runner/**/target
@@ -365,6 +376,7 @@ bounded-contexts/platform-operations/features/support-requests/integrations/sour
 bounded-contexts/pricing/features/economics/read-model/economics-override-runner/**/target
 bounded-contexts/pricing/features/market-estimates/read-model/market-estimate-runner/**/target
 bounded-contexts/pricing/features/recommendations/integrations/source/fulfillment-input-runner/**/target
+bounded-contexts/pricing/features/recommendations/integrations/source/inventory-input-runner/**/target
 bounded-contexts/pricing/features/recommendations/integrations/source/market-input-runner/**/target
 bounded-contexts/pricing/features/recommendations/integrations/source/order-input-runner/**/target
 bounded-contexts/pricing/features/repricing-policies/read-model/repricing-halt-runner/**/target
