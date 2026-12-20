@@ -482,7 +482,7 @@ test(operatorExtensionChromiumTestTitle, async () => {
       .poll(() =>
         compatible.evaluate(() => (globalThis as typeof globalThis & { syntheticSealed: string[] }).syntheticSealed),
       )
-      .toEqual(["search", "detail", "post", "settle"]);
+      .toEqual(["search", "facet", "detail", "post", "settle"]);
     const retainedPopup = await openPopup(compatible);
     await expect
       .poll(() => retainedPopup.evaluate('document.querySelector("[role=status]")?.textContent'))
