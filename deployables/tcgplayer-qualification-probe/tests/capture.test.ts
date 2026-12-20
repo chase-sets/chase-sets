@@ -5,7 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { describe, expect, it, vi } from "vitest";
-import { tcgplayerStagedImportCandidateClassification } from "../../../bounded-contexts/channels/features/connector-client/domain/tcgplayer-staged-import-classification";
+import { tcgplayerStagedImportCandidateClassification } from "../src/channels";
 import { captureDigest, decodeCaptureReceipt, qualificationFromCapture, type CaptureReceipt } from "../src/capture";
 
 const fields = (hop: "initialize" | "upload" | "finalize") =>
@@ -75,6 +75,25 @@ function receipt(): CaptureReceipt {
     readbackDigest: { priorRead: "a".repeat(64), finalRead: "b".repeat(64) },
   };
 }
+
+/**
+ * A copy of a receipt with one value set, pushed or removed at a path. Refusal tests hand the copy to the
+ * decoders, which take untyped input, so a corrupted receipt needs no cast.
+ */
+function edited(
+  path: readonly (string | number)[],
+  change: { set: unknown } | { push: unknown } | "remove",
+  base: unknown = receipt(),
+): unknown {
+  const copy: unknown = structuredClone(base);
+  let parent = copy as Record<string | number, unknown>;
+  for (const key of path.slice(0, -1)) parent = parent[key] as Record<string | number, unknown>;
+  const last = path.at(-1)!;
+  if (change === "remove") delete parent[last];
+  else if ("push" in change) (parent[last] as unknown[]).push(change.push);
+  else parent[last] = change.set;
+  return copy;
+}
 describe("staged-import qualification capture", () => {
   it("converts a closed receipt and records its sanitized digest", () => {
     const input = receipt();
@@ -87,57 +106,51 @@ describe("staged-import qualification capture", () => {
     expect(result.hops.initialize.maximumDurationMs).toBe(1000);
   });
   it("refuses unknown form fields, value-shaped data and credential-shaped keys", () => {
-    const unknown = structuredClone(receipt()) as any;
-    unknown.pageOrigin.forms[1].fields.push("data[n][unknown]");
+    const unknown = edited(["pageOrigin", "forms", 1, "fields"], { push: "data[n][unknown]" });
     expect(() => qualificationFromCapture(unknown)).toThrow(/field-mapping/);
-    const value = structuredClone(receipt()) as any;
-    value.hops[1].shape = { kind: "object", fields: [] };
+    const value = edited(["hops", 1, "shape"], { set: { kind: "object", fields: [] } });
     expect(() => qualificationFromCapture(value)).toThrow(/shape/);
-    const secret = structuredClone(receipt()) as any;
-    secret.hops[1].shape.fields[0].key = "session-key";
+    const secret = edited(["hops", 1, "shape", "fields", 0, "key"], { set: "session-key" });
     expect(() => qualificationFromCapture(secret)).toThrow(/field/);
   });
   it("refuses missing headers, unnormalized keys and oversized acknowledgements", () => {
-    const missing = structuredClone(receipt()) as any;
-    missing.readbackHeader = ["TCGplayer Id"];
+    const missing = edited(["readbackHeader"], { set: ["TCGplayer Id"] });
     expect(() => qualificationFromCapture(missing)).toThrow(/qualification/);
-    const unnormalized = structuredClone(receipt()) as any;
-    unnormalized.pageOrigin.forms[1].fields[0] = "data[0][Id]";
+    const unnormalized = edited(["pageOrigin", "forms", 1, "fields", 0], { set: "data[0][Id]" });
     expect(() => qualificationFromCapture(unnormalized)).toThrow(/field-mapping/);
-    const oversized = structuredClone(receipt()) as any;
-    oversized.hops[1].byteSize = 65_537;
+    const oversized = edited(["hops", 1, "byteSize"], { set: 65_537 });
     expect(() => decodeCaptureReceipt(oversized)).toThrow(/bytes/);
   });
   it("converts an upload acknowledgement that returns the identifier and a count, by class only", () => {
-    const input = structuredClone(receipt()) as any;
-    input.hops[2].shape.fields = [
+    const returned = [
       { key: "Success", value: { kind: "literal", value: true } },
       { key: "Messages", value: { kind: "empty-array" } },
       { key: "StagedPricingUploadId", value: { kind: "opaque-id" } },
       { key: "SuccessfulProductCount", value: { kind: "non-negative-integer" } },
     ];
-    expect(qualificationFromCapture(input, "2026-12-19T10:01:00.000Z").acknowledgement.upload.fields).toEqual(
-      input.hops[2].shape.fields,
+    const input = edited(["hops", 2, "shape", "fields"], { set: returned });
+    expect(qualificationFromCapture(input, "2026-12-19T10:01:00.000Z").acknowledgement.upload.fields).toEqual(returned);
+    const valued = edited(
+      ["hops", 2, "shape", "fields", 2, "value"],
+      { set: { kind: "opaque-id", value: "upload-41" } },
+      input,
     );
-    const valued = structuredClone(input);
-    valued.hops[2].shape.fields[2].value = { kind: "opaque-id", value: "upload-41" };
     expect(() => qualificationFromCapture(valued)).toThrow(/record/);
-    const failed = structuredClone(input);
-    failed.hops[2].shape.fields[0].value = { kind: "literal", value: false };
+    const failed = edited(
+      ["hops", 2, "shape", "fields", 0, "value"],
+      { set: { kind: "literal", value: false } },
+      input,
+    );
     expect(() => qualificationFromCapture(failed)).toThrow(/qualification/);
   });
   it("refuses a worker hop whose sent keys differ from the page-origin form", () => {
-    const extra = structuredClone(receipt()) as any;
-    extra.hops[2].fields.push("data[n][unknown]");
+    const extra = edited(["hops", 2, "fields"], { push: "data[n][unknown]" });
     expect(() => qualificationFromCapture(extra)).toThrow(/field-mapping/);
-    const none = structuredClone(receipt()) as any;
-    none.hops[3].fields = [];
+    const none = edited(["hops", 3, "fields"], { set: [] });
     expect(() => qualificationFromCapture(none)).toThrow(/field-mapping/);
-    const read = structuredClone(receipt()) as any;
-    read.hops[0].fields = ["type"];
+    const read = edited(["hops", 0, "fields"], { set: ["type"] });
     expect(() => qualificationFromCapture(read)).toThrow(/field-mapping/);
-    const secret = structuredClone(receipt()) as any;
-    secret.hops[1].fields[0] = "session-key";
+    const secret = edited(["hops", 1, "fields", 0], { set: "session-key" });
     expect(() => qualificationFromCapture(secret)).toThrow(/field/);
   });
   it("records the receipt's own capture time unless a later time is stated, and never reads the clock", () => {
@@ -160,12 +173,10 @@ describe("staged-import qualification capture", () => {
   it("states that no provider build was observed and refuses a receipt that names one", () => {
     expect(qualificationFromCapture(receipt()).providerBuild).toBe("unobserved");
     for (const named of ["worker-origin-observed", "founder-build-1", "unknown", "", undefined]) {
-      const input = structuredClone(receipt()) as any;
-      input.providerBuild = named;
+      const input = edited(["providerBuild"], { set: named });
       expect(() => decodeCaptureReceipt(input)).toThrow(/provider-build/);
     }
-    const absent = structuredClone(receipt()) as any;
-    delete absent.providerBuild;
+    const absent = edited(["providerBuild"], "remove");
     expect(() => decodeCaptureReceipt(absent)).toThrow(/record/);
   });
   it("converts from the command line without a stated time, and with one", async () => {

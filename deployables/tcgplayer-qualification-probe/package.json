@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "node ./build.mjs",
-    "typecheck": "tsc -p ./tsconfig.json --noEmit",
+    "typecheck": "node ../../scripts/verify-typecheck.mjs --workspace=@chase-sets/tcgplayer-qualification-probe",
     "test": "vitest run --config ./vitest.config.ts",
     "convert": "node --import tsx capture-to-qualification.mjs"
   },
@@ -15,5 +15,8 @@
     "vitest": "^4.0.18",
     "esbuild": "^0.28.1",
     "tsx": "^4.21.3"
+  },
+  "dependencies": {
+    "@chase-sets/channels": "workspace:*"
   }
 }

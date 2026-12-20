@@ -1,12 +1,12 @@
-import { buildTcgplayerStagedImportEnvelope } from "../../../bounded-contexts/channels/features/connector-client/domain/tcgplayer-staged-import-envelope";
-import { tcgplayerStagedImportCandidateClassification } from "../../../bounded-contexts/channels/features/connector-client/domain/tcgplayer-staged-import-classification";
-import { createTcgplayerStagedImportReleaseGate } from "../../../bounded-contexts/channels/features/connector-client/domain/tcgplayer-staged-import-release-gate";
-import { acknowledge } from "../../../bounded-contexts/channels/features/connector-client/domain/tcgplayer-staged-import-executor";
+import { buildTcgplayerStagedImportEnvelope } from "./channels";
+import { tcgplayerStagedImportCandidateClassification } from "./channels";
+import { createTcgplayerStagedImportReleaseGate } from "./channels";
+import { acknowledgeTcgplayerStagedImportHop as acknowledge } from "./channels";
 import {
   parseTcgplayerStagedImportReadback,
   preflightTcgplayerStagedImport,
   deriveTcgplayerStagedImportReadbackVerdict,
-} from "../../../bounded-contexts/channels/features/connector-client/domain/tcgplayer-staged-import-readback-verdict";
+} from "./channels";
 export {
   acknowledge,
   buildTcgplayerStagedImportEnvelope,

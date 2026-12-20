@@ -8,9 +8,9 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { stagedImportQualifiedReadPath } from "../../../bounded-contexts/channels/features/connector-client/domain/staged-import-dispatch";
-import { tcgplayerStagedImportCandidateClassification } from "../../../bounded-contexts/channels/features/connector-client/domain/tcgplayer-staged-import-classification";
-import { decodeCaptureReceipt, qualificationFromCapture } from "../src/capture";
+import { stagedImportQualifiedReadPath } from "../src/channels";
+import { tcgplayerStagedImportCandidateClassification } from "../src/channels";
+import { decodeCaptureReceipt, qualificationFromCapture, type CaptureReceipt } from "../src/capture";
 
 // These tests drive the built worker and its bundled product runtime against a loopback fake portal.
 // Only chrome.* is stubbed. fetch is the real one, so every socket that is not loopback is refused below.
@@ -255,7 +255,8 @@ async function startPortal(time: ClockState, options: Options) {
   const server = createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on("data", (chunk: Buffer) => chunks.push(chunk));
-    req.on("end", async () => {
+    req.on("end", () => void answer());
+    async function answer() {
       const method = req.method ?? "";
       const path = req.url ?? "";
       const hop = hopFor(method, path);
@@ -272,7 +273,7 @@ async function startPortal(time: ClockState, options: Options) {
       time.mono += latency[hop];
       await options.during?.[hop]?.();
       replies[hop](res, req);
-    });
+    }
   });
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -291,7 +292,15 @@ async function startPortal(time: ClockState, options: Options) {
   };
 }
 
-type Listener = (...args: any[]) => unknown;
+type Listener = (...args: unknown[]) => unknown;
+/** A worker or batch reply as these assertions read it; the worker sends plain JSON. */
+type WorkerReply = Readonly<{
+  state: string;
+  batch: string;
+  stop: unknown;
+  receipt: CaptureReceipt;
+  [field: string]: unknown;
+}>;
 function chromeStub(storage: Storage, tabs: readonly unknown[]) {
   const listeners = {
     message: [] as Listener[],
@@ -384,7 +393,7 @@ async function loadWorker(
     delete globals.__qualificationProbeHarness;
   }
   const send = (type: string) =>
-    new Promise<any>((done, fail) => {
+    new Promise<WorkerReply>((done, fail) => {
       const kept = stub.listeners.message[0]!({ type }, {}, done);
       if (kept !== true) fail(new Error("message-channel-not-kept-open"));
     });
@@ -392,15 +401,15 @@ async function loadWorker(
   const connect = (name = OPTIONS_PORT) => {
     const toWorker: Listener[] = [];
     const onClose: Listener[] = [];
-    const other: any[] = [];
-    const results: any[] = [];
-    const waiting: ((value: any) => void)[] = [];
+    const other: unknown[] = [];
+    const results: WorkerReply[] = [];
+    const waiting: ((value: WorkerReply) => void)[] = [];
     let open = true;
     const port = {
       name,
       onMessage: { addListener: (listener: Listener) => toWorker.push(listener) },
       onDisconnect: { addListener: (listener: Listener) => onClose.push(listener) },
-      postMessage: (message: any) => {
+      postMessage: (message: { type?: string; result: WorkerReply }) => {
         if (!open) throw new Error("Attempting to use a disconnected port object");
         if (message?.type !== "batch-result") return void other.push(message);
         const next = waiting.shift();
@@ -417,8 +426,9 @@ async function loadWorker(
       other,
       send: (message: unknown) => toWorker.forEach((listener) => listener(message, port)),
       result: () =>
-        new Promise<any>((done) => {
-          if (results.length) done(results.shift());
+        new Promise<WorkerReply>((done) => {
+          const next = results.shift();
+          if (next) done(next);
           else waiting.push(done);
         }),
       close: () => {
@@ -554,15 +564,16 @@ function leaves(value: unknown, out: unknown[] = []): unknown[] {
 const realConnect = net.Socket.prototype.connect;
 beforeAll(async () => {
   const loopback = new Set(["127.0.0.1", "localhost", "::1"]);
-  net.Socket.prototype.connect = function guarded(this: net.Socket, ...args: any[]) {
-    const first = Array.isArray(args[0]) ? args[0][0] : args[0];
+  net.Socket.prototype.connect = function guarded(this: net.Socket, ...args: unknown[]) {
+    const first: unknown = Array.isArray(args[0]) ? args[0][0] : args[0];
+    const options = first && typeof first === "object" ? (first as { path?: unknown; host?: string }) : null;
     const host =
       typeof first === "number"
         ? typeof args[1] === "string"
           ? args[1]
           : "localhost"
-        : first && typeof first === "object" && typeof first.path !== "string"
-          ? (first.host ?? "localhost")
+        : options && typeof options.path !== "string"
+          ? (options.host ?? "localhost")
           : "localhost";
     if (!loopback.has(host)) throw new Error("non-loopback-socket-refused");
     return (realConnect as Listener).apply(this, args) as net.Socket;
@@ -818,7 +829,7 @@ describe("worker-origin run-batch against a loopback portal", () => {
     );
     // The refused answer's closed shape is still recorded: it is what the worker observed.
     const recorded = (await s.worker.send("receipt")).receipt.hops.at(-1);
-    expect(recorded.shape.kind).toBe("top-level");
+    expect(recorded?.shape?.kind).toBe("top-level");
   });
 
   it("accepts an upload that returns the issued identifier and a count when the page was answered the same way", async () => {

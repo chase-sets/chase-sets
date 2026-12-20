@@ -1,8 +1,5 @@
 import { readFile } from "node:fs/promises";
-import {
-  parseTcgplayerStagedImportReadback,
-  type TcgplayerStagedImportReadbackRow,
-} from "../../../bounded-contexts/channels/features/connector-client/domain/tcgplayer-staged-import-readback-verdict";
+import { parseTcgplayerStagedImportReadback, type TcgplayerStagedImportReadbackRow } from "./channels";
 import { readCsv } from "./csv";
 import { ADD, PRICE, TOTAL, sellerDifferences } from "./staged-rows";
 

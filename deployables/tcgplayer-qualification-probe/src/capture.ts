@@ -4,9 +4,9 @@ import {
   tcgplayerStagedImportGrammarVersion,
   type TcgplayerStagedImportAcknowledgementValue,
   type TcgplayerStagedImportQualification,
-} from "../../../bounded-contexts/channels/features/connector-client/domain/tcgplayer-staged-import-qualification";
-import { tcgplayerStagedImportCandidateClassification } from "../../../bounded-contexts/channels/features/connector-client/domain/tcgplayer-staged-import-classification";
-import type { TcgplayerStagedImportField } from "../../../bounded-contexts/channels/features/connector-client/domain/tcgplayer-staged-import-classification";
+} from "./channels";
+import { tcgplayerStagedImportCandidateClassification } from "./channels";
+import type { TcgplayerStagedImportField } from "./channels";
 
 const mutationHops = ["initialize", "upload", "finalize"] as const;
 const allHops = ["priorRead", ...mutationHops, "finalRead"] as const;

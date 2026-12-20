@@ -2176,6 +2176,10 @@ importers:
         version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@24.19.2)(@vitest/coverage-v8@4.1.12)(jsdom@29.1.1)(vite@8.3.4(@types/node@24.19.2)(esbuild@0.28.1)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.4))
 
   deployables/tcgplayer-qualification-probe:
+    dependencies:
+      '@chase-sets/channels':
+        specifier: workspace:*
+        version: link:../../bounded-contexts/channels
     devDependencies:
       '@types/node':
         specifier: ^24.19.1
@@ -2192,6 +2196,7 @@ importers:
       vitest:
         specifier: ^4.0.18
         version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@24.19.2)(@vitest/coverage-v8@4.1.12)(jsdom@29.1.1)(vite@8.3.4(@types/node@24.19.2)(esbuild@0.28.1)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.4))
+
   infrastructure/bounded-context-runtime:
     dependencies:
       '@chase-sets/bounded-context-module':
@@ -10878,4 +10883,3 @@ snapshots:
       zod: 4.6.7
 
   zod@4.6.7: {}
-

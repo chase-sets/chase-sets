@@ -30,7 +30,7 @@ const ready = () => {
 };
 baseline.addEventListener("change", ready);
 confirmation.addEventListener("input", ready);
-run.addEventListener("click", async () => {
+async function startBatch() {
   if (run.disabled || !port) return;
   run.disabled = true;
   const typed = confirmation.value;
@@ -39,10 +39,8 @@ run.addEventListener("click", async () => {
   const text = await baseline.files[0].text();
   render("Batch running. Keep this page open: five requests, one minute apart.");
   port?.postMessage({ type: "run-batch", confirmation: typed, baseline: text });
-});
-document.querySelector("#start").addEventListener("click", async () => render(await send("start")));
-document.querySelector("#stop").addEventListener("click", async () => render(await send("stop")));
-document.querySelector("#download").addEventListener("click", async () => {
+}
+async function downloadReceipt() {
   const response = await send("receipt");
   if (!response?.receipt) return render(response);
   const blob = new Blob([JSON.stringify(response.receipt, null, 2) + "\n"], { type: "application/json" });
@@ -53,5 +51,9 @@ document.querySelector("#download").addEventListener("click", async () => {
   link.click();
   URL.revokeObjectURL(url);
   render("Downloaded closed receipt");
-});
+}
+run.addEventListener("click", () => void startBatch());
+document.querySelector("#start").addEventListener("click", () => void send("start").then(render));
+document.querySelector("#stop").addEventListener("click", () => void send("stop").then(render));
+document.querySelector("#download").addEventListener("click", () => void downloadReceipt());
 chrome.runtime.sendMessage({ type: "status" }).then(render);

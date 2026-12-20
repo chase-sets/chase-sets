@@ -92,6 +92,7 @@ Deployables are thin composition roots. Business behavior should not live in dep
 - `deployables/platform-worker` (`@chase-sets/app-platform-worker`): package scripts `bootstrap`, `bootstrap:production`, `build`, `dev`, `dev:ci`, `start`, `start:production`, `test`, `test:db`, `test:fast`, `test:unit`, `test:watch`, `typecheck`.
 - `deployables/tcgplayer-connector-extension` (`@chase-sets/app-tcgplayer-connector-extension`): package scripts `build`, `build:handoff`, `build:platform`, `pairing-drill:staging`, `test`, `test:chromium`, `test:watch`, `typecheck`.
 - `deployables/tcgplayer-operator-extension` (`@chase-sets/app-tcgplayer-operator-extension`): package scripts `build`, `test`, `test:chromium`, `test:watch`, `typecheck`.
+- `deployables/tcgplayer-qualification-probe` (`@chase-sets/tcgplayer-qualification-probe`): package scripts `build`, `convert`, `test`, `typecheck`.
 
 Default local ports are sandbox-aware. Each worktree receives a stable
 port block derived from its path so multiple worktrees can run at the same
