@@ -25,7 +25,10 @@ pub const REINSTATED: &str = "identity.membership.reinstated";
 /// The manifest subscription's order, which the event page binds.
 pub const EVENT_TYPES: [&str; 4] = [GRANTED, ROLE_CHANGED, REVOKED, REINSTATED];
 /// The group's `ownedTables`. Its reset is replay-only.
-pub const OWNED_TABLES: &[&str] = &["auth_identity_memberships", "auth_identity_user_memberships"];
+pub const OWNED_TABLES: &[&str] = &[
+    "auth_identity_memberships",
+    "auth_identity_user_memberships",
+];
 /// `extractIdFromStreamId(event.streamId, "identity.membership-")`.
 pub const MEMBERSHIP_STREAM_PREFIX: &str = "identity.membership-";
 
@@ -435,7 +438,11 @@ pub fn plan_data(
                 }),
                 writes: vec![Statement {
                     sql: STATUS_SQL,
-                    values: vec![Some(status.to_owned()), recorded(), Some(membership_id.clone())],
+                    values: vec![
+                        Some(status.to_owned()),
+                        recorded(),
+                        Some(membership_id.clone()),
+                    ],
                 }],
                 then: Then::Mirror {
                     membership_id,

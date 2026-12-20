@@ -307,7 +307,10 @@ fn an_unknown_role_binds_null_permissions() {
 #[test]
 fn a_role_change_reads_the_row_then_updates_and_mirrors() {
     assert_eq!(
-        planned(ROLE_CHANGED, json!({"roleKey": "manager", "membershipId": "x"})),
+        planned(
+            ROLE_CHANGED,
+            json!({"roleKey": "manager", "membershipId": "x"})
+        ),
         Plan {
             read: Some(Statement {
                 sql: ROLE_READ_SQL,
