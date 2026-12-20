@@ -1392,9 +1392,29 @@ try {
     await expect(page.locator("main")).toBeVisible();
     await expect(page.locator("#search-words")).toBeVisible();
     await expect(page.locator("#search-filter-trigger")).toBeVisible();
+    const browseFocus = page.locator("#search-filter-trigger");
+    await browseFocus.focus();
+    await expect(browseFocus).toBeFocused();
+    await expect(browseFocus).toHaveCSS("outline-width", /^(?!0px$)/);
+    await expect(page.locator("main h1")).toHaveCount(1);
+    assert(
+      await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
+      "browse forced-colors overflow",
+    );
     await itemDetail(page, true, "light", "active");
+    await page.context().addCookies([{ name: "chase_sets_session", value: "buyer", url: origin }]);
+    await visit(page, "/account/cart");
+    await expect(page.locator("main h1")).toHaveCount(1);
+    const cartFocus = page.getByRole("button", { name: "Remove", exact: true }).first();
+    await cartFocus.focus();
+    await expect(cartFocus).toBeFocused();
+    await expect(cartFocus).toHaveCSS("outline-width", /^(?!0px$)/);
+    assert(
+      await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
+      "cart forced-colors overflow",
+    );
     await page.context().close();
-    console.log("Buyer forced colors: browse and item detail focus passed");
+    console.log("Buyer forced colors: browse, cart and item detail focus passed");
   }
   assert.deepEqual(errors, []);
   assert.deepEqual(violations, []);
