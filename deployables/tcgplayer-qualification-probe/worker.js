@@ -12,9 +12,12 @@ const PATHS = Object.freeze({
 const mutationHopNames = ["initialize", "upload", "finalize"];
 const SPACING_MS = 60_000;
 // Every worker request is bounded from its start to the last byte of its answer. Chrome ends an extension
-// service worker whose fetch has had no response for 30 seconds, so both limits sit below that: a Staged
-// read returns the whole export, an acknowledgement is one small JSON body.
-const HOP_TIMEOUT_MS = Object.freeze({ read: 25_000, mutation: 20_000 });
+// service worker 30 seconds after its last event or extension API call, and a fetch in flight does not
+// count: Chromium 148 ended an idle worker and its pending fetch at 30.0 s. The batch therefore holds the
+// worker with an extension call every 20 s (KEEP_ALIVE_MS), so a read can run longer. Staged has taken
+// about two minutes to export on the page, so a read may take 180 s; an acknowledgement is one small body.
+const HOP_TIMEOUT_MS = Object.freeze({ read: 180_000, mutation: 20_000 });
+const KEEP_ALIVE_MS = 20_000;
 // The operator types this phrase on the options page before the one batch may start.
 const CONFIRMATION = "RUN ONE BATCH";
 const OPTIONS_PORT = "qualification-probe-options";
@@ -37,6 +40,11 @@ const clock = harness?.clock ?? {
     const id = setTimeout(fire, ms);
     return () => clearTimeout(id);
   },
+  // Repeats a call until the returned function is called.
+  repeat: (ms, fire) => {
+    const id = setInterval(fire, ms);
+    return () => clearInterval(id);
+  },
 };
 let target = null;
 let attached = false;
@@ -47,8 +55,9 @@ let requests = new Map();
 let page = { bodies: [], shapes: {}, continuation: null };
 let pageQueue = Promise.resolve();
 let lastWorkerStart = null;
-// idle -> running -> complete | stopped. One batch per install: the state is kept in extension storage, so
-// a worker restart or an extension reload cannot run a second one.
+// idle -> running -> complete | stopped, or back to idle after a stop before any mutation was sent. One
+// batch per install: the state is kept in extension storage, so a worker restart or an extension reload
+// cannot run a second one.
 let batch = "idle";
 let stopRecord = null;
 let mutationSent = false;
@@ -87,6 +96,10 @@ const refused = (error) => ({
     ? { fields: error.fields.slice(0, 32).map((key) => String(key).slice(0, 128)) }
     : {}),
 });
+/**
+ * A stop before any mutation left the worker, at the prior read or before it, changed nothing: the operator
+ * may run the batch again. Every stop from initialize on, the final read included, latches.
+ */
 const stopped = (reason, hop, sent) =>
   Object.freeze({
     state: "stopped",
@@ -94,7 +107,7 @@ const stopped = (reason, hop, sent) =>
     lastHop: hop,
     outcome: sent ? "outcome-unknown" : "refused",
     mutationSent: sent ? "yes" : "no",
-    stop: "latched",
+    stop: sent === false && (hop === null || hop === "priorRead") ? "retryable" : "latched",
   });
 const persist = (value) => chrome.storage.local.set({ [LATCH_KEY]: value });
 const latchReady = (async () => {
@@ -105,20 +118,33 @@ const latchReady = (async () => {
       batch = "complete";
       return;
     }
-    batch = "stopped";
-    const record = saved.state === "stopped" ? saved.record : null;
     const hops = ["priorRead", ...mutationHopNames, "finalRead"];
+    const knownHop = (hop) => hop === null || hops.includes(hop);
+    const beforeMutation = (hop) => hop === null || hop === "priorRead";
+    const record = saved.state === "stopped" && saved.record && typeof saved.record === "object" ? saved.record : null;
+    // A stored stop is read back only when every field is exact: mutationSent "no" only at or before the prior
+    // read. Anything else, like a worker that ended mid-batch, counts as sent and latches as batch-interrupted.
     stopRecord =
       record &&
-      /^[a-z][A-Za-z0-9-]{0,63}$/.test(String(record.reason)) &&
-      (record.lastHop === null || hops.includes(record.lastHop))
+      typeof record.reason === "string" &&
+      /^[a-z][A-Za-z0-9-]{0,63}$/.test(record.reason) &&
+      knownHop(record.lastHop) &&
+      (record.mutationSent === "yes" || (record.mutationSent === "no" && beforeMutation(record.lastHop)))
         ? stopped(record.reason, record.lastHop, record.mutationSent === "yes")
-        : // The worker ended while a batch was running. A hop that was never confirmed as unsent counts as sent.
-          stopped(
+        : stopped(
             "batch-interrupted",
-            hops.includes(saved.lastHop) ? saved.lastHop : null,
-            saved.mutationSent !== false,
+            saved.state === "running" && knownHop(saved.lastHop) ? saved.lastHop : null,
+            // Unsent only when the running latch names the prior read or no hop and says exactly false.
+            !(
+              saved.state === "running" &&
+              saved.mutationSent === false &&
+              knownHop(saved.lastHop) &&
+              beforeMutation(saved.lastHop)
+            ),
           );
+    batch = stopRecord.stop === "retryable" ? "idle" : "stopped";
+    // When the last read started is not known, a full floor runs from now before the next one.
+    if (batch === "idle") lastWorkerStart = clock.monotonic();
   } catch {
     latchFailed = true;
   }
@@ -588,6 +614,12 @@ async function runBatch(message, port) {
   batchPort = port;
   abortReason = null;
   aborted = new Promise((resolve) => (wakeAbort = resolve));
+  // A run after a retryable stop records its own hops; the page-origin observation is kept.
+  stopRecord = null;
+  lastHop = null;
+  mutationSent = false;
+  Object.assign(receipt, { hops: [], continuation: null, readbackHeader: null });
+  delete receipt.readbackDigest;
   try {
     await persist({ state: "running", lastHop: null, mutationSent: false });
   } catch {
@@ -596,19 +628,28 @@ async function runBatch(message, port) {
   }
   if (!ports.has(port)) abort("options-page-closed");
   if (!attached) abort("debugger-detached");
+  // The worker holds itself alive for the batch: floor waits and a slow read have no event of their own.
+  const release = clock.repeat(KEEP_ALIVE_MS, () =>
+    Promise.resolve()
+      .then(() => chrome.runtime.getPlatformInfo())
+      .catch(() => {}),
+  );
   try {
     const result = await sendBatch(baseline);
     batch = "complete";
     await persist({ state: "complete" }).catch(() => {});
     return result;
   } catch (error) {
-    // From the first request on, any refusal, loss or abort latches STOP: no rerun, no retry, no later hop.
-    batch = "stopped";
+    // Once a mutation may have left the worker, any refusal, loss or abort latches STOP: no rerun, no retry,
+    // no later hop. A stop before that leaves the batch ready to run again, a full floor after its read.
     stopRecord = stopped(closedReason(error, "batch-failed"), lastHop, mutationSent);
+    batch = stopRecord.stop === "retryable" ? "idle" : "stopped";
     await persist({ state: "stopped", record: stopRecord }).catch(() => {});
     return stopRecord;
   } finally {
-    page = { bodies: [], shapes: page.shapes, continuation: null };
+    release();
+    // A retryable stop keeps the page's forms in memory, so the same canary arms the next run.
+    if (batch !== "idle") page = { bodies: [], shapes: page.shapes, continuation: null };
   }
 }
 const post = (port, message) => {

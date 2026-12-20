@@ -160,6 +160,7 @@ type Seen = Readonly<{
   startedMono: number;
 }>;
 type Deadline = { ms: number; armed: boolean; fired: boolean; fire: () => void };
+type Repeat = { ms: number; active: boolean; fire: () => unknown };
 type ClockState = {
   mono: number;
   sleeps: number[];
@@ -167,6 +168,8 @@ type ClockState = {
   duringSleep: null | (() => unknown);
   /** Every per-request deadline the worker armed, in order. */
   deadlines: Deadline[];
+  /** Every repeating call the worker started, in order. */
+  repeats: Repeat[];
   /** The time limit of the request in flight runs out. */
   expire: () => void;
 };
@@ -180,6 +183,7 @@ function fakeClock() {
     wakeEarlyOnceMs: 0,
     duringSleep: null,
     deadlines: [],
+    repeats: [],
     expire: () => {
       const armed = state.deadlines.filter((deadline) => deadline.armed);
       if (armed.length !== 1) throw new Error(`expected one armed deadline, found ${armed.length}`);
@@ -194,6 +198,13 @@ function fakeClock() {
       state.deadlines.push(deadline);
       return () => {
         deadline.armed = false;
+      };
+    },
+    repeat: (ms: number, fire: () => unknown) => {
+      const repeat: Repeat = { ms, active: true, fire };
+      state.repeats.push(repeat);
+      return () => {
+        repeat.active = false;
       };
     },
     wall: () => wallBase + state.mono,
@@ -248,7 +259,7 @@ async function startPortal(time: ClockState, options: Options) {
   const seen: Seen[] = [];
   const hopFor = (method: string, path: string): Hop | "other" => {
     if (method === "GET" && path === stagedImportQualifiedReadPath)
-      return seen.some((item) => item.hop === "priorRead") ? "finalRead" : "priorRead";
+      return seen.some((item) => item.hop === "finalize") ? "finalRead" : "priorRead";
     if (method === "POST") return mutationHops.find((hop) => paths[hop] === path) ?? "other";
     return "other";
   };
@@ -312,6 +323,7 @@ function chromeStub(storage: Storage, tabs: readonly unknown[]) {
   const touched = new Set<string>();
   const pageBodies = new Map<string, string>();
   let optionsPagesOpened = 0;
+  let platformInfoCalls = 0;
   const apis: Record<string, unknown> = {
     debugger: {
       onEvent: { addListener: (listener: Listener) => listeners.event.push(listener) },
@@ -345,6 +357,10 @@ function chromeStub(storage: Storage, tabs: readonly unknown[]) {
       openOptionsPage: () => {
         optionsPagesOpened += 1;
       },
+      getPlatformInfo: async () => {
+        platformInfoCalls += 1;
+        return { os: "win", arch: "x86-64" };
+      },
     },
   };
   // Any chrome API beyond these namespaces throws, so the worker cannot quietly reach another one.
@@ -355,7 +371,14 @@ function chromeStub(storage: Storage, tabs: readonly unknown[]) {
       return target[key];
     },
   });
-  return { chrome, listeners, touched, pageBodies, optionsPagesOpened: () => optionsPagesOpened };
+  return {
+    chrome,
+    listeners,
+    touched,
+    pageBodies,
+    optionsPagesOpened: () => optionsPagesOpened,
+    platformInfoCalls: () => platformInfoCalls,
+  };
 }
 
 const globals = globalThis as unknown as Record<string, unknown>;
@@ -485,6 +508,7 @@ async function loadWorker(
     detach: () => stub.listeners.detach[0]!({ tabId: 7 }, "target_closed"),
     clickAction: () => stub.listeners.action[0]!({}),
     optionsPagesOpened: stub.optionsPagesOpened,
+    platformInfoCalls: stub.platformInfoCalls,
     touched: stub.touched,
   };
 }
@@ -527,6 +551,7 @@ async function expectLatchedStop(
   const record = { state: "stopped", ...stop, stop: "latched" };
   expect(result).toEqual(record);
   expect(s.portal.hops()).toEqual(sent);
+  expect(s.time.repeats.every((repeat) => !repeat.active)).toBe(true);
   expect(await s.worker.runBatch()).toEqual(record);
   expect(await s.worker.send("status")).toMatchObject({ batch: "stopped", stop: record });
   const receipt = (await s.worker.send("receipt")).receipt;
@@ -540,12 +565,44 @@ async function expectLatchedStop(
   expect(s.portal.hops()).toEqual(sent);
   expect(JSON.stringify([result, receipt, s.storage.data])).not.toMatch(privateValues);
 }
+/**
+ * A stop before any mutation was sent: the closed record says retryable, and neither this worker nor a fresh
+ * one on the same extension storage is latched. The batch is idle and may be run again.
+ */
+async function expectRetryableStop(
+  s: Scenario,
+  result: unknown,
+  stop: Stop,
+  sent: readonly Hop[],
+  recorded: readonly Hop[] = sent,
+) {
+  expect(stop).toMatchObject({ outcome: "refused", mutationSent: "no" });
+  const record = { state: "stopped", ...stop, stop: "retryable" };
+  expect(result).toEqual(record);
+  expect(s.portal.hops()).toEqual(sent);
+  expect(s.time.repeats.every((repeat) => !repeat.active)).toBe(true);
+  expect(await s.worker.send("status")).toMatchObject({ batch: "idle", stop: record });
+  const receipt = (await s.worker.send("receipt")).receipt;
+  expect(receipt.hops.map((hop: { hop: Hop }) => hop.hop)).toEqual(recorded);
+  expect(s.storage.data).toEqual({ [LATCH_KEY]: { state: "stopped", record } });
+  const fresh = await s.reload();
+  expect(await fresh.send("status")).toMatchObject({ batch: "idle", stop: record });
+  await settle();
+  expect(s.portal.hops()).toEqual(sent);
+  expect(JSON.stringify([result, receipt, s.storage.data])).not.toMatch(privateValues);
+}
+/** A stop at the prior read is retryable; a stop at any later hop latches exactly as before. */
+const expectStop = (s: Scenario, result: unknown, stop: Stop, sent: readonly Hop[], recorded: readonly Hop[] = sent) =>
+  stop.lastHop === "priorRead"
+    ? expectRetryableStop(s, result, stop, sent, recorded)
+    : expectLatchedStop(s, result, stop, sent, recorded);
 /** A refusal before any worker request: nothing was sent, nothing latched and nothing was stored. */
 async function expectUnsentRefusal(s: Scenario, result: unknown, refusal: Record<string, unknown>) {
   expect(result).toEqual({ state: "stopped", ...refusal });
   await settle();
   expect(s.portal.seen).toEqual([]);
   expect(s.storage.data).toEqual({});
+  expect(s.time.repeats).toEqual([]);
   expect(await s.worker.send("status")).toMatchObject({ batch: "idle", hops: 0 });
   expect(JSON.stringify(result)).not.toMatch(privateValues);
 }
@@ -636,6 +693,11 @@ describe("worker-origin run-batch against a loopback portal", () => {
       expect(page).toContain(literal);
     }
     expect(html).toContain(`Type ${CONFIRMATION} to confirm`);
+    // The page says which stops may be run again, as the worker's stop records do.
+    expect(html).toContain("A Staged read may take up to three minutes.");
+    expect(html).toContain(
+      "A stop at or before the first Staged read has sent nothing and can be run again from this page; any later stop is final",
+    );
     // The Run control stays disabled until a baseline is chosen and the exact phrase is typed.
     expect(page.replace(/\s+/g, " ")).toContain(
       "run.disabled = !(port && baseline.files?.length === 1 && confirmation.value === CONFIRMATION);",
@@ -658,7 +720,7 @@ describe("worker-origin run-batch against a loopback portal", () => {
     }
     // Every request ran under its own time limit, a read's or an acknowledgement's, and none ran out.
     expect(s.time.deadlines).toEqual(
-      [25_000, 20_000, 20_000, 20_000, 25_000].map((ms) => ({
+      [180_000, 20_000, 20_000, 20_000, 180_000].map((ms) => ({
         ms,
         armed: false,
         fired: false,
@@ -692,7 +754,7 @@ describe("worker-origin run-batch against a loopback portal", () => {
   ] as const)("refuses a redirect from %s (%i), never follows it and sends nothing after it", async (hop, status) => {
     const s = await armed({ replies: { [hop]: redirect(status, "/followed") } });
     const result = await s.worker.runBatch();
-    await expectLatchedStop(
+    await expectStop(
       s,
       result,
       { reason: `${hop}-transport-failed`, lastHop: hop, ...afterMutation(hop) },
@@ -713,7 +775,7 @@ describe("worker-origin run-batch against a loopback portal", () => {
     };
     const s = await armed({ replies: { [hop]: bare } });
     const result = await s.worker.runBatch();
-    await expectLatchedStop(s, result, { reason, lastHop: hop, ...afterMutation(hop) }, through(hop));
+    await expectStop(s, result, { reason, lastHop: hop, ...afterMutation(hop) }, through(hop));
   });
 
   it.each([
@@ -972,7 +1034,7 @@ describe("worker-origin run-batch against a loopback portal", () => {
     const quoted = csv(header, afterCanaryRows).replace("Set Name", '"Set Name"');
     const s = await armed({ replies: { priorRead: text(quoted, "text/csv") } });
     const result = await s.worker.runBatch();
-    await expectLatchedStop(
+    await expectRetryableStop(
       s,
       result,
       { reason: "staged-import-readback-invalid-record", lastHop: "priorRead", outcome: "refused", mutationSent: "no" },
@@ -1126,7 +1188,7 @@ describe("worker-origin run-batch against a loopback portal", () => {
   ] as const)("sends no mutation when R0 %s", async (_label, rows, reason) => {
     const s = await armed({ replies: { priorRead: staged(rows) } });
     const result = await s.worker.runBatch();
-    await expectLatchedStop(s, result, { reason, lastHop: "priorRead", outcome: "refused", mutationSent: "no" }, [
+    await expectRetryableStop(s, result, { reason, lastHop: "priorRead", outcome: "refused", mutationSent: "no" }, [
       "priorRead",
     ]);
   });
@@ -1134,7 +1196,7 @@ describe("worker-origin run-batch against a loopback portal", () => {
   it("sends no mutation when R0's header is not the baseline's", async () => {
     const s = await armed({ replies: { priorRead: staged(afterCanaryRows, [...header, "Staged Extra Column"]) } });
     const result = await s.worker.runBatch();
-    await expectLatchedStop(
+    await expectRetryableStop(
       s,
       result,
       { reason: "readback-header-changed", lastHop: "priorRead", outcome: "refused", mutationSent: "no" },
@@ -1331,7 +1393,7 @@ describe("worker-origin run-batch against a loopback portal", () => {
       // The portal would have answered; the request is ended first and its answer is never read.
       s = await armed({ during: { [hop]: () => interrupt(s) } });
       const result = await s.worker.runBatch();
-      await expectLatchedStop(s, result, { reason, lastHop: hop, ...afterMutation(hop) }, through(hop), before(hop));
+      await expectStop(s, result, { reason, lastHop: hop, ...afterMutation(hop) }, through(hop), before(hop));
       expect(s.portal.of(hop)).toHaveLength(1);
     },
   );
@@ -1354,7 +1416,7 @@ describe("worker-origin run-batch against a loopback portal", () => {
     const [reason, interrupt] = interrupts[how];
     s = await armed({ replies: { [hop]: reply }, during: { [hop]: () => setTimeout(() => interrupt(s), 20) } });
     const result = await s.worker.runBatch();
-    await expectLatchedStop(s, result, { reason, lastHop: hop, ...afterMutation(hop) }, through(hop), before(hop));
+    await expectStop(s, result, { reason, lastHop: hop, ...afterMutation(hop) }, through(hop), before(hop));
     // The deadline of the ended request is disarmed and never fired.
     expect(s.time.deadlines.at(-1)).toMatchObject({ armed: false, fired: false });
   });
@@ -1379,18 +1441,18 @@ describe("worker-origin run-batch against a loopback portal", () => {
   });
 
   it.each([
-    ["prior read that never answers", "priorRead", hung, 25_000],
-    ["prior read whose body stalls", "priorRead", stalled("text/csv"), 25_000],
+    ["prior read that never answers", "priorRead", hung, 180_000],
+    ["prior read whose body stalls", "priorRead", stalled("text/csv"), 180_000],
     ["initialize that never answers", "initialize", hung, 20_000],
     ["upload that never answers", "upload", hung, 20_000],
     ["upload whose body stalls", "upload", stalled("application/json"), 20_000],
     ["finalize that never answers", "finalize", hung, 20_000],
-    ["final read that never answers", "finalRead", hung, 25_000],
+    ["final read that never answers", "finalRead", hung, 180_000],
   ] as const)("ends a %s at its time limit, latches STOP and sends nothing more", async (_label, hop, reply, limit) => {
     let s!: Scenario;
     s = await armed({ replies: { [hop]: reply }, during: { [hop]: () => setTimeout(() => s.time.expire(), 20) } });
     const result = await s.worker.runBatch();
-    await expectLatchedStop(
+    await expectStop(
       s,
       result,
       { reason: `${hop}-timed-out`, lastHop: hop, ...afterMutation(hop) },
@@ -1421,7 +1483,7 @@ describe("worker-origin run-batch against a loopback portal", () => {
       expect(await s.worker.send("stop")).toEqual({ state: "stopped" });
     };
     const result = await s.worker.runBatch();
-    await expectLatchedStop(
+    await expectRetryableStop(
       s,
       result,
       { reason: "stopped-by-operator", lastHop: "priorRead", outcome: "refused", mutationSent: "no" },
@@ -1472,25 +1534,25 @@ describe("worker-origin run-batch against a loopback portal", () => {
 
   it.each([
     [
-      "before any request",
-      { state: "running", lastHop: null, mutationSent: false },
-      { lastHop: null, outcome: "refused", mutationSent: "no" },
-    ],
-    [
-      "during the prior read",
-      { state: "running", lastHop: "priorRead", mutationSent: false },
-      { lastHop: "priorRead", outcome: "refused", mutationSent: "no" },
-    ],
-    [
       "during upload",
       { state: "running", lastHop: "upload", mutationSent: true },
       { lastHop: "upload", outcome: "outcome-unknown", mutationSent: "yes" },
+    ],
+    [
+      "during the final read",
+      { state: "running", lastHop: "finalRead", mutationSent: true },
+      { lastHop: "finalRead", outcome: "outcome-unknown", mutationSent: "yes" },
     ],
     // A latch nobody can read as unsent counts as sent.
     [
       "with a damaged latch",
       { state: "running", lastHop: "Harness", mutationSent: "no" },
       { lastHop: null, outcome: "outcome-unknown", mutationSent: "yes" },
+    ],
+    [
+      "during the prior read with the mutation flag unreadable",
+      { state: "running", lastHop: "priorRead" },
+      { lastHop: "priorRead", outcome: "outcome-unknown", mutationSent: "yes" },
     ],
     ["with an unknown state", { state: "paused" }, { lastHop: null, outcome: "outcome-unknown", mutationSent: "yes" }],
   ] as const)("treats a worker that ended %s as a latched STOP", async (_label, saved, stop) => {
@@ -1501,6 +1563,210 @@ describe("worker-origin run-batch against a loopback portal", () => {
     expect(await s.worker.send("status")).toMatchObject({ batch: "stopped", stop: record });
     await settle();
     expect(s.portal.seen).toEqual([]);
+  });
+
+  const priorReadStop = { reason: "priorRead-timed-out", lastHop: "priorRead", mutationSent: "no", stop: "retryable" };
+  it.each([
+    ["a stopped record without mutationSent", { ...priorReadStop, mutationSent: undefined }, "stopped", null],
+    ["a stopped record with mutationSent true", { ...priorReadStop, mutationSent: true }, "stopped", null],
+    ["a stopped record with mutationSent false", { ...priorReadStop, mutationSent: false }, "stopped", null],
+    ["a stopped record with mutationSent maybe", { ...priorReadStop, mutationSent: "maybe" }, "stopped", null],
+    ["a stopped record with mutationSent 0", { ...priorReadStop, mutationSent: 0 }, "stopped", null],
+    ["a stopped record with mutationSent null", { ...priorReadStop, mutationSent: null }, "stopped", null],
+    ["a stopped record at an unknown hop", { ...priorReadStop, lastHop: "Harness" }, "stopped", null],
+    ["a stopped record without lastHop", { ...priorReadStop, lastHop: undefined }, "stopped", null],
+    ["a stopped record unsent at upload", { ...priorReadStop, lastHop: "upload" }, "stopped", null],
+    [
+      "a stopped record whose reason is not text",
+      { ...priorReadStop, reason: ["priorRead-timed-out"] },
+      "stopped",
+      null,
+    ],
+    ["a stopped state with no record", undefined, "stopped", null],
+    ["a stopped state whose record is text", "priorRead-timed-out", "stopped", null],
+    ["a running record with mutationSent true", { lastHop: "priorRead", mutationSent: true }, "running", "priorRead"],
+    ["a running record with mutationSent no", { lastHop: "priorRead", mutationSent: "no" }, "running", "priorRead"],
+    ["a running record with mutationSent 0", { lastHop: null, mutationSent: 0 }, "running", null],
+    ["a running record at an unknown hop", { lastHop: "Harness", mutationSent: false }, "running", null],
+    ["a running record without lastHop", { mutationSent: false }, "running", null],
+    ["a running record unsent at upload", { lastHop: "upload", mutationSent: false }, "running", "upload"],
+    ["an unknown state that says unsent", { lastHop: null, mutationSent: false }, "paused", null],
+  ] as const)(
+    "latches %s as an interrupted batch with the mutation counted as sent",
+    async (_label, fields, state, lastHop) => {
+      const saved =
+        state === "stopped" ? { state, ...(fields === undefined ? {} : { record: fields }) } : { state, ...fields };
+      const storage: Storage = { data: { [LATCH_KEY]: saved }, failGet: false, failSet: false };
+      const s = await armed({ storage });
+      const record = {
+        state: "stopped",
+        reason: "batch-interrupted",
+        lastHop,
+        outcome: "outcome-unknown",
+        mutationSent: "yes",
+        stop: "latched",
+      };
+      expect(await s.worker.send("status")).toMatchObject({ batch: "stopped", stop: record });
+      expect(await s.worker.runBatch()).toEqual(record);
+      await settle();
+      expect(s.portal.seen).toEqual([]);
+    },
+  );
+
+  it("reads back a stored stop that says exactly yes as latched, keeping its reason", async () => {
+    const saved = { state: "stopped", record: { ...priorReadStop, mutationSent: "yes" } };
+    const s = await armed({ storage: { data: { [LATCH_KEY]: saved }, failGet: false, failSet: false } });
+    const record = {
+      ...priorReadStop,
+      state: "stopped",
+      outcome: "outcome-unknown",
+      mutationSent: "yes",
+      stop: "latched",
+    };
+    expect(await s.worker.runBatch()).toEqual(record);
+    await settle();
+    expect(s.portal.seen).toEqual([]);
+  });
+
+  it.each([
+    ["before any request", { state: "running", lastHop: null, mutationSent: false }, null],
+    ["during the prior read", { state: "running", lastHop: "priorRead", mutationSent: false }, "priorRead"],
+    [
+      "after a stop it recorded at the prior read",
+      {
+        state: "stopped",
+        record: { reason: "priorRead-timed-out", lastHop: "priorRead", mutationSent: "no", stop: "latched" },
+      },
+      "priorRead",
+    ],
+  ] as const)(
+    "lets the batch run again after a worker that ended %s with nothing sent, a full floor after it loads",
+    async (_label, saved, lastHop) => {
+      const storage: Storage = { data: { [LATCH_KEY]: saved }, failGet: false, failSet: false };
+      const s = await armed({ storage });
+      const loadedAt = s.time.mono;
+      const reason = "record" in saved ? saved.record.reason : "batch-interrupted";
+      const record = { state: "stopped", reason, lastHop, outcome: "refused", mutationSent: "no", stop: "retryable" };
+      expect(await s.worker.send("status")).toMatchObject({ batch: "idle", stop: record });
+      const result = await s.worker.runBatch();
+      expect(result).toMatchObject({ state: "batch-complete", restored: "yes" });
+      expect(s.portal.hops()).toEqual(hops);
+      // The worker cannot know when the read before its restart started, so it waits a whole floor.
+      expect(s.portal.seen[0]!.startedMono - loadedAt).toBeGreaterThanOrEqual(FLOOR_MS);
+      expect(s.storage.data).toEqual({ [LATCH_KEY]: { state: "complete" } });
+      expect(await s.worker.send("status")).not.toHaveProperty("stop");
+    },
+  );
+
+  it("holds the worker alive with an extension call every 20 s from the first request until the batch ends", async () => {
+    let s!: Scenario;
+    const calls: number[] = [];
+    const active: number[][] = [];
+    // Records rather than asserts: a failed expectation inside the portal would leave the request unanswered.
+    const tick = async () => {
+      const repeats = s.time.repeats.filter((repeat) => repeat.active);
+      active.push(repeats.map((repeat) => repeat.ms));
+      await repeats[0]?.fire();
+      calls.push(s.worker.platformInfoCalls());
+    };
+    s = await armed({ during: { priorRead: tick, finalRead: tick } });
+    s.time.duringSleep = tick;
+    expect((await s.worker.runBatch()).state).toBe("batch-complete");
+    // One keepalive for the whole batch: fired during both reads and all four floor waits, then released.
+    expect(active).toEqual(Array.from({ length: 6 }, () => [20_000]));
+    expect(s.time.repeats).toEqual([{ ms: 20_000, active: false, fire: expect.any(Function) }]);
+    expect(calls).toEqual([1, 2, 3, 4, 5, 6]);
+    expect([...s.worker.touched].sort()).toEqual(["action", "debugger", "runtime", "storage", "tabs"]);
+  });
+
+  it("accepts Staged reads that take minutes, within the 180 s read limit", async () => {
+    const s = await armed({ latency: { priorRead: 150_000, finalRead: 179_000 } });
+    const result = await s.worker.runBatch();
+    expect(result).toMatchObject({ state: "batch-complete", restored: "yes" });
+    expect(s.time.deadlines.map(({ ms, fired }) => ({ ms, fired }))).toEqual(
+      [180_000, 20_000, 20_000, 20_000, 180_000].map((ms) => ({ ms, fired: false })),
+    );
+    expect(result.receipt.hops.map((hop: { durationMs: number }) => hop.durationMs)).toEqual([
+      150_000, 340, 2750, 480, 179_000,
+    ]);
+    // A slow prior read needs no extra wait: the next request already starts more than a floor later.
+    expect(s.time.sleeps).toEqual([FLOOR_MS - 340, FLOOR_MS - 2750, FLOOR_MS - 480]);
+    expect(decodeCaptureReceipt(result.receipt)).toEqual(result.receipt);
+  });
+
+  it("runs the batch again after a prior read that ran out of time, with a fresh receipt and the same canary", async () => {
+    let s!: Scenario;
+    let priorReads = 0;
+    const slowOnce: Reply = (res, req) =>
+      (priorReads += 1) === 1 ? hung(res, req) : staged(afterCanaryRows)(res, req);
+    s = await armed({
+      replies: { priorRead: slowOnce },
+      during: { priorRead: () => priorReads === 0 && setTimeout(() => s.time.expire(), 20) },
+    });
+    const record = {
+      state: "stopped",
+      reason: "priorRead-timed-out",
+      lastHop: "priorRead",
+      outcome: "refused",
+      mutationSent: "no",
+      stop: "retryable",
+    };
+    expect(await s.worker.runBatch()).toEqual(record);
+    expect(s.time.deadlines[0]).toMatchObject({ ms: 180_000, fired: true });
+    expect(await s.worker.send("status")).toMatchObject({ batch: "idle", stop: record });
+    expect(s.storage.data).toEqual({ [LATCH_KEY]: { state: "stopped", record } });
+    // The same worker, the same page-origin canary: the operator runs the batch again.
+    const second = await s.worker.runBatch();
+    expect(second).toMatchObject({ state: "batch-complete", restored: "yes" });
+    expect(s.portal.hops()).toEqual(["priorRead", ...hops]);
+    const starts = s.portal.seen.map((item) => item.startedMono);
+    expect(starts[1]! - starts[0]!).toBeGreaterThanOrEqual(FLOOR_MS);
+    // The receipt holds this run's five hops only, and the converter accepts it.
+    expect(second.receipt.hops.map((hop: { hop: Hop }) => hop.hop)).toEqual(hops);
+    expect(decodeCaptureReceipt(second.receipt)).toEqual(second.receipt);
+    expect(s.storage.data).toEqual({ [LATCH_KEY]: { state: "complete" } });
+    expect(await s.worker.runBatch()).toEqual({ state: "stopped", reason: "batch-already-run" });
+  });
+
+  it("keeps the floor from the last read when the operator runs again at once after a refused prior read", async () => {
+    const s = await armed({ replies: { priorRead: staged(baselineRows) } });
+    const first = await s.worker.runBatch();
+    expect(first).toMatchObject({ reason: "canary-delta-refused", stop: "retryable" });
+    const second = await s.worker.runBatch();
+    expect(second).toEqual(first);
+    expect(s.portal.hops()).toEqual(["priorRead", "priorRead"]);
+    const starts = s.portal.seen.map((item) => item.startedMono);
+    expect(starts[1]! - starts[0]!).toBe(FLOOR_MS);
+  });
+
+  it("does not let a page import made after a retryable stop arm the next run", async () => {
+    const s = await armed({ replies: { priorRead: staged(baselineRows) } });
+    expect(await s.worker.runBatch()).toMatchObject({ stop: "retryable" });
+    s.worker.pageOriginCanary();
+    expect(await s.worker.runBatch()).toEqual({ state: "stopped", reason: "page-origin-canary-repeated" });
+    await settle();
+    expect(s.portal.hops()).toEqual(["priorRead"]);
+  });
+
+  it.each([
+    ["initialize", "is lost", lost],
+    ["upload", "never answers", hung],
+    ["finalRead", "never answers", hung],
+  ] as const)("still latches a stop after %s %s: the batch cannot be run again", async (hop, _label, reply) => {
+    let s!: Scenario;
+    s = await armed({
+      replies: { [hop]: reply },
+      during: reply === hung ? { [hop]: () => setTimeout(() => s.time.expire(), 20) } : {},
+    });
+    const result = await s.worker.runBatch();
+    expect(result).toMatchObject({ lastHop: hop, mutationSent: "yes", stop: "latched" });
+    expect(await s.worker.runBatch()).toEqual(result);
+    const fresh = await s.reload();
+    await fresh.send("start");
+    fresh.pageOriginCanary();
+    expect(await fresh.runBatch()).toEqual(result);
+    await settle();
+    expect(s.portal.hops()).toEqual(through(hop));
   });
 
   it.each([
