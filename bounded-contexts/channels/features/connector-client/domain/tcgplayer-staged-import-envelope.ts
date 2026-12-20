@@ -42,6 +42,7 @@ function fieldValue(
   row: Row | undefined,
   continuation: TcgplayerStagedImportContinuation,
   count: number,
+  index: number | null,
 ): string {
   switch (field.class.kind) {
     case "closed-constant":
@@ -62,6 +63,10 @@ function fieldValue(
       if (field.class.derivation === "prior-hop-continuation")
         return connectorValue(continuation.stagedPricingUploadId);
       if (field.class.derivation === "batch-file-name") return connectorValue(continuation.batchFileName);
+      if (field.class.derivation === "composed-row-index") {
+        if (index === null) throw new TcgplayerStagedImportEnvelopeError("classification-unavailable");
+        return String(index);
+      }
       return String(count);
   }
 }
@@ -80,8 +85,8 @@ function formBody(
   const scalar = fields.filter((field) => !field.key.includes("[n]"));
   for (const [index, row] of rows.entries())
     for (const field of repeated)
-      params.append(keyFor(field, index), fieldValue(field, row, continuation, rows.length));
-  for (const field of scalar) params.append(field.key, fieldValue(field, rows[0], continuation, rows.length));
+      params.append(keyFor(field, index), fieldValue(field, row, continuation, rows.length, index));
+  for (const field of scalar) params.append(field.key, fieldValue(field, rows[0], continuation, rows.length, null));
   return params.toString();
 }
 

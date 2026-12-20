@@ -238,8 +238,10 @@ export function standInProvider() {
       }
       if (state.applyOnFinalize && state.finalizeStatus === 200)
         for (const upload of state.uploads)
-          for (let index = 0; upload.has(`data[${index}][Id]`); index += 1) {
-            const target = state.rows.find((item) => item["TCGplayer Id"] === upload.get(`data[${index}][Id]`));
+          // Like the page, rows are numbered from zero and keyed by the SKU (ProductConditionId).
+          for (let index = 0; upload.get(`data[${index}][Id]`) === String(index); index += 1) {
+            const sku = upload.get(`data[${index}][ProductConditionId]`);
+            const target = state.rows.find((item) => item["TCGplayer Id"] === sku);
             if (!target) continue;
             const delta = Number(upload.get(`data[${index}][AddToQuantity]`));
             target["Total Quantity"] = String(Number(target["Total Quantity"]) + delta);

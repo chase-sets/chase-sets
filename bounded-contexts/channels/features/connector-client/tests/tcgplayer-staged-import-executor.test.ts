@@ -311,7 +311,8 @@ describe("bracketed staged import through the real coordinator", () => {
     ]);
     // Bodies come from the founder classification; only the composed row is sent, with the continuation.
     const upload = provider.state.uploads[0]!;
-    expect(upload.get("data[0][Id]")).toBe("101");
+    expect(upload.get("data[0][Id]")).toBe("0");
+    expect(upload.get("data[0][ProductConditionId]")).toBe("101");
     expect(upload.get("data[0][AddToQuantity]")).toBe("-2");
     expect(upload.get("data[0][MyPrice]")).toBe("1.00");
     expect(upload.get("stagedPricingUploadId")).toBe(continuationSentinel);
