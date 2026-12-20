@@ -597,7 +597,31 @@ it.skipIf(!config)(
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each receipt is checkpoint and processed count.
-      expect(receipts).toEqual(["PIN"]);
+      expect(receipts).toEqual([
+        "empty=applied 0 0",
+        // The type filter passes over two facts.
+        "a=applied 28 26",
+        "b-incumbent=1",
+        "b-native=applied 30 1",
+        "f-steps=reset,completed",
+        "f-incumbent=completed",
+        'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+        "f-current=current",
+        "f-after=applied 30 0",
+        "g-steps=reset,completed",
+        "g-after=applied 30 0",
+        // Two rejections and three throws, the creation q1 defers, the valid
+        // creations of q2, q4 and q5 and usr_a's profile change.
+        "d=applied 40 10",
+        'd-blocked=[["identity.user-q1",1],["identity.user-q2",0],["identity.user-q4",0],["identity.user-q5",0],["identity.users-q3",0]]',
+        "d-retry=still blocked",
+        "d-retry-none=already resolved",
+        "d-retry-incumbent=still-blocked",
+        // Replay stops at the first blocked stream on each side.
+        "e-steps=reset,recovery stalled",
+        "e-incumbent=Projection group 'auth.auth-identity-user-projection' cannot complete rebuild with blocked streams.",
+        'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',
+      ]);
     } finally {
       await closeMultiContextTestPools(pools);
     }
