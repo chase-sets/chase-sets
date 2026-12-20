@@ -233,7 +233,8 @@ impl Reader<'_> {
                             if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
                                 return Err("unicode escape");
                             }
-                            units.push(u16::from_str_radix(&hex, 16).map_err(|_| "unicode escape")?);
+                            units
+                                .push(u16::from_str_radix(&hex, 16).map_err(|_| "unicode escape")?);
                         }
                         _ => return Err("escape"),
                     }
