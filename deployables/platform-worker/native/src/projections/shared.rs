@@ -26,11 +26,16 @@ pub struct Group {
     pub retry: for<'a> fn(Endpoints<'a>, &'a str, &'a str) -> Boxed<'a, Retried>,
 }
 
-/// A runner's replay contract: its own, or one context's of a runner that
-/// serves several contexts' groups (the shared platform-policy projection).
+/// A runner's replay contract: its own, one context's of a runner that serves
+/// several contexts' groups (the shared platform-policy projection), or one
+/// named contract of a runner that selects its group by value (Identity's
+/// consent runner).
 macro_rules! replay_of {
     ($runner:ident) => {
         &$runner::REPLAY
+    };
+    ($runner:ident replay $replay:ident) => {
+        &$runner::$replay
     };
     ($runner:ident $context:ident) => {
         &<$runner::$context as $runner::Context>::REPLAY
@@ -38,21 +43,21 @@ macro_rules! replay_of {
 }
 
 macro_rules! groups {
-    ($($name:literal => $runner:ident, $(context: $context:ident,)? streams: $streams:expr;)*) => {
+    ($($name:literal => $runner:ident, $(context: $context:ident,)? $(group: $group:ident, replay: $replay:ident,)? streams: $streams:expr;)*) => {
         pub const GROUPS: &[Group] = &[$({
             use $runner as runner;
             fn run<'a>(e: Endpoints<'a>, owner: &'a str) -> Boxed<'a, Applied> {
-                Box::pin(runner::postgres::run_fenced$(::<runner::$context>)?(e, owner))
+                Box::pin(runner::postgres::run_fenced$(::<runner::$context>)?($(runner::Group::$group,)? e, owner))
             }
             fn recover<'a>(e: Endpoints<'a>, owner: &'a str, request: Request) -> Boxed<'a, Recovered> {
-                Box::pin(runner::postgres::recover_fenced$(::<runner::$context>)?(e, owner, request))
+                Box::pin(runner::postgres::recover_fenced$(::<runner::$context>)?($(runner::Group::$group,)? e, owner, request))
             }
             fn retry<'a>(e: Endpoints<'a>, owner: &'a str, stream: &'a str) -> Boxed<'a, Retried> {
-                Box::pin(runner::postgres::retry_fenced$(::<runner::$context>)?(e, owner, stream))
+                Box::pin(runner::postgres::retry_fenced$(::<runner::$context>)?($(runner::Group::$group,)? e, owner, stream))
             }
             Group {
                 name: $name,
-                replay: replay_of!(runner $($context)?),
+                replay: replay_of!(runner $($context)? $(replay $replay)?),
                 streams: $streams,
                 verbs: [
                     concat!($name, ".run"),
@@ -73,7 +78,8 @@ macro_rules! groups {
 // subscription reads every stream of its source (it has no prefixes); the worker
 // compares the attested line with its subscription, so a wrong value refuses
 // rather than misapplies. A runner that serves several contexts' groups names
-// the context of each.
+// the context of each; one that selects its group by value names the value and
+// that group's replay contract.
 groups! {
     "allocation" => chase_sets_inventory_channel_allocation_runner,
         streams: chase_sets_inventory_channel_allocation_runner::STREAM_PREFIXES;
@@ -223,6 +229,14 @@ groups! {
         streams: &[];
     "discovery-offer" => chase_sets_discovery_offer_standing_runner,
         streams: &[];
+    "identity-account" => chase_sets_identity_account_runner,
+        streams: chase_sets_identity_account_runner::STREAM_PREFIXES;
+    "consent" => chase_sets_identity_consent_runner,
+        group: Consent, replay: CONSENT_REPLAY,
+        streams: chase_sets_identity_consent_runner::STREAM_PREFIXES;
+    "consent-state" => chase_sets_identity_consent_runner,
+        group: CurrentState, replay: CURRENT_REPLAY,
+        streams: chase_sets_identity_consent_runner::STREAM_PREFIXES;
 }
 
 /// One subscription of a group that reads several sources: its replay contract,
