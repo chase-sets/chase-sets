@@ -431,7 +431,10 @@ function reconcileRegistry(root, registry, derivation) {
   const currentByHost = new Map(
     registry.hosts.filter((entry) => entry.status === "current").map((entry) => [entry.host, entry]),
   );
-  const missing = [...derivedByHost.keys()].filter((host) => !currentByHost.has(host));
+  const reservedByHost = new Map(
+    registry.hosts.filter((entry) => entry.status === "reserved").map((entry) => [entry.host, entry]),
+  );
+  const missing = [...derivedByHost.keys()].filter((host) => !currentByHost.has(host) && !reservedByHost.has(host));
   const extra = [...currentByHost.keys()].filter((host) => !derivedByHost.has(host));
   if (missing.length > 0 || extra.length > 0) {
     violations.push(
@@ -517,7 +520,9 @@ function tokenInventory(registry) {
   for (const entry of registry.hosts) {
     if (
       entry.templated ||
-      (entry.status !== "retired" && !(entry.status === "current" && entry.class === "diagnostic"))
+      (entry.status !== "retired" &&
+        !(entry.status === "current" && entry.class === "diagnostic") &&
+        !(entry.status === "reserved" && entry.class === "diagnostic"))
     ) {
       continue;
     }
