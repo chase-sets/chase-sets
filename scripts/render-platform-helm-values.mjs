@@ -218,6 +218,14 @@ export const doksWorkerPickerHostEnv = [
   { name: "BOOTSTRAP_DATABASE_URL_COLLECTIONS", secret: true, secretKey: "BOOTSTRAP_DATABASE_URL_COLLECTIONS" },
 ];
 
+// Staging also hands the Inventory channel allocation projection, a registered
+// shared group, to the same host under the same admission. Its passes read and write Inventory on its
+// direct app-role URL in place of Catalog and Discovery.
+export const doksWorkerAllocationHostEnv = [
+  { name: "WORKER_NATIVE_PROJECTION_GROUPS", value: "allocation" },
+  { name: "BOOTSTRAP_DATABASE_URL_INVENTORY", secret: true, secretKey: "BOOTSTRAP_DATABASE_URL_INVENTORY" },
+];
+
 // The worker drains its relay, push dispatcher, runner loops and dispatch pump
 // before the native host gets its own 85 s drain. The grace covers that sequence
 // in practice rather than Kubernetes' 30 s default; a worst case of every step
@@ -450,12 +458,14 @@ export function buildPlatformHelmValues(options = {}) {
               ...doksWorkerCategoryHostEnv,
               ...doksWorkerSearchHostEnv,
               ...doksWorkerPickerHostEnv,
+              ...doksWorkerAllocationHostEnv,
             ].some((stagingEntry) => stagingEntry.name === entry.name),
         ),
         ...doksStagingWorkerScalerEnv,
         ...doksWorkerCategoryHostEnv,
         ...doksWorkerSearchHostEnv,
         ...doksWorkerPickerHostEnv,
+        ...doksWorkerAllocationHostEnv,
       ],
     };
   }
