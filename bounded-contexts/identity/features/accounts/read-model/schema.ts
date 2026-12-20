@@ -70,4 +70,10 @@ export const identityAccountSchemaMigrations: readonly BcSchemaMigration[] = [
          ADD COLUMN IF NOT EXISTS last_global_position bigint NULL;`,
     ],
   },
+  {
+    migrationId: "20261220_identity_display_name_reservations_logged",
+    description:
+      "Keep display-name reservations through a crash: registration writes them and no event stream or projection replays them.",
+    statements: ["SET lock_timeout = '5s';", "ALTER TABLE identity_account_display_name_reservations SET LOGGED;"],
+  },
 ];

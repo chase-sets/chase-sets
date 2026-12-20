@@ -154,6 +154,16 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "auth-identity-invitation-projection",
     sourceContextName: "identity",
   }),
+  "auth-membership": Object.freeze({
+    targetContextName: "auth",
+    projectionName: "auth-identity-membership-projection",
+    sourceContextName: "identity",
+  }),
+  "auth-user": Object.freeze({
+    targetContextName: "auth",
+    projectionName: "auth-identity-user-projection",
+    sourceContextName: "identity",
+  }),
   "item-facts": Object.freeze({
     targetContextName: "channels",
     projectionName: "channel-fulfillment-item-facts",
@@ -349,6 +359,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "pricing-order-input-projection",
     sourceContextName: "ordering",
   }),
+  "price-inventory": Object.freeze({
+    targetContextName: "pricing",
+    projectionName: "pricing-inventory-input-projection",
+    sourceContextName: "inventory",
+  }),
   "discovery-offer": Object.freeze({
     targetContextName: "discovery",
     projectionName: "discovery.offer-standing-projection",
@@ -367,6 +382,16 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
   "consent-state": Object.freeze({
     targetContextName: "identity",
     projectionName: "identity-consent-current-state-projection",
+    sourceContextName: "identity",
+  }),
+  membership: Object.freeze({
+    targetContextName: "identity",
+    projectionName: "identity-membership-projection",
+    sourceContextName: "identity",
+  }),
+  "identity-user": Object.freeze({
+    targetContextName: "identity",
+    projectionName: "identity-user-projection",
     sourceContextName: "identity",
   }),
   "affected-line": Object.freeze({

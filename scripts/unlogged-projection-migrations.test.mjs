@@ -27,6 +27,7 @@ const durableTables = [
   "event_subscription_checkpoints",
   "notification_outbox",
   "identity_agent_webhook_deliveries",
+  "identity_account_display_name_reservations",
   "identity_session_tokens",
   "identity_magic_link_tokens",
   "identity_linked_platform_authorizations",
