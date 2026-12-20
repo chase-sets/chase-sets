@@ -227,7 +227,7 @@ export const doksWorkerAllocationHostEnv = [
 ];
 
 // Staging also hands Inventory's other registered single-source groups to the host on the same Inventory
-// binding. Their read-only censuses came back clean in staging and production on 2026-12-20 (#13128).
+// binding. Their read-only censuses came back clean in staging and production on 2026-12-20.
 // Parents come before the groups whose rows reference them.
 export const doksStagingNativeProjectionGroups = [
   "allocation",
