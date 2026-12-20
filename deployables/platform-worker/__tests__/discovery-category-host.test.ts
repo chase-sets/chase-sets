@@ -479,8 +479,10 @@ describe("Discovery category host configuration", () => {
         runners.map((runner) => runner.sourceContextName),
         name,
       ).toEqual(sources);
-      // The contract renders an absent value this way: a shared group does not cascade.
-      for (const runner of runners) expect(runner.projectionCascadeChunkSize, name).toBe("<undefined>");
+      // A shared group cascades only by its registered budget; the contract renders an absent value
+      // this way.
+      const budget = sharedGroupCascadeBudget(name as NativeSharedGroupName) ?? "<undefined>";
+      for (const runner of runners) expect(runner.projectionCascadeChunkSize, name).toBe(budget);
     }
   });
 
@@ -3106,7 +3108,7 @@ describe("platform-worker category host wiring", () => {
       'port: admittedHostPort( timedHostPort( createProjectionSocket(() => picker.socket, "picker"), observe, ), input.admission, ),',
     );
     expect(host).toContain(
-      "port: admittedHostPort( timedHostPort( createProjectionSocket(() => served.socket, name), observe, ), input.admission, ),",
+      "port: admittedHostPort( timedHostPort( createProjectionSocket(() => served.socket, name, binding.cascadeBudget ?? 0), observe, ), input.admission, ),",
     );
     expect(host).toContain(
       "const launch = { ...input.launch, ...(input.search ? { search: input.search } : {}), ...(picker ? { picker: true } : {}), ...(shared.length > 0 ? { shared } : {}), ...(input.indexing === undefined ? {} : { indexing: input.indexing }), ...(input.local ? { local: input.local } : {}), };",
