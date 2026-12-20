@@ -60,7 +60,13 @@
     "close": "Close",
     "breadcrumbs": "Breadcrumbs",
     "refused": "The change was not made.",
-    "assignable_badges": "Assign or remove badges"
+    "assignable_badges": "Assign or remove badges",
+    "showing": "Showing {shown} of {total}.",
+    "showing_people": "Showing {shown} of {total} people.",
+    "all_memberships": "See all memberships",
+    "all_invitations": "See all invitations",
+    "all_api_keys": "See all API keys",
+    "account_chip": "Account: {account}"
   },
   "bulk": {
     "label": "Bulk changes",

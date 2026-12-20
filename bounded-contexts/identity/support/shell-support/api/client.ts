@@ -85,9 +85,10 @@ export function createIdentityApiClient({
         }),
       );
     },
-    async getAccountAccessHub<T>(accountId: string): Promise<T> {
+    /** `focus` names records (`userId`, `membershipId`, `invitationId`, `apiKeyId`) to include beyond the first page. */
+    async getAccountAccessHub<T>(accountId: string, focus: Readonly<Record<string, string>> = {}): Promise<T> {
       return parseJsonResponse<T>(
-        await client["access-hub"].accounts[":accountId"].$get({ param: { accountId }, header: headers }),
+        await client["access-hub"].accounts[":accountId"].$get({ param: { accountId }, query: focus, header: headers }),
       );
     },
     async getUserAccountLink<T>(userId: string): Promise<T> {

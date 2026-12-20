@@ -183,8 +183,9 @@ pub struct AuditEvent {
     pub recorded_at: String,
 }
 
-/// An account's workspace (`AccountAccessHub`): the account, its team's users, memberships and
-/// invitations, its API keys and its Identity history.
+/// An account's workspace (`AccountAccessHub`): the account, the first page of its team's users,
+/// memberships and invitations and of its API keys (with the records the read was focused on), how
+/// many of each there are in all, and its latest Identity history.
 #[derive(Clone, Debug, Deserialize, Serialize, ToJson)]
 pub struct Hub {
     pub account: Account,
@@ -198,6 +199,65 @@ pub struct Hub {
     pub api_keys: Vec<ApiKey>,
     #[serde(default)]
     pub audit_events: Vec<AuditEvent>,
+    /// How many of each there are in all; an API without them answered every row.
+    #[serde(default)]
+    pub user_total: Option<u64>,
+    #[serde(default)]
+    pub membership_total: Option<u64>,
+    #[serde(default)]
+    pub invitation_total: Option<u64>,
+    #[serde(default)]
+    pub pending_invitation_total: Option<u64>,
+    #[serde(default)]
+    pub api_key_total: Option<u64>,
+    #[serde(default)]
+    pub active_api_key_total: Option<u64>,
+}
+
+impl Hub {
+    /// How many people are on the team: the memberships and the pending invitations.
+    pub fn team_count(&self) -> u64 {
+        let pending = self.invitations.iter().filter(|i| i.status == "pending").count() as u64;
+        self.membership_total.unwrap_or(self.memberships.len() as u64) + self.pending_invitation_total.unwrap_or(pending)
+    }
+
+    /// How many of the account's API keys are active.
+    pub fn active_key_count(&self) -> u64 {
+        let active = self.api_keys.iter().filter(|k| k.status == "active").count() as u64;
+        self.active_api_key_total.unwrap_or(active)
+    }
+}
+
+/// How many there are in all when a list shows only some of them.
+pub fn beyond(shown: usize, total: Option<u64>) -> Option<u64> {
+    total.filter(|total| *total > shown as u64)
+}
+
+/// The records a workspace read includes even beyond its first page (`AccountAccessHubFocus`):
+/// the user, membership, invitation or API key its address was opened for.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Focus {
+    pub user: Option<String>,
+    pub membership: Option<String>,
+    pub invitation: Option<String>,
+    pub api_key: Option<String>,
+}
+
+impl Focus {
+    /// The read's query (`?userId=..&membershipId=..`), empty when it names no record.
+    fn query(&self) -> String {
+        let named = [
+            ("userId", &self.user),
+            ("membershipId", &self.membership),
+            ("invitationId", &self.invitation),
+            ("apiKeyId", &self.api_key),
+        ];
+        let pairs: Vec<String> = named
+            .iter()
+            .filter_map(|(key, id)| id.as_deref().filter(|id| !id.is_empty()).map(|id| format!("{key}={}", segment(id))))
+            .collect();
+        if pairs.is_empty() { String::new() } else { format!("?{}", pairs.join("&")) }
+    }
 }
 
 /// A key's one-time secret, as a create or a rotate answers it (`ApiKeySecretMutationResult`).
@@ -252,9 +312,10 @@ pub async fn list<T: DeserializeOwned>(caller: &Caller<'_>, kind: Kind, query: &
     caller.read(&format!("/api/identity/{}?{query}", kind.path()), CONTEXT).await
 }
 
-/// An account's workspace (`GET /api/identity/access-hub/accounts/{id}`).
-pub async fn hub(caller: &Caller<'_>, id: &str) -> Result<Hub, ApiError> {
-    caller.read(&format!("/api/identity/access-hub/accounts/{}", segment(id)), CONTEXT).await
+/// An account's workspace, with the records `focus` names wherever they fall
+/// (`GET /api/identity/access-hub/accounts/{id}?userId&membershipId&invitationId&apiKeyId`).
+pub async fn hub(caller: &Caller<'_>, id: &str, focus: &Focus) -> Result<Hub, ApiError> {
+    caller.read(&format!("/api/identity/access-hub/accounts/{}{}", segment(id), focus.query()), CONTEXT).await
 }
 
 /// A write under `/api/identity` (`rest`, its segments already escaped): its receipt.
