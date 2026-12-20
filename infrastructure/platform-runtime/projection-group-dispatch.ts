@@ -7,6 +7,7 @@ import {
   ProjectionDispatchRecoveryRequiredError,
   projectionRecoveryOwned,
   raceAbort,
+  writerReceiptCurrent,
   type GroupBinding,
   type ProjectionBinding,
 } from "./projection-dispatch";
@@ -228,13 +229,7 @@ export function createGroupProjectionDispatch(
       if (revision.storedProjectionRevision !== binding.projectionRevision) refuse();
       for (const [i, status] of statuses.entries()) {
         const writer = writers[i];
-        if (
-          !status.initialized ||
-          !writer ||
-          writer.position !== writer.marker ||
-          writer.position !== status.lastGlobalPosition
-        )
-          refuse();
+        if (!status.initialized || !writer || !writerReceiptCurrent(writer, status.lastGlobalPosition)) refuse();
       }
       if (adopt && generation !== undefined && token.activeGeneration !== generation) {
         // A completed, leased recovery started a newer generation; every

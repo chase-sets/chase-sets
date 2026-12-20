@@ -92,6 +92,22 @@ export class ProjectionDispatchRecoveryRequiredError extends Error {
 }
 
 /**
+ * Whether a subscription's durable writer receipt matches its status: the
+ * checkpoint is at the status position and its recovery marker covers it. A
+ * checkpoint that has never moved from 0 needs no marker, as the runtime's and
+ * the native host's recovery checks treat it: no event was applied, so neither a
+ * source with no facts yet nor a crash that truncated the UNLOGGED marker table
+ * leaves anything to recover.
+ */
+export function writerReceiptCurrent(
+  writer: Readonly<{ position: string; marker: string | null }> | undefined,
+  lastGlobalPosition: string,
+): boolean {
+  if (!writer || writer.position !== lastGlobalPosition) return false;
+  return writer.marker === writer.position || (writer.position === "0" && writer.marker === null);
+}
+
+/**
  * Whether this worker's revision may reset and replay the group: a crash or a
  * revision this build supersedes, never a newer revision another build is
  * serving or rebuilding. Two builds that each reset the other's revision during a
@@ -304,8 +320,7 @@ export function createProjectionDispatch(
         revision.storedProjectionRevision !== binding.projectionRevision ||
         !status.initialized ||
         !writer ||
-        writer.position !== writer.marker ||
-        writer.position !== status.lastGlobalPosition
+        !writerReceiptCurrent(writer, status.lastGlobalPosition)
       )
         refuse();
       if (adopt && generation !== undefined && token.activeGeneration !== generation) {
