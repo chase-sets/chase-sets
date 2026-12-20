@@ -595,9 +595,18 @@ export function sharedGroupSocketVariable(name: NativeSharedGroupName) {
 }
 
 /**
+ * Groups that rewrite the same rows and so move between the TypeScript worker
+ * and the native host only together: the review source groups each rewrite
+ * Marketplace's review eligibility pages and notification outbox.
+ */
+export const NATIVE_GROUP_COHORTS: readonly (readonly NativeSharedGroupName[])[] = Object.freeze([
+  Object.freeze(["review-orders", "review-ships", "review-support"] as const),
+]);
+
+/**
  * The shared groups a worker hands to the native host: a comma-separated list of
  * registered names, empty by default. They ride the category host's process, so
- * they need that host.
+ * they need that host. A cohort is listed whole or not at all.
  */
 export function loadNativeProjectionGroups(
   value: string | undefined,
@@ -613,5 +622,10 @@ export function loadNativeProjectionGroups(
   }
   if (names.length > 0 && categoryHost !== "native")
     throw new Error("WORKER_NATIVE_PROJECTION_GROUPS requires WORKER_DISCOVERY_CATEGORY_HOST=native.");
+  for (const cohort of NATIVE_GROUP_COHORTS) {
+    const listed = cohort.filter((name) => names.includes(name));
+    if (listed.length > 0 && listed.length < cohort.length)
+      throw new Error(`WORKER_NATIVE_PROJECTION_GROUPS must list ${cohort.join(", ")} together.`);
+  }
   return Object.freeze(names as NativeSharedGroupName[]);
 }
