@@ -97,12 +97,27 @@ impl ToSql for Text<'_> {
     to_sql_checked!();
 }
 
-/// Writes the patch, or refuses it as the incumbent's checks do. Each check
-/// the incumbent throws on (a plain Error, so a permanent failure that
-/// quarantines the stream) is `Error::Handler` here.
+/// A `topicPolicyManifest`'s policies: whether a topic within the length
+/// limit matches one of them.
+pub type TopicPolicy = fn(&str) -> bool;
+
+/// Writes the patch under the platform topic policies, which the incumbent
+/// applies when the caller names no manifest (see [`record_with`]).
 pub async fn record(handler: &Handler<'_>, input: &Patch<'_>) -> Result<(), Error> {
+    record_with(handler, input, platform_topic).await
+}
+
+/// Writes the patch, or refuses it as the incumbent's checks do, validating
+/// its topics against the caller's `topicPolicyManifest`. Each check the
+/// incumbent throws on (a plain Error, so a permanent failure that
+/// quarantines the stream) is `Error::Handler` here.
+pub async fn record_with(
+    handler: &Handler<'_>,
+    input: &Patch<'_>,
+    policy: TopicPolicy,
+) -> Result<(), Error> {
     let topics = normalize(input.topics.iter().map(String::as_str));
-    if topics.len() > MAX_TOPICS || !topics.iter().all(|t| valid_topic(t)) {
+    if topics.len() > MAX_TOPICS || !topics.iter().all(|t| valid_topic(t, policy)) {
         return Err(Error::Handler);
     }
     let payload = checked_payload(input, &topics).ok_or(Error::Handler)?;
@@ -175,9 +190,15 @@ fn normalize<'a>(topics: impl Iterator<Item = &'a str>) -> Vec<String> {
     out
 }
 
+/// `resolveRealtimeTopicPolicy`: a topic past the length limit matches no
+/// policy.
+fn valid_topic(topic: &str, policy: TopicPolicy) -> bool {
+    js::length(topic) <= MAX_TOPIC_LENGTH && policy(topic)
+}
+
 /// The platform topic policies (Discovery and Marketplace) the incumbent
 /// validates against when the caller names no manifest.
-fn valid_topic(topic: &str) -> bool {
+pub fn platform_topic(topic: &str) -> bool {
     fn id(s: &str) -> bool {
         let b = s.as_bytes();
         !b.is_empty()
@@ -186,9 +207,6 @@ fn valid_topic(topic: &str) -> bool {
             && b[1..]
                 .iter()
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b'-'))
-    }
-    if js::length(topic) > MAX_TOPIC_LENGTH {
-        return false;
     }
     let segments: Vec<&str> = topic.split(':').collect();
     match segments.as_slice() {
@@ -289,7 +307,7 @@ mod tests {
             "public-account:a-1",
             "account:a:offer-matches",
         ] {
-            assert!(valid_topic(valid), "{valid}");
+            assert!(valid_topic(valid, platform_topic), "{valid}");
         }
         for invalid in [
             "item:",
@@ -300,9 +318,13 @@ mod tests {
             "private:x",
             "public:market:x",
         ] {
-            assert!(!valid_topic(invalid), "{invalid}");
+            assert!(!valid_topic(invalid, platform_topic), "{invalid}");
         }
-        assert!(!valid_topic(&format!("item:{}", "a".repeat(129))));
+        assert!(!valid_topic(&format!("item:{}", "a".repeat(129)), platform_topic));
+        // The length limit applies before any caller's policy.
+        let any: TopicPolicy = |_| true;
+        assert!(valid_topic(&"x".repeat(MAX_TOPIC_LENGTH), any));
+        assert!(!valid_topic(&"x".repeat(MAX_TOPIC_LENGTH + 1), any));
     }
 
     #[test]
