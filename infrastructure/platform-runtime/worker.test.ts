@@ -683,6 +683,7 @@ describe("native projection transport", () => {
       [500, "0 501", false],
       [0, "200 100", true],
       [0, "200 101", false],
+      [899, "1000 999", true],
     ] as const) {
       const { connect, peer } = socket();
       try {
@@ -698,7 +699,7 @@ describe("native projection transport", () => {
         connect.mockRestore();
       }
     }
-    for (const budget of [-1, 1.5, 1_001, Number.NaN])
+    for (const budget of [-1, 1.5, 900, Number.NaN])
       expect(() => createProjectionSocket("/private/fixture.sock", "item-detail", budget), String(budget)).toThrow(
         "unavailable",
       );

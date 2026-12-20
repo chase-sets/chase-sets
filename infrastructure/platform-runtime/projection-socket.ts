@@ -317,8 +317,9 @@ export function hostCascadeBudget(projection: HostProjection) {
 }
 // A pass reads at most one page of events.
 const PAGE_LIMIT = 100;
-// The largest cascade budget a socket accepts.
-const MAX_CASCADE_BUDGET = 1_000;
+// The largest cascade budget a socket accepts: a receipt's processed count has at most three digits,
+// so a full page plus the budget must stay below 1000.
+const MAX_CASCADE_BUDGET = 999 - PAGE_LIMIT;
 
 // Each socket's owner names its projection; another projection's reply is refused.
 // A name is lowercase letters, digits and hyphens, so it needs no escaping.
