@@ -267,14 +267,14 @@ const projectionRunner = {
     // Stages and assembles Product Measure Publications for a consumer.
     "src/postgres/measures.rs": "cfbb4870c477e639bc22452a2042080c614ff66208d30d24a5331c2eebe28d13",
     "src/postgres/realtime.rs": "e20f2fcd30aa43efcaa58638929930e81207b3f818ea3fb514c21a17625bd96e",
-    "src/postgres/source.rs": "7f8cbf1cfa4fd69178b50a81c09fc1aa7102bcbd6b62456c768152d19ad7e104",
+    "src/postgres/source.rs": "7b5059ec0b7026e82a521233c6a00a0606c944455851de8a12c58ad8b7926b7f",
     "src/postgres/target.rs": "6fd4093a97098f4c0959f6e9ce18ea66504900923f0fc50c6db3f3611e5c3aef",
     "src/postgres/lease.rs": "9338c83089c035572886ad10399f561e0995d94c8ff3d310feea64e15aabe08a",
     // Runs a group's member subscriptions under its one lease.
     "src/postgres/group.rs": "5f1a65d3471a4f6be750c0fd54bac2715c034dbdf58a41fa417ab8d28df6f035",
     // Recovers and retries a group's member subscriptions under its one lease.
     "src/postgres/group_recovery.rs": "38e245506faaf28deb7625a1e344334e89305a039ad86da8141f509941acb9e8",
-    "src/postgres/handler.rs": "8723a6aa3e2c29a8c13ff3f0400688c59b2f238813dc9b36d638811012a87e23",
+    "src/postgres/handler.rs": "da395fc3b7e9064c89593a3ce366e152a767ffebc185e6f19a142ed592e0f2d4",
   },
 };
 const categoryWriter = {
@@ -303,12 +303,12 @@ const categoryWriter = {
 };
 const categoryHost = {
   dir: "deployables/platform-worker/native",
-  manifest: "0d3700ec11f24a4f2aa272685da8147516d23f9bf1481eda99397ae6c0561c47",
+  manifest: "2df287e5ac6ba45fcd5a14d115dd7b9b5fc8376e074a7d05f14efaa96e99a84a",
   consumers: {
     "src/bin/discovery-projections.rs": "7bec8ab5e8d52157f0de3db077f94578b7270242c4160e888870b15d6138efb8",
     "src/projections/config.rs": "24c17ee172a35de692ecd40b399a27cba8bac2a8247184f963171124b5e2406f",
     // The registry of groups served through the shared runner's endpoints.
-    "src/projections/shared.rs": "b6d7d9b7e2fb4737d487f4df5e0c2a69cd083fff8fd2712da066a515a4f389c9",
+    "src/projections/shared.rs": "886a8b3054512db109344795a66530fd12c95998c42a4191f0280e4f37a42799",
     "src/projections/tests.rs": "2c99f1b95d1e7cc767acf40c36b4c43740141aaaaa50d88c42eb1a8c73be2280",
   },
 };

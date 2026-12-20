@@ -736,7 +736,7 @@ describe("Staging PostgreSQL capacity", () => {
         );
         if (["success", "transient", "stale"].includes(scenario)) {
           expect(Number.parseInt(readFileSync(join(dir, "provider-call-count"), "utf8"), 10)).toBe(
-            scenario === "transient" ? 2 : scenario === "stale" ? 5 : 1,
+            scenario === "transient" ? 2 : scenario === "stale" ? 10 : 1,
           );
         }
         expect(result.stdout + result.stderr).not.toContain(before.id);

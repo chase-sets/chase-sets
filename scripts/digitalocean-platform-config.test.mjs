@@ -3981,6 +3981,15 @@ describe("DigitalOcean platform configuration", () => {
     }
   });
 
+  it("pins doctl in every automatic release job to keep provider JSON compatible", () => {
+    const workflow = parse(platformProductionWorkflow);
+    const doctlSteps = Object.values(workflow.jobs)
+      .flatMap((job) => job.steps ?? [])
+      .filter((step) => String(step.uses ?? "").startsWith("digitalocean/action-doctl@"));
+    expect(doctlSteps.length).toBe(6);
+    for (const step of doctlSteps) expect(step.with?.version).toBe("2.19.0");
+  });
+
   it("classifies invited marketplace state independently from public launch", () => {
     const invitedState = {
       resources: [

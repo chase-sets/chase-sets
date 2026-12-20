@@ -306,8 +306,8 @@ impl<'a> Handler<'a> {
         Ok(applied)
     }
 
-    /// The stored audit of the fact this handler applies (the incumbent's
-    /// `event.audit`), read on the pass's source session outside the target
+    /// The stored audit and tenant of the fact this handler applies (the
+    /// incumbent's `event.audit` and `event.tenantId`), read on the pass's source session outside the target
     /// transaction. Any failure, or a handler with no source session, is
     /// transient, so the group retries the fact.
     pub async fn source_audit(&self) -> Result<Audit, Error> {
