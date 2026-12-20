@@ -606,7 +606,10 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
         field.replay.subscription,
         chase_sets_catalog_field_runner::REPLAY.subscription
     );
-    assert_eq!(field.streams, chase_sets_catalog_field_runner::STREAM_PREFIXES);
+    assert_eq!(
+        field.streams,
+        chase_sets_catalog_field_runner::STREAM_PREFIXES
+    );
     for bad in ["", "-a", "a-", "a--b", "A", "a_b", "a.b", &"a".repeat(17)] {
         assert!(!shared::valid_name(bad), "{bad}");
     }
