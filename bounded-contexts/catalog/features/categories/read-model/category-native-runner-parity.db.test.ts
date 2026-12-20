@@ -587,4 +587,31 @@ it.skipIf(!config)(
   600_000,
 );
 
-const RECEIPTS: string[] = [];
+const RECEIPTS = [
+  "empty=applied 0 0",
+  // The stream and type filters pass over two facts.
+  "a=applied 10 8",
+  "b-incumbent=1",
+  "b-native=applied 12 1",
+  "f-steps=reset,completed",
+  "f-incumbent=completed",
+  'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+  "f-current=current",
+  "f-after=applied 12 0",
+  "g-steps=reset,completed",
+  "g-after=applied 12 0",
+  // Two throws, four rejections, the revision q1 defers and c_b's change.
+  "d=applied 20 8",
+  'd-blocked=[["catalog.category-q1",1],["catalog.category-q3",0],["catalog.category-q4",0],["catalog.category-q5",0],["catalog.category-q6",0],["catalog.categoryx-q2",0]]',
+  "d-retry=still blocked",
+  "d-retry-none=already resolved",
+  "d-retry-incumbent=still-blocked",
+  "c-native=page refused",
+  "c-incumbent=1",
+  "c-resume=applied 21 0",
+  "o-native=page refused",
+  "o-incumbent=1",
+  "o-resume=applied 22 0",
+  "e-steps=reset,recovery database error",
+  "e-incumbent=Projection group 'catalog.catalog-category-projection' cannot complete rebuild with blocked streams.",
+];
