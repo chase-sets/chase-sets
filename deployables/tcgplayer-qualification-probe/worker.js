@@ -1,5 +1,10 @@
+// An extension service worker has no dynamic import, so the bundled product runtime is imported statically.
+import * as product from "./product-runtime.js";
+
 const HOST = "https://store.tcgplayer.com";
 const READ_PATH = "/admin/pricing/downloadstagedinventoryexportcsv";
+// Worker-origin reads use the exact path the product qualifies; page events are matched case-insensitively.
+const WORKER_READ_PATH = "/Admin/Pricing/DownloadStagedInventoryExportCSV";
 const PATHS = Object.freeze({
   initialize: "/admin/pricing/initializeexportcsv",
   upload: "/admin/pricing/uploadexportcsv",
@@ -8,12 +13,28 @@ const PATHS = Object.freeze({
 const phases = ["priorRead", "initialize", "upload", "finalize", "finalRead"];
 const mutationHops = new Set(["initialize", "upload", "finalize"]);
 const SPACING_MS = 60_000;
+// Loopback harness seam for the integration tests. Nothing can set this global inside the shipped service
+// worker, and only a literal 127.0.0.1 origin is admitted, which the manifest's host permissions never grant.
+const harness = globalThis.__qualificationProbeHarness ?? null;
+if (harness && !/^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(String(harness.origin)))
+  throw new Error("harness-origin-refused");
+const workerOrigin = harness ? harness.origin : HOST;
+const clock = harness?.clock ?? {
+  wall: () => Date.now(),
+  monotonic: () => performance.now(),
+  sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+};
 let target = null;
 let attached = false;
 let receipt = null;
 let requests = new Map();
-let lastWorkerStart = 0;
-const now = () => new Date().toISOString();
+let lastWorkerStart = null;
+// idle -> running -> complete | stopped. A worker runs one batch; STOP latches until the extension is reloaded.
+let batch = "idle";
+let stopRecord = null;
+let mutationSent = false;
+let lastHop = null;
+const now = () => new Date(clock.wall()).toISOString();
 const emptyReceipt = () => ({
   schemaVersion: 1,
   kind: "tcgplayer-staged-import-capture",
@@ -40,7 +61,10 @@ function closedShape(text, continuationKey = null) {
     if (item === true || item === false || item === null) closed = { kind: "literal", value: item };
     else if (Array.isArray(item) && item.length === 0) closed = { kind: "empty-array" };
     else if (item === "") closed = { kind: "empty-string" };
-    else if (continuationKey === key && typeof item === "string" && item.length > 0 && item.length <= 128)
+    else if (
+      continuationKey === key &&
+      ((typeof item === "string" && item.length > 0 && item.length <= 128) || (Number.isSafeInteger(item) && item > 0))
+    )
       closed = { kind: "continuation" };
     else return null;
     fields.push({ key, value: closed });
@@ -177,89 +201,108 @@ function selectedRows(rows) {
     .filter(Boolean);
   return preferred.length === 2 ? preferred : eligible.slice(0, 2);
 }
-async function workerRequest(phase, body, continuationField = null) {
-  const started = performance.now();
-  const response = await fetch(`${HOST}${phase === "priorRead" || phase === "finalRead" ? READ_PATH : PATHS[phase]}`, {
-    method: phase === "priorRead" || phase === "finalRead" ? "GET" : "POST",
-    ...(body === undefined ? {} : { body, headers: { "Content-Type": "application/x-www-form-urlencoded" } }),
-    credentials: "include",
-    redirect: "error",
-  });
-  const bytes = new Uint8Array(await response.arrayBuffer());
-  const durationMs = Math.max(0, Math.round(performance.now() - started));
+async function workerRequest(phase, body) {
+  const read = phase === "priorRead" || phase === "finalRead";
+  // The floor separates every worker-origin start, reads included. A timer that wakes early waits again.
+  while (lastWorkerStart !== null) {
+    const wait = lastWorkerStart + SPACING_MS - clock.monotonic();
+    if (wait <= 0) break;
+    await clock.sleep(wait);
+  }
+  const started = clock.monotonic();
+  const startedAt = now();
+  lastWorkerStart = started;
+  lastHop = phase;
+  if (!read) mutationSent = true;
+  let response, forProduct, bytes;
+  try {
+    response = await fetch(`${workerOrigin}${read ? WORKER_READ_PATH : PATHS[phase]}`, {
+      method: read ? "GET" : "POST",
+      ...(body === undefined ? {} : { body, headers: { "Content-Type": "application/x-www-form-urlencoded" } }),
+      credentials: "include",
+      redirect: "error",
+    });
+    // The product matcher reads the body itself, so it gets its own copy before this one is consumed.
+    forProduct = read ? null : response.clone();
+    bytes = new Uint8Array(await response.arrayBuffer());
+  } catch {
+    // A refused redirect, a reset and a lost body all land here. The failure's own text never leaves.
+    throw new Error(`${phase}-transport-failed`);
+  }
+  const durationMs = Math.max(0, Math.round(clock.monotonic() - started));
   const contentType = response.headers.get("content-type")?.split(";", 1)[0]?.toLowerCase() || "unknown";
-  if (phase === "priorRead" || phase === "finalRead") {
+  const hop = (shape) => ({
+    hop: phase,
+    fields: [],
+    status: response.status,
+    contentType,
+    byteSize: bytes.byteLength,
+    shape,
+    durationMs,
+    startedAt,
+    completedAt: now(),
+  });
+  if (read) {
     const digest = [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))]
       .map((n) => n.toString(16).padStart(2, "0"))
       .join("");
+    return { response, text: new TextDecoder().decode(bytes), digest, hop: hop(null) };
+  }
+  try {
+    const text = new TextDecoder().decode(bytes);
+    let raw;
+    try {
+      raw = JSON.parse(text);
+    } catch {
+      throw new Error("ack-json-refused");
+    }
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("ack-top-level-refused");
+    const entries = Object.entries(raw);
+    const strings = entries.filter(([, value]) => typeof value === "string" && value !== "");
+    if (phase !== "initialize" && strings.length) throw new Error("ack-string-refused");
+    // Initialize hands back one continuation: a non-empty string or, as the product matcher admits, a positive integer.
+    const carriers =
+      phase === "initialize"
+        ? [...strings, ...entries.filter(([, value]) => Number.isSafeInteger(value) && value > 0)]
+        : [];
+    if (phase === "initialize" && carriers.length !== 1) throw new Error("continuation-not-unique");
+    const field = carriers[0]?.[0] ?? null;
+    const continuation = field === null ? null : String(carriers[0][1]);
+    const shape = closedShape(text, field);
+    if (!shape) throw new Error("ack-shape-refused");
+    const candidate = {
+      status: response.status,
+      contentType: "application/json",
+      maxBytes: 65_536,
+      fields: shape.fields,
+    };
+    try {
+      await product.acknowledge(
+        forProduct,
+        candidate,
+        (continuation && continuationType(continuation)) || "url-safe-token",
+      );
+    } catch {
+      throw new Error("product-acknowledgement-refused");
+    }
     return {
       response,
-      text: new TextDecoder().decode(bytes),
-      hop: {
-        hop: phase,
-        fields: [],
-        status: response.status,
-        contentType,
-        byteSize: bytes.byteLength,
-        shape: null,
-        digest,
-        durationMs,
-        startedAt: now(),
-        completedAt: now(),
-      },
+      continuation,
+      continuationField: field,
+      continuationType: continuation ? continuationType(continuation) : null,
+      hop: hop(shape),
     };
+  } finally {
+    // An acknowledgement refused before the product matcher ran leaves that copy unread.
+    forProduct.body?.cancel().catch(() => {});
   }
-  const text = new TextDecoder().decode(bytes);
-  const raw = JSON.parse(text);
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("ack-top-level-refused");
-  const values = Object.values(raw);
-  const strings = Object.entries(raw).filter(([, value]) => typeof value === "string" && value !== "");
-  if (phase !== "initialize" && strings.length) throw new Error("ack-string-refused");
-  if (phase === "initialize" && strings.length !== 1) throw new Error("continuation-not-unique");
-  const field = strings[0]?.[0] || null;
-  const shape = closedShape(text, field);
-  if (!shape) throw new Error("ack-shape-refused");
-  const product = await import("./product-runtime.js");
-  const candidate = {
-    status: response.status,
-    contentType: "application/json",
-    maxBytes: 65_536,
-    fields: shape.fields,
-  };
-  try {
-    await product.acknowledge(
-      response.clone(),
-      candidate,
-      phase === "initialize" ? continuationType(continuation) || "url-safe-token" : "url-safe-token",
-    );
-  } catch {
-    throw new Error("product-acknowledgement-refused");
-  }
-  const continuation = strings[0]?.[1];
-  return {
-    response,
-    continuation,
-    continuationField: field,
-    continuationType: continuation ? continuationType(continuation) : null,
-    hop: {
-      hop: phase,
-      fields: [],
-      status: response.status,
-      contentType,
-      byteSize: bytes.byteLength,
-      shape,
-      durationMs,
-      startedAt: now(),
-      completedAt: now(),
-    },
-  };
 }
-async function runBatch() {
-  if (!attached || !receipt) throw new Error("probe-not-attached");
-  const product = await import("./product-runtime.js");
+async function sendBatch() {
   const r0 = await workerRequest("priorRead");
   if (r0.response.status !== 200 || r0.hop.contentType !== "text/csv") throw new Error("readback-refused");
-  const parsed = product.parseTcgplayerStagedImportReadback(r0.text);
+  const readbackHeader = r0.text.slice(0, r0.text.indexOf("\n")).replace(/\r$/, "").split(",");
+  // The product parser must read the same header, or the batch stops here, before any mutation.
+  const parsed = product.parseTcgplayerStagedImportReadback(r0.text, { expectedHeader: readbackHeader });
   const rowsFromProduct = parsed.rows.map((row) => ({
     ...row.marketColumns,
     ...row.sellerColumns,
@@ -272,7 +315,7 @@ async function runBatch() {
     "Add to Quantity": "-1",
     "TCG Marketplace Price": price(minorPrice(row["TCG Marketplace Price"]) + 1),
   }));
-  const filename = `founder-${Date.now()}.csv`;
+  const filename = `founder-${clock.wall()}.csv`;
   const initialEnvelope = product.buildTcgplayerStagedImportEnvelope({
     classification: product.founderClassification,
     composedRows: composed,
@@ -288,18 +331,41 @@ async function runBatch() {
   });
   const upload = await workerRequest("upload", envelope.upload);
   if (upload.response.status !== 200) throw new Error("upload-refused");
-  await new Promise((resolve) => setTimeout(resolve, SPACING_MS));
   const finalize = await workerRequest("finalize", envelope.finalize);
   if (finalize.response.status !== 200) throw new Error("finalize-refused");
-  await new Promise((resolve) => setTimeout(resolve, SPACING_MS));
   const r4 = await workerRequest("finalRead");
   if (r4.response.status !== 200) throw new Error("final-read-refused");
   receipt.hops = [r0.hop, init.hop, upload.hop, finalize.hop, r4.hop];
-  receipt.readbackHeader = r0.text.slice(0, r0.text.indexOf("\n")).replace(/\r$/, "").split(",");
-  receipt.readbackDigest = { priorRead: r0.hop.digest, finalRead: r4.hop.digest };
+  receipt.readbackHeader = readbackHeader;
+  receipt.readbackDigest = { priorRead: r0.digest, finalRead: r4.digest };
   receipt.continuation = { field: init.continuationField, type: init.continuationType };
   receipt.providerBuild = "worker-origin-observed";
   return { state: "batch-complete", receipt };
+}
+async function runBatch() {
+  if (batch === "stopped") return stopRecord;
+  if (batch === "running") throw new Error("batch-in-progress");
+  if (batch === "complete") throw new Error("batch-already-run");
+  if (!attached || !receipt) throw new Error("probe-not-attached");
+  batch = "running";
+  try {
+    const result = await sendBatch();
+    batch = "complete";
+    return result;
+  } catch (error) {
+    // From the first request on, any refusal or loss latches STOP: no rerun, no retry, no later hop.
+    const reason = String(error?.message || "");
+    batch = "stopped";
+    stopRecord = Object.freeze({
+      state: "stopped",
+      reason: /^[a-z][A-Za-z0-9-]{0,63}$/.test(reason) ? reason : "batch-failed",
+      lastHop,
+      outcome: mutationSent ? "outcome-unknown" : "refused",
+      mutationSent: mutationSent ? "yes" : "no",
+      stop: "latched",
+    });
+    return stopRecord;
+  }
 }
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   (async () => {
