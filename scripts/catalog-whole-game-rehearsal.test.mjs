@@ -37,6 +37,13 @@ function refusalCode(action) {
   throw new Error("expected a whole-game refusal");
 }
 
+const emptyBlockedReasonCounts = () => ({
+  "display-identity-degraded": 0,
+  "display-identity-unavailable": 0,
+  "display-identity-outdated": 0,
+  "publication-precondition": 0,
+});
+
 const preview = (overrides = {}) => ({
   planFingerprint: "sha256:fixture-plan",
   scopeCount: 3,
@@ -1209,12 +1216,7 @@ function receipt(overrides = {}) {
       readyRemaining: 0,
       draftsRemaining: 0,
       draftsBlocked: 0,
-      draftsBlockedByReasonCode: {
-        "display-identity-degraded": 0,
-        "display-identity-unavailable": 0,
-        "display-identity-outdated": 0,
-        "publication-precondition": 0,
-      },
+      draftsBlockedByReasonCode: emptyBlockedReasonCounts(),
     },
     ...overrides,
   };
@@ -1949,9 +1951,8 @@ describe("AC5 support-safe receipt schema", () => {
         draftsRemaining: 0,
         draftsBlocked: 2,
         draftsBlockedByReasonCode: {
-          "display-identity-degraded": 0,
+          ...emptyBlockedReasonCounts(),
           "display-identity-unavailable": 1,
-          "display-identity-outdated": 0,
           "publication-precondition": 1,
         },
       },
@@ -1982,9 +1983,7 @@ describe("AC5 support-safe receipt schema", () => {
         draftsRemaining: 0,
         draftsBlocked: 1,
         draftsBlockedByReasonCode: {
-          "display-identity-degraded": 0,
-          "display-identity-unavailable": 0,
-          "display-identity-outdated": 0,
+          ...emptyBlockedReasonCounts(),
           "publication-precondition": 1,
         },
       },
