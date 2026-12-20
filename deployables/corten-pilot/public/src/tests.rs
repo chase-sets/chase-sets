@@ -645,7 +645,7 @@ async fn the_home_page_draws_the_waitlists_landing_with_a_private_theme() {
     assert!(page.contains(r#"href="https://marketplace.chasesets.com/search""#));
     assert!(page.contains(r#"href="https://marketplace.chasesets.com/account/sales""#));
     assert!(page.contains(r#"id="home-orientation-rail-title""#), "home uses the shared orientation rail: {page}");
-    assert!(page.contains("Choose how you want to start"), "home orientation has a clear title: {page}");
+    assert!(page.contains("What comes first for you?"), "home orientation has a clear title: {page}");
     assert!(page.contains(r#"href="https://marketplace.chasesets.com/search""#));
     assert!(page.contains(r#"href="https://marketplace.chasesets.com/account/sales""#));
     assert!(page.contains("href=\"#waitlist-form\""));
