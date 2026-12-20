@@ -309,7 +309,7 @@ const categoryHost = {
     "src/projections/config.rs": "24c17ee172a35de692ecd40b399a27cba8bac2a8247184f963171124b5e2406f",
     // The registry of groups served through the shared runner's endpoints.
     "src/projections/shared.rs": "87c9f41ed9b153ea32bb14b9b5d51f5270e73c3c4161d55bdb63aa71332df055",
-    "src/projections/tests.rs": "1462f3b3fbbdd4b9ede8c52a6815bb5e6ace555914a57b9982b3eb5513c896d3",
+    "src/projections/tests.rs": "7e061b3ab6ef4232a61db9327d426b44f3a5d94a928b6315bd06f5c6125e4e51",
   },
 };
 const searchWriter = {
