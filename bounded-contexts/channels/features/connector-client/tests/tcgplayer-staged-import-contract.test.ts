@@ -11,6 +11,7 @@ import {
   deriveTcgplayerStagedImportExpectedState,
   deriveTcgplayerStagedImportReconciliationVerdict,
   deriveTcgplayerStagedImportReadbackVerdict,
+  isTcgplayerStagedSkuRowId,
   parseTcgplayerStagedImportReadback,
   preflightTcgplayerStagedImport,
 } from "../domain/tcgplayer-staged-import-readback-verdict";
@@ -595,6 +596,97 @@ describe("tcgplayer-staged-import-readback-verdict", () => {
       "staged-import-readback-invalid-record",
     );
     expect(parseTcgplayerStagedImportReadback("x".repeat(16_777_217)).completeness).toMatchObject({ kind: "overflow" });
+  });
+
+  it("keeps a seller's C- row in the readback, id set and drift checks but never as a member", async () => {
+    const header = "TCGplayer Id,Product Name,Total Quantity,Add to Quantity,TCG Marketplace Price";
+    const parsed = parseTcgplayerStagedImportReadback(
+      `${header}\r\n"1001","Card","1","0","1.00"\r\n"C-4242","Seller photo listing","0","0","3.00"\r\n`,
+    );
+    expect(parsed.rows.map((entry) => entry.id)).toEqual(["1001", "C-4242"]);
+    expect(isTcgplayerStagedSkuRowId("1001")).toBe(true);
+    expect(isTcgplayerStagedSkuRowId("C-4242")).toBe(false);
+    for (const id of ["C-", "C-12a", "c-12", "X-12", "product:C-12", "C-12 "])
+      expect(() => parseTcgplayerStagedImportReadback(`${header}\r\n${id},Card,1,0,1.00`)).toThrow(
+        "staged-import-readback-invalid-record",
+      );
+
+    const custom = {
+      id: "C-4242",
+      sellerColumns: {
+        "TCGplayer Id": "C-4242",
+        "Total Quantity": "0",
+        "Add to Quantity": "0",
+        "TCG Marketplace Price": "3.00",
+      },
+    };
+    const pre = readback([...preRows, custom]);
+    const applied = [
+      {
+        ...preRows[0]!,
+        sellerColumns: {
+          ...preRows[0]!.sellerColumns,
+          "Total Quantity": "3",
+          "Add to Quantity": "2",
+          "TCG Marketplace Price": "1.25",
+        },
+      },
+      preRows[1]!,
+      custom,
+    ];
+    expect(
+      deriveTcgplayerStagedImportReadbackVerdict({ pre, post: readback(applied), members: [member], authority }),
+    ).toMatchObject({
+      kind: "applied",
+      counts: { preRows: 3, postRows: 3, members: 1 },
+    });
+    const drifted = [
+      applied[0]!,
+      applied[1]!,
+      { ...custom, sellerColumns: { ...custom.sellerColumns, "TCG Marketplace Price": "3.50" } },
+    ];
+    expect(
+      deriveTcgplayerStagedImportReadbackVerdict({ pre, post: readback(drifted), members: [member], authority }),
+    ).toMatchObject({
+      kind: "outcome-unknown",
+      reason: "non-member-drift",
+    });
+    expect(
+      deriveTcgplayerStagedImportReadbackVerdict({
+        pre,
+        post: readback([applied[0]!, applied[1]!]),
+        members: [member],
+        authority,
+      }),
+    ).toMatchObject({
+      kind: "outcome-unknown",
+      reason: "id-set-changed",
+    });
+    expect(preflightTcgplayerStagedImport(pre, [{ ...member, externalKey: "product:C-4242" }])).toMatchObject({
+      kind: "outcome-unknown",
+      reason: "member-projection-mismatch",
+    });
+
+    const expected = await deriveTcgplayerStagedImportExpectedState(pre, [member]);
+    expect(expected).not.toBeNull();
+    expect(
+      await deriveTcgplayerStagedImportReconciliationVerdict({
+        expected: expected!,
+        post: readback(applied),
+        authority,
+      }),
+    ).toMatchObject({
+      kind: "applied",
+    });
+    expect(
+      await deriveTcgplayerStagedImportReconciliationVerdict({
+        expected: expected!,
+        post: readback(drifted),
+        authority,
+      }),
+    ).toMatchObject({
+      kind: "outcome-unknown",
+    });
   });
 
   it("returns unknown rather than throwing at overflow and closes decoder keys", () => {
