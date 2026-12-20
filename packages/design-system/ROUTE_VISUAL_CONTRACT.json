@@ -31,13 +31,53 @@
     "requiredDimensions": ["viewport", "theme", "motion", "forcedColors", "state"]
   },
   "routes": [
-    { "name": "landing", "path": "/", "surfaceRole": "editorial" },
-    { "name": "browse", "path": "/search", "surfaceRole": "spotlight" },
-    { "name": "buy-cart", "path": "/account/cart", "surfaceRole": "cart-overview" },
-    { "name": "item-detail", "path": "/items/:slug", "surfaceRole": "item-detail" },
-    { "name": "seller-inventory", "path": "/account/inventory", "surfaceRole": "inventory-list" },
-    { "name": "seller-listings", "path": "/account/listings", "surfaceRole": "seller-listings" },
-    { "name": "checkout", "path": "/account/checkout", "surfaceRole": "checkout-workflow" },
-    { "name": "support", "path": "/account/support/:id", "surfaceRole": "support-case" }
+    {
+      "name": "landing",
+      "path": "/",
+      "surfaceRole": "editorial",
+      "assertions": ["landmark", "focus", "overflow", "actions", "states"]
+    },
+    {
+      "name": "browse",
+      "path": "/search",
+      "surfaceRole": "spotlight",
+      "assertions": ["landmark", "focus", "overflow", "actions", "states"]
+    },
+    {
+      "name": "buy-cart",
+      "path": "/account/cart",
+      "surfaceRole": "cart-overview",
+      "assertions": ["landmark", "focus", "overflow", "actions", "states"]
+    },
+    {
+      "name": "item-detail",
+      "path": "/items/:slug",
+      "surfaceRole": "item-detail",
+      "assertions": ["landmark", "focus", "overflow", "actions", "states"]
+    },
+    {
+      "name": "seller-inventory",
+      "path": "/account/inventory",
+      "surfaceRole": "inventory-list",
+      "assertions": ["landmark", "focus", "overflow", "actions", "states"]
+    },
+    {
+      "name": "seller-listings",
+      "path": "/account/listings",
+      "surfaceRole": "seller-listings",
+      "assertions": ["landmark", "focus", "overflow", "actions", "states"]
+    },
+    {
+      "name": "checkout",
+      "path": "/account/checkout",
+      "surfaceRole": "checkout-workflow",
+      "assertions": ["landmark", "focus", "overflow", "actions", "states"]
+    },
+    {
+      "name": "support",
+      "path": "/account/support/:id",
+      "surfaceRole": "support-case",
+      "assertions": ["landmark", "focus", "overflow", "actions", "states"]
+    }
   ]
 }

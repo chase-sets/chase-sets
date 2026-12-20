@@ -113,6 +113,9 @@ infrastructure/**/target
 !bounded-contexts/discovery/features/google-shopping-operations/read-model/feed-row-projection-runner/**/*.rs
 !bounded-contexts/discovery/features/google-shopping-operations/read-model/feed-row-projection-runner/**/Cargo.toml
 !bounded-contexts/discovery/features/google-shopping-operations/read-model/feed-row-projection-runner/**/Cargo.lock
+!bounded-contexts/discovery/features/item-detail/read-model/item-detail-runner/**/*.rs
+!bounded-contexts/discovery/features/item-detail/read-model/item-detail-runner/**/Cargo.toml
+!bounded-contexts/discovery/features/item-detail/read-model/item-detail-runner/**/Cargo.lock
 !bounded-contexts/discovery/features/product-alerts/integrations/notifications/notification-runner/**/*.rs
 !bounded-contexts/discovery/features/product-alerts/integrations/notifications/notification-runner/**/Cargo.toml
 !bounded-contexts/discovery/features/product-alerts/integrations/notifications/notification-runner/**/Cargo.lock
@@ -352,6 +355,7 @@ bounded-contexts/discovery/features/categories/read-model/category-projection-ba
 bounded-contexts/discovery/features/categories/read-model/category-projection-runner/**/target
 bounded-contexts/discovery/features/google-shopping-operations/read-model/feed-row-projection-backend/**/target
 bounded-contexts/discovery/features/google-shopping-operations/read-model/feed-row-projection-runner/**/target
+bounded-contexts/discovery/features/item-detail/read-model/item-detail-runner/**/target
 bounded-contexts/discovery/features/product-alerts/integrations/notifications/notification-runner/**/target
 bounded-contexts/discovery/features/product-alerts/read-model/alert-page-runner/**/target
 bounded-contexts/discovery/features/saved-list-addition/read-model/saved-list-picker-projection/**/target

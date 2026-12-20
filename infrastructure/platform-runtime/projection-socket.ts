@@ -306,7 +306,10 @@ export const HOST_CASCADE_BUDGET: Readonly<Record<"category" | "search" | "picke
   search: 500,
   picker: 0,
 });
-/** A projection's cascade budget; a shared group does not cascade. */
+/**
+ * A projection's cascade budget. A shared group's is the one its registry entry
+ * declares, which its dispatcher passes to the socket; this default is 0.
+ */
 export function hostCascadeBudget(projection: HostProjection) {
   return Object.hasOwn(HOST_CASCADE_BUDGET, projection)
     ? HOST_CASCADE_BUDGET[projection as keyof typeof HOST_CASCADE_BUDGET]
@@ -314,6 +317,9 @@ export function hostCascadeBudget(projection: HostProjection) {
 }
 // A pass reads at most one page of events.
 const PAGE_LIMIT = 100;
+// The largest cascade budget a socket accepts: a receipt's processed count has at most three digits,
+// so a full page plus the budget must stay below 1000.
+const MAX_CASCADE_BUDGET = 999 - PAGE_LIMIT;
 
 // Each socket's owner names its projection; another projection's reply is refused.
 // A name is lowercase letters, digits and hyphens, so it needs no escaping.
@@ -324,7 +330,7 @@ function ownerPattern(projection: HostProjection, rest: string) {
 const APPLIED = (projection: HostProjection) =>
   ownerPattern(projection, String.raw`applied OWNER ([1-9]\d{0,18}) (0|[1-9]\d{0,18}) (0|[1-9]\d{0,2})`);
 
-function parseReply(frame: string, projection: HostProjection): ProjectionReply {
+function parseReply(frame: string, projection: HostProjection, budget: number): ProjectionReply {
   if (frame === "contended\n") return { kind: "contended" };
   if (frame === "failed\n") return { kind: "failed" };
   // Each socket's owner names its projection; another projection's receipt is refused.
@@ -333,7 +339,6 @@ function parseReply(frame: string, projection: HostProjection): ProjectionReply 
   const fencingToken = BigInt(match[2]!);
   const checkpoint = BigInt(match[3]!);
   const processed = Number(match[4]);
-  const budget = hostCascadeBudget(projection);
   if (
     fencingToken > MAX_I64 ||
     checkpoint > MAX_I64 ||
@@ -495,7 +500,14 @@ export function createCategoryProjectionSocket(path: string | (() => string)): P
 
 /** A client for one projection's socket on the native host; it sends only that projection's run verb. */
 /** `path` may name the endpoint at each connection: a restarted Windows development host listens on new pipes. */
-export function createProjectionSocket(path: string | (() => string), projection: HostProjection): ProjectionPort {
+export function createProjectionSocket(
+  path: string | (() => string),
+  projection: HostProjection,
+  cascadeBudget: number = hostCascadeBudget(projection),
+): ProjectionPort {
+  // At most one chunk beyond a page: the runners' budgets are a few hundred refreshes.
+  if (!Number.isSafeInteger(cascadeBudget) || cascadeBudget < 0 || cascadeBudget > MAX_CASCADE_BUDGET)
+    throw unavailable();
   const { request, verbs } = projectionConnection(path, projection, 1);
   return {
     probe: async (verb, signal) => {
@@ -508,7 +520,7 @@ export function createProjectionSocket(path: string | (() => string), projection
     },
     run: async (fingerprint, signal) => {
       if (fingerprint.length > FINGERPRINT_LIMIT || !FINGERPRINT.test(fingerprint)) throw unavailable();
-      return parseReply(await request(verbs.run, signal, fingerprint), projection);
+      return parseReply(await request(verbs.run, signal, fingerprint), projection, cascadeBudget);
     },
     // The host recovers each group it serves: category by replay alone, search
     // by rebuilding its index from the mirrors and replaying (generation cutover).
