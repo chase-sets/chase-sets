@@ -204,7 +204,7 @@ async function sellerStateEvidence(page, account, theme, js) {
   await expect(page.getByRole("main").locator("h1")).toHaveCount(1);
   await expect(page.getByText("No listings yet", { exact: true })).toBeVisible();
   await expect(page.locator('input[name="listingIds"]')).toHaveCount(0);
-  await expect(page.locator('form#bulk-form, form#bulk-form-id')).toHaveCount(0);
+  await expect(page.locator("form#bulk-form, form#bulk-form-id")).toHaveCount(0);
   if (js) await capture(page, "listings-empty", theme);
 
   await account("stock_dark");
