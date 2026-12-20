@@ -81,6 +81,40 @@ describe("tcgplayer-staged-import-classification-contract", () => {
     expect(() => decodeTcgplayerStagedImportFieldClassification(value)).toThrow(`staged-import-classification-${code}`),
   );
 
+  it("refuses a row index outside a repeated field", () => {
+    expect(() =>
+      decodeTcgplayerStagedImportFieldClassification({
+        ...tcgplayerStagedImportCandidateClassification,
+        finalize: [
+          ...tcgplayerStagedImportCandidateClassification.finalize,
+          { key: "rowIndex", class: { kind: "closed-derivation", derivation: "composed-row-index" } },
+        ],
+      }),
+    ).toThrow("staged-import-classification-invalid-record");
+  });
+
+  it("sends the founder automation app's values for the fields both send", () => {
+    // Values from the founder app's working staged import (seller_portal.rs): rows are numbered from
+    // zero, ProductConditionId is the SKU, and every hop says type=Pricing. The app sends a subset of
+    // the page's fields; the candidate keeps the page's full key list, which the probe compares exactly.
+    const envelope = buildTcgplayerStagedImportEnvelope({
+      classification: tcgplayerStagedImportCandidateClassification,
+      composedRows: [row, { ...row, "TCGplayer Id": "1002", "Add to Quantity": "-1", "TCG Marketplace Price": "0.27" }],
+      continuation,
+    });
+    const upload = new URLSearchParams(envelope.upload);
+    expect([upload.get("data[0][Id]"), upload.get("data[1][Id]")]).toEqual(["0", "1"]);
+    expect([upload.get("data[0][ProductConditionId]"), upload.get("data[1][ProductConditionId]")]).toEqual([
+      "1001",
+      "1002",
+    ]);
+    expect([upload.get("data[1][AddToQuantity]"), upload.get("data[1][MyPrice]")]).toEqual(["-1", "0.27"]);
+    expect(upload.get("data[0][ConditionName]")).toBe("Near Mint");
+    for (const hop of ["initialize", "upload", "finalize"] as const)
+      expect(new URLSearchParams(envelope[hop]).getAll("type")).toEqual(["Pricing"]);
+    expect(envelope.finalize).toBe("stagedPricingUploadId=upload-1&productCount=2&type=Pricing");
+  });
+
   it("requires founder-session authority when requested", () => {
     expect(() =>
       decodeTcgplayerStagedImportFieldClassification(tcgplayerStagedImportCandidateClassification, {
@@ -111,7 +145,7 @@ describe("tcgplayer-staged-import-builder-isolation", () => {
         const repeated = fields.filter((field) => field.key.includes("[n]"));
         const scalar = fields.filter((field) => !field.key.includes("[n]"));
         const expected: [string, string][] = [];
-        const valueFor = (field: (typeof fields)[number], source: (typeof rows)[number]) => {
+        const valueFor = (field: (typeof fields)[number], source: (typeof rows)[number], index: number | null) => {
           switch (field.class.kind) {
             case "closed-constant":
               return field.class.value;
@@ -123,13 +157,15 @@ describe("tcgplayer-staged-import-builder-isolation", () => {
                 ? continuation.stagedPricingUploadId
                 : field.class.derivation === "batch-file-name"
                   ? continuation.batchFileName
-                  : String(rows.length);
+                  : field.class.derivation === "composed-row-index"
+                    ? String(index)
+                    : String(rows.length);
           }
         };
         for (const [index, source] of rows.entries())
           for (const field of repeated)
-            expected.push([field.key.replaceAll("[n]", `[${index}]`), valueFor(field, source)]);
-        for (const field of scalar) expected.push([field.key, valueFor(field, rows[0]!)]);
+            expected.push([field.key.replaceAll("[n]", `[${index}]`), valueFor(field, source, index)]);
+        for (const field of scalar) expected.push([field.key, valueFor(field, rows[0]!, null)]);
         expect([...new URLSearchParams(envelope[hop])]).toEqual(expected);
       }
     }
