@@ -5055,7 +5055,9 @@ async fn the_shell_has_the_account_menu_the_bottom_bar_and_a_visitors_cart_hidde
     assert_eq!(cart_badges(&html), [(String::new(), true), (String::new(), true)], "{shell}");
     let (_, _, html) = pilot.send(get("/offline", None)).await;
     assert!(
-        !html.contains("<nav") && html.contains(r#"<body class="page-canvas__canvas">"#) && html.contains(r#"id="main-content" tabindex="-1""#),
+        !html.contains("<nav")
+            && html.contains(r#"<body class="page-canvas__canvas">"#)
+            && html.contains(r#"id="main-content" tabindex="-1""#),
         "the offline page has no shell, nor room for its bar: {html}"
     );
 }
