@@ -1008,7 +1008,9 @@ const revocationPrepareStagingContextDelta = ["DIGITALOCEAN_ACCESS_TOKEN", "SPAC
 );
 // The current workflow retains the original staging context setup and adds the
 // pre-plan setup; both are intentionally represented in the migration oracle.
-const revocationPrepareStagingContextDuplicateDelta = revocationPrepareStagingContextDelta.map((record) => ({ ...record }));
+const revocationPrepareStagingContextDuplicateDelta = revocationPrepareStagingContextDelta.map((record) => ({
+  ...record,
+}));
 
 // Only the image build jobs need a builder. The two removed setup attempts
 // preceded image verification (formerly step 21 in staging, 16 in production).
