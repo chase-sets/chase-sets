@@ -72,15 +72,29 @@ export function mount(main, signal) {
 
   remember();
   addEventListener("scroll", onScroll, { passive: true, signal });
-  navigation.addEventListener("navigate", (event) => {
-    if (!event.canIntercept || event.navigationType === "reload" || event.hashChange || event.downloadRequest !== null) return;
-    remember();
-    pendingTransition = true;
-    if (event.navigationType === "traverse") {
-      pendingTraverse = true;
-    }
-  }, { signal });
-  navigation.addEventListener("currententrychange", () => {
-    if (pendingTransition) waitForSwap();
-  }, { signal });
+  navigation.addEventListener(
+    "navigate",
+    (event) => {
+      if (
+        !event.canIntercept ||
+        event.navigationType === "reload" ||
+        event.hashChange ||
+        event.downloadRequest !== null
+      )
+        return;
+      remember();
+      pendingTransition = true;
+      if (event.navigationType === "traverse") {
+        pendingTraverse = true;
+      }
+    },
+    { signal },
+  );
+  navigation.addEventListener(
+    "currententrychange",
+    () => {
+      if (pendingTransition) waitForSwap();
+    },
+    { signal },
+  );
 }

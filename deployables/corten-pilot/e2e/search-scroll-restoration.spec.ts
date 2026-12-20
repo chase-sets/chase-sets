@@ -199,7 +199,9 @@ test.describe("marketplace search scroll restoration", () => {
       await page.goBack({ waitUntil: "domcontentloaded" });
       await expect(page).toHaveURL(keptUrl.href);
       await expect.poll(orderedHrefs, { timeout: RESTORATION_HARD_TIMEOUT_MS }).toEqual(loadedRows);
-      await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: RESTORATION_HARD_TIMEOUT_MS }).toBeGreaterThan(24);
+      await expect
+        .poll(() => page.evaluate(() => window.scrollY), { timeout: RESTORATION_HARD_TIMEOUT_MS })
+        .toBeGreaterThan(24);
       await expect
         .poll(
           () =>
