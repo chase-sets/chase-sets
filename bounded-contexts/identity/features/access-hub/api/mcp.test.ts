@@ -37,7 +37,16 @@ describe("identity access-hub MCP handlers", () => {
     const tool = findMcpTool("identity.get-account-access-hub")!;
     expect(tool.availability).toBe("available");
     expect(tool.risk).toBe("read");
-    expect(tool.inputSchema.properties).toEqual({ accountId: { type: "string", description: "Account to inspect." } });
+    expect(tool.inputSchema.properties).toEqual({
+      accountId: { type: "string", description: "Account to inspect." },
+      userId: { type: "string", description: "User to include, with their membership, even beyond the first page." },
+      membershipId: {
+        type: "string",
+        description: "Membership to include, with its user, even beyond the first page.",
+      },
+      invitationId: { type: "string", description: "Invitation to include even beyond the first page." },
+      apiKeyId: { type: "string", description: "API key to include even beyond the first page." },
+    });
     expect(tool.inputSchema.required).toEqual(["accountId"]);
     expect(tool.permissionBoundary).toMatchObject({
       scope: "operator",
@@ -59,6 +68,32 @@ describe("identity access-hub MCP handlers", () => {
       ),
     ).rejects.toThrow("cannot manage this account");
     expect(getAccount).toHaveBeenCalledTimes(1);
+    expect(getAccount).toHaveBeenCalledWith("acc_1", {
+      userIds: ["usr_1"],
+      membershipIds: [],
+      invitationIds: [],
+      apiKeyIds: [],
+    });
+  });
+
+  it("reads the records an agent names, and its own user, even beyond the first page", async () => {
+    const getAccount = vi.fn(async () => ({ account: { account_id: "acc_1" } }));
+    const handlers = createAccessHubMcpHandlers({ getAccount } as unknown as AccessHubServices).toolHandlers;
+    await handlers["identity.get-account-access-hub"]?.(
+      request({
+        accountId: "acc_1",
+        userId: " usr_named ",
+        membershipId: "mbr_named",
+        invitationId: "",
+        apiKeyId: "key_named",
+      }),
+    );
+    expect(getAccount).toHaveBeenCalledWith("acc_1", {
+      userIds: ["usr_named", "usr_1"],
+      membershipIds: ["mbr_named"],
+      invitationIds: [],
+      apiKeyIds: ["key_named"],
+    });
   });
 
   it("MCP source-call contract coverage exercises every mapped tool", async () => {

@@ -90,6 +90,29 @@ describe("membership list", () => {
       offset: undefined,
     });
   });
+
+  it("keeps a member to their own account whatever account they filter by, and filters a platform admin's list", async () => {
+    const { services, accounts } = createServices();
+    await buildApp(services, accounts).request("/memberships?accountId=acc_other");
+    expect(services.listMemberships).toHaveBeenLastCalledWith(expect.objectContaining({ accountId: "acc_team" }));
+
+    const admin = new Hono<IdentityApiEnv>();
+    admin.use("*", async (c, next) => {
+      c.set("actor", { ...actor, roleKey: "platform-admin" });
+      await next();
+    });
+    admin.route("/memberships", membershipRoutes(services, accounts));
+    await admin.request("/memberships?accountId=+acc_other+&offset=50");
+    expect(services.listMemberships).toHaveBeenLastCalledWith({
+      search: undefined,
+      accountId: "acc_other",
+      status: undefined,
+      limit: undefined,
+      offset: 50,
+    });
+    await admin.request("/memberships?accountId=");
+    expect(services.listMemberships).toHaveBeenLastCalledWith(expect.objectContaining({ accountId: undefined }));
+  });
 });
 
 describe("membership owner invariant", () => {

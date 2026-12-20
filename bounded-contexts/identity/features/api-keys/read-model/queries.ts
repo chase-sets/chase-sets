@@ -18,8 +18,11 @@ export type ApiKeyRow = Readonly<{
   updated_at: string;
 }>;
 
-/** `userId` lists exactly that user's keys; `search` is a staff search across the key and its owner. */
-export type ApiKeyListParams = ListParams & Readonly<{ userId?: string }>;
+/**
+ * `userId` lists exactly that user's keys; `accountId` the keys of the account's members; `search` is a staff
+ * search across the key and its owner.
+ */
+export type ApiKeyListParams = ListParams & Readonly<{ userId?: string; accountId?: string }>;
 
 export async function listApiKeys(db: PgQueryable, params: ApiKeyListParams = {}) {
   const conditions: string[] = [];
@@ -29,6 +32,17 @@ export async function listApiKeys(db: PgQueryable, params: ApiKeyListParams = {}
   if (params.userId !== undefined) {
     conditions.push(`api_keys.user_id = $${paramIndex}`);
     values.push(params.userId);
+    paramIndex += 1;
+  }
+
+  if (params.accountId !== undefined) {
+    conditions.push(`EXISTS (
+      SELECT 1
+      FROM identity_memberships AS memberships
+      WHERE memberships.account_id = $${paramIndex}
+        AND memberships.user_id = api_keys.user_id
+    )`);
+    values.push(params.accountId);
     paramIndex += 1;
   }
 

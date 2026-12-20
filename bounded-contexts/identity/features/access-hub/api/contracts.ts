@@ -33,6 +33,10 @@ export type AccountAuditEvent = Readonly<{
   recorded_at: string;
 }>;
 
+/**
+ * An account's workspace. Each list holds at most a page of its rows, most relevant first, plus any record the read
+ * was focused on; its `*_total` says how many there are in all.
+ */
 export type AccountAccessHub = Readonly<{
   account: Account;
   users: readonly User[];
@@ -40,6 +44,12 @@ export type AccountAccessHub = Readonly<{
   invitations: readonly Invitation[];
   api_keys: readonly ApiKey[];
   audit_events: readonly AccountAuditEvent[];
+  user_total: number;
+  membership_total: number;
+  invitation_total: number;
+  pending_invitation_total: number;
+  api_key_total: number;
+  active_api_key_total: number;
 }>;
 
 export type UserAccountLink = Readonly<{ account_id: string | null }>;
