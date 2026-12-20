@@ -131,8 +131,13 @@ const PROJECTION_NAME = /^(?=.{1,16}$)[a-z0-9]+(?:-[a-z0-9]+)*$/u;
 export function hostProjectionName(name: string): name is HostProjection {
   return PROJECTION_NAME.test(name);
 }
-/** A setting the host attests because it changes what a projection writes. */
-export type HostSetting = "aliases=on" | "aliases=off";
+/**
+ * A setting the host attests because it changes what a projection writes:
+ * search's alias setting, or the worker's Marketplace indexing decision for a
+ * single-source group that reads it (the Google Shopping feed-row group).
+ */
+export type HostSetting = "aliases=on" | "aliases=off" | "indexing=on" | "indexing=off";
+const HOST_SETTINGS: readonly string[] = ["aliases=on", "aliases=off", "indexing=on", "indexing=off"];
 
 /** A context a hosted projection reads or writes beyond Discovery; each is a binding of its own. */
 export type HostSource = string;
@@ -151,7 +156,8 @@ const STREAM_PREFIX = /^[\x21-\x2b\x2d-\x7e]{1,63}$/u;
  * The exact fingerprint line a projection host must attest for this worker: the
  * same build, replay contract, stream prefixes, setting and database names the
  * worker configured it with, naming the projection's own source and target
- * bindings (once when they are the same database). Only search has a setting.
+ * bindings (once when they are the same database). Only search (its aliases)
+ * and the feed-row group (the indexing decision) have a setting.
  */
 export function categoryHostFingerprint(
   input: Readonly<{
@@ -184,8 +190,7 @@ export function categoryHostFingerprint(
       throw unavailable();
     return `${name}=${database}.${schema}.${role}@${server}`;
   };
-  if (!BUILD.test(build) || (setting !== undefined && setting !== "aliases=on" && setting !== "aliases=off"))
-    throw unavailable();
+  if (!BUILD.test(build) || (setting !== undefined && !HOST_SETTINGS.includes(setting))) throw unavailable();
   // Every host holds the Discovery binding, so it is checked even where the
   // projection reads and writes its source alone and the line omits it.
   const discovery = named("discovery");

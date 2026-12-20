@@ -44,10 +44,13 @@ pub struct Picker {
 }
 
 /// A registered shared group the worker configured, and its private socket. The
-/// host then holds the bindings of the contexts its replay contract names.
+/// host then holds the bindings of the contexts its replay contract names. A
+/// group that reads the marketplace indexing decision comes with it; any other
+/// is `false` and attests none.
 pub struct Shared {
     pub group: &'static Group,
     pub socket: String,
+    pub indexing: bool,
 }
 
 /// A registered multi-source group the worker configured, and its private
@@ -208,35 +211,42 @@ impl Config {
             return None;
         }
         let picker = get("DISCOVERY_PICKER_SOCKET").map(|socket| Picker { socket });
-        let shared: Vec<Shared> = GROUPS
-            .iter()
-            .filter_map(|group| {
-                get(&shared::socket_variable(group.name)).map(|socket| Shared { group, socket })
-            })
-            .collect();
         // A group's indexing decision comes only with its socket, and only to a
         // group that reads it; one without the other is refused.
+        let decision = |socket: Option<String>, indexing: Option<String>, reads: bool| match (
+            socket, indexing, reads,
+        ) {
+            (None, None, _) => Ok(None),
+            (Some(socket), None, false) => Ok(Some((socket, false))),
+            (Some(socket), Some(indexing), true) => match indexing.as_str() {
+                "on" => Ok(Some((socket, true))),
+                "off" => Ok(Some((socket, false))),
+                _ => Err(()),
+            },
+            _ => Err(()),
+        };
+        let mut shared: Vec<Shared> = Vec::new();
+        for group in GROUPS {
+            let socket = get(&shared::socket_variable(group.name));
+            let indexing = get(&shared::indexing_variable(group.name));
+            if let Some((socket, indexing)) = decision(socket, indexing, group.indexing).ok()? {
+                shared.push(Shared {
+                    group,
+                    socket,
+                    indexing,
+                });
+            }
+        }
         let mut multi: Vec<Multi> = Vec::new();
         for group in MULTI_GROUPS {
             let socket = get(&shared::socket_variable(group.name));
             let indexing = get(&shared::indexing_variable(group.name));
-            match (socket, indexing, group.indexing) {
-                (None, None, _) => {}
-                (Some(socket), None, false) => multi.push(Multi {
+            if let Some((socket, indexing)) = decision(socket, indexing, group.indexing).ok()? {
+                multi.push(Multi {
                     group,
                     socket,
-                    indexing: false,
-                }),
-                (Some(socket), Some(indexing), true) => multi.push(Multi {
-                    group,
-                    socket,
-                    indexing: match indexing.as_str() {
-                        "on" => true,
-                        "off" => false,
-                        _ => return None,
-                    },
-                }),
-                _ => return None,
+                    indexing,
+                });
             }
         }
         // Every further socket is a private endpoint of its own.

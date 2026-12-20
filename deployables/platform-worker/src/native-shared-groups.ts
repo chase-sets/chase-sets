@@ -413,6 +413,15 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     sourceContextName: "catalog",
     cascadeBudget: 500,
   }),
+  // Catalog into Discovery; its runner refreshes at most one 500-listing cascade per
+  // pass and reads the worker's marketplace indexing decision, which the host attests.
+  "feed-row": Object.freeze({
+    targetContextName: "discovery",
+    projectionName: "discovery-google-shopping-feed-row-projection",
+    sourceContextName: "catalog",
+    cascadeBudget: 500,
+    indexing: true,
+  }),
   "identity-account": Object.freeze({
     targetContextName: "identity",
     projectionName: "identity-account-projection",
