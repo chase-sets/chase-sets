@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/pricing/features/recommendations/integrations/source/inventory-input-runner",
+  "holds": "The Pricing inventory input runner holds Pricing's inventory item and hold input upserts and updates, its own-sale observation inserts and Economics' acquisition lot inserts, reads the item input row for lot and sale joins and the stored audit of an offline sale, and reads the shared Fact.",
+  "manifest": "58d74dd24cd22d89bb28d5f68782e923550d4f55140c1dd2e5ae6e6759c321fb",
+  "consumers": {
+    "examples/pricing_inventory_input_runner_parity.rs": "173caeae0049ed91656618769d04c4be28beed7de1b23a099313ce492294885a",
+    "src/lib.rs": "f4b55d5110d2adb56959d3630ed0dd421c6be5380c41cd256af5642a81c0febe",
+    "src/postgres.rs": "b81b3c8287c96ee1cdae1f593defc8b362ddfa2ba8035263c629ee17b4b7e070",
+    "src/tests.rs": "d7273a219310bccafd0be19f862d3e571dc5c29c470fa50da7636f48d8dbd62d"
+  }
+}
