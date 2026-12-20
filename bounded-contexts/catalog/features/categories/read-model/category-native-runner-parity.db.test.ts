@@ -43,7 +43,13 @@ const eventTypes = [
   "catalog.category.revised",
 ];
 const roles = ["category_source_reader", "category_target_writer", "category_lease_writer"] as const;
-const schemas = ["category_events", "category_native", "category_control", "category_incumbent", "incumbent_control"] as const;
+const schemas = [
+  "category_events",
+  "category_native",
+  "category_control",
+  "category_incumbent",
+  "incumbent_control",
+] as const;
 
 function configuration() {
   const url = process.env.CATALOG_CATEGORY_RUNNER_URL,
