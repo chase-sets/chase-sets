@@ -83,7 +83,7 @@
       "inlineApply": false,
       "errorPolicy": "strict-per-stream",
       "checkpointBatchSize": 100,
-      "projectionCascadeChunkSize": "<undefined>",
+      "projectionCascadeChunkSize": 500,
       "projectionTransactionTimeoutMs": "<undefined>",
       "projectionStatementTimeoutMs": "<undefined>",
       "eventTypes": [
@@ -767,7 +767,7 @@
       "projectionTransactionTimeoutMs": "<undefined>",
       "projectionStatementTimeoutMs": "<undefined>",
       "projectionTransactionBudgetEscalationMs": "<undefined>",
-      "projectionCascadeChunkSize": "<undefined>",
+      "projectionCascadeChunkSize": 500,
       "order": 11
     },
     {

@@ -460,6 +460,20 @@ fn search_setting(aliases: bool) -> &'static str {
 /// The stream prefixes a runner reads, which the host attests as a setting since
 /// they change which facts a pass applies: `streams=<prefix>,... `, or nothing
 /// for a runner that reads every stream of its source.
+/// A shared group's setting: its stream prefixes, then the indexing decision of
+/// a group that reads it, as the worker's single-source fingerprint orders them.
+fn shared_setting(group: &shared::Group, indexing: bool) -> Option<String> {
+    let mut setting = streams_setting(group.streams)?;
+    if group.indexing {
+        setting.push_str(if indexing {
+            "indexing=on "
+        } else {
+            "indexing=off "
+        });
+    }
+    Some(setting)
+}
+
 fn streams_setting(prefixes: &[&str]) -> Option<String> {
     if prefixes.is_empty() {
         return Some(String::new());
@@ -1004,10 +1018,12 @@ struct PickerHost<'a> {
     owner: String,
 }
 
-/// A shared group's service: its group, socket, attested fingerprint and owner.
+/// A shared group's service: its group, socket, indexing decision, attested
+/// fingerprint and owner.
 struct SharedHost<'a> {
     group: &'static shared::Group,
     path: &'a Path,
+    indexing: bool,
     attested: Arc<str>,
     owner: String,
 }
@@ -1121,10 +1137,11 @@ async fn host() -> Result<(), ()> {
             Ok(SharedHost {
                 group: s.group,
                 path,
+                indexing: s.indexing,
                 attested: fingerprint(
                     BUILD,
                     s.group.replay,
-                    &streams_setting(s.group.streams).ok_or(())?,
+                    &shared_setting(s.group, s.indexing).ok_or(())?,
                     &config.shared_binding(s.group).ok_or(())?,
                 )
                 .ok_or(())?
@@ -1305,6 +1322,7 @@ async fn host() -> Result<(), ()> {
         }
         for host in shared_hosts {
             let group = host.group;
+            let indexing = host.indexing;
             let endpoints = move || config.shared_endpoints(group).ok_or(Error::State);
             services.push(service(
                 listeners.next()?,
@@ -1314,7 +1332,7 @@ async fn host() -> Result<(), ()> {
                     let Ok(endpoints) = endpoints() else {
                         return Err(Error::State);
                     };
-                    timeout(PASS_LIMIT, (group.run)(endpoints, &host.owner))
+                    timeout(PASS_LIMIT, (group.run)(endpoints, &host.owner, indexing))
                         .await
                         .unwrap_or(Err(Error::Drain))
                 },
@@ -1331,10 +1349,10 @@ async fn host() -> Result<(), ()> {
                         step(
                             request,
                             move |request| async move {
-                                (group.recover)(endpoints()?, &host.owner, request).await
+                                (group.recover)(endpoints()?, &host.owner, indexing, request).await
                             },
                             move |stream| async move {
-                                (group.retry)(endpoints()?, &host.owner, &stream).await
+                                (group.retry)(endpoints()?, &host.owner, indexing, &stream).await
                             },
                         )
                     },

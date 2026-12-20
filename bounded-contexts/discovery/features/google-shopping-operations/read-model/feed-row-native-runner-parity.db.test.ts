@@ -176,7 +176,7 @@ function incumbent(target: PgTransactionalPool, source: PgTransactionalPool) {
     errorPolicy: "strict-per-stream",
     checkpointBatchSize: 100,
   });
-  expect(runner.projectionCascadeChunkSize).toBeUndefined();
+  expect(runner.projectionCascadeChunkSize).toBe(500);
   const groups = discovery.buildProjectionGroups(services).filter((g) => g.projectionName === identity);
   expect(groups).toHaveLength(1);
   const [group] = resolveModuleProjectionGroups(
@@ -377,6 +377,12 @@ it.skipIf(!config)(
         append("catalog.item-" + id, "catalog.catalog-item." + kind, payload);
       const ts = (db = inc, c = otherControl, owner = "feed-incumbent") =>
         leased(c, owner, (ctx) => incumbent(db, source).runner.runOnce({ ...ctx, settleIdleCheckpoints: true }));
+      // The incumbent also refreshes one 500-listing budget per pass, so a
+      // cascade takes it several passes; run it until a pass applies nothing.
+      const tsDrain = async (db = inc, c = otherControl, owner = "feed-incumbent") => {
+        for (let pass = 0; pass < 8; pass++) if ((await ts(db, c, owner)).processed === 0) return;
+        throw new Error("the incumbent did not drain");
+      };
       for (const [db, c] of [
         [inc, otherControl],
         [native, control],
@@ -441,7 +447,8 @@ it.skipIf(!config)(
 
         // A 501-listing item: the native pass refreshes one 500-listing budget
         // with the claim started, the checkpoint pinned and the cursor saved;
-        // the next pass refreshes the last listing. The incumbent does all 501 at once.
+        // the next pass refreshes the last listing. The incumbent, with the same
+        // budget and cursor, does the same.
         const settledHead = head;
         const fan = await item("item_big", "metadata-revised");
         const partial = await probe({});
@@ -457,7 +464,8 @@ it.skipIf(!config)(
         const rest = await probe({});
         expect(rest).toBe("applied " + fan.position + " 1");
         expect(await cursors(native)).toEqual([]);
-        await ts();
+        expect((await ts()).processed).toBe(500);
+        expect((await ts()).processed).toBe(1);
         await parity();
         expect(await bigRows(native)).toBe(501);
         console.info("b: a 501-listing cascade in two native passes lands on the incumbent's rows");
@@ -478,20 +486,19 @@ it.skipIf(!config)(
         expect(await probe({})).toBe("applied " + small.position + " 500");
         expect(await probe({})).toBe("applied " + queued.position + " 1");
         expect(await cursors(native)).toEqual([]);
-        await ts();
+        await tsDrain();
         await parity();
         console.info("b: a cascade that does not fit the rest of a pass waits whole for the next");
 
         // Hand the lease to the incumbent part-way through a native cascade on
-        // the native target: it re-applies the whole event (its upserts and
-        // request merges are idempotent) and completes the claim.
+        // the native target: it resumes from the native cursor with the claim
+        // still started, refreshes only the last listing and completes the claim.
         const handed = await item("item_big", "metadata-revised");
         const handedPartial = await probe({});
         expect(handedPartial).toBe("applied " + queued.position + " 500");
-        // Corrupt a row the native pass already refreshed: only a whole re-apply restores it.
-        await native.query(
-          "UPDATE discovery_google_shopping_feed_rows SET payload_hash='corrupt',payload='{}'::jsonb WHERE listing_id='big-001'",
-        );
+        expect(await cursors(native)).toEqual([
+          { projection_key: key, event_id: handed.eventId, cascade_ordinal: 0, cursor_id: "big-500", completed: false },
+        ]);
         const before = await token(control);
         const handback = await ts(native, control, "feed-incumbent");
         expect(handback.processed).toBe(1);
@@ -499,7 +506,7 @@ it.skipIf(!config)(
         expect(await checkpoint(native)).toMatchObject({ pos: String(handed.position), owner: "feed-incumbent" });
         // The incumbent's completion of the claim leaves no native cursor behind.
         expect(await cursors(native)).toEqual([]);
-        await ts();
+        await tsDrain();
         await parity();
         // And back: the native pass resumes at the incumbent's checkpoint.
         await item("item_a", "metadata-revised");

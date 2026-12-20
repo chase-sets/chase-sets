@@ -1054,7 +1054,12 @@ export function createSharedGroupDispatch(
       input.admission,
     ),
     publish: createProjectionReceiptPublisher(input.control),
-    host: { build: input.host.build, databases: input.host.databases, ...developmentBuild(input.host) },
+    host: {
+      build: input.host.build,
+      databases: input.host.databases,
+      ...developmentBuild(input.host),
+      ...(served.setting === undefined ? {} : { setting: served.setting }),
+    },
     leaseHeld: projectionLeaseHeld(input.control, binding),
   });
 }

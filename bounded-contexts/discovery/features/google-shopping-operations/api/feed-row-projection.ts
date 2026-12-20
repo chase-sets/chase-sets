@@ -1,4 +1,4 @@
-import { refreshAffectedRows, type PgQueryable } from "@chase-sets/event-core-postgres";
+import { runBoundedProjectionCascade, type PgQueryable } from "@chase-sets/event-core-postgres";
 import {
   buildGoogleShoppingMappedFeedRow,
   type GoogleShoppingExclusionReason,
@@ -141,20 +141,33 @@ export async function refreshGoogleShoppingFeedRowForListing(
   return row;
 }
 
+/**
+ * Refreshes the feed rows of every listing of a Catalog Item. Under a projection
+ * event's cascade controller it refreshes at most the subscription's per-pass
+ * budget, in listing id order, after the event's saved cursor, and resumes on a
+ * later pass, as the native runner does with the same cursor; without one
+ * (rebuild or retry) it refreshes them all. Returns the listings it visited.
+ */
 export async function refreshGoogleShoppingFeedRowsForCatalogItem(
   db: PgQueryable,
   catalogItemId: string,
   options: GoogleShoppingRefreshOptions,
 ): Promise<number> {
-  const listingIds = await refreshAffectedRows(db, {
-    select: { column: "listing_id" },
-    from: { table: "discovery_market_listings" },
-    where: [{ column: "catalog_catalog_item_id", value: catalogItemId }],
-    orderBy: [{ column: "listing_id" }],
-    refresh: (listingId) => refreshGoogleShoppingFeedRowForListing(db, listingId, options),
-  });
-
-  return listingIds.length;
+  const result = await db.query<{ listing_id: string }>(
+    "SELECT listing_id FROM discovery_market_listings WHERE catalog_catalog_item_id = $1",
+    [catalogItemId],
+  );
+  let visited = 0;
+  await runBoundedProjectionCascade(
+    result.rows.map((row) => row.listing_id),
+    async (listingIds) => {
+      for (const listingId of listingIds) {
+        await refreshGoogleShoppingFeedRowForListing(db, listingId, options);
+      }
+      visited += listingIds.length;
+    },
+  );
+  return visited;
 }
 
 export async function enqueueGoogleShoppingIncrementalSyncRequest(
