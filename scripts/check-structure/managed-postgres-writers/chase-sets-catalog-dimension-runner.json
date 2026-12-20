@@ -1,0 +1,12 @@
+{
+  "dir": "bounded-contexts/catalog/features/dimensions/read-model/dimension-runner",
+  "holds": "The Catalog dimension runner holds Catalog's dimension and option upserts and updates and their admin realtime invalidations, and reads the shared Fact.",
+  "manifest": "66782aa8efdc2e124f91398e9ae242a78aee2fd032d133d5fc94b807cfefa0a3",
+  "consumers": {
+    "examples/catalog_dimension_runner_parity.rs": "c60b4229d084118bc30074eb18becdbc94f41ff7de5a458447d969b925c1521a",
+    "src/lib.rs": "c14edf2bc3ef78652ddeaf9eace1074e597fc09ad2bf4f4aa6f5e2af9180121d",
+    "src/postgres.rs": "ef99b96d0b01d52656875d92486664f249782b1a878c8c2aa56b631bb9d572c9",
+    "src/tests.rs": "934f0ff334907b57290573de1f3b1f62c0e2de7151b30374fbb6da9d3f178bca",
+    "src/text.rs": "7bad4996afea77604ed9aeeda3b663e7dedb16a848d412a7d19a4c5669dd4ab3"
+  }
+}
