@@ -153,6 +153,15 @@ describe("sealed search and detail endpoints", () => {
       vi.useRealTimers();
     }
   });
+  it("adds a product-type facet only when requested", async () => {
+    const fetcher = vi.fn<typeof fetch>(async () => response("{}"));
+    await createTcgplayerSealedFetch(fetcher)({ ...search, productTypeName: "Sealed Products" });
+    expect(JSON.parse(String(fetcher.mock.calls[0]![1]!.body)).filters.term).toEqual({
+      productLineName: ["Magic: The Gathering"],
+      setName: [search.setName],
+      productTypeName: ["Sealed Products"],
+    });
+  });
   it.each(["search", "detail"] as const)("caps and cancels %s cap+1 bodies with one attempt", async (endpoint) => {
     vi.useFakeTimers();
     try {
@@ -245,6 +254,9 @@ describe("sealed search and detail endpoints", () => {
     { ...search, from: -1 },
     { ...search, from: 12_000 },
     { ...search, setName: "" },
+    { ...search, productTypeName: "" },
+    { ...search, productTypeName: "x".repeat(257) },
+    { ...search, productTypeName: null },
     { endpoint: "detail", productId: 0 },
     { endpoint: "detail", productId: 2_147_483_648 },
   ])("refuses invalid request %j without fetch", async (request) => {
