@@ -1,0 +1,12 @@
+{
+  "dir": "bounded-contexts/catalog/features/components/read-model/component-runner",
+  "holds": "The Catalog component runner holds Catalog's component upsert and updates and their admin realtime invalidations, and reads the shared Fact.",
+  "manifest": "64a53ba4207e109c6d196a8ffcc341fa2381dc388d2298254cc8564219136e64",
+  "consumers": {
+    "examples/catalog_component_runner_parity.rs": "3d919e4b2c6bc0025457fd6e0e59ec1e6cfeed4173f2724272771cf03ef5f6a9",
+    "src/lib.rs": "c70ec6f806bb7ce09c0da91ef45658807c07657a995340d34b1e3fd62d8576d0",
+    "src/postgres.rs": "763f0c480247dd41a331831247b35ef6764a5b86ec1528a3818c09223ef5bb4a",
+    "src/tests.rs": "ca1e29bbf769ffdcd30132f94395263efd5bcc10c373f508f9f5035ede9783e3",
+    "src/text.rs": "14ba4cd79d3e9e9f7dd83840ac9973953f9bc3879d34cff746b09e5d8fa88fd6"
+  }
+}
