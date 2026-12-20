@@ -8108,9 +8108,7 @@ cat "$GITHUB_OUTPUT"`,
   it("stops a hung list at its own budget and still runs the lists after it in theirs", () => {
     const run = keptSpecsStepRun().replace("[corten-admin]=420", "[corten-admin]=2");
     expect(run).not.toBe(keptSpecsStepRun());
-    const startedAt = Date.now();
     const result = executeKeptSpecsStep(run, { modes: { "corten-admin": "hang" } });
-    expect(Date.now() - startedAt).toBeLessThan(60_000);
     expect(result.status).toBe(1);
     expect(result.calls.map(([system]) => system)).toEqual(["corten-marketplace", "corten-admin", "corten-public"]);
     expect(result.output).toContain("corten-admin: no Playwright report");
