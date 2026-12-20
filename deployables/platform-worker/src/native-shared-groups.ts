@@ -354,6 +354,26 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "discovery.offer-standing-projection",
     sourceContextName: "marketplace",
   }),
+  "identity-account": Object.freeze({
+    targetContextName: "identity",
+    projectionName: "identity-account-projection",
+    sourceContextName: "identity",
+  }),
+  consent: Object.freeze({
+    targetContextName: "identity",
+    projectionName: "identity-consent-projection",
+    sourceContextName: "identity",
+  }),
+  "consent-state": Object.freeze({
+    targetContextName: "identity",
+    projectionName: "identity-consent-current-state-projection",
+    sourceContextName: "identity",
+  }),
+  "item-detail": Object.freeze({
+    targetContextName: "discovery",
+    projectionName: "discovery-item-detail-projection",
+    sourceContextName: "catalog",
+  }),
   "affected-line": Object.freeze({
     targetContextName: "platform-operations",
     projectionName: "support-affected-line-amount-projection",
