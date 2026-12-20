@@ -191,6 +191,9 @@ fn call(viewer: &Viewer, account: &str, form: &HubForm) -> Option<Result<Call, S
             });
             allow(memberships, write(Method::POST, "/invitations".into(), Some(body), Tab::Team))
         }
+        // The form offers only grantable roles; anything else (an untouched non-grantable current
+        // role submits none) is refused before Identity is called.
+        "change-membership-role" if !GRANTABLE_ROLES.contains(&form.role_key.as_str()) => Some(Err(StatusCode::BAD_REQUEST)),
         "change-membership-role" => allow(
             memberships,
             write(
