@@ -148,39 +148,6 @@ async function stop() {
   requests.clear();
   return { state: "stopped" };
 }
-function parseCsv(text) {
-  const lines = text
-    .replace(/^\uFEFF/, "")
-    .split(/\\r?\\n/)
-    .filter(Boolean);
-  const parse = (line) => {
-    const cells = [];
-    let cell = "",
-      quoted = false;
-    for (let i = 0; i < line.length; i++) {
-      const c = line[i];
-      if (c === '"' && quoted && line[i + 1] === '"') {
-        cell += '"';
-        i++;
-      } else if (c === '"') quoted = !quoted;
-      else if (c === "," && !quoted) {
-        cells.push(cell);
-        cell = "";
-      } else cell += c;
-    }
-    if (quoted) throw new Error("csv-quote");
-    cells.push(cell);
-    return cells;
-  };
-  if (!lines.length) throw new Error("readback-empty");
-  const header = parse(lines[0]);
-  const rows = lines.slice(1).map((line) => {
-    const cells = parse(line);
-    if (cells.length !== header.length) throw new Error("readback-width");
-    return Object.fromEntries(header.map((key, i) => [key, cells[i]]));
-  });
-  return { header, rows };
-}
 function minorPrice(value) {
   if (!/^\d+(?:\.\d{1,4})?$/.test(value) || /[^0]/.test((value.split(".")[1] || "").slice(2)))
     throw new Error("price-invalid");
@@ -273,10 +240,16 @@ async function workerRequest(phase, body, continuationField = null) {
 }
 async function runBatch() {
   if (!attached || !receipt) throw new Error("probe-not-attached");
+  const product = await import("./product-runtime.js");
   const r0 = await workerRequest("priorRead");
   if (r0.response.status !== 200 || r0.hop.contentType !== "text/csv") throw new Error("readback-refused");
-  const readback = parseCsv(r0.text);
-  const rows = selectedRows(readback.rows);
+  const parsed = product.parseTcgplayerStagedImportReadback(r0.text);
+  const rowsFromProduct = parsed.rows.map((row) => ({
+    ...row.marketColumns,
+    ...row.sellerColumns,
+    "TCGplayer Id": row.id,
+  }));
+  const rows = selectedRows(rowsFromProduct);
   if (rows.length !== 2) throw new Error("two-eligible-rows-required");
   const composed = rows.map((row) => ({
     ...row,
@@ -284,7 +257,6 @@ async function runBatch() {
     "TCG Marketplace Price": price(minorPrice(row["TCG Marketplace Price"]) + 1),
   }));
   const filename = `founder-${Date.now()}.csv`;
-  const product = await import("./product-runtime.js");
   const initialEnvelope = product.buildTcgplayerStagedImportEnvelope({
     classification: product.founderClassification,
     composedRows: composed,
@@ -307,7 +279,7 @@ async function runBatch() {
   const r4 = await workerRequest("finalRead");
   if (r4.response.status !== 200) throw new Error("final-read-refused");
   receipt.hops = [r0.hop, init.hop, upload.hop, finalize.hop, r4.hop];
-  receipt.readbackHeader = readback.header;
+  receipt.readbackHeader = r0.text.slice(0, r0.text.indexOf("\n")).replace(/\r$/, "").split(",");
   receipt.readbackDigest = { priorRead: r0.hop.digest, finalRead: r4.hop.digest };
   receipt.continuation = { field: init.continuationField, type: init.continuationType };
   receipt.providerBuild = "worker-origin-observed";
