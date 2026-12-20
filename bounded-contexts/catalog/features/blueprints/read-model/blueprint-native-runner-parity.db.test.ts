@@ -681,4 +681,34 @@ it.skipIf(!config)(
   600_000,
 );
 
-const RECEIPTS: string[] = [];
+const RECEIPTS = [
+  "empty=applied 0 0",
+  // The stream and type filters pass over two facts.
+  "a=applied 29 27",
+  "b-incumbent=1",
+  "b-native=applied 31 1",
+  "f-steps=reset,completed",
+  "f-incumbent=completed",
+  'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+  "f-current=current",
+  "f-after=applied 31 0",
+  "g-steps=reset,completed",
+  "g-after=applied 31 0",
+  // Two throws, three rejections, q4's creation, the revision q1 defers and b_b's change.
+  "d=applied 39 8",
+  'd-blocked=[["catalog.blueprint-q1",1],["catalog.blueprint-q2",0],["catalog.blueprint-q4",0],["catalog.blueprint-q5",0],["catalog.blueprintx-q3",0]]',
+  "d-retry=still blocked",
+  "d-retry-none=already resolved",
+  "d-retry-incumbent=still-blocked",
+  "c-native=page refused",
+  "c-incumbent=1",
+  "c-resume=applied 40 0",
+  "o-native=page refused",
+  "o-incumbent=1",
+  "o-resume=applied 41 0",
+  "u-native=page refused",
+  "u-incumbent=1",
+  "u-resume=applied 42 0",
+  "e-steps=reset,recovery database error",
+  "e-incumbent=Projection group 'catalog.catalog-blueprint-projection' cannot complete rebuild with blocked streams.",
+];
