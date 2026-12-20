@@ -65,6 +65,7 @@ export {
   drainContextProcesses,
   drainLocalProjectionHandlerSets,
   rebuildLocalProjectionHandlerSets,
+  runWithLocalProjectionLeases,
   drainContextRuntime,
   createProjectionDependencyWaitError,
   drainSubscriptionRunners,
