@@ -10,7 +10,12 @@ use platform::{
     numeric_value::MoneyDisplay,
     search::{SearchBox, SearchGlyph},
     surface::{Elevation, Surface},
-    ui::{icon::Icon, input::Input, visually_hidden::VisuallyHidden},
+    ui::{
+        icon::Icon,
+        input::Input,
+        orientation::{OrientationPath, OrientationRail},
+        visually_hidden::VisuallyHidden,
+    },
 };
 
 use super::{
@@ -353,6 +358,7 @@ pub fn SearchPage<'a>(req: &'a Req, t: SearchMsg, i: ItemMsg, p: Pilot, screen: 
                 <section class={Results} aria-labelledby={screen.shelf.is_none().then_some("search-results-heading")}>
                     if !focused {
                         <Hero req={req} t={t} screen={screen} />
+                        <DiscoveryOrientation t={t} />
                     }
                     if failed {
                         <div class={Banner} data-tone="danger" role="alert">
@@ -380,6 +386,48 @@ pub fn SearchPage<'a>(req: &'a Req, t: SearchMsg, i: ItemMsg, p: Pilot, screen: 
             // Add to List's dialog, empty until a result's Add to List fills it.
             <SaveDialog t={i} save={None} label="" product="" page={&[]} action="" input={None} message={None} />
         </div>
+    }
+}
+
+/// The same first-visit orientation rail as the public home, expressed for a visitor already in
+/// discovery. It keeps the marketplace useful when the catalog is sparse without inventing stock
+/// or personalization claims.
+#[component(css = SearchPage)]
+fn DiscoveryOrientation(t: SearchMsg) -> impl Render {
+    let choices = [
+        OrientationPath {
+            glyph: platform::glyphs::SEARCH,
+            label: t.page_marketplace(),
+            detail: t.page_search_live_supply_compare_active_markets(),
+            action: t.page_all(),
+            href: "/search",
+            cta: Some("discovery_orientation_browse"),
+        },
+        OrientationPath {
+            glyph: platform::glyphs::GRID,
+            label: t.home_featured_categories(),
+            detail: t.home_featured_categories_description(),
+            action: t.page_browse_categories(),
+            href: "#search-results-heading",
+            cta: Some("discovery_orientation_categories"),
+        },
+        OrientationPath {
+            glyph: platform::glyphs::HEART,
+            label: t.page_save_this_search(),
+            detail: t.page_saved_search_recovery_description(),
+            action: t.page_save_search(),
+            href: SAVED_SEARCH,
+            cta: Some("discovery_orientation_save"),
+        },
+    ];
+    html! {
+        <OrientationRail
+            title_id="marketplace-orientation-rail-title"
+            eyebrow={t.page_marketplace()}
+            title={t.page_browse_categories()}
+            description={t.page_search_live_supply_compare_active_markets()}
+            choices={choices}
+        />
     }
 }
 

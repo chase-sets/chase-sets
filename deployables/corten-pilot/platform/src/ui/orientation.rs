@@ -1,0 +1,48 @@
+//! A first-visit orientation rail: a short, responsive set of intent paths that helps a visitor
+//! choose a next step without turning a route into a bespoke marketing layout.
+use corten::prelude::*;
+
+use super::icon::{Glyph, Icon};
+
+/// One intent path in an [`OrientationRail`].
+pub struct OrientationPath<'a> {
+    pub glyph: Glyph,
+    pub label: &'a str,
+    pub detail: &'a str,
+    pub action: &'a str,
+    pub href: &'a str,
+    pub cta: Option<&'a str>,
+}
+
+/// A shared, mobile-first orientation rail. The route owns the copy and links; this component
+/// owns the hierarchy, spacing, focus treatment and responsive layout.
+#[component(css)]
+pub fn OrientationRail<'a>(
+    title_id: &'a str,
+    eyebrow: &'a str,
+    title: &'a str,
+    description: &'a str,
+    choices: [OrientationPath<'a>; 3],
+) -> impl Render {
+    html! {
+        <section class={OrientationRail} aria-labelledby={title_id}>
+            <div class={OrientationHead}>
+                <p class={OrientationEyebrow}>{eyebrow}</p>
+                <h2 id={title_id}>{title}</h2>
+                <p>{description}</p>
+            </div>
+            <ul class={OrientationChoices}>
+                for choice in choices.iter() {
+                    <li class={OrientationChoice}>
+                        <Icon glyph={choice.glyph} />
+                        <div>
+                            <h3>{choice.label}</h3>
+                            <p>{choice.detail}</p>
+                            <a class={OrientationAction} href={choice.href} data-cta={choice.cta}>{choice.action}</a>
+                        </div>
+                    </li>
+                }
+            </ul>
+        </section>
+    }
+}

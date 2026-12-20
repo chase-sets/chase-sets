@@ -18,6 +18,7 @@ use platform::{
     ui::{
         icon::Icon as KitIcon,
         motion::{Effect, Motion},
+        orientation::{OrientationPath, OrientationRail},
         segmented::{Legend, SegmentedRadio, SegmentedRadios, SegmentedWidth},
     },
 };
@@ -133,13 +134,9 @@ fn Hero<'a>(req: &'a Req, t: HomeMsg, p: Pilot, screen: &'a Screen, prints: &'a 
                 <Collection req={req} t={t} origin={origin} prints={prints} campaign={screen.landing.game} />
                 <div class={Access}>
                     <SignupPanel t={t} screen={screen} panel={Panel::Hero} />
-                    <div class={Destinations}>
-                        <span>{t.home_collection_invited()}</span>
-                        <a class={Shop} href={&search}>{t.home_collection_search()}</a>
-                        <a class={Shop} href={&seller}>{t.home_collection_seller()}</a>
-                    </div>
                 </div>
             </div>
+            <StartHere t={t} search={&search} seller={&seller} />
             <div class={Examples}>
                 <p class={Eyebrow} id="collection-examples">{t.home_collection_browse()}</p>
                 <ul class={Shelf} aria-labelledby="collection-examples">
@@ -160,6 +157,47 @@ fn Hero<'a>(req: &'a Req, t: HomeMsg, p: Pilot, screen: &'a Screen, prints: &'a 
                 <HeroCopy t={t} p={p} variant={Variant::BuyerFirst} shown={variant == Variant::BuyerFirst} />
             </div>
         </section>
+    }
+}
+
+/// A first-visit orientation rail shared with marketplace discovery: visitors can choose a useful
+/// next step without guessing whether the page is for buying, selling, or prelaunch discovery.
+#[component(css = HomePage)]
+fn StartHere(t: HomeMsg, search: &str, seller: &str) -> impl Render {
+    let choices = [
+        OrientationPath {
+            glyph: glyphs::TAG,
+            label: t.waitlist_hero_intent_buy(),
+            detail: t.home_buyer_hero_description(),
+            action: t.home_collection_search(),
+            href: search,
+            cta: None,
+        },
+        OrientationPath {
+            glyph: glyphs::STORE,
+            label: t.waitlist_hero_intent_sell(),
+            detail: t.home_collection_seller_plan(),
+            action: t.home_collection_seller(),
+            href: seller,
+            cta: None,
+        },
+        OrientationPath {
+            glyph: glyphs::STAR,
+            label: t.waitlist_hero_intent_both(),
+            detail: t.waitlist_compact_description(),
+            action: t.waitlist_form_title(),
+            href: "#waitlist-form",
+            cta: Some("orientation_early_access"),
+        },
+    ];
+    html! {
+        <OrientationRail
+            title_id="home-orientation-rail-title"
+            eyebrow={t.home_collection_invited()}
+            title={t.waitlist_hero_intent_label()}
+            description={t.home_collection_browse()}
+            choices={choices}
+        />
     }
 }
 

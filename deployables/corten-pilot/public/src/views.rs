@@ -46,6 +46,7 @@ pub const COMPONENTS: &[Component] = &[
     theme::BrandFoilText,
     platform::brand_mark::BrandMark,
     platform::ui::icon::Icon,
+    platform::ui::orientation::OrientationRail,
     platform::ui::motion::Motion,
     platform::ui::visually_hidden::VisuallyHidden,
     platform::ui::progress::Progress,
