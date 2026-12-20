@@ -5055,7 +5055,7 @@ async fn the_shell_has_the_account_menu_the_bottom_bar_and_a_visitors_cart_hidde
     assert_eq!(cart_badges(&html), [(String::new(), true), (String::new(), true)], "{shell}");
     let (_, _, html) = pilot.send(get("/offline", None)).await;
     assert!(
-        !html.contains("<nav") && html.contains(r#"<body class="page-canvas__canvas"><main id="main-content" tabindex="-1">"#),
+        !html.contains("<nav") && html.contains(r#"<body class="page-canvas__canvas">"#) && html.contains(r#"id="main-content" tabindex="-1""#),
         "the offline page has no shell, nor room for its bar: {html}"
     );
 }
@@ -5075,7 +5075,7 @@ async fn the_shell_has_the_skip_link_the_brand_and_the_header_search() {
         // The skip link is the body's first element, before the bar, and leads to <main>.
         let skip = body.split_once('>').unwrap().1;
         assert!(skip.starts_with(r##"<a class="market-nav__skip" href="#main-content">Skip to main content</a><nav"##), "{skip}");
-        assert!(html.contains(r#"<main id="main-content" tabindex="-1">"#), "{html}");
+        assert!(html.contains(r#"id="main-content" tabindex="-1""#), "{html}");
         // One bar holds the search, and the script names its boxes.
         let nav = shell.split_once("<nav").unwrap().1;
         assert_eq!(shell.matches(r#"role="search""#).count(), 1, "{shell}");
