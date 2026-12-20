@@ -144,6 +144,17 @@ async function checkCheckoutInset(page) {
   await cdp.detach();
 }
 
+async function assertCheckoutRouteFrame(page, actionName) {
+  await expect(page.locator("main")).toHaveCount(1);
+  await expect(page.locator("main h1")).toHaveCount(1);
+  await expect(page.locator("main h1")).toBeVisible();
+  assert((await page.getByRole("main").getByText(actionName, { exact: true }).count()) > 0, `${actionName} action missing`);
+  assert(
+    await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
+    "checkout route overflow",
+  );
+}
+
 async function storefront(page, js, theme) {
   await visit(page, "/");
   await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
@@ -1103,6 +1114,7 @@ async function checkoutAwaitingQuote(js, theme) {
   const page = await open(js, "reduce", theme);
   await page.context().addCookies([{ name: "chase_sets_session", value: "wallet_unread", url: origin }]);
   await visit(page, "/checkout/buy/session/chk_1");
+  await assertCheckoutRouteFrame(page, "Update totals");
   const bar = page.locator(".checkout-page__bar");
   const summary = page.locator(".checkout-page__mobile-summary");
   await expect(page.locator('[data-commit="pay"]')).toHaveCount(0);
@@ -1124,6 +1136,7 @@ async function checkoutRecordedPayment(js, theme) {
   await page.context().addCookies([{ name: "chase_sets_session", value: "payer", url: origin }]);
   // A different payment method in the URL must not reprice an existing payment.
   await visit(page, "/checkout/buy/session/chk_paid?paymentMethodCategory=bank-account");
+  await assertCheckoutRouteFrame(page, "Continue to payment");
   const summary = page.locator(".checkout-page__mobile-summary");
   await expect(summary.locator("summary")).toContainText("$638.83");
   await summary.locator("summary").tap();
