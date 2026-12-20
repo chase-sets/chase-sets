@@ -308,8 +308,8 @@ const categoryHost = {
     "src/bin/discovery-projections.rs": "7bec8ab5e8d52157f0de3db077f94578b7270242c4160e888870b15d6138efb8",
     "src/projections/config.rs": "24c17ee172a35de692ecd40b399a27cba8bac2a8247184f963171124b5e2406f",
     // The registry of groups served through the shared runner's endpoints.
-    "src/projections/shared.rs": "87c9f41ed9b153ea32bb14b9b5d51f5270e73c3c4161d55bdb63aa71332df055",
-    "src/projections/tests.rs": "7e061b3ab6ef4232a61db9327d426b44f3a5d94a928b6315bd06f5c6125e4e51",
+    "src/projections/shared.rs": "1acde529f1b2871fe1a8f5d3c06c07d1a8cb0634aa58e5d218116b488b1894dc",
+    "src/projections/tests.rs": "8bce1d53299632d7152392a6431d5e11333d6cd099463d8ad655eba8e6ce7e4f",
   },
 };
 const searchWriter = {
