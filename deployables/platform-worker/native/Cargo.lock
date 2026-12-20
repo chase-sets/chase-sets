@@ -122,6 +122,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-auth-identity-account-capability-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-auth-identity-account-runner"
 version = "0.1.0"
 dependencies = [
@@ -1050,6 +1062,7 @@ name = "chase-sets-platform-worker"
 version = "0.1.0"
 dependencies = [
  "chase-sets-account-appeal-runner",
+ "chase-sets-auth-identity-account-capability-runner",
  "chase-sets-auth-identity-account-runner",
  "chase-sets-auth-identity-invitation-runner",
  "chase-sets-auth-identity-membership-runner",
@@ -1126,6 +1139,7 @@ dependencies = [
  "chase-sets-pricing-order-input-runner",
  "chase-sets-pricing-repricing-halt-runner",
  "chase-sets-pricing-repricing-policy-runner",
+ "chase-sets-pricing-shipping-evidence-runner",
  "chase-sets-projection-runner",
  "chase-sets-public-presence-waitlist-runner",
  "chase-sets-settlement-payout-readiness-runner",
@@ -1246,6 +1260,19 @@ dependencies = [
  "bytes",
  "chase-sets-projection-runner",
  "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-pricing-shipping-evidence-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "sha2 0.11.3",
  "tokio",
  "tokio-postgres",
  "url",
