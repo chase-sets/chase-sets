@@ -553,6 +553,7 @@ it.skipIf(!config)(
         });
         note("f-incumbent", settled);
         await parity();
+        { const now = await rows(native); for (const k of Object.keys(now)) if (JSON.stringify(now[k]) !== JSON.stringify(kept[k])) console.error("DEBUG", k, JSON.stringify(kept[k]), "=>", JSON.stringify(now[k])); }
         expect(await rows(native)).toEqual(kept);
         note("f-generation", JSON.stringify(await generation(native)));
         expect(await generation(native)).toEqual(await generation(inc));
