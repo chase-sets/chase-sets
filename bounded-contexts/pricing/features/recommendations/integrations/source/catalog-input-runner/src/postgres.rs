@@ -50,7 +50,10 @@ struct TextBind<'a>(Option<&'a str>);
 
 impl ToSql for TextBind<'_> {
     fn accepts(ty: &Type) -> bool {
-        matches!(*ty, Type::TEXT | Type::TIMESTAMPTZ | Type::INT4 | Type::JSONB)
+        matches!(
+            *ty,
+            Type::TEXT | Type::TIMESTAMPTZ | Type::INT4 | Type::JSONB
+        )
     }
     fn encode_format(&self, _: &Type) -> Format {
         Format::Text
@@ -116,7 +119,10 @@ mod tests {
         let mut out = BytesMut::new();
         let bind = TextBind(Some("[]"));
         assert!(matches!(bind.encode_format(&Type::JSONB), Format::Text));
-        assert!(matches!(bind.to_sql(&Type::JSONB, &mut out), Ok(IsNull::No)));
+        assert!(matches!(
+            bind.to_sql(&Type::JSONB, &mut out),
+            Ok(IsNull::No)
+        ));
         assert_eq!(&out[..], b"[]");
         assert!(matches!(
             TextBind(None).to_sql(&Type::TEXT, &mut out),
@@ -125,7 +131,13 @@ mod tests {
         for ty in [Type::TEXT, Type::TIMESTAMPTZ, Type::INT4, Type::JSONB] {
             assert!(TextBind::accepts(&ty));
         }
-        for ty in [Type::NUMERIC, Type::INT8, Type::TEXT_ARRAY, Type::JSON, Type::TIMESTAMP] {
+        for ty in [
+            Type::NUMERIC,
+            Type::INT8,
+            Type::TEXT_ARRAY,
+            Type::JSON,
+            Type::TIMESTAMP,
+        ] {
             assert!(!TextBind::accepts(&ty));
         }
     }

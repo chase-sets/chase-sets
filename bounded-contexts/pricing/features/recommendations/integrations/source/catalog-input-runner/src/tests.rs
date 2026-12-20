@@ -259,7 +259,7 @@ fn the_statements_are_the_incumbent_text() {
         "\"catalog.reference-record.published\": referenceStatus(\"active\"),",
         "\"catalog.reference-record.deprecated\": referenceStatus(\"deprecated\"),",
         "\"catalog.reference-record.archived\": referenceStatus(\"archived\"),",
-        "await refreshProductLineInputs(db, event.timing.recordedAt, { referenceId });\n  }\n\nexport function",
+        "await refreshProductLineInputs(db, event.timing.recordedAt, { referenceId });\n}\n\nexport function",
         "    );\n      await refreshProductLineInputs(db, event.timing.recordedAt, { referenceId });\n    };",
         "    );\n    await refreshProductLineInputs(db, recordedAt, { catalogItemId });\n  };",
         "await setReferenceInput(catalogItemId, data.fieldId, null, event.timing.recordedAt, event.streamVersion);",
@@ -272,7 +272,9 @@ fn the_statements_are_the_incumbent_text() {
     }
     assert_eq!(
         signals
-            .matches("const catalogItemId = extractIdFromStreamId(event.streamId, ITEM_STREAM_PREFIX);")
+            .matches(
+                "const catalogItemId = extractIdFromStreamId(event.streamId, ITEM_STREAM_PREFIX);"
+            )
             .count(),
         2
     );
@@ -282,8 +284,15 @@ fn the_statements_are_the_incumbent_text() {
 fn categories_write_their_input_rows() {
     let name = json!({"defaultLocale": "en", "values": {"en": " Pok\u{e9}mon ", "ja-jp": "x"}});
     assert_eq!(
-        steps(CATEGORY_CREATED, CATEGORY, json!({"categoryId": "cat_1", "name": name})),
-        [run(CATEGORY_CREATE, vec![s("cat_1"), s("Pok\u{e9}mon"), s(AT), s("2")])]
+        steps(
+            CATEGORY_CREATED,
+            CATEGORY,
+            json!({"categoryId": "cat_1", "name": name})
+        ),
+        [run(
+            CATEGORY_CREATE,
+            vec![s("cat_1"), s("Pok\u{e9}mon"), s(AT), s("2")]
+        )]
     );
     // A number binds as its text; a missing name is empty text.
     assert_eq!(
@@ -292,7 +301,10 @@ fn categories_write_their_input_rows() {
     );
     assert_eq!(
         steps(CATEGORY_REVISED, CATEGORY, json!({"name": "Magic"})),
-        [run(CATEGORY_REVISE, vec![s("cat_1"), s("Magic"), s(AT), s("2")])]
+        [run(
+            CATEGORY_REVISE,
+            vec![s("cat_1"), s("Magic"), s(AT), s("2")]
+        )]
     );
     for (kind, status) in [
         (CATEGORY_PUBLISHED, "active"),
@@ -301,7 +313,10 @@ fn categories_write_their_input_rows() {
     ] {
         assert_eq!(
             steps(kind, CATEGORY, json!({})),
-            [run(CATEGORY_STATUS, vec![s("cat_1"), s(status), s(AT), s("2")])]
+            [run(
+                CATEGORY_STATUS,
+                vec![s("cat_1"), s(status), s(AT), s("2")]
+            )]
         );
     }
     // The stream lacks the prefix, and a locale key normalizeLocaleCode refuses.
@@ -310,15 +325,27 @@ fn categories_write_their_input_rows() {
         [Step::Throw("streamId")]
     );
     assert_eq!(
-        steps(CATEGORY_CREATED, CATEGORY, json!({"categoryId": "c", "name": {"values": {"jp": "x"}}})),
+        steps(
+            CATEGORY_CREATED,
+            CATEGORY,
+            json!({"categoryId": "c", "name": {"values": {"jp": "x"}}})
+        ),
         [Step::Throw("name")]
     );
     assert_eq!(
-        steps(CATEGORY_CREATED, CATEGORY, json!({"categoryId": "c", "name": {"values": {"\u{212a}k": "x"}}})),
+        steps(
+            CATEGORY_CREATED,
+            CATEGORY,
+            json!({"categoryId": "c", "name": {"values": {"\u{212a}k": "x"}}})
+        ),
         [Step::Stall("name")]
     );
     assert_eq!(
-        steps(CATEGORY_CREATED, CATEGORY, json!({"categoryId": ["c"], "name": "x"})),
+        steps(
+            CATEGORY_CREATED,
+            CATEGORY,
+            json!({"categoryId": ["c"], "name": "x"})
+        ),
         [Step::Stall("categoryId")]
     );
 }
@@ -398,7 +425,9 @@ fn a_created_item_writes_its_text_and_slug() {
 fn a_display_identity_updates_the_item() {
     let identity = |data: Value| steps(DISPLAY_IDENTITY, ITEM, data);
     assert_eq!(
-        identity(json!({"catalogItemId": "ci_2", "title": "Pikachu", "subtitle": "  ", "languageCode": "en"})),
+        identity(
+            json!({"catalogItemId": "ci_2", "title": "Pikachu", "subtitle": "  ", "languageCode": "en"})
+        ),
         [run(
             ITEM_IDENTITY,
             vec![
@@ -451,30 +480,54 @@ fn field_values_write_a_reference_input_then_refresh_the_item() {
     for (value, reference) in [
         (json!({"referenceId": "ref_9"}), s("ref_9")),
         (json!({"reference_record_id": "ref_8"}), s("ref_8")),
-        (json!({"referenceId": null, "reference_record_id": "ref_8"}), s("ref_8")),
-        (json!({"referenceId": 3, "reference_record_id": "ref_8"}), None),
+        (
+            json!({"referenceId": null, "reference_record_id": "ref_8"}),
+            s("ref_8"),
+        ),
+        (
+            json!({"referenceId": 3, "reference_record_id": "ref_8"}),
+            None,
+        ),
         (json!({"referenceId": ""}), None),
         (json!("ref_9"), None),
         (json!(["ref_9"]), None),
     ] {
         assert_eq!(
-            steps(FIELD_VALUE_SET, ITEM, json!({"fieldId": "set", "value": value})),
+            steps(
+                FIELD_VALUE_SET,
+                ITEM,
+                json!({"fieldId": "set", "value": value})
+            ),
             [
-                run(REFERENCE_INPUT, vec![s("ci_1"), s("set"), reference, s(AT), s("2")]),
+                run(
+                    REFERENCE_INPUT,
+                    vec![s("ci_1"), s("set"), reference, s(AT), s("2")]
+                ),
                 refresh.clone(),
             ],
             "{value}"
         );
     }
     assert_eq!(
-        steps(FIELD_VALUE_CLEARED, ITEM, json!({"fieldId": "set", "value": {"referenceId": "x"}})),
+        steps(
+            FIELD_VALUE_CLEARED,
+            ITEM,
+            json!({"fieldId": "set", "value": {"referenceId": "x"}})
+        ),
         [
-            run(REFERENCE_INPUT, vec![s("ci_1"), s("set"), None, s(AT), s("2")]),
+            run(
+                REFERENCE_INPUT,
+                vec![s("ci_1"), s("set"), None, s(AT), s("2")]
+            ),
             refresh.clone(),
         ]
     );
     assert_eq!(
-        steps(FIELD_VALUE_SET, "catalog.items-ci_1", json!({"fieldId": "set"})),
+        steps(
+            FIELD_VALUE_SET,
+            "catalog.items-ci_1",
+            json!({"fieldId": "set"})
+        ),
         [Step::Throw("streamId")]
     );
 }
@@ -569,7 +622,10 @@ fn external_references_link_and_unlink() {
     let keys = json!({"providerKey": "tcg", "externalKey": "42"});
     assert_eq!(
         steps(ITEM_LINKED, ITEM, keys.clone()),
-        [run(EXTERNAL_ITEM_LINK, vec![s("tcg"), s("42"), s("ci_1"), s(AT)])]
+        [run(
+            EXTERNAL_ITEM_LINK,
+            vec![s("tcg"), s("42"), s("ci_1"), s(AT)]
+        )]
     );
     assert_eq!(
         steps(ITEM_UNLINKED, "anything", keys.clone()),
@@ -594,7 +650,9 @@ fn external_references_link_and_unlink() {
                 s("42"),
                 s("ci_1"),
                 s("ci_1::condition:NM|finish:Foil"),
-                s(r#"[{"dimensionId":" finish ","optionId":"Foil"},{"dimensionId":"condition","optionId":"NM"}]"#),
+                s(
+                    r#"[{"dimensionId":" finish ","optionId":"Foil"},{"dimensionId":"condition","optionId":"NM"}]"#
+                ),
                 s(AT)
             ]
         )]
@@ -619,7 +677,10 @@ fn external_references_link_and_unlink() {
 
 #[test]
 fn other_types_and_non_objects() {
-    assert_eq!(plan(&fact("catalog.catalog-item.renamed", ITEM, json!({}))), Ok(None));
+    assert_eq!(
+        plan(&fact("catalog.catalog-item.renamed", ITEM, json!({}))),
+        Ok(None)
+    );
     assert_eq!(
         plan(&fact(ITEM_PUBLISHED, ITEM, json!([]))),
         Err(NotAnObject)
@@ -631,9 +692,14 @@ fn localized_text_follows_the_incumbent() {
     let text = |v: Value| text::coerce(Some(&v)).map(|values| text::resolve(&values));
     assert_eq!(text(json!("  a  ")), Ok("a".to_owned()));
     assert_eq!(text(json!(5)), Ok(String::new()));
-    assert_eq!(text(json!({"values": {"EN": " b ", "en": "c"}})), Ok("c".to_owned()));
+    assert_eq!(
+        text(json!({"values": {"EN": " b ", "en": "c"}})),
+        Ok("c".to_owned())
+    );
     assert_eq!(text(json!({"values": {"en": "  "}})), Ok(String::new()));
     assert_eq!(text(json!({"values": ["zero"]})), Err(Refusal::Locale));
-    assert_eq!(text(json!({"values": {"\u{e9}n": "x"}})), Err(Refusal::ForeignLocale));
+    assert_eq!(
+        text(json!({"values": {"\u{e9}n": "x"}})),
+        Err(Refusal::ForeignLocale)
+    );
 }
-

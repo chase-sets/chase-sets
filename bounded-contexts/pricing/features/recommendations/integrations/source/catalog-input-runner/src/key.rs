@@ -41,9 +41,7 @@ pub fn product_key(item: &str, selected: &[(String, String)]) -> Option<String> 
     {
         return None;
     }
-    entries.sort_by(|left, right| {
-        collate(left.0, right.0).then_with(|| collate(left.1, right.1))
-    });
+    entries.sort_by(|left, right| collate(left.0, right.0).then_with(|| collate(left.1, right.1)));
     let pairs: Vec<String> = entries
         .iter()
         .map(|(dimension, option)| format!("{dimension}:{option}"))
@@ -151,11 +149,17 @@ mod tests {
             ),
         ] {
             let selected = selected_options(Some(&value));
-            assert_eq!(product_key("ci_1", &selected).as_deref(), Some(key), "{value}");
+            assert_eq!(
+                product_key("ci_1", &selected).as_deref(),
+                Some(key),
+                "{value}"
+            );
         }
         // The stored options keep their untrimmed text.
         assert_eq!(
-            selected_options(Some(&json!([{"dimensionId": " finish ", "optionId": " Foil "}]))),
+            selected_options(Some(
+                &json!([{"dimensionId": " finish ", "optionId": " Foil "}])
+            )),
             [(" finish ".to_owned(), " Foil ".to_owned())]
         );
     }
@@ -168,8 +172,14 @@ mod tests {
                 .map(|(d, o)| ((*d).to_owned(), (*o).to_owned()))
                 .collect()
         };
-        assert_eq!(product_key("ci_1", &pairs(&[("a", "b"), ("c", "d e")])), None);
-        assert_eq!(product_key("ci_1", &pairs(&[("caf\u{e9}", "b"), ("c", "d")])), None);
+        assert_eq!(
+            product_key("ci_1", &pairs(&[("a", "b"), ("c", "d e")])),
+            None
+        );
+        assert_eq!(
+            product_key("ci_1", &pairs(&[("caf\u{e9}", "b"), ("c", "d")])),
+            None
+        );
         // One entry needs no comparison.
         assert_eq!(
             product_key("ci_1", &pairs(&[("caf\u{e9}", "d e")])).as_deref(),

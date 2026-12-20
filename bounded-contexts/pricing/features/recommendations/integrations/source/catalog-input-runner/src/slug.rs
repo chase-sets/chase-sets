@@ -80,7 +80,10 @@ mod tests {
             (["", ""], "", "", "item-item-ztntfp"),
             (["---", ""], "!", "", "item-item-a030mk"),
             (
-                ["  Caf\u{e9} & \u{ff26}\u{ff4f}\u{ff49}\u{ff4c} Stra\u{df}e  ", "Holo"],
+                [
+                    "  Caf\u{e9} & \u{ff26}\u{ff4f}\u{ff49}\u{ff4c} Stra\u{df}e  ",
+                    "Holo",
+                ],
                 "cat-01",
                 "cafe-and-foil-stra-e-holo",
                 "cafe-and-foil-stra-e-holo-cat-01-12on5tt",
@@ -105,7 +108,10 @@ mod tests {
                 "charizard-ex-obsidian-flames-125-197-1jabcdefghjkmnpqrstvwxyz-3ordej",
             ),
             (
-                ["\u{feff}\u{c0}\u{b2}\u{ff06}\u{212a}\u{fb03}\u{2079}", "\u{c0}"],
+                [
+                    "\u{feff}\u{c0}\u{b2}\u{ff06}\u{212a}\u{fb03}\u{2079}",
+                    "\u{c0}",
+                ],
                 "\u{1f98a}",
                 "a2-and-kffi9-a",
                 "a2-and-kffi9-a-item-g8fach",

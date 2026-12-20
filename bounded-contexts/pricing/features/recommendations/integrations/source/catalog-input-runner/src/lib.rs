@@ -389,11 +389,17 @@ fn statements(
         CATEGORY_REVISED => {
             let id = stream_id(row, CATEGORY_STREAM)?;
             let name = checks.text(data.get("name"), "name")?;
-            vec![run(CATEGORY_REVISE, vec![Some(id), Some(name), at, version])]
+            vec![run(
+                CATEGORY_REVISE,
+                vec![Some(id), Some(name), at, version],
+            )]
         }
         CATEGORY_PUBLISHED | CATEGORY_DEPRECATED | CATEGORY_ARCHIVED => {
             let id = stream_id(row, CATEGORY_STREAM)?;
-            vec![run(CATEGORY_STATUS, vec![Some(id), status(kind), at, version])]
+            vec![run(
+                CATEGORY_STATUS,
+                vec![Some(id), status(kind), at, version],
+            )]
         }
         ITEM_CREATED => {
             let title = checks.text(data.get("title"), "title")?;
@@ -410,7 +416,14 @@ fn statements(
             let language = language(data, checks);
             vec![run(
                 ITEM_CREATE,
-                vec![Some(id.clone()), language, Some(title), subtitle, Some(slug), at],
+                vec![
+                    Some(id.clone()),
+                    language,
+                    Some(title),
+                    subtitle,
+                    Some(slug),
+                    at,
+                ],
             )]
         }
         FIELD_VALUE_SET | FIELD_VALUE_CLEARED => {
@@ -462,9 +475,15 @@ fn statements(
                 vec![Some(id.clone()), language, title, subtitle, Some(slug), at],
             )]
         }
-        ITEM_PUBLISHED => vec![run(ITEM_PUBLISH, vec![Some(stream_id(row, ITEM_STREAM)?), at])],
+        ITEM_PUBLISHED => vec![run(
+            ITEM_PUBLISH,
+            vec![Some(stream_id(row, ITEM_STREAM)?), at],
+        )],
         ITEM_RETIRED | ITEM_ARCHIVED => {
-            vec![run(ITEM_RETIRE, vec![Some(stream_id(row, ITEM_STREAM)?), at])]
+            vec![run(
+                ITEM_RETIRE,
+                vec![Some(stream_id(row, ITEM_STREAM)?), at],
+            )]
         }
         CATEGORY_ASSIGNED | CATEGORY_REMOVED => {
             let item = stream_id(row, ITEM_STREAM)?;
@@ -517,7 +536,10 @@ fn statements(
             let item = stream_id(row, ITEM_STREAM)?;
             let provider = checks.bind(data.get("providerKey"), "providerKey");
             let external = checks.bind(data.get("externalKey"), "externalKey");
-            vec![run(EXTERNAL_ITEM_LINK, vec![provider, external, Some(item), at])]
+            vec![run(
+                EXTERNAL_ITEM_LINK,
+                vec![provider, external, Some(item), at],
+            )]
         }
         PRODUCT_LINKED => {
             let item = stream_id(row, ITEM_STREAM)?;
