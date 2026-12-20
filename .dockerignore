@@ -242,7 +242,7 @@ infrastructure/**/target
 !bounded-contexts/platform-operations/features/public-doc-reviews/read-model/doc-review-runner/**/*.rs
 !bounded-contexts/platform-operations/features/public-doc-reviews/read-model/doc-review-runner/**/Cargo.toml
 !bounded-contexts/platform-operations/features/public-doc-reviews/read-model/doc-review-runner/**/Cargo.lock
-# The help article citations the runner compiles in (src/citations.rs).
+# The help article citations src/citations.rs compiles in. Nothing above excludes them today; this keeps a wider exclusion from dropping them.
 !bounded-contexts/platform-operations/features/public-doc-reviews/read-model/doc-review-runner/src/help-article-policy-citations.txt
 !bounded-contexts/platform-operations/features/commercial-terms-attention/read-model/attention-runner/**/*.rs
 !bounded-contexts/platform-operations/features/commercial-terms-attention/read-model/attention-runner/**/Cargo.toml
