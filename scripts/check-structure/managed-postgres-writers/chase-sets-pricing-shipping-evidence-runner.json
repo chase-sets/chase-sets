@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/pricing/features/market-trades/integrations/source/shipping-evidence-runner",
+  "holds": "The Pricing shipping evidence runner holds Pricing's shipping evidence inserts from Ordering, Payments and Fulfillment facts, and reads the shared Fact.",
+  "manifest": "b7310e513027bfa3c33bbefccbc756a6f2cc5b4dd002a1b3fa9a9db0849a0f45",
+  "consumers": {
+    "examples/pricing_shipping_evidence_runner_parity.rs": "b353a90c55162573523049889c55b8b272d5c6e06e371a58471538649d4d0ff4",
+    "src/lib.rs": "c9ab15780e462a7be65e1094533cca41f0790db26cb5a993df07b6befef4e990",
+    "src/postgres.rs": "d7ba6d724f9b076614bc5a0319c7c0cbb13a71ab85b84c09c81545b92d1f0cba",
+    "src/tests.rs": "936634ec475c21618d10585711bacec7913e88d9c3aa919e10540cfc82f81c98"
+  }
+}
