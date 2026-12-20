@@ -606,11 +606,9 @@ it.skipIf(!config)(
         await ts();
         await parity();
         // DISTINCT leaves the set's order to the planner; both sides agree above.
-        const categories = (await rows(native)).items.find((r) => r.catalog_item_id === "ci_a")!.category_ids as string[];
-        expect([...categories].sort()).toEqual([
-          "cat_a",
-          "cat_c",
-        ]);
+        const categories = (await rows(native)).items.find((r) => r.catalog_item_id === "ci_a")!
+          .category_ids as string[];
+        expect([...categories].sort()).toEqual(["cat_a", "cat_c"]);
         note(
           "d-blocked",
           JSON.stringify((await quarantineDetail(native)).blocked.map((b) => [b.stream_id, b.deferred_event_count])),
