@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ConnectorExecutor } from "../domain/operation-protocol";
 import { pullFixture } from "./connector-order-pull-test-support";
-import { createProviderBudget } from "../domain/provider-budget";
+import { createTcgplayerScheduler } from "../domain/tcgplayer-scheduler";
 import {
   composeChannelOrderFulfillmentInbound,
   fulfillmentObservationDigest,
@@ -182,7 +182,7 @@ describe("connector-order-pull-admission-crash-matrix", () => {
       },
     ];
     if (cooling) {
-      const budget = createProviderBudget({ indexedDB: f.indexedDB, now: f.now, wait: async () => {} });
+      const budget = createTcgplayerScheduler({ indexedDB: f.indexedDB, now: f.now, wait: async () => {} });
       await budget.run(
         f.input.connectionId,
         "history",

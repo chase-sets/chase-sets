@@ -14,9 +14,9 @@ import * as stagedImport from "../domain/staged-import-dispatch";
 import * as stagedBasis from "../domain/staged-basis";
 import * as historyRead from "../domain/history-read";
 import * as skuRead from "../domain/sku-read";
+import * as scheduler from "../domain/tcgplayer-scheduler";
 import * as skuFacts from "@chase-sets/tcgplayer-market-observations/sku-facts";
 import * as skuReads from "../../connector-feed/domain/sku-reads";
-import * as providerBudget from "../domain/provider-budget";
 import * as marketEvidenceRead from "../domain/market-evidence-read";
 import * as serverAuthorityFence from "../domain/server-authority-fence";
 import * as marketEvidenceWork from "../../connector-feed/domain/seller-market-evidence-work";
@@ -73,8 +73,8 @@ export function evaluate(source: string, dependencies: Record<string, unknown>):
         if (specifier === "./staged-basis") return stagedBasis;
         if (specifier === "./history-read") return historyRead;
         if (specifier === "./sku-read") return skuRead;
+        if (specifier === "./tcgplayer-scheduler") return scheduler;
         if (specifier === "../../connector-feed/domain/sku-reads") return skuReads;
-        if (specifier === "./provider-budget") return providerBudget;
         if (specifier === "./market-evidence-read") return marketEvidenceRead;
         if (specifier === "./server-authority-fence") return serverAuthorityFence;
         if (specifier === "../../connector-feed/domain/seller-market-evidence-work") return marketEvidenceWork;
@@ -185,7 +185,6 @@ export function mutatedStagedImport(
   const skuModule = edits.sku
     ? evaluate(edited("../domain/sku-read.ts", edits.sku), {
         "@chase-sets/tcgplayer-market-observations/sku-facts": skuFacts,
-        "./provider-budget": providerBudget,
       })
     : skuRead;
   const historyModule = edits.history
@@ -241,6 +240,7 @@ export function mutatedStagedImport(
     "./staged-basis": basisModule,
     "./history-read": historyModule,
     "./sku-read": skuModule,
+    "./tcgplayer-scheduler": scheduler,
   }) as unknown as typeof import("../domain/operation-coordinator");
   for (const exported of [
     fitModule.decodeStagedImportCapturePlan,

@@ -23,9 +23,14 @@ export async function createPairingSession(now: number) {
     .replaceAll("=", "");
   return { verifier, challenge, state: randomValue(), expiresAt: now + 600_000 };
 }
-export function pairingCode(callback: string, session: Awaited<ReturnType<typeof createPairingSession>>, now: number) {
+export function pairingCode(
+  callback: string,
+  session: Awaited<ReturnType<typeof createPairingSession>>,
+  now: number,
+  redirectUri = TCGPLAYER_CONNECTOR_REDIRECT_URI,
+) {
   const url = new URL(callback);
-  if (callback.split("?")[0] !== TCGPLAYER_CONNECTOR_REDIRECT_URI || url.hash || now >= session.expiresAt)
+  if (callback.split("?")[0] !== redirectUri || url.hash || now >= session.expiresAt)
     throw new Error("pairing-refused");
   const query = url.searchParams;
   if (query.getAll("state").length !== 1 || query.get("state") !== session.state) throw new Error("pairing-refused");

@@ -113,6 +113,7 @@ describe("connector-client-public-surface", () => {
       "TcgplayerOrderObservation",
       "TcgplayerPullSummary",
       "TcgplayerSaleLine",
+      "createTcgplayerScheduler",
     ].sort();
     expect(exports(source)).toEqual(expected);
     expect(exports(`${source}\nexport { reducer } from './private';`)).not.toEqual(expected);

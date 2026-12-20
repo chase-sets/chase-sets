@@ -10,7 +10,11 @@ const endpointBody = JSON.stringify({ errors: [], results: [] });
 
 function adapters(setNames?: OperatorAdapters["setNames"]): OperatorAdapters {
   return {
-    storage: { trust: async () => undefined, read: async () => undefined, write: async () => undefined },
+    storage: {
+      restrictToTrustedContexts: async () => undefined,
+      read: async () => undefined,
+      write: async () => undefined,
+    },
     badge: async () => undefined,
     fetch: globalThis.fetch,
     setNames,
