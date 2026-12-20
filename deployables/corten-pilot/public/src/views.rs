@@ -48,6 +48,8 @@ pub const COMPONENTS: &[Component] = &[
     platform::ui::icon::Icon,
     platform::ui::orientation::OrientationRail,
     platform::ui::motion::Motion,
+    platform::ui::motion::PageTransition,
+    platform::ui::motion::page::COMPONENT,
     platform::ui::visually_hidden::VisuallyHidden,
     platform::ui::progress::Progress,
     platform::ui::segmented::Segmented,
@@ -123,7 +125,7 @@ pub fn Layout<'a, T: Render, H: Render, C: Render>(req: &'a Req, title: T, head:
                 <script type="module" src={req.asset(crate::app::Static::APP_JS)}></script>
             </head>
             <body class={theme::PageCanvas {}}>
-                <main>{children}</main>
+                <main class={platform::ui::motion::PageTransition} on:connect={platform::ui::motion::page::mount(target, signal)}>{children}</main>
                 <Toasts>
                     <Toaster
                         close={p.shell_toast_close()}
@@ -186,7 +188,7 @@ pub fn HomeLayout<'a, T: Render, H: Render, C: Render>(
                         }
                     </div>
                     <div page id={HomeNavId}><home_page::HomeNav t={t} /></div>
-                    <main class={Main} id={MainContentId}>{children}</main>
+                    <main class={(Main, platform::ui::motion::PageTransition)} id={MainContentId} on:connect={platform::ui::motion::page::mount(target, signal)}>{children}</main>
                     <home_page::HomeFooter t={t} web={web} />
                 </div>
                 <Toasts>

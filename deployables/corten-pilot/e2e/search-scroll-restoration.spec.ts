@@ -191,11 +191,25 @@ test.describe("marketplace search scroll restoration", () => {
       expect(new Set(loadedRows).size).toBe(resultCount);
 
       const opened = details.nth(pageSize);
+      await opened.evaluate((link) => link.scrollIntoView({ block: "center", behavior: "instant" }));
+      const backScroll = await page.evaluate(() => window.scrollY);
+      expect(backScroll, "the back-navigation proof must start below the top").toBeGreaterThan(24);
       await opened.click();
       await expect(page).toHaveURL(loadedRows[pageSize]!);
       await page.goBack({ waitUntil: "domcontentloaded" });
       await expect(page).toHaveURL(keptUrl.href);
       await expect.poll(orderedHrefs, { timeout: RESTORATION_HARD_TIMEOUT_MS }).toEqual(loadedRows);
+      await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: RESTORATION_HARD_TIMEOUT_MS }).toBeGreaterThan(24);
+      await expect
+        .poll(
+          () =>
+            page.evaluate((previous) => {
+              const available = document.documentElement.scrollHeight - window.innerHeight;
+              return Math.abs(window.scrollY - Math.min(previous, available));
+            }, backScroll),
+          { timeout: RESTORATION_HARD_TIMEOUT_MS },
+        )
+        .toBeLessThanOrEqual(8);
 
       await opened.focus();
       await page.keyboard.press("Enter");

@@ -177,6 +177,8 @@ pub const COMPONENTS: &[Component] = &[
     theme::TOKENS,
     theme::PageCanvas,
     platform::ui::motion::Motion,
+    platform::ui::motion::PageTransition,
+    platform::ui::motion::page::COMPONENT,
     platform::ui::appearance::AppearanceSheet,
     platform::ui::appearance::handlers::COMPONENT,
     platform::numeric_value::NumericValue,
@@ -600,7 +602,7 @@ pub fn Frame<'a, H: Render, C: Render>(
                 if shell {
                     <MarketNav p={p} req={req} viewer={viewer} />
                 }
-                <main id={MainContentId} tabindex="-1">{children}</main>
+                <main class={platform::ui::motion::PageTransition} id={MainContentId} tabindex="-1" on:connect={platform::ui::motion::page::mount(target, signal)}>{children}</main>
                 if shell {
                     <MarketPhoneNav p={p} req={req} viewer={viewer} />
                 }

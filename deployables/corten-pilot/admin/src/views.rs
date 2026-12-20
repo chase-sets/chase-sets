@@ -52,6 +52,8 @@ pub use status_badge::StatusBadge;
 pub const COMPONENTS: &[Component] = &[
     theme::TOKENS,
     platform::ui::motion::Motion,
+    platform::ui::motion::PageTransition,
+    platform::ui::motion::page::COMPONENT,
     platform::ui::appearance::AppearanceSheet,
     platform::ui::appearance::handlers::COMPONENT,
     platform::numeric_value::NumericValue,
@@ -239,7 +241,7 @@ fn Frame<'a, H: Render, T: Render, C: Render>(
                             <SectionNav p={p} req={req} viewer={viewer} />
                         }
                     </div>
-                    <main class={Main} id={MainContentId} tabindex="-1">{children}</main>
+                    <main class={(Main, platform::ui::motion::PageTransition)} id={MainContentId} tabindex="-1" on:connect={platform::ui::motion::page::mount(target, signal)}>{children}</main>
                 </div>
                 {toaster}
             </body>
