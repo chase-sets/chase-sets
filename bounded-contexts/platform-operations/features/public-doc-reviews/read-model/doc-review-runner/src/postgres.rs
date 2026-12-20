@@ -1,6 +1,4 @@
-use crate::{
-    CONFIRM_SQL, FLAG_SQL, POLICIES, POLICIES_ORDER, REVIEWS, REVIEWS_ORDER, Step, plan,
-};
+use crate::{CONFIRM_SQL, FLAG_SQL, POLICIES, POLICIES_ORDER, REVIEWS, REVIEWS_ORDER, Step, plan};
 use bytes::BytesMut;
 pub use chase_sets_projection_runner::postgres::{
     BlockedStreamRetried, BlockedStreamRetryState, Endpoint, Error, GroupApplied, GroupRecovered,
@@ -201,7 +199,13 @@ mod tests {
             Ok(IsNull::Yes)
         ));
         assert!(TextBind::accepts(&Type::TIMESTAMPTZ));
-        for ty in [Type::JSONB, Type::NUMERIC, Type::INT4, Type::TEXT_ARRAY, Type::TIMESTAMP] {
+        for ty in [
+            Type::JSONB,
+            Type::NUMERIC,
+            Type::INT4,
+            Type::TEXT_ARRAY,
+            Type::TIMESTAMP,
+        ] {
             assert!(!TextBind::accepts(&ty));
         }
     }

@@ -74,13 +74,7 @@ async fn probe(data: Value) -> Option<String> {
     if let Some(stream) = data.get("retry").and_then(Value::as_str) {
         let checkpoint = data.get("checkpoint")?.as_str()?;
         let receipt = match retry_group_fenced(
-            policies,
-            reviews,
-            target,
-            control,
-            owner,
-            checkpoint,
-            stream,
+            policies, reviews, target, control, owner, checkpoint, stream,
         )
         .await
         {
@@ -101,16 +95,7 @@ async fn probe(data: Value) -> Option<String> {
     };
     if let Some(request) = request {
         return Some(
-            match recover_group_fenced(
-                policies,
-                reviews,
-                target,
-                control,
-                owner,
-                request,
-            )
-            .await
-            {
+            match recover_group_fenced(policies, reviews, target, control, owner, request).await {
                 Ok(None) => "contended".into(),
                 Ok(Some(GroupRecovered { step, .. })) => match step {
                     GroupRecovery::Current => "current".into(),

@@ -113,7 +113,10 @@ fn the_context_declares_the_group_reset_and_table() {
         group["sourceContextNames"],
         json!([POLICIES.source, REVIEWS.source])
     );
-    assert_eq!(group["optionalSourceContextNames"], json!([POLICIES.source]));
+    assert_eq!(
+        group["optionalSourceContextNames"],
+        json!([POLICIES.source])
+    );
     assert!(group.get("projectionRevision").is_none());
     assert_eq!(group["resetStrategy"], json!("replay-only"));
     assert_eq!(group["requiredDuringBootstrap"], json!(true));
@@ -145,8 +148,14 @@ fn the_context_declares_the_group_reset_and_table() {
     }
     let index = include_str!("../../../../../index.ts");
     for (source, builder) in [
-        ("commercial-terms", "buildCommercialTermsPublicDocReviewProjectionHandlers"),
-        ("platform-operations", "buildPlatformOperationsPublicDocReviewProjectionHandlers"),
+        (
+            "commercial-terms",
+            "buildCommercialTermsPublicDocReviewProjectionHandlers",
+        ),
+        (
+            "platform-operations",
+            "buildPlatformOperationsPublicDocReviewProjectionHandlers",
+        ),
     ] {
         assert_eq!(
             index
@@ -251,7 +260,12 @@ fn the_compiled_citations_read_in_full() {
     assert!(!all.is_empty());
     assert_eq!(all.len(), source.matches("    slug: ").count());
     for article in all {
-        for text in [&article.slug, &article.locale, &article.title, &article.href] {
+        for text in [
+            &article.slug,
+            &article.locale,
+            &article.title,
+            &article.href,
+        ] {
             assert!(!text.is_empty(), "{article:?}");
         }
         assert!(article.href.starts_with('/'), "{article:?}");
@@ -312,10 +326,7 @@ fn the_citation_reader_reads_prettier_literals_and_refuses_the_rest() {
     }
     assert!(citations::read("export const other = [];").is_err());
     assert!(
-        citations::read(
-            "export const publicHelpArticlePolicyCitations = [] as const;\n"
-        )
-        .is_err()
+        citations::read("export const publicHelpArticlePolicyCitations = [] as const;\n").is_err()
     );
 }
 
@@ -367,7 +378,10 @@ fn a_revision_flags_every_article_that_cites_the_policy_in_order() {
         json!(7),
     ] {
         assert_eq!(
-            step(REVISED, json!({ "documentId": "pol_1", "policyKey": policy })),
+            step(
+                REVISED,
+                json!({ "documentId": "pol_1", "policyKey": policy })
+            ),
             Step::Run(vec![]),
             "{policy}"
         );
@@ -388,7 +402,10 @@ fn a_revision_binds_its_document_as_node_postgres_does() {
     assert_eq!(document(json!(12.50)), s("12.5"));
     assert_eq!(document(json!(true)), s("true"));
     assert_eq!(document(json!(null)), None);
-    assert_eq!(document(json!(["a\"b", null, ["c"]])), s(r#"{"a\"b",NULL,{"c"}}"#));
+    assert_eq!(
+        document(json!(["a\"b", null, ["c"]])),
+        s(r#"{"a\"b",NULL,{"c"}}"#)
+    );
     assert_eq!(
         document(json!({ "b": 1, "10": { "z": 2, "1": 3 } })),
         s(r#"{"10":{"1":3,"z":2},"b":1}"#)
@@ -436,17 +453,31 @@ fn a_confirmation_updates_the_flag_it_names() {
         ),
         Step::Run(vec![Statement {
             sql: CONFIRM_SQL,
-            values: vec![s("1"), s(r#"{"a"}"#), s(r#"{"k":null}"#), None, None, s("false")],
+            values: vec![
+                s("1"),
+                s(r#"{"a"}"#),
+                s(r#"{"k":null}"#),
+                None,
+                None,
+                s("false")
+            ],
         }])
     );
 }
 
 #[test]
 fn other_types_and_payloads_that_are_not_objects() {
-    assert_eq!(plan(&fact("platform-policy.document.created", json!({}))), None);
+    assert_eq!(
+        plan(&fact("platform-policy.document.created", json!({}))),
+        None
+    );
     for kind in [REVISED, CONFIRMED] {
         for payload in [json!(null), json!([]), json!("x"), json!(1)] {
-            assert_eq!(step(kind, payload.clone()), Step::Stall("payload"), "{kind} {payload}");
+            assert_eq!(
+                step(kind, payload.clone()),
+                Step::Stall("payload"),
+                "{kind} {payload}"
+            );
         }
     }
 }

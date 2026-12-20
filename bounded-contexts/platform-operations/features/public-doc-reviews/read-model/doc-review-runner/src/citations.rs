@@ -206,7 +206,8 @@ impl Reader<'_> {
                                 .map(|_| chars.next().map(|(_, h)| h))
                                 .collect::<Option<_>>()
                                 .ok_or("unicode escape")?;
-                            let unit = u32::from_str_radix(&hex, 16).map_err(|_| "unicode escape")?;
+                            let unit =
+                                u32::from_str_radix(&hex, 16).map_err(|_| "unicode escape")?;
                             out.push(char::from_u32(unit).ok_or("surrogate")?);
                         }
                         _ => return Err("escape"),

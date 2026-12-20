@@ -161,7 +161,9 @@ fn js_key_order(value: &Value) -> Value {
     fn index(key: &str) -> Option<u32> {
         let canonical =
             key == "0" || (!key.starts_with('0') && key.bytes().all(|b| b.is_ascii_digit()));
-        key.parse::<u32>().ok().filter(|n| canonical && *n < u32::MAX)
+        key.parse::<u32>()
+            .ok()
+            .filter(|n| canonical && *n < u32::MAX)
     }
     match value {
         Value::Array(items) => Value::Array(items.iter().map(js_key_order).collect()),
