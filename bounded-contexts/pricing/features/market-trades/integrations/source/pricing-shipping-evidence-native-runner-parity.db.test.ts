@@ -401,11 +401,11 @@ it.skipIf(!config)(
       };
       const incumbentSync = async () => {
         let settled = "completed";
-        await leased(otherControl, "shipping-incumbent", (ctx) => syncProjectionGroup(incumbent(inc, sources), ctx)).catch(
-          (error: unknown) => {
-            settled = error instanceof Error ? error.message : "rejected";
-          },
-        );
+        await leased(otherControl, "shipping-incumbent", (ctx) =>
+          syncProjectionGroup(incumbent(inc, sources), ctx),
+        ).catch((error: unknown) => {
+          settled = error instanceof Error ? error.message : "rejected";
+        });
         return settled;
       };
       await withProbe(config, fixture.passwords, async (probe) => {
