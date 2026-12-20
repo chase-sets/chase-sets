@@ -570,6 +570,7 @@ it.skipIf(!config)(
         // (its JSON.stringify text) bound directly: the incumbent writes each as
         // text; the native runner stalls the group without writing, and the
         // incumbent applies each on handback.
+        const stalledAt: Record<string, number> = {};
         for (const [label, id, extra, stored] of [
           ["c", "k_c", { key: ["x"] }, { key: '{"x"}' }],
           ["o", "k_o", { valueType: { en: "x" } }, { value_type: '{"en":"x"}' }],
@@ -577,6 +578,7 @@ it.skipIf(!config)(
           const ledgerBefore = await ledger(native);
           const blockedBefore = (await quarantineDetail(native)).blocked;
           const at = await create(id, extra);
+          stalledAt[label] = at;
           note(label + "-native", await probe());
           expect((await checkpoint(native)).pos).toBe(String(at - 1));
           const stalled = await ledger(native);
@@ -612,6 +614,13 @@ it.skipIf(!config)(
         note("e-incumbent", incumbentRebuild);
         const stalledGeneration = { state: "rebuilding", rebuilding: true, projection_revision: 1 };
         expect(await generation(native)).toEqual(stalledGeneration);
+        // The native replay stopped on the first stalled fact, not on a
+        // database failure: its checkpoint is just before it and the ledger
+        // holds it as transient.
+        expect((await checkpoint(native)).pos).toBe(String(stalledAt.c! - 1));
+        expect((await ledger(native)).filter((row) => row.global_position === String(stalledAt.c))).toMatchObject([
+          { status: "transient" },
+        ]);
         expect(await generation(inc)).toEqual(stalledGeneration);
         expect(await rows(native)).toEqual(await rows(inc));
         expect(await outbox(native)).toEqual(await outbox(inc));

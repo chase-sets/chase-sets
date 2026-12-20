@@ -181,9 +181,12 @@ fn the_statements_are_the_incumbent_text() {
             .count(),
         4
     );
+    // The name is coerced before the description; either may throw.
     assert_eq!(
         incumbent
-            .matches("const descriptionI18n = coerceLocalizedTextMap(description ?? \"\");")
+            .matches(
+                "const nameI18n = coerceLocalizedTextMap(name);\n      const descriptionI18n = coerceLocalizedTextMap(description ?? \"\");"
+            )
             .count(),
         2
     );
@@ -292,6 +295,22 @@ fn the_incumbents_throws_quarantine_before_any_stall() {
     );
     data["key"] = json!({ "a": 1 });
     assert_eq!(planned(CREATED, STREAM, data), Err(Stop::Poison));
+    // Across the two maps, in either order: a foreign locale this port stalls
+    // on in one map does not hide the other map's throw.
+    let foreign = json!({ "values": { "en": "Rarity", "fr-é": "x" } });
+    let throws = json!({ "values": { "english": "x" } });
+    for kind in [CREATED, CONFIGURED] {
+        assert_eq!(
+            planned(kind, STREAM, with("name", Some(foreign.clone()))),
+            Err(Stop::ForeignLocale)
+        );
+        let mut data = with("name", Some(foreign.clone()));
+        data["description"] = throws.clone();
+        assert_eq!(planned(kind, STREAM, data), Err(Stop::Poison));
+        let mut data = with("name", Some(throws.clone()));
+        data["description"] = foreign.clone();
+        assert_eq!(planned(kind, STREAM, data), Err(Stop::Poison));
+    }
 }
 
 #[test]

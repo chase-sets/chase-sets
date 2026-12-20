@@ -170,11 +170,17 @@ pub fn plan_data(
         Some(Value::Object(behavior)) => Some(behavior),
         Some(_) => None,
     };
-    let name = text::coerce(data.get("name"))?;
-    // `description ?? ""`.
+    // `description ?? ""`. Either map's throw quarantines the stream whatever
+    // the other holds, so both are coerced before a stall on either wins.
+    let name = text::coerce(data.get("name"));
     let description = match data.get("description") {
-        None | Some(Value::Null) => text::Values::new(),
-        described => text::coerce(described)?,
+        None | Some(Value::Null) => Ok(text::Values::new()),
+        described => text::coerce(described),
+    };
+    let (name, description) = match (name, description) {
+        (Err(Stop::Poison), _) | (_, Err(Stop::Poison)) => return Err(Stop::Poison),
+        (Err(stop), _) | (_, Err(stop)) => return Err(stop),
+        (Ok(name), Ok(description)) => (name, description),
     };
     let id = match stream_id {
         Some(id) => Some(id),
