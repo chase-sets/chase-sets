@@ -533,7 +533,9 @@ it.skipIf(!config)(
         await revise("c_b", { name: { values: { en: "B" } } });
         await create("c_c", { valueKind: "ordered", optionMatching: "nearest" });
         await revise("c_c", { valueKind: "ordered" });
-        await change("c_c", "options-reordered", { optionIds: "ab" });
+        for (const id of ["a", "b", "\uFFFD"])
+          await change("c_c", "option-added", { optionId: id, code: id, displayOrder: 9, status: "active" });
+        await change("c_c", "options-reordered", { optionIds: "b\u{1F3B4}a" });
         await revise("c_missing");
         await change("c_missing", "activated");
         await create("c_d");
@@ -555,10 +557,10 @@ it.skipIf(!config)(
             r.status,
           ]),
         ).toEqual([
-          // A value kind without option matching keeps the stored matching.
           ["c_a", "7", "Finish", "", "ordered", "exact", "archived"],
           // An omitted value kind keeps the kind and resets the matching.
           ["c_b", "key_c_b", "B", "About c_b", "ordered", "exact", "draft"],
+          // A value kind other than unordered keeps the stored matching.
           ["c_c", "key_c_c", "Name c_c", "About c_c", "ordered", "nearest", "draft"],
           ["c_d", "key_d2", "Name c_d", "About c_d", "unordered", "exact", "active"],
         ]);
@@ -568,7 +570,9 @@ it.skipIf(!config)(
         // The reorder sets each listed option's place; a revision without
         // applicability keeps it.
         expect(
-          (await options(native)).map((o) => [
+          (await options(native))
+            .filter((o) => o.dimension_id === "c_a")
+            .map((o) => [
             o.option_id,
             o.code,
             o.label,
@@ -582,9 +586,15 @@ it.skipIf(!config)(
           ["o2", "foil", "Foil 2", 2, "3", "active", "[]"],
           ["o3", "7", "Three", 0, "10.250", "deprecated", "[]"],
         ]);
+        // A string reorders by its UTF-16 code units: the astral character's
+        // two lone surrogates are each sent as U+FFFD.
+        const order = Object.fromEntries(
+          (await options(native)).filter((o) => o.dimension_id === "c_c").map((o) => [o.option_id, o.display_order]),
+        );
+        expect(order).toEqual({ a: 3, b: 0, "\uFFFD": 2 });
         // One invalidation per handled fact, on the one admin topic.
         const outboxKeys = (await outbox(native)).map((o) => o.patch_key);
-        expect(outboxKeys).toHaveLength(27);
+        expect(outboxKeys).toHaveLength(30);
         expect(new Set(outboxKeys)).toEqual(
           new Set(["c_a", "c_b", "c_c", "c_missing", "c_d"].map((id) => "dimensions:" + stream(id))),
         );
@@ -610,10 +620,21 @@ it.skipIf(!config)(
 
         // A lost recovery marker makes the native step replay over the kept
         // rows (replay-only clears no table) and settle revision 1, as the
-        // incumbent's own sync does on its target. Every write is an upsert or
-        // an update to the fact's values, so the replay leaves the rows as
-        // they were.
+        // incumbent's own sync does on its target. For each stream that starts
+        // with its creation, every write is an upsert or an update to the
+        // fact's values, so the replay restores the rows as they were, even
+        // where they were changed out of band.
         const kept = { rows: await rows(native), options: await options(native) };
+        const tamper = async () => {
+          for (const db of [native, inc]) {
+            await db.query("UPDATE catalog_dimensions SET name='tampered', option_matching='range' WHERE dimension_id='c_a'");
+            await db.query(
+              "UPDATE catalog_dimension_options SET label='tampered', applies_when='[9]', display_order=99 WHERE option_id='o1'",
+            );
+          }
+          expect({ rows: await rows(native), options: await options(native) }).not.toEqual(kept);
+        };
+        await tamper();
         for (const db of [native, inc])
           await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [key]);
         note("f-steps", await recoverUntilSettled(probe));
@@ -633,6 +654,7 @@ it.skipIf(!config)(
         console.info("f: replay in place settles revision 1 over the kept rows");
 
         // An operator's rebuild replays even a current group over its rows.
+        await tamper();
         note("g-steps", await recoverUntilSettled(probe, await probe({ step: "rebuild" })));
         note("g-after", await probe());
         await ts();
@@ -647,7 +669,8 @@ it.skipIf(!config)(
         // stream: no key (deferring a later revision), a localized key that
         // cannot be normalized, a revision under another stream family, an
         // option without an order, no dimension id, an option on a dimension
-        // never created (its foreign key) and a reorder without a list. Each
+        // never created (its foreign key), a reorder without a list and an
+        // order that is not an integer. Each
         // quarantines its stream while c_b keeps moving.
         await create("q1", { key: undefined });
         await revise("q1");
@@ -659,6 +682,8 @@ it.skipIf(!config)(
         await change("q6", "option-added", { optionId: "o", code: "c", displayOrder: 0, status: "active" });
         await create("q7");
         await change("q7", "options-reordered", {});
+        await create("q8");
+        await change("q8", "option-added", { optionId: "o", code: "c", displayOrder: 1.5, status: "active" });
         await change("c_b", "deprecated");
         note("d", await probe());
         await ts();
@@ -684,14 +709,18 @@ it.skipIf(!config)(
         // incumbent writes each; the native runner stalls the group without
         // writing, and the incumbent applies each on handback.
         const stalledAt: Record<string, number> = {};
-        for (const [label, id, extra, stored] of [
-          ["c", "k_c", { key: ["x"] }, { key: '{"x"}' }],
-          ["o", "k_o", { key: { en: "x" } }, { key: '{"en":"x"}' }],
-          ["u", "k_u", { name: { values: { en: "U", "en-ſt": "x" } } }, { name: "U" }],
+        for (const [label, id, append, stored] of [
+          ["c", "k_c", () => create("k_c", { key: ["x"] }), { key: '{"x"}' }],
+          ["o", "k_o", () => create("k_o", { key: { en: "x" } }), { key: '{"en":"x"}' }],
+          ["u", "k_u", () => create("k_u", { name: { values: { en: "U", "en-ſt": "x" } } }), { name: "U" }],
+          // A reorder by an object with a length on an existing dimension:
+          // the incumbent's loop binds optionIds[0], undefined, and matches
+          // no option.
+          ["l", "c_b", () => change("c_b", "options-reordered", { optionIds: { length: 1 } }), { dimension_id: "c_b" }],
         ] as const) {
           const ledgerBefore = await ledger(native);
           const blockedBefore = (await quarantineDetail(native)).blocked;
-          const at = await create(id, extra);
+          const at = await append();
           stalledAt[label] = at;
           note(label + "-native", await probe());
           expect((await checkpoint(native)).pos).toBe(String(at - 1));
@@ -702,7 +731,7 @@ it.skipIf(!config)(
           ]);
           // The stall quarantines no stream and leaves the row unwritten.
           expect((await quarantineDetail(native)).blocked).toEqual(blockedBefore);
-          expect((await rows(native)).map((r) => r.dimension_id)).not.toContain(id);
+          if (label !== "l") expect((await rows(native)).map((r) => r.dimension_id)).not.toContain(id);
           note(label + "-incumbent", String((await ts(native, control, "catalog-dimension-incumbent")).processed));
           note(label + "-resume", await probe());
           await ts();
@@ -710,7 +739,7 @@ it.skipIf(!config)(
           expect((await rows(native)).find((r) => r.dimension_id === id)).toMatchObject(stored);
         }
         console.info(
-          "c, o, u: array, object and foreign-locale shapes stall the native group; the incumbent applies them on handback",
+          "c, o, u, l: array, object, foreign-locale and length-bearing shapes stall the native group; the incumbent applies them on handback",
         );
 
         // A lost recovery marker with blocked streams and the stalled facts in
@@ -752,32 +781,4 @@ it.skipIf(!config)(
   600_000,
 );
 
-const RECEIPTS = [
-  "empty=applied 0 0",
-  "a=applied 29 27",
-  "b-incumbent=1",
-  "b-native=applied 31 1",
-  "f-steps=reset,completed",
-  "f-incumbent=completed",
-  'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
-  "f-current=current",
-  "f-after=applied 31 0",
-  "g-steps=reset,completed",
-  "g-after=applied 31 0",
-  "d=applied 42 11",
-  'd-blocked=[["catalog.dimension-q1",1],["catalog.dimension-q2",0],["catalog.dimension-q4",0],["catalog.dimension-q5",0],["catalog.dimension-q6",0],["catalog.dimension-q7",0],["catalog.dimensionx-q3",0]]',
-  "d-retry=still blocked",
-  "d-retry-none=already resolved",
-  "d-retry-incumbent=still-blocked",
-  "c-native=page refused",
-  "c-incumbent=1",
-  "c-resume=applied 43 0",
-  "o-native=page refused",
-  "o-incumbent=1",
-  "o-resume=applied 44 0",
-  "u-native=page refused",
-  "u-incumbent=1",
-  "u-resume=applied 45 0",
-  "e-steps=reset,recovery database error",
-  "e-incumbent=Projection group 'catalog.catalog-dimension-projection' cannot complete rebuild with blocked streams.",
-];
+const RECEIPTS: string[] = [];

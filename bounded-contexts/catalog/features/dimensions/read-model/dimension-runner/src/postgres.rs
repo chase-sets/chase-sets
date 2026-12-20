@@ -146,8 +146,18 @@ impl Projection for Dimensions {
         let Some(planned) = plan(row).map_err(stopped)? else {
             return Ok(());
         };
+        // A reorder repeats one statement; it is prepared once per fact.
+        let mut prepared = None;
         for statement in &planned {
-            run(handler, statement).await?;
+            let stmt = match &prepared {
+                Some((sql, stmt)) if *sql == statement.sql => Clone::clone(stmt),
+                _ => {
+                    let stmt = handler.prepare(statement.sql).await?;
+                    prepared = Some((statement.sql, stmt.clone()));
+                    stmt
+                }
+            };
+            run(handler, &stmt, statement).await?;
         }
         // The wrapper records its patch after the handler, in the same
         // transaction, whether or not the write matched a row.
@@ -170,8 +180,11 @@ impl Projection for Dimensions {
 }
 
 /// Runs the planned statement, refusing a placeholder of another type.
-async fn run(handler: &mut Handler<'_>, planned: &Statement) -> Result<(), Error> {
-    let stmt = handler.prepare(planned.sql).await?;
+async fn run(
+    handler: &mut Handler<'_>,
+    stmt: &tokio_postgres::Statement,
+    planned: &Statement,
+) -> Result<(), Error> {
     let expected = params(planned.sql).ok_or(Error::State)?;
     if stmt.params() != expected || planned.values.len() != expected.len() {
         return Err(Error::State);
@@ -182,7 +195,7 @@ async fn run(handler: &mut Handler<'_>, planned: &Statement) -> Result<(), Error
         .map(|v| TextBind(v.as_deref()))
         .collect();
     let refs: Vec<&(dyn ToSql + Sync)> = binds.iter().map(|b| b as &(dyn ToSql + Sync)).collect();
-    handler.execute(&stmt, &refs).await.map(drop)
+    handler.execute(stmt, &refs).await.map(drop)
 }
 
 #[cfg(test)]

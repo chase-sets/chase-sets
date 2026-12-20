@@ -58,8 +58,8 @@ does.
 The incumbent's throws quarantine the stream on both sides: a stream outside
 `catalog.dimension-` for every handler but created, a localized text key
 `normalizeLocaleCode` refuses, and a reorder without a list. So do
-PostgreSQL's rejections (a NULL id, key or order, a text order or value that
-does not parse, an option's dimension never created). Each throw is checked
+PostgreSQL's rejections (a NULL id, key or order, an order or value that does
+not parse, an option's dimension never created). Each throw is checked
 before any bind this port stalls on, as the incumbent throws before
 node-postgres binds.
 
@@ -67,9 +67,10 @@ Catalog declares no projection group for this projection. The runtime builds
 a local group at revision 1 with no owned tables and no reset strategy, so its
 rebuild clears nothing. This port uses `replay-only`, which also clears
 nothing: a recovery or rebuild re-applies every fact over the kept rows and
-rewrites the same outbox rows. Every write is an upsert or an update to the
-fact's values, so the parity test shows a replay leaving the rows as they were
-and both sides settling the same generation.
+rewrites the same outbox rows. For each stream that starts with its creation,
+every write is an upsert or an update to the fact's values, so the parity test
+shows a replay restoring rows changed out of band and both sides settling the
+same generation.
 
 ## Differences from the incumbent
 
