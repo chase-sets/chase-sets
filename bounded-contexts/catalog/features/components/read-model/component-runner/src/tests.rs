@@ -263,7 +263,10 @@ fn revised_and_configured_take_their_id_from_the_stream() {
     let v = &statement.values;
     assert_eq!(v[0], s("cmp_1"));
     assert_eq!(v[3], s("Card face"));
-    assert_eq!(jsonb(&v[6]), json!([{ "fieldId": "fld_1", "required": true }]));
+    assert_eq!(
+        jsonb(&v[6]),
+        json!([{ "fieldId": "fld_1", "required": true }])
+    );
     // An undefined rule list binds NULL, which the column refuses.
     assert_eq!(v[7], None);
     assert_eq!(v[8], s(AT));
@@ -294,7 +297,11 @@ fn rules_add_as_one_member_arrays_and_remove_by_text() {
         added(json!({ "fieldId": "fld_1", "required": false, "extra": 1 })),
         Statement {
             sql: FIELD_RULE_ADDED_SQL,
-            values: vec![s("cmp_1"), s(r#"[{"fieldId":"fld_1","required":false}]"#), s(AT)]
+            values: vec![
+                s("cmp_1"),
+                s(r#"[{"fieldId":"fld_1","required":false}]"#),
+                s(AT)
+            ]
         }
     );
     // Undefined members are left out; null is kept.
@@ -310,7 +317,11 @@ fn rules_add_as_one_member_arrays_and_remove_by_text() {
     assert_eq!(jsonb(&statement.values[1]), json!([rule]));
     for (kind, sql, member) in [
         (FIELD_RULE_REMOVED, FIELD_RULE_REMOVED_SQL, "fieldId"),
-        (DIMENSION_RULE_REMOVED, DIMENSION_RULE_REMOVED_SQL, "dimensionId"),
+        (
+            DIMENSION_RULE_REMOVED,
+            DIMENSION_RULE_REMOVED_SQL,
+            "dimensionId",
+        ),
     ] {
         assert_eq!(
             write(kind, json!({ member: "x" })),
@@ -393,7 +404,11 @@ fn shapes_this_port_does_not_build_stall() {
         Err(Stop::ArrayBind("key"))
     );
     assert_eq!(
-        planned(RULES_CONFIGURED, STREAM, with("key", Some(json!({ "a": 1 })))),
+        planned(
+            RULES_CONFIGURED,
+            STREAM,
+            with("key", Some(json!({ "a": 1 })))
+        ),
         Err(Stop::ObjectBind("key"))
     );
     assert_eq!(
@@ -408,7 +423,10 @@ fn shapes_this_port_does_not_build_stall() {
         ),
         Err(Stop::ForeignLocale)
     );
-    assert_eq!(planned("catalog.component.viewed", STREAM, json!(1)), Ok(None));
+    assert_eq!(
+        planned("catalog.component.viewed", STREAM, json!(1)),
+        Ok(None)
+    );
 }
 
 #[test]
