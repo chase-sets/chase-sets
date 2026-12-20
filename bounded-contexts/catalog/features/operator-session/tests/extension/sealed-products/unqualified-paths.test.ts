@@ -20,6 +20,9 @@ const offer = () => ({
 });
 const searchWith = (...changes: Record<string, unknown>[]) => {
   const body = page(0, changes.length);
+  body.results[0]!.aggregations!.productTypeName = [
+    { value: "Sealed Products", urlValue: "sealed-products", count: changes.length, isActive: false },
+  ];
   const products = body.results[0]!.results as Record<string, unknown>[];
   changes.forEach((change, index) => Object.assign(products[index]!, change));
   return body;

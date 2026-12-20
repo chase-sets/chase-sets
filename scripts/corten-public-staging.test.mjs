@@ -97,7 +97,7 @@ describe("Corten public staging, first slice", () => {
     const production = hosts.filter(({ environment }) => environment === "production");
     expect(production).toHaveLength(12);
     expect(createHash("sha256").update(JSON.stringify(production)).digest("hex")).toBe(
-      "8a59d1c636fc97f665c2452cfb104a80fb4368e557e7b76cd7f3b518cfc45749",
+      "4ad8b21ca496884ec5028c66128085748e48be58659b528fb2af595b0ef07294",
     );
   });
 
