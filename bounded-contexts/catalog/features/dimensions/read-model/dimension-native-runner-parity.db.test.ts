@@ -572,15 +572,7 @@ it.skipIf(!config)(
         expect(
           (await options(native))
             .filter((o) => o.dimension_id === "c_a")
-            .map((o) => [
-            o.option_id,
-            o.code,
-            o.label,
-            o.display_order,
-            o.numeric_value,
-            o.status,
-            o.applies_when,
-          ]),
+            .map((o) => [o.option_id, o.code, o.label, o.display_order, o.numeric_value, o.status, o.applies_when]),
         ).toEqual([
           ["o1", "holo2", "Holo 2", 1, "2", "active", '[{"optionIds": ["x"], "dimensionId": "d2"}]'],
           ["o2", "foil", "Foil 2", 2, "3", "active", "[]"],
@@ -627,7 +619,9 @@ it.skipIf(!config)(
         const kept = { rows: await rows(native), options: await options(native) };
         const tamper = async () => {
           for (const db of [native, inc]) {
-            await db.query("UPDATE catalog_dimensions SET name='tampered', option_matching='range' WHERE dimension_id='c_a'");
+            await db.query(
+              "UPDATE catalog_dimensions SET name='tampered', option_matching='range' WHERE dimension_id='c_a'",
+            );
             await db.query(
               "UPDATE catalog_dimension_options SET label='tampered', applies_when='[9]', display_order=99 WHERE option_id='o1'",
             );
@@ -788,13 +782,13 @@ const RECEIPTS = [
   "b-native=applied 34 1",
   "f-steps=reset,completed",
   "f-incumbent=completed",
-  "f-generation={\"state\":\"active\",\"rebuilding\":false,\"projection_revision\":1}",
+  'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
   "f-current=current",
   "f-after=applied 34 0",
   "g-steps=reset,completed",
   "g-after=applied 34 0",
   "d=applied 47 13",
-  "d-blocked=[[\"catalog.dimension-q1\",1],[\"catalog.dimension-q2\",0],[\"catalog.dimension-q4\",0],[\"catalog.dimension-q5\",0],[\"catalog.dimension-q6\",0],[\"catalog.dimension-q7\",0],[\"catalog.dimension-q8\",0],[\"catalog.dimensionx-q3\",0]]",
+  'd-blocked=[["catalog.dimension-q1",1],["catalog.dimension-q2",0],["catalog.dimension-q4",0],["catalog.dimension-q5",0],["catalog.dimension-q6",0],["catalog.dimension-q7",0],["catalog.dimension-q8",0],["catalog.dimensionx-q3",0]]',
   "d-retry=still blocked",
   "d-retry-none=already resolved",
   "d-retry-incumbent=still-blocked",
