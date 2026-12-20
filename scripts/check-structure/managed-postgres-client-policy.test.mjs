@@ -1787,8 +1787,8 @@ describe("managed Postgres Rust client recognition", () => {
     [runnerRelative + "/src/recovery.rs", "WHERE contype = 'f'", "WHERE contype = 'c'"],
     [
       runnerRelative + "/src/postgres/source.rs",
-      "SELECT performed_by_user_id, for_account_id FROM",
-      "SELECT performed_by_user_id, tenant_id FROM",
+      "SELECT performed_by_user_id, for_account_id, tenant_id FROM",
+      "SELECT performed_by_user_id, tenant_id, for_account_id FROM",
     ],
   ])("refuses the unchanged item ledger writer manifest after changing %s: %s", (target, before, after) => {
     const files = itemLedgerWriterFiles();
