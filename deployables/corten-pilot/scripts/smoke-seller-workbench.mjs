@@ -230,7 +230,7 @@ async function seller(width, theme, js, forcedColors = "none") {
   });
   await reviewListings(page, account, width, theme, js);
   if (forcedColors === "active") {
-    const focusTarget = page.locator("main :is(a, button, input, summary, select):visible").first();
+    const focusTarget = page.getByRole("button", { name: "Yes, all raw cards", exact: true });
     await expect(focusTarget).toBeVisible();
     await focusTarget.focus();
     await expect(focusTarget).toBeFocused();
