@@ -384,15 +384,15 @@ it.skipIf(!config)(
       const store = createPostgresEventStore({ pool: source });
       const context = {
         tenantId: "tnt_pricing_catalog_input_fixture",
-        audit: { performedByUserId: "usr_audit" },
+        audit: { performedByUserId: "usr_audit", forAccountId: "acc_fixture" },
       } as EventStoreContext;
       async function appendTo(streamId: string, type: string, payload: JsonObject) {
-        const [fact] = await store.appendToStream({
-          streamId,
-          expectedVersion: "any",
-          context,
-          events: [{ eventType: type, payload }],
-        });
+        const [fact] = await store
+          .appendToStream({ streamId, expectedVersion: "any", context, events: [{ eventType: type, payload }] })
+          .catch((error: unknown) => {
+            console.error("DEBUG append", type, (error as { cause?: unknown }).cause, (error as { details?: unknown }).details);
+            throw error;
+          });
         return Number(fact!.globalPosition);
       }
       const category = (id: string, type: string, data: Record<string, unknown> = {}, streamId = "catalog.category-" + id) =>
