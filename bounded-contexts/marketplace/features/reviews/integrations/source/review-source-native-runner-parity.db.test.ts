@@ -504,7 +504,7 @@ it.skipIf(!config)(
       const notified = async () =>
         (
           await native.query<{ n: string }>(
-            "SELECT idempotency_key||' '||channel AS n FROM notification_outbox ORDER BY idempotency_key,channel",
+            "SELECT substring(idempotency_key FROM '^notifications:marketplace:review_opportunity:([^:]+:[^:]+):')||' '||channel AS n FROM notification_outbox ORDER BY 1",
           )
         ).rows.map((r) => r.n);
       await withProbe(config, fixture.passwords, async (probe) => {
@@ -663,20 +663,64 @@ it.skipIf(!config)(
         console.info("e: replay with blocked streams settles the same on both");
 
         // A delivery time Date.parse reads but this port's evaluated subset
-        // does not: the incumbent applies it, the native pass stalls without
-        // moving its checkpoint or quarantining (the pre-cutover census).
+        // does not: the incumbent applies it, while the native pass stops
+        // before it, neither applying nor quarantining it, every time (the
+        // pre-cutover census).
         await shipment("created", "shp_h", { orderId: "ord_7", createdAt: at(0) });
-        await shipment("delivered", "shp_h", { deliveredAt: "2026-12-01T10:00:00+0530" });
-        const stalledAt = (await checkpoint(native, "shipments"))?.pos;
+        const stalled = await shipment("delivered", "shp_h", { deliveredAt: "2026-12-01T10:00:00+0530" });
         note("h", await probe({ group: "shipments" }));
-        expect((await checkpoint(native, "shipments"))?.pos).toEqual(stalledAt);
+        note("h-again", await probe({ group: "shipments" }));
+        expect(Number((await checkpoint(native, "shipments"))?.pos)).toBe(stalled - 1);
+        expect((await ledger(native)).filter((l) => Number(l.global_position) === stalled)).toEqual([]);
         expect((await quarantineDetail(native)).blocked).toEqual((await quarantineDetail(inc)).blocked);
         note("h-incumbent", String((await ts("shipments")).processed));
         console.info("h: an unevaluated time form stalls the native pass only");
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each pass receipt is checkpoint and processed count.
-      expect(receipts).toEqual([]);
+      expect(receipts).toEqual([
+        "empty=applied 0 0",
+        // The type filters pass over the paid order and a support message.
+        "a-orders=applied 27 7",
+        "a-shipments=applied 27 12",
+        "a-support=applied 27 6",
+        // ord_1 was held and released (cycle 1). After the seller-responsible
+        // cancellation ord_3 has the buyer's direction only, and ord_4's hold
+        // covers the buyer's direction alone.
+        'a-pages=["ord_1 buyer allowed 1","ord_1 seller allowed 1","ord_2 buyer allowed 0","ord_2 seller allowed 0","ord_3 buyer allowed 0","ord_4 buyer held 1","ord_4 seller allowed 0"]',
+        // Only a buyer with an email has the email channel.
+        'a-notified=["ord_1:acc_b1 email","ord_1:acc_b1 web","ord_1:acc_s1 web","ord_2:acc_b2 web","ord_2:acc_s2 web","ord_3:acc_b3 email","ord_3:acc_b3 web","ord_4:acc_b1 web","ord_4:acc_s1 web"]',
+        "c-orders=applied 36 2",
+        "c-shipments=applied 36 2",
+        "c-support=applied 36 5",
+        'c-pages=["ord_2 buyer allowed 0","ord_2 seller allowed 1","ord_3 buyer allowed 0","ord_4 buyer allowed 1","ord_4 seller allowed 0","ord_5 buyer allowed 0","ord_5 seller allowed 0","ord_8 buyer expired 0","ord_8 seller expired 0"]',
+        'c-notified=["ord_1:acc_b1 email","ord_1:acc_b1 web","ord_1:acc_s1 web","ord_2:acc_b2 web","ord_2:acc_s2 web","ord_3:acc_b3 email","ord_3:acc_b3 web","ord_4:acc_b1 web","ord_4:acc_s1 web","ord_5:acc_b1 email","ord_5:acc_b1 web","ord_5:acc_s2 web","ord_8:acc_b3 email","ord_8:acc_b3 web","ord_8:acc_s1 web"]',
+        "b-incumbent=1",
+        "b-native=applied 38 1",
+        "f-orders=reset,completed",
+        "f-orders-incumbent=completed",
+        "f-orders-current=current",
+        "f-support=reset,completed",
+        "f-support-incumbent=completed",
+        "f-support-current=current",
+        "g-steps=reset,completed",
+        "g-after=applied 38 0",
+        // Two order quarantines, the creation q2 defers and the valid ord_7.
+        "d-orders=applied 45 3",
+        "d-shipments=applied 45 1",
+        "d-support=applied 45 3",
+        'd-blocked=[["ordering.order-q2",1],["fulfillment.shipment-shp_1",0],["support.support-request-q1",0],["support.support-request-q4",0],["support.support-request-q5",0]]',
+        "d-retry=still blocked",
+        "d-retry-none=already resolved",
+        "d-retry-incumbent=still-blocked",
+        // Replay stops at the first blocked stream on each side.
+        "e-steps=reset,recovery stalled",
+        "e-incumbent=Projection group 'marketplace.marketplace-review-support-source-projection' cannot complete rebuild with blocked streams.",
+        'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',
+        "h=page refused",
+        "h-again=page refused",
+        "h-incumbent=2",
+      ]);
     } finally {
       await closeMultiContextTestPools(pools);
     }
