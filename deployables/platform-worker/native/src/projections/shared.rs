@@ -111,6 +111,8 @@ groups! {
         streams: chase_sets_catalog_attention_dismissal_runner::STREAM_PREFIXES;
     "scope-mapping" => chase_sets_catalog_provider_scope_mapping_runner,
         streams: chase_sets_catalog_provider_scope_mapping_runner::STREAM_PREFIXES;
+    "catalog-category" => chase_sets_catalog_category_runner,
+        streams: chase_sets_catalog_category_runner::STREAM_PREFIXES;
     "cart" => chase_sets_checkout_cart_runner,
         streams: chase_sets_checkout_cart_runner::STREAM_PREFIXES;
     "checkout-session" => chase_sets_checkout_session_runner,
