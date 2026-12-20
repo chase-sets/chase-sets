@@ -177,7 +177,7 @@ pub const COMPONENTS: &[Component] = &[
     theme::TOKENS,
     theme::PageCanvas,
     platform::ui::motion::Motion,
-    platform::ui::motion::PageTransition,
+    platform::ui::motion::PageTransition {},
     platform::ui::motion::page::COMPONENT,
     platform::ui::appearance::AppearanceSheet,
     platform::ui::appearance::handlers::COMPONENT,

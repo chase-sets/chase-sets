@@ -48,7 +48,7 @@ pub const COMPONENTS: &[Component] = &[
     platform::ui::icon::Icon,
     platform::ui::orientation::OrientationRail,
     platform::ui::motion::Motion,
-    platform::ui::motion::PageTransition,
+    platform::ui::motion::PageTransition {},
     platform::ui::motion::page::COMPONENT,
     platform::ui::visually_hidden::VisuallyHidden,
     platform::ui::progress::Progress,
