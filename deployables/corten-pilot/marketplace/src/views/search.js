@@ -46,15 +46,15 @@ export function resultFocus(results, signal) {
   transition.finished.then(
     () => {
       if (signal.aborted || nav.currentEntry !== currentEntry || document.activeElement !== document.body) return;
-      requestAnimationFrame(() =>
-        requestAnimationFrame(() => {
-          for (const link of results.querySelectorAll("h3 a")) {
-            if (!(link instanceof HTMLAnchorElement) || link.href !== href) continue;
-            link.focus();
-            return;
-          }
-        }),
-      );
+      setTimeout(() => {
+        if (signal.aborted || nav.currentEntry !== currentEntry || document.activeElement !== document.body) return;
+        for (const link of results.querySelectorAll("h3 a")) {
+          if (!(link instanceof HTMLAnchorElement) || link.href !== href) continue;
+          link.focus({ preventScroll: true });
+          link.scrollIntoView({ block: "nearest", inline: "nearest" });
+          return;
+        }
+      }, 0);
     },
     () => {},
   );
