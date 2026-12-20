@@ -152,10 +152,7 @@ async function assertCheckoutRouteFrame(page, actionName) {
     (await page.getByRole("main").getByText(actionName, { exact: true }).count()) > 0,
     `${actionName} action missing`,
   );
-  assert(
-    await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
-    "checkout route overflow",
-  );
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), "checkout route overflow");
 }
 
 async function storefront(page, js, theme) {
