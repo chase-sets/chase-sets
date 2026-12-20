@@ -1,0 +1,12 @@
+{
+  "dir": "bounded-contexts/marketplace/features/seller-metrics/integrations/source/seller-metrics-runner",
+  "holds": "The Marketplace seller metrics source runner holds Marketplace's seller metrics source and summary writes, and reads the shared Fact and Marketplace's policy documents.",
+  "manifest": "c472b10abfa16e17f4937a9853a53b4d290ac973031344b564e323f9417d376f",
+  "consumers": {
+    "examples/seller_metrics_runner_parity.rs": "703693549c69805cf04210a4341a4d82b01331e2bf6d36c4cd2b7d0e8e2b9eca",
+    "src/lib.rs": "fb61562b21cb58ec7187f2c89a3bc890e172bcb64ee7e6d81510f29d2bb8ff2b",
+    "src/policy.rs": "7c07b1d97c962c7e088621c4b39e2ddc8f0430aac04a4b36c0a4b8d7726c1882",
+    "src/postgres.rs": "23eb0edd7d1ac38ffb200af4015a137c05e65f0b69eb75518541c619e87097ec",
+    "src/tests.rs": "b7fb9a89850c568c0d8ee3954e9579c114fd40b29c2639c85282dcb8c91b2381"
+  }
+}
