@@ -226,6 +226,12 @@ async function seller(width, theme, js, forcedColors = "none") {
       commands.push(new URL(request.url()).pathname);
   });
   await reviewListings(page, account, width, theme, js);
+  await expect(page.locator("main")).toHaveCount(1);
+  await expect(page.locator("main h1")).toHaveCount(1);
+  assert(
+    await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
+    `seller route overflow at ${width}`,
+  );
   if (forcedColors === "active") {
     const focusTarget = page.getByRole("button", { name: "Yes, all raw cards", exact: true });
     await expect(focusTarget).toBeVisible();
