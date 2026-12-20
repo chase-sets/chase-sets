@@ -4383,7 +4383,7 @@ jobs:
         working-directory: infrastructure/digitalocean/platform
         run: terraform fmt -check -recursive
 
-      - name: Configure production Kubernetes context for revocation prepare
+      - name: Configure production marker recovery context
         if: env.SHOULD_DEPLOY != 'false'
         uses: ./.github/actions/production-marker-recovery-context
         with:

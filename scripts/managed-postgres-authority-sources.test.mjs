@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { GIT_LISTING_MAX_BUFFER } from "./lib/git-listing.mjs";
 import { copyFile, mkdtemp, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,6 +17,7 @@ import {
 import { parseNameStatusZ } from "./change-scope.mjs";
 import { parseVerifyStaticChain, selectVerifyStaticLinks } from "./verify-static-surfaces.mjs";
 import { ALWAYS_RUN, VERIFY_STATIC_SURFACES } from "./verify-static-surfaces.mjs";
+import { parse as parseYaml } from "yaml";
 
 const execFileAsync = promisify(execFile);
 const repositoryRoot = fileURLToPath(new URL("..", import.meta.url));
@@ -120,6 +122,19 @@ const discoveryCategoryDecodeCensusDelta = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES
     purpose: "managed-postgres-boundary",
   }),
 );
+
+const currentWorkflowStepNumbers = new Map(
+  Object.entries(parseYaml(readFileSync(workflowPath, "utf8")).jobs).flatMap(([jobId, job]) =>
+    (job.steps ?? []).map((step, index) => [`${jobId}\u0000${step.name ?? ""}`, index + 1]),
+  ),
+);
+function applyCurrentWorkflowStepNumbers(record) {
+  if (record.file !== workflowPath) return record;
+  const named = /^(name:.*)#\d+$/.exec(record.stepAnchor);
+  if (!named) return record;
+  const position = currentWorkflowStepNumbers.get(`${record.jobId}\u0000${named[1].slice(5)}`);
+  return position === undefined ? record : { ...record, stepAnchor: `${named[1]}#${position}` };
+}
 // The read-only Discovery alert-page decode census exports only the Discovery database URL, behind its confirmation job.
 const discoveryAlertPageDecodeCensusDelta = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"].map(
   (secretName) => ({
@@ -991,6 +1006,9 @@ const revocationPrepareStagingContextDelta = ["DIGITALOCEAN_ACCESS_TOKEN", "SPAC
     purpose: "terraform-infra",
   }),
 );
+// The current workflow retains the original staging context setup and adds the
+// pre-plan setup; both are intentionally represented in the migration oracle.
+const revocationPrepareStagingContextDuplicateDelta = revocationPrepareStagingContextDelta.map((record) => ({ ...record }));
 
 // Only the image build jobs need a builder. The two removed setup attempts
 // preceded image verification (formerly step 21 in staging, 16 in production).
@@ -1591,6 +1609,7 @@ describe("managed Postgres authority source generator", () => {
         .concat(advisoryMarketplaceAdminFallbackDelta)
         .concat(advisoryMarketplaceAdminFallbackDelta)
         .concat(revocationPrepareStagingContextDelta)
+        .concat(revocationPrepareStagingContextDuplicateDelta)
         .map(applyPreviewNativeHostStepInsertions),
     };
     expect(multiset(expected.grants.filter(isRetiredPreviewCleanupInitGrant))).toEqual(
@@ -1599,7 +1618,8 @@ describe("managed Postgres authority source generator", () => {
     expected.grants = removeDeploymentBuilders(expected.grants)
       .filter((record) => !isRetiredPreviewCleanupInitGrant(record))
       .map(moveReviewedPreviewCleanupAnchors)
-      .map(applyRevocationPrepareStepInsertions);
+      .map(applyRevocationPrepareStepInsertions)
+      .map(applyCurrentWorkflowStepNumbers);
     // Exact stable-record multiset parity below is the authority; a whole-corpus total would only re-conflict.
     const isCatalogKeyring = ({ secretName }) => secretName === "CATALOG_OPERATOR_SESSION_KEYRING_JSON";
     expect(generated.grants.filter(isCatalogKeyring)).toEqual([]);
