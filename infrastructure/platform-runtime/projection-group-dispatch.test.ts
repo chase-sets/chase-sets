@@ -166,7 +166,14 @@ describe("multi-source group dispatch", () => {
   };
 
   function fixture() {
-    const state = members.map(() => ({ position: 5n, head: 9n, owner: "old" as string, token: 1n }));
+    // `marker` null stands for a checkpoint with no recovery marker; otherwise the marker covers it.
+    const state = members.map(() => ({
+      position: 5n,
+      head: 9n,
+      owner: "old" as string,
+      token: 1n,
+      marker: undefined as null | undefined,
+    }));
     const status = (i: number) => ({
       checkpointKey: members[i]!.checkpointKey,
       initialized: true,
@@ -199,7 +206,12 @@ describe("multi-source group dispatch", () => {
           const s = state[i]!;
           return {
             rows: [
-              { position: String(s.position), marker: String(s.position), owner: s.owner, token: String(s.token) },
+              {
+                position: String(s.position),
+                marker: s.marker === null ? null : String(s.position),
+                owner: s.owner,
+                token: String(s.token),
+              },
             ],
           };
         },
@@ -273,6 +285,18 @@ describe("multi-source group dispatch", () => {
     expect(f.port.run).toHaveBeenCalledTimes(1);
     // A checkpoint that is not one of the group's members is refused.
     await expect(f.dispatch.pass({ checkpointKey: "other:ordering:v1" })).rejects.toThrow("handback");
+  });
+
+  it("runs a member whose checkpoint never left 0 without a recovery marker, and refuses one past 0", async () => {
+    const f = fixture();
+    // The second member's source has no facts yet: its checkpoint is 0 with no marker.
+    Object.assign(f.state[1]!, { position: 0n, head: 0n, marker: null });
+    f.port.run.mockImplementationOnce(async () => f.apply([9n, undefined]));
+    await expect(f.dispatch.pass()).resolves.toMatchObject({ kind: "applied", processed: 4 });
+    // Past 0 a member's marker must cover its checkpoint.
+    Object.assign(f.state[1]!, { position: 5n, head: 9n });
+    await expect(f.dispatch.pass()).rejects.toThrow("handback");
+    expect(f.port.run).toHaveBeenCalledTimes(1);
   });
 
   it("accepts a member the host did not run only if it has not moved", async () => {
