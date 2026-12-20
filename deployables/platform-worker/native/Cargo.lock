@@ -226,6 +226,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-catalog-category-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-catalog-mirror"
 version = "0.1.0"
 dependencies = [
@@ -1102,6 +1114,7 @@ dependencies = [
  "chase-sets-authenticity-case-runner",
  "chase-sets-bounded-context-runtime",
  "chase-sets-catalog-attention-dismissal-runner",
+ "chase-sets-catalog-category-runner",
  "chase-sets-catalog-provider-scope-mapping-runner",
  "chase-sets-channel-fulfillment-item-facts-runner",
  "chase-sets-checkout-cart-runner",
