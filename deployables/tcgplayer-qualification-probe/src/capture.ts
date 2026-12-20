@@ -65,7 +65,7 @@ function instant(value: unknown): string {
   return result;
 }
 function nonnegative(value: unknown): number {
-  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0 || value > 65_536) fail("bytes");
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0 || value > 16_777_216) fail("bytes");
   return value;
 }
 function decodeClosedValue(value: unknown): ClosedValue {
@@ -122,6 +122,7 @@ function decodeHop(value: unknown, expectedHop: (typeof allHops)[number]): Captu
     fail("status");
   const contentType = row.contentType === null ? null : text(row.contentType, 128).toLowerCase();
   const byteSize = nonnegative(row.byteSize);
+  if (mutationHops.includes(expectedHop as (typeof mutationHops)[number]) && byteSize > 65_536) fail("bytes");
   if (
     typeof row.durationMs !== "number" ||
     !Number.isSafeInteger(row.durationMs) ||

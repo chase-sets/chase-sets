@@ -210,63 +210,6 @@ function selectedRows(rows) {
     .filter(Boolean);
   return preferred.length === 2 ? preferred : eligible.slice(0, 2);
 }
-function bodyFor(kind, rows, continuation, filename) {
-  const params = new URLSearchParams();
-  const fields =
-    kind === "initialize"
-      ? ["filename", "type"]
-      : kind === "upload"
-        ? [
-            "data[n][Id]",
-            "data[n][ProductConditionId]",
-            "data[n][CategoryName]",
-            "data[n][SetName]",
-            "data[n][ProductName]",
-            "data[n][ConditionName]",
-            "data[n][AddToQuantity]",
-            "data[n][MyPrice]",
-            "data[n][ProOnlineStoreReserveQuantity]",
-            "data[n][ProOnlineStorePrice]",
-            "data[n][Number]",
-            "data[n][isPriceValid]",
-            "stagedPricingUploadId",
-            "fileName",
-            "type",
-          ]
-        : ["stagedPricingUploadId", "productCount", "type"];
-  for (const [index, row] of rows.entries())
-    for (const field of fields.filter((key) => key.includes("[n]"))) {
-      const key = field.replace("[n]", `[${index}]`);
-      const source = {
-        "data[n][Id]": row["TCGplayer Id"],
-        "data[n][ProductConditionId]": row["ProductConditionId"] || row["Condition"],
-        "data[n][CategoryName]": row["CategoryName"] || row["Product Line"],
-        "data[n][SetName]": row["SetName"] || row["Set Name"],
-        "data[n][ProductName]": row["ProductName"] || row["Product Name"],
-        "data[n][ConditionName]": row["ConditionName"] || row["Condition"],
-        "data[n][AddToQuantity]": row["Add to Quantity"],
-        "data[n][MyPrice]": row["TCG Marketplace Price"],
-        "data[n][ProOnlineStoreReserveQuantity]": "",
-        "data[n][ProOnlineStorePrice]": "",
-        "data[n][Number]": row.Number,
-        "data[n][isPriceValid]": "true",
-      }[field];
-      if (typeof source !== "string") throw new Error("row-field-missing");
-      params.append(key, source);
-    }
-  for (const field of fields.filter((key) => !key.includes("[n]")))
-    params.append(
-      field,
-      field === "filename" || field === "fileName"
-        ? filename
-        : field === "type"
-          ? "csv"
-          : field === "stagedPricingUploadId"
-            ? continuation
-            : String(rows.length),
-    );
-  return params.toString();
-}
 async function workerRequest(phase, body, continuationField = null) {
   const started = performance.now();
   const response = await fetch(`${HOST}${phase === "priorRead" || phase === "finalRead" ? READ_PATH : PATHS[phase]}`, {
@@ -341,13 +284,24 @@ async function runBatch() {
     "TCG Marketplace Price": price(minorPrice(row["TCG Marketplace Price"]) + 1),
   }));
   const filename = `founder-${Date.now()}.csv`;
-  const init = await workerRequest("initialize", bodyFor("initialize", composed, "pending", filename));
+  const product = await import("./product-runtime.js");
+  const initialEnvelope = product.buildTcgplayerStagedImportEnvelope({
+    classification: product.founderClassification,
+    composedRows: composed,
+    continuation: { stagedPricingUploadId: "pending", batchFileName: filename },
+  });
+  const init = await workerRequest("initialize", initialEnvelope.initialize);
   if (init.response.status !== 200 || !init.continuation || !init.continuationType)
     throw new Error("initialize-refused");
-  const upload = await workerRequest("upload", bodyFor("upload", composed, init.continuation, filename));
+  const envelope = product.buildTcgplayerStagedImportEnvelope({
+    classification: product.founderClassification,
+    composedRows: composed,
+    continuation: { stagedPricingUploadId: init.continuation, batchFileName: filename },
+  });
+  const upload = await workerRequest("upload", envelope.upload);
   if (upload.response.status !== 200) throw new Error("upload-refused");
   await new Promise((resolve) => setTimeout(resolve, SPACING_MS));
-  const finalize = await workerRequest("finalize", bodyFor("finalize", composed, init.continuation, filename));
+  const finalize = await workerRequest("finalize", envelope.finalize);
   if (finalize.response.status !== 200) throw new Error("finalize-refused");
   await new Promise((resolve) => setTimeout(resolve, SPACING_MS));
   const r4 = await workerRequest("finalRead");

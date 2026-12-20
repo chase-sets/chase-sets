@@ -91,6 +91,17 @@ describe("staged-import qualification capture", () => {
     secret.hops[1].shape.fields[0].key = "session-key";
     expect(() => qualificationFromCapture(secret)).toThrow(/field/);
   });
+  it("refuses missing headers, unnormalized keys and oversized acknowledgements", () => {
+    const missing = structuredClone(receipt()) as any;
+    missing.readbackHeader = ["TCGplayer Id"];
+    expect(() => qualificationFromCapture(missing)).toThrow(/qualification/);
+    const unnormalized = structuredClone(receipt()) as any;
+    unnormalized.pageOrigin.forms[1].fields[0] = "data[0][Id]";
+    expect(() => qualificationFromCapture(unnormalized)).toThrow(/field-mapping/);
+    const oversized = structuredClone(receipt()) as any;
+    oversized.hops[1].byteSize = 65_537;
+    expect(() => decodeCaptureReceipt(oversized)).toThrow(/bytes/);
+  });
   it("rejects unknown receipt members before hashing", () => {
     const extra = { ...receipt(), unexpected: true };
     expect(() => decodeCaptureReceipt(extra)).toThrow(/record/);
