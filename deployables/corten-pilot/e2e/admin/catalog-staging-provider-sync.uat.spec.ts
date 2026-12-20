@@ -8017,6 +8017,8 @@ async function wholeGameSettle(
     }
     for (const { readyDrafts, preview } of publishPlans) {
       if (readyDrafts.length === 0) continue;
+      // Retain the receipt field name for existing readers; it counts explicit-ID publish selections.
+      counts.publishFilters += 1;
       const jobId = await submitWholeGamePublish(
         page,
         preview.item_ids.filter((id) => readyDrafts.some((draft) => draft.catalogItemId === id)),
@@ -9867,10 +9869,6 @@ test.describe("catalog whole-game rehearsal journeys", () => {
       }
       if (request.path === "/api/catalog/source-observations/merge-candidates")
         return { json: { items: [], total: 0 } };
-      if (request.path.startsWith("/api/catalog/items/")) {
-        const id = request.path.split("/").at(-1)!;
-        return { json: { catalog_item_id: id, blueprint_id: "blueprint-1", status: items.get(id) } };
-      }
       if (request.path === "/api/catalog/items/bulk-publish/preview") {
         return {
           json: {
@@ -9894,6 +9892,10 @@ test.describe("catalog whole-game rehearsal journeys", () => {
             ],
           },
         };
+      }
+      if (request.path.startsWith("/api/catalog/items/")) {
+        const id = request.path.split("/").at(-1)!;
+        return { json: { catalog_item_id: id, blueprint_id: "blueprint-1", status: items.get(id) } };
       }
       if (request.path === "/catalog/catalog-items") return { html: "<h1>Catalog Items</h1>", corten: true };
       if (request.path === "/catalog/catalog-items/bulk") {
@@ -9925,6 +9927,8 @@ test.describe("catalog whole-game rehearsal journeys", () => {
     expect(blockedReceipt).toMatchObject({
       state: "blocked",
       settle: {
+        publishPreviewed: 1,
+        publishFilters: 1,
         published: 1,
         draftsRemaining: 0,
         draftsBlocked: 1,
