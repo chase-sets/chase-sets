@@ -271,6 +271,12 @@ Provider-owned embedded flows resolve this neutral contract; browser adapters do
 
 Use the real marketplace and admin applications as the default visual validation surfaces, and use `pnpm run test:design-system` for component-level regression checks.
 
+Every route in `ROUTE_VISUAL_CONTRACT.json` must declare the canonical rendered
+assertion set: `landmark`, `focus`, `overflow`, `actions`, and `states`. Capture
+scripts are responsible for proving those assertions across every contract
+viewport, theme, motion mode, forced-colors mode, and loading/ready/empty/error
+state. A route is not visually adopted by listing its path alone.
+
 Use `packages/design-system/src/` as the canonical component inventory. Avoid maintaining hand-written component lists that can drift from exports.
 
 ## Motion

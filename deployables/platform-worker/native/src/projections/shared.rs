@@ -252,6 +252,8 @@ groups! {
         streams: &[];
     "discovery-offer" => chase_sets_discovery_offer_standing_runner,
         streams: &[];
+    "item-detail" => chase_sets_discovery_item_detail_runner,
+        streams: &[];
     "identity-account" => chase_sets_identity_account_runner,
         streams: chase_sets_identity_account_runner::STREAM_PREFIXES;
     "consent" => chase_sets_identity_consent_runner,
