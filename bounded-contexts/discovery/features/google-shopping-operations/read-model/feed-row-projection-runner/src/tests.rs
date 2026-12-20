@@ -32,12 +32,7 @@ fn binds_the_registered_manifest_and_checkpoint() {
         sub["checkpointBatchSize"],
         json!(REPLAY.checkpoint_stride.get())
     );
-    for absent in [
-        "batchSize",
-        "streamPrefixes",
-        "handlerKind",
-        "inlineApply",
-    ] {
+    for absent in ["batchSize", "streamPrefixes", "handlerKind", "inlineApply"] {
         assert!(sub.get(absent).is_none(), "{absent}");
     }
     assert_eq!(REPLAY.checkpoint_stride.get(), 100);

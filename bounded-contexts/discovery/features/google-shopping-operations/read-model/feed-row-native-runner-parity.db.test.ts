@@ -538,7 +538,13 @@ it.skipIf(!config)(
         const batched = await item("item_big", "metadata-revised");
         expect(await probe({})).toBe("applied " + beforeBatch + " 500");
         expect(await cursors(native)).toEqual([
-          { projection_key: key, event_id: batched.eventId, cascade_ordinal: 0, cursor_id: "big-500", completed: false },
+          {
+            projection_key: key,
+            event_id: batched.eventId,
+            cascade_ordinal: 0,
+            cursor_id: "big-500",
+            completed: false,
+          },
         ]);
         const follower = await item("item_a", "metadata-revised");
         const batchStart = await clock(native);
@@ -556,7 +562,13 @@ it.skipIf(!config)(
         const stopped = await item("item_big", "metadata-revised");
         expect((await ts(native, control, "feed-incumbent")).processed).toBe(500);
         expect(await cursors(native)).toEqual([
-          { projection_key: key, event_id: stopped.eventId, cascade_ordinal: 0, cursor_id: "big-500", completed: false },
+          {
+            projection_key: key,
+            event_id: stopped.eventId,
+            cascade_ordinal: 0,
+            cursor_id: "big-500",
+            completed: false,
+          },
         ]);
         expect(await checkpoint(native)).toMatchObject({ pos: String(beforeIncumbent), owner: "feed-incumbent" });
         const resumeStart = await clock(native);
