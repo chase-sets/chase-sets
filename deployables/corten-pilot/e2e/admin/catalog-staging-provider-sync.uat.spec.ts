@@ -8040,13 +8040,13 @@ async function wholeGameSettle(
         runtime,
       );
     }
-    if (counts.readyRemaining === 0 && counts.draftsRemaining === 0) {
-      if ((counts.draftsBlocked ?? 0) > 0) {
-        const blockedReceipt = receipt("blocked");
-        receiptSink(blockedReceipt);
-        throw new WholeGameRehearsalRefusal("promoted-drafts-blocked");
-      }
+    if (counts.readyRemaining === 0 && counts.draftsRemaining === 0 && counts.draftsBlocked === 0) {
       return receipt("settled");
+    }
+    if (counts.readyRemaining === 0 && counts.draftsRemaining === 0 && (counts.draftsBlocked ?? 0) > 0) {
+      const blockedReceipt = receipt("blocked");
+      receiptSink(blockedReceipt);
+      throw new WholeGameRehearsalRefusal("promoted-drafts-blocked");
     }
     return receipt("running");
   } catch (error) {
