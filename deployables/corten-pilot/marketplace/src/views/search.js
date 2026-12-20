@@ -50,11 +50,7 @@ export function resultFocus(results, signal) {
         requestAnimationFrame(() => {
           for (const link of results.querySelectorAll("h3 a")) {
             if (!(link instanceof HTMLAnchorElement) || link.href !== href) continue;
-            const bounds = link.getBoundingClientRect();
-            link.focus({ preventScroll: true });
-            if (bounds.bottom <= 0 || bounds.top >= innerHeight) {
-              link.scrollIntoView({ block: "nearest", inline: "nearest" });
-            }
+            link.focus();
             return;
           }
         }),
