@@ -18,6 +18,9 @@ import { decodeCaptureReceipt, qualificationFromCapture } from "../src/capture";
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const run = promisify(execFile);
 const FLOOR_MS = 60_000;
+const CONFIRMATION = "RUN ONE BATCH";
+const OPTIONS_PORT = "qualification-probe-options";
+const LATCH_KEY = "qualificationProbeBatch";
 const storeOrigin = "https://store.tcgplayer.com";
 const paths = {
   initialize: "/admin/pricing/initializeexportcsv",
@@ -67,20 +70,44 @@ const row = (id: string, name: string, quantity: string, price: string): Row => 
   "TCG Marketplace Price": price,
   "Photo URL": "",
 });
-// The decoy is eligible and listed first: the batch must still pick the two preferred rows.
-const stagedRows = [
+const marked = ["8527463", "8527473"];
+// The founder's baseline. The decoy is eligible and listed first: the two preferred rows are still the marked ones.
+const baselineRows = [
   row("7000001", "Decoy", "9", "3.3300"),
   row("8527463", "Onyx", "4", "0.2000"),
   row("8527473", "Jasper", "6", "1.4900"),
   row("7000002", "Single", "1", "0.9900"),
 ];
-const composedRows: readonly Row[] = [
-  { ...stagedRows[1]!, "Add to Quantity": "-1", "TCG Marketplace Price": "0.21" },
-  { ...stagedRows[2]!, "Add to Quantity": "-1", "TCG Marketplace Price": "1.50" },
+const change = (rows: readonly Row[], id: string, columns: Row) =>
+  rows.map((item) => (item["TCGplayer Id"] === id ? { ...item, ...columns } : item));
+/** What the page-origin canary uploaded: both marked rows at quantity -1 and price +$0.01. */
+const canaryRows: readonly Row[] = [
+  { ...baselineRows[1]!, "Add to Quantity": "-1", "TCG Marketplace Price": "0.21" },
+  { ...baselineRows[2]!, "Add to Quantity": "-1", "TCG Marketplace Price": "1.50" },
+];
+/** What Staged shows once that canary is in: the total includes the pending delta. */
+const afterCanaryRows = change(
+  change(baselineRows, "8527463", {
+    "Total Quantity": "3",
+    "Add to Quantity": "-1",
+    "TCG Marketplace Price": "0.2100",
+  }),
+  "8527473",
+  { "Total Quantity": "5", "Add to Quantity": "-1", "TCG Marketplace Price": "1.5000" },
+);
+/** The read-derived compensation: each marked row as R0 shows it, returned to the baseline. */
+const compensationRows: readonly Row[] = [
+  { ...afterCanaryRows[1]!, "Add to Quantity": "1", "TCG Marketplace Price": "0.20" },
+  { ...afterCanaryRows[2]!, "Add to Quantity": "1", "TCG Marketplace Price": "1.49" },
 ];
 const csv = (columns: readonly string[], rows: readonly Row[]) =>
   `${[columns.join(","), ...rows.map((item) => columns.map((column) => item[column] ?? "").join(","))].join("\r\n")}\r\n`;
+const baselineCsv = csv(header, baselineRows);
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
+const pageContinuation = "page-upload-77";
+const canaryFileName = "canary-harness.csv";
+/** Anything a seller row, an issued identifier or a file name would leave behind. */
+const privateValues = /Harness|8527463|8527473|7000001|stg_QX7|founder-|page-upload|canary-harness/;
 
 type Reply = (res: ServerResponse, req: IncomingMessage) => void;
 const json =
@@ -96,6 +123,8 @@ const text =
     res.writeHead(200, { "Content-Type": contentType, "Content-Length": Buffer.byteLength(body) });
     res.end(body);
   };
+const staged = (rows: readonly Row[], columns: readonly string[] = header) =>
+  text(csv(columns, rows), "text/csv; charset=utf-8");
 const redirect =
   (status: number, location: string): Reply =>
   (res) => {
@@ -121,12 +150,17 @@ type Seen = Readonly<{
   body: string;
   startedMono: number;
 }>;
-type ClockState = { mono: number; sleeps: number[]; wakeEarlyOnceMs: number };
+type ClockState = {
+  mono: number;
+  sleeps: number[];
+  wakeEarlyOnceMs: number;
+  duringSleep: null | (() => unknown);
+};
 const wallBase = Date.UTC(2026, 11, 20, 15, 0, 0);
 const firstStart = 250_000;
 const iso = (mono: number) => new Date(wallBase + mono).toISOString();
 function fakeClock() {
-  const state: ClockState = { mono: firstStart, sleeps: [], wakeEarlyOnceMs: 0 };
+  const state: ClockState = { mono: firstStart, sleeps: [], wakeEarlyOnceMs: 0, duringSleep: null };
   const clock = {
     wall: () => wallBase + state.mono,
     monotonic: () => state.mono,
@@ -134,18 +168,25 @@ function fakeClock() {
       state.sleeps.push(ms);
       state.mono += ms - Math.min(ms, state.wakeEarlyOnceMs);
       state.wakeEarlyOnceMs = 0;
+      await state.duringSleep?.();
     },
   };
   return { state, clock };
 }
 
 type Continuation = Readonly<{ field: string; value: string | number }>;
-type PortalOptions = Readonly<{
+type Storage = { data: Record<string, unknown>; failGet: boolean; failSet: boolean };
+type Options = Readonly<{
   header?: readonly string[];
-  stagedCsv?: string;
   continuation?: Continuation;
   replies?: Partial<Record<Hop, Reply>>;
   latency?: Partial<Record<Hop, number>>;
+  /** Runs while the hop's request is in flight, before the portal answers it. */
+  during?: Partial<Record<Hop, () => unknown>>;
+  /** What the page was answered, as the debugger saw it. null means the answer could not be read. */
+  pageAcks?: Partial<Record<MutationHop, unknown>>;
+  storage?: Storage;
+  tabs?: readonly unknown[];
 }>;
 const defaultLatency: Readonly<Record<Hop, number>> = {
   priorRead: 1210,
@@ -156,15 +197,12 @@ const defaultLatency: Readonly<Record<Hop, number>> = {
 };
 const defaultContinuation: Continuation = { field: "StagedPricingUploadId", value: "stg_QX7-harness_42" };
 
-async function startPortal(time: ClockState, options: PortalOptions) {
+async function startPortal(time: ClockState, options: Options) {
   const columns = options.header ?? header;
   const continuation = options.continuation ?? defaultContinuation;
   const latency = { ...defaultLatency, ...options.latency };
-  const priorCsv = options.stagedCsv ?? csv(columns, stagedRows);
-  const finalCsv = csv(
-    columns,
-    stagedRows.map((item) => composedRows.find((changed) => changed["TCGplayer Id"] === item["TCGplayer Id"]) ?? item),
-  );
+  const priorCsv = csv(columns, afterCanaryRows);
+  const finalCsv = csv(columns, baselineRows);
   const replies: Record<Hop, Reply> = {
     priorRead: text(priorCsv, "text/csv; charset=utf-8"),
     initialize: json({ [continuation.field]: continuation.value }),
@@ -183,7 +221,7 @@ async function startPortal(time: ClockState, options: PortalOptions) {
   const server = createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on("data", (chunk: Buffer) => chunks.push(chunk));
-    req.on("end", () => {
+    req.on("end", async () => {
       const method = req.method ?? "";
       const path = req.url ?? "";
       const hop = hopFor(method, path);
@@ -198,6 +236,7 @@ async function startPortal(time: ClockState, options: PortalOptions) {
       if (hop === "other") return text("followed", "text/plain")(res, req);
       // The portal's processing time is the only thing that moves the worker clock during a hop.
       time.mono += latency[hop];
+      await options.during?.[hop]?.();
       replies[hop](res, req);
     });
   });
@@ -208,7 +247,6 @@ async function startPortal(time: ClockState, options: PortalOptions) {
     seen,
     priorCsv,
     finalCsv,
-    latency,
     hops: () => seen.map((item) => item.hop),
     of: (hop: Hop) => seen.filter((item) => item.hop === hop),
     close: () =>
@@ -220,21 +258,53 @@ async function startPortal(time: ClockState, options: PortalOptions) {
 }
 
 type Listener = (...args: any[]) => unknown;
-function chromeStub() {
-  const listeners = { message: [] as Listener[], event: [] as Listener[], detach: [] as Listener[] };
+function chromeStub(storage: Storage, tabs: readonly unknown[]) {
+  const listeners = {
+    message: [] as Listener[],
+    event: [] as Listener[],
+    detach: [] as Listener[],
+    connect: [] as Listener[],
+    action: [] as Listener[],
+  };
   const touched = new Set<string>();
+  const pageBodies = new Map<string, string>();
+  let optionsPagesOpened = 0;
   const apis: Record<string, unknown> = {
     debugger: {
       onEvent: { addListener: (listener: Listener) => listeners.event.push(listener) },
       onDetach: { addListener: (listener: Listener) => listeners.detach.push(listener) },
       attach: async () => {},
       detach: async () => {},
-      sendCommand: async () => ({}),
+      sendCommand: async (_target: unknown, method: string, params: { requestId: string }) => {
+        if (method !== "Network.getResponseBody") return {};
+        const body = pageBodies.get(params.requestId);
+        if (body === undefined) throw new Error("No resource with given identifier found");
+        return { body, base64Encoded: false };
+      },
     },
-    tabs: { query: async () => [{ id: 7, url: `${storeOrigin}/admin/pricing` }] },
-    runtime: { onMessage: { addListener: (listener: Listener) => listeners.message.push(listener) } },
+    tabs: { query: async () => tabs },
+    action: { onClicked: { addListener: (listener: Listener) => listeners.action.push(listener) } },
+    storage: {
+      local: {
+        get: async (key: string) => {
+          if (storage.failGet) throw new Error("storage read failed for Harness");
+          return key in storage.data ? { [key]: structuredClone(storage.data[key]) } : {};
+        },
+        set: async (items: Record<string, unknown>) => {
+          if (storage.failSet) throw new Error("storage write failed for Harness");
+          Object.assign(storage.data, structuredClone(items));
+        },
+      },
+    },
+    runtime: {
+      onMessage: { addListener: (listener: Listener) => listeners.message.push(listener) },
+      onConnect: { addListener: (listener: Listener) => listeners.connect.push(listener) },
+      openOptionsPage: () => {
+        optionsPagesOpened += 1;
+      },
+    },
   };
-  // Any chrome API beyond these three namespaces throws, so the worker cannot quietly reach another one.
+  // Any chrome API beyond these namespaces throws, so the worker cannot quietly reach another one.
   const chrome = new Proxy(apis, {
     get(target, key) {
       if (typeof key !== "string" || !(key in target)) throw new Error(`unstubbed-chrome-api:${String(key)}`);
@@ -242,7 +312,7 @@ function chromeStub() {
       return target[key];
     },
   });
-  return { chrome, listeners, touched };
+  return { chrome, listeners, touched, pageBodies, optionsPagesOpened: () => optionsPagesOpened };
 }
 
 const globals = globalThis as unknown as Record<string, unknown>;
@@ -251,16 +321,31 @@ let buildDir = "";
 let instances = 0;
 type Product = typeof import("../src/product-runtime");
 let product: Product;
-
-async function loadWorker(origin: string, clock: ReturnType<typeof fakeClock>["clock"]) {
+async function workerCopy() {
   const dir = join(scratch, `worker-${++instances}`);
   await mkdir(dir);
   for (const file of ["worker.js", "product-runtime.js"]) await cp(join(buildDir, file), join(dir, file));
-  const stub = chromeStub();
+  return pathToFileURL(join(dir, "worker.js")).href;
+}
+
+type CanaryOptions = Readonly<{
+  rows?: readonly Row[];
+  only?: readonly MutationHop[];
+  acks?: Partial<Record<MutationHop, unknown>>;
+  contentType?: string;
+  edit?: (hop: MutationHop, form: URLSearchParams) => unknown;
+}>;
+async function loadWorker(
+  origin: string,
+  clock: ReturnType<typeof fakeClock>["clock"],
+  storage: Storage,
+  options: Options,
+) {
+  const stub = chromeStub(storage, options.tabs ?? [{ id: 7, url: `${storeOrigin}/admin/pricing` }]);
   globals.chrome = stub.chrome;
   globals.__qualificationProbeHarness = { origin, clock };
   try {
-    await import(/* @vite-ignore */ pathToFileURL(join(dir, "worker.js")).href);
+    await import(/* @vite-ignore */ await workerCopy());
   } finally {
     delete globals.__qualificationProbeHarness;
   }
@@ -269,64 +354,159 @@ async function loadWorker(origin: string, clock: ReturnType<typeof fakeClock>["c
       const kept = stub.listeners.message[0]!({ type }, {}, done);
       if (kept !== true) fail(new Error("message-channel-not-kept-open"));
     });
-  /** The founder's own page import, seen through the debugger: it fills the three page-origin forms. */
-  const pageOriginCanary = async () => {
-    for (const hop of mutationHops) {
-      const form = new URLSearchParams();
-      for (const index of [0, 1])
-        for (const field of classification[hop].filter((item) => item.key.includes("[n]")))
-          form.append(field.key.replaceAll("[n]", `[${index}]`), `page-value-${index}`);
-      for (const field of classification[hop].filter((item) => !item.key.includes("[n]")))
-        form.append(field.key, "page-value");
-      await stub.listeners.event[0]!({ tabId: 7 }, "Network.requestWillBeSent", {
-        requestId: `page-${hop}`,
+  /** The options page's long-lived port, as the worker sees it. */
+  const connect = (name = OPTIONS_PORT) => {
+    const toWorker: Listener[] = [];
+    const onClose: Listener[] = [];
+    const other: any[] = [];
+    const results: any[] = [];
+    const waiting: ((value: any) => void)[] = [];
+    let open = true;
+    const port = {
+      name,
+      onMessage: { addListener: (listener: Listener) => toWorker.push(listener) },
+      onDisconnect: { addListener: (listener: Listener) => onClose.push(listener) },
+      postMessage: (message: any) => {
+        if (!open) throw new Error("Attempting to use a disconnected port object");
+        if (message?.type !== "batch-result") return void other.push(message);
+        const next = waiting.shift();
+        if (next) next(message.result);
+        else results.push(message.result);
+      },
+      disconnect: () => {
+        open = false;
+      },
+    };
+    stub.listeners.connect[0]!(port);
+    return {
+      isOpen: () => open,
+      other,
+      send: (message: unknown) => toWorker.forEach((listener) => listener(message, port)),
+      result: () =>
+        new Promise<any>((done) => {
+          if (results.length) done(results.shift());
+          else waiting.push(done);
+        }),
+      close: () => {
+        open = false;
+        onClose.forEach((listener) => listener(port));
+      },
+    };
+  };
+  /** The options page's Run control: the typed phrase and the private baseline over an open port. */
+  const runBatch = (overrides: Record<string, unknown> = {}, port = connect()) => {
+    port.send({ type: "run-batch", confirmation: CONFIRMATION, baseline: baselineCsv, ...overrides });
+    return port.result();
+  };
+  let imports = 0;
+  const event = (method: string, params: unknown) => stub.listeners.event[0]!({ tabId: 7 }, method, params);
+  /** The founder's own page import of the canary, seen through the debugger with its three answers. */
+  const pageOriginCanary = (canary: CanaryOptions = {}) => {
+    const bodies = product.buildTcgplayerStagedImportEnvelope({
+      classification: product.founderClassification,
+      composedRows: canary.rows ?? canaryRows,
+      continuation: { stagedPricingUploadId: pageContinuation, batchFileName: canaryFileName },
+    });
+    const acks: Record<MutationHop, unknown> = {
+      initialize: { [(options.continuation ?? defaultContinuation).field]: pageContinuation },
+      upload: { Success: true, Messages: [] },
+      finalize: { success: true },
+      ...options.pageAcks,
+      ...canary.acks,
+    };
+    imports += 1;
+    for (const hop of canary.only ?? mutationHops) {
+      const form = new URLSearchParams(bodies[hop]);
+      canary.edit?.(hop, form);
+      const requestId = `page-${imports}-${hop}`;
+      event("Network.requestWillBeSent", {
+        requestId,
         timestamp: 1,
         request: {
           url: `${storeOrigin}${paths[hop]}`,
-          headers: { "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8" },
+          headers: { "Content-Type": canary.contentType ?? "application/x-www-form-urlencoded; charset=UTF-8" },
           postData: form.toString(),
         },
       });
+      if (acks[hop] !== null) stub.pageBodies.set(requestId, JSON.stringify(acks[hop]));
+      event("Network.responseReceived", { requestId, response: { status: 200, mimeType: "application/json" } });
+      event("Network.loadingFinished", { requestId, timestamp: 2, encodedDataLength: 64 });
     }
   };
-  return { send, pageOriginCanary, touched: stub.touched };
+  return {
+    send,
+    connect,
+    runBatch,
+    pageOriginCanary,
+    detach: () => stub.listeners.detach[0]!({ tabId: 7 }, "target_closed"),
+    clickAction: () => stub.listeners.action[0]!({}),
+    optionsPagesOpened: stub.optionsPagesOpened,
+    touched: stub.touched,
+  };
 }
 
 const closers: (() => Promise<void>)[] = [];
-async function scenario(options: PortalOptions = {}) {
+async function scenario(options: Options = {}) {
   const time = fakeClock();
   const portal = await startPortal(time.state, options);
   closers.push(portal.close);
-  const worker = await loadWorker(portal.origin, time.clock);
-  return { time: time.state, portal, worker };
+  const storage = options.storage ?? { data: {}, failGet: false, failSet: false };
+  const load = () => loadWorker(portal.origin, time.clock, storage, options);
+  return { time: time.state, portal, storage, worker: await load(), reload: load };
 }
 /** Attached, with the page-origin canary already observed: the state the batch is armed in. */
-async function armed(options: PortalOptions = {}) {
+async function armed(options: Options = {}) {
   const s = await scenario(options);
   expect(await s.worker.send("start")).toEqual({ state: "capturing", tabId: 7 });
-  await s.worker.pageOriginCanary();
+  s.worker.pageOriginCanary();
   return s;
 }
 const settle = () => new Promise((done) => setTimeout(done, 40));
 type Scenario = Awaited<ReturnType<typeof scenario>>;
 type Stop = Readonly<{
   reason: string;
-  lastHop: Hop;
+  lastHop: Hop | null;
   outcome: "refused" | "outcome-unknown";
   mutationSent: "yes" | "no";
 }>;
-/** The batch stopped with this closed record, sent exactly these hops, and never sends again. */
-async function expectLatchedStop(s: Scenario, result: unknown, stop: Stop, sent: readonly Hop[]) {
+/**
+ * The batch stopped with this closed record, sent exactly these hops and recorded the answered ones. The
+ * latch holds in this worker and in a fresh one on the same extension storage, and nothing is sent again.
+ */
+async function expectLatchedStop(
+  s: Scenario,
+  result: unknown,
+  stop: Stop,
+  sent: readonly Hop[],
+  recorded: readonly Hop[] = sent,
+) {
   const record = { state: "stopped", ...stop, stop: "latched" };
   expect(result).toEqual(record);
   expect(s.portal.hops()).toEqual(sent);
-  expect(await s.worker.send("run-batch")).toEqual(record);
-  expect((await s.worker.send("receipt")).receipt.hops).toEqual([]);
+  expect(await s.worker.runBatch()).toEqual(record);
+  expect(await s.worker.send("status")).toMatchObject({ batch: "stopped", stop: record });
+  const receipt = (await s.worker.send("receipt")).receipt;
+  expect(receipt.hops.map((hop: { hop: Hop }) => hop.hop)).toEqual(recorded);
+  expect(s.storage.data).toEqual({ [LATCH_KEY]: { state: "stopped", record } });
+  const fresh = await s.reload();
+  await fresh.send("start");
+  fresh.pageOriginCanary();
+  expect(await fresh.runBatch()).toEqual(record);
   await settle();
   expect(s.portal.hops()).toEqual(sent);
-  expect(JSON.stringify(result)).not.toMatch(/Harness|8527463|8527473|stg_QX7|founder-/);
+  expect(JSON.stringify([result, receipt, s.storage.data])).not.toMatch(privateValues);
+}
+/** A refusal before any worker request: nothing was sent, nothing latched and nothing was stored. */
+async function expectUnsentRefusal(s: Scenario, result: unknown, refusal: Record<string, unknown>) {
+  expect(result).toEqual({ state: "stopped", ...refusal });
+  await settle();
+  expect(s.portal.seen).toEqual([]);
+  expect(s.storage.data).toEqual({});
+  expect(await s.worker.send("status")).toMatchObject({ batch: "idle", hops: 0 });
+  expect(JSON.stringify(result)).not.toMatch(privateValues);
 }
 const through = (hop: Hop) => hops.slice(0, hops.indexOf(hop) + 1);
+const before = (hop: Hop) => hops.slice(0, hops.indexOf(hop));
 const afterMutation = (hop: Hop): Pick<Stop, "outcome" | "mutationSent"> =>
   hop === "priorRead"
     ? { outcome: "refused", mutationSent: "no" }
@@ -385,25 +565,44 @@ describe("worker-origin run-batch against a loopback portal", () => {
     // An extension service worker cannot call import(); the bundle has to be a static import.
     expect(source).not.toMatch(/\bimport\s*\(/);
     expect(source).toMatch(/^import \* as product from "\.\/product-runtime\.js";$/m);
-    const stub = chromeStub();
+    const stub = chromeStub({ data: {}, failGet: false, failSet: false }, []);
     globals.chrome = stub.chrome;
     globals.__qualificationProbeHarness = { origin: "http://192.0.2.1:8080", clock: fakeClock().clock };
-    const dir = join(scratch, `worker-${++instances}`);
-    await mkdir(dir);
-    for (const file of ["worker.js", "product-runtime.js"]) await cp(join(buildDir, file), join(dir, file));
     try {
-      await expect(import(/* @vite-ignore */ pathToFileURL(join(dir, "worker.js")).href)).rejects.toThrow(
-        "harness-origin-refused",
-      );
+      await expect(import(/* @vite-ignore */ await workerCopy())).rejects.toThrow("harness-origin-refused");
     } finally {
       delete globals.__qualificationProbeHarness;
     }
     expect(stub.listeners.message).toHaveLength(0);
   });
 
+  it("ships an options page that opens in a tab, with the latch permission and the worker's own phrase and port", async () => {
+    const manifest = JSON.parse(await readFile(join(buildDir, "manifest.json"), "utf8"));
+    expect(manifest.permissions).toEqual(["debugger", "tabs", "storage"]);
+    expect(manifest.host_permissions).toEqual([`${storeOrigin}/*`]);
+    // A popup closes when it loses focus and would drop the port mid-batch, so the action opens the options tab.
+    expect(manifest.action).toEqual({ default_title: "Qualification probe" });
+    expect(manifest.options_page).toBe("options.html");
+    const worker = await readFile(join(buildDir, "worker.js"), "utf8");
+    const page = await readFile(join(buildDir, "options.js"), "utf8");
+    const html = (await readFile(join(buildDir, "options.html"), "utf8")).replace(/\s+/g, " ");
+    for (const literal of [`"${CONFIRMATION}"`, `"${OPTIONS_PORT}"`]) {
+      expect(worker).toContain(literal);
+      expect(page).toContain(literal);
+    }
+    expect(html).toContain(`Type ${CONFIRMATION} to confirm`);
+    // The Run control stays disabled until a baseline is chosen and the exact phrase is typed.
+    expect(page.replace(/\s+/g, " ")).toContain(
+      "run.disabled = !(port && baseline.files?.length === 1 && confirmation.value === CONFIRMATION);",
+    );
+    const s = await scenario();
+    s.worker.clickAction();
+    expect(s.worker.optionsPagesOpened()).toBe(1);
+  });
+
   it("starts every worker request, mutations included, at least the 60 s floor after the previous start", async () => {
     const s = await armed();
-    const result = await s.worker.send("run-batch");
+    const result = await s.worker.runBatch();
     expect(result.state).toBe("batch-complete");
     expect(s.portal.hops()).toEqual(hops);
     const starts = s.portal.seen.map((item) => item.startedMono);
@@ -421,7 +620,7 @@ describe("worker-origin run-batch against a loopback portal", () => {
   it("keeps the floor when a timer wakes early and adds no wait after a hop that outlasts it", async () => {
     const s = await armed({ latency: { upload: 75_000 } });
     s.time.wakeEarlyOnceMs = 7;
-    const result = await s.worker.send("run-batch");
+    const result = await s.worker.runBatch();
     expect(result.state).toBe("batch-complete");
     const starts = s.portal.seen.map((item) => item.startedMono);
     const gaps = starts.slice(1).map((start, index) => start - starts[index]!);
@@ -438,19 +637,20 @@ describe("worker-origin run-batch against a loopback portal", () => {
     ["finalRead", 301],
   ] as const)("refuses a redirect from %s (%i), never follows it and sends nothing after it", async (hop, status) => {
     const s = await armed({ replies: { [hop]: redirect(status, "/followed") } });
-    const result = await s.worker.send("run-batch");
+    const result = await s.worker.runBatch();
     await expectLatchedStop(
       s,
       result,
       { reason: `${hop}-transport-failed`, lastHop: hop, ...afterMutation(hop) },
       through(hop),
+      before(hop),
     );
     expect(s.portal.seen.some((item) => item.path === "/followed")).toBe(false);
   });
 
   it.each([
     ["priorRead", 304, "readback-refused"],
-    ["upload", 300, "ack-json-refused"],
+    ["upload", 300, "upload-refused"],
     ["finalRead", 305, "final-read-refused"],
   ] as const)("refuses a %s answer of %i, which fetch does not treat as a redirect", async (hop, status, reason) => {
     const bare: Reply = (res) => {
@@ -458,7 +658,7 @@ describe("worker-origin run-batch against a loopback portal", () => {
       res.end();
     };
     const s = await armed({ replies: { [hop]: bare } });
-    const result = await s.worker.send("run-batch");
+    const result = await s.worker.runBatch();
     await expectLatchedStop(s, result, { reason, lastHop: hop, ...afterMutation(hop) }, through(hop));
   });
 
@@ -470,22 +670,27 @@ describe("worker-origin run-batch against a loopback portal", () => {
     ["initialize", "an open value", json({ StagedPricingUploadId: "a1", Detail: { code: 1 } }), "ack-shape-refused"],
     ["initialize", "a 500 status", json({ StagedPricingUploadId: "a1" }, 500), "initialize-refused"],
     ["upload", "a body that is not JSON", text("Harness upload failed", "text/plain"), "ack-json-refused"],
-    ["upload", "a message string", json({ Success: false, Messages: "Harness refused" }), "ack-string-refused"],
-    // The shape one earlier founder session recorded for this hop: an echoed id and a row count.
     [
       "upload",
-      "an echoed id and a count",
+      "free text under an unreserved key",
+      json({ Success: true, Messages: [], Note: "Harness note" }),
+      "ack-string-refused",
+    ],
+    // The upload may return the staged upload identifier, but only the one initialize issued.
+    [
+      "upload",
+      "an identifier other than the one initialize issued",
       json({ Success: true, Messages: [], StagedPricingUploadId: 4821907, SuccessfulProductCount: 2 }),
-      "ack-shape-refused",
+      "ack-echo-refused",
     ],
     ["upload", "a 202 status", json({ Success: true, Messages: [] }, 202), "upload-refused"],
     ["finalize", "a JSON string", json('"ok"'), "ack-top-level-refused"],
-    ["finalize", "a status string", json({ success: "yes" }), "ack-string-refused"],
-    ["finalize", "a number", json({ success: true, count: 2 }), "ack-shape-refused"],
-    ["finalize", "a 500 status", json({ success: false }, 500), "finalize-refused"],
+    ["finalize", "a nested detail", json({ success: true, detail: {} }), "ack-shape-refused"],
+    ["finalize", "a negative count", json({ success: true, count: -1 }), "ack-shape-refused"],
+    ["finalize", "a 500 status", json({ success: true }, 500), "finalize-refused"],
   ] as const)("latches STOP when %s acknowledges with %s", async (hop, _label, reply, reason) => {
     const s = await armed({ replies: { [hop]: reply } });
-    const result = await s.worker.send("run-batch");
+    const result = await s.worker.runBatch();
     await expectLatchedStop(
       s,
       result,
@@ -493,6 +698,126 @@ describe("worker-origin run-batch against a loopback portal", () => {
       through(hop),
     );
     expect(s.portal.of(hop)).toHaveLength(1);
+  });
+
+  it.each([
+    [
+      "initialize",
+      "a false success flag beside an identifier",
+      { StagedPricingUploadId: "a1", Success: false },
+      "success",
+    ],
+    // Without the explicit check this text would have been taken for the continuation.
+    ["initialize", "a message in place of an identifier", { Messages: "Harness refused" }, "messages"],
+    ["upload", "a false success flag and no messages", { Success: false, Messages: [] }, "success"],
+    ["upload", "a listed message under a true success flag", { Success: true, Messages: ["Harness row"] }, "messages"],
+    ["upload", "a message string", { Success: true, Messages: "Harness refused" }, "messages"],
+    ["upload", "a null success flag", { Success: null, Messages: [] }, "success"],
+    ["finalize", "a success flag written as text", { success: "true" }, "success"],
+    ["finalize", "a listed error", { success: true, errors: ["Harness finalize refused"] }, "messages"],
+    ["finalize", "an error string", { success: true, Error: "Harness finalize refused" }, "messages"],
+  ] as const)("latches STOP when %s reports failure with %s, even with status 200", async (hop, _label, body, kind) => {
+    // The page's answers were not captured here, so only the explicit check can refuse these.
+    const s = await armed({
+      replies: { [hop]: json(body) },
+      pageAcks: { initialize: null, upload: null, finalize: null },
+    });
+    const result = await s.worker.runBatch();
+    await expectLatchedStop(
+      s,
+      result,
+      { reason: `ack-${kind}-refused`, lastHop: hop, outcome: "outcome-unknown", mutationSent: "yes" },
+      through(hop),
+    );
+  });
+
+  it.each([
+    [
+      "initialize",
+      "a success flag the page never saw",
+      { replies: { initialize: json({ StagedPricingUploadId: "a1", Success: true }) } },
+    ],
+    [
+      "upload",
+      "a member the page's answer lacked",
+      { replies: { upload: json({ Success: true, Messages: [], Warning: null }) } },
+    ],
+    [
+      "upload",
+      "fewer members than the page's answer",
+      { pageAcks: { upload: { Success: true, Messages: [], Warning: null } } },
+    ],
+    ["finalize", "a count the page never saw", { replies: { finalize: json({ success: true, count: 2 }) } }],
+    [
+      "finalize",
+      "another literal under the same key",
+      {
+        replies: { finalize: json({ success: true, done: false }) },
+        pageAcks: { finalize: { success: true, done: true } },
+      },
+    ],
+    [
+      "finalize",
+      "an empty list where the page saw an empty string",
+      {
+        replies: { finalize: json({ success: true, detail: [] }) },
+        pageAcks: { finalize: { success: true, detail: "" } },
+      },
+    ],
+  ] as const)("latches STOP when the worker's %s answer has %s", async (hop, _label, options) => {
+    const s = await armed(options as Options);
+    const result = await s.worker.runBatch();
+    await expectLatchedStop(
+      s,
+      result,
+      { reason: "ack-page-shape-mismatch", lastHop: hop, outcome: "outcome-unknown", mutationSent: "yes" },
+      through(hop),
+    );
+    // The refused answer's closed shape is still recorded: it is what the worker observed.
+    const recorded = (await s.worker.send("receipt")).receipt.hops.at(-1);
+    expect(recorded.shape.kind).toBe("top-level");
+  });
+
+  it("accepts an upload that returns the issued identifier and a count when the page was answered the same way", async () => {
+    const answer = (identifier: string | number, count: number) => ({
+      Success: true,
+      Messages: [],
+      StagedPricingUploadId: identifier,
+      SuccessfulProductCount: count,
+    });
+    const s = await armed({
+      replies: { upload: json(answer(String(defaultContinuation.value), 2)) },
+      // Counts are compared by class, so the page's own count need not equal the worker's.
+      pageAcks: { upload: answer(pageContinuation, 5) },
+    });
+    const result = await s.worker.runBatch();
+    expect(result).toMatchObject({
+      state: "batch-complete",
+      restored: "yes",
+      pageAcknowledgements: { initialize: "matched", upload: "matched", finalize: "matched" },
+    });
+    const fields = [
+      { key: "Success", value: { kind: "literal", value: true } },
+      { key: "Messages", value: { kind: "empty-array" } },
+      { key: "StagedPricingUploadId", value: { kind: "opaque-id" } },
+      { key: "SuccessfulProductCount", value: { kind: "non-negative-integer" } },
+    ];
+    expect(result.receipt.hops[2].shape).toEqual({ kind: "top-level", fields });
+    expect(decodeCaptureReceipt(result.receipt)).toEqual(result.receipt);
+    expect(qualificationFromCapture(result.receipt, "2026-12-20T16:00:00.000Z").acknowledgement.upload.fields).toEqual(
+      fields,
+    );
+    expect(JSON.stringify(result)).not.toMatch(privateValues);
+  });
+
+  it("runs on the explicit checks alone when the page's answers could not be read, and says so", async () => {
+    const s = await armed({ pageAcks: { initialize: null, upload: null, finalize: null } });
+    const result = await s.worker.runBatch();
+    expect(result).toMatchObject({
+      state: "batch-complete",
+      pageAcknowledgements: { initialize: "not-captured", upload: "not-captured", finalize: "not-captured" },
+    });
+    expect(s.portal.hops()).toEqual(hops);
   });
 
   it.each([
@@ -505,12 +830,13 @@ describe("worker-origin run-batch against a loopback portal", () => {
     "reports outcome-unknown with mutationSent=yes when the %s response %s, and never retries",
     async (hop, _label, reply) => {
       const s = await armed({ replies: { [hop]: reply } });
-      const result = await s.worker.send("run-batch");
+      const result = await s.worker.runBatch();
       await expectLatchedStop(
         s,
         result,
         { reason: `${hop}-transport-failed`, lastHop: hop, outcome: "outcome-unknown", mutationSent: "yes" },
         through(hop),
+        before(hop),
       );
       expect(s.portal.of(hop)).toHaveLength(1);
     },
@@ -522,11 +848,11 @@ describe("worker-origin run-batch against a loopback portal", () => {
     [{ field: "BatchId", value: "4821907" }, "positive-integer"],
     [{ field: "StagedPricingUploadId", value: 4821907 }, "positive-integer"],
   ] as const)(
-    "records R0's header, the initialize continuation %j as %s and worker-clock timings",
+    "records R0's header, the initialize continuation %j as %s, the keys it sent and worker-clock timings",
     async (continuation, type) => {
-      const columns = [...header, "Harness Extra Column"];
+      const columns = [...header, "Staged Extra Column"];
       const s = await armed({ header: columns, continuation });
-      const result = await s.worker.send("run-batch");
+      const result = await s.worker.runBatch({ baseline: csv(columns, baselineRows) });
       expect(result.state).toBe("batch-complete");
       const receipt = result.receipt;
       expect((await s.worker.send("receipt")).receipt).toEqual(receipt);
@@ -544,6 +870,8 @@ describe("worker-origin run-batch against a loopback portal", () => {
       for (const [index, hop] of hops.entries()) {
         const start = firstStart + index * FLOOR_MS;
         expect(receipt.hops[index]).toMatchObject({
+          // Key names only: what the worker sent, never a value.
+          fields: hop.endsWith("Read") ? [] : classification[hop as MutationHop].map((field) => field.key),
           durationMs: defaultLatency[hop],
           startedAt: iso(start),
           completedAt: iso(start + defaultLatency[hop]),
@@ -572,10 +900,19 @@ describe("worker-origin run-batch against a loopback portal", () => {
     },
   );
 
+  it("records a hop faster than the clock can measure as one millisecond, which the converter accepts", async () => {
+    const s = await armed({ latency: { initialize: 0, finalRead: 0.2 } });
+    const result = await s.worker.runBatch();
+    expect(result.state).toBe("batch-complete");
+    expect(result.receipt.hops.map((hop: { durationMs: number }) => hop.durationMs)).toEqual([1210, 1, 2750, 480, 1]);
+    const qualification = qualificationFromCapture(result.receipt, "2026-12-20T16:00:00.000Z");
+    expect(qualification.hops.initialize).toEqual({ maximumDurationMs: 1 });
+  });
+
   it("refuses before any mutation when the product parser reads R0's header differently", async () => {
-    const quoted = csv(header, stagedRows).replace("Set Name", '"Set Name"');
-    const s = await armed({ stagedCsv: quoted });
-    const result = await s.worker.send("run-batch");
+    const quoted = csv(header, afterCanaryRows).replace("Set Name", '"Set Name"');
+    const s = await armed({ replies: { priorRead: text(quoted, "text/csv") } });
+    const result = await s.worker.runBatch();
     await expectLatchedStop(
       s,
       result,
@@ -592,7 +929,7 @@ describe("worker-origin run-batch against a loopback portal", () => {
     "latches STOP when the product matcher refuses %s with %s that fits the derived shape",
     async (hop, _label, reply) => {
       const s = await armed({ replies: { [hop]: reply } });
-      const result = await s.worker.send("run-batch");
+      const result = await s.worker.runBatch();
       await expectLatchedStop(
         s,
         result,
@@ -604,7 +941,7 @@ describe("worker-origin run-batch against a loopback portal", () => {
 
   it("sends only form-urlencoded bodies built by the bundled product envelope builder and records no values", async () => {
     const s = await armed();
-    const result = await s.worker.send("run-batch");
+    const result = await s.worker.runBatch();
     expect(result.state).toBe("batch-complete");
     expect(s.portal.hops()).toEqual(hops);
 
@@ -615,7 +952,7 @@ describe("worker-origin run-batch against a loopback portal", () => {
     const filename = `founder-${wallBase + firstStart + defaultLatency.priorRead}.csv`;
     const expected = product.buildTcgplayerStagedImportEnvelope({
       classification: product.founderClassification,
-      composedRows,
+      composedRows: compensationRows,
       continuation: { stagedPricingUploadId: String(defaultContinuation.value), batchFileName: filename },
     });
     for (const hop of mutationHops) {
@@ -624,7 +961,7 @@ describe("worker-origin run-batch against a loopback portal", () => {
       expect(request).toMatchObject({ method: "POST", path: paths[hop] });
       expect(request!.headers["content-type"]).toBe("application/x-www-form-urlencoded");
       expect(Number(request!.headers["content-length"])).toBe(Buffer.byteLength(request!.body));
-      // Byte for byte what the bundled builder composes from the two preferred R0 rows.
+      // Byte for byte what the bundled builder composes from the two marked rows as R0 showed them.
       expect(request!.body).toBe(expected[hop]);
       const keys = [...new URLSearchParams(request!.body).keys()];
       expect([...new Set(keys.map((key) => key.replace(/\[\d+\]/g, "[n]")))]).toEqual(
@@ -634,7 +971,7 @@ describe("worker-origin run-batch against a loopback portal", () => {
     }
     for (const request of s.portal.seen)
       for (const name of ["cookie", "authorization"]) expect(request.headers[name]).toBeUndefined();
-    expect([...s.worker.touched].sort()).toEqual(["debugger", "runtime", "tabs"]);
+    expect([...s.worker.touched].sort()).toEqual(["action", "debugger", "runtime", "storage", "tabs"]);
 
     // The receipt holds field keys, shapes, sizes, digests and timings: no cell, continuation or file name.
     const receipt = result.receipt;
@@ -643,29 +980,418 @@ describe("worker-origin run-batch against a loopback portal", () => {
     );
     expect(decodeCaptureReceipt(receipt)).toEqual(receipt);
     const cells = new Set(
-      [...stagedRows, ...composedRows]
+      [...baselineRows, ...afterCanaryRows, ...canaryRows, ...compensationRows]
         .flatMap((item) => Object.values(item))
         .filter(Boolean)
-        .concat(String(defaultContinuation.value), filename),
+        .concat(String(defaultContinuation.value), filename, pageContinuation, canaryFileName),
     );
-    // Numbers in a receipt are only statuses, sizes, durations and the schema version.
-    for (const leaf of leaves(receipt)) if (typeof leaf === "string") expect(cells.has(leaf)).toBe(false);
-    expect(JSON.stringify(receipt)).not.toMatch(/Harness|8527463|8527473|7000001|stg_QX7|founder-|page-value/);
+    // Numbers in a result are only statuses, sizes, durations and the schema version.
+    for (const leaf of leaves(result)) if (typeof leaf === "string") expect(cells.has(leaf)).toBe(false);
+    expect(JSON.stringify(result)).not.toMatch(privateValues);
+    // The latch stores a state and nothing of the batch.
+    expect(s.storage.data).toEqual({ [LATCH_KEY]: { state: "complete" } });
+  });
+
+  it("sends the read-derived compensation: each marked row as R0 shows it, back to the baseline quantity and price", async () => {
+    const s = await armed();
+    expect((await s.worker.runBatch()).state).toBe("batch-complete");
+    const upload = new URLSearchParams(s.portal.of("upload")[0]!.body);
+    expect([0, 1].map((index) => upload.get(`data[${index}][Id]`))).toEqual(marked);
+    // Not a second forward canary: the pending -1 is cancelled and the price is the baseline's.
+    expect([0, 1].map((index) => upload.get(`data[${index}][AddToQuantity]`))).toEqual(["1", "1"]);
+    expect([0, 1].map((index) => upload.get(`data[${index}][MyPrice]`))).toEqual(["0.20", "1.49"]);
+    expect(upload.get("data[2][Id]")).toBeNull();
+    expect(new URLSearchParams(s.portal.of("finalize")[0]!.body).get("productCount")).toBe("2");
+  });
+
+  it.each([
+    ["shows no canary at all", baselineRows, "canary-delta-refused"],
+    [
+      "shows the canary on only one marked row",
+      change(afterCanaryRows, "8527473", baselineRows[2]!),
+      "canary-delta-refused",
+    ],
+    [
+      "shows a price delta of two cents",
+      change(afterCanaryRows, "8527463", { "TCG Marketplace Price": "0.2200" }),
+      "canary-delta-refused",
+    ],
+    [
+      "shows an unchanged price on a marked row",
+      change(afterCanaryRows, "8527473", { "TCG Marketplace Price": "1.4900" }),
+      "canary-delta-refused",
+    ],
+    [
+      "shows a quantity delta of two",
+      change(afterCanaryRows, "8527463", { "Total Quantity": "2", "Add to Quantity": "-2" }),
+      "canary-delta-refused",
+    ],
+    [
+      "shows the pending delta without the total it implies",
+      change(afterCanaryRows, "8527463", { "Total Quantity": "4" }),
+      "canary-delta-refused",
+    ],
+    [
+      "shows the lowered total with no pending delta",
+      change(afterCanaryRows, "8527473", { "Add to Quantity": "0" }),
+      "canary-delta-refused",
+    ],
+    [
+      "shows a sub-cent price on a marked row",
+      change(afterCanaryRows, "8527463", { "TCG Marketplace Price": "0.2105" }),
+      "canary-delta-refused",
+    ],
+    [
+      "shows another seller value changed on a marked row",
+      change(afterCanaryRows, "8527473", { Title: "Harness retitled" }),
+      "canary-delta-refused",
+    ],
+    [
+      "shows a pending delta on a third row",
+      change(afterCanaryRows, "7000001", { "Total Quantity": "8", "Add to Quantity": "-1" }),
+      "non-canary-row-changed",
+    ],
+    [
+      "shows another row's price moved",
+      change(afterCanaryRows, "7000002", { "TCG Marketplace Price": "1.0000" }),
+      "non-canary-row-changed",
+    ],
+    ["has lost a row", afterCanaryRows.slice(0, 3), "readback-rows-changed"],
+    ["has gained a row", [...afterCanaryRows, row("7000003", "Late", "2", "4.0000")], "readback-rows-changed"],
+    [
+      "has swapped a row for another",
+      [...afterCanaryRows.slice(0, 3), row("7000003", "Late", "1", "0.9900")],
+      "readback-rows-changed",
+    ],
+  ] as const)("sends no mutation when R0 %s", async (_label, rows, reason) => {
+    const s = await armed({ replies: { priorRead: staged(rows) } });
+    const result = await s.worker.runBatch();
+    await expectLatchedStop(s, result, { reason, lastHop: "priorRead", outcome: "refused", mutationSent: "no" }, [
+      "priorRead",
+    ]);
+  });
+
+  it("sends no mutation when R0's header is not the baseline's", async () => {
+    const s = await armed({ replies: { priorRead: staged(afterCanaryRows, [...header, "Staged Extra Column"]) } });
+    const result = await s.worker.runBatch();
+    await expectLatchedStop(
+      s,
+      result,
+      { reason: "readback-header-changed", lastHop: "priorRead", outcome: "refused", mutationSent: "no" },
+      ["priorRead"],
+    );
+  });
+
+  it.each([
+    ["still shows the canary", afterCanaryRows],
+    ["shows one marked row restored", change(afterCanaryRows, "8527463", baselineRows[1]!)],
+    ["shows a pending delta left behind", change(baselineRows, "8527473", { "Add to Quantity": "1" })],
+    ["shows another row changed", change(baselineRows, "7000001", { "Total Quantity": "8" })],
+    ["has lost a row", baselineRows.slice(1)],
+  ] as const)("does not report a complete batch when the final read %s", async (_label, rows) => {
+    const s = await armed({ replies: { finalRead: staged(rows) } });
+    const result = await s.worker.runBatch();
+    await expectLatchedStop(
+      s,
+      result,
+      { reason: "final-read-not-restored", lastHop: "finalRead", outcome: "outcome-unknown", mutationSent: "yes" },
+      hops,
+    );
+  });
+
+  const editForm = (target: MutationHop, apply: (form: URLSearchParams) => unknown): CanaryOptions => ({
+    edit: (hop, form) => hop === target && apply(form),
+  });
+  it.each([
+    ["no import was observed", [], { reason: "page-origin-canary-required" }],
+    [
+      "only part of an import was observed",
+      [{ only: ["initialize", "upload"] }],
+      { reason: "page-origin-canary-required" },
+    ],
+    ["two imports were observed", [{}, {}], { reason: "page-origin-canary-repeated" }],
+    [
+      "a form carried a key the candidate does not list",
+      [editForm("upload", (form) => form.append("data[0][Language]", "x"))],
+      { reason: "page-origin-fields-mismatch", fields: ["data[n][Language]"] },
+    ],
+    [
+      "a form lacked a key the candidate lists",
+      [editForm("finalize", (form) => form.delete("productCount"))],
+      { reason: "page-origin-fields-mismatch", fields: ["productCount"] },
+    ],
+    [
+      "the forms were not form-urlencoded",
+      [{ contentType: "multipart/form-data; boundary=harness" }],
+      { reason: "page-origin-fields-mismatch", fields: ["filename", "type"] },
+    ],
+    [
+      "a field held another column than the candidate maps",
+      [editForm("upload", (form) => marked.forEach((id, index) => form.set(`data[${index}][ProductConditionId]`, id)))],
+      { reason: "page-origin-values-mismatch", fields: ["data[n][ProductConditionId]"] },
+    ],
+    [
+      "the import was not quantity -1",
+      [{ rows: canaryRows.map((item) => ({ ...item, "Add to Quantity": "-2" })) }],
+      { reason: "page-origin-values-mismatch", fields: ["data[n][AddToQuantity]"] },
+    ],
+    [
+      "the import was not price +$0.01",
+      [{ rows: [canaryRows[0]!, { ...canaryRows[1]!, "TCG Marketplace Price": "1.51" }] }],
+      { reason: "page-origin-values-mismatch", fields: ["data[n][MyPrice]"] },
+    ],
+    [
+      "the import was for rows other than the marked ones",
+      [{ rows: [canaryRows[0]!, { ...baselineRows[0]!, "Add to Quantity": "-1", "TCG Marketplace Price": "3.34" }] }],
+      {
+        reason: "page-origin-values-mismatch",
+        fields: ["data[n][Id]", "data[n][SetName]", "data[n][ProductName]", "data[n][MyPrice]", "data[n][Number]"],
+      },
+    ],
+    [
+      "finalize named another upload than the one the page was issued",
+      [editForm("finalize", (form) => form.set("stagedPricingUploadId", "page-upload-78"))],
+      { reason: "page-origin-values-mismatch", fields: ["stagedPricingUploadId"] },
+    ],
+    [
+      "finalize counted three rows",
+      [editForm("finalize", (form) => form.set("productCount", "3"))],
+      { reason: "page-origin-values-mismatch", fields: ["productCount"] },
+    ],
+  ] as const)("stays unarmed and sends nothing when %s", async (_label, canaries, refusal) => {
+    const s = await scenario();
+    await s.worker.send("start");
+    for (const canary of canaries as readonly CanaryOptions[]) s.worker.pageOriginCanary(canary);
+    await expectUnsentRefusal(s, await s.worker.runBatch(), refusal);
+  });
+
+  it.each([
+    ["no baseline", { baseline: undefined }, "baseline-required"],
+    ["a blank baseline", { baseline: " \r\n" }, "baseline-required"],
+    ["a baseline that is not a Staged export", { baseline: "Harness,notes\r\n1,2\r\n" }, "baseline-unreadable"],
+    ["a baseline with a ragged row", { baseline: `${baselineCsv}7000009,Harness\r\n` }, "baseline-unreadable"],
+    ["a baseline with only a header", { baseline: `${header.join(",")}\r\n` }, "baseline-unreadable"],
+    [
+      "a baseline with one eligible row",
+      { baseline: csv(header, [baselineRows[1]!, baselineRows[3]!]) },
+      "two-eligible-rows-required",
+    ],
+    [
+      "a baseline whose marked row already had a pending delta",
+      { baseline: csv(header, change(baselineRows, "8527463", { "Add to Quantity": "2" })) },
+      "baseline-pending-delta",
+    ],
+    ["no confirmation", { confirmation: undefined }, "confirmation-required"],
+    ["another phrase", { confirmation: "run one batch" }, "confirmation-required"],
+    ["the phrase with a trailing space", { confirmation: `${CONFIRMATION} ` }, "confirmation-required"],
+  ] as const)("refuses to start with %s, and a corrected command still runs", async (_label, overrides, reason) => {
+    const s = await armed();
+    await expectUnsentRefusal(s, await s.worker.runBatch(overrides), { reason });
+    expect((await s.worker.runBatch()).state).toBe("batch-complete");
+    expect(s.portal.hops()).toEqual(hops);
+  });
+
+  it("accepts a baseline saved with a byte order mark", async () => {
+    const s = await armed();
+    expect((await s.worker.runBatch({ baseline: `\uFEFF${baselineCsv}` })).state).toBe("batch-complete");
+  });
+
+  it("refuses to start without the options page's open port, which keeps the worker alive for the batch", async () => {
+    const s = await armed();
+    // A one-off message cannot hold the worker for four minutes of floor waits.
+    await expectUnsentRefusal(s, await s.worker.send("run-batch"), { reason: "options-page-required" });
+    expect(await s.worker.send("status")).toMatchObject({ optionsPage: "absent" });
+    const closed = s.worker.connect();
+    closed.close();
+    closed.send({ type: "run-batch", confirmation: CONFIRMATION, baseline: baselineCsv });
+    await settle();
+    expect(s.portal.seen).toEqual([]);
+    expect(s.worker.connect("some-other-port").isOpen()).toBe(false);
+    expect(await s.worker.send("status")).toMatchObject({ optionsPage: "absent", batch: "idle" });
+
+    const port = s.worker.connect();
+    expect(await s.worker.send("status")).toMatchObject({ optionsPage: "connected" });
+    port.send({ type: "ping" });
+    expect(port.other).toEqual([{ type: "pong" }]);
+    expect((await s.worker.runBatch({}, port)).state).toBe("batch-complete");
+  });
+
+  it("stops before the next request when the options page closes mid-batch", async () => {
+    let port!: ReturnType<Scenario["worker"]["connect"]>;
+    const s = await armed({ during: { initialize: () => port.close() } });
+    port = s.worker.connect();
+    port.send({ type: "run-batch", confirmation: CONFIRMATION, baseline: baselineCsv });
+    let status = await s.worker.send("status");
+    for (let tries = 0; status.batch !== "stopped" && tries < 100; tries += 1) {
+      await settle();
+      status = await s.worker.send("status");
+    }
+    // The initialize already in flight finished and is recorded; upload was never sent.
+    await expectLatchedStop(
+      s,
+      status.stop,
+      { reason: "options-page-closed", lastHop: "initialize", outcome: "outcome-unknown", mutationSent: "yes" },
+      through("initialize"),
+    );
+  });
+
+  it.each([
+    ["Stop is pressed during upload", "upload", (s: Scenario) => s.worker.send("stop"), "stopped-by-operator"],
+    ["the debugger detaches during initialize", "initialize", (s: Scenario) => s.worker.detach(), "debugger-detached"],
+    [
+      "the store tab closes during the prior read",
+      "priorRead",
+      (s: Scenario) => s.worker.detach(),
+      "debugger-detached",
+    ],
+    ["Stop is pressed during finalize", "finalize", (s: Scenario) => s.worker.send("stop"), "stopped-by-operator"],
+  ] as const)(
+    "lets the request in flight finish, records it and sends nothing more when %s",
+    async (_label, hop, interrupt, reason) => {
+      let s!: Scenario;
+      s = await armed({ during: { [hop]: () => interrupt(s) } });
+      const result = await s.worker.runBatch();
+      await expectLatchedStop(s, result, { reason, lastHop: hop, ...afterMutation(hop) }, through(hop));
+      const recorded = (await s.worker.send("receipt")).receipt.hops.at(-1);
+      expect(recorded).toMatchObject({ hop, status: 200, durationMs: defaultLatency[hop] });
+    },
+  );
+
+  it("stops during a floor wait without sending the request the wait was for", async () => {
+    const s = await armed();
+    s.time.duringSleep = async () => {
+      s.time.duringSleep = null;
+      expect(await s.worker.send("stop")).toEqual({ state: "stopped" });
+    };
+    const result = await s.worker.runBatch();
+    await expectLatchedStop(
+      s,
+      result,
+      { reason: "stopped-by-operator", lastHop: "priorRead", outcome: "refused", mutationSent: "no" },
+      ["priorRead"],
+    );
+  });
+
+  it("stops when the page starts an import of its own while the batch is running", async () => {
+    let s!: Scenario;
+    s = await armed({ during: { upload: () => s.worker.pageOriginCanary() } });
+    const result = await s.worker.runBatch();
+    await expectLatchedStop(
+      s,
+      result,
+      { reason: "page-activity-during-batch", lastHop: "upload", outcome: "outcome-unknown", mutationSent: "yes" },
+      through("upload"),
+    );
+    // The interfering import is not added to the page-origin observation.
+    expect((await s.worker.send("receipt")).receipt.pageOrigin.forms).toHaveLength(3);
   });
 
   it("runs one batch per worker: a second command while running or after completion sends nothing", async () => {
     const s = await scenario();
-    expect(await s.worker.send("run-batch")).toEqual({ state: "stopped", reason: "probe-not-attached" });
-    expect(s.portal.seen).toEqual([]);
+    await expectUnsentRefusal(s, await s.worker.runBatch(), { reason: "probe-not-attached" });
     expect(await s.worker.send("start")).toEqual({ state: "capturing", tabId: 7 });
-    await s.worker.pageOriginCanary();
+    s.worker.pageOriginCanary();
 
-    const first = s.worker.send("run-batch");
-    expect(await s.worker.send("run-batch")).toEqual({ state: "stopped", reason: "batch-in-progress" });
+    const first = s.worker.runBatch();
+    expect(await s.worker.runBatch()).toEqual({ state: "stopped", reason: "batch-in-progress" });
     expect((await first).state).toBe("batch-complete");
     expect(s.portal.hops()).toEqual(hops);
-    expect(await s.worker.send("run-batch")).toEqual({ state: "stopped", reason: "batch-already-run" });
+    expect(await s.worker.runBatch()).toEqual({ state: "stopped", reason: "batch-already-run" });
     await settle();
     expect(s.portal.hops()).toEqual(hops);
+  });
+
+  it("keeps the one-shot across a worker restart or an extension reload", async () => {
+    const s = await armed();
+    expect((await s.worker.runBatch()).state).toBe("batch-complete");
+    const fresh = await s.reload();
+    expect(await fresh.send("status")).toMatchObject({ batch: "complete" });
+    expect(await fresh.send("start")).toEqual({ state: "capturing", tabId: 7 });
+    fresh.pageOriginCanary();
+    expect(await fresh.runBatch()).toEqual({ state: "stopped", reason: "batch-already-run" });
+    await settle();
+    expect(s.portal.hops()).toEqual(hops);
+  });
+
+  it.each([
+    [
+      "before any request",
+      { state: "running", lastHop: null, mutationSent: false },
+      { lastHop: null, outcome: "refused", mutationSent: "no" },
+    ],
+    [
+      "during the prior read",
+      { state: "running", lastHop: "priorRead", mutationSent: false },
+      { lastHop: "priorRead", outcome: "refused", mutationSent: "no" },
+    ],
+    [
+      "during upload",
+      { state: "running", lastHop: "upload", mutationSent: true },
+      { lastHop: "upload", outcome: "outcome-unknown", mutationSent: "yes" },
+    ],
+    // A latch nobody can read as unsent counts as sent.
+    [
+      "with a damaged latch",
+      { state: "running", lastHop: "Harness", mutationSent: "no" },
+      { lastHop: null, outcome: "outcome-unknown", mutationSent: "yes" },
+    ],
+    ["with an unknown state", { state: "paused" }, { lastHop: null, outcome: "outcome-unknown", mutationSent: "yes" }],
+  ] as const)("treats a worker that ended %s as a latched STOP", async (_label, saved, stop) => {
+    const storage: Storage = { data: { [LATCH_KEY]: saved }, failGet: false, failSet: false };
+    const s = await armed({ storage });
+    const record = { state: "stopped", reason: "batch-interrupted", ...stop, stop: "latched" };
+    expect(await s.worker.runBatch()).toEqual(record);
+    expect(await s.worker.send("status")).toMatchObject({ batch: "stopped", stop: record });
+    await settle();
+    expect(s.portal.seen).toEqual([]);
+  });
+
+  it.each([
+    ["read", { failGet: true, failSet: false }],
+    ["written", { failGet: false, failSet: true }],
+  ] as const)("sends nothing when the latch cannot be %s", async (_label, failure) => {
+    const storage: Storage = { data: {}, ...failure };
+    const s = await armed({ storage });
+    expect(await s.worker.runBatch()).toEqual({ state: "stopped", reason: "latch-unavailable" });
+    await settle();
+    expect(s.portal.seen).toEqual([]);
+  });
+
+  it("stops with the mutation counted as sent when the latch fails between hops", async () => {
+    let s!: Scenario;
+    s = await armed({ during: { initialize: () => void (s.storage.failSet = true) } });
+    const result = await s.worker.runBatch();
+    expect(result).toEqual({
+      state: "stopped",
+      reason: "latch-unavailable",
+      lastHop: "initialize",
+      outcome: "outcome-unknown",
+      mutationSent: "yes",
+      stop: "latched",
+    });
+    expect(s.portal.hops()).toEqual(through("initialize"));
+    // The stored latch still says a batch was running, so a fresh worker stops as well.
+    const fresh = await s.reload();
+    expect(await fresh.runBatch()).toMatchObject({ reason: "batch-interrupted", mutationSent: "yes" });
+    await settle();
+    expect(s.portal.hops()).toEqual(through("initialize"));
+  });
+
+  it.each([
+    ["no store tab is open", []],
+    ["two store tabs are open", [{ id: 7 }, { id: 8 }]],
+  ] as const)("does not attach when %s", async (_label, tabs) => {
+    const s = await scenario({ tabs });
+    expect(await s.worker.send("start")).toEqual({ state: "stopped", reason: "one-store-tab-required" });
+    await expectUnsentRefusal(s, await s.worker.runBatch(), { reason: "probe-not-attached" });
+  });
+
+  it("keeps the observed canary when the probe is stopped and attached again before the batch", async () => {
+    const s = await armed();
+    expect(await s.worker.send("stop")).toEqual({ state: "stopped" });
+    await expectUnsentRefusal(s, await s.worker.runBatch(), { reason: "probe-not-attached" });
+    expect(await s.worker.send("start")).toEqual({ state: "capturing", tabId: 7 });
+    expect(await s.worker.send("status")).toMatchObject({ state: "capturing", pageForms: 3 });
+    expect((await s.worker.runBatch()).state).toBe("batch-complete");
   });
 });

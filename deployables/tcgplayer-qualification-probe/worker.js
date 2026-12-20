@@ -2,7 +2,6 @@
 import * as product from "./product-runtime.js";
 
 const HOST = "https://store.tcgplayer.com";
-const READ_PATH = "/admin/pricing/downloadstagedinventoryexportcsv";
 // Worker-origin reads use the exact path the product qualifies; page events are matched case-insensitively.
 const WORKER_READ_PATH = "/Admin/Pricing/DownloadStagedInventoryExportCSV";
 const PATHS = Object.freeze({
@@ -10,9 +9,15 @@ const PATHS = Object.freeze({
   upload: "/admin/pricing/uploadexportcsv",
   finalize: "/admin/pricing/finalizeexportcsv",
 });
-const phases = ["priorRead", "initialize", "upload", "finalize", "finalRead"];
-const mutationHops = new Set(["initialize", "upload", "finalize"]);
+const mutationHopNames = ["initialize", "upload", "finalize"];
 const SPACING_MS = 60_000;
+// The operator types this phrase on the options page before the one batch may start.
+const CONFIRMATION = "RUN ONE BATCH";
+const OPTIONS_PORT = "qualification-probe-options";
+const LATCH_KEY = "qualificationProbeBatch";
+const PRICE = "TCG Marketplace Price";
+const TOTAL = "Total Quantity";
+const ADD = "Add to Quantity";
 // Loopback harness seam for the integration tests. Nothing can set this global inside the shipped service
 // worker, and only a literal 127.0.0.1 origin is admitted, which the manifest's host permissions never grant.
 const harness = globalThis.__qualificationProbeHarness ?? null;
@@ -28,12 +33,23 @@ let target = null;
 let attached = false;
 let receipt = null;
 let requests = new Map();
+// What the debugger saw of the founder's own page import. The bodies and the issued identifier stay in
+// memory for the arming comparison only; they never reach the receipt, storage or a message.
+let page = { bodies: [], shapes: {}, continuation: null };
+let pageQueue = Promise.resolve();
 let lastWorkerStart = null;
-// idle -> running -> complete | stopped. A worker runs one batch; STOP latches until the extension is reloaded.
+// idle -> running -> complete | stopped. One batch per install: the state is kept in extension storage, so
+// a worker restart or an extension reload cannot run a second one.
 let batch = "idle";
 let stopRecord = null;
 let mutationSent = false;
 let lastHop = null;
+let abortReason = null;
+let aborted = new Promise(() => {});
+let wakeAbort = () => {};
+let batchPort = null;
+let latchFailed = false;
+const ports = new Set();
 const now = () => new Date(clock.wall()).toISOString();
 const emptyReceipt = () => ({
   schemaVersion: 1,
@@ -45,128 +61,215 @@ const emptyReceipt = () => ({
   continuation: null,
   readbackHeader: null,
 });
-const normalizeKey = (key) => key.replace(/\[\d+\]/g, "[n]");
-function closedShape(text, continuationKey = null) {
-  let value;
+const refusal = (reason, fields) => Object.assign(new Error(reason), fields ? { fields } : {});
+const closedReason = (error, fallback) => {
+  const reason = String(error?.message || "");
+  return /^[a-z][A-Za-z0-9-]{0,63}$/.test(reason) ? reason : fallback;
+};
+/** A refusal before any worker request: nothing was sent and nothing latches. */
+const refused = (error) => ({
+  state: "stopped",
+  reason: closedReason(error, "command-failed"),
+  // Form key names only, so the operator can see which classified field did not hold.
+  ...(Array.isArray(error?.fields)
+    ? { fields: error.fields.slice(0, 32).map((key) => String(key).slice(0, 128)) }
+    : {}),
+});
+const stopped = (reason, hop, sent) =>
+  Object.freeze({
+    state: "stopped",
+    reason,
+    lastHop: hop,
+    outcome: sent ? "outcome-unknown" : "refused",
+    mutationSent: sent ? "yes" : "no",
+    stop: "latched",
+  });
+const persist = (value) => chrome.storage.local.set({ [LATCH_KEY]: value });
+const latchReady = (async () => {
   try {
-    value = JSON.parse(text);
+    const saved = (await chrome.storage.local.get(LATCH_KEY))?.[LATCH_KEY];
+    if (!saved) return;
+    if (saved.state === "complete") {
+      batch = "complete";
+      return;
+    }
+    batch = "stopped";
+    const record = saved.state === "stopped" ? saved.record : null;
+    const hops = ["priorRead", ...mutationHopNames, "finalRead"];
+    stopRecord =
+      record &&
+      /^[a-z][A-Za-z0-9-]{0,63}$/.test(String(record.reason)) &&
+      (record.lastHop === null || hops.includes(record.lastHop))
+        ? stopped(record.reason, record.lastHop, record.mutationSent === "yes")
+        : // The worker ended while a batch was running. A hop that was never confirmed as unsent counts as sent.
+          stopped(
+            "batch-interrupted",
+            hops.includes(saved.lastHop) ? saved.lastHop : null,
+            saved.mutationSent !== false,
+          );
   } catch {
-    return null;
+    latchFailed = true;
   }
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const fields = [];
-  for (const key of Object.keys(value)) {
-    const item = value[key];
-    let closed;
-    if (item === true || item === false || item === null) closed = { kind: "literal", value: item };
-    else if (Array.isArray(item) && item.length === 0) closed = { kind: "empty-array" };
-    else if (item === "") closed = { kind: "empty-string" };
-    else if (
-      continuationKey === key &&
-      ((typeof item === "string" && item.length > 0 && item.length <= 128) || (Number.isSafeInteger(item) && item > 0))
+})();
+const normalizeKey = (key) => key.replace(/\[\d+\]/g, "[n]");
+const formKeys = (body) => [...new Set([...new URLSearchParams(body || "").keys()].map(normalizeKey))];
+const opaque = (value) =>
+  (typeof value === "string" && value.trim() !== "" && value.length <= 128 && !/[\x00-\x1f\x7f]/.test(value)) ||
+  (Number.isSafeInteger(value) && value > 0);
+const reservedKey = (key) => /^(?:success|messages?|errors?)$/i.test(key);
+/**
+ * Reads one acknowledgement into a closed, value-free shape, or refuses it with a closed reason. The same
+ * reading serves the page-origin observation and the worker-origin hop, so the two shapes can be compared.
+ */
+function classifyAcknowledgement(hop, text, issued) {
+  let raw;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    throw new Error("ack-json-refused");
+  }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("ack-top-level-refused");
+  const entries = Object.entries(raw);
+  for (const [key, value] of entries) {
+    // A success flag that is not true, or any reported message, is a refusal whatever else the body carries.
+    if (/^success$/i.test(key) && value !== true) throw new Error("ack-success-refused");
+    if (
+      /^(?:messages?|errors?)$/i.test(key) &&
+      !(value === null || value === "" || (Array.isArray(value) && value.length === 0))
     )
-      closed = { kind: "continuation" };
-    else return null;
+      throw new Error("ack-messages-refused");
+  }
+  // Initialize hands back one identifier: a non-blank string or, as the product matcher admits, a positive integer.
+  const carriers = hop === "initialize" ? entries.filter(([key, value]) => !reservedKey(key) && opaque(value)) : [];
+  if (hop === "initialize" && carriers.length !== 1) throw new Error("continuation-not-unique");
+  const field = hop === "initialize" ? carriers[0][0] : (issued?.field ?? null);
+  const fields = [];
+  for (const [key, value] of entries) {
+    let closed;
+    if (value === true || value === false || value === null) closed = { kind: "literal", value };
+    else if (Array.isArray(value) && value.length === 0) closed = { kind: "empty-array" };
+    else if (value === "") closed = { kind: "empty-string" };
+    else if (hop === "initialize" && key === field) closed = { kind: "continuation" };
+    else if (hop !== "initialize" && key === field && opaque(value)) {
+      // A later hop may return the upload identifier, and then it must be the one initialize issued.
+      if (String(value) !== issued.value) throw new Error("ack-echo-refused");
+      closed = { kind: "opaque-id" };
+    } else if (Number.isSafeInteger(value) && value >= 0) closed = { kind: "non-negative-integer" };
+    else throw new Error(typeof value === "string" ? "ack-string-refused" : "ack-shape-refused");
     fields.push({ key, value: closed });
   }
-  return { kind: "top-level", fields };
+  return {
+    shape: { kind: "top-level", fields },
+    field: hop === "initialize" ? field : null,
+    continuation: hop === "initialize" ? String(carriers[0][1]) : null,
+  };
+}
+function sameShape(a, b) {
+  return (
+    a.fields.length === b.fields.length &&
+    a.fields.every((field) => {
+      const other = b.fields.find((candidate) => candidate.key === field.key);
+      return !!other && other.value.kind === field.value.kind && other.value.value === field.value.value;
+    })
+  );
 }
 function continuationType(value) {
-  if (typeof value === "number" && Number.isSafeInteger(value) && value > 0) return "positive-integer";
   if (/^[1-9]\d{0,15}$/.test(value)) return "positive-integer";
   if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)) return "uuid";
   if (/^[A-Za-z0-9_-]{1,128}$/.test(value)) return "url-safe-token";
   return null;
 }
-function requestKeys(postData, contentType) {
-  if (!mutationHops.has("initialize") || !/^(?:application\/x-www-form-urlencoded)(?:\s*;|$)/i.test(contentType || ""))
-    throw new Error("mutation-content-type-refused");
-  const keys = [];
-  for (const [key] of new URLSearchParams(postData || "")) keys.push(normalizeKey(key));
-  return [...new Set(keys)];
-}
-function addHop(hop) {
-  if (!receipt) return;
-  const index = receipt.hops.findIndex((item) => item.hop === hop.hop);
-  if (index >= 0) receipt.hops.splice(index, 1, hop);
-  else receipt.hops.push(hop);
-}
-function phaseFor(url) {
-  const parsed = new URL(url);
+function mutationHopFor(url) {
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return null;
+  }
   if (parsed.origin !== HOST) return null;
   const path = parsed.pathname.toLowerCase();
-  if (path === READ_PATH) return receipt?.hops.some((hop) => hop.hop === "priorRead") ? "finalRead" : "priorRead";
-  return Object.entries(PATHS).find(([, candidate]) => candidate === path)?.[0] ?? null;
+  return mutationHopNames.find((hop) => PATHS[hop] === path) ?? null;
 }
-async function capturePageResponse(requestId, record, params) {
-  const response = params.response || {};
-  const contentType = String(response.mimeType || "unknown");
-  // CSV bodies are intentionally never fetched through CDP; only status, MIME and encoded bytes survive.
-  let shape = null;
-  if (contentType.toLowerCase() === "application/json") {
-    try {
-      const body = await chrome.debugger.sendCommand(target, "Network.getResponseBody", { requestId });
-      shape = closedShape(body?.body || "");
-    } catch {}
+async function capturePageAcknowledgement(requestId, record) {
+  const response = record.responseParams?.response || {};
+  if (Number(response.status) !== 200 || String(response.mimeType || "").toLowerCase() !== "application/json") return;
+  try {
+    const body = await chrome.debugger.sendCommand(target, "Network.getResponseBody", { requestId });
+    if (!body || body.base64Encoded) return;
+    const ack = classifyAcknowledgement(record.hop, String(body.body || ""), page.continuation);
+    // A second answer for the same hop means more than one import was observed; neither is the observation.
+    page.shapes[record.hop] = record.hop in page.shapes ? null : ack.shape;
+    if (record.hop === "initialize") page.continuation = { field: ack.field, value: ack.continuation };
+  } catch {
+    // An answer the classifier refuses is simply not an observation.
   }
-  record.response = { status: Number(response.status), contentType, shape };
 }
-async function onEvent(source, method, params) {
+function onEvent(source, method, params) {
   if (!attached || !target || source.tabId !== target.tabId) return;
   if (method === "Network.requestWillBeSent") {
-    const hop = phaseFor(params.request?.url || "");
+    const hop = mutationHopFor(params.request?.url || "");
     if (!hop) return;
+    if (batch !== "idle") {
+      // Once the batch has started the page must stay idle; an import from it is interference, not evidence.
+      abort("page-activity-during-batch");
+      return;
+    }
     const contentType = params.request?.headers?.["Content-Type"] || params.request?.headers?.["content-type"] || "";
-    const fields = mutationHops.has(hop) ? requestKeys(params.request?.postData, contentType) : [];
-    const record = { hop, fields, startedAt: now(), startedMono: Number(params.timestamp || 0) };
-    requests.set(params.requestId, record);
-    if (mutationHops.has(hop)) receipt.pageOrigin.forms.push({ hop, fields });
+    const form =
+      /^application\/x-www-form-urlencoded(?:\s*;|$)/i.test(contentType) && typeof params.request?.postData === "string"
+        ? params.request.postData
+        : null;
+    // A body that is not a readable form still counts as an observed import, with no fields it can match.
+    page.bodies.push({ hop, body: form });
+    receipt.pageOrigin.forms.push({ hop, fields: form === null ? [] : formKeys(form) });
+    requests.set(params.requestId, { hop });
     return;
   }
   const record = requests.get(params.requestId);
   if (!record) return;
   if (method === "Network.responseReceived") record.responseParams = params;
   if (method === "Network.loadingFinished") {
-    if (record.responseParams) await capturePageResponse(params.requestId, record, record.responseParams);
-    const durationMs =
-      record.startedMono && params.timestamp
-        ? Math.max(0, Math.round((params.timestamp - record.startedMono) * 1000))
-        : 0;
-    addHop({
-      hop: record.hop,
-      fields: record.fields,
-      status: record.response?.status ?? null,
-      contentType: record.response?.contentType ?? null,
-      byteSize: Number(params.encodedDataLength || 0),
-      shape: record.response?.shape ?? null,
-      durationMs,
-      startedAt: record.startedAt,
-      completedAt: now(),
-    });
     requests.delete(params.requestId);
+    // Answers are read in arrival order, so the identifier initialize issued is known before a later hop is read.
+    pageQueue = pageQueue.then(() => capturePageAcknowledgement(params.requestId, record));
   }
 }
 chrome.debugger.onEvent.addListener(onEvent);
 chrome.debugger.onDetach.addListener((source) => {
-  if (target && source.tabId === target.tabId) attached = false;
+  if (!target || source.tabId !== target.tabId) return;
+  attached = false;
+  abort("debugger-detached");
 });
+chrome.action.onClicked.addListener(() => chrome.runtime.openOptionsPage());
 async function start() {
   if (attached) return { state: "capturing" };
-  const tabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-  const tab = tabs[0];
-  if (!tab?.id || !tab.url || new URL(tab.url).origin !== HOST)
-    return { state: "stopped", reason: "active-store-tab-required" };
-  target = { tabId: tab.id };
-  receipt = emptyReceipt();
-  await chrome.debugger.attach(target, "1.3");
-  await chrome.debugger.sendCommand(target, "Network.enable", {
-    maxTotalBufferSize: 1_000_000,
-    maxResourceBufferSize: 256_000,
-  });
+  // The options page stays open in its own tab, so the store tab is found by address, not by focus.
+  const tabs = await chrome.tabs.query({ url: `${HOST}/*` });
+  if (tabs.length !== 1 || !tabs[0].id) return { state: "stopped", reason: "one-store-tab-required" };
+  target = { tabId: tabs[0].id };
+  try {
+    await chrome.debugger.attach(target, "1.3");
+    await chrome.debugger.sendCommand(target, "Network.enable", {
+      maxTotalBufferSize: 1_000_000,
+      maxResourceBufferSize: 256_000,
+    });
+  } catch {
+    await chrome.debugger.detach(target).catch(() => {});
+    return { state: "stopped", reason: "debugger-attach-failed" };
+  }
+  // Attaching again keeps what was already observed: the canary import cannot be repeated.
+  receipt ??= emptyReceipt();
   attached = true;
-  return { state: "capturing", tabId: tab.id };
+  return { state: "capturing", tabId: target.tabId };
+}
+/** Stops a running batch before its next request. A request already in flight finishes and is recorded. */
+function abort(reason) {
+  if (batch !== "running" || abortReason) return;
+  abortReason = reason;
+  wakeAbort();
 }
 async function stop() {
+  abort("stopped-by-operator");
   if (target && attached) await chrome.debugger.detach(target).catch(() => {});
   attached = false;
   requests.clear();
@@ -178,37 +281,184 @@ function minorPrice(value) {
   const [whole, fraction = ""] = value.split(".");
   return Number(whole) * 100 + Number(fraction.padEnd(2, "0").slice(0, 2));
 }
+function minorOrNull(value) {
+  try {
+    return minorPrice(value ?? "");
+  } catch {
+    return null;
+  }
+}
 function price(minor) {
   return `${Math.floor(minor / 100)}.${String(minor % 100).padStart(2, "0")}`;
 }
-function selectedRows(rows) {
+const flat = (row) => ({ ...row.marketColumns, ...row.sellerColumns, "TCGplayer Id": row.id });
+const headerOf = (text) => text.slice(0, text.indexOf("\n")).replace(/\r$/, "").split(",");
+/** The canary rule of make-canary.mjs: both preferred rows when eligible, otherwise the first two eligible rows. */
+function markedRows(rows) {
   const eligible = rows.filter(
     (row) =>
-      /^\d+$/.test(row["TCGplayer Id"] || "") &&
-      Number(row["Total Quantity"]) >= 2 &&
-      /^\d+$/.test(row["Total Quantity"] || "") &&
-      (() => {
-        try {
-          minorPrice(row["TCG Marketplace Price"]);
-          return true;
-        } catch {
-          return false;
-        }
-      })(),
+      /^\d+$/.test(row.sellerColumns[TOTAL] || "") &&
+      Number(row.sellerColumns[TOTAL]) >= 2 &&
+      minorOrNull(row.sellerColumns[PRICE]) !== null,
   );
-  const preferred = ["8527463", "8527473"]
-    .map((id) => eligible.find((row) => row["TCGplayer Id"] === id))
-    .filter(Boolean);
+  const preferred = ["8527463", "8527473"].map((id) => eligible.find((row) => row.id === id)).filter(Boolean);
   return preferred.length === 2 ? preferred : eligible.slice(0, 2);
 }
-async function workerRequest(phase, body) {
+/** Seller columns agree, with prices compared as exact cents because exports write four decimal places. */
+function sellerEqual(a, b, skip = []) {
+  for (const key of new Set([...Object.keys(a), ...Object.keys(b)])) {
+    if (skip.includes(key)) continue;
+    if (key === PRICE) {
+      const left = minorOrNull(a[key]);
+      const right = minorOrNull(b[key]);
+      if (left === null || right === null ? a[key] !== b[key] : left !== right) return false;
+    } else if (a[key] !== b[key]) return false;
+  }
+  return true;
+}
+/** The founder's private baseline export, taken before the canary. It is held only for this batch. */
+function readBaseline(text) {
+  if (typeof text !== "string" || !text.trim()) throw new Error("baseline-required");
+  const clean = text.replace(/^\uFEFF/, "");
+  const header = headerOf(clean);
+  let parsed;
+  try {
+    parsed = product.parseTcgplayerStagedImportReadback(clean, { expectedHeader: header });
+  } catch {
+    throw new Error("baseline-unreadable");
+  }
+  if (parsed.completeness !== null) throw new Error("baseline-unreadable");
+  const marked = markedRows(parsed.rows);
+  if (marked.length !== 2) throw new Error("two-eligible-rows-required");
+  if (marked.some((row) => row.sellerColumns[ADD] !== "0")) throw new Error("baseline-pending-delta");
+  return { header, rows: parsed.rows, marked };
+}
+/**
+ * The batch is armed only by the page-origin canary: exactly one observed import whose three forms carry
+ * the candidate's keys in order and, field for field, the values the product builder derives for the two
+ * marked baseline rows at quantity -1 and price +$0.01. A worker send before that would release fields
+ * nobody observed.
+ */
+function assertArmed(baseline) {
+  const classification = product.founderClassification;
+  const forms = receipt.pageOrigin.forms;
+  if (forms.map((form) => form.hop).join() !== mutationHopNames.join())
+    throw new Error(
+      mutationHopNames.every((hop) => forms.some((form) => form.hop === hop))
+        ? "page-origin-canary-repeated"
+        : "page-origin-canary-required",
+    );
+  const unexpected = new Set();
+  for (const [index, hop] of mutationHopNames.entries()) {
+    const expected = classification[hop].map((field) => field.key);
+    const seen = forms[index].fields;
+    if (seen.length === expected.length && seen.every((key, at) => key === expected[at])) continue;
+    for (const key of new Set([...seen, ...expected]))
+      if (seen.includes(key) !== expected.includes(key)) unexpected.add(key);
+    throw refusal("page-origin-fields-mismatch", [...unexpected]);
+  }
+  const derived = (hop, derivation) =>
+    classification[hop].find(
+      (field) => field.class.kind === "closed-derivation" && field.class.derivation === derivation,
+    );
+  const observed = mutationHopNames.map((_hop, index) => new URLSearchParams(page.bodies[index].body));
+  // The file name and, when its answer was not observed, the identifier are taken from the page's own forms,
+  // so the comparison checks that every later field repeats them.
+  const initializeFile = derived("initialize", "batch-file-name");
+  const uploadFile = derived("upload", "batch-file-name");
+  const identifierField = derived("upload", "prior-hop-continuation");
+  const batchFileName = initializeFile
+    ? observed[0].get(initializeFile.key)
+    : uploadFile
+      ? observed[1].get(uploadFile.key)
+      : null;
+  let expected;
+  try {
+    expected = product.buildTcgplayerStagedImportEnvelope({
+      classification,
+      composedRows: baseline.marked.map((row) => ({
+        ...flat(row),
+        [ADD]: "-1",
+        [PRICE]: price(minorPrice(row.sellerColumns[PRICE]) + 1),
+      })),
+      continuation: {
+        stagedPricingUploadId:
+          page.continuation?.value ?? (identifierField ? observed[1].get(identifierField.key) : null) ?? "",
+        batchFileName: batchFileName ?? "",
+      },
+    });
+  } catch {
+    throw new Error("page-origin-values-mismatch");
+  }
+  for (const [index, hop] of mutationHopNames.entries()) {
+    const seen = [...observed[index]];
+    const want = [...new URLSearchParams(expected[hop])];
+    for (let at = 0; at < Math.max(seen.length, want.length); at += 1)
+      if (!seen[at] || !want[at] || seen[at][0] !== want[at][0] || seen[at][1] !== want[at][1])
+        unexpected.add(normalizeKey((seen[at] ?? want[at])[0]));
+  }
+  if (unexpected.size) throw refusal("page-origin-values-mismatch", [...unexpected]);
+}
+/**
+ * The read-derived compensation. R0 must equal the baseline on every row except the two marked rows, and
+ * those must show exactly the canary: quantity -1 pending and price +$0.01. Each marked row is then composed
+ * from R0 as read, with the quantity delta and the price that return it to the baseline.
+ */
+function compensationRows(baseline, current) {
+  const before = new Map(baseline.rows.map((row) => [row.id, row]));
+  if (current.rows.length !== baseline.rows.length || current.rows.some((row) => !before.has(row.id)))
+    throw new Error("readback-rows-changed");
+  const marked = new Set(baseline.marked.map((row) => row.id));
+  const composed = new Map();
+  for (const row of current.rows) {
+    const base = before.get(row.id).sellerColumns;
+    const seen = row.sellerColumns;
+    if (!marked.has(row.id)) {
+      if (!sellerEqual(base, seen)) throw new Error("non-canary-row-changed");
+      continue;
+    }
+    const baseTotal = Number(base[TOTAL]);
+    const basePrice = minorPrice(base[PRICE]);
+    if (
+      !sellerEqual(base, seen, [TOTAL, ADD, PRICE]) ||
+      seen[TOTAL] !== String(baseTotal - 1) ||
+      seen[ADD] !== "-1" ||
+      minorOrNull(seen[PRICE]) !== basePrice + 1
+    )
+      throw new Error("canary-delta-refused");
+    composed.set(row.id, { ...flat(row), [ADD]: String(baseTotal - Number(seen[TOTAL])), [PRICE]: price(basePrice) });
+  }
+  return baseline.marked.map((row) => composed.get(row.id));
+}
+function assertRestored(baseline, after) {
+  const before = new Map(baseline.rows.map((row) => [row.id, row]));
+  if (
+    after.completeness !== null ||
+    after.rows.length !== baseline.rows.length ||
+    after.rows.some((row) => !before.has(row.id) || !sellerEqual(before.get(row.id).sellerColumns, row.sellerColumns))
+  )
+    throw new Error("final-read-not-restored");
+}
+async function workerRequest(phase, body, issued = null) {
   const read = phase === "priorRead" || phase === "finalRead";
+  const stopIfAborted = () => {
+    if (abortReason) throw new Error(abortReason);
+  };
+  stopIfAborted();
   // The floor separates every worker-origin start, reads included. A timer that wakes early waits again.
   while (lastWorkerStart !== null) {
     const wait = lastWorkerStart + SPACING_MS - clock.monotonic();
     if (wait <= 0) break;
-    await clock.sleep(wait);
+    await Promise.race([clock.sleep(wait), aborted]);
+    stopIfAborted();
   }
+  // The latch learns of the hop before it is sent, so a worker that dies mid-hop cannot look unsent.
+  try {
+    await persist({ state: "running", lastHop: phase, mutationSent: mutationSent || !read });
+  } catch {
+    throw new Error("latch-unavailable");
+  }
+  stopIfAborted();
   const started = clock.monotonic();
   const startedAt = now();
   lastWorkerStart = started;
@@ -229,153 +479,176 @@ async function workerRequest(phase, body) {
     // A refused redirect, a reset and a lost body all land here. The failure's own text never leaves.
     throw new Error(`${phase}-transport-failed`);
   }
-  const durationMs = Math.max(0, Math.round(clock.monotonic() - started));
-  const contentType = response.headers.get("content-type")?.split(";", 1)[0]?.toLowerCase() || "unknown";
-  const hop = (shape) => ({
+  // Every answered hop is recorded as it completes, so a stopped batch still leaves what it observed.
+  const hop = {
     hop: phase,
-    fields: [],
+    fields: read ? [] : formKeys(body),
     status: response.status,
-    contentType,
+    contentType: response.headers.get("content-type")?.split(";", 1)[0]?.toLowerCase() || "unknown",
     byteSize: bytes.byteLength,
-    shape,
-    durationMs,
+    shape: null,
+    durationMs: Math.max(1, Math.round(clock.monotonic() - started)),
     startedAt,
     completedAt: now(),
-  });
+  };
+  receipt.hops.push(hop);
   if (read) {
     const digest = [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))]
       .map((n) => n.toString(16).padStart(2, "0"))
       .join("");
-    return { response, text: new TextDecoder().decode(bytes), digest, hop: hop(null) };
+    return { response, text: new TextDecoder().decode(bytes), digest, hop };
   }
   try {
-    const text = new TextDecoder().decode(bytes);
-    let raw;
-    try {
-      raw = JSON.parse(text);
-    } catch {
-      throw new Error("ack-json-refused");
-    }
-    if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("ack-top-level-refused");
-    const entries = Object.entries(raw);
-    const strings = entries.filter(([, value]) => typeof value === "string" && value !== "");
-    if (phase !== "initialize" && strings.length) throw new Error("ack-string-refused");
-    // Initialize hands back one continuation: a non-empty string or, as the product matcher admits, a positive integer.
-    const carriers =
-      phase === "initialize"
-        ? [...strings, ...entries.filter(([, value]) => Number.isSafeInteger(value) && value > 0)]
-        : [];
-    if (phase === "initialize" && carriers.length !== 1) throw new Error("continuation-not-unique");
-    const field = carriers[0]?.[0] ?? null;
-    const continuation = field === null ? null : String(carriers[0][1]);
-    const shape = closedShape(text, field);
-    if (!shape) throw new Error("ack-shape-refused");
-    const candidate = {
-      status: response.status,
-      contentType: "application/json",
-      maxBytes: 65_536,
-      fields: shape.fields,
-    };
+    if (response.status !== 200) throw new Error(`${phase}-refused`);
+    const ack = classifyAcknowledgement(phase, new TextDecoder().decode(bytes), issued);
+    hop.shape = ack.shape;
+    // The worker must be answered the way the page was, wherever the page's answer was observed.
+    const observed = page.shapes[phase];
+    if (observed && !sameShape(observed, ack.shape)) throw new Error("ack-page-shape-mismatch");
+    const type = ack.continuation === null ? null : continuationType(ack.continuation);
     try {
       await product.acknowledge(
         forProduct,
-        candidate,
-        (continuation && continuationType(continuation)) || "url-safe-token",
+        { status: response.status, contentType: "application/json", maxBytes: 65_536, fields: ack.shape.fields },
+        type || "url-safe-token",
       );
     } catch {
       throw new Error("product-acknowledgement-refused");
     }
-    return {
-      response,
-      continuation,
-      continuationField: field,
-      continuationType: continuation ? continuationType(continuation) : null,
-      hop: hop(shape),
-    };
+    if (phase === "initialize" && !type) throw new Error("initialize-refused");
+    return { continuation: ack.continuation, continuationField: ack.field, continuationType: type, hop };
   } finally {
     // An acknowledgement refused before the product matcher ran leaves that copy unread.
     forProduct.body?.cancel().catch(() => {});
   }
 }
-async function sendBatch() {
+async function sendBatch(baseline) {
+  const classification = product.founderClassification;
   const r0 = await workerRequest("priorRead");
   if (r0.response.status !== 200 || r0.hop.contentType !== "text/csv") throw new Error("readback-refused");
-  const readbackHeader = r0.text.slice(0, r0.text.indexOf("\n")).replace(/\r$/, "").split(",");
+  const readbackHeader = headerOf(r0.text);
   // The product parser must read the same header, or the batch stops here, before any mutation.
-  const parsed = product.parseTcgplayerStagedImportReadback(r0.text, { expectedHeader: readbackHeader });
-  const rowsFromProduct = parsed.rows.map((row) => ({
-    ...row.marketColumns,
-    ...row.sellerColumns,
-    "TCGplayer Id": row.id,
-  }));
-  const rows = selectedRows(rowsFromProduct);
-  if (rows.length !== 2) throw new Error("two-eligible-rows-required");
-  const composed = rows.map((row) => ({
-    ...row,
-    "Add to Quantity": "-1",
-    "TCG Marketplace Price": price(minorPrice(row["TCG Marketplace Price"]) + 1),
-  }));
-  const filename = `founder-${clock.wall()}.csv`;
-  const initialEnvelope = product.buildTcgplayerStagedImportEnvelope({
-    classification: product.founderClassification,
-    composedRows: composed,
-    continuation: { stagedPricingUploadId: "pending", batchFileName: filename },
-  });
-  const init = await workerRequest("initialize", initialEnvelope.initialize);
-  if (init.response.status !== 200 || !init.continuation || !init.continuationType)
-    throw new Error("initialize-refused");
-  const envelope = product.buildTcgplayerStagedImportEnvelope({
-    classification: product.founderClassification,
-    composedRows: composed,
-    continuation: { stagedPricingUploadId: init.continuation, batchFileName: filename },
-  });
-  const upload = await workerRequest("upload", envelope.upload);
-  if (upload.response.status !== 200) throw new Error("upload-refused");
-  const finalize = await workerRequest("finalize", envelope.finalize);
-  if (finalize.response.status !== 200) throw new Error("finalize-refused");
-  const r4 = await workerRequest("finalRead");
-  if (r4.response.status !== 200) throw new Error("final-read-refused");
-  receipt.hops = [r0.hop, init.hop, upload.hop, finalize.hop, r4.hop];
+  const current = product.parseTcgplayerStagedImportReadback(r0.text, { expectedHeader: readbackHeader });
+  if (current.completeness !== null) throw new Error("readback-refused");
   receipt.readbackHeader = readbackHeader;
-  receipt.readbackDigest = { priorRead: r0.digest, finalRead: r4.digest };
+  if (
+    readbackHeader.length !== baseline.header.length ||
+    readbackHeader.some((column, at) => column !== baseline.header[at])
+  )
+    throw new Error("readback-header-changed");
+  const composedRows = compensationRows(baseline, current);
+  const filename = `founder-${clock.wall()}.csv`;
+  const build = (stagedPricingUploadId) =>
+    product.buildTcgplayerStagedImportEnvelope({
+      classification,
+      composedRows,
+      continuation: { stagedPricingUploadId, batchFileName: filename },
+    });
+  const initial = build("pending");
+  const init = await workerRequest("initialize", initial.initialize);
   receipt.continuation = { field: init.continuationField, type: init.continuationType };
+  const envelope = build(init.continuation);
+  if (envelope.initialize !== initial.initialize) throw new Error("initialize-depends-on-continuation");
+  const issued = { field: init.continuationField, value: init.continuation };
+  await workerRequest("upload", envelope.upload, issued);
+  await workerRequest("finalize", envelope.finalize, issued);
+  const r4 = await workerRequest("finalRead");
+  if (r4.response.status !== 200 || r4.hop.contentType !== "text/csv") throw new Error("final-read-refused");
+  receipt.readbackDigest = { priorRead: r0.digest, finalRead: r4.digest };
+  // The batch is complete only when the final read shows every seller value back at the baseline.
+  assertRestored(baseline, product.parseTcgplayerStagedImportReadback(r4.text, { expectedHeader: readbackHeader }));
   receipt.providerBuild = "worker-origin-observed";
-  return { state: "batch-complete", receipt };
+  return {
+    state: "batch-complete",
+    restored: "yes",
+    pageAcknowledgements: Object.fromEntries(
+      mutationHopNames.map((hop) => [hop, page.shapes[hop] ? "matched" : "not-captured"]),
+    ),
+    receipt,
+  };
 }
-async function runBatch() {
+async function runBatch(message, port) {
+  await latchReady;
+  await pageQueue;
+  if (latchFailed) throw new Error("latch-unavailable");
   if (batch === "stopped") return stopRecord;
   if (batch === "running") throw new Error("batch-in-progress");
   if (batch === "complete") throw new Error("batch-already-run");
   if (!attached || !receipt) throw new Error("probe-not-attached");
+  // The batch outlives one worker event, so it runs only while the options page holds its port open.
+  if (!port || !ports.has(port)) throw new Error("options-page-required");
+  if (message?.confirmation !== CONFIRMATION) throw new Error("confirmation-required");
+  const baseline = readBaseline(message?.baseline);
+  assertArmed(baseline);
   batch = "running";
+  batchPort = port;
+  abortReason = null;
+  aborted = new Promise((resolve) => (wakeAbort = resolve));
   try {
-    const result = await sendBatch();
+    await persist({ state: "running", lastHop: null, mutationSent: false });
+  } catch {
+    batch = "idle";
+    throw new Error("latch-unavailable");
+  }
+  if (!ports.has(port)) abort("options-page-closed");
+  if (!attached) abort("debugger-detached");
+  try {
+    const result = await sendBatch(baseline);
     batch = "complete";
+    await persist({ state: "complete" }).catch(() => {});
     return result;
   } catch (error) {
-    // From the first request on, any refusal or loss latches STOP: no rerun, no retry, no later hop.
-    const reason = String(error?.message || "");
+    // From the first request on, any refusal, loss or abort latches STOP: no rerun, no retry, no later hop.
     batch = "stopped";
-    stopRecord = Object.freeze({
-      state: "stopped",
-      reason: /^[a-z][A-Za-z0-9-]{0,63}$/.test(reason) ? reason : "batch-failed",
-      lastHop,
-      outcome: mutationSent ? "outcome-unknown" : "refused",
-      mutationSent: mutationSent ? "yes" : "no",
-      stop: "latched",
-    });
+    stopRecord = stopped(closedReason(error, "batch-failed"), lastHop, mutationSent);
+    await persist({ state: "stopped", record: stopRecord }).catch(() => {});
     return stopRecord;
+  } finally {
+    page = { bodies: [], shapes: page.shapes, continuation: null };
   }
 }
+const post = (port, message) => {
+  try {
+    port.postMessage(message);
+  } catch {
+    // The page has gone; the result stays available through the status command.
+  }
+};
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name !== OPTIONS_PORT) return port.disconnect();
+  ports.add(port);
+  port.onDisconnect.addListener(() => {
+    ports.delete(port);
+    if (port === batchPort) abort("options-page-closed");
+  });
+  port.onMessage.addListener((message) => {
+    // The options page pings while it is open; each ping is an event that keeps this worker alive.
+    if (message?.type === "ping") return post(port, { type: "pong" });
+    if (message?.type !== "run-batch") return;
+    runBatch(message, port).then(
+      (result) => post(port, { type: "batch-result", result }),
+      (error) => post(port, { type: "batch-result", result: refused(error) }),
+    );
+  });
+});
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   (async () => {
+    await latchReady;
     if (message?.type === "start") return sendResponse(await start());
     if (message?.type === "stop") return sendResponse(await stop());
-    if (message?.type === "run-batch") return sendResponse(await runBatch());
+    // A batch needs the options page's open port; a one-off message cannot keep the worker alive for it.
+    if (message?.type === "run-batch") return sendResponse({ state: "stopped", reason: "options-page-required" });
     if (message?.type === "receipt") return sendResponse({ receipt });
     if (message?.type === "status")
-      return sendResponse({ state: attached ? "capturing" : "stopped", hops: receipt?.hops.length || 0 });
+      return sendResponse({
+        state: attached ? "capturing" : "stopped",
+        batch,
+        hops: receipt?.hops.length || 0,
+        pageForms: receipt?.pageOrigin.forms.length || 0,
+        optionsPage: ports.size ? "connected" : "absent",
+        ...(stopRecord ? { stop: stopRecord } : {}),
+      });
     return sendResponse({ state: "stopped", reason: "unknown-command" });
-  })().catch((error) => sendResponse({ state: "stopped", reason: String(error?.message || error) }));
+  })().catch((error) => sendResponse(refused(error)));
   return true;
 });

@@ -10,7 +10,14 @@ import type { TcgplayerStagedImportField } from "../../../bounded-contexts/chann
 
 const mutationHops = ["initialize", "upload", "finalize"] as const;
 const allHops = ["priorRead", ...mutationHops, "finalRead"] as const;
-const allowedValueKinds = new Set(["literal", "empty-array", "empty-string", "continuation"]);
+const allowedValueKinds = new Set([
+  "literal",
+  "empty-array",
+  "empty-string",
+  "continuation",
+  "opaque-id",
+  "non-negative-integer",
+]);
 const credentialShape = /(?:cookie|credential|token|ticket|session|anti[-_]?forgery|password|secret)/i;
 
 export type ClosedValue = Readonly<
@@ -18,6 +25,8 @@ export type ClosedValue = Readonly<
   | { kind: "empty-array" }
   | { kind: "empty-string" }
   | { kind: "continuation" }
+  | { kind: "opaque-id" }
+  | { kind: "non-negative-integer" }
 >;
 export type CaptureField = Readonly<{ key: string; value: ClosedValue }>;
 export type CaptureHop = Readonly<{
@@ -78,7 +87,8 @@ function decodeClosedValue(value: unknown): ClosedValue {
     if (literal !== true && literal !== false && literal !== null) fail("shape");
     return { kind: "literal", value: literal };
   }
-  return { kind: row.kind as "empty-array" | "empty-string" | "continuation" };
+  object(value, ["kind"]);
+  return { kind: row.kind as Exclude<ClosedValue["kind"], "literal"> };
 }
 function decodeFields(value: unknown): readonly CaptureField[] {
   if (!Array.isArray(value) || value.length > 16) fail("shape");
@@ -116,7 +126,13 @@ function decodeHop(value: unknown, expectedHop: (typeof allHops)[number]): Captu
     "completedAt",
   ]);
   if (row.hop !== expectedHop || !Array.isArray(row.fields) || row.fields.length > 128) fail("hop");
-  const fields = row.fields.map((candidate) => text(candidate, 256));
+  const fieldKeys = new Set<string>();
+  const fields = row.fields.map((candidate) => {
+    const key = text(candidate, 256);
+    if (credentialShape.test(key) || fieldKeys.has(key)) fail("field");
+    fieldKeys.add(key);
+    return key;
+  });
   const status = row.status === null ? null : row.status;
   if (status !== null && (typeof status !== "number" || !Number.isSafeInteger(status) || status < 100 || status > 599))
     fail("status");
@@ -258,7 +274,10 @@ export function qualificationFromCapture(
   for (const form of receipt.pageOrigin.forms) {
     const mapping = expected[form.hop];
     if (!sameKeys(form.fields, mapping)) fail("field-mapping");
+    // The worker sent the same keys the page did; a read sends none.
+    if (!sameKeys(receipt.hops.find((hop) => hop.hop === form.hop)!.fields, mapping)) fail("field-mapping");
   }
+  if (receipt.hops.some((hop) => hop.hop.endsWith("Read") && hop.fields.length !== 0)) fail("field-mapping");
   const initialize = receipt.hops.find((hop) => hop.hop === "initialize")!;
   let continuation = receipt.continuation;
   if (!continuation) {

@@ -7,7 +7,7 @@ const fields = (hop: "initialize" | "upload" | "finalize") =>
 function receipt(): CaptureReceipt {
   const ack = (hop: "initialize" | "upload" | "finalize", continuation = false) => ({
     hop,
-    fields: continuation ? [...fields(hop), "stagedPricingUploadId"] : fields(hop),
+    fields: fields(hop),
     status: 200,
     contentType: "application/json",
     byteSize: 200,
@@ -101,6 +101,38 @@ describe("staged-import qualification capture", () => {
     const oversized = structuredClone(receipt()) as any;
     oversized.hops[1].byteSize = 65_537;
     expect(() => decodeCaptureReceipt(oversized)).toThrow(/bytes/);
+  });
+  it("converts an upload acknowledgement that returns the identifier and a count, by class only", () => {
+    const input = structuredClone(receipt()) as any;
+    input.hops[2].shape.fields = [
+      { key: "Success", value: { kind: "literal", value: true } },
+      { key: "Messages", value: { kind: "empty-array" } },
+      { key: "StagedPricingUploadId", value: { kind: "opaque-id" } },
+      { key: "SuccessfulProductCount", value: { kind: "non-negative-integer" } },
+    ];
+    expect(qualificationFromCapture(input, "2026-12-19T10:01:00.000Z").acknowledgement.upload.fields).toEqual(
+      input.hops[2].shape.fields,
+    );
+    const valued = structuredClone(input);
+    valued.hops[2].shape.fields[2].value = { kind: "opaque-id", value: "upload-41" };
+    expect(() => qualificationFromCapture(valued)).toThrow(/record/);
+    const failed = structuredClone(input);
+    failed.hops[2].shape.fields[0].value = { kind: "literal", value: false };
+    expect(() => qualificationFromCapture(failed)).toThrow(/qualification/);
+  });
+  it("refuses a worker hop whose sent keys differ from the page-origin form", () => {
+    const extra = structuredClone(receipt()) as any;
+    extra.hops[2].fields.push("data[n][unknown]");
+    expect(() => qualificationFromCapture(extra)).toThrow(/field-mapping/);
+    const none = structuredClone(receipt()) as any;
+    none.hops[3].fields = [];
+    expect(() => qualificationFromCapture(none)).toThrow(/field-mapping/);
+    const read = structuredClone(receipt()) as any;
+    read.hops[0].fields = ["type"];
+    expect(() => qualificationFromCapture(read)).toThrow(/field-mapping/);
+    const secret = structuredClone(receipt()) as any;
+    secret.hops[1].fields[0] = "session-key";
+    expect(() => qualificationFromCapture(secret)).toThrow(/field/);
   });
   it("rejects unknown receipt members before hashing", () => {
     const extra = { ...receipt(), unexpected: true };

@@ -1,8 +1,45 @@
+const CONFIRMATION = "RUN ONE BATCH";
 const status = document.querySelector("#status");
+const baseline = document.querySelector("#baseline");
+const confirmation = document.querySelector("#confirmation");
+const run = document.querySelector("#run");
 const send = (type) => chrome.runtime.sendMessage({ type });
 const render = (value) => {
   status.textContent = typeof value === "string" ? value : JSON.stringify(value, null, 2);
 };
+// The worker runs the batch only while this page holds its port open, and each ping is an event that keeps
+// the worker alive between the batch's requests.
+let port = chrome.runtime.connect({ name: "qualification-probe-options" });
+port.onMessage.addListener((message) => {
+  if (message?.type === "batch-result") render(message.result);
+});
+port.onDisconnect.addListener(() => {
+  port = null;
+  run.disabled = true;
+  render("The worker connection closed. A running batch has stopped before its next request. Reload this page.");
+});
+setInterval(() => {
+  try {
+    port?.postMessage({ type: "ping" });
+  } catch {
+    // The disconnect handler reports a closed port.
+  }
+}, 20_000);
+const ready = () => {
+  run.disabled = !(port && baseline.files?.length === 1 && confirmation.value === CONFIRMATION);
+};
+baseline.addEventListener("change", ready);
+confirmation.addEventListener("input", ready);
+run.addEventListener("click", async () => {
+  if (run.disabled || !port) return;
+  run.disabled = true;
+  const typed = confirmation.value;
+  confirmation.value = "";
+  // The baseline stays in this browser: it goes to the worker for this one batch and is never stored.
+  const text = await baseline.files[0].text();
+  render("Batch running. Keep this page open: five requests, one minute apart.");
+  port?.postMessage({ type: "run-batch", confirmation: typed, baseline: text });
+});
 document.querySelector("#start").addEventListener("click", async () => render(await send("start")));
 document.querySelector("#stop").addEventListener("click", async () => render(await send("stop")));
 document.querySelector("#download").addEventListener("click", async () => {
