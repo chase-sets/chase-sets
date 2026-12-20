@@ -356,6 +356,17 @@ function continuationValue(value: unknown, type: TcgplayerStagedImportQualificat
   return /^[A-Za-z0-9_-]+$/.test(value) && value.length <= tcgplayerStagedImportContinuationMaxLength ? value : null;
 }
 
+/** An identifier a later hop returns: a non-blank string within the continuation bound, or a positive integer. */
+function opaqueId(value: unknown): boolean {
+  if (typeof value === "number") return Number.isSafeInteger(value) && value > 0;
+  return (
+    typeof value === "string" &&
+    value.trim() !== "" &&
+    value.length <= tcgplayerStagedImportContinuationMaxLength &&
+    !/[\x00-\x1f\x7f]/.test(value)
+  );
+}
+
 function readbackMembers(run: StagedBasisRun): TcgplayerStagedImportReadbackMember[] {
   return run.members.flatMap((member) =>
     member.csvRow
@@ -376,8 +387,9 @@ function readbackMembers(run: StagedBasisRun): TcgplayerStagedImportReadbackMemb
 
 /**
  * Accepts only the qualified positive acknowledgement: its status, a JSON object within its byte
- * bound, exactly its top-level keys, each holding the observed value. Returns the continuation when
- * the hop carries one. Anything else, including an error body with the same status, is unknown.
+ * bound, exactly its top-level keys, each holding the observed value or a value of its declared class
+ * (an opaque identifier, or a count of at least zero). Returns the continuation when the hop carries
+ * one. Anything else, including an error body with the same status, is unknown.
  */
 export async function acknowledge(
   response: Response,
@@ -419,6 +431,12 @@ export async function acknowledge(
       if (spec.kind === "literal" && value !== spec.value) return unknown();
       if (spec.kind === "empty-array" && !(Array.isArray(value) && value.length === 0)) return unknown();
       if (spec.kind === "empty-string" && value !== "") return unknown();
+      if (spec.kind === "opaque-id" && !opaqueId(value)) return unknown();
+      if (
+        spec.kind === "non-negative-integer" &&
+        !(typeof value === "number" && Number.isSafeInteger(value) && value >= 0)
+      )
+        return unknown();
       if (spec.kind === "continuation") {
         continuation = continuationValue(value, continuationType);
         if (continuation === null) return unknown();
