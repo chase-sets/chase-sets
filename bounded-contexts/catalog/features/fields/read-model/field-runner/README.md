@@ -63,9 +63,10 @@ fact over the kept rows and rewrites the same outbox rows.
 `field-native-runner-parity.db.test.ts` runs the example binary against the
 incumbent on separate schemas of one disposable database over the same stored
 facts. It compares the rows, the realtime outbox and topic heads, the
-ledger and quarantine, and checks the native checkpoint, through a field's whole lifecycle,
-localized texts, a configuration of an unknown field, numbers and booleans
-bound as text, handback in both directions, replay in place, operator rebuild,
-the throws and PostgreSQL rejections with retries, and the stalls. Before
+ledger and quarantine on both sides, and checks where the native checkpoint
+stops. The scenarios cover a field's whole lifecycle, localized texts, a
+configuration of an unknown field, numbers and booleans bound as text,
+handback in both directions, replay in place, operator rebuild, the throws
+and PostgreSQL rejections with retries, and the stalls. Before
 wiring, census the stored field facts for the stalling shapes above: one such
 fact stalls the group until a handback.
