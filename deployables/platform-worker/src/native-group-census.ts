@@ -102,7 +102,11 @@ export function censusSourceUrl(raw: string | undefined, managedCa: string, bund
 /** A loopback superuser URL for the disposable PostgreSQL; nothing else is accepted. */
 export function disposableUrl(raw: string | undefined): URL {
   const url = raw ? URL.parse(raw) : null;
-  if (!url || !["postgres:", "postgresql:"].includes(url.protocol) || !["127.0.0.1", "localhost"].includes(url.hostname))
+  if (
+    !url ||
+    !["postgres:", "postgresql:"].includes(url.protocol) ||
+    !["127.0.0.1", "localhost"].includes(url.hostname)
+  )
     throw new Error("CENSUS_DISPOSABLE_URL must name a loopback PostgreSQL.");
   return url;
 }
@@ -205,7 +209,8 @@ async function runBinary(binary: string, runnerTemp: string, input: unknown, tim
   proc.stdin.on("error", () => proc.kill());
   proc.stdin.end(JSON.stringify(input));
   const status = await code;
-  if (status !== 0) throw new Error(`The census binary exited without a report (${status === 2 ? "input refused" : "failed"}).`);
+  if (status !== 0)
+    throw new Error(`The census binary exited without a report (${status === 2 ? "input refused" : "failed"}).`);
   return out;
 }
 
@@ -252,7 +257,8 @@ export type CensusOptions = Readonly<{
 
 export async function runNativeGroupCensus(options: CensusOptions) {
   if (!["staging", "production", "test"].includes(options.environment)) throw new Error("Unknown environment.");
-  if (!isAbsolute(options.binary) || /^[/\\]{2}/u.test(options.binary)) throw new Error("The binary path must be local and absolute.");
+  if (!isAbsolute(options.binary) || /^[/\\]{2}/u.test(options.binary))
+    throw new Error("The binary path must be local and absolute.");
   const plan = planCensus(options.groups, options.indexing);
   const managedCa = options.env.PGSSLROOTCERT;
   if (!managedCa || !isAbsolute(managedCa)) throw new Error("The managed Postgres CA was not exported.");
@@ -294,15 +300,23 @@ export async function runNativeGroupCensus(options: CensusOptions) {
     const runnerTemp = join(dir, "runner");
     await mkdir(runnerTemp, { mode: 0o700 });
     const bundle = join(runnerTemp, managedPostgresRunnerCaFileName);
-    await writeFile(bundle, (await readFile(managedCa, "utf8")).trimEnd() + "\n" + (await readFile(certificates.caA, "utf8")), {
-      mode: 0o600,
-    });
+    await writeFile(
+      bundle,
+      (await readFile(managedCa, "utf8")).trimEnd() + "\n" + (await readFile(certificates.caA, "utf8")),
+      {
+        mode: 0o600,
+      },
+    );
     const port = String(proxy.port);
     const verified = (url: URL) => {
       const tls = new URL(url.href);
       tls.hostname = "localhost";
       tls.port = port;
-      tls.search = new URLSearchParams({ sslmode: "verify-full", uselibpqcompat: "true", sslrootcert: bundle }).toString();
+      tls.search = new URLSearchParams({
+        sslmode: "verify-full",
+        uselibpqcompat: "true",
+        sslrootcert: bundle,
+      }).toString();
       return tls.href;
     };
     const input = {
@@ -317,9 +331,15 @@ export async function runNativeGroupCensus(options: CensusOptions) {
       control: verified(control),
       ...(plan.indexing === undefined ? {} : { indexing: plan.indexing }),
     };
-    const groups = parseBinaryReport(await runBinary(options.binary, runnerTemp, input, options.timeoutMs ?? 50 * 60_000), plan);
+    const groups = parseBinaryReport(
+      await runBinary(options.binary, runnerTemp, input, options.timeoutMs ?? 50 * 60_000),
+      plan,
+    );
     const counts = await targetCounts(target);
-    const postgres = await withClient(target, async (db) => (await db.query("SHOW server_version_num")).rows[0]?.server_version_num);
+    const postgres = await withClient(
+      target,
+      async (db) => (await db.query("SHOW server_version_num")).rows[0]?.server_version_num,
+    );
     const clean =
       groups.every((g) => g.outcome === "completed") &&
       counts.blocked.length === 0 &&
@@ -368,7 +388,9 @@ async function main() {
     return 0;
   }
   if (!values.environment || !values.groups || !values.binary || !values.out)
-    throw new Error("Usage: --environment <staging|production> --groups a,b --binary <path> --out <file> [--indexing on|off]");
+    throw new Error(
+      "Usage: --environment <staging|production> --groups a,b --binary <path> --out <file> [--indexing on|off]",
+    );
   const record = await runNativeGroupCensus({
     environment: values.environment,
     groups: splitGroups(values.groups),
@@ -385,7 +407,9 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
     (code) => process.exit(code),
     (error: unknown) => {
       // Never echo a URL or driver detail: only our own messages are printed.
-      console.error(error instanceof Error && /^[A-Z][\w ,.'()<>|-]*$/u.test(error.message) ? error.message : "Census failed.");
+      console.error(
+        error instanceof Error && /^[A-Z][\w ,.'()<>|-]*$/u.test(error.message) ? error.message : "Census failed.",
+      );
       process.exit(1);
     },
   );

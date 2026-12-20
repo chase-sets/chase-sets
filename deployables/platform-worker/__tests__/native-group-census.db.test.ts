@@ -21,8 +21,7 @@ function configuration() {
     binary = process.env.NATIVE_GROUP_CENSUS_BINARY;
   if ([url, marker, binary].every((v) => v === undefined)) return undefined;
   const u =
-    url &&
-    /^postgresql:\/\/native_group_census:[0-9a-f]{64}@127\.0\.0\.1:[1-9]\d{0,4}\/native_group_census$/u.test(url)
+    url && /^postgresql:\/\/native_group_census:[0-9a-f]{64}@127\.0\.0\.1:[1-9]\d{0,4}\/native_group_census$/u.test(url)
       ? URL.parse(url)
       : null;
   if (!u || u.port === "5432" || !marker || !/^[a-f0-9]{64}$/u.test(marker) || !binary || !isAbsolute(binary))
@@ -63,7 +62,8 @@ it.skipIf(!config)(
         ["native-group-census:" + config.marker, [SOURCE, ...CENSUS]],
       ),
     ).toEqual([{ fresh: true }]);
-    const password = (await query<{ p: string }>(admin, "SELECT md5(random()::text) || md5(random()::text) AS p"))[0]!.p;
+    const password = (await query<{ p: string }>(admin, "SELECT md5(random()::text) || md5(random()::text) AS p"))[0]!
+      .p;
     await query(admin, `CREATE ROLE ${SOURCE} LOGIN PASSWORD '${password}'`);
     await query(admin, `CREATE DATABASE ${SOURCE} OWNER ${SOURCE}`);
     const sourcePlain = new URL(admin.href);
@@ -103,8 +103,11 @@ it.skipIf(!config)(
       await append("inv_a", set("inv_a"));
       await append("inv_b", set("inv_b"));
       const stored = async () =>
-        (await source!.query<{ n: string; head: string }>("SELECT count(*) AS n, max(global_position) AS head FROM event_store_events"))
-          .rows[0];
+        (
+          await source!.query<{ n: string; head: string }>(
+            "SELECT count(*) AS n, max(global_position) AS head FROM event_store_events",
+          )
+        ).rows[0];
       const before = await stored();
 
       // The deployed source is reached only as a host reaches it: verify-full
@@ -118,14 +121,22 @@ it.skipIf(!config)(
         const sourceUrl = new URL(sourcePlain.href);
         sourceUrl.hostname = "localhost";
         sourceUrl.port = String(proxy.port);
-        sourceUrl.search = new URLSearchParams({ sslmode: "verify-full", uselibpqcompat: "true", sslrootcert: managedCa }).toString();
+        sourceUrl.search = new URLSearchParams({
+          sslmode: "verify-full",
+          uselibpqcompat: "true",
+          sslrootcert: managedCa,
+        }).toString();
         const census = (out: string) =>
           runNativeGroupCensus({
             environment: "test",
             groups: ["allocation"],
             binary: config.binary,
             out,
-            env: { DATABASE_URL_INVENTORY: sourceUrl.href, PGSSLROOTCERT: managedCa, CENSUS_DISPOSABLE_URL: admin.href },
+            env: {
+              DATABASE_URL_INVENTORY: sourceUrl.href,
+              PGSSLROOTCERT: managedCa,
+              CENSUS_DISPOSABLE_URL: admin.href,
+            },
             timeoutMs: 120_000,
           });
 
@@ -141,7 +152,12 @@ it.skipIf(!config)(
           poison: [],
           ledger: [{ key: "inventory-channel-stock-allocation-projection:inventory:v1", status: "applied", events: 3 }],
           generations: [
-            { projection: "inventory-channel-stock-allocation-projection", state: "active", rebuilding: false, revision: 1 },
+            {
+              projection: "inventory-channel-stock-allocation-projection",
+              state: "active",
+              rebuilding: false,
+              revision: 1,
+            },
           ],
         });
         expect(clean.checkpoints).toContainEqual({
@@ -165,7 +181,14 @@ it.skipIf(!config)(
         expect(review).toMatchObject({
           result: "review",
           groups: [{ group: "allocation" }],
-          blocked: [{ key: "inventory-channel-stock-allocation-projection:inventory:v1", state: "blocked", streams: 1, deferred: 1 }],
+          blocked: [
+            {
+              key: "inventory-channel-stock-allocation-projection:inventory:v1",
+              state: "blocked",
+              streams: 1,
+              deferred: 1,
+            },
+          ],
         });
         expect(review.poison).toHaveLength(1);
         expect(JSON.stringify(review)).not.toContain("inv_c");

@@ -1,10 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  censusSourceUrl,
-  disposableUrl,
-  parseBinaryReport,
-  planCensus,
-} from "../src/native-group-census";
+import { censusSourceUrl, disposableUrl, parseBinaryReport, planCensus } from "../src/native-group-census";
 
 const CA = "/runner/tmp/digitalocean-managed-postgres-ca.pem";
 const BUNDLE = "/census/runner/digitalocean-managed-postgres-ca.pem";
@@ -14,14 +9,24 @@ const managed = (extra = "") =>
 describe("planCensus", () => {
   it("keeps the named order and collects each source once", () => {
     const plan = planCensus(["allocation", "hold", "item"], undefined);
-    expect(plan).toEqual({ groups: ["allocation", "hold", "item"], target: "inventory", sources: ["inventory"], indexing: undefined });
+    expect(plan).toEqual({
+      groups: ["allocation", "hold", "item"],
+      target: "inventory",
+      sources: ["inventory"],
+      indexing: undefined,
+    });
   });
 
   it("refuses unregistered, repeated, empty and oversized group lists", () => {
     expect(() => planCensus([], undefined)).toThrow("between 1 and 32");
     expect(() => planCensus(["allocation", "nope"], undefined)).toThrow("registered native groups");
     expect(() => planCensus(["allocation", "allocation"], undefined)).toThrow("each once");
-    expect(() => planCensus(Array.from({ length: 33 }, () => "allocation"), undefined)).toThrow("between 1 and 32");
+    expect(() =>
+      planCensus(
+        Array.from({ length: 33 }, () => "allocation"),
+        undefined,
+      ),
+    ).toThrow("between 1 and 32");
     expect(() => planCensus(["__proto__"], undefined)).toThrow("registered native groups");
   });
 
@@ -32,7 +37,14 @@ describe("planCensus", () => {
   it("requires the indexing decision exactly when a group reads it", () => {
     expect(planCensus(["market"], "off").indexing).toBe(false);
     expect(planCensus(["market"], "on").indexing).toBe(true);
-    expect(planCensus(["market"], "on").sources).toEqual(["identity", "catalog", "inventory", "checkout", "marketplace", "ordering"]);
+    expect(planCensus(["market"], "on").sources).toEqual([
+      "identity",
+      "catalog",
+      "inventory",
+      "checkout",
+      "marketplace",
+      "ordering",
+    ]);
     expect(() => planCensus(["market"], undefined)).toThrow("exactly when");
     expect(() => planCensus(["allocation"], "on")).toThrow("exactly when");
     expect(() => planCensus(["market"], "yes")).toThrow("on or off");
@@ -46,14 +58,20 @@ describe("censusSourceUrl", () => {
     expect(url.port).toBe("25060");
     expect(url.pathname).toBe("/inventory");
     expect(url.username).toBe("reader");
-    expect(Object.fromEntries(url.searchParams)).toEqual({ sslmode: "verify-full", uselibpqcompat: "true", sslrootcert: BUNDLE });
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      sslmode: "verify-full",
+      uselibpqcompat: "true",
+      sslrootcert: BUNDLE,
+    });
   });
 
   it("refuses a missing, unverified, extra-parameter or foreign-CA URL", () => {
     expect(() => censusSourceUrl(undefined, CA, BUNDLE)).toThrow("is missing");
     expect(() => censusSourceUrl(managed().replace("verify-full", "require"), CA, BUNDLE)).toThrow("not a verified");
     expect(() => censusSourceUrl(managed("&options=-c"), CA, BUNDLE)).toThrow("not a verified");
-    expect(() => censusSourceUrl(managed().replace(encodeURIComponent(CA), "/other.pem"), CA, BUNDLE)).toThrow("not a verified");
+    expect(() => censusSourceUrl(managed().replace(encodeURIComponent(CA), "/other.pem"), CA, BUNDLE)).toThrow(
+      "not a verified",
+    );
     expect(() => censusSourceUrl(managed().replace("postgresql:", "http:"), CA, BUNDLE)).toThrow("not a verified");
   });
 });
@@ -70,7 +88,13 @@ describe("disposableUrl", () => {
 
 describe("parseBinaryReport", () => {
   const plan = planCensus(["allocation", "hold"], undefined);
-  const entry = (group: string, extra: Record<string, unknown> = {}) => ({ group, outcome: "completed", steps: 3, processed: 40, ...extra });
+  const entry = (group: string, extra: Record<string, unknown> = {}) => ({
+    group,
+    outcome: "completed",
+    steps: 3,
+    processed: 40,
+    ...extra,
+  });
   const report = (groups: unknown[], target = "inventory") => JSON.stringify({ target, groups });
 
   it("accepts the closed shape in plan order", () => {
@@ -85,12 +109,21 @@ describe("parseBinaryReport", () => {
   });
 
   it("refuses another target, a skipped or reordered group, and unknown outcomes, errors or fields", () => {
-    expect(() => parseBinaryReport(report([entry("allocation"), entry("hold")], "catalog"), plan)).toThrow("unexpected report");
+    expect(() => parseBinaryReport(report([entry("allocation"), entry("hold")], "catalog"), plan)).toThrow(
+      "unexpected report",
+    );
     expect(() => parseBinaryReport(report([entry("allocation")]), plan)).toThrow("skipped a group");
-    expect(() => parseBinaryReport(report([entry("hold"), entry("allocation")]), plan)).toThrow("unexpected group entry");
-    expect(() => parseBinaryReport(report([entry("allocation", { outcome: "done" }), entry("hold")]), plan)).toThrow("unexpected group entry");
+    expect(() => parseBinaryReport(report([entry("hold"), entry("allocation")]), plan)).toThrow(
+      "unexpected group entry",
+    );
+    expect(() => parseBinaryReport(report([entry("allocation", { outcome: "done" }), entry("hold")]), plan)).toThrow(
+      "unexpected group entry",
+    );
     expect(() =>
-      parseBinaryReport(report([entry("allocation", { outcome: "failed", error: "postgres said x" }), entry("hold")]), plan),
+      parseBinaryReport(
+        report([entry("allocation", { outcome: "failed", error: "postgres said x" }), entry("hold")]),
+        plan,
+      ),
     ).toThrow("unexpected group entry");
     expect(() => parseBinaryReport(report([entry("allocation", { outcome: "failed" }), entry("hold")]), plan)).toThrow(
       "unexpected group entry",
