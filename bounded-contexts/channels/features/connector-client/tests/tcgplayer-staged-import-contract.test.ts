@@ -93,9 +93,10 @@ describe("tcgplayer-staged-import-classification-contract", () => {
     ).toThrow("staged-import-classification-invalid-record");
   });
 
-  it("builds the founder automation app's forms for two rows", () => {
-    // Shape of the founder app's working staged import (seller_portal.rs): rows are numbered from
-    // zero, ProductConditionId is the SKU, and every hop says type=Pricing.
+  it("sends the founder automation app's values for the fields both send", () => {
+    // Values from the founder app's working staged import (seller_portal.rs): rows are numbered from
+    // zero, ProductConditionId is the SKU, and every hop says type=Pricing. The app sends a subset of
+    // the page's fields; the candidate keeps the page's full key list, which the probe compares exactly.
     const envelope = buildTcgplayerStagedImportEnvelope({
       classification: tcgplayerStagedImportCandidateClassification,
       composedRows: [row, { ...row, "TCGplayer Id": "1002", "Add to Quantity": "-1", "TCG Marketplace Price": "0.27" }],

@@ -146,7 +146,9 @@ describe("staged-import qualification gate", () => {
       "founder-session-required",
     ],
     ["a non-founder source", { source: "candidate-unverified" }, "founder-session-required"],
-    ["a changed grammar version", { grammarVersion: "TcgplayerStagedImportGrammar/v2" }, "grammar-version-changed"],
+    ["a changed grammar version", { grammarVersion: "TcgplayerStagedImportGrammar/v3" }, "grammar-version-changed"],
+    // v1 mapped Id, ProductConditionId and type differently; its records must not qualify v2 bodies.
+    ["a v1 grammar record", { grammarVersion: "TcgplayerStagedImportGrammar/v1" }, "grammar-version-changed"],
     ["an unknown field", { observedRetryAfter: "seconds" }, "invalid-record"],
     ["a missing hop timing", { hops: { priorRead: { maximumDurationMs: 1 } } }, "invalid-record"],
     [
