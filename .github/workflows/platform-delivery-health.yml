@@ -75,6 +75,15 @@ jobs:
           deployment_required="$(sed -n 's/^deploy=//p' "$scope_output")"
           [ "$deployment_required" = true ] || [ "$deployment_required" = false ]
           export RELEASE_DEPLOYMENT_REQUIRED="$deployment_required"
+          main_sha="$(git rev-parse refs/remotes/origin/main)"
+          # The jq program intentionally receives the SHA through --arg, not shell expansion.
+          # shellcheck disable=SC2016
+          release_active="$(gh api \
+            "repos/${GITHUB_REPOSITORY}/actions/workflows/platform-production.yml/runs?per_page=100" \
+            --jq --arg sha "$main_sha" \
+              '[.workflow_runs[] | select(.head_sha == $sha and (["queued", "in_progress", "waiting", "requested", "pending"] | index(.status))) ] | length > 0')"
+          [ "$release_active" = true ] || [ "$release_active" = false ]
+          export RELEASE_ACTIVE="$release_active"
           node scripts/release-lag-receipt.mjs \
             --out artifacts/release-health/delivery-health/delivery-health.json \
             --summary "$GITHUB_STEP_SUMMARY"
