@@ -141,9 +141,9 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
     "GRANT SELECT ON event_store_events, event_store_events_global_position_seq TO account_source_reader",
   );
   // A pass upserts and updates accounts and reads their badges; the reset
-  // truncates both owned tables. It clears the subscription's ledger,
-  // checkpoint and marker.
-  await native.query(`GRANT SELECT,INSERT,UPDATE,TRUNCATE ON identity_accounts,identity_account_display_name_reservations TO account_target_writer;
+  // truncates the one owned table and needs nothing on registration's
+  // reservations. It clears the subscription's ledger, checkpoint and marker.
+  await native.query(`GRANT SELECT,INSERT,UPDATE,TRUNCATE ON identity_accounts TO account_target_writer;
         GRANT SELECT,INSERT,UPDATE,DELETE ON event_subscription_applications,event_subscription_checkpoints,event_projection_recovery_markers,event_projection_cascade_progress TO account_target_writer;
         GRANT SELECT,INSERT,UPDATE ON event_projection_poison_events,event_projection_blocked_streams TO account_target_writer;
         GRANT SELECT,INSERT,UPDATE ON event_projection_group_generations,event_projection_group_revisions TO account_target_writer`);
@@ -532,9 +532,9 @@ it.skipIf(!config)(
 
         // A lost recovery marker makes the native step truncate and replay to
         // the incumbent's rows, then settle revision 1, as the incumbent's own
-        // sync does on its target. A stray account and a registration's
-        // display-name reservation on each side show the truncate ran over
-        // both owned tables: neither side restores the reservation.
+        // sync does on its target. A stray account on each side shows the
+        // truncate ran; a registration's display-name reservation, which is
+        // not the projection's output, survives it on both.
         await both("DELETE FROM event_projection_recovery_markers WHERE projection_key='" + key + "'");
         await both(
           "INSERT INTO identity_accounts (account_id,name,display_name,account_type,status) VALUES ('acc_stray','Stray','Stray','personal','active')",
@@ -553,12 +553,14 @@ it.skipIf(!config)(
         await parity();
         const replayed = await rows(native);
         expect(replayed.accounts.map((r) => r.account_id)).not.toContain("acc_stray");
-        expect(replayed.reservations).toEqual([]);
+        expect(replayed.reservations).toEqual([
+          { display_name_key: "display acc_a", account_id: "acc_a", display_name: "Display acc_a", operation_key: "op_1" },
+        ]);
         note("f-generation", JSON.stringify(await generation(native)));
         expect(await generation(native)).toEqual(await generation(inc));
         note("f-current", await probe({ step: "recover" }));
         note("f-after", await probe());
-        console.info("f: truncate and replay settles revision 1 with the incumbent's rows and no reservations");
+        console.info("f: truncate and replay settles revision 1 with the incumbent's rows and keeps the reservations");
 
         // An operator's rebuild truncates even a current group and replays it.
         const kept = await rows(native);
