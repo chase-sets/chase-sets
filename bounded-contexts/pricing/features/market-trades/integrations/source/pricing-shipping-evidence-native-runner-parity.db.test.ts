@@ -708,26 +708,26 @@ it.skipIf(!config)(
 // 1, 1001 and 2001, so each checkpoint shows the source its member read.
 const RECEIPTS = [
   "empty=applied 0:0:0 0:0:0 0:0:0",
-  "a=applied 5:5:0 1004:4:0 2013:13:0",
+  "a=applied 6:6:0 1006:6:0 2015:15:0",
   "b-incumbent=3",
-  "b-native=applied 7:1:0 1006:1:0 2015:1:0",
+  "b-native=applied 8:1:0 1008:1:0 2017:1:0",
   // A lost marker resets and replays all three members in one step and settles, as the incumbent's sync does; an
   // operator rebuild does the same.
-  "f-steps=reset,completed 7:7:0 1006:6:0 2015:15:0",
+  "f-steps=reset,completed 8:8:0 1008:8:0 2017:17:0",
   "f-incumbent=completed",
   "f-current=current",
-  "f-after=applied 7:0:0 1006:0:0 2015:0:0",
-  "g-steps=reset,completed 7:7:0 1006:6:0 2015:15:0",
-  "g-after=applied 7:0:0 1006:0:0 2015:0:0",
+  "f-after=applied 8:0:0 1008:0:0 2017:0:0",
+  "g-steps=reset,completed 8:8:0 1008:8:0 2017:17:0",
+  "g-after=applied 8:0:0 1008:0:0 2017:0:0",
   // The null subject and two throws block three Fulfillment streams and defer shp_9's cancellation.
-  "c=applied 8:1:0 1007:1:0 2020:5:3",
+  "c=applied 9:1:0 1009:1:0 2022:5:3",
   // Payments' refused page rolls back only its own member; Ordering's page stands.
   "d-stall=page refused",
   "d-incumbent=2",
-  "d-resume=applied 9:0:0 1008:0:0 2022:1:3",
+  "d-resume=applied 10:0:0 1010:0:0 2024:1:3",
   // Blocked Payments streams stop the group before Fulfillment reads shp_13; blocked Ordering streams before both.
-  "e=applied 10:1:0 1011:3:2",
-  "e2=applied 13:3:2",
+  "e=applied 11:1:0 1013:3:2",
+  "e2=applied 14:3:2",
   'e-blocked=[["fulfillment.shipment-shp_7",0],["fulfillment.shipment-shp_8",0],["fulfillment.shipment-shp_9",1],' +
     '["ordering.order-ord_11",0],["ordering.order-ord_12",1],["payments.payment-pay_7",0],["payments.payment-pay_8",0]]',
   // Retrying a blocked stream on each member re-applies its fact, which still fails.
