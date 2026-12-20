@@ -414,9 +414,9 @@ it.skipIf(!config)(
         await ts();
         await parity();
         expect((await rows(native)).map((r) => [r.tenant_id, r.capability_key, r.assignment_id, r.version, r.status])).toEqual([
-          [otherTenant, "support.evidence.any-case", "asg_t2", 1, "granted"],
           [tenant, "seller.bulk-import", "asg_a2", 1073741824, "granted"],
           [tenant, "support.evidence.any-case", "asg_regrant", 3, "granted"],
+          [otherTenant, "support.evidence.any-case", "asg_t2", 1, "granted"],
         ]);
         console.info("a: grants, revokes, stale and equal versions, tenants and filters");
 
