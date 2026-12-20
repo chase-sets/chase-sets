@@ -24,7 +24,8 @@
       "item-detail": ["deployables/corten-pilot/scripts/smoke-mobile-buyer.mjs"],
       "seller-inventory": ["deployables/corten-pilot/scripts/smoke-seller-workbench.mjs"],
       "seller-listings": ["deployables/corten-pilot/scripts/smoke-seller-workbench.mjs"],
-      "checkout": ["deployables/corten-pilot/scripts/smoke-mobile-buyer.mjs"]
+      "checkout": ["deployables/corten-pilot/scripts/smoke-mobile-buyer.mjs"],
+      "support": ["deployables/corten-pilot/scripts/smoke-market-support.mjs"]
     },
     "referenceDirectory": "artifacts/corten-pilot",
     "requiredDimensions": ["viewport", "theme", "motion", "forcedColors", "state"]
@@ -36,6 +37,7 @@
     { "name": "item-detail", "path": "/items/:slug", "surfaceRole": "item-detail" },
     { "name": "seller-inventory", "path": "/account/inventory", "surfaceRole": "inventory-list" },
     { "name": "seller-listings", "path": "/account/listings", "surfaceRole": "seller-listings" },
-    { "name": "checkout", "path": "/account/checkout", "surfaceRole": "checkout-workflow" }
+    { "name": "checkout", "path": "/account/checkout", "surfaceRole": "checkout-workflow" },
+    { "name": "support", "path": "/account/support/:id", "surfaceRole": "support-case" }
   ]
 }
