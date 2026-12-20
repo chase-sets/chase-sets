@@ -10,18 +10,25 @@ const PATHS = Object.freeze({
   finalize: "/admin/pricing/finalizeexportcsv",
 });
 const mutationHopNames = ["initialize", "upload", "finalize"];
+// The read-only run's seller identity read, the same one the seller connector's market evidence read makes.
+const IDENTITY_HOST = "https://sp-api.tcgplayer.com";
+const IDENTITY_PATH = "/account/auth-detail?api-version=1.0";
+const readOnlyHopNames = ["identityBefore", "stagedRead", "identityAfter"];
 const SPACING_MS = 60_000;
 // Every worker request is bounded from its start to the last byte of its answer. Chrome ends an extension
 // service worker 30 seconds after its last event or extension API call, and a fetch in flight does not
 // count: Chromium 148 ended an idle worker and its pending fetch at 30.0 s. The batch therefore holds the
 // worker with an extension call every 20 s (KEEP_ALIVE_MS), so a read can run longer. Staged has taken
 // about two minutes to export on the page, so a read may take 180 s; an acknowledgement is one small body.
-const HOP_TIMEOUT_MS = Object.freeze({ read: 180_000, mutation: 20_000 });
+const HOP_TIMEOUT_MS = Object.freeze({ read: 180_000, mutation: 20_000, identity: 20_000 });
 const KEEP_ALIVE_MS = 20_000;
 // The operator types this phrase on the options page before the one batch may start.
 const CONFIRMATION = "RUN ONE BATCH";
+// The read-only run has its own phrase, so neither can be started by typing the other's.
+const READ_ONLY_CONFIRMATION = "RUN READ ONLY";
 const OPTIONS_PORT = "qualification-probe-options";
 const LATCH_KEY = "qualificationProbeBatch";
+const READ_ONLY_LATCH_KEY = "qualificationProbeReadOnly";
 const PRICE = "TCG Marketplace Price";
 const TOTAL = "Total Quantity";
 const ADD = "Add to Quantity";
@@ -31,6 +38,11 @@ const harness = globalThis.__qualificationProbeHarness ?? null;
 if (harness && !/^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(String(harness.origin)))
   throw new Error("harness-origin-refused");
 const workerOrigin = harness ? harness.origin : HOST;
+// The loopback harness serves the identity path from its one origin.
+const readOnlyUrls = Object.freeze({
+  identity: `${harness ? harness.origin : IDENTITY_HOST}${IDENTITY_PATH}`,
+  staged: `${workerOrigin}${WORKER_READ_PATH}`,
+});
 const clock = harness?.clock ?? {
   wall: () => Date.now(),
   monotonic: () => performance.now(),
@@ -65,10 +77,18 @@ let lastHop = null;
 let abortReason = null;
 let aborted = new Promise(() => {});
 let wakeAbort = () => {};
-let batchPort = null;
+// The options page port of the run in progress, batch or read-only.
+let runPort = null;
 // The request in flight, so Stop, a detached debugger or a closed options page can end it.
 let inFlight = null;
 let latchFailed = false;
+// The read-only run: idle -> running -> complete | stopped, or back to idle after a stop before any read was
+// sent. It never sends a mutation and has its own latch, so it neither needs nor spends the batch.
+let readOnly = "idle";
+let readOnlyStop = null;
+let readSent = false;
+let readOnlyLastHop = null;
+let readOnlyReceipt = null;
 const ports = new Set();
 const now = () => new Date(clock.wall()).toISOString();
 const emptyReceipt = () => ({
@@ -109,8 +129,20 @@ const stopped = (reason, hop, sent) =>
     mutationSent: sent ? "yes" : "no",
     stop: sent === false && (hop === null || hop === "priorRead") ? "retryable" : "latched",
   });
+/** A read-only stop before any read left the worker is retryable; once a read may have been sent it latches. */
+const readOnlyStopped = (reason, hop, sent) =>
+  Object.freeze({
+    state: "stopped",
+    run: "read-only",
+    reason,
+    lastHop: hop,
+    readSent: sent ? "yes" : "no",
+    mutationSent: "no",
+    stop: sent ? "latched" : "retryable",
+  });
 const persist = (value) => chrome.storage.local.set({ [LATCH_KEY]: value });
-const latchReady = (async () => {
+const persistReadOnly = (value) => chrome.storage.local.set({ [READ_ONLY_LATCH_KEY]: value });
+const batchLatchReady = (async () => {
   try {
     const saved = (await chrome.storage.local.get(LATCH_KEY))?.[LATCH_KEY];
     if (!saved) return;
@@ -149,6 +181,37 @@ const latchReady = (async () => {
     latchFailed = true;
   }
 })();
+const readOnlyLatchReady = (async () => {
+  try {
+    const saved = (await chrome.storage.local.get(READ_ONLY_LATCH_KEY))?.[READ_ONLY_LATCH_KEY];
+    if (!saved) return;
+    if (saved.state === "complete") {
+      readOnly = "complete";
+      return;
+    }
+    const knownHop = (hop) => hop === null || readOnlyHopNames.includes(hop);
+    const record = saved.state === "stopped" && saved.record && typeof saved.record === "object" ? saved.record : null;
+    // As for the batch, a stored stop is read back only when every field is exact, and readSent "no" only
+    // with no hop. Anything else, like a worker that ended mid-run, counts as sent and latches.
+    readOnlyStop =
+      record &&
+      record.run === "read-only" &&
+      typeof record.reason === "string" &&
+      /^[a-z][A-Za-z0-9-]{0,63}$/.test(record.reason) &&
+      knownHop(record.lastHop) &&
+      (record.readSent === "yes" || (record.readSent === "no" && record.lastHop === null))
+        ? readOnlyStopped(record.reason, record.lastHop, record.readSent === "yes")
+        : readOnlyStopped(
+            "run-interrupted",
+            saved.state === "running" && knownHop(saved.lastHop) ? saved.lastHop : null,
+            !(saved.state === "running" && saved.readSent === false && saved.lastHop === null),
+          );
+    readOnly = readOnlyStop.stop === "retryable" ? "idle" : "stopped";
+  } catch {
+    latchFailed = true;
+  }
+})();
+const latchReady = Promise.all([batchLatchReady, readOnlyLatchReady]);
 const normalizeKey = (key) => key.replace(/\[\d+\]/g, "[n]");
 const formKeys = (body) => [...new Set([...new URLSearchParams(body || "").keys()].map(normalizeKey))];
 const opaque = (value) =>
@@ -249,7 +312,7 @@ function onEvent(source, method, params) {
     if (!hop) return;
     if (batch !== "idle") {
       // Once the batch has started the page must stay idle; an import from it is interference, not evidence.
-      abort("page-activity-during-batch", false);
+      if (batch === "running") abort("page-activity-during-batch", false);
       return;
     }
     const contentType = params.request?.headers?.["Content-Type"] || params.request?.headers?.["content-type"] || "";
@@ -276,7 +339,8 @@ chrome.debugger.onEvent.addListener(onEvent);
 chrome.debugger.onDetach.addListener((source) => {
   if (!target || source.tabId !== target.tabId) return;
   attached = false;
-  abort("debugger-detached");
+  // The read-only run never uses the debugger, so only a running batch depends on it.
+  if (batch === "running") abort("debugger-detached");
 });
 chrome.action.onClicked.addListener(() => chrome.runtime.openOptionsPage());
 async function start() {
@@ -306,7 +370,7 @@ async function start() {
  * activity leaves the request in flight to finish within its own time limit.
  */
 function abort(reason, endInFlight = true) {
-  if (batch !== "running") return;
+  if (batch !== "running" && readOnly !== "running") return;
   abortReason ??= reason;
   wakeAbort();
   if (endInFlight) inFlight?.abort();
@@ -333,8 +397,8 @@ function markedRows(rows) {
   const preferred = ["8527463", "8527473"].map((id) => eligible.find((row) => row.id === id)).filter(Boolean);
   return preferred.length === 2 ? preferred : eligible.slice(0, 2);
 }
-/** The founder's private baseline export, taken before the canary. It is held only for this batch. */
-function readBaseline(text) {
+/** An operator-chosen page export, held only for this run. */
+function readPageBaseline(text) {
   if (typeof text !== "string" || !text.trim()) throw new Error("baseline-required");
   const clean = text.replace(/^\uFEFF/, "");
   const header = headerOf(clean);
@@ -345,10 +409,15 @@ function readBaseline(text) {
     throw new Error("baseline-unreadable");
   }
   if (parsed.completeness !== null) throw new Error("baseline-unreadable");
-  const marked = markedRows(parsed.rows);
+  return { header, rows: parsed.rows };
+}
+/** The founder's private baseline export, taken before the canary. It is held only for this batch. */
+function readBaseline(text) {
+  const { header, rows } = readPageBaseline(text);
+  const marked = markedRows(rows);
   if (marked.length !== 2) throw new Error("two-eligible-rows-required");
   if (marked.some((row) => row.sellerColumns[ADD] !== "0")) throw new Error("baseline-pending-delta");
-  return { header, rows: parsed.rows, marked };
+  return { header, rows, marked };
 }
 /**
  * The batch is armed only by the page-origin canary: exactly one observed import whose three forms carry
@@ -456,19 +525,22 @@ function assertRestored(baseline, after) {
   )
     throw new Error("final-read-not-restored");
 }
-async function workerRequest(phase, body, issued = null) {
-  const read = phase === "priorRead" || phase === "finalRead";
-  const stopIfAborted = () => {
-    if (abortReason) throw new Error(abortReason);
-  };
+const stopIfAborted = () => {
+  if (abortReason) throw new Error(abortReason);
+};
+/** The floor separates every worker-origin start, reads included. A timer that wakes early waits again. */
+async function floorWait() {
   stopIfAborted();
-  // The floor separates every worker-origin start, reads included. A timer that wakes early waits again.
   while (lastWorkerStart !== null) {
     const wait = lastWorkerStart + SPACING_MS - clock.monotonic();
     if (wait <= 0) break;
     await Promise.race([clock.sleep(wait), aborted]);
     stopIfAborted();
   }
+}
+async function workerRequest(phase, body, issued = null) {
+  const read = phase === "priorRead" || phase === "finalRead";
+  await floorWait();
   // The latch learns of the hop before it is sent, so a worker that dies mid-hop cannot look unsent.
   try {
     await persist({ state: "running", lastHop: phase, mutationSent: mutationSent || !read });
@@ -604,6 +676,7 @@ async function runBatch(message, port) {
   if (batch === "stopped") return stopRecord;
   if (batch === "running") throw new Error("batch-in-progress");
   if (batch === "complete") throw new Error("batch-already-run");
+  if (readOnly === "running") throw new Error("read-only-in-progress");
   if (!attached || !receipt) throw new Error("probe-not-attached");
   // The batch outlives one worker event, so it runs only while the options page holds its port open.
   if (!port || !ports.has(port)) throw new Error("options-page-required");
@@ -611,7 +684,7 @@ async function runBatch(message, port) {
   const baseline = readBaseline(message?.baseline);
   assertArmed(baseline);
   batch = "running";
-  batchPort = port;
+  runPort = port;
   abortReason = null;
   aborted = new Promise((resolve) => (wakeAbort = resolve));
   // A run after a retryable stop records its own hops; the page-origin observation is kept.
@@ -652,6 +725,257 @@ async function runBatch(message, port) {
     if (batch !== "idle") page = { bodies: [], shapes: page.shapes, continuation: null };
   }
 }
+// Response headers are named in the receipt only by these classes; their values never leave the worker.
+const listedHeaders = new Set([
+  "content-type",
+  "content-length",
+  "content-encoding",
+  "content-disposition",
+  "content-range",
+  "link",
+  "transfer-encoding",
+  "cache-control",
+  "etag",
+  "last-modified",
+  "vary",
+  "date",
+  "server",
+]);
+const credentialHeader = /^(?:set-cookie2?|cookie|(?:proxy-)?authorization)$/;
+/** The response's header names as closed classes, or "refused" when any name is credential-shaped. */
+function headerNameClasses(headers) {
+  const names = new Set();
+  for (const [name] of headers) {
+    const lower = name.toLowerCase();
+    if (credentialHeader.test(lower)) return "refused";
+    names.add(listedHeaders.has(lower) ? lower : lower.startsWith("x-") ? "x-other" : "unlisted");
+  }
+  return [...names].sort();
+}
+const mediaType = (headers) => {
+  const value = headers.get("content-type");
+  if (value === null) return "absent";
+  const type = value.split(";", 1)[0].trim().toLowerCase();
+  return /^[a-z0-9.+-]{1,64}\/[a-z0-9.+-]{1,64}$/.test(type) ? type : "other";
+};
+function encodingClass(value) {
+  if (value === null) return "absent";
+  const encoding = value.trim().toLowerCase();
+  return ["identity", "gzip", "br"].includes(encoding) ? encoding : "other";
+}
+/** The export's file name is classified against the portal's timestamped pattern and never echoed. */
+function dispositionClass(value) {
+  if (value === null) return "absent";
+  const [type, ...params] = value.split(";");
+  if (type.trim().toLowerCase() !== "attachment") return "other";
+  let name = null;
+  for (const param of params) {
+    const at = param.indexOf("=");
+    if (at < 0) continue;
+    const key = param.slice(0, at).trim().toLowerCase();
+    let raw = param.slice(at + 1).trim();
+    if (key === "filename*") {
+      raw = raw.replace(/^[A-Za-z0-9-]*'[^']*'/, "");
+      try {
+        raw = decodeURIComponent(raw);
+      } catch {
+        raw = "";
+      }
+    } else if (key !== "filename") continue;
+    if (raw.length >= 2 && raw.startsWith('"') && raw.endsWith('"')) raw = raw.slice(1, -1);
+    name ??= raw;
+  }
+  return name !== null && /^TCGplayer__My[A-Za-z_]*Pricing_\d+_\d+\.csv$/.test(name)
+    ? "attachment-timestamp-name"
+    : "attachment-other-name";
+}
+const lengthClass = (value, bytes) =>
+  value === null ? "absent" : value.trim() === String(bytes) ? "equal" : "different";
+const terminatorOf = (text) => (text.endsWith("\r\n") ? "crlf" : text.endsWith("\n") ? "lf" : "none");
+const responseTypes = ["basic", "cors", "default", "error", "opaque", "opaqueredirect"];
+const emptyReadOnlyReceipt = () => ({
+  schemaVersion: 1,
+  kind: "tcgplayer-staged-read-only-observation",
+  capturedAt: now(),
+  identity: { before: null, after: null, sameSeller: "unknown" },
+  stagedRead: null,
+});
+/** The seller key in an identity answer, held in memory for the same-seller comparison only. */
+function sellerKeyOf(bytes) {
+  try {
+    const key = JSON.parse(new TextDecoder().decode(bytes))?.seller?.sellerKey;
+    return typeof key === "string" && key.trim() && key.length <= 512 ? key : null;
+  } catch {
+    return null;
+  }
+}
+/**
+ * One read-only request: a GET, never a write. The identity read refuses a redirect as the seller connector
+ * does; the Staged read takes it manually so the receipt can say a redirect happened without following it.
+ */
+async function readOnlyRequest(phase) {
+  await floorWait();
+  // As for the batch, the latch learns of the read before it is sent.
+  try {
+    await persistReadOnly({ state: "running", lastHop: phase, readSent: true });
+  } catch {
+    throw new Error("latch-unavailable");
+  }
+  stopIfAborted();
+  const started = clock.monotonic();
+  lastWorkerStart = started;
+  readOnlyLastHop = phase;
+  readSent = true;
+  const kind = phase === "stagedRead" ? "staged" : "identity";
+  const controller = new AbortController();
+  let timedOut = false;
+  const disarm = clock.timer(HOP_TIMEOUT_MS[kind === "staged" ? "read" : "identity"], () => {
+    timedOut = true;
+    controller.abort();
+  });
+  inFlight = controller;
+  let response, bytes;
+  try {
+    response = await fetch(
+      readOnlyUrls[kind],
+      kind === "staged"
+        ? { method: "GET", credentials: "include", redirect: "manual", signal: controller.signal }
+        : { method: "GET", credentials: "include", redirect: "error", cache: "no-store", signal: controller.signal },
+    );
+    bytes = new Uint8Array(await response.arrayBuffer());
+  } catch {
+    throw new Error(
+      timedOut ? `${phase}-timed-out` : controller.signal.aborted ? abortReason : `${phase}-transport-failed`,
+    );
+  } finally {
+    disarm();
+    inFlight = null;
+  }
+  return { response, bytes, url: readOnlyUrls[kind], durationMs: Math.max(1, Math.round(clock.monotonic() - started)) };
+}
+async function readIdentity(phase) {
+  const { response, bytes } = await readOnlyRequest(phase);
+  const sellerKey = response.status === 200 ? sellerKeyOf(bytes) : null;
+  readOnlyReceipt.identity[phase === "identityBefore" ? "before" : "after"] = {
+    status: response.status,
+    contentType: mediaType(response.headers),
+    sellerKey: sellerKey === null ? "absent" : "present",
+  };
+  return { status: response.status, sellerKey };
+}
+async function sendReadOnly(baseline) {
+  const before = await readIdentity("identityBefore");
+  if (before.status !== 200) throw new Error("identity-before-refused");
+  if (before.sellerKey === null) throw new Error("identity-before-seller-absent");
+  const { response, bytes, url, durationMs } = await readOnlyRequest("stagedRead");
+  const text = new TextDecoder().decode(bytes);
+  const redirected =
+    response.type === "opaqueredirect" || response.redirected || (response.status >= 300 && response.status < 400);
+  let parsed = null;
+  let header = null;
+  if (!redirected && response.status === 200) {
+    try {
+      header = headerOf(text);
+      parsed = product.parseTcgplayerStagedImportReadback(text, { expectedHeader: header });
+      if (parsed.completeness !== null) parsed = null;
+    } catch {
+      parsed = null;
+    }
+  }
+  const pageRows = new Map(baseline.rows.map((row) => [row.id, row]));
+  // The read equals the page export as the batch's final read must: the same header, the same row IDs once
+  // each, and every seller column equal. Only the provider's market columns are left out.
+  const equal =
+    parsed !== null &&
+    header.length === baseline.header.length &&
+    header.every((column, at) => column === baseline.header[at]) &&
+    parsed.rows.length === baseline.rows.length &&
+    new Set(parsed.rows.map((row) => row.id)).size === parsed.rows.length &&
+    parsed.rows.every(
+      (row) => pageRows.has(row.id) && sellerEqual(pageRows.get(row.id).sellerColumns, row.sellerColumns),
+    );
+  const headers = response.headers;
+  const observed = {
+    status: response.status,
+    responseType: responseTypes.includes(response.type) ? response.type : "other",
+    redirected: redirected ? "yes" : "no",
+    finalUrl: response.url === url ? "same" : "different",
+    contentType: mediaType(headers),
+    headerNames: headerNameClasses(headers),
+    contentLength: lengthClass(headers.get("content-length"), bytes.byteLength),
+    contentEncoding: encodingClass(headers.get("content-encoding")),
+    contentDisposition: dispositionClass(headers.get("content-disposition")),
+    contentRange: headers.has("content-range") ? "present" : "absent",
+    link: headers.has("link") ? "present" : "absent",
+    terminator: terminatorOf(text),
+    rows: parsed === null ? null : parsed.rows.length,
+    pageRows: baseline.rows.length,
+    equalsPageExport: equal ? "yes" : "no",
+    durationMs,
+  };
+  readOnlyReceipt.stagedRead = observed;
+  if (redirected) throw new Error("staged-read-redirected");
+  if (response.status !== 200 || observed.contentType !== "text/csv") throw new Error("staged-read-refused");
+  if (parsed === null) throw new Error("staged-read-unreadable");
+  if (!equal) throw new Error("staged-read-mismatch");
+  const after = await readIdentity("identityAfter");
+  // Compared in memory only: neither key, nor any digest of one, reaches the receipt.
+  readOnlyReceipt.identity.sameSeller =
+    after.sellerKey === null ? "unknown" : after.sellerKey === before.sellerKey ? "yes" : "no";
+  if (after.status !== 200) throw new Error("identity-after-refused");
+  if (after.sellerKey === null) throw new Error("identity-after-seller-absent");
+  if (after.sellerKey !== before.sellerKey) throw new Error("identity-seller-changed");
+  return { state: "read-only-complete", receipt: readOnlyReceipt };
+}
+/**
+ * The read-only run: an identity read, one Staged read compared with the operator's page export, and the
+ * identity read again. No canary, no debugger and no write; the batch's floor and time limits still apply.
+ */
+async function runReadOnly(message, port) {
+  await latchReady;
+  if (latchFailed) throw new Error("latch-unavailable");
+  if (readOnly === "stopped") return readOnlyStop;
+  if (readOnly === "running") throw new Error("read-only-in-progress");
+  if (readOnly === "complete") throw new Error("read-only-already-run");
+  if (batch === "running") throw new Error("batch-in-progress");
+  if (!port || !ports.has(port)) throw new Error("options-page-required");
+  if (message?.confirmation !== READ_ONLY_CONFIRMATION) throw new Error("confirmation-required");
+  const baseline = readPageBaseline(message?.baseline);
+  readOnly = "running";
+  runPort = port;
+  abortReason = null;
+  aborted = new Promise((resolve) => (wakeAbort = resolve));
+  readOnlyStop = null;
+  readOnlyLastHop = null;
+  readSent = false;
+  readOnlyReceipt = emptyReadOnlyReceipt();
+  try {
+    await persistReadOnly({ state: "running", lastHop: null, readSent: false });
+  } catch {
+    readOnly = "idle";
+    throw new Error("latch-unavailable");
+  }
+  if (!ports.has(port)) abort("options-page-closed");
+  const release = clock.repeat(KEEP_ALIVE_MS, () =>
+    Promise.resolve()
+      .then(() => chrome.runtime.getPlatformInfo())
+      .catch(() => {}),
+  );
+  try {
+    const result = await sendReadOnly(baseline);
+    readOnly = "complete";
+    await persistReadOnly({ state: "complete" }).catch(() => {});
+    return result;
+  } catch (error) {
+    // Once a read may have left the worker, any stop latches; a stop before that may be run again.
+    readOnlyStop = readOnlyStopped(closedReason(error, "read-only-failed"), readOnlyLastHop, readSent);
+    readOnly = readOnlyStop.stop === "retryable" ? "idle" : "stopped";
+    await persistReadOnly({ state: "stopped", record: readOnlyStop }).catch(() => {});
+    return readOnlyStop;
+  } finally {
+    release();
+  }
+}
 const post = (port, message) => {
   try {
     port.postMessage(message);
@@ -664,11 +988,16 @@ chrome.runtime.onConnect.addListener((port) => {
   ports.add(port);
   port.onDisconnect.addListener(() => {
     ports.delete(port);
-    if (port === batchPort) abort("options-page-closed");
+    if (port === runPort) abort("options-page-closed");
   });
   port.onMessage.addListener((message) => {
     // The options page pings while it is open; each ping is an event that keeps this worker alive.
     if (message?.type === "ping") return post(port, { type: "pong" });
+    if (message?.type === "run-read-only")
+      return void runReadOnly(message, port).then(
+        (result) => post(port, { type: "read-only-result", result }),
+        (error) => post(port, { type: "read-only-result", result: refused(error) }),
+      );
     if (message?.type !== "run-batch") return;
     runBatch(message, port).then(
       (result) => post(port, { type: "batch-result", result }),
@@ -682,8 +1011,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (message?.type === "start") return sendResponse(await start());
     if (message?.type === "stop") return sendResponse(await stop());
     // A batch needs the options page's open port; a one-off message cannot keep the worker alive for it.
-    if (message?.type === "run-batch") return sendResponse({ state: "stopped", reason: "options-page-required" });
+    if (message?.type === "run-batch" || message?.type === "run-read-only")
+      return sendResponse({ state: "stopped", reason: "options-page-required" });
     if (message?.type === "receipt") return sendResponse({ receipt });
+    if (message?.type === "read-only-receipt") return sendResponse({ receipt: readOnlyReceipt });
     if (message?.type === "status")
       return sendResponse({
         state: attached ? "capturing" : "stopped",
@@ -692,6 +1023,8 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         pageForms: receipt?.pageOrigin.forms.length || 0,
         optionsPage: ports.size ? "connected" : "absent",
         ...(stopRecord ? { stop: stopRecord } : {}),
+        readOnly,
+        ...(readOnlyStop ? { readOnlyStop } : {}),
       });
     return sendResponse({ state: "stopped", reason: "unknown-command" });
   })().catch((error) => sendResponse(refused(error)));

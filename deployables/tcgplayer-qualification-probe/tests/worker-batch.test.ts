@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
+import { gzipSync } from "node:zlib";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { stagedImportQualifiedReadPath } from "../src/channels";
 import { tcgplayerStagedImportCandidateClassification } from "../src/channels";
@@ -19,6 +20,10 @@ const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const run = promisify(execFile);
 const FLOOR_MS = 60_000;
 const CONFIRMATION = "RUN ONE BATCH";
+const READ_ONLY_CONFIRMATION = "RUN READ ONLY";
+const READ_ONLY_LATCH_KEY = "qualificationProbeReadOnly";
+const identityHost = "https://sp-api.tcgplayer.com";
+const identityPath = "/account/auth-detail?api-version=1.0";
 const OPTIONS_PORT = "qualification-probe-options";
 const LATCH_KEY = "qualificationProbeBatch";
 const storeOrigin = "https://store.tcgplayer.com";
@@ -107,7 +112,8 @@ const sha256 = (text: string) => createHash("sha256").update(text).digest("hex")
 const pageContinuation = "page-upload-77";
 const canaryFileName = "canary-harness.csv";
 /** Anything a seller row, an issued identifier or a file name would leave behind. */
-const privateValues = /Harness|8527463|8527473|7000001|stg_QX7|founder-|page-upload|canary-harness/;
+const privateValues =
+  /Harness|8527463|8527473|7000001|stg_QX7|founder-|page-upload|canary-harness|seller-key|TCGplayer__My|bearer-harness/;
 
 type Reply = (res: ServerResponse, req: IncomingMessage) => void;
 const json =
@@ -123,6 +129,9 @@ const text =
     res.writeHead(200, { "Content-Type": contentType, "Content-Length": Buffer.byteLength(body) });
     res.end(body);
   };
+/** The seller identity answer: a seller key, or no seller at all. */
+const identityAnswer = (sellerKey: string | null, status = 200): Reply =>
+  json(sellerKey === null ? { seller: null } : { seller: { sellerKey, displayName: "Harness Shop" } }, status);
 const staged = (rows: readonly Row[], columns: readonly string[] = header) =>
   text(csv(columns, rows), "text/csv; charset=utf-8");
 const redirect =
@@ -152,7 +161,7 @@ const resetMidBody: Reply = (res, req) => {
 };
 
 type Seen = Readonly<{
-  hop: Hop | "other";
+  hop: Hop | "identity" | "other";
   method: string;
   path: string;
   headers: IncomingHttpHeaders;
@@ -232,6 +241,10 @@ type Options = Readonly<{
   pageAcks?: Partial<Record<MutationHop, unknown>>;
   storage?: Storage;
   tabs?: readonly unknown[];
+  /** The identity answers, one per identity read in order; the last one repeats. */
+  identity?: readonly Reply[];
+  /** Runs while an identity read is in flight, with its 1-based index. */
+  duringIdentity?: (index: number) => unknown;
 }>;
 const defaultLatency: Readonly<Record<Hop, number>> = {
   priorRead: 1210,
@@ -257,7 +270,10 @@ async function startPortal(time: ClockState, options: Options) {
     ...options.replies,
   };
   const seen: Seen[] = [];
-  const hopFor = (method: string, path: string): Hop | "other" => {
+  const identity = options.identity ?? [identityAnswer("seller-key-harness-A")];
+  let identityReads = 0;
+  const hopFor = (method: string, path: string): Hop | "identity" | "other" => {
+    if (method === "GET" && path === identityPath) return "identity";
     if (method === "GET" && path === stagedImportQualifiedReadPath)
       return seen.some((item) => item.hop === "finalize") ? "finalRead" : "priorRead";
     if (method === "POST") return mutationHops.find((hop) => paths[hop] === path) ?? "other";
@@ -280,6 +296,12 @@ async function startPortal(time: ClockState, options: Options) {
         startedMono: time.mono,
       });
       if (hop === "other") return text("followed", "text/plain")(res, req);
+      if (hop === "identity") {
+        time.mono += 150;
+        identityReads += 1;
+        await options.duringIdentity?.(identityReads);
+        return identity[Math.min(identityReads, identity.length) - 1]!(res, req);
+      }
       // The portal's processing time is the only thing that moves the worker clock during a hop.
       time.mono += latency[hop];
       await options.during?.[hop]?.();
@@ -294,7 +316,7 @@ async function startPortal(time: ClockState, options: Options) {
     priorCsv,
     finalCsv,
     hops: () => seen.map((item) => item.hop),
-    of: (hop: Hop) => seen.filter((item) => item.hop === hop),
+    of: (hop: Hop | "identity") => seen.filter((item) => item.hop === hop),
     close: () =>
       new Promise<void>((done) => {
         server.close(() => done());
@@ -324,11 +346,14 @@ function chromeStub(storage: Storage, tabs: readonly unknown[]) {
   const pageBodies = new Map<string, string>();
   let optionsPagesOpened = 0;
   let platformInfoCalls = 0;
+  let attachCalls = 0;
   const apis: Record<string, unknown> = {
     debugger: {
       onEvent: { addListener: (listener: Listener) => listeners.event.push(listener) },
       onDetach: { addListener: (listener: Listener) => listeners.detach.push(listener) },
-      attach: async () => {},
+      attach: async () => {
+        attachCalls += 1;
+      },
       detach: async () => {},
       sendCommand: async (_target: unknown, method: string, params: { requestId: string }) => {
         if (method !== "Network.getResponseBody") return {};
@@ -378,6 +403,7 @@ function chromeStub(storage: Storage, tabs: readonly unknown[]) {
     pageBodies,
     optionsPagesOpened: () => optionsPagesOpened,
     platformInfoCalls: () => platformInfoCalls,
+    attachCalls: () => attachCalls,
   };
 }
 
@@ -434,7 +460,7 @@ async function loadWorker(
       onDisconnect: { addListener: (listener: Listener) => onClose.push(listener) },
       postMessage: (message: { type?: string; result: WorkerReply }) => {
         if (!open) throw new Error("Attempting to use a disconnected port object");
-        if (message?.type !== "batch-result") return void other.push(message);
+        if (message?.type !== "batch-result" && message?.type !== "read-only-result") return void other.push(message);
         const next = waiting.shift();
         if (next) next(message.result);
         else results.push(message.result);
@@ -463,6 +489,11 @@ async function loadWorker(
   /** The options page's Run control: the typed phrase and the private baseline over an open port. */
   const runBatch = (overrides: Record<string, unknown> = {}, port = connect()) => {
     port.send({ type: "run-batch", confirmation: CONFIRMATION, baseline: baselineCsv, ...overrides });
+    return port.result();
+  };
+  /** The options page's read-only control: its own phrase and a fresh page export over an open port. */
+  const runReadOnly = (overrides: Record<string, unknown> = {}, port = connect()) => {
+    port.send({ type: "run-read-only", confirmation: READ_ONLY_CONFIRMATION, baseline: baselineCsv, ...overrides });
     return port.result();
   };
   let imports = 0;
@@ -504,11 +535,13 @@ async function loadWorker(
     send,
     connect,
     runBatch,
+    runReadOnly,
     pageOriginCanary,
     detach: () => stub.listeners.detach[0]!({ tabId: 7 }, "target_closed"),
     clickAction: () => stub.listeners.action[0]!({}),
     optionsPagesOpened: stub.optionsPagesOpened,
     platformInfoCalls: stub.platformInfoCalls,
+    attachCalls: stub.attachCalls,
     touched: stub.touched,
   };
 }
@@ -681,18 +714,23 @@ describe("worker-origin run-batch against a loopback portal", () => {
   it("ships an options page that opens in a tab, with the latch permission and the worker's own phrase and port", async () => {
     const manifest = JSON.parse(await readFile(join(buildDir, "manifest.json"), "utf8"));
     expect(manifest.permissions).toEqual(["debugger", "tabs", "storage"]);
-    expect(manifest.host_permissions).toEqual([`${storeOrigin}/*`]);
+    expect(manifest.host_permissions).toEqual([`${storeOrigin}/*`, `${identityHost}/*`]);
     // A popup closes when it loses focus and would drop the port mid-batch, so the action opens the options tab.
     expect(manifest.action).toEqual({ default_title: "Qualification probe" });
     expect(manifest.options_page).toBe("options.html");
     const worker = await readFile(join(buildDir, "worker.js"), "utf8");
     const page = await readFile(join(buildDir, "options.js"), "utf8");
     const html = (await readFile(join(buildDir, "options.html"), "utf8")).replace(/\s+/g, " ");
-    for (const literal of [`"${CONFIRMATION}"`, `"${OPTIONS_PORT}"`]) {
+    for (const literal of [`"${CONFIRMATION}"`, `"${READ_ONLY_CONFIRMATION}"`, `"${OPTIONS_PORT}"`]) {
       expect(worker).toContain(literal);
       expect(page).toContain(literal);
     }
     expect(html).toContain(`Type ${CONFIRMATION} to confirm`);
+    expect(html).toContain(`Type ${READ_ONLY_CONFIRMATION} to confirm`);
+    expect(html).toContain("A stop before the first read has sent nothing and can be run again from this page");
+    // The identity read is the seller connector's own, on the one identity host the manifest grants.
+    expect(worker).toContain(`const IDENTITY_HOST = "${identityHost}";`);
+    expect(worker).toContain(`const IDENTITY_PATH = "${identityPath}";`);
     // The page says which stops may be run again, as the worker's stop records do.
     expect(html).toContain("A Staged read may take up to three minutes.");
     expect(html).toContain(
@@ -1816,5 +1854,498 @@ describe("worker-origin run-batch against a loopback portal", () => {
     expect(await s.worker.send("start")).toEqual({ state: "capturing", tabId: 7 });
     expect(await s.worker.send("status")).toMatchObject({ state: "capturing", pageForms: 3 });
     expect((await s.worker.runBatch()).state).toBe("batch-complete");
+  });
+});
+
+describe("read-only run against a loopback portal", () => {
+  type ReadOnlyHop = "identityBefore" | "stagedRead" | "identityAfter";
+  type ReadOnlyStop = Readonly<{ reason: string; lastHop: ReadOnlyHop | null; readSent: "yes" | "no" }>;
+  /** The staged section of a read-only receipt, which the batch's receipt type does not describe. */
+  const stagedReadOf = (result: WorkerReply) =>
+    (result.receipt as unknown as { stagedRead: { headerNames: unknown } & Record<string, unknown> }).stagedRead;
+  const readOnlyRecord = (stop: ReadOnlyStop) => ({
+    state: "stopped",
+    run: "read-only",
+    ...stop,
+    mutationSent: "no",
+    stop: stop.readSent === "yes" ? "latched" : "retryable",
+  });
+  /** Staged as the page export shows it, so the read equals the operator's baseline. */
+  const pageReplies = { priorRead: staged(baselineRows) } as const;
+  async function readOnlyScenario(options: Options = {}) {
+    return scenario({ ...options, replies: { ...pageReplies, ...options.replies } });
+  }
+  /** Only the identity read and the Staged export GET ever left the worker, and nothing was written. */
+  function expectReadsOnly(s: Scenario) {
+    expect(s.portal.seen.every((item) => item.method === "GET")).toBe(true);
+    expect(s.portal.seen.every((item) => item.body === "")).toBe(true);
+    expect(
+      s.portal.seen
+        .map((item) => item.path)
+        .every((path) => [identityPath, stagedImportQualifiedReadPath].includes(path)),
+    ).toBe(true);
+    expect(s.portal.hops().some((hop) => (mutationHops as readonly string[]).includes(hop))).toBe(false);
+    expect(s.worker.attachCalls()).toBe(0);
+    expect(s.worker.touched.has("tabs")).toBe(false);
+  }
+  const completeStaged = {
+    status: 200,
+    responseType: expect.any(String),
+    redirected: "no",
+    finalUrl: "same",
+    contentType: "text/csv",
+    contentLength: "equal",
+    contentEncoding: "absent",
+    contentDisposition: "absent",
+    contentRange: "absent",
+    link: "absent",
+    terminator: "crlf",
+    rows: 4,
+    pageRows: 4,
+    equalsPageExport: "yes",
+  };
+  /** The run stopped once a read was sent: latched here and in a fresh worker, and nothing more is sent. */
+  async function expectReadOnlyLatched(s: Scenario, result: unknown, stop: ReadOnlyStop, sent: readonly string[]) {
+    const record = readOnlyRecord(stop);
+    expect(record.stop).toBe("latched");
+    expect(result).toEqual(record);
+    expect(s.portal.hops()).toEqual(sent);
+    expect(s.time.repeats.every((repeat) => !repeat.active)).toBe(true);
+    expect(await s.worker.runReadOnly()).toEqual(record);
+    expect(await s.worker.send("status")).toMatchObject({ readOnly: "stopped", readOnlyStop: record, batch: "idle" });
+    expect(s.storage.data).toEqual({ [READ_ONLY_LATCH_KEY]: { state: "stopped", record } });
+    const receipt = (await s.worker.send("read-only-receipt")).receipt;
+    const fresh = await s.reload();
+    expect(await fresh.runReadOnly()).toEqual(record);
+    await settle();
+    expect(s.portal.hops()).toEqual(sent);
+    expectReadsOnly(s);
+    expect(JSON.stringify([result, receipt, s.storage.data])).not.toMatch(privateValues);
+    return receipt;
+  }
+
+  it("reads identity, Staged once and identity again, a floor apart, with no canary, debugger or write", async () => {
+    const s = await readOnlyScenario();
+    const result = await s.worker.runReadOnly();
+    expect(result).toEqual({
+      state: "read-only-complete",
+      receipt: {
+        schemaVersion: 1,
+        kind: "tcgplayer-staged-read-only-observation",
+        capturedAt: iso(firstStart),
+        identity: {
+          before: { status: 200, contentType: "application/json", sellerKey: "present" },
+          after: { status: 200, contentType: "application/json", sellerKey: "present" },
+          sameSeller: "yes",
+        },
+        stagedRead: {
+          ...completeStaged,
+          headerNames: expect.any(Array),
+          durationMs: defaultLatency.priorRead,
+        },
+      },
+    });
+    expect(s.portal.hops()).toEqual(["identity", "priorRead", "identity"]);
+    expect(s.portal.seen.map((item) => item.startedMono)).toEqual(
+      [0, 1, 2].map((index) => firstStart + index * FLOOR_MS),
+    );
+    // The identity reads carry the seller's own session, as the seller connector's read does.
+    expect(s.time.deadlines.map((deadline) => [deadline.ms, deadline.armed, deadline.fired])).toEqual([
+      [20_000, false, false],
+      [180_000, false, false],
+      [20_000, false, false],
+    ]);
+    expect(s.time.repeats).toEqual([{ ms: 20_000, active: false, fire: expect.any(Function) }]);
+    expectReadsOnly(s);
+    expect(s.storage.data).toEqual({ [READ_ONLY_LATCH_KEY]: { state: "complete" } });
+    expect((await s.worker.send("read-only-receipt")).receipt).toEqual(result.receipt);
+    expect(await s.worker.send("status")).toMatchObject({ readOnly: "complete", batch: "idle", hops: 0 });
+    expect(JSON.stringify([result, s.storage.data])).not.toMatch(privateValues);
+    // One read-only run per install, in this worker and after a restart.
+    expect(await s.worker.runReadOnly()).toEqual({ state: "stopped", reason: "read-only-already-run" });
+    const fresh = await s.reload();
+    expect(await fresh.runReadOnly()).toEqual({ state: "stopped", reason: "read-only-already-run" });
+    await settle();
+    expect(s.portal.seen).toHaveLength(3);
+  });
+
+  const withHeaders =
+    (headers: Record<string, string | number>, body: string | Buffer = baselineCsv, status = 200): Reply =>
+    (res) => {
+      res.writeHead(status, headers);
+      res.end(body);
+    };
+  const csvHeaders = (body: string | Buffer) => ({
+    "Content-Type": "text/csv; charset=utf-8",
+    "Content-Length": Buffer.byteLength(body),
+  });
+  it.each([
+    [
+      "a timestamped attachment with paging and range headers",
+      withHeaders({
+        ...csvHeaders(baselineCsv),
+        "Content-Disposition": 'attachment; filename="TCGplayer__MyPricing_20261220_154500.csv"',
+        Link: '<https://example.invalid/next>; rel="next"',
+        "Content-Range": "bytes 0-10/11",
+        ETag: '"harness"',
+        "X-Request-Id": "req-harness",
+        "Strict-Transport-Security": "max-age=1",
+      }),
+      {
+        contentDisposition: "attachment-timestamp-name",
+        link: "present",
+        contentRange: "present",
+        headerNames: expect.arrayContaining([
+          "content-disposition",
+          "content-range",
+          "etag",
+          "link",
+          "unlisted",
+          "x-other",
+        ]),
+      },
+    ],
+    [
+      "an encoded attachment name of another shape",
+      withHeaders({
+        ...csvHeaders(baselineCsv),
+        "Content-Disposition": "attachment; filename*=UTF-8''staged%20export.csv",
+      }),
+      { contentDisposition: "attachment-other-name" },
+    ],
+    [
+      "an inline disposition",
+      withHeaders({ ...csvHeaders(baselineCsv), "Content-Disposition": "inline" }),
+      { contentDisposition: "other" },
+    ],
+    [
+      "a gzip body whose length names the encoded bytes",
+      withHeaders(
+        {
+          "Content-Type": "text/csv",
+          "Content-Encoding": "gzip",
+          "Content-Length": gzipSync(baselineCsv).byteLength,
+        },
+        gzipSync(baselineCsv),
+      ),
+      { contentEncoding: "gzip", contentLength: "different" },
+    ],
+    [
+      "a chunked body with no length",
+      (res: ServerResponse) => {
+        res.writeHead(200, { "Content-Type": "text/csv" });
+        res.end(baselineCsv);
+      },
+      { contentLength: "absent", headerNames: expect.arrayContaining(["transfer-encoding"]) },
+    ],
+    [
+      "LF line endings",
+      withHeaders(csvHeaders(baselineCsv.replaceAll("\r\n", "\n")), baselineCsv.replaceAll("\r\n", "\n")),
+      { terminator: "lf" },
+    ],
+    [
+      "no final line ending",
+      withHeaders(csvHeaders(baselineCsv.slice(0, -2)), baselineCsv.slice(0, -2)),
+      { terminator: "none" },
+    ],
+  ] as const)("classifies %s without echoing a value", async (_label, reply, fields) => {
+    const s = await readOnlyScenario({ replies: { priorRead: reply } });
+    const result = await s.worker.runReadOnly();
+    expect(result.state).toBe("read-only-complete");
+    expect(stagedReadOf(result)).toMatchObject(fields);
+    const names = stagedReadOf(result).headerNames as string[];
+    expect(names).toEqual([...new Set(names)].sort());
+    for (const name of names)
+      expect(name).toMatch(
+        /^(?:content-(?:type|length|encoding|disposition|range)|link|transfer-encoding|cache-control|etag|last-modified|vary|date|server|x-other|unlisted)$/,
+      );
+    expectReadsOnly(s);
+    expect(JSON.stringify(result)).not.toMatch(/harness|154500|staged%20export|example\.invalid|bytes 0/i);
+  });
+
+  it.each(["Authorization", "Set-Cookie", "Cookie"])(
+    "refuses the header-name field, never the value, when the Staged answer carries %s",
+    async (name) => {
+      const s = await readOnlyScenario({
+        replies: { priorRead: withHeaders({ ...csvHeaders(baselineCsv), [name]: "bearer-harness-secret" }) },
+      });
+      const result = await s.worker.runReadOnly();
+      // Node's fetch may drop Set-Cookie as the browser does; any credential-shaped name it shows is refused.
+      const names = stagedReadOf(result).headerNames;
+      if (name !== "Set-Cookie") expect(names).toBe("refused");
+      else expect(names === "refused" || (Array.isArray(names) && !names.includes("set-cookie"))).toBe(true);
+      expect(result.state).toBe("read-only-complete");
+      expect(JSON.stringify(result)).not.toMatch(privateValues);
+      expectReadsOnly(s);
+    },
+  );
+
+  it.each([
+    [
+      "a signed-out identity read",
+      { identity: [identityAnswer(null, 401)] },
+      { reason: "identity-before-refused", lastHop: "identityBefore", readSent: "yes" },
+      ["identity"],
+      {
+        before: { status: 401, contentType: "application/json", sellerKey: "absent" },
+        after: null,
+        sameSeller: "unknown",
+      },
+      null,
+    ],
+    [
+      "an identity read with no seller",
+      { identity: [identityAnswer(null)] },
+      { reason: "identity-before-seller-absent", lastHop: "identityBefore", readSent: "yes" },
+      ["identity"],
+      {
+        before: { status: 200, contentType: "application/json", sellerKey: "absent" },
+        after: null,
+        sameSeller: "unknown",
+      },
+      null,
+    ],
+    [
+      "a Staged read that redirects to sign-in",
+      { replies: { priorRead: redirect(302, "/Login?returnUrl=harness") } },
+      { reason: "staged-read-redirected", lastHop: "stagedRead", readSent: "yes" },
+      ["identity", "priorRead"],
+      null,
+      { status: 302, redirected: "yes", finalUrl: "same", rows: null, equalsPageExport: "no" },
+    ],
+    [
+      "a Staged read that fails",
+      { replies: { priorRead: json({ error: "harness" }, 500) } },
+      { reason: "staged-read-refused", lastHop: "stagedRead", readSent: "yes" },
+      ["identity", "priorRead"],
+      null,
+      { status: 500, redirected: "no", contentType: "application/json", rows: null, equalsPageExport: "no" },
+    ],
+    [
+      "a Staged read that answers a page instead of CSV",
+      { replies: { priorRead: text("<html>Harness sign in</html>", "text/html") } },
+      { reason: "staged-read-refused", lastHop: "stagedRead", readSent: "yes" },
+      ["identity", "priorRead"],
+      null,
+      { status: 200, contentType: "text/html", rows: null, equalsPageExport: "no" },
+    ],
+    [
+      "a Staged read that differs from the page export",
+      { replies: { priorRead: staged(afterCanaryRows) } },
+      { reason: "staged-read-mismatch", lastHop: "stagedRead", readSent: "yes" },
+      ["identity", "priorRead"],
+      null,
+      { status: 200, rows: 4, pageRows: 4, equalsPageExport: "no" },
+    ],
+    [
+      "a Staged read with a row the page export lacks",
+      { replies: { priorRead: staged([...baselineRows, row("7000003", "Extra", "2", "1.0000")]) } },
+      { reason: "staged-read-mismatch", lastHop: "stagedRead", readSent: "yes" },
+      ["identity", "priorRead"],
+      null,
+      { rows: 5, pageRows: 4, equalsPageExport: "no" },
+    ],
+    [
+      "another seller signed in by the second identity read",
+      { identity: [identityAnswer("seller-key-harness-A"), identityAnswer("seller-key-harness-B")] },
+      { reason: "identity-seller-changed", lastHop: "identityAfter", readSent: "yes" },
+      ["identity", "priorRead", "identity"],
+      {
+        before: { status: 200, contentType: "application/json", sellerKey: "present" },
+        after: { status: 200, contentType: "application/json", sellerKey: "present" },
+        sameSeller: "no",
+      },
+      { equalsPageExport: "yes" },
+    ],
+    [
+      "a signed-out second identity read",
+      { identity: [identityAnswer("seller-key-harness-A"), identityAnswer(null, 401)] },
+      { reason: "identity-after-refused", lastHop: "identityAfter", readSent: "yes" },
+      ["identity", "priorRead", "identity"],
+      {
+        before: { status: 200, contentType: "application/json", sellerKey: "present" },
+        after: { status: 401, contentType: "application/json", sellerKey: "absent" },
+        sameSeller: "unknown",
+      },
+      { equalsPageExport: "yes" },
+    ],
+  ] as const)("stops on %s and latches", async (_label, options, stop, sent, identity, stagedRead) => {
+    const s = await readOnlyScenario(options as Options);
+    const result = await s.worker.runReadOnly();
+    const receipt = (await expectReadOnlyLatched(s, result, stop, sent)) as unknown as Record<string, unknown>;
+    if (identity) expect(receipt.identity).toEqual(identity);
+    if (stagedRead) expect(receipt.stagedRead).toMatchObject(stagedRead);
+    else expect(receipt.stagedRead).toBeNull();
+    // A redirect is observed, never followed.
+    expect(s.portal.hops()).not.toContain("other");
+  });
+
+  it.each([
+    ["identityBefore", "identity", ["identity"]],
+    ["stagedRead", "priorRead", ["identity", "priorRead"]],
+  ] as const)("ends a %s that never answers at its time limit and latches", async (hop, portalHop, sent) => {
+    let s!: Scenario;
+    const expire = () => setTimeout(() => s.time.expire(), 20);
+    s = await readOnlyScenario(
+      portalHop === "identity"
+        ? { identity: [hung], duringIdentity: expire }
+        : { replies: { priorRead: hung }, during: { priorRead: expire } },
+    );
+    const result = await s.worker.runReadOnly();
+    await expectReadOnlyLatched(s, result, { reason: `${hop}-timed-out`, lastHop: hop, readSent: "yes" }, sent);
+    expect(s.time.deadlines.at(-1)).toMatchObject({ ms: hop === "stagedRead" ? 180_000 : 20_000, fired: true });
+  });
+
+  it("ends a hung Staged read when Stop is pressed, and latches", async () => {
+    let s!: Scenario;
+    s = await readOnlyScenario({
+      replies: { priorRead: hung },
+      during: { priorRead: () => setTimeout(() => void s.worker.send("stop"), 20) },
+    });
+    const result = await s.worker.runReadOnly();
+    await expectReadOnlyLatched(s, result, { reason: "stopped-by-operator", lastHop: "stagedRead", readSent: "yes" }, [
+      "identity",
+      "priorRead",
+    ]);
+  });
+
+  it("stops before any read when the options page closes during the first floor wait, and may run again", async () => {
+    // A batch stopped at its prior read before a restart: the read-only run waits a whole floor first.
+    const saved = {
+      state: "stopped",
+      record: { reason: "priorRead-timed-out", lastHop: "priorRead", mutationSent: "no" },
+    };
+    const storage: Storage = { data: { [LATCH_KEY]: saved }, failGet: false, failSet: false };
+    const s = await readOnlyScenario({ storage });
+    const port = s.worker.connect();
+    s.time.duringSleep = () => {
+      s.time.duringSleep = null;
+      port.close();
+    };
+    port.send({ type: "run-read-only", confirmation: READ_ONLY_CONFIRMATION, baseline: baselineCsv });
+    let status = await s.worker.send("status");
+    for (let tries = 0; status.readOnly === "running" && tries < 100; tries += 1) {
+      await settle();
+      status = await s.worker.send("status");
+    }
+    const record = readOnlyRecord({ reason: "options-page-closed", lastHop: null, readSent: "no" });
+    expect(record.stop).toBe("retryable");
+    expect(status).toMatchObject({ readOnly: "idle", readOnlyStop: record });
+    expect(s.portal.seen).toEqual([]);
+    expect(s.storage.data[READ_ONLY_LATCH_KEY]).toEqual({ state: "stopped", record });
+    const fresh = await s.reload();
+    expect(await fresh.send("status")).toMatchObject({ readOnly: "idle", readOnlyStop: record });
+    expect((await fresh.runReadOnly()).state).toBe("read-only-complete");
+    expect(s.portal.hops()).toEqual(["identity", "priorRead", "identity"]);
+    expectReadsOnly(s);
+  });
+
+  it.each([
+    [
+      "before any read",
+      { state: "running", lastHop: null, readSent: false },
+      readOnlyRecord({ reason: "run-interrupted", lastHop: null, readSent: "no" }),
+    ],
+    [
+      "after the identity read was started",
+      { state: "running", lastHop: "identityBefore", readSent: true },
+      readOnlyRecord({ reason: "run-interrupted", lastHop: "identityBefore", readSent: "yes" }),
+    ],
+    [
+      "with an unsent claim at a read",
+      { state: "running", lastHop: "stagedRead", readSent: false },
+      readOnlyRecord({ reason: "run-interrupted", lastHop: "stagedRead", readSent: "yes" }),
+    ],
+    [
+      "with a stored retryable stop that names a read",
+      {
+        state: "stopped",
+        record: { run: "read-only", reason: "options-page-closed", lastHop: "stagedRead", readSent: "no" },
+      },
+      readOnlyRecord({ reason: "run-interrupted", lastHop: null, readSent: "yes" }),
+    ],
+    [
+      "with an unknown hop",
+      { state: "running", lastHop: "initialize", readSent: false },
+      readOnlyRecord({ reason: "run-interrupted", lastHop: null, readSent: "yes" }),
+    ],
+  ] as const)("restores a worker that ended %s fail-closed", async (_label, saved, record) => {
+    const storage: Storage = { data: { [READ_ONLY_LATCH_KEY]: saved }, failGet: false, failSet: false };
+    const s = await readOnlyScenario({ storage });
+    const status = await s.worker.send("status");
+    expect(status).toMatchObject({ readOnly: record.stop === "retryable" ? "idle" : "stopped", readOnlyStop: record });
+    const result = await s.worker.runReadOnly();
+    if (record.stop === "latched") {
+      expect(result).toEqual(record);
+      await settle();
+      expect(s.portal.seen).toEqual([]);
+    } else {
+      expect(result.state).toBe("read-only-complete");
+      expectReadsOnly(s);
+    }
+  });
+
+  it.each([
+    ["no phrase", { confirmation: "" }, { reason: "confirmation-required" }],
+    ["the batch's phrase", { confirmation: CONFIRMATION }, { reason: "confirmation-required" }],
+    ["no page export", { baseline: "" }, { reason: "baseline-required" }],
+    ["an unreadable page export", { baseline: "not,a\nstaged export" }, { reason: "baseline-unreadable" }],
+  ] as const)("refuses a run with %s before anything is sent or stored", async (_label, overrides, refusal) => {
+    const s = await readOnlyScenario();
+    const result = await s.worker.runReadOnly(overrides);
+    expect(result).toEqual({ state: "stopped", ...refusal });
+    await settle();
+    expect(s.portal.seen).toEqual([]);
+    expect(s.storage.data).toEqual({});
+    expect(s.time.repeats).toEqual([]);
+    expect(await s.worker.send("status")).toMatchObject({ readOnly: "idle", batch: "idle" });
+  });
+
+  it("refuses a one-off run message: the run needs the options page's open port", async () => {
+    const s = await readOnlyScenario();
+    expect(await s.worker.send("run-read-only")).toEqual({ state: "stopped", reason: "options-page-required" });
+    await settle();
+    expect(s.portal.seen).toEqual([]);
+    expect(s.storage.data).toEqual({});
+  });
+
+  it("refuses the latch before any read when extension storage cannot be written", async () => {
+    const s = await readOnlyScenario({ storage: { data: {}, failGet: false, failSet: true } });
+    expect(await s.worker.runReadOnly()).toEqual({ state: "stopped", reason: "latch-unavailable" });
+    await settle();
+    expect(s.portal.seen).toEqual([]);
+    expect(await s.worker.send("status")).toMatchObject({ readOnly: "idle" });
+  });
+
+  it("runs neither the batch during a read-only run nor a read-only run during the batch", async () => {
+    let s!: Scenario;
+    const refusals: unknown[] = [];
+    s = await armed({
+      replies: pageReplies,
+      duringIdentity: async (index) => {
+        if (index === 1) refusals.push(await s.worker.runBatch());
+      },
+    });
+    const result = await s.worker.runReadOnly();
+    expect(result.state).toBe("read-only-complete");
+    expect(refusals).toEqual([{ state: "stopped", reason: "read-only-in-progress" }]);
+    expect(s.portal.hops()).toEqual(["identity", "priorRead", "identity"]);
+
+    let t!: Scenario;
+    const during: unknown[] = [];
+    t = await armed({ during: { priorRead: async () => void during.push(await t.worker.runReadOnly()) } });
+    expect((await t.worker.runBatch()).state).toBe("batch-complete");
+    expect(during).toEqual([{ state: "stopped", reason: "batch-in-progress" }]);
+    expect(t.portal.hops()).not.toContain("identity");
+    expect(t.storage.data).not.toHaveProperty(READ_ONLY_LATCH_KEY);
+  });
+
+  it("keeps the batch's own latch untouched", async () => {
+    const saved = { state: "complete" };
+    const storage: Storage = { data: { [LATCH_KEY]: saved }, failGet: false, failSet: false };
+    const s = await readOnlyScenario({ storage });
+    expect((await s.worker.runReadOnly()).state).toBe("read-only-complete");
+    expect(s.storage.data).toEqual({ [LATCH_KEY]: saved, [READ_ONLY_LATCH_KEY]: { state: "complete" } });
+    expect(await s.worker.send("status")).toMatchObject({ batch: "complete", readOnly: "complete" });
   });
 });

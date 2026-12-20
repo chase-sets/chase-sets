@@ -47,5 +47,20 @@
   >Type RUN ONE BATCH to confirm <input id="confirmation" type="text" autocomplete="off" spellcheck="false"
 /></label>
 <button id="run" disabled>Run the one batch</button>
+<h2>Read-only run</h2>
+<p>
+  This run sends no write and needs neither the canary nor the debugger. It reads the seller identity, reads Staged once
+  and compares it with the page export chosen here, then reads the seller identity again: three requests, at least one
+  minute apart. A stop before the first read has sent nothing and can be run again from this page; any later stop is
+  final. The receipt records only closed classes, never the seller, cookies, header values, file names or rows.
+</p>
+<label
+  >Fresh page export from Export From Staged <input id="readOnlyBaseline" type="file" accept=".csv,text/csv"
+/></label>
+<label
+  >Type RUN READ ONLY to confirm <input id="readOnlyConfirmation" type="text" autocomplete="off" spellcheck="false"
+/></label>
+<button id="runReadOnly" disabled>Run read only</button
+><button id="downloadReadOnly">Download read-only receipt</button>
 <pre id="status">Stopped</pre>
 <script type="module" src="options.js"></script>
