@@ -429,7 +429,9 @@ export function buildPlatformHelmValues(options = {}) {
     const hostEnv = [
       ...doksWorkerCategoryHostEnv,
       ...doksWorkerSearchHostEnv,
-      ...(options.deploymentEnvironment === "production" ? [...doksWorkerPickerHostEnv, ...doksWorkerAllocationHostEnv] : []),
+      ...(options.deploymentEnvironment === "production"
+        ? [...doksWorkerPickerHostEnv, ...doksWorkerAllocationHostEnv]
+        : []),
     ];
     components["platform-worker"] = {
       ...components["platform-worker"],

@@ -81,6 +81,7 @@ describe("Corten admin staging deployment", () => {
       // Then for the native Discovery category host: the production worker gets its env and a 180 s grace.
       // Then for removing admin-web from the base values: production no longer needs to disable it.
       // Then for the native Discovery search host: the production worker gets WORKER_DISCOVERY_SEARCH_HOST=native.
+      // Then for the native picker and allocation groups: the production worker binds Collections and Inventory.
       "values.production.yaml": "ea749af55daca0ba8cf7cd2e82571557c9aecf26324ad9c0e522f784c2645af5",
     })) {
       expect(
