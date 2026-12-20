@@ -267,14 +267,14 @@ const projectionRunner = {
     // Stages and assembles Product Measure Publications for a consumer.
     "src/postgres/measures.rs": "cfbb4870c477e639bc22452a2042080c614ff66208d30d24a5331c2eebe28d13",
     "src/postgres/realtime.rs": "e20f2fcd30aa43efcaa58638929930e81207b3f818ea3fb514c21a17625bd96e",
-    "src/postgres/source.rs": "7f8cbf1cfa4fd69178b50a81c09fc1aa7102bcbd6b62456c768152d19ad7e104",
+    "src/postgres/source.rs": "7b5059ec0b7026e82a521233c6a00a0606c944455851de8a12c58ad8b7926b7f",
     "src/postgres/target.rs": "6fd4093a97098f4c0959f6e9ce18ea66504900923f0fc50c6db3f3611e5c3aef",
     "src/postgres/lease.rs": "9338c83089c035572886ad10399f561e0995d94c8ff3d310feea64e15aabe08a",
     // Runs a group's member subscriptions under its one lease.
     "src/postgres/group.rs": "5f1a65d3471a4f6be750c0fd54bac2715c034dbdf58a41fa417ab8d28df6f035",
     // Recovers and retries a group's member subscriptions under its one lease.
     "src/postgres/group_recovery.rs": "38e245506faaf28deb7625a1e344334e89305a039ad86da8141f509941acb9e8",
-    "src/postgres/handler.rs": "8723a6aa3e2c29a8c13ff3f0400688c59b2f238813dc9b36d638811012a87e23",
+    "src/postgres/handler.rs": "da395fc3b7e9064c89593a3ce366e152a767ffebc185e6f19a142ed592e0f2d4",
   },
 };
 const categoryWriter = {
