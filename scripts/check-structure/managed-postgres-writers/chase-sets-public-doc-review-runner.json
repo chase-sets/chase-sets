@@ -1,0 +1,12 @@
+{
+  "dir": "bounded-contexts/platform-operations/features/public-doc-reviews/read-model/doc-review-runner",
+  "holds": "The public doc review runner holds Platform Operations' public doc review queue upserts and updates from Commercial Terms policy revisions and review confirmations, and reads the shared Fact.",
+  "manifest": "320dae69c917004ac99ca895e1774a36ea9eedbdadbd524f3fb99886f8cee985",
+  "consumers": {
+    "examples/public_doc_review_runner_parity.rs": "022899f87f275b7aec676215d7fb3d0b749ecb4a015191d24c15c6d4c50c4432",
+    "src/citations.rs": "0bcc2278940edac05e9fa1ce2fe448854b549ff72a5c04d9d81f519eb0109216",
+    "src/lib.rs": "5ee3e6a2da8ac8d95ce9aa5ad8af87fdd42766d1925267d957f53cd8f928401e",
+    "src/postgres.rs": "959bda332b116739950a91f2bcffd35def05da352029df23340c4c5a97d80a69",
+    "src/tests.rs": "6899cf6933453a2359394374c9ec7432c2732bcb01e5447e29736372cedb719b"
+  }
+}
