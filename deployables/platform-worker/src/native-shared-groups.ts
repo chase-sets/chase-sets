@@ -149,6 +149,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "auth-identity-account-projection",
     sourceContextName: "identity",
   }),
+  "auth-capability": Object.freeze({
+    targetContextName: "auth",
+    projectionName: "auth-identity-account-capability-projection",
+    sourceContextName: "identity",
+  }),
   "auth-invitation": Object.freeze({
     targetContextName: "auth",
     projectionName: "auth-identity-invitation-projection",

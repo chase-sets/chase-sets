@@ -252,6 +252,7 @@ const dockerPatterns = [/^Dockerfile$/, /^deployables\/[^/]+\/Dockerfile$/];
 // the platform image.
 export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/auth/features/sessions/read-model/session-runner",
+  "bounded-contexts/auth/support/auth-support/identity-account-capability-runner",
   "bounded-contexts/auth/support/auth-support/identity-account-runner",
   "bounded-contexts/auth/support/auth-support/identity-invitation-runner",
   "bounded-contexts/auth/support/auth-support/identity-membership-runner",
