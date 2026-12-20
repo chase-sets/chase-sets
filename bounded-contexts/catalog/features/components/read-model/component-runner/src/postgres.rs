@@ -132,8 +132,10 @@ struct Components;
 impl Projection for Components {
     const REPLAY: Replay = REPLAY;
     const STREAM_PREFIXES: &'static [&'static str] = STREAM_PREFIXES;
-    // context.json: replay-only. A replay re-applies each fact over the kept
-    // rows, as the incumbent's own replay does.
+    // Catalog declares no group for this projection; the runtime's local
+    // group has no owned tables or reset strategy, so its reset clears
+    // nothing. Replay-only matches it: a replay re-applies each fact over the
+    // kept rows, as the incumbent's own replay does.
     const RESET: Option<Reset> = Some(Reset::ReplayOnly);
     async fn apply(&self, handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
         let Some(planned) = plan(row).map_err(stopped)? else {

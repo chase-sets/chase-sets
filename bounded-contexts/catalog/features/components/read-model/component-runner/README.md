@@ -79,9 +79,10 @@ same generation. As in the incumbent, a replayed rule addition appends again.
 
 `component-native-runner-parity.db.test.ts` runs the example binary against
 the incumbent on separate schemas of one disposable database over the same
-stored facts. It compares the rows, the realtime outbox and topic heads, the
-ledger and quarantine on both sides, and checks where the native checkpoint
-stops. The scenarios cover a component's whole lifecycle, localized texts,
+stored facts. After each pass it compares the rows, the realtime outbox and
+topic heads, the ledger and quarantine on both sides, and checks where the
+native checkpoint stops; a replay that stalls on blocked streams is compared
+by generation, checkpoint, topic heads and quarantine only. The scenarios cover a component's whole lifecycle, localized texts,
 field and dimension rule additions and removals (repeated, numeric, empty and
 undefined ids), configured rule lists including a null list, changes to an
 unknown component, a second creation, handback in both directions, replay in

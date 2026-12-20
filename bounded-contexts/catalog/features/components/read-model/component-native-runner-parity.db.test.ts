@@ -681,6 +681,9 @@ it.skipIf(!config)(
           { status: "transient" },
         ]);
         expect(await generation(inc)).toEqual(stalledGeneration);
+        // Rows and outbox are not compared here: the native replay stops before
+        // the stalled fact while the incumbent's replay re-applies the later
+        // handback facts, so components those touch legitimately differ.
         const head = async (db: PgQueryable) =>
           (await heads(db)).map(({ topic, position, patch_key }) => ({ topic, position, patch_key }));
         expect(await head(native)).toEqual(await head(inc));
