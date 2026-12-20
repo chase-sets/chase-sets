@@ -774,6 +774,43 @@ function addAccountSkuMapping(
 }
 
 describe("inventory import batch runtime", () => {
+  it("records a custom TCGplayer listing as a rejected row without aborting numeric rows", async () => {
+    const services = runtime(dbWithLocations());
+    const batch = await services.createBatch(
+      {
+        accountId: "acc_1" as AccountId,
+        sourceKey: "tcgplayer-csv",
+        quantityMode: "replace",
+        defaultStorageLocationId: "loc_active",
+        csvText: [
+          "TCGplayer Id,Product Name,Set Name,Condition,Total Quantity,TCG Marketplace Price",
+          "12345,Card,Set,NM,3,1.00",
+          "C-12345,Custom Bundle,Set,NM,2,2.00",
+        ].join("\n"),
+      },
+      context,
+    );
+    expect(batch.rows).toHaveLength(2);
+    expect(batch.rows.find((row) => row.row_number === 3)?.validation_errors).toEqual([
+      "Custom TCGplayer listings have no TCGplayer SKU to link.",
+    ]);
+    const customRow = batch.rows.find((row) => row.row_number === 3)!;
+    await expect(
+      services.resolveRow(
+        {
+          accountId: "acc_1" as AccountId,
+          batchId: batch.batch_id,
+          rowId: customRow.row_id,
+          ...rowFacts(batch, customRow.row_id),
+          catalogItemId: "cat_reviewed",
+          storageLocationId: "loc_active",
+          selectedOptions: [{ dimensionId: "condition", optionId: "near_mint" }],
+        },
+        context,
+      ),
+    ).rejects.toThrow("Custom TCGplayer listings have no TCGplayer SKU to link and cannot be manually resolved.");
+  });
+
   it.each([
     { status: "committing", ready: 1, rollout: true, message: "Import commit is already running." },
     { status: "committed", ready: 0, rollout: true, message: "Import batch has no accepted rows waiting to commit." },

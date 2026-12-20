@@ -347,6 +347,10 @@ const IMPORT_BATCH_STATUS_SQL = `CASE
 END`;
 
 function normalizeRow(row: RawImportBatchRow, sourceKey: InventoryImportSourceKey): InventoryImportBatchRow {
+  const importSkipReason =
+    typeof row.raw_row === "object" && row.raw_row !== null && !Array.isArray(row.raw_row)
+      ? (row.raw_row as Record<string, unknown>).importSkipReason
+      : undefined;
   return {
     ...row,
     needs_seller: importRowNeedsSeller({
@@ -355,6 +359,7 @@ function normalizeRow(row: RawImportBatchRow, sourceKey: InventoryImportSourceKe
       resolutionStatus: row.resolution_status,
       productId: row.product_id,
       committedAt: row.committed_at,
+      importSkipReason: typeof importSkipReason === "string" && importSkipReason.length > 0 ? importSkipReason : null,
     }),
     // Only a row still rejected and uncommitted can be held. The stored code is advisory: a release that
     // predates it resolves or commits a row without clearing it.

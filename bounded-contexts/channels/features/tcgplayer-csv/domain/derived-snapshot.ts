@@ -58,9 +58,10 @@ export function assertDerivedTcgplayerSnapshot(
     parsed.header.length !== tcgplayerLiveExportHeader.length ||
     parsed.header.some((column, index) => column !== tcgplayerLiveExportHeader[index]) ||
     !Array.isArray(parsed.rows) ||
-    parsed.rows.length === 0 ||
-    parsed.rows.length !== parsed.parsedRowCount ||
-    parsed.rows.length > limits.maxRecords
+    !Number.isSafeInteger(parsed.parsedRowCount) ||
+    Number(parsed.parsedRowCount) < 1 ||
+    Number(parsed.parsedRowCount) > limits.maxRecords ||
+    parsed.rows.length !== parsed.parsedRowCount
   )
     invalid();
   const identities = new Set<string>();

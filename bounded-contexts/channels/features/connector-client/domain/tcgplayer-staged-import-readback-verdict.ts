@@ -1,4 +1,7 @@
-import { parseTcgplayerMoneyToMinorUnits } from "@chase-sets/tcgplayer-market-observations/live-export";
+import {
+  isTcgplayerCustomListingId,
+  parseTcgplayerMoneyToMinorUnits,
+} from "@chase-sets/tcgplayer-market-observations/live-export";
 
 /**
  * Automatic Staged readback is one streamed export, not a proven paged API. The 16 MiB / 100,000-row
@@ -166,7 +169,7 @@ export function isTcgplayerStagedSkuRowId(id: string): boolean {
 }
 
 function rowIdOf(value: unknown): string | null {
-  if (typeof value === "string" && /^C-\d+$/.test(value)) return value;
+  if (typeof value === "string" && isTcgplayerCustomListingId(value)) return value;
   return idOf(value);
 }
 

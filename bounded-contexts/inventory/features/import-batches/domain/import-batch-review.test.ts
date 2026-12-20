@@ -112,6 +112,19 @@ describe("import batch review rules", () => {
     },
   );
 
+  it("does not count a permanently skipped row as needing seller resolution", () => {
+    expect(
+      importRowNeedsSeller({
+        sourceKey: "tcgplayer-csv",
+        status: "rejected",
+        resolutionStatus: "unresolved",
+        productId: null,
+        committedAt: null,
+        importSkipReason: "Custom TCGplayer listings have no TCGplayer SKU to link.",
+      }),
+    ).toBe(false);
+  });
+
   it.each([
     "uploaded",
     "validating",
