@@ -165,14 +165,22 @@ for (const javaScriptEnabled of [true, false]) {
 }
 check(seen > 0, `the seed's cases were read (${seen / 2} of ${cases.length})`);
 
-// A phone.
-{
-  const { ctx, page, problems } = await context(true, { width: 390, height: 844 });
+// Compact phone, phone and tablet establish the responsive contract before the desktop capture.
+for (const viewport of [
+  { name: "phone-compact", width: 320, height: 640 },
+  { name: "phone", width: 390, height: 844 },
+  { name: "tablet", width: 768, height: 1024 },
+]) {
+  const { ctx, page, problems } = await context(true, viewport);
   await page.goto(`${base}/account/support/${cases[0]}`);
   await page.waitForFunction(() => /** @type {any} */ (window).__hydratedAt > 0);
-  await inspectPhone(page, problems, "phone");
-  await page.screenshot({ path: "../../artifacts/corten-pilot/support-390.png", fullPage: true });
-  check(problems.length === 0, `no console errors (${problems.join(" | ")})`);
+  if (viewport.width < 600) await inspectPhone(page, problems, viewport.name);
+  check(await page.locator("main h1").count() === 1, `${viewport.name}: one support landmark`);
+  check(problems.length === 0, `${viewport.name}: no console errors (${problems.join(" | ")})`);
+  await page.screenshot({
+    path: `../../artifacts/corten-pilot/support-${viewport.name}.png`,
+    fullPage: true,
+  });
   await ctx.close();
 }
 
