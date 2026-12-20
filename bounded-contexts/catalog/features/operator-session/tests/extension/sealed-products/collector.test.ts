@@ -42,21 +42,33 @@ describe("sealed product collector", () => {
 
   it("reconciles three pages, finding the only sealed product beyond page two", async () => {
     const request = vi.fn<SealedFetch>(async (request) =>
-      response(request.endpoint === "search" ? page(request.from, 49) : { ...detail(), productId: request.productId }),
+      response(
+        request.endpoint === "search"
+          ? request.productTypeName
+            ? page(request.from, 1, 1)
+            : page(request.from, 49)
+          : { ...detail(), productId: request.productId },
+      ),
     );
     const { receipt, details } = await collectSealedProducts({ selection: selection(), request });
     expect(receipt).toMatchObject({
       verdict: "complete",
       totalResults: 49,
-      pages: 3,
+      pages: 4,
       summaries: 49,
       sealedCandidates: 1,
     });
     expect(details).toHaveLength(1);
-    expect(request.mock.calls.map(([request]) => request.endpoint)).toEqual(["search", "search", "search", "detail"]);
+    expect(request.mock.calls.map(([request]) => request.endpoint)).toEqual([
+      "search",
+      "search",
+      "search",
+      "search",
+      "detail",
+    ]);
     expect(JSON.stringify(receipt)).not.toContain(selection().setName);
     expect(receipt.requests.map((request) => Object.keys(request))).toEqual(
-      Array(4).fill(["endpoint", "status", "contentClass", "bytes"]),
+      Array(5).fill(["endpoint", "status", "contentClass", "bytes"]),
     );
   });
   it.each([
@@ -112,6 +124,20 @@ describe("sealed product collector", () => {
       request.mock.calls.slice(0, 2).map(([request]) => request.endpoint === "search" && request.includeProductLine),
     ).toEqual([true, false]);
   });
+  it("refuses a set when the provider omits the product-type facet", async () => {
+    const body = page(0, 1);
+    delete body.results[0]!.aggregations;
+    const result = await collectSealedProducts({ selection: selection(), request: async () => response(body) });
+    expect(result.receipt.verdict).toBe("unqualified");
+    expect(result.receipt.shape).toEqual([
+      {
+        stage: "search",
+        path: "results[].aggregations.productTypeName",
+        issue: "invalid_value",
+        received: "missing",
+      },
+    ]);
+  });
   it("does not verify an empty set when search results only identify another set", async () => {
     const body = page(0, 1);
     body.results[0]!.results[0]!.setId = selection().setId + 1;
@@ -148,7 +174,7 @@ describe("sealed product collector", () => {
     "productName",
     "productLineId",
     "productLineName",
-    "productTypeName",
+    "productTypeId",
     "setId",
     "setName",
     "setUrlName",
