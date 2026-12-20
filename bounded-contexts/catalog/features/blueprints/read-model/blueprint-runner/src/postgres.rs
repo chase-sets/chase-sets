@@ -1,7 +1,8 @@
 use crate::{
     ARCHIVED_SQL, COMPONENT_ATTACHED_SQL, COMPONENT_DETACHED_SQL, CREATED_SQL, DEPRECATED_SQL,
-    DIMENSIONS_SET_SQL, FIELDS_SET_SQL, PROJECTION, PUBLISHED_SQL, REPLAY, RESOLUTION_RULES_SET_SQL,
-    REVISED_SQL, STREAM_PREFIXES, Statement, Stop, admin_topic, catalog_topic, invalidation, plan,
+    DIMENSIONS_SET_SQL, FIELDS_SET_SQL, PROJECTION, PUBLISHED_SQL, REPLAY,
+    RESOLUTION_RULES_SET_SQL, REVISED_SQL, STREAM_PREFIXES, Statement, Stop, admin_topic,
+    catalog_topic, invalidation, plan,
 };
 use bytes::BytesMut;
 pub use chase_sets_projection_runner::postgres::{
@@ -173,7 +174,10 @@ mod tests {
         let mut out = BytesMut::new();
         let bind = TextBind(Some("[\"c\"]"));
         assert!(matches!(bind.encode_format(&Type::JSONB), Format::Text));
-        assert!(matches!(bind.to_sql(&Type::JSONB, &mut out), Ok(IsNull::No)));
+        assert!(matches!(
+            bind.to_sql(&Type::JSONB, &mut out),
+            Ok(IsNull::No)
+        ));
         assert_eq!(&out[..], b"[\"c\"]");
         assert!(matches!(
             TextBind(None).to_sql(&Type::TEXT, &mut out),

@@ -392,7 +392,11 @@ fn shapes_this_port_does_not_build_stall() {
         Err(Stop::ArrayBind("componentId"))
     );
     assert_eq!(
-        planned(COMPONENT_DETACHED, STREAM, json!({ "componentId": { "a": 1 } })),
+        planned(
+            COMPONENT_DETACHED,
+            STREAM,
+            json!({ "componentId": { "a": 1 } })
+        ),
         Err(Stop::ObjectBind("componentId"))
     );
     assert_eq!(
@@ -403,7 +407,10 @@ fn shapes_this_port_does_not_build_stall() {
         ),
         Err(Stop::ForeignLocale)
     );
-    assert_eq!(planned("catalog.blueprint.viewed", STREAM, json!(1)), Ok(None));
+    assert_eq!(
+        planned("catalog.blueprint.viewed", STREAM, json!(1)),
+        Ok(None)
+    );
 }
 
 #[test]
