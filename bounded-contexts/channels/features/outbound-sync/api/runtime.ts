@@ -18,6 +18,7 @@ import {
 import { resolveInlineRejectionDisposition } from "../domain/rejection";
 import {
   OutboundSyncError,
+  stagedSatisfiedReason,
   type ClaimedOperationClaimant,
   type ClaimedOperationOutcome,
   type ClaimedReservationRunSettlement,
@@ -1253,7 +1254,10 @@ async function settleClaimedMember(
     // Abandoning without a Staged verdict (for example a cancelled manual run) is no evidence the hold cleared.
     const kept = reason || recovered ? null : prior;
     const streak = reason ? (operation.lastRejectionCode === reason ? Math.min(priorHoldCount + 1, 12) : 1) : 0;
-    const baseMinutes = reason === "staged-overflow" ? 1440 : reason === "staged-unlinked" ? 60 : 5;
+    // A satisfied batch needs nothing until its desire changes (which resets this) or Staged moves, so it
+    // is checked hourly at most, never re-claimed at once.
+    const baseMinutes =
+      reason === "staged-overflow" ? 1440 : reason === "staged-unlinked" || reason === stagedSatisfiedReason ? 60 : 5;
     const capMinutes = reason === "staged-overflow" ? 7 * 1440 : 360;
     const delayMinutes = streak ? Math.min(capMinutes, baseMinutes * 2 ** (streak - 1)) : 0;
     const retryAt = new Date(Date.parse(terminalAt) + delayMinutes * 60_000).toISOString();
