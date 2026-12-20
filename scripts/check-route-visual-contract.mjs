@@ -77,9 +77,7 @@ if (contract.routes.length !== expectedRoutes.size) fail("route set changed with
 for (const route of contract.routes) {
   if (expectedRoutes.get(route.name) !== route.path) fail(`route ${route.name} has an unexpected path`);
   if (!/^[a-z0-9-]+$/.test(route.surfaceRole)) fail(`route ${route.name} needs a semantic surface role`);
-  if (
-    JSON.stringify(route.assertions) !== JSON.stringify(requiredAssertions)
-  ) {
+  if (JSON.stringify(route.assertions) !== JSON.stringify(requiredAssertions)) {
     fail(`route ${route.name} needs the canonical rendered assertion set`);
   }
 }
