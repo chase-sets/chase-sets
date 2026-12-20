@@ -758,11 +758,16 @@ function headerNameClasses(headers) {
   }
   return [...names].sort();
 }
-const mediaType = (headers) => {
+/** The read-only receipt's content type: a closed class, never the provider's own media type text. */
+const mediaClass = (headers) => {
   const value = headers.get("content-type");
   if (value === null) return "absent";
   const type = value.split(";", 1)[0].trim().toLowerCase();
-  return /^[a-z0-9.+-]{1,64}\/[a-z0-9.+-]{1,64}$/.test(type) ? type : "other";
+  if (type === "application/json" || /^application\/[a-z0-9.-]+\+json$/.test(type)) return "json";
+  if (type === "text/csv" || type === "application/csv") return "csv";
+  if (type === "text/plain") return "text";
+  if (type === "text/html") return "html";
+  return "other";
 };
 function encodingClass(value) {
   if (value === null) return "absent";
@@ -864,7 +869,7 @@ async function readIdentity(phase) {
   const sellerKey = response.status === 200 ? sellerKeyOf(bytes) : null;
   readOnlyReceipt.identity[phase === "identityBefore" ? "before" : "after"] = {
     status: response.status,
-    contentType: mediaType(response.headers),
+    contentType: mediaClass(response.headers),
     sellerKey: sellerKey === null ? "absent" : "present",
   };
   return { status: response.status, sellerKey };
@@ -906,7 +911,7 @@ async function sendReadOnly(baseline) {
     responseType: responseTypes.includes(response.type) ? response.type : "other",
     redirected: redirected ? "yes" : "no",
     finalUrl: response.url === url ? "same" : "different",
-    contentType: mediaType(headers),
+    contentType: mediaClass(headers),
     headerNames: headerNameClasses(headers),
     contentLength: lengthClass(headers.get("content-length"), bytes.byteLength),
     contentEncoding: encodingClass(headers.get("content-encoding")),
@@ -921,7 +926,7 @@ async function sendReadOnly(baseline) {
   };
   readOnlyReceipt.stagedRead = observed;
   if (redirected) throw new Error("staged-read-redirected");
-  if (response.status !== 200 || observed.contentType !== "text/csv") throw new Error("staged-read-refused");
+  if (response.status !== 200 || observed.contentType !== "csv") throw new Error("staged-read-refused");
   if (parsed === null) throw new Error("staged-read-unreadable");
   if (!equal) throw new Error("staged-read-mismatch");
   const after = await readIdentity("identityAfter");

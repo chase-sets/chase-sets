@@ -1893,7 +1893,7 @@ describe("read-only run against a loopback portal", () => {
     responseType: expect.any(String),
     redirected: "no",
     finalUrl: "same",
-    contentType: "text/csv",
+    contentType: "csv",
     contentLength: "equal",
     contentEncoding: "absent",
     contentDisposition: "absent",
@@ -1956,8 +1956,8 @@ describe("read-only run against a loopback portal", () => {
         kind: "tcgplayer-staged-read-only-observation",
         capturedAt: iso(firstStart),
         identity: {
-          before: { status: 200, contentType: "application/json", sellerKey: "present" },
-          after: { status: 200, contentType: "application/json", sellerKey: "present" },
+          before: { status: 200, contentType: "json", sellerKey: "present" },
+          after: { status: 200, contentType: "json", sellerKey: "present" },
           sameSeller: "yes",
         },
         stagedRead: {
@@ -2088,6 +2088,64 @@ describe("read-only run against a loopback portal", () => {
     expect(JSON.stringify(result)).not.toMatch(/harness|154500|staged%20export|example\.invalid|bytes 0/i);
   });
 
+  it.each([
+    ["application/csv", "csv"],
+    ["text/csv; charset=utf-8", "csv"],
+    ["TEXT/CSV", "csv"],
+  ] as const)("accepts a Staged %s answer as the closed class %s", async (type, recorded) => {
+    const s = await readOnlyScenario({
+      replies: { priorRead: withHeaders({ "Content-Type": type, "Content-Length": Buffer.byteLength(baselineCsv) }) },
+    });
+    const result = await s.worker.runReadOnly();
+    expect(result.state).toBe("read-only-complete");
+    expect(stagedReadOf(result).contentType).toBe(recorded);
+  });
+
+  it.each([
+    ["application/vnd.harness-staged.v7+csv; profile=harness", "other"],
+    ["application/x-harness-export", "other"],
+    ["harness", "other"],
+    ["text/plain; charset=utf-8", "text"],
+  ] as const)("records an unusual Staged type %s as %s, with no raw text, and refuses it", async (type, recorded) => {
+    const s = await readOnlyScenario({
+      replies: { priorRead: withHeaders({ "Content-Type": type, "Content-Length": Buffer.byteLength(baselineCsv) }) },
+    });
+    const result = await s.worker.runReadOnly();
+    expect(result).toEqual(readOnlyRecord({ reason: "staged-read-refused", lastHop: "stagedRead", readSent: "yes" }));
+    const receipt = (await s.worker.send("read-only-receipt")).receipt as unknown as {
+      stagedRead: Record<string, unknown>;
+    };
+    expect(receipt.stagedRead.contentType).toBe(recorded);
+    const text = JSON.stringify([result, receipt, s.storage.data]);
+    expect(text).not.toMatch(/harness|vnd\.|profile|x-harness|charset|text\/plain/i);
+  });
+
+  it.each([
+    ["application/problem+json", "json"],
+    ["application/vnd.harness.account.v2+json", "json"],
+    ["text/html; charset=utf-8", "html"],
+    ["application/x-harness-identity", "other"],
+    [null, "absent"],
+  ] as const)("records an identity answer typed %s as the closed class %s", async (type, recorded) => {
+    const body = JSON.stringify({ seller: { sellerKey: "seller-key-harness-A" } });
+    const identity: Reply = (res) => {
+      res.writeHead(200, {
+        ...(type === null ? {} : { "Content-Type": type }),
+        "Content-Length": Buffer.byteLength(body),
+      });
+      res.end(body);
+    };
+    const s = await readOnlyScenario({ identity: [identity] });
+    const result = await s.worker.runReadOnly();
+    // The seller key is read from the body whatever the type says; only the class is recorded.
+    expect(result.state).toBe("read-only-complete");
+    const identityClasses = (result.receipt as unknown as { identity: Record<string, { contentType: string }> })
+      .identity;
+    expect(identityClasses.before!.contentType).toBe(recorded);
+    expect(identityClasses.after!.contentType).toBe(recorded);
+    expect(JSON.stringify(result)).not.toMatch(/harness|problem|vnd\.|charset|application\//i);
+  });
+
   it.each(["Authorization", "Set-Cookie", "Cookie"])(
     "refuses the header-name field, never the value, when the Staged answer carries %s",
     async (name) => {
@@ -2112,7 +2170,7 @@ describe("read-only run against a loopback portal", () => {
       { reason: "identity-before-refused", lastHop: "identityBefore", readSent: "yes" },
       ["identity"],
       {
-        before: { status: 401, contentType: "application/json", sellerKey: "absent" },
+        before: { status: 401, contentType: "json", sellerKey: "absent" },
         after: null,
         sameSeller: "unknown",
       },
@@ -2124,7 +2182,7 @@ describe("read-only run against a loopback portal", () => {
       { reason: "identity-before-seller-absent", lastHop: "identityBefore", readSent: "yes" },
       ["identity"],
       {
-        before: { status: 200, contentType: "application/json", sellerKey: "absent" },
+        before: { status: 200, contentType: "json", sellerKey: "absent" },
         after: null,
         sameSeller: "unknown",
       },
@@ -2144,7 +2202,7 @@ describe("read-only run against a loopback portal", () => {
       { reason: "staged-read-refused", lastHop: "stagedRead", readSent: "yes" },
       ["identity", "priorRead"],
       null,
-      { status: 500, redirected: "no", contentType: "application/json", rows: null, equalsPageExport: "no" },
+      { status: 500, redirected: "no", contentType: "json", rows: null, equalsPageExport: "no" },
     ],
     [
       "a Staged read that answers a page instead of CSV",
@@ -2152,7 +2210,7 @@ describe("read-only run against a loopback portal", () => {
       { reason: "staged-read-refused", lastHop: "stagedRead", readSent: "yes" },
       ["identity", "priorRead"],
       null,
-      { status: 200, contentType: "text/html", rows: null, equalsPageExport: "no" },
+      { status: 200, contentType: "html", rows: null, equalsPageExport: "no" },
     ],
     [
       "a Staged read that differs from the page export",
@@ -2176,8 +2234,8 @@ describe("read-only run against a loopback portal", () => {
       { reason: "identity-seller-changed", lastHop: "identityAfter", readSent: "yes" },
       ["identity", "priorRead", "identity"],
       {
-        before: { status: 200, contentType: "application/json", sellerKey: "present" },
-        after: { status: 200, contentType: "application/json", sellerKey: "present" },
+        before: { status: 200, contentType: "json", sellerKey: "present" },
+        after: { status: 200, contentType: "json", sellerKey: "present" },
         sameSeller: "no",
       },
       { equalsPageExport: "yes" },
@@ -2188,8 +2246,8 @@ describe("read-only run against a loopback portal", () => {
       { reason: "identity-after-refused", lastHop: "identityAfter", readSent: "yes" },
       ["identity", "priorRead", "identity"],
       {
-        before: { status: 200, contentType: "application/json", sellerKey: "present" },
-        after: { status: 401, contentType: "application/json", sellerKey: "absent" },
+        before: { status: 200, contentType: "json", sellerKey: "present" },
+        after: { status: 401, contentType: "json", sellerKey: "absent" },
         sameSeller: "unknown",
       },
       { equalsPageExport: "yes" },
