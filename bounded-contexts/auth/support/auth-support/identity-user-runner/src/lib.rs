@@ -114,7 +114,8 @@ pub const LINK_VIEW_SQL: &str = r#"INSERT INTO auth_identity_user_social_login_l
 /// The kept row's owner, read only for the conflict signal.
 pub const LINK_OWNER_SQL: &str = r#"SELECT user_id FROM auth_identity_user_social_login_links WHERE provider_name = $1 AND provider_subject = $2"#;
 /// Suspended and reactivated, as `transitionStatus` renders them.
-pub const STATUS_SQL: &str = r#"UPDATE auth_identity_users SET status = $1, updated_at = $2 WHERE user_id = $3"#;
+pub const STATUS_SQL: &str =
+    r#"UPDATE auth_identity_users SET status = $1, updated_at = $2 WHERE user_id = $3"#;
 /// `syncUserEmailLookups`: the user's email lookups are cleared first.
 pub const EMAIL_DELETE_SQL: &str = r#"DELETE FROM auth_identity_user_emails WHERE user_id = $1"#;
 /// `syncUserPhoneLookups`: the user's phone lookups are cleared first.
@@ -276,7 +277,6 @@ pub fn normalize_phone(value: &str) -> String {
     }
 }
 
-
 /// One `buildContactMethodLookupRows` row before its binds.
 struct LookupRow<'a> {
     value: String,
@@ -411,7 +411,8 @@ pub fn plan_data(
             .map(str::to_owned)
             .ok_or(Stop::Poison("streamId"))
     };
-    let write = |sql: &'static str, values: Vec<Option<String>>| Step::Write(Statement::new(sql, values));
+    let write =
+        |sql: &'static str, values: Vec<Option<String>>| Step::Write(Statement::new(sql, values));
     Ok(match kind {
         CREATED => {
             let user_id = string_member(data, "userId")?;
@@ -569,7 +570,11 @@ pub fn plan_data(
             ]
         }
         SUSPENDED | REACTIVATED => {
-            let status = if kind == SUSPENDED { "suspended" } else { "active" };
+            let status = if kind == SUSPENDED {
+                "suspended"
+            } else {
+                "active"
+            };
             vec![write(
                 STATUS_SQL,
                 vec![Some(status.to_owned()), recorded(), Some(user()?)],

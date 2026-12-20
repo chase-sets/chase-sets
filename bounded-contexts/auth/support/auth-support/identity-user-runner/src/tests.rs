@@ -174,8 +174,14 @@ fn the_incumbent_makes_the_rendered_helper_calls() {
     for sql in [EMAIL_DELETE_SQL, PHONE_DELETE_SQL] {
         assert!(source.contains(sql), "{sql}");
     }
-    assert_eq!(source.matches("SOCIAL_LOGIN_LINK_CONFLICT_USER_ID_LIMIT = 10;").count(), 1);
-    let helpers = include_str!("../../../../../../infrastructure/event-core-postgres/projection-helpers.ts");
+    assert_eq!(
+        source
+            .matches("SOCIAL_LOGIN_LINK_CONFLICT_USER_ID_LIMIT = 10;")
+            .count(),
+        1
+    );
+    let helpers =
+        include_str!("../../../../../../infrastructure/event-core-postgres/projection-helpers.ts");
     for text in [
         "`${column} || jsonb_build_array($1::jsonb)`",
         "SELECT $${elementParameter}::jsonb AS value, 2147483647 AS ordinal",
@@ -217,7 +223,13 @@ fn created_upserts_the_user_and_syncs_the_primary_email() {
             Statement::new(EMAIL_DELETE_SQL, vec![s("usr_1")]),
             Statement::new(
                 EMAIL_SQL,
-                vec![s("ann@x.io"), s("usr_1"), s("usr_1-primary-email"), s("false"), s(AT)],
+                vec![
+                    s("ann@x.io"),
+                    s("usr_1"),
+                    s("usr_1-primary-email"),
+                    s("false"),
+                    s(AT)
+                ],
             ),
             Statement::new(PHONE_DELETE_SQL, vec![s("usr_1")]),
         ]
@@ -231,11 +243,17 @@ fn created_prefers_the_primary_contact_method_and_skips_a_falsy_email() {
         json!({"userId": "usr_1", "displayName": "D", "givenName": "G", "familyName": "F", "primaryEmail": "a@x.io",
                "primaryContactMethod": {"contactMethodId": "c1", "type": "phone", "value": "555.123.4567"}}),
     ));
-    assert_eq!(steps[0].values[6], s(r#"[{"contactMethodId":"c1","type":"phone","value":"555.123.4567"}]"#));
+    assert_eq!(
+        steps[0].values[6],
+        s(r#"[{"contactMethodId":"c1","type":"phone","value":"555.123.4567"}]"#)
+    );
     // No verifiedAt member: `undefined !== null`.
     assert_eq!(
         steps[3],
-        Statement::new(PHONE_SQL, vec![s("+15551234567"), s("usr_1"), s("c1"), s("true"), s(AT)])
+        Statement::new(
+            PHONE_SQL,
+            vec![s("+15551234567"), s("usr_1"), s("c1"), s("true"), s(AT)]
+        )
     );
     let steps = writes(planned(
         CREATED,
@@ -260,28 +278,49 @@ fn lookups_keep_the_last_method_for_a_value_in_its_order() {
     let keys: Vec<(Option<String>, Option<String>, Option<String>)> = out
         .iter()
         .filter(|st| st.sql == EMAIL_SQL)
-        .map(|st| (st.values[0].clone(), st.values[2].clone(), st.values[3].clone()))
+        .map(|st| {
+            (
+                st.values[0].clone(),
+                st.values[2].clone(),
+                st.values[3].clone(),
+            )
+        })
         .collect();
     assert_eq!(
         keys,
-        vec![(s("b@x.io"), s("c2"), s("false")), (s("a@x.io"), s("c3"), s("true"))]
+        vec![
+            (s("b@x.io"), s("c2"), s("false")),
+            (s("a@x.io"), s("c3"), s("true"))
+        ]
     );
     assert_eq!(out.len(), 4);
 }
 
 #[test]
 fn lookups_throw_before_any_refused_bind() {
-    let null = vec![json!({"type": "email", "value": "a@x.io", "contactMethodId": {"x": 1}}), Value::Null];
-    assert_eq!(lookup_writes("u", &null, AT), Err(Stop::Poison("contactMethods")));
+    let null = vec![
+        json!({"type": "email", "value": "a@x.io", "contactMethodId": {"x": 1}}),
+        Value::Null,
+    ];
+    assert_eq!(
+        lookup_writes("u", &null, AT),
+        Err(Stop::Poison("contactMethods"))
+    );
     let number = vec![
         json!({"type": "email", "value": "a@x.io", "contactMethodId": [1]}),
         json!({"type": "phone", "value": 5551234567_u64}),
     ];
     assert_eq!(lookup_writes("u", &number, AT), Err(Stop::Poison("value")));
     let refused = vec![json!({"type": "email", "value": "a@x.io", "contactMethodId": [1]})];
-    assert_eq!(lookup_writes("u", &refused, AT), Err(Stop::ArrayBind("contactMethodId")));
+    assert_eq!(
+        lookup_writes("u", &refused, AT),
+        Err(Stop::ArrayBind("contactMethodId"))
+    );
     let numbered = vec![json!({"type": "email", "value": "a@x.io", "contactMethodId": 12})];
-    assert_eq!(lookup_writes("u", &numbered, AT).unwrap()[1].values[2], s("12"));
+    assert_eq!(
+        lookup_writes("u", &numbered, AT).unwrap()[1].values[2],
+        s("12")
+    );
 }
 
 #[test]
@@ -295,7 +334,11 @@ fn contact_methods_are_appended_and_patched_in_the_database() {
         vec![Step::Contacts {
             update: Statement::new(
                 CONTACT_ADDED_SQL,
-                vec![s(r#"{"contactMethodId":"c9","type":"phone","verifiedAt":null}"#), s(AT), s("usr_1")],
+                vec![
+                    s(r#"{"contactMethodId":"c9","type":"phone","verifiedAt":null}"#),
+                    s(AT),
+                    s("usr_1")
+                ],
             ),
             user_id: "usr_1".into(),
             recorded_at: AT.into(),
@@ -305,7 +348,10 @@ fn contact_methods_are_appended_and_patched_in_the_database() {
     assert_eq!(
         steps,
         vec![Step::Contacts {
-            update: Statement::new(CONTACT_VERIFIED_SQL, vec![s("c9"), s("{}"), s(AT), s("usr_1")]),
+            update: Statement::new(
+                CONTACT_VERIFIED_SQL,
+                vec![s("c9"), s("{}"), s(AT), s("usr_1")]
+            ),
             user_id: "usr_1".into(),
             recorded_at: AT.into(),
         }]
@@ -317,14 +363,23 @@ fn contact_methods_are_appended_and_patched_in_the_database() {
     let Step::Contacts { update, .. } = &steps[0] else {
         panic!()
     };
-    assert_eq!(update.values[..2], [s("3"), s(r#"{"verifiedAt":"2026-02-02"}"#)]);
+    assert_eq!(
+        update.values[..2],
+        [s("3"), s(r#"{"verifiedAt":"2026-02-02"}"#)]
+    );
 }
 
 #[test]
 fn credentials_and_statuses_bind_as_the_helpers_do() {
     assert_eq!(
-        writes(planned(AUTH_METHOD_ENABLED, json!({"authMethod": "passkey"}))),
-        vec![Statement::new(AUTH_METHOD_SQL, vec![s("\"passkey\""), s(AT), s("usr_1")])]
+        writes(planned(
+            AUTH_METHOD_ENABLED,
+            json!({"authMethod": "passkey"})
+        )),
+        vec![Statement::new(
+            AUTH_METHOD_SQL,
+            vec![s("\"passkey\""), s(AT), s("usr_1")]
+        )]
     );
     // JSON.stringify(undefined) binds SQL NULL, which appends a JSON null.
     assert_eq!(
@@ -332,20 +387,38 @@ fn credentials_and_statuses_bind_as_the_helpers_do() {
         vec![Statement::new(PASSKEY_SQL, vec![None, s(AT), s("usr_1")])]
     );
     assert_eq!(
-        writes(planned(PASSWORD_CREDENTIAL_ATTACHED, json!({"credentialId": true}))),
-        vec![Statement::new(PASSWORD_SQL, vec![s("true"), s(AT), s("usr_1")])]
+        writes(planned(
+            PASSWORD_CREDENTIAL_ATTACHED,
+            json!({"credentialId": true})
+        )),
+        vec![Statement::new(
+            PASSWORD_SQL,
+            vec![s("true"), s(AT), s("usr_1")]
+        )]
     );
     assert_eq!(
-        writes(planned(PROFILE_UPDATED, json!({"displayName": "D", "givenName": null}))),
-        vec![Statement::new(PROFILE_SQL, vec![s("D"), None, None, s(AT), s("usr_1")])]
+        writes(planned(
+            PROFILE_UPDATED,
+            json!({"displayName": "D", "givenName": null})
+        )),
+        vec![Statement::new(
+            PROFILE_SQL,
+            vec![s("D"), None, None, s(AT), s("usr_1")]
+        )]
     );
     assert_eq!(
         writes(planned(SUSPENDED, json!({}))),
-        vec![Statement::new(STATUS_SQL, vec![s("suspended"), s(AT), s("usr_1")])]
+        vec![Statement::new(
+            STATUS_SQL,
+            vec![s("suspended"), s(AT), s("usr_1")]
+        )]
     );
     assert_eq!(
         writes(planned(REACTIVATED, json!({}))),
-        vec![Statement::new(STATUS_SQL, vec![s("active"), s(AT), s("usr_1")])]
+        vec![Statement::new(
+            STATUS_SQL,
+            vec![s("active"), s(AT), s("usr_1")]
+        )]
     );
 }
 
@@ -358,12 +431,25 @@ fn a_social_login_replaces_the_link_and_upserts_the_view() {
         vec![
             Step::Write(Statement::new(
                 LINKS_SQL,
-                vec![s("google"), s("s1"), Some(js::stringify(&data)), s(AT), s("usr_1")],
+                vec![
+                    s("google"),
+                    s("s1"),
+                    Some(js::stringify(&data)),
+                    s(AT),
+                    s("usr_1")
+                ],
             )),
             Step::Link {
                 view: Statement::new(
                     LINK_VIEW_SQL,
-                    vec![s("google"), s("s1"), s("usr_1"), s("e@x.io"), s("2026-03-03"), s(AT)],
+                    vec![
+                        s("google"),
+                        s("s1"),
+                        s("usr_1"),
+                        s("e@x.io"),
+                        s("2026-03-03"),
+                        s(AT)
+                    ],
                 ),
                 user_id: "usr_1".into(),
                 provider_name: "google".into(),
@@ -373,11 +459,17 @@ fn a_social_login_replaces_the_link_and_upserts_the_view() {
     );
     // The email's throw comes before the shape this port refuses.
     assert_eq!(
-        stop(SOCIAL_LOGIN_LINKED, json!({"providerName": 1, "providerSubject": "s1", "email": 2})),
+        stop(
+            SOCIAL_LOGIN_LINKED,
+            json!({"providerName": 1, "providerSubject": "s1", "email": 2})
+        ),
         Stop::Poison("email")
     );
     assert_eq!(
-        stop(SOCIAL_LOGIN_LINKED, json!({"providerName": 1, "providerSubject": "s1", "email": "e"})),
+        stop(
+            SOCIAL_LOGIN_LINKED,
+            json!({"providerName": 1, "providerSubject": "s1", "email": "e"})
+        ),
         Stop::Shape("providerName")
     );
 }
@@ -409,7 +501,10 @@ fn throws_stalls_and_other_types() {
         Err(Stop::Poison("streamId"))
     );
     assert_eq!(plan(&fact(CREATED, json!([1]))), Err(Stop::Data));
-    assert_eq!(plan(&fact("identity.user.auth-method-disabled", json!({}))), Ok(None));
+    assert_eq!(
+        plan(&fact("identity.user.auth-method-disabled", json!({}))),
+        Ok(None)
+    );
     assert_eq!(stop(CREATED, json!({"userId": 5})), Stop::Shape("userId"));
     assert_eq!(
         stop(CREATED, json!({"userId": "u", "displayName": {"a": 1}})),
@@ -417,7 +512,10 @@ fn throws_stalls_and_other_types() {
     );
     // The lookup's throw comes before the upsert's refused bind.
     assert_eq!(
-        stop(CREATED, json!({"userId": "u", "displayName": [1], "primaryEmail": 9})),
+        stop(
+            CREATED,
+            json!({"userId": "u", "displayName": [1], "primaryEmail": 9})
+        ),
         Stop::Poison("value")
     );
     assert_eq!(
