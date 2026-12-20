@@ -107,7 +107,16 @@ describe("canonical role-to-permission table", () => {
 
   it("is the only role-to-permission table and PermissionKey declaration", () => {
     expect(
-      gitGrep(["-E", "ROLE_PERMISSIONS = |type PermissionKey =", "--", "bounded-contexts", "contracts", ":!*.test.*"]),
+      // The native membership runners' Rust tests quote the TypeScript declaration to parse it; they declare nothing.
+      gitGrep([
+        "-E",
+        "ROLE_PERMISSIONS = |type PermissionKey =",
+        "--",
+        "bounded-contexts",
+        "contracts",
+        ":!*.test.*",
+        ":!*.rs",
+      ]),
     ).toEqual([
       "contracts/auth-context/index.ts:export type PermissionKey = (typeof PERMISSION_KEYS)[number];",
       "contracts/auth-context/index.ts:export const ROLE_PERMISSIONS = {",

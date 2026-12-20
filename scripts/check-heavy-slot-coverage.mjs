@@ -14,6 +14,10 @@ const reviewedCheapNodeEntrypoints = new Set([
   "bounded-contexts/public-presence/features/waitlist/ui/assets/generate-image-variants.mjs",
   "bounded-contexts/public-presence/features/waitlist/ui/assets/generate-og-images.mjs",
   "deployables/platform-api/scripts/check-bootstrap-db-enrollment.mjs",
+  // Copies four static files and bundles one small entry with esbuild in under a second.
+  "deployables/tcgplayer-qualification-probe/build.mjs",
+  // Converts one capture receipt file to one qualification JSON file; no build, browser or test runner.
+  "deployables/tcgplayer-qualification-probe/capture-to-qualification.mjs",
   "scripts/campaign-market-data-snippets.mjs",
   "scripts/check-buyer-seller-jargon.mjs",
   "scripts/check-design-system-color-utilities.mjs",

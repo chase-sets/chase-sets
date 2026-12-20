@@ -1,6 +1,9 @@
 name: Platform Delivery Health
 
 on:
+  workflow_run:
+    workflows: ["Platform Deploy"]
+    types: [completed]
   schedule:
     # Hourly operational posture plus one distinct daily trend publication.
     - cron: "17 * * * *"
@@ -61,6 +64,15 @@ jobs:
           node scripts/release-lag-receipt.mjs \
             --out artifacts/release-health/delivery-health/delivery-health.json \
             --summary "$GITHUB_STEP_SUMMARY"
+
+      - name: Enforce main-to-production lag SLO
+        if: steps.collect.outcome == 'success'
+        run: |
+          set -euo pipefail
+          if ! jq -e 'type == "object" and (.releaseLag | type == "object") and (.releaseLag.breach | type == "boolean") and (.releaseLag.breach == false)' artifacts/release-health/delivery-health/delivery-health.json >/dev/null; then
+            echo "Main-to-production lag receipt is missing, invalid, or exceeded the 30-minute bound; see the release-lag receipt." >&2
+            exit 1
+          fi
 
       - name: Upload delivery-health record
         if: always()

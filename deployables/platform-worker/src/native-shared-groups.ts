@@ -149,6 +149,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "auth-identity-account-projection",
     sourceContextName: "identity",
   }),
+  "auth-capability": Object.freeze({
+    targetContextName: "auth",
+    projectionName: "auth-identity-account-capability-projection",
+    sourceContextName: "identity",
+  }),
   "auth-invitation": Object.freeze({
     targetContextName: "auth",
     projectionName: "auth-identity-invitation-projection",
@@ -447,6 +452,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
       "ordering",
     ] as const),
     indexing: true,
+  }),
+  "ship-evidence": Object.freeze({
+    targetContextName: "pricing",
+    projectionName: "pricing-shipping-evidence-projection",
+    sourceContextNames: Object.freeze(["ordering", "payments", "fulfillment"] as const),
   }),
 } as const);
 

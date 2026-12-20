@@ -6719,6 +6719,11 @@ cat "$GITHUB_OUTPUT"`,
     expect(captureStep).toContain('printf \'%s\' "$rollback_index_json" > "$rollback_index_path"');
     expect(captureStep).toContain('--index-manifest="$rollback_index_path"');
     expect(captureStep).toContain('--platform="linux/amd64"');
+    expect(captureStep).toContain("production-rollback-target-failure.json");
+    expect(captureStep).toContain("trap write_rollback_failure_receipt EXIT");
+    expect(captureStep).toContain("rollback target capture failed before mutation");
+    expect(captureStep).toContain("trap - EXIT");
+    expect(captureStep).toContain("rollback identity mismatch");
     expect(deployStep).toContain("platform:kubernetes-deployment -- deploy");
     expect(rollbackStep).toContain('--revision "${{ steps.rollback_target.outputs.rollback_source_revision }}"');
     expect(rollbackStep).toContain('--rollback-target "artifacts/release-health/production-rollback-target.json"');
@@ -6765,6 +6770,10 @@ cat "$GITHUB_OUTPUT"`,
     expect(platformProductionWorkflow.split("--admission-retry-rollback-target")).toHaveLength(2);
     expect(verifyStep).toContain(`--deploy-attempts "${attemptsPath}"`);
     expect(classifyStep).toContain(`--diagnostics ${attemptsPath}`);
+    expect(classifyStep).toContain("--diagnostics artifacts/release-health/production-rollback-target-failure.json");
+    expect(workflowStep(productionJob, "Upload release health summary")).toContain(
+      "artifacts/release-health/production-rollback-target-failure.json",
+    );
 
     expect(stagingJob).not.toContain("--attempts-out");
     expect(stagingJob).not.toContain("--admission-retry-rollback-target");

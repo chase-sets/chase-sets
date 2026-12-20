@@ -1,0 +1,59 @@
+const CONFIRMATION = "RUN ONE BATCH";
+const status = document.querySelector("#status");
+const baseline = document.querySelector("#baseline");
+const confirmation = document.querySelector("#confirmation");
+const run = document.querySelector("#run");
+const send = (type) => chrome.runtime.sendMessage({ type });
+const render = (value) => {
+  status.textContent = typeof value === "string" ? value : JSON.stringify(value, null, 2);
+};
+// The worker runs the batch only while this page holds its port open, and each ping is an event that keeps
+// the worker alive between the batch's requests.
+let port = chrome.runtime.connect({ name: "qualification-probe-options" });
+port.onMessage.addListener((message) => {
+  if (message?.type === "batch-result") render(message.result);
+});
+port.onDisconnect.addListener(() => {
+  port = null;
+  run.disabled = true;
+  render("The worker connection closed. A running batch has stopped. Reload this page.");
+});
+setInterval(() => {
+  try {
+    port?.postMessage({ type: "ping" });
+  } catch {
+    // The disconnect handler reports a closed port.
+  }
+}, 20_000);
+const ready = () => {
+  run.disabled = !(port && baseline.files?.length === 1 && confirmation.value === CONFIRMATION);
+};
+baseline.addEventListener("change", ready);
+confirmation.addEventListener("input", ready);
+async function startBatch() {
+  if (run.disabled || !port) return;
+  run.disabled = true;
+  const typed = confirmation.value;
+  confirmation.value = "";
+  // The baseline stays in this browser: it goes to the worker for this one batch and is never stored.
+  const text = await baseline.files[0].text();
+  render("Batch running. Keep this page open: five requests, one minute apart.");
+  port?.postMessage({ type: "run-batch", confirmation: typed, baseline: text });
+}
+async function downloadReceipt() {
+  const response = await send("receipt");
+  if (!response?.receipt) return render(response);
+  const blob = new Blob([JSON.stringify(response.receipt, null, 2) + "\n"], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "tcgplayer-staged-import-capture.json";
+  link.click();
+  URL.revokeObjectURL(url);
+  render("Downloaded closed receipt");
+}
+run.addEventListener("click", () => void startBatch());
+document.querySelector("#start").addEventListener("click", () => void send("start").then(render));
+document.querySelector("#stop").addEventListener("click", () => void send("stop").then(render));
+document.querySelector("#download").addEventListener("click", () => void downloadReceipt());
+chrome.runtime.sendMessage({ type: "status" }).then(render);
