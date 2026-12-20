@@ -306,6 +306,9 @@ process.stdout.write("Received: " + marker + "\n  getByText('" + marker + "')\n"
 process.stderr.write("Error: " + marker + "\n");
 const mode = JSON.parse(process.env.STUB_MODES)[system] ?? "pass";
 if (mode === "early") process.exit(42);
+// A list that never finishes, as a hung browser run does: only its budget's timeout ends it.
+if (mode === "hang") setInterval(() => {}, 1000);
+if (mode === "hang") await new Promise(() => {});
 const project = (args.find((arg) => arg.startsWith("--project=")) ?? "").slice("--project=".length);
 const spec = "deployables/corten-pilot/e2e/admin/access-api-keys.spec.ts";
 mkdirSync("artifacts/playwright/test-results/api-keys", { recursive: true });
@@ -7127,7 +7130,7 @@ cat "$GITHUB_OUTPUT"`,
     expect(deployStagingJob.indexOf("- name: Dispatch advisory staging evidence")).toBeLessThan(
       deployStagingJob.indexOf("- name: Smoke check"),
     );
-    expect(advisoryEvidenceJob).toContain("timeout-minutes: 100");
+    expect(advisoryEvidenceJob).toContain("timeout-minutes: 106");
     expect(advisoryEvidenceJob).toContain("environment: staging");
     expect(advisoryEvidenceJob).not.toContain("group: platform-deploy-staging");
     expect(advisoryEvidenceJob).not.toContain("cancel-in-progress: false");
@@ -7203,13 +7206,20 @@ cat "$GITHUB_OUTPUT"`,
     expect(stagingCriticalFlowStep).toContain(
       'CHASE_SETS_BROWSER_E2E_SYSTEM="$system" PLAYWRIGHT_JSON_OUTPUT_FILE="$report"',
     );
-    expect(stagingCriticalFlowStep).toContain('timeout --kill-after=10s "${remaining}s"');
+    expect(stagingCriticalFlowStep).toContain('timeout --kill-after=10s "${budget}s"');
+    // Each list has its own budget, and the native wait and every budget (plus kill graces) fit in the step.
+    expect(stagingCriticalFlowStep).toContain(
+      "declare -A list_budget_seconds=([corten-marketplace]=180 [corten-admin]=420 [corten-public]=120)",
+    );
+    expect(stagingCriticalFlowStep).toContain("timeout-minutes: 16");
+    expect(130 + 5 + (180 + 10) + (420 + 10) + (120 + 10)).toBeLessThan(16 * 60 - 60);
+    expect(stagingCriticalFlowStep).not.toContain("lists_deadline");
     // The native Discovery host applies the seeded category and search events. The lists wait for it,
-    // bounded and inside their shared deadline, and still run if the wait cannot.
+    // bounded and before their budgets start, and still run if the wait cannot.
     const nativeWait = stagingCriticalFlowStep.indexOf(
       "timeout --kill-after=5s 130s node ./scripts/guest-buy-now-freshness-probe.mjs",
     );
-    expect(nativeWait).toBeGreaterThan(stagingCriticalFlowStep.indexOf("lists_deadline=$(( $(date +%s) + 540 ))"));
+    expect(nativeWait).toBeGreaterThan(stagingCriticalFlowStep.indexOf("declare -A list_budget_seconds="));
     expect(nativeWait).toBeLessThan(stagingCriticalFlowStep.indexOf("run_kept_specs corten-marketplace "));
     expect(stagingCriticalFlowStep).toContain(
       '--convergence-projection-names "discovery-category-projection,discovery-search-item-projection"',
@@ -7807,7 +7817,7 @@ cat "$GITHUB_OUTPUT"`,
     expect(executeAdvisoryMarker("owner-fenced-seed-yield/v1").status).toBe(0);
   });
 
-  it("keeps every advisory deadline inside the complete 100-minute job budget", () => {
+  it("keeps every advisory deadline inside the complete 106-minute job budget", () => {
     const job = parse(platformStagingAdvisoryEvidenceWorkflow).jobs["staging-advisory-evidence"];
     const preflightIndex = job.steps.findIndex((step) => step.id === "advisory_preflight");
     const preflight = job.steps[preflightIndex];
@@ -7827,11 +7837,11 @@ cat "$GITHUB_OUTPUT"`,
     const consumer = later.find((step) => step.id === "marketplace_e2e");
     expect(later.find((step) => step.id === "staging-playwright-chromium")["timeout-minutes"]).toBe(2);
     expect(install["timeout-minutes"]).toBe(11);
-    expect(consumer["timeout-minutes"]).toBe(10);
+    expect(consumer["timeout-minutes"]).toBe(16);
     expect(605 + consumer["timeout-minutes"] * 60 + 55).toBeLessThanOrEqual(job["timeout-minutes"] * 60);
     const laterTimeoutTotal = later.reduce((sum, step) => sum + step["timeout-minutes"], 0);
     expect(cap + laterTimeoutTotal).toBeLessThanOrEqual(job["timeout-minutes"]);
-    expect(job["timeout-minutes"]).toBe(100);
+    expect(job["timeout-minutes"]).toBe(106);
     const awaitStep = later.find((step) => step.id === "await_scenario_seed");
     const deadline = Number(awaitStep.run.match(/deadline=\$\(\( \$\(date \+%s\) \+ (\d+) \)\)/u)?.[1]);
     expect(deadline).toBeLessThan(60 * awaitStep["timeout-minutes"] - cleanupBoundSeconds);
@@ -8095,6 +8105,18 @@ cat "$GITHUB_OUTPUT"`,
     expect(result.output).toContain("corten-public: 1 passed, 0 failed, 0 flaky, 0 skipped in 4s");
     expect(result.output.match(/::error::Staging kept browser specs failed: corten-admin\n/g)).toHaveLength(1);
   });
+  it("stops a hung list at its own budget and still runs the lists after it in theirs", () => {
+    const run = keptSpecsStepRun().replace("[corten-admin]=420", "[corten-admin]=2");
+    expect(run).not.toBe(keptSpecsStepRun());
+    const result = executeKeptSpecsStep(run, { modes: { "corten-admin": "hang" } });
+    expect(result.status).toBe(1);
+    expect(result.calls.map(([system]) => system)).toEqual(["corten-marketplace", "corten-admin", "corten-public"]);
+    expect(result.output).toContain("corten-admin: no Playwright report");
+    expect(result.output).toContain("corten-public: 1 passed, 0 failed, 0 flaky, 0 skipped in 4s");
+    expect(result.output).not.toContain("did not start");
+    expect(result.output.match(/::error::Staging kept browser specs failed: corten-admin\n/g)).toHaveLength(1);
+  }, 90_000);
+
   it("keeps running the remaining staging lists when a list ends before writing its report", () => {
     const early = executeKeptSpecsStep(keptSpecsStepRun(), { modes: { "corten-marketplace": "early" } });
     expect(early.status).toBe(1);

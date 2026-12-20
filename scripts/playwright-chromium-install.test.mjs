@@ -429,9 +429,9 @@ describe("Playwright Chromium installer primitive", () => {
         "Install Playwright Chromium for staging critical flows",
         "Staging marketplace critical flows",
         "platform-staging-advisory-evidence",
-        100,
+        106,
         11,
-        10,
+        16,
         1,
       ],
       [
@@ -562,7 +562,7 @@ describe("Playwright Chromium installer primitive", () => {
     for (const step of later) expect(step["timeout-minutes"], step.name).toBeGreaterThan(0);
     expect(admissionMinutes).toBe(37);
     expect(admissionMinutes + later.reduce((total, step) => total + step["timeout-minutes"], 0)).toBeLessThanOrEqual(
-      100,
+      advisory["timeout-minutes"],
     );
   });
 

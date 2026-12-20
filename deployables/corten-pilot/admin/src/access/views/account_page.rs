@@ -469,6 +469,14 @@ fn MembershipRow<'a>(t: Acc, p: Pilot, id: &'a str, account: &'a str, m: &'a Mem
                             <input type="hidden" name={f.intent} value="change-membership-role">
                             <input type="hidden" name={f.membership_id} value={&m.membership_id}>
                             <select name={f.role_key} aria-label={t.membership_detail_role()}>
+                                // A role staff cannot grant (a platform admin's, say) still shows as the
+                                // current one, but cannot be submitted, so an untouched form never
+                                // silently changes it to the first grantable role.
+                                if !GRANTABLE_ROLES.contains(&m.role_key.as_str()) {
+                                    <option value={&m.role_key} selected={true} disabled={true}>
+                                        {access::role(t, &m.role_key)}
+                                    </option>
+                                }
                                 for role in GRANTABLE_ROLES {
                                     <option value={role} selected={role == m.role_key}>{access::role(t, role)}</option>
                                 }
