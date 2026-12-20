@@ -600,8 +600,27 @@ it.skipIf(!config)(
       console.info("receipts", JSON.stringify(receipts));
       // Each receipt is checkpoint and processed count.
       expect(receipts).toEqual([
-        "PIN",
-      ]);
+        "empty=applied 0 0",
+        // The type filter passes over one fact.
+        "a=applied 18 17",
+        "b-incumbent=1",
+        "b-native=applied 20 1",
+        "f-steps=reset,completed",
+        "f-incumbent=completed",
+        'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+        "f-current=current",
+        "f-after=applied 20 0",
+        "g-steps=reset,completed",
+        "g-after=applied 20 0",
+        // Eight throws and rejections, the adjustment q1 defers and itm_a's adjustment.
+        "d=applied 30 10",
+        'd-blocked=[["inventory.hold-q7",0],["inventory.item-q1",1],["inventory.item-q2",0],["inventory.item-q3",0],["inventory.item-q4",0],["inventory.item-q5",0],["inventory.item-q6",0],["inventory.item-q8",0]]',
+        "d-retry=still blocked",
+        "d-retry-none=already resolved",
+        "d-retry-incumbent=still-blocked",
+        "e-steps=reset,recovery stalled",
+        "e-incumbent=Projection group 'pricing.pricing-inventory-input-projection' cannot complete rebuild with blocked streams.",
+        'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',      ]);
     } finally {
       await closeMultiContextTestPools(pools);
     }
