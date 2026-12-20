@@ -342,7 +342,6 @@ async function withProbe(
   }
 }
 
-
 const config = configuration();
 it.skipIf(!config)(
   "replays stored session facts natively with the incumbent's sessions, lookup, ledger, quarantine, truncate and handback",
@@ -596,7 +595,12 @@ it.skipIf(!config)(
         // the incumbent applies each on handback.
         const cases = [
           ["c", () => started("ses_c2", { userId: ["x"] }), "ses_c2", { user_id: '{"x"}' }],
-          ["o", () => started("ses_o", { authenticationMethod: { en: "x" } }), "ses_o", { authentication_method: '{"en":"x"}' }],
+          [
+            "o",
+            () => started("ses_o", { authenticationMethod: { en: "x" } }),
+            "ses_o",
+            { authentication_method: '{"en":"x"}' },
+          ],
           ["s", () => switched("ses_a", ["acc_9"]), "ses_a", { account_id: '{"acc_9"}' }],
         ] as const;
         for (const [label, append, sessionId, stored] of cases) {
@@ -681,7 +685,8 @@ it.skipIf(!config)(
         "s-resume=applied 33 0",
         "e-steps=reset,recovery database error",
         "e-incumbent=Projection group 'auth.auth-session-projection' cannot complete rebuild with blocked streams.",
-      ]);    } finally {
+      ]);
+    } finally {
       await closeMultiContextTestPools(pools);
     }
   },
