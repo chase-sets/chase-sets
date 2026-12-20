@@ -663,15 +663,17 @@ it.skipIf(!config)(
         console.info("e: replay with blocked streams settles the same on both");
 
         // A delivery time Date.parse reads but this port's evaluated subset
-        // does not: the incumbent applies it, while the native pass stops
-        // before it, neither applying nor quarantining it, every time (the
-        // pre-cutover census).
+        // does not: the incumbent applies it, while each native pass records
+        // it as transient and stops before it, neither applying nor
+        // quarantining it (the pre-cutover census).
         await shipment("created", "shp_h", { orderId: "ord_7", createdAt: at(0) });
         const stalled = await shipment("delivered", "shp_h", { deliveredAt: "2026-12-01T10:00:00+0530" });
         note("h", await probe({ group: "shipments" }));
         note("h-again", await probe({ group: "shipments" }));
         expect(Number((await checkpoint(native, "shipments"))?.pos)).toBe(stalled - 1);
-        expect((await ledger(native)).filter((l) => Number(l.global_position) === stalled)).toEqual([]);
+        expect(
+          (await ledger(native)).filter((l) => Number(l.global_position) === stalled).map((l) => l.status),
+        ).toEqual(["transient"]);
         expect((await quarantineDetail(native)).blocked).toEqual((await quarantineDetail(inc)).blocked);
         note("h-incumbent", String((await ts("shipments")).processed));
         console.info("h: an unevaluated time form stalls the native pass only");
