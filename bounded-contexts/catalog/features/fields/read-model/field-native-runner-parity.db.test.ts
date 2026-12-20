@@ -54,7 +54,9 @@ function configuration() {
   if ([url, marker, binary].every((v) => v === undefined)) return undefined;
   const u =
     url &&
-    /^postgresql:\/\/catalog_field_runner_parity:[0-9a-f]{64}@127\.0\.0\.1:[1-9]\d{0,4}\/catalog_field_runner_parity$/u.test(url)
+    /^postgresql:\/\/catalog_field_runner_parity:[0-9a-f]{64}@127\.0\.0\.1:[1-9]\d{0,4}\/catalog_field_runner_parity$/u.test(
+      url,
+    )
       ? URL.parse(url)
       : null;
   if (
@@ -482,7 +484,9 @@ it.skipIf(!config)(
           "fields:catalog.field-f_missing",
           "fields:catalog.field-f_c",
         ]);
-        expect(await heads(native)).toMatchObject([{ topic: "catalog:admin:fields", patch_key: "fields:catalog.field-f_c" }]);
+        expect(await heads(native)).toMatchObject([
+          { topic: "catalog:admin:fields", patch_key: "fields:catalog.field-f_c" },
+        ]);
         console.info("a: lifecycle, localized texts, an unknown field, scalars and filters, with their invalidations");
 
         // Hand the leased checkpoint to the incumbent on the native target and back.
