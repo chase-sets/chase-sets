@@ -19,10 +19,7 @@ vi.mock("../bounded-context-runtime/index", async (original) => ({
   ),
 }));
 
-import {
-  drainLocalProjectionHandlerSets,
-  rebuildLocalProjectionHandlerSets,
-} from "../bounded-context-runtime/index";
+import { drainLocalProjectionHandlerSets, rebuildLocalProjectionHandlerSets } from "../bounded-context-runtime/index";
 import { seedApiHostIfEmpty } from "./api";
 import { createInlineSeedHarness, heldBootstrapLock } from "./inline-seed-test-support";
 
