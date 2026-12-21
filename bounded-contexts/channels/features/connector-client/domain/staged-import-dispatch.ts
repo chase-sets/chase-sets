@@ -855,7 +855,13 @@ export async function prepareStagedImportDispatch(
         // completed with the observed transport end so a restart can use the existing one-read reconciliation
         // path. This does not claim success: the read must still prove the exact post-state. A request that
         // never reached the provider keeps the old intent behavior and cannot be released from this catch.
-        if (kind === "mutation" && startedAt !== undefined && timing.state === "intent" && combined && !combined.aborted) {
+        if (
+          kind === "mutation" &&
+          startedAt !== undefined &&
+          timing.state === "intent" &&
+          combined &&
+          !combined.aborted
+        ) {
           try {
             const completion = clock();
             if (completion - startedAt <= boundMs && (await ports.fence())) {
