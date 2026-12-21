@@ -653,6 +653,10 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             "channeler" => actor(&["channels.view", "channels.manage"]),
             "channel_reader" => actor(&["channels.view"]),
             "channel_stock" => actor(&["channels.view", "inventory.view"]),
+            // TCGplayer automatic sales: `sales_switcher` may turn them on and off, `sales_reader`
+            // may only see them.
+            "sales_switcher" => actor(&["channels.view", "channels.manage", "orders.view", "orders.manage"]),
+            "sales_reader" => actor(&["channels.view", "orders.view"]),
             // A buyer at checkout who may see the wallet and saved addresses and save a card; the
             // `terms_` buyers accept the Terms of Service as `terms_api` says.
             // The `withheld_`, `eligible_`, `held_` and `wallet_` buyers hold the wallets `wallet_of` says.
@@ -25104,7 +25108,11 @@ fn channels_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
         | "conn_review"
         | "conn_held_review_listings"
         | "conn_staged_applied"
-        | "conn_moving_live" => Some("active"),
+        | "conn_moving_live"
+        | "conn_sales_on"
+        | "conn_sales_wrong"
+        | "conn_sales_down"
+        | "conn_sales_refused" => Some("active"),
         "conn_paused" => Some("paused"),
         _ => None,
     };
@@ -25153,6 +25161,9 @@ fn channels_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
             if let Some(manual) = command.strip_prefix("manual-sync") {
                 return Some(manual_sync_api(method, id, manual, query, body));
             }
+            if command == "automatic-sales" {
+                return Some(automatic_sales_api(method, id, body));
+            }
             match (method, command) {
                 ("GET", "") => Json(connection(id, status)).into_response(),
                 ("GET", "market-coverage") => {
@@ -25176,6 +25187,44 @@ fn channels_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
             }
         }
     })
+}
+
+/// A connection's automatic sales, as Channels answers them: `conn_active` and `conn_paused` are
+/// off and never read; `conn_sales_on` is on, read, needs a sign-in and has two orders to check and
+/// one waiting; `conn_sales_wrong` is on with another seller signed in and an address that is not
+/// https; `conn_sales_down` cannot be read or changed (503); `conn_sales_refused` cannot record
+/// sales (409). A change answers the state it asked for.
+fn automatic_sales_api(method: &str, id: &str, body: &str) -> Response {
+    let state = |enabled: bool| {
+        json!({ "enabled": enabled, "absorbFrom": if enabled { json!("2026-12-21T15:00:00.000Z") } else { Value::Null },
+                "snapshotCapturedAt": null, "revision": 1, "lastReadAt": null, "signIn": null, "recoveryUrl": null,
+                "openGaps": 0, "openAttention": 0 })
+    };
+    match (method, id) {
+        (_, "conn_sales_down") => refusal(StatusCode::SERVICE_UNAVAILABLE, "unavailable", "unavailable"),
+        ("POST", "conn_sales_refused") => refusal(StatusCode::CONFLICT, "connection-not-active", "connection-not-active"),
+        ("POST", _) => match serde_json::from_str::<Value>(body).ok().and_then(|sent| sent["enabled"].as_bool()) {
+            Some(enabled) => Json(state(enabled)).into_response(),
+            None => refusal(StatusCode::BAD_REQUEST, "invalid-input", "invalid-input"),
+        },
+        ("GET", "conn_sales_on") => {
+            let mut on = state(true);
+            on["lastReadAt"] = json!("2026-12-21T16:30:00.000Z");
+            on["signIn"] = json!("sign-in");
+            on["recoveryUrl"] = json!("https://seller-portal.example/");
+            on["openAttention"] = json!(2);
+            on["openGaps"] = json!(1);
+            Json(on).into_response()
+        }
+        ("GET", "conn_sales_wrong") => {
+            let mut on = state(true);
+            on["signIn"] = json!("wrong-seller");
+            on["recoveryUrl"] = json!("http://seller-portal.example/");
+            Json(on).into_response()
+        }
+        ("GET", _) => Json(state(false)).into_response(),
+        _ => refusal(StatusCode::BAD_REQUEST, "invalid-input", "invalid-input"),
+    }
 }
 
 /// Channels' eBay Sandbox calls, as it answers them: consent lists two scopes, three with
@@ -25794,6 +25843,146 @@ async fn channels_lists_the_connections_by_status_and_page_and_shows_a_connectio
     assert_eq!(status, StatusCode::OK, "{html}");
     let words = text(&html);
     assert!(words.contains("Publication") && words.contains("missing") && words.contains("2 mappings to review"), "{words}");
+}
+
+const SALES_SWITCH: &str = "/account/channels/conn_active/automatic-sales";
+
+/// What the page sent Channels' automatic-sales switch: the connection's path and the body.
+fn sales_writes(pilot: &Pilot) -> Vec<(String, String)> {
+    let calls = pilot.stand.calls.lock().unwrap();
+    calls
+        .iter()
+        .filter(|c| c.method == Method::POST && c.path.ends_with("/automatic-sales"))
+        .map(|c| (c.path.clone(), c.body.clone()))
+        .collect()
+}
+
+#[tokio::test]
+async fn automatic_sales_shows_one_switch_with_what_it_does_and_its_order_reads_for_who_may_see_orders() {
+    let pilot = Pilot::new().await;
+    let sales_reads = |pilot: &Pilot| {
+        pilot.stand.calls.lock().unwrap().iter().filter(|c| c.method == Method::GET && c.path.ends_with("/automatic-sales")).count()
+    };
+    // Without orders.view the switch is neither read nor shown.
+    let (_, _, html) = pilot.send(get("/account/channels/conn_active", Some("channeler"))).await;
+    assert!(!text(&html).contains("Record TCGplayer sales automatically"), "{html}");
+    assert_eq!(sales_reads(&pilot), 0);
+
+    // Off: one switch, what it does, how it works behind a disclosure, and no reads yet.
+    let (status, _, html) = pilot.send(get("/account/channels/conn_active", Some("sales_switcher"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let words = text(&html);
+    for expected in [
+        "Automatic sales",
+        "Record TCGplayer sales automatically",
+        "Off. Sales are not recorded automatically.",
+        "Sales after the time you turn this on reduce your Chase Sets stock. Earlier orders stay history only.",
+        "How automatic sales work",
+    ] {
+        assert!(words.contains(expected), "{expected}: {words}");
+    }
+    assert!(html.contains(r#"action="/account/channels/conn_active/automatic-sales" data-patch"#), "{html}");
+    assert!(html.contains(r#"name="enabled" value="true""#) && html.contains(r#"aria-checked="false""#), "{html}");
+    assert_eq!(html.matches(r#"role="switch""#).count(), 1, "{html}");
+    assert!(html.contains("<details>") && html.contains("<summary>How automatic sales work</summary>"), "{html}");
+    assert!(!words.contains("Last read of your TCGplayer orders"), "no reads while off: {words}");
+    assert!(!words.to_lowercase().contains("caught up"), "{words}");
+
+    // A reader sees the words without the switch.
+    let (_, _, html) = pilot.send(get("/account/channels/conn_active", Some("sales_reader"))).await;
+    assert!(text(&html).contains("Record TCGplayer sales automatically") && !html.contains(r#"role="switch""#), "{html}");
+
+    // On: since when, the last read, the sign-in with its one recovery, and the orders to check.
+    let (_, _, html) = pilot.send(get("/account/channels/conn_sales_on", Some("sales_switcher"))).await;
+    let words = text(&html);
+    for expected in [
+        "On. Counting sales from",
+        "Last read of your TCGplayer orders",
+        "Sign in to TCGplayer in your paired browser",
+        "Sales are not recorded until it can read your orders again.",
+        "Open TCGplayer",
+        "Orders to check",
+        "Orders waiting to record",
+        "Check orders on Seller Desk",
+    ] {
+        assert!(words.contains(expected), "{expected}: {words}");
+    }
+    assert!(!words.contains("Not read yet") && !words.to_lowercase().contains("caught up"), "{words}");
+    assert!(html.contains(r#"name="enabled" value="false""#) && html.contains(r#"aria-checked="true""#), "{html}");
+    assert_eq!(html.matches("data-sales-recovery").count(), 1, "{html}");
+    assert!(html.contains(r#"href="https://seller-portal.example/""#), "{html}");
+    assert!(html.contains(r#"href="/account/desk""#), "{html}");
+
+    // Another seller signed in, never read, and an address that is not https is no link.
+    let (_, _, html) = pilot.send(get("/account/channels/conn_sales_wrong", Some("sales_switcher"))).await;
+    let words = text(&html);
+    assert!(words.contains("signed in to a different TCGplayer seller") && words.contains("Not read yet"), "{words}");
+    assert!(!html.contains("data-sales-recovery") && !words.contains("Orders to check"), "{html}");
+    assert!(!words.contains("Check orders on Seller Desk"), "{words}");
+
+    // A failed read says so and the page still answers.
+    let (status, _, html) = pilot.send(get("/account/channels/conn_sales_down", Some("sales_switcher"))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(text(&html).contains("Automatic sales could not be loaded.") && !html.contains(r#"role="switch""#), "{html}");
+
+    // A paused connection shows it; one pending setup neither shows nor reads it.
+    let (_, _, html) = pilot.send(get("/account/channels/conn_paused", Some("sales_switcher"))).await;
+    assert!(text(&html).contains("Record TCGplayer sales automatically"), "{html}");
+    let before = sales_reads(&pilot);
+    let (_, _, html) = pilot.send(get("/account/channels/conn_pending", Some("sales_switcher"))).await;
+    assert!(!text(&html).contains("Record TCGplayer sales automatically"), "{html}");
+    assert_eq!(sales_reads(&pilot), before);
+}
+
+#[tokio::test]
+async fn automatic_sales_turns_on_and_off_in_place_or_back_at_the_switch_and_says_what_was_refused() {
+    let pilot = Pilot::new().await;
+    // Without a script: the other state is sent and the page returns to the switch.
+    let (status, headers, _) = pilot.send(post(SALES_SWITCH, "sales_switcher", "enabled=true", false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers[header::LOCATION], "/account/channels/conn_active#automatic-sales");
+    assert_eq!(
+        sales_writes(&pilot),
+        [("/api/channels/connections/conn_active/automatic-sales".to_owned(), r#"{"enabled":true}"#.to_owned())]
+    );
+    // With a script: Channels' answer replaces the panel.
+    let (status, _, html) = pilot.send(post(SALES_SWITCH, "sales_switcher", "enabled=false", true)).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains(r#"id="automatic-sales""#) && html.contains(r#"aria-checked="false""#), "{html}");
+    assert!(text(&html).contains("Off. Sales are not recorded automatically."), "{html}");
+    assert_eq!(sales_writes(&pilot).last().unwrap().1, r#"{"enabled":false}"#);
+    let (_, _, html) = pilot.send(post(SALES_SWITCH, "sales_switcher", "enabled=true", true)).await;
+    assert!(text(&html).contains("On. Counting sales from") && html.contains(r#"aria-checked="true""#), "{html}");
+
+    // A form the page never draws is refused before Channels is asked.
+    let sent = sales_writes(&pilot).len();
+    let (status, _, html) = pilot.send(post(SALES_SWITCH, "sales_switcher", "enabled=maybe", true)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(text(&html).contains("Automatic sales could not be changed. Try again."), "{html}");
+    assert_eq!(sales_writes(&pilot).len(), sent);
+    // A connection that cannot record sales says so, in place and on the page.
+    let refused = "/account/channels/conn_sales_refused/automatic-sales";
+    let (status, _, html) = pilot.send(post(refused, "sales_switcher", "enabled=true", true)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(text(&html).contains("can be turned on only while this connection is active or paused"), "{html}");
+    assert!(html.contains(r#"role="switch""#), "the switch as it is now: {html}");
+    let (status, _, html) = pilot.send(post(refused, "sales_switcher", "enabled=true", false)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(text(&html).contains("can be turned on only while this connection is active or paused"), "{html}");
+    assert!(text(&html).contains("Open on marketplace"), "the whole connection page: {html}");
+    // Channels failing is a 502 that keeps the panel.
+    let (status, _, html) =
+        pilot.send(post("/account/channels/conn_sales_down/automatic-sales", "sales_switcher", "enabled=true", true)).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert!(text(&html).contains("Automatic sales could not be changed. Try again."), "{html}");
+
+    // Who may change it: channels.manage and orders.manage, before Channels is asked.
+    let sent = sales_writes(&pilot).len();
+    for session in ["sales_reader", "channeler"] {
+        let (status, _, _) = pilot.send(post(SALES_SWITCH, session, "enabled=true", false)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{session}");
+    }
+    assert_eq!(sales_writes(&pilot).len(), sent);
 }
 
 const EBAY_SCREEN: &str = "/account/channels/ebay";

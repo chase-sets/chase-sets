@@ -41,11 +41,11 @@ use serde::Deserialize;
 
 use crate::{
     api::{
-        ApiError, ChannelCalls as _, ChannelConnection, ChannelConnectionPage, ChannelPublication, ChannelPublicationSummary,
-        ImportSummary, IngestReceipt, Inventory as _, ManualSyncCalls as _, ManualSyncPanel, MappingDecision, MarketCoverage,
-        PublicationSettings, RunAt,
+        ApiError, AutomaticSales, ChannelCalls as _, ChannelConnection, ChannelConnectionPage, ChannelPublication,
+        ChannelPublicationSummary, ImportSummary, IngestReceipt, Inventory as _, ManualSyncCalls as _, ManualSyncPanel,
+        MappingDecision, MarketCoverage, PublicationSettings, RunAt,
     },
-    app::{CHANNELS_MANAGE, Shared, VIEW, read_failed, sign_in, url},
+    app::{CHANNELS_MANAGE, ORDERS_MANAGE, ORDERS_VIEW, Shared, VIEW, read_failed, sign_in, url},
     auth::{ChannelsMember, Viewer},
     items::Raw,
     listing_new::first,
@@ -175,6 +175,24 @@ pub struct ConnectionForm {
     pub storage_location_ids: Vec<String>,
 }
 
+/// The automatic-sales switch: `true` turns it on, `false` off.
+#[derive(Clone, Debug, Default, Fields)]
+#[serde(default)]
+pub struct AutomaticSalesForm {
+    pub enabled: String,
+}
+
+/// A TCGplayer connection's automatic-sales switch and its order reads, as Channels answers them.
+pub struct SalesPanel {
+    pub id: String,
+    /// `None` when the read failed.
+    pub sales: Option<AutomaticSales>,
+    /// The seller may turn it on and off (`channels.manage` and `orders.manage`).
+    pub manage: bool,
+    /// What a change was refused for.
+    pub error: Option<String>,
+}
+
 /// What the list shows.
 pub struct ChannelsScreen {
     /// Channels' page; `None` when the read failed.
@@ -205,6 +223,9 @@ pub struct ConnectionScreen {
     pub manual: Option<ManualSyncPanel>,
     pub coverage: Option<Result<MarketCoverage, ApiError>>,
     pub said: ManualSaid,
+    /// The automatic-sales switch, for a seller who may see orders on an active or paused
+    /// TCGplayer connection.
+    pub sales: Option<SalesPanel>,
 }
 
 fn noindex() -> impl Render {
@@ -319,7 +340,7 @@ async fn render_connection(
     error: Option<String>,
     status: StatusCode,
 ) -> HtmlResult {
-    render_connection_with(req, viewer, config, headers, id, place, written, error, ManualSaid::Nothing, status).await
+    render_connection_with(req, viewer, config, headers, id, place, written, error, ManualSaid::Nothing, None, status).await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -333,6 +354,7 @@ async fn render_connection_with(
     written: Option<ChannelConnection>,
     error: Option<String>,
     said: ManualSaid,
+    sales_error: Option<String>,
     status: StatusCode,
 ) -> HtmlResult {
     let t: ChannelsMsg = req.t();
@@ -372,7 +394,17 @@ async fn render_connection_with(
             None
         }
     };
-    let (manual, coverage, locations) = tokio::join!(caller.manual_sync(id), coverage, async {
+    let shows_sales = viewer.actor.can(ORDERS_VIEW) && is_sales_connection(&connection);
+    // A refused change on a connection that no longer shows the switch says so above it all.
+    let (error, sales_error) = if shows_sales { (error, sales_error) } else { (error.or(sales_error), None) };
+    let sales = async {
+        if shows_sales {
+            Some(caller.automatic_sales(id).await)
+        } else {
+            None
+        }
+    };
+    let (manual, coverage, sales, locations) = tokio::join!(caller.manual_sync(id), coverage, sales, async {
         if !(manage && connection.status == "pending-setup") {
             return Some(Vec::new());
         }
@@ -391,7 +423,13 @@ async fn render_connection_with(
         }
     });
     let manual = manual.map_err(|read| tracing::warn!("a connection's manual sync read failed: {read}")).ok();
-    let screen = ConnectionScreen { connection, manage, locations, error, manual, coverage, said };
+    let sales = sales.map(|read| SalesPanel {
+        id: id.to_owned(),
+        sales: read.map_err(|read| tracing::warn!("a connection's automatic sales read failed: {read}")).ok(),
+        manage: manage && viewer.actor.can(ORDERS_MANAGE),
+        error: sales_error,
+    });
+    let screen = ConnectionScreen { connection, manage, locations, error, manual, coverage, said, sales };
     let page = html! {
         <Layout req={req} viewer={Some(viewer)} title={t.connections_connection_meta_title()} head={noindex()}>
             <views::ChannelConnectionPage t={t} p={req.t()} screen={&screen} />
@@ -490,7 +528,65 @@ async fn manual_page(
     said: ManualSaid,
     status: StatusCode,
 ) -> HtmlResult {
-    render_connection_with(req, viewer, config, headers, id, &ConnectionPlace::default(), None, None, said, status).await
+    render_connection_with(req, viewer, config, headers, id, &ConnectionPlace::default(), None, None, said, None, status).await
+}
+
+/// Whether a connection shows the automatic-sales switch: an active or paused TCGplayer one, as
+/// Channels turns sales on only for those.
+fn is_sales_connection(connection: &ChannelConnection) -> bool {
+    connection.provider_key == "tcgplayer" && matches!(connection.status.as_str(), "active" | "paused")
+}
+
+/// Turn automatic sales on or off. With a script, the switch Channels answered with, in place;
+/// without one, the connection at its switch. A refusal is the switch saying so, as it is now:
+/// 409 when the connection cannot record sales, 422 for a form the page never draws, 502 when
+/// Channels failed.
+pub(crate) async fn automatic_sales(
+    req: Req,
+    Caller(ChannelsMember(viewer)): Caller<ChannelsMember>,
+    State(config): State<Shared>,
+    headers: HeaderMap,
+    Params(route): Params<url::channels::ChannelAutomaticSales<'_>>,
+    Form(form): Form<AutomaticSalesForm>,
+) -> HtmlResult {
+    if !(viewer.actor.can(CHANNELS_MANAGE) && viewer.actor.can(ORDERS_MANAGE)) {
+        return Err(corten::Error::status(StatusCode::FORBIDDEN));
+    }
+    let p: Pilot = req.t();
+    let id: &str = &route.id;
+    let caller = config.platform.caller(&headers, config.proto, None);
+    let (words, status) = match form.enabled.as_str() {
+        value @ ("true" | "false") => match caller.set_automatic_sales(id, value == "true").await {
+            Ok(sales) => {
+                let Some(script) = req.action() else {
+                    return req.redirect(&connection_url(id, None).at(views::AutomaticSalesId));
+                };
+                let panel = SalesPanel { id: id.to_owned(), sales: Some(sales), manage: true, error: None };
+                return script.patch(html! { <views::AutomaticSalesPanel p={p} panel={&panel} /> });
+            }
+            Err(error) => match error.status() {
+                Some(StatusCode::UNAUTHORIZED) => return sign_in(&req),
+                Some(StatusCode::FORBIDDEN) => return Err(crate::app::api_refused(error)),
+                Some(StatusCode::NOT_FOUND) => return Err(corten::Error::new(error).with_status(StatusCode::NOT_FOUND)),
+                Some(StatusCode::CONFLICT) => (p.automatic_sales_not_active(), StatusCode::CONFLICT),
+                status => {
+                    tracing::warn!("an automatic sales change was refused: {error}");
+                    (p.automatic_sales_failed(), refusal_status(status))
+                }
+            },
+        },
+        _ => (p.automatic_sales_failed(), StatusCode::UNPROCESSABLE_ENTITY),
+    };
+    let Some(script) = req.action() else {
+        let place = ConnectionPlace::default();
+        let sales_error = Some(words.to_owned());
+        return render_connection_with(&req, &viewer, &config, &headers, id, &place, None, None, ManualSaid::Nothing, sales_error, status)
+            .await;
+    };
+    let read = caller.automatic_sales(id).await;
+    let read = read.map_err(|read| tracing::warn!("a connection's automatic sales read failed: {read}")).ok();
+    let panel = SalesPanel { id: id.to_owned(), sales: read, manage: true, error: Some(words.to_owned()) };
+    script.patch_with_status(status, html! { <views::AutomaticSalesPanel p={p} panel={&panel} /> })
 }
 
 /// A manual sync write Channels refused: signed out goes to sign in, a forbidden or missing

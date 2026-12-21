@@ -179,6 +179,9 @@ export async function settleHistory(db: PgQueryable, scope: Scope, lease: string
   let delay = 300_000;
   const key = [connectionId, scan.scan_id];
   let advanced = false;
+  // TCGplayer answered the paired browser: the seller's last order read. Another signed-in seller
+  // was refused above and is never a read of this seller's orders.
+  const read = result.kind === "page" || result.kind === "detail" || result.kind === "missing";
   if (result.kind === "page") {
     advanced = true;
     pageFailures = 0;
@@ -274,7 +277,8 @@ export async function settleHistory(db: PgQueryable, scope: Scope, lease: string
   }
   await db.query(
     `UPDATE channel_order_history_scans SET lease=NULL,status=$2,due_at=$3,requested_order=NULL,total=$4,
-     checked=$5,page_offset=$6,last_attempt=$7,listing=$8,page_failures=$9,page_gap=$10,last_list_total=$11 WHERE connection_id=$1`,
+     checked=$5,page_offset=$6,last_attempt=$7,listing=$8,page_failures=$9,page_gap=$10,last_list_total=$11,
+     last_read_at=CASE WHEN $12 THEN $7 ELSE last_read_at END WHERE connection_id=$1`,
     [
       connectionId,
       status,
@@ -287,6 +291,7 @@ export async function settleHistory(db: PgQueryable, scope: Scope, lease: string
       pageFailures,
       pageGap,
       lastTotal,
+      read,
     ],
   );
 }

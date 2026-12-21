@@ -258,6 +258,67 @@
 .form {
   grid-template-columns: minmax(0, 1fr);
 }
+/* The automatic-sales switch: its words beside a switch the size of a thumb's travel. */
+.sales-switch {
+  display: flex;
+  gap: var(--space-4);
+  align-items: center;
+  justify-content: space-between;
+  margin: 0;
+}
+.sales-words {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+/* A 44 px tall hit area; the track and thumb are drawn inside it. */
+.switch {
+  position: relative;
+  flex: none;
+  width: 3rem;
+  height: 2.75rem;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.switch::before {
+  content: "";
+  position: absolute;
+  inset: 0.625rem 0;
+  border-radius: var(--radius-full);
+  background: var(--color-border-strong);
+  transition: background-color 120ms;
+}
+.switch::after {
+  content: "";
+  position: absolute;
+  top: 0.8125rem;
+  left: 0.1875rem;
+  width: 1.125rem;
+  height: 1.125rem;
+  border-radius: 50%;
+  background: var(--color-surface);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.25);
+  transition: transform 120ms;
+}
+.switch[aria-checked="true"]::before {
+  background: var(--color-primary);
+}
+.switch[aria-checked="true"]::after {
+  transform: translateX(1.5rem);
+}
+.switch:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+  border-radius: var(--radius-md);
+}
+@media (prefers-reduced-motion: reduce) {
+  .switch::before,
+  .switch::after {
+    transition: none;
+  }
+}
 .control[type="file"] {
   width: 100%;
   min-width: 0;

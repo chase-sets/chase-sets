@@ -7,18 +7,21 @@
 //! one column on a phone and two from 48rem; a mapping's target and its decisions wrap under its
 //! name on a phone, and the manual sync's facts wrap to as many columns as fit.
 use crate::text::channels_msg::EbayMatchesProgress;
-use corten::prelude::*;
+use corten::{
+    i18n::{DateStyle, TimeStyle, parse_timestamp},
+    prelude::*,
+};
 use platform::api::segment;
 
 use crate::{
     api::{
-        ChannelConnection, ChannelPublication, ChannelPublicationSummary, IngestReceipt, ManualSyncPanel, MappingCandidate,
-        SyncRun,
+        AutomaticSales, ChannelConnection, ChannelPublication, ChannelPublicationSummary, IngestReceipt, ManualSyncPanel,
+        MappingCandidate, SyncRun,
     },
     app::url,
     channels::{
-        ChannelsScreen, ConnectForm, ConnectionForm, ConnectionScreen, IngestForm, ListPlace, ManualSaid, ManualSyncForm,
-        PublicationForm, PublicationPlace, PublicationSaid, PublicationScreen, STATUSES, actions,
+        AutomaticSalesForm, ChannelsScreen, ConnectForm, ConnectionForm, ConnectionScreen, IngestForm, ListPlace, ManualSaid,
+        ManualSyncForm, PublicationForm, PublicationPlace, PublicationSaid, PublicationScreen, STATUSES, SalesPanel, actions,
     },
     ebay::{EbayForm, EbayPlace, EbayScreen, EbayState, MAX_PAIRS, POLICY_TYPES, SetupScreen, SetupState},
     text::{ChannelsMsg, Pilot, pilot},
@@ -248,6 +251,9 @@ pub fn ChannelConnectionPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Connectio
                     }
                 </div>
             </section>
+            if let Some(panel) = &screen.sales {
+                <AutomaticSalesPanel p={p} panel={panel} />
+            }
             if screen.manage && connection.status == "pending-setup" {
                 <section class={Section} aria-labelledby="channel-setup">
                     <h2 id="channel-setup" class={PartTitle}>{t.connections_setup()}</h2>
@@ -307,6 +313,128 @@ pub fn ChannelConnectionPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Connectio
                 </p>
             </section>
         </div>
+    }
+}
+
+/// The automatic-sales panel, patched in place when the switch changes.
+#[derive(Id)]
+pub struct AutomaticSalesId;
+
+/// A moment in the seller's words, or as Channels wrote it when it is not one.
+fn sales_when(p: Pilot, at: &str) -> String {
+    parse_timestamp(at).map_or_else(|| at.to_owned(), |at| p.date_time(at, DateStyle::Medium, TimeStyle::Short).to_string())
+}
+
+/// A TCGplayer connection's automatic sales (`TcgplayerAutomaticSalesStatus`): one switch with
+/// what it does, how it works behind a disclosure, and, while it is on or orders wait, its order
+/// reads. A reader sees the words without the switch. The switch posts its other state and
+/// works without a script; with one, Channels' answer replaces this panel.
+#[component(css = ChannelsPage)]
+pub fn AutomaticSalesPanel<'a>(p: Pilot, panel: &'a SalesPanel) -> impl Patch {
+    let f = AutomaticSalesForm::FIELDS;
+    let action = url::ChannelAutomaticSales { id: &panel.id }.href();
+    html! {
+        <section id={AutomaticSalesId} class={Section} aria-labelledby="automatic-sales-title">
+            <h2 id="automatic-sales-title" class={PartTitle}>{p.automatic_sales_title()}</h2>
+            <div class={Card}>
+                if let Some(error) = &panel.error {
+                    <div class={Banner} data-tone="danger" role="alert"><p>{error}</p></div>
+                }
+                match &panel.sales {
+                    None => { <p class={Muted}>{p.automatic_sales_unavailable()}</p> }
+                    Some(sales) => {
+                        <form class={SalesSwitch} method="post" action={&action} data-patch>
+                            <input type="hidden" name={f.enabled} value={if sales.enabled { "false" } else { "true" }}>
+                            <div class={SalesWords}>
+                                <span id="automatic-sales-label" class={Strong}>{p.automatic_sales_switch()}</span>
+                                <span id="automatic-sales-state" class={Muted}>
+                                    match (sales.enabled, &sales.absorb_from) {
+                                        (true, Some(at)) => { {p.automatic_sales_on_since(&sales_when(p, at))} }
+                                        _ => { {p.automatic_sales_off()} }
+                                    }
+                                </span>
+                            </div>
+                            if panel.manage {
+                                <button
+                                    type="submit"
+                                    class={Switch}
+                                    role="switch"
+                                    aria-checked={if sales.enabled { "true" } else { "false" }}
+                                    aria-labelledby="automatic-sales-label"
+                                    aria-describedby="automatic-sales-state"
+                                ></button>
+                            }
+                        </form>
+                        <p>{p.automatic_sales_explain()}</p>
+                        <details>
+                            <summary>{p.automatic_sales_how()}</summary>
+                            <p>{p.automatic_sales_how_reads()}</p>
+                            <p>{p.automatic_sales_how_start()}</p>
+                            <p>{p.automatic_sales_how_interval()}</p>
+                            <p>{p.automatic_sales_how_off()}</p>
+                        </details>
+                        if sales.enabled || sales.open_attention > 0 || sales.open_gaps > 0 {
+                            <SalesReads p={p} sales={sales} />
+                        }
+                    }
+                }
+            </div>
+        </section>
+    }
+}
+
+/// What the order reads show: a sign-in to finish with its one place to do it, the last read, and
+/// the orders to check on Seller Desk or waiting to record. It never says every order was read.
+#[component(css = ChannelsPage)]
+fn SalesReads<'a>(p: Pilot, sales: &'a AutomaticSales) -> impl Render {
+    // Channels names the sign-in page; only an https address is a link.
+    let recovery = sales.recovery_url.as_deref().filter(|url| url.starts_with("https://"));
+    html! {
+        if let Some(sign_in) = &sales.sign_in {
+            <div class={Banner} data-tone="warning" role="status">
+                <p class={Strong}>
+                    if sign_in == "wrong-seller" {
+                        {p.automatic_sales_wrong_seller()}
+                    } else {
+                        {p.automatic_sales_sign_in()}
+                    }
+                </p>
+                <p>{p.automatic_sales_sign_in_explain()}</p>
+                if let Some(url) = recovery {
+                    <p class={Row}>
+                        <a class={(Button, Secondary)} href={url} rel="noreferrer" data-sales-recovery>
+                            {p.automatic_sales_open_tcgplayer()}
+                        </a>
+                    </p>
+                }
+            </div>
+        }
+        <dl class={Facts}>
+            <div>
+                <dt>{p.automatic_sales_last_read()}</dt>
+                <dd>
+                    match &sales.last_read_at {
+                        Some(at) => { {sales_when(p, at)} }
+                        None => { {p.automatic_sales_not_read()} }
+                    }
+                </dd>
+            </div>
+            if sales.open_attention > 0 {
+                <div>
+                    <dt>{p.automatic_sales_to_check()}</dt>
+                    <dd>{p.number(sales.open_attention)}</dd>
+                </div>
+            }
+            if sales.open_gaps > 0 {
+                <div>
+                    <dt>{p.automatic_sales_waiting()}</dt>
+                    <dd>{p.number(sales.open_gaps)}</dd>
+                </div>
+            }
+        </dl>
+        if sales.open_attention > 0 {
+            <p class={Row}><a class={(Button, Secondary)} href={url::Desk}>{p.automatic_sales_review()}</a></p>
+        }
     }
 }
 

@@ -106,6 +106,9 @@ const absorptionTable = `CREATE TABLE IF NOT EXISTS channel_order_absorption (
 // order are compared with even when the recording read stopped before its own line rows.
 const saleStartedColumn =
   "ALTER TABLE channel_order_observations ADD COLUMN IF NOT EXISTS sale_started jsonb NOT NULL DEFAULT '[]'";
+// When the paired browser last read the seller's TCGplayer orders: a page or a detail TCGplayer
+// answered, including one that no longer exists. A claim, a refusal or a failed read leaves it.
+const historyReadColumn = "ALTER TABLE channel_order_history_scans ADD COLUMN IF NOT EXISTS last_read_at timestamptz";
 const historyOverlap =
   "IF NOT EXISTS channel_order_observations_history_idx ON channel_order_observations (account_id,order_reference) WHERE order_reference IS NOT NULL";
 export const tcgplayerOrdersSchemaSql =
@@ -119,6 +122,7 @@ export const tcgplayerOrdersSchemaSql =
     tcgplayerSellerAccountSchema,
     absorptionTable,
     saleStartedColumn,
+    historyReadColumn,
   ].join(";\n") + ";";
 export const tcgplayerOrdersSchemaMigrations: readonly BcSchemaMigration[] = [
   {
@@ -160,5 +164,10 @@ export const tcgplayerOrdersSchemaMigrations: readonly BcSchemaMigration[] = [
     migrationId: "20261220_channels_tcgplayer_sale_absorption",
     description: "Keep each connection's sale absorption cutoff and each observation's started sale lines.",
     statements: ["SET LOCAL lock_timeout = '5s'", absorptionTable, saleStartedColumn],
+  },
+  {
+    migrationId: "20261221_channels_order_history_last_read",
+    description: "Keep when each connection's paired browser last read the seller's TCGplayer orders.",
+    statements: ["SET LOCAL lock_timeout = '5s'", historyReadColumn],
   },
 ];
