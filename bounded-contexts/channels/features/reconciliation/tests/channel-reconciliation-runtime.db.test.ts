@@ -1038,16 +1038,16 @@ describeDb("Channel Reconciliation guarded production path", () => {
   it.each(["stale", "unknown"] as const)(
     "claimed-reconcile-staleness claimed-snapshot-age-retained %s repeat, recovery, steady state and reopen through actual attention",
     async (initial) => {
-      const at = new Date();
+      // Health refuses observations from the future, so the later day must also have passed.
+      const at = new Date(Date.now() - 2 * 86_400_000);
+      let clock = at;
       await seedAgeConnection(at);
-      const installedAt = (clock: Date) =>
-        s5Runtime({
-          clock: { now: () => clock },
-          readClaimedChannelState: (read) => readPersistedClaimedState(pools.channels, read),
-          resolveKillSwitch: async () => ({ heldProviderKeys: [], heldConnectionIds: [] }),
-        });
       const unmanaged = [{ ...syntheticLiveRow(), externalKey: "product:90000099" }];
-      let runtime = installedAt(at);
+      const runtime = s5Runtime({
+        clock: { now: () => clock },
+        readClaimedChannelState: (read) => readPersistedClaimedState(pools.channels, read),
+        resolveKillSwitch: async () => ({ heldProviderKeys: [], heldConnectionIds: [] }),
+      });
       const services = channelsModule.createServices(pools.channels, {
         channelSaleRecorder: createInventoryExternalChannelSaleRecorderForPool(pools.inventory, context),
       });
@@ -1060,7 +1060,7 @@ describeDb("Channel Reconciliation guarded production path", () => {
       };
       if (initial === "stale") await ageSnapshot(1, new Date(at.getTime() - 86_400_001).toISOString(), at);
       const source = createChannelActionAttentionSourceFromReadModel(pools.channels);
-      const queue = () => source.load({ accountId: "account-1", now: at.toISOString() });
+      const queue = () => source.load({ accountId: "account-1", now: clock.toISOString() });
       const run = async () => {
         expect(await runtime.reconcileConnection(input, context)).toMatchObject({
           clean: false,
@@ -1130,7 +1130,7 @@ describeDb("Channel Reconciliation guarded production path", () => {
       await run();
       await run();
       expect(await queue()).toEqual([]);
-      runtime = installedAt(new Date(at.getTime() + 86_400_001));
+      clock = new Date(at.getTime() + 86_400_001);
       await run();
       await run();
       expect(await queue()).toHaveLength(1);
