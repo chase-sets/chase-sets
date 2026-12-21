@@ -671,7 +671,9 @@ it.skipIf(!config)(
           const at = await append();
           stalledAt[label] = at;
           note(label + "-native", await probe());
-          expect((await checkpoint(native)).pos).toBe(String(at - 1));
+          // Its replacement, one position earlier, is not subscribed: the
+          // checkpoint stays on the last applied resolved fact.
+          expect((await checkpoint(native)).pos).toBe(String(at - 2));
           const stalled = await ledger(native);
           expect(stalled.slice(0, ledgerBefore.length)).toEqual(ledgerBefore);
           expect(stalled.slice(ledgerBefore.length)).toMatchObject([
@@ -703,7 +705,7 @@ it.skipIf(!config)(
         note("e-incumbent", incumbentRebuild);
         const stalledGeneration = { state: "rebuilding", rebuilding: true, projection_revision: 1 };
         expect(await generation(native)).toEqual(stalledGeneration);
-        expect((await checkpoint(native)).pos).toBe(String(stalledAt.c! - 1));
+        expect((await checkpoint(native)).pos).toBe(String(stalledAt.c! - 2));
         expect((await ledger(native)).filter((row) => row.global_position === String(stalledAt.c))).toMatchObject([
           { status: "transient" },
         ]);
