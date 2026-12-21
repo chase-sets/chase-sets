@@ -103,8 +103,8 @@ pub use cart_item::{
     OrderSummary,
 };
 pub use channels_page::{
-    ChannelConnectionPage, ChannelPublicationPage, ChannelPublicationsPage, ChannelsPage, ChannelsPending, EbayCheckPanel,
-    EbayMatchesPage, EbayPage,
+    AutomaticSalesId, AutomaticSalesPanel, ChannelConnectionPage, ChannelPublicationPage, ChannelPublicationsPage, ChannelsPage,
+    ChannelsPending, EbayCheckPanel, EbayMatchesPage, EbayPage,
 };
 pub use checkout_page::{BuyConfirmationPage, CheckoutPage, CheckoutRecovery};
 pub use checkout_start_page::CheckoutStartPage;

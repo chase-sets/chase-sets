@@ -222,7 +222,8 @@ pub mod url {
     pub use cart::{Cart, CartCheckout, CartLock, CartQuantity, CartRemove, DeliveredCart};
     pub use categories::Category;
     pub use channels::{
-        ChannelConnection, ChannelManualSync, ChannelManualSyncDownload, ChannelPublication, ChannelPublications, Channels,
+        ChannelAutomaticSales, ChannelConnection, ChannelManualSync, ChannelManualSyncDownload, ChannelPublication,
+        ChannelPublications, Channels,
     };
     pub use checkout::{BuyCheckout, BuyConfirmation};
     pub use checkout_start::CheckoutStart;
@@ -1435,6 +1436,12 @@ pub mod url {
             pub id: &'a str,
             #[route(query)]
             pub place: crate::channels::ConnectionPlace,
+        }
+
+        /// A TCGplayer connection's automatic-sales switch: on or off.
+        #[route("/account/channels/{id}/automatic-sales", post = crate::channels::automatic_sales)]
+        pub struct ChannelAutomaticSales<'a> {
+            pub id: &'a str,
         }
 
         /// A connection's manual sync writes, but an export's ingest and the download.

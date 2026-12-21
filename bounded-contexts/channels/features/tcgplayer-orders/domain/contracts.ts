@@ -55,6 +55,22 @@ export type TcgplayerSaleAbsorptionState = Readonly<{
   revision: number;
 }>;
 
+/**
+ * What the seller sees beside the automatic-sales switch. `lastReadAt` is the last time the paired
+ * browser read the seller's TCGplayer orders; it never claims that every order was read.
+ * `signIn` is set while that browser must sign in again (`wrong-seller`: as the connected
+ * seller), with the one place to do it. `openGaps` counts orders whose sale is waiting to record and
+ * `openAttention` the order issues the seller must check.
+ */
+export type TcgplayerAutomaticSalesStatus = TcgplayerSaleAbsorptionState &
+  Readonly<{
+    lastReadAt: string | null;
+    signIn: "sign-in" | "wrong-seller" | null;
+    recoveryUrl: string | null;
+    openGaps: number;
+    openAttention: number;
+  }>;
+
 export function assertTcgplayerOrderRecord(value: unknown): asserts value is TcgplayerOrderRecord {
   assertClosedRecord(
     value,
