@@ -710,4 +710,41 @@ it.skipIf(!config)(
   600_000,
 );
 
-const RECEIPTS: string[] = [];
+const RECEIPTS = [
+  "empty=applied 0 0",
+  // 16 handled facts under the prefix; one outside it and another type
+  // are passed over.
+  "a=applied 18 16",
+  "b-incumbent=1",
+  "b-native=applied 20 1",
+  "f-steps=reset,completed",
+  "f-incumbent=completed",
+  'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+  "f-current=current",
+  "f-after=applied 20 0",
+  "g-steps=reset,completed",
+  "g-after=applied 20 0",
+  // Seven PostgreSQL rejections and a moving stream; q1's review is
+  // deferred behind its refusal.
+  "d=applied 29 9",
+  'd-blocked=[["platform-operations.platform-feedback-prompt-q5",0],["platform-operations.platform-feedback-q1",1],["platform-operations.platform-feedback-q2",0],["platform-operations.platform-feedback-q3",0],["platform-operations.platform-feedback-q4",0],["platform-operations.platform-feedback-q6",0],["platform-operations.platform-feedback-q7",0]]',
+  "d-retry=still blocked",
+  "d-retry-none=already resolved",
+  "d-retry-incumbent=still-blocked",
+  "s-setup=applied 32 3",
+  // Each stall is a refused page on the native side.
+  "c-native=page refused",
+  "c-incumbent=1",
+  "c-resume=applied 33 0",
+  "o-native=page refused",
+  "o-incumbent=1",
+  "o-resume=applied 34 0",
+  "r-native=page refused",
+  "r-incumbent=1",
+  "r-resume=applied 35 0",
+  "e-steps=reset,recovery database error",
+  // The native replay stops at pfb_s1's unported fact, one past its checkpoint.
+  "e-native-c=transient",
+  "e-native-checkpoint=-1",
+  "e-incumbent=Projection group 'platform-operations.experience-platform-feedback-projection' cannot complete rebuild with blocked streams.",
+];
