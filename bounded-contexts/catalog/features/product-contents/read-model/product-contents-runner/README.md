@@ -75,3 +75,8 @@ handback in both directions, truncate and replay, operator rebuild, the
 throws, PostgreSQL rejections and retries, and the stalls. Before wiring,
 census the stored resolved facts for the stalling shapes above: one such fact
 stalls the group until a handback.
+A census rebuilds into a disposable target whose event store holds none of the
+source's streams, so there every fact writes and the census covers each fact's
+own shapes, not the stream read; that read runs on Catalog's own database once
+the host serves the group, where the target role already reads Catalog's event
+store.
