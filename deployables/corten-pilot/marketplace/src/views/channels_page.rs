@@ -20,9 +20,9 @@ use crate::{
     },
     app::url,
     channels::{
-        AutomaticSalesForm, ChannelsScreen, ConnectForm, ConnectionForm, ConnectionScreen, IngestForm, ListPlace, ManualSaid,
-        ManualSyncForm, PairingPanel, PublicationForm, PublicationPlace, PublicationSaid, PublicationScreen, STATUSES,
-        SalesPanel, actions,
+        AutomaticSalesForm, CONNECTOR_EXTENSION_IDS, ChannelsScreen, ConnectForm, ConnectionForm, ConnectionScreen, IngestForm,
+        ListPlace, ManualSaid, ManualSyncForm, PairingPanel, PublicationForm, PublicationPlace, PublicationSaid,
+        PublicationScreen, STATUSES, SalesPanel, actions,
     },
     ebay::{EbayForm, EbayPlace, EbayScreen, EbayState, MAX_PAIRS, POLICY_TYPES, SetupScreen, SetupState},
     text::{ChannelsMsg, Pilot, pilot},
@@ -316,13 +316,15 @@ pub struct ExtensionPairingId;
 /// waiting for the seller to finish in the extension before the request ends; or, while the
 /// connection is active and nothing working is paired, Pair this browser's extension.
 /// How pairing works is behind a disclosure. The action posts and works without a script; with
-/// one, Channels' answer replaces this panel. Nothing is offered when the pairing could not be
-/// read, as asking again replaces a pairing.
+/// one, Channels' answer replaces this panel and the page asks this browser's extension to finish
+/// (`ExtensionPairingWaiting`). Nothing is offered when the pairing could not be read, as asking
+/// again replaces a pairing.
 #[component(css = ChannelsPage)]
 pub fn ExtensionPairingPanel<'a>(p: Pilot, panel: &'a PairingPanel) -> impl Patch {
     let action = url::ChannelExtensionPairing { id: &panel.id }.href();
     let state = panel.pairing.as_ref().map(|pairing| pairing.state.as_str());
     let waiting = state == Some("code");
+    let resume = panel.paused && panel.pairing.as_ref().is_some_and(|pairing| !pairing.holds());
     html! {
         <section id={ExtensionPairingId} class={Section} aria-labelledby="extension-pairing-title">
             <h2 id="extension-pairing-title" class={PartTitle}>{p.extension_pairing_title()}</h2>
@@ -367,15 +369,14 @@ pub fn ExtensionPairingPanel<'a>(p: Pilot, panel: &'a PairingPanel) -> impl Patc
                         }
                     }
                 }
-                if panel.offers_pairing() {
+                if waiting {
+                    <ExtensionPairingWaiting p={p} panel={panel} />
+                } else if panel.offers_pairing() {
                     <form class={Inline} method="post" action={&action} data-patch>
-                        if waiting {
-                            <button type="submit" class={(Button, Secondary)}>{p.extension_pairing_again()}</button>
-                        } else {
-                            <button type="submit" class={Button}>{p.extension_pairing_pair()}</button>
-                        }
+                        <button type="submit" class={Button}>{p.extension_pairing_pair()}</button>
                     </form>
-                } else if panel.paused && panel.pairing.as_ref().is_some_and(|pairing| !pairing.holds()) {
+                }
+                if resume && !panel.offers_pairing() {
                     <p class={Muted}>{p.extension_pairing_resume()}</p>
                 }
                 <details>
@@ -385,6 +386,50 @@ pub fn ExtensionPairingPanel<'a>(p: Pilot, panel: &'a PairingPanel) -> impl Patc
                 </details>
             </div>
         </section>
+    }
+}
+
+/// A waiting pairing request's actions: Check pairing, which reads the panel again (the
+/// connection at the panel without a script), and Start pairing again while pairing is offered.
+///
+/// In the answer to the seller's own Pair (`panel.hand_off`), and only there, the script asks the
+/// Chase Sets extension in this browser to finish the request (`handOff` in `channels_page.js`):
+/// the extension runs the same Pair as its own button and answers only how that ended. Paired
+/// reads the panel again; anything else says to finish in the extension, as the banner does. A
+/// page opened or reloaded while a request waits never asks, so only that press starts it.
+#[component(css = ChannelsPage, js = ChannelsPage)]
+fn ExtensionPairingWaiting<'a>(p: Pilot, panel: &'a PairingPanel) -> impl Render {
+    let (trying, unfinished) = refs();
+    let action = url::ChannelExtensionPairing { id: &panel.id }.href();
+    html! {
+        <div class={Section}>
+            if panel.hand_off {
+                <p class={Muted} role="status" ref={trying} hidden>{p.extension_pairing_trying()}</p>
+                <p role="status" ref={unfinished} hidden>{p.extension_pairing_unfinished()}</p>
+            }
+            <div class={Row}>
+                if panel.hand_off {
+                    <form
+                        class={Inline}
+                        method="get"
+                        action={&action}
+                        data-patch
+                        on:connect={js::handOff(target, trying, unfinished, CONNECTOR_EXTENSION_IDS, panel.id.as_str(), signal)}
+                    >
+                        <button type="submit" class={Button}>{p.extension_pairing_check()}</button>
+                    </form>
+                } else {
+                    <form class={Inline} method="get" action={&action} data-patch>
+                        <button type="submit" class={Button}>{p.extension_pairing_check()}</button>
+                    </form>
+                }
+                if panel.offers_pairing() {
+                    <form class={Inline} method="post" action={&action} data-patch>
+                        <button type="submit" class={(Button, Secondary)}>{p.extension_pairing_again()}</button>
+                    </form>
+                }
+            </div>
+        </div>
     }
 }
 

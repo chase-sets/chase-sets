@@ -88,6 +88,8 @@ export function chromeFixture(initial: Record<string, unknown> = {}, initialSess
       onInstalled: event<(details: { reason: string }) => Promise<void>>(),
       onStartup: event<() => Promise<void>>(),
       onMessage: { addListener: vi.fn() },
+      onMessageExternal:
+        event<(message: unknown, sender: Record<string, unknown>, respond: (response?: unknown) => void) => boolean>(),
     },
     action: {
       onClicked: event<() => Promise<void>>(),
@@ -126,6 +128,12 @@ export function chromeFixture(initial: Record<string, unknown> = {}, initialSess
     installed: (reason: string) => chrome.runtime.onInstalled.listeners[0]!({ reason }),
     startup: () => chrome.runtime.onStartup.listeners[0]!(),
     alarm: (name: string) => chrome.alarms.onAlarm.listeners[0]!({ name }),
+    /** Sends an external message as Chrome would; resolves with the answer, or `undefined` when none is given. */
+    external: (message: unknown, sender: Record<string, unknown>) =>
+      new Promise<unknown>((resolve) => {
+        const kept = chrome.runtime.onMessageExternal.listeners[0]!(message, sender, resolve);
+        if (!kept) resolve(undefined);
+      }),
   };
 }
 
