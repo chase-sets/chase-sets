@@ -20,6 +20,7 @@ export function mount(main, signal) {
   let pendingTransition = false;
   let waitingForSwap = false;
   let frame = 0;
+  let restoreToken = 0;
 
   const remember = () => {
     const entry = navigation.currentEntry;
@@ -51,11 +52,12 @@ export function mount(main, signal) {
     const position = entry && positions.get(entry);
     finish();
     if (!shouldRestore || !position || location.hash) return;
+    const token = ++restoreToken;
     let attempts = 0;
     let stableClampedFrames = 0;
     let previousMaxTop = -1;
     const apply = () => {
-      if (signal.aborted || attempts++ >= 900) return;
+      if (signal.aborted || token !== restoreToken || attempts++ >= 900) return;
       const maxTop = Math.max(0, document.documentElement.scrollHeight - innerHeight);
       const top = Math.min(position.top, maxTop);
       const maxLeft = Math.max(0, document.documentElement.scrollWidth - innerWidth);
@@ -97,6 +99,7 @@ export function mount(main, signal) {
         event.downloadRequest !== null
       )
         return;
+      restoreToken += 1;
       remember();
       pendingTransition = true;
       if (event.navigationType === "traverse") {
