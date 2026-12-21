@@ -38,7 +38,11 @@ const leaseName = "projection-group:channels." + identity;
 const eventTypes = ["activated", "connected", "disconnected", "paused", "resumed"].map(
   (type) => "channels.connection." + type,
 );
-const roles = ["channel_connection_source_reader", "channel_connection_target_writer", "channel_connection_lease_writer"] as const;
+const roles = [
+  "channel_connection_source_reader",
+  "channel_connection_target_writer",
+  "channel_connection_lease_writer",
+] as const;
 const schemas = [
   "channel_connection_events",
   "channel_connection_native",
@@ -575,7 +579,10 @@ it.skipIf(!config)(
             [stream("q_year"), 0],
           ].sort(([a], [b]) => (String(a) < String(b) ? -1 : 1)),
         );
-        expect(await page("chn_f")).toMatchObject({ status: "active", credential_reference: "pa\u017f\u017fword api key" });
+        expect(await page("chn_f")).toMatchObject({
+          status: "active",
+          credential_reference: "pa\u017f\u017fword api key",
+        });
         note("d-blocked", String(blocked.length));
         // An operator's retry on each side re-applies the same fact, which
         // still fails; retry counts match too.
@@ -617,4 +624,25 @@ it.skipIf(!config)(
   600_000,
 );
 
-const RECEIPTS = ["UNPINNED"];
+const RECEIPTS = ["empty=applied 0 0",
+        "a=applied 19 17",
+        "b-incumbent=1",
+        "b-native=applied 21 1",
+        "f-steps=reset,completed",
+        "f-incumbent=completed",
+        "f-generation={\"state\":\"active\",\"rebuilding\":false,\"projection_revision\":1}",
+        "f-current=current",
+        "f-after=applied 21 0",
+        "g-steps=reset,completed",
+        "g-after=applied 21 0",
+        "h-rebuild=recovery stalled",
+        "d=applied 53 32",
+        "d-blocked=29",
+        "d-retry=still blocked",
+        "d-retry-rejected=still blocked",
+        "d-retry-none=already resolved",
+        "d-retry-incumbent=still-blocked",
+        "d-retry-incumbent=still-blocked",
+        "e-steps=reset,recovery stalled",
+        "e-incumbent=Projection group 'channels.channel-connection-projection' cannot complete rebuild with blocked streams.",
+        "e-generation=[{\"state\":\"rebuilding\",\"rebuilding\":true,\"projection_revision\":1},{\"state\":\"rebuilding\",\"rebuilding\":true,\"projection_revision\":1}]"];

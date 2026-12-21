@@ -238,15 +238,9 @@ fn credential_reference(reference: &str) -> bool {
 /// no other character matches one.
 fn secret_shaped(reference: &str) -> bool {
     let lower = reference.to_ascii_lowercase();
-    [
-        "password",
-        "passwd",
-        "secret",
-        "bearer",
-        "authorization",
-    ]
-    .iter()
-    .any(|name| lower.contains(name))
+    ["password", "passwd", "secret", "bearer", "authorization"]
+        .iter()
+        .any(|name| lower.contains(name))
         || [
             ("private", "key"),
             ("access", "token"),
@@ -275,7 +269,9 @@ fn bindings_shape(bindings: &[Value]) -> Option<()> {
                 && member
                     .get("revision")
                     .and_then(Value::as_f64)
-                    .is_some_and(|n| n.fract() == 0.0 && (0.0..=9_007_199_254_740_991.0).contains(&n))
+                    .is_some_and(|n| {
+                        n.fract() == 0.0 && (0.0..=9_007_199_254_740_991.0).contains(&n)
+                    })
         });
     valid.then_some(())
 }

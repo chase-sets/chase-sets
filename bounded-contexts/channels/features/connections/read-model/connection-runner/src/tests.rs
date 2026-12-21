@@ -408,7 +408,10 @@ fn a_provider_key_is_lower_kebab() {
         &"a".repeat(65),
     ] {
         assert!(!provider_key(key), "{key}");
-        refused(CONNECTED, with(connected(), "providerKey", Some(json!(key))));
+        refused(
+            CONNECTED,
+            with(connected(), "providerKey", Some(json!(key))),
+        );
     }
     for environment in ["", "Production", "preview"] {
         refused(
@@ -471,9 +474,8 @@ fn bindings_are_1_to_200_unique_revisions() {
         ))
         .unwrap()
     };
-    let many = |n: usize| -> Vec<Value> {
-        (0..n).map(|i| binding(&format!("loc_{i}"), "0")).collect()
-    };
+    let many =
+        |n: usize| -> Vec<Value> { (0..n).map(|i| binding(&format!("loc_{i}"), "0")).collect() };
     for bindings in [
         many(1),
         many(200),
