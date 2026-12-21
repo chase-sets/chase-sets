@@ -80,6 +80,9 @@ infrastructure/**/target
 !bounded-contexts/catalog/features/fields/read-model/field-runner/**/*.rs
 !bounded-contexts/catalog/features/fields/read-model/field-runner/**/Cargo.toml
 !bounded-contexts/catalog/features/fields/read-model/field-runner/**/Cargo.lock
+!bounded-contexts/catalog/features/product-contents/read-model/product-contents-runner/**/*.rs
+!bounded-contexts/catalog/features/product-contents/read-model/product-contents-runner/**/Cargo.toml
+!bounded-contexts/catalog/features/product-contents/read-model/product-contents-runner/**/Cargo.lock
 !bounded-contexts/catalog/features/product-measures/read-model/measures-runner/**/*.rs
 !bounded-contexts/catalog/features/product-measures/read-model/measures-runner/**/Cargo.toml
 !bounded-contexts/catalog/features/product-measures/read-model/measures-runner/**/Cargo.lock
@@ -266,6 +269,9 @@ infrastructure/**/target
 !bounded-contexts/marketplace/features/listings/integrations/supply/catalog-item-runner/**/*.rs
 !bounded-contexts/marketplace/features/listings/integrations/supply/catalog-item-runner/**/Cargo.toml
 !bounded-contexts/marketplace/features/listings/integrations/supply/catalog-item-runner/**/Cargo.lock
+!bounded-contexts/marketplace/features/offer-policy/read-model/offer-policy-runner/**/*.rs
+!bounded-contexts/marketplace/features/offer-policy/read-model/offer-policy-runner/**/Cargo.toml
+!bounded-contexts/marketplace/features/offer-policy/read-model/offer-policy-runner/**/Cargo.lock
 !bounded-contexts/marketplace/features/reviews/integrations/source/review-account-runner/**/*.rs
 !bounded-contexts/marketplace/features/reviews/integrations/source/review-account-runner/**/Cargo.toml
 !bounded-contexts/marketplace/features/reviews/integrations/source/review-account-runner/**/Cargo.lock
@@ -392,6 +398,7 @@ bounded-contexts/catalog/features/components/read-model/component-runner/**/targ
 bounded-contexts/catalog/features/dimensions/read-model/dimension-runner/**/target
 bounded-contexts/catalog/features/display-templates/read-model/display-template-runner/**/target
 bounded-contexts/catalog/features/fields/read-model/field-runner/**/target
+bounded-contexts/catalog/features/product-contents/read-model/product-contents-runner/**/target
 bounded-contexts/catalog/features/product-measures/read-model/measures-runner/**/target
 bounded-contexts/catalog/features/provider-scope-mapping/read-model/provider-scope-mapping-runner/**/target
 bounded-contexts/catalog/features/reference-data/read-model/reference-data-runner/**/target
@@ -454,6 +461,7 @@ bounded-contexts/inventory/features/storage-locations/read-model/storage-locatio
 bounded-contexts/inventory/features/turnaround/read-model/turnaround-publication-runner/**/target
 bounded-contexts/inventory/features/turnaround/read-model/turnaround-runner/**/target
 bounded-contexts/marketplace/features/listings/integrations/supply/catalog-item-runner/**/target
+bounded-contexts/marketplace/features/offer-policy/read-model/offer-policy-runner/**/target
 bounded-contexts/marketplace/features/reviews/integrations/source/review-account-runner/**/target
 bounded-contexts/marketplace/features/reviews/integrations/source/review-source-runner/**/target
 bounded-contexts/marketplace/features/seller-metrics/integrations/source/seller-metrics-runner/**/target

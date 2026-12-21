@@ -99,6 +99,7 @@ describe("tcgplayer-live-export-owner-caller-inventory", () => {
       "host-registry.ts",
       "platform-background.ts",
       "platform-operator-transport.ts",
+      "platform-popup-view.ts",
       "platform-popup.ts",
       "platform-sandbox.ts",
       "staged-export-measurement.ts",

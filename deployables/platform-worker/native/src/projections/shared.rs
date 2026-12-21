@@ -179,6 +179,8 @@ groups! {
         streams: chase_sets_catalog_measures_runner::STREAM_PREFIXES;
     "catalog-item" => chase_sets_catalog_item_runner,
         streams: chase_sets_catalog_item_runner::STREAM_PREFIXES;
+    "product-contents" => chase_sets_catalog_product_contents_runner,
+        streams: chase_sets_catalog_product_contents_runner::STREAM_PREFIXES;
     "cart" => chase_sets_checkout_cart_runner,
         streams: chase_sets_checkout_cart_runner::STREAM_PREFIXES;
     "checkout-session" => chase_sets_checkout_session_runner,
@@ -301,6 +303,8 @@ groups! {
     "metrics-support" => chase_sets_marketplace_seller_metrics_runner,
         selects: Support,
         streams: &[];
+    "offer-policy" => chase_sets_marketplace_offer_policy_runner,
+        streams: chase_sets_marketplace_offer_policy_runner::STREAM_PREFIXES;
     "ordering-supply" => chase_sets_ordering_inventory_supply_runner,
         streams: &[];
     "ordering-account" => chase_sets_ordering_account_runner,
