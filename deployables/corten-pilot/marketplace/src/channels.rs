@@ -204,6 +204,8 @@ pub struct PairingPanel {
     pub id: String,
     /// The connection is active, the only time the page offers to pair.
     pub active: bool,
+    /// The connection is paused, so resuming it is what lets the seller pair.
+    pub paused: bool,
     /// Channels' answer; `None` when the read failed.
     pub pairing: Option<ConnectorPairing>,
     /// What asking to pair was refused for.
@@ -456,6 +458,7 @@ async fn render_connection_with(
     let pairing = pairing.map(|read| PairingPanel {
         id: id.to_owned(),
         active: connection.status == "active",
+        paused: connection.status == "paused",
         pairing: read.map_err(|read| tracing::warn!("a connection's extension pairing read failed: {read}")).ok(),
         error: None,
     });
@@ -633,8 +636,12 @@ pub(crate) async fn automatic_sales(
 
 /// Pair this browser's extension: Channels opens a ten-minute pairing request, which the seller's
 /// extension finishes when they click Pair this browser in it. With a script, the panel in place saying
-/// what to do next; without one, the connection at the panel. A refusal says so: 422 when Channels
-/// refused it (such as a connection that is no longer active), 502 when Channels failed.
+/// what to do next; without one, the connection at the panel. A request replaces any pairing, so it
+/// is asked only when Channels still says the connection is active and nothing is paired: a page
+/// drawn before the extension paired or the connection paused is refused with 409 and the panel as
+/// it is now, rather than undoing the pairing. Channels has no expected-state check on the request,
+/// so a pairing finished between that read and the request is still replaced. Otherwise a refusal
+/// says so: 422 when Channels refused it, 502 when Channels failed.
 pub(crate) async fn extension_pairing(
     req: Req,
     Caller(ChannelsMember(viewer)): Caller<ChannelsMember>,
@@ -648,40 +655,57 @@ pub(crate) async fn extension_pairing(
     let p: Pilot = req.t();
     let id: &str = &route.id;
     let caller = config.platform.caller(&headers, config.proto, None);
-    let (words, status) = match caller.request_connector_pairing(id).await {
-        Ok(request) => {
-            let Some(script) = req.action() else {
-                return req.redirect(&connection_url(id, None).at(views::ExtensionPairingId));
-            };
-            let waiting =
-                ConnectorPairing { state: "code".to_owned(), code_expires_at: Some(request.expires_at), last_seen_at: None };
-            let panel = PairingPanel { id: id.to_owned(), active: true, pairing: Some(waiting), error: None };
-            return script.patch(html! { <views::ExtensionPairingPanel p={p} panel={&panel} /> });
+    let (connection, pairing) = tokio::join!(caller.channel_connection(id), caller.connector_pairing(id));
+    let read_error = connection.as_ref().err().or(pairing.as_ref().err());
+    match read_error.and_then(ApiError::status) {
+        Some(StatusCode::UNAUTHORIZED) => return sign_in(&req),
+        Some(StatusCode::NOT_FOUND) => return Err(corten::Error::status(StatusCode::NOT_FOUND)),
+        _ => {}
+    }
+    let read_status = read_error.map(|read| {
+        tracing::warn!("reading a connection's extension pairing before asking to pair failed: {read}");
+        refusal_status(read.status())
+    });
+    let status_is = |status: &str| connection.as_ref().is_ok_and(|connection| connection.status == status);
+    let (active, paused) = (status_is("active"), status_is("paused"));
+    let pairing = pairing.ok();
+    let (words, status) = match read_status {
+        Some(StatusCode::UNPROCESSABLE_ENTITY) => (p.extension_pairing_refused(), StatusCode::UNPROCESSABLE_ENTITY),
+        Some(status) => (p.extension_pairing_failed(), status),
+        None if !active => (p.extension_pairing_not_active(), StatusCode::CONFLICT),
+        None if pairing.as_ref().is_some_and(|pairing| pairing.state == "paired") => {
+            (p.extension_pairing_already_paired(), StatusCode::CONFLICT)
         }
-        Err(error) => match error.status() {
-            Some(StatusCode::UNAUTHORIZED) => return sign_in(&req),
-            Some(StatusCode::NOT_FOUND) => return Err(corten::Error::new(error).with_status(StatusCode::NOT_FOUND)),
-            status if status.is_some_and(|s| s.is_client_error()) => {
-                tracing::warn!("asking to pair a connection's extension was refused: {error}");
-                (p.extension_pairing_refused(), StatusCode::UNPROCESSABLE_ENTITY)
+        None => match caller.request_connector_pairing(id).await {
+            Ok(request) => {
+                let Some(script) = req.action() else {
+                    return req.redirect(&connection_url(id, None).at(views::ExtensionPairingId));
+                };
+                let waiting =
+                    ConnectorPairing { state: "code".to_owned(), code_expires_at: Some(request.expires_at), last_seen_at: None };
+                let panel = PairingPanel { id: id.to_owned(), active, paused, pairing: Some(waiting), error: None };
+                return script.patch(html! { <views::ExtensionPairingPanel p={p} panel={&panel} /> });
             }
-            _ => {
-                tracing::warn!("asking to pair a connection's extension failed: {error}");
-                (p.extension_pairing_failed(), StatusCode::BAD_GATEWAY)
-            }
+            Err(error) => match error.status() {
+                Some(StatusCode::UNAUTHORIZED) => return sign_in(&req),
+                Some(StatusCode::NOT_FOUND) => return Err(corten::Error::new(error).with_status(StatusCode::NOT_FOUND)),
+                status if status.is_some_and(|s| s.is_client_error()) => {
+                    tracing::warn!("asking to pair a connection's extension was refused: {error}");
+                    (p.extension_pairing_refused(), StatusCode::UNPROCESSABLE_ENTITY)
+                }
+                _ => {
+                    tracing::warn!("asking to pair a connection's extension failed: {error}");
+                    (p.extension_pairing_failed(), StatusCode::BAD_GATEWAY)
+                }
+            },
         },
     };
     let Some(script) = req.action() else {
         let here = ConnectionPlace::default();
         return render_connection(&req, &viewer, &config, &headers, id, &here, None, Some(words.to_owned()), status).await;
     };
-    let (connection, pairing) = tokio::join!(caller.channel_connection(id), caller.connector_pairing(id));
-    let panel = PairingPanel {
-        id: id.to_owned(),
-        active: connection.is_ok_and(|connection| connection.status == "active"),
-        pairing: pairing.map_err(|read| tracing::warn!("a connection's extension pairing read failed: {read}")).ok(),
-        error: Some(words.to_owned()),
-    };
+    // A refused or failed request changed nothing, so the panel shows what was read before it.
+    let panel = PairingPanel { id: id.to_owned(), active, paused, pairing, error: Some(words.to_owned()) };
     script.patch_with_status(status, html! { <views::ExtensionPairingPanel p={p} panel={&panel} /> })
 }
 

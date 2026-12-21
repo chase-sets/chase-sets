@@ -650,6 +650,8 @@
     "unavailable": "Your extension's pairing could not be loaded. Refresh to try again.",
     "refused": "Pairing could not start. It needs an active connection that you manage.",
     "failed": "Pairing could not start. Try again.",
+    "already_paired": "Your extension is already paired, so nothing changed.",
+    "not_active": "This connection isn't active, so pairing didn't start.",
     "how": "How pairing works",
     "how_browser": "Pair from the browser where the extension is installed. The extension finishes pairing with your Chase Sets sign-in in that browser, so stay signed in.",
     "how_time": "A pairing request lasts 10 minutes. If it runs out, start a new one."

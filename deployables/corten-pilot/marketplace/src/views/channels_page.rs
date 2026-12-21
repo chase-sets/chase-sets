@@ -366,7 +366,7 @@ pub fn ExtensionPairingPanel<'a>(p: Pilot, panel: &'a PairingPanel) -> impl Patc
                             <button type="submit" class={Button}>{p.extension_pairing_pair()}</button>
                         }
                     </form>
-                } else if !panel.active && state.is_some_and(|state| state != "paired") {
+                } else if panel.paused && state.is_some_and(|state| state != "paired") {
                     <p class={Muted}>{p.extension_pairing_resume()}</p>
                 }
                 <details>

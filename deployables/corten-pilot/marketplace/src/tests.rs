@@ -26157,10 +26157,51 @@ async fn extension_pairing_says_why_it_could_not_start_in_place_or_on_the_page()
         text(&html).contains("It needs an active connection that you manage.") && text(&html).contains("Browser extension"),
         "the whole connection page: {html}"
     );
-    // Channels failing is a 502 that keeps the panel.
+    // Channels failing is a 502 that keeps the panel, and nothing is asked.
+    let sent = pairing_requests(&pilot).len();
     let (status, _, html) = pilot.send(post("/account/channels/conn_ext_down/extension-pairing", "channeler", "", true)).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY);
     assert!(text(&html).contains("Pairing could not start. Try again."), "{html}");
+    assert_eq!(pairing_requests(&pilot).len(), sent);
+}
+
+#[tokio::test]
+async fn extension_pairing_from_a_stale_page_never_replaces_a_pairing_or_pairs_an_inactive_connection() {
+    let pilot = Pilot::new().await;
+    // A page drawn before the extension paired: asking again would undo the pairing, so Channels
+    // is not asked and the panel says it is paired, in place and on the page.
+    let paired = "/account/channels/conn_ext_paired/extension-pairing";
+    let (status, _, html) = pilot.send(post(paired, "channeler", "", true)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{html}");
+    let words = text(&html);
+    assert!(words.contains("Your extension is already paired, so nothing changed."), "{words}");
+    assert!(words.contains("Your extension is paired.") && !html.contains("extension-pairing\" data-patch"), "{html}");
+    let (status, _, html) = pilot.send(post(paired, "channeler", "", false)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let words = text(&html);
+    assert!(words.contains("already paired, so nothing changed.") && words.contains("Last checked in"), "{words}");
+    assert!(pairing_requests(&pilot).is_empty(), "a paired connection is never asked again");
+
+    // A page drawn before the connection paused: not asked, and the panel says to resume with no action.
+    let paused = "/account/channels/conn_paused/extension-pairing";
+    let (status, _, html) = pilot.send(post(paused, "channeler", "", true)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{html}");
+    let words = text(&html);
+    assert!(words.contains("This connection isn&#39;t active, so pairing didn&#39;t start."), "{words}");
+    assert!(words.contains("Resume this connection to pair your extension."), "{words}");
+    assert!(!words.contains("Start pairing again") && !html.contains(PAIR_LABEL), "{html}");
+    // Nor one pending setup, which never offers pairing or a resume note.
+    let (status, _, html) = pilot.send(post("/account/channels/conn_pending/extension-pairing", "channeler", "", true)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{html}");
+    assert!(!text(&html).contains("Resume this connection") && !html.contains(PAIR_LABEL), "{html}");
+    let (status, _, _) = pilot.send(post(paused, "channeler", "", false)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(pairing_requests(&pilot).is_empty(), "an inactive connection is never asked");
+
+    // A connection that is gone is a 404, before Channels is asked.
+    let (status, _, _) = pilot.send(post("/account/channels/conn_missing/extension-pairing", "channeler", "", true)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(pairing_requests(&pilot).is_empty());
 }
 
 const EBAY_SCREEN: &str = "/account/channels/ebay";
