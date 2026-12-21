@@ -513,6 +513,19 @@ it.skipIf(!config)(
           );
         }
         const kept = (await rows(native)).map(({ stamped, ...r }) => r);
+        // A pending email another writer altered is rewritten by the replay:
+        // its message and correlation return and its attempt limit is raised
+        // back, while its earlier schedule is kept.
+        const tamper = async (targets: readonly PgQueryable[]) => {
+          for (const db of targets)
+            await db.query(
+              `UPDATE notification_outbox SET message_json='{"tampered":true}',correlation_id='tampered',max_attempts=3
+                WHERE outbox_id=(SELECT min(outbox_id) FROM notification_outbox WHERE status='pending' AND projection_name=$1)`,
+              [identity],
+            );
+          expect((await rows(native)).map(({ stamped, ...r }) => r)).not.toEqual(kept);
+        };
+        await tamper([native, inc]);
         note("f-steps", await recoverUntilSettled(probe));
         let settled = "completed";
         await leased(otherControl, "shipment-email-incumbent", (ctx) =>
@@ -531,6 +544,7 @@ it.skipIf(!config)(
         console.info("f: replay in place settles revision 1 over the kept rows");
 
         // An operator's rebuild replays even a current group over its rows.
+        await tamper([native]);
         note("g-steps", await recoverUntilSettled(probe, await probe({ step: "rebuild" })));
         expect((await rows(native)).map(({ stamped, ...r }) => r)).toEqual(kept);
         note("g-after", await probe());
