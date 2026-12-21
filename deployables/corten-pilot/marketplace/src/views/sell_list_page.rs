@@ -17,7 +17,10 @@ use corten::{
 };
 use platform::{
     theme::gap_3,
-    ui::{empty_state::EmptyState, stack::{Gap, Stack as KitStack}},
+    ui::{
+        empty_state::EmptyState,
+        stack::{Gap, Stack as KitStack},
+    },
 };
 
 use crate::{

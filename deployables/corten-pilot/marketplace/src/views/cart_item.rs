@@ -667,17 +667,17 @@ pub fn EmptyCart(t: CartMsg, missing: bool) -> impl Render {
     html! {
         <div id={CartCostsId} class={CartEmpty}>
             <EmptyState title={t.page_your_cart_is_empty()}>
-            if missing {
-                <p class={Muted}>{t.route_cart_missing_after_fresh_write()}</p>
-                <p><CheckoutLink href={&url::Cart::default().href()} label={t.page_refresh_cart()} primary={false} /></p>
-            } else {
-                <p class={Muted}>{t.page_browse_the_marketplace_and_add_a()}</p>
-                <div class={Cue}>
-                    <p class={NoticeTitle}>{t.page_empty_cart_protection_title()}</p>
-                    <p class={Muted}>{t.page_empty_cart_protection_description()}</p>
-                </div>
-            }
-            <p><CheckoutLink href={&link("/search")} label={t.page_keep_shopping()} primary /></p>
+                if missing {
+                    <p class={Muted}>{t.route_cart_missing_after_fresh_write()}</p>
+                    <p><CheckoutLink href={&url::Cart::default().href()} label={t.page_refresh_cart()} primary={false} /></p>
+                } else {
+                    <p class={Muted}>{t.page_browse_the_marketplace_and_add_a()}</p>
+                    <div class={Cue}>
+                        <p class={NoticeTitle}>{t.page_empty_cart_protection_title()}</p>
+                        <p class={Muted}>{t.page_empty_cart_protection_description()}</p>
+                    </div>
+                }
+                <p><CheckoutLink href={&link("/search")} label={t.page_keep_shopping()} primary /></p>
             </EmptyState>
         </div>
     }
