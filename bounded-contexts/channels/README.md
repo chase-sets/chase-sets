@@ -206,7 +206,10 @@ health from claim heartbeats, release listing clamps, or change manual actions.
 
 The existing sessionless `/channel-connector/oauth` mount also serves POST
 `/connections/:connectionId/claim`, `/report`, and `/ingest`. Each operation uses
-the connection-bound connector bearer, never seller or agent authority. Claim
+the connection-bound connector bearer, never seller or agent authority. Report and
+ingest check that bearer before reading a body, which can be tens of megabytes; the
+ingress accepts the same size on this route (`doksIngress.uploads` in the platform
+Helm chart). Claim
 commits its fenced last-seen and served-window observation before invoking the
 producer's own reservation transaction and canonical health hold. Report preserves
 the producer outcome and context-free run-settlement fields. Client-supplied

@@ -178,6 +178,7 @@ function validCandidate() {
       readAuthority: vi.fn(),
       withAuthority: vi.fn(),
       withGrantAuthority: vi.fn(),
+      verifyCredential: vi.fn(),
       readStagedImportDispatchPolicy: vi.fn(),
       claim: vi.fn(),
       report: vi.fn(),

@@ -164,6 +164,7 @@ describe("connector-feed-bootstrap-and-manifest", () => {
     expect(denied.status).toBe(401);
   });
   it.each([
+    "verifyCredential",
     "claim",
     "report",
     "ingest",

@@ -474,6 +474,12 @@ export function createConnectorFeedRuntime(
     context: EventStoreContext,
     remoteRevocation: "unconfirmed",
   ) => disconnect(input, context, db, remoteRevocation);
+  /** The live grant behind a connector's token for this connection. Work still needs `withAuthority`. */
+  async function verifyCredential(input: Readonly<{ token: string; connectionId: string }>) {
+    const grant = await oauth().resolveToken(input.token);
+    if (!grant || grant.connectionId !== input.connectionId) throw new ConnectorPairingError("invalid-credential");
+    return grant;
+  }
   async function withAuthority<T>(
     input: Readonly<{ token: string; connectionId: string; operation: ConnectorOperation }>,
     work: (authority: ConnectorAuthority, db: PgQueryable, accessExpiresAtMs: number) => Promise<T>,
@@ -484,8 +490,7 @@ export function createConnectorFeedRuntime(
     const connectionId = connectorString(checked.connectionId);
     if (!connectorOperations.some((operation) => operation === checked.operation))
       throw new ConnectorPairingError("invalid-request");
-    const grant = await oauth().resolveToken(token);
-    if (!grant || grant.connectionId !== connectionId) throw new ConnectorPairingError("invalid-credential");
+    const grant = await verifyCredential({ token, connectionId });
     return transact({ accountId: grant.accountId, connectionId }, async (db, state) => {
       const current = await oauth().resolveToken(token);
       const authority = await readAuthorityLocked(db, { accountId: grant.accountId, connectionId }, state);
@@ -578,6 +583,7 @@ export function createConnectorFeedRuntime(
       });
     },
     readAuthority,
+    verifyCredential,
     withAuthority,
     async withGrantAuthority<T>(
       token: string,
