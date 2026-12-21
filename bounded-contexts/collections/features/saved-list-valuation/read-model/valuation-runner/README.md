@@ -74,6 +74,10 @@ a bounded cascade budget of 100 as well.
   which case both sides quarantine the stream.
 - A stall holds both members until an operator hands the group back to the
   incumbent, which applies the fact; the native runner continues after it.
+- A reset and replay with a blocked Collections stream stops before Pricing,
+  as a pass does, while the incumbent's replay also refills the estimates.
+  Neither completes the rebuild, so the group stays in its rebuilding
+  generation on both sides until the blocked stream is resolved.
 
 ## Evidence and cutover
 

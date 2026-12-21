@@ -141,13 +141,16 @@ fn replays_both_incumbent_subscriptions_in_manifest_order() {
         assert_eq!(s["inlineApply"], json!(false));
         assert_eq!(s["eventTypes"], json!(events));
         assert_eq!(replay.event_types, events);
-        let handlers: Vec<&str> = s["handlers"]
+        let mut handlers: Vec<&str> = s["handlers"]
             .as_object()
             .unwrap()
             .keys()
             .map(String::as_str)
             .collect();
-        assert_eq!(handlers, events);
+        handlers.sort_unstable();
+        let mut types = events.to_vec();
+        types.sort_unstable();
+        assert_eq!(handlers, types);
     }
     const { assert!(LISTS_ORDER < ESTIMATES_ORDER) };
 }
