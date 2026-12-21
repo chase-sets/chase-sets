@@ -435,7 +435,7 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "payments-order-input-projection",
     sourceContextName: "ordering",
   }),
-  "refunds": Object.freeze({
+  refunds: Object.freeze({
     targetContextName: "payments",
     projectionName: "payments-refund-projection",
     sourceContextName: "payments",

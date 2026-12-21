@@ -37,13 +37,7 @@ const key = identity + ":payments:v1";
 const leaseName = "projection-group:payments." + identity;
 const eventTypes = ["payments.refund-failed", "payments.refund-issued", "payments.refund-requested"];
 const roles = ["refund_source_reader", "refund_target_writer", "refund_lease_writer"] as const;
-const schemas = [
-  "refund_events",
-  "refund_native",
-  "refund_control",
-  "refund_incumbent",
-  "incumbent_control",
-] as const;
+const schemas = ["refund_events", "refund_native", "refund_control", "refund_incumbent", "incumbent_control"] as const;
 
 function configuration() {
   const url = process.env.PAYMENTS_REFUND_RUNNER_URL,
@@ -478,10 +472,19 @@ it.skipIf(!config)(
           seller_funded_amount: "10.00",
           processor_refund_reference: "re_rfd_a",
         });
-        expect(await page("rfd_b")).toMatchObject({ status: "issued", failure_code: null, processor_refund_reference: null });
+        expect(await page("rfd_b")).toMatchObject({
+          status: "issued",
+          failure_code: null,
+          processor_refund_reference: null,
+        });
         expect(await page("rfd_c")).toMatchObject({ remedy_id: null, liability_funding_kind: null });
         expect(await page("rfd_d")).toMatchObject({ remedy_id: null });
-        expect(await page("rfd_e")).toMatchObject({ remedy_id: "false", coverage_id: "0", refund_trigger: "", reason_code: null });
+        expect(await page("rfd_e")).toMatchObject({
+          remedy_id: "false",
+          coverage_id: "0",
+          refund_trigger: "",
+          reason_code: null,
+        });
         expect(await page("rfd_f")).toMatchObject({ amount: "12.50", reason: "true", liability_funding_kind: "1" });
         expect(await page("42")).toMatchObject({ payment_id: "7" });
         expect(await page("rfd_h")).toMatchObject({ order_ids: '"ord_9"' });
@@ -519,11 +522,11 @@ it.skipIf(!config)(
         }
         note("f-steps", await recoverUntilSettled(probe));
         let settled = "completed";
-        await leased(otherControl, "refund-incumbent", (ctx) => syncProjectionGroup(incumbent(inc, source).group, ctx)).catch(
-          (error: unknown) => {
-            settled = error instanceof Error ? error.message : "rejected";
-          },
-        );
+        await leased(otherControl, "refund-incumbent", (ctx) =>
+          syncProjectionGroup(incumbent(inc, source).group, ctx),
+        ).catch((error: unknown) => {
+          settled = error instanceof Error ? error.message : "rejected";
+        });
         note("f-incumbent", settled);
         const withoutStray = (r: Record<string, unknown>[]) => r.filter((p) => p.refund_id !== "rfd_stray");
         expect(withoutStray(await rows(native))).toEqual(withoutStray(await rows(inc)));
