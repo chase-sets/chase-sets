@@ -676,10 +676,7 @@ it.skipIf(!config)(
         );
         note("e-handback-generation", JSON.stringify(await generation(native)));
         const hl = await ledger(native);
-        note(
-          "e-handback-ledger",
-          JSON.stringify([hl.length, hl.filter(isZ).map((r) => r.status)]),
-        );
+        note("e-handback-ledger", JSON.stringify([hl.length, hl.filter(isZ).map((r) => r.status)]));
         // The incumbent's second sync on its own target takes the same path,
         // so both targets settle alike.
         let incumbentAgain = "completed";
