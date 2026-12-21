@@ -685,15 +685,17 @@ it.skipIf(!config)(
         const [nl, il] = [await ledger(native), await ledger(inc)];
         expect(nl.slice(0, -1)).toEqual(il.slice(0, nl.length - 1));
         note("e-ledger", JSON.stringify([nl.length, il.length, nl.at(-1)?.stream_id, nl.at(-1)?.status]));
-        // Handback: the incumbent's replay on the native target applies the
-        // stalls, quarantines ref_z again and refuses completion the same way.
+        // Handback: the incumbent's sync on the native target resumes the
+        // rebuild the native step began, applies the stalls and quarantines
+        // ref_z again. Resuming, it completes the rebuild with the stream
+        // blocked, as a second sync on its own target does.
         let handback = "completed";
         await leased(control, "refund-email-incumbent", (ctx) => syncProjectionGroup(incumbent(native, source).group, ctx)).catch(
           (error: unknown) => {
             handback = error instanceof Error ? error.message : "rejected";
           },
         );
-        note("e-handback", handback === incumbentRebuild ? "same" : handback);
+        note("e-handback", handback);
         const hq = await quarantineDetail(native);
         const isZh = (r: Record<string, unknown>) => String(r.stream_id).endsWith("ref_z");
         note(
@@ -702,10 +704,19 @@ it.skipIf(!config)(
         );
         note("e-handback-generation", JSON.stringify(await generation(native)));
         const hl = await ledger(native);
-        console.info("handback receipts", JSON.stringify(receipts.slice(-4)), JSON.stringify(hl.slice(-6).map((r) => [r.stream_id, r.status])));
-        console.info("handback ledger", JSON.stringify([hl.length]));
         note("e-handback-ledger", JSON.stringify([hl.length, hl.filter((r) => String(r.stream_id).endsWith("ref_z")).map((r) => r.status)]));
+        // The incumbent's second sync on its own target resumes its refused
+        // rebuild the same way, so both targets settle alike.
+        let incumbentAgain = "completed";
+        await leased(otherControl, "refund-email-incumbent", (ctx) => syncProjectionGroup(incumbent(inc, source).group, ctx)).catch(
+          (error: unknown) => {
+            incumbentAgain = error instanceof Error ? error.message : "rejected";
+          },
+        );
+        expect(incumbentAgain).toBe(handback);
+        expect(await generation(native)).toEqual(await generation(inc));
         expect(await rows(native)).toEqual(await rows(inc));
+        expect(await quarantineDetail(native)).toEqual(await quarantineDetail(inc));
         console.info("e: replay with blocked streams settles the same on both; the stall stops the native replay");
       });
       console.info("receipts", JSON.stringify(receipts));
@@ -768,6 +779,9 @@ const RECEIPTS = [
   // The native replay stops at the first stalled fact again; the incumbent's
   // applies the three stalls and records the quarantined one.
   'e-ledger=[17,20,"payments.refund-ref_o","transient"]',
-  // Handing the replay back converges both targets.
-  "e-handback=same",
+  // Handing the replay back converges the rows and quarantine.
+  "e-handback=completed",
+  'e-handback-z=[["blocked",null],["blocked",0]]',
+  'e-handback-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+  'e-handback-ledger=[20,["poison"]]',
 ];
