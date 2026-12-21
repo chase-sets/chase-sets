@@ -2244,6 +2244,19 @@ describeDb("projection operations Postgres integration", () => {
       state: "active",
     });
     await expect(readProjectedItems()).resolves.toEqual([{ item_id: "item-1", seen_count: 1 }]);
+
+    // Outside a rebuild, a blocked stream does not stop the routine sync.
+    const active = await readGeneration();
+    await createPostgresEventStore({ pool: pools.source }).appendToStream({
+      streamId: "source.item-2",
+      expectedVersion: "no_stream",
+      context: createEventStoreContext(),
+      events: [{ eventType: "source.item-recorded", payload: { itemId: "item-2" } }],
+    });
+    targetPorts.failProjectionOnce = () => true;
+    await expect(syncProjectionGroup(group)).resolves.toBeUndefined();
+    expect(group.getStatus().blockedStreamCount).toBe(1);
+    await expect(readGeneration()).resolves.toEqual(active);
   });
 
   it("load-projection-group-generation qualified folded query captures absence and active idle sync issues no marker statement", async () => {
