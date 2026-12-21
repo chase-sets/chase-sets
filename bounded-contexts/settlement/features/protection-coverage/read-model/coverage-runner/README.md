@@ -49,13 +49,30 @@ from outside the group refuses it.
   reproduce, so the group needs a handback to pass them. Every later truncate
   and replay over a history that holds such a fact stops there again and
   needs the same handback.
+- A number beyond the double range (`1e400`) in a fact payload does not
+  parse, so its page stalls the group the same way.
 
 ## Readers
 
 All reservations of a currency fold into one pool stream, so a quarantined
 coverage fact holds back every later coverage fact of that currency.
-Operators read these tables for reconciliation and metrics; the pool
-aggregate, not this projection, decides availability.
+Money and workflow paths read these tables, not only operators:
+
+- the wallet payment source projection reads a coverage row
+  (`protectionCoverage.getCoverage`) to decide refund liability, and a
+  missing row means no reservation;
+- the inventory recovery workflow (`getProtectionCoverageByRemedy`) waits
+  until the originating coverage is settled here;
+- the runtime's reported availability (`getProtectionCoverageAvailability`)
+  is computed from this projection, mirroring the pool aggregate, which
+  decides new reservations;
+- reconciliation and metrics, and the retention policy treats the tables as
+  accounting evidence.
+
+So a native stall, quarantine or handback lag delays refund liability and
+recovery posting, not just reporting. A truncate and replay empties them
+until it completes, as the incumbent's reset does; an operator rebuild on a
+deployed environment has that cost.
 
 ## Evidence and cutover
 
