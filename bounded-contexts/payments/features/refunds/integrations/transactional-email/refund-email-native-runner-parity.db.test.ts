@@ -702,6 +702,8 @@ it.skipIf(!config)(
         );
         note("e-handback-generation", JSON.stringify(await generation(native)));
         const hl = await ledger(native);
+        console.info("handback receipts", JSON.stringify(receipts.slice(-4)), JSON.stringify(hl.slice(-6).map((r) => [r.stream_id, r.status])));
+        console.info("handback ledger", JSON.stringify([hl.length]));
         note("e-handback-ledger", JSON.stringify([hl.length, hl.filter((r) => String(r.stream_id).endsWith("ref_z")).map((r) => r.status)]));
         expect(await rows(native)).toEqual(await rows(inc));
         console.info("e: replay with blocked streams settles the same on both; the stall stops the native replay");
