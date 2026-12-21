@@ -106,7 +106,7 @@ export const channelsEnglishTranslations = {
   "channels.ebay.matches.legacy.blocker.marketplace":
     "Listed on another eBay site. Manage it there; Chase Sets lists on eBay US.",
   "channels.ebay.matches.legacy.blocker.on-hold":
-    "eBay has this listing on hold. Resolve the hold in Seller Hub, then check again.",
+    "eBay is reviewing this listing. Resolve any issue in Seller Hub, then check again.",
   "channels.ebay.matches.legacy.blocker.variations":
     "Listings with variations stay on eBay. Keep managing it in Seller Hub.",
   "channels.ebay.matches.legacy.blocker.missing-sku":

@@ -3846,7 +3846,7 @@ export const englishTranslations = {
   "channels.ebay.matches.legacy.blocker.lot": "Lots stay on eBay. Keep managing it in Seller Hub.",
   "channels.ebay.matches.legacy.blocker.marketplace": "Listed on another eBay site. Manage it there; Chase Sets lists on eBay US.",
   "channels.ebay.matches.legacy.blocker.missing-sku": "Add a custom label (SKU) to this listing in Seller Hub, then check again.",
-  "channels.ebay.matches.legacy.blocker.on-hold": "eBay has this listing on hold. Resolve the hold in Seller Hub, then check again.",
+  "channels.ebay.matches.legacy.blocker.on-hold": "eBay is reviewing this listing. Resolve any issue in Seller Hub, then check again.",
   "channels.ebay.matches.legacy.blocker.price": "Give it a fixed price in US dollars in Seller Hub, then check again.",
   "channels.ebay.matches.legacy.blocker.quantity": "Set the quantity available in Seller Hub (1 for a graded card), then check again.",
   "channels.ebay.matches.legacy.blocker.stock": "Your inventory doesn’t have this copy in the listed quantity and grade. Correct the listing or your inventory, then check again.",
