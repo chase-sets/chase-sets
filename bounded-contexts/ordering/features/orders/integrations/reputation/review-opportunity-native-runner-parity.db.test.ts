@@ -379,8 +379,41 @@ async function withProbe(
   }
 }
 
-// Pinned from the first PostgreSQL 18 run; PostgreSQL 16 must match.
-const RECEIPTS: string[] = [];
+// Identical on PostgreSQL 18 and 16.
+const RECEIPTS: string[] = [
+  "empty=applied 0:0:0 0:0:0 0:0:0 0:0:0",
+  "a=applied 4:4:0 1005:5:0 2005:5:0 3017:17:0",
+  "b-incumbent=4",
+  "b-native=applied 6:1:0 1007:1:0 2007:1:0 3019:1:0",
+  // A lost marker resets and replays all four members in one step and settles,
+  // as the incumbent's sync does; an operator rebuild does the same.
+  "f-steps=reset,completed 6:6:0 1007:7:0 2007:7:0 3019:19:0",
+  "f-incumbent=completed",
+  'f-generation={"state":"active","rebuilding":false,"projection_revision":2}',
+  "f-current=current",
+  "f-after=applied 6:0:0 1007:0:0 2007:0:0 3019:0:0",
+  "g-steps=reset,completed 6:6:0 1007:7:0 2007:7:0 3019:19:0",
+  "g-after=applied 6:0:0 1007:0:0 2007:0:0 3019:0:0",
+  // The Marketplace member refuses its page on the object author.
+  "d-stall=page refused",
+  "d-incumbent=1",
+  "d-resume=applied 7:0:0 1008:0:0 2008:0:0 3021:1:0",
+  "c-marketplace=applied 7:0:0 1008:0:0 2008:0:0 3025:4:3",
+  // Fulfillment's blocked streams halt Platform Operations and Marketplace.
+  "c-fulfillment=applied 8:1:0 1011:3:2",
+  'c-blocked=[["fulfillment.shipment-s1",1],["fulfillment.shipment-s12",0],["marketplace.review-opportunity-ord_none",0],["marketplace.review-r10",1],["marketplace.review-r13",0]]',
+  // Retrying a blocked stream on each member re-applies its fact, which still fails.
+  "e-retry=still blocked",
+  "e-retry=still blocked",
+  "e-retry-none=already resolved",
+  "e-retry-foreign=retry refused",
+  "e-retry-incumbent=still-blocked",
+  "e-retry-incumbent=still-blocked",
+  // The native replay stops at the object author the incumbent applied on
+  // handback; the incumbent at its blocked streams.
+  "h-steps=reset,recovery database error",
+  "h-incumbent=Projection group 'ordering.ordering-order-review-opportunity-projection' cannot complete rebuild with blocked streams.",
+];
 
 const config = configuration();
 it.skipIf(!config)(
@@ -544,8 +577,16 @@ it.skipIf(!config)(
         await opportunity("ord_2", fact("ord_2", "4"));
         await opportunity("ord_5", { ...fact("ord_5", "2"), generation: 2 });
         await opportunity("ord_6", fact("ord_6", "1", { generatedAt: "2026-12-01T00:00:00.1234567Z" }));
-        await opportunity("ord_7", fact("ord_7", "1", { buyerToSeller: slot("buyer", { activeReviewId: "rev_7", activeReviewRevealedAt: at(3) }) }));
-        await opportunity("ord_8", fact("ord_8", "1", { sellerToBuyer: slot("seller", { activeReviewRevealedAt: at(3) }) }));
+        await opportunity(
+          "ord_7",
+          fact("ord_7", "1", {
+            buyerToSeller: slot("buyer", { activeReviewId: "rev_7", activeReviewRevealedAt: at(3) }),
+          }),
+        );
+        await opportunity(
+          "ord_8",
+          fact("ord_8", "1", { sellerToBuyer: slot("seller", { activeReviewRevealedAt: at(3) }) }),
+        );
         await opportunity("ord_long", fact("o".repeat(257), "1", { orderId: "o".repeat(257) }));
         note("a", await probe());
         await ts();
