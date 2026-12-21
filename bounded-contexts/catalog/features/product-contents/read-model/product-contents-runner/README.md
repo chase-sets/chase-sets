@@ -88,13 +88,17 @@ census the stored resolved facts for the stalling shapes above: one such fact
 stalls the group until a handback.
 A census proves less here than for most groups. Its disposable target's event
 store holds none of the source's streams, so the version guard never finds an
-older fact and every fact writes. Its content types and inclusion policies,
-which the API writes directly and no group owns, are empty, and so are its
-Catalog items unless `catalog-item` runs in the same census. So every line
-upsert fails a foreign key and quarantines its container's stream, and the
-stream's later facts are deferred unread. A census therefore checks the shapes
-of each container's first resolved fact and of facts with no lines, and counts
-the containers; a stall it reports is still real. Once the host serves the
+older fact and every fact writes, in stored order. The content types and
+inclusion policies the lines reference are written by the seed and the API
+directly, and no group owns them, so the census copies both tables from the
+deployed Catalog database (over its read-only source session) into the target
+before it rebuilds this group, and reports their row counts. Name
+`catalog-item` before this group in the same census, or every line fails the
+Catalog item foreign key and quarantines its container's stream. With both, a
+census checks every stored resolved fact's shape and its lines' references
+against the deployed rows; a stall or quarantine it reports is real, apart
+from a line whose content type or policy was deleted after its fact, which the
+deployed table no longer holds. Once the host serves the
 group, the stream read runs on Catalog's own database through the host's one
 Catalog binding, the same role that already reads Catalog's facts as this
 group's source.

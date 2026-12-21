@@ -122,16 +122,42 @@ type GroupReport = Readonly<{
   checkpoints?: readonly number[];
 }>;
 
+type ReferenceReport = Readonly<{ table: string; rows: number }>;
+
 /** The binary's report, accepted only in its closed shape. */
-export function parseBinaryReport(text: string, plan: CensusPlan): readonly GroupReport[] {
+export function parseBinaryReport(
+  text: string,
+  plan: CensusPlan,
+): Readonly<{ groups: readonly GroupReport[]; reference: readonly ReferenceReport[] }> {
   const report: unknown = JSON.parse(text);
-  const shape = report as { target?: unknown; groups?: unknown };
-  if (!report || typeof report !== "object" || shape.target !== plan.target || !Array.isArray(shape.groups))
+  const shape = report as { target?: unknown; groups?: unknown; reference?: unknown };
+  if (
+    !report ||
+    typeof report !== "object" ||
+    shape.target !== plan.target ||
+    !Array.isArray(shape.groups) ||
+    !Array.isArray(shape.reference) ||
+    !Object.keys(report).every((key) => ["groups", "reference", "target"].includes(key))
+  )
     throw new Error("The census binary returned an unexpected report.");
   const count = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+  // Reference tables copied into the target before a group's rebuild: table names and row counts only.
+  const reference = (shape.reference as Record<string, unknown>[]).map((entry, i, all) => {
+    if (
+      !entry ||
+      typeof entry !== "object" ||
+      Object.keys(entry).sort().join() !== "rows,table" ||
+      typeof entry.table !== "string" ||
+      !identifier.test(entry.table) ||
+      all.findIndex((other) => other?.table === entry.table) !== i ||
+      !count(entry.rows)
+    )
+      throw new Error("The census binary returned an unexpected reference entry.");
+    return entry as ReferenceReport;
+  });
   const groups = shape.groups as Record<string, unknown>[];
   if (groups.length !== plan.groups.length) throw new Error("The census binary skipped a group.");
-  return groups.map((entry, i) => {
+  const entries = groups.map((entry, i) => {
     const keys = Object.keys(entry).sort();
     const allowed = ["checkpoints", "error", "group", "outcome", "processed", "steps"];
     if (
@@ -148,6 +174,7 @@ export function parseBinaryReport(text: string, plan: CensusPlan): readonly Grou
       throw new Error("The census binary returned an unexpected group entry.");
     return entry as GroupReport;
   });
+  return { groups: entries, reference };
 }
 
 const identifier = /^[a-z][a-z0-9_]{0,62}$/u;
@@ -334,7 +361,7 @@ export async function runNativeGroupCensus(options: CensusOptions) {
       control: verified(control),
       ...(plan.indexing === undefined ? {} : { indexing: plan.indexing }),
     };
-    const groups = parseBinaryReport(
+    const { groups, reference } = parseBinaryReport(
       await runBinary(options.binary, runnerTemp, input, options.timeoutMs ?? 50 * 60_000),
       plan,
     );
@@ -357,6 +384,7 @@ export async function runNativeGroupCensus(options: CensusOptions) {
       disposablePostgres: String(postgres),
       result: clean ? "clean" : "review",
       groups,
+      reference,
       ...counts,
     };
     await mkdir(dirname(options.out), { recursive: true });

@@ -425,6 +425,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "marketplace-offer-policy-projection",
     sourceContextName: "marketplace",
   }),
+  "review-hold": Object.freeze({
+    targetContextName: "marketplace",
+    projectionName: "marketplace-review-hold-projection",
+    sourceContextName: "marketplace",
+  }),
   "ordering-supply": Object.freeze({
     targetContextName: "ordering",
     projectionName: "ordering-inventory-supply-input-projection",

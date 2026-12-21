@@ -1,6 +1,7 @@
 //! A label batch's labels and packing slips. First what is ready (`All 42 labels are ready` or
 //! `40 of 42 labels are ready`), then one Print button per label size and provider mode that opens every bought
-//! label of that group as one PDF in package order (`Print 40 4x6 test labels`), with each package's
+//! label of that group as one PDF in package order (`Print 40 4x6 test labels`), one per hundred packages
+//! in a larger batch (`Print 100 7x3 test labels, packages 101 to 200`), with each package's
 //! own label folded under it, then the slip size and Print, then one slip per package: its number,
 //! where it goes and where from, and every order it holds with that order's lines and no prices.
 //! A test label never counts as ready: it says `Test label, not valid for shipping` beside its
@@ -15,7 +16,7 @@ use platform::ui::button::{Button, ButtonSize, ButtonVariant};
 
 use crate::{
     app::url,
-    batch_documents::{Documents, Slip, SlipOrder},
+    batch_documents::{Documents, Sheet, Slip, SlipOrder},
     packing_slips::Format,
     text::{Pilot, pilot},
 };
@@ -46,6 +47,39 @@ fn known_sheet_mode(mode: &Option<String>) -> Option<&str> {
     mode.as_deref().filter(|mode| matches!(*mode, "test" | "production"))
 }
 
+/// One sheet's Print button: what it prints and, when the batch prints in parts of a hundred
+/// packages, which packages. Its `part` is sent only past the first, as the API reads no part as 1.
+struct SheetLink<'a> {
+    sheet: &'a Sheet,
+    mode: Option<&'a str>,
+    part: Option<String>,
+    text: String,
+}
+
+fn sheet_links<'a>(t: Pilot, sheets: &'a [Sheet]) -> Vec<SheetLink<'a>> {
+    let parts = sheets.iter().any(|sheet| sheet.part.is_some_and(|part| part > 1));
+    sheets
+        .iter()
+        .map(|sheet| {
+            let mode = known_sheet_mode(&sheet.mode);
+            let size = sheet.size.as_str();
+            let count = sheet.count;
+            let text = match mode {
+                Some("test") => t.postage_docs_sheet_test(pilot::PostageDocsSheetTest { count, size }).to_string(),
+                Some(_) => t.postage_docs_sheet_production(pilot::PostageDocsSheetProduction { count, size }).to_string(),
+                None => t.postage_docs_sheet(pilot::PostageDocsSheet { count, size }).to_string(),
+            };
+            let text = match (parts, sheet.first_package, sheet.last_package) {
+                (true, Some(first), Some(last)) => {
+                    t.postage_docs_sheet_range(pilot::PostageDocsSheetRange { sheet: &text, first, last }).to_string()
+                }
+                _ => text,
+            };
+            SheetLink { sheet, mode, part: sheet.part.filter(|part| *part > 1).map(|part| part.to_string()), text }
+        })
+        .collect()
+}
+
 /// The page.
 #[component(css)]
 pub fn BatchDocumentsPage<'a>(t: Pilot, documents: &'a Documents, format: Format) -> impl Render {
@@ -56,6 +90,7 @@ pub fn BatchDocumentsPage<'a>(t: Pilot, documents: &'a Documents, format: Format
         t.postage_docs_missing(pilot::PostageDocsMissing { ready: documents.label_count, total: documents.package_count })
             .to_string()
     };
+    let sheets = sheet_links(t, &documents.sheets);
     html! {
         <div class={Page}>
             <div class={Screen}>
@@ -72,24 +107,18 @@ pub fn BatchDocumentsPage<'a>(t: Pilot, documents: &'a Documents, format: Format
                     <h2>{t.postage_docs_labels()}</h2>
                     if !documents.sheets.is_empty() {
                         <div class={Actions}>
-                            for sheet in &documents.sheets {
-                                if let Some(mode) = known_sheet_mode(&sheet.mode) {
+                            for link in &sheets {
+                                if let Some(mode) = link.mode {
                                     <a
                                         class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}}
-                                        href={url::PostageLabels{batch:Some(&documents.attempt),size:Some(&sheet.size),mode:Some(mode)}}
+                                        href={url::PostageLabels{batch:Some(&documents.attempt),size:Some(&link.sheet.size),mode:Some(mode),part:link.part.as_deref()}}
                                         target="_blank"
                                         rel="noopener"
                                     >
-                                        if mode == "test" {
-                                            {t.postage_docs_sheet_test(pilot::PostageDocsSheetTest { count: sheet.count, size: &sheet.size })}
-                                        } else {
-                                            {t.postage_docs_sheet_production(pilot::PostageDocsSheetProduction { count: sheet.count, size: &sheet.size })}
-                                        }
+                                        {&link.text}
                                     </a>
                                 } else {
-                                    <span>
-                                        {t.postage_docs_sheet(pilot::PostageDocsSheet { count: sheet.count, size: &sheet.size })}
-                                    </span>
+                                    <span>{&link.text}</span>
                                 }
                             }
                         </div>

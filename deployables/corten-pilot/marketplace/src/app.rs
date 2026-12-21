@@ -1785,12 +1785,14 @@ pub mod url {
         }
 
         /// A label batch's bought labels of one `size` (`4x6` or `7x3`) and `mode` (`test` or
-        /// `production`) as one PDF in package order, to print (`batch` names it).
+        /// `production`) as one PDF in package order, to print (`batch` names it). A batch of more
+        /// than a hundred packages prints in parts of a hundred: `part`, from 1, absent for the first.
         #[route("/account/sales/shipments/postage/labels", get = crate::batch_documents::labels)]
         pub struct PostageLabels<'a> {
             pub batch: Option<&'a str>,
             pub size: Option<&'a str>,
             pub mode: Option<&'a str>,
+            pub part: Option<&'a str>,
         }
 
         /// The command center (see `command_center`); its actions post to it.
