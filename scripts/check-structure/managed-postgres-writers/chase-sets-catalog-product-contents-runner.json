@@ -1,6 +1,6 @@
 {
   "dir": "bounded-contexts/catalog/features/product-contents/read-model/product-contents-runner",
-  "holds": "The Catalog Product Contents runner holds Catalog's Product Contents deletes and upserts under its per-selection advisory lock, and reads the shared Fact and the Product Contents event streams.",
+  "holds": "The Catalog Product Contents runner holds Catalog's Product Contents deletes and upserts under its per-container advisory lock, and reads the shared Fact and the Product Contents event streams.",
   "manifest": "b9aa265c7bc836c05f94965ee4005adbed2a82893f8948e2e1d3a02861d571c9",
   "consumers": {
     "examples/catalog_product_contents_runner_parity.rs": "f410220e3fff9b803cee0033694f81815f4152155815ec401b1ef901d8a85ac7",

@@ -1,7 +1,6 @@
 use crate::{
     DELETE_SQL, LOCK_SQL, OWNED_TABLES, REPLAY, RESOLVED, STREAM_PAGE, STREAM_PREFIXES, STREAM_SQL,
-    Statement, Stop, Stored, TRUNCATE, UPSERT_SQL, data, delete, lines, page, target, upsert,
-    writes,
+    Statement, Stop, Stored, TRUNCATE, UPSERT_SQL, data, page, statements, target, writes,
 };
 use bytes::BytesMut;
 pub use chase_sets_projection_runner::postgres::{
@@ -208,9 +207,8 @@ impl Projection for Contents {
         if !writes(&target, &stored, row.version).map_err(stopped)? {
             return Ok(());
         }
-        run(handler, &delete(data).map_err(stopped)?).await?;
-        for line in lines(data).map_err(stopped)? {
-            run(handler, &upsert(data, line).map_err(stopped)?).await?;
+        for statement in statements(data).map_err(stopped)? {
+            run(handler, &statement).await?;
         }
         Ok(())
     }

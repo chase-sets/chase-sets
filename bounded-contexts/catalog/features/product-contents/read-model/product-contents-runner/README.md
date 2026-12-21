@@ -35,7 +35,10 @@ objects with string ids or that repeat a dimension (the fact's own or those of
 a newer stored resolved fact visited before the match), lines that are not an
 array or empty string, and a line that is not an object or has no display name
 and a non-string content type id. PostgreSQL's rejections (a foreign key, an
-integer or time it cannot parse) quarantine on both sides too. The plan is in
+integer or time it cannot parse) quarantine on both sides too. The port plans
+the delete and every upsert before running any, and decides the container id
+before a selection stall, so a throw anywhere in a fact outranks a stall and
+the stream quarantines as the incumbent's does. The plan is in
 `src/lib.rs`; the statements run in `src/postgres.rs`.
 
 The reset is the group's `truncate-owned-tables` over its one table, through
@@ -49,11 +52,14 @@ outside the group refuses it.
   applied. The incumbent's page read refuses the first itself. It applies the
   others, an object as `JSON.stringify` in its jsonb key order, which this
   port does not reproduce, so the group needs a handback to pass them.
-- A selected option id outside printable ASCII stalls the group. The
-  incumbent sorts and compares selections with `localeCompare`; within
+- A selected dimension id outside printable ASCII stalls the group. The
+  incumbent sorts selections by dimension with `localeCompare`; within
   printable ASCII that collation tells every two distinct ids apart, so this
   port compares the trimmed pairs as sets, and beyond it does not reproduce
-  the collation.
+  the collation. Option ids are only compared for equality, since a dimension
+  appears once, so they never stall. A newer stored fact whose dimension is
+  outside printable ASCII cannot match the fact's own selection, so the guard
+  goes on to older facts without stalling.
 - A container stream the incumbent's complete read refuses (a payload that is
   not an object, metadata that is neither an object nor null, or versions
   that are not contiguous) stalls the group. The incumbent throws an event
@@ -75,8 +81,15 @@ handback in both directions, truncate and replay, operator rebuild, the
 throws, PostgreSQL rejections and retries, and the stalls. Before wiring,
 census the stored resolved facts for the stalling shapes above: one such fact
 stalls the group until a handback.
-A census rebuilds into a disposable target whose event store holds none of the
-source's streams, so there every fact writes and the census covers each fact's
-own shapes, not the stream read; that read runs on Catalog's own database once
-the host serves the group, where the target role already reads Catalog's event
-store.
+A census proves less here than for most groups. Its disposable target's event
+store holds none of the source's streams, so the version guard never finds an
+older fact and every fact writes. Its content types and inclusion policies,
+which the API writes directly and no group owns, are empty, and so are its
+Catalog items unless `catalog-item` runs in the same census. So every line
+upsert fails a foreign key and quarantines its container's stream, and the
+stream's later facts are deferred unread. A census therefore checks the shapes
+of each container's first resolved fact and of facts with no lines, and counts
+the containers; a stall it reports is still real. Once the host serves the
+group, the stream read runs on Catalog's own database through the host's one
+Catalog binding, the same role that already reads Catalog's facts as this
+group's source.

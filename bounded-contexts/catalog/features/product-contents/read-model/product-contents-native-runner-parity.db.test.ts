@@ -596,9 +596,13 @@ it.skipIf(!config)(
         // string; a container id that is a number or blank; a selection that
         // is a string or repeats a dimension; a line with no display name and
         // a numeric content type; an unknown content type, an unknown
-        // container item and a quantity that is not an integer; and a valid
-        // fact whose newer resolved fact's selection cannot be normalized.
-        // Each quarantines its stream while ci_3 keeps moving.
+        // container item and a quantity that is not an integer; a valid fact
+        // whose newer resolved fact's selection cannot be normalized; and throws
+        // the native runner would otherwise stall before: a numeric container
+        // id with a dimension outside printable ASCII, an array product id with
+        // lines that are not iterable, and an object line id before a null line.
+        // Each quarantines its stream while ci_3 keeps moving; lines that are an
+        // empty string only delete ci_3's rows before its next fact restores one.
         const q = (n: number) => "q" + n;
         await resolve(stream(q(1)), fact(q(1), null));
         await resolve(stream(q(2)), fact(q(2), {}));
@@ -617,6 +621,10 @@ it.skipIf(!config)(
         await resolve(stream(q(12)), fact(q(12), [line("l_q12", "ci_3", { quantity: "many" })]));
         await resolve(stream(q(13)), fact(q(13), [line("l_q13", "ci_3")]));
         await resolve(stream(q(13)), fact(q(13), [], { containerSelectedOptions: "x" }));
+        await resolve(stream(q(14)), fact(7, [], { containerSelectedOptions: [pair("caf\u00e9", "o1")] }));
+        await resolve(stream(q(15)), fact(q(15), {}, { containerProductId: ["p"] }));
+        await resolve(stream(q(16)), fact(q(16), [line({ x: 1 }, "ci_3"), null]));
+        await resolve(stream("ci_3"), fact("ci_3", ""));
         await resolve(stream("ci_3"), fact("ci_3", [line("l_3c", "ci_3", { quantity: 4 })]));
         note("d", await probe());
         await ts();
@@ -637,7 +645,7 @@ it.skipIf(!config)(
         console.info("d: throws and PostgreSQL rejections quarantine the same streams; retries match");
 
         // An array product id (a PostgreSQL array literal), an object line id
-        // (its JSON.stringify text) and a selection outside printable ASCII:
+        // (its JSON.stringify text) and a dimension outside printable ASCII:
         // the incumbent applies each; the native runner stalls the group
         // without writing, and the incumbent applies each on handback.
         const stalledAt: Record<string, number> = {};
@@ -661,7 +669,7 @@ it.skipIf(!config)(
             () =>
               resolve(
                 stream("k_s"),
-                fact("k_s", [line("l_s", "ci_4")], { containerSelectedOptions: [pair("d1", "caf\u00e9")] }),
+                fact("k_s", [line("l_s", "ci_4")], { containerSelectedOptions: [pair("caf\u00e9", "o1")] }),
               ),
             async (db: PgQueryable, _before: Awaited<ReturnType<typeof rows>>) =>
               expect((await rows(db)).map((r) => r.line_id)).toContain("l_s"),

@@ -138,9 +138,10 @@ pub enum Stop {
     /// `JSON.stringify` of the object in the key order its jsonb payload
     /// parsed to; this port does not reproduce that order, so it stalls.
     ObjectBind(&'static str),
-    /// A selected option id outside printable ASCII. The incumbent sorts and
-    /// compares selections with `localeCompare`, whose collation this port
-    /// does not reproduce beyond printable ASCII, so it stalls.
+    /// A selected dimension id outside printable ASCII. The incumbent sorts
+    /// selections by dimension with `localeCompare`, whose collation this port
+    /// does not reproduce beyond printable ASCII, so it stalls. Option ids are
+    /// only compared for equality, since a dimension appears once.
     Selection,
     /// The container's stored stream is not one the incumbent's complete
     /// read accepts: a payload that is not an object, metadata that is
@@ -214,9 +215,10 @@ fn truthy(value: Option<&Value>) -> bool {
 /// `normalizeOptionalSelectedOptions` as the guard calls it, after `?? undefined`:
 /// a missing or null selection is none. Anything but an array of objects
 /// whose two ids are strings throws, and so does a repeated dimension. The
-/// incumbent sorts the trimmed pairs with `localeCompare` only to compare
-/// them, so for ids in printable ASCII, where that collation tells every two
-/// distinct ids apart, comparing the sorted pairs is comparing them as sets.
+/// incumbent sorts the trimmed pairs by dimension with `localeCompare` only to
+/// compare them, so for dimension ids in printable ASCII, where that collation
+/// tells every two distinct ids apart, comparing the sorted pairs is comparing
+/// them as sets.
 pub fn selection(value: Option<&Value>) -> Result<Option<Vec<Pair>>, Stop> {
     let entries = match value {
         None | Some(Value::Null) => return Ok(None),
@@ -241,7 +243,7 @@ pub fn selection(value: Option<&Value>) -> Result<Option<Vec<Pair>>, Stop> {
         }
     }
     let printable = |s: &str| s.bytes().all(|b| (0x20..=0x7e).contains(&b));
-    if !pairs.iter().all(|(d, o)| printable(d) && printable(o)) {
+    if !pairs.iter().all(|(dimension, _)| printable(dimension)) {
         return Err(Stop::Selection);
     }
     pairs.sort_unstable();
@@ -251,9 +253,13 @@ pub fn selection(value: Option<&Value>) -> Result<Option<Vec<Pair>>, Stop> {
 /// The guard's lock key, stream and selection. A container id that is not a
 /// string throws in `normalizeRequiredId` (after the lock, which the rolled
 /// back transaction releases), as does a blank one; the selection is
-/// normalized first.
+/// normalized first. Its throw comes first, then the id's, and only then a
+/// selection this port stalls on, since the incumbent throws on the id there.
 pub fn target(data: &Map<String, Value>) -> Result<Target, Stop> {
-    let selection = selection(data.get("containerSelectedOptions"))?;
+    let selection = selection(data.get("containerSelectedOptions"));
+    if let Err(Stop::Poison(reason)) = selection {
+        return Err(Stop::Poison(reason));
+    }
     let Some(Value::String(item)) = data.get("containerCatalogItemId") else {
         return Err(Stop::Poison("the container id is not a string"));
     };
@@ -264,7 +270,7 @@ pub fn target(data: &Map<String, Value>) -> Result<Target, Stop> {
     Ok(Target {
         lock: format!("{LOCK_PREFIX}{item}"),
         stream: format!("{STREAM_PREFIX}{trimmed}"),
-        selection,
+        selection: selection?,
     })
 }
 
@@ -293,7 +299,9 @@ pub fn page(rows: Vec<(i64, String, Value, Value)>, from: i64) -> Result<Vec<Sto
 /// stored resolved fact with the same selection, visited from the newest,
 /// decides; the fact is written unless that one is newer than it. Each
 /// visited resolved fact's selection is normalized, so one the incumbent
-/// cannot normalize throws before an older match is reached.
+/// cannot normalize throws before an older match is reached. One with a
+/// dimension id outside printable ASCII cannot equal the fact's own, whose
+/// dimension ids are all printable, so the visit goes on to older facts.
 pub fn writes(target: &Target, history: &[Stored], version: i64) -> Result<bool, Stop> {
     for stored in history.iter().rev() {
         if stored.kind != RESOLVED {
@@ -302,11 +310,41 @@ pub fn writes(target: &Target, history: &[Stored], version: i64) -> Result<bool,
         let Value::Object(payload) = &stored.payload else {
             return Err(Stop::History);
         };
-        if selection(payload.get("containerSelectedOptions"))? == target.selection {
-            return Ok(stored.version <= version);
+        match selection(payload.get("containerSelectedOptions")) {
+            Ok(stored_selection) if stored_selection == target.selection => {
+                return Ok(stored.version <= version);
+            }
+            Ok(_) | Err(Stop::Selection) => {}
+            Err(stop) => return Err(stop),
         }
     }
     Ok(true)
+}
+
+/// A written fact's statements: the delete, then each line's upsert. The
+/// incumbent runs the delete before it iterates the lines and runs each upsert
+/// before it reads the next line, so a throw anywhere in the fact rolls back
+/// what ran before it and quarantines the stream. This port plans them all
+/// before running any: a throw anywhere outranks a bind it stalls on, and the
+/// first stall decides only when nothing throws.
+pub fn statements(data: &Map<String, Value>) -> Result<Vec<Statement>, Stop> {
+    let mut planned = vec![delete(data)];
+    match lines(data) {
+        Ok(lines) => planned.extend(lines.iter().map(|line| upsert(data, line))),
+        Err(stop) => planned.push(Err(stop)),
+    }
+    let mut stall = None;
+    let mut ready = Vec::with_capacity(planned.len());
+    for step in planned {
+        match step {
+            Ok(statement) => ready.push(statement),
+            Err(Stop::Poison(reason)) => return Err(Stop::Poison(reason)),
+            Err(stop) => {
+                stall.get_or_insert(stop);
+            }
+        }
+    }
+    stall.map_or(Ok(ready), Err)
 }
 
 /// The delete of the container's rows for its product, over the untrimmed id.

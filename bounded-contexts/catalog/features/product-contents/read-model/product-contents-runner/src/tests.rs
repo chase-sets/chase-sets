@@ -269,11 +269,17 @@ fn a_selection_the_incumbent_cannot_normalize_throws() {
 }
 
 #[test]
-fn a_selection_outside_printable_ascii_stalls() {
+fn a_dimension_outside_printable_ascii_stalls() {
     for id in ["caf\u{e9}", "a\u{1}b", "a\tb", "\u{1f600}"] {
         assert_eq!(
-            selection(Some(&json!([{"dimensionId": "d1", "optionId": id}]))),
+            selection(Some(&json!([{"dimensionId": id, "optionId": "o1"}]))),
             Err(Stop::Selection),
+            "{id:?}"
+        );
+        // An option id is only compared for equality, so it does not stall.
+        assert_eq!(
+            selection(Some(&json!([{"dimensionId": "d1", "optionId": id}]))),
+            Ok(Some(vec![pair("d1", id)])),
             "{id:?}"
         );
     }
@@ -307,13 +313,31 @@ fn the_target_locks_the_untrimmed_id_and_reads_the_trimmed_stream() {
             "{bad}"
         );
     }
-    // The selection is normalized before the id is read.
+    // The selection is normalized before the id is read: its throw comes
+    // first, then the id's, and only then the stall.
     assert_eq!(
         target(&map(
-            json!({"containerCatalogItemId": "ci_1", "containerSelectedOptions": [{"dimensionId": "d", "optionId": "\u{e9}"}]})
+            json!({"containerCatalogItemId": "ci_1", "containerSelectedOptions": [{"dimensionId": "\u{e9}", "optionId": "o"}]})
         )),
         Err(Stop::Selection)
     );
+    assert_eq!(
+        target(&map(
+            json!({"containerCatalogItemId": 7, "containerSelectedOptions": "x"})
+        )),
+        Err(Stop::Poison("selected options are not an array"))
+    );
+    for id in [json!(7), json!(" ")] {
+        assert!(
+            matches!(
+                target(&map(
+                    json!({"containerCatalogItemId": id, "containerSelectedOptions": [{"dimensionId": "\u{e9}", "optionId": "o"}]})
+                )),
+                Err(Stop::Poison(_))
+            ),
+            "{id}"
+        );
+    }
 }
 
 #[test]
@@ -393,6 +417,44 @@ fn a_newer_resolved_fact_the_incumbent_cannot_normalize_throws_first() {
     // A replaced fact's selection is not read.
     let history = vec![stored(4, "catalog.product-contents.replaced", json!("x"))];
     assert_eq!(writes(&none, &history, 4), Ok(true));
+}
+
+#[test]
+fn a_newer_resolved_fact_with_a_dimension_outside_printable_ascii_is_not_the_match() {
+    let fact = Target {
+        lock: String::new(),
+        stream: String::new(),
+        selection: Some(vec![pair("d1", "o1")]),
+    };
+    // It cannot equal the fact's printable selection, so the older match decides.
+    let newer = json!([{"dimensionId": "d\u{e9}", "optionId": "o1"}]);
+    let same = json!([{"dimensionId": "d1", "optionId": "o1"}]);
+    let history = vec![stored(2, RESOLVED, same.clone()), stored(5, RESOLVED, newer.clone())];
+    assert_eq!(writes(&fact, &history, 3), Ok(true));
+    let history = vec![stored(4, RESOLVED, same), stored(5, RESOLVED, newer)];
+    assert_eq!(writes(&fact, &history, 3), Ok(false));
+}
+
+#[test]
+fn a_throw_anywhere_in_a_written_fact_outranks_a_bind_stall() {
+    // An array product id stalls the delete, but lines that are not iterable throw.
+    let fact = map(json!({"containerCatalogItemId": "ci_1", "containerProductId": ["p"], "lines": {}}));
+    assert!(matches!(statements(&fact), Err(Stop::Poison(_))));
+    // An object line id stalls the first upsert, but the next line is null.
+    let fact = map(json!({"containerCatalogItemId": "ci_1", "lines": [{"lineId": {"x": 1}, "contentTypeDisplayName": "Card"}, null]}));
+    assert!(matches!(statements(&fact), Err(Stop::Poison(_))));
+    // With no throw, the first stall decides.
+    let fact = map(json!({"containerCatalogItemId": "ci_1", "containerProductId": ["p"], "lines": [{"lineId": {"x": 1}, "contentTypeDisplayName": "Card"}]}));
+    assert_eq!(statements(&fact), Err(Stop::ArrayBind("containerProductId")));
+    // Otherwise the delete comes first, then each line in order.
+    let fact = map(json!({"containerCatalogItemId": "ci_1", "lines": [{"lineId": "l1", "contentTypeDisplayName": "Card"}, {"lineId": "l2", "contentTypeDisplayName": "Card"}]}));
+    let planned = statements(&fact).unwrap();
+    assert_eq!(planned.iter().map(|s| s.sql).collect::<Vec<_>>(), [DELETE_SQL, UPSERT_SQL, UPSERT_SQL]);
+    assert_eq!(planned[1].values[0].as_deref(), Some("l1"));
+    assert_eq!(planned[2].values[0].as_deref(), Some("l2"));
+    // An empty string of lines runs the delete alone.
+    let fact = map(json!({"containerCatalogItemId": "ci_1", "lines": ""}));
+    assert_eq!(statements(&fact).unwrap().len(), 1);
 }
 
 #[test]
