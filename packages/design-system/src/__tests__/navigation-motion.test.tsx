@@ -71,7 +71,7 @@ describe("useNavigationScroll", () => {
     const flush = () => {
       const pending = [...callbacks.entries()];
       callbacks.clear();
-      for (const [, callback] of pending) callback(0);
+      for (const [, callback] of pending) void callback(0);
     };
     Object.defineProperty(window, "scrollY", { configurable: true, value: 420 });
     const { rerender } = render(<Harness locationKey="home" navigationType="push" settleFrames={2} />);
