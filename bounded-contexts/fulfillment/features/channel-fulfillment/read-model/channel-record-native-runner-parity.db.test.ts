@@ -198,7 +198,7 @@ function incumbent(target: PgTransactionalPool, source: PgTransactionalPool) {
     checkpointBatchSize: 100,
   });
   expect(runner.checkpointKey).toBe(key);
-  const groups = fulfillment.buildProjectionGroups().filter((g) => g.projectionName === identity);
+  const groups = (fulfillment.projectionGroups ?? []).filter((g) => g.projectionName === identity);
   expect(groups).toHaveLength(1);
   const [group] = resolveModuleProjectionGroups(
     [
@@ -545,7 +545,9 @@ it.skipIf(!config)(
         await created("cfr_d", { sellerAccountId: "acc_other" });
         await created("cfr_e", { status: "cancelled" });
         // A plan of two packages, or one with exceptions, names no package.
-        await created("cfr_f", { packagePlan: { packageCount: 2, packages: [{ packageId: "p1" }, { packageId: "p2" }] } });
+        await created("cfr_f", {
+          packagePlan: { packageCount: 2, packages: [{ packageId: "p1" }, { packageId: "p2" }] },
+        });
         await created("cfr_g", { exceptions: [{ code: "address" }] });
         // Quarantined after and before its creation, and twice.
         await created("cfr_h");
@@ -586,7 +588,11 @@ it.skipIf(!config)(
             reason_code: "authoritative-history",
           });
           const summary = (await page(id))!.pick_summary as Record<string, unknown>;
-          expect(summary).toMatchObject({ recordId: id, packageId: "pkg_" + id, externalOrderReference: "order-" + id });
+          expect(summary).toMatchObject({
+            recordId: id,
+            packageId: "pkg_" + id,
+            externalOrderReference: "order-" + id,
+          });
           expect(summary.lines).toEqual([
             {
               saleKey: "sale_1",
@@ -738,7 +744,8 @@ it.skipIf(!config)(
           [
             "r",
             "pkg_s3",
-            () => packed("pkg_s3", 1, { members: [{ recordId: "cfr_a", lines: [{ ...line("x"), lineId: ["x", 1] }] }] }),
+            () =>
+              packed("pkg_s3", 1, { members: [{ recordId: "cfr_a", lines: [{ ...line("x"), lineId: ["x", 1] }] }] }),
           ],
         ];
         const stalledAt: Record<string, number> = {};
@@ -803,4 +810,37 @@ it.skipIf(!config)(
   600_000,
 );
 
-const RECEIPTS: string[] = [];
+const RECEIPTS = [
+  "empty=applied 0 0",
+  "a=applied 32 26",
+  "b-incumbent=2",
+  "b-native=applied 35 1",
+  "f-steps=reset,completed",
+  "f-incumbent=completed",
+  'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+  "f-current=current",
+  "f-after=applied 35 0",
+  "g-steps=reset,completed",
+  "g-after=applied 35 0",
+  "d=applied 53 16",
+  'd-blocked=[["fulfillment.channel-fulfillment-record-cfr_q1",0],["fulfillment.channel-fulfillment-record-cfr_q2",1],["fulfillment.channel-fulfillment-record-cfr_q3",0],["fulfillment.channel-fulfillment-record-cfr_q4",0],["fulfillment.channel-fulfillment-record-cfr_q5",0],["fulfillment.channel-package-pkg_q1",0],["fulfillment.channel-package-pkg_q2",0],["fulfillment.channel-package-pkg_q3",0],["fulfillment.channel-package-pkg_q4",0],["fulfillment.channel-package-pkg_q5",0],["fulfillment.channel-package-pkg_q6",0],["fulfillment.channel-package-pkg_q7",1]]',
+  "d-retry=still blocked",
+  "d-retry-incumbent=still-blocked",
+  "d-retry-throw=still blocked",
+  "d-retry-throw-incumbent=still-blocked",
+  "d-retry-none=already resolved",
+  "c-native=page refused",
+  "c-incumbent=1",
+  "c-resume=applied 54 0",
+  "o-native=page refused",
+  "o-incumbent=1",
+  "o-resume=applied 55 0",
+  "r-native=page refused",
+  "r-incumbent=1",
+  "r-resume=applied 56 0",
+  "e-steps=reset,recovery database error",
+  "e-native-c=transient",
+  "e-native-checkpoint=-1",
+  "e-incumbent=Projection group 'fulfillment.fulfillment-channel-record-projection' cannot complete rebuild with blocked streams.",
+  'e-generation=[{"state":"rebuilding","rebuilding":true,"projection_revision":1},{"state":"rebuilding","rebuilding":true,"projection_revision":1}]',
+];

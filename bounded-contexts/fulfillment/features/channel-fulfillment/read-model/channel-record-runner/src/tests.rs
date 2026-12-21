@@ -120,7 +120,9 @@ fn the_context_declares_the_reset_and_tables() {
 fn the_package_statements_are_the_incumbent_text() {
     let incumbent = include_str!("../../package-projection.ts");
     let pinned = [
-        (PACKED_SQL, r#"        [
+        (
+            PACKED_SQL,
+            r#"        [
           data.packageId,
           data.batchId,
           data.purchaseRecordId,
@@ -130,8 +132,11 @@ fn the_package_statements_are_the_incumbent_text() {
           data.mode === "all" ? "packed" : "packing",
           JSON.stringify(members),
           data.occurredAt,
-        ],"#),
-        (DISPATCHED_SQL, r#"        [
+        ],"#,
+        ),
+        (
+            DISPATCHED_SQL,
+            r#"        [
           data.packageId,
           data.packageVersion,
           data.labelReference,
@@ -140,8 +145,11 @@ fn the_package_statements_are_the_incumbent_text() {
           data.publicTrackingUrl ?? null,
           JSON.stringify(data.members),
           data.occurredAt,
-        ],"#),
-        (RETRIED_SQL, r#"        [
+        ],"#,
+        ),
+        (
+            RETRIED_SQL,
+            r#"        [
           data.packageId,
           data.packageVersion,
           data.occurredAt,
@@ -150,8 +158,11 @@ fn the_package_statements_are_the_incumbent_text() {
           data.labelReference,
           data.attemptKey,
           data.occurredAt,
-        ],"#),
-        (RECORDED_SQL, r#"        [
+        ],"#,
+        ),
+        (
+            RECORDED_SQL,
+            r#"        [
           data.packageId,
           data.packageVersion,
           data.occurredAt,
@@ -161,7 +172,8 @@ fn the_package_statements_are_the_incumbent_text() {
           data.occurredAt,
           data.reason ?? null,
           data.operationId ?? null,
-        ],"#),
+        ],"#,
+        ),
     ];
     let mut from = 0;
     for (sql, binds) in pinned {

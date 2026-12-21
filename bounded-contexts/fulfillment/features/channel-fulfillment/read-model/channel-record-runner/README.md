@@ -70,10 +70,9 @@ The target role needs `SELECT` on `event_store_events` for the pick summary,
 besides the source role's own read. A record fact reaches the summary query
 only after its transaction commits, so its snapshot parts are visible.
 
-This group is not the only writer of the record table. The API writes a
-record's tenant and seller when it creates the record
-(`features/shipments/api/runtime.ts`), and the pick queue's repair writes
-summaries (`read-model/pick-orders.ts`). Both use the same statements and rules
-on either runner. The API reads the record table to authorize postage and the
+This group is not the only writer of the record table. The API applies the
+same record handlers as it stores a record (`api/runtime.ts`), and the pick
+queue repairs missing summaries and marks the ones it cannot rebuild
+(`read-model/pick-queue.ts`). Both keep working beside either runner. The API reads the record table to authorize postage and the
 package page to show and continue a package, so a stall or handback lag delays
 a package's next step.

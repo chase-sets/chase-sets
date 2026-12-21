@@ -26,14 +26,7 @@ pub const RECORDED: &str = "fulfillment.channel-package.write-back-recorded";
 pub const RETRIED: &str = "fulfillment.channel-package.write-back-retry-queued";
 /// The worker graph's order (the handler set's sorted names), which the event
 /// page binds.
-pub const EVENT_TYPES: [&str; 6] = [
-    CREATED,
-    QUARANTINED,
-    DISPATCHED,
-    PACKED,
-    RECORDED,
-    RETRIED,
-];
+pub const EVENT_TYPES: [&str; 6] = [CREATED, QUARANTINED, DISPATCHED, PACKED, RECORDED, RETRIED];
 /// The handler set's default `streamPrefixes`: the context's own streams.
 pub const STREAM_PREFIXES: &[&str] = &["fulfillment."];
 /// The group's `ownedTables`. Its reset is replay-only.
