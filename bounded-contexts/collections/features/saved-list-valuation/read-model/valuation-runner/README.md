@@ -75,12 +75,14 @@ a bounded cascade budget of 100 as well.
 - A stall holds both members until an operator hands the group back to the
   incumbent, which applies the fact; the native runner continues after it.
 - A reset and replay with a blocked Collections stream ends with a database
-  error when it re-applies the fact PostgreSQL rejected, before Pricing, while
-  the incumbent's replay also refills the estimates. The lists, lines and
-  Collections quarantine it leaves match the incumbent's, and the estimates
-  table stays empty until handback. Neither completes the rebuild, so the
-  group stays in its rebuilding generation on both sides until the blocked
-  stream is resolved.
+  error at the first fact PostgreSQL rejected, before Pricing: the reset's
+  blocked streams stay resolved, the rows after that fact and the estimates
+  are not replayed, and the recovery fails on every retry. The incumbent's
+  replay quarantines those facts again and also refills the estimates.
+  Handed back, the incumbent continues the same rebuild on the native target
+  and leaves the incumbent's lists, lines and Collections quarantine. Neither
+  completes the rebuild, so the group stays in its rebuilding generation on
+  both sides until the blocked stream is resolved.
 
 ## Evidence and cutover
 

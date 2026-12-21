@@ -411,13 +411,13 @@ it.skipIf(!config)(
         for (let i = 0; i < 6 && !settled(steps.at(-1) ?? ""); i++) steps.push(await probe({ step: "recover" }));
         return steps.join(",");
       };
-      const incumbentSync = async () => {
+      const incumbentSync = async (db = inc, c = otherControl) => {
         let settled = "completed";
-        await leased(otherControl, "valuation-incumbent", (ctx) =>
-          syncProjectionGroup(incumbent(inc, sources), ctx),
-        ).catch((error: unknown) => {
-          settled = error instanceof Error ? error.message : "rejected";
-        });
+        await leased(c, "valuation-incumbent", (ctx) => syncProjectionGroup(incumbent(db, sources), ctx)).catch(
+          (error: unknown) => {
+            settled = error instanceof Error ? error.message : "rejected";
+          },
+        );
         return settled;
       };
       await withProbe(config, fixture.passwords, async (probe) => {
@@ -640,16 +640,24 @@ it.skipIf(!config)(
         const stalledGeneration = { state: "rebuilding", rebuilding: true, projection_revision: 1 };
         expect(await generation(native)).toEqual(stalledGeneration);
         expect(await generation(inc)).toEqual(stalledGeneration);
-        // What a handback inherits: the replayed lists and lines and Collections' quarantine match. The native
-        // replay never reaches Pricing, so its estimates stay empty until handback and are not compared.
+        // The native replay stops at the database error of the first rejected fact it re-applies, leaving the
+        // reset's resolved blocked streams and the rows before that fact, and never reaches Pricing. Handed back,
+        // the incumbent continues the same rebuild on the native target and leaves exactly the incumbent's lists,
+        // lines and Collections quarantine.
+        const own = (row: Record<string, unknown>) => row.projection_key === keys[0];
         const collections = async (db: PgQueryable) => {
           const { lists, lines } = await rows(db);
           const { blocked, poison } = await quarantine(db);
-          const own = (row: { projection_key: string }) => row.projection_key === keys[0];
           return { lists, lines, blocked: blocked.filter(own), poison: poison.filter(own) };
         };
-        expect(await collections(native)).toEqual(await collections(inc));
+        note(
+          "h-native-blocked",
+          JSON.stringify((await quarantine(native)).blocked.filter(own).map((b) => [b.stream_id, b.state])),
+        );
         note("h-native-estimates", String((await rows(native)).estimates.length));
+        note("h-handback", await incumbentSync(native, control));
+        expect(await collections(native)).toEqual(await collections(inc));
+        expect(await generation(native)).toEqual(stalledGeneration);
         console.info("h: a reset with blocked streams leaves both rebuilds unfinished");
       });
       console.info("receipts", JSON.stringify(receipts));
@@ -700,6 +708,9 @@ const RECEIPTS = [
   // The native replay stops at the blocked streams; the incumbent at completion.
   "h-steps=reset,recovery database error",
   "h-incumbent=Projection group 'collections.collections-saved-list-valuation-projection' cannot complete rebuild with blocked streams.",
-  // The native replay leaves Pricing's estimates empty until handback.
+  // The native replay leaves the reset's resolved streams and no Pricing estimates; the handback stops as the
+  // incumbent does.
+  'h-native-blocked=[["collections.saved-list-list_3","resolved"],["collections.saved-list-list_4","resolved"],["collections.saved-list-list_5","resolved"],["collections.saved-list-list_6","resolved"]]',
   "h-native-estimates=0",
+  "h-handback=Projection group 'collections.collections-saved-list-valuation-projection' cannot complete rebuild with blocked streams.",
 ];
