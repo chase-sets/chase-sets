@@ -109,7 +109,13 @@ fn a_listing_is_a_versioned_source_with_its_value_and_currency() {
     );
     // `ß` uppercases to two letters, as JavaScript's `toUpperCase` writes it.
     assert_eq!(listing(json!("0"), json!("uß")), source("0", Some("USS")));
-    for other in [json!("USDC"), json!("U$D"), json!(""), json!(840), json!(null)] {
+    for other in [
+        json!("USDC"),
+        json!("U$D"),
+        json!(""),
+        json!(840),
+        json!(null),
+    ] {
         assert_eq!(listing(json!(null), other), source("0", None));
     }
     // The amount throws before any bind is refused.
@@ -257,7 +263,14 @@ fn a_payment_counts_its_buyer_then_each_seller() {
     );
     assert_eq!(
         dispute(json!({ "sellerPayouts": one })),
-        Ok(source("chargeback-received", "undefined:ord_1", "acc_1", ACTED, "0").to_vec())
+        Ok(source(
+            "chargeback-received",
+            "undefined:ord_1",
+            "acc_1",
+            ACTED,
+            "0"
+        )
+        .to_vec())
     );
     // No payout, no bind: the time is never read.
     assert_eq!(dispute(json!({ "disputedAt": [] })), Ok(vec![]));
@@ -334,7 +347,16 @@ fn money_reads_as_the_incumbent_parses_it() {
     ] {
         assert_eq!(money_to_cents(text), Some(cents), "{text}");
     }
-    for text in ["", ".5", "1.", "1.234", "10000000000", "1,000", "1e3", "\u{0661}"] {
+    for text in [
+        "",
+        ".5",
+        "1.",
+        "1.234",
+        "10000000000",
+        "1,000",
+        "1e3",
+        "\u{0661}",
+    ] {
         assert_eq!(money_to_cents(text), None, "{text}");
     }
     let money = include_str!("../../../../../../../contracts/primitives/money.ts");
@@ -477,7 +499,10 @@ fn the_thresholds_are_compared_as_javascript_compares_them() {
         (None, &[][..]),
         (Some(f64::NAN), &[][..]),
         (Some(now - 30.0 * DAY_MS), &[][..]),
-        (Some(now - 7.0 * DAY_MS), &["new-seller-listing-velocity"][..]),
+        (
+            Some(now - 7.0 * DAY_MS),
+            &["new-seller-listing-velocity"][..],
+        ),
         (
             Some(now + 1.0),
             &["new-seller-listing-velocity", "young-buyer-spend-velocity"][..],
@@ -566,10 +591,7 @@ fn the_threshold_policy_decodes_like_the_incumbent() {
         "EUR"
     );
     for refused in [json!("EURO"), json!(978), json!(null)] {
-        assert_eq!(
-            with("newSellerListingValueCurrencyCode", refused),
-            Ok(None)
-        );
+        assert_eq!(with("newSellerListingValueCurrencyCode", refused), Ok(None));
     }
     assert_eq!(with("extra", json!(1)), Ok(None));
     for raw in [json!(null), json!([]), json!("x")] {
@@ -656,12 +678,7 @@ fn the_statements_and_policy_are_the_incumbent_text() {
             policy.len(),
             fnv(&policy)
         ),
-        (
-            INCUMBENT_LENGTH,
-            INCUMBENT_FNV,
-            POLICY_LENGTH,
-            POLICY_FNV
-        ),
+        (INCUMBENT_LENGTH, INCUMBENT_FNV, POLICY_LENGTH, POLICY_FNV),
         "projection.ts or risk-alert-threshold-policy.ts changed: revisit the port"
     );
 }
@@ -798,7 +815,10 @@ fn the_context_declares_the_group_reset_and_tables() {
         assert_eq!(s["projectionHandlerSetNames"], json!([PROJECTION]));
         assert_eq!(
             index
-                .matches(&format!("\"{}.{PROJECTION}\": () => {builder},", replay.source))
+                .matches(&format!(
+                    "\"{}.{PROJECTION}\": () => {builder},",
+                    replay.source
+                ))
                 .count(),
             1,
             "{}",

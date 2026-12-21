@@ -138,8 +138,14 @@ impl ToSql for TextBind<'_> {
 
 /// The placeholder types PostgreSQL infers for each statement.
 const STATEMENTS: [(&str, &[Type]); 8] = [
-    (ACCOUNT_SQL, &[Type::TEXT, Type::TIMESTAMPTZ, Type::TIMESTAMPTZ]),
-    (REVIEWER_SQL, &[Type::TEXT, Type::TIMESTAMPTZ, Type::TIMESTAMPTZ]),
+    (
+        ACCOUNT_SQL,
+        &[Type::TEXT, Type::TIMESTAMPTZ, Type::TIMESTAMPTZ],
+    ),
+    (
+        REVIEWER_SQL,
+        &[Type::TEXT, Type::TIMESTAMPTZ, Type::TIMESTAMPTZ],
+    ),
     (TOUCHED_SQL, &[Type::TEXT]),
     (
         SOURCE_SQL,
@@ -239,9 +245,7 @@ async fn apply(handler: &Handler<'_>, row: &Fact) -> Result<(), Error> {
             }
             Step::RefreshTouched(account) => {
                 for touched in query(handler, TOUCHED_SQL, &[account]).await? {
-                    let account = touched
-                        .try_get::<_, String>(0)
-                        .map_err(|_| Error::State)?;
+                    let account = touched.try_get::<_, String>(0).map_err(|_| Error::State)?;
                     refresh(handler, account, &row.recorded_at).await?;
                 }
             }
@@ -442,10 +446,7 @@ mod tests {
     #[test]
     fn a_numeric_text_reads_as_number() {
         assert_eq!(number("3.50").unwrap(), 3.5);
-        assert_eq!(
-            number("9007199254740993").unwrap(),
-            9_007_199_254_740_992.0
-        );
+        assert_eq!(number("9007199254740993").unwrap(), 9_007_199_254_740_992.0);
         assert_eq!(number("-Infinity").unwrap(), f64::NEG_INFINITY);
         assert!(number("NaN").unwrap().is_nan());
         assert!(number("").is_err());

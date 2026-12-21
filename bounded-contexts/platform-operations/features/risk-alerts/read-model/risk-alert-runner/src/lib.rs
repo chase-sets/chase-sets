@@ -76,8 +76,7 @@ const fn replay(
 }
 
 pub const ACCOUNTS: Replay = replay("identity", 1, ACCOUNTS_KEY, &ACCOUNTS_EVENT_TYPES);
-pub const MARKETPLACE: Replay =
-    replay("marketplace", 2, MARKETPLACE_KEY, &MARKETPLACE_EVENT_TYPES);
+pub const MARKETPLACE: Replay = replay("marketplace", 2, MARKETPLACE_KEY, &MARKETPLACE_EVENT_TYPES);
 pub const PAYMENTS: Replay = replay("payments", 1, PAYMENTS_KEY, &PAYMENTS_EVENT_TYPES);
 pub const ACTIONS: Replay = replay("platform-operations", 1, ACTIONS_KEY, &ACTIONS_EVENT_TYPES);
 
@@ -612,8 +611,8 @@ pub fn alerts(
     policy: &Thresholds,
     counters: &Counters,
 ) -> Vec<Statement> {
-    let upsert = |kind: &str, severity: &str, review: bool, evidence: Value, threshold: Value| {
-        Statement {
+    let upsert =
+        |kind: &str, severity: &str, review: bool, evidence: Value, threshold: Value| Statement {
             sql: ALERT_SQL,
             values: [
                 alert_id(account, kind),
@@ -628,8 +627,7 @@ pub fn alerts(
             ]
             .map(Some)
             .into(),
-        }
-    };
+        };
     let mut statements = Vec::new();
     if counters.chargeback_30d_count >= policy.chargeback_min_count as f64
         || counters.chargeback_30d_rate_bps >= policy.chargeback_min_rate_bps as f64
