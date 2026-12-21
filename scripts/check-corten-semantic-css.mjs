@@ -14,7 +14,9 @@ const files = [
 const literalColor = /#[0-9a-f]{3,8}\b|\b(?:rgb|rgba|hsl|hsla|oklch)\s*\(/i;
 const violations = files.flatMap((file) => {
   const lines = fs.readFileSync(file, "utf8").split(/\r?\n/);
-  return lines.flatMap((line, index) => (literalColor.test(line) ? [`${path.relative(root, file)}:${index + 1}: ${line.trim()}`] : []));
+  return lines.flatMap((line, index) =>
+    literalColor.test(line) ? [`${path.relative(root, file)}:${index + 1}: ${line.trim()}`] : [],
+  );
 });
 
 if (violations.length > 0) {
