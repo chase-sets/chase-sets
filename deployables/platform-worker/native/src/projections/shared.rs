@@ -254,6 +254,8 @@ groups! {
         streams: &[];
     "fulfill-account" => chase_sets_fulfillment_account_runner,
         streams: &[];
+    "shipment-email" => chase_sets_fulfillment_shipment_email_runner,
+        streams: chase_sets_fulfillment_shipment_email_runner::STREAM_PREFIXES;
     "inv-catalog" => chase_sets_inventory_catalog_item_runner,
         streams: &[];
     "cart-catalog" => chase_sets_checkout_catalog_item_runner,

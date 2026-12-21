@@ -328,6 +328,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "fulfillment-account-projection",
     sourceContextName: "identity",
   }),
+  "shipment-email": Object.freeze({
+    targetContextName: "fulfillment",
+    projectionName: "fulfillment-shipment-transactional-email-projection",
+    sourceContextName: "fulfillment",
+  }),
   "inv-catalog": Object.freeze({
     targetContextName: "inventory",
     projectionName: "inventory-catalog-item-projection",
