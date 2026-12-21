@@ -555,10 +555,10 @@ it.skipIf(!config)(
         expect(await rows(native)).toEqual(kept);
         note("g-after", await probe());
 
-        // A foreign key from a table outside the group refuses the native
-        // truncate, and the refusal leaves the rows and generation untouched.
+        // A foreign key from a table outside the group (unlogged, like the
+        // group's own) refuses the native truncate, and the refusal leaves the rows and generation untouched.
         await native.query(
-          "CREATE TABLE offer_policy_dependent (policy_id text REFERENCES marketplace_buyer_offer_policy_pages (policy_id))",
+          "CREATE UNLOGGED TABLE offer_policy_dependent (policy_id text REFERENCES marketplace_buyer_offer_policy_pages (policy_id))",
         );
         const serving = await generation(native);
         note("h-rebuild", await probe({ step: "rebuild" }));
