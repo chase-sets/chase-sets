@@ -636,12 +636,11 @@ pub(crate) async fn automatic_sales(
 
 /// Pair this browser's extension: Channels opens a ten-minute pairing request, which the seller's
 /// extension finishes when they click Pair this browser in it. With a script, the panel in place saying
-/// what to do next; without one, the connection at the panel. A request replaces any pairing, so it
-/// is asked only when Channels still says the connection is active and nothing is paired: a page
-/// drawn before the extension paired or the connection paused is refused with 409 and the panel as
-/// it is now, rather than undoing the pairing. Channels has no expected-state check on the request,
-/// so a pairing finished between that read and the request is still replaced. Otherwise a refusal
-/// says so: 422 when Channels refused it, 502 when Channels failed.
+/// what to do next; without one, the connection at the panel. It is asked only when Channels says
+/// the connection is active and nothing is paired, and the request itself asks Channels to keep a
+/// live pairing, so a page drawn before the extension paired or the connection paused is refused
+/// with 409 and the panel as it is now, rather than undoing the pairing. Otherwise a refusal says
+/// so: 422 when Channels refused it, 502 when Channels failed.
 pub(crate) async fn extension_pairing(
     req: Req,
     Caller(ChannelsMember(viewer)): Caller<ChannelsMember>,
@@ -668,7 +667,7 @@ pub(crate) async fn extension_pairing(
     });
     let status_is = |status: &str| connection.as_ref().is_ok_and(|connection| connection.status == status);
     let (active, paused) = (status_is("active"), status_is("paused"));
-    let pairing = pairing.ok();
+    let mut pairing = pairing.ok();
     let (words, status) = match read_status {
         Some(StatusCode::UNPROCESSABLE_ENTITY) => (p.extension_pairing_refused(), StatusCode::UNPROCESSABLE_ENTITY),
         Some(status) => (p.extension_pairing_failed(), status),
@@ -689,6 +688,17 @@ pub(crate) async fn extension_pairing(
             Err(error) => match error.status() {
                 Some(StatusCode::UNAUTHORIZED) => return sign_in(&req),
                 Some(StatusCode::NOT_FOUND) => return Err(corten::Error::new(error).with_status(StatusCode::NOT_FOUND)),
+                // The extension paired, or the pairing changed, since the read: the panel shows it now.
+                Some(StatusCode::CONFLICT) => {
+                    pairing = caller
+                        .connector_pairing(id)
+                        .await
+                        .map_err(|read| tracing::warn!("a connection's extension pairing read failed: {read}"))
+                        .ok();
+                    let paired = pairing.as_ref().is_some_and(|pairing| pairing.state == "paired");
+                    let words = if paired { p.extension_pairing_already_paired() } else { p.extension_pairing_failed() };
+                    (words, StatusCode::CONFLICT)
+                }
                 status if status.is_some_and(|s| s.is_client_error()) => {
                     tracing::warn!("asking to pair a connection's extension was refused: {error}");
                     (p.extension_pairing_refused(), StatusCode::UNPROCESSABLE_ENTITY)
@@ -704,7 +714,7 @@ pub(crate) async fn extension_pairing(
         let here = ConnectionPlace::default();
         return render_connection(&req, &viewer, &config, &headers, id, &here, None, Some(words.to_owned()), status).await;
     };
-    // A refused or failed request changed nothing, so the panel shows what was read before it.
+    // A refused or failed request changed nothing, so the panel shows what was last read.
     let panel = PairingPanel { id: id.to_owned(), active, paused, pairing, error: Some(words.to_owned()) };
     script.patch_with_status(status, html! { <views::ExtensionPairingPanel p={p} panel={&panel} /> })
 }

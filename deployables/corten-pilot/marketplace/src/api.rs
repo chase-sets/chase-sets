@@ -10912,8 +10912,9 @@ pub trait ChannelCalls {
     /// A connection's browser-extension pairing (`channels.manage`).
     async fn connector_pairing(&self, id: &str) -> Result<ConnectorPairing, ApiError>;
     /// Open a ten-minute request for the seller's extension to pair with a connection
-    /// (`channels.manage`; Channels refuses one that is not active or paused). It replaces any
-    /// earlier pairing of the connection.
+    /// (`channels.manage`; Channels refuses one that is not active or paused). It replaces an
+    /// earlier request or a pairing that is no longer live, and Channels refuses it with 409 while
+    /// the extension is paired.
     async fn request_connector_pairing(&self, id: &str) -> Result<PairingRequest, ApiError>;
     /// The providers this seller may connect in this deployment's environment (none without
     /// `channels.manage`).
@@ -10990,9 +10991,10 @@ impl ChannelCalls for Caller<'_> {
     }
 
     async fn request_connector_pairing(&self, id: &str) -> Result<PairingRequest, ApiError> {
-        // Channels takes exactly an empty object.
+        // Channels refuses with 409, under the connection's lock, while the extension is paired.
         let path = format!("{CHANNEL_CONNECTIONS}/{}/connector-pairing/code", segment(id));
-        Ok(self.write(self.request(Method::POST, &path, CHANNELS).json(&serde_json::json!({}))).await?.0)
+        let body = serde_json::json!({ "keepPaired": true });
+        Ok(self.write(self.request(Method::POST, &path, CHANNELS).json(&body)).await?.0)
     }
 
     async fn channel_providers(&self) -> Result<Vec<ChannelProvider>, ApiError> {

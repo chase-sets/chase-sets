@@ -831,7 +831,9 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             _ => StatusCode::SERVICE_UNAVAILABLE.into_response(),
         };
     }
-    if let Some(answer) = channels_api(&method, &uri, &body) {
+    // conn_ext_raced's extension pairs once the page asks to pair it.
+    let raced = stand.calls.lock().unwrap().iter().any(|c| c.method == Method::POST && c.path == RACED_PAIRING);
+    if let Some(answer) = channels_api(&method, &uri, &body, raced) {
         return answer;
     }
     if let Some(answer) = offer_matches(&method, uri.path()) {
@@ -25072,7 +25074,7 @@ const CHANNELS_SCREEN: &str = "/account/channels";
 /// other with a 409; Activate makes it active. Every write answers with a receipt. One publication summary, and `conn_active`'s
 /// publication (`channel_publication_api`). `conn_active`'s manual sync has run `run_1` composed
 /// at revision 2 (`manual_sync_api`); `conn_pending`'s is unavailable.
-fn channels_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
+fn channels_api(method: &Method, uri: &Uri, body: &str, raced: bool) -> Option<Response> {
     let path = uri.path();
     if !path.starts_with("/api/channels/") {
         return None;
@@ -25117,7 +25119,8 @@ fn channels_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
         | "conn_ext_waiting"
         | "conn_ext_expired"
         | "conn_ext_down"
-        | "conn_ext_refused" => Some("active"),
+        | "conn_ext_refused"
+        | "conn_ext_raced" => Some("active"),
         "conn_paused" => Some("paused"),
         _ => None,
     };
@@ -25170,7 +25173,7 @@ fn channels_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
                 return Some(automatic_sales_api(method, id, body));
             }
             if let Some(pairing) = command.strip_prefix("connector-pairing") {
-                return Some(connector_pairing_api(method, id, pairing, body));
+                return Some(connector_pairing_api(method, id, pairing, body, raced));
             }
             match (method, command) {
                 ("GET", "") => Json(connection(id, status)).into_response(),
@@ -25235,15 +25238,20 @@ fn automatic_sales_api(method: &str, id: &str, body: &str) -> Response {
     }
 }
 
+/// conn_ext_raced's pairing request, after which its extension reads as paired.
+const RACED_PAIRING: &str = "/api/channels/connections/conn_ext_raced/connector-pairing/code";
+
 /// The code a pairing request answers, which the page must never show.
 const PAIRING_CODE: &str = "pairing-code-secret-sentinel-0123456789abc";
 
 /// A connection's extension pairing, as Channels answers it: conn_ext_paired is paired and last
 /// checked in, conn_ext_waiting waits for the extension, conn_ext_expired's request ran out,
 /// conn_ext_down cannot be read or asked (503), and conn_ext_refused is refused a request (403,
-/// as Channels answers a connection that is no longer active). The rest are unpaired. A request
-/// takes exactly an empty object and answers a code that ends at 15:10.
-fn connector_pairing_api(method: &str, id: &str, rest: &str, body: &str) -> Response {
+/// as Channels answers a connection that is no longer active). conn_ext_raced reads unpaired, then
+/// paired once asked, as if the extension paired in between, and Channels refuses the request with
+/// 409 as it keeps a live pairing. The rest are unpaired. A request takes exactly
+/// `{"keepPaired":true}` and answers a code that ends at 15:10.
+fn connector_pairing_api(method: &str, id: &str, rest: &str, body: &str, asked: bool) -> Response {
     let detail = |state: &str, expires: Option<&str>, seen: Option<&str>| {
         let paired = state != "unpaired";
         Json(json!({ "state": state, "pairingId": if paired { json!("pair_1") } else { Value::Null },
@@ -25256,11 +25264,15 @@ fn connector_pairing_api(method: &str, id: &str, rest: &str, body: &str) -> Resp
         ("GET", "", "conn_ext_paired") => detail("paired", Some("2026-12-21T14:00:00.000Z"), Some("2026-12-21T15:30:00.000Z")),
         ("GET", "", "conn_ext_waiting") => detail("code", Some("2026-12-21T15:10:00.000Z"), None),
         ("GET", "", "conn_ext_expired") => detail("expired", Some("2026-12-21T14:00:00.000Z"), None),
+        ("GET", "", "conn_ext_raced") if asked => detail("paired", Some("2026-12-21T14:00:00.000Z"), None),
         ("GET", "", _) => detail("unpaired", None, None),
         ("POST", "/code", "conn_ext_refused") => refused(StatusCode::FORBIDDEN, "authorization-refused"),
-        ("POST", "/code", _) if body == "{}" => Json(json!({ "pairingId": "pair_2", "revision": 1, "code": PAIRING_CODE,
+        ("POST", "/code", "conn_ext_raced") => refused(StatusCode::CONFLICT, "conflict"),
+        ("POST", "/code", _) if body == r#"{"keepPaired":true}"# => {
+            Json(json!({ "pairingId": "pair_2", "revision": 1, "code": PAIRING_CODE,
                                                              "expiresAt": "2026-12-21T15:10:00.000Z" }))
-        .into_response(),
+            .into_response()
+        }
         _ => refused(StatusCode::BAD_REQUEST, "invalid-request"),
     }
 }
@@ -26090,7 +26102,7 @@ async fn extension_pairing_offers_one_action_on_an_active_unpaired_connection_an
     assert_eq!(headers[header::LOCATION], "/account/channels/conn_active#extension-pairing");
     assert_eq!(
         pairing_requests(&pilot),
-        [("/api/channels/connections/conn_active/connector-pairing/code".to_owned(), "{}".to_owned())]
+        [("/api/channels/connections/conn_active/connector-pairing/code".to_owned(), r#"{"keepPaired":true}"#.to_owned())]
     );
     // With a script: the panel in place, saying to finish in the extension, never showing the code.
     let (status, _, html) = pilot.send(post(PAIR_EXTENSION, "channeler", "", true)).await;
@@ -26198,10 +26210,27 @@ async fn extension_pairing_from_a_stale_page_never_replaces_a_pairing_or_pairs_a
     assert_eq!(status, StatusCode::CONFLICT);
     assert!(pairing_requests(&pilot).is_empty(), "an inactive connection is never asked");
 
+    // The extension pairs between the page's read and its request: Channels keeps the pairing with
+    // a 409 and the panel shows it paired, in place and on the page, with nothing that replaces it.
+    let raced = "/account/channels/conn_ext_raced/extension-pairing";
+    let (status, _, html) = pilot.send(post(raced, "channeler", "", true)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{html}");
+    let words = text(&html);
+    assert!(words.contains("already paired, so nothing changed.") && words.contains("Your extension is paired."), "{words}");
+    assert!(!html.contains(PAIR_LABEL) && !words.contains("Start pairing again"), "{html}");
+    let (status, _, html) = pilot.send(post(raced, "channeler", "", false)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(text(&html).contains("Your extension is paired."), "the whole connection page: {html}");
+    assert_eq!(
+        pairing_requests(&pilot),
+        [(RACED_PAIRING.to_owned(), r#"{"keepPaired":true}"#.to_owned())],
+        "asked once, keeping a live pairing; the second form saw it paired and asked nothing"
+    );
+
     // A connection that is gone is a 404, before Channels is asked.
     let (status, _, _) = pilot.send(post("/account/channels/conn_missing/extension-pairing", "channeler", "", true)).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    assert!(pairing_requests(&pilot).is_empty());
+    assert_eq!(pairing_requests(&pilot).len(), 1);
 }
 
 const EBAY_SCREEN: &str = "/account/channels/ebay";
