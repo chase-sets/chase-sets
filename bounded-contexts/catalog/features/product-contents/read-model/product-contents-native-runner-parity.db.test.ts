@@ -755,7 +755,7 @@ const RECEIPTS = [
   // A lost marker truncates and replays, settling revision 1.
   "f-steps=reset,completed",
   "f-incumbent=completed",
-  "f-generation={\"state\":\"active\",\"rebuilding\":false,\"projection_revision\":1}",
+  'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
   "f-current=current",
   "f-after=applied 20 0",
   "g-steps=reset,completed",
@@ -764,7 +764,7 @@ const RECEIPTS = [
   // ci_3's emptying; the newer q13 fact is deferred behind its stream.
   "d=applied 56 18",
   "d-republished=applied 58 1",
-  "d-blocked=[[\"catalog.product-contents-q1\",0],[\"catalog.product-contents-q10\",0],[\"catalog.product-contents-q11\",0],[\"catalog.product-contents-q12\",0],[\"catalog.product-contents-q13\",1],[\"catalog.product-contents-q14\",0],[\"catalog.product-contents-q15\",0],[\"catalog.product-contents-q16\",0],[\"catalog.product-contents-q2\",0],[\"catalog.product-contents-q3\",0],[\"catalog.product-contents-q4\",0],[\"catalog.product-contents-q5\",0],[\"catalog.product-contents-q6\",0],[\"catalog.product-contents-q7\",0],[\"catalog.product-contents-q8\",0],[\"catalog.product-contents-q9\",0]]",
+  'd-blocked=[["catalog.product-contents-q1",0],["catalog.product-contents-q10",0],["catalog.product-contents-q11",0],["catalog.product-contents-q12",0],["catalog.product-contents-q13",1],["catalog.product-contents-q14",0],["catalog.product-contents-q15",0],["catalog.product-contents-q16",0],["catalog.product-contents-q2",0],["catalog.product-contents-q3",0],["catalog.product-contents-q4",0],["catalog.product-contents-q5",0],["catalog.product-contents-q6",0],["catalog.product-contents-q7",0],["catalog.product-contents-q8",0],["catalog.product-contents-q9",0]]',
   "d-retry=still blocked",
   "d-retry-none=already resolved",
   "d-retry-incumbent=still-blocked",
