@@ -197,6 +197,8 @@ groups! {
         streams: chase_sets_identity_shipping_address_runner::STREAM_PREFIXES;
     "postage-policy" => chase_sets_ordering_postage_policy_runner,
         streams: chase_sets_ordering_postage_policy_runner::STREAM_PREFIXES;
+    "order-email" => chase_sets_ordering_order_email_runner,
+        streams: chase_sets_ordering_order_email_runner::STREAM_PREFIXES;
     "economics" => chase_sets_pricing_economics_override_runner,
         streams: chase_sets_pricing_economics_override_runner::STREAM_PREFIXES;
     "market-estimate" => chase_sets_pricing_market_estimate_runner,
