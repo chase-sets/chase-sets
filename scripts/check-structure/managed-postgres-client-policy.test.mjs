@@ -625,6 +625,8 @@ describe("managed Postgres Rust client recognition", () => {
   const hostConfig = hostDir + "/src/projections/config.rs";
   const hostTests = hostDir + "/src/projections/tests.rs";
   const hostShared = hostDir + "/src/projections/shared.rs";
+  // The host library that compiles the registry for both binaries.
+  const hostLib = hostDir + "/src/lib.rs";
   // The census binary that includes the registry to rebuild groups into a disposable target.
   const hostCensus = hostDir + "/src/bin/native-group-census.rs";
   // The registered writers the host serves through its shared group registry.
@@ -635,7 +637,7 @@ describe("managed Postgres Rust client recognition", () => {
   function hostFiles() {
     const files = { ...searchWriterFiles(), ...pickerWriterFiles(), ...allocationWriterFiles() };
     for (const writer of hostRegistered()) Object.assign(files, registeredFiles(writer));
-    for (const path of [hostManifest, hostMain, hostConfig, hostTests, hostShared, hostCensus])
+    for (const path of [hostManifest, hostMain, hostConfig, hostTests, hostShared, hostCensus, hostLib])
       files[path] = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
     return files;
   }
@@ -647,12 +649,19 @@ describe("managed Postgres Rust client recognition", () => {
     const ok = scanNativeFixture(files);
     expect(managedPostgresClientPolicyFailures(ok)).toEqual([]);
     expect(member(ok, hostManifest)?.class).toBe("rust-bound-writer-manifest");
-    for (const path of [hostMain, hostConfig, hostTests, hostShared, hostCensus])
+    for (const path of [hostMain, hostConfig, hostTests, hostShared, hostCensus, hostLib])
       expect(member(ok, path)?.class).toBe("rust-validated-seam-writer");
     const other = hostDir + "/src/bin/other.rs";
     const extra = scanNativeFixture({ ...files, [other]: files[hostMain] });
     expect(managedPostgresClientPolicyFailures(extra)).toEqual(["indeterminate-members"]);
     expectUnrecognizedRust(extra, other);
+    // A new binary that only calls into the host library's registry is a client too.
+    const caller = scanNativeFixture({
+      ...files,
+      [other]: "use chase_sets_platform_worker::shared;\nfn main() { let _ = (shared::GROUPS[0].run, shared::MULTI_GROUPS.len()); }\n",
+    });
+    expect(managedPostgresClientPolicyFailures(caller)).toEqual(["indeterminate-members"]);
+    expectUnrecognizedRust(caller, other);
   });
 
   it.each([
@@ -676,6 +685,7 @@ describe("managed Postgres Rust client recognition", () => {
     "config",
     "tests",
     "shared",
+    "lib",
   ])("denies the worker host with %s drift", (change) => {
     const files = hostFiles();
     if (change === "relocated connector" || change === "second connector") {
@@ -720,7 +730,7 @@ describe("managed Postgres Rust client recognition", () => {
     } else if (change === "missing registered writer") {
       delete files[posix.join(hostRegistered()[0].dir, "src/postgres.rs")];
     } else {
-      files[{ main: hostMain, config: hostConfig, tests: hostTests, shared: hostShared }[change]] += "\n// drift";
+      files[{ main: hostMain, config: hostConfig, tests: hostTests, shared: hostShared, lib: hostLib }[change]] += "\n// drift";
     }
     const bad = scanNativeFixture(files);
     expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);

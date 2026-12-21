@@ -307,6 +307,8 @@ const categoryHost = {
   dir: "deployables/platform-worker/native",
   manifest: "db69f8503cd5f6b4f7a175c82d91d7e04a739793ba9e2f07b53e175770bfcb82",
   consumers: {
+    // Compiles the registry into the host's library; only the pinned binaries reach it.
+    "src/lib.rs": "ef4e8ff9f5e96217a61051ef8f09bc10504a1f355612648671076e806f098c81",
     "src/bin/discovery-projections.rs": "1037353afa5a280d66f4517445d51b38c17c36206ea04c0b6f501189b8d4a27c",
     "src/projections/config.rs": "d8223300605091f1a1fc2f22794c7c3ff3dd979a31b5ffa62393a8da936f5d4f",
     // The registry of groups served through the shared runner's endpoints.
@@ -636,7 +638,7 @@ for (const { crate } of registeredWriters)
   if (postgresCrates.includes(crate)) throw new Error("a registered writer is also listed in postgresCrates: " + crate);
 const driverCrates = [...postgresCrates, ...registeredWriters.map(({ crate }) => crate)];
 const rustDriver = new RegExp(
-  String.raw`\b(?:tokio_postgres(?:_rustls)?|chase_sets_managed_postgres|chase_sets_projection_runner|` +
+  String.raw`\b(?:tokio_postgres(?:_rustls)?|chase_sets_managed_postgres|chase_sets_projection_runner|chase_sets_platform_worker|` +
     driverCrates.map((name) => name.replaceAll("-", "_")).join("|") +
     String.raw`|sqlx|diesel|NoTls|postgres_(?:native_tls|openssl))\b|\bpostgres\s*::\s*(?:Client|Config|NoTls|connect)\b|\bNative(?:Suggestion|ItemPage|Similar)Reader\s*::\s*open\b`,
   "u",
