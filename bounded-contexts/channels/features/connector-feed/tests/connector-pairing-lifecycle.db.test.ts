@@ -618,6 +618,20 @@ describeDb("connector-pairing-lifecycle", () => {
     });
   });
 
+  it("keepPaired refuses a live pairing without revoking it and still replaces a request or a closed pairing", async () => {
+    const paired = await pair();
+    const keep = { keepPaired: true } as const;
+    await expect(feed().createPairingCode(target, seller, undefined, keep)).rejects.toMatchObject({ code: "conflict" });
+    expect(await oauth.resolveToken(paired.tokens.access_token)).not.toBeNull();
+    expect(await feed().detail(target)).toMatchObject({ pairingId: paired.pairing.pairingId, state: "paired" });
+    await feed().unpair(target, paired.pairing.pairingId, 2, seller);
+    const first = await feed().createPairingCode(target, seller, undefined, keep);
+    expect(await feed().detail(target)).toMatchObject({ pairingId: first.pairingId, state: "code" });
+    const second = await feed().createPairingCode(target, seller, undefined, keep);
+    expect(second.pairingId).not.toBe(first.pairingId);
+    expect(await feed().detail(target)).toMatchObject({ pairingId: second.pairingId, state: "code" });
+  });
+
   it("failed revocation cannot falsely close or publish a replacement, then recovery revokes before close", async () => {
     const paired = await pair();
     const failed: ConnectorOAuthService = {
