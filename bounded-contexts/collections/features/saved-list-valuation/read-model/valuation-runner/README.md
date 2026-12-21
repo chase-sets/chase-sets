@@ -99,8 +99,9 @@ an unparsed time that stall the native side and apply on handback, decoder
 throws and PostgreSQL rejections with their retries, a blocked earlier member
 that halts the later one, a replay that stops on blocked streams, and the handback that completes it.
 
-The group is required during bootstrap. Its host registration needs the
-native host's multi-source binding to carry a member's cascade budget (the
-worker's binding and the socket refuse one today), and its cutover still
-needs the runbook's stored-event census, readiness fingerprint and handback
-rehearsal like any other group.
+The host registers the group as `list-valuation`, off by default; the worker
+binds the Pricing member with the cascade budget of 100 its registry entry
+declares for Pricing, which must equal the subscription's chunk size. The
+group is required during bootstrap, and its cutover still needs the runbook's
+stored-event census, readiness fingerprint and handback rehearsal like any
+other group.

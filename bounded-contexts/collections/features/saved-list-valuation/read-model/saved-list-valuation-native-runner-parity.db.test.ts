@@ -643,13 +643,8 @@ it.skipIf(!config)(
         // The native replay stops at the database error of the first rejected fact it re-applies, leaving the
         // reset's resolved blocked streams and the rows before that fact, and never reaches Pricing. Handed back,
         // the incumbent resumes the same rebuild on the native target and, like the incumbent's own second sync,
-        // completes it; both leave the same lists, lines, Collections quarantine and generation.
+        // completes it; both leave the same rows, checkpoints, ledger, quarantine and generation.
         const own = (row: Record<string, unknown>) => row.projection_key === keys[0];
-        const collections = async (db: PgQueryable) => {
-          const { lists, lines } = await rows(db);
-          const { blocked, poison } = await quarantine(db);
-          return { lists, lines, blocked: blocked.filter(own), poison: poison.filter(own) };
-        };
         note(
           "h-native-blocked",
           JSON.stringify((await quarantine(native)).blocked.filter(own).map((b) => [b.stream_id, b.state])),
@@ -657,9 +652,9 @@ it.skipIf(!config)(
         note("h-native-estimates", String((await rows(native)).estimates.length));
         note("h-handback", await incumbentSync(native, control));
         note("h-incumbent-again", await incumbentSync());
-        expect(await collections(native)).toEqual(await collections(inc));
+        await parity();
         expect(await generation(native)).toEqual(await generation(inc));
-        console.info("h: a reset with blocked streams leaves both rebuilds unfinished");
+        console.info("h: a reset with blocked streams fails natively and a handback completes it as the incumbent does");
       });
       console.info("receipts", JSON.stringify(receipts));
       expect(receipts).toEqual(RECEIPTS);
