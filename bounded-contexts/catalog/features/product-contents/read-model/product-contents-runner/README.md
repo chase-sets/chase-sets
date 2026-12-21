@@ -38,7 +38,12 @@ and a non-string content type id. PostgreSQL's rejections (a foreign key, an
 integer or time it cannot parse) quarantine on both sides too. The port plans
 the delete and every upsert before running any, and decides the container id
 before a selection stall, so a throw anywhere in a fact outranks a stall and
-the stream quarantines as the incumbent's does. The plan is in
+the stream quarantines as the incumbent's does. One exception: a fact whose own
+selection has a dimension outside printable ASCII stalls before its history
+and lines are read, since the port cannot decide its guard; the incumbent may
+instead write and then throw on its lines. A PostgreSQL rejection of a
+statement before a stalled bind is not seen either, since it needs the
+statement to run. The plan is in
 `src/lib.rs`; the statements run in `src/postgres.rs`.
 
 The reset is the group's `truncate-owned-tables` over its one table, through

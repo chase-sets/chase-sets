@@ -601,8 +601,8 @@ it.skipIf(!config)(
         // the native runner would otherwise stall before: a numeric container
         // id with a dimension outside printable ASCII, an array product id with
         // lines that are not iterable, and an object line id before a null line.
-        // Each quarantines its stream while ci_3 keeps moving; lines that are an
-        // empty string only delete ci_3's rows before its next fact restores one.
+        // Each quarantines its stream while ci_3 keeps moving: lines that are an
+        // empty string delete ci_3's rows, and its next fact restores one.
         const q = (n: number) => "q" + n;
         await resolve(stream(q(1)), fact(q(1), null));
         await resolve(stream(q(2)), fact(q(2), {}));
@@ -625,8 +625,13 @@ it.skipIf(!config)(
         await resolve(stream(q(15)), fact(q(15), {}, { containerProductId: ["p"] }));
         await resolve(stream(q(16)), fact(q(16), [line({ x: 1 }, "ci_3"), null]));
         await resolve(stream("ci_3"), fact("ci_3", ""));
-        await resolve(stream("ci_3"), fact("ci_3", [line("l_3c", "ci_3", { quantity: 4 })]));
         note("d", await probe());
+        await ts();
+        await parity();
+        // Lines that are an empty string delete ci_3's rows and write none.
+        expect((await rows(native)).filter((r) => r.container_catalog_item_id === "ci_3")).toEqual([]);
+        await resolve(stream("ci_3"), fact("ci_3", [line("l_3c", "ci_3", { quantity: 4 })]));
+        note("d-republished", await probe());
         await ts();
         await parity();
         note(
