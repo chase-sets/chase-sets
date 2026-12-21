@@ -107,7 +107,20 @@ with retries, and the stalls. It passes on PostgreSQL 18 and 16.
 Before wiring, census the stored reference record facts and reference
 records for the stalling shapes above: one such fact stalls the group until
 a handback. Plan this group's recovery as a handback, or wire it together
-with the source observation group. Catalog's integration seed drains this
+with the source observation group. Its dependent refresh reads
+`catalog_reference_records`, which only the reference data group writes, and
+neither side waits on that group: move `reference-data` to the host no later
+than `scope-registry` (or both together), so a child written by reference
+data is never refreshed before its parent exists here. For the same reasons a
+census cannot rebuild this group alone: its `Request::Rebuild` truncates
+`catalog_scope_records` without CASCADE, which a target migrated with the
+merge candidates' foreign key refuses, and its dependents read an empty
+`catalog_reference_records` unless `reference-data` is rebuilt earlier in
+the same census. List `reference-data` first and census against a target
+without that key, or census by handback. The shared runner decodes each
+payload as jsonb into `f64` numbers, so a stored number outside that range
+stalls the group where the incumbent's `JSON.parse` reads `Infinity`;
+include it in the census. Catalog's integration seed drains this
 projection in process with the other authoring projections
 (`support/authoring-support/seed.ts`, and again through the representative
 catalog replay in
