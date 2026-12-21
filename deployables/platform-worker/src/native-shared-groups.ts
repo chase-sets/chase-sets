@@ -193,6 +193,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "ordering-postage-policy-projection",
     sourceContextName: "ordering",
   }),
+  "fraud-alert": Object.freeze({
+    targetContextName: "payments",
+    projectionName: "payments-fraud-alert-projection",
+    sourceContextName: "payments",
+  }),
   economics: Object.freeze({
     targetContextName: "pricing",
     projectionName: "pricing-economics-overrides-projection",
