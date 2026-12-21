@@ -259,6 +259,7 @@ export const channelsEnglishTranslations = {
   "channels.manualSync.title": "Manual TCGplayer sync",
   "channels.manualSync.description":
     "Download the exact Staged batch, upload it in TCGplayer, then ingest the resulting export for verification.",
+  "channels.manualSync.fallback.summary": "Use manual sync only if automatic sync can't run",
   "channels.manualSync.staged.title": "Staged: changes were proven and are moving to Live",
   "channels.manualSync.staged.description":
     "Your connector proved these changes in TCGplayer Staged. It will move them to Live automatically when the next check is ready.",

@@ -315,6 +315,8 @@ groups! {
         streams: &[];
     "payment-orders" => chase_sets_payments_order_input_runner,
         streams: &[];
+    "refunds" => chase_sets_payments_refund_runner,
+        streams: chase_sets_payments_refund_runner::STREAM_PREFIXES;
     "wallet-funding" => chase_sets_payments_wallet_funding_runner,
         streams: chase_sets_payments_wallet_funding_runner::STREAM_PREFIXES;
     "account-appeal" => chase_sets_account_appeal_runner,

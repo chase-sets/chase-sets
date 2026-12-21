@@ -384,9 +384,11 @@ describe("staged-import qualification gate", () => {
  * finalize answered with its qualified status, so an error body on that status still leaves the rows staged,
  * which the read proves; anything earlier leaves the prior basis, which is not proof of anything.
  */
-const reconciledAfter: Readonly<Record<string, "staged" | "unknown" | "never">> = {
-  "a lost upload response": "never",
-  "a lost finalize response": "never",
+const reconciledAfter: Readonly<Record<string, "staged" | "unknown">> = {
+  "a lost initialize response": "unknown",
+  "a lost upload response": "unknown",
+  "a lost finalize response": "unknown",
+  "a lost finalize response after applying": "staged",
   "a finalize body that repeats success under an escaped spelling": "staged",
   "a finalize error body with the qualified status": "staged",
 };
@@ -906,6 +908,11 @@ describe("bracketed staged import through the real coordinator", () => {
 
   it.each([
     [
+      "a lost initialize response",
+      () => (provider.state.dropInitialize = true),
+      ["POST /admin/pricing/initializeexportcsv"],
+    ],
+    [
       "an unacknowledged initialize",
       () => (provider.state.initialize = { status: 500, body: "{}" }),
       ["POST /admin/pricing/initializeexportcsv"],
@@ -996,6 +1003,15 @@ describe("bracketed staged import through the real coordinator", () => {
       ],
     ],
     [
+      "a lost finalize response after applying",
+      () => (provider.state.applyThenDropFinalize = true),
+      [
+        "POST /admin/pricing/initializeexportcsv",
+        "POST /admin/pricing/uploadexportcsv",
+        "POST /admin/pricing/finalizeexportcsv",
+      ],
+    ],
+    [
       "a finalize error body with the qualified status",
       () => (provider.state.finalizeBody = JSON.stringify({ success: false, errors: ["Not finalized"] })),
       [
@@ -1024,12 +1040,6 @@ describe("bracketed staged import through the real coordinator", () => {
       // Nothing is replayed: a restart may only read Staged once.
       expect(posts()).toEqual(expectedPosts);
       const expected = reconciledAfter[label] ?? "unknown";
-      if (expected === "never") {
-        // A hop whose response never completed leaves no measurable floor, so no read can follow it.
-        expect(result.outcome).toBe("unknown");
-        expect(provider.state.log).toHaveLength(sent);
-        return;
-      }
       expect(provider.state.log.slice(sent)).toEqual([read]);
       expect(f.decisions.map((decision) => decision.kind)).toEqual([expected]);
       expect((f.decisions[0] as { readback: unknown }).readback).toEqual(
@@ -1057,6 +1067,22 @@ describe("bracketed staged import through the real coordinator", () => {
     expect(provider.state.log).toEqual([read]);
     // Refused while preparing, before the floor timing was admitted: held without a run.
     await expectHeld(f, result, "invalid", "never-admitted");
+  });
+
+  it("waits a full provider floor from a lost mutation's actual start before reconciling", async () => {
+    const f = await executorFixture(origin, provider);
+    const finalizeStarts: number[] = [];
+    const stagedReadStarts: number[] = [];
+    f.settings.beforeSend.set("/admin/pricing/finalizeexportcsv", () => finalizeStarts.push(f.ports.clock.monotonic()));
+    f.settings.beforeSend.set("/Admin/Pricing/DownloadStagedInventoryExportCSV", () => {
+      if (provider.state.reads >= 2) stagedReadStarts.push(f.ports.clock.monotonic());
+    });
+    provider.state.dropFinalize = true;
+    expect((await f.run()).outcome).toBe("unknown");
+    await f.restart();
+    expect(finalizeStarts).toHaveLength(1);
+    expect(stagedReadStarts).toHaveLength(1);
+    expect(stagedReadStarts[0]! - finalizeStarts[0]!).toBeGreaterThanOrEqual(60_000);
   });
 
   it("stops reading an endless prior read at its byte bound and refuses before any write", async () => {

@@ -690,6 +690,12 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
             chase_sets_catalog_item_runner::REPLAY.subscription,
             chase_sets_catalog_item_runner::STREAM_PREFIXES,
         ),
+        // The Payments refund group reads its own context.
+        (
+            "refunds",
+            chase_sets_payments_refund_runner::REPLAY.subscription,
+            chase_sets_payments_refund_runner::STREAM_PREFIXES,
+        ),
         // The Payments wallet funding group reads its own context.
         (
             "wallet-funding",

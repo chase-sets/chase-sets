@@ -4853,7 +4853,7 @@ async fn an_empty_cart_offers_to_keep_shopping() {
     assert!(page.contains("Your buy cart is empty"), "{page}");
     assert!(page.contains("Checkout protection stays visible"), "{page}");
     assert!(
-        html.contains(r#"class="cart-item__empty cart-item__cart-empty""#),
+        html.contains(r#"class="empty-state__empty-state" aria-label="Your buy cart is empty" data-state="empty"#),
         "the empty cart keeps the focused empty-state treatment: {html}"
     );
     assert!(html.contains(r#"href="http://localhost:7753/search">Keep shopping<"#), "{html}");
@@ -25075,7 +25075,8 @@ const CHANNELS_SCREEN: &str = "/account/channels";
 /// makes `conn_new`; Pause, Resume and Disconnect follow the connection's status and refuse any
 /// other with a 409; Activate makes it active. Every write answers with a receipt. One publication summary, and `conn_active`'s
 /// publication (`channel_publication_api`). `conn_active`'s manual sync has run `run_1` composed
-/// at revision 2 (`manual_sync_api`); `conn_pending`'s is unavailable.
+/// at revision 2 (`manual_sync_api`); `conn_pending`'s is unavailable, and `conn_idle`, `conn_unknown` and
+/// `conn_recovery` have no run in progress.
 fn channels_api(method: &Method, uri: &Uri, body: &str, raced: bool) -> Option<Response> {
     let path = uri.path();
     if !path.starts_with("/api/channels/") {
@@ -25113,6 +25114,9 @@ fn channels_api(method: &Method, uri: &Uri, body: &str, raced: bool) -> Option<R
         | "conn_held_review_listings"
         | "conn_staged_applied"
         | "conn_moving_live"
+        | "conn_idle"
+        | "conn_unknown"
+        | "conn_recovery"
         | "conn_sales_on"
         | "conn_sales_wrong"
         | "conn_sales_down"
@@ -25445,13 +25449,40 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
 
 /// A connection's manual sync, as Channels answers it: `conn_active`'s run `run_1` is composed at
 /// revision 2 with 90 seconds of lease left and allows Download and a Staged ingest; `conn_pending`'s
-/// is unavailable (503) and `conn_paused` has no run. Download at revision 2 is Staged CSV, at any
+/// is unavailable (503) and `conn_paused` has no run. No run is in progress on `conn_idle` (none was made,
+/// and nothing needs the seller), `conn_unknown` (the last run's outcome is unknown) or `conn_recovery` (an
+/// abandoned run left an inbound clamp to recover); each allows Compose and both ingests, as Channels does
+/// once a run is over. Download at revision 2 is Staged CSV, at any
 /// other Channels' 409; Compose needs a newer Staged export; Release applies; an ingest answers a
 /// receipt for the file it was sent.
 fn manual_sync_api(method: &str, id: &str, rest: &str, query: &str, body: &str) -> Response {
     match (method, id, rest) {
         ("GET", "conn_pending", "") => {
             refusal(StatusCode::SERVICE_UNAVAILABLE, "manual-sync-unavailable", "manual-sync-unavailable")
+        }
+        ("GET", "conn_idle" | "conn_unknown" | "conn_recovery", "") => {
+            let ended = |state: &str| {
+                json!({ "runId": "run_9", "revision": 6, "state": state, "leaseExpiresAt": "2026-10-29T12:30:00.000Z",
+                        "uploadAttemptedAt": "2026-10-29T12:05:00.000Z" })
+            };
+            let (run, attention) = match id {
+                "conn_unknown" => (ended("application-unknown"), json!("unknown")),
+                "conn_recovery" => (ended("abandoned"), json!("recovery")),
+                _ => (Value::Null, Value::Null),
+            };
+            Json(json!({
+                "connection": { "connectionId": id, "providerKey": "tcgplayer", "environment": "sandbox", "status": "active" },
+                "inboundCoverage": { "state": "live", "reason": null },
+                "run": run,
+                "actions": ["ingest-live", "ingest-staged", "compose"],
+                "leaseCountdownMs": null,
+                "requestedListingCount": 0,
+                "composedListingCount": 0,
+                "attentionReason": attention,
+                "stagedStatus": null,
+                "verificationCandidate": null,
+            }))
+            .into_response()
         }
         ("GET", id, "") if id != "conn_pending" => Json(json!({
             "connection": { "connectionId": id, "providerKey": "tcgplayer", "environment": "sandbox", "status": "active" },
@@ -26709,6 +26740,20 @@ async fn channels_connects_pauses_activates_and_says_what_was_refused() {
 
 const CONNECTION: &str = "/account/channels/conn_active";
 
+/// The manual sync panel's parts: what stays in view (its title and the state's badge), whether its
+/// disclosure is open, what the disclosure folds (its summary first), and what follows it in the panel.
+fn manual_fold(html: &str) -> (&str, bool, &str, &str) {
+    let (_, panel) = html.split_once(r#"aria-labelledby="manual-sync""#).expect("the manual sync panel");
+    let (panel, _) = panel.split_once("</section>").expect("the panel's end");
+    let (head, rest) = panel.split_once("<details").expect("the panel's disclosure");
+    let (tag, rest) = rest.split_once('>').expect("the disclosure's tag");
+    let (folded, tail) = rest.rsplit_once("</details>").expect("the disclosure's end");
+    (head, tag.split_whitespace().any(|attribute| attribute == "open"), folded, tail)
+}
+
+/// The disclosure's summary: manual sync is the fallback.
+const MANUAL_FALLBACK: &str = "Use manual sync only if automatic sync can't run";
+
 #[tokio::test]
 async fn a_connections_manual_sync_shows_channels_panel_and_its_writes() {
     let pilot = Pilot::new().await;
@@ -26736,10 +26781,27 @@ async fn a_connections_manual_sync_shows_channels_panel_and_its_writes() {
         "{words}"
     );
     assert!(!html.contains(r#"value="compose""#) && !html.contains(r#"value="release""#));
+    // The run is in progress, so the fallback's disclosure is open: the title and the run's state above
+    // it, and the rest of the panel, its forms included, inside it.
+    let (head, unfolded, folded, tail) = manual_fold(&html);
+    assert!(unfolded, "a run in progress opens the disclosure: {html}");
+    assert_eq!(text(head), "Manual TCGplayer sync Ready to download", "{head}");
+    assert!(
+        text(folded).replace("&#39;", "'").starts_with(&format!("{MANUAL_FALLBACK} Download the exact Staged batch")),
+        "{folded}"
+    );
+    assert!(
+        folded.contains(r#"action="/account/channels/conn_active/manual-sync/download""#)
+            && folded.contains(r#"action="/account/channels/conn_active?do=ingest" enctype="multipart/form-data""#)
+            && text(folded).contains("Lease remaining 1m 30s"),
+        "{folded}"
+    );
+    assert_eq!(text(tail), "", "nothing of the panel follows its disclosure: {tail}");
 
     // A reader sees the panel without its forms; a connection whose panel is unavailable says so.
     let (_, _, html) = pilot.send(get(CONNECTION, Some("channel_reader"))).await;
     assert!(text(&html).contains("Ready to download") && !html.contains("/manual-sync"), "{html}");
+    assert!(manual_fold(&html).1, "open for a reader as well: {html}");
     let (status, _, _) = pilot
         .send(post(
             &format!("{CONNECTION}/manual-sync"),
@@ -26812,6 +26874,77 @@ async fn a_connections_manual_sync_shows_channels_panel_and_its_writes() {
         .find(|c| c.path.contains("/manual-sync/ingest"))
         .map(|c| c.headers.clone());
     assert!(sent.unwrap().contains_key("x-channel-export-captured-at"), "the capture time goes to Channels");
+}
+
+#[tokio::test]
+async fn a_connections_manual_sync_is_folded_away_unless_the_seller_needs_it() {
+    let pilot = Pilot::new().await;
+    let idle = "/account/channels/conn_idle";
+    // No run in progress, nothing Channels asks of the seller and no write just made: the panel is its
+    // title and the state's badge, with the rest behind a closed disclosure.
+    let (status, _, html) = pilot.send(get(idle, Some("channeler"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let (head, unfolded, folded, tail) = manual_fold(&html);
+    assert!(!unfolded, "closed when the seller does not need it: {html}");
+    assert_eq!(text(head), "Manual TCGplayer sync No manual run", "{head}");
+    assert!(!head.contains("<form") && !head.contains("<details"), "{head}");
+    assert_eq!(text(tail), "", "nothing of the panel follows its disclosure: {tail}");
+    let words = text(folded).replace("&#39;", "'");
+    assert!(words.starts_with(&format!("{MANUAL_FALLBACK} Download the exact Staged batch")), "{words}");
+    assert!(words.contains("Inbound sales visibility is live") && words.contains("Requested listings 0"), "{words}");
+    // Its forms are in the page all the same, so opening it and posting one needs no script.
+    assert!(folded.contains("<form") && folded.contains(r#"action="/account/channels/conn_idle/manual-sync""#), "{folded}");
+    assert!(folded.contains(r#"name="intent" value="compose""#) && words.contains("Compose Staged batch"), "{folded}");
+    assert_eq!(
+        folded.matches(r#"action="/account/channels/conn_idle?do=ingest" enctype="multipart/form-data""#).count(),
+        2,
+        "{folded}"
+    );
+    assert!(words.contains("Ingest Live export") && words.contains("Ingest Staged export"), "{words}");
+    // The page says the fallback's words once.
+    assert_eq!(text(&html).replace("&#39;", "'").matches(MANUAL_FALLBACK).count(), 1, "{html}");
+
+    // A reader's is closed as well, with nothing to post.
+    let (_, _, html) = pilot.send(get(idle, Some("channel_reader"))).await;
+    let (_, unfolded, folded, _) = manual_fold(&html);
+    assert!(!unfolded && !folded.contains("<form"), "{html}");
+    assert!(text(folded).contains("Inbound sales visibility is live"), "{folded}");
+
+    // A write's answer opens it: Compose, refused for want of a newer Staged export, says so in view.
+    let (status, _, html) = pilot.send(post(&format!("{idle}/manual-sync"), "channeler", "intent=compose", false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    let (_, unfolded, folded, _) = manual_fold(&html);
+    assert!(unfolded && text(folded).contains("Ingest a newer Staged export first"), "{html}");
+    // So does an ingest's receipt.
+    let csv: &[u8] = b"TCGplayer Id,Quantity\nseed-1,1\n";
+    let ingest = post_multipart(
+        &format!("{idle}?do=ingest"),
+        "channeler",
+        &[("surface", "staged")],
+        &[("export", "staged.csv", "text/csv", csv)],
+    );
+    let (status, _, html) = pilot.send(ingest).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let (_, unfolded, folded, _) = manual_fold(&html);
+    assert!(unfolded && text(folded).contains("Staged export ingested Snapshot cis_1"), "{html}");
+    // Reading the connection again, with nothing just written, it is closed again.
+    let (_, _, html) = pilot.send(get(idle, Some("channeler"))).await;
+    assert!(!manual_fold(&html).1, "{html}");
+
+    // Attention Channels raises on a run that is over opens it: an outcome it does not know, and an
+    // inbound clamp to recover. Neither run is in progress, so neither counts a lease down.
+    for (id, badge, shown) in [
+        ("conn_unknown", "Application unknown", "Compose Staged batch"),
+        ("conn_recovery", "Recovery", "Inbound clamp recovery needs review"),
+    ] {
+        let (status, _, html) = pilot.send(get(&format!("/account/channels/{id}"), Some("channeler"))).await;
+        assert_eq!(status, StatusCode::OK, "{id}: {html}");
+        let (head, unfolded, folded, _) = manual_fold(&html);
+        assert!(unfolded, "{id}: attention opens the disclosure: {html}");
+        assert_eq!(text(head), format!("Manual TCGplayer sync {badge}"), "{id}: {head}");
+        let words = text(folded);
+        assert!(words.contains(shown) && !words.contains("Lease remaining"), "{id}: {words}");
+    }
 }
 
 #[tokio::test]
