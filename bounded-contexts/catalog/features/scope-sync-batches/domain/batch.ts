@@ -67,6 +67,20 @@ export type ScopeSyncBatchPlannedScope = Readonly<{
   blockers: readonly ScopeSyncBatchBlocker[];
 }>;
 
+// A scope the selection matched but that has no provider work: every provider
+// unit it requires carries an accepted no-equivalent disposition, so nothing can
+// be imported for it. It never becomes a batch unit, so enqueue and settle skip
+// it and it never counts as synced or converged. Any required unit without a
+// disposition, a positive mapping or a selected unit keeps the scope a plan.
+export type ScopeSyncBatchExcludedScope = Readonly<{
+  scopeRecordId: string;
+  scopeRecordVersion: string;
+  reason: "no-provider-work";
+  message: string;
+  noEquivalentUnitKeys: readonly string[];
+  mappingVersions: ScopeSyncBatchPlannedScope["mappingVersions"];
+}>;
+
 export type ScopeSyncBatchPreview = Readonly<{
   previewVersion: "scope-sync-batch-preview-v1";
   selection: ScopeSyncBatchSelection;
@@ -92,6 +106,8 @@ export type ScopeSyncBatchPreview = Readonly<{
     profileVersions: ScopeSyncBatchPlannedScope["profileVersions"];
   }>[];
   blockers: readonly ScopeSyncBatchBlocker[];
+  /** Present only when at least one scope was excluded, so ordinary previews keep their prior shape. */
+  excludedScopes?: readonly ScopeSyncBatchExcludedScope[];
   resolvedAt: string;
 }>;
 
@@ -141,12 +157,16 @@ export function buildScopeSyncBatchPreview(input: {
   selection: ScopeSyncBatchSelection;
   budget?: Partial<ScopeSyncBatchBudget> | null;
   plans: readonly ScopeSyncBatchPlannedScope[];
+  excludedScopes?: readonly ScopeSyncBatchExcludedScope[];
   resolvedAt: string;
   sampleLimit?: number;
 }): ScopeSyncBatchPreview {
   const selection = normalizeScopeSyncBatchSelection(input.selection);
   const budget = normalizeScopeSyncBatchBudget(input.budget);
   const plans = [...input.plans].sort((left, right) => left.scopeRecordId.localeCompare(right.scopeRecordId));
+  const excludedScopes = [...(input.excludedScopes ?? [])].sort((left, right) =>
+    left.scopeRecordId.localeCompare(right.scopeRecordId),
+  );
   const blockers = plans.flatMap((plan) => plan.blockers);
   if (plans.length === 0) {
     blockers.push({
@@ -210,7 +230,7 @@ export function buildScopeSyncBatchPreview(input: {
     previewVersion: "scope-sync-batch-preview-v1",
     selection,
     budget,
-    planFingerprint: scopeSyncBatchPlanFingerprint({ selection, budget, plans }),
+    planFingerprint: scopeSyncBatchPlanFingerprint({ selection, budget, plans, excludedScopes }),
     status,
     confirmAllowed: status === "ready",
     counts: {
@@ -231,6 +251,7 @@ export function buildScopeSyncBatchPreview(input: {
       profileVersions: plan.profileVersions,
     })),
     blockers,
+    ...(excludedScopes.length > 0 ? { excludedScopes } : {}),
     resolvedAt: input.resolvedAt,
   };
 }
@@ -239,7 +260,9 @@ export function scopeSyncBatchPlanFingerprint(input: {
   selection: ScopeSyncBatchSelection;
   budget: ScopeSyncBatchBudget;
   plans: readonly ScopeSyncBatchPlannedScope[];
+  excludedScopes?: readonly ScopeSyncBatchExcludedScope[];
 }): string {
+  const excludedScopes = input.excludedScopes ?? [];
   return createHash("sha256")
     .update(
       stableJson({
@@ -254,6 +277,19 @@ export function scopeSyncBatchPlanFingerprint(input: {
           participationPreview: plan.participationPreview,
           blockers: plan.blockers,
         })),
+        // Present only when a scope is excluded, so every plan without one keeps
+        // its fingerprint; a disposition change on an excluded scope stales it.
+        ...(excludedScopes.length > 0
+          ? {
+              excludedScopes: excludedScopes.map((excluded) => ({
+                scopeRecordId: excluded.scopeRecordId,
+                scopeRecordVersion: excluded.scopeRecordVersion,
+                reason: excluded.reason,
+                noEquivalentUnitKeys: excluded.noEquivalentUnitKeys,
+                mappingVersions: excluded.mappingVersions,
+              })),
+            }
+          : {}),
       }),
     )
     .digest("hex");
