@@ -164,11 +164,16 @@ fn the_statements_and_handlers_are_the_incumbents() {
     let component = include_str!("../../../../components/read-model/admin-projection.ts");
     let named = |source: &'static str| {
         let start = source.find("  const namedFieldRules = ").unwrap();
-        let end = source[start..].find("  }));\n\n").unwrap();
-        &source[start..start + end]
+        let dimensions = start
+            + source[start..]
+                .find("  const namedDimensionRules = ")
+                .unwrap();
+        let end = dimensions + source[dimensions..].find("\n  }));\n").unwrap();
+        &source[start..end]
     };
     assert_eq!(named(page), named(component));
     assert!(named(page).contains("const namedDimensionRules = "));
+    assert!(named(page).ends_with("    })),"));
     for (line, count) in [
         (
             "const componentIds = asStringArray(blueprint.component_ids);",
@@ -501,9 +506,13 @@ fn named_lists_are_the_incumbents_json() {
         fields,
         r#"[{"fieldId":"fld_a","fieldName":"Grade","required":true}]"#
     );
+    // The page column is jsonb, so member order is not part of the result.
+    let json = |text: &str| serde_json::from_str::<Value>(text).unwrap();
     assert_eq!(
-        dimensions,
-        r#"[{"dimensionId":"dim_a","dimensionName":"Finish","required":false,"allowedOptions":[{"optionId":"opt_a","code":"foil","label":"Foil","displayOrder":2,"numericValue":1.5}],"appliesWhen":[{"dimensionId":"dim_b","dimensionName":"Language","optionIds":["opt_b"],"options":[{"optionId":"opt_b","code":"opt_b","label":"opt_b"}]}]}]"#
+        json(&dimensions),
+        json(
+            r#"[{"dimensionId":"dim_a","dimensionName":"Finish","required":false,"allowedOptions":[{"optionId":"opt_a","code":"foil","label":"Foil","displayOrder":2,"numericValue":1.5}],"appliesWhen":[{"dimensionId":"dim_b","dimensionName":"Language","optionIds":["opt_b"],"options":[{"optionId":"opt_b","code":"opt_b","label":"opt_b"}]}]}]"#
+        )
     );
     assert_eq!(
         canonical,

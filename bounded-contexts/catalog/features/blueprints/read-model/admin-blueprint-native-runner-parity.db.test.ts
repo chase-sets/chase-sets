@@ -810,4 +810,39 @@ it.skipIf(!config)(
   600_000,
 );
 
-const RECEIPTS: string[] = [];
+const RECEIPTS = [
+  "empty=applied 0 0",
+  // The stream and type filters pass over two facts.
+  "a=applied 31 29",
+  "a-incumbent=processed 29",
+  // The dependency wait: the native pass stops on it as transient, the
+  // incumbent throws it; both resume once the field projection applies it.
+  "w-native=page refused",
+  "w-incumbent=dependency wait",
+  "w-resume=applied 32 1",
+  "w-resume-incumbent=processed 1",
+  "b-incumbent=1",
+  "b-native=applied 34 1",
+  "f-steps=reset,completed",
+  "f-incumbent=completed",
+  'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+  "f-current=current",
+  "f-after=applied 34 0",
+  "g-steps=reset,completed",
+  "g-after=applied 34 0",
+  "c-native=page refused",
+  "c-incumbent=1",
+  "c-resume=applied 35 0",
+  "o-native=page refused",
+  "o-incumbent=1",
+  "o-resume=applied 36 0",
+  "r-native=page refused",
+  "r-incumbent=1",
+  "r-resume=applied 37 0",
+  "e-steps=reset,recovery database error",
+  "e-incumbent=Projection group 'catalog.catalog-admin-blueprint-detail-projection' cannot complete rebuild with blocked streams.",
+  "e-incumbent=completed",
+  "e-incumbent=completed",
+  "z-native=page refused",
+  "z-incumbent=dependency wait",
+];
