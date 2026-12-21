@@ -969,4 +969,3 @@ pub fn cart_page<'a>(t: CartMsg, p: Pilot, screen: &'a CartScreen, notice: Optio
         }
     }
 }
-
