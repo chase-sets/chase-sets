@@ -50,13 +50,15 @@ Ordering's `context.json` declares no group for this projection, so the worker
 runs it as a local group at revision 1 with no reset and no owned tables:
 recovery replays over the outbox and truncates nothing.
 
-A replay only keeps a sent email unsent while its row exists. The shared
-outbox retention sweep deletes `sent` and `failed` rows 30 days after their
-last update, so a recovery or rebuild that reaches an older fact inserts a new
-pending email and the dispatcher sends it again. The incumbent does the same;
-[#13265 Keep a projection replay from emailing people again after the outbox sweep removes sent deliveries](https://github.com/chase-sets/chase-sets/issues/13265) tracks the fix.
-Until it lands, a native recovery of this group (including a cutover
-rehearsal's) must not run over history older than the sweep horizon.
+A replay only finds a sent email's row while the row exists. The shared outbox
+retention sweep deletes `sent` and `failed` rows 30 days after their last
+update, so a recovery or rebuild that reaches an older fact inserts a new
+pending row, as the incumbent does. The outbox dispatcher does not send it: a
+delivery created 30 days or more after its `source_occurred_at` is marked
+`failed` when it is claimed. This runner writes both columns, so the rule
+covers its rows. A blocked email stream must be retried, or a stalled group
+handed back, within those 30 days if its emails should still go out; see
+`docs/architecture/postgres-retention-sweeps.md`.
 
 ## Differences from the incumbent
 
