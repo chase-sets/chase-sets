@@ -201,6 +201,7 @@ export const TESTED_DESIGN_SYSTEM_ROOT_EXPORTS = Object.freeze([
   "ReviewCard",
   "ReviewContext",
   "ScrollArea",
+  "RouterMotionBoundary",
   "SearchFilterPanel",
   "SearchInput",
   "SectionNavigation",
