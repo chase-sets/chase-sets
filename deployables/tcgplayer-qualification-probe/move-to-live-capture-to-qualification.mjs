@@ -16,5 +16,5 @@ const receipt = JSON.parse(await readFile(input, "utf8"));
 const { qualification, review } = moveToLiveQualificationFromCapture(receipt, recordedAt);
 await writeFile(output, `${JSON.stringify(qualification, null, 2)}\n`, "utf8");
 console.log(
-  `qualification=written; captureDigest=${qualification.captureDigest}; recordedAt=${qualification.recordedAt}; recordedAtSource=${recordedAt ? "stated" : "window-end"}; providerBuild=${qualification.providerBuild}; moves=${review.moves}; liveReads=${review.liveReads}; stepsArmedAgain=${review.stepsArmedAgain}; rowsChangedElsewhere=${review.rowsChangedElsewhere}; listsNeverFilled=${review.listsNeverFilled}; review=required`,
+  `qualification=written; captureDigest=${qualification.captureDigest}; recordedAt=${qualification.recordedAt}; recordedAtSource=${recordedAt ? "stated" : "window-end"}; providerBuild=${qualification.providerBuild}; stagedAfterMove=${qualification.stagedAfterMove}; moves=${review.moves}; foreignRows=${review.foreignRows}; foreignRowsWaiting=${review.foreignRowsWaiting}; liveReads=${review.liveReads}; stepsArmedAgain=${review.stepsArmedAgain}; rowsChangedElsewhere=${review.rowsChangedElsewhere}; listsNeverFilled=${review.listsNeverFilled}; review=required`,
 );

@@ -17,13 +17,22 @@ import { ConnectorPairingError } from "../domain/contracts";
 import { connectorRecord, connectorString } from "../../../support/request-support/connector-oauth";
 import type { ConnectorFeedServices } from "./runtime";
 import { tcgplayerStagedImportPolicy } from "../../tcgplayer-csv/domain/policy";
+import { readStagedLiveBasis } from "./staged-live-basis";
+
+/**
+ * `current` is the claimed membership a Staged basis is composed for; `sparse-staged` adds each member's Live basis
+ * and Chase Sets' own last proven price, which an extension that reads a sparse Staged inventory asks for. Installed
+ * extensions keep asking for `current`, so they never meet fields they do not know.
+ * Issue: https://github.com/chase-sets/chase-sets/issues/12625
+ */
+export type StagedImportDispatchBasis = "current" | "sparse-staged";
 
 export function createStagedImportDispatchPolicyReader(eventStore: EventStore, authority: ConnectorFeedServices) {
   return async (
     token: string,
     query: unknown,
     identify: Parameters<ConnectorFeedServices["withAuthority"]>[2],
-    basis = false,
+    basis: StagedImportDispatchBasis | null = null,
   ) => {
     const input = connectorRecord(query, ["reservationId", "requestNonce"]);
     const reservationId = connectorString(input.reservationId);
@@ -63,7 +72,7 @@ export function createStagedImportDispatchPolicyReader(eventStore: EventStore, a
         const seller = (await readTcgplayerSellerBinding(db, current.connectionId))?.seller ?? null;
         // A Catalog product number is not a SKU. Only return a seller's own publication link,
         // and only while the exact claimed desire is still current.
-        const members = await db.query(
+        const members = await db.query<Record<string, unknown>>(
           `SELECT o.operation_id AS "operationId", o.attempt_id AS "attemptId",
                   o.claim_generation::text AS "claimGeneration", o.payload_digest AS "payloadDigest",
                   o.source_desired_state_sequence::text AS "desiredStateSequence",
@@ -80,7 +89,18 @@ export function createStagedImportDispatchPolicyReader(eventStore: EventStore, a
             ORDER BY o.operation_id LIMIT $5`,
           [reservationId, current.connectionId, current.pairingId, at, maxRows + 1],
         );
-        return { dispatch, maxRows, members: members.rows, seller };
+        if (basis === "current") return { dispatch, maxRows, members: members.rows, seller };
+        const live = await readStagedLiveBasis(db, {
+          connectionId: current.connectionId,
+          at,
+          members: members.rows as { channelListingId: string; externalListingId: string | null }[],
+        });
+        return {
+          dispatch,
+          maxRows,
+          members: members.rows.map((row) => ({ ...row, ...live.get(row.channelListingId as string)! })),
+          seller,
+        };
       },
       identify,
     );

@@ -8,6 +8,7 @@ const readOnlyBaseline = document.querySelector("#readOnlyBaseline");
 const readOnlyConfirmation = document.querySelector("#readOnlyConfirmation");
 const runReadOnly = document.querySelector("#runReadOnly");
 const moveBaseline = document.querySelector("#moveBaseline");
+const moveStagedBaseline = document.querySelector("#moveStagedBaseline");
 const moveConfirmation = document.querySelector("#moveConfirmation");
 // Each Move to Live step has its own button, armed only by its own phrase.
 const moveButtons = [...document.querySelectorAll("button[data-step]")];
@@ -72,19 +73,32 @@ async function startReadOnly() {
 }
 const moveReady = () => {
   for (const button of moveButtons)
-    button.disabled = !(port && moveBaseline.files?.length === 1 && moveConfirmation.value === button.dataset.phrase);
+    button.disabled = !(
+      port &&
+      moveBaseline.files?.length === 1 &&
+      moveStagedBaseline.files?.length === 1 &&
+      moveConfirmation.value === button.dataset.phrase
+    );
 };
 moveBaseline.addEventListener("change", moveReady);
+moveStagedBaseline.addEventListener("change", moveReady);
 moveConfirmation.addEventListener("input", moveReady);
 async function startMoveStep(button) {
   if (button.disabled || !port) return;
   for (const other of moveButtons) other.disabled = true;
   const typed = moveConfirmation.value;
   moveConfirmation.value = "";
-  // The Live export stays in this browser: it goes to the worker for this one step and is never stored.
+  // The two exports stay in this browser: they go to the worker for this one step and are never stored.
   const text = await moveBaseline.files[0].text();
+  const stagedText = await moveStagedBaseline.files[0].text();
   render("Move to Live step running. Keep this page open until its result appears.");
-  port?.postMessage({ type: "run-move-step", step: button.dataset.step, confirmation: typed, baseline: text });
+  port?.postMessage({
+    type: "run-move-step",
+    step: button.dataset.step,
+    confirmation: typed,
+    baseline: text,
+    stagedBaseline: stagedText,
+  });
 }
 for (const button of moveButtons) button.addEventListener("click", () => void startMoveStep(button));
 async function downloadReceipt(command = "receipt", name = "tcgplayer-staged-import-capture.json") {

@@ -29,16 +29,25 @@ export type TcgplayerMoveToLiveQualification = Readonly<{
   stagedCaptureDigest: string;
   /**
    * Exclusivity: the window observed that a move publishes only the rows of the upload it names, and that
-   * another pending Staged row stays Staged. A move of the whole Staged surface needs a new grammar.
+   * every other row waiting in Staged stays Staged and unchanged on Live: the window's own second upload and
+   * the rows the seller had staged before it. A move of the whole Staged surface needs a new grammar.
    */
   scope: "named-upload";
   /** The window observed that Live total after a move is Live at the move plus the upload's Add to Quantity. */
   quantity: "additive-at-move";
   /**
-   * The window observed that, with no pending delta, the Staged export's Total Quantity equals Live and
-   * follows a Live sale. The bracket's final Staged read is then the sale and stock recheck before the move.
+   * The window observed that a row the Staged export holds with no pending delta shows Live's quantity as its
+   * Total Quantity and follows a Live sale. The Staged export is a sparse list of staged rows, not a copy of
+   * Live, so this says nothing about a row Staged does not hold. The bracket's final Staged read is then the
+   * sale and stock recheck before the move.
    */
   stagedTotalTracksLive: true;
+  /**
+   * What the window observed of a moved row in the Staged export after its move: it left the export, or it
+   * stayed with nothing pending and Live's quantity as its total. A later bracket on the same row starts
+   * from that state. One window shows one of the two; a mix needs a person.
+   */
+  stagedAfterMove: (typeof stagedAfterMoveClasses)[number];
   /** The move form, in the observed order; the upload id is the staged bracket's initialize continuation. */
   form: readonly TcgplayerMoveToLiveFormField[];
   /** Local admission limits for the move and the Live readback, from elapsed times one session measured. */
@@ -55,6 +64,7 @@ export type TcgplayerMoveToLiveQualification = Readonly<{
   liveReadback: Readonly<{ header: readonly string[]; maxBytes: number; maxRecords: number }>;
 }>;
 
+const stagedAfterMoveClasses = ["rows-leave-staged", "rows-stay-tracking-live"] as const;
 export type TcgplayerMoveToLiveHop = "move" | "liveRead";
 export type TcgplayerMoveToLiveFormField = Readonly<{
   key: string;
@@ -113,6 +123,7 @@ export class TcgplayerMoveToLiveQualificationError extends Error {
       | "scope-unqualified"
       | "quantity-semantics-unqualified"
       | "staged-total-untracked"
+      | "staged-after-move-unqualified"
       | "form-mapping-changed"
       | "readback-header-changed"
       | "live-visibility-exceeds-floor"
@@ -211,6 +222,7 @@ export function decodeTcgplayerMoveToLiveQualification(input: unknown): Tcgplaye
     "scope",
     "quantity",
     "stagedTotalTracksLive",
+    "stagedAfterMove",
     "form",
     "hops",
     "acknowledgement",
@@ -229,6 +241,8 @@ export function decodeTcgplayerMoveToLiveQualification(input: unknown): Tcgplaye
   if (row.quantity !== "additive-at-move")
     throw new TcgplayerMoveToLiveQualificationError("quantity-semantics-unqualified");
   if (row.stagedTotalTracksLive !== true) throw new TcgplayerMoveToLiveQualificationError("staged-total-untracked");
+  const stagedAfterMove = stagedAfterMoveClasses.find((known) => known === row.stagedAfterMove);
+  if (!stagedAfterMove) throw new TcgplayerMoveToLiveQualificationError("staged-after-move-unqualified");
   const form = decodeForm(row.form);
   const hopRow = record(row.hops, hops);
   const decodedHops = Object.fromEntries(
@@ -264,6 +278,7 @@ export function decodeTcgplayerMoveToLiveQualification(input: unknown): Tcgplaye
     scope: "named-upload",
     quantity: "additive-at-move",
     stagedTotalTracksLive: true,
+    stagedAfterMove,
     form,
     hops: Object.freeze(decodedHops),
     acknowledgement,
