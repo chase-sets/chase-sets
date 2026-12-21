@@ -615,7 +615,7 @@ it.skipIf(!config)(
         ]);
         expect(a.sources.some((s) => s.order_id === "44")).toBe(true);
         expect(
-          Object.fromEntries(a.opportunities.map((o) => [o.order_id.slice(0, 8), [o.generation, o.valid]])),
+          Object.fromEntries(a.opportunities.map((o) => [String(o.order_id).slice(0, 8), [o.generation, o.valid]])),
         ).toMatchObject({
           ord_1: ["3", true],
           ord_2: ["5", false],
