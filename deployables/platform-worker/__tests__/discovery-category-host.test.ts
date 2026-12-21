@@ -56,6 +56,7 @@ import {
   NATIVE_SHARED_GROUPS,
   sharedGroupCascadeBudget,
   sharedGroupIndexingVariable,
+  sharedGroupMemberCascadeBudget,
   sharedGroupReadsIndexing,
   sharedGroupSources,
   type NativeSharedGroupName,
@@ -479,11 +480,65 @@ describe("Discovery category host configuration", () => {
         runners.map((runner) => runner.sourceContextName),
         name,
       ).toEqual(sources);
-      // A shared group cascades only by its registered budget; the contract renders an absent value
-      // this way.
-      const budget = sharedGroupCascadeBudget(name as NativeSharedGroupName) ?? "<undefined>";
-      for (const runner of runners) expect(runner.projectionCascadeChunkSize, name).toBe(budget);
+      // A shared group cascades only by its registered budget, and a multi-source group's member only
+      // by the one registered for its source; the contract renders an absent value this way.
+      const registered = name as NativeSharedGroupName;
+      for (const runner of runners)
+        expect(runner.projectionCascadeChunkSize, name).toBe(
+          (isMultiSourceGroup(registered)
+            ? sharedGroupMemberCascadeBudget(registered, runner.sourceContextName as string)
+            : sharedGroupCascadeBudget(registered)) ?? "<undefined>",
+        );
     }
+  });
+
+  it("binds a multi-source group's cascading member at the budget registered for its source", () => {
+    const graph = JSON.parse(
+      readFileSync(
+        new URL("../../../bounded-contexts/collections/tests/worker-graph.contract.json", import.meta.url),
+        "utf8",
+      ),
+    ) as { runners: Array<Record<string, unknown> & { projectionName?: string; eventTypes: string[] }> };
+    const members = graph.runners
+      .filter((r) => r.projectionName === "collections-saved-list-valuation-projection")
+      .sort((a, b) => (a.order as number) - (b.order as number))
+      .map((runner): ProjectionBinding => ({
+        targetContextName: "collections",
+        projectionName: "collections-saved-list-valuation-projection",
+        projectionRevision: 1,
+        subscriptionName: runner.subscriptionName as string,
+        sourceContextName: runner.sourceContextName as string,
+        subscriptionVersion: runner.subscriptionVersion as number,
+        checkpointKey: runner.checkpointKey as string,
+        order: runner.order as number,
+        ...(runner.projectionCascadeChunkSize === "<undefined>"
+          ? {}
+          : { cascadeBudget: runner.projectionCascadeChunkSize as number }),
+        eventTypes: runner.eventTypes,
+      }));
+    // Only Pricing's member cascades.
+    expect(members.map((m) => [m.sourceContextName, m.cascadeBudget])).toEqual([
+      ["collections", undefined],
+      ["pricing", 100],
+    ]);
+    type Group = Record<string, unknown> & { subscriptionRunners: unknown[] };
+    const group = (bindings: readonly ProjectionBinding[]) =>
+      ({
+        ...(projectionGroup(bindings[0]!) as Group),
+        sourceContextNames: bindings.map((b) => b.sourceContextName),
+        subscriptionRunners: bindings.map((b) => (projectionGroup(b) as Group).subscriptionRunners[0]),
+      }) as never;
+    const binding = sharedGroupMultiBinding([categoryGroup(), group(members)], "list-valuation");
+    expect(binding.members).toEqual(members);
+    // A Pricing member without that budget or with another, or a cascading Collections member, is refused.
+    const [lists, estimates] = members as [ProjectionBinding, ProjectionBinding];
+    const { cascadeBudget: _budget, ...uncascaded } = estimates;
+    for (const bindings of [
+      [lists, uncascaded],
+      [lists, { ...estimates, cascadeBudget: 50 }],
+      [{ ...lists, cascadeBudget: 100 }, estimates],
+    ])
+      expect(() => sharedGroupMultiBinding([group(bindings)], "list-valuation")).toThrow("binding refused");
   });
 
   it("binds a multi-source group's members to its worker graph's subscriptions, in order", () => {
@@ -577,19 +632,17 @@ describe("Discovery category host configuration", () => {
     const members = graph.runners
       .filter((r) => r.projectionName === "discovery-market-projection")
       .sort((a, b) => (a.order as number) - (b.order as number))
-      .map(
-        (runner): ProjectionBinding => ({
-          targetContextName: "discovery",
-          projectionName: "discovery-market-projection",
-          projectionRevision: 2,
-          subscriptionName: runner.subscriptionName as string,
-          sourceContextName: runner.sourceContextName as string,
-          subscriptionVersion: runner.subscriptionVersion as number,
-          checkpointKey: runner.checkpointKey as string,
-          order: runner.order as number,
-          eventTypes: runner.eventTypes,
-        }),
-      );
+      .map((runner): ProjectionBinding => ({
+        targetContextName: "discovery",
+        projectionName: "discovery-market-projection",
+        projectionRevision: 2,
+        subscriptionName: runner.subscriptionName as string,
+        sourceContextName: runner.sourceContextName as string,
+        subscriptionVersion: runner.subscriptionVersion as number,
+        checkpointKey: runner.checkpointKey as string,
+        order: runner.order as number,
+        eventTypes: runner.eventTypes,
+      }));
     expect(members.map((m) => m.sourceContextName)).toEqual(sharedGroupSources("market"));
     type Group = Record<string, unknown> & { subscriptionRunners: unknown[] };
     const group = {

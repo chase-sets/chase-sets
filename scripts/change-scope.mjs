@@ -284,6 +284,7 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/checkout/features/sessions/integrations/payments/payment-affordance-runner",
   "bounded-contexts/checkout/features/sessions/integrations/payments/payment-summary-runner",
   "bounded-contexts/checkout/features/sessions/read-model/session-runner",
+  "bounded-contexts/collections/features/saved-list-valuation/read-model/valuation-runner",
   "bounded-contexts/collections/features/saved-lists/integrations/catalog/catalog-product-runner",
   "bounded-contexts/collections/features/saved-lists/read-model/picker-runner",
   "bounded-contexts/collections/features/saved-lists/read-model/saved-list-runner",

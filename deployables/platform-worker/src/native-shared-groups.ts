@@ -580,6 +580,13 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "public-doc-review-queue-projection",
     sourceContextNames: Object.freeze(["commercial-terms", "platform-operations"] as const),
   }),
+  // Pricing's member cascades by its subscription's chunk size, though its handler refreshes none.
+  "list-valuation": Object.freeze({
+    targetContextName: "collections",
+    projectionName: "collections-saved-list-valuation-projection",
+    sourceContextNames: Object.freeze(["collections", "pricing"] as const),
+    memberCascadeBudgets: Object.freeze({ pricing: 100 }),
+  }),
 } as const);
 
 export type NativeSharedGroupName = keyof typeof NATIVE_SHARED_GROUPS;

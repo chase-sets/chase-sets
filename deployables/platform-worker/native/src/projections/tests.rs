@@ -977,6 +977,14 @@ fn each_multi_source_group_binds_its_runners_subscriptions_in_run_order() {
             (&doc_review::REVIEWS, doc_review::REVIEWS_ORDER),
         ])
     );
+    use chase_sets_collections_saved_list_valuation_runner as valuation;
+    assert_eq!(
+        members("list-valuation"),
+        expect(&[
+            (&valuation::LISTS, valuation::LISTS_ORDER),
+            (&valuation::ESTIMATES, valuation::ESTIMATES_ORDER),
+        ])
+    );
     // Only the market group reads the indexing decision.
     assert_eq!(
         shared::MULTI_GROUPS
