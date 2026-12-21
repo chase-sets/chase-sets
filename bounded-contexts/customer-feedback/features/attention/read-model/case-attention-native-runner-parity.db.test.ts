@@ -59,7 +59,13 @@ const eventTypes = [
   "customer-feedback.case.work-item-unlinked",
 ];
 const roles = ["attention_source_reader", "attention_target_writer", "attention_lease_writer"] as const;
-const schemas = ["attention_events", "attention_native", "attention_control", "attention_incumbent", "incumbent_control"] as const;
+const schemas = [
+  "attention_events",
+  "attention_native",
+  "attention_control",
+  "attention_incumbent",
+  "incumbent_control",
+] as const;
 
 function configuration() {
   const url = process.env.CUSTOMER_FEEDBACK_ATTENTION_RUNNER_URL,
@@ -387,7 +393,12 @@ it.skipIf(!config)(
       const stream = (id: string) => "customer-feedback.feedback-case-" + id;
       const digestStream = (id: string) => "customer-feedback.attention-digest-" + id;
       const fact = (type: string, id: string, data: Record<string, unknown> = {}, streamId = stream(id)) =>
-        appendTo(streamId, "customer-feedback.case." + type, { caseId: id, actorId: "usr_1", actedAt: acted, ...data } as JsonObject);
+        appendTo(streamId, "customer-feedback.case." + type, {
+          caseId: id,
+          actorId: "usr_1",
+          actedAt: acted,
+          ...data,
+        } as JsonObject);
       const requested = (id: string, extra: Record<string, unknown> = {}, streamId = stream(id)) =>
         fact(
           "attention-requested",
@@ -413,7 +424,9 @@ it.skipIf(!config)(
           groupKey: "team:support",
           teamKey: "support",
           recipientUserId: "usr_3",
-          items: [{ attentionId: "att_fbc_a", caseId: "fbc_a", priority: "high", reason: "low-score", adminHref: "/a" }],
+          items: [
+            { attentionId: "att_fbc_a", caseId: "fbc_a", priority: "high", reason: "low-score", adminHref: "/a" },
+          ],
           capped: false,
           requestedAt: at,
           ...extra,
@@ -557,11 +570,11 @@ it.skipIf(!config)(
         }
         note("f-steps", await recoverUntilSettled(probe));
         let settled = "completed";
-        await leased(otherControl, "attention-incumbent", (ctx) => syncProjectionGroup(incumbent(inc, source).group, ctx)).catch(
-          (error: unknown) => {
-            settled = error instanceof Error ? error.message : "rejected";
-          },
-        );
+        await leased(otherControl, "attention-incumbent", (ctx) =>
+          syncProjectionGroup(incumbent(inc, source).group, ctx),
+        ).catch((error: unknown) => {
+          settled = error instanceof Error ? error.message : "rejected";
+        });
         note("f-incumbent", settled);
         await parity();
         expect((await rows(native)).attention.map((a) => a.case_id)).not.toContain("fbc_stray");
@@ -665,7 +678,9 @@ it.skipIf(!config)(
         expect(await attentionRow("fbc_s1")).toMatchObject({ owner_id: '{"a","b"}' });
         expect(await digestRow("dig_s2")).toMatchObject({ delivery_reference: '{"id":"x"}' });
         expect(await attentionRow("fbc_s3")).toMatchObject({ triage_due_at: expect.any(String) });
-        console.info("c, o, r: unported binds and times stall the native group; the incumbent applies them on handback");
+        console.info(
+          "c, o, r: unported binds and times stall the native group; the incumbent applies them on handback",
+        );
 
         // A lost recovery marker with blocked streams and the stalled facts in
         // the history: both truncate and replay and complete no rebuild.
@@ -678,11 +693,11 @@ it.skipIf(!config)(
         note("e-native-c", atC ? String(atC.status) : "none");
         note("e-native-checkpoint", String(Number((await checkpoint(native))?.pos ?? Number.NaN) - stalledAt.c!));
         let incumbentRebuild = "completed";
-        await leased(otherControl, "attention-incumbent", (ctx) => syncProjectionGroup(incumbent(inc, source).group, ctx)).catch(
-          (error: unknown) => {
-            incumbentRebuild = error instanceof Error ? error.message : "rejected";
-          },
-        );
+        await leased(otherControl, "attention-incumbent", (ctx) =>
+          syncProjectionGroup(incumbent(inc, source).group, ctx),
+        ).catch((error: unknown) => {
+          incumbentRebuild = error instanceof Error ? error.message : "rejected";
+        });
         note("e-incumbent", incumbentRebuild);
         const stalledGeneration = { state: "rebuilding", rebuilding: true, projection_revision: 1 };
         expect(await generation(native)).toEqual(stalledGeneration);
@@ -707,4 +722,42 @@ it.skipIf(!config)(
   600_000,
 );
 
-const RECEIPTS: string[] = [];
+const RECEIPTS = [
+  "empty=applied 0 0",
+  // 26 handled facts under the prefix; one outside it and another type
+  // are passed over.
+  "a=applied 28 26",
+  "b-incumbent=1",
+  "b-native=applied 30 1",
+  "f-steps=reset,completed",
+  "f-incumbent=completed",
+  'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+  "f-current=current",
+  "f-after=applied 30 0",
+  "g-steps=reset,completed",
+  "g-after=applied 30 0",
+  "h-rebuild=recovery stalled",
+  // Throws, PostgreSQL rejections and a moving stream; fbc_q1's triage is
+  // deferred behind its refusal.
+  "d=applied 42 12",
+  'd-blocked=[["customer-feedback.attention-digest-dig_q4",0],["customer-feedback.attention-digest-dig_q9",0],["customer-feedback.feedback-case-fbc_q1",1],["customer-feedback.feedback-case-fbc_q2",0],["customer-feedback.feedback-case-fbc_q3",0],["customer-feedback.feedback-case-fbc_q5",0],["customer-feedback.feedback-case-fbc_q6",0],["customer-feedback.feedback-case-fbc_q7",0],["customer-feedback.feedback-case-fbc_q8",0]]',
+  "d-retry=still blocked",
+  "d-retry-none=already resolved",
+  "d-retry-incumbent=still-blocked",
+  "s-setup=applied 44 2",
+  // Each stall is a refused page on the native side.
+  "c-native=page refused",
+  "c-incumbent=1",
+  "c-resume=applied 45 0",
+  "o-native=page refused",
+  "o-incumbent=1",
+  "o-resume=applied 46 0",
+  "r-native=page refused",
+  "r-incumbent=1",
+  "r-resume=applied 47 0",
+  "e-steps=reset,recovery database error",
+  // The native replay stops at fbc_s1's unported owner, one past its checkpoint.
+  "e-native-c=transient",
+  "e-native-checkpoint=-1",
+  "e-incumbent=Projection group 'customer-feedback.customer-feedback-case-attention-projection' cannot complete rebuild with blocked streams.",
+];
