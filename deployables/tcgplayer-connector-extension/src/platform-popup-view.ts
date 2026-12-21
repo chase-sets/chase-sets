@@ -1,0 +1,94 @@
+import type { ConnectorPairingFailure } from "@chase-sets/channels/client";
+
+/** What the seller reads when Pair did not finish, and what to do next. */
+export const pairingFailureMessages: Readonly<Record<ConnectorPairingFailure, string>> = {
+  "sign-in-needed":
+    "Sign in to Chase Sets in this browser with the account that manages your TCGplayer connection, then click Pair this browser again.",
+  "pairing-code-missing":
+    "Chase Sets isn't expecting this browser yet. On Chase Sets, open your active TCGplayer connection and choose Pair this browser's extension, then click Pair this browser here within 10 minutes.",
+  "pairing-code-ambiguous":
+    "More than one connection is waiting to pair. On Chase Sets, choose Pair this browser's extension again on the connection you want, then click Pair this browser here.",
+  cancelled: "Pairing was closed before it finished. Click Pair this browser to try again.",
+  network: "Chase Sets couldn't be reached. Check your internet connection, then try again.",
+  refused:
+    "Chase Sets didn't accept this pairing. On Chase Sets, choose Pair this browser's extension on your connection again, then click Pair this browser here.",
+  unavailable: "The extension couldn't start pairing. Close this window, open it again, then try again.",
+};
+
+/**
+ * What the seller reads while paired but refused work by Chase Sets, which happens once the person
+ * who paired is no longer on the seller account. Pair stays hidden: this browser still holds the old
+ * pairing until Chase Sets ends it, which the connection page's action does.
+ */
+export const workRefusedView = {
+  state: "Needs pairing again",
+  detail:
+    "Chase Sets isn't giving this browser work, so TCGplayer sync has stopped. This usually means the person who paired it is no longer on your seller account. On Chase Sets, open your TCGplayer connection and choose Pair this browser's extension, then come back here and pair again.",
+} as const;
+
+const sellerStates: Readonly<Record<string, string>> = {
+  unpaired: "Not paired",
+  "pairing-pending": "Pairing...",
+  "paired-idle": "Paired",
+  paused: "Paused",
+  unpairing: "Unpairing...",
+  revoked: "Pairing ended. Pair again to continue.",
+  "cleanup-pending": "Finishing cleanup...",
+  "re-pair-required": "Pair again to continue.",
+  "upgrade-required": "Update the extension to continue.",
+};
+const pairableStates = new Set(["unpaired", "re-pair-required", "revoked"]);
+
+export type SellerView = Readonly<{ state: string; detail: string | null; canPair: boolean }>;
+
+function record(value: unknown): Readonly<Record<string, unknown>> | null {
+  return value && typeof value === "object" ? (value as Record<string, unknown>) : null;
+}
+
+/** The seller connection as the popup shows it, from the background's `connector-status` answer. */
+export function sellerView(value: unknown): SellerView {
+  const answer = record(value);
+  const status = answer?.ok === true ? record(answer.status) : null;
+  const state = typeof status?.state === "string" ? status.state : null;
+  if (!state || !Object.hasOwn(sellerStates, state)) return { state: "Unavailable", detail: null, canPair: false };
+  if (state === "paired-idle" && status?.workRefused === true) return { ...workRefusedView, canPair: false };
+  const failure = status?.pairingFailure;
+  const detail =
+    typeof failure === "string" && Object.hasOwn(pairingFailureMessages, failure)
+      ? pairingFailureMessages[failure as ConnectorPairingFailure]
+      : null;
+  return { state: sellerStates[state]!, detail, canPair: pairableStates.has(state) };
+}
+
+/** A Catalog operator environment's state, as its background answers it. */
+export function catalogState(value: unknown): string {
+  const state = record(value)?.state;
+  return typeof state === "string" ? state : "Unavailable";
+}
+
+/** The popup's frame: a fixed width, and the height the sandboxed page reports, within these bounds. */
+export const popupFrame = { width: 340, initialHeight: 220, minHeight: 120, maxHeight: 560 } as const;
+
+/** The frame height for the sandboxed page's reported content height, or null when it is not one. */
+export function frameHeight(value: unknown): number | null {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return null;
+  return Math.min(popupFrame.maxHeight, Math.max(popupFrame.minHeight, Math.ceil(value)));
+}
+
+/**
+ * Delivers the latest status to the sandboxed page. A message posted before its listener exists is
+ * lost, so every status is posted at once and the latest is posted again when the page says it is
+ * ready.
+ */
+export function createStatusRelay(post: (payload: unknown) => void) {
+  let latest: { payload: unknown } | null = null;
+  return {
+    publish(payload: unknown) {
+      latest = { payload };
+      post(payload);
+    },
+    ready() {
+      if (latest) post(latest.payload);
+    },
+  };
+}

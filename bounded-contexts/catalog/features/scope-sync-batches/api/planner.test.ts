@@ -237,6 +237,159 @@ describe("whole Magic mapping preview", () => {
   });
 });
 
+describe("no-provider-work scopes", () => {
+  const noEquivalentReason = "duplicate of the seeded scope, see #12666";
+
+  // Two ready copies of the mapped Magic scope plus extra scopes whose mappings
+  // are no-equivalent dispositions for the given unit keys.
+  async function mixedFixture(dispositions: Readonly<Record<string, readonly string[]>>) {
+    const fixture = await magicFixture();
+    const template = fixture.mappings;
+    const ready = ["scope_synthetic_magic_tsp", "scope_synthetic_magic_tsp_b"];
+    fixture.records = [...ready, ...Object.keys(dispositions)].map((id) => ({
+      ...scopeRecord(id),
+      reference_record_id: `ref_${id}`,
+    }));
+    fixture.mappings = [
+      ...ready.flatMap((scopeRecordId) =>
+        template.map((mapping) => ({
+          ...mapping,
+          mapping_id: `${mapping.mapping_id}-${scopeRecordId}`,
+          scope_record_id: scopeRecordId,
+        })),
+      ),
+      ...Object.entries(dispositions).flatMap(([scopeRecordId, unitKeys]) =>
+        unitKeys.map((unitKey): ProviderScopeMappingRow => {
+          const mapping = template.find((candidate) => candidate.unit_key === unitKey)!;
+          return {
+            ...mapping,
+            mapping_id: `no-equivalent-${unitKey}-${scopeRecordId}`,
+            scope_record_id: scopeRecordId,
+            product_line_id: null,
+            series_id: null,
+            set_id: null,
+            set_name: null,
+            disposition: "no-equivalent",
+            disposition_reason: noEquivalentReason,
+          };
+        }),
+      ),
+    ];
+    return fixture;
+  }
+
+  it("excludes two all-no-equivalent scopes with a reason and keeps two ready scopes confirmable", async () => {
+    const fixture = await mixedFixture({
+      scope_synthetic_magic_duplicate_a: [...(await magicFixture()).unitKeys],
+      scope_synthetic_magic_duplicate_b: [...(await magicFixture()).unitKeys],
+    });
+    const { preview, plans } = await fixture.resolve();
+    expect(fixture.deniedFetch).not.toHaveBeenCalled();
+    expect(preview).toMatchObject({
+      status: "ready",
+      confirmAllowed: true,
+      counts: { scopes: 2, readyScopes: 2, blockedScopes: 0, providerUnits: 10 },
+      blockers: [],
+    });
+    expect(preview.providerUnitTotals).toEqual({ mtgjson: 4, scryfall: 2, tcgplayer: 4 });
+    // Enqueue creates one unit per plan, so the excluded scopes are never enqueued or settled.
+    expect(plans.map((plan) => plan.scopeRecordId)).toEqual([
+      "scope_synthetic_magic_tsp",
+      "scope_synthetic_magic_tsp_b",
+    ]);
+    expect(preview.samples.map((sample) => sample.scopeRecordId)).toEqual([
+      "scope_synthetic_magic_tsp",
+      "scope_synthetic_magic_tsp_b",
+    ]);
+    expect(preview.excludedScopes).toEqual(
+      ["scope_synthetic_magic_duplicate_a", "scope_synthetic_magic_duplicate_b"].map((scopeRecordId) => ({
+        scopeRecordId,
+        scopeRecordVersion: timestamp,
+        reason: "no-provider-work",
+        message: expect.stringContaining("no-equivalent disposition"),
+        noEquivalentUnitKeys: fixture.unitKeys,
+        mappingVersions: fixture.unitKeys.map((unitKey) => ({
+          mappingId: `no-equivalent-${unitKey}-${scopeRecordId}`,
+          version: timestamp,
+          reviewStatus: "accepted",
+        })),
+      })),
+    );
+
+    // The same two ready scopes alone keep their own fingerprint shape; the
+    // exclusions are part of what the operator confirms.
+    const readyOnly = await mixedFixture({});
+    const readyOnlyResult = await readyOnly.resolve();
+    expect(readyOnlyResult.preview).not.toHaveProperty("excludedScopes");
+    expect(readyOnlyResult.preview.planFingerprint).not.toBe(preview.planFingerprint);
+    const dropped = await mixedFixture({
+      scope_synthetic_magic_duplicate_a: [...fixture.unitKeys],
+      scope_synthetic_magic_duplicate_b: [...fixture.unitKeys],
+    });
+    dropped.mappings = dropped.mappings.map((mapping) =>
+      mapping.mapping_id.startsWith("no-equivalent-") && mapping.scope_record_id.endsWith("_b")
+        ? { ...mapping, updated_at: "2026-10-15T00:00:00.000Z" }
+        : mapping,
+    );
+    expect((await dropped.resolve()).preview.planFingerprint).not.toBe(preview.planFingerprint);
+  });
+
+  it("still blocks a scope when one required unit lacks a no-equivalent disposition", async () => {
+    const probe = await magicFixture();
+    const required = (await probe.resolve()).plans[0]!.participationPreview.units.filter(
+      (unit) => unit.requirement === "required",
+    ).map((unit) => unit.unitKey);
+    expect(required.length).toBeGreaterThan(0);
+    const fixture = await mixedFixture({
+      scope_synthetic_magic_duplicate_a: probe.unitKeys.filter((unitKey) => unitKey !== required[0]),
+    });
+    const { preview, plans } = await fixture.resolve();
+    expect(preview).toMatchObject({
+      status: "blocked",
+      confirmAllowed: false,
+      counts: { scopes: 3, readyScopes: 2, blockedScopes: 1 },
+    });
+    expect(preview).not.toHaveProperty("excludedScopes");
+    expect(plans.map((plan) => plan.scopeRecordId)).toContain("scope_synthetic_magic_duplicate_a");
+    expect(preview.blockers).toContainEqual(
+      expect.objectContaining({ code: "scope-planning-blocked", scopeRecordId: "scope_synthetic_magic_duplicate_a" }),
+    );
+  });
+
+  it("does not exclude a scope that also carries a positive accepted mapping", async () => {
+    const probe = await magicFixture();
+    const fixture = await mixedFixture({ scope_synthetic_magic_duplicate_a: probe.unitKeys });
+    const positive = probe.mappings[0]!;
+    fixture.mappings = fixture.mappings.map((mapping) =>
+      mapping.scope_record_id === "scope_synthetic_magic_duplicate_a" && mapping.unit_key === positive.unit_key
+        ? { ...positive, mapping_id: mapping.mapping_id, scope_record_id: mapping.scope_record_id }
+        : mapping,
+    );
+    const { preview, plans } = await fixture.resolve();
+    expect(preview).not.toHaveProperty("excludedScopes");
+    const plan = plans.find((candidate) => candidate.scopeRecordId === "scope_synthetic_magic_duplicate_a")!;
+    expect(plan.participationPreview.units).toContainEqual(
+      expect.objectContaining({ unitKey: positive.unit_key, selected: true }),
+    );
+  });
+
+  it("reports an all-excluded selection as empty and not confirmable", async () => {
+    const probe = await magicFixture();
+    const fixture = await mixedFixture({ scope_synthetic_magic_duplicate_a: probe.unitKeys });
+    fixture.records = fixture.records.filter(
+      (record) => record.scope_record_id === "scope_synthetic_magic_duplicate_a",
+    );
+    const { preview, plans } = await fixture.resolve();
+    expect(plans).toEqual([]);
+    expect(preview).toMatchObject({
+      status: "empty",
+      confirmAllowed: false,
+      counts: { scopes: 0, readyScopes: 0, blockedScopes: 0, providerUnits: 0 },
+      excludedScopes: [expect.objectContaining({ scopeRecordId: "scope_synthetic_magic_duplicate_a" })],
+    });
+  });
+});
+
 describe("Pokemon English preview regression", () => {
   it("keeps the selected ids, units, and fingerprint stable for English records", async () => {
     const record = scopeRecord("scope_synthetic_pokemon_en");

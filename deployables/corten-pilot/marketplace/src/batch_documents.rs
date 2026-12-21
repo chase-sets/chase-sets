@@ -6,7 +6,7 @@
 //! | Route | Answers |
 //! |---|---|
 //! | `GET /account/sales/shipments/postage/documents?batch=..&format=..` | the documents, or 404 for a batch the seller cannot see |
-//! | `GET /account/sales/shipments/postage/labels?batch=..&size=..&mode=..` | the batch's bought labels of that size and provider mode as one PDF, or a page saying why not |
+//! | `GET /account/sales/shipments/postage/labels?batch=..&size=..&mode=..&part=..` | the batch's bought labels of that size and provider mode among one hundred of its packages (`part`, from 1, absent for the first) as one PDF, or a page saying why not |
 use corten::{
     PageOr, Relay,
     http::{Body, HeaderMap, HeaderValue, StatusCode, header},
@@ -86,14 +86,25 @@ pub struct Slip {
     pub shipped: bool,
 }
 
-/// One size and provider mode's sheet as one PDF.
+/// One size and provider mode's sheet as one PDF, for one hundred of the batch's packages.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Sheet {
     pub size: String,
     pub mode: Option<String>,
     pub count: u64,
+    /// Which hundred packages it covers, from 1.
+    #[serde(default)]
+    pub part: Option<u64>,
+    /// The package numbers of its first and last label.
+    #[serde(default)]
+    pub first_package: Option<u64>,
+    #[serde(default)]
+    pub last_package: Option<u64>,
 }
+
+/// The most label sheets of one size and mode a batch prints as: five hundred orders, a hundred a sheet.
+const MAX_SHEET_PARTS: u64 = 5;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -215,10 +226,20 @@ pub(crate) async fn labels(
     let attempt = route.batch.filter(|attempt| attempt_id(attempt));
     let size = route.size.and_then(|size| SIZES.into_iter().find(|known| *known == size));
     let mode = route.mode.and_then(|mode| ["test", "production"].into_iter().find(|known| *known == mode));
-    let (Some(attempt), Some(size), Some(mode)) = (attempt, size, mode) else {
+    // No part is the first, so a link from before parts still prints what it did.
+    let part = match route.part {
+        None => Some(1),
+        Some(text) => text.parse::<u64>().ok().filter(|part| (1..=MAX_SHEET_PARTS).contains(part)),
+    };
+    let (Some(attempt), Some(size), Some(mode), Some(part)) = (attempt, size, mode, part) else {
         return Ok(refused(&req, &viewer, StatusCode::NOT_FOUND, t.postage_batch_missing())?.into());
     };
-    let body = json!({ "attempt": attempt, "size": size, "mode": mode });
+    // The first part is asked for as before, so this host and an API from before parts agree.
+    let body = if part > 1 {
+        json!({ "attempt": attempt, "size": size, "mode": mode, "part": part })
+    } else {
+        json!({ "attempt": attempt, "size": size, "mode": mode })
+    };
     let caller = config.platform.caller(&headers, config.proto, None);
     let sent = caller.request(Method::POST, &format!("{ROOT}/labels"), "fulfillment").timeout(WAIT).json(&body).send().await;
     let Ok(response) = sent else {
@@ -230,7 +251,8 @@ pub(crate) async fn labels(
         let bytes = response.bytes().await.map_err(|error| corten::Error::new(error).with_status(StatusCode::BAD_GATEWAY))?;
         let mut kept = HeaderMap::new();
         kept.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/pdf"));
-        let disposition = format!("inline; filename=\"labels-{size}-{mode}.pdf\"");
+        let suffix = if part > 1 { format!("-{part}") } else { String::new() };
+        let disposition = format!("inline; filename=\"labels-{size}-{mode}{suffix}.pdf\"");
         kept.insert(header::CONTENT_DISPOSITION, HeaderValue::from_str(&disposition).expect("ASCII"));
         kept.insert(header::CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
         return Ok(Relay::new(StatusCode::OK, kept, Body::from(bytes)).into());

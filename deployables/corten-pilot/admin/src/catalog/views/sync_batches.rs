@@ -457,6 +457,12 @@ fn PreviewPart<'a>(t: Cat, p: Pilot, preview: &'a Preview, manage: bool) -> impl
             for blocker in &preview.blockers {
                 <Notice tone={Tone::Warning} title={&blocker.code} text={&blocker.message} />
             }
+            for excluded in &preview.excluded_scopes {
+                <Notice tone={Tone::Info} title={&excluded.scope_record_id} text={&excluded.message} />
+                if !excluded.no_equivalent_unit_keys.is_empty() {
+                    <p class={Muted}>{t.ssb_ui_page_excluded_units(&excluded.no_equivalent_unit_keys.join(", "))}</p>
+                }
+            }
             if preview.confirm_allowed && manage {
                 <form class={Inline} method="post" action={&action}>
                     <Carried input={&confirm} />

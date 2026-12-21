@@ -4,6 +4,9 @@ import { chromeListener } from "./chrome-listener";
 type Hosts = Parameters<typeof buildConnectorManifest>[0]["hostRegistry"];
 const prompt =
   "Allow Chase Sets to read your TCGplayer orders, card details and market prices, and send buyers their tracking";
+/** The toolbar title while Chase Sets refuses the pairing's work: what stopped and where to fix it. */
+export const workRefusedTitle =
+  "Chase Sets isn't giving this browser work, so TCGplayer sync has stopped. Open your TCGplayer connection on Chase Sets and pair this browser's extension again.";
 type Purpose = NonNullable<Hosts[number]["optional"]>;
 /** Several purposes share one grant, so the seller answers one browser prompt for all of them. */
 export function optionalHosts(hosts: Hosts, purpose: Purpose | readonly Purpose[], expectedCount: number) {
@@ -81,20 +84,25 @@ export function chromeAction(
         }),
       );
     },
-    setBadge: ({ state, stagedHold }) => chrome.action.setBadgeText({ text: stagedHold ? "!" : badges[state] }),
-    setTitle: async ({ state, stagedHold, needsHistoryAccess }) => {
-      const paired = state === "paired-idle" && !stagedHold;
+    setBadge: ({ state, stagedHold, workRefused }) =>
+      chrome.action.setBadgeText({ text: stagedHold || workRefused ? "!" : badges[state] }),
+    setTitle: async ({ state, stagedHold, needsHistoryAccess, workRefused }) => {
+      // A refused pairing gets no work, so it has nothing to ask TCGplayer access for.
+      const paired = state === "paired-idle" && !stagedHold && !workRefused;
       const supported = paired && ((await orders.access()) === "required" || (await messaging.access()) === "required");
       const session = chrome.permissions
         ? await chrome.storage.session.get(["orderHistoryPrompt", "orderHistoryDeclined"])
         : {};
       const show = supported && (needsHistoryAccess ?? session.orderHistoryPrompt);
       useAccessPage = Boolean(show && session.orderHistoryDeclined);
-      displayed = stagedHold
-        ? [stagedHold.summary, stagedHold.nextAction].filter(Boolean).join(" ")
-        : show
-          ? prompt
-          : state;
+      // The refusal comes first: a hold it was told about earlier cannot be acted on until it pairs again.
+      displayed = workRefused
+        ? workRefusedTitle
+        : stagedHold
+          ? [stagedHold.summary, stagedHold.nextAction].filter(Boolean).join(" ")
+          : show
+            ? prompt
+            : state;
       if (show && !session.orderHistoryPrompt) await chrome.storage.session.set({ orderHistoryPrompt: true });
       if (!show && session.orderHistoryPrompt)
         await chrome.storage.session.remove(["orderHistoryPrompt", "orderHistoryDeclined"]);

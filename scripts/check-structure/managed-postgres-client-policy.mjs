@@ -262,7 +262,9 @@ const projectionRunner = {
     "src/postgres/recovery.rs": "a771a2fcf04a7fc967302b84dffef77a53225c781b2ad09d1f3c67b1f5fd8568",
     "src/postgres/retry.rs": "195965d9a0af458a458f4ea68d3c4beb87b7ee7932175c85adf839ef9bdf8d63",
     "src/pass.rs": "6447d309c740fa7b4c71fe02ca7b698b405611177fd630a7a9239a45f5fa4264",
-    "src/postgres.rs": "2cf7755e71fd1d3e240f148cd933926ddc7181977dfbf5c4effbd4a697b0844e",
+    "src/postgres.rs": "e19a5ac481ff91baff7044ad03c5a55d5f6dbcc60fa34f8f82271597881cb2e0",
+    // Census only: copies a group's reference tables from a read-only source into the target.
+    "src/postgres/reference.rs": "0316bfe7ff1db614f28c4f4817d1292627c5c448dbb584d96d2022a694918d93",
     "src/postgres/row.rs": "f69e4ffc24f9bd412e7b0ef05548bb7cf227fcfc4c393927f91dea8f6af00ea2",
     // Stages and assembles Product Measure Publications for a consumer.
     "src/postgres/measures.rs": "cfbb4870c477e639bc22452a2042080c614ff66208d30d24a5331c2eebe28d13",
@@ -303,15 +305,15 @@ const categoryWriter = {
 };
 const categoryHost = {
   dir: "deployables/platform-worker/native",
-  manifest: "c8a56f618f2fb1b16561ac32a9ffd9be80470c825afe48ff66802da5ed5a8b76",
+  manifest: "d426b749beca6e3a358140e2b19bf03bbbe64f302f109c41ec91bc63b3c50f3a",
   consumers: {
     "src/bin/discovery-projections.rs": "41728971adffc9cf1c60c94951fa4c8574073cd3f767df2e41d4fbce406108c5",
     "src/projections/config.rs": "d8223300605091f1a1fc2f22794c7c3ff3dd979a31b5ffa62393a8da936f5d4f",
     // The registry of groups served through the shared runner's endpoints.
-    "src/projections/shared.rs": "487ea0556501a3a60137a753a596ad7168c7769253bc031c9855d550ad97b13d",
-    "src/projections/tests.rs": "8d59510cdfb60af706c51f9d10850302ed1663ead21e474a6d32d254be4a3a51",
+    "src/projections/shared.rs": "268984229c4b412ed908a6576e1522530ad0c841c910f8aef912361a29c5cdfb",
+    "src/projections/tests.rs": "32314ad10961538ec9ca0374c3aeddc7f7fef66425160513a3cd4c8b9ce357ef",
     // Rebuilds registered groups from a deployed environment's read-only sources into a disposable target.
-    "src/bin/native-group-census.rs": "6a844adf7d175f129e760a726ba15021c86b39faf0b8502e9ab08bf73bec8102",
+    "src/bin/native-group-census.rs": "eb8653a5961af94a367eefcd61de8968551bbc7ef7d6da3967c919967d59e951",
   },
 };
 const searchWriter = {

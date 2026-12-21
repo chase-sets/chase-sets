@@ -90,6 +90,11 @@ export type CoordinatorResult = Readonly<{
   inventoryClear?: true;
   /** The server is waiting on TCGplayer read access the seller has not granted (orders, card details or market prices). */
   needsHistoryAccess?: boolean;
+  /**
+   * With `authorization-refused`: only an answer sent in was refused, after the claim that asked for
+   * it was accepted. Without it, the platform refused the pairing's own claim or report.
+   */
+  inboundOnly?: true;
 }>;
 type Ports = Readonly<{
   historyAccess?(): Promise<"granted" | "required" | undefined>;
@@ -483,6 +488,18 @@ export function createConnectorOperationCoordinator(transport: Ports) {
   // transition can release its timing; an acked row never keeps unreleased timing.
   function reconciledTiming(reservation: OperationReservation): StagedImportTiming | undefined {
     if (!reservation.stagedImport || !executors.get(reservation.executorKey)?.reconcileAmbiguous) return undefined;
+    // A worker can crash after a mutation request starts but before it records completion. The intent and
+    // reconciliation evidence are durable, so the next worker may spend the one read directly; its read
+    // helper waits a full floor interval for this unmeasured timing.
+    if (
+      reservation.stagedImport.state === "intent" &&
+      reservation.stagedImport.requestIndex > 0 &&
+      reservation.stagedReconciliation &&
+      reservation.stagedReconciliation.read === "pending" &&
+      reservation.stagedImport.epoch !== epoch &&
+      !reservation.liveMoveReconciliation
+    )
+      return reservation.stagedImport;
     const released: StagedImportTiming = { ...reservation.stagedImport, state: "released" };
     try {
       assertStagedImportTimingTransition(reservation.stagedImport, released);
@@ -1683,7 +1700,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
                 );
                 if (admitted.status === 401) return { outcome: "invalid-credential" };
                 // Refused authorization ends this claim's remaining reads and answers, as an invalid credential does.
-                if (admitted.status === 403) return { outcome: "authorization-refused" };
+                if (admitted.status === 403) return { outcome: "authorization-refused", inboundOnly: true };
               }
             } catch {
               /* A bad history header or lost reply must not suppress an inventory hold. The lease expires on the server. */
@@ -1752,7 +1769,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
                   AbortSignal.timeout(10_000),
                 );
                 if (admitted.status === 401) return { outcome: "invalid-credential" };
-                if (admitted.status === 403) return { outcome: "authorization-refused" };
+                if (admitted.status === 403) return { outcome: "authorization-refused", inboundOnly: true };
               }
             } catch {
               /* Like history: never suppress an inventory hold. Unanswered SKUs are claimed again after their lease. */

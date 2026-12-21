@@ -7,6 +7,8 @@ export const catalogScopeSyncBatchesEnglishTranslations = {
     "Catalog Scope Record has no accepted Provider Scope Mapping.",
   "catalog.features.scopeSyncBatches.api.planner.selected.provider.units.missing":
     "Catalog Scope Record has no selected provider units.",
+  "catalog.features.scopeSyncBatches.api.planner.no.provider.work":
+    "Every provider unit this Catalog Scope Record requires has an accepted no-equivalent disposition, so it has no provider work and is excluded from the batch.",
   "catalog.features.scopeSyncBatches.api.route.not.found": "Scope Sync Batch was not found.",
   "catalog.features.scopeSyncBatches.api.route.request.body.required": "Scope Sync Batch request body is required.",
   "catalog.features.scopeSyncBatches.api.route.plan.fingerprint.required": "planFingerprint is required.",
@@ -81,6 +83,7 @@ export const catalogScopeSyncBatchesEnglishTranslations = {
   "catalog.features.scopeSyncBatches.ui.page.provider.units.and.requests": "{providerKey} units / requests",
   "catalog.features.scopeSyncBatches.ui.page.preview.sample.caption": "Bounded Scope Sync Batch preview sample",
   "catalog.features.scopeSyncBatches.ui.page.confirm.and.enqueue": "Confirm and enqueue",
+  "catalog.features.scopeSyncBatches.ui.page.excluded.units": "Units with no equivalent: {units}",
   "catalog.features.scopeSyncBatches.ui.page.state": "State",
   "catalog.features.scopeSyncBatches.ui.page.attempts": "Attempts",
   "catalog.features.scopeSyncBatches.ui.page.unit.reason": "Reason: {reason}",

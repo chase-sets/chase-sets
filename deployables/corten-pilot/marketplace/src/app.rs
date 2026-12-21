@@ -222,8 +222,8 @@ pub mod url {
     pub use cart::{Cart, CartCheckout, CartLock, CartQuantity, CartRemove, DeliveredCart};
     pub use categories::Category;
     pub use channels::{
-        ChannelAutomaticSales, ChannelConnection, ChannelManualSync, ChannelManualSyncDownload, ChannelPublication,
-        ChannelPublications, Channels,
+        ChannelAutomaticSales, ChannelConnection, ChannelExtensionPairing, ChannelManualSync, ChannelManualSyncDownload,
+        ChannelPublication, ChannelPublications, Channels,
     };
     pub use checkout::{BuyCheckout, BuyConfirmation};
     pub use checkout_start::CheckoutStart;
@@ -1444,6 +1444,12 @@ pub mod url {
             pub id: &'a str,
         }
 
+        /// Pair this browser's extension: opens the request the seller's extension finishes.
+        #[route("/account/channels/{id}/extension-pairing", post = crate::channels::extension_pairing)]
+        pub struct ChannelExtensionPairing<'a> {
+            pub id: &'a str,
+        }
+
         /// A connection's manual sync writes, but an export's ingest and the download.
         #[route("/account/channels/{id}/manual-sync", post = crate::channels::manual_sync)]
         pub struct ChannelManualSync<'a> {
@@ -1779,12 +1785,14 @@ pub mod url {
         }
 
         /// A label batch's bought labels of one `size` (`4x6` or `7x3`) and `mode` (`test` or
-        /// `production`) as one PDF in package order, to print (`batch` names it).
+        /// `production`) as one PDF in package order, to print (`batch` names it). A batch of more
+        /// than a hundred packages prints in parts of a hundred: `part`, from 1, absent for the first.
         #[route("/account/sales/shipments/postage/labels", get = crate::batch_documents::labels)]
         pub struct PostageLabels<'a> {
             pub batch: Option<&'a str>,
             pub size: Option<&'a str>,
             pub mode: Option<&'a str>,
+            pub part: Option<&'a str>,
         }
 
         /// The command center (see `command_center`); its actions post to it.

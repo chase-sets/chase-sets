@@ -38,8 +38,7 @@
   font-variant-numeric: tabular-nums;
 }
 .quote,
-.totals,
-.empty {
+.totals {
   scroll-margin-block-start: calc(var(--shell-header-height, 0px) + var(--space-3));
   scroll-margin-block-end: calc(
     var(--shell-bottom-nav-height, 0px) + env(safe-area-inset-bottom, 0px) + var(--space-4)
@@ -594,14 +593,6 @@ summary.savings-title {
   border-color: var(--color-primary);
   color: var(--color-primary);
 }
-.empty {
-  display: grid;
-  gap: var(--space-3);
-  padding: var(--space-5);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface-2);
-}
 .cart-empty {
   max-width: 58rem;
   margin-inline: auto;
@@ -618,9 +609,6 @@ summary.savings-title {
 }
 .cart-empty > p:last-child {
   margin-top: var(--space-1);
-}
-.empty p {
-  margin: 0;
 }
 .cue {
   display: grid;

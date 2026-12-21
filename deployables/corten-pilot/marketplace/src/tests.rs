@@ -831,7 +831,9 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             _ => StatusCode::SERVICE_UNAVAILABLE.into_response(),
         };
     }
-    if let Some(answer) = channels_api(&method, &uri, &body) {
+    // conn_ext_raced's extension pairs once the page asks to pair it.
+    let raced = stand.calls.lock().unwrap().iter().any(|c| c.method == Method::POST && c.path == RACED_PAIRING);
+    if let Some(answer) = channels_api(&method, &uri, &body, raced) {
         return answer;
     }
     if let Some(answer) = offer_matches(&method, uri.path()) {
@@ -4851,7 +4853,7 @@ async fn an_empty_cart_offers_to_keep_shopping() {
     assert!(page.contains("Your buy cart is empty"), "{page}");
     assert!(page.contains("Checkout protection stays visible"), "{page}");
     assert!(
-        html.contains(r#"class="cart-item__empty cart-item__cart-empty""#),
+        html.contains(r#"class="empty-state__empty-state" aria-label="Your buy cart is empty" data-state="empty"#),
         "the empty cart keeps the focused empty-state treatment: {html}"
     );
     assert!(html.contains(r#"href="http://localhost:7753/search">Keep shopping<"#), "{html}");
@@ -5987,6 +5989,8 @@ async fn anyone_reads_an_item_with_its_best_listing_and_its_market() {
         "the market summary styles only its price: {html}"
     );
     assert!(page.contains("Best available listing $389.00 Card Vault \u{b7} 2 available"), "{page}");
+    assert!(html.contains("intent-links"), "the market intent rail has a named hierarchy hook: {html}");
+    assert!(html.contains(r#"id="item-choice-intent-buy""#), "the current buy intent remains addressable: {html}");
     // The book: the buyable listings in the API's order, the lowest marked, the limit shown.
     assert!(page.contains("3 active listings"), "{page}");
     let (vault, chase) = (page.find("$389.00 Lowest price").unwrap(), page.find("$412.50").unwrap());
@@ -7838,15 +7842,14 @@ async fn an_item_with_more_than_one_picture_shows_one_at_a_time_picked_by_its_th
 }
 
 #[tokio::test]
-async fn an_item_with_no_picture_and_no_fallback_shows_the_game_neutral_placeholder() {
+async fn an_item_with_no_picture_and_no_fallback_shows_a_neutral_catalog_imagery_state() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get("/items/unpictured", None)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    let placeholder = "http://localhost:7753/fake-cdn/assets/product-image-placeholder.svg";
-    assert!(html.contains(&format!(r#"src="{placeholder}""#)), "{html}");
-    assert!(html.contains(r#"alt="Default product image""#), "{html}");
-    assert!(html.contains(&format!(r#"<meta property="og:image" content="{placeholder}""#)), "{html}");
-    assert!(!html.contains("Image coming soon") && !html.contains("item-detail__gallery"), "{html}");
+    assert!(html.contains("Image coming soon") && html.contains("Catalog imagery has not been added"), "{html}");
+    assert!(!html.contains("product-image-placeholder") && !html.contains("Default product image"), "{html}");
+    assert!(!html.contains("property=\"og:image\""), "a missing Catalog rendition has no social image: {html}");
+    assert!(!html.contains("item-detail__gallery"), "{html}");
     // One picture and no fallback: the picture alone, without the placeholder.
     let (status, _, html) = pilot.send(get("/items/one-picture", None)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
@@ -8005,6 +8008,7 @@ async fn a_market_change_to_a_result_the_page_drew_draws_its_market_again() {
     assert!(src.starts_with("/search/live?q=pika&slug=singles-x1&item=cat_1&item=cat_2&"), "{src}");
     assert_eq!(src.matches("&item=").count(), 24, "every row the page drew: {src}");
     assert!(html.contains(r#"id="result-market-cat_3""#), "{html}");
+    assert!(html.contains("No active listings"), "a result without supply keeps an explicit market state: {html}");
     let events = pilot.events(get(&src, None), 1).await;
     assert_eq!(events.len(), 1, "one change, one redraw: {events:?}");
     let (event, cursor, data) = &events[0];
@@ -25071,8 +25075,9 @@ const CHANNELS_SCREEN: &str = "/account/channels";
 /// makes `conn_new`; Pause, Resume and Disconnect follow the connection's status and refuse any
 /// other with a 409; Activate makes it active. Every write answers with a receipt. One publication summary, and `conn_active`'s
 /// publication (`channel_publication_api`). `conn_active`'s manual sync has run `run_1` composed
-/// at revision 2 (`manual_sync_api`); `conn_pending`'s is unavailable.
-fn channels_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
+/// at revision 2 (`manual_sync_api`); `conn_pending`'s is unavailable, and `conn_idle`, `conn_unknown` and
+/// `conn_recovery` have no run in progress.
+fn channels_api(method: &Method, uri: &Uri, body: &str, raced: bool) -> Option<Response> {
     let path = uri.path();
     if !path.starts_with("/api/channels/") {
         return None;
@@ -25109,11 +25114,22 @@ fn channels_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
         | "conn_held_review_listings"
         | "conn_staged_applied"
         | "conn_moving_live"
+        | "conn_idle"
+        | "conn_unknown"
+        | "conn_recovery"
         | "conn_sales_on"
         | "conn_sales_wrong"
         | "conn_sales_down"
-        | "conn_sales_refused" => Some("active"),
-        "conn_paused" => Some("paused"),
+        | "conn_sales_refused"
+        | "conn_ext_paired"
+        | "conn_ext_waiting"
+        | "conn_ext_expired"
+        | "conn_ext_down"
+        | "conn_ext_refused"
+        | "conn_ext_raced"
+        | "conn_ext_orphaned"
+        | "conn_ext_orphan_kept" => Some("active"),
+        "conn_paused" | "conn_ext_orphan_paused" => Some("paused"),
         _ => None,
     };
     let transition = |refused: bool, id: &str, to: &str| {
@@ -25163,6 +25179,9 @@ fn channels_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
             }
             if command == "automatic-sales" {
                 return Some(automatic_sales_api(method, id, body));
+            }
+            if let Some(pairing) = command.strip_prefix("connector-pairing") {
+                return Some(connector_pairing_api(method, id, pairing, body, raced));
             }
             match (method, command) {
                 ("GET", "") => Json(connection(id, status)).into_response(),
@@ -25224,6 +25243,57 @@ fn automatic_sales_api(method: &str, id: &str, body: &str) -> Response {
         }
         ("GET", _) => Json(state(false)).into_response(),
         _ => refusal(StatusCode::BAD_REQUEST, "invalid-input", "invalid-input"),
+    }
+}
+
+/// conn_ext_raced's pairing request, after which its extension reads as paired.
+const RACED_PAIRING: &str = "/api/channels/connections/conn_ext_raced/connector-pairing/code";
+
+/// The code a pairing request answers, which the page must never show.
+const PAIRING_CODE: &str = "pairing-code-secret-sentinel-0123456789abc";
+
+/// A connection's extension pairing, as Channels answers it: conn_ext_paired is paired and last
+/// checked in, conn_ext_waiting waits for the extension, conn_ext_expired's request ran out,
+/// conn_ext_down cannot be read or asked (503), and conn_ext_refused is refused a request (403,
+/// as Channels answers a connection that is no longer active). conn_ext_raced reads unpaired, then
+/// paired once asked, as if the extension paired in between, and Channels refuses the request with
+/// 409 as it keeps a live pairing. conn_ext_orphaned, conn_ext_orphan_paused (a paused connection)
+/// and conn_ext_orphan_kept are paired by someone who has left the account; a request replaces
+/// that pairing, but conn_ext_orphan_kept's Channels still keeps it (409). The rest are unpaired.
+/// A request takes exactly `{"keepPaired":true}` and answers a code that ends at 15:10. Only
+/// conn_ext_paired and the three paired by someone who left say whether the grantor is still on
+/// the account, as an older Channels says nothing.
+fn connector_pairing_api(method: &str, id: &str, rest: &str, body: &str, asked: bool) -> Response {
+    let detail = |state: &str, expires: Option<&str>, seen: Option<&str>, grantor: Option<bool>| {
+        let paired = state != "unpaired";
+        let mut answer = json!({ "state": state, "pairingId": if paired { json!("pair_1") } else { Value::Null },
+                     "revision": if paired { json!(1) } else { Value::Null }, "codeExpiresAt": expires, "lastSeenAt": seen });
+        if let Some(active) = grantor {
+            answer["grantorActive"] = json!(active);
+        }
+        Json(answer).into_response()
+    };
+    let refused = |status: StatusCode, code: &str| (status, Json(json!({ "error": code }))).into_response();
+    match (method, rest, id) {
+        (_, _, "conn_ext_down") => refused(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+        ("GET", "", "conn_ext_paired") => {
+            detail("paired", Some("2026-12-21T14:00:00.000Z"), Some("2026-12-21T15:30:00.000Z"), Some(true))
+        }
+        ("GET", "", "conn_ext_orphaned" | "conn_ext_orphan_paused" | "conn_ext_orphan_kept") => {
+            detail("paired", Some("2026-12-21T14:00:00.000Z"), Some("2026-12-21T15:30:00.000Z"), Some(false))
+        }
+        ("GET", "", "conn_ext_waiting") => detail("code", Some("2026-12-21T15:10:00.000Z"), None, None),
+        ("GET", "", "conn_ext_expired") => detail("expired", Some("2026-12-21T14:00:00.000Z"), None, None),
+        ("GET", "", "conn_ext_raced") if asked => detail("paired", Some("2026-12-21T14:00:00.000Z"), None, None),
+        ("GET", "", _) => detail("unpaired", None, None, None),
+        ("POST", "/code", "conn_ext_refused") => refused(StatusCode::FORBIDDEN, "authorization-refused"),
+        ("POST", "/code", "conn_ext_raced" | "conn_ext_orphan_kept") => refused(StatusCode::CONFLICT, "conflict"),
+        ("POST", "/code", _) if body == r#"{"keepPaired":true}"# => {
+            Json(json!({ "pairingId": "pair_2", "revision": 1, "code": PAIRING_CODE,
+                                                             "expiresAt": "2026-12-21T15:10:00.000Z" }))
+            .into_response()
+        }
+        _ => refused(StatusCode::BAD_REQUEST, "invalid-request"),
     }
 }
 
@@ -25379,13 +25449,40 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
 
 /// A connection's manual sync, as Channels answers it: `conn_active`'s run `run_1` is composed at
 /// revision 2 with 90 seconds of lease left and allows Download and a Staged ingest; `conn_pending`'s
-/// is unavailable (503) and `conn_paused` has no run. Download at revision 2 is Staged CSV, at any
+/// is unavailable (503) and `conn_paused` has no run. No run is in progress on `conn_idle` (none was made,
+/// and nothing needs the seller), `conn_unknown` (the last run's outcome is unknown) or `conn_recovery` (an
+/// abandoned run left an inbound clamp to recover); each allows Compose and both ingests, as Channels does
+/// once a run is over. Download at revision 2 is Staged CSV, at any
 /// other Channels' 409; Compose needs a newer Staged export; Release applies; an ingest answers a
 /// receipt for the file it was sent.
 fn manual_sync_api(method: &str, id: &str, rest: &str, query: &str, body: &str) -> Response {
     match (method, id, rest) {
         ("GET", "conn_pending", "") => {
             refusal(StatusCode::SERVICE_UNAVAILABLE, "manual-sync-unavailable", "manual-sync-unavailable")
+        }
+        ("GET", "conn_idle" | "conn_unknown" | "conn_recovery", "") => {
+            let ended = |state: &str| {
+                json!({ "runId": "run_9", "revision": 6, "state": state, "leaseExpiresAt": "2026-10-29T12:30:00.000Z",
+                        "uploadAttemptedAt": "2026-10-29T12:05:00.000Z" })
+            };
+            let (run, attention) = match id {
+                "conn_unknown" => (ended("application-unknown"), json!("unknown")),
+                "conn_recovery" => (ended("abandoned"), json!("recovery")),
+                _ => (Value::Null, Value::Null),
+            };
+            Json(json!({
+                "connection": { "connectionId": id, "providerKey": "tcgplayer", "environment": "sandbox", "status": "active" },
+                "inboundCoverage": { "state": "live", "reason": null },
+                "run": run,
+                "actions": ["ingest-live", "ingest-staged", "compose"],
+                "leaseCountdownMs": null,
+                "requestedListingCount": 0,
+                "composedListingCount": 0,
+                "attentionReason": attention,
+                "stagedStatus": null,
+                "verificationCandidate": null,
+            }))
+            .into_response()
         }
         ("GET", id, "") if id != "conn_pending" => Json(json!({
             "connection": { "connectionId": id, "providerKey": "tcgplayer", "environment": "sandbox", "status": "active" },
@@ -25808,7 +25905,8 @@ async fn channels_lists_the_connections_by_status_and_page_and_shows_a_connectio
         html.contains(r#"value="pause""#) && html.contains(r#"value="disconnect""#) && !html.contains(r#"value="resume""#),
         "{html}"
     );
-    assert!(html.contains("/account/channels/publication/conn_active") && text(&html).contains("Open on marketplace"));
+    assert!(html.contains("/account/channels/publication/conn_active") && text(&html).contains("Browser extension"));
+    assert!(!text(&html).contains("on marketplace for now") && !text(&html).contains("Open on marketplace"), "{html}");
     assert!(!html.contains("Market checks:"));
     let (_, _, html) = pilot.send(get("/account/channels/conn_active", Some("channel_stock"))).await;
     assert!(text(&html).contains("Market checks: 21 of 32 in-stock products in the last 24 hours"), "{html}");
@@ -25976,7 +26074,7 @@ async fn automatic_sales_turns_on_and_off_in_place_or_back_at_the_switch_and_say
     let (status, _, html) = pilot.send(post(refused, "sales_switcher", "enabled=true", false)).await;
     assert_eq!(status, StatusCode::CONFLICT);
     assert!(text(&html).contains("can be turned on only while this connection is active or paused"), "{html}");
-    assert!(text(&html).contains("Open on marketplace"), "the whole connection page: {html}");
+    assert!(text(&html).contains("Browser extension"), "the whole connection page: {html}");
     // Channels failing is a 502 that keeps the panel.
     let (status, _, html) =
         pilot.send(post("/account/channels/conn_sales_down/automatic-sales", "sales_switcher", "enabled=true", true)).await;
@@ -25990,6 +26088,265 @@ async fn automatic_sales_turns_on_and_off_in_place_or_back_at_the_switch_and_say
         assert_eq!(status, StatusCode::FORBIDDEN, "{session}");
     }
     assert_eq!(sales_writes(&pilot).len(), sent);
+}
+
+const PAIR_EXTENSION: &str = "/account/channels/conn_active/extension-pairing";
+/// The action's label, as the page escapes it.
+const PAIR_LABEL: &str = "Pair this browser&#39;s extension";
+
+/// What the page asked Channels for pairing requests: the path and the body.
+fn pairing_requests(pilot: &Pilot) -> Vec<(String, String)> {
+    let calls = pilot.stand.calls.lock().unwrap();
+    calls
+        .iter()
+        .filter(|c| c.method == Method::POST && c.path.ends_with("/connector-pairing/code"))
+        .map(|c| (c.path.clone(), c.body.clone()))
+        .collect()
+}
+
+/// How many times the page read a connection's extension pairing.
+fn pairing_reads(pilot: &Pilot) -> usize {
+    let calls = pilot.stand.calls.lock().unwrap();
+    calls.iter().filter(|c| c.method == Method::GET && c.path.ends_with("/connector-pairing")).count()
+}
+
+#[tokio::test]
+async fn extension_pairing_offers_one_action_on_an_active_unpaired_connection_and_says_what_to_do_next() {
+    let pilot = Pilot::new().await;
+    // Active and unpaired: what pairing does and the one action, which posts and patches.
+    let (status, _, html) = pilot.send(get("/account/channels/conn_active", Some("channeler"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let words = text(&html);
+    for expected in [
+        "Browser extension",
+        "Pair the Chase Sets extension in this browser so it can work with your TCGplayer account for this connection.",
+        "How pairing works",
+    ] {
+        assert!(words.contains(expected), "{expected}: {words}");
+    }
+    assert!(html.contains(PAIR_LABEL), "the one action: {html}");
+    assert!(html.contains(r#"id="extension-pairing""#), "{html}");
+    assert!(html.contains(r#"action="/account/channels/conn_active/extension-pairing" data-patch"#), "{html}");
+    assert!(html.contains("<summary>How pairing works</summary>"), "{html}");
+    assert!(!words.contains("on marketplace for now") && !words.contains("Open on marketplace"), "{words}");
+    assert!(pairing_requests(&pilot).is_empty(), "drawing the page asks nothing");
+
+    // Who may not manage the connection neither reads nor sees the pairing.
+    let reads = pairing_reads(&pilot);
+    for session in ["channel_reader", "channel_stock"] {
+        let (_, _, html) = pilot.send(get("/account/channels/conn_active", Some(session))).await;
+        assert!(!text(&html).contains("Browser extension"), "{session}: {html}");
+    }
+    assert_eq!(pairing_reads(&pilot), reads);
+    // Nor does a connection pending setup.
+    let (_, _, html) = pilot.send(get("/account/channels/conn_pending", Some("channeler"))).await;
+    assert!(!text(&html).contains("Browser extension"), "{html}");
+    assert_eq!(pairing_reads(&pilot), reads);
+
+    // Without a script: Channels is asked with an empty object and the page returns to the panel.
+    let (status, headers, _) = pilot.send(post(PAIR_EXTENSION, "channeler", "", false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers[header::LOCATION], "/account/channels/conn_active#extension-pairing");
+    assert_eq!(
+        pairing_requests(&pilot),
+        [("/api/channels/connections/conn_active/connector-pairing/code".to_owned(), r#"{"keepPaired":true}"#.to_owned())]
+    );
+    // With a script: the panel in place, saying to finish in the extension, never showing the code.
+    let (status, _, html) = pilot.send(post(PAIR_EXTENSION, "channeler", "", true)).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let words = text(&html);
+    assert!(html.contains(r#"id="extension-pairing""#), "{html}");
+    assert!(words.contains("Finish pairing in the extension"), "{words}");
+    assert!(
+        words.contains("Click the Chase Sets extension in your browser toolbar, then click Pair this browser before"),
+        "{words}"
+    );
+    assert!(words.contains("Start pairing again") && !html.contains(PAIR_LABEL), "{html}");
+    assert!(!html.contains(PAIRING_CODE), "the request's code is never shown: {html}");
+
+    // Asking needs channels.manage, before Channels is asked.
+    let sent = pairing_requests(&pilot).len();
+    for session in ["channel_reader", "channel_stock"] {
+        let (status, _, _) = pilot.send(post(PAIR_EXTENSION, session, "", false)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{session}");
+    }
+    assert_eq!(pairing_requests(&pilot).len(), sent);
+}
+
+#[tokio::test]
+async fn extension_pairing_shows_channels_state_and_offers_pairing_only_when_nothing_is_paired() {
+    let pilot = Pilot::new().await;
+    let form = |id: &str| format!(r#"action="/account/channels/{id}/extension-pairing""#);
+    // Paired: when it last checked in, and nothing that would replace the pairing.
+    let (_, _, html) = pilot.send(get("/account/channels/conn_ext_paired", Some("channeler"))).await;
+    let words = text(&html);
+    assert!(words.contains("Your extension is paired.") && words.contains("Last checked in"), "{words}");
+    assert!(!html.contains(&form("conn_ext_paired")), "{html}");
+    // Waiting for the extension: what to do and until when, with a fresh start.
+    let (_, _, html) = pilot.send(get("/account/channels/conn_ext_waiting", Some("channeler"))).await;
+    let words = text(&html);
+    assert!(words.contains("Finish pairing in the extension") && words.contains("Pair this browser before"), "{words}");
+    assert!(html.contains(&form("conn_ext_waiting")) && words.contains("Start pairing again"), "{html}");
+    // A request that ran out says so and offers a new one.
+    let (_, _, html) = pilot.send(get("/account/channels/conn_ext_expired", Some("channeler"))).await;
+    let words = text(&html);
+    assert!(words.contains("Your last pairing request ran out of time.") && html.contains(PAIR_LABEL), "{html}");
+    // Paused: resume first.
+    let (_, _, html) = pilot.send(get("/account/channels/conn_paused", Some("channeler"))).await;
+    assert!(text(&html).contains("Resume this connection to pair your extension."), "{html}");
+    assert!(!html.contains(&form("conn_paused")), "{html}");
+    // An unread pairing offers nothing, as asking again would replace a pairing.
+    let (status, _, html) = pilot.send(get("/account/channels/conn_ext_down", Some("channeler"))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(text(&html).contains("pairing could not be loaded. Refresh to try again."), "{html}");
+    assert!(!html.contains(&form("conn_ext_down")), "{html}");
+}
+
+#[tokio::test]
+async fn extension_pairing_says_why_it_could_not_start_in_place_or_on_the_page() {
+    let pilot = Pilot::new().await;
+    let refused = "/account/channels/conn_ext_refused/extension-pairing";
+    let (status, _, html) = pilot.send(post(refused, "channeler", "", true)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(html.contains(r#"id="extension-pairing""#), "the panel, in place: {html}");
+    assert!(text(&html).contains("It needs an active connection that you manage."), "{html}");
+    let (status, _, html) = pilot.send(post(refused, "channeler", "", false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        text(&html).contains("It needs an active connection that you manage.") && text(&html).contains("Browser extension"),
+        "the whole connection page: {html}"
+    );
+    // Channels failing is a 502 that keeps the panel, and nothing is asked.
+    let sent = pairing_requests(&pilot).len();
+    let (status, _, html) = pilot.send(post("/account/channels/conn_ext_down/extension-pairing", "channeler", "", true)).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert!(text(&html).contains("Pairing could not start. Try again."), "{html}");
+    assert_eq!(pairing_requests(&pilot).len(), sent);
+}
+
+#[tokio::test]
+async fn extension_pairing_from_a_stale_page_never_replaces_a_pairing_or_pairs_an_inactive_connection() {
+    let pilot = Pilot::new().await;
+    // A page drawn before the extension paired: asking again would undo the pairing, so Channels
+    // is not asked and the panel says it is paired, in place and on the page.
+    let paired = "/account/channels/conn_ext_paired/extension-pairing";
+    let (status, _, html) = pilot.send(post(paired, "channeler", "", true)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{html}");
+    let words = text(&html);
+    assert!(words.contains("Your extension is already paired, so nothing changed."), "{words}");
+    assert!(words.contains("Your extension is paired.") && !html.contains("extension-pairing\" data-patch"), "{html}");
+    let (status, _, html) = pilot.send(post(paired, "channeler", "", false)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let words = text(&html);
+    assert!(words.contains("already paired, so nothing changed.") && words.contains("Last checked in"), "{words}");
+    assert!(pairing_requests(&pilot).is_empty(), "a paired connection is never asked again");
+
+    // A page drawn before the connection paused: not asked, and the panel says to resume with no action.
+    let paused = "/account/channels/conn_paused/extension-pairing";
+    let (status, _, html) = pilot.send(post(paused, "channeler", "", true)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{html}");
+    let words = text(&html);
+    assert!(words.contains("This connection isn&#39;t active, so pairing didn&#39;t start."), "{words}");
+    assert!(words.contains("Resume this connection to pair your extension."), "{words}");
+    assert!(!words.contains("Start pairing again") && !html.contains(PAIR_LABEL), "{html}");
+    // Nor one pending setup, which never offers pairing or a resume note.
+    let (status, _, html) = pilot.send(post("/account/channels/conn_pending/extension-pairing", "channeler", "", true)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{html}");
+    assert!(!text(&html).contains("Resume this connection") && !html.contains(PAIR_LABEL), "{html}");
+    let (status, _, _) = pilot.send(post(paused, "channeler", "", false)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(pairing_requests(&pilot).is_empty(), "an inactive connection is never asked");
+
+    // The extension pairs between the page's read and its request: Channels keeps the pairing with
+    // a 409 and the panel shows it paired, in place and on the page, with nothing that replaces it.
+    let raced = "/account/channels/conn_ext_raced/extension-pairing";
+    let (status, _, html) = pilot.send(post(raced, "channeler", "", true)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{html}");
+    let words = text(&html);
+    assert!(words.contains("already paired, so nothing changed.") && words.contains("Your extension is paired."), "{words}");
+    assert!(!html.contains(PAIR_LABEL) && !words.contains("Start pairing again"), "{html}");
+    let (status, _, html) = pilot.send(post(raced, "channeler", "", false)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(text(&html).contains("Your extension is paired."), "the whole connection page: {html}");
+    assert_eq!(
+        pairing_requests(&pilot),
+        [(RACED_PAIRING.to_owned(), r#"{"keepPaired":true}"#.to_owned())],
+        "asked once, keeping a live pairing; the second form saw it paired and asked nothing"
+    );
+
+    // A connection that is gone is a 404, before Channels is asked.
+    let (status, _, _) = pilot.send(post("/account/channels/conn_missing/extension-pairing", "channeler", "", true)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(pairing_requests(&pilot).len(), 1);
+}
+
+/// What the panel says of a pairing made by someone who has left the account, as the page escapes it.
+const ORPHANED: &str = "Paired by someone who&#39;s no longer on this account, so TCGplayer sync has stopped.";
+
+#[tokio::test]
+async fn extension_pairing_by_someone_who_left_the_account_says_sync_stopped_and_offers_to_pair_again() {
+    let pilot = Pilot::new().await;
+    let form = |id: &str| format!(r#"action="/account/channels/{id}/extension-pairing" data-patch"#);
+    // Sync has stopped, in plain words, with the one action and nothing that reads as healthy.
+    let (status, _, html) = pilot.send(get("/account/channels/conn_ext_orphaned", Some("channeler"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let words = text(&html);
+    assert!(words.contains(ORPHANED), "{words}");
+    assert!(words.contains("Pair the extension in your browser to start syncing again."), "{words}");
+    assert!(!words.contains("Your extension is paired.") && !words.contains("Last checked in"), "{words}");
+    assert!(html.contains(&form("conn_ext_orphaned")) && html.contains(PAIR_LABEL), "the one action: {html}");
+    assert!(!words.contains("Start pairing again"), "{words}");
+    assert!(html.contains("<summary>How pairing works</summary>"), "{html}");
+    assert!(pairing_requests(&pilot).is_empty(), "drawing the page asks nothing");
+
+    // Without a script: Channels is asked, keeping only a working pairing, and the page returns to the panel.
+    let action = "/account/channels/conn_ext_orphaned/extension-pairing";
+    let (status, headers, _) = pilot.send(post(action, "channeler", "", false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers[header::LOCATION], "/account/channels/conn_ext_orphaned#extension-pairing");
+    // With a script: the panel in place, saying to finish in the extension, never showing the code.
+    let (status, _, html) = pilot.send(post(action, "channeler", "", true)).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let words = text(&html);
+    assert!(html.contains(r#"id="extension-pairing""#), "{html}");
+    assert!(words.contains("Finish pairing in the extension") && !words.contains(ORPHANED), "{words}");
+    assert!(!html.contains(PAIRING_CODE), "the request's code is never shown: {html}");
+    let asked =
+        ("/api/channels/connections/conn_ext_orphaned/connector-pairing/code".to_owned(), r#"{"keepPaired":true}"#.to_owned());
+    assert_eq!(pairing_requests(&pilot), [asked.clone(), asked]);
+
+    // Paused: sync has stopped and resuming comes first, so there is no action and none is asked.
+    let (_, _, html) = pilot.send(get("/account/channels/conn_ext_orphan_paused", Some("channeler"))).await;
+    let words = text(&html);
+    assert!(words.contains(ORPHANED) && words.contains("Resume this connection to pair your extension."), "{words}");
+    assert!(!words.contains("to start syncing again.") && !html.contains(&form("conn_ext_orphan_paused")), "{html}");
+    let paused = "/account/channels/conn_ext_orphan_paused/extension-pairing";
+    let (status, _, html) = pilot.send(post(paused, "channeler", "", true)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{html}");
+    assert!(text(&html).contains("so pairing didn&#39;t start.") && text(&html).contains(ORPHANED), "{html}");
+    assert_eq!(pairing_requests(&pilot).len(), 2);
+
+    // A Channels that still keeps that pairing answers 409: the panel says pairing could not
+    // start and still shows what is wrong and the action, never that the extension is paired.
+    let kept = "/account/channels/conn_ext_orphan_kept/extension-pairing";
+    let (status, _, html) = pilot.send(post(kept, "channeler", "", true)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{html}");
+    let words = text(&html);
+    assert!(words.contains("Pairing could not start. Try again.") && words.contains(ORPHANED), "{words}");
+    assert!(!words.contains("already paired") && html.contains(&form("conn_ext_orphan_kept")), "{html}");
+    let (status, _, html) = pilot.send(post(kept, "channeler", "", false)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(text(&html).contains("Pairing could not start. Try again.") && text(&html).contains(ORPHANED), "{html}");
+    assert_eq!(pairing_requests(&pilot).len(), 4);
+
+    // Asking still needs channels.manage, before Channels is asked.
+    for session in ["channel_reader", "channel_stock"] {
+        let (status, _, _) = pilot.send(post(action, session, "", false)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{session}");
+        let (_, _, html) = pilot.send(get("/account/channels/conn_ext_orphaned", Some(session))).await;
+        assert!(!text(&html).contains(ORPHANED), "{session}: {html}");
+    }
+    assert_eq!(pairing_requests(&pilot).len(), 4);
 }
 
 const EBAY_SCREEN: &str = "/account/channels/ebay";
@@ -26383,6 +26740,20 @@ async fn channels_connects_pauses_activates_and_says_what_was_refused() {
 
 const CONNECTION: &str = "/account/channels/conn_active";
 
+/// The manual sync panel's parts: what stays in view (its title and the state's badge), whether its
+/// disclosure is open, what the disclosure folds (its summary first), and what follows it in the panel.
+fn manual_fold(html: &str) -> (&str, bool, &str, &str) {
+    let (_, panel) = html.split_once(r#"aria-labelledby="manual-sync""#).expect("the manual sync panel");
+    let (panel, _) = panel.split_once("</section>").expect("the panel's end");
+    let (head, rest) = panel.split_once("<details").expect("the panel's disclosure");
+    let (tag, rest) = rest.split_once('>').expect("the disclosure's tag");
+    let (folded, tail) = rest.rsplit_once("</details>").expect("the disclosure's end");
+    (head, tag.split_whitespace().any(|attribute| attribute == "open"), folded, tail)
+}
+
+/// The disclosure's summary: manual sync is the fallback.
+const MANUAL_FALLBACK: &str = "Use manual sync only if automatic sync can't run";
+
 #[tokio::test]
 async fn a_connections_manual_sync_shows_channels_panel_and_its_writes() {
     let pilot = Pilot::new().await;
@@ -26410,10 +26781,27 @@ async fn a_connections_manual_sync_shows_channels_panel_and_its_writes() {
         "{words}"
     );
     assert!(!html.contains(r#"value="compose""#) && !html.contains(r#"value="release""#));
+    // The run is in progress, so the fallback's disclosure is open: the title and the run's state above
+    // it, and the rest of the panel, its forms included, inside it.
+    let (head, unfolded, folded, tail) = manual_fold(&html);
+    assert!(unfolded, "a run in progress opens the disclosure: {html}");
+    assert_eq!(text(head), "Manual TCGplayer sync Ready to download", "{head}");
+    assert!(
+        text(folded).replace("&#39;", "'").starts_with(&format!("{MANUAL_FALLBACK} Download the exact Staged batch")),
+        "{folded}"
+    );
+    assert!(
+        folded.contains(r#"action="/account/channels/conn_active/manual-sync/download""#)
+            && folded.contains(r#"action="/account/channels/conn_active?do=ingest" enctype="multipart/form-data""#)
+            && text(folded).contains("Lease remaining 1m 30s"),
+        "{folded}"
+    );
+    assert_eq!(text(tail), "", "nothing of the panel follows its disclosure: {tail}");
 
     // A reader sees the panel without its forms; a connection whose panel is unavailable says so.
     let (_, _, html) = pilot.send(get(CONNECTION, Some("channel_reader"))).await;
     assert!(text(&html).contains("Ready to download") && !html.contains("/manual-sync"), "{html}");
+    assert!(manual_fold(&html).1, "open for a reader as well: {html}");
     let (status, _, _) = pilot
         .send(post(
             &format!("{CONNECTION}/manual-sync"),
@@ -26486,6 +26874,77 @@ async fn a_connections_manual_sync_shows_channels_panel_and_its_writes() {
         .find(|c| c.path.contains("/manual-sync/ingest"))
         .map(|c| c.headers.clone());
     assert!(sent.unwrap().contains_key("x-channel-export-captured-at"), "the capture time goes to Channels");
+}
+
+#[tokio::test]
+async fn a_connections_manual_sync_is_folded_away_unless_the_seller_needs_it() {
+    let pilot = Pilot::new().await;
+    let idle = "/account/channels/conn_idle";
+    // No run in progress, nothing Channels asks of the seller and no write just made: the panel is its
+    // title and the state's badge, with the rest behind a closed disclosure.
+    let (status, _, html) = pilot.send(get(idle, Some("channeler"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let (head, unfolded, folded, tail) = manual_fold(&html);
+    assert!(!unfolded, "closed when the seller does not need it: {html}");
+    assert_eq!(text(head), "Manual TCGplayer sync No manual run", "{head}");
+    assert!(!head.contains("<form") && !head.contains("<details"), "{head}");
+    assert_eq!(text(tail), "", "nothing of the panel follows its disclosure: {tail}");
+    let words = text(folded).replace("&#39;", "'");
+    assert!(words.starts_with(&format!("{MANUAL_FALLBACK} Download the exact Staged batch")), "{words}");
+    assert!(words.contains("Inbound sales visibility is live") && words.contains("Requested listings 0"), "{words}");
+    // Its forms are in the page all the same, so opening it and posting one needs no script.
+    assert!(folded.contains("<form") && folded.contains(r#"action="/account/channels/conn_idle/manual-sync""#), "{folded}");
+    assert!(folded.contains(r#"name="intent" value="compose""#) && words.contains("Compose Staged batch"), "{folded}");
+    assert_eq!(
+        folded.matches(r#"action="/account/channels/conn_idle?do=ingest" enctype="multipart/form-data""#).count(),
+        2,
+        "{folded}"
+    );
+    assert!(words.contains("Ingest Live export") && words.contains("Ingest Staged export"), "{words}");
+    // The page says the fallback's words once.
+    assert_eq!(text(&html).replace("&#39;", "'").matches(MANUAL_FALLBACK).count(), 1, "{html}");
+
+    // A reader's is closed as well, with nothing to post.
+    let (_, _, html) = pilot.send(get(idle, Some("channel_reader"))).await;
+    let (_, unfolded, folded, _) = manual_fold(&html);
+    assert!(!unfolded && !folded.contains("<form"), "{html}");
+    assert!(text(folded).contains("Inbound sales visibility is live"), "{folded}");
+
+    // A write's answer opens it: Compose, refused for want of a newer Staged export, says so in view.
+    let (status, _, html) = pilot.send(post(&format!("{idle}/manual-sync"), "channeler", "intent=compose", false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    let (_, unfolded, folded, _) = manual_fold(&html);
+    assert!(unfolded && text(folded).contains("Ingest a newer Staged export first"), "{html}");
+    // So does an ingest's receipt.
+    let csv: &[u8] = b"TCGplayer Id,Quantity\nseed-1,1\n";
+    let ingest = post_multipart(
+        &format!("{idle}?do=ingest"),
+        "channeler",
+        &[("surface", "staged")],
+        &[("export", "staged.csv", "text/csv", csv)],
+    );
+    let (status, _, html) = pilot.send(ingest).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let (_, unfolded, folded, _) = manual_fold(&html);
+    assert!(unfolded && text(folded).contains("Staged export ingested Snapshot cis_1"), "{html}");
+    // Reading the connection again, with nothing just written, it is closed again.
+    let (_, _, html) = pilot.send(get(idle, Some("channeler"))).await;
+    assert!(!manual_fold(&html).1, "{html}");
+
+    // Attention Channels raises on a run that is over opens it: an outcome it does not know, and an
+    // inbound clamp to recover. Neither run is in progress, so neither counts a lease down.
+    for (id, badge, shown) in [
+        ("conn_unknown", "Application unknown", "Compose Staged batch"),
+        ("conn_recovery", "Recovery", "Inbound clamp recovery needs review"),
+    ] {
+        let (status, _, html) = pilot.send(get(&format!("/account/channels/{id}"), Some("channeler"))).await;
+        assert_eq!(status, StatusCode::OK, "{id}: {html}");
+        let (head, unfolded, folded, _) = manual_fold(&html);
+        assert!(unfolded, "{id}: attention opens the disclosure: {html}");
+        assert_eq!(text(head), format!("Manual TCGplayer sync {badge}"), "{id}: {head}");
+        let words = text(folded);
+        assert!(words.contains(shown) && !words.contains("Lease remaining"), "{id}: {words}");
+    }
 }
 
 #[tokio::test]
@@ -28214,10 +28673,12 @@ fn postage_api(action: &str, body: &str) -> Response {
             })
             .collect();
         let bought = states.iter().filter(|s| **s == "bought").count();
+        let count = |state: &str| states.iter().filter(|s| **s == state).count();
         Json(json!({
             "batch":"cpb_1","attempt":"123e4567-e89b-42d3-a456-426614174000","digest":"f".repeat(64),"recordIds":records,
             "separate":if states.len() == 3 { json!([id('8')]) } else { json!([]) },
             "packageCount":states.len(),"totalCents":572,"currency":"USD","boughtCount":bought,"paidCents":if bought == 2 { 572 } else { 73 },
+            "waitingCount":count("waiting"),"buyingCount":count("buying"),"checkingCount":count("checking"),"notBoughtCount":count("not-bought"),
             "done":done,"packages":packages,"notices":notices
         }))
         .into_response()
@@ -28283,7 +28744,38 @@ fn postage_api(action: &str, body: &str) -> Response {
             }))
             .into_response()
         }
+        // `4` stands for a review of hundreds of orders: its first request gets some of the rates, and
+        // sent again with its attempt it has them all.
+        "preview" if records.contains(&id('4')) && sent["attempt"] != "123e4567-e89b-42d3-a456-426614174444" => {
+            assert!(sent.get("attempt").is_none(), "a first review names no attempt: {sent}");
+            Json(json!({
+                "attempt":"123e4567-e89b-42d3-a456-426614174444","digest":"0".repeat(64),"recordIds":records,
+                "packages":[],"excluded":[],"packageCount":0,"totalCents":0,"currency":"USD","byService":[],
+                "funding":{"kind":"test"},"canBuy":false,"combinedPackageCount":0,"combinedOrderCount":0,"separate":[],
+                "quoting":{"quotedCount":120,"packageCount":500}
+            }))
+            .into_response()
+        }
+        // `6` stands for an API from before reviews could be continued: it refuses an attempt.
+        "preview" if records.contains(&id('6')) && sent.get("attempt").is_some() => {
+            (StatusCode::BAD_REQUEST, Json(json!({"error":{"code":"validation_failed"}}))).into_response()
+        }
         "preview" => Json(preview(&records, 572)).into_response(),
+        // A batch of two hundred and fifty letters prints in three sheets of up to a hundred packages.
+        "documents" if sent["attempt"] == "123e4567-e89b-42d3-a456-426614174222" => Json(json!({
+            "attempt":"123e4567-e89b-42d3-a456-426614174222","packageCount":250,"labelCount":0,"testLabelCount":250,
+            "labelsReady":false,"omittedCount":250,"packages":[],
+            "sheets":[
+                {"size":"7x3","mode":"test","count":100,"testCount":100,"part":1,"firstPackage":1,"lastPackage":100},
+                {"size":"7x3","mode":"test","count":100,"testCount":100,"part":2,"firstPackage":101,"lastPackage":200},
+                {"size":"7x3","mode":"test","count":50,"testCount":50,"part":3,"firstPackage":201,"lastPackage":250}
+            ]
+        }))
+        .into_response(),
+        "labels" if sent.get("part").is_some() => {
+            assert_eq!(sent["part"], 2, "only a later part is named: {sent}");
+            ([("content-type", "application/pdf"), ("x-label-count", "100")], "%PDF-1.4 stand-in part").into_response()
+        }
         "documents" if sent["attempt"] == "123e4567-e89b-42d3-a456-426614174000" => {
             let to = json!({"name":"Pat Buyer","line1":"1 Main St","line2":"Apt 2","city":"Chicago","state":"IL","postalCode":"60601","country":"US"});
             let from = json!({"name":"Card Shop","line1":"2 Shop St","city":"Austin","state":"TX","postalCode":"78701","country":"US"});
@@ -28465,8 +28957,8 @@ async fn buying_labels_says_what_needs_the_seller_and_never_hides_an_unknown_pur
     let (_, _, down) = pilot.send(post(uri, "shipper", &format!("step=review&order=cfr_{}", "d".repeat(64)), false)).await;
     assert!(text(&down).contains("We couldn’t get USPS rates right now. Try again in a moment."), "{down}");
     let (_, _, limit) =
-        pilot.send(post(uri, "shipper", &format!("step=review{}", format!("&order={a}").repeat(101)), false)).await;
-    assert!(text(&limit).contains("Choose up to 100 orders."), "{limit}");
+        pilot.send(post(uri, "shipper", &format!("step=review{}", format!("&order={a}").repeat(501)), false)).await;
+    assert!(text(&limit).contains("Choose up to 500 orders."), "{limit}");
     let (_, _, bad) = pilot.send(post(uri, "shipper", "step=review&order=first", false)).await;
     assert!(text(&bad).contains("Select at least one ready order."), "{bad}");
 
@@ -28698,6 +29190,98 @@ async fn printing_a_label_batch_opens_each_label_size_as_one_pdf() {
         .send(get(&format!("/account/sales/shipments/postage/labels?batch={batch}&size=4x6&mode=sandbox"), Some("shipper")))
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{unknown_mode}");
+}
+
+#[tokio::test]
+async fn printing_hundreds_of_labels_offers_one_sheet_per_hundred_packages() {
+    let pilot = Pilot::new().await;
+    let batch = "123e4567-e89b-42d3-a456-426614174222";
+    let (status, _, page) =
+        pilot.send(get(&format!("/account/sales/shipments/postage/documents?batch={batch}"), Some("shipper"))).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let shown = text(&page);
+    assert!(shown.contains("Print 100 7x3 test labels, packages 1 to 100"), "{shown}");
+    assert!(shown.contains("Print 100 7x3 test labels, packages 101 to 200"), "{shown}");
+    assert!(shown.contains("Print 50 7x3 test labels, packages 201 to 250"), "{shown}");
+    // The first sheet's link names no part, so it reads as it always has; the later ones name theirs.
+    assert!(page.contains("part=2") && page.contains("part=3") && !page.contains("part=1"), "{page}");
+
+    let sheet = |part: &str| {
+        get(&format!("/account/sales/shipments/postage/labels?batch={batch}&size=7x3&mode=test{part}"), Some("shipper"))
+    };
+    let (status, headers, pdf) = pilot.send(sheet("&part=2")).await;
+    assert_eq!(status, StatusCode::OK, "{pdf}");
+    assert_eq!(headers["content-disposition"], r#"inline; filename="labels-7x3-test-2.pdf""#);
+    assert!(pdf.starts_with("%PDF-"), "{pdf}");
+    for refused in ["&part=0", "&part=6", "&part=two", "&part="] {
+        let (status, _, page) = pilot.send(sheet(refused)).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{refused}: {page}");
+    }
+}
+
+#[tokio::test]
+async fn buying_labels_for_hundreds_of_orders_gets_the_rates_over_several_requests() {
+    let pilot = Pilot::new().await;
+    let uri = "/account/sales/shipments/postage";
+    let (a, four) = (format!("cfr_{}", "a".repeat(64)), format!("cfr_{}", "4".repeat(64)));
+    let (status, _, rating) = pilot.send(post(uri, "shipper", &format!("step=review&order={a}&order={four}"), false)).await;
+    assert_eq!(status, StatusCode::OK, "{rating}");
+    let shown = text(&rating);
+    assert!(shown.contains("Getting USPS rates: 120 of 500 packages") && shown.contains("Continue"), "{shown}");
+    assert!(shown.contains("Nothing is bought until you review the total."), "{shown}");
+    assert!(!rating.contains(r#"name="step" value="buy""#), "nothing can be bought while rates are missing: {rating}");
+    let form = rating.split("<form").find(|form| form.contains(r#"name="step" value="review""#)).expect("the continue form");
+    assert!(form.contains(r#"name="batch" value="123e4567-e89b-42d3-a456-426614174444""#), "{form}");
+    assert!(form.contains(r#"name="quoting" value="1""#), "{form}");
+    assert_eq!(form.matches(r#"name="order""#).count(), 2, "{form}");
+    assert!(rating.contains(r#"<progress"#) && rating.contains(r#"value="120""#), "{rating}");
+    // Continued from the API's still-getting-rates answer, the review names its attempt and has every rate.
+    let again = format!("step=review&order={a}&order={four}&batch=123e4567-e89b-42d3-a456-426614174444&quoting=1");
+    let (status, _, review) = pilot.send(post(uri, "shipper", &again, true)).await;
+    assert_eq!(status, StatusCode::OK, "{review}");
+    assert!(text(&review).contains("Buy 2 labels for $5.72"), "{review}");
+    // Any other review names no attempt, even with the batch it came from: the stand-in asserts it.
+    let other = format!("step=review&order={a}&order={four}&batch=123e4567-e89b-42d3-a456-426614174444");
+    let (status, _, fresh) = pilot.send(post(uri, "shipper", &other, false)).await;
+    assert_eq!(status, StatusCode::OK, "{fresh}");
+    assert!(text(&fresh).contains("Getting USPS rates: 120 of 500 packages"), "{fresh}");
+
+    // An API rolled back to before reviews could be continued refuses the attempt. The review is
+    // asked for again without it and shown, with or without a script: Continue is never a dead end.
+    let six = format!("cfr_{}", "6".repeat(64));
+    let continued = format!("step=review&order={a}&order={six}&batch=123e4567-e89b-42d3-a456-426614174444&quoting=1");
+    for script in [false, true] {
+        let (status, _, page) = pilot.send(post(uri, "shipper", &continued, script)).await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        let shown = text(&page);
+        assert!(shown.contains("Buy 2 labels for $5.72"), "script {script}: {shown}");
+        assert!(!shown.contains("Getting USPS rates"), "script {script}: {shown}");
+    }
+
+    // Five hundred orders is a batch; one more is not.
+    let ids: Vec<String> = (0..501).map(|i| format!("cfr_{:064x}", i + 1_000)).collect();
+    let body = |count: usize| {
+        let orders: Vec<String> = ids[..count].iter().map(|id| format!("order={id}")).collect();
+        format!("step=review&{}", orders.join("&"))
+    };
+    let (status, _, over) = pilot.send(post(uri, "shipper", &body(501), false)).await;
+    assert_eq!(status, StatusCode::OK, "{over}");
+    assert!(text(&over).contains("Choose up to 500 orders. Buy the rest in a second batch."), "{over}");
+    let (status, _, most) = pilot.send(post(uri, "shipper", &body(500), false)).await;
+    assert_eq!(status, StatusCode::OK, "{most}");
+    assert!(!text(&most).contains("Choose up to 500 orders"), "{most}");
+}
+
+#[tokio::test]
+async fn buying_labels_says_how_many_are_waiting_while_a_batch_continues() {
+    let pilot = Pilot::new().await;
+    let uri = "/account/sales/shipments/postage";
+    let (a, b) = (format!("cfr_{}", "a".repeat(64)), format!("cfr_{}", "b".repeat(64)));
+    let confirm = format!("step=buy&order={a}&order={b}&batch=123e4567-e89b-42d3-a456-426614174000&digest={}", "f".repeat(64));
+    let (status, _, going) = pilot.send(post(uri, "shipper", &confirm, false)).await;
+    assert_eq!(status, StatusCode::OK, "{going}");
+    let shown = text(&going);
+    assert!(shown.contains("1 of 2 bought") && shown.contains("Waiting: 1") && !shown.contains("Checking:"), "{shown}");
 }
 
 /// The Marketplace public projection, deliberately ordered with another seller first.
