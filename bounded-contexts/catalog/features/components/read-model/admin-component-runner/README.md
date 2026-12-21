@@ -45,11 +45,14 @@ texts, which `JSON.parse` and `JSON.stringify` keep), `updated_at` truncated
 to whole milliseconds as a JavaScript `Date` holds it, and the named rules as
 `JSON.stringify` writes them. The named rules follow the incumbent's
 assembly: `asArray` of each stored list, a field or dimension name or else
-the id itself, an option's code, label (its code when null), display order
-and numeric value or else the id as code and label alone, members left out
-when undefined, and numbers as JavaScript writes them. The plan is `refresh`
+the id itself, an option's code, label (its code when null, which the
+column's NOT NULL rules out), display order and numeric value or else the id
+as code and label alone, members left out when undefined, and numbers as
+JavaScript writes them. The plan is `refresh`
 and the assembly `Rules` in `src/lib.rs`; the statements are in
-`src/postgres.rs`.
+`src/postgres.rs`. An option id held by two dimensions takes the last row the
+dependency statement returns, on both sides; its `UNION ALL` has no order, so
+which row that is depends on PostgreSQL's plan.
 
 The incumbent's throws quarantine the stream on both sides: a stream outside
 its kind's prefix for every handler that reads the id from the stream. The
@@ -80,6 +83,9 @@ a replay restores page rows changed out of band.
   So do rule ids the incumbent would bind as a nested array or JSON text, and
   stored rule text this port cannot parse (a number beyond a double's range).
   A handback passes them as the incumbent does.
+- A component time beyond a JavaScript `Date`'s range, or a session
+  `DateStyle` other than ISO, stalls the group, as the scope registry runner
+  does; the incumbent would bind a time it could not represent or parse.
 - A jsonb name or description map holding a number that `JSON.parse` rounds
   would differ. The component projection writes none.
 
@@ -93,19 +99,21 @@ both sides, and checks where the native checkpoint stops. The scenarios cover
 field, dimension and option names, missing names and options, clause
 dimensions, renames that refresh dependents by field, clause dimension and
 option, option reordering, odd stored rules (a primitive rule, a numeric id and
-flag, an extra member), a status change of a component never created, a created fact on another stream family,
-a sub-millisecond component time, the dependency wait and its resume, handback
-in both directions, replay in place restoring a changed page row, operator
-rebuild, the stalls (including a null rule) applied on handback, a replay over
-stalled facts, and a fact the field projection quarantined holding both
-groups.
+flag, an extra member), a status change of a component never created, a
+created fact on another stream family, a sub-millisecond component time, the
+dependency wait and its resume, handback in both directions, replay in place
+restoring a changed page row, operator rebuild, the stalls (including a null
+rule) applied on handback, a replay over stalled facts, and a fact the field
+projection quarantined holding both groups.
 
 Before wiring, census the stored component, field and dimension facts and the
 stored `catalog_components` rules for the stalling shapes above, and for
 non-created facts outside their kind's prefix, which hold both groups
 indefinitely. Census the stored components too: one whose `dimension_rules`
-is not an array makes every dimension and option dependents lookup fail in
-PostgreSQL (`jsonb_array_elements`) on both sides, which quarantines those
-facts' streams. Wire `component`, `field` and `dimension` no later than this
+is not an array, or holds a rule whose `appliesWhen` is present but not an
+array (JSON `null` included, which `COALESCE` does not replace), makes
+every dimension and option dependents lookup fail in PostgreSQL
+(`jsonb_array_elements`) on both sides, which quarantines those facts'
+streams. Wire `component`, `field` and `dimension` no later than this
 group: until those projections move natively, this group waits on whichever
 host applies them.

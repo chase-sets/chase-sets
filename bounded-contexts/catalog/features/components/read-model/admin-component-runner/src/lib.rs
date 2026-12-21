@@ -107,7 +107,9 @@ pub fn source_projection_key(kind: &str) -> Option<&'static str> {
 /// node-postgres parses it to, whole milliseconds.
 pub const COMPONENT_SQL: &str =
     "SELECT component_id, key, name_i18n::text, name, description_i18n::text, description, status,
-  field_rules::text, dimension_rules::text, date_trunc('milliseconds', updated_at)::text
+  field_rules::text, dimension_rules::text, date_trunc('milliseconds', updated_at)::text,
+  (NOT isfinite(updated_at) OR updated_at < '275760-09-12 00:00:00+00'::timestamptz) AS in_date_range,
+  current_setting('DateStyle') LIKE 'ISO,%' AS iso_dates
 FROM catalog_components WHERE component_id = $1";
 /// The incumbent's statements, as its text (see the tests).
 pub const DELETE_SQL: &str =

@@ -204,6 +204,12 @@ async fn page(handler: &Handler<'_>, component: Option<&str>) -> Result<(), Erro
             .await?;
         return Ok(());
     };
+    // A time the incumbent's Date would not hold, or an output style it would
+    // not parse, stalls the group.
+    let flag = |column: &str| row.try_get::<_, bool>(column).map_err(|_| Error::State);
+    if !flag("in_date_range")? || !flag("iso_dates")? {
+        return Err(Error::State);
+    }
     let mut values: [Option<String>; 10] = Default::default();
     for (i, value) in values.iter_mut().enumerate() {
         *value = row.try_get(i).map_err(|_| Error::Database)?;
