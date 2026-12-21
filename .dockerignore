@@ -47,6 +47,9 @@ infrastructure/**/target
 !bounded-contexts/catalog/features/attention-queue/read-model/attention-dismissal-runner/**/*.rs
 !bounded-contexts/catalog/features/attention-queue/read-model/attention-dismissal-runner/**/Cargo.toml
 !bounded-contexts/catalog/features/attention-queue/read-model/attention-dismissal-runner/**/Cargo.lock
+!bounded-contexts/catalog/features/blueprints/read-model/blueprint-runner/**/*.rs
+!bounded-contexts/catalog/features/blueprints/read-model/blueprint-runner/**/Cargo.toml
+!bounded-contexts/catalog/features/blueprints/read-model/blueprint-runner/**/Cargo.lock
 !bounded-contexts/catalog/features/categories/read-model/category-runner/**/*.rs
 !bounded-contexts/catalog/features/categories/read-model/category-runner/**/Cargo.toml
 !bounded-contexts/catalog/features/categories/read-model/category-runner/**/Cargo.lock
@@ -342,6 +345,7 @@ bounded-contexts/auth/support/auth-support/identity-membership-runner/**/target
 bounded-contexts/auth/support/auth-support/identity-user-runner/**/target
 bounded-contexts/authenticity/features/cases/read-model/authenticity-case-runner/**/target
 bounded-contexts/catalog/features/attention-queue/read-model/attention-dismissal-runner/**/target
+bounded-contexts/catalog/features/blueprints/read-model/blueprint-runner/**/target
 bounded-contexts/catalog/features/categories/read-model/category-runner/**/target
 bounded-contexts/catalog/features/display-templates/read-model/display-template-runner/**/target
 bounded-contexts/catalog/features/fields/read-model/field-runner/**/target
