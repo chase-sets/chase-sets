@@ -488,6 +488,18 @@ export function createConnectorOperationCoordinator(transport: Ports) {
   // transition can release its timing; an acked row never keeps unreleased timing.
   function reconciledTiming(reservation: OperationReservation): StagedImportTiming | undefined {
     if (!reservation.stagedImport || !executors.get(reservation.executorKey)?.reconcileAmbiguous) return undefined;
+    // A worker can crash after a mutation request starts but before it records completion. The intent and
+    // reconciliation evidence are durable, so the next worker may spend the one read directly; its read
+    // helper waits a full floor interval for this unmeasured timing.
+    if (
+      reservation.stagedImport.state === "intent" &&
+      reservation.stagedImport.requestIndex > 0 &&
+      reservation.stagedReconciliation &&
+      reservation.stagedReconciliation.read === "pending" &&
+      reservation.stagedImport.epoch !== epoch &&
+      !reservation.liveMoveReconciliation
+    )
+      return reservation.stagedImport;
     const released: StagedImportTiming = { ...reservation.stagedImport, state: "released" };
     try {
       assertStagedImportTimingTransition(reservation.stagedImport, released);
