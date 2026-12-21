@@ -46,7 +46,7 @@ describe("Corten public staging, first slice", () => {
       // Then for retiring public-web: the base values no longer carry the public-web component.
       // Then for retiring admin-web: the base values no longer carry the admin-web component.
       // Then for the upload routes' own Ingress entries (#13285).
-      "values.yaml": "6ba0511237dc25cc245c9775f7b48c4a88d59d797b70f2dd6e736a5bf271e813",
+      "values.yaml": "ed7a66a78d9bda4e3cc9b44d60e9f3c79cbac9736d38910361ee66ae9981e901",
       // Then for retiring admin-web: production keeps no admin-web resources and disables it.
       // Then for retiring public-web: production keeps no public-web resources and disables it.
       // Then for removing public-web from the base values: production no longer needs to disable it.
