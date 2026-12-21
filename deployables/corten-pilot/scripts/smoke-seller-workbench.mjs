@@ -220,6 +220,11 @@ async function seller(width, theme, js, forcedColors = "none") {
   page.setDefaultTimeout(8000);
   page.on("pageerror", (err) => errors.push(err.message));
   assert.equal(await page.evaluate(() => matchMedia("(forced-colors: active)").matches), forcedColors === "active");
+  assert.equal(
+    await page.evaluate(() => matchMedia("(prefers-reduced-motion: reduce)").matches),
+    theme === "light",
+    "seller capture honors reduced-motion mode",
+  );
   const commands = [];
   page.on("request", (request) => {
     if (request.method() === "POST" && request.url().startsWith(origin + imports))

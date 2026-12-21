@@ -5,8 +5,8 @@ import {
   Box,
   Button,
   ChaseRoot,
-  LiveRegion,
   MarketplaceProductCard,
+  MarketplaceState,
   NoResultsRecovery,
   Skeleton,
   Stack,
@@ -131,17 +131,20 @@ export function AgentProductCardsView({
         <Stack gap={3}>
           {view.kind === "loading" && (
             <AutoGrid minItemWidth="sm">
-              <LiveRegion>{t("discovery.features.search.ui.agentProductCards.loading")}</LiveRegion>
+              <MarketplaceState kind="loading" title={t("discovery.features.search.ui.agentProductCards.loading")} />
               <Skeleton height="lg" />
               <Skeleton height="lg" />
             </AutoGrid>
           )}
           {view.kind === "malformed" && (
-            <Banner tone="warning" title={t("discovery.features.search.ui.agentProductCards.malformed")} />
+            <MarketplaceState
+              kind="unavailable"
+              title={t("discovery.features.search.ui.agentProductCards.malformed")}
+            />
           )}
           {view.kind === "error" && (
-            <Banner
-              tone="danger"
+            <MarketplaceState
+              kind="error"
               title={t("discovery.features.search.ui.agentProductCards.error")}
               description={view.messages.join(" ")}
             />

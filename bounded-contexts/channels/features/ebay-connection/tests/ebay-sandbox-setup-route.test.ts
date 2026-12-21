@@ -60,6 +60,7 @@ describe("eBay existing offer routes", () => {
       proof: "a".repeat(64),
       held: false,
       canReview: false,
+      legacy: { census: "complete" as const, adoptable: 0, rows: [] },
     };
     const receipt = { state: "checking" as const, checked: 0, total: null };
     test.listingMatches.mockResolvedValueOnce(summary).mockResolvedValueOnce(receipt).mockResolvedValue(screen);

@@ -785,6 +785,17 @@
       "reason": "Seller listing scans append to the eBay listing-scan stream, not the Connection stream."
     },
     {
+      "file": "bounded-contexts/channels/features/ebay-connection/api/listing-matches.ts",
+      "symbol": "createEbayListingMatches > processListingCheck",
+      "sink": "deps.eventStore.appendToStreamInTransaction",
+      "ordinal": 2,
+      "keys": ["connection"],
+      "disposition": "excluded",
+      "sourceSymbol": "bounded-contexts/channels/features/ebay-connection/api/listing-matches.ts::createEbayListingMatches > processListingCheck",
+      "foldTest": "bounded-contexts/channels/features/connections/api/versioned-connection-authority.test.ts::excludes sibling facts and credentials from the canonical Connection fold",
+      "reason": "After eBay moves legacy listings, the scan records them on the same eBay listing-scan stream; the Connection key comes only from the paused-Connection lifecycle check in prepare, which the payload flows through, and no Connection fact is written."
+    },
+    {
       "file": "bounded-contexts/channels/features/ebay-connection/api/runtime.ts",
       "symbol": "createEbayConnectionRuntime",
       "sink": "deps.eventStore.appendToStreamInTransaction",

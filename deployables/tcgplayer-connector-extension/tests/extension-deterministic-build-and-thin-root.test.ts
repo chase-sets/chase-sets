@@ -30,7 +30,9 @@ function assertThinRoot(worker: string) {
   expect(worker).toContain("action: chromeAction(readAccess, messaging, grant),");
   // One keepalive per worker, shared by staged imports and the platform profile's operator polls.
   expect(worker).toContain("const keepAlive = chromeKeepAlive();");
-  for (const adapter of ["Storage", "Identity", "Runtime"]) expect(worker).toContain(`: chrome${adapter}(),`);
+  for (const adapter of ["Storage", "Identity"]) expect(worker).toContain(`: chrome${adapter}(),`);
+  // The one external-message listener: the connector takes the pairing request, the build the rest.
+  expect(worker).toContain("runtime: chromeRuntime(unclaimedExternal),");
   expect(worker.match(/\bawait\b/g)).toBeNull();
 }
 
@@ -70,6 +72,7 @@ describe("extension-deterministic-build-and-thin-root", () => {
       worker.replace('origin.startsWith("http://127.0.0.1:")', "true"),
       worker.replace("historyAccess: orders.access,", ""),
       worker.replace("clock,\n    keepAlive,", "clock,"),
+      worker.replace("chromeRuntime(unclaimedExternal)", "chromeRuntime()"),
       `await sweep.run({ reason: 'boot' });\n${worker}`,
       `${worker}\nchrome.runtime.onInstalled.addListener(() => chrome.storage.local.clear());`,
     ])

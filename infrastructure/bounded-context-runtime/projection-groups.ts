@@ -1182,7 +1182,20 @@ export async function syncProjectionGroup(
 
   await drainContextProcesses({ subscriptionRunners: group.subscriptionRunners }, context);
   context?.throwIfLeaseLost?.();
-  await group.markRevisionSynced(refreshedStatus.revisionSyncToken, context);
+  // A rebuild refused for blocked streams leaves its generation rebuilding at a
+  // current revision with no recovery requirement. Only a drain that leaves no
+  // stream blocked may complete it, as in rebuildProjectionGroup.
+  const token = refreshedStatus.revisionSyncToken;
+  if (token != null && "generation" in token) assertNoBlockedStreams(group);
+  await group.markRevisionSynced(token, context);
+}
+
+function assertNoBlockedStreams(group: ContextProjectionGroup): void {
+  if (group.getStatus().blockedStreamCount > 0) {
+    throw new Error(
+      `Projection group '${group.targetContextName}.${group.projectionName}' cannot complete rebuild with blocked streams.`,
+    );
+  }
 }
 
 export async function resetProjectionGroup(
@@ -1320,11 +1333,7 @@ export async function rebuildProjectionGroup(
     revisionSyncToken = await resetProjectionGroup(group, context, revisionSyncToken ?? undefined);
     await drainContextProcesses({ subscriptionRunners: group.subscriptionRunners }, context);
     context?.throwIfLeaseLost?.();
-    if (group.getStatus().blockedStreamCount > 0) {
-      throw new Error(
-        `Projection group '${group.targetContextName}.${group.projectionName}' cannot complete rebuild with blocked streams.`,
-      );
-    }
+    assertNoBlockedStreams(group);
 
     if (useGenerationRebuild) {
       if (!group.completeGenerationRebuild) {

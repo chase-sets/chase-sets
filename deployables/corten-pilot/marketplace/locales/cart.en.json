@@ -11,6 +11,7 @@
   "page.buy.cart": "Buy cart",
   "page.cart.update.pending": "Updating cart",
   "page.cart.update.pending.title": "Your cart is catching up",
+  "page.cart.update.pending.description": "{title}: {message}",
   "page.cart.update.refreshing": "Refreshing cart",
   "page.checkout.issue": "Checkout issue",
   "page.decrease": "Decrease",

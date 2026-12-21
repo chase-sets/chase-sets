@@ -31,6 +31,13 @@ describe("route visual contract", () => {
     ]);
   });
 
+  it("requires executable visual evidence hooks", () => {
+    const contract = JSON.parse(
+      readFileSync(path.resolve("packages/design-system/ROUTE_VISUAL_CONTRACT.json"), "utf8"),
+    );
+    expect(contract.evidence.scriptRequirements).toEqual(["screenshot", "forced-colors", "reduced-motion"]);
+  });
+
   it("requires every route to declare its rendered interaction assertions", () => {
     const contract = JSON.parse(
       readFileSync(path.resolve("packages/design-system/ROUTE_VISUAL_CONTRACT.json"), "utf8"),

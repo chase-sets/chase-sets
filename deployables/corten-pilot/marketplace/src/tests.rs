@@ -584,7 +584,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             "slab_seller" => actor(&["inventory.view", "inventory.manage"]),
             // Sellers whose storage locations (`stock_dark`) or recent imports (`batches_dark`)
             // cannot be read for now.
-            "stock_dark" | "batches_dark" => actor(&["inventory.view", "inventory.manage"]),
+            "stock_dark" | "batches_dark" | "batches_empty" => actor(&["inventory.view", "inventory.manage"]),
             // Sellers whose proceeds turnaround cannot be read for now (`turnaround_dark`), has
             // nothing recorded yet (`turnaround_empty`), had every channel fee netted
             // (`turnaround_net`), or has a fee Inventory could not split across refused units
@@ -646,7 +646,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             "review_reader" => actor(&["reputation.view"]),
             // The Seller Desk's repricing: `pricer` may change policies, `price_reader` may only
             // read them (and its halt is engaged).
-            "pricer" => actor(&["pricing.view", "pricing.manage"]),
+            "pricer" | "pricer_empty" => actor(&["pricing.view", "pricing.manage"]),
             "price_reader" => actor(&["pricing.view"]),
             // The channel screens: `channeler` may connect and change connections, `channel_reader`
             // may only see them.
@@ -803,7 +803,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
     if let Some(answer) = bulk_reprice(&stand, &method, uri.path(), &headers, &body) {
         return answer;
     }
-    if let Some(answer) = recommendations(&stand, &method, uri.path(), &body) {
+    if let Some(answer) = recommendations(&stand, session, &method, uri.path(), &body) {
         return answer;
     }
     if let Some(answer) = pricing_health(session, &method, &uri, &body) {
@@ -1112,6 +1112,9 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
     }
     if method == Method::GET && session == "batches_dark" && uri.path() == IMPORT_BATCHES {
         return refusal(StatusCode::TOO_MANY_REQUESTS, "rate_limited", "Too many requests.");
+    }
+    if method == Method::GET && session == "batches_empty" && uri.path() == IMPORT_BATCHES {
+        return Json(json!({ "count": 0, "total": 0, "items": [] })).into_response();
     }
     if method == Method::GET && uri.path() == TURNAROUND_API {
         return match session {
@@ -16969,7 +16972,7 @@ const RECS_SCREEN: &str = "/account/repricing";
 /// anchor and an applied draft), and its jobs: a command starts `rjob_1`, which runs until its
 /// stream has been read and then completed (the read after it has one more, applied); an empty
 /// Apply is refused; any other job is not found.
-fn recommendations(stand: &Stand, method: &Method, path: &str, body: &str) -> Option<Response> {
+fn recommendations(stand: &Stand, session: &str, method: &Method, path: &str, body: &str) -> Option<Response> {
     let done = || stand.runs.lock().unwrap().contains_key("rjob_1-done");
     let row = |id: &str, title: &str, status: &str, action: &str, signal: &str| {
         json!({
@@ -16991,6 +16994,12 @@ fn recommendations(stand: &Stand, method: &Method, path: &str, body: &str) -> Op
         json!({ "jobId": "rjob_1", "status": status, "progress": { "phase": "processing", "completed": 0, "total": 1, "message": message }, "result": null, "errorMessage": null })
     };
     Some(match (method.as_str(), path) {
+        ("GET", "/api/marketplace/account/recommendations") if session == "pricer_empty" => {
+            Json(json!({ "items": [], "total": 0 })).into_response()
+        }
+        ("GET", "/api/marketplace/account/recommendations") if session == "pricer_empty" => {
+            Json(json!({ "items": [], "total": 0 })).into_response()
+        }
         ("GET", "/api/marketplace/account/recommendations") => {
             let mut items = vec![
                 row("rec_1", "Charizard", "proposed", "active-listing-price-update", "offer"),
@@ -17083,6 +17092,22 @@ async fn recommendations_are_for_a_seller_with_pricing_view_and_their_actions_ne
     assert!(html.contains("Charizard") && !html.contains("refresh-recommendations") && !html.contains("recommendationId"));
     let (status, _, _) = pilot.send(post(RECS_SCREEN, "price_reader", "intent=refresh-recommendations", false)).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn an_empty_recommendations_list_uses_the_shared_empty_state_surface() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get(RECS_SCREEN, Some("pricer_empty"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(
+        html.contains(r#"class="empty-state__empty-state" aria-label="No recommendations" data-state="empty""#),
+        "the empty recommendations state uses the shared surface: {html}"
+    );
+    assert!(
+        text(&html).contains("Feed data will appear after market, inventory, order, and fulfillment signals are projected."),
+        "{html}"
+    );
+    assert!(!html.contains(r#"data-recommendations-empty="true""#), "the route-local empty state did not return: {html}");
 }
 
 #[tokio::test]
@@ -24326,6 +24351,19 @@ async fn the_imports_page_lists_batches_and_offers_the_upload_form() {
 }
 
 #[tokio::test]
+async fn an_empty_import_list_uses_the_shared_empty_state_surface() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get(IMPORTS_SCREEN, Some("batches_empty"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(
+        html.contains(r#"class="empty-state__empty-state" aria-label="No imports yet" data-state="empty""#),
+        "the empty imports state uses the shared surface: {html}"
+    );
+    assert!(text(&html).contains("Upload a CSV to start a review-first stock intake."), "{html}");
+    assert!(!html.contains(r#"class="empty""#), "the route-local empty state did not return: {html}");
+}
+
+#[tokio::test]
 async fn an_import_job_is_followed_until_it_sends_the_page_to_its_batch() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get(&format!("{IMPORTS_SCREEN}?jobId=job_run"), Some("seller"))).await;
@@ -25328,6 +25366,35 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
     if rest == "connections/ebay_interrupted/listing-matches" {
         return Some(Json(json!({"state":"failed","checked":64,"total":245,"reason":"incomplete"})).into_response());
     }
+    let census = rest.strip_prefix("connections/").and_then(|r| r.strip_suffix("/listing-matches"));
+    if let Some(case @ ("ebay_legacy" | "ebay_census" | "ebay_unreadable" | "ebay_deferred")) = census {
+        if body.contains(r#""intent":"adopt""#) && body.contains(r#""confirm":false"#) {
+            return Some((StatusCode::CONFLICT, Json(json!({"error":{"code":"move-unconfirmed"}}))).into_response());
+        }
+        let adopted = body.contains(r#""intent":"adopt""#);
+        let legacy = match case {
+            "ebay_census" => json!({"census":"needs-access","adoptable":0,"rows":[]}),
+            "ebay_unreadable" => json!({"census":"unreadable","adoptable":0,"rows":[]}),
+            "ebay_deferred" => json!({"census":"deferred","adoptable":0,"rows":[]}),
+            _ => json!({"census":"complete","adoptable":1,"rows":[
+                {"title":"Charizard · Base Set 4/102","quantity":1,"priceUsd":"320.00","items":1,"match":"matched","matches":1,"blocker":null,"adoptKey":"adopt-charizard"},
+                {"title":"Mewtwo · Base Set 10/102","quantity":1,"priceUsd":"40.00","items":1,"match":"matched","matches":0,"blocker":"format","adoptKey":null},
+                {"title":"Mystery lot","quantity":2,"priceUsd":"9.00","items":1,"match":"unknown","matches":0,"blocker":"missing-sku","adoptKey":null},
+                {"title":"Blastoise · Base Set 2/102","quantity":1,"priceUsd":"150.00","items":1,"match":"matched","matches":1,"blocker":"listed-twice","adoptKey":null},
+                {"title":"Venusaur · Base Set 15/102","quantity":1,"priceUsd":"90.00","items":1,"match":"missing","matches":0,"blocker":"unmatched","adoptKey":null},
+                {"title":"Gyarados · Base Set 6/102","quantity":3,"priceUsd":"30.00","items":1,"match":"matched","matches":1,"blocker":"stock","adoptKey":null}
+            ]}),
+        };
+        let complete = case == "ebay_legacy";
+        return Some(Json(json!({
+            "found":0,"needsAccess":false,"linked":0,"pending":0,"proof":"snapshot","quantityChanges":0,"priceChanges":0,
+            "unknown":if complete {1} else {0},"held":true,
+            "canReview":complete,"needsReview":0,"untouched":0,"rows":[],
+            "legacy":legacy,
+            "adoption":if adopted { json!({"moved":1,"refused":[{"title":"Pikachu · Jungle 60/64","errorId":25002}]}) } else { Value::Null },
+            "deferred":if case == "ebay_deferred" { json!("seller-cooldown") } else { Value::Null },
+        })).into_response());
+    }
     if rest == "connections/conn_active/listing-matches" {
         if body.contains("stale") {
             return Some((StatusCode::CONFLICT, Json(json!({"error":{"code":"generation-conflict"}}))).into_response());
@@ -25424,6 +25491,7 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
             let mut scopes = vec!["https://api.ebay.com/oauth/api_scope", "https://api.ebay.com/oauth/api_scope/sell.account"];
             if uri.query() == Some("publication=true") {
                 scopes.push("https://api.ebay.com/oauth/api_scope/sell.inventory");
+                scopes.push("https://api.ebay.com/oauth/api_scope/sell.listing.read");
             }
             Json(json!({ "scopes": scopes, "capabilities": [] })).into_response()
         }
@@ -25898,6 +25966,8 @@ async fn channels_lists_the_connections_by_status_and_page_and_shows_a_connectio
     assert!(
         text(&html).contains("No channel connections")
             && html.contains(r#"href="/account/channels?status=paused" aria-current="page""#)
+            && html.contains(r#"class="empty-state__empty-state" aria-label="No channel connections" data-state="empty""#),
+        "{html}"
     );
     let (status, _, html) = pilot.send(get("/account/channels?status=disconnected", Some("channeler"))).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY);
@@ -26212,6 +26282,127 @@ async fn extension_pairing_shows_channels_state_and_offers_pairing_only_when_not
     assert!(!html.contains(&form("conn_ext_down")), "{html}");
 }
 
+/// The script's request to this browser's extension, as the panel names it.
+const HAND_OFF: &str = "channels_page.handOff(";
+const CHECK_LABEL: &str = "Check pairing";
+
+/// A read as the runtime sends a `data-patch` form's `get`.
+fn get_script(uri: &str, session: &str) -> Request<Body> {
+    let mut req = get(uri, Some(session));
+    req.headers_mut().insert("corten", "action".parse().unwrap());
+    req.headers_mut().insert(header::ACCEPT, BROWSER_ACCEPT.parse().unwrap());
+    req
+}
+
+/// The element's opening tag that holds `words`.
+fn tag_of<'a>(html: &'a str, words: &str) -> &'a str {
+    let at = html.find(words).unwrap_or_else(|| panic!("{words}: {html}"));
+    &html[html[..at].rfind('<').unwrap()..at]
+}
+
+#[tokio::test]
+async fn extension_pairing_asks_this_browsers_extension_only_in_the_answer_to_the_sellers_own_pair() {
+    let pilot = Pilot::new().await;
+    let check = |id: &str| format!(r#"method="get" action="/account/channels/{id}/extension-pairing" data-patch"#);
+    // The scripted answer to Pair: waiting, and the one request to the extension, naming only the
+    // connection and the two pinned extensions. Its words are drawn hidden for the script to show.
+    let (status, _, html) = pilot.send(post(PAIR_EXTENSION, "channeler", "", true)).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert_eq!(html.matches(HAND_OFF).count(), 1, "{html}");
+    let call = &html[html.find(HAND_OFF).unwrap()..];
+    let call = &call[..call.find(")'").unwrap()];
+    assert!(call.contains(r#""ebnhngdhefamkdjajldafonajgkadfhh ghemdloifdkoadnapmigabiekchlholm""#), "{call}");
+    assert!(call.contains(r#""conn_active""#), "{call}");
+    assert_eq!(call.matches('"').count(), 4, "the extensions and the connection, nothing else: {call}");
+    assert!(!call.contains(PAIRING_CODE) && !html.contains(PAIRING_CODE), "{html}");
+    for hidden in [
+        "Pairing with the Chase Sets extension in this browser.",
+        "The extension in this browser hasn&#39;t finished pairing.",
+        "The extension in this browser is already paired to a different connection",
+    ] {
+        let tag = tag_of(&html, hidden);
+        assert!(tag.contains(" hidden") && tag.contains(r#"role="status""#), "{tag}");
+    }
+    assert!(html.contains(&check("conn_active")) && text(&html).contains(CHECK_LABEL), "{html}");
+    assert!(text(&html).contains("Start pairing again"), "{html}");
+
+    // A page opened or reloaded while a request waits never asks the extension: Check pairing
+    // and a fresh start are all it offers.
+    let (_, _, html) = pilot.send(get("/account/channels/conn_ext_waiting", Some("channeler"))).await;
+    assert!(!html.contains(HAND_OFF), "{html}");
+    assert!(!html.contains("Pairing with the Chase Sets extension in this browser."), "{html}");
+    assert!(!html.contains("already paired to a different connection"), "{html}");
+    assert!(html.contains(&check("conn_ext_waiting")) && text(&html).contains(CHECK_LABEL), "{html}");
+    // Nor does an answer that opened no request.
+    for refused in ["conn_ext_refused", "conn_ext_paired", "conn_ext_raced", "conn_ext_down", "conn_paused"] {
+        let action = format!("/account/channels/{refused}/extension-pairing");
+        let (status, _, html) = pilot.send(post(&action, "channeler", "", true)).await;
+        assert_ne!(status, StatusCode::OK, "{refused}: {html}");
+        assert!(!html.contains(HAND_OFF), "{refused}: {html}");
+    }
+    // A state that is not waiting offers no Check pairing.
+    for id in ["conn_active", "conn_ext_paired", "conn_ext_expired"] {
+        let (_, _, html) = pilot.send(get(&format!("/account/channels/{id}"), Some("channeler"))).await;
+        assert!(!html.contains(&check(id)) && !text(&html).contains(CHECK_LABEL), "{id}: {html}");
+    }
+}
+
+#[tokio::test]
+async fn check_pairing_reads_the_panel_again_without_asking_channels_to_pair_or_the_extension() {
+    let pilot = Pilot::new().await;
+    let read = |id: &str| format!("/account/channels/{id}/extension-pairing");
+    // With a script: the panel in place, as Channels has it now.
+    let (status, headers, html) = pilot.send(get_script(&read("conn_ext_paired"), "channeler")).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(headers.contains_key("corten-patch"), "a patch: {headers:?}");
+    assert!(html.contains(r#"id="extension-pairing""#) && !html.contains("<html"), "the panel alone: {html}");
+    assert!(text(&html).contains("Your extension is paired.") && !text(&html).contains(CHECK_LABEL), "{html}");
+    assert!(!html.contains(HAND_OFF), "{html}");
+    // Still waiting: the same panel a reload draws, which never asks the extension.
+    let (status, _, html) = pilot.send(get_script(&read("conn_ext_waiting"), "channeler")).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let words = text(&html);
+    assert!(words.contains("Finish pairing in the extension") && words.contains(CHECK_LABEL), "{words}");
+    assert!(words.contains("Start pairing again") && !html.contains(HAND_OFF), "{html}");
+    // A pairing that cannot be read says so in place and offers nothing.
+    let (status, _, html) = pilot.send(get_script(&read("conn_ext_down"), "channeler")).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{html}");
+    assert!(text(&html).contains("pairing could not be loaded. Refresh to try again."), "{html}");
+    assert!(!html.contains("extension-pairing\" data-patch") && !html.contains(HAND_OFF), "{html}");
+
+    // Without a script: the connection at the panel.
+    let (status, headers, _) = pilot.send(get(&read("conn_ext_waiting"), Some("channeler"))).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers[header::LOCATION], "/account/channels/conn_ext_waiting#extension-pairing");
+    // A connection that no longer shows the panel: its page.
+    let (_, headers, html) = pilot.send(get_script(&read("conn_pending"), "channeler")).await;
+    let to = headers.get("corten-location").or_else(|| headers.get(header::LOCATION));
+    assert_eq!(to.and_then(|to| to.to_str().ok()), Some("/account/channels/conn_pending"), "{html}");
+    let (status, _, _) = pilot.send(get_script(&read("conn_missing"), "channeler")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Reading needs channels.manage, before Channels is read; and it never asks Channels to pair.
+    let reads = pairing_reads(&pilot);
+    for session in ["channel_reader", "channel_stock"] {
+        for request in [get_script(&read("conn_ext_waiting"), session), get(&read("conn_ext_waiting"), Some(session))] {
+            let (status, _, _) = pilot.send(request).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{session}");
+        }
+    }
+    assert_eq!(pairing_reads(&pilot), reads);
+    assert!(pairing_requests(&pilot).is_empty(), "{:?}", pairing_requests(&pilot));
+}
+
+/// The extensions the page asks are the two builds' pinned ids, in the order asked.
+#[test]
+fn the_page_asks_the_seller_extension_then_the_platform_extension() {
+    let ids: Vec<&str> = crate::channels::CONNECTOR_EXTENSION_IDS.split(' ').collect();
+    assert_eq!(ids, ["ebnhngdhefamkdjajldafonajgkadfhh", "ghemdloifdkoadnapmigabiekchlholm"]);
+    for id in ids {
+        assert!(id.len() == 32 && id.bytes().all(|b| (b'a'..=b'p').contains(&b)), "{id}");
+    }
+}
+
 #[tokio::test]
 async fn extension_pairing_says_why_it_could_not_start_in_place_or_on_the_page() {
     let pilot = Pilot::new().await;
@@ -26399,6 +26590,8 @@ async fn ebay_consent_lists_its_scopes_and_a_connection_its_state_for_who_may_ma
     assert!(html.contains(r#"name="publication" value="false""#) && html.contains(r#"name="connectionId" value="""#), "{html}");
     let (_, _, html) = pilot.send(get(&format!("{EBAY_SCREEN}?publication=true"), Some("channeler"))).await;
     assert!(text(&html).contains("sell.inventory") && html.contains(r#"name="publication" value="true""#), "{html}");
+    // Publication also asks to read every listing, so listings made outside Chase Sets are never listed twice.
+    assert!(text(&html).contains("sell.listing.read"), "{html}");
     // What consent came back with.
     let (_, _, html) = pilot.send(get(&format!("{EBAY_SCREEN}?outcome=declined"), Some("channeler"))).await;
     assert!(text(&html).contains("Access was declined We could not confirm authorization."), "{html}");
@@ -26580,6 +26773,90 @@ async fn ebay_listing_matches_link_only_the_sellers_choices_and_work_without_scr
     );
     let (status, _, _) = pilot.send(get(path, Some("channeler"))).await;
     assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn ebay_listing_matches_show_listings_made_outside_chase_sets_and_move_only_confirmed_ones() {
+    let pilot = Pilot::new().await;
+    let path = "/account/channels/ebay/ebay_legacy/listings";
+    let (status, _, html) = pilot.send(get(path, Some("channeler"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let words = text(&html);
+    for expected in [
+        "Listings made outside Chase Sets",
+        "Can move to Chase Sets: 1",
+        "Stay on eBay: 5",
+        "Move listings to Chase Sets",
+        "Nothing is relisted",
+        "I understand that moving a listing can’t be undone",
+        "In your inventory: 1",
+        "Why some listings stay on eBay",
+        "Auctions and classified ads can’t move",
+        "Add a custom label (SKU) to this listing in Seller Hub",
+        "Couldn’t identify",
+        "Not found in your inventory",
+        "This item is already on another live eBay listing",
+        "This exact card isn’t in your inventory",
+        "Your inventory doesn’t have this copy in the listed quantity and grade",
+    ] {
+        assert!(words.contains(expected), "{expected}: {words}");
+    }
+    assert!(!words.contains("No listings were available to match"), "{words}");
+    // Only the listing that can move is offered, preselected; the confirmation never is.
+    assert_eq!(html.matches(r#"name="choices" value="adopt-"#).count(), 1, "{html}");
+    assert!(html.contains(r#"value="adopt-charizard" checked"#), "{html}");
+    assert!(html.contains(r#"name="confirm_move" value="yes""#) && !html.contains(r#"name="confirm_move" value="yes" checked"#));
+    assert!(html.contains(r#"<details class="#), "{html}");
+
+    let (status, _, refused) =
+        pilot.send(post(path, "channeler", "intent=adopt&proof=snapshot&choices=adopt-charizard", false)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert!(text(&refused).contains("Confirm that moving can’t be undone"), "{refused}");
+
+    let (status, _, moved) =
+        pilot.send(post(path, "channeler", "intent=adopt&proof=snapshot&choices=adopt-charizard&confirm_move=yes", false)).await;
+    assert_eq!(status, StatusCode::OK, "{moved}");
+    let words = text(&moved);
+    assert!(words.contains("Moved 1 listing. Check again to link it to your inventory."), "{words}");
+    assert!(words.contains("eBay didn’t move this listing (error 25002)") && words.contains("Pikachu · Jungle 60/64"), "{words}");
+    assert!(!words.contains("Move selected listings"), "{words}");
+    assert!(pilot.stand.calls.lock().unwrap().iter().any(|c| c.body.contains(r#""intent":"adopt""#)
+        && c.body.contains(r#""choices":["adopt-charizard"]"#)
+        && c.body.contains(r#""confirm":true"#)));
+
+    // A grant without the listing scope: a plain reconnect prompt, not an error.
+    let (status, _, html) = pilot.send(get("/account/channels/ebay/ebay_census/listings", Some("channeler"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let words = text(&html);
+    assert!(words.contains("Reconnect eBay so Chase Sets can check listings made in Seller Hub"), "{words}");
+    assert!(html.contains("publication=true") && !words.contains("Move selected listings"), "{html}");
+    assert!(
+        html.split(r#"href=""#)
+            .skip(1)
+            .filter_map(|rest| rest.split('"').next())
+            .any(|href| href.contains("ebay_census") && href.contains("publication=true")),
+        "a reconnect link that asks for publication: {html}"
+    );
+    assert!(!html.contains(r#"role="alert""#), "{html}");
+    for failure in ["couldn’t", "could not", "We couldn’t check", "Try again"] {
+        assert!(!words.contains(failure), "{failure}: {words}");
+    }
+
+    // An answer Chase Sets cannot read, or a check out of census calls: nothing to move, stock held.
+    for (id, expected) in [
+        ("ebay_unreadable", "We couldn’t read your eBay listings. Nothing was moved"),
+        ("ebay_deferred", "This check stopped reading your eBay listings to stay within eBay’s request limits"),
+    ] {
+        let (status, _, html) = pilot.send(get(&format!("/account/channels/ebay/{id}/listings"), Some("channeler"))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        let words = text(&html);
+        assert!(words.contains(expected), "{expected}: {words}");
+        assert!(!words.contains("Move selected listings") && !html.contains(r#"name="choices" value="adopt-"#), "{html}");
+    }
+    // A check that could not start shows the last results with the reason, as status rather than an alert.
+    let (_, _, html) = pilot.send(get("/account/channels/ebay/ebay_deferred/listings", Some("channeler"))).await;
+    assert!(text(&html).contains("You checked eBay a moment ago, so these are your latest results."), "{html}");
+    assert!(!html.contains(r#"role="alert""#), "{html}");
 }
 
 #[tokio::test]

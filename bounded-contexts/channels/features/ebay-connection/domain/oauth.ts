@@ -22,18 +22,22 @@ export function hashOAuthState(state: string) {
     throw new EbayConnectionError("invalid-state");
   return createHash("sha256").update(state).digest("hex");
 }
+// Publication also reads the seller's whole active listing census, including
+// listings made in Seller Hub or older tools, so Chase Sets never lists a second
+// copy of stock that is already live. A grant without `listingCensus` keeps
+// unlinked stock held until the seller reconnects.
 export function scopesForCapabilities(publication: boolean): readonly string[] {
   return [
     "commerce.identity.readonly",
     "sell.account.readonly",
     "sell.inventory.readonly",
-    ...(publication ? ["sell.inventory"] : []),
+    ...(publication ? ["sell.inventory", "sell.listing.read"] : []),
   ].map((scope) => `https://api.ebay.com/oauth/api_scope/${scope}`);
 }
 export const capabilitiesForConsent = (publication: boolean) => [
   "connection",
   "sellerSetup",
-  ...(publication ? ["inventoryPublication"] : []),
+  ...(publication ? ["inventoryPublication", "listingCensus"] : []),
 ];
 
 export function closed(value: unknown, keys: readonly string[]): asserts value is Record<string, unknown> {

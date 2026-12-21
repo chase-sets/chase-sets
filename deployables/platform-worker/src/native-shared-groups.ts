@@ -193,9 +193,24 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "ordering-postage-policy-projection",
     sourceContextName: "ordering",
   }),
+  "fraud-alert": Object.freeze({
+    targetContextName: "payments",
+    projectionName: "payments-fraud-alert-projection",
+    sourceContextName: "payments",
+  }),
+  "order-email": Object.freeze({
+    targetContextName: "ordering",
+    projectionName: "ordering-order-transactional-email-projection",
+    sourceContextName: "ordering",
+  }),
   economics: Object.freeze({
     targetContextName: "pricing",
     projectionName: "pricing-economics-overrides-projection",
+    sourceContextName: "pricing",
+  }),
+  "forecast-ledger": Object.freeze({
+    targetContextName: "pricing",
+    projectionName: "pricing-forecast-ledger-projection",
     sourceContextName: "pricing",
   }),
   "market-estimate": Object.freeze({
@@ -223,9 +238,19 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "settlement-payout-readiness-projection",
     sourceContextName: "settlement",
   }),
+  coverage: Object.freeze({
+    targetContextName: "settlement",
+    projectionName: "settlement-protection-coverage-projection",
+    sourceContextName: "settlement",
+  }),
   payouts: Object.freeze({
     targetContextName: "settlement",
     projectionName: "settlement-payout-projection",
+    sourceContextName: "settlement",
+  }),
+  "payout-email": Object.freeze({
+    targetContextName: "settlement",
+    projectionName: "settlement-payout-transactional-email-projection",
     sourceContextName: "settlement",
   }),
   "auth-account": Object.freeze({
@@ -312,6 +337,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     targetContextName: "fulfillment",
     projectionName: "fulfillment-account-projection",
     sourceContextName: "identity",
+  }),
+  "shipment-email": Object.freeze({
+    targetContextName: "fulfillment",
+    projectionName: "fulfillment-shipment-transactional-email-projection",
+    sourceContextName: "fulfillment",
   }),
   "inv-catalog": Object.freeze({
     targetContextName: "inventory",
@@ -425,6 +455,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "marketplace-seller-metrics-support-source-projection",
     sourceContextName: "platform-operations",
   }),
+  "offer-payment": Object.freeze({
+    targetContextName: "marketplace",
+    projectionName: "marketplace.offer-payment-authorization-projection",
+    sourceContextName: "marketplace",
+  }),
   "offer-policy": Object.freeze({
     targetContextName: "marketplace",
     projectionName: "marketplace-offer-policy-projection",
@@ -465,6 +500,16 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "payments-wallet-funding-projection",
     sourceContextName: "payments",
   }),
+  "payment-email": Object.freeze({
+    targetContextName: "payments",
+    projectionName: "payments-payment-transactional-email-projection",
+    sourceContextName: "payments",
+  }),
+  "refund-email": Object.freeze({
+    targetContextName: "payments",
+    projectionName: "payments-refund-transactional-email-projection",
+    sourceContextName: "payments",
+  }),
   "account-appeal": Object.freeze({
     targetContextName: "platform-operations",
     projectionName: "account-appeal-projection",
@@ -484,6 +529,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     targetContextName: "platform-operations",
     projectionName: "support-return-label-source-projection",
     sourceContextName: "fulfillment",
+  }),
+  "support-email": Object.freeze({
+    targetContextName: "platform-operations",
+    projectionName: "support-request-transactional-email-projection",
+    sourceContextName: "platform-operations",
   }),
   "price-fulfill": Object.freeze({
     targetContextName: "pricing",
@@ -561,6 +611,31 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "auth-session-projection",
     sourceContextName: "auth",
   }),
+  "csat-invitation": Object.freeze({
+    targetContextName: "customer-feedback",
+    projectionName: "customer-feedback-csat-invitation-projection",
+    sourceContextName: "customer-feedback",
+  }),
+  "feedback-case": Object.freeze({
+    targetContextName: "customer-feedback",
+    projectionName: "customer-feedback-feedback-case-projection",
+    sourceContextName: "customer-feedback",
+  }),
+  "case-attention": Object.freeze({
+    targetContextName: "customer-feedback",
+    projectionName: "customer-feedback-case-attention-projection",
+    sourceContextName: "customer-feedback",
+  }),
+  "ops-feedback": Object.freeze({
+    targetContextName: "platform-operations",
+    projectionName: "experience-platform-feedback-projection",
+    sourceContextName: "platform-operations",
+  }),
+  "csat-analytics": Object.freeze({
+    targetContextName: "customer-feedback",
+    projectionName: "customer-feedback-csat-analytics-projection",
+    sourceContextName: "customer-feedback",
+  }),
   "affected-line": Object.freeze({
     targetContextName: "platform-operations",
     projectionName: "support-affected-line-amount-projection",
@@ -621,6 +696,16 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "collections-saved-list-valuation-projection",
     sourceContextNames: Object.freeze(["collections", "pricing"] as const),
     memberCascadeBudgets: Object.freeze({ pricing: 100 }),
+  }),
+  "review-opp": Object.freeze({
+    targetContextName: "ordering",
+    projectionName: "ordering-order-review-opportunity-projection",
+    sourceContextNames: Object.freeze(["ordering", "fulfillment", "platform-operations", "marketplace"] as const),
+  }),
+  "money-timeline": Object.freeze({
+    targetContextName: "ordering",
+    projectionName: "ordering-order-money-timeline-projection",
+    sourceContextNames: Object.freeze(["payments", "platform-operations", "settlement"] as const),
   }),
 } as const);
 

@@ -66,6 +66,7 @@ macro_rules! groups {
     ($($name:literal => $runner:ident, $(context: $context:ident,)? $(group: $group:ident, replay: $replay:ident,)? $(selects: $select:ident,)? $(indexing: $ty:ident,)? streams: $streams:expr;)*) => {
         pub const GROUPS: &[Group] = &[$({
             use $runner as runner;
+            #[inline(never)]
             fn run<'a>(e: Endpoints<'a>, owner: &'a str, indexing: bool) -> Boxed<'a, Applied> {
                 indexed!(
                     [$($ty)?],
@@ -76,6 +77,7 @@ macro_rules! groups {
                     (Box::pin(runner::postgres::run_fenced(runner::postgres::$($ty)?::from(e), owner, indexing)))
                 )
             }
+            #[inline(never)]
             fn recover<'a>(e: Endpoints<'a>, owner: &'a str, indexing: bool, request: Request) -> Boxed<'a, Recovered> {
                 indexed!(
                     [$($ty)?],
@@ -86,6 +88,7 @@ macro_rules! groups {
                     (Box::pin(runner::postgres::recover_fenced(runner::postgres::$($ty)?::from(e), owner, indexing, request)))
                 )
             }
+            #[inline(never)]
             fn retry<'a>(e: Endpoints<'a>, owner: &'a str, indexing: bool, stream: &'a str) -> Boxed<'a, Retried> {
                 indexed!(
                     [$($ty)?],
@@ -197,8 +200,14 @@ groups! {
         streams: chase_sets_identity_shipping_address_runner::STREAM_PREFIXES;
     "postage-policy" => chase_sets_ordering_postage_policy_runner,
         streams: chase_sets_ordering_postage_policy_runner::STREAM_PREFIXES;
+    "fraud-alert" => chase_sets_payments_fraud_alert_runner,
+        streams: chase_sets_payments_fraud_alert_runner::STREAM_PREFIXES;
+    "order-email" => chase_sets_ordering_order_email_runner,
+        streams: chase_sets_ordering_order_email_runner::STREAM_PREFIXES;
     "economics" => chase_sets_pricing_economics_override_runner,
         streams: chase_sets_pricing_economics_override_runner::STREAM_PREFIXES;
+    "forecast-ledger" => chase_sets_pricing_forecast_ledger_runner,
+        streams: chase_sets_pricing_forecast_ledger_runner::STREAM_PREFIXES;
     "market-estimate" => chase_sets_pricing_market_estimate_runner,
         streams: chase_sets_pricing_market_estimate_runner::STREAM_PREFIXES;
     "repricing-halt" => chase_sets_pricing_repricing_halt_runner,
@@ -209,8 +218,12 @@ groups! {
         streams: chase_sets_public_presence_waitlist_runner::STREAM_PREFIXES;
     "payout-readiness" => chase_sets_settlement_payout_readiness_runner,
         streams: chase_sets_settlement_payout_readiness_runner::STREAM_PREFIXES;
+    "coverage" => chase_sets_settlement_protection_coverage_runner,
+        streams: chase_sets_settlement_protection_coverage_runner::STREAM_PREFIXES;
     "payouts" => chase_sets_settlement_payout_runner,
         streams: chase_sets_settlement_payout_runner::STREAM_PREFIXES;
+    "payout-email" => chase_sets_settlement_payout_email_runner,
+        streams: chase_sets_settlement_payout_email_runner::STREAM_PREFIXES;
     "auth-account" => chase_sets_auth_identity_account_runner,
         streams: &[];
     "auth-capability" => chase_sets_auth_identity_account_capability_runner,
@@ -245,6 +258,8 @@ groups! {
         streams: &[];
     "fulfill-account" => chase_sets_fulfillment_account_runner,
         streams: &[];
+    "shipment-email" => chase_sets_fulfillment_shipment_email_runner,
+        streams: chase_sets_fulfillment_shipment_email_runner::STREAM_PREFIXES;
     "inv-catalog" => chase_sets_inventory_catalog_item_runner,
         streams: &[];
     "cart-catalog" => chase_sets_checkout_catalog_item_runner,
@@ -305,6 +320,8 @@ groups! {
     "metrics-support" => chase_sets_marketplace_seller_metrics_runner,
         selects: Support,
         streams: &[];
+    "offer-payment" => chase_sets_marketplace_offer_payment_authorization_runner,
+        streams: chase_sets_marketplace_offer_payment_authorization_runner::STREAM_PREFIXES;
     "offer-policy" => chase_sets_marketplace_offer_policy_runner,
         streams: chase_sets_marketplace_offer_policy_runner::STREAM_PREFIXES;
     "review-hold" => chase_sets_marketplace_review_hold_runner,
@@ -321,6 +338,10 @@ groups! {
         streams: chase_sets_payments_refund_runner::STREAM_PREFIXES;
     "wallet-funding" => chase_sets_payments_wallet_funding_runner,
         streams: chase_sets_payments_wallet_funding_runner::STREAM_PREFIXES;
+    "payment-email" => chase_sets_payments_payment_email_runner,
+        streams: chase_sets_payments_payment_email_runner::STREAM_PREFIXES;
+    "refund-email" => chase_sets_payments_refund_email_runner,
+        streams: chase_sets_payments_refund_email_runner::STREAM_PREFIXES;
     "account-appeal" => chase_sets_account_appeal_runner,
         streams: &[];
     "terms-attention" => chase_sets_commercial_terms_attention_runner,
@@ -329,6 +350,8 @@ groups! {
         streams: &[];
     "return-label" => chase_sets_support_return_label_runner,
         streams: &[];
+    "support-email" => chase_sets_support_request_email_runner,
+        streams: chase_sets_support_request_email_runner::STREAM_PREFIXES;
     "price-fulfill" => chase_sets_pricing_fulfillment_input_runner,
         streams: &[];
     "price-market" => chase_sets_pricing_market_input_runner,
@@ -360,6 +383,16 @@ groups! {
         streams: chase_sets_identity_user_runner::STREAM_PREFIXES;
     "auth-session" => chase_sets_auth_session_runner,
         streams: chase_sets_auth_session_runner::STREAM_PREFIXES;
+    "csat-invitation" => chase_sets_customer_feedback_csat_invitation_runner,
+        streams: chase_sets_customer_feedback_csat_invitation_runner::STREAM_PREFIXES;
+    "feedback-case" => chase_sets_customer_feedback_case_runner,
+        streams: chase_sets_customer_feedback_case_runner::STREAM_PREFIXES;
+    "case-attention" => chase_sets_customer_feedback_attention_runner,
+        streams: chase_sets_customer_feedback_attention_runner::STREAM_PREFIXES;
+    "ops-feedback" => chase_sets_platform_feedback_runner,
+        streams: chase_sets_platform_feedback_runner::STREAM_PREFIXES;
+    "csat-analytics" => chase_sets_customer_feedback_csat_analytics_runner,
+        streams: chase_sets_customer_feedback_csat_analytics_runner::STREAM_PREFIXES;
 }
 
 /// One subscription of a group that reads several sources: its replay contract,
@@ -456,14 +489,17 @@ macro_rules! multi_groups {
     ($($name:literal => $runner:ident, sources: [$($source:ident),+], $(indexing: $ty:ident,)? members: [$(($replay:ident, $order:ident, $streams:expr)),+];)*) => {
         pub const MULTI_GROUPS: &[MultiGroup] = &[$({
             use $runner as runner;
+            #[inline(never)]
             fn run<'a>(s: &'a Sources<'a>, owner: &'a str, indexing: bool) -> Boxed<'a, GroupApplied> {
                 sources!(s, [$($source),+]);
                 Box::pin(group_call!(runner, run_group_fenced, [$($source),+], s, owner, indexing, [$($ty)?]))
             }
+            #[inline(never)]
             fn recover<'a>(s: &'a Sources<'a>, owner: &'a str, indexing: bool, request: Request) -> Boxed<'a, GroupRecovered> {
                 sources!(s, [$($source),+]);
                 Box::pin(group_call!(runner, recover_group_fenced, [$($source),+], s, owner, indexing, [$($ty)?], request))
             }
+            #[inline(never)]
             fn retry<'a>(s: &'a Sources<'a>, owner: &'a str, indexing: bool, checkpoint: &'a str, stream: &'a str) -> Boxed<'a, Retried> {
                 sources!(s, [$($source),+]);
                 Box::pin(group_call!(runner, retry_group_fenced, [$($source),+], s, owner, indexing, [$($ty)?], checkpoint, stream))
@@ -548,6 +584,21 @@ multi_groups! {
     "list-valuation" => chase_sets_collections_saved_list_valuation_runner,
         sources: [collections, pricing],
         members: [(LISTS, LISTS_ORDER, &[]), (ESTIMATES, ESTIMATES_ORDER, &[])];
+    "review-opp" => chase_sets_ordering_review_opportunity_runner,
+        sources: [ordering, fulfillment, platform_operations, marketplace],
+        members: [
+            (ORDERING, ORDERING_ORDER, &[]),
+            (FULFILLMENT, FULFILLMENT_ORDER, &[]),
+            (SUPPORT, SUPPORT_ORDER, &[]),
+            (MARKETPLACE, MARKETPLACE_ORDER, &[])
+        ];
+    "money-timeline" => chase_sets_ordering_money_timeline_runner,
+        sources: [payments, platform_operations, settlement],
+        members: [
+            (PAYMENTS, PAYMENTS_ORDER, &[]),
+            (SUPPORT, SUPPORT_ORDER, &[]),
+            (SETTLEMENT, SETTLEMENT_ORDER, &[])
+        ];
 }
 
 /// The environment variable that carries a group's indexing decision, `on` or
