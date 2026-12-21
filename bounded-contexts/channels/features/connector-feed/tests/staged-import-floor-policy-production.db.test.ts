@@ -86,9 +86,18 @@ describeDb("staged-import-floor-policy-production", () => {
     const basis = async () => (await read(reservationId, "&basis=current")).json();
     expect(await basis()).toMatchObject({
       dispatch: { connectionId: target.connectionId, pairingId: h.pairingId, reservationId },
-      maxRows: 500,
+      // The founder app's micro-batch size caps the batch policy's default of 500.
+      maxRows: 250,
       members: [{ current: true, externalListingId: null, desiredStateSequence: "1", listingRevision: "7" }],
+      // No TCGplayer seller has been confirmed for this connection yet.
+      seller: null,
     });
+    await h.db.query(
+      `INSERT INTO channel_tcgplayer_seller_bindings (connection_id,account_id,seller_digest,bound_at)
+       VALUES ($1,$2,$3,now())`,
+      [target.connectionId, target.accountId, "5".repeat(64)],
+    );
+    expect((await basis()).seller).toBe("5".repeat(64));
     await h.db.query("UPDATE channels_channel_listing_links SET external_listing_id=$1 WHERE connection_id=$2", [
       "tcgplayer:11:product:123:0:",
       target.connectionId,

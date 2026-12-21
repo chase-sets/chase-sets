@@ -63,6 +63,8 @@ describe("connector-client-public-surface", () => {
       "TcgplayerStagedImportAcknowledgementValue",
       "TcgplayerStagedImportQualification",
       "acknowledgeTcgplayerStagedImportHop",
+      "createTcgplayerStagedImportExecutor",
+      "tcgplayerStagedImportRunSettlement",
       "StagedImportSend",
       "StagedImportPreparation",
       "StagedImportCapturePlan",

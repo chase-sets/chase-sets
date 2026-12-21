@@ -213,6 +213,11 @@ export async function startLoopback() {
                           "operationKind" in item &&
                           item.operationKind === "tcgplayer-live-export" &&
                           item.exportId === member.exportId &&
+                          item.payloadDigest === member.payloadDigest) ||
+                        (member.operationKind === "tcgplayer-order-pull" &&
+                          "operationKind" in item &&
+                          item.operationKind === "tcgplayer-order-pull" &&
+                          item.pullId === member.pullId &&
                           item.payloadDigest === member.payloadDigest)),
                   ),
               )

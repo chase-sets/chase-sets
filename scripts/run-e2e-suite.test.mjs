@@ -288,6 +288,7 @@ describe("run e2e suite", () => {
       "createTcgplayerLiveExportExecutor",
       "createTcgplayerScheduler",
       "createTcgplayerShipWithoutTrackingExecutor",
+      "createTcgplayerStagedImportExecutor",
       "createTcgplayerStagedImportReleaseGate",
       "createTcgplayerTrackingWriteBackExecutor",
       "decodeTcgplayerStagedImportFieldClassification",
@@ -306,6 +307,7 @@ describe("run e2e suite", () => {
       "tcgplayerStagedImportCandidateClassification",
       "tcgplayerStagedImportGrammarVersion",
       "tcgplayerStagedImportReadbackLimits",
+      "tcgplayerStagedImportRunSettlement",
       "translateOrderShippingType",
       "translateOrderStatus",
     ]);

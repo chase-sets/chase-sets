@@ -39,6 +39,11 @@ export type {
 } from "./features/connector-client/domain/tcgplayer-staged-import-qualification";
 // The qualified acknowledgement check, shared with the founder's one-session qualification probe.
 export { acknowledge as acknowledgeTcgplayerStagedImportHop } from "./features/connector-client/domain/tcgplayer-staged-import-executor";
+// The seller extension registers the staged-import executor, which builds only on the recorded qualification.
+export {
+  createTcgplayerStagedImportExecutor,
+  tcgplayerStagedImportRunSettlement,
+} from "./features/connector-client/domain/tcgplayer-staged-import-executor";
 export type {
   StagedImportSend,
   StagedImportPreparation,

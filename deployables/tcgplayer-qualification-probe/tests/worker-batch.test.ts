@@ -1075,7 +1075,7 @@ describe("worker-origin run-batch against a loopback portal", () => {
     await expectRetryableStop(
       s,
       result,
-      { reason: "staged-import-readback-invalid-record", lastHop: "priorRead", outcome: "refused", mutationSent: "no" },
+      { reason: "staged-import-readback-header-changed", lastHop: "priorRead", outcome: "refused", mutationSent: "no" },
       ["priorRead"],
     );
   });

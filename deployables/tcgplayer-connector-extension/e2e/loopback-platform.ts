@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { createServer as createTlsServer } from "node:https";
 import { TCGPLAYER_CONNECTOR_REDIRECT_URI } from "@chase-sets/channels/client";
 import { linkIntentOrigins } from "@chase-sets/platform-runtime/link-intents";
-import { syntheticClaim } from "../__tests__/harness/claim";
+import { syntheticUnsupportedClaim } from "../__tests__/harness/claim";
 import { fakeDocumentMarkerName, type FakeDocumentResponse, type PairingDrillResolver } from "./pairing-drill";
 
 export const synthetic = {
@@ -223,9 +223,13 @@ export async function loopbackPlatform(
         return;
       }
       if (next === "reservation") drill.reservationClaimCount++;
-      reply
-        .writeHead(200)
-        .end(JSON.stringify({ reservation: next === "reservation" ? syntheticClaim() : null, pollWindowSeconds: 30 }));
+      reply.writeHead(200).end(
+        JSON.stringify({
+          // Listing work is the staged import's, so the drill serves work the shipped dist cannot execute.
+          reservation: next === "reservation" ? syntheticUnsupportedClaim() : null,
+          pollWindowSeconds: 30,
+        }),
+      );
       return;
     }
     if (url.pathname.startsWith("/account/channels")) {
@@ -559,7 +563,7 @@ export async function stagingFakePlatform(options: StagingFakeOptions = {}) {
         return json(action, 401, { error: "invalid-credential" });
       if (action === "report") return json("report", 200, {});
       return json("claim", 200, {
-        reservation: options.pausedReservation ? syntheticClaim() : null,
+        reservation: options.pausedReservation ? syntheticUnsupportedClaim() : null,
         pollWindowSeconds: 30,
       });
     }
