@@ -15,8 +15,56 @@ import { buildChannelOwnedDesiredStateReactionHandlers } from "../../listing-com
 import { buildChannelListingStateProjectionHandlers } from "../../listing-composition/read-model/state-projection";
 import { fixture, context, owner } from "./db-support";
 import { choice, setupRead } from "./setup-fixtures";
+import { listingSearchUrl, migrateUrl, type EbayPost } from "../api/legacy-discovery";
 
 const f = fixture("listing_matches");
+const censusPage = (listings: unknown[]) => ({
+  status: 200,
+  body: {
+    data: {
+      sellerListingSearch: {
+        activeListings: listings.length
+          ? {
+              __typename: "SellerListings",
+              listings,
+              pagination: { nextCursor: null, totalElements: listings.length },
+            }
+          : { __typename: "SellerListings", listings: null, pagination: null },
+      },
+    },
+  },
+});
+const legacyReference = (listingId: string) => ({
+  listingId,
+  listing: {
+    __typename: "SingleSkuListing",
+    listingId,
+    marketplace: "EBAY_US",
+    listingOnHoldPolicies: null,
+    listingTerms: { listingFormat: "FIXED_PRICE", lotSize: null },
+    sellerProduct: { title: "Seller Hub Dragonite", itemCondition: null },
+    items: [
+      {
+        sku: "seller-hub-1",
+        itemSellerProduct: { productIdentifiers: { ebayProduct: { productId: "567" } } },
+        itemTerms: {
+          availability: { quantityAvailable: 1 },
+          pricingTerms: { fixedPrice: { original: { value: "15.00", currency: "USD" } } },
+        },
+      },
+    ],
+  },
+});
+// No listings made outside the Inventory API.
+const post: EbayPost = async () => censusPage([]);
+// Tests that scan repeatedly are not spaced by the census budget; its own test sets it.
+const unlimited = {
+  cooldownSeconds: 0,
+  sellerChecksPerDay: 10000,
+  appCallsPerDay: 1000000,
+  callsPerCheck: 33,
+  windowSeconds: 86400,
+};
 
 describe("committed existing offer links", () => {
   it("checks ownership and activation, serializes repeats before projection, and never publishes or creates stock", async () => {
@@ -66,7 +114,14 @@ describe("committed existing offer links", () => {
               ],
             },
     );
-    const jobs = createEbayListingMatches({ db, eventStore: r.eventStore, ebayConnection: r.service, read });
+    const jobs = createEbayListingMatches({
+      db,
+      censusLimits: unlimited,
+      eventStore: r.eventStore,
+      ebayConnection: r.service,
+      read,
+      post,
+    });
     const matches = async (...args: Parameters<typeof jobs.listingMatches>) => {
       const response = await jobs.listingMatches(...args);
       if (!args[1]) return response;
@@ -243,6 +298,15 @@ describe("committed existing offer links", () => {
     expect(await scope("listing-a")).toBe("current");
     await append({});
     expect(await scope("listing-b")).toBe("current");
+    // Until the census of listings made outside the Inventory API is complete,
+    // including on scans committed before it existed, only managed stock publishes.
+    for (const legacy of ["needs-access", "unreadable", "deferred", null]) {
+      await append({ legacy });
+      expect(await scope("listing-b"), String(legacy)).toBe("stale");
+      expect(await scope("listing-a")).toBe("current");
+    }
+    await append({});
+    expect(await scope("listing-b")).toBe("current");
     const connectionStream = "channels.connection-" + connectionId;
     const versionBefore = (await readCompleteStream(r.eventStore, { streamId: connectionStream })).length;
     for (const move of [
@@ -260,8 +324,10 @@ describe("committed existing offer links", () => {
     ]) {
       const moved = createEbayListingMatches({
         db,
+        censusLimits: unlimited,
         eventStore: r.eventStore,
         ebayConnection: r.service,
+        post,
         read: async (url) => {
           if (url.includes("inventory_item")) await move();
           return { total: 0 };
@@ -307,8 +373,10 @@ describe("committed existing offer links", () => {
     ).toEqual([{ item_id: "item-a", total_quantity: 1 }]);
     const drift = createEbayListingMatches({
       db,
+      censusLimits: unlimited,
       eventStore: r.eventStore,
       ebayConnection: r.service,
+      post,
       read: async (url) => (url.includes("inventory_item") ? { total: 0 } : read(url)),
     });
     await drift.listingMatches(target, command);
@@ -338,8 +406,10 @@ describe("committed existing offer links", () => {
     expect(await linkVersion(db, streamId)).toBe(2);
     const duringRead = createEbayListingMatches({
       db,
+      censusLimits: unlimited,
       eventStore: r.eventStore,
       ebayConnection: r.service,
+      post,
       read: async () => {
         // This write requires the same binding and connection locks. Discovery
         // must release them before HTTP, then refuse the out-of-date result.
@@ -415,5 +485,246 @@ describe("committed existing offer links", () => {
         ])
       ).rows[0]!.restarts,
     ).toBe(0);
+  });
+
+  it("reads listings made outside the Inventory API, moves a confirmed choice once and records the move", async () => {
+    const db = f.db();
+    const r = f.runtime();
+    const authorization = await r.service.start(owner, true);
+    const state = new URL(authorization.authorizationUrl).searchParams.get("state")!;
+    const { connectionId } = await r.service.callback(owner, state, "synthetic-code", context());
+    const target = { accountId: owner, connectionId };
+    const setup = createEbaySellerSetupRuntime({
+      db,
+      eventStore: r.eventStore,
+      ebayConnection: r.service,
+      read: setupRead,
+      storageLocationAuthority: {
+        resolve: async ({ accountId, storageLocationId }) => ({
+          accountId,
+          storageLocationId,
+          revision: 1,
+          status: "active",
+        }),
+      },
+    });
+    await setup.select(target, choice(0), context());
+    // The listing names ePID 567: a move needs that exact printing in stock, in the listed quantity.
+    // The facts may remain from an earlier test in this file; the condition mapping is per connection.
+    const options = JSON.stringify([{ dimensionId: "condition", optionId: "nm" }]);
+    await db.query(
+      `INSERT INTO channels_inventory_item_facts
+      (item_id,account_id,catalog_item_id,storage_location_id,total_quantity,updated_at,item_stream_version)
+      VALUES ('item-a',$1,'printing','storage-1',1,now(),1) ON CONFLICT DO NOTHING`,
+      [owner],
+    );
+    await db.query(
+      `INSERT INTO channels_listing_publication_facts
+      (listing_id,account_id,inventory_item_id,catalog_item_id,quantity_cap,selected_options,selected_option_key,listing_status,item_title,updated_at,listing_stream_version)
+      VALUES ('listing-a',$1,'item-a','printing',1,$2,'condition:nm','active','Dragonite',now(),1)
+      ON CONFLICT DO NOTHING`,
+      [owner, options],
+    );
+    await db.query(
+      `INSERT INTO channels_external_product_reference_facts
+      (provider_key,external_key,catalog_item_id,selected_options,selected_option_key,link_state,updated_at,reference_stream_version)
+      VALUES ('ebay','567','printing',$1,'condition:nm','linked',now(),1) ON CONFLICT DO NOTHING`,
+      [options],
+    );
+    await db.query(
+      `INSERT INTO channels_channel_mappings
+      (connection_id,dimension,source_key,target_key,confidence_tier,review_status,provenance,evidence,updated_at,last_stream_version)
+      VALUES ($1,'condition','selected-option:condition:nm','LIKE_NEW','manual','accepted','operator','{}',now(),1)`,
+      [connectionId],
+    );
+    let failMove = false;
+    const provider = vi.fn<EbayPost>(async (url) => {
+      if (url === listingSearchUrl) return censusPage([legacyReference("legacy-1")]);
+      if (failMove) throw new Error("socket closed");
+      return {
+        status: 200,
+        body: {
+          responses: [
+            {
+              listingId: "legacy-1",
+              marketplaceId: "EBAY_US",
+              statusCode: 200,
+              inventoryItems: [{ sku: "seller-hub-1", offerId: "offer-1" }],
+            },
+          ],
+        },
+      };
+    });
+    const jobs = createEbayListingMatches({
+      db,
+      censusLimits: unlimited,
+      eventStore: r.eventStore,
+      ebayConnection: r.service,
+      read: async () => ({ total: 0 }),
+      post: provider,
+    });
+    const run = async (value: unknown) => {
+      await jobs.listingMatches(target, { context: context(), value });
+      expect(await jobs.processListingCheck()).toBe(1);
+      return jobs.listingMatches(target);
+    };
+    const moves = () => provider.mock.calls.filter(([url]) => url === migrateUrl).length;
+    const first = await run({ intent: "scan" });
+    expect(first).toMatchObject({ held: true, legacy: { census: "complete", adoptable: 1 } });
+    // Census pages beside an empty inventory census are progress, not restarts.
+    expect(
+      (await db.query("SELECT restarts FROM channels_ebay_listing_checks WHERE connection_id=$1", [connectionId])).rows,
+    ).toEqual([{ restarts: 0 }]);
+    expect(moves()).toBe(0);
+    if (!("legacy" in first)) throw new Error("expected a screen");
+    const key = first.legacy.rows[0]!.adoptKey!;
+    await expect(
+      jobs.listingMatches(target, {
+        context: context(),
+        value: { intent: "adopt", proof: first.proof, choices: [key], confirm: false },
+      }),
+    ).rejects.toThrow("move-unconfirmed");
+    const moved = await run({ intent: "adopt", proof: first.proof, choices: [key], confirm: true });
+    expect(moved).toMatchObject({ adoption: { moved: 1, refused: [] } });
+    expect(moves()).toBe(1);
+    const binding = (
+      await db.query<{ binding_id: string }>(
+        "SELECT binding_id FROM channels_ebay_seller_bindings WHERE current_connection_id=$1",
+        [connectionId],
+      )
+    ).rows[0]!;
+    const history = await readCompleteStream(r.eventStore, {
+      streamId: "channels.ebay-listing-scan-" + binding.binding_id,
+    });
+    expect(history.map((event) => event.payload)).toEqual([
+      expect.objectContaining({ legacy: "complete", heldItems: ["item-a"], heldProducts: [] }),
+      expect.objectContaining({ legacy: "complete", adopted: ["legacy-1"] }),
+    ]);
+    const rescanned = await run({ intent: "scan" });
+    if (!("legacy" in rescanned)) throw new Error("expected a screen");
+    failMove = true;
+    expect(
+      await run({
+        intent: "adopt",
+        proof: rescanned.proof,
+        choices: [rescanned.legacy.rows[0]!.adoptKey!],
+        confirm: true,
+      }),
+    ).toMatchObject({ state: "failed", reason: "adoption-uncertain", confirmationFailed: true });
+    expect(moves()).toBe(2);
+    // An uncertain move is never repeated by the job.
+    await db.query("UPDATE channels_ebay_listing_checks SET due_at=now() WHERE connection_id=$1", [connectionId]);
+    expect(await jobs.processListingCheck()).toBe(0);
+    expect(moves()).toBe(2);
+  });
+  it("reserves listing census calls before a check starts and keeps the last results when the budget is spent", async () => {
+    const db = f.db();
+    // Reservations are application wide: start from none.
+    await db.query("DELETE FROM channels_ebay_listing_census_reservations");
+    const r = f.runtime();
+    const authorization = await r.service.start(owner, true);
+    const state = new URL(authorization.authorizationUrl).searchParams.get("state")!;
+    const { connectionId } = await r.service.callback(owner, state, "synthetic-code", context());
+    const target = { accountId: owner, connectionId };
+    const setup = createEbaySellerSetupRuntime({
+      db,
+      eventStore: r.eventStore,
+      ebayConnection: r.service,
+      read: setupRead,
+      storageLocationAuthority: {
+        resolve: async ({ accountId, storageLocationId }) => ({
+          accountId,
+          storageLocationId,
+          revision: 1,
+          status: "active",
+        }),
+      },
+    });
+    await setup.select(target, choice(0), context());
+    // Two census pages, so a one-call reservation runs out part way.
+    const provider = vi.fn<EbayPost>(async (_url, _token, body) => {
+      const cursor = (body as { variables: { input: { pagination: { pageCursor?: string } } } }).variables.input
+        .pagination.pageCursor;
+      return {
+        status: 200,
+        body: {
+          data: {
+            sellerListingSearch: {
+              activeListings: {
+                __typename: "SellerListings",
+                listings: [legacyReference(cursor ? "legacy-2" : "legacy-1")],
+                pagination: { nextCursor: cursor ? null : "c1", totalElements: 2 },
+              },
+            },
+          },
+        },
+      };
+    });
+    const limits = {
+      cooldownSeconds: 3600,
+      sellerChecksPerDay: 3,
+      appCallsPerDay: 10,
+      callsPerCheck: 2,
+      windowSeconds: 86400,
+    };
+    const create = (censusLimits: typeof limits) =>
+      createEbayListingMatches({
+        db,
+        censusLimits,
+        eventStore: r.eventStore,
+        ebayConnection: r.service,
+        read: async () => ({ total: 0 }),
+        post: provider,
+      });
+    const jobs = create(limits);
+    const scanCommand = { context: context(), value: { intent: "scan" } };
+    const reservations = async () =>
+      (
+        await db.query<{ binding_id: string; intent: string; calls: number; used: number }>(
+          "SELECT binding_id,intent,calls,used FROM channels_ebay_listing_census_reservations ORDER BY reserved_at,used",
+        )
+      ).rows.map(({ binding_id: _, ...row }) => row);
+
+    expect(await jobs.listingMatches(target, scanCommand)).toEqual({ state: "checking", checked: 0, total: null });
+    expect(await reservations()).toEqual([{ intent: "scan", calls: 2, used: 0 }]);
+    expect(await jobs.processListingCheck()).toBe(1);
+    const first = await jobs.listingMatches(target);
+    expect(first).toMatchObject({ legacy: { census: "complete" } });
+    // Settled to what the check used.
+    expect(await reservations()).toEqual([{ intent: "scan", calls: 2, used: 2 }]);
+    expect(provider).toHaveBeenCalledTimes(2);
+
+    // Within the cooldown nothing starts and the last results stay, with the reason.
+    expect(await jobs.listingMatches(target, scanCommand)).toEqual({ ...first, deferred: "seller-cooldown" });
+    expect(await reservations()).toHaveLength(1);
+    expect(provider).toHaveBeenCalledTimes(2);
+
+    // A reservation that runs out leaves the census deferred: nothing moves and the stock stays held.
+    const short = create({ ...limits, cooldownSeconds: 0, callsPerCheck: 1 });
+    await short.listingMatches(target, scanCommand);
+    expect(await short.processListingCheck()).toBe(1);
+    expect(await short.listingMatches(target)).toMatchObject({
+      held: true,
+      legacy: { census: "deferred", adoptable: 0, rows: [] },
+    });
+    expect(provider).toHaveBeenCalledTimes(3);
+    expect((await reservations()).at(-1)).toEqual({ intent: "scan", calls: 1, used: 1 });
+
+    // Another seller's use counts toward the application's day.
+    await db.query(
+      `INSERT INTO channels_ebay_listing_census_reservations(reservation_id,binding_id,intent,calls,used)
+       VALUES (gen_random_uuid(),'other-seller','scan',8,8)`,
+    );
+    expect(await short.listingMatches(target, scanCommand)).toMatchObject({
+      deferred: "app-daily",
+      legacy: { census: "deferred" },
+    });
+    await db.query("DELETE FROM channels_ebay_listing_census_reservations WHERE binding_id='other-seller'");
+    expect(await short.listingMatches(target, scanCommand)).toEqual({ state: "checking", checked: 0, total: null });
+    expect(await short.processListingCheck()).toBe(1);
+    // Three checks today: the seller's daily allowance is spent.
+    expect(await short.listingMatches(target, scanCommand)).toMatchObject({ deferred: "seller-daily" });
+    expect(provider).toHaveBeenCalledTimes(4);
+    expect(await reservations()).toHaveLength(3);
   });
 });

@@ -805,7 +805,7 @@ const registrationCitationAuthorityRows: readonly RegistrationCitationAuthorityR
     occurrence: {
       policyKey: "privacy-policy",
       sectionId: "data-categories-and-sources",
-      fieldPath: "reviewManifest.productTruthRefs[4]",
+      fieldPath: "reviewManifest.productTruthRefs[10]",
       ref: registrationFieldsRef,
     },
     union: "fields",
@@ -1134,7 +1134,11 @@ const reviewedCitationFenceDigests: Readonly<Record<string, string>> = {
   // Repinned for #12097: the cookies section names the Corten marketplace's own storage keys and the Corten
   // runtime's notice and time-zone values, and drops the deleted TypeScript modules' keys and citations. C1-C7
   // normalization is unchanged.
-  [citationFencePaths.privacyPolicy]: "3418c031ff10f33191b9f2cd1824e26caf26968b5979be68327acadd8288b5a4",
+  // Repinned for #12503: the categories section discloses the eBay listing census a connected seller allows, names
+  // eBay as a source and adds its counsel question. The section's six pilot-evidenced eBay refs now precede the
+  // registration ref, which moves from productTruthRefs[4] to [10] with its whole-construct citation unchanged.
+  // C1-C7 normalization is unchanged.
+  [citationFencePaths.privacyPolicy]: "12d0be5b3cb7c9e3e1933e0ae35f751f040ca8914ad0d6dbf5cc27d9120bba9a",
   // Repinned for #11849: the quote function ref follows the same move to 79-105.
   // Repinned after the fee band category lists were deleted: the policy definition ref moved to 138-145 and
   // the quote function ref to 70-94.
