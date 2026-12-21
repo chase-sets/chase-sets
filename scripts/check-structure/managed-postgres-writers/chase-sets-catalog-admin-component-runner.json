@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/catalog/features/components/read-model/admin-component-runner",
+  "holds": "The Catalog admin component detail page runner holds Catalog's admin component detail page refreshes and deletes, gates on the component, field and dimension projections' checkpoints, and reads the shared Fact.",
+  "manifest": "d17c564c3f431c75d133e8e0d2ce348303ff6f37011442c39e3071025eeae666",
+  "consumers": {
+    "examples/catalog_admin_component_runner_parity.rs": "43e6ffa5960d85a1553fb3082e8113e603001b3c19d89c5b751175c2ec2bbf17",
+    "src/lib.rs": "8e081a76bbb92cf9623e1ed888d7e4763d7741cd30946524ac11e2c5aaa039ad",
+    "src/postgres.rs": "e39357ac0f405b984d3fb5cbcc628da139ef1f9f0763aa105456bf5aed0ef86e",
+    "src/tests.rs": "ae76ba8fbc6e4da0d3ab1d0514d7a4a5a1f129b76880dfe55c9f03b49d34599e"
+  }
+}
