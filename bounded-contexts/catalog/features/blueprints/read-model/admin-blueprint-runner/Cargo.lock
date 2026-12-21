@@ -124,12 +124,8 @@ dependencies = [
 name = "chase-sets-catalog-admin-component-runner"
 version = "0.1.0"
 dependencies = [
- "bytes",
  "chase-sets-projection-runner",
  "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
 ]
 
 [[package]]

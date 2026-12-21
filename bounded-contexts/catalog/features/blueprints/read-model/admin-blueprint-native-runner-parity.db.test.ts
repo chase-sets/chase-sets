@@ -39,7 +39,10 @@ const leaseName = "projection-group:catalog." + identity;
 // The projections the handlers here wait on, run by their incumbents on each target.
 const sourceIdentities = [
   "catalog-blueprint-projection",
-  "catalog-component-projection", "catalog-field-projection", "catalog-dimension-projection"];
+  "catalog-component-projection",
+  "catalog-field-projection",
+  "catalog-dimension-projection",
+];
 const eventTypes = [
   "catalog.blueprint.archived",
   "catalog.blueprint.component-attached",
@@ -613,7 +616,9 @@ it.skipIf(!config)(
         await parity();
         expect((await rows(native)).map((r) => r.blueprint_id)).toEqual(["bp_a", "bp_b", "bp_f"]);
         const a = (await page("bp_a"))!;
-        const lists = [a.components, a.field_rules, a.dimension_rules, a.canonical_dimension_order].map(String).join("");
+        const lists = [a.components, a.field_rules, a.dimension_rules, a.canonical_dimension_order]
+          .map(String)
+          .join("");
         for (const part of [
           '"name": "Card Face"',
           '"name": "cmp_gone"',
@@ -646,7 +651,9 @@ it.skipIf(!config)(
             )
           ).rows,
         ).toEqual([{ sub: "789", whole: true }]);
-        console.info("a: blueprints, component, field, dimension, canonical and option dependents, odd rules and filters");
+        console.info(
+          "a: blueprints, component, field, dimension, canonical and option dependents, odd rules and filters",
+        );
 
         // A fact the field projection has not applied yet: both groups wait
         // on it as transient and apply it once that projection has.
@@ -792,7 +799,8 @@ it.skipIf(!config)(
         expect(await ledger(native)).toEqual(await ledger(inc));
         expect(await quarantineDetail(native)).toEqual(await quarantineDetail(inc));
         console.info("z: a fact the field projection quarantined holds both groups");
-      });      console.info("receipts", JSON.stringify(receipts));
+      });
+      console.info("receipts", JSON.stringify(receipts));
       // Each receipt is checkpoint and processed count; a refused page is a stall.
       expect(receipts).toEqual(RECEIPTS);
     } finally {
