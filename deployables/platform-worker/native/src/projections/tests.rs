@@ -637,8 +637,8 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
         chase_sets_catalog_blueprint_runner::STREAM_PREFIXES
     );
     // So do the Catalog component, dimension, reference data, scope
-    // registry, alias, product measures, admin detail page and catalog item
-    // groups.
+    // registry, alias, product measures, admin detail page, catalog item and
+    // product contents groups.
     for (name, subscription, streams) in [
         (
             "component",
@@ -689,6 +689,11 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
             "catalog-item",
             chase_sets_catalog_item_runner::REPLAY.subscription,
             chase_sets_catalog_item_runner::STREAM_PREFIXES,
+        ),
+        (
+            "product-contents",
+            chase_sets_catalog_product_contents_runner::REPLAY.subscription,
+            chase_sets_catalog_product_contents_runner::STREAM_PREFIXES,
         ),
         // The Marketplace buyer offer policy group reads its own context.
         (
