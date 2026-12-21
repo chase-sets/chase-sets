@@ -25,7 +25,8 @@ import { buildChannelsApi, type ChannelsApiEnv } from "../../../api";
 import { historyHeader } from "../domain/history-file";
 import { createTcgplayerOrderRuntime } from "../api/runtime";
 import { claimHistory, recordHistory, settleHistory } from "../read-model/history";
-import { setSaleAbsorption } from "../read-model/absorption";
+import { readAutomaticSalesStatus, setSaleAbsorption } from "../read-model/absorption";
+import { tcgplayerSellerPortalUrl } from "../../outbound-sync/domain/staged-hold";
 import type { HistoricalOrder } from "../domain/history";
 import { historySummary } from "../read-model/history-summary";
 import {
@@ -733,7 +734,17 @@ describeDb("TCGplayer connector sale interpretation", () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ enabled }),
       });
-    const off = { enabled: false, absorbFrom: null, snapshotCapturedAt: null, revision: 0 };
+    const off = {
+      enabled: false,
+      absorbFrom: null,
+      snapshotCapturedAt: null,
+      revision: 0,
+      lastReadAt: null,
+      signIn: null,
+      recoveryUrl: null,
+      openGaps: 0,
+      openAttention: 0,
+    };
     expect(await (await app.request(url("connection-1"))).json()).toEqual(off);
     expect((await post(true)).status).toBe(403);
     actor.permissions.push("orders.manage");
@@ -761,6 +772,74 @@ describeDb("TCGplayer connector sale interpretation", () => {
     expect((await pools.channels.query("SELECT connection_id FROM channel_order_absorption")).rows).toEqual([
       { connection_id: "connection-1" },
     ]);
+  });
+  it("history-absorption: the automatic-sales read shows the last order read, sign-in and open order counts", async () => {
+    const scope = { accountId: "account-1", connectionId: "connection-1", pairingId: "pair-1" };
+    const db = pools.channels;
+    const at = (seconds: number) => new Date(Date.UTC(2026, 11, 1) + seconds * 1000);
+    const settle = async (seconds: number, result: Parameters<typeof settleHistory>[3]) => {
+      const work = (await withPgTransaction(db, (tx) => claimHistory(tx, scope, "granted", at(seconds))))!;
+      await withPgTransaction(db, (tx) => settleHistory(tx, scope, work.lease, result, at(seconds + 12)));
+    };
+    const status = () => readAutomaticSalesStatus(db, { accountId: "account-1", connectionId: "connection-1" });
+    await db.query(
+      `INSERT INTO channel_connector_pairings
+       (pairing_id,connection_id,account_id,user_id,state,revision,code_expires_at,grant_id,created_at)
+       VALUES ('pair-1','connection-1','account-1','usr_orders_test','paired',1,'2099-01-01','grant-sales-status',now())`,
+    );
+    expect(await status()).toMatchObject({
+      enabled: false,
+      lastReadAt: null,
+      signIn: null,
+      recoveryUrl: null,
+      openGaps: 0,
+      openAttention: 0,
+    });
+    // A failed read is not a read of the seller's orders.
+    await settle(0, { kind: "unreadable" });
+    expect(await status()).toMatchObject({ lastReadAt: null, signIn: null });
+    await settle(23, { kind: "page", seller: "a".repeat(64), references: ["A"], total: 1 });
+    expect(await status()).toMatchObject({ lastReadAt: at(35).toISOString(), signIn: null });
+    // Signing out keeps the last read and asks for sign-in, with the one place to do it.
+    await settle(46, { kind: "sign-in" });
+    expect(await status()).toMatchObject({
+      lastReadAt: at(35).toISOString(),
+      signIn: "sign-in",
+      recoveryUrl: tcgplayerSellerPortalUrl,
+    });
+    // Nothing reads a paused connection, so it asks for no sign-in.
+    await db.query("UPDATE channel_connections SET status='paused' WHERE connection_id='connection-1'");
+    expect(await status()).toMatchObject({ signIn: null, recoveryUrl: null });
+    await db.query("UPDATE channel_connections SET status='active' WHERE connection_id='connection-1'");
+    await db.query("UPDATE channel_tcgplayer_seller_bindings SET mismatch_at=now() WHERE connection_id='connection-1'");
+    expect(await status()).toMatchObject({ signIn: "wrong-seller", recoveryUrl: tcgplayerSellerPortalUrl });
+    // Gaps count orders, and only this account's open order issues on this connection are counted.
+    for (const [id, reference, connection] of [
+      ["gap-a1", "GAP-A", "connection-1"],
+      ["gap-a2", "GAP-A", "connection-1"],
+      ["gap-b", "GAP-B", "connection-1"],
+      ["gap-other", "GAP-C", "connection-2"],
+    ])
+      await db.query(
+        `INSERT INTO channel_order_observations
+         (provider_event_id,connection_id,account_id,sequence,pull_id,order_reference,record,state,received_at)
+         VALUES ($1,$2,'account-1',0,$4,$3,NULL,'gap',now())`,
+        [id, connection, reference, historyAbsorptionPullId],
+      );
+    for (const [reference, reason, resolved, connection] of [
+      ["GAP-A", "tcgplayer-order-recording-refused", false, "connection-1"],
+      ["GAP-B", "tcgplayer-order-in-snapshot-interval", false, "connection-1"],
+      ["OLD", "tcgplayer-order-cancelled", true, "connection-1"],
+      ["GAP-C", "tcgplayer-order-unmapped", false, "connection-2"],
+    ] as const)
+      await db.query(
+        `INSERT INTO channel_order_attention
+         (account_id,connection_id,order_reference,reason,generation,affected_lines,opened_at,resolved_at)
+         VALUES ('account-1',$1,$2,$3,1,'[]',now(),CASE WHEN $4 THEN now() END)`,
+        [connection, reference, reason, resolved],
+      );
+    expect(await status()).toMatchObject({ openGaps: 2, openAttention: 2 });
+    expect(await readAutomaticSalesStatus(db, { accountId: "account-2", connectionId: "connection-1" })).toBeNull();
   });
   it("claims one exact founder page, survives lost post/report, and commits stock and sale economics exactly once", async () => {
     const startedAt = Date.now();

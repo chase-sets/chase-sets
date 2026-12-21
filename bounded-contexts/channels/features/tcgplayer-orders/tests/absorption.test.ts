@@ -21,6 +21,7 @@ import {
 } from "../domain/contracts";
 import type { HistoricalOrder } from "../domain/history";
 import { absorbHistoricalOrder, setSaleAbsorption } from "../read-model/absorption";
+import { tcgplayerSellerPortalUrl } from "../../outbound-sync/domain/staged-hold";
 
 const captured = new Date("2026-12-01T10:00:00.000Z");
 const enabled = new Date("2026-12-01T12:00:00.000Z");
@@ -50,6 +51,13 @@ type AbsorptionRow = {
   snapshot_captured_at: string | null;
   revision: string;
 };
+type SalesReading = {
+  last_read_at: string | null;
+  sign_in: "sign-in" | "wrong-seller" | null;
+  open_gaps: number;
+  open_attention: number;
+};
+const unread: SalesReading = { last_read_at: null, sign_in: null, open_gaps: 0, open_attention: 0 };
 /** Answers only the statements the absorption read model issues, from plain arrays. */
 function store(
   initial: {
@@ -57,9 +65,11 @@ function store(
     observations?: StoredObservation[];
     status?: string;
     snapshots?: { snapshot_id: string; captured_at: string; captured_at_source: string }[];
+    reading?: SalesReading;
   } = {},
 ) {
   const state = {
+    reading: initial.reading ?? unread,
     absorption: initial.absorption,
     observations: [...(initial.observations ?? [])],
     status: initial.status,
@@ -68,7 +78,8 @@ function store(
   };
   const db = {
     async query(sql: string, params: readonly unknown[] = []) {
-      if (sql.includes("pg_advisory_xact_lock")) return { rows: [] };
+      if (sql.includes("pg_advisory_xact_lock") || /^(BEGIN|COMMIT|ROLLBACK)/.test(sql)) return { rows: [] };
+      if (sql.includes("AS open_attention")) return { rows: state.status === undefined ? [] : [state.reading] };
       if (sql.includes("FROM channel_connections"))
         return { rows: state.status === undefined ? [] : [{ status: state.status }] };
       if (sql.includes("FROM channel_inventory_snapshots"))
@@ -124,6 +135,9 @@ function store(
         return { rows: [{ provider_event_id: params[0] }] };
       }
       throw new Error("unexpected statement: " + sql);
+    },
+    async connect() {
+      return { query: db.query, release() {} };
     },
   };
   return { state, db: db as never };
@@ -471,11 +485,87 @@ describe("sale absorption from order history", () => {
     expect((await post({ enabled: true })).status).toBe(403);
     const read = await app.request("/connections/connection-1/automatic-sales");
     expect(read.headers.get("Cache-Control")).toBe("no-store");
-    expect(await read.json()).toEqual({ enabled: false, absorbFrom: null, snapshotCapturedAt: null, revision: 0 });
+    expect(await read.json()).toEqual({
+      enabled: false,
+      absorbFrom: null,
+      snapshotCapturedAt: null,
+      revision: 0,
+      lastReadAt: null,
+      signIn: null,
+      recoveryUrl: null,
+      openGaps: 0,
+      openAttention: 0,
+    });
     actor.permissions.push("orders.manage");
     for (const body of ["{", {}, { enabled: "yes" }, { enabled: true, absorbFrom: "2020-01-01T00:00:00Z" }, [true]])
       expect((await post(body)).status).toBe(400);
     expect(state.absorption).toBeUndefined();
     expect(app.routes.filter(({ method }) => method === "POST")).toHaveLength(1);
+  });
+
+  it("answers the switch with the last order read, one sign-in recovery and the open order counts", async () => {
+    const actor = { accountId: "account-1", permissions: ["orders.view", "orders.manage"] };
+    const app = new Hono<ChannelsApiEnv>();
+    app.use("*", async (c, next) => {
+      c.set("actor", actor);
+      await next();
+    });
+    const reading: SalesReading = {
+      last_read_at: "2026-12-01T13:05:00.000Z",
+      sign_in: "sign-in",
+      open_gaps: 2,
+      open_attention: 3,
+    };
+    const { state, db } = store({ status: "active", absorption: on, reading });
+    app.route("/connections", automaticSalesRoutes(db));
+    const url = "/connections/connection-1/automatic-sales";
+    const read = await app.request(url);
+    expect(await read.json()).toEqual({
+      enabled: true,
+      absorbFrom: enabled.toISOString(),
+      snapshotCapturedAt: captured.toISOString(),
+      revision: 1,
+      lastReadAt: "2026-12-01T13:05:00.000Z",
+      signIn: "sign-in",
+      recoveryUrl: tcgplayerSellerPortalUrl,
+      openGaps: 2,
+      openAttention: 3,
+    });
+    // The recovery is offered only while sign-in is needed, and a wrong seller signs back in there.
+    state.reading = { ...reading, sign_in: "wrong-seller" };
+    expect(await (await app.request(url)).json()).toMatchObject({
+      signIn: "wrong-seller",
+      recoveryUrl: tcgplayerSellerPortalUrl,
+    });
+    state.reading = { ...reading, sign_in: null };
+    expect(await (await app.request(url)).json()).toMatchObject({ signIn: null, recoveryUrl: null });
+    // Turning sales off answers the committed state with the same reads beside it.
+    const off = await app.request(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled: false }),
+    });
+    expect(off.status).toBe(200);
+    expect(await off.json()).toEqual({
+      enabled: false,
+      absorbFrom: null,
+      snapshotCapturedAt: null,
+      revision: 2,
+      lastReadAt: "2026-12-01T13:05:00.000Z",
+      signIn: null,
+      recoveryUrl: null,
+      openGaps: 2,
+      openAttention: 3,
+    });
+    // Another account's connection, or none, is not found for reading and writing alike.
+    state.status = undefined;
+    expect((await app.request(url)).status).toBe(404);
+    const missing = await app.request(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled: true }),
+    });
+    expect(missing.status).toBe(404);
+    expect(await missing.json()).toEqual({ error: { code: "connection-not-found" } });
   });
 });

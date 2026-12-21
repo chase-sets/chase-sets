@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { canonicalJson } from "../../listing-composition/domain/canonical-json";
+import { tcgplayerSellerPortalUrl } from "../../outbound-sync/domain/staged-hold";
 import {
   absorbedSaleFacts,
   classifySaleAbsorption,
@@ -9,6 +10,7 @@ import {
 } from "../domain/absorption";
 import {
   historyAbsorptionPullId,
+  type TcgplayerAutomaticSalesStatus,
   type TcgplayerOrderObservation,
   type TcgplayerSaleAbsorption,
   type TcgplayerSaleAbsorptionState,
@@ -82,12 +84,51 @@ export async function readSaleAbsorption(
   return row ? { absorbFrom: instant(row.absorb_from), intervalFrom: instant(row.interval_from) } : null;
 }
 
-export async function readSaleAbsorptionState(
+type SalesReadingRow = {
+  last_read_at: Instant;
+  sign_in: "sign-in" | "wrong-seller" | null;
+  open_gaps: number;
+  open_attention: number;
+};
+
+/**
+ * The seller's automatic-sales switch with what its order reads show, or null when the account has
+ * no such TCGplayer connection. Sign-in is asked for only while an active connection is paired,
+ * since nothing reads a paused or unpaired one. Gaps count orders, not observations.
+ */
+export async function readAutomaticSalesStatus(
   db: PgQueryable,
   scope: Readonly<{ accountId: string; connectionId: string }>,
-): Promise<TcgplayerSaleAbsorptionState | null> {
-  if ((await readConnectionStatus(db, scope.accountId, scope.connectionId)) === undefined) return null;
-  return state(await readRow(db, scope.connectionId));
+): Promise<TcgplayerAutomaticSalesStatus | null> {
+  const [reading] = (
+    await db.query<SalesReadingRow>(
+      `SELECT s.last_read_at,
+         CASE WHEN c.status<>'active' OR NOT EXISTS (
+             SELECT 1 FROM channel_connector_pairings p WHERE p.connection_id=c.connection_id AND p.state='paired'
+           ) THEN NULL
+           WHEN b.mismatch_at IS NOT NULL OR s.status='wrong-seller' THEN 'wrong-seller'
+           WHEN s.status='sign-in' THEN 'sign-in' END AS sign_in,
+         (SELECT count(DISTINCT coalesce(o.order_reference,o.provider_event_id))::integer
+           FROM channel_order_observations o
+           WHERE o.connection_id=c.connection_id AND o.account_id=c.account_id AND o.state='gap') AS open_gaps,
+         (SELECT count(*)::integer FROM channel_order_attention a
+           WHERE a.account_id=c.account_id AND a.connection_id=c.connection_id AND a.resolved_at IS NULL) AS open_attention
+       FROM channel_connections c
+       LEFT JOIN channel_order_history_scans s ON s.connection_id=c.connection_id AND s.account_id=c.account_id
+       LEFT JOIN channel_tcgplayer_seller_bindings b ON b.connection_id=c.connection_id AND b.account_id=c.account_id
+       WHERE c.connection_id=$1 AND c.account_id=$2 AND c.provider_key='tcgplayer'`,
+      [scope.connectionId, scope.accountId],
+    )
+  ).rows;
+  if (!reading) return null;
+  return {
+    ...state(await readRow(db, scope.connectionId)),
+    lastReadAt: instant(reading.last_read_at),
+    signIn: reading.sign_in,
+    recoveryUrl: reading.sign_in === null ? null : tcgplayerSellerPortalUrl,
+    openGaps: Number(reading.open_gaps),
+    openAttention: Number(reading.open_attention),
+  };
 }
 
 /**
