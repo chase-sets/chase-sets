@@ -25318,6 +25318,28 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
     if rest == "connections/ebay_interrupted/listing-matches" {
         return Some(Json(json!({"state":"failed","checked":64,"total":245,"reason":"incomplete"})).into_response());
     }
+    if rest == "connections/ebay_legacy/listing-matches" || rest == "connections/ebay_census/listing-matches" {
+        if body.contains(r#""intent":"adopt""#) && body.contains(r#""confirm":false"#) {
+            return Some((StatusCode::CONFLICT, Json(json!({"error":{"code":"move-unconfirmed"}}))).into_response());
+        }
+        let adopted = body.contains(r#""intent":"adopt""#);
+        let legacy = if rest.starts_with("connections/ebay_census") {
+            json!({"census":"needs-access","adoptable":0,"rows":[]})
+        } else {
+            json!({"census":"complete","adoptable":1,"rows":[
+                {"title":"Charizard · Base Set 4/102","quantity":1,"priceUsd":"320.00","items":1,"match":"matched","matches":1,"blocker":null,"adoptKey":"adopt-charizard"},
+                {"title":"Mewtwo · Base Set 10/102","quantity":1,"priceUsd":"40.00","items":1,"match":"matched","matches":0,"blocker":"format","adoptKey":null},
+                {"title":"Mystery lot","quantity":2,"priceUsd":"9.00","items":1,"match":"unknown","matches":0,"blocker":"missing-sku","adoptKey":null}
+            ]})
+        };
+        return Some(Json(json!({
+            "found":0,"needsAccess":false,"linked":0,"pending":0,"proof":"snapshot","quantityChanges":0,"priceChanges":0,
+            "unknown":if rest.starts_with("connections/ebay_census") {0} else {1},"held":true,
+            "canReview":!rest.starts_with("connections/ebay_census"),"needsReview":0,"untouched":0,"rows":[],
+            "legacy":legacy,
+            "adoption":if adopted { json!({"moved":1,"refused":[{"title":"Pikachu · Jungle 60/64","errorId":25002}]}) } else { Value::Null },
+        })).into_response());
+    }
     if rest == "connections/conn_active/listing-matches" {
         if body.contains("stale") {
             return Some((StatusCode::CONFLICT, Json(json!({"error":{"code":"generation-conflict"}}))).into_response());
@@ -26570,6 +26592,59 @@ async fn ebay_listing_matches_link_only_the_sellers_choices_and_work_without_scr
     );
     let (status, _, _) = pilot.send(get(path, Some("channeler"))).await;
     assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn ebay_listing_matches_show_listings_made_outside_chase_sets_and_move_only_confirmed_ones() {
+    let pilot = Pilot::new().await;
+    let path = "/account/channels/ebay/ebay_legacy/listings";
+    let (status, _, html) = pilot.send(get(path, Some("channeler"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let words = text(&html);
+    for expected in [
+        "Listings made outside Chase Sets",
+        "Can move to Chase Sets: 1",
+        "Stay on eBay: 2",
+        "Move listings to Chase Sets",
+        "Nothing is relisted",
+        "I understand that moving a listing can’t be undone",
+        "In your inventory: 1",
+        "Why some listings stay on eBay",
+        "Auctions and classified ads can’t move",
+        "Add a custom label (SKU) to this listing in Seller Hub",
+        "Couldn’t identify",
+        "Not found in your inventory",
+    ] {
+        assert!(words.contains(expected), "{expected}: {words}");
+    }
+    assert!(!words.contains("No listings were available to match"), "{words}");
+    // Only the listing that can move is offered, preselected; the confirmation never is.
+    assert_eq!(html.matches(r#"name="choices" value="adopt-"#).count(), 1, "{html}");
+    assert!(html.contains(r#"value="adopt-charizard" checked"#), "{html}");
+    assert!(html.contains(r#"name="confirm_move" value="yes""#) && !html.contains(r#"name="confirm_move" value="yes" checked"#));
+    assert!(html.contains(r#"<details class="#), "{html}");
+
+    let (status, _, refused) =
+        pilot.send(post(path, "channeler", "intent=adopt&proof=snapshot&choices=adopt-charizard", false)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert!(text(&refused).contains("Confirm that moving can’t be undone"), "{refused}");
+
+    let (status, _, moved) =
+        pilot.send(post(path, "channeler", "intent=adopt&proof=snapshot&choices=adopt-charizard&confirm_move=yes", false)).await;
+    assert_eq!(status, StatusCode::OK, "{moved}");
+    let words = text(&moved);
+    assert!(words.contains("Moved 1 listing. Check again to link it to your inventory."), "{words}");
+    assert!(words.contains("eBay didn’t move this listing (error 25002)") && words.contains("Pikachu · Jungle 60/64"), "{words}");
+    assert!(!words.contains("Move selected listings"), "{words}");
+    assert!(pilot.stand.calls.lock().unwrap().iter().any(|c| c.body.contains(r#""intent":"adopt""#)
+        && c.body.contains(r#""choices":["adopt-charizard"]"#)
+        && c.body.contains(r#""confirm":true"#)));
+
+    let (status, _, html) = pilot.send(get("/account/channels/ebay/ebay_census/listings", Some("channeler"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let words = text(&html);
+    assert!(words.contains("Reconnect eBay so Chase Sets can check listings made in Seller Hub"), "{words}");
+    assert!(html.contains("publication=true") && !words.contains("Move selected listings"), "{html}");
 }
 
 #[tokio::test]

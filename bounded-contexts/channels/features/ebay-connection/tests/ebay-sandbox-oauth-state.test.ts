@@ -23,7 +23,11 @@ describe("ebay-sandbox-oauth-state", () => {
       (scope) => `https://api.ebay.com/oauth/api_scope/${scope}`,
     );
     expect(scopesForCapabilities(false)).toEqual(initial);
-    expect(scopesForCapabilities(true)).toEqual([...initial, "https://api.ebay.com/oauth/api_scope/sell.inventory"]);
+    expect(scopesForCapabilities(true)).toEqual([
+      ...initial,
+      "https://api.ebay.com/oauth/api_scope/sell.inventory",
+      "https://api.ebay.com/oauth/api_scope/sell.listing.read",
+    ]);
   });
   it("closes getUser and discards every field except userId", () => {
     const value = {

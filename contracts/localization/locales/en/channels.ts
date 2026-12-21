@@ -30,7 +30,7 @@ export const channelsEnglishTranslations = {
   "channels.ebay.matches.sandbox": "eBay Sandbox",
   "channels.ebay.matches.intro": "Match listings to your inventory without adding stock or changing anything on eBay.",
   "channels.ebay.matches.scope":
-    "Only listings available through eBay Inventory are shown. Other listings stay untouched.",
+    "Listings made in Seller Hub or other tools are shown separately. Chase Sets never changes them unless you move them.",
   "channels.ebay.matches.empty": "No listings were available to match.",
   "channels.ebay.matches.linked": "Linked",
   "channels.ebay.matches.preview": "Ready to manage",
@@ -71,6 +71,51 @@ export const channelsEnglishTranslations = {
   "channels.ebay.matches.retry": "Check listings again",
   "channels.ebay.matches.readOnly": "Your eBay connection is read-only. Review access before linking listings.",
   "channels.ebay.matches.access": "Review eBay access",
+  "channels.ebay.matches.legacy.title": "Listings made outside Chase Sets",
+  "channels.ebay.matches.legacy.intro":
+    "These were made in Seller Hub or another tool. Chase Sets holds matching stock so it’s never listed twice.",
+  "channels.ebay.matches.legacy.none": "No other active eBay listings.",
+  "channels.ebay.matches.legacy.needs_access":
+    "Reconnect eBay so Chase Sets can check listings made in Seller Hub or other tools. Until then, only stock Chase Sets already manages is published.",
+  "channels.ebay.matches.legacy.reconnect": "Reconnect eBay",
+  "channels.ebay.matches.legacy.can_move": "Can move to Chase Sets: {count}",
+  "channels.ebay.matches.legacy.stay": "Stay on eBay: {count}",
+  "channels.ebay.matches.legacy.in_stock": "In your inventory: {count}",
+  "channels.ebay.matches.legacy.not_in_stock": "Not found in your inventory",
+  "channels.ebay.matches.legacy.variations": "Variations: {count}",
+  "channels.ebay.matches.legacy.move_title": "Move listings to Chase Sets",
+  "channels.ebay.matches.legacy.move_intro":
+    "eBay keeps each listing live and moves it to the Inventory API, so Chase Sets can update its price and stock. Nothing is relisted. After a move, Seller Hub can’t change that listing’s buyer requirements or upgrades such as a bold title.",
+  "channels.ebay.matches.legacy.move_limit": "You can move up to 25 listings at a time.",
+  "channels.ebay.matches.legacy.confirm": "I understand that moving a listing can’t be undone",
+  "channels.ebay.matches.legacy.move": "Move selected listings",
+  "channels.ebay.matches.legacy.unconfirmed": "Confirm that moving can’t be undone, then move the listings again.",
+  "channels.ebay.matches.legacy.staying": "Why some listings stay on eBay",
+  "channels.ebay.matches.legacy.blocker.format":
+    "Auctions and classified ads can’t move. Let it end on eBay, then list the item from Chase Sets.",
+  "channels.ebay.matches.legacy.blocker.marketplace":
+    "Listed on another eBay site. Manage it there; Chase Sets lists on eBay US.",
+  "channels.ebay.matches.legacy.blocker.on-hold":
+    "eBay has this listing on hold. Resolve the hold in Seller Hub, then check again.",
+  "channels.ebay.matches.legacy.blocker.variations":
+    "Listings with variations stay on eBay. Keep managing it in Seller Hub.",
+  "channels.ebay.matches.legacy.blocker.missing-sku":
+    "Add a custom label (SKU) to this listing in Seller Hub, then check again.",
+  "channels.ebay.matches.legacy.blocker.lot": "Lots stay on eBay. Keep managing it in Seller Hub.",
+  "channels.ebay.matches.legacy.blocker.price": "Give it a fixed price in US dollars in Seller Hub, then check again.",
+  "channels.ebay.matches.legacy.blocker.quantity":
+    "Set the quantity available in Seller Hub (1 for a graded card), then check again.",
+  "channels.ebay.matches.legacy.blocker.grading":
+    "Add the grader, grade and certificate number in Seller Hub, then check again.",
+  "channels.ebay.matches.legacy.blocker.duplicate":
+    "This graded card is listed more than once on eBay. End the extra listing in Seller Hub.",
+  "channels.ebay.matches.legacy.moved": "Moved {count} listings. Check again to link them to your inventory.",
+  "channels.ebay.matches.legacy.moved_single": "Moved 1 listing. Check again to link it to your inventory.",
+  "channels.ebay.matches.legacy.refused":
+    "eBay didn’t move this listing (error {code}). It usually needs business policies with immediate payment and an item location; set them in Seller Hub, then check again.",
+  "channels.ebay.matches.legacy.refused_later": "eBay didn’t move this listing. Try again later.",
+  "channels.ebay.matches.legacy.uncertain":
+    "We couldn’t confirm every move. Check again to see which listings moved; Chase Sets doesn’t retry a move on its own.",
   "channels.ebay.awaiting": "Complete consent on eBay. You will return here when you finish.",
   "channels.ebay.tryAgain": "We could not confirm authorization. Review the permissions and try again.",
   "channels.ebay.setupRequired":

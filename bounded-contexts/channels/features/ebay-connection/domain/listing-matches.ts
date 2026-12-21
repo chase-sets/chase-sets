@@ -2,6 +2,13 @@ import { createHash } from "node:crypto";
 import { EbaySetupError } from "./setup-material";
 import type { ChannelExistingListingManaged } from "../../listing-composition/domain/contracts";
 import { deriveChannelListingId } from "../../listing-composition/domain/canonical";
+import {
+  legacyBlocker,
+  maximumAdoptions,
+  type LegacyBlocker,
+  type LegacyCensus,
+  type LegacyProgress,
+} from "./legacy-listings";
 
 export type EbayOffer = Readonly<{
   listingId: string;
@@ -17,7 +24,13 @@ export type EbayOffer = Readonly<{
   supported: boolean;
 }>;
 
-export type ListingCheckpoint = { census: string; checked: number; total: number; offers: EbayOffer[] };
+export type ListingCheckpoint = {
+  census: string;
+  checked: number;
+  total: number;
+  offers: EbayOffer[];
+  legacy?: LegacyProgress;
+};
 
 export type Stock = Readonly<{
   listingId: string;
@@ -54,10 +67,17 @@ export type Scan = {
   assigned: Assignment[];
   dismissed: string[];
   proof: string;
+  // Absent on scans committed before the listing census existed; publication
+  // treats anything but "complete" as unknown listings outside Chase Sets.
+  legacy?: LegacyCensus["status"];
+  // Listings Chase Sets moved into the Inventory API. Their offers carry the
+  // location eBay created for the move, so matching ignores that location.
+  adopted?: string[];
 };
 type Command =
   | { intent: "scan" }
-  | { intent: "review" | "manage"; proof: string; choices: string[]; confirmUnknown?: boolean };
+  | { intent: "review" | "manage"; proof: string; choices: string[]; confirmUnknown?: boolean }
+  | { intent: "adopt"; proof: string; choices: string[]; confirm: true };
 
 function digest(value: unknown) {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -67,8 +87,24 @@ function token(value: unknown): value is string {
 }
 export function parseMatchCommand(body: unknown): Command {
   if (!body || typeof body !== "object") throw new EbaySetupError("invalid-selection");
-  const { intent, proof, choices, confirmUnknown } = body as Record<string, unknown>;
+  const { intent, proof, choices, confirmUnknown, confirm } = body as Record<string, unknown>;
   if (intent === "scan" && Object.keys(body).length === 1) return { intent };
+  if (intent === "adopt") {
+    if (
+      !token(proof) ||
+      Object.keys(body).length !== 4 ||
+      typeof confirm !== "boolean" ||
+      !Array.isArray(choices) ||
+      !choices.length ||
+      choices.length > maximumAdoptions ||
+      !choices.every(token) ||
+      new Set(choices).size !== choices.length
+    )
+      throw new EbaySetupError("invalid-selection");
+    // A move is one-way on eBay, so the seller states it each time.
+    if (!confirm) throw new EbaySetupError("move-unconfirmed");
+    return { intent, proof, choices, confirm };
+  }
   if (
     (intent !== "review" && intent !== "manage") ||
     !token(proof) ||
@@ -92,6 +128,7 @@ export function matchEbayListings(
   stock: readonly Stock[],
   previous: Scan | null,
   command: Command,
+  census: LegacyCensus,
 ) {
   const prior = previous?.bindingId === scope.bindingId ? previous : null;
   const sameConnection = prior?.connectionId === scope.connectionId && prior.setupGeneration === scope.setupGeneration;
@@ -105,7 +142,22 @@ export function matchEbayListings(
   const ended = (prior?.assigned ?? []).filter(
     (link) => link.managed && link.connectionId === scope.connectionId && !active.includes(link),
   );
-  const snapshot = digest([scope, offers, stock]);
+  // A listing the Inventory API already reports is not also a legacy listing.
+  const listed = new Set(offers.map((o) => o.listingId));
+  const legacy = census.status === "complete" ? census.listings.filter((l) => !listed.has(l.listingId)) : [];
+  const adopted = new Set(
+    (prior?.adopted ?? []).filter((id) => listed.has(id) || legacy.some((l) => l.listingId === id)),
+  );
+  // Without legacy listings or moves, the digest (and every earlier proof) is unchanged.
+  const snapshot = digest(
+    legacy.length || adopted.size ? [scope, offers, stock, legacy, [...adopted].sort()] : [scope, offers, stock],
+  );
+  const certificates = new Map<string, number>();
+  for (const certificate of [
+    ...offers.map((o) => o.certificate),
+    ...legacy.flatMap((l) => l.items.map((i) => i.certificate)),
+  ])
+    if (certificate) certificates.set(certificate, (certificates.get(certificate) ?? 0) + 1);
   if (
     command.intent !== "scan" &&
     (!sameConnection ||
@@ -128,12 +180,11 @@ export function matchEbayListings(
       priceUsd: offer.priceUsd,
       certificate: offer.certificate,
     };
-    const duplicate = offers.some(
-      (other) =>
-        other !== offer &&
-        ((offer.certificate && offer.certificate === other.certificate) ||
-          (other.listingId === offer.listingId && other.variation === offer.variation)),
-    );
+    const duplicate =
+      (offer.certificate !== null && certificates.get(offer.certificate)! > 1) ||
+      offers.some(
+        (other) => other !== offer && other.listingId === offer.listingId && other.variation === offer.variation,
+      );
     const identity = stock.filter((item) =>
       offer.product
         ? item.product === offer.product
@@ -142,7 +193,7 @@ export function matchEbayListings(
     const candidates = identity.filter(
       (item) =>
         item.condition === offer.condition &&
-        item.location === offer.location &&
+        (item.location === offer.location || adopted.has(offer.listingId)) &&
         item.quantity === offer.quantity &&
         item.graded === Boolean(offer.certificate) &&
         item.certificate === offer.certificate,
@@ -275,12 +326,59 @@ export function matchEbayListings(
     }
     return display(managed ? "managed" : "linked");
   });
-  if (selected.size || (command.intent === "manage" && !approved.length))
+  const moves = new Set(command.intent === "adopt" ? command.choices : []);
+  const adopt: string[] = [];
+  const legacyRows = legacy.map((listing) => {
+    const identity = stock.filter((item) =>
+      listing.items.some((entry) =>
+        entry.product
+          ? item.product === entry.product
+          : entry.variation !== null && createHash("sha256").update(item.itemId).digest("hex") === entry.variation,
+      ),
+    );
+    // A live listing outside Chase Sets reserves every copy it could be.
+    for (const item of identity) heldItems.add(item.itemId);
+    for (const entry of listing.items)
+      if (entry.product && !identity.some((item) => item.product === entry.product)) heldProducts.add(entry.product);
+    let match: "matched" | "unknown" | "unmatched" =
+      identity.length || listing.items.some((entry) => entry.product) ? "matched" : "unknown";
+    if (match === "unknown") {
+      const dismissal = digest(["legacy", listing]);
+      if (
+        scope.writable &&
+        ((command.intent === "review" && command.confirmUnknown) || prior?.dismissed.includes(dismissal))
+      ) {
+        dismissed.push(dismissal);
+        match = "unmatched";
+      } else unidentified = true;
+    }
+    const blocker: LegacyBlocker | null = listing.items.some(
+      (entry) => entry.certificate && certificates.get(entry.certificate)! > 1,
+    )
+      ? "duplicate"
+      : legacyBlocker(listing);
+    const adoptKey = scope.writable && !blocker ? digest([snapshot, "adopt", listing.listingId]) : null;
+    if (adoptKey && moves.delete(adoptKey)) adopt.push(listing.listingId);
+    const single = listing.items.length === 1 ? listing.items[0]! : null;
+    return {
+      title: listing.title,
+      quantity: single?.quantity ?? null,
+      priceUsd: single?.priceUsd ?? null,
+      certificate: single?.certificate ?? null,
+      items: listing.items.length,
+      match,
+      matches: identity.length,
+      blocker,
+      adoptKey,
+    };
+  });
+  if (selected.size || moves.size || (command.intent === "manage" && !approved.length))
     throw new EbaySetupError("generation-conflict");
+  if (command.intent === "adopt" && !adopt.length) throw new EbaySetupError("generation-conflict");
   const count = (status: string) => visible.filter((row) => row.status === status).length;
   const linked = count("linked") + count("managed"),
     needsReview = count("review"),
-    unknown = count("unknown");
+    unknown = count("unknown") + legacyRows.filter((row) => row.match === "unknown").length;
   const proof = digest([
     snapshot,
     assigned.map((link) => [link.externalOfferId, link.listingId, link.managed]),
@@ -296,10 +394,13 @@ export function matchEbayListings(
     assigned,
     dismissed,
     proof,
+    legacy: census.status,
+    ...(adopted.size ? { adopted: [...adopted].sort() } : {}),
   };
   return {
     approved,
     ended,
+    adopt,
     scan,
     screen: {
       found: visible.length,
@@ -313,8 +414,13 @@ export function matchEbayListings(
       untouched: visible.length - linked - needsReview,
       rows: visible,
       proof,
-      held: unidentified || heldItems.size > 0 || heldProducts.size > 0,
+      held: unidentified || heldItems.size > 0 || heldProducts.size > 0 || census.status !== "complete",
       canReview: scope.writable && (unknown > 0 || visible.some((row) => row.leaveKey !== null)),
+      legacy: {
+        census: census.status,
+        adoptable: legacyRows.filter((row) => row.adoptKey !== null).length,
+        rows: legacyRows,
+      },
     },
   };
 }

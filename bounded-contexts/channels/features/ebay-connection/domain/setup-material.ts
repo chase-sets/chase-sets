@@ -14,7 +14,9 @@ export class EbaySetupError extends Error {
       | "invalid-selection"
       | "generation-conflict"
       | "credential-not-current"
-      | "read-only",
+      | "read-only"
+      | "move-unconfirmed"
+      | "adoption-uncertain",
   ) {
     super(code);
   }

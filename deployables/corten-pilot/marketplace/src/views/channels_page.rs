@@ -845,6 +845,7 @@ fn EbayCheck<'a>(t: ChannelsMsg, id: &'a str, check: &'a crate::ebay_matches::Ma
                     {match check.reason.as_deref() {
                         Some("generation-conflict") => t.ebay_matches_stale(),
                         Some("inventory-changing") => t.ebay_matches_changing(),
+                        Some("adoption-uncertain") => t.ebay_matches_legacy_uncertain(),
                         _ if check.confirmation_failed => t.ebay_matches_not_applied(),
                         _ => t.ebay_matches_incomplete(),
                     }}
@@ -890,7 +891,7 @@ pub fn EbayMatchesPage<'a>(
                 if screen.summary && screen.held {
                     <p class={Banner}>{t.ebay_matches_summary()}</p>
                 }
-                if !screen.summary && screen.found == 0 {
+                if !screen.summary && screen.found == 0 && screen.legacy.as_ref().is_none_or(|l| l.rows.is_empty()) {
                     <p class={Strong}>{t.ebay_matches_empty()}</p>
                 }
                 if screen.needs_access {
@@ -917,6 +918,12 @@ pub fn EbayMatchesPage<'a>(
                                 <div class={Card}>
                                     <span class={Strong}>{row.title.as_deref().unwrap_or(t.ebay_matches_unknown())}</span>
                                     <OfferFacts t={t} row={row} />
+                                </div>
+                            }
+                            for row in screen.legacy.iter().flat_map(|l| &l.rows).filter(|r| r.identity == "unknown") {
+                                <div class={Card}>
+                                    <span class={Strong}>{row.title.as_deref().unwrap_or(t.ebay_matches_unknown())}</span>
+                                    <LegacyFacts t={t} row={row} />
                                 </div>
                             }
                             <label class={Row}>
@@ -984,6 +991,9 @@ pub fn EbayMatchesPage<'a>(
                         </section>
                     }
                 </div>
+                if let Some(legacy) = &screen.legacy {
+                    <EbayLegacyPanel t={t} id={id} screen={screen} legacy={legacy} />
+                }
                 <p class={Muted}>{t.ebay_matches_scope()}</p>
             } else {
                 <div class={Banner} role="alert">
@@ -1001,6 +1011,133 @@ pub fn EbayMatchesPage<'a>(
                 <a href={url::EbayConnect { place: EbayPlace::connection(id) }}>{t.ebay_matches_back()}</a>
             </p>
         </section>
+    }
+}
+
+/// Why a listing made outside Chase Sets stays on eBay, and the one thing the seller can do.
+fn blocker_words(t: ChannelsMsg, blocker: &str) -> &str {
+    match blocker {
+        "format" => t.ebay_matches_legacy_blocker_format(),
+        "marketplace" => t.ebay_matches_legacy_blocker_marketplace(),
+        "on-hold" => t.ebay_matches_legacy_blocker_on_hold(),
+        "variations" => t.ebay_matches_legacy_blocker_variations(),
+        "missing-sku" => t.ebay_matches_legacy_blocker_missing_sku(),
+        "lot" => t.ebay_matches_legacy_blocker_lot(),
+        "price" => t.ebay_matches_legacy_blocker_price(),
+        "quantity" => t.ebay_matches_legacy_blocker_quantity(),
+        "grading" => t.ebay_matches_legacy_blocker_grading(),
+        "duplicate" => t.ebay_matches_legacy_blocker_duplicate(),
+        _ => t.ebay_matches_unsupported(),
+    }
+}
+
+/// The census of listings made outside the Inventory API: counts first, then the move form with
+/// every listing that can move preselected (up to the per-move limit), and the listings that stay
+/// folded behind a disclosure with their reasons.
+#[component(css = ChannelsPage)]
+fn EbayLegacyPanel<'a>(
+    t: ChannelsMsg,
+    id: &'a str,
+    screen: &'a crate::ebay_matches::Matches,
+    legacy: &'a crate::ebay_matches::Legacy,
+) -> impl Render {
+    let model = matches_url(id, false);
+    let f = crate::ebay_matches::Choices::FIELDS;
+    let staying = legacy.rows.iter().filter(|r| r.adopt_key.is_none()).count();
+    html! {
+        <section class={Section}>
+            <h2 class={PartTitle}>{t.ebay_matches_legacy_title()}</h2>
+            if legacy.census == "needs-access" {
+                <div class={Banner} data-tone="warning">
+                    <p>{t.ebay_matches_legacy_needs_access()}</p>
+                    <a
+                        href={url::EbayConnect { place: EbayPlace { publication: Some("true".to_owned()), ..EbayPlace::connection(id) } }}
+                    >
+                        {t.ebay_matches_legacy_reconnect()}
+                    </a>
+                </div>
+            } else if legacy.rows.is_empty() {
+                <p class={Muted}>{t.ebay_matches_legacy_none()}</p>
+            } else {
+                <p class={Muted}>{t.ebay_matches_legacy_intro()}</p>
+                <div class={Row} role="status">
+                    <span class={Badge} data-tone="success">{t.ebay_matches_legacy_can_move(legacy.adoptable)}</span>
+                    <span class={Badge}>{t.ebay_matches_legacy_stay(staying)}</span>
+                </div>
+                if let Some(adoption) = &screen.adoption {
+                    <div class={Banner} data-tone="success" role="status">
+                        if adoption.moved == 1 {
+                            <p>{t.ebay_matches_legacy_moved_single()}</p>
+                        } else if adoption.moved > 1 {
+                            <p>{t.ebay_matches_legacy_moved(adoption.moved)}</p>
+                        }
+                    </div>
+                    for refusal in &adoption.refused {
+                        <div class={Card}>
+                            <span class={Strong}>{refusal.title.as_deref().unwrap_or(t.ebay_matches_unknown())}</span>
+                            if let Some(code) = refusal.error_id {
+                                <p class={Muted}>{t.ebay_matches_legacy_refused(code)}</p>
+                            } else {
+                                <p class={Muted}>{t.ebay_matches_legacy_refused_later()}</p>
+                            }
+                        </div>
+                    }
+                } else if legacy.adoptable > 0 && !screen.needs_access {
+                    <form class={Section} method="post" action={&model} data-patch>
+                        <h3 class={Strong}>{t.ebay_matches_legacy_move_title()}</h3>
+                        <p class={Muted}>{t.ebay_matches_legacy_move_intro()}</p>
+                        <input type="hidden" name={f.intent} value="adopt">
+                        <input type="hidden" name={f.proof} value={&screen.proof}>
+                        for (index, (row, key)) in legacy.rows.iter().filter_map(|r| r.adopt_key.as_ref().map(|k| (r, k))).enumerate() {
+                            <label class={(Card, Check)}>
+                                <input type="checkbox" name={f.choices} value={key} checked={index < 25}>
+                                <span>
+                                    <span class={Strong}>{row.title.as_deref().unwrap_or(t.ebay_matches_unknown())}</span>
+                                    <LegacyFacts t={t} row={row} />
+                                </span>
+                            </label>
+                        }
+                        if legacy.adoptable > 25 { <p class={Muted}>{t.ebay_matches_legacy_move_limit()}</p> }
+                        <label class={Check}>
+                            <input type="checkbox" name={f.confirm_move} value="yes" required={true}>
+                            <span class={Strong}>{t.ebay_matches_legacy_confirm()}</span>
+                        </label>
+                        <p class={Row}><button type="submit" class={Button}>{t.ebay_matches_legacy_move()}</button></p>
+                    </form>
+                }
+                if staying > 0 {
+                    <details class={Fold}>
+                        <summary>{t.ebay_matches_legacy_staying()}</summary>
+                        <div class={FoldBody}>
+                            for row in legacy.rows.iter().filter(|r| r.adopt_key.is_none()) {
+                                <section class={Card}>
+                                    <span class={Strong}>{row.title.as_deref().unwrap_or(t.ebay_matches_unknown())}</span>
+                                    <LegacyFacts t={t} row={row} />
+                                    <p class={Muted}>{blocker_words(t, row.blocker.as_deref().unwrap_or_default())}</p>
+                                </section>
+                            }
+                        </div>
+                    </details>
+                }
+            }
+        </section>
+    }
+}
+
+#[component(css = ChannelsPage)]
+fn LegacyFacts<'a>(t: ChannelsMsg, row: &'a crate::ebay_matches::LegacyListing) -> impl Render {
+    html! {
+        <span class={Row}>
+            if let Some(price) = offer_price(t, row.price_usd.as_deref()) { <strong>{price}</strong> }
+            if let Some(quantity) = row.quantity { <span>{t.ebay_matches_quantity(quantity)}</span> }
+            if row.items > 1 { <span>{t.ebay_matches_legacy_variations(row.items)}</span> }
+            if let Some(number) = &row.certificate { <span>{t.ebay_matches_certificate(number)}</span> }
+            if row.matches > 0 {
+                <span>{t.ebay_matches_legacy_in_stock(row.matches)}</span>
+            } else if row.identity == "unknown" {
+                <span>{t.ebay_matches_legacy_not_in_stock()}</span>
+            }
+        </span>
     }
 }
 

@@ -558,9 +558,29 @@ is unchanged; incomplete scans keep publication paused.
 
 An **eBay Listing Scan** records which stock an existing Inventory API offer
 reserves or leaves unresolved for one seller binding, Sandbox connection and
-setup generation. A complete scan releases unrelated stock for normal publication.
-Only the seller's management confirmation installs a publication identity.
-A complete rescan ends links to absent offers without implying a sale.
+setup generation. A complete scan releases unrelated stock for normal publication
+only when its eBay Listing Census is also complete. Only the seller's management
+confirmation installs a publication identity. A complete rescan ends links to
+absent offers without implying a sale.
+
+## eBay Listing Census
+
+An **eBay Listing Census** is the complete read of a seller's active eBay
+listings through the Listing API, including listings made in Seller Hub, the
+Trading API or other tools that the Inventory API cannot see. Each such
+**legacy listing** holds the stock and eBay products it could be, never links
+or ends anything, and disappearing from the census never implies a sale. A
+grant without the census scope leaves the census as needs-access, which keeps
+unmanaged stock held until the seller reconnects.
+
+## eBay Listing Move
+
+An **eBay Listing Move** is the seller's confirmed, one-way request that eBay's
+bulkMigrateListing convert an eligible legacy listing (fixed price, eBay US,
+one item with a custom label, not on hold) into Inventory API objects without
+relisting it. The scan records moved listing IDs so their offers can link
+despite the location eBay created for the move. A move whose outcome is
+uncertain is never repeated automatically; the next check shows what moved.
 
 ## eBay Seller Setup Selection
 

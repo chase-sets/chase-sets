@@ -29,7 +29,9 @@ export const listingCheckMigrations: readonly BcSchemaMigration[] = [
 ];
 
 type Request = { action: ReturnType<typeof parseMatchCommand>; context: EventStoreContext };
-type Result = ReturnType<typeof matchEbayListings>["screen"];
+type Result = ReturnType<typeof matchEbayListings>["screen"] & {
+  adoption?: { moved: number; refused: { title: string | null; errorId: number | null }[] };
+};
 type Status = {
   state: "checking" | "failed";
   checked: number;
@@ -114,17 +116,29 @@ export async function claimCheck(db: PgQueryable) {
 export async function saveProgress(db: PgQueryable, job: Claim, checkpoint: ListingCheckpoint) {
   // Preserve the object key order used by the preview digest across restarts.
   // Discovery saves zero once per new census. A resumed batch can reset the
-  // transient retry count, never the budget for starting over.
+  // transient retry count, never the budget for starting over. Listing census
+  // pages save beside a finished inventory census (even an empty one), which
+  // is progress, not a restart.
   const { rows } = await db.query<{ restarts: number }>(
     `UPDATE channels_ebay_listing_checks SET checked=$3,total=$4,checkpoint=$5,
    due_at=least(deadline_at,clock_timestamp()+interval '90 seconds'),
-   restarts=restarts+CASE WHEN $3=0 AND checkpoint IS NOT NULL THEN 1 ELSE 0 END,
+   restarts=restarts+CASE WHEN $3=0 AND checkpoint IS NOT NULL AND ($5::text)::jsonb->'legacy' IS NULL THEN 1 ELSE 0 END,
    attempts=CASE WHEN checked<$3 THEN 1 ELSE attempts END
    WHERE binding_id=$1 AND lease_id=$2 AND due_at>clock_timestamp() RETURNING restarts`,
     [job.bindingId, job.lease, checkpoint.checked, checkpoint.total, JSON.stringify(checkpoint)],
   );
   if (!rows.length) throw new EbaySetupError("generation-conflict");
   if (rows[0]!.restarts >= 3) throw new EbaySetupError("inventory-changing");
+}
+
+// Keeps the lease for a confirmed move that runs after the matching commit.
+export async function extendCheck(db: PgQueryable, job: Claim) {
+  const { rows } = await db.query(
+    `UPDATE channels_ebay_listing_checks SET due_at=least(deadline_at,clock_timestamp()+interval '90 seconds')
+   WHERE binding_id=$1 AND lease_id=$2 AND due_at>clock_timestamp() RETURNING binding_id`,
+    [job.bindingId, job.lease],
+  );
+  if (!rows.length) throw new EbaySetupError("generation-conflict");
 }
 
 export async function finishCheck(
