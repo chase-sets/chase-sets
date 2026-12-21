@@ -313,6 +313,8 @@ groups! {
         streams: &[];
     "payment-orders" => chase_sets_payments_order_input_runner,
         streams: &[];
+    "wallet-funding" => chase_sets_payments_wallet_funding_runner,
+        streams: chase_sets_payments_wallet_funding_runner::STREAM_PREFIXES;
     "account-appeal" => chase_sets_account_appeal_runner,
         streams: &[];
     "terms-attention" => chase_sets_commercial_terms_attention_runner,
