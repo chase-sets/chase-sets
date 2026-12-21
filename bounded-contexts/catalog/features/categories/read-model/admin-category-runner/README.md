@@ -35,8 +35,8 @@ The page upserts keep the incumbent's column list and conflict clause and
 run as one statement that reads the category once, as the incumbent binds one
 set of values into both tables. It reads the values in the statement rather
 than binding them back from JavaScript: the texts and status as stored, the
-jsonb name and description maps as stored (the category group writes only string texts, which
-`JSON.parse` and `JSON.stringify` keep), the parent as
+jsonb name and description maps as stored (the category group writes only
+string texts, which `JSON.parse` and `JSON.stringify` keep), the parent as
 `{categoryId, name}` only when the parent id and the parent's name are both
 non-empty (`a && b`), and `updated_at` truncated to whole milliseconds, as
 node-postgres reads it into a JavaScript `Date`. The plan is `refresh` in
@@ -49,7 +49,8 @@ practice such a fact is never applied by that projection and both admin
 groups hold on it as a dependency wait. The throw is deterministic, so a
 retry of the category stream never marks the fact applied, and the hold
 stops the whole group, not one stream, on both sides. The page tables
-reference `catalog_categories`, which the refresh has just read, so PostgreSQL's rejections are not expected.
+reference `catalog_categories`, which the refresh has just read, so
+PostgreSQL's rejections are not expected.
 
 Catalog declares no group for this projection, so the runtime gives it a
 local one: revision 1, no owned tables and no reset of its own. A recovery or
@@ -86,4 +87,5 @@ both groups.
 Before wiring, census the stored category facts for the stalling shapes
 above, and for non-created category facts outside `catalog.category-`, which
 hold both groups indefinitely. Wire `category` no later than this group:
-until the category projection moves natively, this group waits on whichever host applies it.
+until the category projection moves natively, this group waits on whichever
+host applies it.
