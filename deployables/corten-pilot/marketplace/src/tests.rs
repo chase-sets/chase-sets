@@ -25888,6 +25888,8 @@ async fn channels_lists_the_connections_by_status_and_page_and_shows_a_connectio
     assert!(
         text(&html).contains("No channel connections")
             && html.contains(r#"href="/account/channels?status=paused" aria-current="page""#)
+            && html.contains(r#"class="empty-state__empty-state" aria-label="No channel connections" data-state="empty""#),
+        "{html}"
     );
     let (status, _, html) = pilot.send(get("/account/channels?status=disconnected", Some("channeler"))).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY);
