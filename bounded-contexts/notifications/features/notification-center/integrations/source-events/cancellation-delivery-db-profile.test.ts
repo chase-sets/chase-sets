@@ -56,7 +56,9 @@ describe("cancellation delivery ownership", () => {
       expect(invocations[0]?.slice(-4)).toEqual(["--filter", "@chase-sets/notifications", "run", "test:db"]);
       const selected = candidates.find((workspace) => workspace.name === notifications!.name)!;
       expect(selected.packageJson.chaseSets?.testProfile).toBe("db");
-      expect(selected.packageJson.scripts["test:db"]).toBe(`vitest run --config ./tests/vitest.config.mjs ${dbFiles.join(" ")}`);
+      expect(selected.packageJson.scripts["test:db"]).toBe(
+        `vitest run --config ./tests/vitest.config.mjs ${dbFiles.join(" ")}`,
+      );
       for (const script of ["test", "test:unit", "test:fast", "test:watch"])
         expect(selected.packageJson.scripts[script], `${script} excludes DB tests`).toContain(
           "--exclude **/*.db.test.ts",

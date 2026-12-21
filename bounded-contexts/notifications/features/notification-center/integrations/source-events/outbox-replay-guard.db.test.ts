@@ -59,14 +59,14 @@ it("fails a delivery replayed after the outbox sweep instead of sending it again
     const at = (days: number) => new Date(Date.parse(occurredAt) + days * DAY_MS).toISOString();
     const outbox = createPostgresNotificationOutbox({ db: pool, now: () => new Date(clock) });
     let position = 0;
-    async function enqueue(key: string, availableAt?: string) {
+    async function enqueue(key: string, availableAt?: string, factAt = occurredAt) {
       position += 1;
       await outbox.enqueueNotification({
         message: message(key),
         source: {
           sourceEventId: `evt_${key}`,
           sourceGlobalPosition: String(position),
-          occurredAt,
+          occurredAt: factAt,
           projectionName: "synthetic-order-email-projection",
         },
         ...(availableAt ? { availableAt } : {}),
@@ -133,29 +133,37 @@ it("fails a delivery replayed after the outbox sweep instead of sending it again
     expect(await claim(new Date(clock).toISOString())).toEqual(["ord_late"]);
     await send("ord_late", new Date(clock).toISOString());
 
+    // A recent fact whose claim expires without a send.
+    clock = Date.parse(at(59));
+    await enqueue("ord_stuck", undefined, at(59));
+    expect(await claim(at(59))).toEqual(["ord_stuck"]);
+
     // The sweep removes the terminal rows; the replay inserts them again as
-    // pending, and the claim fails them without sending.
+    // pending. In one claim the replayed rows fail without sending, while a
+    // fresh fact and the expired claim are still claimed.
     await pool.query("DELETE FROM notification_outbox WHERE status = 'sent'");
     clock = Date.parse(at(60));
     await enqueue("ord_first");
     await enqueue("ord_scheduled", at(14));
     await enqueue("ord_late");
-    expect(await claim(at(60))).toEqual([]);
+    await enqueue("ord_fresh", undefined, at(60));
+    expect(await claim(at(60))).toEqual(["ord_fresh", "ord_stuck"]);
+    const suppressed = { status: "failed", attempt_count: 0, last_error: REPLAYED_AFTER_RETENTION_LAST_ERROR };
     expect(await rows()).toEqual([
-      { order_id: "ord_first", status: "failed", attempt_count: 0, last_error: REPLAYED_AFTER_RETENTION_LAST_ERROR },
-      { order_id: "ord_late", status: "failed", attempt_count: 0, last_error: REPLAYED_AFTER_RETENTION_LAST_ERROR },
-      {
-        order_id: "ord_scheduled",
-        status: "failed",
-        attempt_count: 0,
-        last_error: REPLAYED_AFTER_RETENTION_LAST_ERROR,
-      },
+      { order_id: "ord_first", ...suppressed },
+      { order_id: "ord_fresh", status: "sending", attempt_count: 1, last_error: null },
+      { order_id: "ord_late", ...suppressed },
+      { order_id: "ord_scheduled", ...suppressed },
+      { order_id: "ord_stuck", status: "sending", attempt_count: 2, last_error: null },
     ]);
+
+    await send("ord_fresh", at(60));
+    await send("ord_stuck", at(60));
 
     // A later replay over the failed rows leaves them failed and unsent.
     await enqueue("ord_first");
     expect(await claim(at(61))).toEqual([]);
-    expect((await rows()).map((row) => row.status)).toEqual(["failed", "failed", "failed"]);
+    expect((await rows()).map((row) => row.status)).toEqual(["failed", "sent", "failed", "failed", "sent"]);
   } finally {
     try {
       await schema?.close();
