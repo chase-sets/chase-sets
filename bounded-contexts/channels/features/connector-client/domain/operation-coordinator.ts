@@ -102,6 +102,13 @@ type Ports = Readonly<{
   request(request: Request, options?: ConnectorRequestOptions): Promise<Response>;
   clock: Readonly<{ now(): number; monotonic?(): number }>;
   wait?(ms: number, signal: AbortSignal): Promise<void>;
+  /**
+   * Holds the browser worker alive and returns the release. Chrome ends an idle extension service worker
+   * 30 seconds after its last event or extension API call, and an in-flight fetch does not count, so a
+   * staged-import reservation holds it from preparation through its report, including floor waits, slow
+   * Staged reads and the reconciliation read. Issue: https://github.com/chase-sets/chase-sets/issues/12625
+   */
+  keepAlive?(): () => void;
   /** The extension-wide host scheduler. Every connector profile uses this shared scheduler. */
   scheduler: ReturnType<typeof createTcgplayerScheduler>;
 }>;
@@ -734,6 +741,21 @@ export function createConnectorOperationCoordinator(transport: Ports) {
     );
   }
   async function process(
+    input: CoordinatorInput,
+    state: OperationJournal,
+    reservation: OperationReservation,
+  ): Promise<CoordinatorResult> {
+    const release =
+      executors.get(reservation.executorKey)?.providerRequests === "tcgplayer-staged-import"
+        ? ports.keepAlive?.()
+        : undefined;
+    try {
+      return await processReservation(input, state, reservation);
+    } finally {
+      release?.();
+    }
+  }
+  async function processReservation(
     input: CoordinatorInput,
     state: OperationJournal,
     reservation: OperationReservation,

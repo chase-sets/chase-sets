@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/catalog/features/display-templates/read-model/display-template-runner",
+  "holds": "The Catalog display template runner holds Catalog's display template upsert and status update and their admin realtime invalidations, and reads the shared Fact.",
+  "manifest": "356d7cd87fd48de195efe9b84847441fbf92e7a25bd3a005069d2ba0c48dd360",
+  "consumers": {
+    "examples/catalog_display_template_runner_parity.rs": "6a75214ec6cdc5a902a12987e0f4c10a05593b011563d3b7d3b3c338be14eb23",
+    "src/lib.rs": "b891d4ed19d042a08d6d97481d050f7e53feee9903a57ef981299f99f439c050",
+    "src/postgres.rs": "6ca74e87ac09cce23f8173d1377c455d52a00d002a054c586d89fd24b406ad8e",
+    "src/tests.rs": "8a6778bd474fa25104ab9cc930321db57ae0ea40927110603550f69480c0fd52"
+  }
+}

@@ -8,11 +8,11 @@
 //! | `GET /access?search` | the attention queue and the accounts found | `accounts.view` |
 //! | `GET /access/accounts?search&status&limit&offset` | the accounts | `accounts.view` |
 //! | `GET /access/users?...` | the users | `security.manage` |
-//! | `GET /access/memberships?...` | the memberships | `memberships.view` |
-//! | `GET /access/invitations?...` | the invitations | `memberships.view` |
-//! | `GET /access/api-keys?...` | the API keys | `security.manage` |
+//! | `GET /access/memberships?...&account` | the memberships, of one account when `account` names it | `memberships.view` |
+//! | `GET /access/invitations?...&account` | the invitations, of one account when `account` names it | `memberships.view` |
+//! | `GET /access/api-keys?...&account` | the API keys, of one account's members when `account` names it | `security.manage` |
 //! | `GET /access/users/{id}`, `GET /access/api-keys/{id}` | its account's workspace (a redirect), else the list searched for it | `security.manage` |
-//! | `GET /access/accounts/{id}?tab&afterWrite`, `POST` | an account's workspace; its forms | `accounts.view`, and each form what admin-web shows it for |
+//! | `GET /access/accounts/{id}?tab&user&membership&invitation&apiKey&afterWrite`, `POST` | an account's workspace (the first page of each list, and the named record); its forms | `accounts.view`, and each form what admin-web shows it for |
 //! | `GET /access/sessions?...` | Auth's sessions | `security.manage` |
 //! | `GET /access/sessions/{id}?afterWrite`, `POST` | a session's page; its switch and revoke (`sessions`) | `security.manage` |
 //!
@@ -69,6 +69,8 @@ pub mod url {
     }
 
     /// A list's filters (the filter form's fields) and page (`limit`, `offset`, as admin-web's).
+    /// `account` keeps the memberships, invitations and API keys lists to one account's, as an
+    /// account's workspace links them; the other lists have no such filter.
     #[derive(Clone, Debug, Default, Fields, Route)]
     #[route(query)]
     pub struct ListQuery {
@@ -76,6 +78,7 @@ pub mod url {
         pub status: Option<String>,
         pub limit: Option<u32>,
         pub offset: Option<u32>,
+        pub account: Option<String>,
     }
 
     #[derive(Clone, Debug, Default)]
@@ -199,6 +202,8 @@ pub struct Read {
     pub status: Option<String>,
     pub limit: u32,
     pub offset: u32,
+    /// The one account the list is kept to, for a list Identity filters by account.
+    pub account: Option<String>,
 }
 
 impl Read {
@@ -209,7 +214,14 @@ impl Read {
             status,
             limit: query.limit.filter(|l| *l > 0).unwrap_or(PAGE_SIZE).min(MAX_PAGE_SIZE),
             offset: query.offset.unwrap_or(0),
+            account: None,
         }
+    }
+
+    /// The list kept to the account its query names, for a list Identity filters by account.
+    pub fn of_account(query: &url::ListQuery, statuses: &[&str]) -> Self {
+        let account = query.account.as_deref().map(str::trim).filter(|a| !a.is_empty()).map(str::to_owned);
+        Read { account, ..Read::of(query, statuses) }
     }
 
     /// The Identity API's query (`identityListQuery`).
@@ -221,6 +233,9 @@ impl Read {
         if !self.search.is_empty() {
             query.push_str(&format!("&search={}", crate::api::segment(&self.search)));
         }
+        if let Some(account) = &self.account {
+            query.push_str(&format!("&accountId={}", crate::api::segment(account)));
+        }
         query
     }
 
@@ -231,6 +246,7 @@ impl Read {
             status: self.status.clone(),
             limit: (self.limit != PAGE_SIZE).then_some(self.limit),
             offset: (offset > 0).then_some(offset),
+            account: self.account.clone(),
         }
     }
 }
@@ -340,7 +356,7 @@ async fn memberships(
     headers: HeaderMap,
     Params(route): Params<teams::Memberships>,
 ) -> HtmlResult {
-    let read = Read::of(&route.query, MEMBERSHIP_STATUSES);
+    let read = Read::of_account(&route.query, MEMBERSHIP_STATUSES);
     let screen = match read_list::<Membership>(&config, &headers, Kind::Memberships, &read).await {
         Ok(list) => ListScreen { list },
         Err(error) => return read_failed(&req, error, false),
@@ -356,7 +372,7 @@ async fn invitations(
     headers: HeaderMap,
     Params(route): Params<teams::Invitations>,
 ) -> HtmlResult {
-    let read = Read::of(&route.query, INVITATION_STATUSES);
+    let read = Read::of_account(&route.query, INVITATION_STATUSES);
     let screen = match read_list::<Invitation>(&config, &headers, Kind::Invitations, &read).await {
         Ok(list) => ListScreen { list },
         Err(error) => return read_failed(&req, error, false),
@@ -372,7 +388,7 @@ async fn api_keys(
     headers: HeaderMap,
     Params(route): Params<people::ApiKeys>,
 ) -> HtmlResult {
-    let read = Read::of(&route.query, API_KEY_STATUSES);
+    let read = Read::of_account(&route.query, API_KEY_STATUSES);
     let screen = match read_list::<ApiKey>(&config, &headers, Kind::ApiKeys, &read).await {
         Ok(list) => ListScreen { list },
         Err(error) => return read_failed(&req, error, false),

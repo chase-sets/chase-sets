@@ -214,6 +214,11 @@ describe("release-lag/v1", () => {
     expect(workflow).toContain("RELEASE_ACTIVE");
     expect(workflow).toContain("node scripts/release-deployment-scope.mjs");
     expect(workflow).toContain("--out artifacts/release-health/delivery-health/delivery-health.json");
+    expect(workflow).toContain(
+      '"repos/${GITHUB_REPOSITORY}/actions/workflows/platform-production.yml/runs?per_page=100" |',
+    );
+    expect(workflow).toContain('jq --arg sha "$main_sha"');
+    expect(workflow).not.toContain('--jq --arg sha "$main_sha"');
     expect(workflow).toContain("Enforce main-to-production lag SLO");
     expect(workflow).toContain(
       'type == "object" and (.releaseLag | type == "object") and (.releaseLag.breach | type == "boolean") and (.releaseLag.breach == false)',

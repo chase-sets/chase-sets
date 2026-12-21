@@ -3,6 +3,7 @@
 use corten::prelude::*;
 
 corten::script::script!(pub mod gesture = "gesture.js");
+corten::script::script!(pub mod page = "page_transition.js");
 
 #[derive(Clone, Copy)]
 pub enum Effect {
@@ -24,6 +25,12 @@ pub fn Motion(effect: Effect) -> impl ClassList {
         Effect::Sheet => Sheet,
         Effect::Gallery => Gallery,
     }
+}
+
+/// Shared page transition and history behavior for a layout's stable `<main>` element.
+#[component(css = Motion)]
+pub fn PageTransition() -> impl ClassList {
+    PageSurface
 }
 
 /// A supplementary gesture target. Keep an explicit close control and do not put
