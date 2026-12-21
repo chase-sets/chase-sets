@@ -833,7 +833,7 @@ it.skipIf(!config)(
         // native stall, and only the incumbent blocks the later one again.
         const earlier = async (db: PgQueryable) => {
           const { blocked, poison } = await quarantineDetail(db);
-          const early = (position: string) => Number(position) < stalledAt.c!;
+          const early = (position: unknown) => Number(position) < stalledAt.c!;
           return {
             blocked: blocked.filter((b) => early(b.first_blocked_global_position)),
             poison: poison.filter((p) => early(p.global_position)),
