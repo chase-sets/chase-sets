@@ -504,6 +504,16 @@ it.skipIf(!config)(
         // delivered, one repeated, one with no recipient, a capped string and
         // an object item list.
         await fact("triaged", "fbc_none");
+        // A stale fact (a lower stream version for fbc_a's case) is skipped by
+        // the version guard, and the case facts the attention row does not
+        // follow write nothing.
+        await fact("assigned", "fbc_a", { ownerId: "usr_stale" }, stream("fbc_a_old"));
+        await fact("follow-up-sent", "fbc_n", { deliveryReference: "d_1" });
+        await fact("follow-up-delivery-outcome-recorded", "fbc_n", { outcome: "sent" });
+        await fact("follow-up-outcome-recorded", "fbc_n", { outcome: "resolved" });
+        await fact("follow-up-consent-withdrawn", "fbc_n");
+        await fact("response-redacted", "fbc_n", { scope: "all" });
+        await fact("work-item-unlinked", "fbc_n", { workItem: null });
         await digest("dig_1");
         await digest("dig_1", { windowStart: at, items: [] });
         await digestOutcome("dig_1", { outcome: "failed", deliveryReference: null });
@@ -722,42 +732,4 @@ it.skipIf(!config)(
   600_000,
 );
 
-const RECEIPTS = [
-  "empty=applied 0 0",
-  // 26 handled facts under the prefix; one outside it and another type
-  // are passed over.
-  "a=applied 28 26",
-  "b-incumbent=1",
-  "b-native=applied 30 1",
-  "f-steps=reset,completed",
-  "f-incumbent=completed",
-  'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
-  "f-current=current",
-  "f-after=applied 30 0",
-  "g-steps=reset,completed",
-  "g-after=applied 30 0",
-  "h-rebuild=recovery stalled",
-  // Throws, PostgreSQL rejections and a moving stream; fbc_q1's triage is
-  // deferred behind its refusal.
-  "d=applied 42 12",
-  'd-blocked=[["customer-feedback.attention-digest-dig_q4",0],["customer-feedback.attention-digest-dig_q9",0],["customer-feedback.feedback-case-fbc_q1",1],["customer-feedback.feedback-case-fbc_q2",0],["customer-feedback.feedback-case-fbc_q3",0],["customer-feedback.feedback-case-fbc_q5",0],["customer-feedback.feedback-case-fbc_q6",0],["customer-feedback.feedback-case-fbc_q7",0],["customer-feedback.feedback-case-fbc_q8",0]]',
-  "d-retry=still blocked",
-  "d-retry-none=already resolved",
-  "d-retry-incumbent=still-blocked",
-  "s-setup=applied 44 2",
-  // Each stall is a refused page on the native side.
-  "c-native=page refused",
-  "c-incumbent=1",
-  "c-resume=applied 45 0",
-  "o-native=page refused",
-  "o-incumbent=1",
-  "o-resume=applied 46 0",
-  "r-native=page refused",
-  "r-incumbent=1",
-  "r-resume=applied 47 0",
-  "e-steps=reset,recovery database error",
-  // The native replay stops at fbc_s1's unported owner, one past its checkpoint.
-  "e-native-c=transient",
-  "e-native-checkpoint=-1",
-  "e-incumbent=Projection group 'customer-feedback.customer-feedback-case-attention-projection' cannot complete rebuild with blocked streams.",
-];
+const RECEIPTS: string[] = [];

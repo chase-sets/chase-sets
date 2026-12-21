@@ -571,7 +571,8 @@ fn the_statements_are_the_incumbent_text() {
     assert!(rule.contains(
         "  triageSlaMinutes: {\n    urgent: 60,\n    high: 240,\n    normal: 1_440,\n    low: 2_880,\n  },\n"
     ));
+    // The whole function, including the rule its policy defaults to.
     assert!(rule.contains(
-        "  const minutes = policy.triageSlaMinutes[priority];\n  return new Date(Date.parse(openedAt) + minutes * 60_000).toISOString();\n"
+        "export function triageDueAt(\n  openedAt: string,\n  priority: FeedbackCasePriority,\n  policy: Pick<typeof feedbackAttentionRule, \"triageSlaMinutes\"> = feedbackAttentionRule,\n): string {\n  const minutes = policy.triageSlaMinutes[priority];\n  return new Date(Date.parse(openedAt) + minutes * 60_000).toISOString();\n}\n"
     ));
 }
