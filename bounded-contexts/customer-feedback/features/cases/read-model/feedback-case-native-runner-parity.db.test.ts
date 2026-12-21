@@ -743,4 +743,42 @@ it.skipIf(!config)(
   600_000,
 );
 
-const RECEIPTS: string[] = [];
+const RECEIPTS = [
+  "empty=applied 0 0",
+  // 37 handled facts under the prefix; one outside it and another type
+  // are passed over.
+  "a=applied 39 37",
+  "b-incumbent=1",
+  "b-native=applied 41 1",
+  "f-steps=reset,completed",
+  "f-incumbent=completed",
+  "f-generation={\"state\":\"active\",\"rebuilding\":false,\"projection_revision\":1}",
+  "f-current=current",
+  "f-after=applied 41 0",
+  "g-steps=reset,completed",
+  "g-after=applied 41 0",
+  "h-rebuild=recovery stalled",
+  // Throws, PostgreSQL rejections and a moving stream; fbc_q1's triage is
+  // deferred behind its refusal.
+  "d=applied 56 15",
+  "d-blocked=[[\"customer-feedback.feedback-case-fbc_q1\",1],[\"customer-feedback.feedback-case-fbc_q2\",0],[\"customer-feedback.feedback-case-fbc_q3\",0],[\"customer-feedback.feedback-case-fbc_q4\",0],[\"customer-feedback.feedback-case-fbc_q5\",0],[\"customer-feedback.feedback-case-fbc_q6\",0],[\"customer-feedback.feedback-case-fbc_q7\",0],[\"customer-feedback.feedback-case-fbc_q8\",0],[\"customer-feedback.feedback-case-fbc_q9\",0]]",
+  "d-retry=still blocked",
+  "d-retry-none=already resolved",
+  "d-retry-incumbent=still-blocked",
+  "s-setup=applied 59 3",
+  // Each stall is a refused page on the native side.
+  "c-native=page refused",
+  "c-incumbent=1",
+  "c-resume=applied 60 0",
+  "o-native=page refused",
+  "o-incumbent=1",
+  "o-resume=applied 61 0",
+  "r-native=page refused",
+  "r-incumbent=1",
+  "r-resume=applied 62 0",
+  "e-steps=reset,recovery database error",
+  // The native replay stops at fbc_s1's unported fact, one past its checkpoint.
+  "e-native-c=transient",
+  "e-native-checkpoint=-1",
+  "e-incumbent=Projection group 'customer-feedback.customer-feedback-feedback-case-projection' cannot complete rebuild with blocked streams.",
+];
