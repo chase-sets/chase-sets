@@ -542,6 +542,16 @@ describe("discovery item search routes", () => {
     expect(services.suggestItems).toHaveBeenCalledWith("zard 4/102", undefined, { signal: expect.any(AbortSignal) });
   });
 
+  it("prefers literal query names over percent-encoded aliases", async () => {
+    const services = createServices();
+    const app = discoveryItemSearchRoutes(services);
+
+    const response = await app.request("/suggest?%71=zard&q=ember&%6Cimit=1&limit=3");
+
+    expect(response.status).toBe(200);
+    expect(services.suggestItems).toHaveBeenCalledWith("ember", 3, { signal: expect.any(AbortSignal) });
+  });
+
   it("returns an empty suggestion list for an empty query", async () => {
     const services = createServices();
     const app = discoveryItemSearchRoutes(services);
