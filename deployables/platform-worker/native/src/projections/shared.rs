@@ -205,6 +205,8 @@ groups! {
         streams: chase_sets_pricing_repricing_policy_runner::STREAM_PREFIXES;
     "waitlist" => chase_sets_public_presence_waitlist_runner,
         streams: chase_sets_public_presence_waitlist_runner::STREAM_PREFIXES;
+    "feedback-case" => chase_sets_customer_feedback_case_runner,
+        streams: chase_sets_customer_feedback_case_runner::STREAM_PREFIXES;
     "payout-readiness" => chase_sets_settlement_payout_readiness_runner,
         streams: chase_sets_settlement_payout_readiness_runner::STREAM_PREFIXES;
     "auth-account" => chase_sets_auth_identity_account_runner,

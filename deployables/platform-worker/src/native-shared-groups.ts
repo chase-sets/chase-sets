@@ -213,6 +213,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "public-presence-waitlist-projection",
     sourceContextName: "public-presence",
   }),
+  "feedback-case": Object.freeze({
+    targetContextName: "customer-feedback",
+    projectionName: "customer-feedback-feedback-case-projection",
+    sourceContextName: "customer-feedback",
+  }),
   "payout-readiness": Object.freeze({
     targetContextName: "settlement",
     projectionName: "settlement-payout-readiness-projection",

@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/customer-feedback/features/cases/read-model/feedback-case-runner",
+  "holds": "The Customer Feedback case runner holds the case insert, guarded updates and timeline insert and the truncating reset, and reads the shared Fact.",
+  "manifest": "1a7e8f0ae310c9beeb2ca7ba05b0935f0cedd8258dec0591d2280180e1f92932",
+  "consumers": {
+    "examples/customer_feedback_case_runner_parity.rs": "9e0d587e76558133b5e56f671b32298ada4dca6432f04d0db69b0dfdd77ce960",
+    "src/lib.rs": "4fd14fc9bda479d1bece7c9f834f9569e1bf0fdf2fcbf844d1b3b757303370d0",
+    "src/postgres.rs": "432ac49a4f260eed3a9d5fc17fdaa99e91e29f488e0b7760430bfaacbac742d0",
+    "src/tests.rs": "881267548a812787b6b0115ae1d733a75affeaf45a6cd2501abddebaee7fdaae"
+  }
+}
