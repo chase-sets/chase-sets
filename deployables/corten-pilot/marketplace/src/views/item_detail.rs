@@ -1040,7 +1040,7 @@ fn Intent<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: &'
     };
     html! {
         <nav
-            class={(SegmentedLinks { width: SegmentedWidth::Fill }, IntentLinks)}
+            class={SegmentedLinks { width: SegmentedWidth::Fill }}
             aria-label={t.page_choose_market_intent()}
         >
             <a

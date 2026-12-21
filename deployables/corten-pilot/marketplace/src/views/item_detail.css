@@ -249,23 +249,23 @@
   border-radius: var(--radius-lg);
   text-align: center;
 }
-.intent-links.links > a[aria-current="page"] {
+.market-col > .links > a[aria-current="page"] {
   background: var(--primary);
   color: var(--primary-foreground);
   font-weight: 600;
   box-shadow: var(--shadow-sm);
 }
-.intent-links.links > a:not([aria-current="page"]) {
+.market-col > .links > a:not([aria-current="page"]) {
   background: var(--background);
   border: 1px solid var(--border);
   color: var(--muted-foreground);
 }
-.intent-links.links > a:not([aria-current="page"]):hover {
+.market-col > .links > a:not([aria-current="page"]):hover {
   background: var(--accent);
   color: var(--foreground);
 }
 @media (forced-colors: active) {
-  .intent-links.links > a[aria-current="page"] {
+  .market-col > .links > a[aria-current="page"] {
     outline: 1px solid CanvasText;
     outline-offset: -1px;
   }
