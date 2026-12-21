@@ -692,7 +692,9 @@ it.skipIf(!config)(
         expect(hn).toEqual(hi);
         expect(await ledger(native)).toEqual(await ledger(inc));
         expect(await quarantineDetail(native)).toEqual(await quarantineDetail(inc));
-        console.info("e: a refused rebuild stays rebuilding on the next incumbent sync, which also applies the native stall");
+        console.info(
+          "e: a refused rebuild stays rebuilding on the next incumbent sync, which also applies the native stall",
+        );
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each receipt is checkpoint and processed count; a refused page is a stall.
