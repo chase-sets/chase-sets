@@ -50,6 +50,16 @@ outside the group refuses it.
   `JSON.stringify` in its jsonb key order, which this port does not
   reproduce, so the group needs a handback to pass them.
 
+## Readers
+
+`settlement_payout_pages` is an unlogged projection table, rebuilt from the
+stored facts after a crash. Money and support paths read it, not just the
+payout pages: liability reconciliation sums the in-flight payouts' net
+amounts, the payout queries count failed, stale and in-transit payouts and
+list a month's active payouts, and the support lookup finds payouts by
+reference. A stalled or quarantined payout fact therefore holds back those
+reads as well; plan a cutover with that in mind.
+
 ## Evidence and cutover
 
 `payout-native-runner-parity.db.test.ts` runs the example binary against the
@@ -60,4 +70,6 @@ provider, in-transit, completed and failed updates, stale redeliveries,
 handback in both directions, truncate and replay, operator rebuild,
 PostgreSQL rejections, a display reference collision, retries and the stalls.
 Before wiring, census the stored payout facts for the stalling shapes above:
-one such fact stalls the group until a handback.
+one such fact stalls the group until a handback, and every later truncate and
+replay over a history that holds it stops there again and needs the same
+handback.
