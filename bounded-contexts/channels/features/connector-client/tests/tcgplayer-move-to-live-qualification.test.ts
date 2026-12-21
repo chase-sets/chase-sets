@@ -82,6 +82,8 @@ describe("Move to Live qualification gate", () => {
     ["scope-unqualified", { scope: "all-staged" }],
     ["quantity-semantics-unqualified", { quantity: "absolute" }],
     ["staged-total-untracked", { stagedTotalTracksLive: false }],
+    ["staged-after-move-unqualified", { stagedAfterMove: "rows-stay-pending" }],
+    ["staged-after-move-unqualified", { stagedAfterMove: true }],
     [
       "form-mapping-changed",
       {
@@ -132,8 +134,16 @@ describe("Move to Live qualification gate", () => {
       scope: "named-upload",
       quantity: "additive-at-move",
       stagedTotalTracksLive: true,
+      stagedAfterMove: "rows-leave-staged",
       hops: { move: { maximumDurationMs: 30_000 }, liveRead: { maximumDurationMs: 30_000 } },
     });
+    // The window records whichever of the two it observed of a moved row in the sparse Staged export.
+    expect(
+      decodeTcgplayerMoveToLiveQualification(syntheticMoveQualification({ stagedAfterMove: "rows-stay-tracking-live" }))
+        .stagedAfterMove,
+    ).toBe("rows-stay-tracking-live");
+    const { stagedAfterMove: _omitted, ...without } = syntheticMoveQualification();
+    expect(() => decodeTcgplayerMoveToLiveQualification(without)).toThrow("move-to-live-qualification-invalid-record");
   });
 });
 

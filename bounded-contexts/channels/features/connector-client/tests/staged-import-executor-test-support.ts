@@ -113,6 +113,7 @@ export function syntheticMoveQualification(overrides: Record<string, unknown> = 
     scope: "named-upload",
     quantity: "additive-at-move",
     stagedTotalTracksLive: true,
+    stagedAfterMove: "rows-leave-staged",
     form: [
       { key: "scope", value: { kind: "literal", value: "synthetic-scope" } },
       { key: "connectionId", value: { kind: "literal", value: "" } },
