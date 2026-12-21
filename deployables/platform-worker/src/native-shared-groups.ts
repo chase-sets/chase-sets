@@ -313,6 +313,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "channel-marketplace-publication-facts",
     sourceContextName: "marketplace",
   }),
+  "channel-connect": Object.freeze({
+    targetContextName: "channels",
+    projectionName: "channel-connection-projection",
+    sourceContextName: "channels",
+  }),
   "checkout-supply": Object.freeze({
     targetContextName: "checkout",
     projectionName: "checkout-inventory-supply-projection",
@@ -371,6 +376,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
   "shipment-email": Object.freeze({
     targetContextName: "fulfillment",
     projectionName: "fulfillment-shipment-transactional-email-projection",
+    sourceContextName: "fulfillment",
+  }),
+  "channel-record": Object.freeze({
+    targetContextName: "fulfillment",
+    projectionName: "fulfillment-channel-record-projection",
     sourceContextName: "fulfillment",
   }),
   "inv-catalog": Object.freeze({
@@ -503,6 +513,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
   "review-hold": Object.freeze({
     targetContextName: "marketplace",
     projectionName: "marketplace-review-hold-projection",
+    sourceContextName: "marketplace",
+  }),
+  review: Object.freeze({
+    targetContextName: "marketplace",
+    projectionName: "marketplace-review-projection",
     sourceContextName: "marketplace",
   }),
   "ordering-supply": Object.freeze({

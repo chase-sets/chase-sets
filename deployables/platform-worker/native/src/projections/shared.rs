@@ -251,6 +251,8 @@ groups! {
     "channel-listing" => chase_sets_channel_publication_facts_runner,
         group: Marketplace, replay: MARKETPLACE_REPLAY,
         streams: &[];
+    "channel-connect" => chase_sets_channels_connection_runner,
+        streams: chase_sets_channels_connection_runner::STREAM_PREFIXES;
     "checkout-supply" => chase_sets_checkout_inventory_supply_runner,
         streams: &[];
     "checkout-offer" => chase_sets_checkout_offer_standing_runner,
@@ -275,6 +277,8 @@ groups! {
         streams: &[];
     "shipment-email" => chase_sets_fulfillment_shipment_email_runner,
         streams: chase_sets_fulfillment_shipment_email_runner::STREAM_PREFIXES;
+    "channel-record" => chase_sets_fulfillment_channel_record_runner,
+        streams: chase_sets_fulfillment_channel_record_runner::STREAM_PREFIXES;
     "inv-catalog" => chase_sets_inventory_catalog_item_runner,
         streams: &[];
     "cart-catalog" => chase_sets_checkout_catalog_item_runner,
@@ -343,6 +347,8 @@ groups! {
         streams: chase_sets_marketplace_managed_offer_runner::STREAM_PREFIXES;
     "review-hold" => chase_sets_marketplace_review_hold_runner,
         streams: chase_sets_marketplace_review_hold_runner::STREAM_PREFIXES;
+    "review" => chase_sets_marketplace_review_runner,
+        streams: chase_sets_marketplace_review_runner::STREAM_PREFIXES;
     "ordering-supply" => chase_sets_ordering_inventory_supply_runner,
         streams: &[];
     "ordering-account" => chase_sets_ordering_account_runner,

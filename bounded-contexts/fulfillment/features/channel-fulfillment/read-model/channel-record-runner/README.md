@@ -7,7 +7,8 @@ revision 1, checkpoint `fulfillment-channel-record-projection:fulfillment:v1`,
 streams under `fulfillment.`), its leased replay-only recovery and the
 operator's blocked-stream retry. Its settings are checked against
 Fulfillment's worker-graph contract, `context.json` and the runtime's handler
-set, and its statements and binds against the incumbent's text.
+set, and its statements and binds against the incumbent's text. The host serves
+it as the `channel-record` group, off unless the worker lists it.
 
 The shared runner owns the sessions, lease, transaction, application ledger
 and quarantine. Each fact becomes the statements of the incumbent

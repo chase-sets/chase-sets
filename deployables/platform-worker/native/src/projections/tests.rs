@@ -809,6 +809,24 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
             chase_sets_marketplace_review_hold_runner::REPLAY.subscription,
             chase_sets_marketplace_review_hold_runner::STREAM_PREFIXES,
         ),
+        // The Marketplace review group reads its own context.
+        (
+            "review",
+            chase_sets_marketplace_review_runner::REPLAY.subscription,
+            chase_sets_marketplace_review_runner::STREAM_PREFIXES,
+        ),
+        // The Channels connection group reads its own context.
+        (
+            "channel-connect",
+            chase_sets_channels_connection_runner::REPLAY.subscription,
+            chase_sets_channels_connection_runner::STREAM_PREFIXES,
+        ),
+        // The Fulfillment channel record group reads its own context.
+        (
+            "channel-record",
+            chase_sets_fulfillment_channel_record_runner::REPLAY.subscription,
+            chase_sets_fulfillment_channel_record_runner::STREAM_PREFIXES,
+        ),
         // The Customer Feedback case group reads its own context.
         (
             "feedback-case",

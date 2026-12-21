@@ -361,9 +361,18 @@ fn an_object_value_or_payload_stalls_before_any_write() {
         (UPDATED, &["reviewId", "rating", "feedback", "updatedAt"]),
         (
             WITHDRAWN,
-            &["reviewId", "withdrawnAt", "actorType", "operatorUserId", "reason"],
+            &[
+                "reviewId",
+                "withdrawnAt",
+                "actorType",
+                "operatorUserId",
+                "reason",
+            ],
         ),
-        (REDACTED, &["reviewId", "redactedAt", "operatorUserId", "reason"]),
+        (
+            REDACTED,
+            &["reviewId", "redactedAt", "operatorUserId", "reason"],
+        ),
         (REPLIED, &["reviewId", "replyId", "feedback", "submittedAt"]),
         (REPLY_WITHDRAWN, &["reviewId", "withdrawnAt"]),
         (REVEALED, &["reviewId", "revealedAt", "reason"]),
@@ -382,5 +391,8 @@ fn an_object_value_or_payload_stalls_before_any_write() {
         }
     }
     // The hold group's facts share the stream prefix.
-    assert_eq!(plan_of("marketplace.review-hold.placed", json!(null)), Ok(None));
+    assert_eq!(
+        plan_of("marketplace.review-hold.placed", json!(null)),
+        Ok(None)
+    );
 }

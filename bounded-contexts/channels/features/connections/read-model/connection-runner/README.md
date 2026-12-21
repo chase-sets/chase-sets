@@ -6,8 +6,8 @@ The opt-in `native-postgres` feature runs one leased pass of
 `channel-connection-projection:channels:v1`), its leased truncating recovery
 and the operator's blocked-stream retry. Its settings are checked against
 Channels' worker-graph contract and `context.json`, and its statements, binds
-and decoding rules against the incumbent's text. The worker's native host does
-not serve it yet.
+and decoding rules against the incumbent's text. The host serves it as the
+`channel-connect` group, off unless the worker lists it.
 
 The shared runner owns the sessions, lease, transaction, application ledger
 and quarantine. Each of the five `channels.connection.*` facts passes the

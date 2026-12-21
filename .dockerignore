@@ -95,6 +95,9 @@ infrastructure/**/target
 !bounded-contexts/catalog/features/scope-registry/read-model/scope-registry-runner/**/*.rs
 !bounded-contexts/catalog/features/scope-registry/read-model/scope-registry-runner/**/Cargo.toml
 !bounded-contexts/catalog/features/scope-registry/read-model/scope-registry-runner/**/Cargo.lock
+!bounded-contexts/channels/features/connections/read-model/connection-runner/**/*.rs
+!bounded-contexts/channels/features/connections/read-model/connection-runner/**/Cargo.toml
+!bounded-contexts/channels/features/connections/read-model/connection-runner/**/Cargo.lock
 !bounded-contexts/channels/features/listing-composition/read-model/publication-facts-runner/**/*.rs
 !bounded-contexts/channels/features/listing-composition/read-model/publication-facts-runner/**/Cargo.toml
 !bounded-contexts/channels/features/listing-composition/read-model/publication-facts-runner/**/Cargo.lock
@@ -209,6 +212,9 @@ infrastructure/**/target
 !bounded-contexts/discovery/support/runtime-support/slug-backend/**/*.rs
 !bounded-contexts/discovery/support/runtime-support/slug-backend/**/Cargo.toml
 !bounded-contexts/discovery/support/runtime-support/slug-backend/**/Cargo.lock
+!bounded-contexts/fulfillment/features/channel-fulfillment/read-model/channel-record-runner/**/*.rs
+!bounded-contexts/fulfillment/features/channel-fulfillment/read-model/channel-record-runner/**/Cargo.toml
+!bounded-contexts/fulfillment/features/channel-fulfillment/read-model/channel-record-runner/**/Cargo.lock
 !bounded-contexts/fulfillment/features/shipments/integrations/source/account-runner/**/*.rs
 !bounded-contexts/fulfillment/features/shipments/integrations/source/account-runner/**/Cargo.toml
 !bounded-contexts/fulfillment/features/shipments/integrations/source/account-runner/**/Cargo.lock
@@ -305,6 +311,9 @@ infrastructure/**/target
 !bounded-contexts/marketplace/features/reviews/read-model/review-hold-runner/**/*.rs
 !bounded-contexts/marketplace/features/reviews/read-model/review-hold-runner/**/Cargo.toml
 !bounded-contexts/marketplace/features/reviews/read-model/review-hold-runner/**/Cargo.lock
+!bounded-contexts/marketplace/features/reviews/read-model/review-runner/**/*.rs
+!bounded-contexts/marketplace/features/reviews/read-model/review-runner/**/Cargo.toml
+!bounded-contexts/marketplace/features/reviews/read-model/review-runner/**/Cargo.lock
 !bounded-contexts/marketplace/features/seller-metrics/integrations/source/seller-metrics-runner/**/*.rs
 !bounded-contexts/marketplace/features/seller-metrics/integrations/source/seller-metrics-runner/**/Cargo.toml
 !bounded-contexts/marketplace/features/seller-metrics/integrations/source/seller-metrics-runner/**/Cargo.lock
@@ -451,6 +460,9 @@ infrastructure/**/target
 !infrastructure/event-core-postgres/native-read-model/**/*.rs
 !infrastructure/event-core-postgres/native-read-model/**/Cargo.toml
 !infrastructure/event-core-postgres/native-read-model/**/Cargo.lock
+!infrastructure/event-core-postgres/native-review-scoring/**/*.rs
+!infrastructure/event-core-postgres/native-review-scoring/**/Cargo.toml
+!infrastructure/event-core-postgres/native-review-scoring/**/Cargo.lock
 !infrastructure/platform-policy/native-projection-runner/**/*.rs
 !infrastructure/platform-policy/native-projection-runner/**/Cargo.toml
 !infrastructure/platform-policy/native-projection-runner/**/Cargo.lock
@@ -481,6 +493,7 @@ bounded-contexts/catalog/features/product-measures/read-model/measures-runner/**
 bounded-contexts/catalog/features/provider-scope-mapping/read-model/provider-scope-mapping-runner/**/target
 bounded-contexts/catalog/features/reference-data/read-model/reference-data-runner/**/target
 bounded-contexts/catalog/features/scope-registry/read-model/scope-registry-runner/**/target
+bounded-contexts/channels/features/connections/read-model/connection-runner/**/target
 bounded-contexts/channels/features/listing-composition/read-model/publication-facts-runner/**/target
 bounded-contexts/channels/features/order-fulfillment-observations/read-model/item-facts-runner/**/target
 bounded-contexts/checkout/features/cart/integrations/catalog/catalog-item-runner/**/target
@@ -519,6 +532,7 @@ bounded-contexts/discovery/support/market-support/market-projection-runner/**/ta
 bounded-contexts/discovery/support/market-support/offer-standing-native/**/target
 bounded-contexts/discovery/support/market-support/offer-standing-runner/**/target
 bounded-contexts/discovery/support/runtime-support/slug-backend/**/target
+bounded-contexts/fulfillment/features/channel-fulfillment/read-model/channel-record-runner/**/target
 bounded-contexts/fulfillment/features/shipments/integrations/source/account-runner/**/target
 bounded-contexts/fulfillment/features/shipments/integrations/transactional-email/shipment-email-runner/**/target
 bounded-contexts/identity/features/accounts/read-model/account-runner/**/target
@@ -551,6 +565,7 @@ bounded-contexts/marketplace/features/offers/read-model/managed-offer-runner/**/
 bounded-contexts/marketplace/features/reviews/integrations/source/review-account-runner/**/target
 bounded-contexts/marketplace/features/reviews/integrations/source/review-source-runner/**/target
 bounded-contexts/marketplace/features/reviews/read-model/review-hold-runner/**/target
+bounded-contexts/marketplace/features/reviews/read-model/review-runner/**/target
 bounded-contexts/marketplace/features/seller-metrics/integrations/source/seller-metrics-runner/**/target
 bounded-contexts/ordering/features/orders/integrations/reputation/review-opportunity-runner/**/target
 bounded-contexts/ordering/features/orders/integrations/money-timeline/money-timeline-runner/**/target
@@ -599,6 +614,7 @@ infrastructure/bounded-context-runtime/native-projection-runner/**/target
 infrastructure/event-core-postgres/native/**/target
 infrastructure/event-core-postgres/native-catalog-mirror/**/target
 infrastructure/event-core-postgres/native-read-model/**/target
+infrastructure/event-core-postgres/native-review-scoring/**/target
 infrastructure/platform-policy/native-projection-runner/**/target
 infrastructure/platform-runtime/native/**/target
 deployables/platform-worker/native/**/target
