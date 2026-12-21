@@ -126,8 +126,8 @@ pub enum Stop {
     /// `orderIds` that is not an array of strings (node-postgres turns it
     /// into the array literal the read binds, and the message joins it), a
     /// template substitution of an object or array, or a member whose
-    /// `JSON.stringify` text keeps JavaScript's member order. The group stalls until an operator hands it
-    /// back to the incumbent.
+    /// `JSON.stringify` text keeps JavaScript's member order. The group stalls
+    /// until an operator hands it back to the incumbent.
     Unrendered(&'static str),
 }
 

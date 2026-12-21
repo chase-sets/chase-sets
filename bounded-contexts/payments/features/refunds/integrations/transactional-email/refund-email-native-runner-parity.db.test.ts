@@ -430,15 +430,16 @@ it.skipIf(!config)(
         // read takes one row); a numeric refund id over one order whose email,
         // account, amount and trace need escaping; no orders, an unknown order
         // and an empty string read nothing; a repeated failure upserts the same
-        // email while the same refund's issue is another; order ids with a
-        // quote and a backslash bind as node-postgres renders them; and another
-        // type and a fact outside the prefix are passed over.
+        // email while the same refund's issue is another; an order id with a
+        // quote and a backslash binds as node-postgres renders it and finds its
+        // own order input; and another type and a fact outside the prefix are passed over.
         await orderInput("ord_" + ulid, "  buyer@example.test\n", "acc_1");
         await orderInput("ord_2", null);
         await orderInput("ord_3", " \t ");
         await orderInput("ord_4", '"q"\\é@x.test', "acc_\n4");
         await orderInput("ord_5", "five@x.test");
         await orderInput("ord_6", "six@x.test");
+        await orderInput('ord_"q\\', "q@x.test");
         await outcome(
           issued,
           { refundId: "ref_1", paymentId: "pay_1", orderIds: ["ord_" + ulid], amount: "42.50", currencyCode: "USD" },
@@ -458,7 +459,7 @@ it.skipIf(!config)(
         await refund("ref_b3", "");
         await refund("ref_2", ["ord_5", "ord_2"], { amount: "11.00" }, failed);
         await refund("ref_2", ["ord_5", "ord_2"], { amount: "11.00" });
-        await refund("ref_q", ['ord_"q\\', "ord_6"]);
+        await refund("ref_q", ['ord_"q\\']);
         await appendTo(stream("ref_1"), "payments.refund-requested", { refundId: "ref_1" });
         await outcome(issued, { refundId: "ref_x", orderIds: ["ord_5"] }, "paymentsx.refund-ref_x");
         note("a", await probe());
@@ -482,7 +483,7 @@ it.skipIf(!config)(
           ["payments:refund_failed:ref_2", "Refund needs review for pay_ref_2"],
           ["payments:refund_failed:7", "Refund needs review for ord_4"],
           ["payments:refund_issued:ref_2", "Refund issued for pay_ref_2"],
-          ["payments:refund_issued:ref_q", "Refund issued for pay_ref_q"],
+          ["payments:refund_issued:ref_q", 'Refund issued for ord_"q\\'],
         ]);
         console.info("a: emails, raw order ids, the first order input, escaping, skips and filters");
 
@@ -595,6 +596,10 @@ it.skipIf(!config)(
             { refundId: { b: 1, a: 2 }, paymentId: "pay_o", orderIds: ["ord_6", "ord_5"], amount: "1.00" },
           ],
           ["c", "ref_c", { refundId: "ref_c", paymentId: ["a", "b"], orderIds: ["ord_6", "ord_5"] }],
+          // An order id list holding a number: node-postgres quotes its text into
+          // the array literal, so the incumbent reads the other order's email,
+          // and the message joins it.
+          ["n", "ref_n", { refundId: "ref_n", paymentId: "pay_ref_n", orderIds: ["ord_6", 5], amount: "1.00" }],
         ] as const) {
           const ledgerBefore = await ledger(native);
           const blockedBefore = (await quarantineDetail(native)).blocked;
@@ -623,8 +628,28 @@ it.skipIf(!config)(
           note(label + "-row", JSON.stringify([message.title, written.idempotency_key, message.templateData]));
         }
         console.info(
-          "o, c: rendered objects and arrays stall the native group; the incumbent applies them on handback",
+          "o, c, n: rendered objects and arrays and a mixed order id list stall the native group; the incumbent applies them on handback",
         );
+
+        // A bare number as the order ids also stalls the native group. On
+        // handback the incumbent binds its text as the array, PostgreSQL
+        // refuses the literal, and the stream is quarantined.
+        {
+          const at = await refund("ref_z", 5);
+          note("z-native", await probe());
+          expect((await checkpoint(native)).pos).toBe(String(at - 1));
+          note("z-incumbent", String((await ts(native, control, "refund-email-incumbent")).processed));
+          note("z-resume", await probe());
+          await ts();
+          await parity();
+          note(
+            "z-blocked",
+            JSON.stringify(
+              (await quarantineDetail(native)).blocked.map((b) => b.stream_id).filter((id) => id.endsWith("ref_z")),
+            ),
+          );
+        }
+        console.info("z: a refused order id literal quarantines on handback");
 
         // A lost recovery marker with blocked streams and the stalled facts in
         // the history: both replay and complete no rebuild.
@@ -695,9 +720,19 @@ const RECEIPTS = [
   "c-resume=applied 21 0",
   // The incumbent joins the array into the subject.
   'c-row=["Refund issued for a,b","payments:refund_issued:ref_c",{"refundId":"ref_c","paymentId":["a","b"],"orderIds":"ord_6, ord_5"}]',
+  "n-native=page refused",
+  "n-incumbent=1",
+  "n-resume=applied 22 0",
+  // Two order ids name the payment; the message joins the number's text.
+  'n-row=["Refund issued for pay_ref_n","payments:refund_issued:ref_n",{"refundId":"ref_n","paymentId":"pay_ref_n","orderIds":"ord_6, 5","amount":"1.00"}]',
+  "z-native=page refused",
+  "z-incumbent=1",
+  "z-resume=applied 23 0",
+  'z-blocked=["payments.refund-ref_z"]',
   "e-steps=reset,recovery database error",
   "e-incumbent=Projection group 'payments.payments-refund-transactional-email-projection' cannot complete rebuild with blocked streams.",
   'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',
-  // The native replay stops at the first stalled fact again.
-  'e-ledger=[17,18,"payments.refund-ref_o","transient"]',
+  // The native replay stops at the first stalled fact again; the incumbent's
+  // applies the three stalls and records the quarantined one.
+  'e-ledger=[17,20,"payments.refund-ref_o","transient"]',
 ];

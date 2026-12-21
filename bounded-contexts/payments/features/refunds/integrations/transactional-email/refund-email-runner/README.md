@@ -76,8 +76,11 @@ cutover rehearsal's) must not run over history older than the sweep horizon.
 Missing or null `orderIds` throws when the handler reads its length, which
 quarantines the stream on both sides, before the message is built. Each of
 these stalls the group without writing, so it needs a handback to pass; the
-incumbent applies the fact, reads nothing, or rejects the read, depending on
-the value:
+incumbent applies the fact, reads nothing, or quarantines the stream (when
+PostgreSQL refuses the order id literal, when a non-empty string's orders are
+found and the message cannot join it, or when an object id has its own
+non-callable `toString` and the template literal throws), depending on the
+value:
 
 - A payload that is not an object (the incumbent's page read refuses it
   itself).
@@ -93,26 +96,31 @@ the value:
   parse.
 
 Payments' refund commands record none of these. The census before wiring
-should look for them. A native replay or rebuild over history that holds a
+should look for them, but it rebuilds into a target without order inputs, so
+no recipient is found there: it surfaces the `orderIds` throws and stalls,
+not the refund id, payment id, `amount` or `currencyCode` stalls, which
+arise only after a recipient is found. Check those payload shapes in the
+stored facts directly. A native replay or rebuild over history that holds a
 stalled fact stops at it again and needs the same handback.
 
 ## Evidence and cutover
 
-`refund-email-native-runner-parity.db.test.ts` runs the example binary
-against the incumbent on separate schemas of one disposable database over the
-same stored facts and order inputs. It compares every outbox column except the
+`refund-email-native-runner-parity.db.test.ts` runs the example binary against
+the incumbent on separate schemas of one disposable database over the same
+stored facts and order inputs. It compares every outbox column except the
 generated id (the three clock times are checked for agreement), the ledger and
-quarantine through issued and failed outcomes over one and several orders,
-the first-row read with null and blank emails, empty and unknown orders,
-escaped order ids and values, trace and event correlation, a repeated
-outcome's upsert, filtered facts, handback in both directions, recovery and
-rebuild over a sent email, a tampered pending one and another writer's row,
-the order id throws with their retries, and the object and array stalls with
-their handback. The cutover needs the runbook's readiness fingerprint and
-handback rehearsal like any other group. The group is not required during
-bootstrap. Its rows are read by the notification dispatcher, which is not part
-of this group; the dispatcher must see the same rows whichever runner wrote
-them, which the parity test establishes.
+quarantine through issued and failed outcomes over one and several orders, the
+first-row read with null and blank emails, empty and unknown orders, escaped
+order ids and values, trace and event correlation, a repeated outcome's
+upsert, filtered facts, handback in both directions, recovery and rebuild over
+a sent email, a tampered pending one and another writer's row, the order id
+throws with their retries, the object and array stalls with their handback,
+and the order id stalls the incumbent applies (a list holding a number) or
+quarantines (a bare number) on handback. The cutover needs the runbook's
+readiness fingerprint and handback rehearsal like any other group. The group
+is not required during bootstrap. Its rows are read by the notification
+dispatcher, which is not part of this group; the dispatcher must see the same
+rows whichever runner wrote them, which the parity test establishes.
 
 Enabling the group needs the native target role to hold SELECT on
 `payments_order_inputs`, SELECT, INSERT and UPDATE on `notification_outbox`
