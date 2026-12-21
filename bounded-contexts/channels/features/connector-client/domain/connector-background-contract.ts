@@ -11,6 +11,21 @@ import type { CoordinatorInput, CoordinatorResult } from "./operation-coordinato
 export type ConnectorRequestOptions = Readonly<{ beforeSend?: () => boolean | Promise<boolean> }>;
 
 export type ConnectorCommand = Readonly<{ type: "start-pairing" | "pause" | "resume" | "unpair" | "status" }>;
+/**
+ * Why the last Pair did not finish, so the seller can be told what to do next. The platform's
+ * authorization refusal does not separate a missing sign-in from a missing permission, and a
+ * connection that is not active cannot open a pairing request, so it reads as a missing one.
+ */
+export const connectorPairingFailures = [
+  "sign-in-needed",
+  "pairing-code-missing",
+  "pairing-code-ambiguous",
+  "cancelled",
+  "network",
+  "refused",
+  "unavailable",
+] as const;
+export type ConnectorPairingFailure = (typeof connectorPairingFailures)[number];
 export type ConnectorStatus = Readonly<{
   state: ExtensionProfileState;
   connectionId: string | null;
@@ -19,6 +34,8 @@ export type ConnectorStatus = Readonly<{
   pollWindowClamped: boolean;
   stagedHold?: CoordinatorResult["stagedHold"];
   needsHistoryAccess?: boolean;
+  /** Present only while unpaired after a Pair that did not finish. */
+  pairingFailure?: ConnectorPairingFailure;
 }>;
 type Sender = Readonly<{ id?: string; origin?: string }>;
 type Result = Readonly<{ ok: true; status: ConnectorStatus }> | Readonly<{ ok: false; error: "message-refused" }>;

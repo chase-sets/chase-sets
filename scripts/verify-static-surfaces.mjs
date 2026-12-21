@@ -620,6 +620,12 @@ export const VERIFY_STATIC_SURFACES = {
       ...exact("packages/design-system/CORTEN_PAINT_BUDGET.json", "scripts/check-corten-paint-drift.mjs"),
     ],
   },
+  "check:corten-semantic-css": {
+    classification: MAY_NARROW,
+    rule: "Corten route CSS semantic colors or the reviewed semantic CSS guard",
+    evidence: ["scripts/check-corten-semantic-css.mjs:1-27"],
+    include: [...prefix("deployables/corten-pilot"), ...exact("scripts/check-corten-semantic-css.mjs")],
+  },
   "check:readme-manifest-sections": {
     classification: MAY_NARROW,
     rule: "root README, context manifests/READMEs, or deployable package manifests",

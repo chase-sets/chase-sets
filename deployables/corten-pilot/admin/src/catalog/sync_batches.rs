@@ -264,6 +264,18 @@ pub struct Blocker {
     pub message: String,
 }
 
+/// A scope the preview leaves out because it has no provider work: every unit it requires has an
+/// accepted no-equivalent disposition. The API's message says why.
+#[derive(Clone, Debug, Deserialize, Serialize, ToJson)]
+#[serde(rename_all = "camelCase")]
+pub struct ExcludedScope {
+    pub scope_record_id: String,
+    #[serde(default)]
+    pub message: String,
+    #[serde(default)]
+    pub no_equivalent_unit_keys: Vec<String>,
+}
+
 /// What a batch would do (`ScopeSyncBatchPreview`).
 #[derive(Clone, Debug, Deserialize, Serialize, ToJson)]
 #[serde(rename_all = "camelCase")]
@@ -284,6 +296,9 @@ pub struct Preview {
     pub samples: Vec<Sample>,
     #[serde(default)]
     pub blockers: Vec<Blocker>,
+    /// Scopes with no provider work, never enqueued.
+    #[serde(default)]
+    pub excluded_scopes: Vec<ExcludedScope>,
     #[serde(default)]
     pub resolved_at: String,
 }

@@ -1,9 +1,15 @@
-const popupFrame = document.querySelector<HTMLIFrameElement>("iframe");
-if (!popupFrame) throw new Error("platform-popup-frame-refused");
-const frameWindow = popupFrame.contentWindow as Window | null;
-if (!frameWindow) throw new Error("platform-popup-frame-refused");
+import { createStatusRelay, frameHeight, popupFrame } from "./platform-popup-view";
 
-function trusted(event: MessageEvent<unknown>): boolean {
+const popupFrameElement = document.querySelector<HTMLIFrameElement>("iframe");
+if (!popupFrameElement) throw new Error("platform-popup-frame-refused");
+const frame = popupFrameElement;
+const frameWindow = frame.contentWindow as Window | null;
+if (!frameWindow) throw new Error("platform-popup-frame-refused");
+frame.width = String(popupFrame.width);
+frame.height = String(popupFrame.initialHeight);
+
+const actions = ["refresh", "start-pairing", "request-optional-hosts", "ready", "resize"];
+function trusted(event: MessageEvent<unknown>): event is MessageEvent<{ action: string; height?: unknown }> {
   const data = event.data;
   return (
     event.source === frameWindow &&
@@ -11,9 +17,13 @@ function trusted(event: MessageEvent<unknown>): boolean {
     typeof data === "object" &&
     data !== null &&
     "action" in data &&
-    (data.action === "refresh" || data.action === "start-pairing" || data.action === "request-optional-hosts")
+    typeof data.action === "string" &&
+    actions.includes(data.action)
   );
 }
+
+// The sandboxed page may not be listening yet when the first status is ready; it says when it is.
+const relay = createStatusRelay((payload) => frameWindow!.postMessage(payload, "*"));
 
 async function load() {
   let seller: unknown;
@@ -30,22 +40,19 @@ async function load() {
   } catch {
     catalog = [{ state: "unavailable" }, { state: "unavailable" }];
   }
-  frameWindow!.postMessage({ seller, catalog }, "*");
+  relay.publish({ seller, catalog });
 }
 
 window.addEventListener("message", (event) => {
   if (!trusted(event)) return;
-  if (event.data.action === "start-pairing") void chrome.runtime.sendMessage({ type: "start-pairing" }).then(load);
-  else if (event.data.action === "request-optional-hosts")
-    void chrome.runtime.sendMessage({ type: "request-optional-hosts" }).then(load);
+  const { action } = event.data;
+  if (action === "ready") relay.ready();
+  else if (action === "resize") {
+    const height = frameHeight(event.data.height);
+    if (height !== null) frame.height = String(height);
+  } else if (action === "start-pairing") void chrome.runtime.sendMessage({ type: "start-pairing" }).then(load, load);
+  else if (action === "request-optional-hosts")
+    void chrome.runtime.sendMessage({ type: "request-optional-hosts" }).then(load, load);
   else void load();
-});
-
-document.addEventListener("click", (event) => {
-  const target = event.target;
-  if (!(target instanceof HTMLElement)) return;
-  if (target.dataset.action === "start-pairing") void chrome.runtime.sendMessage({ type: "start-pairing" }).then(load);
-  else if (target.dataset.action === "request-optional-hosts")
-    void chrome.runtime.sendMessage({ type: "request-optional-hosts" }).then(load);
 });
 void load();
