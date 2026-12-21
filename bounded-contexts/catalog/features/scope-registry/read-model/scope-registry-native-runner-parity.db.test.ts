@@ -787,7 +787,7 @@ it.skipIf(!config)(
         // resolves every blocked stream on both sides; each replay blocks
         // again the streams it reaches, so the two agree on those before the
         // native stall, and only the incumbent blocks the later one again.
-        const before = async (db: PgQueryable) => {
+        const earlier = async (db: PgQueryable) => {
           const { blocked, poison } = await quarantineDetail(db);
           const early = (position: string) => Number(position) < stalledAt.c!;
           return {
@@ -795,7 +795,7 @@ it.skipIf(!config)(
             poison: poison.filter((p) => early(p.global_position)),
           };
         };
-        expect(await before(native)).toEqual(await before(inc));
+        expect(await earlier(native)).toEqual(await earlier(inc));
         const later = async (db: PgQueryable) =>
           (await quarantineDetail(db)).blocked
             .filter((b) => b.stream_id === stream("pl_lorcana"))
