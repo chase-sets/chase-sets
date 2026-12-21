@@ -539,7 +539,7 @@ it.skipIf(!config)(
         for (const db of [native, inc]) {
           await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [key]);
           await db.query(
-            "INSERT INTO pricing_recommendation_pages (recommendation_id,catalog_catalog_item_id,seller_account_id,market_price_amount,market_currency,market_observed_at,updated_at) VALUES ('stray','cat_1','acc_1',1,'usd',now(),now())",
+            "INSERT INTO pricing_recommendation_pages (recommendation_id,catalog_catalog_item_id,seller_account_id,market_price_amount,market_currency,market_observed_at,updated_at) VALUES ('stray','cat_1','acc_1',1,'usd','2026-12-01Z','2026-12-01Z')",
           );
         }
         note("f-steps", await recoverUntilSettled(probe));
