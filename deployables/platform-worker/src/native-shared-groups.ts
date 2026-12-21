@@ -193,9 +193,19 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "ordering-postage-policy-projection",
     sourceContextName: "ordering",
   }),
+  "fraud-alert": Object.freeze({
+    targetContextName: "payments",
+    projectionName: "payments-fraud-alert-projection",
+    sourceContextName: "payments",
+  }),
   economics: Object.freeze({
     targetContextName: "pricing",
     projectionName: "pricing-economics-overrides-projection",
+    sourceContextName: "pricing",
+  }),
+  "forecast-ledger": Object.freeze({
+    targetContextName: "pricing",
+    projectionName: "pricing-forecast-ledger-projection",
     sourceContextName: "pricing",
   }),
   "market-estimate": Object.freeze({
@@ -221,6 +231,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
   "payout-readiness": Object.freeze({
     targetContextName: "settlement",
     projectionName: "settlement-payout-readiness-projection",
+    sourceContextName: "settlement",
+  }),
+  coverage: Object.freeze({
+    targetContextName: "settlement",
+    projectionName: "settlement-protection-coverage-projection",
     sourceContextName: "settlement",
   }),
   payouts: Object.freeze({
@@ -561,6 +576,31 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "auth-session-projection",
     sourceContextName: "auth",
   }),
+  "csat-invitation": Object.freeze({
+    targetContextName: "customer-feedback",
+    projectionName: "customer-feedback-csat-invitation-projection",
+    sourceContextName: "customer-feedback",
+  }),
+  "feedback-case": Object.freeze({
+    targetContextName: "customer-feedback",
+    projectionName: "customer-feedback-feedback-case-projection",
+    sourceContextName: "customer-feedback",
+  }),
+  "case-attention": Object.freeze({
+    targetContextName: "customer-feedback",
+    projectionName: "customer-feedback-case-attention-projection",
+    sourceContextName: "customer-feedback",
+  }),
+  "ops-feedback": Object.freeze({
+    targetContextName: "platform-operations",
+    projectionName: "experience-platform-feedback-projection",
+    sourceContextName: "platform-operations",
+  }),
+  "csat-analytics": Object.freeze({
+    targetContextName: "customer-feedback",
+    projectionName: "customer-feedback-csat-analytics-projection",
+    sourceContextName: "customer-feedback",
+  }),
   "affected-line": Object.freeze({
     targetContextName: "platform-operations",
     projectionName: "support-affected-line-amount-projection",
@@ -621,6 +661,16 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "collections-saved-list-valuation-projection",
     sourceContextNames: Object.freeze(["collections", "pricing"] as const),
     memberCascadeBudgets: Object.freeze({ pricing: 100 }),
+  }),
+  "review-opp": Object.freeze({
+    targetContextName: "ordering",
+    projectionName: "ordering-order-review-opportunity-projection",
+    sourceContextNames: Object.freeze(["ordering", "fulfillment", "platform-operations", "marketplace"] as const),
+  }),
+  "money-timeline": Object.freeze({
+    targetContextName: "ordering",
+    projectionName: "ordering-order-money-timeline-projection",
+    sourceContextNames: Object.freeze(["payments", "platform-operations", "settlement"] as const),
   }),
 } as const);
 
