@@ -645,7 +645,7 @@ it.skipIf(!config)(
           note(
             "z-blocked",
             JSON.stringify(
-              (await quarantineDetail(native)).blocked.map((b) => b.stream_id).filter((id) => id.endsWith("ref_z")),
+              (await quarantineDetail(native)).blocked.map((b) => String(b.stream_id)).filter((id) => id.endsWith("ref_z")),
             ),
           );
         }
@@ -668,13 +668,36 @@ it.skipIf(!config)(
         const [n, i] = [await rows(native), await rows(inc)];
         expect(n.every((r) => r.stamped)).toBe(true);
         expect(n).toEqual(i);
-        expect(await quarantineDetail(native)).toEqual(await quarantineDetail(inc));
+        // The reset resolves quarantines until a replay reaches them again. The
+        // native replay stops at the first stall, before ref_z, so only its
+        // quarantine is still resolved there; every other stream matches.
+        const [nq, iq] = [await quarantineDetail(native), await quarantineDetail(inc)];
+        const isZ = (r: Record<string, unknown>) => String(r.stream_id).endsWith("ref_z");
+        const others = (d: typeof nq) => ({
+          blocked: d.blocked.filter((r) => !isZ(r)),
+          poison: d.poison.filter((r) => !isZ(r)),
+        });
+        expect(others(nq)).toEqual(others(iq));
+        note("e-z", JSON.stringify([...nq.blocked, ...nq.poison].filter(isZ).map((r) => r.state)));
         // The native replay stops again at the first stalled fact, which needs
         // the same handback; the incumbent's replay applies both. Every earlier
         // entry matches.
         const [nl, il] = [await ledger(native), await ledger(inc)];
         expect(nl.slice(0, -1)).toEqual(il.slice(0, nl.length - 1));
         note("e-ledger", JSON.stringify([nl.length, il.length, nl.at(-1)?.stream_id, nl.at(-1)?.status]));
+        // Handback: the incumbent's replay on the native target applies the
+        // stalls, quarantines ref_z again and refuses completion the same way.
+        let handback = "completed";
+        await leased(control, "refund-email-incumbent", (ctx) => syncProjectionGroup(incumbent(native, source).group, ctx)).catch(
+          (error: unknown) => {
+            handback = error instanceof Error ? error.message : "rejected";
+          },
+        );
+        expect(handback).toBe(incumbentRebuild);
+        expect(await generation(native)).toEqual(await generation(inc));
+        expect(await rows(native)).toEqual(await rows(inc));
+        expect(await quarantineDetail(native)).toEqual(await quarantineDetail(inc));
+        note("e-handback", handback === incumbentRebuild ? "same" : handback);
         console.info("e: replay with blocked streams settles the same on both; the stall stops the native replay");
       });
       console.info("receipts", JSON.stringify(receipts));
@@ -732,7 +755,11 @@ const RECEIPTS = [
   "e-steps=reset,recovery database error",
   "e-incumbent=Projection group 'payments.payments-refund-transactional-email-projection' cannot complete rebuild with blocked streams.",
   'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',
+  // The reset resolved the z quarantine; the native replay stalls before reaching it.
+  'e-z=["resolved","resolved"]',
   // The native replay stops at the first stalled fact again; the incumbent's
   // applies the three stalls and records the quarantined one.
   'e-ledger=[17,20,"payments.refund-ref_o","transient"]',
+  // Handing the replay back converges both targets.
+  "e-handback=same",
 ];
