@@ -20,7 +20,7 @@ describe("MarketplaceState", () => {
     expect(screen.queryByRole("alert")).toBeNull();
 
     rerender(<MarketplaceState kind="unavailable" title="Market data unavailable" />);
-    expect(screen.getByRole("alert").textContent).toContain("Market data unavailable");
+    expect(screen.getByRole("status").textContent).toContain("Market data unavailable");
     expect(screen.queryByRole("heading", { name: "No matches" })).toBeNull();
   });
 

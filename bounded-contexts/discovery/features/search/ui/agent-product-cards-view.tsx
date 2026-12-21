@@ -131,16 +131,16 @@ export function AgentProductCardsView({
         <Stack gap={3}>
           {view.kind === "loading" && (
             <AutoGrid minItemWidth="sm">
-              <MarketplaceState
-                kind="loading"
-                title={t("discovery.features.search.ui.agentProductCards.loading")}
-              />
+              <MarketplaceState kind="loading" title={t("discovery.features.search.ui.agentProductCards.loading")} />
               <Skeleton height="lg" />
               <Skeleton height="lg" />
             </AutoGrid>
           )}
           {view.kind === "malformed" && (
-            <MarketplaceState kind="unavailable" title={t("discovery.features.search.ui.agentProductCards.malformed")} />
+            <MarketplaceState
+              kind="unavailable"
+              title={t("discovery.features.search.ui.agentProductCards.malformed")}
+            />
           )}
           {view.kind === "error" && (
             <MarketplaceState
