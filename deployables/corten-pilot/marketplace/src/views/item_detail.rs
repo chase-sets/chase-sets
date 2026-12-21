@@ -2822,4 +2822,3 @@ mod tests {
         assert_eq!(compact(None, &[], "Standard"), "Standard");
     }
 }
-
