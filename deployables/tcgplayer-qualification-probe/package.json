@@ -7,7 +7,8 @@
     "build": "node ./build.mjs",
     "typecheck": "node ../../scripts/verify-typecheck.mjs --workspace=@chase-sets/tcgplayer-qualification-probe",
     "test": "vitest run --config ./vitest.config.ts",
-    "convert": "node --import tsx capture-to-qualification.mjs"
+    "convert": "node --import tsx capture-to-qualification.mjs",
+    "convert:move": "node --import tsx move-to-live-capture-to-qualification.mjs"
   },
   "devDependencies": {
     "@types/node": "^24.19.1",

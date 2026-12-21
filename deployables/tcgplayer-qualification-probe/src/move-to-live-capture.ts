@@ -1,0 +1,208 @@
+import { createHash } from "node:crypto";
+import { unobservedProviderBuild } from "./capture";
+import {
+  decodeTcgplayerMoveToLiveQualification,
+  decodeTcgplayerStagedImportQualification,
+  recordedTcgplayerStagedImportQualification,
+  tcgplayerLiveExportAuthority,
+  tcgplayerLiveMoveMaxMembers,
+  tcgplayerLiveMoveReadbackCeilings,
+  tcgplayerMoveToLiveAcknowledgementMaxBytes,
+  tcgplayerMoveToLiveGrammarVersion,
+  type TcgplayerMoveToLiveQualification,
+} from "./channels";
+import { decodeMoveCaptureReceipt, type MoveCaptureReceipt } from "./move-to-live-receipt";
+
+function fail(message: string): never {
+  throw new Error(`move-to-live-capture-${message}`);
+}
+function canonical(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  return `{${Object.keys(value as Record<string, unknown>)
+    .sort()
+    .map((key) => `${JSON.stringify(key)}:${canonical((value as Record<string, unknown>)[key])}`)
+    .join(",")}}`;
+}
+export function moveCaptureDigest(receipt: MoveCaptureReceipt): string {
+  return createHash("sha256").update(canonical(receipt)).digest("hex");
+}
+
+/** What a reviewer of the converted qualification should look at; counts only. */
+export type MoveCaptureReview = Readonly<{
+  moves: number;
+  liveReads: number;
+  /** The most Live rows outside the canary that differed across one move. A sale during the window shows here. */
+  rowsChangedElsewhere: number;
+  /** Outcome lists no Live-proven move filled; the qualification treats each as a refusal list. */
+  listsNeverFilled: number;
+}>;
+
+/**
+ * Convert a closed Move to Live receipt to the exact qualification the product decodes, and re-decode it
+ * before returning. Only a window that ended restored, in which every hop was answered as expected and
+ * every move was proven on Live, converts. Each derived value states its rule:
+ *
+ * 1. scope "named-upload": the first restore move left the other row's pending restore upload in Staged, and
+ *    the second restore move then found that row still waiting and moved it.
+ * 2. quantity "additive-at-move": the canary move lowered and a restore move raised Live by the upload's delta.
+ * 3. stagedTotalTracksLive: before any write every row without a pending delta showed its Live quantity as
+ *    its Staged total, and after every move the moved rows did again.
+ * 4. hops: the longest move and the longest Live read the window measured.
+ * 5. liveVisibleWithinMs: the longest time from a move's acknowledgement to the start of the Live read that
+ *    showed it. A Live read started that long after the acknowledgement, or later, showed every moved row.
+ * 6. refusalLists: every outcome list that no Live-proven move filled.
+ * 7. acknowledgement.maxBytes: the largest answer, plus a kilobyte, plus the largest observed bytes per item
+ *    for each member a production move may carry, capped at the product's ceiling.
+ * 8. liveReadback limits: twice the largest Live read, capped at the product's ceilings.
+ *
+ * The result depends on the receipt and the stated time alone: without one it is the time the window's last
+ * request completed, never the clock of the machine that converts it.
+ */
+export function moveToLiveQualificationFromCapture(
+  input: unknown,
+  statedRecordedAt?: string,
+): Readonly<{ qualification: TcgplayerMoveToLiveQualification; review: MoveCaptureReview }> {
+  const receipt = decodeMoveCaptureReceipt(input);
+  const staged = decodeTcgplayerStagedImportQualification(recordedTcgplayerStagedImportQualification);
+  if (receipt.stagedCaptureDigest !== staged.captureDigest) fail("staged-qualification");
+  if (receipt.endState !== "restored") fail("window-open");
+  if (!receipt.hops.length) fail("window-empty");
+  // Every answered request of a convertible window was answered as expected: a refused write or an unread
+  // read needs a person to judge the window, not a converter.
+  for (const hop of receipt.hops)
+    if (hop.status !== 200 || hop.redirected !== "no" || hop.outcome === "refused" || hop.outcome === "unread")
+      fail("window-not-clean");
+  const windowEnd = receipt.hops.reduce(
+    (latest, hop) => (Date.parse(hop.completedAt) > Date.parse(latest) ? hop.completedAt : latest),
+    receipt.capturedAt,
+  );
+  let recordedAt = windowEnd;
+  if (statedRecordedAt !== undefined) {
+    if (
+      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(statedRecordedAt) ||
+      Number.isNaN(Date.parse(statedRecordedAt))
+    )
+      fail("recorded-at");
+    recordedAt = new Date(Date.parse(statedRecordedAt)).toISOString();
+  }
+  if (Date.parse(recordedAt) < Date.parse(windowEnd)) fail("recorded-at");
+
+  // The designed window and nothing else: the canary's one move of both rows, then one restore move per row.
+  const moves = receipt.moves;
+  if (
+    moves.filter((move) => move.upload === "canary").length !== 1 ||
+    moves[0]!.upload !== "canary" ||
+    moves[0]!.rows !== 2
+  )
+    fail("canary-move");
+  for (const move of moves) {
+    const proven =
+      move.answer?.status === 200 &&
+      move.answer.redirected === "no" &&
+      move.answer.contentType === "json" &&
+      move.acknowledgement?.shape === "outcome-lists" &&
+      move.acknowledgement.skuField !== null &&
+      move.acknowledgement.foreignItems === 0 &&
+      move.acknowledgement.lists.reduce((sum, list) => sum + list.uploadSkus, 0) === move.rows &&
+      move.live.verdict === "applied" &&
+      move.live.quantity === "basis-plus-delta" &&
+      move.live.price === "upload-price" &&
+      move.live.rowsChangedElsewhere !== null &&
+      move.stagedAfter === "tracks-live";
+    if (!proven) fail("move-unproven");
+    if (move.otherPendingUpload === "moved" || move.otherPendingUpload === "unobserved") fail("scope");
+  }
+  if (moves.length !== 3 || moves.slice(1).some((move) => move.rows !== 1)) fail("restore-move");
+  // The first restore move left the other row's upload waiting in Staged, and the second restore move found
+  // that row still waiting at its own fresh reads before it moved it.
+  if (moves[1]!.otherPendingUpload !== "stayed-staged" || moves[2]!.otherPendingUpload !== "none-pending")
+    fail("scope");
+  const tracking = receipt.stagedTotalTracksLive;
+  if (tracking.beforeAnyWrite !== "yes" || !tracking.rowsCompared || tracking.rowsDiffering !== 0) fail("staged-total");
+
+  const first = moves[0]!.acknowledgement!;
+  const outcomeLists = first.lists.map((list) => list.key);
+  const filled = new Set<string>();
+  let largestAnswer = 0;
+  let bytesPerItem = 0;
+  for (const move of moves) {
+    const acknowledgement = move.acknowledgement!;
+    if (
+      acknowledgement.skuField !== first.skuField ||
+      acknowledgement.lists.length !== outcomeLists.length ||
+      acknowledgement.lists.some((list, index) => list.key !== outcomeLists[index])
+    )
+      fail("acknowledgement-varies");
+    let items = 0;
+    for (const list of acknowledgement.lists) {
+      items += list.items;
+      if (list.items > 0) filled.add(list.key);
+    }
+    largestAnswer = Math.max(largestAnswer, move.answer!.byteSize);
+    bytesPerItem = Math.max(bytesPerItem, Math.ceil(move.answer!.byteSize / Math.max(1, items)));
+  }
+  const refusalLists = outcomeLists.filter((key) => !filled.has(key));
+  if (!refusalLists.length) fail("refusal-lists");
+  const moveHops = receipt.hops.filter((hop) => hop.hop === "move");
+  const liveReads = receipt.hops.filter((hop) => hop.hop === "liveRead");
+  if (moveHops.length !== moves.length || !liveReads.length) fail("hops");
+  const longest = (durations: readonly number[]) => durations.reduce((max, value) => Math.max(max, value), 1);
+  const qualification = {
+    schemaVersion: 1 as const,
+    grammarVersion: tcgplayerMoveToLiveGrammarVersion,
+    source: "founder-session" as const,
+    providerBuild: unobservedProviderBuild,
+    recordedAt,
+    captureDigest: moveCaptureDigest(receipt),
+    stagedCaptureDigest: receipt.stagedCaptureDigest,
+    scope: "named-upload" as const,
+    quantity: "additive-at-move" as const,
+    stagedTotalTracksLive: true as const,
+    form: receipt.form,
+    hops: {
+      move: { maximumDurationMs: longest(moveHops.map((hop) => hop.durationMs)) },
+      liveRead: { maximumDurationMs: longest(liveReads.map((hop) => hop.durationMs)) },
+    },
+    acknowledgement: {
+      status: 200,
+      contentType: "application/json" as const,
+      maxBytes: Math.min(
+        tcgplayerMoveToLiveAcknowledgementMaxBytes,
+        Math.max(2, largestAnswer + 1024 + bytesPerItem * tcgplayerLiveMoveMaxMembers),
+      ),
+      outcomeLists,
+      refusalLists,
+      skuField: first.skuField!,
+    },
+    liveVisibleWithinMs: moves.reduce((max, move) => Math.max(max, move.live.visibleAfterAckMs!.readStarted), 0),
+    liveReadback: {
+      header: [...tcgplayerLiveExportAuthority.header],
+      maxBytes: Math.min(
+        tcgplayerLiveMoveReadbackCeilings.maxBytes,
+        Math.max(1, 2 * liveReads.reduce((max, hop) => Math.max(max, hop.byteSize), 0)),
+      ),
+      maxRecords: Math.min(
+        tcgplayerLiveMoveReadbackCeilings.maxRecords,
+        Math.max(1, 2 * liveReads.reduce((max, hop) => Math.max(max, hop.records ?? 0), 0)),
+      ),
+    },
+  };
+  let decoded: TcgplayerMoveToLiveQualification;
+  try {
+    decoded = decodeTcgplayerMoveToLiveQualification(qualification);
+  } catch (error) {
+    // The product's own refusal code names what the window did not show.
+    const code = (error as { code?: unknown } | null)?.code;
+    fail(typeof code === "string" && /^[a-z-]{1,64}$/.test(code) ? `qualification-${code}` : "qualification");
+  }
+  return Object.freeze({
+    qualification: decoded,
+    review: Object.freeze({
+      moves: moves.length,
+      liveReads: liveReads.length,
+      rowsChangedElsewhere: moves.reduce((max, move) => Math.max(max, move.live.rowsChangedElsewhere!), 0),
+      listsNeverFilled: refusalLists.length,
+    }),
+  });
+}

@@ -23,7 +23,10 @@ export type {
 export { createConnectorBackground } from "./features/connector-client/domain/connector-background";
 export { buildConnectorManifest } from "./features/connector-client/domain/connector-manifest";
 export { createConnectorOperationCoordinator } from "./features/connector-client/domain/operation-coordinator";
-export { createTcgplayerScheduler } from "./features/connector-client/domain/tcgplayer-scheduler";
+export {
+  createTcgplayerScheduler,
+  tcgplayerLaneDefaults,
+} from "./features/connector-client/domain/tcgplayer-scheduler";
 export { measureStagedExportOnce } from "./features/connector-client/domain/staged-export-measurement";
 export {
   stagedImportMembershipDigest,
@@ -31,6 +34,7 @@ export {
 } from "./features/connector-client/domain/staged-import-dispatch";
 export {
   decodeTcgplayerStagedImportQualification,
+  recordedTcgplayerStagedImportQualification,
   tcgplayerStagedImportGrammarVersion,
 } from "./features/connector-client/domain/tcgplayer-staged-import-qualification";
 export type {
@@ -60,6 +64,21 @@ export {
   tcgplayerLiveExportAuthority,
   type TcgplayerLiveExportAuthority,
 } from "./features/connector-client/domain/live-export-authority";
+// The Move to Live qualification record and its Live read, shared with the founder's qualification probe.
+export {
+  decodeTcgplayerMoveToLiveQualification,
+  tcgplayerMoveToLiveAcknowledgementMaxBytes,
+  tcgplayerMoveToLiveAdmittedFormKeys,
+  tcgplayerMoveToLiveAuthority,
+  tcgplayerMoveToLiveGrammarVersion,
+  tcgplayerMoveToLiveVisibilityCeilingMs,
+} from "./features/connector-client/domain/tcgplayer-move-to-live-qualification";
+export type { TcgplayerMoveToLiveQualification } from "./features/connector-client/domain/tcgplayer-move-to-live-qualification";
+export {
+  parseTcgplayerLiveMoveRead,
+  tcgplayerLiveMoveMaxMembers,
+  tcgplayerLiveMoveReadbackCeilings,
+} from "./features/connector-client/domain/tcgplayer-live-move-readback-verdict";
 export { createConnectorRetentionStore } from "./features/connector-client/domain/connector-retention-store";
 export {
   decodeTcgplayerStagedImportFieldClassification,
