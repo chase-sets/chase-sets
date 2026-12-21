@@ -57,11 +57,14 @@ statements run in `src/postgres.rs`. The group never writes
 order's review opportunity from the pages and source positions. It counts the
 opportunity as current only while the group is active at revision 2, all four
 checkpoints have recovery markers at or past their positions, the Marketplace
-checkpoint has reached the page and no member has a blocked stream. A native
-stall or quarantine therefore shows buyers and sellers a stale opportunity
-until it clears, as an incumbent quarantine does.
+checkpoint has reached the page and no member has a blocked stream. A
+quarantine on either side leaves a blocked stream, so the reader answers
+unavailable until it is retried. A native stall blocks nothing: the reader
+keeps serving the last page as current, as it does while the incumbent lags,
+until a handback applies the stalled fact.
 `getOrderingOrderDeliverySummary` reads the shipment sources for delivery.
-The review source tables are unlogged and rebuilt by replay.
+The review source tables are unlogged: a database crash or failover
+truncates them and the group's replay-only recovery restores them.
 
 ## Differences from the incumbent
 
@@ -80,8 +83,8 @@ The review source tables are unlogged and rebuilt by replay.
   a different text: node-postgres sends a PostgreSQL array literal or the
   object's `JSON.stringify` text. No source writes one.
 - A fact time matching the validator's pattern whose `Date.parse` this port
-  does not evaluate (an impossible calendar day, hour 24 or a year before
-  1000) stalls the member rather than guess validity. Real ISO times are
+  does not evaluate (an impossible calendar day, hour 24, a minute or second
+  of 60, an offset hour of 24 or more, or a year before 1000) stalls the member rather than guess validity. Real ISO times are
   evaluated; Marketplace writes only those.
 - A stall in a later member after an earlier member committed its page leaves
   that page, and the replay-only reset makes this harmless at handback.
@@ -100,7 +103,10 @@ through:
   unknown, a numeric shipment id, support requests recorded and read back,
   unknown and with a non-string id, a review submitted twice, read back,
   revealed and withdrawn, and an unknown review
-- valid opportunity facts advancing only by generation, invalid facts
+- a delivery naming an order for an unknown shipment, which ends with no
+  order, and a review submitted with a numeric order read back as its text
+- valid opportunity facts advancing only by generation, a valid page cleared
+  by a later invalid fact at the higher generation, invalid facts
   (missing fields, a numeric generation, a seven-digit fraction, a revealed
   time without a review, a 257-character order) clearing a page at their own
   generation or zero

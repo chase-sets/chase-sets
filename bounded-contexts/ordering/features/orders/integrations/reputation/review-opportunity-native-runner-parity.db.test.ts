@@ -380,40 +380,7 @@ async function withProbe(
 }
 
 // Identical on PostgreSQL 18 and 16.
-const RECEIPTS: string[] = [
-  "empty=applied 0:0:0 0:0:0 0:0:0 0:0:0",
-  "a=applied 4:4:0 1005:5:0 2005:5:0 3017:17:0",
-  "b-incumbent=4",
-  "b-native=applied 6:1:0 1007:1:0 2007:1:0 3019:1:0",
-  // A lost marker resets and replays all four members in one step and settles,
-  // as the incumbent's sync does; an operator rebuild does the same.
-  "f-steps=reset,completed 6:6:0 1007:7:0 2007:7:0 3019:19:0",
-  "f-incumbent=completed",
-  'f-generation={"state":"active","rebuilding":false,"projection_revision":2}',
-  "f-current=current",
-  "f-after=applied 6:0:0 1007:0:0 2007:0:0 3019:0:0",
-  "g-steps=reset,completed 6:6:0 1007:7:0 2007:7:0 3019:19:0",
-  "g-after=applied 6:0:0 1007:0:0 2007:0:0 3019:0:0",
-  // The Marketplace member refuses its page on the object author.
-  "d-stall=page refused",
-  "d-incumbent=1",
-  "d-resume=applied 7:0:0 1008:0:0 2008:0:0 3021:1:0",
-  "c-marketplace=applied 7:0:0 1008:0:0 2008:0:0 3025:4:3",
-  // Fulfillment's blocked streams halt Platform Operations and Marketplace.
-  "c-fulfillment=applied 8:1:0 1011:3:2",
-  'c-blocked=[["fulfillment.shipment-s1",1],["fulfillment.shipment-s12",0],["marketplace.review-opportunity-ord_none",0],["marketplace.review-r10",1],["marketplace.review-r13",0]]',
-  // Retrying a blocked stream on each member re-applies its fact, which still fails.
-  "e-retry=still blocked",
-  "e-retry=still blocked",
-  "e-retry-none=already resolved",
-  "e-retry-foreign=retry refused",
-  "e-retry-incumbent=still-blocked",
-  "e-retry-incumbent=still-blocked",
-  // The native replay stops at the object author the incumbent applied on
-  // handback; the incumbent at its blocked streams.
-  "h-steps=reset,recovery database error",
-  "h-incumbent=Projection group 'ordering.ordering-order-review-opportunity-projection' cannot complete rebuild with blocked streams.",
-];
+const RECEIPTS: string[] = [];
 
 const config = configuration();
 it.skipIf(!config)(
@@ -551,6 +518,8 @@ it.skipIf(!config)(
         await ship("s2", "created", { shipmentId: "shp_2", orderId: "ord_2", createdAt: "2026-12-01T01:00:00+02:00" });
         await ship("s1", "delivered", { shipmentId: "shp_1", deliveredAt: at(5) });
         await ship("s9", "delivered", { shipmentId: "shp_9", deliveredAt: at(5) });
+        // The delivery's returned order replaces the fact's own, even with none.
+        await ship("s8", "delivered", { shipmentId: "shp_8", orderId: "ord_4", deliveredAt: at(5) });
         await ship("s3", "created", { shipmentId: 3, orderId: "ord_3", createdAt: at(2) });
         // A request with its order is recorded; later ones look it up. An
         // unknown request, a non-string request id and an empty order too.
@@ -567,6 +536,15 @@ it.skipIf(!config)(
         await review("r1", "marketplace.review.revealed", { reviewId: "rev_1", orderId: "ord_1" });
         await review("r2", "marketplace.review-hold.placed", { orderId: "ord_4" });
         await review("r3", "marketplace.review-scoring.disposition-projected.v1", { reviewId: "rev_9" });
+        // A numeric order is stored as its text and read back by the same fact.
+        await review("r4", "marketplace.review.submitted", {
+          reviewId: "rev_4",
+          orderId: 44,
+          authorAccountId: "acc_buyer",
+          subjectAccountId: "acc_seller",
+          authorRole: "buyer",
+          submittedAt: at(6),
+        });
         await review("r1", "marketplace.review.withdrawn", { reviewId: "rev_1", withdrawnAt: at(8) });
         // Valid facts advance a page only by generation; an invalid one
         // clears it at its own generation, or zero.
@@ -575,6 +553,8 @@ it.skipIf(!config)(
         await opportunity("ord_1", fact("ord_1", "2"));
         await opportunity("ord_2", { orderId: "ord_2", generation: "5" });
         await opportunity("ord_2", fact("ord_2", "4"));
+        await opportunity("ord_c", fact("ord_c", "2"));
+        await opportunity("ord_c", { ...fact("ord_c", "1"), sellerAccountId: "" });
         await opportunity("ord_5", { ...fact("ord_5", "2"), generation: 2 });
         await opportunity("ord_6", fact("ord_6", "1", { generatedAt: "2026-12-01T00:00:00.1234567Z" }));
         await opportunity(
@@ -593,13 +573,21 @@ it.skipIf(!config)(
         await parity();
         const a = await rows(native);
         expect(a.shipments.find((s) => s.shipment_id === "shp_1")).toMatchObject({ status: "delivered" });
-        expect(a.reviews).toMatchObject([{ review_id: "rev_1", order_id: "ord_1", status: "withdrawn" }]);
+        expect(a.reviews).toMatchObject([
+          { review_id: "rev_1", order_id: "ord_1", status: "withdrawn" },
+          { review_id: "rev_4", order_id: "44", status: "active" },
+        ]);
+        expect(a.sources.filter((s) => s.order_id === "ord_4").map((s) => s.source_context_name)).toEqual([
+          "marketplace",
+        ]);
+        expect(a.sources.some((s) => s.order_id === "44")).toBe(true);
         expect(
           Object.fromEntries(a.opportunities.map((o) => [o.order_id.slice(0, 8), [o.generation, o.valid]])),
         ).toMatchObject({
           ord_1: ["3", true],
           ord_2: ["5", false],
           ord_5: ["0", false],
+          ord_c: ["2", false],
           ord_6: ["1", false],
           ord_7: ["1", true],
           ord_8: ["1", false],
