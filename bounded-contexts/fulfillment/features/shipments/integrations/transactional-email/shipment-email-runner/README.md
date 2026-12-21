@@ -47,13 +47,22 @@ limit. Fulfillment's `context.json` declares no group for this projection, so
 the worker runs it as a local group at revision 1 with no reset and no owned
 tables: recovery replays over the outbox and truncates nothing.
 
+A replay only keeps a sent email unsent while its row exists. The shared
+outbox retention sweep deletes `sent` and `failed` rows 30 days after their
+last update, so a recovery or rebuild that reaches an older fact inserts a new
+pending email and the dispatcher sends it again. The incumbent does the same;
+[#13265](https://github.com/chase-sets/chase-sets/issues/13265) tracks the fix.
+Until it lands, a native recovery of this group (including a cutover
+rehearsal's) must not run over history older than the sweep horizon.
+
 ## Differences from the incumbent
 
 Reading a missing or null snapshot, or trimming an email that is not a string,
 throws, which quarantines the stream on both sides. The recipient is read
 before the message, as `defineTransactionalEmail` does. Each of these stalls
 the group without writing, so it needs a handback to pass; the incumbent
-applies the fact:
+applies the fact (or, for an object with its own non-callable `toString`,
+quarantines it, as the template literal throws):
 
 - A payload that is not an object (the incumbent's page read refuses it
   itself).
