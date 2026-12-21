@@ -264,7 +264,7 @@ const projectionRunner = {
     "src/pass.rs": "6447d309c740fa7b4c71fe02ca7b698b405611177fd630a7a9239a45f5fa4264",
     "src/postgres.rs": "e19a5ac481ff91baff7044ad03c5a55d5f6dbcc60fa34f8f82271597881cb2e0",
     // Census only: copies a group's reference tables from a read-only source into the target.
-    "src/postgres/reference.rs": "f1c0b28df44115e5859c47a9863851a2248eff088da09465b94bb08d66ad6ad4",
+    "src/postgres/reference.rs": "0316bfe7ff1db614f28c4f4817d1292627c5c448dbb584d96d2022a694918d93",
     "src/postgres/row.rs": "f69e4ffc24f9bd412e7b0ef05548bb7cf227fcfc4c393927f91dea8f6af00ea2",
     // Stages and assembles Product Measure Publications for a consumer.
     "src/postgres/measures.rs": "cfbb4870c477e639bc22452a2042080c614ff66208d30d24a5331c2eebe28d13",

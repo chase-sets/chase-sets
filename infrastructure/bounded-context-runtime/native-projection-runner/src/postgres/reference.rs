@@ -11,30 +11,36 @@ use tokio_postgres::types::Json;
 /// The most rows one reference table may carry into a census.
 pub const REFERENCE_ROW_LIMIT: i64 = 10_000;
 
-/// A plain lowercase identifier, the only table name this formats into SQL.
+/// A plain lowercase identifier starting with a letter, the only table name
+/// this formats into SQL.
 fn plain(table: &str) -> bool {
     !table.is_empty()
         && table.len() <= 63
-        && !table.as_bytes()[0].is_ascii_digit()
+        && table.as_bytes()[0].is_ascii_lowercase()
         && table
             .bytes()
             .all(|b| b == b'_' || b.is_ascii_lowercase() || b.is_ascii_digit())
 }
 
-/// The read, over a validated table name.
+/// The read, over a validated table name. It reads one row past the limit, so
+/// an oversized table is refused without reading all of it.
 pub(crate) fn read_sql(table: &str) -> String {
-    format!("SELECT count(*), coalesce(jsonb_agg(to_jsonb(t)), '[]'::jsonb) FROM {table} t")
+    format!(
+        "SELECT count(*), coalesce(jsonb_agg(to_jsonb(t)), '[]'::jsonb) FROM (SELECT * FROM {table} LIMIT {}) t",
+        REFERENCE_ROW_LIMIT + 1
+    )
 }
 
-/// The write: every row as the target's own row type, keeping a row the
-/// target already holds.
+/// The write: every row as the target's own row type. A row the target
+/// already holds is not written, which the caller refuses as a mismatch.
 pub(crate) fn write_sql(table: &str) -> String {
     format!(
         "INSERT INTO {table} SELECT * FROM jsonb_populate_recordset(NULL::{table}, $1) ON CONFLICT DO NOTHING"
     )
 }
 
-/// Copies `table` from `source` into `target` and returns the rows written.
+/// Copies `table` from `source` into `target` and returns the rows written,
+/// refusing unless every source row was written.
 /// Only an offline census may call it: the process must already have made
 /// every source session read-only (`read_only_sources`), so the source is only
 /// read, and this session is confirmed read-only before the read.
@@ -49,7 +55,7 @@ pub async fn copy_reference_rows(
     if !plain(table) {
         return Err(Error::Identity);
     }
-    let rows = {
+    let (count, rows) = {
         let session = Session::open(source).await?;
         session.read_only().await?;
         let row = session
@@ -62,17 +68,23 @@ pub async fn copy_reference_rows(
         if count > REFERENCE_ROW_LIMIT {
             return Err(Error::State);
         }
-        row.try_get::<_, Json<serde_json::Value>>(1)
+        let rows = row
+            .try_get::<_, Json<serde_json::Value>>(1)
             .map_err(|_| Error::Source)?
-            .0
+            .0;
+        (count, rows)
     };
     let session = Session::open(target).await?;
-    session
+    let written = session
         .db
         .client()
         .execute(&write_sql(table), &[&Json(&rows)])
         .await
-        .map_err(|_| Error::Database)
+        .map_err(|_| Error::Database)?;
+    if i64::try_from(written) != Ok(count) {
+        return Err(Error::State);
+    }
+    Ok(written)
 }
 
 #[cfg(test)]
@@ -88,6 +100,7 @@ mod tests {
         for table in [
             "",
             "1a",
+            "_a",
             "Types",
             "a-b",
             "a.b",
@@ -101,7 +114,7 @@ mod tests {
             write_sql("t"),
             "INSERT INTO t SELECT * FROM jsonb_populate_recordset(NULL::t, $1) ON CONFLICT DO NOTHING"
         );
-        assert!(read_sql("t").ends_with("FROM t t"));
+        assert!(read_sql("t").ends_with("FROM (SELECT * FROM t LIMIT 10001) t"));
     }
 
     #[tokio::test]
