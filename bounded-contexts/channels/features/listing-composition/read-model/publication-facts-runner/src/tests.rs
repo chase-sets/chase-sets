@@ -21,7 +21,12 @@ fn fact_on(stream: &str, kind: &str, payload: Value) -> Fact {
 
 /// The planned values without the recorded time and version, which every
 /// statement binds last.
-fn values(group: Group, stream: &str, kind: &str, payload: Value) -> (&'static str, Vec<Option<String>>) {
+fn values(
+    group: Group,
+    stream: &str,
+    kind: &str,
+    payload: Value,
+) -> (&'static str, Vec<Option<String>>) {
     match plan(group, &fact_on(stream, kind, payload)) {
         Ok(Some(Statement { sql, mut values })) => {
             assert_eq!(values.pop(), Some(s("4")));
@@ -41,9 +46,20 @@ fn the_replays_name_the_incumbent_groups() {
     for group in GROUPS {
         let replay = group.replay();
         assert!(replay.valid());
-        let Replay { projection, source, version, .. } = replay;
-        assert_eq!(replay.checkpoint, format!("{projection}:{source}:v{version}"));
-        assert_eq!(replay.lease, format!("projection-group:channels.{projection}"));
+        let Replay {
+            projection,
+            source,
+            version,
+            ..
+        } = replay;
+        assert_eq!(
+            replay.checkpoint,
+            format!("{projection}:{source}:v{version}")
+        );
+        assert_eq!(
+            replay.lease,
+            format!("projection-group:channels.{projection}")
+        );
         assert_eq!(replay.subscription, format!("channels.{projection}"));
         assert_eq!(*projection, format!("channel-{source}-publication-facts"));
     }
@@ -74,7 +90,10 @@ fn the_replays_match_the_worker_graph_contract() {
         assert_eq!(s["subscriptionVersion"], json!(replay.version));
         assert_eq!(s["checkpointKey"], json!(replay.checkpoint));
         assert_eq!(s["errorPolicy"], json!("strict-per-stream"));
-        assert_eq!(s["checkpointBatchSize"], json!(replay.checkpoint_stride.get()));
+        assert_eq!(
+            s["checkpointBatchSize"],
+            json!(replay.checkpoint_stride.get())
+        );
         assert!(matches!(replay.cascades, Cascades::Disabled));
         for unset in [
             "projectionCascadeChunkSize",
@@ -86,7 +105,12 @@ fn the_replays_match_the_worker_graph_contract() {
         }
         assert_eq!(s["inlineApply"], json!(false));
         assert_eq!(s["eventTypes"], json!(replay.event_types));
-        let mut handlers: Vec<&str> = s["handlers"].as_object().unwrap().keys().map(String::as_str).collect();
+        let mut handlers: Vec<&str> = s["handlers"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
         handlers.sort_unstable();
         let mut types = replay.event_types.to_vec();
         types.sort_unstable();
@@ -127,7 +151,10 @@ fn the_context_declares_the_subscriptions_resets_and_tables() {
         assert_eq!(subscription["filterToEventTypes"], json!(true));
         assert!(subscription.get("streamPrefixes").is_none());
         // The handler set takes the subscription's name alone.
-        assert_eq!(subscription["projectionHandlerSetNames"], json!([replay.projection]));
+        assert_eq!(
+            subscription["projectionHandlerSetNames"],
+            json!([replay.projection])
+        );
     }
     let index = include_str!("../../../../../index.ts");
     for registered in [
@@ -206,7 +233,11 @@ fn the_statements_and_bindings_are_the_incumbent_text() {
         ),
     ];
     for (sql, bound) in &bindings {
-        assert_eq!(FACTS.matches(&format!("`{sql}`,{bound}")).count(), 1, "{sql}{bound}");
+        assert_eq!(
+            FACTS.matches(&format!("`{sql}`,{bound}")).count(),
+            1,
+            "{sql}{bound}"
+        );
     }
     // The other two queries write the connection facts of another group.
     assert_eq!(FACTS.matches("db.query(").count(), bindings.len() + 2);
@@ -243,7 +274,12 @@ fn the_dispatch_and_helpers_are_the_incumbent_text() {
 #[test]
 fn a_catalog_fact_binds_its_item_and_reference() {
     let on = |kind: &str, payload| {
-        values(Group::Catalog, "catalog.item-cat_1", &format!("catalog.catalog-item.{kind}"), payload)
+        values(
+            Group::Catalog,
+            "catalog.item-cat_1",
+            &format!("catalog.catalog-item.{kind}"),
+            payload,
+        )
     };
     for (kind, assigned) in [("category-assigned", "true"), ("category-removed", "false")] {
         assert_eq!(
@@ -265,13 +301,26 @@ fn a_catalog_fact_binds_its_item_and_reference() {
         on("external-product-reference-linked", payload.clone()),
         (
             PRODUCT_REFERENCE_SQL,
-            vec![s("p"), s("5"), s("cat_1"), s(stored), s("finish:foil|\u{ff61}:y|\u{1f600}:z"), s("linked")]
+            vec![
+                s("p"),
+                s("5"),
+                s("cat_1"),
+                s(stored),
+                s("finish:foil|\u{ff61}:y|\u{1f600}:z"),
+                s("linked")
+            ]
         )
     );
     // An unlink reads no options, so not even a null entry throws.
     assert_eq!(
-        on("external-product-reference-unlinked", json!({"providerKey": "p", "externalKey": "e", "selectedOptions": [null]})),
-        (PRODUCT_REFERENCE_SQL, vec![s("p"), s("e"), s("cat_1"), s("[]"), s(""), s("unlinked")])
+        on(
+            "external-product-reference-unlinked",
+            json!({"providerKey": "p", "externalKey": "e", "selectedOptions": [null]})
+        ),
+        (
+            PRODUCT_REFERENCE_SQL,
+            vec![s("p"), s("e"), s("cat_1"), s("[]"), s(""), s("unlinked")]
+        )
     );
     for (kind, state) in [
         ("external-catalog-item-reference-linked", "linked"),
@@ -279,24 +328,43 @@ fn a_catalog_fact_binds_its_item_and_reference() {
     ] {
         assert_eq!(
             on(kind, json!({"providerKey": "p"})),
-            (CATALOG_REFERENCE_SQL, vec![s("p"), None, s("cat_1"), s(state)])
+            (
+                CATALOG_REFERENCE_SQL,
+                vec![s("p"), None, s("cat_1"), s(state)]
+            )
         );
     }
 }
 
 #[test]
 fn an_inventory_fact_binds_its_members() {
-    let on = |kind: &str, payload| values(Group::Inventory, "any-stream", &format!("inventory.{kind}"), payload);
+    let on = |kind: &str, payload| {
+        values(
+            Group::Inventory,
+            "any-stream",
+            &format!("inventory.{kind}"),
+            payload,
+        )
+    };
     assert_eq!(
-        on("item.created", json!({"itemId": "i", "accountId": "a", "catalogItemId": "c", "storageLocationId": null, "totalQuantity": 5})),
+        on(
+            "item.created",
+            json!({"itemId": "i", "accountId": "a", "catalogItemId": "c", "storageLocationId": null, "totalQuantity": 5})
+        ),
         (ITEM_CREATED_SQL, vec![s("i"), s("a"), s("c"), None, s("5")])
     );
     assert_eq!(
-        on("item.adjusted", json!({"itemId": "i", "quantityDelta": -2.0})),
+        on(
+            "item.adjusted",
+            json!({"itemId": "i", "quantityDelta": -2.0})
+        ),
         (ITEM_ADJUSTED_SQL, vec![s("i"), s("-2")])
     );
     assert_eq!(
-        on("hold.placed", json!({"holdId": "h", "itemId": "i", "quantity": "3"})),
+        on(
+            "hold.placed",
+            json!({"holdId": "h", "itemId": "i", "quantity": "3"})
+        ),
         (HOLD_PLACED_SQL, vec![s("h"), s("i"), s("3")])
     );
     for (kind, status) in [
@@ -313,12 +381,18 @@ fn an_inventory_fact_binds_its_members() {
     }
     // Members bind in key order; the column is jsonb, which keeps its own.
     for (partitions, bound) in [
-        (json!({"partitions": [{"b": 1e21, "a": null}]}), s(r#"[{"a":null,"b":1e+21}]"#)),
+        (
+            json!({"partitions": [{"b": 1e21, "a": null}]}),
+            s(r#"[{"a":null,"b":1e+21}]"#),
+        ),
         (json!({"partitions": null}), s("null")),
         (json!({}), None),
     ] {
         let mut payload = json!({"inventoryItemId": "i", "accountId": "a", "mode": "shared-pool"});
-        payload.as_object_mut().unwrap().extend(partitions.as_object().unwrap().clone());
+        payload
+            .as_object_mut()
+            .unwrap()
+            .extend(partitions.as_object().unwrap().clone());
         let (sql, values) = on("channel-stock-allocation.set", payload);
         assert_eq!(sql, ALLOCATION_SQL);
         assert_eq!(values[..3], [s("i"), s("a"), s("shared-pool")]);
@@ -329,7 +403,12 @@ fn an_inventory_fact_binds_its_members() {
 #[test]
 fn a_marketplace_fact_binds_its_listing_and_seller() {
     let on = |kind: &str, payload| {
-        values(Group::Marketplace, "marketplace.listing-lst_1", &format!("marketplace.{kind}"), payload)
+        values(
+            Group::Marketplace,
+            "marketplace.listing-lst_1",
+            &format!("marketplace.{kind}"),
+            payload,
+        )
     };
     let created = json!({
         "listingId": "l", "accountId": "a", "inventoryItemId": "i", "catalogItemId": "c",
@@ -342,8 +421,18 @@ fn a_marketplace_fact_binds_its_listing_and_seller() {
         (
             LISTING_CREATED_SQL,
             vec![
-                s("l"), s("a"), s("i"), s("c"), s("4.5"), s("USD"), s("3"),
-                s(r#"[{"dimensionId":"d","optionId":"o"}]"#), s("d:o"), s("t"), None, None,
+                s("l"),
+                s("a"),
+                s("i"),
+                s("c"),
+                s("4.5"),
+                s("USD"),
+                s("3"),
+                s(r#"[{"dimensionId":"d","optionId":"o"}]"#),
+                s("d:o"),
+                s("t"),
+                None,
+                None,
                 s(r#"{"grade":"10"}"#),
             ]
         )
@@ -355,10 +444,16 @@ fn a_marketplace_fact_binds_its_listing_and_seller() {
         (json!(true), None),
         (Value::Null, None),
     ] {
-        assert_eq!(on("listing.created", json!({"gradedCard": card})).1[12], bound);
+        assert_eq!(
+            on("listing.created", json!({"gradedCard": card})).1[12],
+            bound
+        );
     }
     assert_eq!(
-        on("listing.price-updated", json!({"priceAmount": "5.25", "priceCurrencyCode": 7})),
+        on(
+            "listing.price-updated",
+            json!({"priceAmount": "5.25", "priceCurrencyCode": 7})
+        ),
         (LISTING_PRICE_SQL, vec![s("lst_1"), s("5.25"), None])
     );
     assert_eq!(
@@ -366,7 +461,10 @@ fn a_marketplace_fact_binds_its_listing_and_seller() {
         (LISTING_QUANTITY_SQL, vec![s("lst_1"), s("8")])
     );
     assert_eq!(
-        on("listing.certification-number-set", json!({"certificationNumber": "123"})),
+        on(
+            "listing.certification-number-set",
+            json!({"certificationNumber": "123"})
+        ),
         (CERTIFICATION_SQL, vec![s("lst_1"), s("123")])
     );
     for (kind, status, reason) in [
@@ -383,7 +481,10 @@ fn a_marketplace_fact_binds_its_listing_and_seller() {
     let away = json!({"accountId": "a", "reasonCategory": "vacation", "availableAgainAt": AT});
     assert_eq!(
         on("seller-listing-availability.disabled", away.clone()),
-        (AVAILABILITY_SQL, vec![s("a"), s("unavailable"), s("vacation"), s(AT)])
+        (
+            AVAILABILITY_SQL,
+            vec![s("a"), s("unavailable"), s("vacation"), s(AT)]
+        )
     );
     assert_eq!(
         on("seller-listing-availability.enabled", away),
@@ -392,10 +493,18 @@ fn a_marketplace_fact_binds_its_listing_and_seller() {
     // `replace` drops the first occurrence of the prefix, wherever it is.
     for (stream, id) in [
         ("other.marketplace.listing-l", "other.l"),
-        ("marketplace.listing-marketplace.listing-l", "marketplace.listing-l"),
+        (
+            "marketplace.listing-marketplace.listing-l",
+            "marketplace.listing-l",
+        ),
         ("other", "other"),
     ] {
-        let (_, bound) = values(Group::Marketplace, stream, "marketplace.listing.published", json!({}));
+        let (_, bound) = values(
+            Group::Marketplace,
+            stream,
+            "marketplace.listing.published",
+            json!({}),
+        );
         assert_eq!(bound[0], s(id));
     }
 }
@@ -404,30 +513,75 @@ fn a_marketplace_fact_binds_its_listing_and_seller() {
 fn the_incumbents_throws_quarantine() {
     let linked = "catalog.catalog-item.external-product-reference-linked";
     for (stream, kind, payload) in [
-        ("catalog.product-p", "catalog.catalog-item.category-assigned", json!({"categoryId": "c"})),
-        ("catalog.product-p", "catalog.catalog-item.external-catalog-item-reference-linked", json!({})),
-        ("catalog.item-c", linked, json!({"selectedOptions": [{}, null]})),
+        (
+            "catalog.product-p",
+            "catalog.catalog-item.category-assigned",
+            json!({"categoryId": "c"}),
+        ),
+        (
+            "catalog.product-p",
+            "catalog.catalog-item.external-catalog-item-reference-linked",
+            json!({}),
+        ),
+        (
+            "catalog.item-c",
+            linked,
+            json!({"selectedOptions": [{}, null]}),
+        ),
     ] {
-        assert_eq!(plan(Group::Catalog, &fact_on(stream, kind, payload)), Err(Stop::Poison));
+        assert_eq!(
+            plan(Group::Catalog, &fact_on(stream, kind, payload)),
+            Err(Stop::Poison)
+        );
     }
     for (kind, payload) in [
-        ("marketplace.listing.certification-number-set", json!({"certificationNumber": ""})),
-        ("marketplace.listing.certification-number-set", json!({"certificationNumber": 5})),
+        (
+            "marketplace.listing.certification-number-set",
+            json!({"certificationNumber": ""}),
+        ),
+        (
+            "marketplace.listing.certification-number-set",
+            json!({"certificationNumber": 5}),
+        ),
         ("marketplace.listing.certification-number-set", json!({})),
-        ("marketplace.listing.created", json!({"selectedOptions": [null]})),
+        (
+            "marketplace.listing.created",
+            json!({"selectedOptions": [null]}),
+        ),
     ] {
-        assert_eq!(plan(Group::Marketplace, &fact_on("marketplace.listing-l", kind, payload)), Err(Stop::Poison));
+        assert_eq!(
+            plan(
+                Group::Marketplace,
+                &fact_on("marketplace.listing-l", kind, payload)
+            ),
+            Err(Stop::Poison)
+        );
     }
 }
 
 #[test]
 fn an_uncoerced_scalar_or_a_non_object_payload_stalls() {
     for (group, stream, kind, member) in [
-        (Group::Catalog, "catalog.item-c", "catalog.catalog-item.category-assigned", "categoryId"),
+        (
+            Group::Catalog,
+            "catalog.item-c",
+            "catalog.catalog-item.category-assigned",
+            "categoryId",
+        ),
         (Group::Inventory, "i", "inventory.item.created", "accountId"),
         (Group::Inventory, "i", "inventory.hold.released", "holdId"),
-        (Group::Marketplace, "marketplace.listing-l", "marketplace.listing.price-updated", "priceAmount"),
-        (Group::Marketplace, "m", "marketplace.seller-listing-availability.enabled", "accountId"),
+        (
+            Group::Marketplace,
+            "marketplace.listing-l",
+            "marketplace.listing.price-updated",
+            "priceAmount",
+        ),
+        (
+            Group::Marketplace,
+            "m",
+            "marketplace.seller-listing-availability.enabled",
+            "accountId",
+        ),
     ] {
         for value in [json!([]), json!({"a": 1})] {
             assert_eq!(
@@ -436,7 +590,10 @@ fn an_uncoerced_scalar_or_a_non_object_payload_stalls() {
             );
         }
         for payload in [Value::Null, json!("x"), json!([1]), json!(3)] {
-            assert_eq!(plan(group, &fact_on(stream, kind, payload)), Err(Stop::Data));
+            assert_eq!(
+                plan(group, &fact_on(stream, kind, payload)),
+                Err(Stop::Data)
+            );
         }
     }
 }
@@ -449,6 +606,12 @@ fn a_group_passes_over_the_other_groups_types() {
                 assert_eq!(plan(group, &fact_on("s", kind, json!(1))), Ok(None));
             }
         }
-        assert_eq!(plan(group, &fact_on("s", "catalog.catalog-item.published", json!(1))), Ok(None));
+        assert_eq!(
+            plan(
+                group,
+                &fact_on("s", "catalog.catalog-item.published", json!(1))
+            ),
+            Ok(None)
+        );
     }
 }

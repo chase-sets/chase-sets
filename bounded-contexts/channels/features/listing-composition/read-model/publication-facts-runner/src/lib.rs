@@ -359,7 +359,11 @@ fn catalog(row: &Fact, kind: &str, data: &Map<String, Value>) -> Result<Write, S
             let item = item()?;
             (
                 CATEGORY_SQL,
-                vec![some(item), bind(data, "categoryId")?, Some(assigned.to_string())],
+                vec![
+                    some(item),
+                    bind(data, "categoryId")?,
+                    Some(assigned.to_string()),
+                ],
             )
         }
         "catalog.catalog-item.external-product-reference-linked"
@@ -456,7 +460,11 @@ fn marketplace(row: &Fact, kind: &str, data: &Map<String, Value>) -> Result<Writ
             AVAILABILITY_SQL,
             vec![
                 bind(data, "accountId")?,
-                some(if available { "available" } else { "unavailable" }),
+                some(if available {
+                    "available"
+                } else {
+                    "unavailable"
+                }),
                 member("reasonCategory"),
                 member("availableAgainAt"),
             ],

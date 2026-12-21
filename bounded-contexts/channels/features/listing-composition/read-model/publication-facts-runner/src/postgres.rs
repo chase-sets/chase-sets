@@ -1,6 +1,4 @@
-use crate::{
-    CATALOG_REPLAY, Group, INVENTORY_REPLAY, MARKETPLACE_REPLAY, Statement, Stop, plan,
-};
+use crate::{CATALOG_REPLAY, Group, INVENTORY_REPLAY, MARKETPLACE_REPLAY, Statement, Stop, plan};
 use bytes::BytesMut;
 pub use chase_sets_projection_runner::postgres::{
     Applied, BlockedStreamRetried, BlockedStreamRetryState, Endpoint, Endpoints, Error, Receipt,
@@ -160,7 +158,13 @@ mod tests {
             TextBind(None).to_sql(&Type::TEXT, &mut out),
             Ok(IsNull::Yes)
         ));
-        for ty in [Type::BOOL, Type::INT4, Type::INT8, Type::TIMESTAMPTZ, Type::JSONB] {
+        for ty in [
+            Type::BOOL,
+            Type::INT4,
+            Type::INT8,
+            Type::TIMESTAMPTZ,
+            Type::JSONB,
+        ] {
             assert!(TextBind::accepts(&ty));
         }
         for ty in [Type::JSON, Type::NUMERIC, Type::TEXT_ARRAY, Type::TIMESTAMP] {
