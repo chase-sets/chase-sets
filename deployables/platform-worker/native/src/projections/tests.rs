@@ -695,6 +695,12 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
             chase_sets_catalog_product_contents_runner::REPLAY.subscription,
             chase_sets_catalog_product_contents_runner::STREAM_PREFIXES,
         ),
+        // The Marketplace buyer offer policy group reads its own context.
+        (
+            "offer-policy",
+            chase_sets_marketplace_offer_policy_runner::REPLAY.subscription,
+            chase_sets_marketplace_offer_policy_runner::STREAM_PREFIXES,
+        ),
     ] {
         let group = shared::GROUPS.iter().find(|g| g.name == name).unwrap();
         assert_eq!(group.replay.subscription, subscription, "{name}");
@@ -986,6 +992,14 @@ fn each_multi_source_group_binds_its_runners_subscriptions_in_run_order() {
         expect(&[
             (&doc_review::POLICIES, doc_review::POLICIES_ORDER),
             (&doc_review::REVIEWS, doc_review::REVIEWS_ORDER),
+        ])
+    );
+    use chase_sets_collections_saved_list_valuation_runner as valuation;
+    assert_eq!(
+        members("list-valuation"),
+        expect(&[
+            (&valuation::LISTS, valuation::LISTS_ORDER),
+            (&valuation::ESTIMATES, valuation::ESTIMATES_ORDER),
         ])
     );
     // Only the market group reads the indexing decision.

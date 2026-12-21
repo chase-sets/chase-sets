@@ -20,12 +20,19 @@ export function mount(main, signal) {
   let pendingTransition = false;
   let waitingForSwap = false;
   let frame = 0;
+  let restoreToken = 0;
+  let suspendRemember = false;
 
   const remember = () => {
     const entry = navigation.currentEntry;
     if (entry) positions.set(entry, { left: scrollX, top: scrollY });
   };
   const onScroll = () => {
+    if (suspendRemember) return;
+    // Capture the position synchronously as well as on the coalesced frame. A user can activate
+    // a result immediately after scrollIntoView, before the animation frame runs; the navigate
+    // handler must still have the exact outgoing position for the eventual Back traversal.
+    remember();
     if (frame) return;
     frame = requestAnimationFrame(() => {
       frame = 0;
@@ -50,15 +57,38 @@ export function mount(main, signal) {
     const entry = navigation.currentEntry;
     const position = entry && positions.get(entry);
     finish();
-    if (!shouldRestore || !position || location.hash) return;
+    if (!shouldRestore || !position || location.hash) {
+      suspendRemember = false;
+      return;
+    }
+    const token = ++restoreToken;
     let attempts = 0;
+    let stableClampedFrames = 0;
+    let previousMaxTop = -1;
     const apply = () => {
-      if (signal.aborted || attempts++ >= 12) return;
+      if (signal.aborted || token !== restoreToken || attempts++ >= 900) {
+        suspendRemember = false;
+        return;
+      }
       const maxTop = Math.max(0, document.documentElement.scrollHeight - innerHeight);
       const top = Math.min(position.top, maxTop);
       const maxLeft = Math.max(0, document.documentElement.scrollWidth - innerWidth);
-      scrollTo({ left: Math.min(position.left, maxLeft), top, behavior: "instant" });
-      if (Math.abs(scrollY - top) > 2) requestAnimationFrame(apply);
+      if (Math.abs(scrollX - Math.min(position.left, maxLeft)) > 2 || Math.abs(scrollY - top) > 2) {
+        scrollTo({ left: Math.min(position.left, maxLeft), top, behavior: "instant" });
+      }
+      // A kept-place swap can redraw the shell before a near-viewport list has restored its
+      // rows. Do not accept a zero or shortened clamp on the first frame: keep trying while the
+      // document grows, but settle after a stable clamp so genuinely shorter pages do not loop.
+      if (maxTop === previousMaxTop) stableClampedFrames += 1;
+      else stableClampedFrames = 0;
+      previousMaxTop = maxTop;
+      // Keep watching a delayed list for the full restoration budget. A short document can be a
+      // temporary shell, not the final route, and stopping after a few stable frames would lose
+      // the user's place as soon as the rows arrive.
+      const waitingForContent = position.top > maxTop;
+      const settled = !waitingForContent && Math.abs(scrollY - top) <= 2 && stableClampedFrames >= 30;
+      if (settled) suspendRemember = false;
+      if (!settled) requestAnimationFrame(apply);
     };
     requestAnimationFrame(apply);
   };
@@ -82,10 +112,15 @@ export function mount(main, signal) {
         event.downloadRequest !== null
       )
         return;
-      remember();
+      restoreToken += 1;
+      // On a traversal, currentEntry may already be the destination entry. Remembering here
+      // would replace its saved browse position with the transient top-of-page shell position.
+      // The outgoing entry was captured on the original push navigation and by scroll events.
+      if (event.navigationType !== "traverse") remember();
       pendingTransition = true;
       if (event.navigationType === "traverse") {
         pendingTraverse = true;
+        suspendRemember = true;
       }
     },
     { signal },

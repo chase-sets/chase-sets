@@ -112,10 +112,12 @@ function syntheticReceipt(): Mutable<MoveCaptureReceipt> {
       rowsChangedElsewhere: 0,
     },
     otherPendingUpload: other,
-    stagedAfter: "tracks-live",
+    // The seller's own staged rows, which no move of the window named: 34 of them, 31 with a pending price.
+    foreign: { rows: 34, waiting: 31, live: "unchanged", staged: "unchanged" },
+    stagedAfter: "left-staged",
   });
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     kind: "tcgplayer-move-to-live-capture",
     providerBuild: null,
     capturedAt: at(0),
@@ -128,7 +130,7 @@ function syntheticReceipt(): Mutable<MoveCaptureReceipt> {
       move("restore", 1, "Update", "stayed-staged"),
       move("restore", 1, "Update", "none-pending"),
     ],
-    stagedTotalTracksLive: { beforeAnyWrite: "yes", rowsCompared: 41_250, rowsDiffering: 0 },
+    stagedTotalTracksLive: { beforeAnyWrite: "yes", rowsCompared: 33, rowsDiffering: 0 },
     endState: "restored",
   };
 }
@@ -198,6 +200,15 @@ describe("canary row state", () => {
     expect(canaryRowState(live(1, 20), staged(1, 0, 20), 20)).toBe("clean");
   });
 
+  it("reads a row the sparse Staged export does not hold as a row with nothing waiting", () => {
+    // How a canary row starts, and how a moved row may end: Live alone says where it stands.
+    expect(canaryRowState(live(4, 20), undefined, 20)).toBe("clean");
+    expect(canaryRowState(live(3, 21), undefined, 20)).toBe("canary-live");
+    expect(canaryRowState(live(4, 22), undefined, 20)).toBe("unrecognized");
+    expect(canaryRowState(live(4, null), undefined, 20)).toBe("unrecognized");
+    expect(canaryRowState(undefined, undefined, 20)).toBe("absent");
+  });
+
   it("recognizes nothing else, so no step writes on a state it cannot name", () => {
     const unrecognized = [
       [live(4, 20), staged(4, 0, 21)],
@@ -220,7 +231,6 @@ describe("canary row state", () => {
     for (const [liveRow, stagedRow] of unrecognized)
       expect(canaryRowState(liveRow, stagedRow, 20)).toBe("unrecognized");
     expect(canaryRowState(undefined, staged(4, 0, 20), 20)).toBe("absent");
-    expect(canaryRowState(live(4, 20), undefined, 20)).toBe("absent");
   });
 });
 
@@ -362,6 +372,15 @@ describe("Move to Live receipt and its qualification", () => {
         (r) => (((r.moves as Loose[])[0]!.live as Loose).verdict = "unchanged"),
       ],
       ["an end state", (r) => (r.endState = "done")],
+      ["an earlier receipt version", (r) => (r.schemaVersion = 1)],
+      ["a move without its foreign rows", (r) => delete (r.moves as Loose[])[0]!.foreign],
+      ["a foreign row", (r) => (((r.moves as Loose[])[0]!.foreign as Loose).ids = ["7000001"])],
+      ["a foreign class it does not name", (r) => (((r.moves as Loose[])[0]!.foreign as Loose).live = "published")],
+      [
+        "more waiting foreign rows than foreign rows",
+        (r) => (((r.moves as Loose[])[0]!.foreign as Loose).waiting = 35),
+      ],
+      ["a Staged class it does not name", (r) => ((r.moves as Loose[])[0]!.stagedAfter = "cleared")],
       ["a staged digest", (r) => (r.stagedCaptureDigest = "Harness")],
     ];
     for (const [label, edit] of refused) {
@@ -388,6 +407,8 @@ describe("Move to Live receipt and its qualification", () => {
       scope: "named-upload",
       quantity: "additive-at-move",
       stagedTotalTracksLive: true,
+      // Every moved row left the sparse Staged export.
+      stagedAfterMove: "rows-leave-staged",
       form: moveToLiveCandidateForm,
       hops: { move: { maximumDurationMs: 1_450 }, liveRead: { maximumDurationMs: 19_700 } },
       acknowledgement: {
@@ -407,6 +428,8 @@ describe("Move to Live receipt and its qualification", () => {
     expect(qualification.captureDigest).toMatch(/^[a-f0-9]{64}$/);
     expect(review).toEqual({
       moves: 3,
+      foreignRows: 34,
+      foreignRowsWaiting: 31,
       liveReads: 8,
       stepsArmedAgain: 0,
       rowsChangedElsewhere: 0,
@@ -433,6 +456,16 @@ describe("Move to Live receipt and its qualification", () => {
       liveReads: 15,
       stepsArmedAgain: 7,
     });
+    // A window whose moved rows all stayed in Staged, with nothing pending, records that instead.
+    const stayed = changed((r) => {
+      for (const move of r.moves) (move as Mutable<MoveObservation>).stagedAfter = "tracks-live";
+    });
+    expect(moveToLiveQualificationFromCapture(stayed).qualification.stagedAfterMove).toBe("rows-stay-tracking-live");
+    // The reviewer is told the fewest foreign rows that would have shown a move of them.
+    const fewer = changed(
+      (r) => ((r.moves[2] as Mutable<MoveObservation>).foreign = { ...r.moves[2]!.foreign, waiting: 2 }),
+    );
+    expect(moveToLiveQualificationFromCapture(fewer).review).toMatchObject({ foreignRows: 34, foreignRowsWaiting: 2 });
     // A stated time is carried as given; one before the window's end is refused.
     expect(moveToLiveQualificationFromCapture(receipt, "2026-12-22T00:00:00Z").qualification.recordedAt).toBe(
       "2026-12-22T00:00:00.000Z",
@@ -474,7 +507,7 @@ describe("Move to Live receipt and its qualification", () => {
       expect(written).toEqual(moveToLiveQualificationFromCapture(receipt).qualification);
       expect(decodeTcgplayerMoveToLiveQualification(written)).toEqual(written);
       expect(stdout.trim()).toBe(
-        `qualification=written; captureDigest=${written.captureDigest}; recordedAt=${written.recordedAt}; recordedAtSource=window-end; providerBuild=unobserved; moves=3; liveReads=8; stepsArmedAgain=0; rowsChangedElsewhere=0; listsNeverFilled=3; review=required`,
+        `qualification=written; captureDigest=${written.captureDigest}; recordedAt=${written.recordedAt}; recordedAtSource=window-end; providerBuild=unobserved; stagedAfterMove=rows-leave-staged; moves=3; foreignRows=34; foreignRowsWaiting=31; liveReads=8; stepsArmedAgain=0; rowsChangedElsewhere=0; listsNeverFilled=3; review=required`,
       );
     } finally {
       if (dir.startsWith(tmpdir())) await rm(dir, { recursive: true, force: true });
@@ -523,6 +556,44 @@ describe("Move to Live receipt and its qualification", () => {
         "a move that published another upload",
         "scope",
         (r) => ((r.moves[1] as Mutable<MoveObservation>).otherPendingUpload = "moved"),
+      ],
+      [
+        "a move that published a foreign row",
+        "scope",
+        (r) => ((r.moves[0] as Mutable<MoveObservation>).foreign = { ...r.moves[0]!.foreign, live: "moved" }),
+      ],
+      [
+        "a foreign row that changed on Live across a move",
+        "foreign-rows",
+        (r) => ((r.moves[1] as Mutable<MoveObservation>).foreign = { ...r.moves[1]!.foreign, live: "changed" }),
+      ],
+      [
+        "foreign rows not seen on Live after a move",
+        "foreign-rows",
+        (r) => ((r.moves[1] as Mutable<MoveObservation>).foreign = { ...r.moves[1]!.foreign, live: "unobserved" }),
+      ],
+      [
+        "a foreign row that did not stay in Staged",
+        "foreign-rows",
+        (r) => ((r.moves[2] as Mutable<MoveObservation>).foreign = { ...r.moves[2]!.foreign, staged: "changed" }),
+      ],
+      [
+        "a window without any foreign row",
+        "foreign-rows",
+        (r) => {
+          for (const move of r.moves)
+            (move as Mutable<MoveObservation>).foreign = { ...move.foreign, rows: 0, waiting: 0 };
+        },
+      ],
+      [
+        "another foreign set at a later move",
+        "foreign-rows",
+        (r) => ((r.moves[2] as Mutable<MoveObservation>).foreign = { ...r.moves[2]!.foreign, rows: 33 }),
+      ],
+      [
+        "moved rows that left Staged after one move and stayed after another",
+        "staged-after-move-varies",
+        (r) => ((r.moves[1] as Mutable<MoveObservation>).stagedAfter = "tracks-live"),
       ],
       [
         "no move that left another upload staged",

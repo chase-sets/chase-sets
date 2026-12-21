@@ -303,6 +303,8 @@ groups! {
     "metrics-support" => chase_sets_marketplace_seller_metrics_runner,
         selects: Support,
         streams: &[];
+    "offer-policy" => chase_sets_marketplace_offer_policy_runner,
+        streams: chase_sets_marketplace_offer_policy_runner::STREAM_PREFIXES;
     "ordering-supply" => chase_sets_ordering_inventory_supply_runner,
         streams: &[];
     "ordering-account" => chase_sets_ordering_account_runner,
@@ -535,6 +537,9 @@ multi_groups! {
     "doc-review" => chase_sets_public_doc_review_runner,
         sources: [commercial_terms, platform_operations],
         members: [(POLICIES, POLICIES_ORDER, &[]), (REVIEWS, REVIEWS_ORDER, &[])];
+    "list-valuation" => chase_sets_collections_saved_list_valuation_runner,
+        sources: [collections, pricing],
+        members: [(LISTS, LISTS_ORDER, &[]), (ESTIMATES, ESTIMATES_ORDER, &[])];
 }
 
 /// The environment variable that carries a group's indexing decision, `on` or

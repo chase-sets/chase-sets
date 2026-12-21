@@ -20,12 +20,19 @@ const holds = {
     "We'll check again for a matching listing. Other listings can sync.",
   ],
   absent: ["Chase Sets couldn't match a listing on TCGplayer.", "Check your listings on TCGplayer."],
-  pending: ["TCGplayer has pending quantity changes.", "Review pending changes on TCGplayer."],
+  pending: [
+    "These listings already have changes waiting in TCGplayer Staged that Chase Sets didn't make.",
+    "Review pending changes on TCGplayer. Chase Sets won't overwrite them.",
+  ],
   invalid: ["A listing has an invalid price or quantity.", "Check your listing price and quantity."],
   changed: ["The connected seller or listing details changed.", "We'll check again automatically."],
   duplicate: ["Two Chase Sets listings are linked to the same TCGplayer item.", "Review your listings in Chase Sets."],
   session: ["Your TCGplayer connector lost its connection to Chase Sets.", "Reconnect the TCGplayer connector."],
   lease: ["There wasn't enough time to check inventory safely.", "We'll retry automatically."],
+  liveSnapshot: [
+    "Chase Sets needs a recent read of your TCGplayer Live inventory before changing these listings.",
+    "We'll read it again automatically while the connector is running.",
+  ],
 } as const satisfies Record<StagedHoldReason, readonly [string, string]>;
 export type StagedHold = Readonly<{
   heldListings: number;

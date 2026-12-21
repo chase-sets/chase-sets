@@ -1,6 +1,10 @@
 // The Move to Live qualification run: four armed steps, each admitted from fresh Live and Staged reads, and
 // the closed receipt they leave. This module makes no chrome or fetch call; the service worker supplies its
 // requests, clock and storage, so the same code runs against the loopback harness.
+//
+// Staged is a sparse list of staged rows, not a copy of Live. The rows it holds before the window are the
+// foreign set: somebody else's staged changes, which the run never stages over, never moves and checks at
+// every step. The canary rows are Live rows Staged does not hold.
 import {
   acknowledgeTcgplayerStagedImportHop,
   buildTcgplayerStagedImportEnvelope,
@@ -39,7 +43,7 @@ import {
   type RowState,
   type UploadPurpose,
 } from "./move-to-live-receipt";
-import { ADD, PRICE, TOTAL, minorOrNull, preferredCanaryIds, strictUploadPrice } from "./staged-rows";
+import { ADD, PRICE, TOTAL, minorOrNull, preferredCanaryIds, sellerEqual, strictUploadPrice } from "./staged-rows";
 
 export { moveRunConfirmations, moveRunSteps };
 
@@ -135,11 +139,12 @@ export type MoveRunComplete = Readonly<{
   /** Uploads whose rows may have reached the portal and that no Staged read has accounted for. */
   unresolvedUploads: number;
   next: MoveRunStep | null;
-  /** restored: both rows read clean and no upload is unresolved. */
+  /** restored: both rows read clean, Staged and Live hold the foreign rows unchanged and no upload is unresolved. */
   window: "restored" | "open";
 }>;
 type Journal = {
-  schemaVersion: 1;
+  schemaVersion: 2;
+  /** One digest over the Live baseline and the Staged baseline the window was started with. */
   baselineDigest: string | null;
   uploads: Upload[];
   /** The step in progress, written before each request so a worker that ends mid-step is known. */
@@ -165,32 +170,47 @@ type LiveRead = Readonly<{
   rows: ReadonlyMap<string, LiveRow>;
   order: readonly string[];
   repeated: ReadonlySet<string>;
-  /** Every row of the export as its cells read, custom listings included: what Staged is compared against. */
+  /** Every row of the export as its cells read, custom listings included: what a Staged row is compared against. */
   all: ReadonlyMap<string, StagedRow>;
 }>;
+/** The operator's two page exports, taken before the window: what restore returns to and what must not change. */
+type Baseline = Readonly<{ live: LiveRead; staged: ReadonlyMap<string, StagedRow> }>;
 type StagedRow = Readonly<{
   total: number | null;
   add: number | null;
   price: number | null;
-  /** Its quantities are whole numbers and its price is whole cents or an empty cell. */
-  readable: boolean;
   source: TcgplayerStagedImportReadbackRow;
 }>;
 type Canary = Readonly<{ id: string; quantity: number; price: number }>;
+/** The foreign set, the Staged baseline's rows, as one pair of reads shows it. Counts and reasons only. */
+type ForeignView = Readonly<{
+  rows: number;
+  /** Foreign rows Live holds too: their Staged total was compared with their Live quantity. */
+  compared: number;
+  /** Of those, the rows whose Staged total is not their Live quantity. */
+  differing: number;
+  /**
+   * Foreign rows Staged holds with a quantity delta waiting, whatever their total shows. A move that
+   * published one would change a Live quantity, which a later read could not tell from a sale, so no step
+   * writes while there is one.
+   */
+  pending: number;
+  /**
+   * Why Staged does not hold exactly the foreign rows, each with the baseline's seller columns, or null. A row
+   * Live holds may show another total, which is compared with Live instead; any other row beside the canary
+   * rows, a missing row or a changed cell is a change.
+   */
+  staged: "foreign-rows-changed" | "staged-row-unreadable" | null;
+  /** Why Live does not hold the foreign rows as the Live baseline did, or null. A lower quantity is a sale. */
+  live: "foreign-live-rows-changed" | null;
+}>;
 type Snapshot = Readonly<{
   live: LiveRead;
   staged: ReadonlyMap<string, StagedRow>;
   states: readonly RowState[];
-  othersPending: number;
-  othersCompared: number;
-  othersDiffering: number;
-  /** Rows outside the canary that Live holds and Staged does not. */
-  liveOnly: number;
-  /** Rows outside the canary that Staged holds and Live does not, and how many of them are custom listings. */
-  stagedOnly: number;
-  stagedOnlyCustom: number;
-  /** Rows outside the canary whose quantity or price cells cannot be read in either export. */
-  othersUnreadable: number;
+  /** Whether Staged holds each canary row at all. */
+  inStaged: readonly boolean[];
+  foreign: ForeignView;
 }>;
 
 const decodeText = (bytes: Uint8Array): string | null => {
@@ -251,13 +271,7 @@ function exportRows(
     const total = integer(row.sellerColumns[TOTAL], null);
     const add = integer(row.sellerColumns[ADD], 0);
     const price = minorOrNull(row.sellerColumns[PRICE]);
-    rows.set(row.id, {
-      total,
-      add,
-      price,
-      readable: total !== null && add !== null && (price !== null || row.sellerColumns[PRICE] === ""),
-      source: row,
-    });
+    rows.set(row.id, { total, add, price, source: row });
   }
   return rows;
 }
@@ -270,15 +284,19 @@ const recordsOf = (text: string) =>
 /**
  * Where one canary row stands, read from Live and Staged alone. The Live price says whether the canary is on
  * Live; the Staged pending delta and price say what is waiting. A Staged total counts its pending delta.
+ * Staged is sparse: a row it does not hold has nothing waiting, which is how a canary row starts and how a
+ * moved row may end. "absent" means Live does not hold the row.
  */
 export function canaryRowState(
   live: LiveRow | undefined,
   staged: Pick<StagedRow, "total" | "add" | "price"> | undefined,
   basePrice: number,
 ): RowState {
-  if (!live || !staged) return "absent";
-  if (live.price === null || staged.total === null || staged.add === null || staged.price === null)
-    return "unrecognized";
+  if (!live) return "absent";
+  if (live.price === null) return "unrecognized";
+  if (!staged)
+    return live.price === basePrice ? "clean" : live.price === basePrice + 1 ? "canary-live" : "unrecognized";
+  if (staged.total === null || staged.add === null || staged.price === null) return "unrecognized";
   if (staged.total !== live.quantity + staged.add) return "unrecognized";
   const liveAt = live.price === basePrice ? "base" : live.price === basePrice + 1 ? "canary" : null;
   const stagedAt = staged.price === basePrice ? "base" : staged.price === basePrice + 1 ? "canary" : null;
@@ -289,11 +307,15 @@ export function canaryRowState(
   return "unrecognized";
 }
 
-/** The canary rule of make-canary.mjs, read from a Live export: both preferred rows, else the first two eligible. */
-export function selectCanaryRows(live: LiveRead): readonly Canary[] {
+/**
+ * The canary rule of make-canary.mjs, read from the Live baseline and the Staged baseline: both preferred
+ * rows, else the first two eligible. A row Staged holds is never eligible: it carries somebody else's staged
+ * change, or one left from an earlier run, and the canary must not touch it.
+ */
+export function selectCanaryRows(live: LiveRead, staged: ReadonlyMap<string, unknown>): readonly Canary[] {
   const eligible = live.order.filter((id) => {
     const row = live.rows.get(id)!;
-    return !live.repeated.has(id) && row.quantity >= 2 && row.price !== null;
+    return !live.repeated.has(id) && row.quantity >= 2 && row.price !== null && !staged.has(id);
   });
   const preferred = preferredCanaryIds.filter((id) => eligible.includes(id));
   const chosen = preferred.length === 2 ? preferred : eligible.slice(0, 2);
@@ -302,6 +324,101 @@ export function selectCanaryRows(live: LiveRead): readonly Canary[] {
     const row = live.rows.get(id)!;
     return { id, quantity: row.quantity, price: row.price! };
   });
+}
+
+/** One row read twice: every seller column but the total is the same, and the total is the same or lower. */
+function sameOrSold(was: StagedRow, now: StagedRow): boolean {
+  if (!sellerEqual(was.source.sellerColumns, now.source.sellerColumns, [TOTAL])) return false;
+  if (was.source.sellerColumns[TOTAL] === now.source.sellerColumns[TOTAL]) return true;
+  // A sale lowers a quantity; nothing the window allows raises one.
+  return was.total !== null && now.total !== null && now.total <= was.total;
+}
+/** The foreign set as these two reads show it, against the two baselines. */
+function foreignView(
+  baseline: Baseline,
+  canaryIds: ReadonlySet<string>,
+  live: LiveRead,
+  staged: ReadonlyMap<string, StagedRow>,
+): ForeignView {
+  let changed = false;
+  let unreadable = false;
+  let liveChanged = false;
+  let compared = 0;
+  let differing = 0;
+  let pending = 0;
+  // A row that is neither a canary row nor one the Staged baseline held was staged by somebody else since.
+  for (const id of staged.keys()) if (!canaryIds.has(id) && !baseline.staged.has(id)) changed = true;
+  for (const [id, was] of baseline.staged) {
+    const now = staged.get(id);
+    const wasLive = baseline.live.all.get(id);
+    const nowLive = live.all.get(id);
+    if (!wasLive !== !nowLive || (wasLive && nowLive && !sameOrSold(wasLive, nowLive))) liveChanged = true;
+    if (!now) {
+      changed = true;
+      continue;
+    }
+    // Read from the row itself, not inferred from its total: a delta may wait without showing in the total.
+    if (now.add === null) unreadable = true;
+    else if (now.add !== 0) pending += 1;
+    if (!wasLive || !nowLive) {
+      // A row Live does not hold has no quantity to follow: every seller column is the baseline's.
+      if (!sellerEqual(was.source.sellerColumns, now.source.sellerColumns)) changed = true;
+      continue;
+    }
+    if (!sellerEqual(was.source.sellerColumns, now.source.sellerColumns, [TOTAL])) changed = true;
+    if (now.total === null || nowLive.total === null) unreadable = true;
+    else {
+      compared += 1;
+      if (now.total !== nowLive.total) differing += 1;
+    }
+  }
+  return {
+    rows: baseline.staged.size,
+    compared,
+    differing,
+    pending,
+    staged: changed ? "foreign-rows-changed" : unreadable ? "staged-row-unreadable" : null,
+    live: liveChanged ? "foreign-live-rows-changed" : null,
+  };
+}
+/** Foreign rows whose Staged price or pending delta is not their Live value: a move of them would show on Live. */
+function foreignWaiting(baseline: Baseline, seen: Pick<Snapshot, "live" | "staged">): number {
+  let waiting = 0;
+  for (const id of baseline.staged.keys()) {
+    const row = seen.staged.get(id);
+    const live = seen.live.all.get(id);
+    if (row && (!live || row.price !== live.price || row.add !== 0)) waiting += 1;
+  }
+  return waiting;
+}
+/**
+ * What a move did to the foreign rows on Live, from the Live read before it and the latest one after it.
+ * moved: a row shows the price or the pending delta Staged held for it, or a row only Staged held now reads
+ * on Live. changed: a row differs in another way. A lower quantity alone is a sale.
+ */
+function foreignAcrossMove(
+  baseline: Baseline,
+  before: Pick<Snapshot, "live" | "staged">,
+  latest: LiveRead,
+): "unchanged" | "moved" | "changed" {
+  let verdict: "unchanged" | "changed" = "unchanged";
+  for (const id of baseline.staged.keys()) {
+    const was = before.live.all.get(id);
+    const now = latest.all.get(id);
+    if (!was && !now) continue;
+    if (!was) return "moved";
+    if (!now) {
+      verdict = "changed";
+      continue;
+    }
+    const waiting = before.staged.get(id);
+    const priceMoved =
+      !!waiting && waiting.price !== null && waiting.price !== was.price && now.price === waiting.price;
+    const deltaMoved = !!waiting && !!waiting.add && was.total !== null && now.total === was.total + waiting.add;
+    if (priceMoved || deltaMoved) return "moved";
+    if (!sameOrSold(was, now)) verdict = "changed";
+  }
+  return verdict;
 }
 
 const kindOf = (value: unknown): ItemValueKind =>
@@ -410,7 +527,7 @@ const reasonShape = /^[a-z][A-Za-z0-9-]{0,63}$/;
 function decodeJournal(input: unknown): Journal | null {
   if (!isRecord(input) || !exact(input, ["schemaVersion", "baselineDigest", "uploads", "open", "stop", "receipt"]))
     return null;
-  if (input.schemaVersion !== 1) return null;
+  if (input.schemaVersion !== 2) return null;
   if (
     input.baselineDigest !== null &&
     !(typeof input.baselineDigest === "string" && /^[a-f0-9]{64}$/.test(input.baselineDigest))
@@ -502,7 +619,7 @@ function decodeJournal(input: unknown): Journal | null {
     }
   }
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     baselineDigest: input.baselineDigest as string | null,
     uploads,
     open,
@@ -537,7 +654,7 @@ export function createMoveToLiveRun(ports: MoveRunPorts) {
     moveToLiveCandidateForm.some((field, index) => field.key !== tcgplayerMoveToLiveAdmittedFormKeys[index])
   )
     throw new Error("move-form-not-admitted");
-  let journal: Journal = { schemaVersion: 1, baselineDigest: null, uploads: [], open: null, stop: null, receipt: null };
+  let journal: Journal = { schemaVersion: 2, baselineDigest: null, uploads: [], open: null, stop: null, receipt: null };
   let unavailable = false;
   let running = false;
   let lastStart: number | null = null;
@@ -584,6 +701,7 @@ export function createMoveToLiveRun(ports: MoveRunPorts) {
 
   type Context = {
     step: MoveRunStep;
+    baseline: Baseline;
     canary: readonly Canary[];
     lastHop: MoveRunHop | null;
     writeSent: boolean;
@@ -692,44 +810,18 @@ export function createMoveToLiveRun(ports: MoveRunPorts) {
     const states = context.canary.map((row) =>
       live.repeated.has(row.id) ? "unrecognized" : canaryRowState(live.rows.get(row.id), staged.get(row.id), row.price),
     );
-    let othersPending = 0;
-    let othersCompared = 0;
-    let othersDiffering = 0;
-    let liveOnly = 0;
-    let stagedOnly = 0;
-    let stagedOnlyCustom = 0;
-    let othersUnreadable = 0;
-    // Every row outside the canary, custom listings included, is compared: an export that lacks a row, or
-    // holds one the other does not, is not a whole inventory to judge a write from.
-    for (const [id, row] of staged) {
-      if (ids.has(id)) continue;
-      const liveRow = live.all.get(id);
-      if (!liveRow) {
-        stagedOnly += 1;
-        if (!/^\d+$/.test(id)) stagedOnlyCustom += 1;
-      } else if (!row.readable || !liveRow.readable) othersUnreadable += 1;
-      // A pending delta, or a Staged price that is not the Live price, is another upload's row waiting.
-      else if (row.add !== 0 || row.price !== liveRow.price) othersPending += 1;
-      else {
-        othersCompared += 1;
-        if (row.total !== liveRow.total) othersDiffering += 1;
-      }
-    }
-    for (const id of live.all.keys()) if (!ids.has(id) && !staged.has(id)) liveOnly += 1;
-    context.states = states;
-    journal.receipt!.endState = windowState(states);
-    return {
+    // Every row Staged holds is either a canary row or a foreign row, and every foreign row is compared with
+    // the baselines: a row somebody staged since, a foreign row that left or a changed cell stops the step.
+    const seen: Snapshot = {
       live,
       staged,
       states,
-      othersPending,
-      othersCompared,
-      othersDiffering,
-      liveOnly,
-      stagedOnly,
-      stagedOnlyCustom,
-      othersUnreadable,
+      inStaged: context.canary.map((row) => staged.has(row.id)),
+      foreign: foreignView(context.baseline, ids, live, staged),
     };
+    context.states = states;
+    journal.receipt!.endState = windowState(seen);
+    return seen;
   }
   /** Reads Staged until it shows what an upload or a move should leave there, or the reads run out. */
   async function stagedUntil(context: Context, live: LiveRead, settled: (seen: Snapshot) => boolean) {
@@ -743,32 +835,25 @@ export function createMoveToLiveRun(ports: MoveRunPorts) {
     return snapshot(context, live, await stagedRead(context));
   }
   /**
-   * No step writes unless Live and Staged hold the same rows, every one of them readable, and no row the
-   * run does not own is waiting in Staged: a move must never publish it.
+   * No step writes unless Staged holds exactly the foreign rows the Staged baseline held, each with the
+   * baseline's seller columns, beside the canary rows, and Live holds those rows as the Live baseline did:
+   * the run then knows every row a move could publish besides its own. Nor does it write while a foreign row
+   * has a quantity delta waiting: only a price may wait for a foreign row, so that a lower Live quantity is
+   * always a sale. Nor while a foreign row Live holds shows a Staged total that is not its Live quantity: the
+   * two reads are then not one inventory. A sale between the reads does this once; the step is armed again.
    */
-  const othersClear = (seen: Snapshot) => {
-    if (seen.liveOnly) stop("live-rows-not-in-staged");
-    // Named apart, so a portal whose Live export leaves custom listings out is told from a short export.
-    if (seen.stagedOnly)
-      stop(seen.stagedOnly === seen.stagedOnlyCustom ? "staged-custom-rows-not-on-live" : "staged-rows-not-on-live");
-    if (seen.othersUnreadable) stop("staged-row-unreadable");
-    if (seen.othersPending) stop("staged-has-other-pending-rows");
+  const foreignClear = (seen: Snapshot) => {
+    if (seen.foreign.staged) stop(seen.foreign.staged);
+    if (seen.foreign.live) stop(seen.foreign.live);
+    if (seen.foreign.pending) stop("foreign-quantity-pending");
+    if (seen.foreign.differing) stop("staged-total-not-tracking-live");
   };
   /**
-   * Nor while a row with nothing pending shows a Staged total that is not its Live quantity: the two reads
-   * are then not one inventory, and what a move would do to such a row is not yet known. A sale between
-   * the reads does this once; the step is armed again.
+   * After an upload: a row outside the canary that no longer reads as the baseline held it. Totals are left
+   * to the next step's own fresh reads, since this Staged read is compared with a Live read older than the
+   * upload and a sale in between is not a change the upload made.
    */
-  const totalsTrack = (seen: Snapshot) => {
-    if (seen.othersDiffering) stop("staged-total-not-tracking-live");
-  };
-  /**
-   * After an upload: a row outside the canary that no longer reads as it did. Totals are left to the next
-   * step's own fresh reads, since this Staged read is compared with a Live read older than the upload and a
-   * sale in between is not a change the upload made.
-   */
-  const othersChanged = (seen: Snapshot) =>
-    seen.othersPending + seen.liveOnly + seen.stagedOnly + seen.othersUnreadable > 0;
+  const othersChanged = (seen: Snapshot) => seen.foreign.staged !== null;
 
   async function acknowledge(hop: "initialize" | "upload" | "finalize", sent: Awaited<ReturnType<typeof send>>) {
     const { answer, record } = sent;
@@ -850,8 +935,9 @@ export function createMoveToLiveRun(ports: MoveRunPorts) {
     ...row.sellerColumns,
     "TCGplayer Id": row.id,
   });
+  /** A canary row as the fresh Live read holds it, with the delta and the price to stage: Staged may not hold it. */
   const composed = (seen: Snapshot, canary: Canary, add: number, price: number) => ({
-    ...flat(seen.staged.get(canary.id)!.source),
+    ...flat(seen.live.all.get(canary.id)!.source),
     [ADD]: String(add),
     [PRICE]: strictUploadPrice(price),
   });
@@ -873,8 +959,17 @@ export function createMoveToLiveRun(ports: MoveRunPorts) {
   };
   /** Its rows may be in Staged, or on their way there, and no read has accounted for them. */
   const unresolved = (upload: Upload) => upload.stage === "started" && upload.rowsSent;
-  const windowState = (states: readonly RowState[]) =>
-    states.every((state) => state === "clean") && !journal.uploads.some(unresolved) ? "restored" : "open";
+  /**
+   * restored: both canary rows read clean, so Live shows their baseline price and Staged holds them with
+   * nothing pending or not at all; Staged and Live hold the foreign rows unchanged; no upload is unresolved.
+   */
+  const windowState = (seen: Pick<Snapshot, "states" | "foreign">) =>
+    seen.states.every((state) => state === "clean") &&
+    seen.foreign.staged === null &&
+    seen.foreign.live === null &&
+    !journal.uploads.some(unresolved)
+      ? "restored"
+      : "open";
 
   /**
    * Sends the one move for an upload, then reads Live until the upload's rows show their expected values or
@@ -901,6 +996,12 @@ export function createMoveToLiveRun(ports: MoveRunPorts) {
         rowsChangedElsewhere: null,
       },
       otherPendingUpload: "unobserved",
+      foreign: {
+        rows: before.foreign.rows,
+        waiting: foreignWaiting(context.baseline, before),
+        live: "unobserved",
+        staged: "not-read",
+      },
       stagedAfter: "not-read",
     };
     const sent = await send(context, "move", upload, form.toString(), () => {
@@ -994,22 +1095,35 @@ export function createMoveToLiveRun(ports: MoveRunPorts) {
     }
     live.rowsChangedElsewhere = elsewhere;
     observation.live = live;
+    // Exclusivity, observed directly: no foreign row may show on Live what Staged held for it. This is read
+    // from Live alone, so it holds whatever the answer was and however far the move's own rows got.
+    const foreignLive = foreignAcrossMove(context.baseline, before, latest);
+    observation.foreign = { ...observation.foreign, live: foreignLive };
+    if (foreignLive === "moved") stop("other-upload-moved");
     if (problem !== null) stop(problem);
+    if (foreignLive === "changed") stop("foreign-live-rows-changed");
     if (live.verdict === "unchanged") stop("live-not-visible");
     if (live.verdict !== "applied") stop("live-mismatch");
     upload.move = "applied";
     await save();
+    // A moved row either leaves Staged or stays there with nothing pending and its Live quantity as its
+    // total. Both are accepted, every row of the upload the same way, and the receipt records which.
     const settled = upload.purpose === "canary" ? "canary-live" : "clean";
-    const tracks = (seen: Snapshot) => upload.rows.every((index) => seen.states[index] === settled);
+    const left = (seen: Snapshot) => upload.rows.every((index) => !seen.inStaged[index]);
+    const stayed = (seen: Snapshot) => upload.rows.every((index) => seen.inStaged[index]);
+    const tracks = (seen: Snapshot) =>
+      upload.rows.every((index) => seen.states[index] === settled) && (left(seen) || stayed(seen));
     const after = await stagedUntil(context, latest, tracks);
-    observation.stagedAfter = tracks(after) ? "tracks-live" : "differs";
+    observation.stagedAfter = !tracks(after) ? "differs" : left(after) ? "left-staged" : "tracks-live";
+    observation.foreign = { ...observation.foreign, staged: after.foreign.staged === null ? "unchanged" : "changed" };
     // The other canary row was not in the named upload: its pending restore must still be waiting in Staged.
     let other: MoveObservation["otherPendingUpload"] = "none-pending";
     let otherChanged = false;
     for (const index of context.canary.keys()) {
       if (upload.rows.includes(index)) continue;
       if (before.states[index] !== "restore-pending") {
-        if (after.states[index] !== before.states[index]) otherChanged = true;
+        if (after.states[index] !== before.states[index] || after.inStaged[index] !== before.inStaged[index])
+          otherChanged = true;
       } else if (after.states[index] === "restore-pending") other = "stayed-staged";
       else if (after.states[index] === "clean") {
         other = "moved";
@@ -1021,9 +1135,11 @@ export function createMoveToLiveRun(ports: MoveRunPorts) {
     }
     observation.otherPendingUpload = otherChanged ? "unobserved" : other;
     await save();
-    if (observation.stagedAfter !== "tracks-live") stop("staged-not-tracking-live");
+    if (observation.stagedAfter === "differs") stop("staged-not-tracking-live");
     if (otherChanged) stop("other-row-changed");
     if (other === "moved") stop("other-upload-moved");
+    // The foreign rows must still be waiting in Staged exactly as they were.
+    if (after.foreign.staged) stop(after.foreign.staged);
     return after;
   }
 
@@ -1034,17 +1150,26 @@ export function createMoveToLiveRun(ports: MoveRunPorts) {
       for (const [index, row] of context.canary.entries()) {
         const live = before.live.rows.get(row.id);
         if (!live || live.quantity !== row.quantity || live.price !== row.price) stop("live-baseline-mismatch");
-        if (before.states[index] !== "clean") stop("staged-not-clean");
+        // A canary row is one Staged does not hold. A row waiting there, even with nothing pending, is
+        // somebody else's and is never staged over.
+        if (before.inStaged[index] || before.states[index] !== "clean") stop("staged-not-clean");
       }
-      othersClear(before);
-      // Every row with nothing pending must show the Live quantity as its Staged total, or the window cannot
-      // qualify that Staged tracks Live. A sale between the two reads shows here too; nothing has been sent.
+      const { foreign } = before;
+      if (foreign.staged) stop(foreign.staged);
+      if (foreign.live) stop(foreign.live);
+      // Only a price may be waiting for a foreign row. A waiting quantity delta is refused whatever its total
+      // shows: a move that published it would look like a sale or a restock afterwards.
+      if (foreign.pending) stop("foreign-quantity-pending");
+      // Every foreign row Live holds must show its Live quantity as its Staged total, or the window cannot
+      // qualify that Staged tracks Live; with no such row there is nothing to observe it from. A sale between
+      // the two reads shows here too; nothing has been sent.
+      if (!foreign.compared) stop("staged-total-unobservable");
       journal.receipt!.stagedTotalTracksLive = {
-        beforeAnyWrite: before.othersDiffering === 0 ? "yes" : "no",
-        rowsCompared: before.othersCompared + context.canary.length,
-        rowsDiffering: before.othersDiffering,
+        beforeAnyWrite: foreign.differing === 0 ? "yes" : "no",
+        rowsCompared: foreign.compared,
+        rowsDiffering: foreign.differing,
       };
-      if (before.othersDiffering) stop("staged-total-not-tracking-live");
+      if (foreign.differing) stop("staged-total-not-tracking-live");
       const upload = newUpload("canary", [0, 1]);
       await stage(
         context,
@@ -1063,8 +1188,7 @@ export function createMoveToLiveRun(ports: MoveRunPorts) {
       const upload = journal.uploads[0]!;
       const before = await observe(context);
       if (before.states.some((state) => state !== "canary-pending")) stop("canary-not-pending");
-      othersClear(before);
-      totalsTrack(before);
+      foreignClear(before);
       const expected = new Map<number, LiveRow>();
       for (const [index, row] of context.canary.entries()) {
         const live = before.live.rows.get(row.id)!;
@@ -1081,8 +1205,7 @@ export function createMoveToLiveRun(ports: MoveRunPorts) {
      */
     async "stage-restore"(context) {
       const before = await observe(context);
-      othersClear(before);
-      totalsTrack(before);
+      foreignClear(before);
       const restore: number[] = [];
       const compensate: number[] = [];
       /** Restore uploads whose staging outcome was unknown and whose one row this read shows waiting. */
@@ -1168,8 +1291,7 @@ export function createMoveToLiveRun(ports: MoveRunPorts) {
         stop("restore-state-unrecognized");
       // A canary still waiting in Staged is compensated first, so no move can publish it.
       if (before.states.some((state) => state === "canary-pending")) stop("canary-still-pending");
-      othersClear(before);
-      totalsTrack(before);
+      foreignClear(before);
       const live = before.live.rows.get(context.canary[index]!.id)!;
       return move(
         context,
@@ -1192,7 +1314,9 @@ export function createMoveToLiveRun(ports: MoveRunPorts) {
    * Runs one armed step. A refusal before its first request rejects and changes nothing. Once a request has
    * left, the step resolves with a completion or a stop record; no stop ever sends a write again.
    */
-  async function run(input: Readonly<{ step: unknown; confirmation: unknown; baseline: unknown }>) {
+  async function run(
+    input: Readonly<{ step: unknown; confirmation: unknown; baseline: unknown; stagedBaseline: unknown }>,
+  ) {
     await ready;
     if (unavailable) throw new Refusal("latch-unavailable");
     if (running) throw new Refusal("move-run-in-progress");
@@ -1202,14 +1326,26 @@ export function createMoveToLiveRun(ports: MoveRunPorts) {
     const name = step as MoveRunStep;
     if (input.confirmation !== moveRunConfirmations[name]) throw new Refusal("confirmation-required");
     if (typeof input.baseline !== "string" || !input.baseline.trim()) throw new Refusal("baseline-required");
+    if (typeof input.stagedBaseline !== "string" || !input.stagedBaseline.trim())
+      throw new Refusal("staged-baseline-required");
     const text = input.baseline.replace(/^\uFEFF/, "");
-    const baseline = readLive(text);
-    if (!baseline) throw new Refusal("baseline-unreadable");
-    const canary = selectCanaryRows(baseline);
+    const baselineLive = readLive(text);
+    if (!baselineLive) throw new Refusal("baseline-unreadable");
+    // The Staged baseline names the foreign set. An export with no row is not accepted as a read anywhere,
+    // so a window needs at least one row in Staged before it starts.
+    const stagedText = input.stagedBaseline.replace(/^\uFEFF/, "");
+    const baselineStaged = readStaged(stagedText, qualification.readbackHeader);
+    if (!baselineStaged) throw new Refusal("staged-baseline-unreadable");
+    const baseline: Baseline = { live: baselineLive, staged: baselineStaged };
+    const canary = selectCanaryRows(baselineLive, baselineStaged);
     running = true;
     try {
-      const digest = await ports.digest(new TextEncoder().encode(text));
-      // Every step of one window reads the same baseline: its rows and prices are what restore returns to.
+      const encode = (value: string) => new TextEncoder().encode(value);
+      const digest = await ports.digest(
+        encode(`${await ports.digest(encode(text))}:${await ports.digest(encode(stagedText))}`),
+      );
+      // Every step of one window reads the same two baselines: the Live rows and prices are what restore
+      // returns to, and the Staged rows are the foreign set no step may see changed.
       if (journal.uploads.length && journal.baselineDigest !== digest) throw new Refusal("baseline-changed");
       const canaryUpload = journal.uploads[0];
       if (name === "stage-canary" && journal.uploads.length) throw new Refusal("canary-already-staged");
@@ -1226,11 +1362,19 @@ export function createMoveToLiveRun(ports: MoveRunPorts) {
       if ((journal.receipt?.moves.length ?? 0) >= moveReceiptLimits.moves && name.startsWith("move-"))
         throw new Refusal("window-request-limit-reached");
       halt();
-      const context: Context = { step: name, canary, lastHop: null, writeSent: false, states: null, uploadsStaged: 0 };
+      const context: Context = {
+        step: name,
+        baseline,
+        canary,
+        lastHop: null,
+        writeSent: false,
+        states: null,
+        uploadsStaged: 0,
+      };
       const previous = structuredClone(journal);
       journal.baselineDigest = digest;
       journal.receipt ??= {
-        schemaVersion: 1,
+        schemaVersion: 2,
         kind: "tcgplayer-move-to-live-capture",
         providerBuild: null,
         capturedAt: iso(),
@@ -1254,7 +1398,7 @@ export function createMoveToLiveRun(ports: MoveRunPorts) {
         journal.open = null;
         journal.stop = null;
         // The step may have proven its own uploads after its last read.
-        journal.receipt.endState = windowState(seen.states);
+        journal.receipt.endState = windowState(seen);
         await save().catch(() => {});
         const complete: MoveRunComplete = {
           state: "step-complete",
