@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/customer-feedback/features/csat/read-model/csat-analytics-runner",
+  "holds": "The Customer Feedback CSAT analytics runner holds the analytics fact upsert and the truncating reset, and reads the shared Fact.",
+  "manifest": "6796ed32daa48f9018986b8a00d88f0d6d5e2c3292cbe87360aba8ddb999a23a",
+  "consumers": {
+    "examples/customer_feedback_csat_analytics_runner_parity.rs": "db7c6c2e8dc93681c6ff10f211d7394e9d3bd210fb327bd6e12454d7b0241d69",
+    "src/lib.rs": "587f11ad03714508521829aaf466a181edc2f3e26d0b585da827407d9fb4d980",
+    "src/postgres.rs": "77b052be2246d89a5142a421f202cfcf3711bfc79250253c357639ad50a843cd",
+    "src/tests.rs": "ffdb3915043ea731d39130321e5e01252141cc1200aa715be24ef5b13f1cd606"
+  }
+}
