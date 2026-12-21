@@ -19,7 +19,7 @@ would bind, sent as text, and the fact's stream version for the
 - The six `marketplace.offer-policy.*` facts are decoded first, as the
   incumbent's `buyerOfferPolicyCodec` does with zod. `src/schema.rs` is that
   decode: strict objects, the identity, hash, currency and canonical money
-  amount patterns, safe integers, string lengths in UTF-16 units, array
+  amount patterns, safe integers, string lengths in code points (as zod 4.6 counts them), array
   bounds, the outcome union and zod 4's `iso.datetime()` (leap years, seconds
   required, `Z` only). A payload zod refuses makes the handler throw, which
   quarantines the stream on both sides.

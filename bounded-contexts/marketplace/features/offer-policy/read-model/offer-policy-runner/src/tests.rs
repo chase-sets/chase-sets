@@ -297,6 +297,25 @@ fn terms_value() -> Value {
     terms()
 }
 
+/// zod 4.6 counts a string's length in code points: 1024 cards of two UTF-16
+/// units each are a product id, 1025 are not.
+#[test]
+fn a_length_counts_code_points() {
+    let card = "\u{1F0CF}";
+    let offers = |n: usize| json!([with(selection(), json!({ "productId": card.repeat(n) }))]);
+    assert!(
+        plan(&fact(
+            PREVIEWED,
+            previewed(json!({ "currency": "USD", "offers": offers(1024) }))
+        ))
+        .is_ok()
+    );
+    assert!(refused(
+        PREVIEWED,
+        previewed(json!({ "currency": "USD", "offers": offers(1025) }))
+    ));
+}
+
 /// Every refusal of the codec quarantines; none writes.
 #[test]
 fn the_codec_refusals_quarantine() {
@@ -338,7 +357,7 @@ fn the_codec_refusals_quarantine() {
         json!({ "currency": "USD", "offers": [with(selection(), json!({ "offerVersion": 0 }))] }),
         json!({ "currency": "USD", "offers": [with(selection(), json!({ "quantity": 9007199254740992u64 }))] }),
         json!({ "currency": "USD", "offers": [with(selection(), json!({ "productId": "" }))] }),
-        json!({ "currency": "USD", "offers": [with(selection(), json!({ "productId": "\u{1F0CF}".repeat(513) }))] }),
+        json!({ "currency": "USD", "offers": [with(selection(), json!({ "productId": "\u{1F0CF}".repeat(1025) }))] }),
         json!({ "currency": "USD", "offers": [with(selection(), json!({ "maximumUnitItemAmount": "0.00" }))] }),
         json!({ "currency": "USD", "offers": [with(selection(), json!({ "maximumUnitItemAmount": "012.50" }))] }),
         json!({ "currency": "USD", "offers": [with(selection(), json!({ "maximumUnitItemAmount": "12.5" }))] }),

@@ -147,9 +147,10 @@ fn string(value: Option<&Value>) -> Option<&str> {
     }
 }
 
-/// A string's `length`: its UTF-16 code units.
+/// A string's length as zod 4's `min` and `max` checks count it: in Unicode
+/// code points, not UTF-16 units.
 fn length(s: &str) -> usize {
-    s.encode_utf16().count()
+    s.chars().count()
 }
 
 /// `z.string().min(1).max(128).regex(/^[a-zA-Z0-9_-]+$/)`.
