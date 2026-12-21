@@ -397,13 +397,7 @@ async fn render_connection_with(
     let shows_sales = viewer.actor.can(ORDERS_VIEW) && is_sales_connection(&connection);
     // A refused change on a connection that no longer shows the switch says so above it all.
     let (error, sales_error) = if shows_sales { (error, sales_error) } else { (error.or(sales_error), None) };
-    let sales = async {
-        if shows_sales {
-            Some(caller.automatic_sales(id).await)
-        } else {
-            None
-        }
-    };
+    let sales = async { if shows_sales { Some(caller.automatic_sales(id).await) } else { None } };
     let (manual, coverage, sales, locations) = tokio::join!(caller.manual_sync(id), coverage, sales, async {
         if !(manage && connection.status == "pending-setup") {
             return Some(Vec::new());
@@ -580,8 +574,20 @@ pub(crate) async fn automatic_sales(
     let Some(script) = req.action() else {
         let place = ConnectionPlace::default();
         let sales_error = Some(words.to_owned());
-        return render_connection_with(&req, &viewer, &config, &headers, id, &place, None, None, ManualSaid::Nothing, sales_error, status)
-            .await;
+        return render_connection_with(
+            &req,
+            &viewer,
+            &config,
+            &headers,
+            id,
+            &place,
+            None,
+            None,
+            ManualSaid::Nothing,
+            sales_error,
+            status,
+        )
+        .await;
     };
     let read = caller.automatic_sales(id).await;
     let read = read.map_err(|read| tracing::warn!("a connection's automatic sales read failed: {read}")).ok();

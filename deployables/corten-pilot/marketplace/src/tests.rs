@@ -25861,7 +25861,14 @@ fn sales_writes(pilot: &Pilot) -> Vec<(String, String)> {
 async fn automatic_sales_shows_one_switch_with_what_it_does_and_its_order_reads_for_who_may_see_orders() {
     let pilot = Pilot::new().await;
     let sales_reads = |pilot: &Pilot| {
-        pilot.stand.calls.lock().unwrap().iter().filter(|c| c.method == Method::GET && c.path.ends_with("/automatic-sales")).count()
+        pilot
+            .stand
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|c| c.method == Method::GET && c.path.ends_with("/automatic-sales"))
+            .count()
     };
     // Without orders.view the switch is neither read nor shown.
     let (_, _, html) = pilot.send(get("/account/channels/conn_active", Some("channeler"))).await;
