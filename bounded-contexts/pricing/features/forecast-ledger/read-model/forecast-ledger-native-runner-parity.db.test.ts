@@ -639,4 +639,38 @@ it.skipIf(!config)(
   600_000,
 );
 
-const RECEIPTS: string[] = [];
+const RECEIPTS = [
+  "empty=applied 0 0",
+  // A fact outside the prefix and another type are passed over.
+  "a=applied 7 5",
+  "b-incumbent=1",
+  "b-native=applied 9 1",
+  "f-steps=reset,completed",
+  "f-incumbent=completed",
+  'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+  "f-current=current",
+  "f-after=applied 9 0",
+  "g-steps=reset,completed",
+  "g-after=applied 9 0",
+  // Four throws and five PostgreSQL rejections, and a moving stream;
+  // q1's second evaluation is deferred behind its refusal.
+  "d=applied 20 11",
+  'd-blocked=[["pricing.repricing-policy-pol_q1",1],["pricing.repricing-policy-pol_q2",0],["pricing.repricing-policy-pol_q3",0],["pricing.repricing-policy-pol_q4",0],["pricing.repricing-policy-pol_q5",0],["pricing.repricing-policy-pol_q6",0],["pricing.repricing-policy-pol_q7",0],["pricing.repricing-policy-pol_q8",0],["pricing.repricing-policy-pol_q9",0]]',
+  "d-retry=still blocked",
+  "d-retry-none=already resolved",
+  "d-retry-incumbent=still-blocked",
+  // Each stall is a refused page on the native side.
+  "o-native=page refused",
+  "o-incumbent=1",
+  "o-resume=applied 21 0",
+  // The incumbent renders the object into the id and binds its JSON text.
+  'o-row=["ev_o:lst_o:incumbent:[object Object]@1","{\\"a\\":1}","7"]',
+  "c-native=page refused",
+  "c-incumbent=1",
+  "c-resume=applied 22 0",
+  // The incumbent binds the nested literal, which unnest flattens into its one element.
+  'c-row=["ev_c:lst_c:incumbent:g_1@1","g_1","5"]',
+  "e-steps=reset,recovery database error",
+  "e-incumbent=Projection group 'pricing.pricing-forecast-ledger-projection' cannot complete rebuild with blocked streams.",
+  'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',
+];
