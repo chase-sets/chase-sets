@@ -11,7 +11,7 @@ import { readEbayProviderJson } from "./provider";
 import { EbaySetupAuthenticationDenied } from "./setup-listing";
 
 // A POST to a fixed eBay address. The status is returned so a caller can tell a
-// refused request (nothing changed) from an answer it cannot trust.
+// refused request (nothing changed) from an answer it cannot rely on.
 export type EbayPost = (
   url: string,
   accessToken: string,
