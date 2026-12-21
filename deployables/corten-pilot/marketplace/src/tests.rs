@@ -646,7 +646,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             "review_reader" => actor(&["reputation.view"]),
             // The Seller Desk's repricing: `pricer` may change policies, `price_reader` may only
             // read them (and its halt is engaged).
-            "pricer" => actor(&["pricing.view", "pricing.manage"]),
+            "pricer" | "pricer_empty" => actor(&["pricing.view", "pricing.manage"]),
             "price_reader" => actor(&["pricing.view"]),
             // The channel screens: `channeler` may connect and change connections, `channel_reader`
             // may only see them.
@@ -803,7 +803,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
     if let Some(answer) = bulk_reprice(&stand, &method, uri.path(), &headers, &body) {
         return answer;
     }
-    if let Some(answer) = recommendations(&stand, &method, uri.path(), &body) {
+    if let Some(answer) = recommendations(&stand, session, &method, uri.path(), &body) {
         return answer;
     }
     if let Some(answer) = pricing_health(session, &method, &uri, &body) {
@@ -16972,7 +16972,7 @@ const RECS_SCREEN: &str = "/account/repricing";
 /// anchor and an applied draft), and its jobs: a command starts `rjob_1`, which runs until its
 /// stream has been read and then completed (the read after it has one more, applied); an empty
 /// Apply is refused; any other job is not found.
-fn recommendations(stand: &Stand, method: &Method, path: &str, body: &str) -> Option<Response> {
+fn recommendations(stand: &Stand, session: &str, method: &Method, path: &str, body: &str) -> Option<Response> {
     let done = || stand.runs.lock().unwrap().contains_key("rjob_1-done");
     let row = |id: &str, title: &str, status: &str, action: &str, signal: &str| {
         json!({
@@ -16994,6 +16994,12 @@ fn recommendations(stand: &Stand, method: &Method, path: &str, body: &str) -> Op
         json!({ "jobId": "rjob_1", "status": status, "progress": { "phase": "processing", "completed": 0, "total": 1, "message": message }, "result": null, "errorMessage": null })
     };
     Some(match (method.as_str(), path) {
+        ("GET", "/api/marketplace/account/recommendations") if session == "pricer_empty" => {
+            Json(json!({ "items": [], "total": 0 })).into_response()
+        }
+        ("GET", "/api/marketplace/account/recommendations") if session == "pricer_empty" => {
+            Json(json!({ "items": [], "total": 0 })).into_response()
+        }
         ("GET", "/api/marketplace/account/recommendations") => {
             let mut items = vec![
                 row("rec_1", "Charizard", "proposed", "active-listing-price-update", "offer"),
@@ -17086,6 +17092,22 @@ async fn recommendations_are_for_a_seller_with_pricing_view_and_their_actions_ne
     assert!(html.contains("Charizard") && !html.contains("refresh-recommendations") && !html.contains("recommendationId"));
     let (status, _, _) = pilot.send(post(RECS_SCREEN, "price_reader", "intent=refresh-recommendations", false)).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn an_empty_recommendations_list_uses_the_shared_empty_state_surface() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get(RECS_SCREEN, Some("pricer_empty"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(
+        html.contains(r#"class="empty-state__empty-state" aria-label="No recommendations" data-state="empty""#),
+        "the empty recommendations state uses the shared surface: {html}"
+    );
+    assert!(
+        text(&html).contains("Feed data will appear after market, inventory, order, and fulfillment signals are projected."),
+        "{html}"
+    );
+    assert!(!html.contains(r#"data-recommendations-empty="true""#), "the route-local empty state did not return: {html}");
 }
 
 #[tokio::test]
