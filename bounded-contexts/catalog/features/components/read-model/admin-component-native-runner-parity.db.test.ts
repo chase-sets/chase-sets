@@ -65,7 +65,11 @@ const eventTypes = [
   "catalog.field.created",
   "catalog.field.deprecated",
 ];
-const roles = ["admin_component_source_reader", "admin_component_target_writer", "admin_component_lease_writer"] as const;
+const roles = [
+  "admin_component_source_reader",
+  "admin_component_target_writer",
+  "admin_component_lease_writer",
+] as const;
 const schemas = [
   "admin_component_events",
   "admin_component_native",
@@ -461,7 +465,8 @@ it.skipIf(!config)(
         ts(db, c).then(
           (r) => "processed " + r.processed,
           (error: unknown) =>
-            error instanceof Error && /^catalog-(component|field|dimension)-projection has not applied /u.test(error.message)
+            error instanceof Error &&
+            /^catalog-(component|field|dimension)-projection has not applied /u.test(error.message)
               ? "dependency wait"
               : error instanceof Error
                 ? error.message
@@ -535,7 +540,10 @@ it.skipIf(!config)(
         await option("dim_a", "opt_nm", { label: "Near Mint", displayOrder: 2, numericValue: 9.5 });
         await option("dim_a", "opt_lp", { displayOrder: 1 });
         await option("dim_b", "opt_holo", { numericValue: 0.1 });
-        await component("cmp_a", { name: { defaultLocale: "en", values: { en: " Card ", de: "Karte" } }, description: null });
+        await component("cmp_a", {
+          name: { defaultLocale: "en", values: { en: " Card ", de: "Karte" } },
+          description: null,
+        });
         await change("cmp_a", "field-rule-added", { fieldId: "fld_a", required: true });
         await change("cmp_a", "dimension-rule-added", {
           dimensionId: "dim_a",
@@ -639,7 +647,9 @@ it.skipIf(!config)(
         const kept = await rows(native);
         for (const db of [native, inc]) {
           await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [key]);
-          await db.query("UPDATE catalog_admin_component_detail_pages SET name = 'tampered' WHERE component_id = 'cmp_b'");
+          await db.query(
+            "UPDATE catalog_admin_component_detail_pages SET name = 'tampered' WHERE component_id = 'cmp_b'",
+          );
         }
         note("f-steps", await recoverUntilSettled(probe));
         let settled = "completed";
@@ -701,7 +711,9 @@ it.skipIf(!config)(
         expect(ids).toContain('{"c":"k"}');
         expect((await quarantineDetail(native)).blocked.map((b) => b.stream_id)).toEqual(["catalog.component-cmp_b"]);
         await parity();
-        console.info("c, o, r: array and object ids and a null rule stall the native group; the incumbent applies them on handback");
+        console.info(
+          "c, o, r: array and object ids and a null rule stall the native group; the incumbent applies them on handback",
+        );
 
         // A lost recovery marker with the stalled facts in the history: the
         // native replay stops at the first fact that refreshes a stalling page,
