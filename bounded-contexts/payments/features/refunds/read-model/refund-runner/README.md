@@ -51,6 +51,12 @@ pass; the incumbent applies it:
 
 Payments writes none of these. The census before wiring should look for them.
 
+A timestamp without a zone, or a bare date, is parsed under the session's
+`TimeZone` and `DateStyle`. Neither driver sets them, so both sides use the
+server and role defaults. The parity test proves equality only under shared
+defaults, so the worker's native role and its TypeScript role must not differ in
+`ALTER ROLE ... SET timezone` or `datestyle`.
+
 ## Evidence and cutover
 
 `refund-native-runner-parity.db.test.ts` runs the example binary against the
