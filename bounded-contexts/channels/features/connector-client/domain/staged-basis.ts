@@ -367,7 +367,9 @@ type StagedListing = Readonly<{
  * After a Move to Live a moved row either leaves Staged (the member is then absent, and its Live basis waits for an
  * export captured after the move) or stays with nothing pending at the moved price, which is Chase Sets' own proven
  * price. Both are accepted here.
- * TODO: once the Move to Live qualification records `stagedAfterMove`, accept only the recorded behavior.
+ * TODO: accept only the behavior the Move to Live qualification records in `stagedAfterMove`
+ * (`TcgplayerMoveToLiveQualification`, added by https://github.com/chase-sets/chase-sets/pull/13219) once this
+ * composition reads that qualification.
  * Issue: https://github.com/chase-sets/chase-sets/issues/12495
  */
 function foreignPending(
