@@ -1463,13 +1463,18 @@ const OPEN_RUN_STATES: [&str; 3] = ["composed", "claimed", "awaiting-verificatio
 
 /// A connection's manual TCGplayer sync (`ManualSyncPanelView`): the run's state, inbound
 /// coverage, the counts and the lease, and the actions Channels allows, each a form; an export's
-/// ingest posts the file. A reader sees the panel without its forms.
+/// ingest posts the file. A reader sees the panel without its forms. Automatic sync through the
+/// seller's extension is the usual path, so everything under the title and the state's badge is
+/// behind a disclosure: open while a run is in progress, while Channels raises attention on the
+/// run (an inbound clamp to recover, an unknown outcome) and to show a write's answer, and closed
+/// otherwise. Its forms are in the page either way, so they work without a script.
 #[component(css = ChannelsPage)]
 fn ManualSync<'a>(t: ChannelsMsg, id: &'a str, panel: &'a ManualSyncPanel, said: &'a ManualSaid, manage: bool) -> impl Render {
     let run = panel.run.as_ref();
     let state = run.map_or("none", |run| run.state.as_str());
     let recovery = panel.attention_reason.as_deref() == Some("recovery");
     let open = run.is_some_and(|run| OPEN_RUN_STATES.contains(&run.state.as_str()));
+    let unfolded = open || panel.attention_reason.is_some() || !matches!(said, ManualSaid::Nothing);
     let live = panel.inbound_coverage.state == "live";
     let write = url::ChannelManualSync { id }.href();
     let download = url::ChannelManualSyncDownload { id }.href();
@@ -1486,181 +1491,200 @@ fn ManualSync<'a>(t: ChannelsMsg, id: &'a str, panel: &'a ManualSyncPanel, said:
                     <span class={Badge} data-tone={run_tone(state)}>{run_state_word(t, state)}</span>
                 }
             </div>
-            <p class={Muted}>{t.manual_sync_description()}</p>
-            if recovery {
-                <div class={Banner} data-tone="warning" role="status">
-                    <p class={Strong}>{t.manual_sync_recovery_title()}</p>
-                    <p>{t.manual_sync_recovery_description()}</p>
-                </div>
-            }
-            <div class={Banner} data-tone={if live { "success" } else { "warning" }}>
-                if live {
-                    <p class={Strong}>{t.manual_sync_coverage_live()}</p>
-                    <p>{t.manual_sync_coverage_live_description()}</p>
-                } else {
-                    <p class={Strong}>{t.manual_sync_coverage_dark()}</p>
-                    <p>{dark_words(t, panel.inbound_coverage.reason.as_deref())}</p>
-                }
-            </div>
-            <dl class={Facts}>
-                <div>
-                    <dt>{t.manual_sync_metric_requested()}</dt>
-                    <dd>{panel.requested_listing_count}</dd>
-                </div>
-                <div>
-                    <dt>{t.manual_sync_metric_composed()}</dt>
-                    <dd>{panel.composed_listing_count}</dd>
-                </div>
-                if open {
-                    <div>
-                        <dt>{t.manual_sync_metric_lease()}</dt>
-                        match panel.lease_countdown_ms {
-                            Some(ms) => {
-                                <dd>
-                                    {t.manual_sync_lease_value(crate::text::channels_msg::ManualSyncLeaseValue { minutes: ms / 60_000, seconds: ms % 60_000 / 1_000 })}
-                                </dd>
-                            }
-                            None => { <dd>{t.manual_sync_lease_none()}</dd> }
-                        }
-                    </div>
-                }
-                if let Some(run) = run {
-                    <div>
-                        <dt>{t.manual_sync_lease_expires_at()}</dt>
-                        <dd>{&run.lease_expires_at}</dd>
-                    </div>
-                    if let Some(at) = &run.upload_attempted_at {
-                        <div>
-                            <dt>{t.manual_sync_lease_upload_attempted_at()}</dt>
-                            <dd>{at}</dd>
+            <details class={Fold} open={unfolded}>
+                <summary>{t.manual_sync_fallback_summary()}</summary>
+                <div class={FoldBody}>
+                    <p class={Muted}>{t.manual_sync_description()}</p>
+                    if recovery {
+                        <div class={Banner} data-tone="warning" role="status">
+                            <p class={Strong}>{t.manual_sync_recovery_title()}</p>
+                            <p>{t.manual_sync_recovery_description()}</p>
                         </div>
                     }
-                }
-            </dl>
-            match said {
-                ManualSaid::StagedBasis => {
-                    <div class={Banner} data-tone="warning" role="alert">
-                        <p class={Strong}>{t.manual_sync_compose_staged_basis_title()}</p>
-                        <p>{t.manual_sync_compose_staged_basis_description()}</p>
+                    <div class={Banner} data-tone={if live { "success" } else { "warning" }}>
+                        if live {
+                            <p class={Strong}>{t.manual_sync_coverage_live()}</p>
+                            <p>{t.manual_sync_coverage_live_description()}</p>
+                        } else {
+                            <p class={Strong}>{t.manual_sync_coverage_dark()}</p>
+                            <p>{dark_words(t, panel.inbound_coverage.reason.as_deref())}</p>
+                        }
                     </div>
-                }
-                ManualSaid::Failed => {
-                    <div class={Banner} data-tone="danger" role="alert">
-                        <p class={Strong}>{t.manual_sync_action_failed()}</p>
-                        <p>{t.manual_sync_action_failed_description()}</p>
-                    </div>
-                }
-                ManualSaid::Invalid => {
-                    <div class={Banner} data-tone="danger" role="alert">
-                        <p class={Strong}>{t.manual_sync_action_failed()}</p>
-                        <p>{t.manual_sync_action_invalid()}</p>
-                    </div>
-                }
-                ManualSaid::Ingested(receipt) => { <Receipt t={t} receipt={receipt} /> }
-                ManualSaid::Nothing => {}
-            }
-            if manage {
-                <div class={Row}>
-                    if can("compose") {
-                        <form class={Inline} method="post" action={&write}>
-                            <input type="hidden" name={f.intent} value="compose">
-                            <button type="submit" class={Button}>{t.manual_sync_action_compose()}</button>
-                        </form>
+                    <dl class={Facts}>
+                        <div>
+                            <dt>{t.manual_sync_metric_requested()}</dt>
+                            <dd>{panel.requested_listing_count}</dd>
+                        </div>
+                        <div>
+                            <dt>{t.manual_sync_metric_composed()}</dt>
+                            <dd>{panel.composed_listing_count}</dd>
+                        </div>
+                        if open {
+                            <div>
+                                <dt>{t.manual_sync_metric_lease()}</dt>
+                                match panel.lease_countdown_ms {
+                                    Some(ms) => {
+                                        <dd>
+                                            {t.manual_sync_lease_value(crate::text::channels_msg::ManualSyncLeaseValue { minutes: ms / 60_000, seconds: ms % 60_000 / 1_000 })}
+                                        </dd>
+                                    }
+                                    None => { <dd>{t.manual_sync_lease_none()}</dd> }
+                                }
+                            </div>
+                        }
+                        if let Some(run) = run {
+                            <div>
+                                <dt>{t.manual_sync_lease_expires_at()}</dt>
+                                <dd>{&run.lease_expires_at}</dd>
+                            </div>
+                            if let Some(at) = &run.upload_attempted_at {
+                                <div>
+                                    <dt>{t.manual_sync_lease_upload_attempted_at()}</dt>
+                                    <dd>{at}</dd>
+                                </div>
+                            }
+                        }
+                    </dl>
+                    match said {
+                        ManualSaid::StagedBasis => {
+                            <div class={Banner} data-tone="warning" role="alert">
+                                <p class={Strong}>{t.manual_sync_compose_staged_basis_title()}</p>
+                                <p>{t.manual_sync_compose_staged_basis_description()}</p>
+                            </div>
+                        }
+                        ManualSaid::Failed => {
+                            <div class={Banner} data-tone="danger" role="alert">
+                                <p class={Strong}>{t.manual_sync_action_failed()}</p>
+                                <p>{t.manual_sync_action_failed_description()}</p>
+                            </div>
+                        }
+                        ManualSaid::Invalid => {
+                            <div class={Banner} data-tone="danger" role="alert">
+                                <p class={Strong}>{t.manual_sync_action_failed()}</p>
+                                <p>{t.manual_sync_action_invalid()}</p>
+                            </div>
+                        }
+                        ManualSaid::Ingested(receipt) => { <Receipt t={t} receipt={receipt} /> }
+                        ManualSaid::Nothing => {}
                     }
-                    if let Some(run) = run {
-                        if can("retry-clamp") {
-                            <RunForm to={&write} intent="retry-clamp" label={t.manual_sync_action_retry_clamp()} run={run} />
+                    if manage {
+                        <div class={Row}>
+                            if can("compose") {
+                                <form class={Inline} method="post" action={&write}>
+                                    <input type="hidden" name={f.intent} value="compose">
+                                    <button type="submit" class={Button}>{t.manual_sync_action_compose()}</button>
+                                </form>
+                            }
+                            if let Some(run) = run {
+                                if can("retry-clamp") {
+                                    <RunForm
+                                        to={&write}
+                                        intent="retry-clamp"
+                                        label={t.manual_sync_action_retry_clamp()}
+                                        run={run}
+                                    />
+                                }
+                                if can("download") {
+                                    <RunForm to={&download} intent="download" label={t.manual_sync_action_download()} run={run} />
+                                }
+                                if can("record-validation-cancellation") {
+                                    <RunForm
+                                        to={&write}
+                                        intent="validation-cancelled"
+                                        label={t.manual_sync_action_cancel()}
+                                        run={run}
+                                    />
+                                }
+                                if can("release") {
+                                    <RunForm to={&write} intent="release" label={t.manual_sync_action_release()} run={run} />
+                                }
+                            }
+                        </div>
+                        if let Some(run) = run.filter(|_| can("record-upload-attempt")) {
+                            <form class={Form} method="post" action={&write}>
+                                <input type="hidden" name={f.intent} value="upload-attempt">
+                                <input type="hidden" name={f.run_id} value={&run.run_id}>
+                                <input type="hidden" name={f.expected_revision} value={run.revision}>
+                                <label class={Field}>
+                                    <span class={Strong}>{t.manual_sync_file_staged_label()}</span>
+                                    <input class={Control} name={f.file_name} required>
+                                </label>
+                                <p class={Row}>
+                                    <button type="submit" class={Button}>{t.manual_sync_action_upload_attempt()}</button>
+                                </p>
+                            </form>
                         }
-                        if can("download") {
-                            <RunForm to={&download} intent="download" label={t.manual_sync_action_download()} run={run} />
+                        for (surface, allowed, label, action) in [
+                            ("live", can("ingest-live"), t.manual_sync_file_live_label(), t.manual_sync_action_ingest_live()),
+                            ("staged", can("ingest-staged"), t.manual_sync_file_staged_label(), t.manual_sync_action_ingest_staged()),
+                        ] {
+                            if allowed {
+                                <form
+                                    class={Form}
+                                    method="post"
+                                    action={url::ChannelConnection { id, place: Default::default() }.ingest()}
+                                    enctype="multipart/form-data"
+                                >
+                                    <input type="hidden" name={g.surface} value={surface}>
+                                    <label class={Field}>
+                                        <span class={Strong}>{label}</span>
+                                        <span class={Muted}>{t.manual_sync_file_description()}</span>
+                                        <input class={Control} type="file" name={g.export} accept=".csv,text/csv" required>
+                                    </label>
+                                    <p class={Row}><button type="submit" class={(Button, Secondary)}>{action}</button></p>
+                                </form>
+                            }
                         }
-                        if can("record-validation-cancellation") {
-                            <RunForm to={&write} intent="validation-cancelled" label={t.manual_sync_action_cancel()} run={run} />
-                        }
-                        if can("release") {
-                            <RunForm to={&write} intent="release" label={t.manual_sync_action_release()} run={run} />
+                        if let Some(run) = run.filter(|_| can("verify")) {
+                            match &panel.verification_candidate {
+                                Some(candidate) => {
+                                    <form class={Form} method="post" action={&write}>
+                                        <input type="hidden" name={f.intent} value="verify">
+                                        <input type="hidden" name={f.run_id} value={&run.run_id}>
+                                        <input type="hidden" name={f.expected_revision} value={run.revision}>
+                                        <input type="hidden" name={f.verification_snapshot_id} value={&candidate.snapshot_id}>
+                                        <dl class={Facts}>
+                                            <div>
+                                                <dt>{t.manual_sync_verify_snapshot()}</dt>
+                                                <dd>{&candidate.snapshot_id}</dd>
+                                            </div>
+                                            <div>
+                                                <dt>{t.manual_sync_verify_captured_at()}</dt>
+                                                <dd>{&candidate.captured_at}</dd>
+                                            </div>
+                                            <div>
+                                                <dt>{t.manual_sync_verify_parsed_row_count()}</dt>
+                                                <dd>{candidate.parsed_row_count}</dd>
+                                            </div>
+                                        </dl>
+                                        <label class={Field}>
+                                            <span class={Strong}>{t.manual_sync_verify_file_name()}</span>
+                                            <input class={Control} name={f.file_name} required>
+                                        </label>
+                                        <label class={Field}>
+                                            <span class={Strong}>{t.manual_sync_verify_date_imported()}</span>
+                                            <input class={Control} name={f.date_imported_text} required>
+                                        </label>
+                                        <label class={Field}>
+                                            <span class={Strong}>{t.manual_sync_verify_number_of_products()}</span>
+                                            <input class={Control} name={f.number_of_products} inputmode="numeric" required>
+                                        </label>
+                                        <p class={Row}>
+                                            <button type="submit" class={Button}>{t.manual_sync_action_verify()}</button>
+                                        </p>
+                                    </form>
+                                }
+                                None => {
+                                    <div class={Banner} data-tone="info" role="status">
+                                        <p class={Strong}>{t.manual_sync_verify_none_title()}</p>
+                                        <p>{t.manual_sync_verify_none_description()}</p>
+                                    </div>
+                                }
+                            }
                         }
                     }
                 </div>
-                if let Some(run) = run.filter(|_| can("record-upload-attempt")) {
-                    <form class={Form} method="post" action={&write}>
-                        <input type="hidden" name={f.intent} value="upload-attempt">
-                        <input type="hidden" name={f.run_id} value={&run.run_id}>
-                        <input type="hidden" name={f.expected_revision} value={run.revision}>
-                        <label class={Field}>
-                            <span class={Strong}>{t.manual_sync_file_staged_label()}</span>
-                            <input class={Control} name={f.file_name} required>
-                        </label>
-                        <p class={Row}><button type="submit" class={Button}>{t.manual_sync_action_upload_attempt()}</button></p>
-                    </form>
-                }
-                for (surface, allowed, label, action) in [
-                    ("live", can("ingest-live"), t.manual_sync_file_live_label(), t.manual_sync_action_ingest_live()),
-                    ("staged", can("ingest-staged"), t.manual_sync_file_staged_label(), t.manual_sync_action_ingest_staged()),
-                ] {
-                    if allowed {
-                        <form
-                            class={Form}
-                            method="post"
-                            action={url::ChannelConnection { id, place: Default::default() }.ingest()}
-                            enctype="multipart/form-data"
-                        >
-                            <input type="hidden" name={g.surface} value={surface}>
-                            <label class={Field}>
-                                <span class={Strong}>{label}</span>
-                                <span class={Muted}>{t.manual_sync_file_description()}</span>
-                                <input class={Control} type="file" name={g.export} accept=".csv,text/csv" required>
-                            </label>
-                            <p class={Row}><button type="submit" class={(Button, Secondary)}>{action}</button></p>
-                        </form>
-                    }
-                }
-                if let Some(run) = run.filter(|_| can("verify")) {
-                    match &panel.verification_candidate {
-                        Some(candidate) => {
-                            <form class={Form} method="post" action={&write}>
-                                <input type="hidden" name={f.intent} value="verify">
-                                <input type="hidden" name={f.run_id} value={&run.run_id}>
-                                <input type="hidden" name={f.expected_revision} value={run.revision}>
-                                <input type="hidden" name={f.verification_snapshot_id} value={&candidate.snapshot_id}>
-                                <dl class={Facts}>
-                                    <div>
-                                        <dt>{t.manual_sync_verify_snapshot()}</dt>
-                                        <dd>{&candidate.snapshot_id}</dd>
-                                    </div>
-                                    <div>
-                                        <dt>{t.manual_sync_verify_captured_at()}</dt>
-                                        <dd>{&candidate.captured_at}</dd>
-                                    </div>
-                                    <div>
-                                        <dt>{t.manual_sync_verify_parsed_row_count()}</dt>
-                                        <dd>{candidate.parsed_row_count}</dd>
-                                    </div>
-                                </dl>
-                                <label class={Field}>
-                                    <span class={Strong}>{t.manual_sync_verify_file_name()}</span>
-                                    <input class={Control} name={f.file_name} required>
-                                </label>
-                                <label class={Field}>
-                                    <span class={Strong}>{t.manual_sync_verify_date_imported()}</span>
-                                    <input class={Control} name={f.date_imported_text} required>
-                                </label>
-                                <label class={Field}>
-                                    <span class={Strong}>{t.manual_sync_verify_number_of_products()}</span>
-                                    <input class={Control} name={f.number_of_products} inputmode="numeric" required>
-                                </label>
-                                <p class={Row}><button type="submit" class={Button}>{t.manual_sync_action_verify()}</button></p>
-                            </form>
-                        }
-                        None => {
-                            <div class={Banner} data-tone="info" role="status">
-                                <p class={Strong}>{t.manual_sync_verify_none_title()}</p>
-                                <p>{t.manual_sync_verify_none_description()}</p>
-                            </div>
-                        }
-                    }
-                }
-            }
+            </details>
         </section>
     }
 }
