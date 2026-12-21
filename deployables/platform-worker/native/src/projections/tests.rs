@@ -719,6 +719,12 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
             chase_sets_catalog_product_contents_runner::REPLAY.subscription,
             chase_sets_catalog_product_contents_runner::STREAM_PREFIXES,
         ),
+        // The Platform Operations platform feedback group reads its own context.
+        (
+            "ops-feedback",
+            chase_sets_platform_feedback_runner::REPLAY.subscription,
+            chase_sets_platform_feedback_runner::STREAM_PREFIXES,
+        ),
         // The Marketplace buyer offer policy group reads its own context.
         (
             "offer-policy",
