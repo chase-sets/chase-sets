@@ -209,6 +209,8 @@ groups! {
         streams: chase_sets_public_presence_waitlist_runner::STREAM_PREFIXES;
     "payout-readiness" => chase_sets_settlement_payout_readiness_runner,
         streams: chase_sets_settlement_payout_readiness_runner::STREAM_PREFIXES;
+    "payouts" => chase_sets_settlement_payout_runner,
+        streams: chase_sets_settlement_payout_runner::STREAM_PREFIXES;
     "auth-account" => chase_sets_auth_identity_account_runner,
         streams: &[];
     "auth-capability" => chase_sets_auth_identity_account_capability_runner,
