@@ -1506,6 +1506,7 @@ dependencies = [
  "chase-sets-platform-runtime",
  "chase-sets-pricing-catalog-input-runner",
  "chase-sets-pricing-economics-override-runner",
+ "chase-sets-pricing-forecast-ledger-runner",
  "chase-sets-pricing-fulfillment-input-runner",
  "chase-sets-pricing-inventory-input-runner",
  "chase-sets-pricing-market-estimate-runner",
@@ -1546,6 +1547,18 @@ dependencies = [
 
 [[package]]
 name = "chase-sets-pricing-economics-override-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-pricing-forecast-ledger-runner"
 version = "0.1.0"
 dependencies = [
  "bytes",

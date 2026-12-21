@@ -199,6 +199,8 @@ groups! {
         streams: chase_sets_ordering_postage_policy_runner::STREAM_PREFIXES;
     "economics" => chase_sets_pricing_economics_override_runner,
         streams: chase_sets_pricing_economics_override_runner::STREAM_PREFIXES;
+    "forecast-ledger" => chase_sets_pricing_forecast_ledger_runner,
+        streams: chase_sets_pricing_forecast_ledger_runner::STREAM_PREFIXES;
     "market-estimate" => chase_sets_pricing_market_estimate_runner,
         streams: chase_sets_pricing_market_estimate_runner::STREAM_PREFIXES;
     "repricing-halt" => chase_sets_pricing_repricing_halt_runner,

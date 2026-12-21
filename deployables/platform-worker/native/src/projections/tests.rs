@@ -749,6 +749,12 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
             chase_sets_customer_feedback_attention_runner::REPLAY.subscription,
             chase_sets_customer_feedback_attention_runner::STREAM_PREFIXES,
         ),
+        // The Pricing Forecast Ledger group reads its own context.
+        (
+            "forecast-ledger",
+            chase_sets_pricing_forecast_ledger_runner::REPLAY.subscription,
+            chase_sets_pricing_forecast_ledger_runner::STREAM_PREFIXES,
+        ),
     ] {
         let group = shared::GROUPS.iter().find(|g| g.name == name).unwrap();
         assert_eq!(group.replay.subscription, subscription, "{name}");
