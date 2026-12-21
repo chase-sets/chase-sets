@@ -44,6 +44,7 @@
     "./menu": "./src/components/feedback/menu.tsx",
     "./motion": "./src/motion/primitives.tsx",
     "./motion/config": "./src/motion/config.ts",
+    "./motion/navigation": "./src/motion/navigation.ts",
     "./motion/primitives": "./src/motion/primitives.tsx",
     "./navigation": "./src/components/actions/navigation.tsx",
     "./navigation-menu": "./src/components/actions/navigation-menu.tsx",
