@@ -29275,4 +29275,3 @@ async fn a_commit_or_fix_to_a_connector_check_is_not_sent() {
     assert!(text(&html).contains("Nothing in it can be applied."), "{}", text(&html));
     assert!(!import_calls(&pilot).iter().any(|c| c.method == Method::POST), "neither is sent");
 }
-
