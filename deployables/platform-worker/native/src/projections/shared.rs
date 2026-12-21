@@ -177,6 +177,8 @@ groups! {
         streams: chase_sets_catalog_alias_runner::STREAM_PREFIXES;
     "measures" => chase_sets_catalog_measures_runner,
         streams: chase_sets_catalog_measures_runner::STREAM_PREFIXES;
+    "catalog-item" => chase_sets_catalog_item_runner,
+        streams: chase_sets_catalog_item_runner::STREAM_PREFIXES;
     "cart" => chase_sets_checkout_cart_runner,
         streams: chase_sets_checkout_cart_runner::STREAM_PREFIXES;
     "checkout-session" => chase_sets_checkout_session_runner,

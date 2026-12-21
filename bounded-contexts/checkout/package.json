@@ -46,7 +46,7 @@
     "@chase-sets/postage-labels": "workspace:*",
     "@chase-sets/primitives": "workspace:*",
     "@chase-sets/settlement": "workspace:*",
-    "hono": "^4.13.13"
+    "hono": "^4.13.16"
   },
   "devDependencies": {
     "vitest": "^4.1.4"

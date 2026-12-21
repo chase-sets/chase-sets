@@ -104,7 +104,7 @@ jobs:
           if [ "$CENSUS_INDEXING" != "none" ]; then
             args+=(--indexing "$CENSUS_INDEXING")
           fi
-          contexts=$(pnpm --silent --filter @chase-sets/app-platform-worker exec tsx src/native-group-census.ts "${args[@]}")
+          contexts=$(pnpm --silent --dir deployables/platform-worker exec tsx src/native-group-census.ts "${args[@]}")
           if ! [[ "$contexts" =~ ^[a-z][a-z-]*(,[a-z][a-z-]*)*$ ]]; then
             echo "The census plan named no source contexts." >&2
             exit 1
@@ -162,7 +162,7 @@ jobs:
             args+=(--indexing "$CENSUS_INDEXING")
           fi
           set +e
-          pnpm --silent --filter @chase-sets/app-platform-worker exec tsx src/native-group-census.ts "${args[@]}"
+          pnpm --silent --dir deployables/platform-worker exec tsx src/native-group-census.ts "${args[@]}"
           status=$?
           set -e
           if [ "$status" -eq 0 ]; then
