@@ -400,7 +400,7 @@ pub const REPRICING: &[Component] = &[RepricingPage, repricing_page::handlers::C
 pub const RECOMMENDATIONS: &[Component] = &[RecommendationsPage, platform::ui::stats::Stats];
 /// Pricing health (`/account/desk/pricing-health`).
 pub const PRICING_HEALTH: &[Component] = &[PricingHealthPage];
-pub const CHANNELS: &[Component] = &[ChannelsPage];
+pub const CHANNELS: &[Component] = &[ChannelsPage, EmptyState];
 /// Bulk reprice (`/account/bulk-reprice`) and the kit's Stats for its job's counts.
 pub const BULK_REPRICE: &[Component] = &[BulkRepricePage, platform::ui::stats::Stats];
 
