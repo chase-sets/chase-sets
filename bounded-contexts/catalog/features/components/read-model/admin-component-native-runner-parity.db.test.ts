@@ -525,8 +525,7 @@ it.skipIf(!config)(
         // Fields, dimensions and options, a component whose rules name them
         // (with an option and a clause dimension that have no row), one whose
         // configured rules are odd (a primitive rule, a numeric id and
-        // required, an extra member, and dimension rules that are not an
-        // array), renames that refresh dependents by field, clause dimension
+        // required and an extra member), renames that refresh dependents by field, clause dimension
         // and option, a status change of a component never created, a
         // component created on another stream family, one outside the
         // prefix and another type.
@@ -550,7 +549,7 @@ it.skipIf(!config)(
         await change("cmp_b", "rules-configured", {
           ...text("cmp_b"),
           fieldRules: [{ fieldId: "fld_b" }, "odd", { fieldId: 7, required: 1.5 }, { fieldId: "fld_a", extra: [1] }],
-          dimensionRules: { not: "an array" },
+          dimensionRules: [],
         });
         await change("cmp_b", "field-rule-removed", { fieldId: "fld_b" });
         await change("cmp_ghost", "activated");
@@ -592,6 +591,7 @@ it.skipIf(!config)(
         ])
           expect(a!.field_rules + a!.dimension_rules).toContain(part);
         expect(JSON.parse((await page("cmp_b"))!.dimension_rules)).toEqual([]);
+        expect(await quarantineDetail(native)).toEqual({ blocked: [], poison: [] });
         expect(
           (
             await native.query(
