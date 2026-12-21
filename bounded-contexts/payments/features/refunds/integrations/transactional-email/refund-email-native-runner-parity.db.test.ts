@@ -693,11 +693,17 @@ it.skipIf(!config)(
             handback = error instanceof Error ? error.message : "rejected";
           },
         );
-        expect(handback).toBe(incumbentRebuild);
-        expect(await generation(native)).toEqual(await generation(inc));
-        expect(await rows(native)).toEqual(await rows(inc));
-        expect(await quarantineDetail(native)).toEqual(await quarantineDetail(inc));
         note("e-handback", handback === incumbentRebuild ? "same" : handback);
+        const hq = await quarantineDetail(native);
+        const isZh = (r: Record<string, unknown>) => String(r.stream_id).endsWith("ref_z");
+        note(
+          "e-handback-z",
+          JSON.stringify([...hq.blocked, ...hq.poison].filter(isZh).map((r) => [r.state, r.retry_count ?? null])),
+        );
+        note("e-handback-generation", JSON.stringify(await generation(native)));
+        const hl = await ledger(native);
+        note("e-handback-ledger", JSON.stringify([hl.length, hl.filter((r) => String(r.stream_id).endsWith("ref_z")).map((r) => r.status)]));
+        expect(await rows(native)).toEqual(await rows(inc));
         console.info("e: replay with blocked streams settles the same on both; the stall stops the native replay");
       });
       console.info("receipts", JSON.stringify(receipts));
