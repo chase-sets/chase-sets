@@ -44,13 +44,7 @@ const eventTypes = [
 ];
 const mergeCandidateKey = "catalog_merge_candidates_scope_record_fk";
 const roles = ["scope_source_reader", "scope_target_writer", "scope_lease_writer"] as const;
-const schemas = [
-  "scope_events",
-  "scope_native",
-  "scope_control",
-  "scope_incumbent",
-  "incumbent_control",
-] as const;
+const schemas = ["scope_events", "scope_native", "scope_control", "scope_incumbent", "incumbent_control"] as const;
 
 function configuration() {
   const url = process.env.CATALOG_SCOPE_REGISTRY_RUNNER_URL,
@@ -149,8 +143,7 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
           "SELECT conrelid::regclass::text AS dependent FROM pg_constraint WHERE conname=$1 AND connamespace=current_schema()::regnamespace",
           [mergeCandidateKey],
         )
-      )
-        .rows,
+      ).rows,
     ).toEqual([{ dependent: "catalog_merge_candidates" }]);
   // A pass reads the parent scope records and Catalog's reference records
   // and upserts and updates the scope records; the reset truncates them.
@@ -461,7 +454,9 @@ it.skipIf(!config)(
         [inc, otherControl],
         [native, control],
       ] as const)
-        await leased(c, "catalog-scope-registry-setup", (ctx) => rebuildProjectionGroup(incumbent(db, source).group, ctx));
+        await leased(c, "catalog-scope-registry-setup", (ctx) =>
+          rebuildProjectionGroup(incumbent(db, source).group, ctx),
+        );
       async function parity() {
         expect(await rows(native)).toEqual(await rows(inc));
         expect(await progress(native)).toEqual(await progress(inc));
@@ -491,7 +486,13 @@ it.skipIf(!config)(
         // The expansions name each other, so a refresh meets a cycle. Times
         // carry microseconds, which the incumbent's Date drops.
         await references([
-          { id: "pl_pokemon", typeKey: "product-line", key: "pokemon-trading-card-game", status: "active", updatedAt: "2026-07-01 10:00:00.123456+00" },
+          {
+            id: "pl_pokemon",
+            typeKey: "product-line",
+            key: "pokemon-trading-card-game",
+            status: "active",
+            updatedAt: "2026-07-01 10:00:00.123456+00",
+          },
           {
             id: "series_sv",
             typeKey: "series",
@@ -511,7 +512,11 @@ it.skipIf(!config)(
               "official-set-code": "PAF",
               "language-editions": ["pt-BR", "en", "EN", "ja", " fr ", "fr", 3],
             },
-            relationships: [partOf("series_sv"), partOf("pl_pokemon"), { relationshipType: "related", referenceId: "exp_obf" }],
+            relationships: [
+              partOf("series_sv"),
+              partOf("pl_pokemon"),
+              { relationshipType: "related", referenceId: "exp_obf" },
+            ],
             updatedAt: "2026-07-01 10:00:02.000500+00",
           },
           {
@@ -523,8 +528,20 @@ it.skipIf(!config)(
             status: "deprecated",
             updatedAt: "1999-12-31 23:59:59.9995+00",
           },
-          { id: "set_wrong", typeKey: "set", key: "wrong-leaf", relationships: [partOf("series_sv")], updatedAt: "2026-07-01 10:00:03+00" },
-          { id: "game_x", typeKey: "game", key: "x", relationships: [partOf("pl_pokemon")], updatedAt: "2026-07-01 10:00:04+00" },
+          {
+            id: "set_wrong",
+            typeKey: "set",
+            key: "wrong-leaf",
+            relationships: [partOf("series_sv")],
+            updatedAt: "2026-07-01 10:00:03+00",
+          },
+          {
+            id: "game_x",
+            typeKey: "game",
+            key: "x",
+            relationships: [partOf("pl_pokemon")],
+            updatedAt: "2026-07-01 10:00:04+00",
+          },
           {
             id: "set_under_game",
             typeKey: "set",
@@ -547,16 +564,17 @@ it.skipIf(!config)(
         await create("series_sv", { typeKey: "series", key: "scarlet-violet", relationships: [partOf("pl_pokemon")] });
         // A revision keeps the status, takes its id from the stream and
         // refreshes the record that names it.
-        await revise(
-          "exp_paf",
-          {
-            referenceRecordId: "ignored",
-            typeKey: " Expansion ",
-            key: "paldean-fates",
-            attributes: { "release-date": " 2024-01-26 ", "language-editions": ["zh-Hant", "zh-hant", "en-GB", "en-gb"] },
-            relationships: [partOf("series_sv"), partOf("missing"), { relationshipType: "related", referenceId: "exp_obf" }],
-          },
-        );
+        await revise("exp_paf", {
+          referenceRecordId: "ignored",
+          typeKey: " Expansion ",
+          key: "paldean-fates",
+          attributes: { "release-date": " 2024-01-26 ", "language-editions": ["zh-Hant", "zh-hant", "en-GB", "en-gb"] },
+          relationships: [
+            partOf("series_sv"),
+            partOf("missing"),
+            { relationshipType: "related", referenceId: "exp_obf" },
+          ],
+        });
         await change("exp_paf", "published");
         await change("missing", "deprecated");
         // A product line by its key, through U+212A KELVIN SIGN; a Magic set
@@ -684,10 +702,22 @@ it.skipIf(!config)(
         // series of the domain holds, a release date PostgreSQL refuses, and
         // a status change outside the prefix. Each quarantines its stream
         // while another keeps moving.
-        await revise("q1", { typeKey: "series", attributes: { "product-domain": "magic" } }, "catalog.reference-recordx-q1");
-        await create("q2", { typeKey: "series", name: { values: { english: "x" } }, attributes: { "product-domain": "lorcana" } });
+        await revise(
+          "q1",
+          { typeKey: "series", attributes: { "product-domain": "magic" } },
+          "catalog.reference-recordx-q1",
+        );
+        await create("q2", {
+          typeKey: "series",
+          name: { values: { english: "x" } },
+          attributes: { "product-domain": "lorcana" },
+        });
         await revise("q2", { typeKey: "series", attributes: { "product-domain": "lorcana" } });
-        await create("q3", { typeKey: "series", key: "key_never_created", attributes: { "product-domain": "lorcana" } });
+        await create("q3", {
+          typeKey: "series",
+          key: "key_never_created",
+          attributes: { "product-domain": "lorcana" },
+        });
         await create("q4", { typeKey: "set", attributes: { "product-domain": "magic", "release-date": "2024-02-30" } });
         await change("q5", "published", "catalog.reference-records-q5");
         await change("set_tsp", "published");
@@ -716,8 +746,18 @@ it.skipIf(!config)(
         // writing, and the incumbent applies each on handback.
         const stalledAt: Record<string, number> = {};
         for (const [label, id, extra, stored] of [
-          ["c", "k_c", { attributes: { "product-domain": "magic", "language-editions": ["ja", "zh_TW", "en"] } }, { language_editions: '["en", "ja", "zh_TW"]' }],
-          ["u", "k_u", { attributes: { "product-domain": "magic" }, name: { values: { en: "U", "en-ſt": "x" } } }, { name: "U" }],
+          [
+            "c",
+            "k_c",
+            { attributes: { "product-domain": "magic", "language-editions": ["ja", "zh_TW", "en"] } },
+            { language_editions: '["en", "ja", "zh_TW"]' },
+          ],
+          [
+            "u",
+            "k_u",
+            { attributes: { "product-domain": "magic" }, name: { values: { en: "U", "en-ſt": "x" } } },
+            { name: "U" },
+          ],
         ] as const) {
           const ledgerBefore = await ledger(native);
           const blockedBefore = (await quarantineDetail(native)).blocked;
@@ -727,7 +767,9 @@ it.skipIf(!config)(
           expect((await checkpoint(native)).pos).toBe(String(at - 1));
           const stalled = await ledger(native);
           expect(stalled.slice(0, ledgerBefore.length)).toEqual(ledgerBefore);
-          expect(stalled.slice(ledgerBefore.length)).toMatchObject([{ global_position: String(at), status: "transient" }]);
+          expect(stalled.slice(ledgerBefore.length)).toMatchObject([
+            { global_position: String(at), status: "transient" },
+          ]);
           // The stall quarantines no stream and leaves the row unwritten.
           expect((await quarantineDetail(native)).blocked).toEqual(blockedBefore);
           expect(await scope(id)).toBeUndefined();
@@ -759,7 +801,9 @@ it.skipIf(!config)(
         await ts();
         await parity();
         expect((await quarantineDetail(native)).blocked.map((b) => b.stream_id)).toContain(stream("pl_lorcana"));
-        console.info("c, u, t: collation, foreign-locale and out-of-range time stall the native group; the incumbent applies them on handback");
+        console.info(
+          "c, u, t: collation, foreign-locale and out-of-range time stall the native group; the incumbent applies them on handback",
+        );
 
         // A lost recovery marker with blocked streams and the stalled facts in
         // the history: both replay and complete no rebuild. The native replay
@@ -797,9 +841,7 @@ it.skipIf(!config)(
         };
         expect(await earlier(native)).toEqual(await earlier(inc));
         const later = async (db: PgQueryable) =>
-          (await quarantineDetail(db)).blocked
-            .filter((b) => b.stream_id === stream("pl_lorcana"))
-            .map((b) => b.state);
+          (await quarantineDetail(db)).blocked.filter((b) => b.stream_id === stream("pl_lorcana")).map((b) => b.state);
         expect([await later(native), await later(inc)]).toEqual([["resolved"], ["blocked"]]);
         console.info("e: replay with blocked streams stalls the rebuild on both");
       });
