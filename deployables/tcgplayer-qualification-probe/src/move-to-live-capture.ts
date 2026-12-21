@@ -97,8 +97,9 @@ export type MoveCaptureReview = Readonly<{
  * 1. scope "named-upload": the first restore move left the other row's pending restore upload in Staged, and
  *    the second restore move then found that row still waiting and moved it.
  * 2. quantity "additive-at-move": the canary move lowered and a restore move raised Live by the upload's delta.
- * 3. stagedTotalTracksLive: before any write, and at every later step's fresh reads, every row without a
- *    pending delta showed its Live quantity as its Staged total, and after every move the moved rows did again.
+ * 3. stagedTotalTracksLive: before any write, and at the fresh reads of every step that then wrote, every
+ *    row without a pending delta showed its Live quantity as its Staged total, and after every move the
+ *    moved rows did again.
  * 4. hops: the longest move and the longest Live read the window measured.
  * 5. liveVisibleWithinMs: the longest time from a move's acknowledgement to the start of the Live read that
  *    showed it. A Live read started that long after the acknowledgement, or later, showed every moved row.
@@ -170,13 +171,7 @@ export function moveToLiveQualificationFromCapture(
   if (moves[1]!.otherPendingUpload !== "stayed-staged" || moves[2]!.otherPendingUpload !== "none-pending")
     fail("scope");
   const tracking = receipt.stagedTotalTracksLive;
-  if (
-    tracking.beforeAnyWrite !== "yes" ||
-    !tracking.rowsCompared ||
-    tracking.rowsDiffering !== 0 ||
-    tracking.restoreReadsDiffering !== 0
-  )
-    fail("staged-total");
+  if (tracking.beforeAnyWrite !== "yes" || !tracking.rowsCompared || tracking.rowsDiffering !== 0) fail("staged-total");
 
   const first = moves[0]!.acknowledgement!;
   const outcomeLists = first.lists.map((list) => list.key);

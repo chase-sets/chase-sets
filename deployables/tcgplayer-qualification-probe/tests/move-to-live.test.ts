@@ -128,7 +128,7 @@ function syntheticReceipt(): Mutable<MoveCaptureReceipt> {
       move("restore", 1, "Update", "stayed-staged"),
       move("restore", 1, "Update", "none-pending"),
     ],
-    stagedTotalTracksLive: { beforeAnyWrite: "yes", rowsCompared: 41_250, rowsDiffering: 0, restoreReadsDiffering: 0 },
+    stagedTotalTracksLive: { beforeAnyWrite: "yes", rowsCompared: 41_250, rowsDiffering: 0 },
     endState: "restored",
   };
 }
@@ -532,29 +532,12 @@ describe("Move to Live receipt and its qualification", () => {
       [
         "Staged totals not compared before the first write",
         "staged-total",
-        (r) =>
-          (r.stagedTotalTracksLive = {
-            beforeAnyWrite: "unobserved",
-            rowsCompared: null,
-            rowsDiffering: null,
-            restoreReadsDiffering: 0,
-          }),
+        (r) => (r.stagedTotalTracksLive = { beforeAnyWrite: "unobserved", rowsCompared: null, rowsDiffering: null }),
       ],
       [
         "Staged totals that differed",
         "staged-total",
-        (r) =>
-          (r.stagedTotalTracksLive = {
-            beforeAnyWrite: "no",
-            rowsCompared: 9,
-            rowsDiffering: 1,
-            restoreReadsDiffering: 0,
-          }),
-      ],
-      [
-        "Staged totals that differed at a restore step's reads",
-        "staged-total",
-        (r) => (r.stagedTotalTracksLive = { ...r.stagedTotalTracksLive, restoreReadsDiffering: 1 }),
+        (r) => (r.stagedTotalTracksLive = { beforeAnyWrite: "no", rowsCompared: 9, rowsDiffering: 1 }),
       ],
       [
         "outcome lists that changed between moves",

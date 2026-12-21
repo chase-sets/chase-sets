@@ -501,12 +501,7 @@ describe("Move to Live qualification run against a loopback portal", () => {
     expect(closed.hops.map((hop) => hop.hop)).toEqual(s.portal.hops());
     expect(closed.hops.every((hop) => hop.status === 200 && hop.redirected === "no")).toBe(true);
     expect(closed.hops.filter((hop) => hop.hop === "liveRead").every((hop) => hop.records === 4)).toBe(true);
-    expect(closed.stagedTotalTracksLive).toEqual({
-      beforeAnyWrite: "yes",
-      rowsCompared: 4,
-      rowsDiffering: 0,
-      restoreReadsDiffering: 0,
-    });
+    expect(closed.stagedTotalTracksLive).toEqual({ beforeAnyWrite: "yes", rowsCompared: 4, rowsDiffering: 0 });
     const acknowledgement = (uploadSkus: number) => ({
       shape: "outcome-lists",
       lists: [
@@ -777,39 +772,54 @@ describe("Move to Live qualification run against a loopback portal", () => {
       beforeAnyWrite: "no",
       rowsCompared: 4,
       rowsDiffering: 1,
-      restoreReadsDiffering: 0,
     });
   });
 
-  it("holds the canary, never a restore, while a row with nothing pending does not show its Live quantity", async () => {
-    // One pair of reads a sale fell between: the canary's move waits for reads that agree, and the window
-    // still converts, with the step that was armed again counted.
-    const once = await scenario({ stagedTotalOffReads: [3] });
-    expect(await once.worker.step("stage-canary")).toEqual(complete("stage-canary", pending, 1, "move-canary"));
-    expect(await once.worker.step("move-canary")).toEqual(
+  it("stops every step before it writes while a row with nothing pending does not show its Live quantity", async () => {
+    // The Staged reads a sale fell before: the move of the canary, the staging of the restore and a restore
+    // move each wait for reads that agree. Armed again, each goes on, and the window still converts.
+    const s = await scenario({ stagedTotalOffReads: [3, 6, 9] });
+    expect(await s.worker.step("stage-canary")).toEqual(complete("stage-canary", pending, 1, "move-canary"));
+    expect(await s.worker.step("move-canary")).toEqual(
       stopped("move-canary", "staged-total-not-tracking-live", "stagedRead", "no", pending),
     );
-    expect(once.portal.of("move")).toHaveLength(0);
-    expect(await once.worker.step("move-canary")).toEqual(complete("move-canary", onLive, 0, "stage-restore"));
-    await restoreBoth(once);
-    expectNoRepeatedWrite(once);
-    expect(moveToLiveQualificationFromCapture(await once.worker.receipt()).review.stepsArmedAgain).toBe(1);
-    // A difference that shows only after the upload does not unprove it; the move's own fresh reads decide.
+    expect(s.portal.of("move")).toHaveLength(0);
+    expect(await s.worker.step("move-canary")).toEqual(complete("move-canary", onLive, 0, "stage-restore"));
+    expect(await s.worker.step("stage-restore")).toEqual(
+      stopped("stage-restore", "staged-total-not-tracking-live", "stagedRead", "no", onLive),
+    );
+    expect(s.portal.of("initialize")).toHaveLength(1);
+    expect(await s.worker.step("stage-restore")).toEqual(
+      complete("stage-restore", ["restore-pending", "restore-pending"], 2, "move-restore"),
+    );
+    expect(await s.worker.step("move-restore")).toEqual(
+      stopped("move-restore", "staged-total-not-tracking-live", "stagedRead", "no", [
+        "restore-pending",
+        "restore-pending",
+      ]),
+    );
+    expect(s.portal.of("move")).toHaveLength(1);
+    expect(await s.worker.step("move-restore")).toEqual(
+      complete("move-restore", ["clean", "restore-pending"], 0, "move-restore"),
+    );
+    expect(await s.worker.step("move-restore")).toEqual(
+      complete("move-restore", ["clean", "clean"], 0, null, "restored"),
+    );
+    expect(s.portal.live()).toEqual(baselineLive);
+    expectNoRepeatedWrite(s);
+    expect(moveToLiveQualificationFromCapture(await s.worker.receipt()).review.stepsArmedAgain).toBe(3);
+    // A difference that shows only after an upload does not unprove it: that Staged read is compared with
+    // a Live read older than the upload. The next step's own fresh reads decide.
     const after = await scenario({ stagedTotalOffReads: [2] });
     await throughCanaryMove(after);
-    // It never stops a restore: with the canary on Live, each row still comes back, and the receipt counts
-    // the reads so that the window does not convert.
-    const during = await scenario({ stagedTotalOffReads: [5, 7] });
-    await throughCanaryMove(during);
-    await restoreBoth(during);
-    const receipt = await during.worker.receipt();
-    expect(decodeMoveCaptureReceipt(receipt).stagedTotalTracksLive).toEqual({
-      beforeAnyWrite: "yes",
-      rowsCompared: 4,
-      rowsDiffering: 0,
-      restoreReadsDiffering: 2,
-    });
-    expect(() => moveToLiveQualificationFromCapture(receipt)).toThrow("move-to-live-capture-staged-total");
+    // A difference that stays stops every armed write, the restore's too; nothing is sent.
+    const stays = await scenario({ stagedTotalOffReads: [3, 4, 5, 6, 7, 8] });
+    expect(await stays.worker.step("stage-canary")).toEqual(complete("stage-canary", pending, 1, "move-canary"));
+    for (const step of ["move-canary", "stage-restore", "stage-restore"] as const)
+      expect(await stays.worker.step(step)).toEqual(
+        stopped(step, "staged-total-not-tracking-live", "stagedRead", "no", pending),
+      );
+    expect(stays.portal.writes()).toEqual(stageHops);
   });
 
   it("compares every row of both exports, custom listings included, before any write", async () => {
@@ -821,7 +831,6 @@ describe("Move to Live qualification run against a loopback portal", () => {
       beforeAnyWrite: "yes",
       rowsCompared: 5,
       rowsDiffering: 0,
-      restoreReadsDiffering: 0,
     });
     moveToLiveQualificationFromCapture(await custom.worker.receipt());
     // One with a delta waiting in Staged is another upload's row: a move might publish it.
