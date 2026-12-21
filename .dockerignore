@@ -290,6 +290,9 @@ infrastructure/**/target
 !bounded-contexts/payments/features/payments/integrations/dispute-evidence/dispute-evidence-runner/**/*.rs
 !bounded-contexts/payments/features/payments/integrations/dispute-evidence/dispute-evidence-runner/**/Cargo.toml
 !bounded-contexts/payments/features/payments/integrations/dispute-evidence/dispute-evidence-runner/**/Cargo.lock
+!bounded-contexts/payments/features/payments/integrations/fraud-alerts/fraud-alert-runner/**/*.rs
+!bounded-contexts/payments/features/payments/integrations/fraud-alerts/fraud-alert-runner/**/Cargo.toml
+!bounded-contexts/payments/features/payments/integrations/fraud-alerts/fraud-alert-runner/**/Cargo.lock
 !bounded-contexts/payments/features/payments/integrations/order-input/order-input-runner/**/*.rs
 !bounded-contexts/payments/features/payments/integrations/order-input/order-input-runner/**/Cargo.toml
 !bounded-contexts/payments/features/payments/integrations/order-input/order-input-runner/**/Cargo.lock
@@ -462,6 +465,7 @@ bounded-contexts/ordering/features/postage-policies/read-model/postage-policy-ru
 bounded-contexts/ordering/support/account-support/account-runner/**/target
 bounded-contexts/payments/features/payments/integrations/account-risk-source/account-risk-runner/**/target
 bounded-contexts/payments/features/payments/integrations/dispute-evidence/dispute-evidence-runner/**/target
+bounded-contexts/payments/features/payments/integrations/fraud-alerts/fraud-alert-runner/**/target
 bounded-contexts/payments/features/payments/integrations/order-input/order-input-runner/**/target
 bounded-contexts/platform-operations/features/account-appeals/read-model/appeal-runner/**/target
 bounded-contexts/platform-operations/features/public-doc-reviews/read-model/doc-review-runner/**/target
