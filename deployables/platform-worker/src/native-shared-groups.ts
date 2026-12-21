@@ -193,6 +193,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "pricing-economics-overrides-projection",
     sourceContextName: "pricing",
   }),
+  "forecast-ledger": Object.freeze({
+    targetContextName: "pricing",
+    projectionName: "pricing-forecast-ledger-projection",
+    sourceContextName: "pricing",
+  }),
   "market-estimate": Object.freeze({
     targetContextName: "pricing",
     projectionName: "pricing-market-price-estimate-projection",
