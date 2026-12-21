@@ -413,9 +413,11 @@ it.skipIf(!config)(
       // the native runner reported.
       async function parity() {
         const seen = receipts.join(" ");
-        expect(await rows(native), seen).toEqual(await rows(inc));
-        expect(await ledger(native), seen).toEqual(await ledger(inc));
+        // The quarantine first: it names a refused statement, which the rows
+        // would only show as missing.
         expect(await quarantineDetail(native), seen).toEqual(await quarantineDetail(inc));
+        expect(await ledger(native), seen).toEqual(await ledger(inc));
+        expect(await rows(native), seen).toEqual(await rows(inc));
       }
       const note = (label: string, receipt: string) => {
         receipts.push(label + "=" + receipt);
