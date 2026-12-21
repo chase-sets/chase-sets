@@ -6,6 +6,7 @@
     "examples/customer_feedback_attention_runner_parity.rs": "7ea379df07c8f584a7935900aa977f6def4105410d45a3ffa0c40c90f489f39c",
     "src/lib.rs": "202f51b32bc5cbc9b1ec6cd71ddf97796187a3c7c2e1e104b8798323f7de2318",
     "src/postgres.rs": "c81c0d2cb736e4d674e309e9d896f573e4e65de26fba2e3fb9f4212e1c6304a5",
-    "src/tests.rs": "75425bb9b45636c4d122ddf4ef9087177a91ad34143947034376f42dfbe51b02"
+    "src/tests.rs": "75425bb9b45636c4d122ddf4ef9087177a91ad34143947034376f42dfbe51b02",
+    "src/time.rs": "d3ab2afbad72798c3876f7fb66c9a1f0798d7276d3f7dbe1264ce30a8db53a25"
   }
 }
