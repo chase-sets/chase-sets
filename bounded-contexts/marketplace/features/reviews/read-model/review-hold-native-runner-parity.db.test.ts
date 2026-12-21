@@ -408,12 +408,15 @@ it.skipIf(!config)(
         [native, control],
       ] as const)
         await leased(c, "review-hold-setup", (ctx) => rebuildProjectionGroup(incumbent(db, source).group, ctx));
-      async function parity() {
-        expect(await rows(native)).toEqual(await rows(inc));
-        expect(await ledger(native)).toEqual(await ledger(inc));
-        expect(await quarantineDetail(native)).toEqual(await quarantineDetail(inc));
-      }
       const receipts: string[] = [];
+      // Each comparison names the receipts so far, so a mismatch shows what
+      // the native runner reported.
+      async function parity() {
+        const seen = receipts.join(" ");
+        expect(await rows(native), seen).toEqual(await rows(inc));
+        expect(await ledger(native), seen).toEqual(await ledger(inc));
+        expect(await quarantineDetail(native), seen).toEqual(await quarantineDetail(inc));
+      }
       const note = (label: string, receipt: string) => {
         receipts.push(label + "=" + receipt);
         return receipt;

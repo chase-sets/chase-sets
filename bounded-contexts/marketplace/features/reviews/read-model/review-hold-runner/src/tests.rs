@@ -148,7 +148,8 @@ fn the_statements_are_the_incumbents() {
         "`{SUMMARY_SQL}`,\n    [subjectAccountId, updatedAt],"
     )));
     for (kind, count) in [
-        ("reviewHoldEventTypes", 1),
+        // Declared once and registered once.
+        ("reviewHoldEventTypes", 2),
         (
             "String(event.globalPosition ?? event.streamVersion ?? 0)",
             1,
