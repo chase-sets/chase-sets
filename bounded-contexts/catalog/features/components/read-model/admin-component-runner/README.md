@@ -92,9 +92,8 @@ target. It compares the page table, the checkpoint, ledger and quarantine on
 both sides, and checks where the native checkpoint stops. The scenarios cover
 field, dimension and option names, missing names and options, clause
 dimensions, renames that refresh dependents by field, clause dimension and
-option, option reordering, odd stored rules (a primitive rule, numeric ids and
-flags, an extra member, dimension rules that are not an array), a status
-change of a component never created, a created fact on another stream family,
+option, option reordering, odd stored rules (a primitive rule, a numeric id and
+flag, an extra member), a status change of a component never created, a created fact on another stream family,
 a sub-millisecond component time, the dependency wait and its resume, handback
 in both directions, replay in place restoring a changed page row, operator
 rebuild, the stalls (including a null rule) applied on handback, a replay over
@@ -104,6 +103,9 @@ groups.
 Before wiring, census the stored component, field and dimension facts and the
 stored `catalog_components` rules for the stalling shapes above, and for
 non-created facts outside their kind's prefix, which hold both groups
-indefinitely. Wire `component`, `field` and `dimension` no later than this
+indefinitely. Census the stored components too: one whose `dimension_rules`
+is not an array makes every dimension and option dependents lookup fail in
+PostgreSQL (`jsonb_array_elements`) on both sides, which quarantines those
+facts' streams. Wire `component`, `field` and `dimension` no later than this
 group: until those projections move natively, this group waits on whichever
 host applies them.

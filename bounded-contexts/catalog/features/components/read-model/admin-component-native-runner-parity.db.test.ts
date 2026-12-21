@@ -545,7 +545,7 @@ it.skipIf(!config)(
           appliesWhen: [{ dimensionId: "dim_b", optionIds: ["opt_holo"] }, { dimensionId: "dim_gone" }],
         });
         await change("cmp_a", "activated");
-        await component("cmp_b");
+        const cmpB = await component("cmp_b");
         await change("cmp_b", "rules-configured", {
           ...text("cmp_b"),
           fieldRules: [{ fieldId: "fld_b" }, "odd", { fieldId: 7, required: 1.5 }, { fieldId: "fld_a", extra: [1] }],
@@ -671,7 +671,6 @@ it.skipIf(!config)(
         // component projection writes each, the incumbent refreshes or
         // quarantines; the native runner stalls the group without writing,
         // and the incumbent applies each on handback.
-        const stalledAt: Record<string, number> = {};
         for (const [label, stream, type, payload] of [
           ["c", "catalog.component-k_c", "catalog.component.created", { ...text("x"), componentId: ["cmp_k"] }],
           ["o", "catalog.component-k_o", "catalog.component.created", { ...text("x"), componentId: { c: "k" } }],
@@ -685,7 +684,6 @@ it.skipIf(!config)(
           const ledgerBefore = await ledger(native);
           const pagesBefore = await rows(native);
           const at = await appendTo(stream, type, payload);
-          stalledAt[label] = at;
           await sources();
           note(label + "-native", await probe());
           expect((await checkpoint(native)).pos).toBe(String(at - 1));
@@ -707,13 +705,14 @@ it.skipIf(!config)(
         console.info("c, o, r: array and object ids and a null rule stall the native group; the incumbent applies them on handback");
 
         // A lost recovery marker with the stalled facts in the history: the
-        // native replay stops at the first one; the incumbent completes its
+        // native replay stops at the first fact that refreshes a stalling page,
+        // cmp_b's creation, since a refresh reads the component's current rules; the incumbent completes its
         // own and, handed the native target, completes that too.
         for (const db of [native, inc])
           await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [key]);
         note("e-steps", await recoverUntilSettled(probe));
         expect(await generation(native)).toEqual({ state: "rebuilding", rebuilding: true, projection_revision: 1 });
-        expect((await checkpoint(native)).pos).toBe(String(stalledAt.c! - 1));
+        expect((await checkpoint(native)).pos).toBe(String(cmpB - 1));
         for (const [db, c] of [
           [inc, otherControl],
           [native, control],
