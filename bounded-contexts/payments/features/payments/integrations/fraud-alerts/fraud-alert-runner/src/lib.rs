@@ -171,7 +171,9 @@ pub struct Message {
 /// `fraudAlertMessage`, `JSON.stringify` of it and of its channel, and
 /// `createNotificationDeliveryId` for its one non-email channel.
 pub fn message(row: &Fact, data: &Map<String, Value>, kind: &str) -> Result<Message, Stop> {
-    // The join is the only throw; it quarantines whatever else the fact holds.
+    // The join throws for anything but an array, which quarantines whatever
+    // else the fact holds. JavaScript also throws rendering an object with its
+    // own `toString` member; this port stalls on every object instead.
     let Some(Value::Array(order_ids)) = data.get("orderIds") else {
         return Err(Stop::Poison("orderIds"));
     };

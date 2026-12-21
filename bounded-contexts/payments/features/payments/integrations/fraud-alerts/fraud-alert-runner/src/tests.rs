@@ -264,9 +264,10 @@ fn absent_members_are_omitted_and_elements_join_as_javascript_does() {
     );
 }
 
-/// `??` passes over undefined and null only: a present empty trace id is
-/// kept, a null signal falls through to the next, and the last operand is
-/// taken as it is.
+/// `??` passes over undefined and null only: a null signal falls through to
+/// the next, and the last operand is taken as it is. (An empty trace id is kept
+/// here, but neither source passes one: both read a stored empty trace id as
+/// absent, so it falls back to the event id.)
 #[test]
 fn nullish_chains_follow_javascript() {
     let mut row = fact(

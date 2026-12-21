@@ -37,7 +37,8 @@ nothing.
 
 `orderIds` that are not an array make `join` throw, which quarantines the
 stream on both sides. Each of these stalls the group without writing, so it
-needs a handback to pass; the incumbent applies the fact:
+needs a handback to pass; the incumbent applies the fact, or quarantines it
+where rendering an object with its own `toString` member throws:
 
 - A payload that is not an object (the incumbent's page read refuses it
   itself).
@@ -49,7 +50,8 @@ needs a handback to pass; the incumbent applies the fact:
   parse.
 
 Payments' webhook handling records none of these. The census before wiring
-should look for them.
+should look for them. A native replay or rebuild over history that holds a
+stalled fact stops at it again and needs the same handback.
 
 ## Evidence and cutover
 
@@ -66,3 +68,6 @@ handback rehearsal like any other group. The group is not required during
 bootstrap. Its rows are read by the notification dispatcher, which is not part
 of this group; the dispatcher must see the same rows whichever runner wrote
 them, which the parity test establishes.
+
+Enabling the group needs the native target role to hold INSERT and UPDATE on
+`notification_outbox` and USAGE on its id sequence, as the parity test grants.
