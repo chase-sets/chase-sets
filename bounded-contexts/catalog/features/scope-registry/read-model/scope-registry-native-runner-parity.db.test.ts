@@ -783,8 +783,24 @@ it.skipIf(!config)(
         expect(await generation(inc)).toEqual(stalledGeneration);
         // Rows are not compared here: the native replay stops before the
         // stalled fact while the incumbent's replay re-applies the later
-        // facts, so records those touch legitimately differ.
-        expect(await quarantineDetail(native)).toEqual(await quarantineDetail(inc));
+        // facts, so records those touch legitimately differ. The reset
+        // resolves every blocked stream on both sides; each replay blocks
+        // again the streams it reaches, so the two agree on those before the
+        // native stall, and only the incumbent blocks the later one again.
+        const before = async (db: PgQueryable) => {
+          const { blocked, poison } = await quarantineDetail(db);
+          const early = (position: string) => Number(position) < stalledAt.c!;
+          return {
+            blocked: blocked.filter((b) => early(b.first_blocked_global_position)),
+            poison: poison.filter((p) => early(p.global_position)),
+          };
+        };
+        expect(await before(native)).toEqual(await before(inc));
+        const later = async (db: PgQueryable) =>
+          (await quarantineDetail(db)).blocked
+            .filter((b) => b.stream_id === stream("pl_lorcana"))
+            .map((b) => b.state);
+        expect([await later(native), await later(inc)]).toEqual([["resolved"], ["blocked"]]);
         console.info("e: replay with blocked streams stalls the rebuild on both");
       });
       console.info("receipts", JSON.stringify(receipts));
